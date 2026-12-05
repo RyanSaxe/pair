@@ -144,7 +144,7 @@ test("the next-step line and the wake line name the quiet work and the commands 
   ];
   assert.equal(
     quietWake(page, { ms: tenMinutes, directory, queued: ["docs-pass"] }),
-    `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: page ci-flakes. Between your current steps, post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", then go on with your work. Still queued: docs-pass. If you, a subagent or another agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`,
+    `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: page ci-flakes. Between your current steps, post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", then go on with your work. Still queued: docs-pass. If you, a subagent or a spawned agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`,
   );
 });
 

@@ -107,7 +107,7 @@ export const commands = {
       page: {
         value: "ID",
         repeats: true,
-        text: "A page of the open round, which pair progress marks as started. Give --page once for each page you or a helper work on at the same time.",
+        text: "A page of the open round, which pair progress marks as started. Give --page once for each page you, a subagent or a spawned agent work on at the same time.",
       },
       note: {
         value: "TEXT",
@@ -137,7 +137,7 @@ export const commands = {
       start: {
         value: "ID",
         repeats: true,
-        text: "A page of the round whose work starts now, which pair publish marks as started. Repeat --start for pages you or your helpers start in parallel. While pages are left and none has started, pair publish needs it.",
+        text: "A page of the round whose work starts now, which pair publish marks as started. Repeat --start for pages you, a subagent or a spawned agent start in parallel. While pages are left and none has started, pair publish needs it.",
       },
       note: {
         value: "TEXT",

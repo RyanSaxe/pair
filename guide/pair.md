@@ -86,12 +86,11 @@ and name each one for what it will cover, such as "Retry policy", rather than
 for what you expect to find.
 
 Before you publish Agreed, run `pair progress --session-dir PATH --note "…"`
-when you start working on the round, and at least every five minutes. Once
-Agreed is published, add `--page ID` (repeating `--page ID` when one step covers
-several pages) as soon as work on a page begins or moves to a subagent or
-another agent, and at least every five minutes until you publish it. Keep each
-note to at most 160 characters, and leave pages whose work has not begun
-unstarted.
+when you start working on the round, and at least every five minutes. Once you
+publish Agreed, add `--page ID` (repeating `--page ID` when one step covers
+several pages) as soon as you start a page or hand it to a subagent or a spawned
+agent, and at least every five minutes until you publish it. Keep each note to
+at most 160 characters, and leave pages you have not begun unstarted.
 
 Publish each page as soon as it is finished and you have checked it against
 `pair guide writing.md`, so the reviewer can read it while you work on the next

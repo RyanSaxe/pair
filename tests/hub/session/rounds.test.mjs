@@ -102,7 +102,7 @@ test("Agreed and all page names become visible in one publication", async (t) =>
   assert.equal(result.body.page.id, "agreed");
   assert(
     result.body.next.endsWith(
-      `Then: You still have to publish these pages: overview (queued), detail (started). Still queued: overview. If you, a subagent or another agent have started work on any of them, run pair progress --session-dir ${a.directory} --page ID --note "…" now; leave pages not yet begun queued. When you begin any work a page will report, or hand a page to a subagent or another agent, and at least every five minutes until you publish it, run pair progress --session-dir ${a.directory} --page ID --note "…". Publish each page with pair publish as soon as pair build has built it; while other pages are left, pass --start ID for each page whose work starts next.`,
+      `Then: You still have to publish these pages: overview (queued), detail (started). Run pair progress --session-dir ${a.directory} --page ID --note "…" when you start a queued page or hand it to a subagent or a spawned agent, and at least every five minutes until you publish it; leave pages you have not begun queued. Publish each page with pair publish as soon as pair build has built it, repeating --start ID for each page whose work starts next.`,
     ),
     result.body.next,
   );

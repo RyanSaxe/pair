@@ -14,27 +14,21 @@ export const answersRound = (event) => event.payload.intent !== "start";
 const sameAgent = (a, b) => a?.harness === b?.harness && a?.id === b?.id;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 
-function queuedPrompt(slots, progressCommand) {
-  const queued = slots
-    .filter((slot) => slot.state !== "active")
-    .map((slot) => slot.id);
-  if (!queued.length) return "";
-  // pair publish leaves a page started while pages are left, and reopen
-  // marks every page not started.
-  if (slots.some((slot) => slot.state === "active")) {
-    return ` Still queued: ${queued.join(", ")}. If you, a subagent or another agent have started work on any of them, run ${progressCommand} now; leave pages not yet begun queued.`;
-  }
-  return ` None of them has started, so run ${progressCommand} for each page whose work has begun.`;
-}
-
 function openRoundStep(openRound, directory) {
   const slots = openRound.pages.filter((slot) => !slot.recordPath);
   const left = slots.map((slot) =>
     slot.state === "active" ? `${slot.id} (started)` : `${slot.id} (queued)`,
   );
   const progressCommand = `pair progress --session-dir ${directory} --page ID --note "…"`;
-  const queueNote = queuedPrompt(slots, progressCommand);
-  return `You still have to publish these pages: ${left.join(", ")}.${queueNote} When you begin any work a page will report, or hand a page to a subagent or another agent, and at least every five minutes until you publish it, run ${progressCommand}. Publish each page with pair publish as soon as pair build has built it; while other pages are left, pass --start ID for each page whose work starts next.`;
+  const hasActive = slots.some((slot) => slot.state === "active");
+  const hasQueued = slots.some((slot) => slot.state !== "active");
+  let progressLine = `Run ${progressCommand} at least every five minutes until you publish each page.`;
+  if (hasQueued && hasActive) {
+    progressLine = `Run ${progressCommand} when you start a queued page or hand it to a subagent or a spawned agent, and at least every five minutes until you publish it; leave pages you have not begun queued.`;
+  } else if (hasQueued) {
+    progressLine = `None of them has started, so run ${progressCommand} for each page whose work has begun, and at least every five minutes until you publish it.`;
+  }
+  return `You still have to publish these pages: ${left.join(", ")}. ${progressLine} Publish each page with pair publish as soon as pair build has built it, repeating --start ID for each page whose work starts next.`;
 }
 
 function approvedWorkStep(round, ids) {
@@ -213,40 +207,42 @@ export function agent(session) {
     });
     await session.reopenLinked();
   }
-  // A former holder lost the session to another agent, so its next command
-  // fails with the time of the takeover and removes its notice.
-  async function requireNotFormerHolder(caller) {
+  const otherHolderMessage = () =>
+    `Another agent has run this session since ${clock(session.state.holder.at)}, so stop working on it. If the reviewer asks you to take it over, run ${command("start")}.`;
+  // A former holder lost the session to another agent. Its first command fails
+  // with the takeover time and marks the notice delivered. Keeping the entry
+  // ensures later page progress calls stay refused until the former holder
+  // explicitly takes the session back with pair start.
+  async function requireNotFormerHolder(caller, start = false) {
     const former = (session.state.formerHolders || []).find((item) =>
       sameAgent(item, caller),
     );
     if (!former) return;
-    await transition({
-      formerHolders: session.state.formerHolders.filter(
-        (item) => item !== former,
-      ),
-    });
-    requireValue(
-      false,
-      `Another agent took this session over at ${clock(former.until)}. Stop working on it.`,
-      409,
-    );
+    if (!former.notified) {
+      await transition({
+        formerHolders: session.state.formerHolders.map((item) =>
+          item === former ? { ...item, notified: true } : item,
+        ),
+      });
+      requireValue(
+        false,
+        `Another agent took this session over at ${clock(former.until)}. Stop working on it.`,
+        409,
+      );
+    }
+    if (!start) requireValue(false, otherHolderMessage(), 409);
   }
   // act runs this check for holder-only commands, and hold runs it for pair
-  // start. After a former holder uses up its takeover notice, a holder-only
-  // command from any agent but the holder fails with the message to take the
-  // session over with pair start if the reviewer asks.
+  // start. After a former holder uses up its takeover notice, a second pair
+  // start takes the session back, while any other command stays refused.
   async function requireHolder(caller, start = false) {
-    await requireNotFormerHolder(caller);
+    await requireNotFormerHolder(caller, start);
     if (
       !start &&
       session.state.holder &&
       !sameAgent(session.state.holder, caller)
     ) {
-      requireValue(
-        false,
-        `Another agent has run this session since ${clock(session.state.holder.at)}, so stop working on it. If the reviewer asks you to take it over, run ${command("start")}.`,
-        409,
-      );
+      requireValue(false, otherHolderMessage(), 409);
     }
   }
   // act and hold record the time of each command from the holder, which
@@ -496,12 +492,14 @@ export function agent(session) {
       ...(options.created && title ? { title } : {}),
     };
     // The frame shows takeover on the reviewer's progress card until submit
-    // clears it.
+    // clears it. Taking over removes the new holder from formerHolders.
     if (!same && held) {
       Object.assign(patch, report(), {
         takeover: { name: adapters[caller.harness].name, at },
         formerHolders: [
-          ...(session.state.formerHolders || []),
+          ...(session.state.formerHolders || []).filter(
+            (item) => !sameAgent(item, caller) && !sameAgent(item, held),
+          ),
           { harness: held.harness, id: held.id, until: at },
         ],
       });

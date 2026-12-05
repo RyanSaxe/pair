@@ -87,7 +87,7 @@ export function quietWake(items, { ms, directory, queued = [] }) {
     ? " Leave a card that waits for the reviewer as it is."
     : "";
   const waiting = queued.length
-    ? ` Still queued: ${queued.join(", ")}. If you, a subagent or another agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`
+    ? ` Still queued: ${queued.join(", ")}. If you, a subagent or a spawned agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`
     : "";
   return `pair: no pair command has run in session ${directory} for ${count(minutes(ms), "minute")}, and these have had no update in that time: ${named}. Between your current steps, ${updates(items, directory)}, then go on with your work.${waiting}${cards}`;
 }

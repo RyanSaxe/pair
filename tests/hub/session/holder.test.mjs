@@ -119,7 +119,7 @@ test("a start that takes over an open round names the submission the round answe
   assert.equal(took.code, 200);
   assert.equal(
     took.body.next,
-    `If you have not run pair guide in this conversation, run it first. This round answers the reviewer's feedback in submission ${feedback.id}, which the previous agent read. Run pair read --session-dir ${a.directory} --submission ${feedback.id} to read it. You still have to publish these pages: overview (started). When you begin any work a page will report, or hand a page to a subagent or another agent, and at least every five minutes until you publish it, run pair progress --session-dir ${a.directory} --page ID --note "…". Publish each page with pair publish as soon as pair build has built it; while other pages are left, pass --start ID for each page whose work starts next.`,
+    `If you have not run pair guide in this conversation, run it first. This round answers the reviewer's feedback in submission ${feedback.id}, which the previous agent read. Run pair read --session-dir ${a.directory} --submission ${feedback.id} to read it. You still have to publish these pages: overview (started). Run pair progress --session-dir ${a.directory} --page ID --note "…" at least every five minutes until you publish each page. Publish each page with pair publish as soon as pair build has built it, repeating --start ID for each page whose work starts next.`,
   );
 });
 
@@ -224,20 +224,56 @@ test("a non-holder helper may report page progress, while a former holder is ref
     409,
   );
 
-  // A former holder that lost takeover is still refused on page progress.
+  // A former holder that lost takeover is refused on its first and every later
+  // page progress call until it takes the session back with pair start.
   assert.equal(
     (await h.register(a.directory, two.target, { start: true })).code,
     200,
   );
-  const former = await a.action("progress", {
+  const formerFirst = await a.action("progress", {
     agent: one.agent,
     start: ["gamma"],
-    note: "Stale holder note",
+    note: "Stale holder note 1",
   });
-  assert.equal(former.code, 409);
-  assert.match(former.body.error, /^Another agent took this session over at /);
+  assert.equal(formerFirst.code, 409);
+  assert.match(
+    formerFirst.body.error,
+    /^Another agent took this session over at /,
+  );
+  const formerSecond = await a.action("progress", {
+    agent: one.agent,
+    start: ["gamma"],
+    note: "Stale holder note 2",
+  });
+  assert.equal(formerSecond.code, 409);
+  assert.match(
+    formerSecond.body.error,
+    /^Another agent has run this session since /,
+  );
+  const formerAckPage = await a.action("ack", {
+    agent: one.agent,
+    page: "gamma",
+    note: "Stale holder ack note",
+  });
+  assert.equal(formerAckPage.code, 409);
   assert.equal(
     (await a.status()).body.openRound.pages.find((p) => p.id === "gamma").state,
     "queued",
+  );
+  // Once the former holder explicitly takes the session back via pair start,
+  // it can report page progress again.
+  assert.equal(
+    (await h.register(a.directory, one.target, { start: true })).code,
+    200,
+  );
+  const reclaimed = await a.action("progress", {
+    agent: one.agent,
+    start: ["gamma"],
+    note: "Reclaimed holder note",
+  });
+  assert.equal(reclaimed.code, 200, reclaimed.body.error);
+  assert.equal(
+    (await a.status()).body.openRound.pages.find((p) => p.id === "gamma").state,
+    "active",
   );
 });
