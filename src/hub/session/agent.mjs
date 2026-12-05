@@ -5,6 +5,7 @@ import { proposalState } from "../../shared/proposal-state.mjs";
 import { idPattern } from "../../shared/records.mjs";
 import { atomic, read, requireValue, timestamp } from "../../shared/util.mjs";
 import { adapters, identify, wakeRunner } from "../wake.mjs";
+import { PROGRESS_NOTE_LIMIT, validProgressNote } from "./page-notes.mjs";
 import { nextOf } from "./submissions.mjs";
 
 // Only the reviewer's feedback answers a round. A Start leaves the round as
@@ -13,17 +14,27 @@ export const answersRound = (event) => event.payload.intent !== "start";
 const sameAgent = (a, b) => a?.harness === b?.harness && a?.id === b?.id;
 const clock = (at) => new Date(at).toTimeString().slice(0, 5);
 
-function openRoundStep(openRound) {
-  const slots = openRound.pages.filter((slot) => !slot.recordPath);
-  const left = slots.map((slot) =>
-    slot.state === "active" ? `${slot.id} (started)` : slot.id,
-  );
+function queuedPrompt(slots, progressCommand) {
+  const queued = slots
+    .filter((slot) => slot.state !== "active")
+    .map((slot) => slot.id);
+  if (!queued.length) return "";
   // pair publish leaves a page started while pages are left, and reopen
   // marks every page not started.
-  const none = slots.some((slot) => slot.state === "active")
-    ? ""
-    : " None of them has started, so run pair progress --page ID for the page you work on next.";
-  return `You still have to publish these pages: ${left.join(", ")}.${none} When you begin any work a page will report, such as the code it describes or what it measures, and at least every five minutes while you or a subagent do that work, run pair progress --page ID --note "…". Publish each page with pair publish as soon as pair build has built it, with --start ID for the page you work on next while other pages are left.`;
+  if (slots.some((slot) => slot.state === "active")) {
+    return ` Still queued: ${queued.join(", ")}. If you, a subagent or another agent have started work on any of them, run ${progressCommand} now; leave pages not yet begun queued.`;
+  }
+  return ` None of them has started, so run ${progressCommand} for each page whose work has begun.`;
+}
+
+function openRoundStep(openRound, directory) {
+  const slots = openRound.pages.filter((slot) => !slot.recordPath);
+  const left = slots.map((slot) =>
+    slot.state === "active" ? `${slot.id} (started)` : `${slot.id} (queued)`,
+  );
+  const progressCommand = `pair progress --session-dir ${directory} --page ID --note "…"`;
+  const queueNote = queuedPrompt(slots, progressCommand);
+  return `You still have to publish these pages: ${left.join(", ")}.${queueNote} When you begin any work a page will report, or hand a page to a subagent or another agent, and at least every five minutes until you publish it, run ${progressCommand}. Publish each page with pair publish as soon as pair build has built it; while other pages are left, pass --start ID for each page whose work starts next.`;
 }
 
 function approvedWorkStep(round, ids) {
@@ -88,7 +99,9 @@ export function agent(session) {
     if (!session.state.current) {
       return "Publish Agreed with round 1's page list, using pair publish, within a few minutes and before you research or write any other page.";
     }
-    if (session.state.openRound) return openRoundStep(session.state.openRound);
+    if (session.state.openRound) {
+      return openRoundStep(session.state.openRound, directory);
+    }
     if (session.stage() === "working") {
       return "Edit Agreed's task and alignments to match this feedback. Then publish Agreed with the round's page list, using pair publish, within a few minutes and before you research or write any other page.";
     }
@@ -200,29 +213,30 @@ export function agent(session) {
     });
     await session.reopenLinked();
   }
-  // act runs this check for every command except pair status and pair
-  // propose, and hold runs it for pair start. The first command from an agent
-  // that lost the session fails with the time of the takeover, and
-  // requireHolder removes that agent from formerHolders, so the agent stops
-  // instead of publishing over its successor. After that, a command other
-  // than start from any agent but the holder fails with the message to take
-  // the session over with pair start if the reviewer asks.
-  async function requireHolder(caller, start = false) {
+  // A former holder lost the session to another agent, so its next command
+  // fails with the time of the takeover and removes its notice.
+  async function requireNotFormerHolder(caller) {
     const former = (session.state.formerHolders || []).find((item) =>
       sameAgent(item, caller),
     );
-    if (former) {
-      await transition({
-        formerHolders: session.state.formerHolders.filter(
-          (item) => item !== former,
-        ),
-      });
-      requireValue(
-        false,
-        `Another agent took this session over at ${clock(former.until)}. Stop working on it.`,
-        409,
-      );
-    }
+    if (!former) return;
+    await transition({
+      formerHolders: session.state.formerHolders.filter(
+        (item) => item !== former,
+      ),
+    });
+    requireValue(
+      false,
+      `Another agent took this session over at ${clock(former.until)}. Stop working on it.`,
+      409,
+    );
+  }
+  // act runs this check for holder-only commands, and hold runs it for pair
+  // start. After a former holder uses up its takeover notice, a holder-only
+  // command from any agent but the holder fails with the message to take the
+  // session over with pair start if the reviewer asks.
+  async function requireHolder(caller, start = false) {
+    await requireNotFormerHolder(caller);
     if (
       !start &&
       session.state.holder &&
@@ -341,16 +355,16 @@ export function agent(session) {
       : nextStep();
   async function ack(data) {
     requireValue(
-      data.note === undefined ||
-        (typeof data.note === "string" && data.note.trim().length <= 80),
-      "A progress note is text of at most 80 characters",
+      validProgressNote(data.note, { allowEmpty: true }),
+      `A progress note is text of at most ${PROGRESS_NOTE_LIMIT} characters`,
     );
     requireValue(
       data.page === undefined || Boolean(data.note?.trim()),
       "A note on a page takes its text with --note",
     );
-    const [event] = await pending();
-    await transition(
+    const holder = sameAgent(session.state.holder, data.agent);
+    const [event] = holder ? await pending() : [];
+    const patch =
       data.page === undefined
         ? { ...report(data.note?.trim() || null), ...receive(event) }
         : {
@@ -359,12 +373,12 @@ export function agent(session) {
             // note under the card's title and its noteAt as they were.
             report: { ...session.state.report, at: timestamp() },
             ...receive(event),
-          },
-    );
+          };
+    await transition(patch);
     return {
       status: view(),
       received: event ? { id: event.id, intent: event.payload.intent } : null,
-      next: await nextStep(),
+      ...(holder ? { next: await nextStep() } : {}),
     };
   }
   async function pause(data) {
@@ -386,7 +400,10 @@ export function agent(session) {
     }),
     read: readFeedback,
     ack,
-    progress: (data) => session.pageProgress(data),
+    progress: (data) =>
+      session.pageProgress(data, {
+        holder: sameAgent(session.state.holder, data.agent),
+      }),
     pause,
     publish: (data) => session.publishPage(data),
     reply: (data) => session.reply(data),
@@ -443,11 +460,16 @@ export function agent(session) {
       409,
     );
     // status only reads, so any agent, or none, can run it, also on a closed
-    // session. Any agent can record a proposal, such as a subagent that finds
-    // work worth doing.
+    // session. Any agent can record a proposal, and any agent except a former
+    // holder can report page progress, so subagents and spawned agents can
+    // update the pages they work on.
+    const pageAction =
+      data.action === "progress" ||
+      (data.action === "ack" && data.page !== undefined);
     if (data.action !== "status") {
       requireValue(accepts(session.state, "change"), closed, 409);
-      if (data.action !== "propose") await requireHolder(data.agent);
+      if (pageAction) await requireNotFormerHolder(data.agent);
+      else if (data.action !== "propose") await requireHolder(data.agent);
     }
     await refreshTarget(wake);
     requireValue(Object.hasOwn(actions, data.action), "Unknown agent action");

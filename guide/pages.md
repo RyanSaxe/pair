@@ -12,8 +12,10 @@ follow Agreed, in order, as
 
 Build Agreed and publish it with the page list, then build and publish each page
 as soon as it is ready. Give each publish that leaves pages unpublished
-`--start ID` for the page you work on next. In the commands, `SRC` is
-`WORK/src/N` and `OUT` is `WORK/out/N`:
+`--start ID` for each page whose work starts now, repeating `--start ID` when
+you or your helpers start several pages in parallel, and leave pages whose work
+has not begun unstarted. In the commands, `SRC` is `WORK/src/N` and `OUT` is
+`WORK/out/N`:
 
 ```sh
 pair build SRC/agreed/agreed.json OUT/agreed.html

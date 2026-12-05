@@ -33,7 +33,9 @@ This feedback begins a new round, and you decide what it covers.
   with `pair propose --session-dir PATH --id ID --withdraw --reason "…"`. When
   its work was finished some other way, run the same command with
   `--done --where "…"` instead, saying where.
-- Run `pair progress --note "…"` now. After that, run it with `--page ID` as
-  soon as you begin any work a page will report, such as the code it describes
-  or what it measures, and at least every five minutes until you publish the
-  page. Give each subagent that command for its page.
+- Run `pair progress --note "…"` now (at most 160 characters). After Agreed
+  publishes, run `pair progress --session-dir PATH --page ID --note "…"` as soon
+  as you begin any work a page will report, or hand a page to a subagent or a
+  spawned agent, and at least every five minutes until you publish the page.
+  Also give each helper that command for its page, and leave pages whose work
+  has not begun unstarted.

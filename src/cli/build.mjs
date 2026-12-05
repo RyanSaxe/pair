@@ -198,7 +198,7 @@ export async function main({ args: [source, output] }) {
   const directory = path.dirname(path.resolve(source));
   const pages =
     pageData(html).page.id === "agreed"
-      ? ` --pages ${path.join(path.dirname(directory), "pages.json")}`
+      ? ` --pages ${path.join(path.dirname(directory), "pages.json")} --start ID (repeat --start ID for each page whose work starts now)`
       : "";
   return {
     next: `Publish the page with pair publish --session-dir SESSION_DIR --file ${built} --source ${directory}${pages}`,

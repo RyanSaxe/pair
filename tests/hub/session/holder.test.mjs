@@ -119,7 +119,7 @@ test("a start that takes over an open round names the submission the round answe
   assert.equal(took.code, 200);
   assert.equal(
     took.body.next,
-    `If you have not run pair guide in this conversation, run it first. This round answers the reviewer's feedback in submission ${feedback.id}, which the previous agent read. Run pair read --session-dir ${a.directory} --submission ${feedback.id} to read it. You still have to publish these pages: overview (started). When you begin any work a page will report, such as the code it describes or what it measures, and at least every five minutes while you or a subagent do that work, run pair progress --page ID --note "…". Publish each page with pair publish as soon as pair build has built it, with --start ID for the page you work on next while other pages are left.`,
+    `If you have not run pair guide in this conversation, run it first. This round answers the reviewer's feedback in submission ${feedback.id}, which the previous agent read. Run pair read --session-dir ${a.directory} --submission ${feedback.id} to read it. You still have to publish these pages: overview (started). When you begin any work a page will report, or hand a page to a subagent or another agent, and at least every five minutes until you publish it, run pair progress --session-dir ${a.directory} --page ID --note "…". Publish each page with pair publish as soon as pair build has built it; while other pages are left, pass --start ID for each page whose work starts next.`,
   );
 });
 
@@ -154,5 +154,90 @@ test("a start that takes over names no submission after a complete round, or for
   assert.equal(
     unread.body.next,
     `If you have not run pair guide in this conversation, run it first. Run pair read --session-dir ${a.directory} to see what your user sent.`,
+  );
+});
+
+test("a non-holder helper may report page progress, while a former holder is refused", async (t) => {
+  const h = await hub(t);
+  const [one, two, helper] = [
+    await h.inbox(),
+    await h.inbox(),
+    await h.inbox(),
+  ];
+  const a = await h.session({ box: one });
+  const { name, title } = planData();
+  const agreed = await buildPage(path.join(a.directory, "source.json"), {
+    name,
+    round: "1",
+    title,
+    page: { id: "agreed", title: "Agreed so far", task, agreements: [] },
+  });
+  const opened = await a.action("publish", {
+    html: agreed,
+    pages: [
+      { id: "alpha", title: "Alpha" },
+      { id: "beta", title: "Beta" },
+      { id: "gamma", title: "Gamma" },
+    ],
+    start: ["alpha"],
+  });
+  assert.equal(opened.code, 200, opened.body.error);
+  const holderBefore = (await a.status()).body.holder;
+
+  // A spawned agent or subagent with another identity can start and note a page
+  // via progress, without taking over, changing holder.commandAt, or receiving
+  // the holder's next step.
+  const started = await a.action("progress", {
+    agent: helper.agent,
+    wake: helper.target,
+    start: ["beta"],
+    note: "Inspecting beta module in spawned helper",
+  });
+  assert.equal(started.code, 200, started.body.error);
+  assert.equal(started.body.next, undefined);
+  const statusAfterHelper = (await a.status()).body;
+  assert.deepEqual(statusAfterHelper.holder, holderBefore);
+  const beta = statusAfterHelper.openRound.pages.find((p) => p.id === "beta");
+  assert.equal(beta.state, "active");
+  assert.equal(beta.note.text, "Inspecting beta module in spawned helper");
+  const gamma = statusAfterHelper.openRound.pages.find((p) => p.id === "gamma");
+  assert.equal(gamma.state, "queued");
+
+  // A helper can also post a page note via ack with page, and an unwakeable
+  // helper with no agent identity can report page progress too.
+  const updated = await a.action("ack", {
+    agent: undefined,
+    page: "beta",
+    note: "Drafting beta page source",
+  });
+  assert.equal(updated.code, 200, updated.body.error);
+  assert.equal(updated.body.next, undefined);
+  assert.equal(
+    (await a.status()).body.openRound.pages.find((p) => p.id === "beta").note
+      .text,
+    "Drafting beta page source",
+  );
+
+  // Round-level ack without a page remains holder-only.
+  assert.equal(
+    (await a.action("ack", { agent: helper.agent, note: "Round note" })).code,
+    409,
+  );
+
+  // A former holder that lost takeover is still refused on page progress.
+  assert.equal(
+    (await h.register(a.directory, two.target, { start: true })).code,
+    200,
+  );
+  const former = await a.action("progress", {
+    agent: one.agent,
+    start: ["gamma"],
+    note: "Stale holder note",
+  });
+  assert.equal(former.code, 409);
+  assert.match(former.body.error, /^Another agent took this session over at /);
+  assert.equal(
+    (await a.status()).body.openRound.pages.find((p) => p.id === "gamma").state,
+    "queued",
   );
 });

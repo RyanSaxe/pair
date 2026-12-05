@@ -196,7 +196,7 @@ const beforeClose = [
     name: "a round with a page not published",
     setup: (a) => a.publish(unfinished),
     stage: "working",
-    next: /still have to publish these pages: notes\. None of them has started/,
+    next: /still have to publish these pages: notes \(queued\)\. None of them has started/,
     step: async (a) =>
       a.action("publish", {
         html: await buildPage(path.join(a.directory, "source.json"), {

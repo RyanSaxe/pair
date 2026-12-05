@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { PROGRESS_NOTE_LIMIT } from "../hub/session/page-notes.mjs";
 import { adapters } from "../hub/wake.mjs";
 import { lifecycle } from "../shared/lifecycle.mjs";
 import { proposalState } from "../shared/proposal-state.mjs";
@@ -156,14 +157,21 @@ async function postAck(options) {
 function noteText(options) {
   if (options.note === undefined) return undefined;
   const note = options.note.trim();
-  if (!note || note.length > 80) {
+  if (!note || note.length > PROGRESS_NOTE_LIMIT) {
     throw usageError(
       "progress",
-      `--note takes text of 1 to 80 characters, and this note has ${note.length}.`,
+      `--note takes text of 1 to ${PROGRESS_NOTE_LIMIT} characters, and this note has ${note.length}.`,
     );
   }
   return note;
 }
+
+const allNoted = (result, pages, note) =>
+  pages.every(
+    (id) =>
+      result.status?.openRound?.pages?.find((item) => item.id === id)?.note
+        ?.text === note,
+  );
 
 export async function progress(options) {
   const pages = options.page;
@@ -174,7 +182,7 @@ export async function progress(options) {
       "pair progress requires --page ID or --note TEXT.",
     );
   }
-  const session = await openSession(options);
+  const session = await openSession(options, { anyAgent: Boolean(pages) });
   if (!pages) {
     const result = await session.request({ action: "ack", note });
     return {
@@ -183,10 +191,15 @@ export async function progress(options) {
       json: result,
     };
   }
-  // The hub's progress action refuses an unknown or published page before it
-  // changes anything, and ack then adds the note to each page.
-  let result = await session.request({ action: "progress", start: pages });
-  if (note !== undefined) {
+  // The hub's progress action validates every page and stores the note in one
+  // request. When an older hub ignores note on progress, fall back to one ack
+  // per page.
+  let result = await session.request({
+    action: "progress",
+    start: pages,
+    ...(note === undefined ? {} : { note }),
+  });
+  if (note !== undefined && !allNoted(result, pages, note)) {
     for (const page of pages) {
       result = await session.request({ action: "ack", note, page });
     }

@@ -20,7 +20,12 @@ import {
   timestamp,
 } from "../../shared/util.mjs";
 import { answersRound } from "./agent.mjs";
-import { requireStarted, startPages } from "./page-notes.mjs";
+import {
+  PROGRESS_NOTE_LIMIT,
+  requireStarted,
+  startPages,
+  validProgressNote,
+} from "./page-notes.mjs";
 import { nextOf } from "./submissions.mjs";
 
 function threadRecord(thread) {
@@ -105,9 +110,9 @@ function validateStartAndNote(start, note) {
     note === undefined ||
       (typeof note === "string" &&
         note.trim() &&
-        note.trim().length <= 80 &&
+        note.trim().length <= PROGRESS_NOTE_LIMIT &&
         start.length),
-    "--note on pair publish is text of at most 80 characters about the pages you name with --start.",
+    `--note on pair publish is text of at most ${PROGRESS_NOTE_LIMIT} characters about the pages you name with --start.`,
   );
 }
 
@@ -489,30 +494,46 @@ export function rounds(session) {
       },
     };
   }
-  async function pageProgress(data) {
-    // Between rounds, the stage is "working" only after the agent read the
-    // feedback on the last round, and then the next round's Agreed comes next.
-    const { current } = session.state;
-    if (current && !session.state.openRound && session.stage() !== "working") {
-      requireValue(
-        false,
-        `Every page of round ${current.round} is published, so the round has no page to start. ${await session.nextStep()}`,
-        409,
-      );
-    }
+  function validatePageProgress(data) {
     requireValue(
       session.state.openRound && session.stage() === "working",
       "Publish Agreed first",
       409,
     );
-    const set = structuredClone(session.state.openRound);
+    requireValue(
+      validProgressNote(data.note),
+      `A progress note is text of at most ${PROGRESS_NOTE_LIMIT} characters`,
+    );
     requireValue(
       Array.isArray(data.start) && data.start.length > 0,
       "Name each page you start with --page ID. pair publish marks a page finished, so you never need to.",
     );
-    startPages(set, data.start);
-    set.generation++;
-    return commitPageRound(set);
+  }
+  async function pageProgress(data, { holder = true } = {}) {
+    // Between rounds, the stage is "working" only after the agent read the
+    // feedback on the last round, and then the next round's Agreed comes next.
+    const { current } = session.state;
+    if (current && !session.state.openRound && session.stage() !== "working") {
+      const next = holder ? ` ${await session.nextStep()}` : "";
+      requireValue(
+        false,
+        `Every page of round ${current.round} is published, so the round has no page to start.${next}`,
+        409,
+      );
+    }
+    validatePageProgress(data);
+    const set = structuredClone(session.state.openRound);
+    if (startPages(set, data.start, data.note?.trim())) set.generation++;
+    await transition({
+      openRound: set,
+      roundPages: { ...session.state.roundPages, [set.round]: set },
+      pageSetGeneration: set.generation,
+      report: { ...session.state.report, at: timestamp() },
+    });
+    return {
+      status: view(),
+      ...(holder ? { next: await session.nextStep() } : {}),
+    };
   }
   // The search window's frame for a published round, without the round's pages.
   function renderForPreview(round) {
