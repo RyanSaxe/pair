@@ -101,7 +101,7 @@ export const commands = {
     purpose:
       "Report that you started a page, or post a note on a page or the round",
     about:
-      "Report that you started a page, or post a note about a page or the round, so the reviewer can follow what you are doing. With --page, any agent may run it, including a subagent or a spawned agent. The output starts with the next step only for the session's holder.",
+      "Report that you started a page, or post a note about a page or the round, so the reviewer can follow what you are doing. With --page, any agent except a former holder may run it, including a subagent or a spawned agent. The output starts with the next step only for the session's holder.",
     flags: {
       "session-dir": sessionDir,
       page: {
