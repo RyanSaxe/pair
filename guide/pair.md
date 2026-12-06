@@ -85,9 +85,12 @@ so choose the pages from what you already know. Give each topic its own page,
 and name each one for what it will cover, such as "Retry policy", rather than
 for what you expect to find.
 
-Until you publish the round's last page, keep the reviewer posted with
-`pair progress --note "…"` whenever you start something, and at least every five
-minutes. Add `--page ID` when the note is about one page.
+Before you publish Agreed, run `pair progress --session-dir PATH --note "…"`
+when you start working on the round, and at least every five minutes. Once you
+publish Agreed, add `--page ID` (repeating `--page ID` when one step covers
+several pages) as soon as you start a page or hand it to a subagent or a spawned
+agent, and at least every five minutes until you publish it. Keep each note to
+at most 160 characters, and leave pages you have not begun unstarted.
 
 Publish each page as soon as it is finished and you have checked it against
 `pair guide writing.md`, so the reviewer can read it while you work on the next
@@ -202,9 +205,11 @@ each one as soon as you know what it will do.
 
 Brief each subagent with what to do, where to start, what earlier rounds found,
 how long it should take, the session directory, and where to put its findings,
-with sources. For work on a page, include the page's ID and
-`pair progress --page ID --note "…"`, so it reports its own progress. For work
-that is a proposal, also give the subagent its command
+with sources. When you hand a page to a subagent or a spawned agent, run
+`pair progress --session-dir PATH --page ID --note "…"` yourself right away so
+the page is marked started immediately, and include the same command in its
+brief so it posts updates as it works. For work that is a proposal, also give
+the subagent its command
 `pair propose --session-dir PATH --id ID --status-done "…"` and the parts, so it
 marks each part finished as it goes. Check every subagent's result before you
 publish anything from it.

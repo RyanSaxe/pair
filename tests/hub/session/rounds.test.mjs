@@ -85,7 +85,7 @@ test("Agreed and all page names become visible in one publication", async (t) =>
   assert.equal(unstarted.code, 409);
   assert.equal(
     unstarted.body.error,
-    "None of the pages left in round 1 has started: overview, detail. Run the same pair publish again with --start ID for the page you work on next.",
+    "None of the pages left in round 1 has started: overview, detail. Run the same pair publish again with --start ID for each page whose work starts now (repeat --start for pages you start in parallel).",
   );
   assert.equal((await status()).current, null);
   assert.deepEqual(await fs.readdir(path.join(a.directory, "pages", "1")), []);
@@ -102,7 +102,7 @@ test("Agreed and all page names become visible in one publication", async (t) =>
   assert.equal(result.body.page.id, "agreed");
   assert(
     result.body.next.endsWith(
-      'Then: You still have to publish these pages: overview, detail (started). When you begin any work a page will report, such as the code it describes or what it measures, and at least every five minutes while you or a subagent do that work, run pair progress --page ID --note "…". Publish each page with pair publish as soon as pair build has built it, with --start ID for the page you work on next while other pages are left.',
+      `Then: You still have to publish these pages: overview (queued), detail (started). Run pair progress --session-dir ${a.directory} --page ID --note "…" when you start a queued page or hand it to a subagent or a spawned agent, and at least every five minutes until you publish it; leave pages you have not begun queued. Publish each page with pair publish as soon as pair build has built it, repeating --start ID for each page whose work starts next.`,
     ),
     result.body.next,
   );
@@ -484,7 +484,7 @@ test("the ack action says the agent has a submission without reading it, and car
   // the next publish.
   assert.deepEqual(ack.body.status.acknowledged, []);
   assert.equal((await a.publish(planData("2"))).code, 409);
-  for (const note of ["x".repeat(81), 3]) {
+  for (const note of ["x".repeat(161), 3]) {
     assert.equal((await a.action("ack", { note })).code, 400);
   }
   const read = await a.action("read");

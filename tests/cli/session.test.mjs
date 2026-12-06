@@ -828,6 +828,32 @@ test("pair progress notes the round before Agreed, and each page it names", asyn
     assert.equal(noted[id].note.text, "Writing");
   }
   assert.equal(noted.later.state, "queued");
-  await progress("--page", "later");
-  assert.equal((await pages()).later.state, "active");
+  // A helper agent (or unwakeable subagent) can report progress on a page it
+  // works on, including notes over 80 characters up to 160, and receives no
+  // holder next step.
+  const helperDir = path.join(h.home, "helper");
+  await fs.mkdir(helperDir);
+  const helper = await pairCli(helperDir, {
+    XDG_STATE_HOME: h.home,
+    PAIR_HUB_PORT: "0",
+    CLAUDE_CODE_MESSAGING_SOCKET: "",
+  });
+  const longNote =
+    "Spawned helper is running the browser verification suite for the later page and checking both themes";
+  const helperOut = await helper.run(
+    "progress",
+    ...dir,
+    "--page",
+    "later",
+    "--note",
+    longNote,
+  );
+  assert.equal(helperOut, `Noted on later: ${longNote}\n`);
+  const afterHelper = await pages();
+  assert.equal(afterHelper.later.state, "active");
+  assert.equal(afterHelper.later.note.text, longNote);
+  await assert.rejects(
+    progress("--page", "later", "--note", "x".repeat(161)),
+    /1 to 160 characters/,
+  );
 });

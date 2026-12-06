@@ -88,7 +88,7 @@ the docs.
 | alignment      | A decision the reviewer settled. Agreed lists each one under Alignments, from the `agreements` list in Agreed's source.                                                                          |
 | option         | One of the different ways to do the work that a decision puts to the reviewer.                                                                                                                   |
 | frame          | The browser page that shows a round and sends feedback. Its code is in `src/frame/`.                                                                                                             |
-| holder         | The agent that last ran `pair start` on a session. The hub wakes only the holder, and other agents can run only `pair status`, `pair propose` and `pair start`, which takes the session over.    |
+| holder         | The agent that last ran `pair start` on a session. The hub wakes only the holder, and other agents can run only `pair status`, `pair propose`, `pair progress --page` and `pair start`, which takes the session over. |
 | reviewer       | The person who reads a round's pages in the browser and sends feedback.                                                                                                                          |
 | proposal       | A card for one piece of work, which an agent records with `pair propose` and the reviewer starts, declines or comments on from Work.                                                             |
 | Work           | The frame's page that lists every proposal of the session, in the tabs Running, Proposed and Done.                                                                                               |

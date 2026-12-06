@@ -101,17 +101,17 @@ export const commands = {
     purpose:
       "Report that you started a page, or post a note on a page or the round",
     about:
-      "Report that you started a page, or post a note about a page or the round, so the reviewer can follow what you are doing.",
+      "Report that you started a page, or post a note about a page or the round, so the reviewer can follow what you are doing. With --page, any agent except a former holder may run it, including a subagent or a spawned agent. The output starts with the next step only for the session's holder.",
     flags: {
       "session-dir": sessionDir,
       page: {
         value: "ID",
         repeats: true,
-        text: "A page of the open round, which pair progress marks as started. Give --page once for each page you work on at the same time.",
+        text: "A page of the open round, which pair progress marks as started. Give --page once for each page you, a subagent or a spawned agent work on at the same time.",
       },
       note: {
         value: "TEXT",
-        text: "What you are doing, in at most 80 characters. With --page, the note is about those pages, and without it, about the round.",
+        text: "What you are doing, in at most 160 characters. With --page, the note is about those pages, and without it, about the round.",
       },
       json,
     },
@@ -137,11 +137,11 @@ export const commands = {
       start: {
         value: "ID",
         repeats: true,
-        text: "A page of the round that you work on next, which pair publish marks as started. While pages are left and none has started, pair publish needs it.",
+        text: "A page of the round whose work starts now, which pair publish marks as started. Repeat --start for pages you, a subagent or a spawned agent start in parallel. While pages are left and none has started, pair publish needs it.",
       },
       note: {
         value: "TEXT",
-        text: "What you are doing on the pages you name with --start, in at most 80 characters.",
+        text: "What you are doing on the pages you name with --start, in at most 160 characters.",
       },
       source: {
         value: "DIR",
