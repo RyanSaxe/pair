@@ -5,6 +5,6 @@ page list first, then write each page.
 - Run `pair guide agreements.md` for how to write Agreed, and
   `pair guide pages.md` for the work directory, `pages.json` and the fields of a
   page source.
-- Run `pair progress --note "…"` whenever you start something, including Agreed,
-  and at least every five minutes, so the reviewer can see what you are doing
-  before any page exists.
+- Run `pair progress --session-dir PATH --note "…"` (at most 160 characters)
+  whenever you start something, including Agreed, and at least every five
+  minutes, so the reviewer can see what you are doing before any page exists.
