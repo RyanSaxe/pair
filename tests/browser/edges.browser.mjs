@@ -337,7 +337,8 @@ main::-webkit-scrollbar-thumb, .sidebar::-webkit-scrollbar-thumb { background: g
     const away = 100;
     const grabs = (x, y) =>
       page.evaluate(
-        ([x, y]) => document.elementFromPoint(x, y)?.closest(".grip") !== null,
+        ([px, py]) =>
+          document.elementFromPoint(px, py)?.closest(".grip") !== null,
         [x, y],
       );
     const app = await box(page, "#app");
@@ -484,12 +485,13 @@ test("the search window's frame and a preview have no grips, and a read-only rou
       undefined,
       { timeout: 5000 },
     );
-    for (const side of ["left", "right", "side"])
+    for (const side of ["left", "right", "side"]) {
       assert.equal(
         await page.locator(`.grip.${side}`).isVisible(),
         false,
         `${address} ${side}`,
       );
+    }
   }
   await page.goto(url("r/1#blocks"));
   await page.locator('#page-content[data-page-id="blocks"]').waitFor();

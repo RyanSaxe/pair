@@ -1,5 +1,5 @@
 import { base, editable } from "#frame/app/view.mjs";
-import { acknowledgeReply } from "#frame/sync/center.mjs";
+import { acknowledgeReply } from "#frame/sync/center-state.mjs";
 
 /* The hub sends no wake event for a thumbs up. The frame leaves a reply
    that has a thumbs up out of the bell's list. */
@@ -27,8 +27,13 @@ export function ackButton(thread, index) {
   button.setAttribute("aria-label", "Thumbs up");
   button.innerHTML = icon;
   button.disabled = !editable;
-  button.onclick = () =>
-    void toggle(button, thread.id, index, !isPressed(button));
+  button.addEventListener("click", () => {
+    void toggle(button, {
+      threadId: thread.id,
+      index,
+      on: !isPressed(button),
+    });
+  });
   show(button, pressed(thread, index));
   return button;
 }
@@ -38,12 +43,13 @@ export function syncAcks(card, thread) {
   for (const button of card.querySelectorAll(".thread-ack")) {
     const index = Number(button.dataset.index);
     const key = `${thread.id}/${index}`;
-    if (wanted.get(key) === Boolean(thread.messages[index]?.acknowledgedAt))
+    if (wanted.get(key) === Boolean(thread.messages[index]?.acknowledgedAt)) {
       wanted.delete(key);
+    }
     show(button, pressed(thread, index));
   }
 }
-async function toggle(button, threadId, index, on) {
+async function toggle(button, { threadId, index, on }) {
   const key = `${threadId}/${index}`;
   wanted.set(key, on);
   show(button, on);

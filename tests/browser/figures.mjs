@@ -32,12 +32,13 @@ async function reveal(page, source) {
       }
     );
   });
-  if (tab)
+  if (tab) {
     await page
       .locator(
         `#page-content .visual-decision[data-choice="${tab.choice}"] [data-vd-tab="${tab.value}"]`,
       )
       .click();
+  }
   const box = (await source.getAttribute("data-diff-input")) !== null;
   await (box ? source.locator("xpath=..") : source).scrollIntoViewIfNeeded();
 }
@@ -82,14 +83,16 @@ for (const colorScheme of ["light", "dark"]) {
         // .renderer-error.
         const result = await page
           .waitForFunction(
-            ([source, drawn]) => {
-              const box = source.closest(".change-review") || source;
-              const error = source.matches("[data-diff-input]")
+            ([sourceElement, drawnSelector]) => {
+              const box =
+                sourceElement.closest(".change-review") || sourceElement;
+              const error = sourceElement.matches("[data-diff-input]")
                 ? box.querySelector("[data-diff-error]")
-                : source.nextElementSibling?.matches(".renderer-error") &&
-                  source.nextElementSibling;
+                : sourceElement.nextElementSibling?.matches(
+                    ".renderer-error",
+                  ) && sourceElement.nextElementSibling;
               if (error && !error.hidden) return `error: ${error.textContent}`;
-              return Boolean(box.querySelector(drawn)) && "rendered";
+              return Boolean(box.querySelector(drawnSelector)) && "rendered";
             },
             [await source.elementHandle(), drawn],
             { timeout: 30_000 },
@@ -214,13 +217,31 @@ test("a complex diagram opens at readable size and scrolls within its modal on d
   }
 });
 
+const prose = (end) =>
+  `The client retries a failed charge with a delay between attempts, logs each attempt with its request ID, and ${end}.`.repeat(
+    4,
+  );
+
+function readDiffRowMetrics(box) {
+  const sides = [];
+  for (const side of ["deletions", "additions"]) {
+    const children = [
+      ...box.shadowRoot.querySelector(`code[data-${side}] [data-content]`)
+        .children,
+    ];
+    sides.push(
+      children.map((row) => {
+        const { top, height } = row.getBoundingClientRect();
+        return { top, height };
+      }),
+    );
+  }
+  return sides;
+}
+
 // The frame loads the diff library from esm.sh, so this test is in the figures
 // suite, which CI runs in its own job.
 test("a diff wraps long lines from Wrap or data-wrap, remembers the reviewer's choice over data-wrap, and keeps split rows level", async (t) => {
-  const prose = (end) =>
-    `The client retries a failed charge with a delay between attempts, logs each attempt with its request ID, and ${end}.`.repeat(
-      4,
-    );
   const [before, after] = [prose("gives up"), prose("returns the last error")];
   const input = {
     before: `# Retry\n\n${before}\n`,
@@ -286,17 +307,9 @@ test("a diff wraps long lines from Wrap or data-wrap, remembers the reviewer's c
     .locator("#scroll diffs-container")
     .locator("pre[data-diff-type=split]")
     .waitFor();
-  const rows = await page.locator("#scroll diffs-container").evaluate((box) =>
-    ["deletions", "additions"].map((side) =>
-      [
-        ...box.shadowRoot.querySelector(`code[data-${side}] [data-content]`)
-          .children,
-      ].map((row) => {
-        const { top, height } = row.getBoundingClientRect();
-        return { top, height };
-      }),
-    ),
-  );
+  const rows = await page
+    .locator("#scroll diffs-container")
+    .evaluate(readDiffRowMetrics);
   assert.ok(
     rows[0].some(({ height }) => height > 22),
     "no row wrapped onto a second line",

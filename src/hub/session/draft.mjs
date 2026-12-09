@@ -51,13 +51,14 @@ export function applyChanges(draft, changes) {
    initializeChecklists() rebuilds a checklist with the current round, and a
    draft saved by an older frame has another ID as a checklist's target, so
    applySubmission compares items without their target and round. */
-const content = ({ target, round, ...rest }) => rest;
+const content = ({ target: _target, round: _round, ...rest }) => rest;
 export function applySubmission(draft, payload) {
   const removed = {};
   for (const [key, sent] of sentItems(payload)) {
     const value = draft.items[key]?.value ?? null;
-    if (value === null || isDeepStrictEqual(content(value), content(sent)))
+    if (value === null || isDeepStrictEqual(content(value), content(sent))) {
       removed[key] = null;
+    }
   }
   return applyChanges(draft, removed);
 }
@@ -75,8 +76,9 @@ export async function draftStore(session) {
       typeof saved.id === "string" &&
       Number.isInteger(saved.revision) &&
       record(saved.items)
-    )
+    ) {
       draft = saved;
+    }
   } catch {
     /* The empty draft above stands. */
   }

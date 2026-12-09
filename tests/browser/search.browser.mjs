@@ -247,8 +247,9 @@ test("an answer to an older search never replaces a newer one", async (t) => {
   answer();
   await late;
   // An answer that arrived is drawn, if at all, by the next frames.
-  for (const _ of [1, 2])
+  for (const _ of [1, 2]) {
     await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
   assert.match(
     await page.locator(".search-snippet").first().textContent(),
     /lemur/,
@@ -305,7 +306,17 @@ test("the filters, the count and a long query's message fit the results at the n
   }
 });
 
-for (const engine of ["chrome", "webkit"])
+const blockText = () =>
+  [
+    ...document
+      .querySelector(".search-frame.is-shown")
+      .contentDocument.querySelectorAll("#page-content > *"),
+  ]
+    .filter((element) => getComputedStyle(element).display !== "none")
+    .map((element) => element.textContent)
+    .join(" ");
+
+for (const engine of ["chrome", "webkit"]) {
   test(`on a phone in ${engine}, the best result shows under the results, and the next is one tap`, async (t) => {
     const { page } = await searchPage(t, {
       engine,
@@ -345,15 +356,6 @@ for (const engine of ["chrome", "webkit"])
     assert.equal(await preview.isVisible(), true);
 
     // The next result is one tap, with the results still above.
-    const blockText = () =>
-      [
-        ...document
-          .querySelector(".search-frame.is-shown")
-          .contentDocument.querySelectorAll("#page-content > *"),
-      ]
-        .filter((element) => getComputedStyle(element).display !== "none")
-        .map((element) => element.textContent)
-        .join(" ");
     await page.locator(".search-frame.is-shown").waitFor();
     const first = await page.evaluate(blockText);
     await page.locator(".search-row").nth(1).tap();
@@ -363,6 +365,7 @@ for (const engine of ["chrome", "webkit"])
     await page.locator(".search-close").tap();
     assert.equal(await page.locator("#search-dialog[open]").count(), 0);
   });
+}
 
 test("round numbers show for one session, and a label stays short however much is chosen", async (t) => {
   const { h, page } = await searchPage(t, {
@@ -395,8 +398,7 @@ test("round numbers show for one session, and a label stays short however much i
       .locator(".search-menu-button span")
       .evaluateAll(
         (labels) =>
-          labels.filter((label) => label.scrollWidth > label.clientWidth)
-            .length,
+          labels.filter((item) => item.scrollWidth > item.clientWidth).length,
       );
   assert.equal(await trimmed(), 0);
   // The sessions list loads as search opens.

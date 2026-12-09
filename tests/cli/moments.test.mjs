@@ -6,14 +6,15 @@ import { buildPage } from "../../src/cli/build.mjs";
 import { guideText } from "../../src/shared/guide.mjs";
 import { hub, pairCli, root, task } from "../support/hub.mjs";
 
-// printed maps each moment's name to its text as guideText returns it, which is
+// momentTexts maps each moment's name to its text as guideText returns it, which is
 // the text a command prints.
-const printed = new Map();
-for (const file of await fs.readdir(path.join(root, "guide/moments")))
-  printed.set(
+const momentTexts = new Map();
+for (const file of await fs.readdir(path.join(root, "guide/moments"))) {
+  momentTexts.set(
     path.basename(file, ".md"),
     (await guideText(`moments/${file}`)).trim(),
   );
+}
 
 // holder runs the CLI as the holder of a session on an in-process hub. Its
 // publish builds a page and runs pair publish, as an agent does.
@@ -42,11 +43,12 @@ async function holder(t) {
     });
     await fs.writeFile(file, html);
     const list = path.join(home, `pages-${count}.json`);
-    if (pages)
+    if (pages) {
       await fs.writeFile(
         list,
         JSON.stringify({ pages: pages.map((id) => ({ id, title: id })) }),
       );
+    }
     return cli.run(
       "publish",
       ...dir,
@@ -62,8 +64,14 @@ async function holder(t) {
     cli.run(
       "propose",
       ...dir,
-      ...["--id", id, "--title", id, "--delivers", "A fix."],
-      ...["--recommend", "here"],
+      "--id",
+      id,
+      "--title",
+      id,
+      "--delivers",
+      "A fix.",
+      "--recommend",
+      "here",
     );
   async function reviewer(id, action, body = {}) {
     const sent = await session.request(
@@ -79,7 +87,7 @@ async function holder(t) {
   return {
     cli,
     session,
-    printed,
+    printed: momentTexts,
     publish,
     read,
     submit,
@@ -92,11 +100,14 @@ async function holder(t) {
 // moment and of no other moment.
 function printsMoment(output, names, printed) {
   const named = [names].flat();
-  for (const name of named)
+  for (const name of named) {
     assert.ok(output.includes(printed.get(name)), `${name} in:\n${output}`);
-  for (const [other, text] of printed)
-    if (!named.includes(other))
+  }
+  for (const [other, text] of printed) {
+    if (!named.includes(other)) {
       assert.ok(!output.includes(text), `${other} in:\n${output}`);
+    }
+  }
 }
 
 test("each command prints the moment it is run at", async (t) => {
@@ -159,19 +170,22 @@ test("each command prints the moment it is run at", async (t) => {
       async () => {
         await propose(`asked-${where}`);
         return cli.run(
-          ...["propose", "--session-dir", session.directory],
-          ...["--id", `asked-${where}`, "--start", where],
-          ...["--quote", "Do this too."],
+          "propose",
+          "--session-dir",
+          session.directory,
+          "--id",
+          `asked-${where}`,
+          "--start",
+          where,
+          "--quote",
+          "Do this too.",
         );
       },
     ]),
     [
       ["start", "start-from"],
       () =>
-        cli.run(
-          "start",
-          ...["--from", session.directory, "--proposal", "apart"],
-        ),
+        cli.run("start", "--from", session.directory, "--proposal", "apart"),
     ],
     [
       "read-closed",

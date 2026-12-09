@@ -53,7 +53,7 @@ function updates(items, directory) {
     .join(", and ");
 }
 
-export function quietStep(items, now, ms, directory) {
+export function quietStep(items, { now, ms, directory }) {
   const since = {
     page: "last note",
     proposal: "parts last changed",
@@ -72,20 +72,27 @@ export function finishedStep(proposals, directory) {
   const ids = proposals
     .filter((card) => proposalState(card) === "running" && !partsLeft(card))
     .map((card) => card.id);
-  if (ids.length === 1)
+  if (ids.length === 1) {
     return `Proposal ${ids[0]} has no part left. After you publish the page that shows its work, run pair propose --session-dir ${directory} --id ${ids[0]} --done.`;
-  if (ids.length)
+  }
+  if (ids.length) {
     return `Proposals ${ids.slice(0, -1).join(", ")} and ${ids.at(-1)} have no part left. After you publish the page that shows each one's work, run pair propose --session-dir ${directory} --id ID --done for it.`;
+  }
   return null;
 }
 
-export function quietWake(items, ms, directory) {
+export function quietWake(items, { ms, directory, queued = [] }) {
   const named = items.map((item) => `${item.kind} ${item.id}`).join(", ");
   const cards = items.some((item) => item.kind === "proposal")
     ? " Leave a card that waits for the reviewer as it is."
     : "";
-  return `pair: no pair command has run in session ${directory} for ${count(minutes(ms), "minute")}, and these have had no update in that time: ${named}. Between your current steps, ${updates(items, directory)}, then go on with your work.${cards}`;
+  const waiting = queued.length
+    ? ` Still queued: ${queued.join(", ")}. If you, a subagent or a spawned agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`
+    : "";
+  return `pair: no pair command has run in session ${directory} for ${count(minutes(ms), "minute")}, and these have had no update in that time: ${named}. Between your current steps, ${updates(items, directory)}, then go on with your work.${waiting}${cards}`;
 }
+
+const quietKey = (item) => `${item.kind} ${item.id} ${item.at}`;
 
 export function quiet(session) {
   const { directory, config } = session;
@@ -99,39 +106,43 @@ export function quiet(session) {
   const loadedAt = Date.now();
   const idleSince = () =>
     Math.max(loadedAt, Date.parse(session.state.holder?.commandAt) || 0);
-  const key = (item) => `${item.kind} ${item.id} ${item.at}`;
   const items = (now) =>
-    !accepts(session.state, "wake")
-      ? []
-      : quietItems(
+    accepts(session.state, "wake")
+      ? quietItems(
           {
             openRound: session.state.openRound,
             proposals: session.proposalItems(),
           },
           now,
           config.quietMs,
-        );
+        )
+      : [];
   const finishedLine = () =>
     accepts(session.state, "wake")
       ? finishedStep(session.proposalItems(), directory)
       : null;
   function quietLine(now = Date.now()) {
-    const quiet = items(now);
-    return quiet.length
-      ? quietStep(quiet, now, config.quietMs, directory)
+    const due = items(now);
+    return due.length
+      ? quietStep(due, { now, ms: config.quietMs, directory })
       : null;
   }
   // The hub's timer calls wakeIfQuiet. It sends no second wake for a page
   // or card that was in an earlier wake and has had no update since, and a
   // wake for newly quiet work names all the quiet work.
   async function wakeIfQuiet(now = Date.now()) {
-    const quiet = items(now);
-    woken = new Set(quiet.map(key).filter((item) => woken.has(item)));
+    const due = items(now);
+    woken = new Set(due.map(quietKey).filter((item) => woken.has(item)));
     if (!session.wake || !session.state.holder) return;
     if (now - idleSince() <= config.quietMs) return;
-    if (quiet.every((item) => woken.has(key(item)))) return;
-    for (const item of quiet) woken.add(key(item));
-    await session.sendWake(quietWake(quiet, config.quietMs, directory));
+    if (due.every((item) => woken.has(quietKey(item)))) return;
+    for (const item of due) woken.add(quietKey(item));
+    const queued = (session.state.openRound?.pages || [])
+      .filter((slot) => slot.state === "queued")
+      .map((slot) => slot.id);
+    await session.sendWake(
+      quietWake(due, { ms: config.quietMs, directory, queued }),
+    );
   }
   return { finishedLine, quietLine, wakeIfQuiet };
 }

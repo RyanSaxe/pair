@@ -232,15 +232,15 @@ test("a phone's sidebar keeps the previous page's picture, when it closes for a 
 // strip shows and below the header when it doesn't.
 const pictureFitsColumn = (page) =>
   page.evaluate(() => {
-    const picture = [...document.body.children]
+    const snapshot = [...document.body.children]
       .find((element) => element.inert && element.style.position === "fixed")
       .getBoundingClientRect();
     const header = document.querySelector(".frame-header");
     const strip = document.getElementById("history-strip");
     const above = strip.hidden ? header : strip;
     return {
-      top: picture.top - above.getBoundingClientRect().bottom,
-      bottom: picture.bottom - innerHeight,
+      top: snapshot.top - above.getBoundingClientRect().bottom,
+      bottom: snapshot.bottom - innerHeight,
     };
   });
 const fits = { top: 0, bottom: 0 };
@@ -251,7 +251,7 @@ for (const [where, options] of Object.entries({
     isMobile: true,
     hasTouch: true,
   },
-}))
+})) {
   test(`on ${where}, a slow move between rounds changes the round strip when the page arrives, with the picture below the strip until it has faded`, async (t) => {
     const s = await setup(t, options);
     if (!s) return;
@@ -282,6 +282,7 @@ for (const [where, options] of Object.entries({
     await strip.waitFor({ state: "hidden" });
     assert.deepEqual(await pictureFitsColumn(s.page), fits);
   });
+}
 
 test("a second click during a move keeps one bar and never shows the page clicked past", async (t) => {
   const s = await setup(t);
@@ -290,8 +291,9 @@ test("a second click during a move keeps one bar and never shows the page clicke
     window.shown = [];
     const content = document.getElementById("page-content");
     new MutationObserver(() => {
-      if (!content.hasAttribute("data-drawing"))
+      if (!content.hasAttribute("data-drawing")) {
         window.shown.push(content.dataset.pageId);
+      }
     }).observe(content, { attributes: true });
   });
   await pageLink(s.page, "slow").click();

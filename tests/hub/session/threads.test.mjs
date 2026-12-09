@@ -132,7 +132,7 @@ for (const { name, field, value, malformed } of [
     value: "W",
     malformed: "  ",
   },
-])
+]) {
   test(`${name} in status and storage`, async (t) => {
     const { a, start, thread, settled } = await published(t);
     const started = await start({ quote: "selected code", [field]: value });
@@ -153,6 +153,7 @@ for (const { name, field, value, malformed } of [
     const refused = await start({ quote: "selected code", [field]: malformed });
     assert.equal(refused.code, 400);
   });
+}
 
 test("a repeated reply ID returns the saved thread without another message or wake", async (t) => {
   const { a, start, send, thread, settled } = await published(t);
@@ -413,8 +414,9 @@ test("a thumbs up on a reply is recorded without a wake, drops its bell line and
   for (const refused of [
     { message: 0, acknowledged: true },
     { message: 1, acknowledged: "yes" },
-  ])
+  ]) {
     assert.equal((await acknowledge(refused)).code, 400);
+  }
   const taken = await acknowledge({ message: 1, acknowledged: false });
   assert.equal(taken.code, 200, taken.body.error);
   assert.equal((await thread(id)).messages[1].acknowledgedAt, undefined);
@@ -477,6 +479,13 @@ test("a thread refuses an image the session does not have, and a closed session"
   assert.equal(a.inbox.wakes.length, 0);
 });
 
+const threadAgreement = (threadId) => ({
+  id: "errors",
+  title: "Per-item errors",
+  html: "<p>Keep successful results.</p>",
+  sourceRefs: [{ kind: "thread", threadId }],
+});
+
 test("Agreed cites a thread, and the publisher refuses one that does not exist", async (t) => {
   const { a, start, settled } = await published(t);
   const { id } = (await start({ quote: "A failed item", occurrence: 2 })).body
@@ -484,22 +493,19 @@ test("Agreed cites a thread, and the publisher refuses one that does not exist",
   await settled(id);
   assert.equal((await a.feedback(a.event())).code, 200);
   await a.action("read");
-  const entry = (threadId) => ({
-    id: "errors",
-    title: "Per-item errors",
-    html: "<p>Keep successful results.</p>",
-    sourceRefs: [{ kind: "thread", threadId }],
-  });
   const missing = await a.publish({
     ...planData("2"),
-    agreements: [entry("no-such-thread")],
+    agreements: [threadAgreement("no-such-thread")],
   });
   assert.equal(missing.code, 400);
   assert.equal(
     missing.body.error,
     "Agreed cites thread no-such-thread, which this session does not have. Cite a thread ID that pair read printed.",
   );
-  const cited = await a.publish({ ...planData("2"), agreements: [entry(id)] });
+  const cited = await a.publish({
+    ...planData("2"),
+    agreements: [threadAgreement(id)],
+  });
   assert.equal(cited.code, 200, cited.body.error);
   const snapshot = await a.servedRound("2");
   const [record] = readPlanData(snapshot).agreements[0].sourceRecords;

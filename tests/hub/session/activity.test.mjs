@@ -11,7 +11,9 @@ const listedEvents = async (origin, id) =>
     (item) => item.id === id,
   ).events;
 const described = (events) =>
-  events.map(({ id, at, words, question, ...rest }) => rest);
+  events.map(
+    ({ id: _id, at: _at, words: _words, question: _question, ...rest }) => rest,
+  );
 
 test("a session's start, a round that finishes and a reply each add one event, and a new hub keeps them", async (t) => {
   const h = await hub(t);
@@ -75,8 +77,9 @@ test("a session keeps its last 50 events", async (t) => {
     anchor: "Overview",
     text: "Why?",
   });
-  for (let index = 1; index <= 50; index++)
+  for (let index = 1; index <= 50; index++) {
     await a.action("reply", { note: thread, text: `Reply ${index}` });
+  }
   const events = await listedEvents(h.server.origin, a.id);
   assert.equal(events.length, 50);
   assert.deepEqual(

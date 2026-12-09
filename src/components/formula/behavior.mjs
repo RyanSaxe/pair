@@ -33,10 +33,10 @@ function termRow(term, index, show) {
     meaning.append(value);
   }
   row.append(symbol, meaning);
-  row.onpointerenter = () => show(row.dataset.term);
-  row.onfocus = () => show(row.dataset.term);
-  row.onpointerleave = () => show(null);
-  row.onblur = () => show(null);
+  row.addEventListener("pointerenter", () => show(row.dataset.term));
+  row.addEventListener("focus", () => show(row.dataset.term));
+  row.addEventListener("pointerleave", () => show(null));
+  row.addEventListener("blur", () => show(null));
   return row;
 }
 function nameTerms(element) {
@@ -64,10 +64,12 @@ function nameTerms(element) {
   const show = (term) => {
     if (term) formula.dataset.focus = term;
     else delete formula.dataset.focus;
-    for (const span of element.querySelectorAll(".term"))
+    for (const span of element.querySelectorAll(".term")) {
       span.dataset.on = String(!term || span.dataset.term === term);
-    for (const row of list.querySelectorAll(".formula-term"))
+    }
+    for (const row of list.querySelectorAll(".formula-term")) {
       row.dataset.active = String(Boolean(term) && row.dataset.term === term);
+    }
   };
   terms.forEach((term, index) => list.append(termRow(term, index, show)));
   formula.append(list);

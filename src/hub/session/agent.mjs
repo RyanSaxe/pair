@@ -5,14 +5,53 @@ import { proposalState } from "../../shared/proposal-state.mjs";
 import { idPattern } from "../../shared/records.mjs";
 import { atomic, read, requireValue, timestamp } from "../../shared/util.mjs";
 import { adapters, identify, wakeRunner } from "../wake.mjs";
+import { PROGRESS_NOTE_LIMIT, validProgressNote } from "./page-notes.mjs";
 import { nextOf } from "./submissions.mjs";
 
 // Only the reviewer's feedback answers a round. A Start leaves the round as
 // it was, wherever its work runs.
 export const answersRound = (event) => event.payload.intent !== "start";
 const sameAgent = (a, b) => a?.harness === b?.harness && a?.id === b?.id;
+const clock = (at) => new Date(at).toTimeString().slice(0, 5);
+
+function openRoundStep(openRound, directory) {
+  const slots = openRound.pages.filter((slot) => !slot.recordPath);
+  const left = slots.map((slot) =>
+    slot.state === "active" ? `${slot.id} (started)` : `${slot.id} (queued)`,
+  );
+  const progressCommand = `pair progress --session-dir ${directory} --page ID --note "…"`;
+  const hasActive = slots.some((slot) => slot.state === "active");
+  const hasQueued = slots.some((slot) => slot.state !== "active");
+  let progressLine = `Run ${progressCommand} at least every five minutes until you publish each page.`;
+  if (hasQueued && hasActive) {
+    progressLine = `Run ${progressCommand} when you start a queued page or hand it to a subagent or a spawned agent, and at least every five minutes until you publish it; leave pages you have not begun queued.`;
+  } else if (hasQueued) {
+    progressLine = `None of them has started, so run ${progressCommand} for each page whose work has begun, and at least every five minutes until you publish it.`;
+  }
+  return `You still have to publish these pages: ${left.join(", ")}. ${progressLine} Publish each page with pair publish as soon as pair build has built it, repeating --start ID for each page whose work starts next.`;
+}
+
+function approvedWorkStep(round, ids) {
+  const named =
+    ids.length === 1
+      ? `proposal ${ids[0]}`
+      : `proposals ${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
+  const its = ids.length === 1 ? "its" : "their";
+  return `You published round ${round}, and the reviewer has not sent feedback on it yet. If you have not told the reviewer in the chat what changed, tell them now. Then build ${named}, which the reviewer approved for this session, and end your turn when you have done what you can. Update ${its} status each time you finish a part. When the reviewer sends feedback, the hub wakes you, and you publish the pages about this work in the next round.`;
+}
+
+function buildHolderRecord({ held, caller, same, start, folder, at }) {
+  // folder is where the agent ran pair start, and Start agent starts a new
+  // agent there.
+  return {
+    ...(same ? held : { ...caller, at }),
+    commandAt: at,
+    ...(start && folder ? { folder } : {}),
+  };
+}
+
 export function agent(session) {
-  const { directory, config, transition, pending, view } = session;
+  const { directory, transition, pending, view } = session;
   const command = (name) => `pair ${name} --session-dir ${directory}`;
   const closed = "The reviewer closed this session. Stop working on it.";
   const handoff = `To take over pair session ${directory}, run ${command("start")} and follow what it prints.`;
@@ -48,40 +87,25 @@ export function agent(session) {
     if (isClosed(session.state)) return closed;
     const [event] = await pending();
     if (event) return `Run ${command("read")} to see what your user sent.`;
-    if (lifecycle(session.state) === "paused")
+    if (lifecycle(session.state) === "paused") {
       return `You paused this session. Tell the reviewer, and when they ask you to continue, run ${command("start")}.`;
-    if (!session.state.current)
-      return "Publish Agreed with round 1's page list, using pair publish, within a few minutes and before you research or write any other page.";
-    if (session.state.openRound) {
-      const slots = session.state.openRound.pages.filter(
-        (slot) => !slot.recordPath,
-      );
-      const left = slots.map((slot) =>
-        slot.state === "active" ? `${slot.id} (started)` : slot.id,
-      );
-      // pair publish leaves a page started while pages are left, and reopen
-      // marks every page not started.
-      const none = slots.some((slot) => slot.state === "active")
-        ? ""
-        : " None of them has started, so run pair progress --page ID for the page you work on next.";
-      return `You still have to publish these pages: ${left.join(", ")}.${none} When you begin any work a page will report, such as the code it describes or what it measures, and at least every five minutes while you or a subagent do that work, run pair progress --page ID --note "…". Publish each page with pair publish as soon as pair build has built it, with --start ID for the page you work on next while other pages are left.`;
     }
-    if (session.stage() === "working")
+    if (!session.state.current) {
+      return "Publish Agreed with round 1's page list, using pair publish, within a few minutes and before you research or write any other page.";
+    }
+    if (session.state.openRound) {
+      return openRoundStep(session.state.openRound, directory);
+    }
+    if (session.stage() === "working") {
       return "Edit Agreed's task and alignments to match this feedback. Then publish Agreed with the round's page list, using pair publish, within a few minutes and before you research or write any other page.";
+    }
     const { round } = session.state.current;
     // Work started here after the agent published this round's page list has
     // no page in the round, so the agent builds it now for the next round.
     const ids = startedHere()
       .filter((card) => card.started.round === round)
       .map((card) => card.id);
-    if (session.needsYou() && ids.length) {
-      const named =
-        ids.length === 1
-          ? `proposal ${ids[0]}`
-          : `proposals ${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
-      const its = ids.length === 1 ? "its" : "their";
-      return `You published round ${round}, and the reviewer has not sent feedback on it yet. If you have not told the reviewer in the chat what changed, tell them now. Then build ${named}, which the reviewer approved for this session, and end your turn when you have done what you can. Update ${its} status each time you finish a part. When the reviewer sends feedback, the hub wakes you, and you publish the pages about this work in the next round.`;
-    }
+    if (session.needsYou() && ids.length) return approvedWorkStep(round, ids);
     return `You published round ${round}. If you have not told the reviewer in the chat what changed, tell them, then end your turn. The hub wakes you when the reviewer sends feedback.`;
   }
   // publishPage prints browserLine with a session's first Agreed. A pair tab
@@ -102,10 +126,11 @@ export function agent(session) {
     } catch (error) {
       return { at: timestamp(), ok: false, reason: error.message };
     }
-    if (result.steerable !== undefined && session.state.holder)
+    if (result.steerable !== undefined && session.state.holder) {
       await transition({
         holder: { ...session.state.holder, steerable: result.steerable },
       });
+    }
     return {
       at: timestamp(),
       ok: true,
@@ -163,7 +188,7 @@ export function agent(session) {
   // wake, so no poll announces them. The seen lists drop the keys of a session
   // that is not listed, so markSeen runs right after the transition, before
   // the hub handles another request.
-  async function reopen(agent, holder) {
+  async function reopen(caller, holder) {
     await session.clearActivity();
     await transition({
       ...report(),
@@ -171,7 +196,7 @@ export function agent(session) {
       closedAt: null,
       holder,
       formerHolders: (session.state.formerHolders || []).filter(
-        (item) => !sameAgent(item, agent),
+        (item) => !sameAgent(item, caller),
       ),
     });
     const { sessionId } = session.state;
@@ -182,22 +207,21 @@ export function agent(session) {
     });
     await session.reopenLinked();
   }
-  // act runs this check for every command except pair status and pair
-  // propose, and hold runs it for pair start. The first command from an agent
-  // that lost the session fails with the time of the takeover, and
-  // requireHolder removes that agent from formerHolders, so the agent stops
-  // instead of publishing over its successor. After that, a command other
-  // than start from any agent but the holder fails with the message to take
-  // the session over with pair start if the reviewer asks.
-  async function requireHolder(agent, start = false) {
-    const clock = (at) => new Date(at).toTimeString().slice(0, 5);
+  const otherHolderMessage = () =>
+    `Another agent has run this session since ${clock(session.state.holder.at)}, so stop working on it. If the reviewer asks you to take it over, run ${command("start")}.`;
+  // A former holder lost the session to another agent. Its first command fails
+  // with the takeover time and marks the notice delivered. Keeping the entry
+  // ensures later page progress calls stay refused until the former holder
+  // explicitly takes the session back with pair start.
+  async function requireNotFormerHolder(caller, start = false) {
     const former = (session.state.formerHolders || []).find((item) =>
-      sameAgent(item, agent),
+      sameAgent(item, caller),
     );
-    if (former) {
+    if (!former) return;
+    if (!former.notified) {
       await transition({
-        formerHolders: session.state.formerHolders.filter(
-          (item) => item !== former,
+        formerHolders: session.state.formerHolders.map((item) =>
+          item === former ? { ...item, notified: true } : item,
         ),
       });
       requireValue(
@@ -206,16 +230,20 @@ export function agent(session) {
         409,
       );
     }
+    if (!start) requireValue(false, otherHolderMessage(), 409);
+  }
+  // act runs this check for holder-only commands, and hold runs it for pair
+  // start. After a former holder uses up its takeover notice, a second pair
+  // start takes the session back, while any other command stays refused.
+  async function requireHolder(caller, start = false) {
+    await requireNotFormerHolder(caller, start);
     if (
       !start &&
       session.state.holder &&
-      !sameAgent(session.state.holder, agent)
-    )
-      requireValue(
-        false,
-        `Another agent has run this session since ${clock(session.state.holder.at)}, so stop working on it. If the reviewer asks you to take it over, run ${command("start")}.`,
-        409,
-      );
+      !sameAgent(session.state.holder, caller)
+    ) {
+      requireValue(false, otherHolderMessage(), 409);
+    }
   }
   // act and hold record the time of each command from the holder, which
   // wakeState and the quiet check read. A closed session has no wake to
@@ -250,11 +278,12 @@ export function agent(session) {
   // here that is not done, so the agent keeps building that work in the round
   // the feedback begins.
   function eventRead(event) {
-    if (event.payload.intent !== "start")
+    if (event.payload.intent !== "start") {
       return {
         moment: ["read-feedback", choiceMoment(event.payload)].filter(Boolean),
         running: startedHere(),
       };
+    }
     return {
       moment: `read-start-${event.payload.where}`,
       proposal: session
@@ -265,7 +294,7 @@ export function agent(session) {
   const submissionBefore = (sequence = Infinity) =>
     session.events
       .filter((item) => item.sequence < sequence)
-      .sort((a, b) => b.sequence - a.sequence)[0];
+      .toSorted((a, b) => b.sequence - a.sequence)[0];
   async function readFeedback(data) {
     // With an id, readFeedback returns that submission again and changes
     // nothing, for an agent turn that resumes after an interruption.
@@ -287,15 +316,16 @@ export function agent(session) {
     }
     const [event] = await pending();
     const declined = await session.reportDeclined();
-    const closed = await session.reportClosed();
-    if (!event)
+    const closedCards = await session.reportClosed();
+    if (!event) {
       return {
         status: view(),
         ...readAnswer(null, submissionBefore()),
         declined,
-        closed,
+        closed: closedCards,
         next: await nextStep(),
       };
+    }
     const patch = {
       ...report(),
       ...receive(event),
@@ -309,7 +339,7 @@ export function agent(session) {
       status: view(),
       ...readAnswer(event, submissionBefore(event.sequence)),
       declined,
-      closed,
+      closed: closedCards,
       next: await startNext(where, proposal),
     };
   }
@@ -321,16 +351,16 @@ export function agent(session) {
       : nextStep();
   async function ack(data) {
     requireValue(
-      data.note === undefined ||
-        (typeof data.note === "string" && data.note.trim().length <= 80),
-      "A progress note is text of at most 80 characters",
+      validProgressNote(data.note, { allowEmpty: true }),
+      `A progress note is text of at most ${PROGRESS_NOTE_LIMIT} characters`,
     );
     requireValue(
       data.page === undefined || Boolean(data.note?.trim()),
       "A note on a page takes its text with --note",
     );
-    const [event] = await pending();
-    await transition(
+    const holder = sameAgent(session.state.holder, data.agent);
+    const [event] = holder ? await pending() : [];
+    const patch =
       data.page === undefined
         ? { ...report(data.note?.trim() || null), ...receive(event) }
         : {
@@ -339,12 +369,12 @@ export function agent(session) {
             // note under the card's title and its noteAt as they were.
             report: { ...session.state.report, at: timestamp() },
             ...receive(event),
-          },
-    );
+          };
+    await transition(patch);
     return {
       status: view(),
       received: event ? { id: event.id, intent: event.payload.intent } : null,
-      next: await nextStep(),
+      ...(holder ? { next: await nextStep() } : {}),
     };
   }
   async function pause(data) {
@@ -366,7 +396,10 @@ export function agent(session) {
     }),
     read: readFeedback,
     ack,
-    progress: (data) => session.pageProgress(data),
+    progress: (data) =>
+      session.pageProgress(data, {
+        holder: sameAgent(session.state.holder, data.agent),
+      }),
     pause,
     publish: (data) => session.publishPage(data),
     reply: (data) => session.reply(data),
@@ -410,8 +443,9 @@ export function agent(session) {
       !Object.hasOwn(adapters, target.harness) ||
       !sameAgent(identify(target), session.state.holder) ||
       isDeepStrictEqual(target, session.wake)
-    )
+    ) {
       return;
+    }
     await atomic(session.wakeFile, target);
     session.wake = target;
   }
@@ -422,87 +456,57 @@ export function agent(session) {
       409,
     );
     // status only reads, so any agent, or none, can run it, also on a closed
-    // session. Any agent can record a proposal, such as a subagent that finds
-    // work worth doing.
+    // session. Any agent can record a proposal, and any agent except a former
+    // holder can report page progress, so subagents and spawned agents can
+    // update the pages they work on.
+    const pageAction =
+      data.action === "progress" ||
+      (data.action === "ack" && data.page !== undefined);
     if (data.action !== "status") {
       requireValue(accepts(session.state, "change"), closed, 409);
-      if (data.action !== "propose") await requireHolder(data.agent);
+      if (pageAction) await requireNotFormerHolder(data.agent);
+      else if (data.action !== "propose") await requireHolder(data.agent);
     }
     await refreshTarget(wake);
     requireValue(Object.hasOwn(actions, data.action), "Unknown agent action");
     if (sameAgent(session.state.holder, data.agent)) await commandRan();
     return actions[data.action](data);
   }
-  // pair start makes its agent the holder, the one agent the hub wakes. Any
-  // other registration, such as a command that reattaches to a new hub,
-  // changes nothing when it comes from an agent other than the holder, and
-  // it leaves a paused session paused, because only pair start resumes one.
-  async function hold(target, options = {}) {
-    const start = options.start === true;
-    const { created } = options;
+  function buildHoldPatch({
+    target,
+    holder,
+    held,
+    caller,
+    same,
+    start,
+    options,
+    at,
+  }) {
     const title = typeof options.title === "string" && options.title.trim();
-    const agent = identify(target);
-    const held = session.state.holder;
-    const same = sameAgent(held, agent);
-    // act then runs or refuses the command. Without this return, a former
-    // holder's pair status would make requireHolder use up its takeover
-    // notice.
-    if (!start && held && !same) return {};
-    const at = timestamp();
-    // folder is where the agent ran pair start, and Start agent starts a new
-    // agent there.
-    const holder = {
-      ...(same ? held : { ...agent, at }),
-      commandAt: at,
-      ...(start && options.folder ? { folder: options.folder } : {}),
-    };
-    // The next step of a pair start that makes a paused or closed session live
-    // names every thread the agent has not answered, so heldSent records it
-    // as the wake of each thread whose wake the hub held.
-    const live = () => lifecycle(session.state) === "live";
-    const wasLive = live();
-    const reopening =
-      start && options.reopen === true && accepts(session.state, "reopen");
-    if (reopening) await reopen(agent, holder);
-    await requireHolder(agent, start);
-    await atomic(session.wakeFile, target);
-    session.wake = target;
     const patch = {
       wake: { harness: target.harness, last: session.state.wake?.last || null },
       holder,
       ...(start ? { paused: null } : {}),
       // title() returns this title until the first Agreed publishes, and
       // then returns Agreed's title.
-      ...(created && title ? { title } : {}),
+      ...(options.created && title ? { title } : {}),
     };
     // The frame shows takeover on the reviewer's progress card until submit
-    // clears it.
-    if (!same && held)
+    // clears it. Taking over removes the new holder from formerHolders.
+    if (!same && held) {
       Object.assign(patch, report(), {
-        takeover: { name: adapters[agent.harness].name, at },
+        takeover: { name: adapters[caller.harness].name, at },
         formerHolders: [
-          ...(session.state.formerHolders || []),
+          ...(session.state.formerHolders || []).filter(
+            (item) => !sameAgent(item, caller) && !sameAgent(item, held),
+          ),
           { harness: held.harness, id: held.id, until: at },
         ],
       });
-    await transition(patch);
-    if (!wasLive && live()) await session.heldSent();
-    if (start && !held && !session.state.current)
-      await session.addActivity({
-        kind: "session",
-        agent: adapters[target.harness].name,
-      });
-    if (start && created)
-      return {
-        moment: session.state.parent
-          ? ["start", session.plansFirst() ? "start-from-plan" : "start-from"]
-          : "start",
-        next: await nextStep(),
-      };
-    const next = start && (await nextStep());
-    if (!next) return {};
-    const moment = reopening ? { moment: "start-reopen" } : {};
-    if (same) return { next, ...moment };
+    }
+    return patch;
+  }
+  function takeoverNext(next) {
     // An agent that takes the session over may never have run pair guide,
     // and it has not read the feedback that the previous holder read. An open
     // round answers that feedback. With stage "working" and no open round, the
@@ -515,10 +519,85 @@ export function agent(session) {
     const feedback = answered
       ? ` ${answers} the reviewer's feedback in submission ${answered}, which the previous agent read. Run ${command("read")} --submission ${answered} to read it.`
       : "";
-    return {
-      next: `If you have not run pair guide in this conversation, run it first.${feedback} ${next}`,
-      ...moment,
-    };
+    return `If you have not run pair guide in this conversation, run it first.${feedback} ${next}`;
+  }
+  async function holdOutcome({ start, created, same, reopening }) {
+    if (!start) return {};
+    if (created) {
+      return {
+        moment: session.state.parent
+          ? ["start", session.plansFirst() ? "start-from-plan" : "start-from"]
+          : "start",
+        next: await nextStep(),
+      };
+    }
+    const next = await nextStep();
+    const moment = reopening ? { moment: "start-reopen" } : {};
+    if (same) return { next, ...moment };
+    return { next: takeoverNext(next), ...moment };
+  }
+  async function recordHoldActivity({ wasLive, start, held, target }) {
+    if (!wasLive && lifecycle(session.state) === "live") {
+      await session.heldSent();
+    }
+    if (start && !held && !session.state.current) {
+      await session.addActivity({
+        kind: "session",
+        agent: adapters[target.harness].name,
+      });
+    }
+  }
+  // pair start makes its agent the holder, the one agent the hub wakes. Any
+  // other registration, such as a command that reattaches to a new hub,
+  // changes nothing when it comes from an agent other than the holder, and
+  // it leaves a paused session paused, because only pair start resumes one.
+  async function hold(target, options = {}) {
+    const start = options.start === true;
+    const caller = identify(target);
+    const held = session.state.holder;
+    const same = sameAgent(held, caller);
+    // act then runs or refuses the command. Without this return, a former
+    // holder's pair status would make requireHolder use up its takeover
+    // notice.
+    if (!start && held && !same) return {};
+    const at = timestamp();
+    const holder = buildHolderRecord({
+      held,
+      caller,
+      same,
+      start,
+      folder: options.folder,
+      at,
+    });
+    // The next step of a pair start that makes a paused or closed session live
+    // names every thread the agent has not answered, so heldSent records it
+    // as the wake of each thread whose wake the hub held.
+    const wasLive = lifecycle(session.state) === "live";
+    const reopening =
+      start && options.reopen === true && accepts(session.state, "reopen");
+    if (reopening) await reopen(caller, holder);
+    await requireHolder(caller, start);
+    await atomic(session.wakeFile, target);
+    session.wake = target;
+    await transition(
+      buildHoldPatch({
+        target,
+        holder,
+        held,
+        caller,
+        same,
+        start,
+        options,
+        at,
+      }),
+    );
+    await recordHoldActivity({ wasLive, start, held, target });
+    return holdOutcome({
+      start,
+      created: options.created,
+      same,
+      reopening,
+    });
   }
   return {
     handoff,

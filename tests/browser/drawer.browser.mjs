@@ -56,12 +56,12 @@ async function openPage(t, url, options = {}) {
 
 async function select(page, words, id = "first") {
   await page.evaluate(
-    ([words, id]) => {
-      const node = document.getElementById(id).firstChild;
-      const at = node.data.indexOf(words);
+    ([targetWords, targetId]) => {
+      const node = document.getElementById(targetId).firstChild;
+      const at = node.data.indexOf(targetWords);
       const range = document.createRange();
       range.setStart(node, at);
-      range.setEnd(node, at + words.length);
+      range.setEnd(node, at + targetWords.length);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     },
@@ -84,16 +84,18 @@ const layout = (page) =>
     for (let node = walk.nextNode(); node; node = walk.nextNode()) {
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const box of range.getClientRects())
+      for (const box of range.getClientRects()) {
         out.push(`${Math.round(box.left)},${Math.round(box.top)}`);
+      }
     }
     return [out.join(";"), document.querySelector("main").scrollTop];
   });
 // The page has endless animations of its own, so these act on transitions only.
 const finish = (page) =>
   page.evaluate(() => {
-    for (const motion of document.getAnimations())
+    for (const motion of document.getAnimations()) {
       if (motion.transitionProperty) motion.finish();
+    }
   });
 // The drawer and the sheet rise 12px as they open.
 const settled = (page, id) =>
@@ -104,7 +106,8 @@ const settled = (page, id) =>
     );
 const opacity = (page, id) =>
   page.evaluate(
-    (id) => Number(getComputedStyle(document.getElementById(id)).opacity),
+    (targetId) =>
+      Number(getComputedStyle(document.getElementById(targetId)).opacity),
     id,
   );
 const openDialogs = (page) =>
@@ -124,14 +127,22 @@ const draftNotes = (page) =>
 // A drawer's box, its main button's box and the header's bottom.
 const boxes = (page, id, control) =>
   page.evaluate(
-    ([id, control]) => {
-      const box = (element) => element.getBoundingClientRect().toJSON();
-      return {
-        drawer: box(document.getElementById(id)),
-        control: control && box(document.querySelector(control)),
-        header: box(document.querySelector(".frame-header")),
-      };
-    },
+    ([drawerId, controlSelector]) => ({
+      drawer: document
+        .getElementById(drawerId)
+        .getBoundingClientRect()
+        .toJSON(),
+      control:
+        controlSelector &&
+        document
+          .querySelector(controlSelector)
+          .getBoundingClientRect()
+          .toJSON(),
+      header: document
+        .querySelector(".frame-header")
+        .getBoundingClientRect()
+        .toJSON(),
+    }),
     [id, control],
   );
 const selection = (page) =>
@@ -282,9 +293,11 @@ test("a long note, a long quote, three images, a long Send list and New work ite
   if (!page) return;
   const inView = (id, button) =>
     page.evaluate(
-      ([id, button]) => {
-        const drawer = document.getElementById(id).getBoundingClientRect();
-        const box = document.getElementById(button).getBoundingClientRect();
+      ([drawerId, buttonId]) => {
+        const drawer = document
+          .getElementById(drawerId)
+          .getBoundingClientRect();
+        const box = document.getElementById(buttonId).getBoundingClientRect();
         return box.bottom <= drawer.bottom && drawer.bottom <= innerHeight;
       },
       [id, button],
@@ -308,8 +321,9 @@ test("a long note, a long quote, three images, a long Send list and New work ite
   await page.locator("#note-save").click();
   await page.locator("#note-dialog").waitFor({ state: "hidden" });
 
-  for (const box of await page.locator("[data-question] textarea").all())
+  for (const box of await page.locator("[data-question] textarea").all()) {
     await box.fill("A typed answer.");
+  }
   await page.locator("#submit").click();
   await page.locator("#send-not-added li").nth(9).waitFor();
   await settled(page, "send-dialog");
@@ -340,7 +354,10 @@ test("a long note, a long quote, three images, a long Send list and New work ite
   const scrollForm = (to) =>
     drawer
       .locator(".dialog-body")
-      .evaluate((body, to) => (body.scrollTop = to * body.scrollHeight), to);
+      .evaluate(
+        (body, fraction) => (body.scrollTop = fraction * body.scrollHeight),
+        to,
+      );
   await scrollForm(0);
   await page.locator("#start-dialog[data-more-below]").waitFor();
   assert.equal(await page.locator("#start-dialog[data-more-above]").count(), 0);

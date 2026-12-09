@@ -16,8 +16,9 @@ test("each way of matching a word finds the document", () => {
     ["letters in order", "rtry", "", "We retry the request."],
     ["one typo", "reqest", "", "We retry the request."],
     ["two typos in a long word", "backofffs", "", "exponential backoff"],
-  ])
+  ]) {
     assert.ok(score(query, heading, text), why);
+  }
 });
 
 test("a word that is nowhere fails the document", () => {
@@ -44,8 +45,9 @@ test("better matches score higher", () => {
       ["use backoff", "", "backoff, as you use it"],
     ],
   ];
-  for (const [why, a, b] of better)
+  for (const [why, a, b] of better) {
     assert.ok(score(...a).score > score(...b).score, why);
+  }
 });
 
 test("ranges point at the words that matched", () => {
@@ -57,9 +59,10 @@ test("ranges point at the words that matched", () => {
   );
 });
 
+const doc = (type) => ({ heading: "Retries", text: "", type, at: 0 });
+
 test("one letter matches only titles", () => {
   const prepared = prepare("r");
-  const doc = (type) => ({ heading: "Retries", text: "", type, at: 0 });
   assert.ok(scoreDoc(prepared, doc("page title")));
   assert.equal(scoreDoc(prepared, doc("page block")), null);
 });

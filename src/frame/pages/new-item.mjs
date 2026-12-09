@@ -44,8 +44,9 @@ function drawUploading() {
   $("start-write-uploading").hidden = !busy;
   for (const button of $("start-dialog").querySelectorAll(
     ".start-actions .btn",
-  ))
+  )) {
     button.disabled = busy;
+  }
 }
 function drawImages() {
   const { attachments } = draft();
@@ -91,8 +92,9 @@ export function lockItem(locked) {
     "start-write-title",
     "start-write-text",
     "start-write-pick",
-  ])
+  ]) {
     $(id).disabled = locked;
+  }
 }
 // fitItem measures the text, so the frame calls it once the dialog is open.
 export const fitItem = () => fitText($("start-write-text"));
@@ -126,7 +128,7 @@ export function itemReady() {
 export function installItem() {
   const title = $("start-write-title");
   const text = $("start-write-text");
-  title.oninput = () => keep({ title: title.value });
+  title.addEventListener("input", () => keep({ title: title.value }));
   text.addEventListener("input", () => {
     keep({ text: text.value });
     fitItem();
@@ -137,10 +139,12 @@ export function installItem() {
   $("start-write-pick").append(
     $("note-image-pick").querySelector("svg").cloneNode(true),
   );
-  $("start-write-pick").onclick = () => $("start-write-images").click();
-  $("start-write-images").onchange = (event) => {
+  $("start-write-pick").addEventListener("click", () =>
+    $("start-write-images").click(),
+  );
+  $("start-write-images").addEventListener("change", (event) => {
     attach(event.target.files);
     event.target.value = "";
-  };
+  });
   acceptImages($("start-write"), attach);
 }

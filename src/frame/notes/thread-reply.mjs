@@ -7,7 +7,7 @@ import {
   imageTypes,
   uploadImages,
 } from "#frame/notes/images.mjs";
-import { sendKey, sendKeyLabel, sendKeyName } from "#frame/notes/threads.mjs";
+import { sendKey, sendKeyLabel, sendKeyName } from "#frame/notes/send-key.mjs";
 
 /* replyForm keeps the reply's text and images in state.replyDrafts until
    Send, so a reload keeps them. */
@@ -16,8 +16,9 @@ const redraws = new WeakMap();
 // refreshReplies shows the reply drafts that another tab changed in the
 // forms on screen, and leaves the box the reviewer is typing in as it is.
 export function refreshReplies() {
-  for (const form of document.querySelectorAll("form.thread-reply"))
+  for (const form of document.querySelectorAll("form.thread-reply")) {
     redraws.get(form)?.();
+  }
 }
 const draftOf = (id) =>
   state.replyDrafts?.[id] ?? { text: "", attachments: [] };
@@ -41,12 +42,14 @@ export function replyForm(id, send) {
   field.placeholder = "Reply";
   field.setAttribute("aria-label", "Reply in this thread");
   field.value = draftOf(id).text;
-  field.oninput = () => keep(id, { ...draftOf(id), text: field.value });
-  field.onkeydown = (event) => {
+  field.addEventListener("input", () =>
+    keep(id, { ...draftOf(id), text: field.value }),
+  );
+  field.addEventListener("keydown", (event) => {
     if (!sendKey(event)) return;
     event.preventDefault();
     form.requestSubmit();
-  };
+  });
   const pick = element("button", "btn thread-image-pick");
   pick.type = "button";
   pick.setAttribute("aria-label", "Add an image");
@@ -98,13 +101,13 @@ export function replyForm(id, send) {
       },
       error,
     );
-  pick.onclick = () => input.click();
-  input.onchange = () => {
+  pick.addEventListener("click", () => input.click());
+  input.addEventListener("change", () => {
     attach(input.files);
     input.value = "";
-  };
+  });
   acceptImages(form, attach);
-  form.onsubmit = (event) => {
+  form.addEventListener("submit", (event) => {
     event.preventDefault();
     const text = field.value.trim();
     if (!text || send(text, draftOf(id).attachments) === false) return;
@@ -112,7 +115,7 @@ export function replyForm(id, send) {
     keep(id, { text: "", attachments: [] });
     error("");
     draw();
-  };
+  });
   form.append(field, pick, submit, input, strip, problem);
   error("");
   draw();

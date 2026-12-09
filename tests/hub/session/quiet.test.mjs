@@ -115,11 +115,11 @@ test("the next-step line and the wake line name the quiet work and the commands 
     },
   ];
   assert.equal(
-    quietStep(both, now, tenMinutes, directory),
+    quietStep(both, { now, ms: tenMinutes, directory }),
     `No update in 10 minutes: page ci-flakes (last note 14 minutes ago), proposal node20-hang (parts last changed 12 minutes ago). Post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", and mark each finished part with pair propose --session-dir ${directory} --id ID --status-done "…".`,
   );
   assert.equal(
-    quietWake(both, tenMinutes, directory),
+    quietWake(both, { ms: tenMinutes, directory }),
     `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: page ci-flakes, proposal node20-hang. Between your current steps, post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", and mark each finished part with pair propose --session-dir ${directory} --id ID --status-done "…", then go on with your work. Leave a card that waits for the reviewer as it is.`,
   );
   const card = [
@@ -131,20 +131,20 @@ test("the next-step line and the wake line name the quiet work and the commands 
     },
   ];
   assert.equal(
-    quietStep(card, now, tenMinutes, directory),
+    quietStep(card, { now, ms: tenMinutes, directory }),
     `No update in 10 minutes: proposal node20-hang (started 11 minutes ago). For each proposal with no parts yet, record its parts with pair propose --session-dir ${directory} --id ID --status-left "…", with one flag for each part.`,
   );
   const mixed = [{ ...both[1] }, { ...card[0], id: "docs-pass" }];
   assert.equal(
-    quietWake(mixed, tenMinutes, directory),
+    quietWake(mixed, { ms: tenMinutes, directory }),
     `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: proposal node20-hang, proposal docs-pass. Between your current steps, mark each finished part with pair propose --session-dir ${directory} --id ID --status-done "…", and for each proposal with no parts yet, record its parts with pair propose --session-dir ${directory} --id ID --status-left "…", with one flag for each part, then go on with your work. Leave a card that waits for the reviewer as it is.`,
   );
   const page = [
     { kind: "page", id: "ci-flakes", updated: false, at: ago(11 * minute) },
   ];
   assert.equal(
-    quietWake(page, tenMinutes, directory),
-    `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: page ci-flakes. Between your current steps, post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", then go on with your work.`,
+    quietWake(page, { ms: tenMinutes, directory, queued: ["docs-pass"] }),
+    `pair: no pair command has run in session ${directory} for 10 minutes, and these have had no update in that time: page ci-flakes. Between your current steps, post a note on each page you are still working on with pair progress --session-dir ${directory} --page ID --note "…", then go on with your work. Still queued: docs-pass. If you, a subagent or a spawned agent have started work on any of them, run pair progress --session-dir ${directory} --page ID --note "…" for it too.`,
   );
 });
 

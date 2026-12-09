@@ -31,21 +31,24 @@ const covered = (page) =>
       if (!node.data.trim()) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
-      for (const box of range.getClientRects())
+      for (const box of range.getClientRects()) {
         if (
           box.right > button.left &&
           box.left < button.right &&
           box.bottom > button.top &&
           box.top < button.bottom
-        )
+        ) {
           hits.push(node.data.trim());
+        }
+      }
     }
     return hits;
   });
 
 async function refused(response, what) {
-  if (!response.ok())
+  if (!response.ok()) {
     throw new Error(`The hub refused ${what}: ${await response.text()}`);
+  }
   return response;
 }
 
@@ -58,6 +61,12 @@ async function send(page) {
   await page.locator("#send-button").click();
   await refused(await response, "the feedback");
 }
+
+const field = (text, name) => {
+  const value = text.match(new RegExp(`^${name}\\s+(\\S+)$`, "m"))?.[1];
+  if (!value) throw new Error(`pair start printed no ${name} line`);
+  return value;
+};
 
 // illustrate() stages a session by running the pair command as an agent does.
 // The illustration's terminal shows what those commands printed in this run.
@@ -92,11 +101,6 @@ export async function illustrate(t, scratch) {
     transcript.push({ args, text });
     return text;
   };
-  const field = (text, name) => {
-    const value = text.match(new RegExp(`^${name}\\s+(\\S+)$`, "m"))?.[1];
-    if (!value) throw new Error(`pair start printed no ${name} line`);
-    return value;
-  };
   const round = async (dir, n, pages) => {
     await fs.mkdir(path.join(work, "out", n), { recursive: true });
     const publish = async (id, ...more) => {
@@ -115,8 +119,9 @@ export async function illustrate(t, scratch) {
     // Each publish starts the next page with --start.
     const next = (index) => (pages[index] ? ["--start", pages[index]] : []);
     await publish("agreed", "--pages", `src/${n}/pages.json`, ...next(0));
-    for (const [index, id] of pages.entries())
+    for (const [index, id] of pages.entries()) {
       await publish(id, ...next(index + 1));
+    }
   };
 
   let doing = "starting the session";
@@ -203,10 +208,11 @@ export async function illustrate(t, scratch) {
         break;
       }
     }
-    if (!clear)
+    if (!clear) {
       throw new Error(
         `the Comment button covers words for each selection: ${selections.join(", ")}`,
       );
+    }
     const shots = { browser: await inThemes(page) };
     await page.evaluate(() => getSelection().removeAllRanges());
 
@@ -267,7 +273,7 @@ export async function illustrate(t, scratch) {
     for (const [id, note] of [
       ["keys", "Building the key from the order ID in gateway.ts"],
       ["tests", "Writing a test that retries a timed-out charge"],
-    ])
+    ]) {
       await pair(
         "progress",
         "--page",
@@ -277,6 +283,7 @@ export async function illustrate(t, scratch) {
         "--session-dir",
         subDir,
       );
+    }
 
     doing = "taking the sub-session's screenshot";
     await load(page, subUrl, "agreed");
@@ -284,13 +291,11 @@ export async function illustrate(t, scratch) {
     // A click on a page's row on the progress card opens the agent's note for
     // that page.
     const rows = page.locator("#agent-activity button.activity-page");
-    await until(
-      page,
-      "Listing the pages in progress",
-      () =>
+    await until(page, "Listing the pages in progress", {
+      predicate: () =>
         document.querySelectorAll("#agent-activity button.activity-page")
           .length === 2,
-    );
+    });
     for (const row of await rows.all()) await row.click();
     shots.phoneSub = await inThemes(page);
 
@@ -302,7 +307,7 @@ export async function illustrate(t, scratch) {
       );
       images.set(
         `assets/illustration-${theme}.png`,
-        await composeIllustration(browser, theme, shot, transcript),
+        await composeIllustration(browser, { theme, shot, transcript }),
       );
       images.set(
         `assets/work-${theme}.png`,

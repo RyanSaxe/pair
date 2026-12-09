@@ -34,8 +34,9 @@ async function parent(t) {
     ["deck", "Build the deck"],
     ["notes", "Write the speaker notes"],
     ["outline", "Outline the talk"],
-  ])
+  ]) {
     assert.equal((await a.action("propose", card(id, title))).code, 200);
+  }
   const joined = await a.action("propose", { id: "outline", join: "deck" });
   assert.equal(joined.code, 200, joined.body.error);
   const started = await a.request(`${a.base}/api/proposals/deck/start`, {
@@ -77,8 +78,9 @@ test("pair start --from creates a session for a started proposal, linked both wa
       "           Delivers: Outline the talk, delivered.",
     ].join("\n"),
     "Keep the header height.",
-  ])
+  ]) {
     assert.ok(output.includes(line), `${line} in:\n${output}`);
+  }
   assert.doesNotMatch(output, /May change/);
   const own = await cli.run("status", "--session-dir", child);
   assert.match(own, /^Next: Publish Agreed with round 1's page list/);
@@ -108,7 +110,10 @@ test("pair start --from refuses a missing --proposal, a directory with no sessio
   await refuses(
     cli.run(
       "start",
-      ...["--from", path.join(h.home, "elsewhere"), "--proposal", "deck"],
+      "--from",
+      path.join(h.home, "elsewhere"),
+      "--proposal",
+      "deck",
     ),
     /No pair session at .*elsewhere/,
   );
@@ -129,6 +134,11 @@ test("pair start --from refuses a missing --proposal, a directory with no sessio
   );
 });
 
+const moment = async (name) =>
+  (
+    await fs.readFile(path.join(root, "guide/moments", `${name}.md`), "utf8")
+  ).split("\n")[0];
+
 // When the reviewer starts a card with Plan it first, pair start --from prints
 // the start-from-plan moment. pair status shows the card as planning first
 // until the reviewer chooses Build it in the card's session.
@@ -140,10 +150,6 @@ test("pair start --from prints the plan-first moment, and pair status says the c
   });
   assert.equal(started.code, 200, started.body.error);
   const output = await from("--proposal", "notes");
-  const moment = async (name) =>
-    (
-      await fs.readFile(path.join(root, "guide/moments", `${name}.md`), "utf8")
-    ).split("\n")[0];
   assert(output.includes(await moment("start-from-plan")), output);
   assert(!output.includes(await moment("start-from")), output);
   assert.match(

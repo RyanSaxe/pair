@@ -1,9 +1,11 @@
 import { openDrawer } from "#frame/app/drawer.mjs";
+import { remote } from "#frame/app/state.mjs";
 import { persist, state } from "#frame/app/store.mjs";
+import { arrowKeys, checkRow } from "#frame/app/ui.mjs";
 import { $, copyText, shiftEnter, unreachable } from "#frame/app/util.mjs";
 import { base } from "#frame/app/view.mjs";
 import { yieldNote } from "#frame/notes/note-dialog.mjs";
-import { sendKey, sendKeyName } from "#frame/notes/threads.mjs";
+import { sendKey, sendKeyName } from "#frame/notes/send-key.mjs";
 import {
   clearItem,
   drawItem,
@@ -14,7 +16,6 @@ import {
   itemReady,
   lockItem,
 } from "#frame/pages/new-item.mjs";
-import { remote } from "#frame/sync/rounds.mjs";
 
 // card is null while the dialog writes a new card, until the hub has it.
 let card = null;
@@ -24,39 +25,22 @@ let after = null;
 let newId = null;
 const rows = () => [...$("start-dialog").querySelectorAll("[data-where]")];
 const showSave = (shown) => {
-  for (const button of $("start-dialog").querySelectorAll("[data-start-save]"))
+  for (const button of $("start-dialog").querySelectorAll(
+    "[data-start-save]",
+  )) {
     button.hidden = !shown;
+  }
 };
 
-export function checkRow(rows, chosen) {
-  for (const row of rows) {
-    row.setAttribute("aria-checked", String(row === chosen));
-    row.classList.toggle("current", row === chosen);
-    row.tabIndex = row === chosen ? 0 : -1;
-  }
-}
-export function arrowKeys(group, rows, chosen, choose) {
-  group.addEventListener("keydown", (event) => {
-    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[
-      event.key
-    ];
-    if (!step) return;
-    event.preventDefault();
-    const open = rows().filter((row) => !row.disabled);
-    const index = open.indexOf(chosen());
-    const next = open[(index + step + open.length) % open.length];
-    choose(next);
-    next.focus();
-  });
-}
 function select(choice) {
   where = choice;
   checkRow(
     rows(),
     rows().find((row) => row.dataset.where === choice),
   );
-  for (const part of $("start-dialog").querySelectorAll("[data-start-for]"))
+  for (const part of $("start-dialog").querySelectorAll("[data-start-for]")) {
     part.inert = !part.dataset.startFor.split(" ").includes(choice);
+  }
   $("start-message").setAttribute("aria-describedby", `start-hint-${choice}`);
   // A plan round must not mix with this session's other work, so the frame
   // disables Plan it first when Here is chosen.
@@ -100,8 +84,9 @@ function resetDialog(choice) {
   select(choice);
   $("start-message").value = (card && state.startMessages[card.id]) || "";
   $("start-error").hidden = true;
-  for (const id of ["start-send", "start-copy", "start-open"])
+  for (const id of ["start-send", "start-copy", "start-open"]) {
     $(id).disabled = false;
+  }
   $("start-copy").textContent = "Copy command";
   // With the user's launch script, the hub starts the new agent itself.
   const launches = Boolean(remote?.startAgent);
@@ -236,10 +221,10 @@ export function installStart() {
     "[data-start-save]",
   )) {
     button.setAttribute("aria-keyshortcuts", sendKeyName());
-    button.onclick = () => send("save", button);
+    button.addEventListener("click", () => send("save", button));
   }
   // The form's left button has the key of the note dialog's left button.
-  for (const id of ["start-write-title", "start-write-text"])
+  for (const id of ["start-write-title", "start-write-text"]) {
     $(id).addEventListener("keydown", (event) => {
       if (!sendKey(event)) return;
       event.preventDefault();
@@ -248,27 +233,34 @@ export function installStart() {
       );
       if (!save.hidden && !save.disabled) save.click();
     });
-  for (const row of rows()) row.onclick = () => select(row.dataset.where);
-  arrowKeys(
-    $("start-dialog").querySelector("[role=radiogroup]"),
+  }
+  for (const row of rows()) {
+    row.addEventListener("click", () => select(row.dataset.where));
+  }
+  arrowKeys($("start-dialog").querySelector("[role=radiogroup]"), {
     rows,
-    () => rows().find((row) => row.dataset.where === where),
-    (row) => select(row.dataset.where),
-  );
+    chosen: () => rows().find((row) => row.dataset.where === where),
+    choose: (row) => select(row.dataset.where),
+  });
   // Start and New work item keep each card's message when another opens here.
   $("start-message").addEventListener("input", (event) => {
     if (!card) return;
     state.startMessages[card.id] = event.target.value;
     persist();
   });
-  $("start-send").onclick = () => send("start", $("start-send"));
-  $("start-copy").onclick = copy;
-  $("start-open").onclick = () => send("open-agent", $("start-open"));
-  for (const id of ["start-message", "start-write-title", "start-write-text"])
+  $("start-send").addEventListener("click", () =>
+    send("start", $("start-send")),
+  );
+  $("start-copy").addEventListener("click", copy);
+  $("start-open").addEventListener("click", () =>
+    send("open-agent", $("start-open")),
+  );
+  for (const id of ["start-message", "start-write-title", "start-write-text"]) {
     $(id).addEventListener("keydown", (event) => {
       if (!shiftEnter(event)) return;
       event.preventDefault();
       const main = $(where === "new-agent" ? "start-open" : "start-send");
       if (!main.disabled) main.click();
     });
+  }
 }

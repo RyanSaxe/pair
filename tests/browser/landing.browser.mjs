@@ -82,7 +82,7 @@ async function setup(t, engine, screen) {
   // The image route answers at once. After holdScreenshot(), it waits until the
   // test calls releaseScreenshot().
   let screenshot = Promise.resolve();
-  let releaseScreenshot = () => {};
+  let releaseScreenshot = null;
   const holdScreenshot = () =>
     (screenshot = new Promise((resolve) => (releaseScreenshot = resolve)));
   await page.route(/^http:\/\/images\.localhost\//, async (route) => {
@@ -116,7 +116,7 @@ async function setup(t, engine, screen) {
     thread,
     reply,
     holdScreenshot,
-    releaseScreenshot: () => releaseScreenshot(),
+    releaseScreenshot: () => releaseScreenshot?.(),
   };
 }
 
@@ -189,7 +189,7 @@ const openPage = (page, id) =>
   page.locator(`#page-list [data-page="${id}"]`).dispatchEvent("click");
 
 const engines = { Chrome: "chrome", WebKit: "webkit" };
-for (const [browser, engine] of Object.entries(engines))
+for (const [browser, engine] of Object.entries(engines)) {
   for (const [width, viewport] of Object.entries(widths)) {
     test(`in ${browser} on ${width}, a reply's notification opened from another page lands on the reply while code above it grows`, async (t) => {
       const s = await setup(t, engine, viewport);
@@ -289,3 +289,4 @@ for (const [browser, engine] of Object.entries(engines))
       nearly((await load(s, "#result")).top, left.top);
     });
   }
+}

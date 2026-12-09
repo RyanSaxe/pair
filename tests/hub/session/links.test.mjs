@@ -27,8 +27,9 @@ async function linking(t) {
   for (const [id, title] of [
     ["deck", "Build the deck"],
     ["notes", "Write the speaker notes"],
-  ])
+  ]) {
     assert.equal((await a.action("propose", card(id, title))).code, 200);
+  }
   const reviewer = (id, action, body = {}) =>
     a.request(`${a.base}/api/proposals/${id}/${action}`, body);
   const cardOf = async (id) =>
@@ -142,9 +143,9 @@ test("reopening a linked session takes its card out of done, and a later close m
     reopen: true,
   });
   assert.equal(started.code, 200, started.body.error);
-  const card = await cardOf("deck");
-  assert.equal(card.done, null);
-  assert.equal(card.started.session.id, deck.sessionId);
+  const reopenedCard = await cardOf("deck");
+  assert.equal(reopenedCard.done, null);
+  assert.equal(reopenedCard.started.session.id, deck.sessionId);
   assert.equal((await close()).code, 200);
   assert.equal((await cardOf("deck")).done.by, "close");
   assert.deepEqual(
@@ -155,11 +156,12 @@ test("reopening a linked session takes its card out of done, and a later close m
 
 test("closing a linked session marks its card done once with no wake, and a closed parent stays listed while one is open", async (t) => {
   const { a, reviewer, cardOf, link } = await linking(t);
-  for (const id of ["deck", "notes"])
+  for (const id of ["deck", "notes"]) {
     assert.equal(
       (await reviewer(id, "start", { where: "new-agent" })).code,
       200,
     );
+  }
   const deck = await link("deck");
   const notes = await link("notes");
   const listing = async () =>
@@ -196,8 +198,8 @@ test("closing a linked session marks its card done once with no wake, and a clos
   assert.deepEqual((await a.action("read")).body.closed, []);
   assert.equal((await close(a)).code, 200);
   assert.deepEqual(
-    Object.keys(await listing()).sort(),
-    [a.id, notes.sessionId].sort(),
+    Object.keys(await listing()).toSorted(),
+    [a.id, notes.sessionId].toSorted(),
   );
   assert.equal((await listing())[a.id].closed, true);
   assert.equal((await close(notes)).code, 200);
