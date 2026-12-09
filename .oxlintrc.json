@@ -1,6 +1,6 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "ignorePatterns": ["agent-notes/**"],
+  "ignorePatterns": ["agent-notes/**", "packages/*/dist/**"],
   // Vanilla JS/MJS repository (no React or JSX).
   "plugins": ["typescript", "unicorn", "oxc", "import"],
   "categories": {

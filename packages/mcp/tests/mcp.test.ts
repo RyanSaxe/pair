@@ -1,0 +1,582 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { AttachmentSchema, PlanBundleSchema } from "@pair/protocol";
+import type { PlanBundle } from "@pair/protocol";
+import { createPairServer } from "@pair/server";
+import type { PairServerHandle } from "@pair/server";
+import { z } from "zod";
+import {
+  SKILL_COMPONENTS_URI,
+  SKILL_MAIN_URI,
+  createPairMcpServer,
+  createToolHandlers,
+} from "../src/index.ts";
+
+interface TestHubEnv {
+  readonly rootDir: string;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly hub: PairServerHandle;
+  readonly url: string;
+}
+
+const UploadResponseSchema = z.object({
+  attachment: AttachmentSchema,
+  url: z.string(),
+});
+
+async function startTestHub(t: TestContext): Promise<TestHubEnv> {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-test-"));
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    heartbeatMs: 0,
+    upstreamTimeoutMs: 500,
+    overlayBundle: "window.__pairMcpTestOverlay = true;",
+  });
+  const bound = await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+  return { rootDir, stateDir, configDir, hub, url: bound.url };
+}
+
+async function startUpstreamServer(t: TestContext): Promise<{ url: string }> {
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<!doctype html><html><body><h1>Live App</h1></body></html>");
+  });
+  await new Promise<void>((resolve) => {
+    upstream.listen(0, "127.0.0.1", resolve);
+  });
+  const addr = upstream.address();
+  assert.ok(addr && typeof addr === "object");
+  t.after(
+    () =>
+      new Promise<void>((resolve) => {
+        upstream.close(() => resolve());
+      }),
+  );
+  return { url: `http://127.0.0.1:${addr.port}` };
+}
+
+async function uploadFixture(options: {
+  baseUrl: string;
+  targetId: string;
+  filename: string;
+  mimeType: string;
+  bytes: Buffer;
+}): Promise<z.infer<typeof AttachmentSchema>> {
+  const res = await fetch(
+    `${options.baseUrl}/api/targets/${options.targetId}/uploads?filename=${encodeURIComponent(options.filename)}`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": options.mimeType,
+        Origin: options.baseUrl,
+      },
+      body: new Uint8Array(options.bytes),
+    },
+  );
+  assert.equal(res.status, 201);
+  const raw: unknown = await res.json();
+  return UploadResponseSchema.parse(raw).attachment;
+}
+
+void test("create_artifact, update_artifact with revision data, and reject update_artifact on attach_url proxy", async (t) => {
+  const env = await startTestHub(t);
+  const upstream = await startUpstreamServer(t);
+  const handlers = createToolHandlers({
+    hub: env.hub,
+    phoneBaseUrl: "http://macbook.tailnet.ts.net:4747",
+  });
+
+  const created = await handlers.create_artifact({
+    id: "pricing-card",
+    title: "Pricing Comparison",
+    kind: "html",
+    content: "<main><h1>Pricing v1</h1></main>",
+    namespace: "billing",
+    data: { tiers: ["free", "pro"] },
+  });
+  assert.equal(created.id, "pricing-card");
+  assert.equal(created.revision, 1);
+  assert.equal(created.url, `${env.url}/a/pricing-card`);
+  assert.equal(
+    created.phoneUrl,
+    "http://macbook.tailnet.ts.net:4747/a/pricing-card",
+  );
+
+  const updated = await handlers.update_artifact({
+    id: "pricing-card",
+    content: "<main><h1>Pricing v2</h1></main>",
+    data: { tiers: ["free", "pro", "enterprise"], currency: "USD" },
+    summary: "Added enterprise tier",
+  });
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.dataUrl, `${env.url}/a/pricing-card/data.json`);
+
+  const dataRes = await fetch(`${env.url}/a/pricing-card/data.json`);
+  assert.equal(dataRes.status, 200);
+  assert.deepEqual(await dataRes.json(), {
+    tiers: ["free", "pro", "enterprise"],
+    currency: "USD",
+  });
+
+  const attached = await handlers.attach_url({
+    id: "local-dev",
+    title: "Local Dev Server",
+    url: upstream.url,
+    namespace: "apps",
+  });
+  assert.equal(attached.reachable, true);
+  assert.equal(attached.url, `${env.url}/a/local-dev`);
+
+  const proxiedHtml = await (await fetch(attached.url)).text();
+  assert.match(proxiedHtml, /<h1>Live App<\/h1>/);
+  assert.match(proxiedHtml, /data-pair-overlay="1"/);
+
+  await assert.rejects(
+    () =>
+      handlers.update_artifact({
+        id: "local-dev",
+        content: "<h1>Should fail</h1>",
+      }),
+    /live URL proxy|attach_url/i,
+  );
+});
+
+void test("read_feedback returns native MCP image block for uploaded PNG and local disk path metadata for uploaded PDF", async (t) => {
+  const env = await startTestHub(t);
+  const handlers = createToolHandlers({ hub: env.hub });
+  await handlers.create_artifact({
+    id: "design-mock",
+    title: "Design Mock",
+    kind: "html",
+    content: "<section>Mock</section>",
+  });
+
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52,
+  ]);
+  const pdfBytes = Buffer.from(
+    "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
+    "utf8",
+  );
+
+  const pngAtt = await uploadFixture({
+    baseUrl: env.url,
+    targetId: "design-mock",
+    filename: "screenshot.png",
+    mimeType: "image/png",
+    bytes: pngBytes,
+  });
+  const pdfAtt = await uploadFixture({
+    baseUrl: env.url,
+    targetId: "design-mock",
+    filename: "spec.pdf",
+    mimeType: "application/pdf",
+    bytes: pdfBytes,
+  });
+
+  env.hub.store.createFeedback("design-mock", {
+    revision: 1,
+    summary: "See screenshot and PDF spec",
+    items: [
+      {
+        id: "item-1",
+        kind: "note",
+        text: "Match spacing from the attached PDF",
+        attachments: [pdfAtt],
+      },
+    ],
+    attachments: [pngAtt],
+  });
+
+  const feedback = await handlers.read_feedback({ targetId: "design-mock" });
+  assert.equal(feedback.pendingCount, 1);
+  assert.equal(feedback.imageBlocks.length, 1);
+  assert.deepEqual(feedback.imageBlocks[0], {
+    type: "image",
+    data: pngBytes.toString("base64"),
+    mimeType: "image/png",
+  });
+
+  const pdfMeta = feedback.attachments.find((att) => att.name === "spec.pdf");
+  assert.ok(pdfMeta);
+  assert.equal(pdfMeta.mimeType, "application/pdf");
+  assert.equal(pdfMeta.bytes, pdfBytes.length);
+  assert.equal(path.isAbsolute(pdfMeta.path), true);
+  assert.equal(existsSync(pdfMeta.path), true);
+  assert.deepEqual(readFileSync(pdfMeta.path), pdfBytes);
+
+  assert.equal(feedback.content.length, 2);
+  assert.equal(feedback.content[0]?.type, "text");
+  assert.equal(feedback.content[1]?.type, "image");
+});
+
+void test("reply_feedback(outcome: updated) enforces chronological revision timestamp after batch.createdAt", async (t) => {
+  const env = await startTestHub(t);
+  const handlers = createToolHandlers({ hub: env.hub });
+  await handlers.create_artifact({
+    id: "roadmap",
+    title: "Roadmap",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+
+  const batch1 = env.hub.store.createFeedback("roadmap", {
+    revision: 1,
+    summary: "Needs milestone dates",
+    items: [],
+  });
+
+  await assert.rejects(
+    () =>
+      handlers.reply_feedback({
+        targetId: "roadmap",
+        batchId: batch1.id,
+        outcome: "updated",
+      }),
+    /chronologically after/i,
+  );
+
+  const ackBatch = env.hub.store.createFeedback("roadmap", {
+    revision: 1,
+    summary: "Quick question",
+    items: [],
+  });
+  const answered = await handlers.reply_feedback({
+    targetId: "roadmap",
+    batchId: ackBatch.id,
+    outcome: "answered",
+  });
+  assert.equal(answered.feedback.outcome, "answered");
+
+  await delay(10);
+  await handlers.update_artifact({
+    id: "roadmap",
+    content: "<p>v2 with milestone dates</p>",
+  });
+
+  const updatedReply = await handlers.reply_feedback({
+    targetId: "roadmap",
+    batchId: batch1.id,
+    outcome: "updated",
+  });
+  assert.equal(updatedReply.feedback.outcome, "updated");
+  assert.ok(updatedReply.feedback.repliedAt);
+
+  await delay(10);
+  const staleBatch = env.hub.store.createFeedback("roadmap", {
+    revision: 1,
+    summary: "Submitted after rev 2 already existed",
+    items: [],
+  });
+  await assert.rejects(
+    () =>
+      handlers.reply_feedback({
+        targetId: "roadmap",
+        batchId: staleBatch.id,
+        outcome: "updated",
+      }),
+    /chronologically after/i,
+  );
+});
+
+void test("read_thread and reply_thread support ack: true and arbitrary HTML replies", async (t) => {
+  const env = await startTestHub(t);
+  const handlers = createToolHandlers({ hub: env.hub });
+  await handlers.create_artifact({
+    id: "arch-doc",
+    title: "Architecture",
+    kind: "html",
+    content: "<p>Cache layer uses Redis.</p>",
+  });
+
+  const createdThread = env.hub.store.createThread("arch-doc", {
+    revision: 1,
+    anchor: { type: "text", quote: "Cache layer uses Redis." },
+    author: "reviewer",
+    text: "Could we use SQLite instead?",
+  });
+
+  const initial = await handlers.read_thread({
+    targetId: "arch-doc",
+    threadId: createdThread.id,
+  });
+  assert.equal(initial.thread?.state, "unread");
+
+  const acked = await handlers.reply_thread({
+    targetId: "arch-doc",
+    threadId: createdThread.id,
+    ack: true,
+  });
+  assert.equal(acked.thread.state, "replying");
+  assert.equal(acked.message.ack, true);
+  assert.equal(acked.message.author, "agent");
+
+  const richHtml =
+    "<div class='tradeoff'><strong>SQLite WAL</strong> avoids a daemon.</div>";
+  const replied = await handlers.reply_thread({
+    targetId: "arch-doc",
+    threadId: createdThread.id,
+    html: richHtml,
+  });
+  assert.equal(replied.thread.state, "waiting");
+  assert.equal(replied.message.html, richHtml);
+  assert.equal(replied.thread.messages.length, 3);
+});
+
+void test("list_artifacts groups by derived liveness and search_all scopes by namespace", async (t) => {
+  const env = await startTestHub(t);
+  const handlers = createToolHandlers({ hub: env.hub });
+  const futureExpiry = new Date(Date.now() + 60_000).toISOString();
+
+  await handlers.create_artifact({
+    id: "alpha-live",
+    title: "Alpha Sync Engine",
+    kind: "html",
+    content: "<p>Delta compression strategy for alpha.</p>",
+    namespace: "alpha",
+    lease: {
+      holderId: "agent-1",
+      cli: "codex",
+      startedAt: new Date().toISOString(),
+      expiresAt: futureExpiry,
+    },
+  });
+  await handlers.create_artifact({
+    id: "beta-offline",
+    title: "Beta Sync Engine",
+    kind: "html",
+    content: "<p>Delta compression strategy for beta.</p>",
+    namespace: "beta",
+  });
+  await handlers.create_artifact({
+    id: "alpha-archived",
+    title: "Old Alpha Sync Notes",
+    kind: "html",
+    content: "<p>Archived delta notes.</p>",
+    namespace: "alpha",
+  });
+  env.hub.store.updateArtifact("alpha-archived", { archived: true });
+  env.hub.indexDb.setCuration("artifact:alpha-archived", "excluded");
+
+  const listed = await handlers.list_artifacts();
+  assert.equal(listed.total, 3);
+  assert.deepEqual(
+    listed.live.map((item) => item.id),
+    ["alpha-live"],
+  );
+  assert.deepEqual(
+    listed.offline.map((item) => item.id),
+    ["beta-offline"],
+  );
+  assert.deepEqual(
+    listed.archived.map((item) => item.id),
+    ["alpha-archived"],
+  );
+
+  const alphaHits = await handlers.search_all({
+    text: "delta",
+    namespace: "alpha",
+  });
+  assert.deepEqual(
+    alphaHits.hits.map((hit) => hit.document.targetId),
+    ["alpha-live"],
+  );
+
+  const alphaWithExcluded = await handlers.search_all({
+    text: "delta",
+    namespace: "alpha",
+    includeExcluded: true,
+  });
+  assert.deepEqual(
+    alphaWithExcluded.hits.map((hit) => hit.document.targetId),
+    ["alpha-live", "alpha-archived"],
+  );
+});
+
+void test("get_plan returns validated PlanBundle and standalone builder handoff prompt", async (t) => {
+  const env = await startTestHub(t);
+
+  const injectedBundle: PlanBundle = {
+    collectionId: "col-injected",
+    title: "Auth Rewrite",
+    round: 3,
+    agreedHtml: "<section><h2>Agreed</h2><p>Use OAuth PKCE.</p></section>",
+    pages: [
+      {
+        id: "agreed",
+        title: "Agreed",
+        kind: "html",
+        content: "<section><h2>Agreed</h2><p>Use OAuth PKCE.</p></section>",
+      },
+      {
+        id: "flows",
+        title: "Token Flows",
+        kind: "html",
+        content: "<section><p>Short-lived access tokens.</p></section>",
+      },
+    ],
+    openDecisionCount: 0,
+    generatedAt: new Date().toISOString(),
+  };
+
+  const withCallback = createToolHandlers({
+    hub: env.hub,
+    getPlanBundle: (collectionId) =>
+      collectionId === "col-injected" ? injectedBundle : null,
+  });
+  const fromCallback = await withCallback.get_plan({
+    collectionId: "col-injected",
+  });
+  assert.deepEqual(PlanBundleSchema.parse(fromCallback.bundle), injectedBundle);
+  assert.match(fromCallback.handoffPrompt, /Auth Rewrite/);
+  assert.match(fromCallback.handoffPrompt, /zero prior chat context/i);
+  assert.match(fromCallback.handoffPrompt, /Use OAuth PKCE/);
+  assert.match(fromCallback.handoffPrompt, /Short-lived access tokens/);
+
+  const agreedArt = env.hub.store.createArtifact({
+    id: "col-store-agreed",
+    title: "Agreed",
+    kind: "html",
+    content: "<main><h1>Agreed</h1><p>Ship standalone CLI.</p></main>",
+  });
+  env.hub.store.createCollection({
+    id: "col-store",
+    title: "CLI Release",
+    round: 2,
+    phase: "plan",
+    pages: [
+      {
+        id: "agreed",
+        title: "Agreed",
+        artifactId: agreedArt.id,
+        href: `/a/${agreedArt.id}`,
+        status: "published",
+      },
+    ],
+  });
+
+  const fromStore = await withCallback.get_plan({ collectionId: "col-store" });
+  assert.equal(fromStore.bundle.openDecisionCount, 0);
+  assert.equal(fromStore.bundle.collectionId, "col-store");
+  assert.match(fromStore.handoffPrompt, /Ship standalone CLI/);
+});
+
+void test("createPairMcpServer registers tools and SEP-2640 skill resources cleanly with @modelcontextprotocol/sdk", async (t) => {
+  const env = await startTestHub(t);
+  const mcpServer = createPairMcpServer({ hub: env.hub });
+  const client = new Client({ name: "mcp-test-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+
+  await mcpServer.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+  });
+
+  const toolsList = await client.listTools();
+  const toolNames = toolsList.tools.map((tool) => tool.name).toSorted();
+  assert.deepEqual(toolNames, [
+    "attach_url",
+    "create_artifact",
+    "get_plan",
+    "list_artifacts",
+    "read_feedback",
+    "read_thread",
+    "reply_feedback",
+    "reply_thread",
+    "search_all",
+    "update_artifact",
+  ]);
+
+  const resourcesList = await client.listResources();
+  const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
+  assert.deepEqual(
+    resourceUris,
+    [SKILL_MAIN_URI, SKILL_COMPONENTS_URI].toSorted(),
+  );
+
+  const skillRead = await client.readResource({ uri: SKILL_MAIN_URI });
+  const firstSkillBlock = skillRead.contents[0];
+  assert.ok(firstSkillBlock && "text" in firstSkillBlock);
+  assert.doesNotMatch(firstSkillBlock.text, /—/);
+  assert.doesNotMatch(firstSkillBlock.text, /;/);
+  assert.doesNotMatch(firstSkillBlock.text, /verify-pr/i);
+  assert.match(firstSkillBlock.text, /attach_url/);
+
+  const componentsRead = await client.readResource({
+    uri: SKILL_COMPONENTS_URI,
+  });
+  const firstCompBlock = componentsRead.contents[0];
+  assert.ok(firstCompBlock && "text" in firstCompBlock);
+  assert.doesNotMatch(firstCompBlock.text, /—/);
+  assert.doesNotMatch(firstCompBlock.text, /;/);
+  assert.match(firstCompBlock.text, /--accent/);
+
+  const createCall = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      id: "mcp-e2e",
+      title: "MCP E2E Page",
+      kind: "html",
+      content: "<h1>Hello over MCP</h1>",
+    },
+  });
+  assert.equal(createCall.isError, undefined);
+  assert.ok(Array.isArray(createCall.content));
+  const firstContent = createCall.content[0];
+  assert.ok(firstContent && firstContent.type === "text");
+  assert.match(firstContent.text, /"id": "mcp-e2e"/);
+
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  ]);
+  const pngAtt = await uploadFixture({
+    baseUrl: env.url,
+    targetId: "mcp-e2e",
+    filename: "shot.png",
+    mimeType: "image/png",
+    bytes: pngBytes,
+  });
+  env.hub.store.createFeedback("mcp-e2e", {
+    revision: 1,
+    summary: "Check screenshot over MCP",
+    items: [],
+    attachments: [pngAtt],
+  });
+
+  const feedbackCall = await client.callTool({
+    name: "read_feedback",
+    arguments: { targetId: "mcp-e2e" },
+  });
+  assert.equal(feedbackCall.isError, undefined);
+  assert.ok(Array.isArray(feedbackCall.content));
+  const imageContent = feedbackCall.content.find(
+    (block) => block.type === "image",
+  );
+  assert.deepEqual(imageContent, {
+    type: "image",
+    data: pngBytes.toString("base64"),
+    mimeType: "image/png",
+  });
+});

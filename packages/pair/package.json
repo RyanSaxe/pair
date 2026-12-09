@@ -4,6 +4,9 @@
   "description": "pair 1.0 Quiet Left Rail shell, Rounds/Agreed/Work/Plan workflow, and CLI",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "pair": "./src/cli.ts"
+  },
   "exports": {
     ".": "./src/index.ts"
   },
@@ -16,7 +19,10 @@
     "@pair/overlay": "*",
     "@pair/ui": "*",
     "@pair/wake": "*",
-    "@pair/mcp": "*"
+    "@pair/mcp": "*",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0"
   },
   "publishConfig": {
     "access": "public"

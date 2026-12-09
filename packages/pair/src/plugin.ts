@@ -1,0 +1,610 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type {
+  PairPlugin,
+  PairPluginContext,
+  ThemeConfig,
+} from "@pair/protocol";
+import type {
+  ExtendedPluginContext,
+  PairIndexDb,
+  PairServerHandle,
+  PairStore,
+  PluginRoute,
+  PluginRouteContext,
+  ServerConfig,
+  SseBroker,
+} from "@pair/server";
+import { ZodError } from "zod";
+import { PairSessionStore, PlanSnapshotError } from "./session-store.ts";
+import type { PairRound, PairSession } from "./session-types.ts";
+import {
+  CreateAgreedInputSchema,
+  CreateProposalInputSchema,
+  CreateRoundInputSchema,
+  CreateSessionInputSchema,
+  ProposalActionInputSchema,
+  UpdateProgressInputSchema,
+  UpsertPageInputSchema,
+} from "./session-types.ts";
+import { renderPairShellPage } from "./shell.ts";
+import type { ShellView } from "./shell.ts";
+
+const MAX_JSON_BYTES = 4 * 1024 * 1024;
+
+export type PairMutationKind =
+  | "session:created"
+  | "agreed:updated"
+  | "round:created"
+  | "page:upserted"
+  | "progress:updated"
+  | "proposal:created"
+  | "proposal:updated";
+
+export interface PairMutationEvent {
+  readonly kind: PairMutationKind;
+  readonly session: PairSession;
+}
+
+export interface CreatePairPluginOptions {
+  readonly store?: PairStore;
+  readonly sessions: PairSessionStore;
+  readonly indexDb?: PairIndexDb;
+  readonly sse?: SseBroker;
+  readonly overlayScriptUrl?: string;
+  readonly getConfig?: () => ServerConfig;
+  readonly onMutate?: (event: PairMutationEvent) => void;
+}
+
+export interface PairPluginHandle extends PairPlugin {
+  readonly registerRoutes: (host: ExtendedPluginContext) => void;
+  readonly attachServer: (handle: PairServerHandle) => void;
+}
+
+function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  data: unknown,
+): void {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function sendHtml(res: ServerResponse, statusCode: number, html: string): void {
+  const buf = Buffer.from(html, "utf8");
+  res.writeHead(statusCode, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": buf.length,
+  });
+  res.end(buf);
+}
+
+function decodeSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
+function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on("data", (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (total > MAX_JSON_BYTES) {
+        fail(new Error("Request body too large."));
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const text = Buffer.concat(chunks).toString("utf8").trim();
+      if (text.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new SyntaxError("Invalid JSON request body."));
+      }
+    });
+
+    req.on("error", fail);
+  });
+}
+
+function isExtendedPluginContext(
+  ctx: PairPluginContext,
+): ctx is ExtendedPluginContext {
+  return "registerRoute" in ctx && typeof ctx.registerRoute === "function";
+}
+
+function handleRouteError(res: ServerResponse, error: unknown): void {
+  if (error instanceof PlanSnapshotError) {
+    sendJson(res, error.statusCode, {
+      error: error.message,
+      openDecisionCount: error.openDecisionCount,
+      phase: error.phase,
+    });
+    return;
+  }
+  if (error instanceof ZodError) {
+    const first = error.issues[0];
+    sendJson(res, 400, { error: first ? first.message : "Validation failed." });
+    return;
+  }
+  if (error instanceof SyntaxError) {
+    sendJson(res, 400, { error: error.message });
+    return;
+  }
+  if (error instanceof Error && error.message.includes("not found")) {
+    sendJson(res, 404, { error: error.message });
+    return;
+  }
+  const message =
+    error instanceof Error ? error.message : "Internal server error.";
+  sendJson(res, 500, { error: message });
+}
+
+interface PluginState {
+  readonly sessions: PairSessionStore;
+  readonly overlayScriptUrl: string;
+  readonly onMutate?: (event: PairMutationEvent) => void;
+  sse: SseBroker | null;
+  getTheme: () => Partial<ThemeConfig> | undefined;
+}
+
+function emitMutation(
+  state: PluginState,
+  kind: PairMutationKind,
+  session: PairSession,
+): void {
+  if (state.sse) {
+    const eventName =
+      kind === "progress:updated" ? "progress:updated" : "collection:updated";
+    state.sse.broadcast(eventName, {
+      sessionId: session.id,
+      round: session.round,
+      phase: session.phase,
+      kind,
+    });
+  }
+  state.onMutate?.({ kind, session });
+}
+
+function tryBuildPlanPrompt(
+  sessions: PairSessionStore,
+  session: PairSession,
+): string | undefined {
+  if (session.phase !== "plan") return undefined;
+  try {
+    return sessions.buildPlanBundle(session.id).handoffPrompt;
+  } catch {
+    return undefined;
+  }
+}
+
+function renderShellResponse(options: {
+  readonly state: PluginState;
+  readonly res: ServerResponse;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly view: ShellView;
+}): void {
+  const { state, res, session, round, view } = options;
+  const html = renderPairShellPage({
+    session,
+    allSessions: state.sessions.listSessions(),
+    round,
+    view,
+    theme: state.getTheme(),
+    overlayScriptUrl: state.overlayScriptUrl,
+    planPrompt: tryBuildPlanPrompt(state.sessions, session),
+  });
+  sendHtml(res, 200, html);
+}
+
+function findLatestRound(session: PairSession): PairRound | null {
+  return (
+    session.rounds.find((r) => r.number === session.round) ??
+    session.rounds[session.rounds.length - 1] ??
+    null
+  );
+}
+
+function loadSessionOr404(
+  state: PluginState,
+  res: ServerResponse,
+  rawId: string,
+): PairSession | null {
+  const sessionId = decodeSegment(rawId);
+  if (!sessionId) {
+    sendJson(res, 400, { error: "Invalid session ID." });
+    return null;
+  }
+  const session = state.sessions.getSession(sessionId);
+  if (!session) {
+    sendJson(res, 404, { error: `Session "${sessionId}" not found.` });
+    return null;
+  }
+  return session;
+}
+
+function renderSessionPageOr404(options: {
+  readonly state: PluginState;
+  readonly res: ServerResponse;
+  readonly session: PairSession;
+  readonly round: PairRound | undefined;
+  readonly rawPageId: string;
+}): boolean {
+  const pageId = decodeSegment(options.rawPageId);
+  const page = pageId
+    ? options.round?.pages.find((p) => p.id === pageId)
+    : undefined;
+  if (!options.round || !page) {
+    sendJson(options.res, 404, { error: "Page not found." });
+    return true;
+  }
+  renderShellResponse({
+    state: options.state,
+    res: options.res,
+    session: options.session,
+    round: options.round,
+    view: { kind: "page", page },
+  });
+  return true;
+}
+
+const BROWSER_BASE_RE = /^\/s\/([^/]+)(?:\/(agreed|work))?$/;
+const BROWSER_PAGE_RE = /^\/s\/([^/]+)\/p\/([^/]+)$/;
+const BROWSER_ROUND_PAGE_RE = /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)$/;
+
+function handleBrowserBaseMatch(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): boolean {
+  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
+  if (!session) return true;
+  const latestRound = findLatestRound(session);
+  if (!latestRound) {
+    sendJson(ctx.res, 404, { error: "Session has no rounds." });
+    return true;
+  }
+  const view: ShellView =
+    match[2] === "work" ? { kind: "work" } : { kind: "agreed" };
+  renderShellResponse({
+    state,
+    res: ctx.res,
+    session,
+    round: latestRound,
+    view,
+  });
+  return true;
+}
+
+function handleBrowserPageMatch(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): boolean {
+  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
+  if (!session) return true;
+  return renderSessionPageOr404({
+    state,
+    res: ctx.res,
+    session,
+    round: findLatestRound(session) ?? undefined,
+    rawPageId: match[2] ?? "",
+  });
+}
+
+function handleBrowserRoundMatch(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): boolean {
+  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
+  if (!session) return true;
+  const roundNum = Number(match[2]);
+  const targetRound = session.rounds.find((r) => r.number === roundNum);
+  return renderSessionPageOr404({
+    state,
+    res: ctx.res,
+    session,
+    round: targetRound,
+    rawPageId: match[3] ?? "",
+  });
+}
+
+function handleBrowserRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): boolean {
+  const baseMatch = BROWSER_BASE_RE.exec(ctx.pathname);
+  if (baseMatch) return handleBrowserBaseMatch(state, ctx, baseMatch);
+
+  const pageMatch = BROWSER_PAGE_RE.exec(ctx.pathname);
+  if (pageMatch) return handleBrowserPageMatch(state, ctx, pageMatch);
+
+  const roundMatch = BROWSER_ROUND_PAGE_RE.exec(ctx.pathname);
+  if (roundMatch) return handleBrowserRoundMatch(state, ctx, roundMatch);
+
+  return false;
+}
+
+const API_LIST_RE = /^\/api\/pair\/sessions$/;
+const API_SINGLE_RE = /^\/api\/pair\/sessions\/([^/]+)$/;
+const API_ACTION_RE =
+  /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|progress|proposals|plan)$/;
+const API_PROP_ACTION_RE =
+  /^\/api\/pair\/sessions\/([^/]+)\/proposals\/([^/]+)\/action$/;
+
+async function handleApiCollectionRoutes(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): Promise<boolean> {
+  if (!API_LIST_RE.test(ctx.pathname)) return false;
+  if (ctx.method === "GET") {
+    const list = state.sessions.listSessions().map((session) => ({
+      session,
+      liveness: state.sessions.getSessionLiveness(session),
+      href: `/s/${session.id}/agreed`,
+    }));
+    sendJson(ctx.res, 200, { sessions: list });
+    return true;
+  }
+  if (ctx.method === "POST") {
+    const raw = await readJsonBody(ctx.req);
+    const input = CreateSessionInputSchema.parse(raw);
+    const session = state.sessions.createSession(input);
+    emitMutation(state, "session:created", session);
+    sendJson(ctx.res, 201, {
+      session,
+      liveness: state.sessions.getSessionLiveness(session),
+      href: `/s/${session.id}/agreed`,
+    });
+    return true;
+  }
+  return false;
+}
+
+async function handleApiSessionAction(options: {
+  readonly state: PluginState;
+  readonly ctx: PluginRouteContext;
+  readonly sessionId: string;
+  readonly action: string;
+}): Promise<boolean> {
+  const { state, ctx, sessionId, action } = options;
+
+  if (ctx.method === "GET" && action === "plan") {
+    const result = state.sessions.buildPlanBundle(sessionId);
+    sendJson(ctx.res, 200, result);
+    return true;
+  }
+  if (ctx.method !== "POST") return false;
+
+  const raw = await readJsonBody(ctx.req);
+  if (action === "agreed") {
+    const session = state.sessions.updateAgreed(
+      sessionId,
+      CreateAgreedInputSchema.parse(raw),
+    );
+    emitMutation(state, "agreed:updated", session);
+    sendJson(ctx.res, 200, { session });
+    return true;
+  }
+  if (action === "rounds") {
+    const session = state.sessions.createRound(
+      sessionId,
+      CreateRoundInputSchema.parse(raw),
+    );
+    emitMutation(state, "round:created", session);
+    sendJson(ctx.res, 201, { session });
+    return true;
+  }
+  if (action === "pages") {
+    const session = state.sessions.upsertPage(
+      sessionId,
+      UpsertPageInputSchema.parse(raw),
+    );
+    emitMutation(state, "page:upserted", session);
+    sendJson(ctx.res, 200, { session });
+    return true;
+  }
+  if (action === "progress") {
+    const session = state.sessions.updateProgress(
+      sessionId,
+      UpdateProgressInputSchema.parse(raw),
+    );
+    emitMutation(state, "progress:updated", session);
+    sendJson(ctx.res, 200, { session });
+    return true;
+  }
+  if (action === "proposals") {
+    const result = state.sessions.createProposal(
+      sessionId,
+      CreateProposalInputSchema.parse(raw),
+    );
+    emitMutation(state, "proposal:created", result.session);
+    sendJson(ctx.res, 201, result);
+    return true;
+  }
+  return false;
+}
+
+function handleApiSingleGet(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  rawId: string,
+): boolean {
+  const session = loadSessionOr404(state, ctx.res, rawId);
+  if (!session) return true;
+  sendJson(ctx.res, 200, {
+    session,
+    liveness: state.sessions.getSessionLiveness(session),
+    href: `/s/${session.id}/agreed`,
+  });
+  return true;
+}
+
+async function handleApiProposalAction(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const sessionId = decodeSegment(match[1] ?? "");
+  const propId = decodeSegment(match[2] ?? "");
+  if (!sessionId || !propId) return false;
+  const raw = await readJsonBody(ctx.req);
+  const result = state.sessions.applyProposalAction(
+    sessionId,
+    propId,
+    ProposalActionInputSchema.parse(raw),
+  );
+  emitMutation(state, "proposal:updated", result.session);
+  sendJson(ctx.res, 200, result);
+  return true;
+}
+
+async function handleApiActionMatch(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const sessionId = decodeSegment(match[1] ?? "");
+  if (!sessionId) return false;
+  return handleApiSessionAction({
+    state,
+    ctx,
+    sessionId,
+    action: match[2] ?? "",
+  });
+}
+
+async function dispatchApiRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): Promise<boolean> {
+  if (await handleApiCollectionRoutes(state, ctx)) return true;
+
+  const singleMatch = API_SINGLE_RE.exec(ctx.pathname);
+  if (singleMatch && ctx.method === "GET") {
+    return handleApiSingleGet(state, ctx, singleMatch[1] ?? "");
+  }
+
+  const actionMatch = API_ACTION_RE.exec(ctx.pathname);
+  if (actionMatch) {
+    return handleApiActionMatch(state, ctx, actionMatch);
+  }
+
+  const propMatch = API_PROP_ACTION_RE.exec(ctx.pathname);
+  if (propMatch && ctx.method === "POST") {
+    return handleApiProposalAction(state, ctx, propMatch);
+  }
+
+  return false;
+}
+
+async function handleApiRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): Promise<boolean> {
+  try {
+    return await dispatchApiRoute(state, ctx);
+  } catch (error) {
+    handleRouteError(ctx.res, error);
+    return true;
+  }
+}
+
+export function createPairPlugin(
+  options: CreatePairPluginOptions,
+): PairPluginHandle {
+  const { sessions } = options;
+  if (options.store || options.indexDb) {
+    sessions.attachServerStores({
+      pairStore: options.store,
+      indexDb: options.indexDb,
+    });
+  }
+
+  const state: PluginState = {
+    sessions,
+    overlayScriptUrl: options.overlayScriptUrl ?? "/assets/overlay.js",
+    onMutate: options.onMutate,
+    sse: options.sse ?? null,
+    getTheme: () => options.getConfig?.().theme,
+  };
+
+  const registeredHosts = new WeakSet<ExtendedPluginContext>();
+
+  const registerRoutes = (host: ExtendedPluginContext): void => {
+    if (registeredHosts.has(host)) return;
+    registeredHosts.add(host);
+
+    const browserRoute: PluginRoute = {
+      method: "GET",
+      prefix: "/s",
+      handle: (ctx) => handleBrowserRoute(state, ctx),
+    };
+    const apiRoute: PluginRoute = {
+      prefix: "/api/pair/sessions",
+      handle: (ctx) => handleApiRoute(state, ctx),
+    };
+    host.registerRoute(browserRoute);
+    host.registerRoute(apiRoute);
+  };
+
+  const attachServer = (handle: PairServerHandle): void => {
+    sessions.attachServerStores({
+      pairStore: handle.store,
+      indexDb: handle.indexDb,
+    });
+    state.sse = handle.sse;
+    state.getTheme = () => handle.getConfig().theme;
+    registerRoutes(handle.plugins);
+  };
+
+  return {
+    id: "pair",
+    namespace: "pair",
+    register(context: PairPluginContext): void {
+      context.registerNotificationProvider({
+        id: "pair-notifications",
+        listNotifications: () => sessions.listAllNotifications(),
+        markRead: (notificationId: string) => {
+          sessions.markNotificationRead(notificationId);
+        },
+      });
+      context.registerSearchAdapter({
+        id: "pair-search",
+        listDocuments: () => sessions.buildAllSearchDocuments(),
+      });
+      if (isExtendedPluginContext(context)) {
+        registerRoutes(context);
+      }
+    },
+    registerRoutes,
+    attachServer,
+  };
+}
