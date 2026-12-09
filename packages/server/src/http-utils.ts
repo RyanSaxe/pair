@@ -1,0 +1,212 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+
+const DEFAULT_MAX_JSON_BYTES = 2 * 1024 * 1024;
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+export class HttpError extends Error {
+  readonly statusCode: number;
+
+  constructor(statusCode: number, message: string) {
+    super(message);
+    this.name = "HttpError";
+    this.statusCode = statusCode;
+  }
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function escapeJsonForScript(value: unknown): string {
+  return JSON.stringify(value).replace(/<\/(script)/gi, "<\\/$1");
+}
+
+export function formatOverlayScriptTag(options: {
+  scriptUrl: string;
+  targetId: string;
+  revision?: number;
+}): string {
+  const attrs = [
+    `src="${escapeHtml(options.scriptUrl)}"`,
+    `data-pair-overlay="1"`,
+    `data-pair-target-id="${escapeHtml(options.targetId)}"`,
+  ];
+  if (options.revision !== undefined) {
+    attrs.push(`data-pair-revision="${options.revision}"`);
+  }
+  return `<script ${attrs.join(" ")}></script>`;
+}
+
+export function sendJson(
+  res: ServerResponse,
+  statusCode: number,
+  data: unknown,
+): void {
+  const body = JSON.stringify(data);
+  res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+export function sendHtml(
+  res: ServerResponse,
+  statusCode: number,
+  html: string,
+): void {
+  const buf = Buffer.from(html, "utf8");
+  res.writeHead(statusCode, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": buf.length,
+  });
+  res.end(buf);
+}
+
+export function sendError(
+  res: ServerResponse,
+  statusCode: number,
+  message: string,
+): void {
+  sendJson(res, statusCode, { error: message });
+}
+
+export function readJsonBody(
+  req: IncomingMessage,
+  maxBytes: number = DEFAULT_MAX_JSON_BYTES,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    req.on("data", (chunk: Buffer | string) => {
+      if (settled) return;
+      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+      total += buf.length;
+      if (total > maxBytes) {
+        fail(new HttpError(413, "JSON request body too large."));
+        return;
+      }
+      chunks.push(buf);
+    });
+
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const text = Buffer.concat(chunks).toString("utf8").trim();
+      if (text.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new HttpError(400, "Invalid JSON request body."));
+      }
+    });
+
+    req.on("error", (err) => {
+      fail(err);
+    });
+  });
+}
+
+function extractHostHeaderHostname(hostHeader: string): string | null {
+  try {
+    const parsed = new URL(`http://${hostHeader.trim()}`);
+    return parsed.hostname.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function resolveEffectivePort(url: URL): number {
+  if (url.port.length > 0) return Number(url.port);
+  return url.protocol === "https:" ? 443 : 80;
+}
+
+function isOriginPortAllowed(url: URL, port: number): boolean {
+  if (resolveEffectivePort(url) === port) return true;
+  if (LOOPBACK_HOSTS.has(url.hostname.toLowerCase())) {
+    return false;
+  }
+  return url.port.length === 0;
+}
+
+export interface CsrfValidationOptions {
+  readonly req: IncomingMessage;
+  readonly port: number;
+  readonly allowedHosts: ReadonlySet<string>;
+}
+
+export type CsrfValidationResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: string };
+
+function validateHostHeader(
+  hostHeader: string | undefined,
+  allowedHosts: ReadonlySet<string>,
+): CsrfValidationResult {
+  if (!hostHeader || hostHeader.trim().length === 0) {
+    return { ok: true };
+  }
+  const hostname = extractHostHeaderHostname(hostHeader);
+  if (!hostname || !allowedHosts.has(hostname)) {
+    return { ok: false, reason: "Disallowed Host header." };
+  }
+  return { ok: true };
+}
+
+function validateOriginHeader(
+  originHeader: string | undefined,
+  port: number,
+  allowedHosts: ReadonlySet<string>,
+): CsrfValidationResult {
+  if (!originHeader || originHeader.trim().length === 0) {
+    return { ok: true };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(originHeader);
+  } catch {
+    return { ok: false, reason: "Invalid Origin header." };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return { ok: false, reason: "Disallowed Origin protocol." };
+  }
+  if (!allowedHosts.has(parsed.hostname.toLowerCase())) {
+    return { ok: false, reason: "Cross-origin request rejected." };
+  }
+  if (!isOriginPortAllowed(parsed, port)) {
+    return { ok: false, reason: "Cross-origin port rejected." };
+  }
+  return { ok: true };
+}
+
+export function validateCsrf(
+  options: CsrfValidationOptions,
+): CsrfValidationResult {
+  const { req, port, allowedHosts } = options;
+  const fetchSite = req.headers["sec-fetch-site"];
+  if (
+    typeof fetchSite === "string" &&
+    fetchSite.toLowerCase() === "cross-site"
+  ) {
+    return { ok: false, reason: "Cross-site request rejected." };
+  }
+  const hostResult = validateHostHeader(req.headers.host, allowedHosts);
+  if (!hostResult.ok) return hostResult;
+  return validateOriginHeader(req.headers.origin, port, allowedHosts);
+}

@@ -1,4 +1,4 @@
-/**
- * @pair/protocol: Shared domain schemas, plugin contracts, and theme tokens.
- */
-export const PACKAGE_NAME = "@pair/protocol";
+export * from "./urls.ts";
+export * from "./themes.ts";
+export * from "./domain.ts";
+export * from "./providers.ts";

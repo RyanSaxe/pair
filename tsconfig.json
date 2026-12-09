@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "paths": {
+      "@pair/protocol": ["./packages/protocol/src/index.ts"],
+      "@pair/wake": ["./packages/wake/src/index.ts"],
+      "@pair/overlay": ["./packages/overlay/src/index.ts"],
+      "@pair/ui": ["./packages/ui/src/index.ts"],
+      "@pair/server": ["./packages/server/src/index.ts"],
+      "@pair/mcp": ["./packages/mcp/src/index.ts"],
+      "@ryansaxe/pair": ["./packages/pair/src/index.ts"]
+    }
+  },
+  "include": [
+    "packages/*/src/**/*.ts",
+    "packages/*/src/**/*.tsx",
+    "packages/*/tests/**/*.ts",
+    "tests/**/*.ts"
+  ]
+}

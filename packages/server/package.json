@@ -14,7 +14,10 @@
     "@pair/protocol": "*",
     "@pair/wake": "*",
     "@pair/overlay": "*",
-    "@pair/ui": "*"
+    "@pair/ui": "*",
+    "esbuild": "^0.25.4",
+    "shiki": "^4.6.0",
+    "zod": "^3.25.0"
   },
   "publishConfig": {
     "access": "public"

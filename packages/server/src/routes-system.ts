@@ -1,0 +1,603 @@
+import { randomUUID } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  NotificationItemSchema,
+  deriveLiveness,
+  resolveNamespace,
+  resolveThemePalettes,
+} from "@pair/protocol";
+import type {
+  Artifact,
+  LivenessState,
+  NotificationCategory,
+  NotificationItem,
+} from "@pair/protocol";
+import { z } from "zod";
+import { ServerConfigPatchSchema, saveConfig } from "./config.ts";
+import type { ServerConfig } from "./config.ts";
+import { renderArtifactHtml, renderIndexHtml } from "./html.ts";
+import type { IndexEntry } from "./html.ts";
+import {
+  HttpError,
+  formatOverlayScriptTag,
+  readJsonBody,
+  sendError,
+  sendHtml,
+  sendJson,
+} from "./http-utils.ts";
+import type { CurationTier, PairIndexDb } from "./index-db.ts";
+import type { PluginHost } from "./plugins.ts";
+import { checkUpstreamReachable, proxyToUpstream } from "./proxy.ts";
+import type { SseBroker } from "./sse.ts";
+import {
+  AddRevisionInputSchema,
+  CreateArtifactInputSchema,
+} from "./storage.ts";
+import type { PairStore } from "./storage.ts";
+
+export interface ServerRouteContext {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly url: URL;
+  readonly pathname: string;
+  readonly method: string;
+  readonly store: PairStore;
+  readonly indexDb: PairIndexDb;
+  readonly sse: SseBroker;
+  readonly plugins: PluginHost;
+  readonly configDir: string;
+  readonly maxUploadBytes: number;
+  readonly overlayScriptUrl: string;
+  readonly overlayBundle?: string;
+  readonly upstreamTimeoutMs?: number;
+  readonly startedAtMs: number;
+  readonly getPort: () => number;
+  readonly getConfig: () => ServerConfig;
+  readonly setConfig: (next: ServerConfig) => void;
+  readonly markedReadIds: Set<string>;
+}
+
+const CurationBodySchema = z.object({
+  tier: z.enum(["pinned", "excluded"]).nullable().optional(),
+  action: z.enum(["pin", "exclude", "clear"]).optional(),
+});
+
+export function decodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, "Malformed URL path segment.");
+  }
+}
+
+export async function computeArtifactLiveness(
+  artifact: Artifact,
+  upstreamTimeoutMs?: number,
+): Promise<LivenessState> {
+  if (artifact.archived) return "archived";
+  if (artifact.kind === "url" && artifact.upstreamUrl) {
+    const upstreamReachable = await checkUpstreamReachable(
+      artifact.upstreamUrl,
+      upstreamTimeoutMs,
+    );
+    return deriveLiveness({
+      archived: artifact.archived,
+      lease: artifact.lease,
+      upstreamReachable,
+    });
+  }
+  return deriveLiveness({
+    archived: artifact.archived,
+    lease: artifact.lease,
+  });
+}
+
+function resolveTargetNotificationMeta(
+  ctx: ServerRouteContext,
+  targetId: string,
+): { baseHref: string; providerId: string; namespace: string } {
+  const artifact = ctx.store.getArtifact(targetId);
+  if (artifact) {
+    return {
+      baseHref: `/a/${targetId}`,
+      providerId: artifact.providerId,
+      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+    };
+  }
+  const collection = ctx.store.getCollection(targetId);
+  if (collection) {
+    return {
+      baseHref: `/s/${targetId}`,
+      providerId: collection.providerId,
+      namespace: resolveNamespace(collection.namespace, collection.providerId),
+    };
+  }
+  return {
+    baseHref: `/a/${targetId}`,
+    providerId: "artifact",
+    namespace: "artifact",
+  };
+}
+
+export function createTargetNotification(
+  ctx: ServerRouteContext,
+  options: {
+    targetId: string;
+    title: string;
+    summary: string;
+    category: NotificationCategory;
+    fragment?: string;
+  },
+): NotificationItem {
+  const meta = resolveTargetNotificationMeta(ctx, options.targetId);
+  const href = options.fragment
+    ? `${meta.baseHref}#${options.fragment}`
+    : meta.baseHref;
+  const item = NotificationItemSchema.parse({
+    id: `notif-${randomUUID().slice(0, 12)}`,
+    providerId: meta.providerId,
+    namespace: meta.namespace,
+    targetId: options.targetId,
+    title: options.title,
+    summary: options.summary,
+    category: options.category,
+    href,
+    fallbackHref: meta.baseHref,
+    unread: true,
+    createdAt: new Date().toISOString(),
+  });
+  ctx.store.saveNotification(item);
+  ctx.indexDb.upsertNotification(item);
+  ctx.sse.broadcast("notification:created", item);
+  return item;
+}
+
+async function syncPluginDocuments(ctx: ServerRouteContext): Promise<void> {
+  if (ctx.plugins.listSearchAdapters().length === 0) return;
+  const docs = await ctx.plugins.collectSearchDocuments();
+  for (const doc of docs) {
+    ctx.indexDb.upsertDocument(doc);
+  }
+}
+
+async function syncPluginNotifications(ctx: ServerRouteContext): Promise<void> {
+  if (ctx.plugins.listNotificationProviders().length === 0) return;
+  const items = await ctx.plugins.collectNotifications();
+  for (const item of items) {
+    const adjusted = ctx.markedReadIds.has(item.id)
+      ? { ...item, unread: false }
+      : item;
+    ctx.indexDb.upsertNotification(adjusted);
+  }
+}
+
+async function buildIndexEntries(
+  ctx: ServerRouteContext,
+): Promise<IndexEntry[]> {
+  const entries: IndexEntry[] = [];
+  for (const artifact of ctx.store.listArtifacts()) {
+    const liveness = await computeArtifactLiveness(
+      artifact,
+      ctx.upstreamTimeoutMs,
+    );
+    entries.push({
+      id: artifact.id,
+      title: artifact.title,
+      href: `/a/${artifact.id}`,
+      kind: artifact.kind,
+      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+      liveness,
+      updatedAt: artifact.updatedAt,
+    });
+  }
+  for (const collection of ctx.store.listCollections()) {
+    const liveness = deriveLiveness({
+      archived: collection.archived,
+      lease: collection.lease,
+    });
+    entries.push({
+      id: collection.id,
+      title: collection.title,
+      href: `/s/${collection.id}`,
+      kind: `round ${collection.round}`,
+      namespace: resolveNamespace(collection.namespace, collection.providerId),
+      liveness,
+      updatedAt: collection.updatedAt,
+    });
+  }
+  return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+function resolveCurationTier(
+  body: z.output<typeof CurationBodySchema>,
+): CurationTier | null {
+  if (body.tier !== undefined) return body.tier;
+  if (body.action === "pin") return "pinned";
+  if (body.action === "exclude") return "excluded";
+  return null;
+}
+
+export async function handleSystemRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  const { method, pathname, res } = ctx;
+
+  if (method === "GET" && pathname === "/health") {
+    sendJson(res, 200, {
+      ok: true,
+      status: "ok",
+      port: ctx.getPort(),
+      uptimeMs: Date.now() - ctx.startedAtMs,
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/") {
+    const entries = await buildIndexEntries(ctx);
+    sendHtml(res, 200, renderIndexHtml({ config: ctx.getConfig(), entries }));
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/assets/overlay.js") {
+    if (ctx.overlayBundle === undefined) {
+      sendError(res, 404, "Overlay bundle not configured.");
+      return true;
+    }
+    const buf = Buffer.from(ctx.overlayBundle, "utf8");
+    res.writeHead(200, {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Content-Length": buf.length,
+    });
+    res.end(buf);
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/events") {
+    ctx.sse.connect(ctx.req, res);
+    return true;
+  }
+
+  return handleConfigRoutes(ctx);
+}
+
+async function handleConfigRoutes(ctx: ServerRouteContext): Promise<boolean> {
+  const { method, pathname, res } = ctx;
+  if (method === "GET" && pathname === "/api/config") {
+    const config = ctx.getConfig();
+    sendJson(res, 200, {
+      config,
+      palettes: resolveThemePalettes(config.theme),
+    });
+    return true;
+  }
+
+  if (method === "PATCH" && pathname === "/api/config") {
+    const raw = await readJsonBody(ctx.req);
+    const patch = ServerConfigPatchSchema.parse(raw);
+    const updated = saveConfig(patch, ctx.configDir);
+    ctx.setConfig(updated);
+    ctx.sse.broadcast("config:updated", updated);
+    sendJson(res, 200, {
+      config: updated,
+      palettes: resolveThemePalettes(updated.theme),
+    });
+    return true;
+  }
+  return false;
+}
+
+async function handleListNotifications(ctx: ServerRouteContext): Promise<void> {
+  await syncPluginNotifications(ctx);
+  const currentTargetId = ctx.url.searchParams.get("targetId") ?? undefined;
+  const currentNamespace = ctx.url.searchParams.get("namespace") ?? undefined;
+  const unreadOnly = ctx.url.searchParams.get("unreadOnly") === "true";
+  const result = ctx.indexDb.listNotifications({
+    currentTargetId,
+    currentNamespace,
+    unreadOnly,
+  });
+  sendJson(ctx.res, 200, result);
+}
+
+async function handleMarkNotificationRead(
+  ctx: ServerRouteContext,
+  rawId: string,
+): Promise<void> {
+  const id = decodeSegment(rawId);
+  ctx.markedReadIds.add(id);
+  ctx.store.markNotificationRead(id);
+  ctx.indexDb.markRead(id);
+  await ctx.plugins.markProviderNotificationRead(id);
+  sendJson(ctx.res, 200, { ok: true, id });
+}
+
+function parsePositiveInt(raw: string | null): number | undefined {
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+async function handleSearchQuery(ctx: ServerRouteContext): Promise<void> {
+  await syncPluginDocuments(ctx);
+  const text =
+    ctx.url.searchParams.get("q") ?? ctx.url.searchParams.get("text") ?? "";
+  const namespace = ctx.url.searchParams.get("namespace") ?? undefined;
+  const rawExcluded = ctx.url.searchParams.get("includeExcluded");
+  const includeExcluded = rawExcluded === "true" || rawExcluded === "1";
+  const limit = parsePositiveInt(ctx.url.searchParams.get("limit"));
+  const hits = ctx.indexDb.search({
+    text,
+    namespace,
+    includeExcluded,
+    limit,
+  });
+  sendJson(ctx.res, 200, { hits });
+}
+
+async function handleSearchCuration(
+  ctx: ServerRouteContext,
+  rawId: string,
+): Promise<void> {
+  const docId = decodeSegment(rawId);
+  const raw = await readJsonBody(ctx.req);
+  const parsed = CurationBodySchema.parse(raw);
+  const tier = ctx.indexDb.setCuration(docId, resolveCurationTier(parsed));
+  sendJson(ctx.res, 200, { ok: true, id: docId, tier });
+}
+
+export interface RouteRule {
+  readonly methods: readonly string[];
+  readonly pattern: RegExp;
+  readonly handle: (
+    ctx: ServerRouteContext,
+    match: RegExpExecArray,
+  ) => Promise<void> | void;
+}
+
+export async function dispatchRouteRules(
+  ctx: ServerRouteContext,
+  rules: readonly RouteRule[],
+): Promise<boolean> {
+  for (const rule of rules) {
+    if (!rule.methods.includes(ctx.method)) continue;
+    const match = rule.pattern.exec(ctx.pathname);
+    if (match) {
+      await rule.handle(ctx, match);
+      return true;
+    }
+  }
+  return false;
+}
+
+const DISCOVERY_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/notifications$/,
+    handle: (ctx) => handleListNotifications(ctx),
+  },
+  {
+    methods: ["POST"],
+    pattern: /^\/api\/notifications\/([^/]+)\/read$/,
+    handle: (ctx, m) => handleMarkNotificationRead(ctx, m[1] ?? ""),
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/search$/,
+    handle: (ctx) => handleSearchQuery(ctx),
+  },
+  {
+    methods: ["POST"],
+    pattern: /^\/api\/search\/([^/]+)\/curation$/,
+    handle: (ctx, m) => handleSearchCuration(ctx, m[1] ?? ""),
+  },
+];
+
+export function handleDiscoveryRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  return dispatchRouteRules(ctx, DISCOVERY_ROUTES);
+}
+
+async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
+  const raw = await readJsonBody(ctx.req);
+  const input = CreateArtifactInputSchema.parse(raw);
+  const artifact = ctx.store.createArtifact(input);
+  const doc = ctx.store.buildArtifactSearchDocument(artifact);
+  ctx.indexDb.upsertDocument(doc);
+  const liveness = await computeArtifactLiveness(
+    artifact,
+    ctx.upstreamTimeoutMs,
+  );
+  ctx.sse.broadcast("artifact:updated", { artifact, liveness });
+  sendJson(ctx.res, 201, {
+    artifact,
+    liveness,
+    href: `/a/${artifact.id}`,
+  });
+}
+
+async function handleAddRevision(
+  ctx: ServerRouteContext,
+  artifactId: string,
+): Promise<void> {
+  const raw = await readJsonBody(ctx.req);
+  const input = AddRevisionInputSchema.parse(raw);
+  const artifact = ctx.store.addRevision(artifactId, input);
+  if (!artifact) {
+    sendError(ctx.res, 404, "Artifact not found.");
+    return;
+  }
+  const doc = ctx.store.buildArtifactSearchDocument(artifact);
+  ctx.indexDb.upsertDocument(doc);
+  const liveness = await computeArtifactLiveness(
+    artifact,
+    ctx.upstreamTimeoutMs,
+  );
+  const revision = artifact.revisions[artifact.revisions.length - 1];
+  ctx.sse.broadcast("artifact:updated", { artifact, revision, liveness });
+  sendJson(ctx.res, 201, { artifact, revision, liveness });
+}
+
+async function handleListArtifacts(ctx: ServerRouteContext): Promise<void> {
+  const artifacts = ctx.store.listArtifacts();
+  const items = [];
+  for (const artifact of artifacts) {
+    const liveness = await computeArtifactLiveness(
+      artifact,
+      ctx.upstreamTimeoutMs,
+    );
+    items.push({ artifact, liveness, href: `/a/${artifact.id}` });
+  }
+  sendJson(ctx.res, 200, { artifacts: items });
+}
+
+async function handleGetArtifact(
+  ctx: ServerRouteContext,
+  rawId: string,
+): Promise<void> {
+  const id = decodeSegment(rawId);
+  const current = ctx.store.readRevision(id);
+  if (!current) {
+    sendError(ctx.res, 404, "Artifact not found.");
+    return;
+  }
+  const liveness = await computeArtifactLiveness(
+    current.artifact,
+    ctx.upstreamTimeoutMs,
+  );
+  sendJson(ctx.res, 200, {
+    artifact: current.artifact,
+    liveness,
+    content: current.content,
+    ...(current.hasData ? { data: current.data } : {}),
+  });
+}
+
+const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/artifacts$/,
+    handle: (ctx) => handleListArtifacts(ctx),
+  },
+  {
+    methods: ["POST"],
+    pattern: /^\/api\/artifacts$/,
+    handle: (ctx) => handleCreateArtifact(ctx),
+  },
+  {
+    methods: ["POST"],
+    pattern: /^\/api\/artifacts\/([^/]+)\/revisions$/,
+    handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/artifacts\/([^/]+)$/,
+    handle: (ctx, m) => handleGetArtifact(ctx, m[1] ?? ""),
+  },
+];
+
+export function handleArtifactApiRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  return dispatchRouteRules(ctx, ARTIFACT_API_ROUTES);
+}
+
+async function serveArtifactRevision(options: {
+  ctx: ServerRouteContext;
+  artifactId: string;
+  revisionNum?: number;
+  subPath?: string;
+}): Promise<void> {
+  const { ctx, artifactId, revisionNum, subPath } = options;
+  const result = ctx.store.readRevision(artifactId, revisionNum);
+  if (!result) {
+    sendError(ctx.res, 404, "Artifact revision not found.");
+    return;
+  }
+  const overlayScriptTag = formatOverlayScriptTag({
+    scriptUrl: ctx.overlayScriptUrl,
+    targetId: result.artifact.id,
+    revision: result.revision.number,
+  });
+
+  if (result.artifact.kind === "url") {
+    const upstreamUrl = result.artifact.upstreamUrl ?? result.content.trim();
+    await proxyToUpstream({
+      req: ctx.req,
+      res: ctx.res,
+      upstreamUrl,
+      overlayScriptTag,
+      subPath,
+      search: ctx.url.search,
+      timeoutMs: ctx.upstreamTimeoutMs,
+    });
+    return;
+  }
+
+  const html = renderArtifactHtml({
+    content: result.content,
+    title: result.artifact.title,
+    overlayScriptTag,
+    data: result.data,
+    hasData: result.hasData,
+    theme: ctx.getConfig().theme,
+  });
+  sendHtml(ctx.res, 200, html);
+}
+
+function serveRevisionDataJson(
+  ctx: ServerRouteContext,
+  artifactId: string,
+  revisionNum?: number,
+): boolean {
+  const read = ctx.store.readRevision(artifactId, revisionNum);
+  if (!read || !read.hasData) {
+    sendError(ctx.res, 404, "Revision data not found.");
+    return true;
+  }
+  sendJson(ctx.res, 200, read.data);
+  return true;
+}
+
+const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/rev\/(\d+)\/data\.json$/,
+    handle: (ctx, m) => {
+      serveRevisionDataJson(ctx, decodeSegment(m[1] ?? ""), Number(m[2]));
+    },
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/data\.json$/,
+    handle: (ctx, m) => {
+      serveRevisionDataJson(ctx, decodeSegment(m[1] ?? ""));
+    },
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/rev\/(\d+)$/,
+    handle: (ctx, m) =>
+      serveArtifactRevision({
+        ctx,
+        artifactId: decodeSegment(m[1] ?? ""),
+        revisionNum: Number(m[2]),
+      }),
+  },
+  {
+    methods: ["GET", "POST"],
+    pattern: /^\/a\/([^/]+)(\/.*)?$/,
+    handle: (ctx, m) =>
+      serveArtifactRevision({
+        ctx,
+        artifactId: decodeSegment(m[1] ?? ""),
+        subPath: m[2] || undefined,
+      }),
+  },
+];
+
+export function handleArtifactViewRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  return dispatchRouteRules(ctx, ARTIFACT_VIEW_ROUTES);
+}

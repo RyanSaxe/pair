@@ -1,0 +1,262 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { getErrorCode, isProcessAlive } from "./process.ts";
+import { RegisteredAgentSchema } from "./types.ts";
+import type { AgentIdentity, RegisteredAgent } from "./types.ts";
+
+const AGENT_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
+
+export interface StateDirOptions {
+  readonly stateDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export interface RegistryOptions extends StateDirOptions {
+  readonly isPidAlive?: (pid: number) => boolean;
+}
+
+export interface RegisterAgentOptions extends RegistryOptions {
+  readonly identity: AgentIdentity;
+  readonly name?: string;
+  readonly directory?: string;
+  readonly branch?: string | null;
+  readonly pid?: number;
+}
+
+export function resolveStateDir(options?: StateDirOptions): string {
+  const explicit = options?.stateDir?.trim();
+  if (explicit) return path.resolve(explicit);
+  const env = options?.env ?? process.env;
+  const xdgState = env.XDG_STATE_HOME?.trim();
+  if (xdgState) return path.join(path.resolve(xdgState), "pair");
+  return path.join(os.homedir(), ".local", "state", "pair");
+}
+
+export function resolveAgentsDir(options?: StateDirOptions): string {
+  return path.join(resolveStateDir(options), "agents");
+}
+
+export function validateAgentName(name: string): void {
+  if (!AGENT_NAME_PATTERN.test(name)) {
+    throw new Error(
+      `Invalid agent name "${name}": must be 1-64 letters, digits, or hyphens starting with a letter or digit.`,
+    );
+  }
+}
+
+function canonicalAgentId(identity: AgentIdentity): string {
+  const prefix = `${identity.cli}:`;
+  return identity.id.startsWith(prefix)
+    ? identity.id
+    : `${prefix}${identity.id}`;
+}
+
+function agentFileName(id: string): string {
+  const safe = id.replace(/[^a-zA-Z0-9._-]/g, "-");
+  return `${safe}.json`;
+}
+
+function defaultAgentName(
+  directory: string,
+  id: string,
+  taken: ReadonlySet<string>,
+): string {
+  const rawBase = path
+    .basename(directory)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}-]/gu, "-")
+    .replace(/^-+|-+$/g, "");
+  const base = rawBase || "agent";
+  const digest = crypto.createHash("sha256").update(id).digest();
+  const seed = digest[0] ?? 0;
+  for (let step = 0; step < 256; step += 1) {
+    const suffix = ((seed + step) % 256).toString(16).padStart(2, "0");
+    const candidate = `${base}-${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return `${base}-${seed.toString(16).padStart(2, "0")}`;
+}
+
+async function writeJsonAtomic(
+  filePath: string,
+  value: unknown,
+): Promise<void> {
+  const dir = path.dirname(filePath);
+  const tempName = `.${path.basename(filePath)}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`;
+  const tempPath = path.join(dir, tempName);
+  await fs.writeFile(tempPath, `${JSON.stringify(value, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  await fs.rename(tempPath, filePath);
+}
+
+async function readAgentFiles(dir: string): Promise<string[]> {
+  try {
+    const names = await fs.readdir(dir);
+    return names.filter((name) => name.endsWith(".json"));
+  } catch (err) {
+    if (getErrorCode(err) === "ENOENT") return [];
+    throw err;
+  }
+}
+
+async function parseAgentFile(
+  filePath: string,
+): Promise<RegisteredAgent | null> {
+  try {
+    const raw = await fs.readFile(filePath, "utf8");
+    const parsed = RegisteredAgentSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function listAgents(
+  options?: RegistryOptions,
+): Promise<RegisteredAgent[]> {
+  const dir = resolveAgentsDir(options);
+  const checkPid = options?.isPidAlive ?? isProcessAlive;
+  const files = await readAgentFiles(dir);
+  const alive: RegisteredAgent[] = [];
+
+  for (const name of files) {
+    const filePath = path.join(dir, name);
+    const entry = await parseAgentFile(filePath);
+    if (!entry) continue;
+    if (checkPid(entry.pid)) {
+      alive.push(entry);
+    } else {
+      await fs.rm(filePath, { force: true });
+    }
+  }
+
+  return alive.toSorted((a, b) => b.registeredAt.localeCompare(a.registeredAt));
+}
+
+export function matchAgent(
+  entries: readonly RegisteredAgent[],
+  query: string,
+): RegisteredAgent | null {
+  const trimmed = query.trim();
+  if (!trimmed) return null;
+
+  const exactById = entries.find((entry) => entry.id === trimmed);
+  if (exactById) return exactById;
+
+  const exactByName = entries.find((entry) => entry.name === trimmed);
+  if (exactByName) return exactByName;
+
+  const prefixMatches = entries.filter((entry) => {
+    const colon = entry.id.indexOf(":");
+    const sessionPart = colon >= 0 ? entry.id.slice(colon + 1) : "";
+    return (
+      entry.id.startsWith(trimmed) ||
+      entry.name.startsWith(trimmed) ||
+      sessionPart.startsWith(trimmed)
+    );
+  });
+
+  if (prefixMatches.length > 1) {
+    const summary = prefixMatches
+      .map((entry) => `${entry.name} (${entry.id})`)
+      .join(", ");
+    throw new Error(
+      `Ambiguous agent reference "${trimmed}" matches ${prefixMatches.length} agents: ${summary}.`,
+    );
+  }
+
+  return prefixMatches[0] ?? null;
+}
+
+export async function findAgent(
+  query: string,
+  options?: RegistryOptions,
+): Promise<RegisteredAgent | null> {
+  const running = await listAgents(options);
+  return matchAgent(running, query);
+}
+
+function resolveRegistrationName(input: {
+  readonly requested?: string;
+  readonly existing?: RegisteredAgent;
+  readonly others: readonly RegisteredAgent[];
+  readonly directory: string;
+  readonly id: string;
+}): string {
+  if (input.requested !== undefined) {
+    validateAgentName(input.requested);
+    const conflict = input.others.find(
+      (entry) => entry.name === input.requested,
+    );
+    if (conflict) {
+      throw new Error(
+        `Agent name "${input.requested}" is already in use by ${conflict.id}.`,
+      );
+    }
+    return input.requested;
+  }
+  if (input.existing) return input.existing.name;
+  const taken = new Set(input.others.map((entry) => entry.name));
+  return defaultAgentName(input.directory, input.id, taken);
+}
+
+export async function registerAgent(
+  options: RegisterAgentOptions,
+): Promise<RegisteredAgent> {
+  const id = canonicalAgentId(options.identity);
+  const running = await listAgents(options);
+  const others = running.filter((entry) => entry.id !== id);
+  const existing = running.find((entry) => entry.id === id);
+  const directory = path.resolve(
+    options.directory ?? options.identity.cwd ?? process.cwd(),
+  );
+  const resolvedName = resolveRegistrationName({
+    requested: options.name,
+    existing,
+    others,
+    directory,
+    id,
+  });
+
+  const entry = RegisteredAgentSchema.parse({
+    id,
+    name: resolvedName,
+    cli: options.identity.cli,
+    directory,
+    branch: options.branch ?? null,
+    pid: options.pid ?? options.identity.pid ?? process.pid,
+    identity: options.identity,
+    registeredAt: new Date().toISOString(),
+  });
+
+  const dir = resolveAgentsDir(options);
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+  await writeJsonAtomic(path.join(dir, agentFileName(id)), entry);
+  return entry;
+}
+
+export async function unregisterAgent(
+  idOrName: string,
+  options?: StateDirOptions,
+): Promise<boolean> {
+  const trimmed = idOrName.trim();
+  if (!trimmed) return false;
+  const dir = resolveAgentsDir(options);
+  const files = await readAgentFiles(dir);
+
+  for (const name of files) {
+    const filePath = path.join(dir, name);
+    const entry = await parseAgentFile(filePath);
+    if (!entry) continue;
+    if (entry.id === trimmed || entry.name === trimmed) {
+      await fs.rm(filePath, { force: true });
+      return true;
+    }
+  }
+
+  return false;
+}
