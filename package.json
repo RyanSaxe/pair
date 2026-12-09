@@ -1,42 +1,23 @@
 {
-  "name": "@ryansaxe/pair",
-  "version": "0.0.0-development",
-  "description": "Work with an agent in the browser: plan a change, build it, and explain it.",
+  "name": "pair-monorepo",
+  "private": true,
+  "type": "module",
   "license": "MIT",
   "author": "Ryan Saxe",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/RyanSaxe/pair.git"
   },
-  "homepage": "https://github.com/RyanSaxe/pair#readme",
-  "bugs": {
-    "url": "https://github.com/RyanSaxe/pair/issues"
-  },
-  "type": "module",
-  "bin": {
-    "pair": "src/cli.mjs"
-  },
-  "imports": {
-    "#frame/*": "./src/frame/*",
-    "#shared/*": "./src/shared/*"
-  },
   "engines": {
     "node": "^22.23.5 || ^24.22.3 || >=26.13.1"
   },
-  "files": [
-    "src",
-    "guide",
-    "adapters",
-    "skills"
+  "workspaces": [
+    "packages/*"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
-    "test": "node --test",
-    "test:browser": "node --test tests/browser/*.browser.mjs",
-    "test:figures": "node --test tests/browser/figures.mjs",
-    "screenshots": "node scripts/screenshots.mjs"
+    "test": "node --test tests/*.test.ts",
+    "format": "npx --no-install oxfmt --write .",
+    "lint": "npx --no-install oxlint"
   },
   "devDependencies": {
     "oxfmt": "0.80.0",
