@@ -168,9 +168,15 @@ function walkLcs(a: string[], b: string[], dp: number[][]): DiffRow[] {
   return rows;
 }
 
+export function trimSingleTrailingNewline(text: string): string {
+  if (text.endsWith("\r\n")) return text.slice(0, -2);
+  if (text.endsWith("\n")) return text.slice(0, -1);
+  return text;
+}
+
 export function computeLineDiff(before: string, after: string): DiffRow[] {
-  const a = before.split("\n");
-  const b = after.split("\n");
+  const a = trimSingleTrailingNewline(before).split("\n");
+  const b = trimSingleTrailingNewline(after).split("\n");
   const rows = walkLcs(a, b, buildLcsTable(a, b));
   annotateInlinePairs(rows);
   return rows;

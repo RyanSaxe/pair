@@ -233,6 +233,7 @@ export async function handleSystemRoutes(
       status: "ok",
       port: ctx.getPort(),
       uptimeMs: Date.now() - ctx.startedAtMs,
+      plugins: ctx.plugins.listPluginIds(),
     });
     return true;
   }
@@ -389,9 +390,24 @@ export function handleDiscoveryRoutes(
   return dispatchRouteRules(ctx, DISCOVERY_ROUTES);
 }
 
+async function validateTsxOrThrowHttp400(
+  compiler: TsxCompiler,
+  source: string,
+): Promise<void> {
+  try {
+    await compiler.compile(source);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new HttpError(400, message);
+  }
+}
+
 async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
   const raw = await readJsonBody(ctx.req);
   const input = CreateArtifactInputSchema.parse(raw);
+  if (input.kind === "tsx") {
+    await validateTsxOrThrowHttp400(ctx.tsxCompiler, input.content);
+  }
   const artifact = ctx.store.createArtifact(input);
   const doc = ctx.store.buildArtifactSearchDocument(artifact);
   ctx.indexDb.upsertDocument(doc);
@@ -413,6 +429,15 @@ async function handleAddRevision(
 ): Promise<void> {
   const raw = await readJsonBody(ctx.req);
   const input = AddRevisionInputSchema.parse(raw);
+  const existing = ctx.store.getArtifact(artifactId);
+  if (!existing) {
+    sendError(ctx.res, 404, "Artifact not found.");
+    return;
+  }
+  const nextKind = input.kind ?? existing.kind;
+  if (nextKind === "tsx") {
+    await validateTsxOrThrowHttp400(ctx.tsxCompiler, input.content);
+  }
   const artifact = ctx.store.addRevision(artifactId, input);
   if (!artifact) {
     sendError(ctx.res, 404, "Artifact not found.");
@@ -478,6 +503,11 @@ const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["POST"],
     pattern: /^\/api\/artifacts\/([^/]+)\/revisions$/,
+    handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
+  },
+  {
+    methods: ["PUT"],
+    pattern: /^\/api\/artifacts\/([^/]+)$/,
     handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
   },
   {

@@ -4,18 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import {
-  NotificationItemSchema,
-  PlanBundleSchema,
-  SearchDocumentSchema,
-} from "@pair/protocol";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createPairMcpServer } from "@pair/mcp";
+import { NotificationItemSchema, SearchDocumentSchema } from "@pair/protocol";
 import { createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
 import {
   PairSessionStore,
+  PlanBundleSchema,
   countOpenDecisions,
+  createPairMcpExtension,
   createPairPlugin,
+  getPhaseSendIntents,
   renderAgreedCard,
   renderLiveProgressCard,
   renderProposalCard,
@@ -271,15 +273,22 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.match(agreedHtml, /pair:rail-collapsed/);
   assert.match(agreedHtml, /pair:toggle-sidebar/);
   assert.match(agreedHtml, /pair-overlay:set-dock-action/);
+  assert.match(agreedHtml, /pair-overlay:set-dock-hidden/);
+  assert.match(agreedHtml, /setDockHidden/);
   assert.match(agreedHtml, /copyTextSafely/);
 
   const overlayConfig = extractOverlayConfig(agreedHtml);
   assert.equal(overlayConfig.artifactId, "design-v1");
-  assert.equal(overlayConfig.apiBase, "/__pair/api/design-v1");
+  assert.equal(overlayConfig.apiBase, "/__pair/api/artifacts/design-v1");
   assert.equal(overlayConfig.hubBase, "");
   assert.equal(overlayConfig.liveness, "live");
   assert.equal(overlayConfig.namespace, "pair");
   assert.deepEqual(overlayConfig.ignoreSelectors, ["[data-pair-ignore]"]);
+
+  // Session phase syncs into Collection.metadata on @pair/server
+  const syncedCollection = harness.server.store.getCollection("design-v1");
+  assert.deepEqual(syncedCollection?.metadata, { phase: "iterate" });
+  assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");
 
   const dockActions = z
     .array(
@@ -392,19 +401,42 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
   const modCode = await modRes.text();
   assert.match(modCode, /from\s*["']@\/ui["']/);
 
-  // Verify compile error renders cleanly without crashing the route
-  await fetch(`${harness.url}/api/pair/sessions/tsx-ses/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "broken-tsx",
-      title: "Broken",
-      kind: "tsx",
-      content: "export default function Broken( { return <div /",
-    }),
+  // Verify eager TSX compilation rejects broken TSX with HTTP 400 before saving
+  const brokenRes = await fetch(
+    `${harness.url}/api/pair/sessions/tsx-ses/pages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "broken-tsx",
+        title: "Broken",
+        kind: "tsx",
+        content: "export default function Broken( { return <div /",
+      }),
+    },
+  );
+  assert.equal(brokenRes.status, 400);
+  const brokenPayload = z
+    .object({ error: z.string() })
+    .parse(await brokenRes.json());
+  assert.match(brokenPayload.error, /TSX compile error/i);
+  const afterBroken = harness.sessions.getSession("tsx-ses");
+  assert.equal(
+    afterBroken?.rounds
+      .find((r) => r.number === afterBroken.round)
+      ?.pages.some((p) => p.id === "broken-tsx"),
+    false,
+  );
+
+  // Verify shell still renders compile error cleanly if broken TSX already exists in store
+  harness.sessions.upsertPage("tsx-ses", {
+    id: "stored-broken-tsx",
+    title: "Broken",
+    kind: "tsx",
+    content: "export default function Broken( { return <div /",
   });
   const errHtml = await (
-    await fetch(`${harness.url}/s/tsx-ses/p/broken-tsx`)
+    await fetch(`${harness.url}/s/tsx-ses/p/stored-broken-tsx`)
   ).text();
   assert.match(errHtml, /data-tsx-error="1"/);
   assert.match(errHtml, /TSX compile error/);
@@ -666,7 +698,10 @@ void test("CLI --help has zero side effects, search --json works in any order, s
     ),
     0,
   );
-  assert.match(pubRun.stdout.join("\n"), /published \(tsx\): cli-ses\/p\/demo/);
+  assert.match(
+    pubRun.stdout.join("\n"),
+    /published \(tsx\): http:\/\/127\.0\.0\.1:\d+\/s\/cli-ses\/p\/demo/,
+  );
 
   // pair search --json Quasar and pair search Quasar --json match identically
   const searchBefore = createMemoryCliIo({ env: hubEnv });
@@ -725,4 +760,138 @@ void test("CLI --help has zero side effects, search --json works in any order, s
     0,
   );
   assert.match(replyRun.stdout.join("\n"), /replied: cli-ses\/th-1/);
+});
+
+void test("createPairMcpExtension registers get_plan and list_pair_sessions and extracts readable TSX text", async (t) => {
+  const harness = await startPairHarness(t);
+
+  const tsxPlanOpen = [
+    'import { Page, Section, Decision } from "@/ui";',
+    "export default function ThemePlan() {",
+    '  return <Page title="Catppuccin"><Section title="Palette"><Decision id="accent" question="Accent color?" options={[]} /></Section></Page>;',
+    "}",
+  ].join("\n");
+
+  const tsxPlanSettled = [
+    'import { Page, Section } from "@/ui";',
+    "export default function ThemePlan() {",
+    '  return <Page title="Catppuccin"><Section title="Palette"><p>Warm mocha surface with crisp contrast.</p></Section></Page>;',
+    "}",
+  ].join("\n");
+
+  harness.sessions.createSession({
+    id: "mcp-plan",
+    title: "Theme plan",
+    phase: "plan",
+    agreed: {
+      task: { title: "Ship Catppuccin defaults" },
+      items: [{ title: "Latte light and Mocha dark" }],
+    },
+    pages: [
+      {
+        id: "palette",
+        title: "Palette",
+        kind: "tsx",
+        content: tsxPlanOpen,
+      },
+    ],
+  });
+
+  const mcpServer = createPairMcpServer({
+    hub: harness.server,
+    extensions: [createPairMcpExtension({ sessions: harness.sessions })],
+  });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await mcpServer.connect(serverTransport);
+  const client = new Client({ name: "pair-test-client", version: "0.0.1" });
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+  });
+
+  // Open decisions are rejected by get_plan
+  const openCall = await client.callTool({
+    name: "get_plan",
+    arguments: { collectionId: "mcp-plan" },
+  });
+  assert.equal(openCall.isError, true);
+
+  // Settle the TSX page and verify search + get_plan text extraction
+  harness.sessions.upsertPage("mcp-plan", {
+    id: "palette",
+    title: "Palette",
+    kind: "tsx",
+    content: tsxPlanSettled,
+  });
+
+  const searchRes = await fetch(
+    `${harness.url}/api/search?q=Catppuccin&namespace=pair`,
+  );
+  assert.equal(searchRes.status, 200);
+  const searchPayload = z
+    .object({
+      hits: z.array(
+        z.object({
+          document: SearchDocumentSchema,
+          snippet: z.string(),
+        }),
+      ),
+    })
+    .parse(await searchRes.json());
+  const tsxHit = searchPayload.hits.find(
+    (h) => h.document.href === "/s/mcp-plan/p/palette",
+  );
+  assert.ok(tsxHit, 'Expected TSX search hit for "Catppuccin"');
+  assert.equal(tsxHit.document.body.includes("export default function"), false);
+  assert.equal(tsxHit.document.body.includes("import { Page"), false);
+
+  const settledCall = await client.callTool({
+    name: "get_plan",
+    arguments: { sessionId: "mcp-plan" },
+  });
+  assert.notEqual(settledCall.isError, true);
+  const settledTextBlock = z
+    .array(z.object({ type: z.literal("text"), text: z.string() }))
+    .parse(settledCall.content)[0];
+  assert.ok(settledTextBlock);
+  const planResult = z
+    .object({
+      bundle: PlanBundleSchema,
+      handoffPrompt: z.string(),
+    })
+    .parse(JSON.parse(settledTextBlock.text));
+  assert.equal(planResult.bundle.collectionId, "mcp-plan");
+  assert.match(planResult.handoffPrompt, /Catppuccin/);
+  assert.match(planResult.handoffPrompt, /Warm mocha surface/);
+  assert.equal(
+    planResult.handoffPrompt.includes("export default function"),
+    false,
+  );
+
+  // list_pair_sessions returns the session with phase & URL
+  const listCall = await client.callTool({
+    name: "list_pair_sessions",
+    arguments: { phase: "plan" },
+  });
+  assert.notEqual(listCall.isError, true);
+  const listBlock = z
+    .array(z.object({ type: z.literal("text"), text: z.string() }))
+    .parse(listCall.content)[0];
+  assert.ok(listBlock);
+  const listResult = z
+    .object({
+      sessions: z.array(
+        z.object({
+          id: z.string(),
+          phase: z.string(),
+          url: z.string(),
+        }),
+      ),
+    })
+    .parse(JSON.parse(listBlock.text));
+  assert.equal(listResult.sessions[0]?.id, "mcp-plan");
+  assert.equal(listResult.sessions[0]?.phase, "plan");
+  assert.match(listResult.sessions[0]?.url ?? "", /\/s\/mcp-plan\/agreed$/);
 });

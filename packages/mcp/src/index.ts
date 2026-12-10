@@ -8,8 +8,6 @@ export {
   AttachUrlToolShape,
   CreateArtifactToolInputSchema,
   CreateArtifactToolShape,
-  GetPlanToolInputSchema,
-  GetPlanToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
@@ -26,7 +24,6 @@ export {
   SearchAllToolShape,
   UpdateArtifactToolInputSchema,
   UpdateArtifactToolShape,
-  buildPlanHandoffPrompt,
   createToolHandlers,
 } from "./tools.ts";
 export type {
@@ -35,8 +32,6 @@ export type {
   CreateArtifactResult,
   CreateArtifactToolInput,
   CreateToolHandlersOptions,
-  GetPlanResult,
-  GetPlanToolInput,
   ListArtifactsResult,
   ListArtifactsToolInput,
   ListCollectionsResult,
@@ -47,7 +42,6 @@ export type {
   McpImageContent,
   McpTextContent,
   PairToolHandlers,
-  PlanBundleProvider,
   ReadFeedbackResult,
   ReadFeedbackToolInput,
   ReadThreadResult,
@@ -70,7 +64,11 @@ export {
   SKILL_MAIN_URI,
   createPairMcpServer,
 } from "./server.ts";
-export type { CreatePairMcpServerOptions } from "./server.ts";
+export type {
+  CreatePairMcpServerOptions,
+  PairMcpExtension,
+  PairMcpExtensionContext,
+} from "./server.ts";
 
 export { formatPairMcpHelp, shouldPrintHelp, startPairMcpCli } from "./cli.ts";
 export type { StartPairMcpCliOptions, StartedPairMcpCli } from "./cli.ts";

@@ -11,16 +11,19 @@ export interface PairOverlayApi {
     onClick?: (id: string) => void,
   ): void;
   setDockActionActive(id: string, active: boolean): void;
+  setDockHidden(hidden: boolean): void;
 }
 
 export interface DockActionRegistry {
   getActions(): readonly DockActionConfig[];
+  isDockHidden(): boolean;
   subscribe(listener: () => void): () => void;
   registerDockAction(
     action: DockActionConfig,
     onClick?: (id: string) => void,
   ): void;
   setDockActionActive(id: string, active: boolean): void;
+  setDockHidden(hidden: boolean): void;
   triggerAction(action: DockActionConfig): void;
 }
 
@@ -73,6 +76,7 @@ export function createDockActionRegistry(
   initial?: readonly DockActionConfig[],
 ): DockActionRegistry {
   let actions: DockActionConfig[] = initial ? [...initial] : [];
+  let dockHidden = false;
   const callbacks = new Map<string, (id: string) => void>();
   const listeners = new Set<() => void>();
 
@@ -82,6 +86,7 @@ export function createDockActionRegistry(
 
   return {
     getActions: () => actions,
+    isDockHidden: () => dockHidden,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return (): void => {
@@ -117,6 +122,12 @@ export function createDockActionRegistry(
         emit();
       }
     },
+    setDockHidden(hidden: boolean): void {
+      if (dockHidden !== hidden) {
+        dockHidden = hidden;
+        emit();
+      }
+    },
     triggerAction(action: DockActionConfig): void {
       const eventName = action.eventName ?? "pair-overlay:action";
       if (typeof window !== "undefined") {
@@ -147,23 +158,40 @@ function handleSetDockActionEvent(
   }
 }
 
+function handleSetDockHiddenEvent(
+  event: Event,
+  registry: DockActionRegistry,
+): void {
+  if (!(event instanceof CustomEvent)) return;
+  const detail = toRecord(event.detail);
+  if (detail && typeof detail.hidden === "boolean") {
+    registry.setDockHidden(detail.hidden);
+  }
+}
+
 export function installOverlayApi(registry: DockActionRegistry): () => void {
   const api: PairOverlayApi = {
     registerDockAction: (action, onClick) =>
       registry.registerDockAction(action, onClick),
     setDockActionActive: (id, active) =>
       registry.setDockActionActive(id, active),
+    setDockHidden: (hidden) => registry.setDockHidden(hidden),
   };
   Object.defineProperty(window, "__PAIR_OVERLAY_API__", {
     value: api,
     configurable: true,
     writable: true,
   });
-  const onEvent = (event: Event): void => {
+  const onActionEvent = (event: Event): void => {
     handleSetDockActionEvent(event, registry);
   };
-  window.addEventListener("pair-overlay:set-dock-action", onEvent);
+  const onHiddenEvent = (event: Event): void => {
+    handleSetDockHiddenEvent(event, registry);
+  };
+  window.addEventListener("pair-overlay:set-dock-action", onActionEvent);
+  window.addEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
   return (): void => {
-    window.removeEventListener("pair-overlay:set-dock-action", onEvent);
+    window.removeEventListener("pair-overlay:set-dock-action", onActionEvent);
+    window.removeEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
   };
 }

@@ -215,6 +215,51 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   assert.equal(shellCheck.overflow, false);
   await maybeShot(page, "m3-quiet-agreed-light.png");
 
+  // Session & Round dropdown outside-click in Comment mode closes popover without opening a Note composer
+  await page.evaluate(() => {
+    const commentBtn = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector('[data-act="mode:comment"]');
+    if (commentBtn instanceof HTMLElement) commentBtn.click();
+  });
+  await page.locator('[data-open="session"]').click();
+  assert.equal(
+    await page
+      .locator("#pairSessionPop")
+      .evaluate((el) => el.hasAttribute("hidden")),
+    false,
+  );
+  await page.locator(".pair-doc h1").click();
+  const afterOutsideClick = await page.evaluate(() => {
+    const pop = document.getElementById("pairSessionPop");
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const composer = shadow?.querySelector(
+      ".composer, .note-composer, textarea[data-role='note']",
+    );
+    return {
+      popHidden: Boolean(pop?.hasAttribute("hidden")),
+      hasComposer: Boolean(composer),
+    };
+  });
+  assert.equal(afterOutsideClick.popHidden, true);
+  assert.equal(afterOutsideClick.hasComposer, false);
+
+  // Escape in capture phase closes Round dropdown
+  await page.locator('[data-open="round"]').click();
+  assert.equal(
+    await page
+      .locator("#pairRoundPop")
+      .evaluate((el) => el.hasAttribute("hidden")),
+    false,
+  );
+  await page.keyboard.press("Escape");
+  assert.equal(
+    await page
+      .locator("#pairRoundPop")
+      .evaluate((el) => el.hasAttribute("hidden")),
+    true,
+  );
+
   // Toggle sidebar from the extensible dock button and verify persistence across reload
   await page.evaluate(() => {
     const btn = document
@@ -308,5 +353,26 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
   }));
   assert.equal(ok.hasDockSidebarBtn, true);
   assert.equal(ok.overflow, false);
+
+  // Opening mobile sidebar drawer dispatches pair-overlay:set-dock-hidden (true -> false on close)
+  const dockHiddenEvents = await page.evaluate(() => {
+    const recorded: boolean[] = [];
+    window.addEventListener("pair-overlay:set-dock-hidden", (evt) => {
+      if (evt instanceof CustomEvent) {
+        const detail: unknown = evt.detail;
+        if (typeof detail === "object" && detail !== null) {
+          recorded.push(Boolean(Reflect.get(detail, "hidden")));
+        }
+      }
+    });
+    const btn = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
+    if (btn instanceof HTMLElement) btn.click();
+    const scrim = document.querySelector(".pair-scrim");
+    if (scrim instanceof HTMLElement) scrim.click();
+    return recorded;
+  });
+  assert.deepEqual(dockHiddenEvents, [true, false]);
   assert.deepEqual(errors, []);
 });

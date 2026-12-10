@@ -4,9 +4,9 @@ import {
   NamespaceSchema,
   NotificationCategorySchema,
   OriginRelativeHrefSchema,
-  SessionPhaseSchema,
 } from "@pair/protocol";
 import { z } from "zod";
+import { SessionPhaseSchema } from "./workflow.ts";
 
 export const PairPageStatusSchema = z.enum(["pending", "started", "published"]);
 export type PairPageStatus = z.infer<typeof PairPageStatusSchema>;

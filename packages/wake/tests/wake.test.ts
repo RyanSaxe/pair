@@ -475,6 +475,20 @@ void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects
   assert.equal(fromEnvPid.pid, process.pid);
   assert.equal(fromEnvPid.branch, "feat/wake-branch");
 
+  const fromNullBranchMinimalEnv = await registerAgent({
+    stateDir,
+    directory: repoDir,
+    branch: null,
+    env: { PAIR_AGENT_PID: String(process.pid) },
+    identity: {
+      cli: "codex",
+      id: "null-branch-agent",
+      threadId: "null-branch-agent",
+    },
+  });
+  assert.equal(fromNullBranchMinimalEnv.pid, process.pid);
+  assert.equal(fromNullBranchMinimalEnv.branch, "feat/wake-branch");
+
   const fromPpid = await registerAgent({
     stateDir,
     directory: stateDir,

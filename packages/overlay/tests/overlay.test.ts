@@ -15,7 +15,9 @@ import {
   partitionNotifications,
   readOverlayDistFile,
   readOverlayManifest,
+  resolveArtifactsIndexUrl,
   resolveHubBase,
+  resolveReplyBase,
   threadPreviewText,
 } from "../src/index.ts";
 
@@ -290,22 +292,72 @@ void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and R
     agreedAt: "2026-12-09T20:05:00.000Z",
     agreedMessageId: "m-ok",
   });
+  const repliedReadThread = makeThread("t-replied", {
+    unread: false,
+    messages: [
+      {
+        id: "m-r1",
+        author: "reviewer",
+        markdown: "Is this fast?",
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
+      },
+      {
+        id: "m-r2",
+        author: "agent",
+        markdown: "Yes, O(n) single pass.",
+        attachments: [],
+        createdAt: "2026-12-09T20:02:00.000Z",
+      },
+    ],
+  });
+  const pureAckThread = makeThread("t-pure-ack", {
+    unread: false,
+    messages: [
+      {
+        id: "m-a1",
+        author: "reviewer",
+        markdown: "Please look",
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
+      },
+      {
+        id: "m-a2",
+        author: "agent",
+        markdown: "",
+        attachments: [],
+        createdAt: "2026-12-09T20:01:00.000Z",
+      },
+    ],
+  });
 
   const groups = groupThreadsByStatus(
-    [unreadThread, replyingThread, waitingThread, resolvedThread, agreedThread],
+    [
+      unreadThread,
+      replyingThread,
+      waitingThread,
+      repliedReadThread,
+      pureAckThread,
+      resolvedThread,
+      agreedThread,
+    ],
     new Set(["t-unread"]),
   );
   assert.deepEqual(
     groups.unread.map((t) => t.id),
     ["t-unread"],
   );
-  assert.deepEqual(
-    groups.replying.map((t) => t.id),
-    ["t-replying"],
-  );
+  assert.deepEqual(groups.replying.map((t) => t.id).toSorted(), [
+    "t-pure-ack",
+    "t-replying",
+  ]);
   assert.deepEqual(
     groups.waiting.map((t) => t.id),
     ["t-waiting"],
+  );
+  assert.deepEqual(
+    groups.replied.map((t) => t.id),
+    ["t-replied"],
   );
   assert.equal(groups.resolved.length, 2);
 
@@ -335,6 +387,19 @@ void test("parseSnippetHighlights strips FTS brackets into highlight segments an
     knownNamespaces: ["alpha"],
   });
   assert.deepEqual(namespaces, ["alpha", "docs", "empty-ns"]);
+
+  // Plain server snippets without [...] brackets highlight query terms cleanly
+  const querySegs = parseSnippetHighlights(
+    "Live Preview of components in preview mode",
+    "preview",
+  );
+  assert.deepEqual(querySegs, [
+    { text: "Live ", match: false },
+    { text: "Preview", match: true },
+    { text: " of components in ", match: false },
+    { text: "preview", match: true },
+    { text: " mode", match: false },
+  ]);
 });
 
 void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref behave cleanly", () => {
@@ -360,7 +425,34 @@ void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref be
   assert.ok(extra);
   registry.triggerAction(extra);
   assert.equal(clickedId, "extra");
+  assert.equal(registry.isDockHidden(), false);
+  registry.setDockHidden(true);
+  assert.equal(registry.isDockHidden(), true);
+  registry.setDockHidden(false);
+  assert.equal(registry.isDockHidden(), false);
   unsub();
+
+  assert.equal(
+    resolveReplyBase("/__pair/api/artifacts/art-1"),
+    "/__pair/reply/art-1",
+  );
+  assert.equal(resolveReplyBase("/__pair/api/ses-1"), "/__pair/reply/ses-1");
+  assert.equal(
+    resolveReplyBase("http://127.0.0.1:4747/__pair/api/ses-1/"),
+    "http://127.0.0.1:4747/__pair/reply/ses-1",
+  );
+  assert.equal(
+    resolveArtifactsIndexUrl("/__pair/api/artifacts/art-1"),
+    "/__pair/api/artifacts",
+  );
+  assert.equal(
+    resolveArtifactsIndexUrl("/__pair/api/ses-1"),
+    "/__pair/api/artifacts",
+  );
+  assert.equal(
+    resolveArtifactsIndexUrl("http://127.0.0.1:4747/__pair/api/ses-1"),
+    "http://127.0.0.1:4747/__pair/api/artifacts",
+  );
 
   assert.equal(
     resolveHubBase({

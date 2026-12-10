@@ -66,7 +66,7 @@ const PLACES: readonly DockPlace[] = [
 export function dockEdgeMargin(vw?: number): number {
   const width = vw ?? window.innerWidth;
   if (width <= 360) return 6;
-  return width <= 480 ? 10 : 14;
+  return width <= 480 ? 8 : 14;
 }
 
 export function dockSide(

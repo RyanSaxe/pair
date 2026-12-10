@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  CollectionSchema,
+  FeedbackBatchSchema,
   NotificationItemSchema,
   OriginRelativeHrefSchema,
-  PlanBundleSchema,
   SearchDocumentSchema,
   THEME_PRESETS,
   deriveLiveness,
   escapeInlineStyleCss,
   formatThemeCss,
-  getPhaseSendIntents,
   resolveNamespace,
   resolveThemePalettes,
 } from "../src/index.ts";
@@ -90,19 +90,39 @@ void test("theme engine defaults to Catppuccin Latte/Mocha, supports all 5 prese
   );
 });
 
-void test("getPhaseSendIntents tailors default and options across iterate, plan, and build phases", () => {
-  const iter = getPhaseSendIntents("iterate");
-  assert.equal(iter.length, 3);
-  assert.equal(iter.find((o) => o.isDefault)?.id, "keep-iterating");
+void test("FeedbackBatch and Collection stay generic with optional intent and metadata", () => {
+  const withoutIntent = FeedbackBatchSchema.parse({
+    id: "fb-1",
+    targetId: "a-1",
+    revision: 1,
+    items: [],
+    createdAt: "2026-12-09T12:00:00.000Z",
+  });
+  assert.equal(withoutIntent.intent, undefined);
 
-  const plan = getPhaseSendIntents("plan");
-  assert.equal(plan.find((o) => o.isDefault)?.id, "update-plan");
+  const withCustomIntent = FeedbackBatchSchema.parse({
+    id: "fb-2",
+    targetId: "a-1",
+    revision: 1,
+    intent: "ship-now",
+    items: [],
+    createdAt: "2026-12-09T12:00:00.000Z",
+  });
+  assert.equal(withCustomIntent.intent, "ship-now");
 
-  const build = getPhaseSendIntents("build");
-  assert.equal(build.find((o) => o.isDefault)?.id, "keep-building");
+  const collection = CollectionSchema.parse({
+    id: "col-1",
+    title: "Design Review",
+    round: 1,
+    metadata: { phase: "iterate", owner: "design" },
+    pages: [],
+    createdAt: "2026-12-09T12:00:00.000Z",
+    updatedAt: "2026-12-09T12:00:00.000Z",
+  });
+  assert.deepEqual(collection.metadata, { phase: "iterate", owner: "design" });
 });
 
-void test("NotificationItem, SearchDocument, and PlanBundle enforce origin-relative URLs and zero open decisions", () => {
+void test("NotificationItem and SearchDocument enforce origin-relative URLs and defaults", () => {
   const notif = NotificationItemSchema.parse({
     id: "n-1",
     providerId: "pair",
@@ -128,20 +148,4 @@ void test("NotificationItem, SearchDocument, and PlanBundle enforce origin-relat
     updatedAt: "2026-12-09T12:00:00.000Z",
   });
   assert.equal(doc.tier, "live");
-
-  const plan = PlanBundleSchema.parse({
-    collectionId: "s-1",
-    title: "v1 plan",
-    round: 3,
-    agreedHtml: "<p>Agreed</p>",
-    pages: [
-      { id: "spec", title: "Spec", kind: "html", content: "<p>Done</p>" },
-    ],
-    openDecisionCount: 0,
-    generatedAt: "2026-12-09T12:00:00.000Z",
-  });
-  assert.equal(plan.openDecisionCount, 0);
-  assert.throws(() =>
-    PlanBundleSchema.parse({ ...plan, openDecisionCount: 2 }),
-  );
 });

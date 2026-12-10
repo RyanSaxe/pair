@@ -455,6 +455,24 @@ export function attachmentUrl(att: Attachment, apiBase: string): string {
   return `${apiBase}/assets/${encodeURIComponent(att.fileName)}`;
 }
 
+export function resolveReplyBase(apiBase: string): string {
+  const trimmed = apiBase.replace(/\/+$/, "");
+  return trimmed.replace(
+    /\/__pair\/api\/(?:artifacts\/)?([^/]+)$/,
+    "/__pair/reply/$1",
+  );
+}
+
+export function resolveArtifactsIndexUrl(apiBase: string): string {
+  const trimmed = apiBase.replace(/\/+$/, "");
+  const replaced = trimmed.replace(
+    /(\/__pair\/api)(?:\/artifacts)?\/[^/]+$/,
+    "$1/artifacts",
+  );
+  if (replaced !== trimmed) return replaced;
+  return `${trimmed.replace(/\/artifacts\/[^/]+$/, "")}/artifacts`;
+}
+
 function toRecord(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;

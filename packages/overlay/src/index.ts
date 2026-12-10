@@ -28,6 +28,7 @@ export {
   parseSnippetHighlights,
   type SnippetSegment,
 } from "./state/search.ts";
+export { resolveArtifactsIndexUrl, resolveReplyBase } from "./transport.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const OVERLAY_DIST_DIR = path.resolve(HERE, "..", "dist");

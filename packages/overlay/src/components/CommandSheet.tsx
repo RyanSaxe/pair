@@ -121,6 +121,7 @@ function SheetExtraResults(props: {
   matchingArtifacts: readonly ArtifactIndexEntry[];
   artifactsLoaded: boolean;
   artifactId: string;
+  query: string;
   selectedIndex: number;
   indexOffset: number;
   onTogglePin: HubSearchState["togglePin"];
@@ -135,6 +136,7 @@ function SheetExtraResults(props: {
           currentArtifactId={props.artifactId}
           selectedIndex={props.selectedIndex}
           indexOffset={props.indexOffset}
+          query={props.query}
           onTogglePin={props.onTogglePin}
           onExclude={props.onExclude}
         />
@@ -244,6 +246,7 @@ function SheetItemsSection(props: {
             matchingArtifacts={props.matchingArtifacts}
             artifactsLoaded={props.artifactsLoaded}
             artifactId={sheetProps.artifactId}
+            query={props.needle}
             selectedIndex={props.clampedIdx}
             indexOffset={props.visibleItems.length}
             onTogglePin={hubSearch.togglePin}
@@ -382,6 +385,7 @@ function ArtifactsOrHubBody(props: {
   filteredArtifacts: readonly ArtifactIndexEntry[];
   artifactsLoaded: boolean;
   currentArtifactId: string;
+  query: string;
   clampedIdx: number;
 }): ReactElement {
   if (props.hubSearch.available) {
@@ -393,6 +397,7 @@ function ArtifactsOrHubBody(props: {
         hits={props.hubSearch.hits}
         currentArtifactId={props.currentArtifactId}
         selectedIndex={props.clampedIdx}
+        query={props.query}
         onTogglePin={props.hubSearch.togglePin}
         onExclude={props.hubSearch.excludeHit}
       />
@@ -560,6 +565,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               filteredArtifacts={vm.filteredArtifacts}
               artifactsLoaded={remote.artifactsLoaded}
               currentArtifactId={props.artifactId}
+              query={query}
               clampedIdx={vm.clampedIdx}
             />
           ) : (

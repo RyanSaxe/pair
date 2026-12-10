@@ -145,6 +145,53 @@ function drawElementOnCanvas(
   }
 }
 
+async function drawSceneBackground(
+  ctx: CanvasRenderingContext2D,
+  scene: ExcalidrawScene,
+): Promise<void> {
+  if (!scene.backgroundDataUrl || !scene.backgroundRect) return;
+  const img = new Image();
+  const loaded = new Promise<void>((resolve) => {
+    img.addEventListener("load", () => resolve(), { once: true });
+    img.addEventListener("error", () => resolve(), { once: true });
+  });
+  img.src = scene.backgroundDataUrl;
+  await loaded;
+  try {
+    ctx.drawImage(
+      img,
+      scene.backgroundRect.x,
+      scene.backgroundRect.y,
+      scene.backgroundRect.w,
+      scene.backgroundRect.h,
+    );
+  } catch {
+    // Ignore background draw errors on restricted images
+  }
+}
+
+function renderVectorFallbackDataUrl(opts: {
+  width: number;
+  height: number;
+  scale: number;
+  bgFill: string;
+  elements: readonly SceneElement[];
+  palette: DiagramPalette;
+}): string {
+  const cleanCanvas = document.createElement("canvas");
+  cleanCanvas.width = Math.max(1, opts.width * opts.scale);
+  cleanCanvas.height = Math.max(1, opts.height * opts.scale);
+  const cleanCtx = cleanCanvas.getContext("2d");
+  if (!cleanCtx) return "";
+  cleanCtx.scale(opts.scale, opts.scale);
+  cleanCtx.fillStyle = opts.bgFill;
+  cleanCtx.fillRect(0, 0, opts.width, opts.height);
+  for (const el of opts.elements) {
+    drawElementOnCanvas(cleanCtx, el, opts.palette);
+  }
+  return cleanCanvas.toDataURL("image/png");
+}
+
 export async function exportSceneToPngBase64(
   scene: ExcalidrawScene,
   theme: "light" | "dark",
@@ -161,30 +208,29 @@ export async function exportSceneToPngBase64(
   if (!ctx) throw new Error("Canvas 2D context unavailable");
   ctx.scale(scale, scale);
 
-  ctx.fillStyle =
+  const bgFill =
     scene.backgroundColor ?? (theme === "dark" ? "#1e1e2e" : "#f8f9fb");
+  ctx.fillStyle = bgFill;
   ctx.fillRect(0, 0, width, height);
 
-  if (scene.backgroundDataUrl && scene.backgroundRect) {
-    const img = new Image();
-    const loaded = new Promise<void>((resolve) => {
-      img.addEventListener("load", () => resolve(), { once: true });
-      img.addEventListener("error", () => resolve(), { once: true });
-    });
-    img.src = scene.backgroundDataUrl;
-    await loaded;
-    ctx.drawImage(
-      img,
-      scene.backgroundRect.x,
-      scene.backgroundRect.y,
-      scene.backgroundRect.w,
-      scene.backgroundRect.h,
-    );
-  }
+  await drawSceneBackground(ctx, scene);
 
   const palette = getDiagramPalette(theme);
   for (const el of scene.elements) drawElementOnCanvas(ctx, el, palette);
-  const dataUrl = canvas.toDataURL("image/png");
+  let dataUrl = "";
+  try {
+    dataUrl = canvas.toDataURL("image/png");
+  } catch {
+    // WebKit may taint canvas when drawing SVG foreignObject fallback; export vectors cleanly
+    dataUrl = renderVectorFallbackDataUrl({
+      width,
+      height,
+      scale,
+      bgFill,
+      elements: scene.elements,
+      palette,
+    });
+  }
   const prefix = "data:image/png;base64,";
   const dataBase64 = dataUrl.startsWith(prefix)
     ? dataUrl.slice(prefix.length)

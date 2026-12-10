@@ -21,6 +21,7 @@ import {
 } from "@pair/wake";
 import type { AgentIdentity } from "@pair/wake";
 import {
+  checkMissingPairPlugin,
   formatCheckSummary,
   parseCliArgs,
   probePortStatus,
@@ -66,7 +67,7 @@ const HELP_TEXT = [
   "  progress --session ID ...    Update live progress for a session or page",
   "  propose --session ID ...     Record a work proposal",
   "  read --session ID            Read pending feedback batches and threads",
-  "  reply --session ID ...       Reply to a review thread",
+  "  reply --session ID ...       Reply to a review thread or feedback batch",
   "  plan --session ID            Export a validated Plan bundle and handoff prompt",
   "  search QUERY                 Search sessions and pages",
   "",
@@ -96,7 +97,7 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "Check hub host/port availability, state and config paths, wake mode, and Codex exec rules.",
   ].join("\n"),
   register: [
-    "Usage: pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH]",
+    "Usage: pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID]",
     "",
     "Register this running agent process for multi-agent messaging.",
   ].join("\n"),
@@ -156,9 +157,9 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "Read pending feedback batches and review threads for a session.",
   ].join("\n"),
   reply: [
-    "Usage: pair reply --session ID --thread THREAD_ID (--text TEXT | --html HTML | --ack)",
+    "Usage: pair reply --session ID (--thread THREAD_ID (--text TEXT | --html HTML | --tsx TSX | --tsx-file PATH | --ack) | --feedback BATCH_ID [--outcome updated|answered|acknowledged] [--summary TEXT | --text TEXT])",
     "",
-    "Post an agent reply to a review thread.",
+    "Post an agent reply to a review thread or record an outcome on a feedback batch.",
   ].join("\n"),
   plan: [
     "Usage: pair plan --session ID [--json]",
@@ -171,6 +172,88 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "Search indexed sessions, pages, and artifacts across the hub.",
   ].join("\n"),
 };
+
+const COMMAND_ALLOWED_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  hub: new Set(["port", "host", "state-dir", "config-dir", "help"]),
+  serve: new Set(["port", "host", "state-dir", "config-dir", "help"]),
+  guide: new Set(["help"]),
+  check: new Set(["help"]),
+  register: new Set(["name", "cli", "id", "dir", "branch", "pid", "help"]),
+  agents: new Set(["json", "help"]),
+  message: new Set(["to", "text", "ack", "from", "help"]),
+  spawn: new Set(["name", "prompt", "dir", "help"]),
+  "setup-codex": new Set(["check", "help"]),
+  start: new Set([
+    "title",
+    "id",
+    "phase",
+    "namespace",
+    "cli",
+    "offline",
+    "help",
+  ]),
+  status: new Set(["session", "json", "help"]),
+  agreed: new Set([
+    "session",
+    "task-title",
+    "task-summary",
+    "item-title",
+    "item-detail",
+    "item-badge",
+    "replace",
+    "help",
+  ]),
+  publish: new Set([
+    "session",
+    "page",
+    "title",
+    "file",
+    "html",
+    "tsx",
+    "kind",
+    "round",
+    "status",
+    "help",
+  ]),
+  progress: new Set(["session", "note", "detail", "page", "status", "help"]),
+  propose: new Set([
+    "session",
+    "title",
+    "delivers",
+    "step",
+    "recommend",
+    "plan-first",
+    "help",
+  ]),
+  read: new Set(["session", "thread", "all", "json", "help"]),
+  reply: new Set([
+    "session",
+    "thread",
+    "feedback",
+    "text",
+    "html",
+    "tsx",
+    "tsx-file",
+    "ack",
+    "outcome",
+    "summary",
+    "help",
+  ]),
+  plan: new Set(["session", "json", "help"]),
+  search: new Set(["namespace", "limit", "json", "help"]),
+};
+
+function findUnknownFlag(command: string, args: ParsedCliArgs): string | null {
+  const allowed = COMMAND_ALLOWED_FLAGS[command];
+  if (!allowed) return null;
+  for (const flag of args.flags.keys()) {
+    if (!allowed.has(flag)) return flag;
+  }
+  for (const flag of args.booleans) {
+    if (!allowed.has(flag)) return flag;
+  }
+  return null;
+}
 
 function hasHelpFlagBeforePassthrough(args: readonly string[]): boolean {
   for (const token of args) {
@@ -221,6 +304,12 @@ async function runCheckCommand(io: ResolvedCliIo): Promise<number> {
     codexStatus,
   })) {
     io.out(line);
+  }
+  if (portStatus === "in-use") {
+    const pluginHint = await checkMissingPairPlugin(io);
+    if (pluginHint) {
+      io.out(`hub plugin warning: ${pluginHint}`);
+    }
   }
   return 0;
 }
@@ -281,23 +370,38 @@ async function runHubCommand(
   return 0;
 }
 
-function resolveRegisterIdentity(
-  args: ParsedCliArgs,
-  io: ResolvedCliIo,
-): AgentIdentity {
-  const detected = detectCurrentAgent(io.env, { cwd: io.cwd });
-  const cliFlag = args.flags.get("cli");
-  const idFlag = args.flags.get("id");
-  const dirFlag = args.flags.get("dir");
-  const cwd = dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd;
-  const baseCli = detected ? detected.cli : "generic";
-  const baseId = detected ? detected.id : `local-${process.pid}`;
+function parseOptionalPidFlag(raw: string | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  const parsed = Number(raw);
+  if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  throw new Error(`Invalid --pid value: "${raw}".`);
+}
+
+function defaultLocalAgentId(explicitPid: number | undefined): string {
+  const pid = explicitPid ?? (process.ppid > 0 ? process.ppid : process.pid);
+  return `local-${pid}`;
+}
+
+function resolveRegisterIdentity(options: {
+  readonly args: ParsedCliArgs;
+  readonly io: ResolvedCliIo;
+  readonly directory: string;
+  readonly explicitPid: number | undefined;
+}): AgentIdentity {
+  const { args, io, directory, explicitPid } = options;
+  const detected = detectCurrentAgent(io.env, { cwd: directory });
+  const cli = AgentCliSchema.parse(
+    args.flags.get("cli") ?? detected?.cli ?? "generic",
+  );
+  const id =
+    args.flags.get("id") ?? detected?.id ?? defaultLocalAgentId(explicitPid);
+  const pid = explicitPid ?? detected?.pid;
   return AgentIdentitySchema.parse({
     ...detected,
-    cli: AgentCliSchema.parse(cliFlag ?? baseCli),
-    id: idFlag ?? baseId,
-    pid: process.pid,
-    cwd,
+    cli,
+    id,
+    ...(pid === undefined ? {} : { pid }),
+    cwd: directory,
   });
 }
 
@@ -305,14 +409,21 @@ async function runRegisterCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
-  const identity = resolveRegisterIdentity(args, io);
+  const explicitPid = parseOptionalPidFlag(args.flags.get("pid"));
+  const dirFlag = args.flags.get("dir");
+  const directory = dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd;
+  const identity = resolveRegisterIdentity({
+    args,
+    io,
+    directory,
+    explicitPid,
+  });
   const entry = await registerAgent({
     identity,
     name: args.flags.get("name"),
-    directory: args.flags.get("dir")
-      ? path.resolve(io.cwd, args.flags.get("dir") ?? "")
-      : io.cwd,
-    branch: args.flags.get("branch") ?? null,
+    directory,
+    branch: args.flags.get("branch"),
+    ...(explicitPid === undefined ? {} : { pid: explicitPid }),
     env: io.env,
     isPidAlive: io.isPidAlive,
   });
@@ -370,7 +481,9 @@ async function runSpawnCommand(
 ): Promise<number> {
   const cli = args.positionals[0];
   if (!cli) {
-    io.err("Usage: pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR]");
+    io.err(
+      "Usage: pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]",
+    );
     return 1;
   }
   const dirFlag = args.flags.get("dir");
@@ -481,6 +594,13 @@ export async function runPairCli(
 
   try {
     const parsed = parseCliArgs(rest);
+    const unknownFlag = command ? findUnknownFlag(command, parsed) : null;
+    if (unknownFlag) {
+      resolvedIo.err(
+        `Unknown flag "--${unknownFlag}" for "pair ${command}". Run "pair ${command} --help".`,
+      );
+      return 1;
+    }
     return await handler(parsed, resolvedIo);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

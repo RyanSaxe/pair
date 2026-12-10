@@ -55,6 +55,8 @@ export interface DockLayoutInfo {
 
 export interface SendSurfaceState {
   sendIntents?: readonly SendIntentOption[];
+  liveness?: "live" | "offline" | "archived";
+  handoffText?: string;
   attachments: readonly Attachment[];
   uploadState: { fileName: string; progress: number } | null;
   onUploadFiles: (files: readonly File[]) => void;
@@ -364,6 +366,8 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       sending={sync.sending}
       errorMessage={ui.sheetError}
       sendIntents={sendState.sendIntents}
+      liveness={sendState.liveness}
+      handoffText={sendState.handoffText}
       attachments={sendState.attachments}
       uploadState={sendState.uploadState}
       onChangeSummary={(val) => {

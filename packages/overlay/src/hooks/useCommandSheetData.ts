@@ -9,6 +9,7 @@ import type {
   ArtifactIndexEntry,
   SnapshotSummary,
 } from "@pair/protocol/overlay-types";
+import { resolveArtifactsIndexUrl } from "../transport.ts";
 
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
@@ -96,8 +97,7 @@ export function useCommandSheetData(
 
   useEffect(() => {
     let active = true;
-    const baseRoot = apiBase.replace(/\/artifacts\/[^/]+$/, "");
-    const artifactsUrl = `${baseRoot}/artifacts`;
+    const artifactsUrl = resolveArtifactsIndexUrl(apiBase);
     const snapshotsUrl = `${apiBase}/snapshots?rev=${revision}`;
 
     void fetchJsonArray(artifactsUrl).then((list) => {

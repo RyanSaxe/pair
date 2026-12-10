@@ -1,16 +1,16 @@
 # pair UI Components and Theme Reference
 
 Artifacts published through `create_artifact` and `update_artifact` can be plain
-HTML, interactive HTML with inline scripts, or TSX built with the opt-in
-`@pair/ui` component library. Read this reference when authoring styled pages or
-structured review cards.
+HTML, interactive HTML with inline scripts, or React TSX that imports from
+`"@/ui"` (also aliased as `"@pair-mcp/sdk"`). Read this reference when authoring
+TSX artifacts or themed HTML pages.
 
 ## Theme CSS variables
 
-When the pair server renders an HTML fragment, it injects the active theme
-palette as CSS custom properties on `:root` and sets `data-theme-preset` and
-`data-theme-mode` on `<html>`. Use these tokens so pages match both light and
-dark themes without hardcoded colors:
+When the pair server renders a page, it injects the active theme palette as CSS
+custom properties on `:root` and sets `data-theme-preset` and `data-theme-mode`
+on `<html>`. Use these tokens so pages match both light and dark themes without
+hardcoded colors:
 
 | Token | Role |
 | --- | --- |
@@ -35,42 +35,82 @@ Built-in theme presets are `catppuccin`, `warm`, `neutral`, `tokyo-night`, and
 Passing `data` to `create_artifact` or `update_artifact` stores JSON alongside
 the revision. The server serves that JSON at `/a/<id>/data.json` and
 `/a/<id>/rev/<n>/data.json`, and embeds it in the rendered HTML inside a
-`<script type="application/json" id="pair-revision-data">` tag. Client scripts
-in the artifact can read that element directly to hydrate charts, tables, or
-interactive controls without duplicating large payloads in markup.
+`<script type="application/json" id="pair-revision-data">` tag. In TSX
+artifacts, read this data via the `data` prop on your default export or via
+`useArtifactData()`.
 
-## Opt-in `@pair/ui` components
+## `@/ui` components for TSX artifacts
 
-Use `@pair/ui` when a page benefits from structured review blocks. Render
-components to static HTML with `renderUiHtml` or compose them in TSX artifacts:
+Import any of these components directly from `"@/ui"` inside `kind: "tsx"`
+artifacts. React (`react`, `lucide-react`, `echarts`, `@observablehq/plot`,
+`pele`, `temml`) is bundled locally by the hub.
 
-- `Page`: Wraps a page with optional `eyebrow`, `title`, and `subtitle` header
-  fields.
-- `AgreedCard`: Lists settled alignments with optional `task` summary, `New` or
-  `Updated` badges, and expandable source quotes.
-- `DecisionCard`: Presents an open choice with labeled options so the reviewer
-  can pick a direction.
-- `ComparisonCard`: Displays a side-by-side matrix of columns and rows for
-  evaluating tradeoffs.
-- `ScopeChecklistCard`: Shows scoped work items with completion state for
-  reviewing boundaries.
-- `QuestionCard`: Captures an open question that needs an answer before
-  finalizing a plan.
-- `ProposalCard`: Summarizes a proposed task and its current state.
-- `WorkCard`: Displays ordered implementation steps with `done`, `running`, or
-  `queued` status indicators.
-- `LiveProgressCard`: Tracks active step rows and elapsed time during ongoing
-  work.
-- `CodeView`: Renders syntax-highlighted code blocks and unified diffs using
-  `computeUnifiedDiff` and `highlightCodeHtml`.
-- `Formula`: Renders mathematical expressions to MathML with
-  `renderFormulaToMathMl`.
+### Layout and primitives
+
+- `Page`: Page wrapper with `title` (required), optional `badge`, optional
+  `subtitle`, and `children`.
+- `Section`: Titled section block with `title` (required), optional
+  `description`, and `children`.
+- `Card`: Surface panel with optional `title`, optional `subtitle`, and
+  `children`.
+- `Badge`: Inline status pill with optional `tone` (`"default"`, `"accent"`,
+  `"ok"`, `"warn"`, `"danger"`) and `children`.
+- `Button`: Action button with optional `variant` (`"default"`, `"primary"`),
+  optional `onClick`, and `children`.
+- `Callout`: Highlighted aside with optional `tone` (`"accent"`, `"ok"`,
+  `"warn"`, `"danger"`), optional `title`, and `children`.
+- `Metric` and `MetricGrid`: `MetricGrid` lays out `Metric` tiles, each taking
+  `label`, `value` (`string | number`), and optional `delta`.
+- `Tabs`: Tabbed panels taking `tabs` (`{ id, label, content }[]`) and optional
+  `defaultTab`.
+
+### Structured review blocks
+
+- `Decision`: Single-choice selector bound automatically to overlay feedback
+  inputs. Takes `id`, `label`, `options` (`{ value, label, description? }[]`),
+  and optional `defaultValue`.
+- `Checklist`: Multi-select checkbox list bound automatically to overlay
+  feedback inputs. Takes `id`, `label`, `items` (`{ id, label, detail? }[]`),
+  and optional `defaultChecked`.
+- `Sources`: Collapsible source list taking `items`
+  (`{ title, path?, excerpt? }[]`), optional `title`, and optional
+  `defaultOpen`.
+- `Steps`: Collapsible progress checklist taking `items`
+  (`{ label, detail?, status?: "pending" | "active" | "done" }[]`), optional
+  `title`, and optional `defaultOpen`.
+
+### Code, formulas, and visuals
+
+- `CodeView`: Syntax-highlighted code and diff viewer. Takes optional `file`,
+  optional `title`, optional `language`, `code` for single-file view, or
+  `before` and `after` for diff view, plus optional `mode` (`"code"`,
+  `"unified"`, `"split"`) and optional `startLine`.
+- `Formula`: Offline LaTeX-to-MathML renderer backed by Temml. Takes `tex`
+  (required), optional `inline`, optional `caption`, optional `copy`, and
+  optional `parts` for color-linked equation explanations.
+- `Chart`: ECharts SVG chart taking `option`, optional `height`, and optional
+  `caption`.
+- `Diagram`: Mermaid diagram rendered locally via Pele. Takes `source` and
+  optional `caption`.
+- `Plot`: Observable Plot figure taking `render(Plot, width, theme)` and
+  optional `caption`.
+
+### Bridge hooks
+
+- `useArtifactData()`: Returns the current revision's `data` payload.
+- `useFeedbackState(key, initialValue, hydrate?)`: Persists custom interactive
+  input state into overlay feedback submissions.
+- `useInputMeta(key, descriptor)`: Registers human-readable labels and option
+  names for custom feedback keys.
+- `usePageTheme()`: Returns the active `"light"` or `"dark"` theme.
+- `annotateElement(element)`: Opens the overlay annotation composer anchored to
+  an element.
 
 ## Authoring guidelines
 
-- Prefer clean semantic HTML and CSS custom properties over brittle inline pixel
-  layouts so pages stay readable on desktop and mobile viewports.
+- Prefer semantic HTML, `@/ui` primitives, and CSS custom properties over fixed
+  pixel layouts so pages stay readable on desktop and mobile viewports.
 - Keep standalone artifacts self-contained so every revision renders cleanly on
   its own when opened from `/a/<id>/rev/<n>`.
-- Keep zero open decisions in plan snapshots before calling `get_plan` so the
-  returned `PlanBundle` passes validation with `openDecisionCount: 0`.
+- Validate TSX compiles cleanly before publishing. Invalid TSX is rejected
+  immediately with the compiler diagnostic.

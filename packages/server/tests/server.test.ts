@@ -112,8 +112,16 @@ async function startUpstreamHttpServer(t: TestContext): Promise<{
 void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:id/rev/1, and render GET / index", async (t) => {
   const env = await startTestServer(t);
 
-  const healthRes = await fetch(`${env.url}/health`);
-  assert.equal(healthRes.status, 200);
+  const healthSchema = z.object({
+    ok: z.literal(true),
+    status: z.literal("ok"),
+    port: z.number(),
+    uptimeMs: z.number(),
+    plugins: z.array(z.string()),
+  });
+  const health = await fetchJson(`${env.url}/health`, healthSchema);
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.data.plugins, []);
 
   const overlayRes = await fetch(`${env.url}/assets/overlay.js`);
   assert.equal(overlayRes.status, 200);
@@ -417,6 +425,48 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     ? readdirSync(streamUploadDir)
     : [];
   assert.deepEqual(leftovers, []);
+
+  // Multipart/form-data upload extracts real file bytes, name, and MIME type (not envelope bytes)
+  const form = new FormData();
+  form.append(
+    "file",
+    new File([pngBytes], "capture.png", { type: "image/png" }),
+  );
+  const multipartUp = await fetchJson(
+    `${env.url}/api/targets/t-multipart/uploads`,
+    uploadSchema,
+    {
+      method: "POST",
+      body: form,
+    },
+  );
+  assert.equal(multipartUp.status, 201);
+  assert.equal(multipartUp.data.attachment.name, "capture.png");
+  assert.equal(multipartUp.data.attachment.mimeType, "image/png");
+  assert.equal(multipartUp.data.attachment.kind, "image");
+  assert.equal(multipartUp.data.attachment.bytes, pngBytes.length);
+
+  const multipartDown = await fetch(`${env.url}${multipartUp.data.url}`);
+  assert.equal(multipartDown.status, 200);
+  assert.equal(multipartDown.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await multipartDown.arrayBuffer()), pngBytes);
+
+  // Oversized multipart upload is rejected with 413
+  const bigForm = new FormData();
+  bigForm.append(
+    "file",
+    new File([Buffer.alloc(maxBytes + 128, 0x7a)], "too-big.bin", {
+      type: "application/octet-stream",
+    }),
+  );
+  const bigMultipartRes = await fetch(
+    `${env.url}/api/targets/t-multipart-big/uploads`,
+    {
+      method: "POST",
+      body: bigForm,
+    },
+  );
+  assert.equal(bigMultipartRes.status, 413);
 });
 
 void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin NotificationProvider + SearchAdapter + routes", async (t) => {
@@ -483,6 +533,12 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
       return true;
     },
   });
+
+  const healthWithPlugins = await fetchJson(
+    `${env.url}/health`,
+    z.object({ ok: z.literal(true), plugins: z.array(z.string()) }),
+  );
+  assert.deepEqual(healthWithPlugins.data.plugins, ["demo-plugin"]);
 
   const pluginRouteRes = await fetch(`${env.url}/p/demo`);
   assert.equal(pluginRouteRes.status, 200);
@@ -773,8 +829,24 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
   });
   assert.equal(allowedPublic.status, 200);
 
-  // Feedback batch creation (defaults intent from phase) + reply outcome
+  // Feedback batch creation keeps intent optional & generic + reply outcome
   const fbSchema = z.object({ feedback: FeedbackBatchSchema });
+  const withoutIntent = await fetchJson(
+    `${env.url}/api/targets/fb-target/feedback`,
+    fbSchema,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        revision: 1,
+        summary: "Quick check without intent",
+        items: [],
+      }),
+    },
+  );
+  assert.equal(withoutIntent.status, 201);
+  assert.equal(withoutIntent.data.feedback.intent, undefined);
+
   const createdFb = await fetchJson(
     `${env.url}/api/targets/fb-target/feedback`,
     fbSchema,
@@ -783,14 +855,14 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         revision: 1,
-        phase: "plan",
+        intent: "custom-approve",
         summary: "Adjust milestone 2",
         items: [{ id: "i-1", kind: "note", text: "Split phase 2" }],
       }),
     },
   );
   assert.equal(createdFb.status, 201);
-  assert.equal(createdFb.data.feedback.intent, "update-plan");
+  assert.equal(createdFb.data.feedback.intent, "custom-approve");
 
   const repliedFb = await fetchJson(
     `${env.url}/api/targets/fb-target/feedback/${createdFb.data.feedback.id}/reply`,

@@ -8,8 +8,7 @@ import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { AttachmentSchema, PlanBundleSchema } from "@pair/protocol";
-import type { PlanBundle } from "@pair/protocol";
+import { AttachmentSchema } from "@pair/protocol";
 import { createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
@@ -19,6 +18,7 @@ import {
   createPairMcpServer,
   createToolHandlers,
 } from "../src/index.ts";
+import type { PairMcpExtension } from "../src/index.ts";
 
 interface TestHubEnv {
   readonly rootDir: string;
@@ -413,75 +413,108 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
   );
 });
 
-void test("get_plan returns validated PlanBundle and standalone builder handoff prompt", async (t) => {
+void test("createPairMcpServer supports custom PairMcpExtension hooks (sync and async) and rejects duplicate IDs", async (t) => {
   const env = await startTestHub(t);
+  let capturedBaseUrl = "";
 
-  const injectedBundle: PlanBundle = {
-    collectionId: "col-injected",
-    title: "Auth Rewrite",
-    round: 3,
-    agreedHtml: "<section><h2>Agreed</h2><p>Use OAuth PKCE.</p></section>",
-    pages: [
-      {
-        id: "agreed",
-        title: "Agreed",
-        kind: "html",
-        content: "<section><h2>Agreed</h2><p>Use OAuth PKCE.</p></section>",
-      },
-      {
-        id: "flows",
-        title: "Token Flows",
-        kind: "html",
-        content: "<section><p>Short-lived access tokens.</p></section>",
-      },
-    ],
-    openDecisionCount: 0,
-    generatedAt: new Date().toISOString(),
+  const syncExt: PairMcpExtension = {
+    id: "sync-ext",
+    register(ctx) {
+      capturedBaseUrl = ctx.baseUrl;
+      ctx.mcpServer.registerTool(
+        "custom_ping",
+        {
+          title: "Custom Ping",
+          description: "Extension ping tool",
+          inputSchema: { message: z.string() },
+        },
+        (args) => ({
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                pong: args.message,
+                baseUrl: ctx.baseUrl,
+                artifactCount: ctx.hub.store.listArtifacts().length,
+              }),
+            },
+          ],
+        }),
+      );
+    },
   };
 
-  const withCallback = createToolHandlers({
+  const asyncExt: PairMcpExtension = {
+    id: "async-ext",
+    async register(ctx) {
+      await delay(10);
+      ctx.mcpServer.registerTool(
+        "custom_async_status",
+        {
+          title: "Custom Async Status",
+          description: "Async extension tool",
+          inputSchema: {},
+        },
+        () => ({
+          content: [{ type: "text", text: JSON.stringify({ ready: true }) }],
+        }),
+      );
+    },
+  };
+
+  assert.throws(
+    () =>
+      createPairMcpServer({
+        hub: env.hub,
+        extensions: [syncExt, { id: "sync-ext", register: () => undefined }],
+      }),
+    /already registered/i,
+  );
+
+  const mcpServer = createPairMcpServer({
     hub: env.hub,
-    getPlanBundle: (collectionId) =>
-      collectionId === "col-injected" ? injectedBundle : null,
+    extensions: [syncExt, asyncExt],
   });
-  const fromCallback = await withCallback.get_plan({
-    collectionId: "col-injected",
-  });
-  assert.deepEqual(PlanBundleSchema.parse(fromCallback.bundle), injectedBundle);
-  assert.match(fromCallback.handoffPrompt, /Auth Rewrite/);
-  assert.match(fromCallback.handoffPrompt, /zero prior chat context/i);
-  assert.match(fromCallback.handoffPrompt, /Use OAuth PKCE/);
-  assert.match(fromCallback.handoffPrompt, /Short-lived access tokens/);
+  const client = new Client({ name: "mcp-ext-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
 
-  const agreedArt = env.hub.store.createArtifact({
-    id: "col-store-agreed",
-    title: "Agreed",
-    kind: "html",
-    content: "<main><h1>Agreed</h1><p>Ship standalone CLI.</p></main>",
-  });
-  env.hub.store.createCollection({
-    id: "col-store",
-    title: "CLI Release",
-    round: 2,
-    phase: "plan",
-    pages: [
-      {
-        id: "agreed",
-        title: "Agreed",
-        artifactId: agreedArt.id,
-        href: `/a/${agreedArt.id}`,
-        status: "published",
-      },
-    ],
+  await mcpServer.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
   });
 
-  const fromStore = await withCallback.get_plan({ collectionId: "col-store" });
-  assert.equal(fromStore.bundle.openDecisionCount, 0);
-  assert.equal(fromStore.bundle.collectionId, "col-store");
-  assert.match(fromStore.handoffPrompt, /Ship standalone CLI/);
+  assert.equal(capturedBaseUrl, env.url);
+  const toolsList = await client.listTools();
+  const names = new Set(toolsList.tools.map((tool) => tool.name));
+  assert.ok(names.has("custom_ping"));
+  assert.ok(names.has("custom_async_status"));
+  assert.equal(names.has("get_plan"), false);
+
+  const pingRes = await client.callTool({
+    name: "custom_ping",
+    arguments: { message: "hello" },
+  });
+  assert.equal(pingRes.isError, undefined);
+  assert.ok(Array.isArray(pingRes.content));
+  const firstPing = pingRes.content[0];
+  assert.ok(firstPing && firstPing.type === "text");
+  assert.deepEqual(JSON.parse(firstPing.text), {
+    pong: "hello",
+    baseUrl: env.url,
+    artifactCount: 0,
+  });
+
+  const asyncRes = await client.callTool({
+    name: "custom_async_status",
+    arguments: {},
+  });
+  assert.equal(asyncRes.isError, undefined);
 });
 
-void test("createPairMcpServer registers tools and SEP-2640 skill resources cleanly with @modelcontextprotocol/sdk", async (t) => {
+void test("createPairMcpServer registers core tools and SEP-2640 skill resources cleanly with @modelcontextprotocol/sdk", async (t) => {
   const env = await startTestHub(t);
   const mcpServer = createPairMcpServer({ hub: env.hub });
   const client = new Client({ name: "mcp-test-client", version: "1.0.0" });
@@ -500,7 +533,6 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
   assert.deepEqual(toolNames, [
     "attach_url",
     "create_artifact",
-    "get_plan",
     "list_artifacts",
     "list_collections",
     "read_feedback",
@@ -524,6 +556,7 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
   assert.doesNotMatch(firstSkillBlock.text, /—/);
   assert.doesNotMatch(firstSkillBlock.text, /;/);
   assert.doesNotMatch(firstSkillBlock.text, /verify-pr/i);
+  assert.doesNotMatch(firstSkillBlock.text, /\bget_plan\b/);
   assert.match(firstSkillBlock.text, /attach_url/);
 
   const componentsRead = await client.readResource({
@@ -534,6 +567,51 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
   assert.doesNotMatch(firstCompBlock.text, /—/);
   assert.doesNotMatch(firstCompBlock.text, /;/);
   assert.match(firstCompBlock.text, /--accent/);
+  assert.match(firstCompBlock.text, /`Decision`/);
+  assert.match(firstCompBlock.text, /`Checklist`/);
+  assert.match(firstCompBlock.text, /`CodeView`/);
+  assert.match(firstCompBlock.text, /`Formula`/);
+  assert.match(firstCompBlock.text, /`Chart`/);
+  assert.match(firstCompBlock.text, /`Diagram`/);
+  assert.match(firstCompBlock.text, /`Plot`/);
+  assert.doesNotMatch(
+    firstCompBlock.text,
+    /AgreedCard|DecisionCard|ComparisonCard|ScopeChecklistCard|QuestionCard|ProposalCard|WorkCard|LiveProgressCard|renderUiHtml|get_plan/,
+  );
+
+  // Broken TSX is rejected eagerly with isError: true and not saved
+  const brokenTsxCall = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      id: "mcp-broken-tsx",
+      title: "Broken TSX",
+      kind: "tsx",
+      content: "export default function Bad() { return <div>; }",
+    },
+  });
+  assert.equal(brokenTsxCall.isError, true);
+  assert.equal(env.hub.store.getArtifact("mcp-broken-tsx"), null);
+
+  const validTsxCall = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      id: "mcp-valid-tsx",
+      title: "Valid TSX",
+      kind: "tsx",
+      content: `import { Page } from "@/ui"; export default function Ok() { return <Page title="Ok"><p>Hi</p></Page>; }`,
+    },
+  });
+  assert.equal(validTsxCall.isError, undefined);
+
+  const brokenUpdateCall = await client.callTool({
+    name: "update_artifact",
+    arguments: {
+      id: "mcp-valid-tsx",
+      content: "export default function StillBad() { return <Page>; }",
+    },
+  });
+  assert.equal(brokenUpdateCall.isError, true);
+  assert.equal(env.hub.store.getArtifact("mcp-valid-tsx")?.currentRevision, 1);
 
   const createCall = await client.callTool({
     name: "create_artifact",
@@ -583,7 +661,7 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
   });
 });
 
-void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, strict get_plan, list_collections, pendingCount, reply text, and cli --help", async (t) => {
+void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_collections, pendingCount, reply text, and cli --help", async (t) => {
   const { spawnSync } = await import("node:child_process");
   const env = await startTestHub(t);
 
@@ -630,67 +708,45 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, strict get
   assert.equal(withReplied.batches.length, 2);
   assert.equal(withReplied.pendingCount, 1);
 
-  // get_plan strictly enforces phase === "plan" and zero open decision controls
-  const iterateArt = env.hub.store.createArtifact({
-    id: "iter-page",
-    title: "Iterate",
+  // list_collections discovers generic collections with metadata and filters by namespace
+  const alphaArt = env.hub.store.createArtifact({
+    id: "col-page-1",
+    title: "Page 1",
     kind: "html",
-    content: "<p>Still iterating</p>",
+    content: "<p>Collection page</p>",
   });
   env.hub.store.createCollection({
-    id: "col-iterate",
-    title: "Iterating Session",
+    id: "col-alpha",
+    title: "Alpha Collection",
+    namespace: "alpha",
     round: 1,
-    phase: "iterate",
+    metadata: { customKey: "v1" },
     pages: [
       {
-        id: "agreed",
-        title: "Agreed",
-        artifactId: iterateArt.id,
-        href: `/a/${iterateArt.id}`,
+        id: "p1",
+        title: "Page 1",
+        artifactId: alphaArt.id,
+        href: `/a/${alphaArt.id}`,
         status: "published",
       },
     ],
-  });
-  await assert.rejects(
-    () => handlers.get_plan({ collectionId: "col-iterate" }),
-    /requires phase "plan"/i,
-  );
-
-  const openChoiceArt = env.hub.store.createArtifact({
-    id: "open-choice-page",
-    title: "Plan With Choice",
-    kind: "tsx",
-    content: `<DecisionCard id="db" options={["pg", "sqlite"]} />`,
   });
   env.hub.store.createCollection({
-    id: "col-open-choice",
-    title: "Incomplete Plan",
+    id: "col-beta",
+    title: "Beta Collection",
+    namespace: "beta",
     round: 2,
-    phase: "plan",
-    pages: [
-      {
-        id: "agreed",
-        title: "Agreed",
-        artifactId: openChoiceArt.id,
-        href: `/a/${openChoiceArt.id}`,
-        status: "published",
-      },
-    ],
+    pages: [],
   });
-  await assert.rejects(
-    () => handlers.get_plan({ collectionId: "col-open-choice" }),
-    /open decisions/i,
-  );
 
-  // list_collections discovers collectionIds and filters by phase
   const listedAll = await handlers.list_collections();
   assert.equal(listedAll.total, 2);
-  const listedPlan = await handlers.list_collections({ phase: "plan" });
+  const listedAlpha = await handlers.list_collections({ namespace: "alpha" });
   assert.deepEqual(
-    listedPlan.collections.map((c) => c.id),
-    ["col-open-choice"],
+    listedAlpha.collections.map((c) => c.id),
+    ["col-alpha"],
   );
+  assert.deepEqual(listedAlpha.collections[0]?.metadata, { customKey: "v1" });
 
   // CLI --help prints usage and exits 0 without starting stdio server
   const cliPath = path.resolve(

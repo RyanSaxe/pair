@@ -303,6 +303,7 @@ function useDockActionsState(
   externalRegistry?: DockActionRegistry,
 ): {
   actions: readonly DockActionConfig[];
+  dockHidden: boolean;
   trigger: (action: DockActionConfig) => void;
 } {
   const [fallbackRegistry] = useState(() =>
@@ -312,11 +313,15 @@ function useDockActionsState(
   const [list, setList] = useState<readonly DockActionConfig[]>(() =>
     registry ? registry.getActions() : [],
   );
+  const [dockHidden, setDockHidden] = useState<boolean>(() =>
+    registry ? registry.isDockHidden() : false,
+  );
 
   useEffect(() => {
     if (!registry) return undefined;
     return registry.subscribe(() => {
       setList(registry.getActions());
+      setDockHidden(registry.isDockHidden());
     });
   }, [registry]);
 
@@ -326,7 +331,7 @@ function useDockActionsState(
     },
     [registry],
   );
-  return { actions: list, trigger };
+  return { actions: list, dockHidden, trigger };
 }
 
 function useSendFileUploads(options: {
@@ -847,6 +852,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             notifications,
             sendState: {
               sendIntents: props.config.sendIntents,
+              liveness: props.config.liveness,
+              handoffText,
               attachments: sendUploads.attachments,
               uploadState: sendUploads.uploadState,
               onUploadFiles: sendUploads.uploadFiles,
@@ -878,7 +885,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onRetryWake={sync.retryWake}
         />
       )}
-      {flags.dockVisible && (
+      {flags.dockVisible && !dockActions.dockHidden && (
         <Dock
           place={dock.place}
           folded={dock.folded}

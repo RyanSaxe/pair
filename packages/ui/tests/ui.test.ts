@@ -4,7 +4,11 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import temml from "temml";
-import { computeLineDiff, pairSplitRows } from "../src/diff.ts";
+import {
+  computeLineDiff,
+  pairSplitRows,
+  trimSingleTrailingNewline,
+} from "../src/diff.ts";
 import {
   FORMULA_TONES,
   MAX_FORMULA_PARTS,
@@ -210,6 +214,13 @@ void test("diff helpers compute line diffs with inline word emphasis and align s
       ["ctx", "ctx"],
     ],
   );
+
+  // Single trailing newline does not create a phantom blank trailing diff row
+  assert.equal(trimSingleTrailingNewline("a\nb\n"), "a\nb");
+  assert.equal(trimSingleTrailingNewline("a\nb\r\n"), "a\nb");
+  assert.equal(trimSingleTrailingNewline("a\nb\n\n"), "a\nb\n");
+  const trimmedRows = computeLineDiff("const x = 1;\n", "const x = 2;\n");
+  assert.equal(trimmedRows.length, 2);
 });
 
 void test("defaultHydrate preserves matching runtime kinds and rejects mismatched values", () => {

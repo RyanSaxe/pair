@@ -11,8 +11,47 @@ export interface SnippetSegment {
   readonly match: boolean;
 }
 
-export function parseSnippetHighlights(snippet: string): SnippetSegment[] {
-  if (!snippet) return [];
+function extractQueryTerms(query: string): string[] {
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const raw of query.trim().split(/[\s"()[\]*:]+/)) {
+    const term = raw.trim();
+    if (!term || /^(?:AND|OR|NOT)$/i.test(term)) continue;
+    const key = term.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(term);
+  }
+  return terms.toSorted((a, b) => b.length - a.length);
+}
+
+function escapeRegExp(str: string): string {
+  return str.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function highlightQueryTerms(text: string, query: string): SnippetSegment[] {
+  const terms = extractQueryTerms(query);
+  if (terms.length === 0) return [{ text, match: false }];
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join("|")})`, "gi");
+  const segments: SnippetSegment[] = [];
+  let cursor = 0;
+  for (const hit of text.matchAll(pattern)) {
+    const idx = hit.index;
+    const matched = hit[0];
+    if (!matched) continue;
+    if (idx > cursor) {
+      segments.push({ text: text.slice(cursor, idx), match: false });
+    }
+    segments.push({ text: matched, match: true });
+    cursor = idx + matched.length;
+  }
+  if (cursor < text.length) {
+    segments.push({ text: text.slice(cursor), match: false });
+  }
+  return segments;
+}
+
+function parseBracketHighlights(snippet: string): SnippetSegment[] {
   const segments: SnippetSegment[] = [];
   let cursor = 0;
   while (cursor < snippet.length) {
@@ -38,6 +77,18 @@ export function parseSnippetHighlights(snippet: string): SnippetSegment[] {
     cursor = close + 1;
   }
   return segments;
+}
+
+export function parseSnippetHighlights(
+  snippet: string,
+  query?: string,
+): SnippetSegment[] {
+  if (!snippet) return [];
+  const bracketed = parseBracketHighlights(snippet);
+  if (bracketed.some((seg) => seg.match) || !query?.trim()) {
+    return bracketed;
+  }
+  return highlightQueryTerms(snippet, query);
 }
 
 export function collectNamespaces(options: {

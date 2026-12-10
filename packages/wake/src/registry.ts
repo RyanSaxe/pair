@@ -214,6 +214,9 @@ function stripGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
       clean[key] = value;
     }
   }
+  if (!clean.PATH && process.env.PATH) {
+    clean.PATH = process.env.PATH;
+  }
   return clean;
 }
 
@@ -229,7 +232,7 @@ async function detectGitBranch(
   try {
     const { stdout } = await execFileAsync(
       "git",
-      ["rev-parse", "--abbrev-ref", "HEAD"],
+      ["-C", directory, "rev-parse", "--abbrev-ref", "HEAD"],
       execOpts,
     );
     const branch = stdout.trim();
@@ -239,7 +242,7 @@ async function detectGitBranch(
     try {
       const { stdout } = await execFileAsync(
         "git",
-        ["symbolic-ref", "--short", "HEAD"],
+        ["-C", directory, "symbolic-ref", "--short", "HEAD"],
         execOpts,
       );
       const unborn = stdout.trim();
@@ -280,10 +283,10 @@ export async function registerAgent(
     directory,
     id,
   });
-  const branch =
-    options.branch === undefined
-      ? await detectGitBranch(directory, options.env ?? process.env)
-      : options.branch;
+  const explicitBranch = options.branch?.trim();
+  const branch = explicitBranch
+    ? explicitBranch
+    : await detectGitBranch(directory, options.env ?? process.env);
 
   const entry = RegisteredAgentSchema.parse({
     id,

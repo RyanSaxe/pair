@@ -578,6 +578,13 @@ a.pair-pop-row:hover {
   :root[data-theme="dark"] .pair-app:not(.collapsed) .pair-scrim {
     background: rgba(10, 10, 16, 0.55);
   }
+  .pair-rail-bottom,
+  .pair-rail-foot {
+    padding: 10px 10px max(16px, env(safe-area-inset-bottom));
+  }
+  .pair-nav {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
   .pair-doc {
     padding: 24px 16px 112px;
   }

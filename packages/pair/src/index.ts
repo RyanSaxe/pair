@@ -105,5 +105,34 @@ export type {
   PairPluginHandle,
 } from "./plugin.ts";
 
+export {
+  PlanBundleSchema,
+  PlanPageSnapshotSchema,
+  SendIntentSchema,
+  SessionPhaseSchema,
+  getPhaseSendIntents,
+} from "./workflow.ts";
+export type {
+  PhaseSendIntentOption,
+  PlanBundle,
+  PlanPageSnapshot,
+  SendIntent,
+  SessionPhase,
+} from "./workflow.ts";
+
+export {
+  GetPlanToolInputSchema,
+  GetPlanToolShape,
+  ListPairSessionsToolInputSchema,
+  ListPairSessionsToolShape,
+  createPairMcpExtension,
+} from "./mcp-extension.ts";
+export type {
+  CreatePairMcpExtensionOptions,
+  GetPlanToolInput,
+  ListPairSessionsToolInput,
+  ListedPairSessionSummary,
+} from "./mcp-extension.ts";
+
 export { runPairCli } from "./cli.ts";
 export type { PairCliIo } from "./cli.ts";

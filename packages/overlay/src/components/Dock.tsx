@@ -328,7 +328,12 @@ function OfflineHandoffPill(props: {
       )}
       <output className="status-pill ink offline-handoff" data-tone="neutral">
         <span className="st-dot" aria-hidden="true" />
-        <span className="st-text">No live agent · notes stay as drafts</span>
+        <span className="st-text">
+          <span className="st-text-full">
+            No live agent · notes stay as drafts
+          </span>
+          <span className="st-text-short">No live agent</span>
+        </span>
         <span className="st-actions">
           <button type="button" className="st-btn" onClick={handleCopy}>
             <Copy size={11} aria-hidden="true" />
@@ -626,7 +631,7 @@ function resolveAbovePillState(
   chooseSelection: unknown,
   dragging: boolean,
 ): { pill: StatusPillModel | null; showOfflinePill: boolean } {
-  if (chooseSelection || dragging || props.hideStatusPill) {
+  if (chooseSelection || dragging || props.hideStatusPill || props.folded) {
     return { pill: null, showOfflinePill: false };
   }
   const pill = props.statusPill;

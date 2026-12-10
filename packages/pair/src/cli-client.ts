@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { FeedbackBatchSchema, ThreadSchema } from "@pair/protocol";
 import type { AgentLease } from "@pair/protocol";
 import {
   DEFAULT_HUB_HOST,
@@ -10,6 +11,7 @@ import {
 } from "@pair/server";
 import { detectCurrentAgent } from "@pair/wake";
 import { z } from "zod";
+import { printReadOverview, printThreadSummary } from "./cli-format.ts";
 import type { PairAgreedItem, PairAgreedTask } from "./session-types.ts";
 
 const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
@@ -216,6 +218,27 @@ export function formatCheckSummary(options: {
 }
 
 const HubErrorSchema = z.object({ error: z.string() });
+const HealthPluginsSchema = z.object({
+  ok: z.boolean().optional(),
+  plugins: z.array(z.string()).optional(),
+});
+
+export async function checkMissingPairPlugin(
+  io: ResolvedCliIo,
+): Promise<string | null> {
+  const base = resolveHubBaseUrl(io.env);
+  try {
+    const res = await io.fetchImpl(`${base}/health`);
+    if (!res.ok) return null;
+    const raw: unknown = await res.json().catch(() => null);
+    const parsed = HealthPluginsSchema.safeParse(raw);
+    if (!parsed.success || !Array.isArray(parsed.data.plugins)) return null;
+    if (parsed.data.plugins.includes("pair")) return null;
+    return `A standalone artifact hub is running on ${base} without the pair session plugin. Stop it or run "pair hub" on a dedicated port.`;
+  } catch {
+    return null;
+  }
+}
 
 function isConnectionError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
@@ -268,11 +291,18 @@ async function hubRequest(options: {
   return { status: res.status, data };
 }
 
-function reportHubFailure(
+async function reportHubFailure(
   io: ResolvedCliIo,
   status: number,
   data: unknown,
-): number {
+): Promise<number> {
+  if (status === 404) {
+    const pluginHint = await checkMissingPairPlugin(io);
+    if (pluginHint) {
+      io.err(pluginHint);
+      return 1;
+    }
+  }
   const parsed = HubErrorSchema.safeParse(data);
   const msg = parsed.success
     ? parsed.data.error
@@ -338,7 +368,7 @@ export async function runStartCommand(
   const title = args.flags.get("title") ?? args.positionals[0];
   if (!title) {
     io.err(
-      "Usage: pair start --title TITLE [--id ID] [--phase iterate|plan|build] [--offline]",
+      "Usage: pair start --title TITLE [--id ID] [--phase iterate|plan|build] [--namespace NS] [--cli CLI] [--offline]",
     );
     return 1;
   }
@@ -429,6 +459,27 @@ function resolvePublishKind(
   return null;
 }
 
+function formatPublishedPageUrl(options: {
+  readonly base: string;
+  readonly sessionId: string;
+  readonly pageId: string;
+  readonly round?: number;
+  readonly responseData: unknown;
+}): string {
+  const sid = encodeURIComponent(options.sessionId);
+  const pid = encodeURIComponent(options.pageId);
+  const parsed = SessionResponseSchema.safeParse(options.responseData);
+  const latestRound = parsed.success ? parsed.data.session.round : undefined;
+  const isOlderRound =
+    options.round !== undefined &&
+    latestRound !== undefined &&
+    options.round !== latestRound;
+  const pagePath = isOlderRound
+    ? `/s/${sid}/r/${options.round}/p/${pid}`
+    : `/s/${sid}/p/${pid}`;
+  return `${options.base}${pagePath}`;
+}
+
 export async function runPublishCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
@@ -439,7 +490,7 @@ export async function runPublishCommand(
   const source = resolvePublishSource(args, io.cwd);
   if (!sessionId || !pageId || !title || !source) {
     io.err(
-      "Usage: pair publish --session ID --page PAGE_ID --title TITLE (--file PATH | --html HTML | --tsx TSX) [--kind html|tsx] [--round N]",
+      "Usage: pair publish --session ID --page PAGE_ID [--title TITLE] (--file PATH | --html HTML | --tsx TSX) [--kind html|tsx] [--round N] [--status published|started|pending]",
     );
     return 1;
   }
@@ -464,7 +515,14 @@ export async function runPublishCommand(
     },
   });
   if (res.status >= 400) return reportHubFailure(io, res.status, res.data);
-  io.out(`published (${kind}): ${sessionId}/p/${pageId}`);
+  const pageUrl = formatPublishedPageUrl({
+    base: resolveHubBaseUrl(io.env),
+    sessionId,
+    pageId,
+    round,
+    responseData: res.data,
+  });
+  io.out(`published (${kind}): ${pageUrl}`);
   return 0;
 }
 
@@ -528,7 +586,7 @@ async function loadExistingAgreed(
   if (currentRes.status >= 400) {
     return {
       ok: false,
-      code: reportHubFailure(io, currentRes.status, currentRes.data),
+      code: await reportHubFailure(io, currentRes.status, currentRes.data),
     };
   }
   const parsed = SessionResponseSchema.parse(currentRes.data);
@@ -629,7 +687,7 @@ export async function runProposeCommand(
   const delivers = args.flags.get("delivers");
   if (!sessionId || !title || !delivers) {
     io.err(
-      "Usage: pair propose --session ID --title TITLE --delivers TEXT [--step STEP ...] [--plan-first]",
+      "Usage: pair propose --session ID --title TITLE --delivers TEXT [--step STEP ...] [--recommend here|sub-session|new-agent] [--plan-first]",
     );
     return 1;
   }
@@ -647,56 +705,15 @@ export async function runProposeCommand(
   return 0;
 }
 
-const ThreadMessageSummarySchema = z.object({
-  id: z.string(),
-  author: z.string(),
-  text: z.string().optional(),
-  html: z.string().optional(),
-  ack: z.boolean().optional(),
-  createdAt: z.string(),
-});
-
-const ThreadSummarySchema = z.object({
-  id: z.string(),
-  state: z.string(),
-  messages: z.array(ThreadMessageSummarySchema),
-});
-
 const ThreadsResponseSchema = z.object({
-  threads: z.array(ThreadSummarySchema),
-});
-
-const FeedbackSummarySchema = z.object({
-  id: z.string(),
-  revision: z.number(),
-  phase: z.string(),
-  intent: z.string(),
-  summary: z.string().optional(),
-  repliedAt: z.string().optional(),
-  items: z.array(
-    z.object({
-      id: z.string(),
-      kind: z.string(),
-      label: z.string().optional(),
-      text: z.string().optional(),
-    }),
-  ),
+  threads: z.array(ThreadSchema),
 });
 
 const FeedbackResponseSchema = z.object({
-  feedback: z.array(FeedbackSummarySchema),
+  feedback: z.array(FeedbackBatchSchema),
 });
 
-function printThreadSummary(
-  io: ResolvedCliIo,
-  thread: z.output<typeof ThreadSummarySchema>,
-): void {
-  io.out(`thread ${thread.id} [${thread.state}]`);
-  for (const msg of thread.messages) {
-    const body = msg.text ?? (msg.html ? "(html)" : "(ack)");
-    io.out(`  ${msg.author}: ${body}`);
-  }
-}
+const FeedbackOutcomeSchema = z.enum(["updated", "answered", "acknowledged"]);
 
 async function readSingleThread(options: {
   readonly io: ResolvedCliIo;
@@ -725,42 +742,26 @@ async function readSingleThread(options: {
   return 0;
 }
 
-function printReadOverview(options: {
-  readonly io: ResolvedCliIo;
-  readonly feedback: readonly z.output<typeof FeedbackSummarySchema>[];
-  readonly threads: readonly z.output<typeof ThreadSummarySchema>[];
-  readonly asJson: boolean;
-}): number {
-  const { io, feedback, threads, asJson } = options;
-  if (asJson) {
-    io.out(JSON.stringify({ feedback, threads }, null, 2));
-    return 0;
-  }
-  if (feedback.length === 0 && threads.length === 0) {
-    io.out("No pending feedback or threads.");
-    return 0;
-  }
-  for (const batch of feedback) {
-    const label = batch.summary ?? `${batch.items.length} item(s)`;
-    io.out(
-      `feedback ${batch.id} [r${batch.revision} ${batch.intent}] ${label}`,
-    );
-  }
-  for (const thread of threads) {
-    printThreadSummary(io, thread);
-  }
-  return 0;
-}
-
 export async function runReadCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
   const sessionId = args.flags.get("session") ?? args.positionals[0];
   if (!sessionId) {
-    io.err("Usage: pair read --session ID [--thread THREAD_ID] [--json]");
+    io.err(
+      "Usage: pair read --session ID [--thread THREAD_ID] [--all] [--json]",
+    );
     return 1;
   }
+
+  const sessionRes = await hubRequest({
+    io,
+    pathname: `/api/pair/sessions/${encodeURIComponent(sessionId)}`,
+  });
+  if (sessionRes.status >= 400) {
+    return reportHubFailure(io, sessionRes.status, sessionRes.data);
+  }
+
   const threadId = args.flags.get("thread");
   const asJson = args.booleans.has("json");
   if (threadId) {
@@ -791,19 +792,29 @@ export async function runReadCommand(
   return printReadOverview({ io, feedback, threads, asJson });
 }
 
-export async function runReplyCommand(
-  args: ParsedCliArgs,
-  io: ResolvedCliIo,
+const REPLY_USAGE =
+  "Usage: pair reply --session ID (--thread THREAD_ID (--text TEXT | --html HTML | --tsx TSX | --tsx-file PATH | --ack) | --feedback BATCH_ID [--outcome updated|answered|acknowledged] [--summary TEXT | --text TEXT])";
+
+function resolveReplyTsx(args: ParsedCliArgs, cwd: string): string | undefined {
+  const tsxFile = args.flags.get("tsx-file");
+  if (tsxFile) {
+    return readFileSync(path.resolve(cwd, tsxFile), "utf8");
+  }
+  return args.flags.get("tsx");
+}
+
+async function runThreadReply(
+  sessionId: string,
+  threadId: string,
+  options: { readonly args: ParsedCliArgs; readonly io: ResolvedCliIo },
 ): Promise<number> {
-  const sessionId = args.flags.get("session");
-  const threadId = args.flags.get("thread");
+  const { args, io } = options;
   const text = args.flags.get("text");
   const html = args.flags.get("html");
+  const tsx = resolveReplyTsx(args, io.cwd);
   const ack = args.booleans.has("ack");
-  if (!sessionId || !threadId || (!text && !html && !ack)) {
-    io.err(
-      "Usage: pair reply --session ID --thread THREAD_ID (--text TEXT | --html HTML | --ack)",
-    );
+  if (!text && !html && !tsx && !ack) {
+    io.err(REPLY_USAGE);
     return 1;
   }
   const res = await hubRequest({
@@ -814,12 +825,63 @@ export async function runReplyCommand(
       author: "agent",
       ...(text ? { text } : {}),
       ...(html ? { html } : {}),
+      ...(tsx ? { tsx } : {}),
       ...(ack ? { ack: true } : {}),
     },
   });
   if (res.status >= 400) return reportHubFailure(io, res.status, res.data);
   io.out(`replied: ${sessionId}/${threadId}`);
   return 0;
+}
+
+async function runFeedbackReply(
+  sessionId: string,
+  feedbackId: string,
+  options: { readonly args: ParsedCliArgs; readonly io: ResolvedCliIo },
+): Promise<number> {
+  const { args, io } = options;
+  const rawOutcome = args.flags.get("outcome") ?? "acknowledged";
+  const parsedOutcome = FeedbackOutcomeSchema.safeParse(rawOutcome);
+  if (!parsedOutcome.success) {
+    io.err(
+      `Invalid --outcome "${rawOutcome}". Expected "updated", "answered", or "acknowledged".`,
+    );
+    return 1;
+  }
+  const summary = args.flags.get("summary");
+  const text = args.flags.get("text");
+  const res = await hubRequest({
+    io,
+    pathname: `/api/targets/${encodeURIComponent(sessionId)}/feedback/${encodeURIComponent(feedbackId)}/reply`,
+    method: "POST",
+    body: {
+      outcome: parsedOutcome.data,
+      ...(summary ? { summary } : {}),
+      ...(text ? { text } : {}),
+    },
+  });
+  if (res.status >= 400) return reportHubFailure(io, res.status, res.data);
+  io.out(
+    `replied feedback (${parsedOutcome.data}): ${sessionId}/${feedbackId}`,
+  );
+  return 0;
+}
+
+export async function runReplyCommand(
+  args: ParsedCliArgs,
+  io: ResolvedCliIo,
+): Promise<number> {
+  const sessionId = args.flags.get("session");
+  const threadId = args.flags.get("thread");
+  const feedbackId = args.flags.get("feedback");
+  if (!sessionId || (threadId && feedbackId) || (!threadId && !feedbackId)) {
+    io.err(REPLY_USAGE);
+    return 1;
+  }
+  if (feedbackId) {
+    return runFeedbackReply(sessionId, feedbackId, { args, io });
+  }
+  return runThreadReply(sessionId, threadId ?? "", { args, io });
 }
 
 const PlanResponseSchema = z.object({

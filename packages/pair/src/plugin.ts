@@ -15,6 +15,7 @@ import type {
   PluginRouteContext,
   ServerConfig,
   SseBroker,
+  TsxCompiler,
 } from "@pair/server";
 import { ZodError } from "zod";
 import { PairSessionStore, PlanSnapshotError } from "./session-store.ts";
@@ -54,6 +55,7 @@ export interface CreatePairPluginOptions {
   readonly sessions: PairSessionStore;
   readonly indexDb?: PairIndexDb;
   readonly sse?: SseBroker;
+  readonly tsxCompiler?: TsxCompiler;
   readonly configDir?: string;
   readonly overlayScriptUrl?: string;
   readonly getConfig?: () => ServerConfig;
@@ -153,6 +155,13 @@ function isExtendedPluginContext(
   return "registerRoute" in ctx && typeof ctx.registerRoute === "function";
 }
 
+class TsxValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TsxValidationError";
+  }
+}
+
 function handleRouteError(res: ServerResponse, error: unknown): void {
   if (error instanceof PlanSnapshotError) {
     sendJson(res, error.statusCode, {
@@ -160,6 +169,10 @@ function handleRouteError(res: ServerResponse, error: unknown): void {
       openDecisionCount: error.openDecisionCount,
       phase: error.phase,
     });
+    return;
+  }
+  if (error instanceof TsxValidationError) {
+    sendJson(res, 400, { error: error.message });
     return;
   }
   if (error instanceof ZodError) {
@@ -185,9 +198,36 @@ interface PluginState {
   readonly overlayScriptUrl: string;
   readonly configDir?: string;
   readonly tsxCompiler: PairTsxCompiler;
+  serverTsxCompiler: TsxCompiler | null;
   readonly onMutate?: (event: PairMutationEvent) => void;
   sse: SseBroker | null;
   getTheme: () => Partial<ThemeConfig> | undefined;
+}
+
+async function validateTsxPageInput(
+  state: PluginState,
+  sessionId: string,
+  page: {
+    readonly id: string;
+    readonly kind: string;
+    readonly status: string;
+    readonly content: string;
+    readonly round?: number;
+  },
+): Promise<void> {
+  if (page.kind !== "tsx") return;
+  if (page.status !== "published" && page.content.trim().length === 0) return;
+  const cacheKey = `pair:${sessionId}:${page.round ?? "latest"}:${page.id}`;
+  try {
+    if (state.serverTsxCompiler) {
+      await state.serverTsxCompiler.compile(page.content, cacheKey);
+    } else {
+      await state.tsxCompiler.compile(page.content);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new TsxValidationError(message);
+  }
 }
 
 function emitMutation(
@@ -527,6 +567,10 @@ async function handleApiCollectionRoutes(
   if (ctx.method === "POST") {
     const raw = await readJsonBody(ctx.req);
     const input = CreateSessionInputSchema.parse(raw);
+    const targetId = input.id ?? "new";
+    for (const page of input.pages) {
+      await validateTsxPageInput(state, targetId, page);
+    }
     const session = state.sessions.createSession(input);
     emitMutation(state, "session:created", session);
     sendJson(ctx.res, 201, {
@@ -565,19 +609,19 @@ async function handleApiSessionAction(options: {
     return true;
   }
   if (action === "rounds") {
-    const session = state.sessions.createRound(
-      sessionId,
-      CreateRoundInputSchema.parse(raw),
-    );
+    const input = CreateRoundInputSchema.parse(raw);
+    for (const page of input.pages) {
+      await validateTsxPageInput(state, sessionId, page);
+    }
+    const session = state.sessions.createRound(sessionId, input);
     emitMutation(state, "round:created", session);
     sendJson(ctx.res, 201, { session });
     return true;
   }
   if (action === "pages") {
-    const session = state.sessions.upsertPage(
-      sessionId,
-      UpsertPageInputSchema.parse(raw),
-    );
+    const input = UpsertPageInputSchema.parse(raw);
+    await validateTsxPageInput(state, sessionId, input);
+    const session = state.sessions.upsertPage(sessionId, input);
     emitMutation(state, "page:upserted", session);
     sendJson(ctx.res, 200, { session });
     return true;
@@ -704,6 +748,7 @@ export function createPairPlugin(
     overlayScriptUrl: options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL,
     configDir: options.configDir,
     tsxCompiler: new PairTsxCompiler(),
+    serverTsxCompiler: options.tsxCompiler ?? null,
     onMutate: options.onMutate,
     sse: options.sse ?? null,
     getTheme: () => options.getConfig?.().theme,
@@ -734,6 +779,7 @@ export function createPairPlugin(
       indexDb: handle.indexDb,
     });
     state.sse = handle.sse;
+    state.serverTsxCompiler = handle.tsxCompiler;
     state.getTheme = () => handle.getConfig().theme;
     registerRoutes(handle.plugins);
   };

@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
   NotificationItemSchema,
-  PlanBundleSchema,
   deriveLiveness,
   resolveNamespace,
 } from "@pair/protocol";
@@ -13,7 +12,6 @@ import type {
   Attachment,
   FeedbackBatch,
   LivenessState,
-  PlanBundle,
 } from "@pair/protocol";
 import { checkUpstreamReachable, isLoopbackUrl } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
@@ -22,7 +20,6 @@ import type { z } from "zod";
 import {
   AttachUrlToolInputSchema,
   CreateArtifactToolInputSchema,
-  GetPlanToolInputSchema,
   ListArtifactsToolInputSchema,
   ListCollectionsToolInputSchema,
   ReadFeedbackToolInputSchema,
@@ -49,8 +46,6 @@ export {
   AttachUrlToolShape,
   CreateArtifactToolInputSchema,
   CreateArtifactToolShape,
-  GetPlanToolInputSchema,
-  GetPlanToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
@@ -74,8 +69,6 @@ export type {
   CreateArtifactResult,
   CreateArtifactToolInput,
   CreateToolHandlersOptions,
-  GetPlanResult,
-  GetPlanToolInput,
   ListArtifactsResult,
   ListArtifactsToolInput,
   ListCollectionsResult,
@@ -86,7 +79,6 @@ export type {
   McpImageContent,
   McpTextContent,
   PairToolHandlers,
-  PlanBundleProvider,
   ReadFeedbackResult,
   ReadFeedbackToolInput,
   ReadThreadResult,
@@ -105,18 +97,6 @@ export type {
 } from "./tool-schemas.ts";
 
 const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
-
-const OPEN_DECISION_PATTERNS: readonly RegExp[] = [
-  /data-open-decision\s*=\s*["']true["']/i,
-  /data-decision-state\s*=\s*["']open["']/i,
-  /\bdata-choice(?:-group)?(?:\s*=|[\s>])/i,
-  /\bclass\s*=\s*["'][^"']*\bdecision\b[^"']*["']/i,
-  /<Decision(?:Card)?(?:\s|>|\/)/,
-];
-
-function hasOpenDecisionControl(content: string): boolean {
-  return OPEN_DECISION_PATTERNS.some((pattern) => pattern.test(content));
-}
 
 function stripTrailingSlash(rawUrl: string): string {
   return rawUrl.replace(/\/+$/, "");
@@ -428,86 +408,6 @@ async function computeArtifactLiveness(
   });
 }
 
-function buildPlanBundleFromStore(
-  hub: PairServerHandle,
-  collectionId: string,
-): PlanBundle {
-  const collection = hub.store.getCollection(collectionId);
-  if (!collection) {
-    throw new Error(`Collection "${collectionId}" not found.`);
-  }
-  if (collection.phase !== "plan") {
-    throw new Error(
-      `Collection "${collectionId}" is in phase "${collection.phase}"; get_plan requires phase "plan".`,
-    );
-  }
-  const pages = [];
-  for (const page of collection.pages) {
-    const rev = hub.store.readRevision(page.artifactId);
-    if (!rev) continue;
-    if (hasOpenDecisionControl(rev.content)) {
-      throw new Error(
-        `Plan for collection "${collectionId}" still has open decisions on page "${page.id}".`,
-      );
-    }
-    pages.push({
-      id: page.id,
-      title: page.title,
-      kind: rev.artifact.kind,
-      content: rev.content,
-    });
-  }
-  const agreedPage =
-    pages.find(
-      (page) =>
-        page.id.toLowerCase() === "agreed" ||
-        page.title.toLowerCase() === "agreed",
-    ) ?? pages[0];
-  if (!agreedPage) {
-    throw new Error(
-      `Collection "${collectionId}" has no published page snapshots for a plan bundle.`,
-    );
-  }
-  return PlanBundleSchema.parse({
-    collectionId: collection.id,
-    title: collection.title,
-    round: collection.round,
-    agreedHtml: agreedPage.content,
-    pages,
-    openDecisionCount: 0,
-    generatedAt: collection.updatedAt,
-  });
-}
-
-export function buildPlanHandoffPrompt(bundle: PlanBundle): string {
-  const pageSections = bundle.pages
-    .map(
-      (page) =>
-        `### Page: ${page.title} (${page.id}, ${page.kind})\n\n${page.content}`,
-    )
-    .join("\n\n");
-
-  return [
-    `# Implementation Plan: ${bundle.title}`,
-    "",
-    "You are starting a fresh implementation session with zero prior chat context.",
-    `Collection: ${bundle.collectionId}`,
-    `Round: ${bundle.round}`,
-    `Open decisions: ${bundle.openDecisionCount}`,
-    `Generated: ${bundle.generatedAt}`,
-    "",
-    "Every decision in this plan is settled. Implement the agreed behavior cleanly and verify it against the acceptance criteria in the pages below.",
-    "",
-    "## Agreed Specification",
-    "",
-    bundle.agreedHtml,
-    "",
-    "## Plan Pages",
-    "",
-    pageSections,
-  ].join("\n");
-}
-
 function hasThreadReplyBody(
   input: z.output<typeof ReplyThreadToolInputSchema>,
 ): boolean {
@@ -526,6 +426,9 @@ function buildCreateArtifactHandler(
   return async (rawInput) => {
     leases.refreshAll();
     const input = CreateArtifactToolInputSchema.parse(rawInput);
+    if (input.kind === "tsx") {
+      await hub.tsxCompiler.compile(input.content);
+    }
     const lease = leases.resolveForCreate(input.lease);
     const artifact = hub.store.createArtifact({
       id: input.id,
@@ -558,6 +461,22 @@ function buildCreateArtifactHandler(
   };
 }
 
+function assertUpdatableArtifact(
+  hub: PairServerHandle,
+  artifactId: string,
+): Artifact {
+  const existing = hub.store.getArtifact(artifactId);
+  if (!existing) {
+    throw new Error(`Artifact "${artifactId}" not found.`);
+  }
+  if (existing.kind === "url") {
+    throw new Error(
+      `Cannot update artifact "${artifactId}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
+    );
+  }
+  return existing;
+}
+
 function buildUpdateArtifactHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -566,14 +485,10 @@ function buildUpdateArtifactHandler(
   return async (rawInput) => {
     leases.refreshAll();
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
-    const existing = hub.store.getArtifact(input.id);
-    if (!existing) {
-      throw new Error(`Artifact "${input.id}" not found.`);
-    }
-    if (existing.kind === "url") {
-      throw new Error(
-        `Cannot update artifact "${input.id}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
-      );
+    const existing = assertUpdatableArtifact(hub, input.id);
+    const nextKind = input.kind ?? existing.kind;
+    if (nextKind === "tsx") {
+      await hub.tsxCompiler.compile(input.content);
     }
     const updated = hub.store.addRevision(input.id, {
       content: input.content,
@@ -885,7 +800,6 @@ function buildListCollectionsHandler(
         collection.providerId,
       );
       if (input.namespace && namespace !== input.namespace) continue;
-      if (input.phase && collection.phase !== input.phase) continue;
       const liveness = deriveLiveness({
         archived: collection.archived,
         lease: collection.lease,
@@ -896,7 +810,9 @@ function buildListCollectionsHandler(
         title: collection.title,
         namespace,
         round: collection.round,
-        phase: collection.phase,
+        ...(collection.metadata === undefined
+          ? {}
+          : { metadata: collection.metadata }),
         liveness,
         href: urls.href,
         url: urls.url,
@@ -931,24 +847,6 @@ function buildSearchAllHandler(
   };
 }
 
-function buildGetPlanHandler(
-  options: CreateToolHandlersOptions,
-): PairToolHandlers["get_plan"] {
-  const { hub, getPlanBundle } = options;
-  return async (rawInput) => {
-    const input = GetPlanToolInputSchema.parse(rawInput);
-    if (getPlanBundle) {
-      const supplied = await getPlanBundle(input.collectionId);
-      if (supplied !== null && supplied !== undefined) {
-        const bundle = PlanBundleSchema.parse(supplied);
-        return { bundle, handoffPrompt: buildPlanHandoffPrompt(bundle) };
-      }
-    }
-    const bundle = buildPlanBundleFromStore(hub, input.collectionId);
-    return { bundle, handoffPrompt: buildPlanHandoffPrompt(bundle) };
-  };
-}
-
 export function assertValidToolOptions(
   options: CreateToolHandlersOptions,
 ): void {
@@ -980,7 +878,6 @@ export function createToolHandlers(
     list_artifacts: buildListArtifactsHandler(options),
     list_collections: buildListCollectionsHandler(options),
     search_all: buildSearchAllHandler(options),
-    get_plan: buildGetPlanHandler(options),
     releaseLeases: () => leases.releaseAll(),
   };
 }

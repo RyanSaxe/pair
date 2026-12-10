@@ -21,6 +21,7 @@ import {
   renderBlockMarkdown,
   renderInlineMarkdown,
 } from "../markdown.tsx";
+import { hasSubstantiveContent } from "../state/notifications.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { ReplyFrame } from "./ReplyFrame.tsx";
 
@@ -368,6 +369,24 @@ function ThreadMessageItem(props: {
   );
 }
 
+function isPureAckMessage(msg: ThreadMessage): boolean {
+  return msg.author === "agent" && !hasSubstantiveContent(msg);
+}
+
+function renderPureAckNode(
+  msg: ThreadMessage,
+  isLast: boolean,
+  hasVisibleStatus: boolean,
+): ReactElement | null {
+  if (!isLast || hasVisibleStatus) return null;
+  return (
+    <output key={msg.id} className="msg-ack">
+      <Check size={12} aria-hidden="true" />
+      <span>Acknowledged</span>
+    </output>
+  );
+}
+
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const lastIndex = props.messages.length - 1;
   const visibleStatusText = resolveVisibleStatusText(
@@ -380,8 +399,12 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   return (
     <div ref={scrollRef} className="thread">
       {props.messages.map((msg, idx) => {
-        const isLastReviewer = idx === lastIndex && msg.author === "reviewer";
-        const isLastAgent = idx === lastIndex && msg.author === "agent";
+        const isLast = idx === lastIndex;
+        if (isPureAckMessage(msg)) {
+          return renderPureAckNode(msg, isLast, Boolean(visibleStatusText));
+        }
+        const isLastReviewer = isLast && msg.author === "reviewer";
+        const isLastAgent = isLast && msg.author === "agent";
         const acknowledged =
           isLastReviewer &&
           props.acknowledgedMessageId === msg.id &&

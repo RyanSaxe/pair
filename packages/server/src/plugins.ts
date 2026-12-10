@@ -76,6 +76,10 @@ export class PluginHost implements ExtendedPluginContext {
     await plugin.register(this);
   }
 
+  listPluginIds(): string[] {
+    return [...this.pluginIds];
+  }
+
   listNotificationProviders(): readonly NotificationProvider[] {
     return [...this.notificationProviders.values()];
   }

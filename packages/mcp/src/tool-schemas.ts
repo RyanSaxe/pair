@@ -1,7 +1,6 @@
 import {
   AgentLeaseSchema,
   NamespaceSchema,
-  SessionPhaseSchema,
   ThreadStateSchema,
 } from "@pair/protocol";
 import type {
@@ -9,9 +8,7 @@ import type {
   FeedbackBatch,
   FeedbackItem,
   LivenessState,
-  PlanBundle,
   SearchHit,
-  SessionPhase,
   Thread,
   ThreadMessage,
 } from "@pair/protocol";
@@ -107,7 +104,6 @@ export type ListArtifactsToolInput = z.input<
 
 export const ListCollectionsToolShape = {
   namespace: NamespaceSchema.optional(),
-  phase: SessionPhaseSchema.optional(),
 };
 export const ListCollectionsToolInputSchema = z.object(
   ListCollectionsToolShape,
@@ -125,21 +121,10 @@ export const SearchAllToolShape = {
 export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
 export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
 
-export const GetPlanToolShape = {
-  collectionId: z.string().min(1),
-};
-export const GetPlanToolInputSchema = z.object(GetPlanToolShape);
-export type GetPlanToolInput = z.input<typeof GetPlanToolInputSchema>;
-
-export type PlanBundleProvider = (
-  collectionId: string,
-) => Promise<PlanBundle | null | undefined> | PlanBundle | null | undefined;
-
 export interface CreateToolHandlersOptions {
   readonly hub: PairServerHandle;
   readonly baseUrl?: string;
   readonly phoneBaseUrl?: string;
-  readonly getPlanBundle?: PlanBundleProvider;
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
 }
@@ -267,7 +252,7 @@ export interface ListedCollectionSummary {
   readonly title: string;
   readonly namespace: string;
   readonly round: number;
-  readonly phase: SessionPhase;
+  readonly metadata?: Record<string, unknown>;
   readonly liveness: LivenessState;
   readonly href: string;
   readonly url: string;
@@ -287,11 +272,6 @@ export interface SearchAllResult {
   readonly includeExcluded: boolean;
   readonly total: number;
   readonly hits: readonly SearchHit[];
-}
-
-export interface GetPlanResult {
-  readonly bundle: PlanBundle;
-  readonly handoffPrompt: string;
 }
 
 export interface PairToolHandlers {
@@ -325,6 +305,5 @@ export interface PairToolHandlers {
   readonly search_all: (
     rawInput?: SearchAllToolInput,
   ) => Promise<SearchAllResult>;
-  readonly get_plan: (rawInput: GetPlanToolInput) => Promise<GetPlanResult>;
   readonly releaseLeases: () => void;
 }

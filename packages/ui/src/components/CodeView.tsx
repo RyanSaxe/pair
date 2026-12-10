@@ -5,7 +5,12 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { computeLineDiff, pairSplitRows, type DiffRow } from "../diff.ts";
+import {
+  computeLineDiff,
+  pairSplitRows,
+  trimSingleTrailingNewline,
+  type DiffRow,
+} from "../diff.ts";
 import { useCompactMedia } from "../hooks/useCompactMedia.ts";
 import { useShikiTokens, type CodeToken } from "../hooks/useShikiTokens.ts";
 import { CodeLineRow } from "./CodeLine.tsx";
@@ -384,29 +389,71 @@ function resolveEffectiveMode(
   return isNarrow && viewMode === "split" ? "unified" : viewMode;
 }
 
+function copyWithRangeSelection(text: string): boolean {
+  if (!document.body || typeof window === "undefined") return false;
+  const span = document.createElement("span");
+  span.textContent = text;
+  span.contentEditable = "true";
+  span.style.position = "fixed";
+  span.style.top = "0";
+  span.style.left = "0";
+  span.style.opacity = "0";
+  span.style.whiteSpace = "pre";
+  span.style.userSelect = "text";
+  document.body.append(span);
+  const sel = window.getSelection();
+  try {
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    sel?.removeAllRanges();
+    span.remove();
+  }
+}
+
 function copyWithTextareaFallback(text: string): boolean {
-  if (typeof document === "undefined" || !document.body) return false;
+  if (typeof document === "undefined" || !document.body || text.length === 0) {
+    return false;
+  }
   const textarea = document.createElement("textarea");
   textarea.value = text;
-  textarea.setAttribute("readonly", "");
   textarea.style.position = "fixed";
+  textarea.style.top = "0";
+  textarea.style.left = "0";
+  textarea.style.width = "1px";
+  textarea.style.height = "1px";
+  textarea.style.padding = "0";
+  textarea.style.border = "0";
   textarea.style.opacity = "0";
-  textarea.style.pointerEvents = "none";
+  textarea.style.fontSize = "16px";
   document.body.append(textarea);
-  textarea.focus();
-  textarea.select();
   let ok = false;
   try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
     ok = document.execCommand("copy");
   } catch {
     ok = false;
+  } finally {
+    textarea.remove();
   }
-  textarea.remove();
-  return ok;
+  return ok || copyWithRangeSelection(text);
 }
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+  if (text.length === 0) return false;
+  const canUseAsyncClipboard =
+    typeof window !== "undefined" &&
+    window.isSecureContext &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.clipboard?.writeText === "function";
+  if (canUseAsyncClipboard) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
@@ -433,8 +480,10 @@ export function CodeView(props: CodeViewProps): ReactElement {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const effectiveMode = resolveEffectiveMode(viewMode, isNarrow);
-  const beforeCode = props.before ?? "";
-  const afterCode = isDiff ? (props.after ?? "") : (props.code ?? "");
+  const beforeCode = trimSingleTrailingNewline(props.before ?? "");
+  const afterCode = trimSingleTrailingNewline(
+    isDiff ? (props.after ?? "") : (props.code ?? ""),
+  );
   const beforeShiki = useShikiTokens(beforeCode, props.language);
   const afterShiki = useShikiTokens(afterCode, props.language);
   const rows = isDiff ? computeLineDiff(beforeCode, afterCode) : [];

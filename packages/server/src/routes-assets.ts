@@ -226,13 +226,11 @@ async function handleReplyModule(
   );
 }
 
-async function handleReplyView(
+export async function serveReplyView(
   ctx: ServerRouteContext,
-  match: RegExpExecArray,
+  params: { targetId: string; threadId: string; messageId: string },
 ): Promise<void> {
-  const targetId = decodeSegment(match[1] ?? "");
-  const threadId = decodeSegment(match[2] ?? "");
-  const messageId = decodeSegment(match[3] ?? "");
+  const { targetId, threadId, messageId } = params;
   const thread = ctx.store.getThread(targetId, threadId);
   const message = thread?.messages.find((item) => item.id === messageId);
   if (!message) {
@@ -263,6 +261,17 @@ async function handleReplyView(
     ctx.res,
     buildHtmlReplyShellHtml({ html: message.html, theme, frameId }),
   );
+}
+
+async function handleReplyView(
+  ctx: ServerRouteContext,
+  match: RegExpExecArray,
+): Promise<void> {
+  await serveReplyView(ctx, {
+    targetId: decodeSegment(match[1] ?? ""),
+    threadId: decodeSegment(match[2] ?? ""),
+    messageId: decodeSegment(match[3] ?? ""),
+  });
 }
 
 function handleStaticAssetGet(ctx: ServerRouteContext): boolean {

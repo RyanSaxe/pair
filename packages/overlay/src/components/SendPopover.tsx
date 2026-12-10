@@ -7,7 +7,7 @@
  */
 import type { ChangeEvent, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { Check, FileText, Paperclip, Trash2, X } from "lucide-react";
+import { Check, Copy, FileText, Paperclip, Trash2, X } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -36,6 +36,8 @@ export interface SendPopoverProps {
   sending: boolean;
   errorMessage?: string | null;
   sendIntents?: readonly SendIntentOption[];
+  liveness?: "live" | "offline" | "archived";
+  handoffText?: string;
   attachments: readonly Attachment[];
   uploadState?: { fileName: string; progress: number } | null;
   onChangeSummary: (value: string) => void;
@@ -147,41 +149,33 @@ function isFilledVal(val: unknown): boolean {
   return !Array.isArray(val) || val.length > 0;
 }
 
-function SendFilesSection(props: {
+function SendAttachmentChips(props: {
   attachments: readonly Attachment[];
   onRemoveAttachment: (id: string) => void;
 }): ReactElement | null {
   if (props.attachments.length === 0) return null;
   return (
-    <div className="send-sec">
-      <div className="send-sec-hd">
-        <span>Files</span>
-        <span>{props.attachments.length}</span>
-      </div>
-      <div className="send-list">
-        {props.attachments.map((att) => {
-          const sizeText = formatBytes(att.bytes);
-          return (
-            <div key={att.id} className="send-row">
-              <FileText size={14} className="send-file-ic" aria-hidden="true" />
-              <span className="send-row-main">
-                <span className="send-row-text">
-                  {att.fileName}
-                  {sizeText ? ` · ${sizeText}` : ""}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="icon-btn danger"
-                aria-label={`Remove ${att.fileName}`}
-                onClick={() => props.onRemoveAttachment(att.id)}
-              >
-                <Trash2 size={13} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+    <div className="send-att-chips" aria-label="Attached files">
+      {props.attachments.map((att) => {
+        const sizeText = formatBytes(att.bytes);
+        return (
+          <span key={att.id} className="att-file-chip send-att-chip">
+            <FileText size={13} className="send-file-ic" aria-hidden="true" />
+            <span>
+              {att.fileName}
+              {sizeText ? ` · ${sizeText}` : ""}
+            </span>
+            <button
+              type="button"
+              className="att-file-rm"
+              aria-label={`Remove ${att.fileName}`}
+              onClick={() => props.onRemoveAttachment(att.id)}
+            >
+              <X size={11} />
+            </button>
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -230,19 +224,18 @@ function SendQueueSections(props: {
     num: number;
   }>;
   filledInputs: Array<[string, unknown]>;
-  attachments: readonly Attachment[];
+  hasAttachments: boolean;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   onSelectNote: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
   onToggleThreadInclude: (threadId: string, include: boolean) => void;
-  onRemoveAttachment: (id: string) => void;
-}): ReactElement {
-  const isEmpty =
-    props.pending.length === 0 &&
-    props.includedThreads.length === 0 &&
-    props.filledInputs.length === 0 &&
-    props.attachments.length === 0;
-  if (isEmpty) {
+}): ReactElement | null {
+  const hasListItems =
+    props.pending.length > 0 ||
+    props.includedThreads.length > 0 ||
+    props.filledInputs.length > 0;
+  if (!hasListItems) {
+    if (props.hasAttachments) return null;
     return (
       <div className="send-empty">
         Add an overall note below, attach a file, or annotate the page first.
@@ -337,12 +330,32 @@ function SendQueueSections(props: {
           </div>
         </div>
       )}
-
-      <SendFilesSection
-        attachments={props.attachments}
-        onRemoveAttachment={props.onRemoveAttachment}
-      />
     </>
+  );
+}
+
+function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  return (
+    <button
+      type="button"
+      className="btn lg primary send-submit-btn"
+      onClick={() => {
+        void copyTextSafely(props.handoffText).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setCopied(false);
+          }, 1800);
+        });
+      }}
+    >
+      <Copy size={13} aria-hidden="true" />
+      <span>{copied ? "Copied" : "Copy handoff"}</span>
+    </button>
   );
 }
 
@@ -351,6 +364,8 @@ function SendFooterBar(props: {
   uploading: boolean;
   sending: boolean;
   canSend: boolean;
+  isOffline: boolean;
+  handoffText: string;
   onUploadFiles: (files: readonly File[]) => void;
   onSubmit: () => void;
 }): ReactElement {
@@ -385,14 +400,18 @@ function SendFooterBar(props: {
           {props.draftCount === 1 ? "unfinished draft" : "unfinished drafts"}
         </span>
       )}
-      <button
-        type="button"
-        className="btn lg primary send-submit-btn"
-        disabled={!props.canSend}
-        onClick={props.onSubmit}
-      >
-        {props.sending ? "Sending…" : "Send to agent"}
-      </button>
+      {props.isOffline ? (
+        <OfflineCopyActionButton handoffText={props.handoffText} />
+      ) : (
+        <button
+          type="button"
+          className="btn lg primary send-submit-btn"
+          disabled={!props.canSend}
+          onClick={props.onSubmit}
+        >
+          {props.sending ? "Sending…" : "Send to agent"}
+        </button>
+      )}
     </div>
   );
 }
@@ -403,11 +422,14 @@ function SendComposeSection(props: {
   summary: string;
   canSend: boolean;
   sending: boolean;
+  isOffline: boolean;
+  attachments: readonly Attachment[];
   uploadState?: { fileName: string; progress: number } | null;
   wakeFailure: WakeFailureSummary | null;
   errorMessage?: string | null;
   onSelectIntent: (id: string) => void;
   onChangeSummary: (value: string) => void;
+  onRemoveAttachment: (id: string) => void;
   onSubmit: () => void;
   onRetryWake: (
     req: WakeRetryRequest,
@@ -417,13 +439,25 @@ function SendComposeSection(props: {
   useTextareaAutosize(summaryRef, props.summary, !isCoarsePointer());
   return (
     <div className="send-compose">
-      {props.sendIntents && props.sendIntents.length > 0 && (
-        <SendIntentsFieldset
-          intents={props.sendIntents}
-          selectedIntent={props.effectiveIntent}
-          onSelect={props.onSelectIntent}
-        />
+      {props.isOffline && (
+        <output className="send-offline-note" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          <span>No live agent connected. Notes stay saved as drafts.</span>
+        </output>
       )}
+      {!props.isOffline &&
+        props.sendIntents &&
+        props.sendIntents.length > 0 && (
+          <SendIntentsFieldset
+            intents={props.sendIntents}
+            selectedIntent={props.effectiveIntent}
+            onSelect={props.onSelectIntent}
+          />
+        )}
+      <SendAttachmentChips
+        attachments={props.attachments}
+        onRemoveAttachment={props.onRemoveAttachment}
+      />
       <div className="summary-field">
         <textarea
           ref={summaryRef}
@@ -458,7 +492,7 @@ function SendComposeSection(props: {
           </div>
         </div>
       )}
-      {props.wakeFailure && (
+      {!props.isOffline && props.wakeFailure && (
         <WakeOfflineNotice
           failure={props.wakeFailure}
           onRetryWake={props.onRetryWake}
@@ -481,6 +515,62 @@ function SendComposeSection(props: {
   );
 }
 
+function hasSendPayload(opts: {
+  pendingCount: number;
+  includedThreadCount: number;
+  attachmentCount: number;
+  feedback: FeedbackState;
+  summary: string;
+}): boolean {
+  return (
+    opts.pendingCount > 0 ||
+    opts.includedThreadCount > 0 ||
+    opts.attachmentCount > 0 ||
+    countChangedFilledInputs(opts.feedback) > 0 ||
+    opts.summary.trim().length > 0
+  );
+}
+
+function deriveSendState(
+  props: SendPopoverProps,
+  selectedIntent: string | undefined,
+): {
+  q: ReturnType<typeof partitionReviewQueue>;
+  includedThreads: ReturnType<typeof partitionReviewQueue>["threads"];
+  filledInputs: Array<[string, unknown]>;
+  isOffline: boolean;
+  uploading: boolean;
+  canSend: boolean;
+  effectiveIntent: string | undefined;
+} {
+  const q = partitionReviewQueue(props.feedback, props.summary);
+  const includedThreads = q.threads.filter((t) => t.thread.includeInReview);
+  const filledInputs = q.inputs.filter(([, val]) => isFilledVal(val));
+  const isOffline =
+    props.liveness === "offline" || props.liveness === "archived";
+  const hasPayload = hasSendPayload({
+    pendingCount: q.pending.length,
+    includedThreadCount: includedThreads.length,
+    attachmentCount: props.attachments.length,
+    feedback: props.feedback,
+    summary: props.summary,
+  });
+  const uploading = Boolean(props.uploadState);
+  const effectiveIntent =
+    props.sendIntents && props.sendIntents.length > 0
+      ? (selectedIntent ?? resolveDefaultIntent(props.sendIntents))
+      : undefined;
+  return {
+    q,
+    includedThreads,
+    filledInputs,
+    isOffline,
+    uploading,
+    canSend: !isOffline && !props.sending && !uploading && hasPayload,
+    effectiveIntent,
+  };
+}
+
 export function SendPopover(props: SendPopoverProps): ReactElement {
   useViewportTick(true, { trackPageScroll: false });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -493,22 +583,17 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     lockScroll: false,
   });
 
-  const q = partitionReviewQueue(props.feedback, props.summary);
-  const includedThreads = q.threads.filter((t) => t.thread.includeInReview);
-  const filledInputs = q.inputs.filter(([, val]) => isFilledVal(val));
-  const hasPayload =
-    q.pending.length > 0 ||
-    includedThreads.length > 0 ||
-    props.attachments.length > 0 ||
-    countChangedFilledInputs(props.feedback) > 0 ||
-    props.summary.trim().length > 0;
-  const uploading = Boolean(props.uploadState);
-  const canSend = !props.sending && !uploading && hasPayload;
-  const effectiveIntent =
-    props.sendIntents && props.sendIntents.length > 0
-      ? (selectedIntent ?? resolveDefaultIntent(props.sendIntents))
-      : undefined;
+  const {
+    q,
+    includedThreads,
+    filledInputs,
+    isOffline,
+    uploading,
+    canSend,
+    effectiveIntent,
+  } = deriveSendState(props, selectedIntent);
   const submit = (): void => {
+    if (isOffline) return;
     void props.onSend(props.summary, effectiveIntent);
   };
 
@@ -525,7 +610,9 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       tabIndex={-1}
     >
       <div className="send-hd">
-        <span className="send-title">Send to agent</span>
+        <span className="send-title">
+          {isOffline ? "Feedback drafts" : "Send to agent"}
+        </span>
         <button
           type="button"
           className="icon-btn"
@@ -540,12 +627,11 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           pending={q.pending}
           includedThreads={includedThreads}
           filledInputs={filledInputs}
-          attachments={props.attachments}
+          hasAttachments={props.attachments.length > 0}
           inputMeta={props.inputMeta}
           onSelectNote={props.onSelectNote}
           onDeleteNote={props.onDeleteNote}
           onToggleThreadInclude={props.onToggleThreadInclude}
-          onRemoveAttachment={props.onRemoveAttachment}
         />
       </div>
       <SendComposeSection
@@ -554,11 +640,14 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         summary={props.summary}
         canSend={canSend}
         sending={props.sending}
+        isOffline={isOffline}
+        attachments={props.attachments}
         uploadState={props.uploadState}
         wakeFailure={latestWakeFailure(props.feedback)}
         errorMessage={props.errorMessage}
         onSelectIntent={setSelectedIntent}
         onChangeSummary={props.onChangeSummary}
+        onRemoveAttachment={props.onRemoveAttachment}
         onSubmit={submit}
         onRetryWake={props.onRetryWake}
       />
@@ -567,6 +656,8 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         uploading={uploading}
         sending={props.sending}
         canSend={canSend}
+        isOffline={isOffline}
+        handoffText={props.handoffText ?? ""}
         onUploadFiles={props.onUploadFiles}
         onSubmit={submit}
       />

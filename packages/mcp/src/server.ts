@@ -7,7 +7,6 @@ import type { PairServerHandle } from "@pair/server";
 import {
   AttachUrlToolShape,
   CreateArtifactToolShape,
-  GetPlanToolShape,
   ListArtifactsToolShape,
   ListCollectionsToolShape,
   ReadFeedbackToolShape,
@@ -19,11 +18,22 @@ import {
   assertValidToolOptions,
   createToolHandlers,
 } from "./tools.ts";
-import type { PairToolHandlers, PlanBundleProvider } from "./tools.ts";
+import type { PairToolHandlers } from "./tools.ts";
 
 export const SKILL_MAIN_URI = "pair://skills/pair-mcp/SKILL.md";
 export const SKILL_COMPONENTS_URI =
   "pair://skills/pair-mcp/references/components.md";
+
+export interface PairMcpExtensionContext {
+  readonly mcpServer: McpServer;
+  readonly hub: PairServerHandle;
+  readonly baseUrl: string;
+}
+
+export interface PairMcpExtension {
+  readonly id: string;
+  register(ctx: PairMcpExtensionContext): void | Promise<void>;
+}
 
 export interface CreatePairMcpServerOptions {
   readonly hub: PairServerHandle;
@@ -31,7 +41,7 @@ export interface CreatePairMcpServerOptions {
   readonly version?: string;
   readonly baseUrl?: string;
   readonly phoneBaseUrl?: string;
-  readonly getPlanBundle?: PlanBundleProvider;
+  readonly extensions?: readonly PairMcpExtension[];
   readonly skillsDir?: string;
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
@@ -172,7 +182,7 @@ function registerFeedbackAndThreadTools(
   );
 }
 
-function registerDiscoveryAndPlanTools(
+function registerDiscoveryTools(
   server: McpServer,
   handlers: PairToolHandlers,
 ): void {
@@ -192,21 +202,10 @@ function registerDiscoveryAndPlanTools(
     {
       title: "List Collections",
       description:
-        "List review collections/sessions with their round, phase, liveness, and collectionId.",
+        "List collections with their round, liveness, and collectionId.",
       inputSchema: ListCollectionsToolShape,
     },
     (args) => runJsonTool(() => handlers.list_collections(args)),
-  );
-
-  server.registerTool(
-    "get_plan",
-    {
-      title: "Get Plan Bundle",
-      description:
-        "Validate and return a zero-context PlanBundle with zero open decisions plus a copy-ready standalone builder handoff prompt.",
-      inputSchema: GetPlanToolShape,
-    },
-    (args) => runJsonTool(() => handlers.get_plan(args)),
   );
 }
 
@@ -260,6 +259,29 @@ function registerSkillResources(server: McpServer, skillsDir: string): void {
   );
 }
 
+function registerExtensions(
+  ctx: PairMcpExtensionContext,
+  extensions: readonly PairMcpExtension[] | undefined,
+): Promise<void> | null {
+  if (!extensions || extensions.length === 0) return null;
+  const seenIds = new Set<string>();
+  const pending: Promise<void>[] = [];
+  for (const ext of extensions) {
+    if (seenIds.has(ext.id)) {
+      throw new Error(`MCP extension "${ext.id}" is already registered.`);
+    }
+    seenIds.add(ext.id);
+    const result = ext.register(ctx);
+    if (result instanceof Promise) {
+      pending.push(result);
+    }
+  }
+  if (pending.length === 0) return null;
+  const all = Promise.all(pending).then(() => undefined);
+  void all.catch(() => undefined);
+  return all;
+}
+
 export function createPairMcpServer(
   options: CreatePairMcpServerOptions,
 ): McpServer {
@@ -272,15 +294,30 @@ export function createPairMcpServer(
     hub: options.hub,
     baseUrl: options.baseUrl,
     phoneBaseUrl: options.phoneBaseUrl,
-    getPlanBundle: options.getPlanBundle,
     upstreamTimeoutMs: options.upstreamTimeoutMs,
     env: options.env,
   });
 
   registerArtifactTools(server, handlers);
   registerFeedbackAndThreadTools(server, handlers);
-  registerDiscoveryAndPlanTools(server, handlers);
+  registerDiscoveryTools(server, handlers);
   registerSkillResources(server, options.skillsDir ?? defaultSkillsDir());
+
+  const resolvedBaseUrl = (options.baseUrl ?? options.hub.url).replace(
+    /\/+$/,
+    "",
+  );
+  const pendingExtensions = registerExtensions(
+    { mcpServer: server, hub: options.hub, baseUrl: resolvedBaseUrl },
+    options.extensions,
+  );
+  if (pendingExtensions) {
+    const originalConnect = server.connect.bind(server);
+    server.connect = async (transport): Promise<void> => {
+      await pendingExtensions;
+      await originalConnect(transport);
+    };
+  }
 
   const originalClose = server.close.bind(server);
   server.close = async (): Promise<void> => {

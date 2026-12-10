@@ -375,6 +375,20 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               : {}),
           }}
         >
+          {scene.backgroundDataUrl && scene.backgroundRect && (
+            <img
+              className="stage-bg"
+              src={scene.backgroundDataUrl}
+              alt=""
+              draggable={false}
+              style={{
+                left: `${(scene.backgroundRect.x / dims.width) * 100}%`,
+                top: `${(scene.backgroundRect.y / dims.height) * 100}%`,
+                width: `${(scene.backgroundRect.w / dims.width) * 100}%`,
+                height: `${(scene.backgroundRect.h / dims.height) * 100}%`,
+              }}
+            />
+          )}
           <svg
             ref={svgRef}
             className={tool === "move" ? "stage-svg move" : "stage-svg"}
@@ -393,15 +407,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               }
             }}
           >
-            {scene.backgroundDataUrl && scene.backgroundRect && (
-              <image
-                href={scene.backgroundDataUrl}
-                x={scene.backgroundRect.x}
-                y={scene.backgroundRect.y}
-                width={scene.backgroundRect.w}
-                height={scene.backgroundRect.h}
-              />
-            )}
             {scene.elements.map((el) => renderSvgElement(el, activeTheme))}
             {interaction.kind === "drawing" &&
               renderSvgElement(interaction.element, activeTheme)}

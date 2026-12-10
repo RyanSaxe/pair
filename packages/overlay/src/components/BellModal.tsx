@@ -451,6 +451,12 @@ function ThreadsTabBody(props: {
       threads: groups.waiting,
     },
     {
+      key: "replied",
+      title: "Replied",
+      statusLabel: "Replied",
+      threads: groups.replied,
+    },
+    {
       key: "resolved",
       title: "Resolved",
       statusLabel: "Resolved",

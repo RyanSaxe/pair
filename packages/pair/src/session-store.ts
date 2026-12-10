@@ -7,19 +7,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import {
-  NotificationItemSchema,
-  PlanBundleSchema,
-  deriveLiveness,
-} from "@pair/protocol";
+import { NotificationItemSchema, deriveLiveness } from "@pair/protocol";
 import type {
   LivenessState,
   NotificationItem,
-  PlanBundle,
   SearchDocument,
-  SessionPhase,
 } from "@pair/protocol";
 import type { PairIndexDb, PairStore } from "@pair/server";
+import { PlanBundleSchema } from "./workflow.ts";
+import type { PlanBundle, SessionPhase } from "./workflow.ts";
 import {
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
@@ -344,7 +340,7 @@ export class PairSessionStore {
           title: session.title,
           namespace: session.namespace,
           round: session.round,
-          phase: session.phase,
+          metadata: { phase: session.phase },
           archived: session.archived,
           lease: session.lease,
           pages,
@@ -356,7 +352,7 @@ export class PairSessionStore {
           providerId: "pair",
           namespace: session.namespace,
           round: session.round,
-          phase: session.phase,
+          metadata: { phase: session.phase },
           archived: session.archived,
           lease: session.lease,
           pages,

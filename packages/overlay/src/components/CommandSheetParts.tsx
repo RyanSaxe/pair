@@ -402,11 +402,14 @@ export function NamespaceFilterBar(props: {
   );
 }
 
-function keySnippetSegments(snippet: string): Array<{
+function keySnippetSegments(
+  text: string,
+  query?: string,
+): Array<{
   seg: ReturnType<typeof parseSnippetHighlights>[number];
   key: string;
 }> {
-  const segments = parseSnippetHighlights(snippet);
+  const segments = parseSnippetHighlights(text, query);
   const out: Array<{
     seg: ReturnType<typeof parseSnippetHighlights>[number];
     key: string;
@@ -419,8 +422,31 @@ function keySnippetSegments(snippet: string): Array<{
   return out;
 }
 
-function HighlightedSnippet(props: { snippet: string }): ReactElement | null {
-  const keyed = keySnippetSegments(props.snippet);
+function HighlightedText(props: {
+  text: string;
+  query?: string;
+}): ReactElement {
+  const keyed = keySnippetSegments(props.text, props.query);
+  return (
+    <>
+      {keyed.map(({ seg, key }) =>
+        seg.match ? (
+          <mark key={key} className="cs-hl">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={key}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+function HighlightedSnippet(props: {
+  snippet: string;
+  query?: string;
+}): ReactElement | null {
+  const keyed = keySnippetSegments(props.snippet, props.query);
   if (keyed.length === 0) return null;
   return (
     <span className="cs-row-sub">
@@ -442,6 +468,7 @@ export function HubSearchHitsList(props: {
   currentArtifactId: string;
   selectedIndex: number;
   indexOffset?: number;
+  query?: string;
   onTogglePin: (hit: SearchHit) => void;
   onExclude: (hit: SearchHit) => void;
 }): ReactElement {
@@ -453,6 +480,7 @@ export function HubSearchHitsList(props: {
         const isCurrent = doc.targetId === props.currentArtifactId;
         const isPinned = doc.tier === "pinned";
         const safeHref = isOriginRelativeHref(doc.href) ? doc.href : "/";
+        const tipPos = idx === 0 ? "bottom" : undefined;
         return (
           <div
             key={doc.id}
@@ -463,17 +491,20 @@ export function HubSearchHitsList(props: {
           >
             <a href={safeHref} className="cs-art-main cs-art-link">
               <span className="cs-row-title-line">
-                <span className="cs-row-title">{doc.title}</span>
+                <span className="cs-row-title">
+                  <HighlightedText text={doc.title} query={props.query} />
+                </span>
                 <span className="cs-ns-tag">{doc.namespace}</span>
                 {isPinned && <span className="cs-pin-tag">Pinned</span>}
               </span>
-              <HighlightedSnippet snippet={hit.snippet} />
+              <HighlightedSnippet snippet={hit.snippet} query={props.query} />
             </a>
             <span className="cs-row-meta cs-curate-actions">
               <button
                 type="button"
                 className={isPinned ? "icon-btn active" : "icon-btn"}
                 data-tip={isPinned ? "Unpin" : "Pin"}
+                data-tip-pos={tipPos}
                 aria-label={
                   isPinned ? `Unpin ${doc.title}` : `Pin ${doc.title}`
                 }
@@ -486,6 +517,7 @@ export function HubSearchHitsList(props: {
                 type="button"
                 className="icon-btn danger"
                 data-tip="Exclude from search"
+                data-tip-pos={tipPos}
                 aria-label={`Exclude ${doc.title}`}
                 onClick={() => props.onExclude(hit)}
               >

@@ -196,7 +196,18 @@
   touch-action: none;
 }
 
+.stage-bg {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: inherit;
+}
+
 .stage-svg {
+  position: relative;
+  z-index: 1;
   display: block;
   width: 100%;
   height: 100%;

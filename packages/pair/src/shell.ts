@@ -1,7 +1,6 @@
 import {
   deriveLiveness,
   formatInlineStyleTag,
-  getPhaseSendIntents,
   resolveThemePalettes,
 } from "@pair/protocol";
 import type { LivenessState, ThemeConfig } from "@pair/protocol";
@@ -28,6 +27,7 @@ import {
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
 } from "./tsx-page.ts";
+import { getPhaseSendIntents } from "./workflow.ts";
 
 export type ShellView =
   | { readonly kind: "agreed" }
@@ -385,7 +385,7 @@ function buildOverlayConfig(options: {
   return {
     artifactId: session.id,
     title: session.title,
-    apiBase: `/__pair/api/${encodeURIComponent(session.id)}`,
+    apiBase: `/__pair/api/artifacts/${encodeURIComponent(session.id)}`,
     hubBase: "",
     revision: round.number,
     hasPrevious: round.number > 1,

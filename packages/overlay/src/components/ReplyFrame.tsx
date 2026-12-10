@@ -6,6 +6,7 @@
 import type { ReactElement } from "react";
 import { useRef, useState } from "react";
 import { useReplyFrame } from "../hooks/useReplyFrame.ts";
+import { resolveReplyBase } from "../transport.ts";
 
 export interface ReplyFrameProps {
   apiBase: string;
@@ -16,10 +17,7 @@ export interface ReplyFrameProps {
 }
 
 function buildReplyUrl(props: ReplyFrameProps, frameId: string): string {
-  const replyBase = props.apiBase.replace(
-    /\/__pair\/api\/artifacts\/([^/]+)$/,
-    "/__pair/reply/$1",
-  );
+  const replyBase = resolveReplyBase(props.apiBase);
   const path = `${replyBase}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}`;
   const params = new URLSearchParams({
     kind: props.kind,

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { AttachmentSchema, SendIntentSchema } from "@pair/protocol";
+import { AttachmentSchema } from "@pair/protocol";
 import type {
   Attachment as ProtocolAttachment,
   FeedbackItem,
@@ -32,6 +32,7 @@ import {
   writeOverlaySidecar,
 } from "./overlay-store.ts";
 import type { AssetMeta } from "./overlay-store.ts";
+import { serveReplyView } from "./routes-assets.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { SseEventName } from "./sse.ts";
@@ -80,7 +81,7 @@ const MergeInputsBodySchema = z.object({
 
 const CreateSubmissionBodySchema = z.object({
   summary: z.string().default(""),
-  intent: SendIntentSchema.optional(),
+  intent: z.string().min(1).optional(),
   noteIds: z.array(z.string()).optional(),
   threadIds: z.array(z.string()).optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
@@ -763,34 +764,57 @@ const NOTE_ID_RE = /^\/notes\/([^/]+)$/;
 const THREAD_ID_RE = /^\/threads\/([^/]+)$/;
 const THREAD_MSG_RE = /^\/threads\/([^/]+)\/messages$/;
 const ASSET_ID_RE = /^\/(?:assets|attachments)\/([^/]+)$/;
+const SHORT_REPLY_VIEW_RE = /^\/([^/]+)\/([^/]+)$/;
+
+const OVERLAY_GET_HANDLERS: Readonly<
+  Record<string, (ctx: ServerRouteContext, targetId: string) => void>
+> = {
+  "/artifacts": (ctx) => {
+    sendJson(ctx.res, 200, {
+      artifacts: buildArtifactIndexEntries(ctx.store),
+    });
+  },
+  "/state": (ctx, targetId) => {
+    sendJson(ctx.res, 200, buildArtifactSnapshot(ctx.store, targetId));
+  },
+  "/feedback": (ctx, targetId) => {
+    sendJson(ctx.res, 200, buildFeedbackState(ctx.store, targetId));
+  },
+  "/snapshots": (ctx, targetId) => {
+    sendJson(ctx.res, 200, {
+      snapshots: buildSnapshotSummaries(ctx.store, targetId),
+    });
+  },
+  "/events": (ctx, targetId) => {
+    sendOverlaySse(ctx, targetId);
+  },
+};
 
 async function handleOverlayGet(
   ctx: ServerRouteContext,
   targetId: string,
   subPath: string,
 ): Promise<boolean> {
-  if (subPath === "/state") {
-    sendJson(ctx.res, 200, buildArtifactSnapshot(ctx.store, targetId));
-    return true;
-  }
-  if (subPath === "/feedback") {
-    sendJson(ctx.res, 200, buildFeedbackState(ctx.store, targetId));
-    return true;
-  }
-  if (subPath === "/snapshots") {
-    sendJson(ctx.res, 200, {
-      snapshots: buildSnapshotSummaries(ctx.store, targetId),
-    });
-    return true;
-  }
-  if (subPath === "/events") {
-    sendOverlaySse(ctx, targetId);
+  const direct = OVERLAY_GET_HANDLERS[subPath];
+  if (direct) {
+    direct(ctx, targetId);
     return true;
   }
   const assetMatch = ASSET_ID_RE.exec(subPath);
   if (assetMatch) {
     await handleGetAsset(ctx, targetId, decodeSegment(assetMatch[1] ?? ""));
     return true;
+  }
+  if (ctx.url.searchParams.has("kind")) {
+    const replyMatch = SHORT_REPLY_VIEW_RE.exec(subPath);
+    if (replyMatch) {
+      await serveReplyView(ctx, {
+        targetId,
+        threadId: decodeSegment(replyMatch[1] ?? ""),
+        messageId: decodeSegment(replyMatch[2] ?? ""),
+      });
+      return true;
+    }
   }
   return false;
 }

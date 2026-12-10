@@ -32,9 +32,46 @@ export function buildShellClientScript(
   let openPop = null;
   let toastTimer = null;
   let copyModalEl = null;
+  let swallowNextOutsideClick = false;
+  let swallowResetTimer = null;
 
   function isMobileViewport() {
     return window.innerWidth <= MOBILE_BREAKPOINT;
+  }
+
+  function isInsideOpenPopOrTrigger(target) {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest(".pair-pop") || target.closest("[data-open]"));
+  }
+
+  function armOutsideClickSwallow() {
+    swallowNextOutsideClick = true;
+    if (swallowResetTimer) clearTimeout(swallowResetTimer);
+    swallowResetTimer = setTimeout(() => {
+      swallowNextOutsideClick = false;
+      swallowResetTimer = null;
+    }, 400);
+  }
+
+  function clearOutsideClickSwallow() {
+    swallowNextOutsideClick = false;
+    if (swallowResetTimer) {
+      clearTimeout(swallowResetTimer);
+      swallowResetTimer = null;
+    }
+  }
+
+  function syncDockHiddenForRail(collapsed) {
+    const hidden = isMobileViewport() && !collapsed;
+    const api = window.__PAIR_OVERLAY_API__;
+    if (api && typeof api.setDockHidden === "function") {
+      api.setDockHidden(hidden);
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:set-dock-hidden", {
+        detail: { hidden },
+      }),
+    );
   }
 
   function readStoredCollapsed() {
@@ -103,6 +140,7 @@ export function buildShellClientScript(
       writeStoredCollapsed(collapsed);
     }
     syncDockSidebarActive(!collapsed);
+    syncDockHiddenForRail(collapsed);
   }
 
   const initialCollapsed = isMobileViewport() ? true : readStoredCollapsed();
@@ -112,6 +150,58 @@ export function buildShellClientScript(
     if (!app) return;
     setRailCollapsed(!app.classList.contains("collapsed"), true);
   });
+
+  window.addEventListener("resize", () => {
+    if (!app) return;
+    syncDockHiddenForRail(app.classList.contains("collapsed"));
+  });
+
+  window.addEventListener(
+    "pointerdown",
+    (evt) => {
+      if (openPop === null) return;
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+      armOutsideClickSwallow();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "click",
+    (evt) => {
+      if (swallowNextOutsideClick) {
+        clearOutsideClickSwallow();
+        evt.preventDefault();
+        evt.stopPropagation();
+        evt.stopImmediatePropagation();
+        return;
+      }
+      if (openPop === null) return;
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keydown",
+    (evt) => {
+      if (evt.key === "Escape" && openPop !== null) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        evt.stopImmediatePropagation();
+        closeAllPops();
+      }
+    },
+    true,
+  );
 
   function closeCopyModal() {
     if (copyModalEl) {
@@ -296,7 +386,6 @@ export function buildShellClientScript(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               revision: BOOT.round,
-              phase: "plan",
               intent: "build-from-plan",
               summary: "Approved Plan snapshot. Start building in this session.",
               items: [],

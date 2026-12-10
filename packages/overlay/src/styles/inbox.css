@@ -198,6 +198,27 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
+.cs-curate-actions [data-tip]::after {
+  left: auto;
+  right: 0;
+  translate: 0 2px;
+}
+
+.cs-art-row:first-child .cs-curate-actions [data-tip]::after,
+.cs-curate-actions [data-tip-pos="bottom"]::after {
+  bottom: auto;
+  top: calc(100% + 6px);
+  translate: 0 -2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cs-curate-actions [data-tip]:hover::after,
+  .cs-art-row:first-child .cs-curate-actions [data-tip]:hover::after,
+  .cs-curate-actions [data-tip-pos="bottom"]:hover::after {
+    translate: 0 0;
+  }
+}
+
 .cs-undo-bar {
   display: flex;
   align-items: center;
@@ -271,6 +292,29 @@
 .send-file-ic {
   color: var(--fg-2);
   flex: none;
+}
+
+.send-att-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.send-att-chip {
+  max-width: 100%;
+}
+
+.send-offline-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-2);
 }
 
 .send-upload-progress {

@@ -30,6 +30,7 @@ export {
   ReplyFeedbackInputSchema,
   UpdateArtifactInputSchema,
   UpdateCollectionInputSchema,
+  extractIndexableText,
 } from "./storage.ts";
 export type {
   AddRevisionInput,

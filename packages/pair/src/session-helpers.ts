@@ -1,11 +1,12 @@
 import { SearchDocumentSchema } from "@pair/protocol";
 import type {
+  ArtifactKind,
   CollectionPage,
   LivenessState,
-  PlanBundle,
   SearchDocument,
   SearchTier,
 } from "@pair/protocol";
+import { extractIndexableText } from "@pair/server";
 import { renderAgreedCard } from "./cards/pair-cards.ts";
 import type {
   PairAgreed,
@@ -13,6 +14,11 @@ import type {
   PairRound,
   PairSession,
 } from "./session-types.ts";
+import type { PlanBundle } from "./workflow.ts";
+
+function toExtractKind(kind: ArtifactKind): "html" | "tsx" {
+  return kind === "tsx" ? "tsx" : "html";
+}
 
 function stripNonMarkup(html: string): string {
   return html
@@ -22,10 +28,7 @@ function stripNonMarkup(html: string): string {
 }
 
 export function stripHtmlTags(raw: string): string {
-  return stripNonMarkup(raw)
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  return extractIndexableText(raw, "html");
 }
 
 const ANONYMOUS_DECISION = Symbol("anonymous-decision");
@@ -125,7 +128,10 @@ export function buildPlanHandoffPrompt(
   }
   lines.push("Plan pages:");
   for (const page of bundle.pages) {
-    const preview = stripHtmlTags(page.content).slice(0, 600);
+    const preview = extractIndexableText(
+      page.content,
+      toExtractKind(page.kind),
+    ).slice(0, 600);
     lines.push(`## ${page.title} (${page.id})`);
     lines.push(preview || "(empty)");
     lines.push("");
@@ -192,6 +198,10 @@ export function buildPageSearchDoc(options: {
   readonly tier: SearchTier;
 }): SearchDocument {
   const { session, page, tier } = options;
+  const extracted = extractIndexableText(
+    page.content,
+    toExtractKind(page.kind),
+  );
   return SearchDocumentSchema.parse({
     id: `pair:${session.id}:page:${page.id}`,
     providerId: "pair",
@@ -199,7 +209,7 @@ export function buildPageSearchDoc(options: {
     targetId: session.id,
     title: page.title,
     subtitle: `${session.title} · Round ${session.round}`,
-    body: stripHtmlTags(page.content) || page.progressNote || page.title,
+    body: extracted || page.progressNote || page.title,
     href: `/s/${session.id}/p/${page.id}`,
     tier,
     tags: ["pair", "page", session.phase, page.status],

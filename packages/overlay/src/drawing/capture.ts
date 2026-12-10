@@ -9,11 +9,17 @@
 const STYLE_PROPS = [
   "display",
   "position",
+  "top",
+  "right",
+  "bottom",
+  "left",
   "box-sizing",
   "width",
   "height",
   "min-width",
   "max-width",
+  "min-height",
+  "max-height",
   "margin-top",
   "margin-right",
   "margin-bottom",
@@ -54,11 +60,23 @@ const STYLE_PROPS = [
   "line-height",
   "letter-spacing",
   "text-align",
+  "text-decoration",
+  "text-overflow",
   "text-transform",
   "white-space",
+  "word-break",
+  "overflow-wrap",
+  "vertical-align",
+  "list-style-type",
   "overflow",
+  "overflow-x",
+  "overflow-y",
   "opacity",
+  "visibility",
+  "z-index",
   "box-shadow",
+  "object-fit",
+  "object-position",
   "gap",
   "row-gap",
   "column-gap",
@@ -71,6 +89,7 @@ const STYLE_PROPS = [
   "justify-self",
   "align-self",
   "align-items",
+  "align-content",
   "justify-content",
   "flex-direction",
   "flex-wrap",
@@ -82,6 +101,23 @@ const STYLE_PROPS = [
   "stroke-width",
   "transform",
   "transform-origin",
+  "translate",
+  "scale",
+  "rotate",
+];
+
+const SCROLL_LAYOUT_PROPS = [
+  "display",
+  "flex-direction",
+  "flex-wrap",
+  "gap",
+  "row-gap",
+  "column-gap",
+  "align-items",
+  "align-content",
+  "justify-content",
+  "grid-template-columns",
+  "grid-template-rows",
 ];
 
 const CODE_SPAN_STYLE_PROPS = [
@@ -157,6 +193,8 @@ interface Bounds {
 
 interface CloneContext {
   bounds: Bounds;
+  bodyDocLeft: number;
+  bodyDocTop: number;
   inCode: boolean;
   inShikiLine: boolean;
   inSvg: boolean;
@@ -200,7 +238,9 @@ function createPrunedPlaceholder(
   el.style.minWidth = `${rect.width}px`;
   el.style.minHeight = `${rect.height}px`;
   el.style.margin = computed.margin;
+  el.style.flexGrow = "0";
   el.style.flexShrink = "0";
+  el.style.flexBasis = "auto";
   if (computed.gridColumn && computed.gridColumn !== "auto") {
     el.style.gridColumn = computed.gridColumn;
   }
@@ -319,6 +359,25 @@ function cloneCanvasElement(
   }
 }
 
+function inlineImageElement(src: HTMLImageElement, dest: Element): void {
+  if (!(dest instanceof HTMLImageElement)) return;
+  if (dest.src.startsWith("data:")) return;
+  if (!src.complete || src.naturalWidth === 0 || src.naturalHeight === 0) {
+    return;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = src.naturalWidth;
+    canvas.height = src.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(src, 0, 0);
+    dest.src = canvas.toDataURL("image/png");
+  } catch {
+    // Keep original src if cross-origin canvas is tainted
+  }
+}
+
 function isInlineShikiTokenSpan(src: Element, ctx: CloneContext): boolean {
   if (!ctx.inCode || src.tagName !== "SPAN") return false;
   if (!(src instanceof HTMLElement) || src.className !== "") return false;
@@ -334,7 +393,50 @@ function childContext(src: Element, ctx: CloneContext): CloneContext {
     src.tagName === "PRE";
   const inSvg = ctx.inSvg || src instanceof SVGElement;
   const inMath = ctx.inMath || src.namespaceURI === MATHML_NS;
-  return { bounds: ctx.bounds, inCode, inShikiLine, inSvg, inMath };
+  return {
+    bounds: ctx.bounds,
+    bodyDocLeft: ctx.bodyDocLeft,
+    bodyDocTop: ctx.bodyDocTop,
+    inCode,
+    inShikiLine,
+    inSvg,
+    inMath,
+  };
+}
+
+function isScrollableLayoutDisplay(display: string): boolean {
+  return (
+    display === "flex" ||
+    display === "inline-flex" ||
+    display === "grid" ||
+    display === "inline-grid"
+  );
+}
+
+function createScrollOffsetWrapper(
+  src: HTMLElement,
+  dest: HTMLElement,
+  computed: CSSStyleDeclaration,
+): HTMLElement {
+  dest.style.overflow = "hidden";
+  dest.style.overflowX = "hidden";
+  dest.style.overflowY = "hidden";
+  const wrapper = document.createElement("div");
+  if (isScrollableLayoutDisplay(computed.display)) {
+    copyStyleProps(computed, wrapper, SCROLL_LAYOUT_PROPS);
+    dest.style.display = "block";
+  } else {
+    wrapper.style.display = "flow-root";
+  }
+  wrapper.style.margin = "0";
+  wrapper.style.padding = "0";
+  wrapper.style.border = "0";
+  wrapper.style.boxSizing = "border-box";
+  wrapper.style.width = src.scrollLeft === 0 ? "100%" : `${src.scrollWidth}px`;
+  wrapper.style.minWidth = "100%";
+  wrapper.style.transform = `translate(${-src.scrollLeft}px, ${-src.scrollTop}px)`;
+  dest.appendChild(wrapper);
+  return wrapper;
 }
 
 function appendClonedChildren(
@@ -360,6 +462,55 @@ function stylePropsFor(src: Element, ctx: CloneContext): readonly string[] {
   return STYLE_PROPS;
 }
 
+function normalizeFixedPosition(
+  src: Element,
+  dest: HTMLElement,
+  ctx: CloneContext,
+): void {
+  const rect = src.getBoundingClientRect();
+  dest.style.position = "absolute";
+  dest.style.left = `${rect.left + window.scrollX - ctx.bodyDocLeft}px`;
+  dest.style.top = `${rect.top + window.scrollY - ctx.bodyDocTop}px`;
+  dest.style.right = "auto";
+  dest.style.bottom = "auto";
+}
+
+function hasInnerElementScroll(
+  src: Element,
+  dest: Element,
+): src is HTMLElement {
+  return (
+    src instanceof HTMLElement &&
+    dest instanceof HTMLElement &&
+    src !== document.body &&
+    (src.scrollTop !== 0 || src.scrollLeft !== 0)
+  );
+}
+
+function finalizeClonedElement(opts: {
+  src: Element;
+  dest: Element;
+  computed: CSSStyleDeclaration;
+  ctx: CloneContext;
+}): Element {
+  const { src, dest, computed, ctx } = opts;
+  copyStyleProps(computed, dest, stylePropsFor(src, ctx));
+  if (src instanceof HTMLImageElement) inlineImageElement(src, dest);
+  if (
+    dest instanceof HTMLElement &&
+    src !== document.body &&
+    computed.position === "fixed"
+  ) {
+    normalizeFixedPosition(src, dest, ctx);
+  }
+  const childTarget =
+    hasInnerElementScroll(src, dest) && dest instanceof HTMLElement
+      ? createScrollOffsetWrapper(src, dest, computed)
+      : dest;
+  appendClonedChildren(src, childTarget, ctx);
+  return dest;
+}
+
 function clonePrunedElement(src: Element, ctx: CloneContext): Element | null {
   if (src.id === "__pair_overlay_host__" || SKIP_TAGS.has(src.tagName)) {
     return null;
@@ -378,9 +529,23 @@ function clonePrunedElement(src: Element, ctx: CloneContext): Element | null {
   const dest = src.cloneNode(false);
   if (!(dest instanceof Element)) return null;
   const computed = decision.computed ?? getComputedStyle(src);
-  copyStyleProps(computed, dest, stylePropsFor(src, ctx));
-  appendClonedChildren(src, dest, ctx);
-  return dest;
+  return finalizeClonedElement({ src, dest, computed, ctx });
+}
+
+function stripIllegalXmlChars(raw: string): string {
+  let out = "";
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code !== 0xfffe && code !== 0xffff)
+    ) {
+      out += raw[i] ?? "";
+    }
+  }
+  return out;
 }
 
 function renderSvgToPngDataUrl(opts: {
@@ -390,6 +555,8 @@ function renderSvgToPngDataUrl(opts: {
   bgColor: string;
 }): Promise<string | undefined> {
   const { svgMarkup, width, height, bgColor } = opts;
+  const safeSvg = stripIllegalXmlChars(svgMarkup);
+  const svgDataUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(safeSvg)}`;
   return new Promise((resolve) => {
     const scale = 2;
     const canvas = document.createElement("canvas");
@@ -397,7 +564,7 @@ function renderSvgToPngDataUrl(opts: {
     canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext("2d");
     if (!ctx) {
-      resolve(undefined);
+      resolve(svgDataUrl);
       return;
     }
     ctx.scale(scale, scale);
@@ -412,13 +579,14 @@ function renderSvgToPngDataUrl(opts: {
           ctx.drawImage(img, 0, 0, width, height);
           resolve(canvas.toDataURL("image/png"));
         } catch {
-          resolve(undefined);
+          // WebKit may taint canvas when drawing SVG foreignObject; use SVG URL directly
+          resolve(svgDataUrl);
         }
       },
       { once: true },
     );
     img.addEventListener("error", () => resolve(undefined), { once: true });
-    img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}`;
+    img.src = svgDataUrl;
   });
 }
 
@@ -474,6 +642,9 @@ export async function captureRegionToDataUrl(rect: {
 }): Promise<string | undefined> {
   const width = Math.max(1, Math.round(rect.width));
   const height = Math.max(1, Math.round(rect.height));
+  const bodyRect = document.body.getBoundingClientRect();
+  const bodyDocLeft = bodyRect.left + window.scrollX;
+  const bodyDocTop = bodyRect.top + window.scrollY;
   const bounds: Bounds = {
     left: rect.left - CAPTURE_MARGIN,
     top: rect.top - CAPTURE_MARGIN,
@@ -482,6 +653,8 @@ export async function captureRegionToDataUrl(rect: {
   };
   const clone = clonePrunedElement(document.body, {
     bounds,
+    bodyDocLeft,
+    bodyDocTop,
     inCode: false,
     inShikiLine: false,
     inSvg: false,
@@ -490,27 +663,32 @@ export async function captureRegionToDataUrl(rect: {
   if (!(clone instanceof HTMLElement)) return undefined;
 
   const bg = resolveRegionBackgroundColor(rect);
-  const docW = Math.max(
-    window.innerWidth,
-    document.documentElement.scrollWidth,
+  const bodyW = Math.max(
+    1,
+    Math.ceil(bodyRect.width),
+    document.body.scrollWidth,
   );
-  const docH = Math.max(
-    window.innerHeight,
-    document.documentElement.scrollHeight,
+  const bodyH = Math.max(
+    1,
+    Math.ceil(bodyRect.height),
+    document.body.scrollHeight,
   );
   clone.style.margin = "0";
   clone.style.position = "relative";
+  clone.style.left = "0px";
+  clone.style.top = "0px";
   clone.style.backgroundColor = bg;
-  clone.style.width = `${docW}px`;
-  clone.style.height = `${docH}px`;
+  clone.style.width = `${bodyW}px`;
+  clone.style.height = `${bodyH}px`;
   clone.style.transform = "";
+  clone.style.translate = "none";
 
-  const ox = Math.round(rect.left + window.scrollX);
-  const oy = Math.round(rect.top + window.scrollY);
+  const ox = Math.round(rect.left + window.scrollX - bodyDocLeft);
+  const oy = Math.round(rect.top + window.scrollY - bodyDocTop);
   const serialized = new XMLSerializer().serializeToString(clone);
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
-    `<foreignObject width="${docW}" height="${docH}" x="${-ox}" y="${-oy}">`,
+    `<foreignObject width="${bodyW}" height="${bodyH}" x="${-ox}" y="${-oy}">`,
     serialized,
     `</foreignObject></svg>`,
   ].join("");

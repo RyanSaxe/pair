@@ -1,18 +1,18 @@
 ---
 name: pair-mcp
-description: "Build, update, and iterate on interactive browser artifacts, live local app previews, and structured plans through the pair MCP tools whenever visual review, inline discussion, or structured feedback helps the user."
+description: "Build, update, and iterate on interactive browser artifacts and live local app previews through the pair MCP tools whenever visual review, inline discussion, or structured feedback helps the user."
 ---
 
 # Using pair over MCP
 
 Use the pair MCP tools when a task benefits from a browser surface that the user
 can inspect, annotate, and reply to. Examples include interactive HTML or TSX
-artifacts, design comparisons, architecture diagrams, data explorers, live local
-web applications, and self-contained implementation plans.
+artifacts, design comparisons, architecture diagrams, data explorers, and live
+local web applications.
 
 Read the components reference resource at
 `pair://skills/pair-mcp/references/components.md` before authoring pages that
-use opt-in `@pair/ui` components or theme CSS variables.
+use opt-in `@/ui` components or theme CSS variables.
 
 ## Keep repository source files free of pair runtime code
 
@@ -56,11 +56,10 @@ change the repository itself.
    - Use `reply_thread` to answer inline threads. Send `ack: true` immediately
      when a deeper answer takes time, then send a follow-up reply with plain
      `text` or rich `html` or `tsx` content.
-4. Discover and hand off work.
+4. Discover existing work.
    - Call `list_artifacts` to see artifacts grouped into `live`, `offline`, and
      `archived` states.
+   - Call `list_collections` to list collections with their round, liveness, and
+     `collectionId`.
    - Call `search_all` to search across indexed artifacts and collections,
      scoping by `namespace` when relevant.
-   - Call `get_plan` with `collectionId` to retrieve a validated zero-context
-     `PlanBundle` (`openDecisionCount: 0`) and its copy-ready standalone builder
-     handoff prompt.

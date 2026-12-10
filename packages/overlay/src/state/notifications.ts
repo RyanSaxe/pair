@@ -26,6 +26,7 @@ export interface GroupedThreads {
   readonly unread: Thread[];
   readonly replying: Thread[];
   readonly waiting: Thread[];
+  readonly replied: Thread[];
   readonly resolved: Thread[];
 }
 
@@ -132,11 +133,28 @@ export function cycleUnreadNotification(
   return unread[nextIdx] ?? null;
 }
 
+function hasTextBody(msg: Thread["messages"][number]): boolean {
+  return [msg.markdown, msg.html, msg.tsx].some(
+    (part) => typeof part === "string" && part.trim().length > 0,
+  );
+}
+
+export function hasSubstantiveContent(
+  msg: Thread["messages"][number] | undefined,
+): boolean {
+  if (!msg) return false;
+  if (hasTextBody(msg)) return true;
+  return [msg.attachments, msg.sources, msg.steps].some(
+    (list) => Array.isArray(list) && list.length > 0,
+  );
+}
+
 function isThreadAcknowledged(thread: Thread): boolean {
-  if (thread.acknowledgedAt) return true;
   const last = thread.messages.at(-1);
+  if (last?.author === "agent" && !hasSubstantiveContent(last)) return true;
+  if (last?.author !== "reviewer") return false;
   return (
-    last?.author === "reviewer" && thread.acknowledgedMessageId === last.id
+    Boolean(thread.acknowledgedAt) || thread.acknowledgedMessageId === last.id
   );
 }
 
@@ -145,7 +163,10 @@ function isThreadUnread(
   unreadThreadIds: ReadonlySet<string>,
 ): boolean {
   if (unreadThreadIds.has(thread.id)) return true;
-  return thread.unread && thread.messages.at(-1)?.author === "agent";
+  const last = thread.messages.at(-1);
+  return (
+    thread.unread && last?.author === "agent" && hasSubstantiveContent(last)
+  );
 }
 
 function classifyThreadBucket(
@@ -157,6 +178,10 @@ function classifyThreadBucket(
     return "resolved";
   }
   if (isThreadUnread(thread, unreadThreadIds)) return "unread";
+  const last = thread.messages.at(-1);
+  if (last?.author === "agent") {
+    return hasSubstantiveContent(last) ? "replied" : "replying";
+  }
   if (isThreadAcknowledged(thread) || activeStatusTargetId === thread.id) {
     return "replying";
   }
@@ -168,10 +193,13 @@ export function groupThreadsByStatus(
   unreadThreadIds: ReadonlySet<string>,
   activeStatusTargetId?: string,
 ): GroupedThreads {
-  const unread: Thread[] = [];
-  const replying: Thread[] = [];
-  const waiting: Thread[] = [];
-  const resolved: Thread[] = [];
+  const grouped: Record<keyof GroupedThreads, Thread[]> = {
+    unread: [],
+    replying: [],
+    waiting: [],
+    replied: [],
+    resolved: [],
+  };
   const sorted = threads.toSorted((a, b) =>
     b.updatedAt.localeCompare(a.updatedAt),
   );
@@ -181,12 +209,9 @@ export function groupThreadsByStatus(
       unreadThreadIds,
       activeStatusTargetId,
     );
-    if (bucket === "unread") unread.push(thread);
-    else if (bucket === "replying") replying.push(thread);
-    else if (bucket === "waiting") waiting.push(thread);
-    else resolved.push(thread);
+    grouped[bucket].push(thread);
   }
-  return { unread, replying, waiting, resolved };
+  return grouped;
 }
 
 function attachmentFallbackLabel(attachments: readonly Attachment[]): string {

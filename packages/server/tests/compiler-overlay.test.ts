@@ -10,6 +10,7 @@ import {
   buildOverlayInjectionHtml,
   compileTsxArtifact,
   createPairServer,
+  extractIndexableText,
   renderTsxPageFragment,
 } from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
@@ -472,13 +473,13 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.match(rev1Html, /<title>Original Title<\/title>/);
   assert.match(rev2Html, /<title>Renamed Title v2<\/title>/);
 
-  // FTS5 snippets contain NO raw [word] brackets
+  // FTS5 snippets include [...] highlight markers for @pair/overlay parseSnippetHighlights
   const searchRes = await fetch(`${env.url}/api/search?q=Nebula`);
   const searchJson = z
     .object({ hits: z.array(z.object({ snippet: z.string() })) })
     .parse(await searchRes.json());
   assert.ok(searchJson.hits.length >= 1);
-  assert.doesNotMatch(searchJson.hits[0]?.snippet ?? "", /\[Nebula\]/i);
+  assert.match(searchJson.hits[0]?.snippet ?? "", /\[nebula\]/i);
 
   // Strict feedback body rejects unknown top-level keys with 400
   const badFb = await fetch(`${env.url}/api/targets/hist-doc/feedback`, {
@@ -516,4 +517,145 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
     .parse(await notifsRes.json());
   assert.equal(notifsJson.here.length, 0);
   assert.equal(notifsJson.unreadCount, 0);
+});
+
+void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and overlay bridge fallbacks", async (t) => {
+  const env = await startRealAssetServer(t);
+
+  // 1. Eager TSX compile validation rejects broken TSX on POST /api/artifacts without saving
+  const badCreate = await fetch(`${env.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "broken-tsx",
+      title: "Broken TSX",
+      kind: "tsx",
+      content: "export default function Broken() { return <div><span>; }",
+    }),
+  });
+  assert.equal(badCreate.status, 400);
+  const badCreateBody = z
+    .object({ error: z.string() })
+    .parse(await badCreate.json());
+  assert.match(badCreateBody.error, /TSX compile error/i);
+  assert.equal(env.server.store.getArtifact("broken-tsx"), null);
+
+  // 2. Valid TSX artifact indexes readable text (Decision props & JSX children) without boilerplate
+  const tsxThemePage = `
+    import { useState } from "react";
+    import { Button, Decision, Page, Section } from "@/ui";
+    export default function ThemeReview() {
+      const [count, setCount] = useState<number>(0);
+      return (
+        <Page badge="Round 1" title="Theme Selection" subtitle="Pick the default palette">
+          <Section title="Palettes" description="Compare light and dark contrast">
+            <Decision
+              id="theme"
+              label="Color Theme"
+              options={[
+                {
+                  value: "catppuccin",
+                  label: "Catppuccin Latte and Mocha",
+                  description: "Soothing pastel Catppuccin palette with clean hierarchy",
+                },
+                {
+                  value: "tokyo-night",
+                  label: "Tokyo Night",
+                  description: "Cool indigo surfaces for late-night sessions",
+                },
+              ]}
+            />
+            <Button onClick={() => setCount((c) => c + 1)}>Increment {count}</Button>
+            <p>All views inherit {"active"} tokens.</p>
+          </Section>
+        </Page>
+      );
+    }
+  `;
+  const extracted = extractIndexableText(tsxThemePage, "tsx");
+  assert.match(extracted, /Theme Selection/);
+  assert.match(extracted, /Soothing pastel Catppuccin palette/);
+  assert.match(extracted, /All views inherit active tokens/);
+  assert.doesNotMatch(extracted, /\bimport\b/);
+  assert.doesNotMatch(extracted, /export default function/);
+  assert.doesNotMatch(extracted, /<Decision/);
+
+  const goodCreate = await fetch(`${env.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "theme-tsx",
+      title: "Theme Review",
+      kind: "tsx",
+      content: tsxThemePage,
+    }),
+  });
+  assert.equal(goodCreate.status, 201);
+
+  const tsxSearch = await fetch(`${env.url}/api/search?q=Catppuccin`);
+  assert.equal(tsxSearch.status, 200);
+  const tsxSearchJson = z
+    .object({
+      hits: z.array(
+        z.object({
+          document: z.object({ targetId: z.string(), body: z.string() }),
+          snippet: z.string(),
+        }),
+      ),
+    })
+    .parse(await tsxSearch.json());
+  assert.equal(tsxSearchJson.hits.length, 1);
+  assert.equal(tsxSearchJson.hits[0]?.document.targetId, "theme-tsx");
+  assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
+  assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
+
+  // 3. PUT /api/artifacts/:id rejects broken TSX with 400 and preserves rev 1
+  const badPut = await fetch(`${env.url}/api/artifacts/theme-tsx`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      content: "export default function Oops() { return <Page>; }",
+    }),
+  });
+  assert.equal(badPut.status, 400);
+  assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 1);
+
+  // Valid PUT /api/artifacts/:id succeeds and bumps revision to 2
+  const goodPut = await fetch(`${env.url}/api/artifacts/theme-tsx`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      content: `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`,
+    }),
+  });
+  assert.equal(goodPut.status, 201);
+  assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 2);
+
+  // 4. Overlay bridge fallback: GET /__pair/api/:targetId/artifacts and short reply view
+  const fallbackListRes = await fetch(
+    `${env.url}/__pair/api/theme-tsx/artifacts`,
+  );
+  assert.equal(fallbackListRes.status, 200);
+  const fallbackList = z
+    .object({ artifacts: z.array(z.object({ artifactId: z.string() })) })
+    .parse(await fallbackListRes.json());
+  assert.equal(fallbackList.artifacts[0]?.artifactId, "theme-tsx");
+
+  const thread = env.server.store.createThread("theme-tsx", {
+    revision: 2,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Show table",
+  });
+  const withReply = env.server.store.addThreadMessage("theme-tsx", thread.id, {
+    author: "agent",
+    html: "<p>Short reply view works</p>",
+  });
+  const replyMsg = withReply?.messages.at(-1);
+  assert.ok(replyMsg);
+  const shortReplyRes = await fetch(
+    `${env.url}/__pair/api/theme-tsx/${thread.id}/${replyMsg.id}?kind=html&theme=dark`,
+  );
+  assert.equal(shortReplyRes.status, 200);
+  assert.match(await shortReplyRes.text(), /Short reply view works/);
 });

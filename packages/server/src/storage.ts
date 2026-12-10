@@ -9,11 +9,9 @@ import {
   FeedbackBatchSchema,
   NotificationItemSchema,
   SearchDocumentSchema,
-  SendIntentSchema,
   ThreadMessageSchema,
   ThreadSchema,
   deriveLiveness,
-  getPhaseSendIntents,
   resolveNamespace,
 } from "@pair/protocol";
 import type {
@@ -72,6 +70,9 @@ import type {
   UpdateCollectionInput,
 } from "./storage-schemas.ts";
 
+import { extractIndexableText } from "./text-extract.ts";
+
+export { extractIndexableText } from "./text-extract.ts";
 export {
   AddRevisionInputSchema,
   AddThreadMessageInputSchema,
@@ -112,27 +113,10 @@ function generateId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 12)}`;
 }
 
-function stripHtmlTags(raw: string): string {
-  return raw
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 function livenessToSearchTier(liveness: LivenessState): SearchTier {
   if (liveness === "live") return "live";
   if (liveness === "archived") return "archived";
   return "recent";
-}
-
-function resolveDefaultIntent(
-  phase: "iterate" | "plan" | "build",
-): z.infer<typeof SendIntentSchema> {
-  const options = getPhaseSendIntents(phase);
-  const found = options.find((opt) => opt.isDefault);
-  return found ? found.id : "keep-iterating";
 }
 
 function deriveNextThreadState(
@@ -486,7 +470,7 @@ export class PairStore {
       providerId: input.providerId,
       ...(input.namespace ? { namespace: input.namespace } : {}),
       round: input.round,
-      phase: input.phase,
+      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
       archived: input.archived,
       lease: input.lease,
       pages: input.pages,
@@ -528,7 +512,7 @@ export class PairStore {
       ...(patch.title === undefined ? {} : { title: patch.title }),
       ...(patch.namespace === undefined ? {} : { namespace: patch.namespace }),
       ...(patch.round === undefined ? {} : { round: patch.round }),
-      ...(patch.phase === undefined ? {} : { phase: patch.phase }),
+      ...(patch.metadata === undefined ? {} : { metadata: patch.metadata }),
       ...(patch.archived === undefined ? {} : { archived: patch.archived }),
       ...(patch.lease === undefined ? {} : { lease: patch.lease }),
       ...(patch.pages === undefined ? {} : { pages: patch.pages }),
@@ -781,13 +765,11 @@ export class PairStore {
     const safeTarget = assertSafeId(targetId, "targetId");
     const input = CreateFeedbackInputSchema.parse(rawInput);
     const id = assertSafeId(input.id ?? generateId("fb"), "batchId");
-    const intent = input.intent ?? resolveDefaultIntent(input.phase);
     const batch = FeedbackBatchSchema.parse({
       id,
       targetId: safeTarget,
       revision: input.revision,
-      phase: input.phase,
-      intent,
+      ...(input.intent === undefined ? {} : { intent: input.intent }),
       ...(input.summary === undefined ? {} : { summary: input.summary }),
       everythingElseLooksGood: input.everythingElseLooksGood,
       items: input.items,
@@ -901,7 +883,13 @@ export class PairStore {
     nowMs?: number,
   ): SearchDocument {
     const rev = this.readRevision(artifact.id, artifact.currentRevision);
-    const rawText = rev ? stripHtmlTags(rev.content) : "";
+    let rawText = "";
+    if (rev) {
+      rawText =
+        rev.revision.kind === "url"
+          ? rev.content.trim()
+          : extractIndexableText(rev.content, rev.revision.kind);
+    }
     const liveness = deriveLiveness({
       archived: artifact.archived,
       lease: artifact.lease,
@@ -946,11 +934,11 @@ export class PairStore {
       namespace,
       targetId: collection.id,
       title: collection.title,
-      subtitle: `round ${collection.round} (${collection.phase})`,
+      subtitle: `round ${collection.round}`,
       body: pageTitles || collection.title,
       href: `/s/${collection.id}`,
       tier: livenessToSearchTier(liveness),
-      tags: [collection.phase, namespace, liveness],
+      tags: [namespace, liveness],
       updatedAt: collection.updatedAt,
     });
   }

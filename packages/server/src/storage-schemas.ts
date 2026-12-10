@@ -6,8 +6,6 @@ import {
   CollectionPageSchema,
   FeedbackItemSchema,
   NamespaceSchema,
-  SendIntentSchema,
-  SessionPhaseSchema,
   ThreadStateSchema,
 } from "@pair/protocol";
 import type {
@@ -58,7 +56,7 @@ export const CreateCollectionInputSchema = z.object({
   providerId: z.string().min(1).default("pair"),
   namespace: NamespaceSchema.optional(),
   round: z.number().int().positive().default(1),
-  phase: SessionPhaseSchema.default("iterate"),
+  metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().default(false),
   lease: AgentLeaseSchema.nullable().default(null),
   pages: z.array(CollectionPageSchema).default([]),
@@ -69,7 +67,7 @@ export const UpdateCollectionInputSchema = z.object({
   title: z.string().min(1).optional(),
   namespace: NamespaceSchema.optional(),
   round: z.number().int().positive().optional(),
-  phase: SessionPhaseSchema.optional(),
+  metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().optional(),
   lease: AgentLeaseSchema.nullable().optional(),
   pages: z.array(CollectionPageSchema).optional(),
@@ -125,8 +123,7 @@ export const CreateFeedbackInputSchema = z
   .object({
     id: z.string().min(1).optional(),
     revision: z.number().int().positive().default(1),
-    phase: SessionPhaseSchema.default("iterate"),
-    intent: SendIntentSchema.optional(),
+    intent: z.string().min(1).optional(),
     summary: z.string().optional(),
     everythingElseLooksGood: z.boolean().default(false),
     items: z.array(FeedbackItemSchema).default([]),

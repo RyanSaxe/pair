@@ -14,7 +14,7 @@ import {
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
 import { createPairMcpServer } from "./server.ts";
-import type { PlanBundleProvider } from "./tools.ts";
+import type { PairMcpExtension } from "./server.ts";
 
 const HealthResponseSchema = z.object({
   ok: z.literal(true),
@@ -27,7 +27,7 @@ export interface StartPairMcpCliOptions {
   readonly stateDir?: string;
   readonly configDir?: string;
   readonly skillsDir?: string;
-  readonly getPlanBundle?: PlanBundleProvider;
+  readonly extensions?: readonly PairMcpExtension[];
   readonly transport?: StdioServerTransport;
 }
 
@@ -135,7 +135,7 @@ export async function startPairMcpCli(
     hub,
     baseUrl,
     skillsDir: options.skillsDir,
-    getPlanBundle: options.getPlanBundle,
+    extensions: options.extensions,
     env,
   });
 
