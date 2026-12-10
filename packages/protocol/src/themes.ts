@@ -203,6 +203,13 @@ export const THEME_PRESETS: Readonly<Record<ThemePresetId, ThemePreset>> = {
 };
 
 const SAFE_CSS_VALUE_RE = /^[^;{}<>\\]+$/;
+const SAFE_CSS_FILE_RE = /^[a-zA-Z0-9._/-]+$/;
+
+function isSafeRelativeCssFile(value: string): boolean {
+  if (!SAFE_CSS_FILE_RE.test(value)) return false;
+  if (value.startsWith("/") || value.includes("\\")) return false;
+  return !value.split("/").some((segment) => segment === "..");
+}
 
 const TokenOverrideSchema = z.record(
   z.enum(THEME_TOKEN_KEYS),
@@ -214,7 +221,14 @@ export const ThemeConfigSchema = z.object({
   mode: ThemeModeSchema.default("system"),
   light: TokenOverrideSchema.optional(),
   dark: TokenOverrideSchema.optional(),
-  cssFile: z.string().min(1).optional(),
+  cssFile: z
+    .string()
+    .min(1)
+    .refine(
+      isSafeRelativeCssFile,
+      "cssFile must be a relative path inside the config directory.",
+    )
+    .optional(),
 });
 
 export type ThemeConfig = z.infer<typeof ThemeConfigSchema>;

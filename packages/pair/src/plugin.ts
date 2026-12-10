@@ -270,22 +270,30 @@ function readOptionalCssFile(filePath: string): string | null {
   }
 }
 
+function resolveSafeCustomCssPath(
+  configRoot: string,
+  customFile: string | undefined,
+): string | null {
+  const trimmed = customFile?.trim();
+  if (!trimmed || path.isAbsolute(trimmed)) return null;
+  const customPath = path.resolve(configRoot, trimmed);
+  return customPath.startsWith(`${configRoot}${path.sep}`) ? customPath : null;
+}
+
 function readUserThemeCss(
   configDir: string | undefined,
   theme: Partial<ThemeConfig> | undefined,
 ): string | undefined {
   if (!configDir) return undefined;
+  const configRoot = path.resolve(configDir);
   const parts: string[] = [];
-  const defaultCssPath = path.resolve(configDir, "theme.css");
+  const defaultCssPath = path.resolve(configRoot, "theme.css");
   const defaultCss = readOptionalCssFile(defaultCssPath);
   if (defaultCss) parts.push(defaultCss);
-  const customFile = theme?.cssFile?.trim();
-  if (customFile) {
-    const customPath = path.resolve(configDir, customFile);
-    if (customPath !== defaultCssPath) {
-      const customCss = readOptionalCssFile(customPath);
-      if (customCss) parts.push(customCss);
-    }
+  const customPath = resolveSafeCustomCssPath(configRoot, theme?.cssFile);
+  if (customPath && customPath !== defaultCssPath) {
+    const customCss = readOptionalCssFile(customPath);
+    if (customCss) parts.push(customCss);
   }
   return parts.length > 0 ? parts.join("\n\n") : undefined;
 }

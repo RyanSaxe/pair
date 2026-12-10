@@ -49,10 +49,7 @@ function formatFeedbackHeader(batch: FeedbackBatch): string {
   return `feedback ${batch.id} [${tags.join(" ")}] ${label}`;
 }
 
-export function printFeedbackBatch(
-  io: CliOutputSink,
-  batch: FeedbackBatch,
-): void {
+function printFeedbackBatch(io: CliOutputSink, batch: FeedbackBatch): void {
   io.out(formatFeedbackHeader(batch));
   for (const item of batch.items) {
     io.out(formatFeedbackItemLine(item));

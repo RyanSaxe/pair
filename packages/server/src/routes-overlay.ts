@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { AttachmentSchema } from "@pair/protocol";
 import type {
   Attachment as ProtocolAttachment,
   FeedbackItem,
@@ -139,25 +138,12 @@ function toProtocolAttachments(
   targetId: string,
   items: readonly OverlayAttachment[],
 ): ProtocolAttachment[] {
-  const now = new Date().toISOString();
   const out: ProtocolAttachment[] = [];
   for (const item of items) {
     const existing = ctx.store.getAttachment(targetId, item.id);
     if (existing) {
       out.push(existing);
-      continue;
     }
-    out.push(
-      AttachmentSchema.parse({
-        id: item.id,
-        name: item.fileName,
-        mimeType: item.mimeType,
-        bytes: item.bytes ?? 0,
-        path: item.filePath,
-        kind: item.mimeType.startsWith("image/") ? "image" : "file",
-        createdAt: now,
-      }),
-    );
   }
   return out;
 }

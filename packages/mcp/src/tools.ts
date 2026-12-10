@@ -283,11 +283,10 @@ function resolveAttachmentAbsolutePath(
   stateDir: string,
   storedPath: string,
 ): string {
-  if (path.isAbsolute(storedPath)) {
-    return path.resolve(storedPath);
-  }
   const root = path.resolve(stateDir);
-  const resolved = path.resolve(root, storedPath);
+  const resolved = path.isAbsolute(storedPath)
+    ? path.resolve(storedPath)
+    : path.resolve(root, storedPath);
   const prefix = `${root}${path.sep}`;
   if (!resolved.startsWith(prefix)) {
     throw new Error(

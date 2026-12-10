@@ -280,8 +280,11 @@ function parseNotificationItem(raw: unknown): NotificationItem | null {
   const id = strField(rec, "id");
   const targetId = strField(rec, "targetId");
   const title = strField(rec, "title");
-  const href = strField(rec, "href");
-  if (!id || !targetId || !title || !href) return null;
+  const rawHref = strField(rec, "href");
+  if (!id || !targetId || !title || !rawHref) return null;
+  const rawFallback = strOrDefault(rec, "fallbackHref", rawHref);
+  const safeFallback = isOriginRelativeHref(rawFallback) ? rawFallback : "/";
+  const safeHref = isOriginRelativeHref(rawHref) ? rawHref : safeFallback;
   return {
     id,
     providerId: strOrDefault(rec, "providerId", "hub"),
@@ -290,8 +293,8 @@ function parseNotificationItem(raw: unknown): NotificationItem | null {
     title,
     summary: strOrDefault(rec, "summary", title),
     category: parseCategory(rec.category),
-    href,
-    fallbackHref: strOrDefault(rec, "fallbackHref", href),
+    href: safeHref,
+    fallbackHref: safeFallback,
     unread: rec.unread !== false,
     createdAt: strOrDefault(rec, "createdAt", new Date().toISOString()),
   };

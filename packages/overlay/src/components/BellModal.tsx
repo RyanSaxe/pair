@@ -82,6 +82,12 @@ function formatRelativeAge(iso: string): string {
   return `${Math.floor(hrs / 24)}d`;
 }
 
+function resolveSafeNotificationHref(item: NotificationItem): string {
+  if (isOriginRelativeHref(item.href)) return item.href;
+  if (isOriginRelativeHref(item.fallbackHref)) return item.fallbackHref;
+  return "/";
+}
+
 function NotificationRow(props: {
   item: NotificationItem;
   isHere: boolean;
@@ -89,9 +95,7 @@ function NotificationRow(props: {
   onJump: (item: NotificationItem) => void;
 }): ReactElement {
   const { item, isHere } = props;
-  const safeHref = isOriginRelativeHref(item.href)
-    ? item.href
-    : item.fallbackHref;
+  const safeHref = resolveSafeNotificationHref(item);
 
   return (
     <div

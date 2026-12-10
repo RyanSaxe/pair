@@ -1,7 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { isEnoent } from "./fs-utils.ts";
-import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { HttpError, readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import {
   computeArtifactLiveness,
   createTargetNotification,
@@ -134,6 +134,7 @@ async function handleCreateThread(
   const targetId = decodeSegment(rawTargetId);
   const raw = await readJsonBody(ctx.req);
   const input = CreateThreadInputSchema.parse(raw);
+  assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
   const thread = ctx.store.createThread(targetId, input);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   const firstMsg = thread.messages[0];
@@ -158,6 +159,7 @@ async function handleAddThreadMessage(
   const threadId = decodeSegment(rawThreadId);
   const raw = await readJsonBody(ctx.req);
   const input = AddThreadMessageInputSchema.parse(raw);
+  assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
   const thread = ctx.store.addThreadMessage(targetId, threadId, input);
   if (!thread) {
     sendError(ctx.res, 404, "Thread not found.");
@@ -203,6 +205,27 @@ function handleListFeedback(
   sendJson(ctx.res, 200, { feedback: ctx.store.listFeedback(targetId) });
 }
 
+function assertAttachmentPathsContained(
+  stateDir: string,
+  attachments: readonly { readonly path: string }[] | undefined,
+): void {
+  if (!attachments || attachments.length === 0) return;
+  const root = path.resolve(stateDir);
+  const prefix = `${root}${path.sep}`;
+  for (const att of attachments) {
+    if (path.isAbsolute(att.path)) {
+      throw new HttpError(
+        400,
+        "Attachment path must be relative to state directory.",
+      );
+    }
+    const resolved = path.resolve(root, att.path);
+    if (!resolved.startsWith(prefix)) {
+      throw new HttpError(400, "Attachment path escapes state directory.");
+    }
+  }
+}
+
 async function handleCreateFeedback(
   ctx: ServerRouteContext,
   rawTargetId: string,
@@ -210,6 +233,10 @@ async function handleCreateFeedback(
   const targetId = decodeSegment(rawTargetId);
   const raw = await readJsonBody(ctx.req);
   const input = CreateFeedbackInputSchema.parse(raw);
+  assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
+  for (const item of input.items ?? []) {
+    assertAttachmentPathsContained(ctx.store.stateDir, item.attachments);
+  }
   const feedback = ctx.store.createFeedback(targetId, input);
   ctx.sse.broadcast("feedback:created", { targetId, feedback });
   sendJson(ctx.res, 201, { feedback });
