@@ -1,4 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { OverlayConfig } from "@pair/protocol/overlay-types";
+
+export const DEFAULT_OVERLAY_SCRIPT_URL = "/__pair/overlay/overlay.js";
 
 const DEFAULT_MAX_JSON_BYTES = 2 * 1024 * 1024;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -23,19 +26,45 @@ export function escapeHtml(value: string): string {
 }
 
 export function escapeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replace(/<\/(script)/gi, "<\\/$1");
+  return JSON.stringify(value)
+    .replaceAll("<", "\\u003c")
+    .replace(/<\/(script)/gi, "<\\/$1");
+}
+
+export function buildOverlayInjectionHtml(
+  config: OverlayConfig,
+  options?: { readonly scriptUrl?: string },
+): string {
+  const scriptUrl = options?.scriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
+  const configJson = escapeJsonForScript(config);
+  const scriptTag = formatOverlayScriptTag({
+    scriptUrl,
+    targetId: config.artifactId,
+    revision: config.revision,
+    module: true,
+  });
+  return [
+    `<script id="__pair_config__" type="application/json">${configJson}</script>`,
+    `<script>window.__PAIR_OVERLAY_CONFIG__=JSON.parse(document.getElementById("__pair_config__").textContent);</script>`,
+    scriptTag,
+  ].join("\n");
 }
 
 export function formatOverlayScriptTag(options: {
   scriptUrl: string;
   targetId: string;
   revision?: number;
+  module?: boolean;
 }): string {
-  const attrs = [
+  const attrs: string[] = [];
+  if (options.module) {
+    attrs.push(`type="module"`);
+  }
+  attrs.push(
     `src="${escapeHtml(options.scriptUrl)}"`,
     `data-pair-overlay="1"`,
     `data-pair-target-id="${escapeHtml(options.targetId)}"`,
-  ];
+  );
   if (options.revision !== undefined) {
     attrs.push(`data-pair-revision="${options.revision}"`);
   }

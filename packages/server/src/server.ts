@@ -2,6 +2,8 @@ import http from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { PairPlugin } from "@pair/protocol";
 import { ZodError } from "zod";
+import { ShikiHighlightService } from "./compiler/highlight.ts";
+import { TsxCompiler } from "./compiler/tsx.ts";
 import {
   loadConfig,
   resolveConfigDir,
@@ -10,9 +12,17 @@ import {
   resolveStateDir,
 } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
-import { HttpError, sendError, sendJson, validateCsrf } from "./http-utils.ts";
+import {
+  DEFAULT_OVERLAY_SCRIPT_URL,
+  HttpError,
+  sendError,
+  sendJson,
+  validateCsrf,
+} from "./http-utils.ts";
 import { PairIndexDb } from "./index-db.ts";
 import { PluginHost } from "./plugins.ts";
+import { handleAssetAndComputeRoutes } from "./routes-assets.ts";
+import { handleOverlayBridgeRoutes } from "./routes-overlay.ts";
 import {
   handleArtifactApiRoutes,
   handleArtifactViewRoutes,
@@ -46,13 +56,71 @@ export interface PairServerHandle {
   readonly server: Server;
   readonly listen: () => Promise<{ url: string; port: number }>;
   readonly close: () => Promise<void>;
+  readonly listening: boolean;
   readonly url: string;
   readonly port: number;
   readonly store: PairStore;
   readonly indexDb: PairIndexDb;
   readonly sse: SseBroker;
   readonly plugins: PluginHost;
+  readonly tsxCompiler: TsxCompiler;
+  readonly highlighter: ShikiHighlightService;
   readonly getConfig: () => ServerConfig;
+}
+
+function assertNonEmptyOption(value: string | undefined, name: string): void {
+  if (value !== undefined && value.trim().length === 0) {
+    throw new Error(`createPairServer option "${name}" must not be empty.`);
+  }
+}
+
+function assertValidPort(port: number | undefined): void {
+  if (port === undefined) return;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(
+      `Invalid port "${String(port)}": expected an integer between 0 and 65535.`,
+    );
+  }
+}
+
+function assertPositiveInt(value: number | undefined, name: string): void {
+  if (value === undefined) return;
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(
+      `Invalid ${name} "${String(value)}": expected a positive integer.`,
+    );
+  }
+}
+
+function assertFiniteMin(
+  value: number | undefined,
+  name: string,
+  min: number,
+): void {
+  if (value === undefined) return;
+  if (!Number.isFinite(value) || value < min) {
+    throw new Error(
+      `Invalid ${name} "${String(value)}": expected a number >= ${min}.`,
+    );
+  }
+}
+
+function validateServerOptions(options: PairServerOptions): void {
+  assertValidPort(options.port);
+  assertNonEmptyOption(options.host, "host");
+  assertNonEmptyOption(options.stateDir, "stateDir");
+  assertNonEmptyOption(options.configDir, "configDir");
+  assertPositiveInt(options.maxUploadBytes, "maxUploadBytes");
+  assertFiniteMin(options.heartbeatMs, "heartbeatMs", 0);
+  if (
+    options.upstreamTimeoutMs !== undefined &&
+    (!Number.isFinite(options.upstreamTimeoutMs) ||
+      options.upstreamTimeoutMs <= 0)
+  ) {
+    throw new Error(
+      `Invalid upstreamTimeoutMs "${String(options.upstreamTimeoutMs)}": expected a positive number.`,
+    );
+  }
 }
 
 function buildAllowedHosts(options: {
@@ -65,6 +133,13 @@ function buildAllowedHosts(options: {
   if (options.publicHost) hosts.add(options.publicHost.toLowerCase());
   if (options.configHost) hosts.add(options.configHost.toLowerCase());
   return hosts;
+}
+
+function requiresCsrfCheck(pathname: string, method: string): boolean {
+  if (!MUTATING_METHODS.has(method)) return false;
+  if (pathname.startsWith("/api/")) return true;
+  if (pathname === "/__pair/api/highlight-batch") return false;
+  return pathname.startsWith("/__pair/api/");
 }
 
 function formatErrorResponse(res: ServerResponse, error: unknown): void {
@@ -92,8 +167,10 @@ function formatErrorResponse(res: ServerResponse, error: unknown): void {
 }
 
 async function routeRequest(ctx: ServerRouteContext): Promise<void> {
+  if (await handleAssetAndComputeRoutes(ctx)) return;
   if (await handleSystemRoutes(ctx)) return;
   if (await handleDiscoveryRoutes(ctx)) return;
+  if (await handleOverlayBridgeRoutes(ctx)) return;
   if (await handleArtifactApiRoutes(ctx)) return;
   if (await handleTargetApiRoutes(ctx)) return;
   if (await handleArtifactViewRoutes(ctx)) return;
@@ -112,6 +189,7 @@ async function routeRequest(ctx: ServerRouteContext): Promise<void> {
 export function createPairServer(
   options: PairServerOptions = {},
 ): PairServerHandle {
+  validateServerOptions(options);
   const env = options.env ?? process.env;
   const stateDir = options.stateDir ?? resolveStateDir(env);
   const configDir = options.configDir ?? resolveConfigDir(env);
@@ -120,11 +198,13 @@ export function createPairServer(
   const publicHost = options.publicHost ?? resolvedHost.publicHost;
   const requestedPort = options.port ?? resolveHubPort(env);
   const maxUploadBytes = options.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
-  const overlayScriptUrl = options.overlayScriptUrl ?? "/assets/overlay.js";
+  const overlayScriptUrl =
+    options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
   const startedAtMs = Date.now();
 
   let currentConfig = loadConfig(configDir);
-  let boundPort = requestedPort;
+  let boundPort = 0;
+  let isListening = false;
   const markedReadIds = new Set<string>();
 
   const store = new PairStore(stateDir);
@@ -134,6 +214,8 @@ export function createPairServer(
   }));
   const sse = new SseBroker({ heartbeatMs: options.heartbeatMs });
   const plugins = new PluginHost();
+  const tsxCompiler = new TsxCompiler({ configDir });
+  const highlighter = new ShikiHighlightService(configDir);
 
   indexDb.rebuild();
 
@@ -146,7 +228,7 @@ export function createPairServer(
     const parsedUrl = new URL(rawUrl, `http://${bindHost}:${boundPort}`);
     const pathname = parsedUrl.pathname;
 
-    if (pathname.startsWith("/api/") && MUTATING_METHODS.has(method)) {
+    if (requiresCsrfCheck(pathname, method)) {
       const allowedHosts = buildAllowedHosts({
         bindHost,
         publicHost,
@@ -169,6 +251,8 @@ export function createPairServer(
       indexDb,
       sse,
       plugins,
+      tsxCompiler,
+      highlighter,
       configDir,
       maxUploadBytes,
       overlayScriptUrl,
@@ -217,6 +301,7 @@ export function createPairServer(
     if (addr && typeof addr === "object") {
       boundPort = addr.port;
     }
+    isListening = true;
     const url = `http://${bindHost}:${boundPort}`;
     return { url, port: boundPort };
   };
@@ -229,8 +314,11 @@ export function createPairServer(
           if (err) reject(err);
           else resolve();
         });
+        server.closeAllConnections();
       });
     }
+    isListening = false;
+    boundPort = 0;
     indexDb.close();
   };
 
@@ -238,8 +326,11 @@ export function createPairServer(
     server,
     listen,
     close,
+    get listening(): boolean {
+      return isListening;
+    },
     get url(): string {
-      return `http://${bindHost}:${boundPort}`;
+      return isListening ? `http://${bindHost}:${boundPort}` : "";
     },
     get port(): number {
       return boundPort;
@@ -248,6 +339,8 @@ export function createPairServer(
     indexDb,
     sse,
     plugins,
+    tsxCompiler,
+    highlighter,
     getConfig: () => currentConfig,
   };
 }

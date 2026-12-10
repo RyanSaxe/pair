@@ -153,13 +153,39 @@ export async function startPairMcpCli(
   return { hub, mcpServer, baseUrl, attached, close };
 }
 
+export function shouldPrintHelp(argv: readonly string[]): boolean {
+  return argv.includes("--help") || argv.includes("-h");
+}
+
+export function formatPairMcpHelp(): string {
+  return [
+    "Usage: pair-mcp [options]",
+    "",
+    "Start the @pair/mcp stdio server connected to a local pair hub.",
+    "",
+    "Options:",
+    "  -h, --help    Show this help message and exit",
+    "",
+    "Environment variables:",
+    "  PAIR_HUB_PORT    Hub HTTP port (default: 4747)",
+    "  PAIR_HUB_HOST    Hub bind host (default: 127.0.0.1)",
+    "  PAIR_HOST        Public host for phone URLs (non-loopback)",
+    "  PAIR_STATE_DIR   Override state directory",
+    "  PAIR_CONFIG_DIR  Override config directory",
+  ].join("\n");
+}
+
 function isDirectEntrypoint(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
   return path.resolve(entry) === fileURLToPath(import.meta.url);
 }
 
-async function runCliProcess(): Promise<void> {
+async function runCliProcess(argv: readonly string[]): Promise<void> {
+  if (shouldPrintHelp(argv)) {
+    process.stdout.write(`${formatPairMcpHelp()}\n`);
+    return;
+  }
   const started = await startPairMcpCli();
   const shutdown = (): void => {
     void started.close().finally(() => {
@@ -171,7 +197,7 @@ async function runCliProcess(): Promise<void> {
 }
 
 if (isDirectEntrypoint()) {
-  void runCliProcess().catch((error: unknown) => {
+  void runCliProcess(process.argv.slice(2)).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`@pair/mcp failed to start: ${message}\n`);
     process.exit(1);

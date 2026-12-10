@@ -1,0 +1,226 @@
+/**
+ * Structured review block styles for @/ui: Decision, Checklist, Sources,
+ * and Steps.
+ */
+/* Decision & Checklist review blocks with custom token-drawn controls */
+.pk-decision {
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  background: var(--pk-surface);
+  padding: 16px 18px;
+  margin: 0;
+}
+
+.pk-decision-legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 600;
+  margin: 0 0 12px;
+}
+
+.pk-decision-list {
+  clear: both;
+  display: grid;
+  gap: 8px;
+}
+
+.pk-check-list {
+  clear: both;
+}
+
+.pk-decision-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--pk-radius-sm);
+  border: 1px solid var(--pk-border);
+  cursor: pointer;
+  background: transparent;
+  text-align: left;
+  color: var(--pk-fg);
+  font: inherit;
+  width: 100%;
+}
+
+.pk-decision-opt:hover {
+  border-color: var(--pk-border-strong);
+}
+
+.pk-decision-opt[data-selected="true"] {
+  border-color: var(--pk-accent);
+  box-shadow: inset 0 0 0 0.5px var(--pk-accent);
+  background: var(--pk-accent-soft);
+}
+
+.pk-decision-opt input[type="radio"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1.5px solid var(--pk-border-strong);
+  background: var(--pk-surface);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.pk-decision-opt input[type="radio"]:checked {
+  border-color: var(--pk-accent);
+}
+
+.pk-decision-opt input[type="radio"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--pk-accent);
+}
+
+.pk-decision-title {
+  font-weight: 550;
+  font-size: 13.5px;
+}
+
+.pk-decision-desc {
+  font-size: 12.5px;
+  color: var(--pk-muted);
+  margin-top: 2px;
+}
+
+.pk-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 2px;
+  border-bottom: 1px solid var(--pk-border);
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.pk-check-item:last-child {
+  border-bottom: 0;
+}
+
+.pk-check-item input[type="checkbox"] {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  margin: 3px 0 0;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1.5px solid var(--pk-border-strong);
+  background: var(--pk-surface);
+  position: relative;
+  cursor: pointer;
+}
+
+.pk-check-item input[type="checkbox"]:checked {
+  border-color: var(--pk-accent);
+  background: var(--pk-accent);
+}
+
+.pk-check-item input[type="checkbox"]:checked::after {
+  content: "";
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 4px;
+  height: 8px;
+  border: solid var(--pk-accent-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.pk-check-label {
+  font-weight: 500;
+}
+
+/* Sources & Steps */
+.pk-fold {
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  background: var(--pk-surface);
+  overflow: hidden;
+}
+
+.pk-fold-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 16px;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pk-fold-summary::-webkit-details-marker {
+  display: none;
+}
+
+.pk-fold-body {
+  border-top: 1px solid var(--pk-border);
+  padding: 8px 16px 12px;
+}
+
+.pk-source-row {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pk-border);
+}
+
+.pk-source-row:last-child {
+  border-bottom: 0;
+}
+
+.pk-source-title {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.pk-source-path {
+  font-family: var(--pk-font-mono);
+  font-size: 11.5px;
+  color: var(--pk-muted);
+}
+
+.pk-source-excerpt {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--pk-muted);
+}
+
+.pk-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 13.5px;
+}
+
+.pk-step-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-top: 6px;
+  flex-shrink: 0;
+  background: var(--pk-border-strong);
+}
+
+.pk-step-dot[data-status="done"] {
+  background: var(--pk-ok);
+}
+
+.pk-step-dot[data-status="active"] {
+  background: var(--pk-accent);
+  box-shadow: 0 0 0 3px var(--pk-accent-soft);
+}
+
+.pk-step-detail {
+  font-size: 12.5px;
+  color: var(--pk-muted);
+}

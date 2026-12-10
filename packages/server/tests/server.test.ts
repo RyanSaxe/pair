@@ -505,9 +505,9 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
     },
   );
   assert.equal(threadRes.status, 201);
-  assert.equal(threadRes.data.thread.state, "unread");
+  assert.equal(threadRes.data.thread.state, "waiting");
 
-  // Agent ack -> replying, then reply -> waiting, then agree -> resolved
+  // Agent ack -> replying, then reply -> unread, then agree -> resolved
   const ackRes = await fetchJson(
     `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/messages`,
     threadSchema,
@@ -528,7 +528,7 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
       body: JSON.stringify({ author: "agent", text: "Fixed it!" }),
     },
   );
-  assert.equal(replyRes.data.thread.state, "waiting");
+  assert.equal(replyRes.data.thread.state, "unread");
 
   const agreeRes = await fetchJson(
     `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/agree`,
@@ -540,6 +540,7 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
     },
   );
   assert.equal(agreeRes.data.thread.state, "resolved");
+  assert.equal(agreeRes.data.thread.messages.length, 3);
   assert.equal(
     agreeRes.data.thread.messages.some((m) => m.agreed === true),
     true,
@@ -651,12 +652,14 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
   );
   assert.equal(liveDetail.data.liveness, "live");
 
-  // Proxied HTML injects overlay right before </body>
+  // Proxied HTML injects overlay config + module script right before </body>
   const proxiedHtml = await (await fetch(`${env.url}/a/dev-app`)).text();
   assert.match(proxiedHtml, /<h1>Upstream App<\/h1>/);
+  assert.match(proxiedHtml, /id="__pair_config__"/);
+  assert.match(proxiedHtml, /window\.__PAIR_OVERLAY_CONFIG__/);
   assert.match(
     proxiedHtml,
-    /<script src="\/assets\/overlay\.js" data-pair-overlay="1" data-pair-target-id="dev-app" data-pair-revision="1"><\/script>\n<\/body>/,
+    /<script type="module" src="\/__pair\/overlay\/overlay\.js" data-pair-overlay="1" data-pair-target-id="dev-app" data-pair-revision="1"><\/script>\n<\/body>/,
   );
 
   // Non-HTML asset is NOT mutated even if it contains </body>

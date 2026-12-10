@@ -1,0 +1,202 @@
+/**
+ * Modal dialog accessibility hook: saves previously focused element (across
+ * Shadow DOM), moves initial focus inside the modal if not already focused,
+ * wraps Tab focus inside the modal, and restores focus on close.
+ */
+import { useEffect, useRef, type RefObject } from "react";
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function activeOverlayElement(container: HTMLElement): HTMLElement | null {
+  const root = container.getRootNode();
+  if (root instanceof ShadowRoot && root.activeElement instanceof HTMLElement) {
+    return root.activeElement;
+  }
+  return document.activeElement instanceof HTMLElement
+    ? document.activeElement
+    : null;
+}
+
+function listFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+    (el): el is HTMLElement =>
+      el instanceof HTMLElement &&
+      el.offsetParent !== null &&
+      !el.hasAttribute("hidden"),
+  );
+}
+
+export interface ModalFocusOptions {
+  autoFocus?: boolean;
+  restoreSelector?: string;
+  lockScroll?: boolean;
+}
+
+const SCROLLABLE_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
+
+function canElementScrollY(el: HTMLElement, deltaY: number): boolean {
+  if (el.scrollHeight <= el.clientHeight + 1) return false;
+  if (!SCROLLABLE_OVERFLOW.has(window.getComputedStyle(el).overflowY)) {
+    return false;
+  }
+  if (deltaY < 0) return el.scrollTop > 0;
+  if (deltaY > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+  return true;
+}
+
+function canElementScrollX(el: HTMLElement, deltaX: number): boolean {
+  if (el.scrollWidth <= el.clientWidth + 1) return false;
+  if (!SCROLLABLE_OVERFLOW.has(window.getComputedStyle(el).overflowX)) {
+    return false;
+  }
+  if (deltaX < 0) return el.scrollLeft > 0;
+  if (deltaX > 0) return el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+  return true;
+}
+
+function canConsumeWheelInContainer(
+  event: WheelEvent,
+  container: HTMLElement,
+): boolean {
+  const path = event.composedPath();
+  if (!path.includes(container)) return false;
+  for (const node of path) {
+    if (node === container) break;
+    if (!(node instanceof HTMLElement)) continue;
+    if (
+      (event.deltaY !== 0 && canElementScrollY(node, event.deltaY)) ||
+      (event.deltaX !== 0 && canElementScrollX(node, event.deltaX))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasScrollableTouchAncestor(
+  event: TouchEvent,
+  container: HTMLElement,
+): boolean {
+  const path = event.composedPath();
+  if (!path.includes(container)) return false;
+  for (const node of path) {
+    if (node === container) break;
+    if (!(node instanceof HTMLElement)) continue;
+    const cs = window.getComputedStyle(node);
+    const scrollY =
+      node.scrollHeight > node.clientHeight + 1 &&
+      SCROLLABLE_OVERFLOW.has(cs.overflowY);
+    const scrollX =
+      node.scrollWidth > node.clientWidth + 1 &&
+      SCROLLABLE_OVERFLOW.has(cs.overflowX);
+    if (scrollY || scrollX) return true;
+  }
+  return false;
+}
+
+function attachModalScrollLock(container: HTMLElement): () => void {
+  const onWheel = (event: WheelEvent): void => {
+    if (!canConsumeWheelInContainer(event, container)) {
+      event.preventDefault();
+    }
+  };
+  const onTouchMove = (event: TouchEvent): void => {
+    if (!hasScrollableTouchAncestor(event, container)) {
+      event.preventDefault();
+    }
+  };
+  window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+  window.addEventListener("touchmove", onTouchMove, {
+    passive: false,
+    capture: true,
+  });
+  return (): void => {
+    window.removeEventListener("wheel", onWheel, true);
+    window.removeEventListener("touchmove", onTouchMove, true);
+  };
+}
+
+function isRestorablePrevFocus(
+  el: HTMLElement | null,
+  container: HTMLElement,
+): el is HTMLElement {
+  if (!el || !el.isConnected) return false;
+  if (el === document.body || el === document.documentElement) return false;
+  if (el.id === "__pair_overlay_host__") return false;
+  return !container.contains(el);
+}
+
+function restoreModalFocus(
+  prevFocus: HTMLElement | null,
+  rootNode: Node,
+  restoreSelector: string | undefined,
+): void {
+  if (prevFocus && prevFocus.isConnected) {
+    prevFocus.focus({ preventScroll: true });
+    return;
+  }
+  if (!restoreSelector) return;
+  requestAnimationFrame(() => {
+    const root = rootNode instanceof ShadowRoot ? rootNode : document;
+    const fallback = root.querySelector(restoreSelector);
+    if (fallback instanceof HTMLElement && fallback.isConnected) {
+      fallback.focus({ preventScroll: true });
+    }
+  });
+}
+
+export function useModalFocus(
+  containerRef: RefObject<HTMLElement | null>,
+  options: ModalFocusOptions = {},
+): RefObject<number> {
+  const { autoFocus = true, restoreSelector, lockScroll = true } = options;
+  const openedAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    openedAtRef.current = performance.now();
+    const container = containerRef.current;
+    if (!container) return undefined;
+    const rootNode = container.getRootNode();
+    const rawPrev = activeOverlayElement(container);
+    const prevFocus = isRestorablePrevFocus(rawPrev, container)
+      ? rawPrev
+      : null;
+
+    if (autoFocus) {
+      const currentActive = activeOverlayElement(container);
+      if (!currentActive || !container.contains(currentActive)) {
+        const first = listFocusable(container)[0] ?? container;
+        first.focus({ preventScroll: true });
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Tab") return;
+      const items = listFocusable(container);
+      const first = items[0];
+      const last = items.at(-1);
+      if (!first || !last) return;
+      const active = activeOverlayElement(container);
+      if (event.shiftKey && (active === first || active === container)) {
+        event.preventDefault();
+        last.focus({ preventScroll: true });
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    };
+
+    const detachScrollLock = lockScroll
+      ? attachModalScrollLock(container)
+      : undefined;
+    container.addEventListener("keydown", onKeyDown);
+    return (): void => {
+      detachScrollLock?.();
+      container.removeEventListener("keydown", onKeyDown);
+      restoreModalFocus(prevFocus, rootNode, restoreSelector);
+    };
+  }, [containerRef, autoFocus, restoreSelector, lockScroll]);
+
+  return openedAtRef;
+}

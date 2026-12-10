@@ -1,0 +1,370 @@
+/**
+ * Explicit OverlaySurface state machine (including SendPopover and multi-mode
+ * StageMode), pure reducer, surface visibility selector, and Escape-key action
+ * selector governing all overlay surfaces.
+ */
+import type { Anchor, Attachment } from "@pair/protocol/overlay-types";
+import {
+  activeItemId,
+  upsertAttachment,
+  type ActiveSelection,
+} from "../actions.ts";
+import type { ExcalidrawScene } from "../drawing/scene.ts";
+import type { BoxRect } from "../hooks/useCommentMode.ts";
+
+export interface PopoverDraft {
+  text: string;
+  attachments: Attachment[];
+}
+
+export interface PopoverSurface {
+  kind: "popover";
+  selection: ActiveSelection;
+  draft: PopoverDraft;
+  minimized: boolean;
+  returnToMinimized?: PopoverSurface;
+}
+
+export type StageOrigin =
+  | { kind: "region"; anchor: Anchor; rect: BoxRect }
+  | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string };
+
+export type StageMode = "region" | "diagram" | "blank";
+
+export interface StageSurface {
+  kind: "stage";
+  mode: StageMode;
+  scene: ExcalidrawScene;
+  scenes: Partial<Record<StageMode, ExcalidrawScene>>;
+  origin: StageOrigin;
+}
+
+export type LightboxReturn =
+  | { kind: "popover"; popover: PopoverSurface; editable: boolean }
+  | { kind: "sheet" }
+  | { kind: "bell" };
+
+export interface LightboxSurface {
+  kind: "lightbox";
+  attachment: Attachment;
+  returnTo: LightboxReturn;
+}
+
+export type OverlaySurface =
+  | { kind: "idle" }
+  | PopoverSurface
+  | { kind: "sheet" }
+  | { kind: "bell" }
+  | { kind: "send" }
+  | StageSurface
+  | LightboxSurface;
+
+export type PopoverEdit =
+  | { kind: "set_mode"; mode: "note" | "ask" }
+  | { kind: "set_text"; text: string }
+  | { kind: "add_attachment"; attachment: Attachment }
+  | { kind: "remove_attachment"; id: string }
+  | { kind: "set_minimized"; minimized: boolean }
+  | { kind: "clear_draft" }
+  | { kind: "restore_draft"; draft: PopoverDraft };
+
+export type StageEdit =
+  | { kind: "switch_mode"; mode: StageMode }
+  | { kind: "set_scene"; scene: ExcalidrawScene }
+  | { kind: "cancel" };
+
+export type SurfaceAction =
+  | { type: "set_surface"; next: OverlaySurface }
+  | { type: "popover_edit"; edit: PopoverEdit }
+  | { type: "remap_thread_id"; fromId: string; toId: string }
+  | { type: "stage_edit"; edit: StageEdit }
+  | { type: "stage_attached"; origin: StageOrigin; attachment: Attachment }
+  | { type: "close_lightbox" }
+  | { type: "dismiss_escape" };
+
+export interface SurfaceFlags {
+  selectionDisabled: boolean;
+  selectionBarAllowed: boolean;
+  dismissOutsideEnabled: boolean;
+  pinsHidden: boolean;
+  dockVisible: boolean;
+  activeId: string | null;
+  openThreadId: string | null;
+}
+
+export type EscapeAction =
+  | { kind: "none" }
+  | { kind: "close_lightbox" }
+  | { kind: "attach_stage"; stage: StageSurface }
+  | { kind: "cancel_stage" }
+  | { kind: "close_sheet" }
+  | { kind: "close_bell" }
+  | { kind: "close_send" }
+  | { kind: "close_popover"; popover: PopoverSurface };
+
+export const EMPTY_DRAFT: PopoverDraft = { text: "", attachments: [] };
+export const IDLE_SURFACE: OverlaySurface = { kind: "idle" };
+export const SHEET_SURFACE: OverlaySurface = { kind: "sheet" };
+export const BELL_SURFACE: OverlaySurface = { kind: "bell" };
+export const SEND_SURFACE: OverlaySurface = { kind: "send" };
+
+const BASE_FLAGS: SurfaceFlags = {
+  selectionDisabled: false,
+  selectionBarAllowed: false,
+  dismissOutsideEnabled: false,
+  pinsHidden: false,
+  dockVisible: true,
+  activeId: null,
+  openThreadId: null,
+};
+
+const MODAL_FLAGS: SurfaceFlags = {
+  ...BASE_FLAGS,
+  selectionDisabled: true,
+  pinsHidden: true,
+  dockVisible: false,
+};
+
+function restoreDraftIfEmpty(
+  surface: PopoverSurface,
+  draft: PopoverDraft,
+): PopoverSurface {
+  const isEmpty =
+    surface.draft.text.trim() === "" && surface.draft.attachments.length === 0;
+  return isEmpty ? { ...surface, draft } : surface;
+}
+
+function remapThreadSelection(
+  surface: OverlaySurface,
+  fromId: string,
+  toId: string,
+): OverlaySurface {
+  if (surface.kind !== "popover" || surface.selection.kind !== "thread") {
+    return surface;
+  }
+  if (surface.selection.threadId !== fromId) return surface;
+  return { ...surface, selection: { kind: "thread", threadId: toId } };
+}
+
+function applyPopoverEdit(
+  surface: OverlaySurface,
+  edit: PopoverEdit,
+): OverlaySurface {
+  if (surface.kind !== "popover") return surface;
+  switch (edit.kind) {
+    case "set_mode":
+      return surface.selection.kind === "new"
+        ? { ...surface, selection: { ...surface.selection, mode: edit.mode } }
+        : surface;
+    case "set_text":
+      return { ...surface, draft: { ...surface.draft, text: edit.text } };
+    case "add_attachment":
+      return {
+        ...surface,
+        draft: {
+          ...surface.draft,
+          attachments: [...surface.draft.attachments, edit.attachment],
+        },
+      };
+    case "remove_attachment":
+      return {
+        ...surface,
+        draft: {
+          ...surface.draft,
+          attachments: surface.draft.attachments.filter(
+            (a) => a.id !== edit.id,
+          ),
+        },
+      };
+    case "set_minimized":
+      return { ...surface, minimized: edit.minimized };
+    case "clear_draft":
+      return { ...surface, draft: EMPTY_DRAFT };
+    case "restore_draft":
+      return restoreDraftIfEmpty(surface, edit.draft);
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
+function applyStageEdit(
+  surface: OverlaySurface,
+  edit: StageEdit,
+): OverlaySurface {
+  if (surface.kind !== "stage") return surface;
+  switch (edit.kind) {
+    case "switch_mode": {
+      const targetScene = surface.scenes[edit.mode];
+      if (surface.mode === edit.mode || !targetScene) return surface;
+      return {
+        ...surface,
+        mode: edit.mode,
+        scene: targetScene,
+        scenes: { ...surface.scenes, [surface.mode]: surface.scene },
+      };
+    }
+    case "set_scene":
+      return {
+        ...surface,
+        scene: edit.scene,
+        scenes: { ...surface.scenes, [surface.mode]: edit.scene },
+      };
+    case "cancel":
+      return surface.origin.kind === "popover"
+        ? surface.origin.popover
+        : IDLE_SURFACE;
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
+function applyStageAttached(
+  surface: OverlaySurface,
+  origin: StageOrigin,
+  attachment: Attachment,
+): OverlaySurface {
+  if (origin.kind === "region") {
+    return {
+      kind: "popover",
+      selection: {
+        kind: "new",
+        mode: "note",
+        anchor: origin.anchor,
+        rect: origin.rect,
+      },
+      draft: { text: "", attachments: [attachment] },
+      minimized: false,
+    };
+  }
+  const base = surface.kind === "popover" ? surface : origin.popover;
+  return {
+    ...base,
+    draft: {
+      ...base.draft,
+      attachments: upsertAttachment(
+        base.draft.attachments,
+        attachment,
+        origin.replaceAttachmentId,
+      ),
+    },
+  };
+}
+
+function closeLightbox(surface: OverlaySurface): OverlaySurface {
+  if (surface.kind !== "lightbox") return surface;
+  if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
+  if (surface.returnTo.kind === "bell") return BELL_SURFACE;
+  return SHEET_SURFACE;
+}
+
+function dismissEscape(surface: OverlaySurface): OverlaySurface {
+  if (surface.kind === "lightbox") return closeLightbox(surface);
+  if (surface.kind === "stage") {
+    return applyStageEdit(surface, { kind: "cancel" });
+  }
+  return IDLE_SURFACE;
+}
+
+export function overlayReducer(
+  surface: OverlaySurface,
+  action: SurfaceAction,
+): OverlaySurface {
+  switch (action.type) {
+    case "set_surface":
+      return action.next;
+    case "popover_edit":
+      return applyPopoverEdit(surface, action.edit);
+    case "remap_thread_id":
+      return remapThreadSelection(surface, action.fromId, action.toId);
+    case "stage_edit":
+      return applyStageEdit(surface, action.edit);
+    case "stage_attached":
+      return applyStageAttached(surface, action.origin, action.attachment);
+    case "close_lightbox":
+      return closeLightbox(surface);
+    case "dismiss_escape":
+      return dismissEscape(surface);
+    default: {
+      const exhaustive: never = action;
+      return exhaustive;
+    }
+  }
+}
+
+function selectionIds(
+  selection: ActiveSelection,
+): Pick<SurfaceFlags, "activeId" | "openThreadId"> {
+  return {
+    activeId: activeItemId(selection),
+    openThreadId: selection.kind === "thread" ? selection.threadId : null,
+  };
+}
+
+export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
+  switch (surface.kind) {
+    case "idle":
+      return { ...BASE_FLAGS, selectionBarAllowed: true };
+    case "popover":
+      return {
+        ...BASE_FLAGS,
+        selectionBarAllowed: true,
+        dismissOutsideEnabled: !surface.minimized,
+        ...selectionIds(surface.selection),
+      };
+    case "send":
+      return {
+        ...BASE_FLAGS,
+        selectionDisabled: true,
+        dismissOutsideEnabled: true,
+      };
+    case "sheet":
+    case "bell":
+    case "stage":
+      return MODAL_FLAGS;
+    case "lightbox":
+      if (
+        surface.returnTo.kind === "sheet" ||
+        surface.returnTo.kind === "bell"
+      ) {
+        return MODAL_FLAGS;
+      }
+      return {
+        ...BASE_FLAGS,
+        selectionDisabled: true,
+        ...selectionIds(surface.returnTo.popover.selection),
+      };
+    default: {
+      const exhaustive: never = surface;
+      return exhaustive;
+    }
+  }
+}
+
+export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
+  switch (surface.kind) {
+    case "idle":
+      return { kind: "none" };
+    case "popover":
+      return { kind: "close_popover", popover: surface };
+    case "sheet":
+      return { kind: "close_sheet" };
+    case "bell":
+      return { kind: "close_bell" };
+    case "send":
+      return { kind: "close_send" };
+    case "stage":
+      return surface.scene.elements.length > 0
+        ? { kind: "attach_stage", stage: surface }
+        : { kind: "cancel_stage" };
+    case "lightbox":
+      return { kind: "close_lightbox" };
+    default: {
+      const exhaustive: never = surface;
+      return exhaustive;
+    }
+  }
+}

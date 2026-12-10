@@ -4,6 +4,9 @@
   "description": "Standalone MCP server and SEP-2640 skills for interactive artifacts",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "pair-mcp": "./src/cli.ts"
+  },
   "exports": {
     ".": "./src/index.ts"
   },

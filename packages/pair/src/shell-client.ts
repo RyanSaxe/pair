@@ -1,16 +1,11 @@
-import { THEME_PRESETS, THEME_TOKEN_KEYS } from "@pair/protocol";
-import type { ThemeMode, ThemePresetId } from "@pair/protocol";
-
 export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
-  readonly preset: ThemePresetId;
-  readonly mode: ThemeMode;
   readonly planPrompt?: string;
 }
 
 function escapeJsonForScript(value: unknown): string {
-  return JSON.stringify(value).replace(/<\/(script)/gi, "<\\/$1");
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
 }
 
 export function buildShellClientScript(
@@ -19,32 +14,61 @@ export function buildShellClientScript(
   const payload = escapeJsonForScript({
     sessionId: bootstrap.sessionId,
     round: bootstrap.round,
-    preset: bootstrap.preset,
-    mode: bootstrap.mode,
     planPrompt: bootstrap.planPrompt ?? "",
-    keys: THEME_TOKEN_KEYS,
-    presets: THEME_PRESETS,
   });
 
   return `<script>
 (() => {
   const BOOT = ${payload};
+  const RAIL_STORAGE_KEY = "pair:rail-collapsed";
+  const MOBILE_BREAKPOINT = 820;
   const app = document.getElementById("pairApp");
   const toastEl = document.getElementById("pairToast");
   const popMap = {
     session: document.getElementById("pairSessionPop"),
     round: document.getElementById("pairRoundPop"),
-    preset: document.getElementById("pairPresetPop"),
-    progress: document.getElementById("pairProgressPop"),
   };
 
-  let activePreset = BOOT.preset;
-  let activeMode = BOOT.mode;
   let openPop = null;
   let toastTimer = null;
+  let copyModalEl = null;
 
-  if (app && window.innerWidth <= 820) {
-    app.classList.add("collapsed");
+  function isMobileViewport() {
+    return window.innerWidth <= MOBILE_BREAKPOINT;
+  }
+
+  function readStoredCollapsed() {
+    try {
+      return window.localStorage.getItem(RAIL_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function writeStoredCollapsed(collapsed) {
+    try {
+      window.localStorage.setItem(RAIL_STORAGE_KEY, collapsed ? "1" : "0");
+    } catch {}
+  }
+
+  function syncDockSidebarActive(active) {
+    const cfg = window.__PAIR_OVERLAY_CONFIG__;
+    if (cfg && Array.isArray(cfg.dockActions)) {
+      for (const action of cfg.dockActions) {
+        if (action && action.id === "pair-sidebar") {
+          action.active = active;
+        }
+      }
+    }
+    const cfgEl = document.getElementById("__pair_config__");
+    if (cfgEl && cfg) {
+      cfgEl.textContent = JSON.stringify(cfg);
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:set-dock-action", {
+        detail: { id: "pair-sidebar", active },
+      }),
+    );
   }
 
   function showToast(text) {
@@ -57,13 +81,6 @@ export function buildShellClientScript(
     }, 2400);
   }
 
-  function setOpenPop(key) {
-    openPop = openPop === key ? null : key;
-    for (const [k, el] of Object.entries(popMap)) {
-      if (el) el.hidden = openPop !== k;
-    }
-  }
-
   function closeAllPops() {
     openPop = null;
     for (const el of Object.values(popMap)) {
@@ -71,76 +88,125 @@ export function buildShellClientScript(
     }
   }
 
-  function resolveEffectiveMode(mode) {
-    if (mode === "light" || mode === "dark") return mode;
-    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-      ? "dark"
-      : "light";
-  }
-
-  function applyTheme(preset, mode, persist) {
-    const def = BOOT.presets[preset] || BOOT.presets.catppuccin;
-    const effective = resolveEffectiveMode(mode);
-    const tokens = def[effective];
-    const root = document.documentElement;
-    for (const key of BOOT.keys) {
-      if (tokens[key]) root.style.setProperty("--" + key, tokens[key]);
-    }
-    root.dataset.themePreset = preset;
-    root.dataset.themeMode = mode;
-    root.dataset.theme = effective;
-    root.dataset.mode = effective;
-    root.style.colorScheme = effective;
-
-    const nameEl = document.getElementById("pairPresetName");
-    if (nameEl) nameEl.textContent = def.label;
-    const swEl = document.getElementById("pairPresetSw");
-    if (swEl) {
-      swEl.innerHTML =
-        '<i style="background:' + tokens.page + '"></i>' +
-        '<i style="background:' + tokens.accent + '"></i>' +
-        '<i style="background:' + tokens.fg + '"></i>';
-    }
-    document.querySelectorAll("[data-theme-mode-opt]").forEach((btn) => {
-      btn.setAttribute("aria-pressed", String(btn.dataset.themeModeOpt === effective));
-    });
-    document.querySelectorAll("[data-theme-preset-opt]").forEach((btn) => {
-      const chk = btn.querySelector("[data-preset-chk]");
-      if (chk) chk.hidden = btn.dataset.themePresetOpt !== preset;
-    });
-
-    activePreset = preset;
-    activeMode = mode;
-
-    window.dispatchEvent(
-      new CustomEvent("pair:theme", { detail: { preset, mode } }),
-    );
-
-    if (persist) {
-      fetch("/api/config", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ theme: { preset, mode } }),
-      }).catch(() => {});
+  function setOpenPop(key) {
+    openPop = openPop === key ? null : key;
+    for (const [k, el] of Object.entries(popMap)) {
+      if (el) el.hidden = openPop !== k;
     }
   }
 
-  async function copyText(text) {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
+  function setRailCollapsed(collapsed, persist) {
+    if (!app) return;
+    app.classList.toggle("collapsed", collapsed);
+    closeAllPops();
+    if (persist && !isMobileViewport()) {
+      writeStoredCollapsed(collapsed);
+    }
+    syncDockSidebarActive(!collapsed);
+  }
+
+  const initialCollapsed = isMobileViewport() ? true : readStoredCollapsed();
+  setRailCollapsed(initialCollapsed, false);
+
+  window.addEventListener("pair:toggle-sidebar", () => {
+    if (!app) return;
+    setRailCollapsed(!app.classList.contains("collapsed"), true);
+  });
+
+  function closeCopyModal() {
+    if (copyModalEl) {
+      copyModalEl.remove();
+      copyModalEl = null;
+    }
+  }
+
+  function openCopyFallbackModal(text, title) {
+    closeCopyModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "pair-copy-backdrop";
+    backdrop.setAttribute("data-pair-ignore", "1");
+    backdrop.setAttribute("role", "dialog");
+    backdrop.setAttribute("aria-modal", "true");
+    backdrop.setAttribute("aria-label", title || "Copy text");
+
+    const modal = document.createElement("div");
+    modal.className = "pair-copy-modal";
+
+    const heading = document.createElement("h3");
+    heading.textContent = title || "Copy prompt";
+
+    const hint = document.createElement("p");
+    hint.textContent = "Clipboard access is unavailable on this connection. Select and copy the text below.";
+
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.readOnly = true;
+
+    const actions = document.createElement("div");
+    actions.className = "pair-copy-modal-acts";
+
+    const selectBtn = document.createElement("button");
+    selectBtn.type = "button";
+    selectBtn.className = "pk-btn";
+    selectBtn.textContent = "Select all";
+    selectBtn.addEventListener("click", () => {
+      area.focus();
+      area.select();
+    });
+
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "pk-btn primary";
+    closeBtn.textContent = "Close";
+    closeBtn.addEventListener("click", closeCopyModal);
+
+    actions.append(selectBtn, closeBtn);
+    modal.append(heading, hint, area, actions);
+    backdrop.append(modal);
+    backdrop.addEventListener("click", (evt) => {
+      if (evt.target === backdrop) closeCopyModal();
+    });
+
+    document.body.append(backdrop);
+    copyModalEl = backdrop;
+    area.focus();
+    area.select();
+  }
+
+  async function copyTextSafely(text, fallbackTitle) {
+    if (
+      window.isSecureContext !== false &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
       try {
         await navigator.clipboard.writeText(text);
         return true;
       } catch {}
     }
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.setAttribute("data-pair-ignore", "1");
+      area.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;";
+      document.body.append(area);
+      area.focus();
+      area.select();
+      const copied = document.execCommand("copy") === true;
+      area.remove();
+      if (copied) return true;
+    } catch {}
+    openCopyFallbackModal(text, fallbackTitle);
     return false;
   }
 
   async function sendProposalAction(card, action, planItFirst) {
     const propId = card.dataset.proposal;
     if (!propId) return;
-    const payload = {};
-    if (action) payload.action = action;
-    if (typeof planItFirst === "boolean") payload.planItFirst = planItFirst;
+    const body = {};
+    if (action) body.action = action;
+    if (typeof planItFirst === "boolean") body.planItFirst = planItFirst;
     const res = await fetch(
       "/api/pair/sessions/" +
         encodeURIComponent(BOOT.sessionId) +
@@ -150,7 +216,7 @@ export function buildShellClientScript(
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       },
     );
     if (!res.ok) {
@@ -170,8 +236,7 @@ export function buildShellClientScript(
 
     const collapseBtn = target.closest('[data-act="collapse"]');
     if (collapseBtn && app) {
-      app.classList.toggle("collapsed");
-      closeAllPops();
+      setRailCollapsed(!app.classList.contains("collapsed"), true);
       return;
     }
 
@@ -182,29 +247,13 @@ export function buildShellClientScript(
       return;
     }
 
-    const presetBtn = target.closest("[data-theme-preset-opt]");
-    if (presetBtn) {
-      const nextPreset = presetBtn.dataset.themePresetOpt;
-      if (nextPreset) {
-        applyTheme(nextPreset, activeMode, true);
-        closeAllPops();
-      }
-      return;
-    }
-
-    const modeBtn = target.closest("[data-theme-mode-opt]");
-    if (modeBtn) {
-      const nextMode = modeBtn.dataset.themeModeOpt;
-      if (nextMode) applyTheme(activePreset, nextMode, true);
-      return;
-    }
-
     const planToggle = target.closest("[data-proposal-plan-first]");
     if (planToggle) {
       const card = planToggle.closest("[data-proposal]");
       if (card) {
         const nextChecked = planToggle.getAttribute("aria-checked") !== "true";
         planToggle.setAttribute("aria-checked", String(nextChecked));
+        planToggle.dataset.proposalPlanFirst = String(nextChecked);
         void sendProposalAction(card, "toggle-plan", nextChecked);
       }
       return;
@@ -228,12 +277,16 @@ export function buildShellClientScript(
     if (planActionBtn) {
       const kind = planActionBtn.dataset.planAction;
       if (kind === "copy-prompt" || kind === "spawn-builder") {
-        void copyText(BOOT.planPrompt).then(() => {
-          showToast(
-            kind === "spawn-builder"
-              ? "Fresh builder prompt copied"
-              : "Plan prompt copied",
-          );
+        const title =
+          kind === "spawn-builder" ? "Fresh builder prompt" : "Plan prompt";
+        void copyTextSafely(BOOT.planPrompt, title).then((ok) => {
+          if (ok) {
+            showToast(
+              kind === "spawn-builder"
+                ? "Fresh builder prompt copied"
+                : "Plan prompt copied",
+            );
+          }
         });
       } else if (kind === "build-here") {
         fetch(
@@ -262,7 +315,10 @@ export function buildShellClientScript(
   });
 
   document.addEventListener("keydown", (evt) => {
-    if (evt.key === "Escape") closeAllPops();
+    if (evt.key === "Escape") {
+      closeAllPops();
+      closeCopyModal();
+    }
   });
 
   if (typeof EventSource === "function") {

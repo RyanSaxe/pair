@@ -1,0 +1,235 @@
+/**
+ * Structured review blocks for @/ui: Decision, Checklist (both auto-bound to
+ * window.__artifact inputs via useFeedbackState and registered via
+ * useInputMeta), Sources, and Steps.
+ */
+import type { ReactElement } from "react";
+import { useMemo } from "react";
+import type { InputDescriptor } from "@pair/protocol/overlay-types";
+import { useFeedbackState, useInputMeta } from "../hooks/useArtifactBridge.ts";
+
+export interface DecisionOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+
+export interface DecisionProps {
+  id: string;
+  label: string;
+  options: DecisionOption[];
+  defaultValue?: string;
+}
+
+function hydrateString(raw: unknown): string | undefined {
+  return typeof raw === "string" ? raw : undefined;
+}
+
+function hydrateStringList(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter((item): item is string => typeof item === "string");
+}
+
+export function Decision(props: DecisionProps): ReactElement {
+  const meta = useMemo<InputDescriptor>(
+    () => ({
+      label: props.label,
+      options: Object.fromEntries(
+        props.options.map((opt) => [opt.value, opt.label]),
+      ),
+    }),
+    [props.label, props.options],
+  );
+  useInputMeta(props.id, meta);
+
+  const [selected, setSelected] = useFeedbackState<string>(
+    props.id,
+    props.defaultValue ?? "",
+    hydrateString,
+  );
+
+  return (
+    <fieldset className="pk-decision" data-decision-id={props.id}>
+      <legend className="pk-decision-legend">{props.label}</legend>
+      <div className="pk-decision-list">
+        {props.options.map((opt) => {
+          const isSelected = selected === opt.value;
+          return (
+            <label
+              key={opt.value}
+              className="pk-decision-opt"
+              data-selected={isSelected}
+            >
+              <input
+                type="radio"
+                name={`pk-decision-${props.id}`}
+                value={opt.value}
+                checked={isSelected}
+                onChange={() => setSelected(opt.value)}
+              />
+              <span>
+                <div className="pk-decision-title">{opt.label}</div>
+                {opt.description && (
+                  <div className="pk-decision-desc">{opt.description}</div>
+                )}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+export interface ChecklistItem {
+  id: string;
+  label: string;
+  detail?: string;
+}
+
+export interface ChecklistProps {
+  id: string;
+  label: string;
+  items: ChecklistItem[];
+  defaultChecked?: string[];
+}
+
+export function Checklist(props: ChecklistProps): ReactElement {
+  const meta = useMemo<InputDescriptor>(
+    () => ({
+      label: props.label,
+      options: Object.fromEntries(
+        props.items.map((item) => [item.id, item.label]),
+      ),
+      emptyText: "None selected",
+    }),
+    [props.label, props.items],
+  );
+  useInputMeta(props.id, meta);
+
+  const [checked, setChecked] = useFeedbackState<string[]>(
+    props.id,
+    props.defaultChecked ?? [],
+    hydrateStringList,
+  );
+
+  const toggle = (itemId: string): void => {
+    const next = checked.includes(itemId)
+      ? checked.filter((id) => id !== itemId)
+      : [...checked, itemId];
+    setChecked(next);
+  };
+
+  return (
+    <fieldset className="pk-decision" data-checklist-id={props.id}>
+      <legend className="pk-decision-legend">{props.label}</legend>
+      <div className="pk-check-list">
+        {props.items.map((item) => {
+          const isChecked = checked.includes(item.id);
+          return (
+            <label
+              key={item.id}
+              className="pk-check-item"
+              data-checked={isChecked}
+            >
+              <input
+                type="checkbox"
+                value={item.id}
+                checked={isChecked}
+                onChange={() => toggle(item.id)}
+              />
+              <span>
+                <span className="pk-check-label">{item.label}</span>
+                {item.detail && (
+                  <div className="pk-decision-desc">{item.detail}</div>
+                )}
+              </span>
+            </label>
+          );
+        })}
+      </div>
+    </fieldset>
+  );
+}
+
+export interface SourceItem {
+  title: string;
+  path?: string;
+  excerpt?: string;
+}
+
+export interface SourcesProps {
+  title?: string;
+  items: SourceItem[];
+  defaultOpen?: boolean;
+}
+
+export function Sources(props: SourcesProps): ReactElement {
+  return (
+    <details className="pk-fold" open={props.defaultOpen ?? false}>
+      <summary className="pk-fold-summary">
+        <span>{props.title ?? "Sources"}</span>
+        <span className="pk-badge">{props.items.length}</span>
+      </summary>
+      <div className="pk-fold-body">
+        {props.items.map((item) => (
+          <div
+            key={`${item.title}:${item.path ?? ""}`}
+            className="pk-source-row"
+          >
+            <div className="pk-source-title">{item.title}</div>
+            {item.path && <div className="pk-source-path">{item.path}</div>}
+            {item.excerpt && (
+              <p className="pk-source-excerpt">{item.excerpt}</p>
+            )}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
+export interface StepItem {
+  label: string;
+  detail?: string;
+  status?: "pending" | "active" | "done";
+}
+
+export interface StepsProps {
+  title?: string;
+  items: StepItem[];
+  defaultOpen?: boolean;
+}
+
+export function Steps(props: StepsProps): ReactElement {
+  const doneCount = props.items.filter((item) => item.status === "done").length;
+  return (
+    <details className="pk-fold" open={props.defaultOpen ?? true}>
+      <summary className="pk-fold-summary">
+        <span>{props.title ?? "Steps"}</span>
+        <span className="pk-badge">
+          {doneCount}/{props.items.length}
+        </span>
+      </summary>
+      <div className="pk-fold-body">
+        {props.items.map((item) => (
+          <div
+            key={`${item.label}:${item.detail ?? ""}`}
+            className="pk-step-row"
+          >
+            <span
+              className="pk-step-dot"
+              data-status={item.status ?? "pending"}
+            />
+            <div>
+              <div>{item.label}</div>
+              {item.detail && (
+                <div className="pk-step-detail">{item.detail}</div>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}

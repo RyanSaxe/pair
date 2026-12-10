@@ -137,14 +137,15 @@ async function handleCreateThread(
   const thread = ctx.store.createThread(targetId, input);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   const firstMsg = thread.messages[0];
-  const isAgent = firstMsg?.author === "agent";
-  createTargetNotification(ctx, {
-    targetId,
-    title: isAgent ? "Agent started a thread" : "New review thread",
-    summary: firstMsg?.text ?? "New thread message",
-    category: isAgent ? "reply" : "feedback",
-    fragment: thread.id,
-  });
+  if (firstMsg?.author === "agent") {
+    createTargetNotification(ctx, {
+      targetId,
+      title: "Agent started a thread",
+      summary: firstMsg.text ?? "New thread message",
+      category: "reply",
+      fragment: thread.id,
+    });
+  }
   sendJson(ctx.res, 201, { thread });
 }
 
@@ -163,7 +164,8 @@ async function handleAddThreadMessage(
     return;
   }
   ctx.sse.broadcast("thread:updated", { targetId, thread });
-  if (input.author === "agent") {
+  const hasReplyBody = Boolean(input.text || input.html || input.tsx);
+  if (input.author === "agent" && hasReplyBody) {
     createTargetNotification(ctx, {
       targetId,
       title: "Agent replied",
@@ -210,13 +212,6 @@ async function handleCreateFeedback(
   const input = CreateFeedbackInputSchema.parse(raw);
   const feedback = ctx.store.createFeedback(targetId, input);
   ctx.sse.broadcast("feedback:created", { targetId, feedback });
-  createTargetNotification(ctx, {
-    targetId,
-    title: "Feedback submitted",
-    summary: feedback.summary ?? `${feedback.items.length} feedback item(s)`,
-    category: "feedback",
-    fragment: feedback.id,
-  });
   sendJson(ctx.res, 201, { feedback });
 }
 
@@ -238,7 +233,10 @@ async function handleReplyFeedback(
   createTargetNotification(ctx, {
     targetId,
     title: "Feedback replied",
-    summary: `Outcome: ${feedback.outcome ?? "acknowledged"}`,
+    summary:
+      input.summary ??
+      input.text ??
+      `Outcome: ${feedback.outcome ?? "acknowledged"}`,
     category: "reply",
     fragment: feedback.id,
   });

@@ -1,0 +1,463 @@
+/**
+ * CodeView (Code, Unified Diff, Split Diff) styles for @/ui.
+ */
+.pk-code {
+  --pk-gutter-add: 26px;
+  --pk-gutter-ln: 40px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  overflow: hidden;
+  background: var(--pk-code-bg);
+  color: var(--pk-code-fg);
+}
+
+.pk-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 8px 14px;
+  background: var(--pk-code-header);
+  border-bottom: 1px solid var(--pk-border);
+  font-size: 12.5px;
+  flex-wrap: wrap;
+}
+
+.pk-code-file {
+  font-family: var(--pk-font-mono);
+  font-size: 12.5px;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pk-code-path {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.pk-code-dir {
+  color: var(--pk-muted);
+  font-weight: 400;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+.pk-code-base {
+  color: var(--pk-fg);
+  font-weight: 600;
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pk-code-stat {
+  font-family: var(--pk-font-mono);
+  font-size: 11.5px;
+  display: inline-flex;
+  gap: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pk-code-stat-add {
+  color: var(--pk-diff-add-sign);
+}
+
+.pk-code-stat-del {
+  color: var(--pk-diff-del-sign);
+}
+
+.pk-code-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--pk-muted);
+  font-size: 11.5px;
+  flex-wrap: wrap;
+}
+
+.pk-code-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
+  border-radius: calc(var(--pk-radius-sm) + 2px);
+  border: 1px solid var(--pk-border);
+  background: color-mix(in srgb, var(--pk-bg) 72%, var(--pk-border));
+}
+
+.pk-code-seg-btn {
+  appearance: none;
+  border: 0;
+  border-radius: var(--pk-radius-sm);
+  background: transparent;
+  color: var(--pk-muted);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 9px;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    color 0.12s,
+    box-shadow 0.12s;
+}
+
+.pk-code-seg-btn:hover {
+  color: var(--pk-fg);
+}
+
+.pk-code-seg-btn[aria-pressed="true"] {
+  background: var(--pk-surface);
+  color: var(--pk-fg);
+  font-weight: 600;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--pk-fg) 10%, transparent);
+}
+
+.pk-code-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--pk-border-strong);
+  flex-shrink: 0;
+}
+
+.pk-code-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pk-code-action {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius-sm);
+  background: transparent;
+  color: var(--pk-muted);
+  font: inherit;
+  font-weight: 500;
+  line-height: 1;
+  padding: 5px 8px;
+  cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    color 0.12s;
+}
+
+.pk-code-action:hover {
+  color: var(--pk-fg);
+  border-color: var(--pk-border-strong);
+  background: color-mix(in srgb, var(--pk-surface) 70%, transparent);
+}
+
+.pk-code-action[aria-pressed="true"] {
+  background: var(--pk-accent-soft);
+  border-color: color-mix(in srgb, var(--pk-accent) 45%, var(--pk-border));
+  color: var(--pk-accent);
+  font-weight: 600;
+}
+
+.pk-code-action[data-copied="true"] {
+  background: var(--pk-ok-soft);
+  border-color: color-mix(in srgb, var(--pk-ok) 45%, var(--pk-border));
+  color: var(--pk-ok);
+  font-weight: 600;
+}
+
+.pk-code-action svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
+.pk-code-scroll {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 0;
+  font-family: var(--pk-font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  tab-size: 2;
+}
+
+.pk-code-lines {
+  min-width: 100%;
+  width: max-content;
+}
+
+.pk-code[data-wrap="true"] .pk-code-lines {
+  width: 100%;
+}
+
+.pk-code-line {
+  display: grid;
+  grid-template-columns: var(--pk-gutter-add) var(--pk-gutter-ln) 16px 1fr;
+  align-items: baseline;
+  min-height: 20px;
+}
+
+.pk-code[data-wrap="false"] .pk-code-line {
+  height: 20px;
+}
+
+.pk-code[data-wrap="true"] .pk-code-line {
+  grid-template-columns: var(--pk-gutter-add) var(--pk-gutter-ln) 16px minmax(
+      0,
+      1fr
+    );
+  align-items: start;
+}
+
+.pk-code[data-wrap="true"] .pk-code-line > :first-child,
+.pk-code[data-wrap="true"] .pk-code-ln {
+  height: 20px;
+}
+
+.pk-code-line[data-diff="add"] {
+  background: var(--pk-diff-add-bg);
+}
+
+.pk-code-line[data-diff="del"] {
+  background: var(--pk-diff-del-bg);
+}
+
+.pk-code-line > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  align-self: stretch;
+  width: var(--pk-gutter-add);
+  height: 100%;
+  background-color: var(--pk-code-bg);
+}
+
+.pk-code-add-btn {
+  pointer-events: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--pk-fg);
+  font-weight: 600;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+
+.pk-code-add-btn::before {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--pk-border-strong);
+  border-radius: 4px;
+  background: var(--pk-surface);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.pk-code-add-btn svg {
+  position: relative;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+
+.pk-code-line:hover .pk-code-add-btn,
+.pk-code-add-btn:focus-visible {
+  pointer-events: auto;
+}
+
+.pk-code-line:hover .pk-code-add-btn::before,
+.pk-code-line:hover .pk-code-add-btn svg,
+.pk-code-add-btn:focus-visible::before,
+.pk-code-add-btn:focus-visible svg {
+  opacity: 1;
+}
+
+.pk-code-ln {
+  position: sticky;
+  left: var(--pk-gutter-add);
+  z-index: 2;
+  align-self: stretch;
+  width: var(--pk-gutter-ln);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  user-select: none;
+  text-align: right;
+  padding-right: 10px;
+  color: var(--pk-code-gutter);
+  background-color: var(--pk-code-bg);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+}
+
+.pk-code-line[data-diff="add"] > :first-child,
+.pk-code-line[data-diff="add"] .pk-code-ln {
+  background-color: var(--pk-code-bg);
+  background-image: linear-gradient(
+    var(--pk-diff-add-bg),
+    var(--pk-diff-add-bg)
+  );
+}
+
+.pk-code-line[data-diff="del"] > :first-child,
+.pk-code-line[data-diff="del"] .pk-code-ln {
+  background-color: var(--pk-code-bg);
+  background-image: linear-gradient(
+    var(--pk-diff-del-bg),
+    var(--pk-diff-del-bg)
+  );
+}
+
+@media (hover: none), (pointer: coarse) {
+  .pk-code-add-btn {
+    pointer-events: auto;
+  }
+
+  .pk-code-add-btn::before,
+  .pk-code-add-btn svg {
+    opacity: 0.65;
+  }
+}
+
+@media (pointer: coarse) {
+  .pk-code {
+    --pk-gutter-add: 32px;
+    --pk-gutter-ln: 36px;
+  }
+
+  .pk-code-add-btn::before {
+    width: 22px;
+    height: 19px;
+  }
+}
+
+.pk-code-sign {
+  user-select: none;
+  text-align: center;
+  font-weight: 600;
+  font-size: 12px;
+  color: transparent;
+}
+
+.pk-code-line[data-diff="add"] .pk-code-sign {
+  color: var(--pk-diff-add-sign);
+}
+
+.pk-code-line[data-diff="del"] .pk-code-sign {
+  color: var(--pk-diff-del-sign);
+}
+
+.pk-code-text {
+  white-space: pre;
+  padding-right: 16px;
+}
+
+.pk-code[data-wrap="true"] .pk-code-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pk-code-word-add {
+  background: var(--pk-diff-add-word);
+  color: inherit;
+  border-radius: 3px;
+}
+
+.pk-code-word-del {
+  background: var(--pk-diff-del-word);
+  color: inherit;
+  border-radius: 3px;
+}
+
+.pk-split-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-width: 0;
+  max-width: 100%;
+  font-family: var(--pk-font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  tab-size: 2;
+}
+
+.pk-split-pane {
+  min-width: 0;
+  overflow-x: auto;
+  padding: 8px 0;
+}
+
+.pk-split-pane + .pk-split-pane {
+  border-left: 1px solid var(--pk-border);
+}
+
+.pk-split {
+  display: flex;
+  flex-direction: column;
+}
+
+.pk-split-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+.pk-split-cell {
+  min-width: 0;
+}
+
+.pk-split-cell .pk-code-line {
+  width: 100%;
+}
+
+.pk-split-cell + .pk-split-cell {
+  border-left: 1px solid var(--pk-border);
+}
+
+@media (max-width: 640px) {
+  .pk-split-btn {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .pk-code-head {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+}

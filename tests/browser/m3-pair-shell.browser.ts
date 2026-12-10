@@ -5,7 +5,6 @@ import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
-import { buildOverlayBundle } from "../../packages/overlay/src/index.ts";
 import {
   PairSessionStore,
   createPairPlugin,
@@ -13,6 +12,51 @@ import {
 import { createPairServer } from "../../packages/server/src/index.ts";
 
 const SHOT_DIR = process.env.PAIR_V1_M3_SHOT_DIR ?? "";
+
+const TSX_CARDS_PAGE = `
+import { Checklist, CodeView, Decision, Formula, Page, Section } from "@/ui";
+
+export default function CardsPage() {
+  return (
+    <Page
+      title="Interactive cards"
+      subtitle="Real hydrated @/ui kit running inside a pair 1.0 session."
+    >
+      <Section title="Decision">
+        <Decision
+          id="preview-decision"
+          question="Try clicking a decision option"
+          options={[
+            { value: "clean", label: "Feels fast and clean", description: "Real hydrated @/ui Decision.", recommended: true },
+            { value: "tweak", label: "Spot a tweak", description: "Leave a note or drawing." },
+          ]}
+        />
+      </Section>
+      <Section title="Scope">
+        <Checklist
+          id="preview-scope"
+          title="Verification checklist"
+          items={[
+            { id: "desktop", label: "Desktop Chrome", description: "Quiet rail + sidebar toggle in dock" },
+            { id: "phone", label: "iPhone WebKit", description: "Zero zoom and clean touch scroll" },
+          ]}
+        />
+      </Section>
+      <Section title="Code diff">
+        <CodeView
+          file="packages/protocol/src/urls.ts"
+          language="ts"
+          before={'export const ok = href.startsWith("/");\\n'}
+          after={'export const ok = href.startsWith("/") && !href.startsWith("//");\\n'}
+        />
+      </Section>
+      <Section title="Formula">
+        <Formula tex="E = mc^2" />
+      </Section>
+    </Page>
+  );
+}
+`;
 
 async function maybeShot(page: Page, name: string): Promise<void> {
   if (SHOT_DIR.length > 0) {
@@ -30,7 +74,6 @@ async function setupFullPairHub(): Promise<{
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-m3-shell-"));
   const stateDir = path.join(dir, "state");
   const configDir = path.join(dir, "config");
-  const overlayBundle = await buildOverlayBundle();
   const sessions = new PairSessionStore({ stateDir });
   const plugin = createPairPlugin({ sessions });
 
@@ -40,7 +83,6 @@ async function setupFullPairHub(): Promise<{
     stateDir,
     configDir,
     heartbeatMs: 0,
-    overlayBundle,
     plugins: [plugin],
   });
   plugin.attachServer(hub);
@@ -62,61 +104,34 @@ async function setupFullPairHub(): Promise<{
       agreed: {
         task: {
           title: "Ship pair 1.0 Quiet Left Rail shell",
-          summary:
-            "Seven decoupled packages running together on one local hub.",
+          summary: "Built cleanly on decoupled @pair/overlay and @pair/ui.",
         },
         items: [
           {
-            title: "Single dock Bell, zero rail Bell",
-            detail: "Outgoing drafts stay on Send only.",
+            title: "Sidebar toggle inside extensible dock",
+            detail:
+              "Zero floating top-left pill; sidebar marked data-pair-ignore.",
             badge: "New",
           },
           {
-            title: "Unified Catppuccin theme engine",
-            detail: "Five presets switchable live from the rail footer.",
+            title: "Config-only theming",
+            detail: "No UI theme picker; clean system light/dark sync.",
             badge: "Updated",
           },
         ],
       },
       pages: [
         {
-          id: "architecture",
-          title: "Architecture",
+          id: "interactive-cards",
+          title: "Interactive cards",
+          kind: "tsx",
           status: "published",
-          content:
-            "<h1>Architecture</h1><p>The Quiet Left Rail navigates sessions, rounds, pages, Work, progress, and theme while the floating Shadow DOM dock handles review.</p>",
-        },
-        {
-          id: "evals-draft",
-          title: "Evals (building)",
-          status: "started",
-          content: "",
-          progressNote: "Drafting Milestone 4 eval rubric",
+          content: TSX_CARDS_PAGE,
         },
       ],
     }),
   });
   assert.equal(liveRes.status, 201);
-
-  const propRes = await fetch(
-    `${hub.url}/api/pair/sessions/pair-1-launch/proposals`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "m4-evals",
-        title: "Milestone 4: dogfood and hillclimb evals",
-        delivers: "Run real multi-CLI dogfooding and eval hillclimbing.",
-        steps: [
-          "Dogfood over Tailscale iPhone",
-          "Hillclimb Build-round prompts",
-        ],
-        recommend: "here",
-        planItFirst: true,
-      }),
-    },
-  );
-  assert.equal(propRes.status, 201);
 
   const offlineRes = await fetch(`${hub.url}/api/pair/sessions`, {
     method: "POST",
@@ -150,29 +165,7 @@ async function setupFullPairHub(): Promise<{
   };
 }
 
-async function verifyThemeSwitcherPersistence(
-  page: Page,
-  hubUrl: string,
-): Promise<void> {
-  await page.click("#pairPresetName");
-  await page.click('[data-theme-preset-opt="tokyo-night"]');
-  await page.click('[data-theme-mode-opt="dark"]');
-  await page.waitForTimeout(260);
-
-  const cfgRes = await fetch(`${hubUrl}/api/config`);
-  assert.equal(cfgRes.status, 200);
-  const themeText = await cfgRes.text();
-  assert.match(themeText, /"preset":"tokyo-night"/);
-  assert.match(themeText, /"mode":"dark"/);
-  await maybeShot(page, "m3-shell-tokyo-dark.png");
-
-  await page.click("#pairPresetName");
-  await page.click('[data-theme-preset-opt="catppuccin"]');
-  await page.click('[data-theme-mode-opt="light"]');
-  await page.waitForTimeout(200);
-}
-
-void test("Chrome for Testing: full pair 1.0 Quiet Left Rail shell, 5-preset theme sync, Work, Offline pill, and 375px drawer", async (t) => {
+void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock sidebar toggle, no theme picker, hydrated TSX page)", async (t) => {
   const env = await setupFullPairHub();
   t.after(async () => {
     await env.close();
@@ -196,69 +189,85 @@ void test("Chrome for Testing: full pair 1.0 Quiet Left Rail shell, 5-preset the
   });
 
   await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/agreed`, {
-    waitUntil: "networkidle",
+    waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__");
+  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
 
   const shellCheck = await page.evaluate(() => {
     const rail = document.querySelector(".pair-rail");
-    const dock = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-pair-dock="1"]');
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return {
       hasRail: Boolean(rail),
-      hasRailBell: Boolean(rail?.querySelector('[data-rail-bell="1"]')),
-      hasDock: Boolean(dock),
+      railIgnored: rail?.getAttribute("data-pair-ignore") === "1",
+      hasThemePicker: Boolean(document.querySelector(".pair-theme-row")),
+      hasMobileReopen: Boolean(document.querySelector(".pair-reopen")),
+      hasDockSidebarBtn: Boolean(
+        shadow?.querySelector('[data-act="action:pair-sidebar"]'),
+      ),
       overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     };
   });
   assert.equal(shellCheck.hasRail, true);
-  assert.equal(shellCheck.hasRailBell, false, "Rail must have zero Bell");
-  assert.equal(shellCheck.hasDock, true);
+  assert.equal(shellCheck.railIgnored, true);
+  assert.equal(shellCheck.hasThemePicker, false);
+  assert.equal(shellCheck.hasMobileReopen, false);
+  assert.equal(shellCheck.hasDockSidebarBtn, true);
   assert.equal(shellCheck.overflow, false);
-  await maybeShot(page, "m3-shell-agreed-light.png");
+  await maybeShot(page, "m3-quiet-agreed-light.png");
 
-  await verifyThemeSwitcherPersistence(page, env.hubUrl);
-
-  await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/work`, {
-    waitUntil: "networkidle",
+  // Toggle sidebar from the extensible dock button and verify persistence across reload
+  await page.evaluate(() => {
+    const btn = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
+    if (btn instanceof HTMLElement) btn.click();
   });
-  await page.waitForSelector("#__pair_overlay_host__");
-  await maybeShot(page, "m3-shell-work-light.png");
-
-  await page.goto(`${env.hubUrl}/s/${env.offlineSessionId}/p/notes`, {
-    waitUntil: "networkidle",
-  });
-  await page.waitForSelector("#__pair_overlay_host__");
-  const hasOfflinePill = await page.evaluate(() =>
+  await page.waitForTimeout(150);
+  const collapsedAfterClick = await page.evaluate(() =>
     Boolean(
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector('[data-pair-offline-pill="1"]'),
+      document.getElementById("pairApp")?.classList.contains("collapsed"),
     ),
   );
-  assert.equal(
-    hasOfflinePill,
-    true,
-    "Offline session must show Copy handoff pill",
+  assert.equal(collapsedAfterClick, true);
+  await page.reload({ waitUntil: "load" });
+  const collapsedAfterReload = await page.evaluate(() =>
+    Boolean(
+      document.getElementById("pairApp")?.classList.contains("collapsed"),
+    ),
   );
-  await maybeShot(page, "m3-shell-offline-light.png");
+  assert.equal(collapsedAfterReload, true);
 
-  await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/agreed`, {
-    waitUntil: "networkidle",
+  // Open hydrated TSX page inside pair session and click Decision
+  await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`, {
+    waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__");
-  const mobileOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > window.innerWidth + 1,
-  );
-  assert.equal(mobileOverflow, false, "No horizontal overflow at 375px");
-  await maybeShot(page, "m3-shell-mobile-light.png");
+  await page.waitForSelector("math");
+  await page.getByText("Feels fast and clean", { exact: true }).click();
+  await page.waitForTimeout(200);
+  await maybeShot(page, "m3-quiet-tsx-cards-light.png");
+
+  // Offline session: verify empty Agreed shows clean message (no hollow box) + Copy handoff pill
+  await page.goto(`${env.hubUrl}/s/${env.offlineSessionId}/agreed`, {
+    waitUntil: "load",
+  });
+  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
+  const offlineCheck = await page.evaluate(() => ({
+    emptyText:
+      document.body.textContent?.includes("No alignments recorded yet.") ??
+      false,
+    hasOfflinePill: Boolean(
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".offline-handoff"),
+    ),
+  }));
+  assert.equal(offlineCheck.emptyText, true);
+  assert.equal(offlineCheck.hasOfflinePill, true);
 
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 });
 
-void test("Playwright WebKit (375px iPhone viewport): pair 1.0 Quiet Left Rail shell renders cleanly", async (t) => {
+void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar drawer toggle", async (t) => {
   const env = await setupFullPairHub();
   t.after(async () => {
     await env.close();
@@ -278,28 +287,26 @@ void test("Playwright WebKit (375px iPhone viewport): pair 1.0 Quiet Left Rail s
 
   const context = await browser.newContext({
     viewport: { width: 375, height: 812 },
-    colorScheme: "light",
+    colorScheme: "dark",
   });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
   await page.goto(`${env.hubUrl}/s/${env.liveSessionId}/agreed`, {
-    waitUntil: "networkidle",
+    waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__");
+  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
 
   const ok = await page.evaluate(() => ({
-    hasRail: Boolean(document.querySelector(".pair-rail")),
-    hasDock: Boolean(
+    hasDockSidebarBtn: Boolean(
       document
         .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector('[data-pair-dock="1"]'),
+        ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]'),
     ),
     overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
   }));
-  assert.equal(ok.hasRail, true);
-  assert.equal(ok.hasDock, true);
+  assert.equal(ok.hasDockSidebarBtn, true);
   assert.equal(ok.overflow, false);
   assert.deepEqual(errors, []);
 });

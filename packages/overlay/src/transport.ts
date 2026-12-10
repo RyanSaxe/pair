@@ -1,451 +1,609 @@
-import {
-  AttachmentSchema,
-  FeedbackBatchSchema,
-  LivenessStateSchema,
-  NotificationItemSchema,
-  SearchDocumentSchema,
-  ThemeConfigSchema,
-  ThreadSchema,
-} from "@pair/protocol";
+/**
+ * Overlay transport contract (send, subscribe, fetchFeedback, retryWake)
+ * decoupling the browser UI from HTTP/SSE with ConnectionState tracking,
+ * reconnect callbacks, and the window.__artifact bridge API.
+ */
 import type {
   Anchor,
   Attachment,
-  FeedbackBatch,
-  FeedbackItem,
-  LivenessState,
-  NotificationItem,
-  SearchHit,
-  SendIntent,
-  SessionPhase,
-  ThemeConfig,
-  Thread,
-} from "@pair/protocol";
-import { z } from "zod";
+  ConnectionState,
+  DeliveryReceipt,
+  FeedbackState,
+  InputDescriptor,
+  OverlayConfig,
+  PinOffset,
+  ServerEvent,
+} from "@pair/protocol/overlay-types";
 
-const ConfigResponseSchema = z.object({
-  config: z.object({
-    theme: ThemeConfigSchema.optional(),
-  }),
-});
+export type OverlayAction =
+  | {
+      type: "create_note";
+      anchor: Anchor;
+      text: string;
+      draft: boolean;
+      attachments: Attachment[];
+    }
+  | {
+      type: "update_note";
+      noteId: string;
+      text?: string;
+      draft?: boolean;
+      attachments?: Attachment[];
+      pinOffset?: PinOffset;
+    }
+  | { type: "delete_note"; noteId: string }
+  | {
+      type: "create_thread";
+      anchor: Anchor;
+      markdown: string;
+      attachments: Attachment[];
+      includeInReview: boolean;
+    }
+  | {
+      type: "add_thread_message";
+      threadId: string;
+      markdown: string;
+      attachments: Attachment[];
+    }
+  | {
+      type: "update_thread";
+      threadId: string;
+      includeInReview?: boolean;
+      resolved?: boolean;
+      unread?: boolean;
+      agreedMessageId?: string | null;
+      pinOffset?: PinOffset;
+    }
+  | { type: "delete_thread"; threadId: string }
+  | {
+      type: "create_submission";
+      summary: string;
+      intent?: string;
+      noteIds?: string[];
+      threadIds?: string[];
+      attachments?: Attachment[];
+    }
+  | {
+      type: "merge_inputs";
+      inputs: Record<string, unknown>;
+      inputMeta?: Record<string, InputDescriptor>;
+    }
+  | {
+      type: "upload_asset";
+      kind: "image" | "drawing";
+      mimeType: "image/png" | "image/jpeg" | "image/webp";
+      dataBase64: string;
+      width: number;
+      height: number;
+      scene?: unknown;
+    };
 
-const NotificationListResponseSchema = z.object({
-  items: z.array(NotificationItemSchema),
-  here: z.array(NotificationItemSchema),
-  elsewhere: z.array(NotificationItemSchema),
-  unreadCount: z.number(),
-});
-
-const SearchHitSchema = z.object({
-  document: SearchDocumentSchema,
-  snippet: z.string(),
-  score: z.number(),
-});
-
-const SearchResponseSchema = z.object({
-  hits: z.array(SearchHitSchema),
-});
-
-const CurationResponseSchema = z.object({
-  ok: z.boolean(),
-  id: z.string(),
-  tier: z.enum(["pinned", "excluded"]).nullable(),
-});
-
-const ThreadsResponseSchema = z.object({
-  threads: z.array(ThreadSchema),
-});
-
-const SingleThreadResponseSchema = z.object({
-  thread: ThreadSchema,
-});
-
-const FeedbackResponseSchema = z.object({
-  feedback: FeedbackBatchSchema,
-});
-
-const UploadResponseSchema = z.object({
-  attachment: AttachmentSchema,
-  url: z.string(),
-});
-
-const SseConfigEventSchema = z.object({
-  theme: ThemeConfigSchema.optional(),
-});
-
-const SseThreadEventSchema = z.object({
-  targetId: z.string(),
-  thread: ThreadSchema,
-});
-
-const SseLivenessEventSchema = z.object({
-  liveness: LivenessStateSchema,
-  artifact: z.object({ id: z.string() }).optional(),
-  collection: z.object({ id: z.string() }).optional(),
-});
-
-export type NotificationListResponse = z.infer<
-  typeof NotificationListResponseSchema
->;
-
-export interface CreateThreadPayload {
-  readonly revision?: number;
-  readonly pageId?: string;
-  readonly anchor: Anchor;
-  readonly text: string;
-  readonly attachments?: readonly Attachment[];
+export interface WakeRetryRequest {
+  targetKind: "submission" | "thread";
+  targetId: string;
+  messageId?: string;
 }
 
-export interface SubmitFeedbackPayload {
-  readonly revision: number;
-  readonly phase: SessionPhase;
-  readonly intent: SendIntent;
-  readonly summary?: string;
-  readonly everythingElseLooksGood: boolean;
-  readonly items: readonly FeedbackItem[];
-  readonly attachments: readonly Attachment[];
-}
-
-export interface UploadFileOptions {
-  readonly targetId: string;
-  readonly file: Blob;
-  readonly filename: string;
-  readonly mimeType?: string;
-  readonly onProgress?: (percent: number) => void;
-}
-
-export interface OverlaySseHandlers {
-  readonly onConfigUpdated?: (theme: ThemeConfig) => void;
-  readonly onNotificationCreated?: (item: NotificationItem) => void;
-  readonly onThreadUpdated?: (targetId: string, thread: Thread) => void;
-  readonly onLivenessUpdated?: (
-    targetId: string,
-    liveness: LivenessState,
-  ) => void;
-}
-
-export interface OverlayTransportOptions {
-  readonly apiBase?: string;
-  readonly fetchImpl?: typeof fetch;
-  readonly eventSourceCtor?: typeof EventSource;
+export interface SubscribeOptions {
+  onConnectionChange?: (state: ConnectionState) => void;
+  onReconnect?: () => void;
 }
 
 export interface OverlayTransport {
-  getConfig(): Promise<ThemeConfig | null>;
-  listNotifications(options?: {
-    targetId?: string;
-    namespace?: string;
-    unreadOnly?: boolean;
-  }): Promise<NotificationListResponse>;
-  markNotificationRead(id: string): Promise<void>;
-  search(options: {
-    q: string;
-    namespace?: string;
-    includeExcluded?: boolean;
-    limit?: number;
-  }): Promise<SearchHit[]>;
-  setSearchCuration(
-    docId: string,
-    action: "pin" | "exclude" | "clear",
-  ): Promise<"pinned" | "excluded" | null>;
-  listThreads(targetId: string): Promise<Thread[]>;
-  createThread(targetId: string, payload: CreateThreadPayload): Promise<Thread>;
-  addThreadMessage(
-    targetId: string,
-    threadId: string,
-    text: string,
-  ): Promise<Thread>;
-  agreeThread(targetId: string, threadId: string): Promise<Thread>;
-  submitFeedback(
-    targetId: string,
-    payload: SubmitFeedbackPayload,
-  ): Promise<FeedbackBatch>;
-  uploadFile(
-    options: UploadFileOptions,
-  ): Promise<{ attachment: Attachment; url: string }>;
-  connectEvents(handlers: OverlaySseHandlers): () => void;
+  send(action: OverlayAction): Promise<unknown>;
+  subscribe(
+    listener: (event: ServerEvent) => void,
+    options?: SubscribeOptions,
+  ): () => void;
+  fetchFeedback(): Promise<FeedbackState>;
+  retryWake(body: WakeRetryRequest): Promise<DeliveryReceipt>;
 }
 
-function buildUrl(apiBase: string, path: string): string {
-  const base = apiBase.endsWith("/") ? apiBase.slice(0, -1) : apiBase;
-  return `${base}${path}`;
+interface HttpSpec {
+  path: string;
+  method: "POST" | "PATCH" | "DELETE";
+  body?: unknown;
 }
 
-async function fetchJson(
-  fetchImpl: typeof fetch,
-  url: string,
-  init?: RequestInit,
-): Promise<unknown> {
-  const res = await fetchImpl(url, init);
-  if (!res.ok) {
-    throw new Error(`Request failed (${res.status}) for ${url}`);
+interface RouteEntry {
+  method: "POST" | "PATCH" | "DELETE";
+  path: (apiBase: string, id: string) => string;
+  withBody?: boolean;
+}
+
+const VALID_EVENT_TYPES = new Set([
+  "snapshot",
+  "feedback",
+  "status",
+  "updated",
+  "thread_reply",
+  "reply_feedback",
+  "delivery",
+]);
+
+const VALID_DELIVERY_STATES = new Set([
+  "waking",
+  "delivered",
+  "wake_unavailable",
+  "wake_failed",
+]);
+
+const OFFLINE_ERROR_THRESHOLD = 3;
+
+function isServerEvent(value: unknown): value is ServerEvent {
+  if (typeof value !== "object" || value === null || !("type" in value)) {
+    return false;
   }
-  return res.json();
+  return typeof value.type === "string" && VALID_EVENT_TYPES.has(value.type);
 }
 
-function uploadWithXhr(options: {
+function isFeedbackState(value: unknown): value is FeedbackState {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "artifactId" in value &&
+    typeof value.artifactId === "string" &&
+    "notes" in value &&
+    Array.isArray(value.notes) &&
+    "threads" in value &&
+    Array.isArray(value.threads) &&
+    "submissions" in value &&
+    Array.isArray(value.submissions)
+  );
+}
+
+function isDeliveryReceipt(value: unknown): value is DeliveryReceipt {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "state" in value &&
+    typeof value.state === "string" &&
+    VALID_DELIVERY_STATES.has(value.state) &&
+    "updatedAt" in value &&
+    typeof value.updatedAt === "string"
+  );
+}
+
+function extractReceipt(payload: unknown): DeliveryReceipt | null {
+  if (
+    typeof payload !== "object" ||
+    payload === null ||
+    !("receipt" in payload)
+  ) {
+    return null;
+  }
+  return isDeliveryReceipt(payload.receipt) ? payload.receipt : null;
+}
+
+const ACTION_ROUTES: Record<OverlayAction["type"], RouteEntry> = {
+  create_note: {
+    method: "POST",
+    path: (b) => `${b}/notes`,
+    withBody: true,
+  },
+  update_note: {
+    method: "PATCH",
+    path: (b, id) => `${b}/notes/${id}`,
+    withBody: true,
+  },
+  delete_note: {
+    method: "DELETE",
+    path: (b, id) => `${b}/notes/${id}`,
+  },
+  create_thread: {
+    method: "POST",
+    path: (b) => `${b}/threads`,
+    withBody: true,
+  },
+  add_thread_message: {
+    method: "POST",
+    path: (b, id) => `${b}/threads/${id}/messages`,
+    withBody: true,
+  },
+  update_thread: {
+    method: "PATCH",
+    path: (b, id) => `${b}/threads/${id}`,
+    withBody: true,
+  },
+  delete_thread: {
+    method: "DELETE",
+    path: (b, id) => `${b}/threads/${id}`,
+  },
+  create_submission: {
+    method: "POST",
+    path: (b) => `${b}/submissions`,
+    withBody: true,
+  },
+  merge_inputs: {
+    method: "POST",
+    path: (b) => `${b}/inputs`,
+    withBody: true,
+  },
+  upload_asset: {
+    method: "POST",
+    path: (b) => `${b}/assets`,
+    withBody: true,
+  },
+};
+
+function actionEntityId(action: OverlayAction): string {
+  if ("noteId" in action) return encodeURIComponent(action.noteId);
+  if ("threadId" in action) return encodeURIComponent(action.threadId);
+  return "";
+}
+
+function buildActionBody(action: OverlayAction): unknown {
+  if (action.type !== "merge_inputs") return action;
+  if (action.inputMeta) {
+    return { inputs: action.inputs, inputMeta: action.inputMeta };
+  }
+  return { inputs: action.inputs };
+}
+
+function actionToHttp(apiBase: string, action: OverlayAction): HttpSpec {
+  const route = ACTION_ROUTES[action.type];
+  const path = route.path(apiBase, actionEntityId(action));
+  if (!route.withBody) return { path, method: route.method };
+  return { path, method: route.method, body: buildActionBody(action) };
+}
+
+function subscribeSse(
+  apiBase: string,
+  listener: (event: ServerEvent) => void,
+  options?: SubscribeOptions,
+): () => void {
+  const source = new EventSource(`${apiBase}/events`);
+  let state: ConnectionState = navigator.onLine ? "connecting" : "offline";
+  let consecutiveErrors = 0;
+
+  const setState = (next: ConnectionState): void => {
+    if (state === next) return;
+    state = next;
+    options?.onConnectionChange?.(next);
+  };
+  options?.onConnectionChange?.(state);
+
+  const onMessage = (msg: Event): void => {
+    if (!(msg instanceof MessageEvent) || typeof msg.data !== "string") {
+      return;
+    }
+    if (state !== "connected") {
+      consecutiveErrors = 0;
+      setState("connected");
+    }
+    try {
+      const parsed: unknown = JSON.parse(msg.data);
+      if (isServerEvent(parsed)) listener(parsed);
+    } catch {
+      // Ignore malformed SSE lines
+    }
+  };
+  const onOpen = (): void => {
+    const recovering = state === "reconnecting" || state === "offline";
+    consecutiveErrors = 0;
+    setState("connected");
+    if (recovering) options?.onReconnect?.();
+  };
+  const onError = (): void => {
+    consecutiveErrors += 1;
+    if (!navigator.onLine || consecutiveErrors >= OFFLINE_ERROR_THRESHOLD) {
+      setState("offline");
+      return;
+    }
+    setState("reconnecting");
+  };
+  const onNetworkChange = (ev: Event): void => {
+    if (ev.type === "offline") {
+      consecutiveErrors = OFFLINE_ERROR_THRESHOLD;
+      setState("offline");
+      return;
+    }
+    consecutiveErrors = 0;
+    if (source.readyState === EventSource.OPEN) {
+      const recovering = state !== "connected";
+      setState("connected");
+      if (recovering) options?.onReconnect?.();
+      return;
+    }
+    if (state === "offline") setState("reconnecting");
+  };
+
+  source.addEventListener("message", onMessage);
+  source.addEventListener("open", onOpen);
+  source.addEventListener("error", onError);
+  window.addEventListener("offline", onNetworkChange);
+  window.addEventListener("online", onNetworkChange);
+  return (): void => {
+    source.removeEventListener("message", onMessage);
+    source.removeEventListener("open", onOpen);
+    source.removeEventListener("error", onError);
+    window.removeEventListener("offline", onNetworkChange);
+    window.removeEventListener("online", onNetworkChange);
+    source.close();
+  };
+}
+
+export function createHttpTransport(config: OverlayConfig): OverlayTransport {
+  return {
+    async send(action: OverlayAction): Promise<unknown> {
+      const spec = actionToHttp(config.apiBase, action);
+      const response = await fetch(spec.path, {
+        method: spec.method,
+        headers:
+          spec.body === undefined
+            ? undefined
+            : { "content-type": "application/json" },
+        body: spec.body === undefined ? undefined : JSON.stringify(spec.body),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Overlay request failed (${response.status}): ${text}`);
+      }
+      return response.json();
+    },
+
+    subscribe(
+      listener: (event: ServerEvent) => void,
+      options?: SubscribeOptions,
+    ): () => void {
+      return subscribeSse(config.apiBase, listener, options);
+    },
+
+    async fetchFeedback(): Promise<FeedbackState> {
+      const response = await fetch(`${config.apiBase}/feedback`, {
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Fetch feedback failed (${response.status}): ${text}`);
+      }
+      const parsed: unknown = await response.json();
+      if (!isFeedbackState(parsed)) {
+        throw new Error("Invalid feedback payload");
+      }
+      return parsed;
+    },
+
+    async retryWake(body: WakeRetryRequest): Promise<DeliveryReceipt> {
+      const response = await fetch(`${config.apiBase}/wake-retry`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Wake retry failed (${response.status}): ${text}`);
+      }
+      const parsed: unknown = await response.json();
+      const receipt = extractReceipt(parsed);
+      if (!receipt) {
+        throw new Error("Invalid wake retry receipt payload");
+      }
+      return receipt;
+    },
+  };
+}
+
+export interface ArtifactBridgeApi {
+  setInput(key: string, value: unknown, meta?: InputDescriptor): Promise<void>;
+  getInput(key: string): unknown;
+  registerInput(key: string, meta: InputDescriptor): void;
+  getInputMeta(key: string): InputDescriptor | undefined;
+  annotate(selector: string, label?: string): void;
+}
+
+export function installArtifactBridge(options: {
+  transport: OverlayTransport;
+  getInputs: () => Record<string, unknown>;
+  registerInput: (key: string, meta: InputDescriptor) => boolean;
+  getInputMeta: (key: string) => InputDescriptor | undefined;
+  onAnnotate: (selector: string, label: string) => void;
+}): void {
+  const api: ArtifactBridgeApi = {
+    async setInput(
+      key: string,
+      value: unknown,
+      meta?: InputDescriptor,
+    ): Promise<void> {
+      if (meta) options.registerInput(key, meta);
+      const effectiveMeta = meta ?? options.getInputMeta(key);
+      await options.transport.send({
+        type: "merge_inputs",
+        inputs: { [key]: value },
+        ...(effectiveMeta ? { inputMeta: { [key]: effectiveMeta } } : {}),
+      });
+    },
+    getInput(key: string): unknown {
+      return options.getInputs()[key];
+    },
+    registerInput(key: string, meta: InputDescriptor): void {
+      if (!options.registerInput(key, meta)) return;
+      void options.transport
+        .send({
+          type: "merge_inputs",
+          inputs: {},
+          inputMeta: { [key]: meta },
+        })
+        .catch(() => undefined);
+    },
+    getInputMeta(key: string): InputDescriptor | undefined {
+      return options.getInputMeta(key);
+    },
+    annotate(selector: string, label?: string): void {
+      options.onAnnotate(selector, label ?? selector);
+    },
+  };
+  Object.defineProperty(window, "__artifact", {
+    value: api,
+    configurable: true,
+    writable: true,
+  });
+}
+
+export function isAttachment(value: unknown): value is Attachment {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "id" in value &&
+    typeof value.id === "string" &&
+    "fileName" in value &&
+    typeof value.fileName === "string"
+  );
+}
+
+export function attachmentUrl(att: Attachment, apiBase: string): string {
+  if (att.filePath.startsWith("/api/")) return att.filePath;
+  return `${apiBase}/assets/${encodeURIComponent(att.fileName)}`;
+}
+
+function toRecord(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  return { ...raw };
+}
+
+function firstStr(
+  rec: Record<string, unknown>,
+  keys: readonly string[],
+): string {
+  for (const key of keys) {
+    const val = rec[key];
+    if (typeof val === "string" && val.length > 0) return val;
+  }
+  return "";
+}
+
+function numField(
+  rec: Record<string, unknown>,
+  key: string,
+): number | undefined {
+  const val = rec[key];
+  return typeof val === "number" ? val : undefined;
+}
+
+function resolveAttachmentKind(
+  att: Record<string, unknown>,
+  mimeType: string,
+): "image" | "file" {
+  return att.kind === "image" || mimeType.startsWith("image/")
+    ? "image"
+    : "file";
+}
+
+function parseBinaryUploadResponse(raw: unknown): Attachment | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const att = toRecord(rec.attachment) ?? rec;
+  const id = firstStr(att, ["id"]);
+  const fileName = firstStr(att, ["name", "fileName"]);
+  if (!id || !fileName) return null;
+  const filePath =
+    firstStr(rec, ["url"]) || firstStr(att, ["path", "filePath"]);
+  const mimeType = firstStr(att, ["mimeType"]) || "application/octet-stream";
+  return {
+    id,
+    kind: resolveAttachmentKind(att, mimeType),
+    mimeType,
+    fileName,
+    filePath,
+    bytes: numField(att, "bytes"),
+    width: numField(att, "width") ?? 0,
+    height: numField(att, "height") ?? 0,
+  };
+}
+
+function sendBinaryXhr(options: {
   url: string;
-  file: Blob;
-  filename: string;
-  mimeType: string;
-  onProgress?: (percent: number) => void;
-}): Promise<unknown> {
+  file: File;
+  onProgress?: (pct: number) => void;
+}): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", options.url, true);
-    xhr.setRequestHeader("Content-Type", options.mimeType);
-    xhr.setRequestHeader("X-Filename", encodeURIComponent(options.filename));
-    xhr.upload.addEventListener("progress", (evt) => {
-      if (evt.lengthComputable && evt.total > 0) {
-        options.onProgress?.(Math.round((evt.loaded / evt.total) * 100));
+    xhr.setRequestHeader(
+      "Content-Type",
+      options.file.type || "application/octet-stream",
+    );
+    xhr.setRequestHeader("X-Filename", encodeURIComponent(options.file.name));
+    xhr.upload.addEventListener("progress", (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        options.onProgress?.(
+          Math.min(100, Math.round((ev.loaded / ev.total) * 100)),
+        );
       }
     });
     xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        try {
-          resolve(JSON.parse(xhr.responseText));
-        } catch {
-          reject(new Error("Invalid JSON from upload endpoint."));
-        }
-        return;
-      }
-      reject(new Error(`Upload failed (${xhr.status}).`));
+      options.onProgress?.(100);
+      resolve({ status: xhr.status, body: xhr.responseText });
     });
-    xhr.addEventListener("error", () => {
-      reject(new Error("Network error during upload."));
-    });
+    xhr.addEventListener("error", () => reject(new Error("Upload failed")));
+    xhr.addEventListener("abort", () => reject(new Error("Upload aborted")));
     xhr.send(options.file);
   });
 }
 
-function parseSseJson(raw: unknown): unknown {
-  if (typeof raw !== "string") return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
+function isLegacyImageFile(file: File): boolean {
+  return (
+    file.type === "image/png" ||
+    file.type === "image/jpeg" ||
+    file.type === "image/webp"
+  );
+}
+
+export async function uploadBinaryFile(options: {
+  file: File;
+  hubBase: string;
+  artifactId: string;
+  transport?: OverlayTransport;
+  onProgress?: (pct: number) => void;
+}): Promise<Attachment | null> {
+  const url = `${options.hubBase}/api/targets/${encodeURIComponent(options.artifactId)}/uploads`;
+  const result = await sendBinaryXhr({
+    url,
+    file: options.file,
+    onProgress: options.onProgress,
+  });
+  if (
+    result.status === 404 &&
+    options.transport &&
+    isLegacyImageFile(options.file)
+  ) {
+    return uploadImageFile(options.file, options.transport);
   }
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`Upload failed (${result.status})`);
+  }
+  const parsed: unknown = JSON.parse(result.body);
+  return parseBinaryUploadResponse(parsed);
 }
 
-function attachSseListeners(
-  source: EventSource,
-  handlers: OverlaySseHandlers,
-): void {
-  source.addEventListener("config:updated", (evt) => {
-    if (!(evt instanceof MessageEvent)) return;
-    const parsed = SseConfigEventSchema.safeParse(parseSseJson(evt.data));
-    if (parsed.success && parsed.data.theme) {
-      handlers.onConfigUpdated?.(parsed.data.theme);
-    }
+export async function uploadImageFile(
+  file: File,
+  transport: OverlayTransport,
+): Promise<Attachment | null> {
+  const dataBase64 = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const comma = result.indexOf(",");
+      resolve(comma === -1 ? result : result.slice(comma + 1));
+    });
+    reader.addEventListener("error", () =>
+      reject(new Error("Failed to read file")),
+    );
+    reader.readAsDataURL(file);
   });
-  source.addEventListener("notification:created", (evt) => {
-    if (!(evt instanceof MessageEvent)) return;
-    const parsed = NotificationItemSchema.safeParse(parseSseJson(evt.data));
-    if (parsed.success) {
-      handlers.onNotificationCreated?.(parsed.data);
-    }
+  let mimeType: "image/png" | "image/jpeg" | "image/webp" = "image/png";
+  if (file.type === "image/jpeg") mimeType = "image/jpeg";
+  else if (file.type === "image/webp") mimeType = "image/webp";
+
+  const res = await transport.send({
+    type: "upload_asset",
+    kind: "image",
+    mimeType,
+    dataBase64,
+    width: 0,
+    height: 0,
   });
-  source.addEventListener("thread:updated", (evt) => {
-    if (!(evt instanceof MessageEvent)) return;
-    const parsed = SseThreadEventSchema.safeParse(parseSseJson(evt.data));
-    if (parsed.success) {
-      handlers.onThreadUpdated?.(parsed.data.targetId, parsed.data.thread);
-    }
-  });
-  const onLiveness = (evt: Event): void => {
-    if (!(evt instanceof MessageEvent)) return;
-    const parsed = SseLivenessEventSchema.safeParse(parseSseJson(evt.data));
-    if (!parsed.success) return;
-    const id = parsed.data.artifact?.id ?? parsed.data.collection?.id;
-    if (id) handlers.onLivenessUpdated?.(id, parsed.data.liveness);
-  };
-  source.addEventListener("artifact:updated", onLiveness);
-  source.addEventListener("collection:updated", onLiveness);
-}
-
-export function createOverlayTransport(
-  options: OverlayTransportOptions = {},
-): OverlayTransport {
-  const apiBase = options.apiBase ?? "";
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const EventSourceImpl = options.eventSourceCtor ?? globalThis.EventSource;
-
-  return {
-    async getConfig(): Promise<ThemeConfig | null> {
-      const raw = await fetchJson(fetchImpl, buildUrl(apiBase, "/api/config"));
-      const parsed = ConfigResponseSchema.safeParse(raw);
-      return parsed.success ? (parsed.data.config.theme ?? null) : null;
-    },
-
-    async listNotifications(params = {}): Promise<NotificationListResponse> {
-      const qs = new URLSearchParams();
-      if (params.targetId) qs.set("targetId", params.targetId);
-      if (params.namespace) qs.set("namespace", params.namespace);
-      if (params.unreadOnly) qs.set("unreadOnly", "true");
-      const suffix = qs.size > 0 ? `?${qs.toString()}` : "";
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(apiBase, `/api/notifications${suffix}`),
-      );
-      return NotificationListResponseSchema.parse(raw);
-    },
-
-    async markNotificationRead(id: string): Promise<void> {
-      await fetchJson(
-        fetchImpl,
-        buildUrl(apiBase, `/api/notifications/${encodeURIComponent(id)}/read`),
-        { method: "POST" },
-      );
-    },
-
-    async search(params): Promise<SearchHit[]> {
-      const qs = new URLSearchParams({ q: params.q });
-      if (params.namespace) qs.set("namespace", params.namespace);
-      if (params.includeExcluded) qs.set("includeExcluded", "true");
-      if (params.limit) qs.set("limit", String(params.limit));
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(apiBase, `/api/search?${qs.toString()}`),
-      );
-      return SearchResponseSchema.parse(raw).hits;
-    },
-
-    async setSearchCuration(
-      docId: string,
-      action: "pin" | "exclude" | "clear",
-    ): Promise<"pinned" | "excluded" | null> {
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(apiBase, `/api/search/${encodeURIComponent(docId)}/curation`),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action }),
-        },
-      );
-      return CurationResponseSchema.parse(raw).tier;
-    },
-
-    async listThreads(targetId: string): Promise<Thread[]> {
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(
-          apiBase,
-          `/api/targets/${encodeURIComponent(targetId)}/threads`,
-        ),
-      );
-      return ThreadsResponseSchema.parse(raw).threads;
-    },
-
-    async createThread(
-      targetId: string,
-      payload: CreateThreadPayload,
-    ): Promise<Thread> {
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(
-          apiBase,
-          `/api/targets/${encodeURIComponent(targetId)}/threads`,
-        ),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...payload, author: "reviewer" }),
-        },
-      );
-      return SingleThreadResponseSchema.parse(raw).thread;
-    },
-
-    async addThreadMessage(
-      targetId: string,
-      threadId: string,
-      text: string,
-    ): Promise<Thread> {
-      const url = buildUrl(
-        apiBase,
-        `/api/targets/${encodeURIComponent(targetId)}/threads/${encodeURIComponent(threadId)}/messages`,
-      );
-      const raw = await fetchJson(fetchImpl, url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ author: "reviewer", text }),
-      });
-      return SingleThreadResponseSchema.parse(raw).thread;
-    },
-
-    async agreeThread(targetId: string, threadId: string): Promise<Thread> {
-      const url = buildUrl(
-        apiBase,
-        `/api/targets/${encodeURIComponent(targetId)}/threads/${encodeURIComponent(threadId)}/agree`,
-      );
-      const raw = await fetchJson(fetchImpl, url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
-      return SingleThreadResponseSchema.parse(raw).thread;
-    },
-
-    async submitFeedback(
-      targetId: string,
-      payload: SubmitFeedbackPayload,
-    ): Promise<FeedbackBatch> {
-      const raw = await fetchJson(
-        fetchImpl,
-        buildUrl(
-          apiBase,
-          `/api/targets/${encodeURIComponent(targetId)}/feedback`,
-        ),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        },
-      );
-      return FeedbackResponseSchema.parse(raw).feedback;
-    },
-
-    async uploadFile(
-      uploadOpts: UploadFileOptions,
-    ): Promise<{ attachment: Attachment; url: string }> {
-      const url = buildUrl(
-        apiBase,
-        `/api/targets/${encodeURIComponent(uploadOpts.targetId)}/uploads`,
-      );
-      const mimeType =
-        uploadOpts.mimeType ||
-        uploadOpts.file.type ||
-        "application/octet-stream";
-      if (typeof XMLHttpRequest !== "undefined" && uploadOpts.onProgress) {
-        const raw = await uploadWithXhr({
-          url,
-          file: uploadOpts.file,
-          filename: uploadOpts.filename,
-          mimeType,
-          onProgress: uploadOpts.onProgress,
-        });
-        return UploadResponseSchema.parse(raw);
-      }
-      const raw = await fetchJson(fetchImpl, url, {
-        method: "POST",
-        headers: {
-          "Content-Type": mimeType,
-          "X-Filename": encodeURIComponent(uploadOpts.filename),
-        },
-        body: uploadOpts.file,
-      });
-      uploadOpts.onProgress?.(100);
-      return UploadResponseSchema.parse(raw);
-    },
-
-    connectEvents(handlers: OverlaySseHandlers): () => void {
-      if (typeof EventSourceImpl !== "function") {
-        return () => {};
-      }
-      const source = new EventSourceImpl(buildUrl(apiBase, "/api/events"));
-      attachSseListeners(source, handlers);
-      return () => {
-        source.close();
-      };
-    },
-  };
+  return isAttachment(res) ? res : null;
 }

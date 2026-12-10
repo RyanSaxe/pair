@@ -1,0 +1,112 @@
+/**
+ * Visual figure styles for @/ui: Diagram (Pele themed for light & dark),
+ * Chart, and Plot.
+ */
+.pk-figure {
+  margin: 0;
+  background: var(--pk-surface);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  padding: 16px;
+}
+
+.pk-figure-stage {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.pk-figure-stage svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+}
+
+.pk-figure[data-diagram="mermaid"] {
+  --pele-bg: var(--pk-surface);
+  --pele-fg: var(--pk-fg);
+  --pele-muted: var(--pk-muted);
+  --pele-line: var(--pk-muted);
+  --pele-surface: var(--pk-bg);
+  --pele-surface-alt: var(--pk-surface-2);
+  --pele-border: var(--pk-border-strong);
+  --pele-accent: var(--pk-accent);
+  --pele-radius: 6px;
+  --pele-font: var(--pk-font-sans);
+  --pele-font-mono: var(--pk-font-mono);
+}
+
+.pk-figure[data-diagram="mermaid"] .pk-figure-stage {
+  min-height: 148px;
+}
+
+.pk-figure[data-diagram="mermaid"] .pk-figure-stage > div:not(.pele-zoom) {
+  min-height: 148px;
+  width: 100%;
+}
+
+.pk-figure .pele-zoom {
+  min-height: 0 !important;
+  height: auto !important;
+  width: auto !important;
+}
+
+.pk-figure[data-diagram="mermaid"] svg {
+  font-family: var(--pk-font-sans);
+}
+
+.pk-figure[data-diagram="mermaid"] svg path {
+  stroke: var(--pk-muted);
+  stroke-width: 1.25px;
+}
+
+.pk-figure[data-diagram="mermaid"] svg rect,
+.pk-figure[data-diagram="mermaid"] svg polygon,
+.pk-figure[data-diagram="mermaid"] svg circle,
+.pk-figure[data-diagram="mermaid"] svg ellipse,
+.pk-figure[data-diagram="mermaid"] svg .pele-node path:not([fill="none"]) {
+  fill: var(--pk-bg);
+  stroke: var(--pk-border-strong);
+  stroke-width: 1px;
+}
+
+.pk-figure[data-diagram="mermaid"] svg .pele-node path[fill="none"] {
+  fill: none;
+  stroke: var(--pk-border-strong);
+  stroke-width: 1px;
+}
+
+.pk-figure[data-diagram="mermaid"] svg .pele-edge-label rect {
+  fill: var(--pk-surface);
+  stroke: none;
+}
+
+.pk-figure[data-diagram="mermaid"] svg .pele-marker {
+  fill: var(--pk-muted) !important;
+  stroke: none !important;
+}
+
+.pk-figure[data-diagram="mermaid"] svg marker path,
+.pk-figure[data-diagram="mermaid"] svg marker polygon {
+  fill: var(--pk-muted) !important;
+  stroke: var(--pk-muted) !important;
+}
+
+.pk-figure .pele-zoom svg path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+
+.pk-figure[data-diagram="mermaid"] svg text {
+  fill: var(--pk-fg);
+  font-family: var(--pk-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.pk-figure-cap {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--pk-muted);
+}

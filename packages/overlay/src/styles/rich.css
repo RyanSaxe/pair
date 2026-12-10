@@ -1,0 +1,121 @@
+/* Submitted note outcome cards, folded original notes, and sanitized rich HTML
+ * typography (tables, details disclosures, code blocks, blockquotes, lists). */
+.submitted-note-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.note-outcome-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ok) 11%, var(--page));
+  border-left: 2.5px solid var(--ok);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.note-outcome-card[data-result="answered"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--page));
+  border-left-color: var(--accent);
+}
+
+.note-outcome-card[data-result="unchanged"] {
+  background: var(--wash);
+  border-left-color: var(--fg-3);
+}
+
+.note-outcome-hd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ok);
+}
+
+.note-outcome-card[data-result="answered"] .note-outcome-hd {
+  color: var(--accent);
+}
+
+.note-outcome-card[data-result="unchanged"] .note-outcome-hd {
+  color: var(--fg-2);
+}
+
+.note-outcome-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--fg);
+}
+
+.orig-note-fold {
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+
+.orig-note-fold summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-size: 12px;
+  user-select: none;
+  padding: 2px 0;
+}
+
+.orig-note-fold summary:hover {
+  color: var(--fg);
+}
+
+.orig-note-content {
+  margin-top: 4px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.submitted-note-ft {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+  font-size: 11.5px;
+  color: var(--fg-3);
+}
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-2);
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+
+.btn-link:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
+.btn-link.danger:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+.reply-frame {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  overflow: hidden;
+  border-radius: 10px;
+}

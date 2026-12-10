@@ -1,0 +1,348 @@
+/**
+ * Formula styles for @/ui: inline math, display math, and annotated formulas
+ * whose coloured parts are explained below the equation. Math is MathML from
+ * Temml, drawn with the system's math font.
+ */
+:root {
+  /* Six part colours. Each is at least 4.5:1 on --pk-surface and --pk-bg, and
+     stays there on its own hover tint. Dark values are Catppuccin Mocha. */
+  --pk-f-blue: light-dark(#1e5fd6, #89b4fa);
+  --pk-f-amber: light-dark(#a8590a, #fab387);
+  --pk-f-green: light-dark(#2b7d2f, #a6e3a1);
+  --pk-f-rose: light-dark(#cf1d4b, #f38ba8);
+  --pk-f-violet: light-dark(#8839ef, #cba6f7);
+  --pk-f-teal: light-dark(#0a7482, #89dceb);
+  --pk-font-math:
+    "STIX Two Math", "Cambria Math", "NotoSansMath-Regular",
+    "Latin Modern Math", math;
+}
+
+.pk-math math,
+.pk-formula math {
+  font-family: var(--pk-font-math);
+  font-style: normal;
+  font-weight: normal;
+  line-height: normal;
+  letter-spacing: normal;
+  text-indent: 0;
+  text-transform: none;
+  word-wrap: normal;
+  direction: ltr;
+  font-feature-settings: "dtls" off;
+}
+
+/* Cramped superscripts in WebKit (from Temml-Local.css) */
+.pk-math mfrac > :nth-child(2),
+.pk-math msqrt,
+.pk-math mover > :first-child,
+.pk-formula mfrac > :nth-child(2),
+.pk-formula msqrt,
+.pk-formula mover > :first-child {
+  math-shift: compact;
+}
+
+/* Temml's italic correction on superscripts, for Chromium and WebKit */
+@supports (not (-moz-appearance: none)) {
+  .pk-math .tml-sml-pad,
+  .pk-formula .tml-sml-pad {
+    padding-left: 0.05em;
+  }
+
+  .pk-math .tml-med-pad,
+  .pk-formula .tml-med-pad {
+    padding-left: 0.1em;
+  }
+
+  .pk-math .tml-lrg-pad,
+  .pk-formula .tml-lrg-pad {
+    padding-left: 0.15em;
+  }
+}
+
+/* Inline math: 1.1em matches sans x-height; -0.3em keeps prose lines steady */
+.pk-math {
+  white-space: nowrap;
+}
+
+.pk-math math {
+  font-size: 1.1em;
+  margin-block: -0.3em;
+}
+
+/* Display math */
+.pk-formula {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  background: var(--pk-surface);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+}
+
+.pk-formula-stage {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  padding: 22px 20px;
+  background-color: var(--pk-surface);
+  background-image:
+    linear-gradient(to right, var(--pk-surface) 30%, transparent),
+    linear-gradient(to left, var(--pk-surface) 30%, transparent),
+    linear-gradient(
+      to right,
+      color-mix(in srgb, var(--pk-fg) 14%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      to left,
+      color-mix(in srgb, var(--pk-fg) 14%, transparent),
+      transparent
+    );
+  background-position:
+    left center,
+    right center,
+    left center,
+    right center;
+  background-repeat: no-repeat;
+  background-size:
+    28px 100%,
+    28px 100%,
+    14px 100%,
+    14px 100%;
+  background-attachment: local, local, scroll, scroll;
+}
+
+.pk-formula-stage math {
+  flex: none;
+  margin-inline: auto;
+  font-size: 1.25em;
+}
+
+.pk-formula-stage:focus-visible {
+  outline: 2px solid var(--pk-accent);
+  outline-offset: -2px;
+  border-radius: var(--pk-radius);
+}
+
+.pk-formula-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  padding: 6px 6px 6px 16px;
+  border-top: 1px solid var(--pk-border);
+}
+
+.pk-formula-cap {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--pk-muted);
+}
+
+.pk-formula-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 9px 0 7px;
+  border: 0;
+  border-radius: var(--pk-radius-sm);
+  background: transparent;
+  color: var(--pk-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.pk-formula-copy:hover,
+.pk-formula-copy[data-copied="true"] {
+  background: var(--pk-surface-2);
+  color: var(--pk-fg);
+}
+
+.pk-formula-copy svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Annotated formula tones */
+.pk-formula [data-tone="blue"] {
+  --pk-f-tone: var(--pk-f-blue);
+}
+
+.pk-formula [data-tone="amber"] {
+  --pk-f-tone: var(--pk-f-amber);
+}
+
+.pk-formula [data-tone="green"] {
+  --pk-f-tone: var(--pk-f-green);
+}
+
+.pk-formula [data-tone="rose"] {
+  --pk-f-tone: var(--pk-f-rose);
+}
+
+.pk-formula [data-tone="violet"] {
+  --pk-f-tone: var(--pk-f-violet);
+}
+
+.pk-formula [data-tone="teal"] {
+  --pk-f-tone: var(--pk-f-teal);
+}
+
+.pk-formula[data-annotated] .pk-formula-stage {
+  padding-block: 28px 26px;
+}
+
+.pk-formula[data-annotated] .pk-formula-stage math {
+  font-size: 1.4em;
+}
+
+.pk-formula math [data-part] {
+  color: var(--pk-f-tone);
+  border-radius: 4px;
+  transition:
+    opacity 0.15s,
+    background-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.pk-formula-parts {
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(44px, max-content) minmax(0, 1fr);
+  margin: 0;
+  padding: 6px;
+  border-top: 1px solid var(--pk-border);
+}
+
+.pk-formula-part-item {
+  display: contents;
+}
+
+.pk-formula-part {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-column: 1 / -1;
+  column-gap: 14px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-radius: var(--pk-radius-sm);
+  transition: background-color 0.15s;
+}
+
+.pk-formula-part:focus-visible {
+  outline: 2px solid var(--pk-f-tone);
+  outline-offset: -2px;
+}
+
+.pk-formula-part:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.pk-formula-key {
+  justify-self: end;
+  color: var(--pk-f-tone);
+}
+
+.pk-formula-key math {
+  font-size: 1.1em;
+}
+
+.pk-formula-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--pk-muted);
+}
+
+.pk-formula-desc b {
+  margin-right: 6px;
+  font-weight: 600;
+  color: var(--pk-fg);
+}
+
+/* Bidirectional piece <-> row linking via data-active-tone (works across Chromium, WebKit, iOS touch, and Firefox) */
+.pk-formula[data-active-tone] math [data-part] {
+  opacity: 0.4;
+}
+
+.pk-formula[data-active-tone="blue"] math [data-tone="blue"],
+.pk-formula[data-active-tone="amber"] math [data-tone="amber"],
+.pk-formula[data-active-tone="green"] math [data-tone="green"],
+.pk-formula[data-active-tone="rose"] math [data-tone="rose"],
+.pk-formula[data-active-tone="violet"] math [data-tone="violet"],
+.pk-formula[data-active-tone="teal"] math [data-tone="teal"] {
+  opacity: 1;
+  background-color: light-dark(
+    color-mix(in srgb, var(--pk-f-tone) 11%, transparent),
+    color-mix(in srgb, var(--pk-f-tone) 17%, transparent)
+  );
+  box-shadow: 0 0 0 3px
+    light-dark(
+      color-mix(in srgb, var(--pk-f-tone) 11%, transparent),
+      color-mix(in srgb, var(--pk-f-tone) 17%, transparent)
+    );
+}
+
+.pk-formula[data-active-tone="blue"] .pk-formula-part[data-tone="blue"],
+.pk-formula[data-active-tone="amber"] .pk-formula-part[data-tone="amber"],
+.pk-formula[data-active-tone="green"] .pk-formula-part[data-tone="green"],
+.pk-formula[data-active-tone="rose"] .pk-formula-part[data-tone="rose"],
+.pk-formula[data-active-tone="violet"] .pk-formula-part[data-tone="violet"],
+.pk-formula[data-active-tone="teal"] .pk-formula-part[data-tone="teal"] {
+  background-color: light-dark(
+    color-mix(in srgb, var(--pk-f-tone) 8%, transparent),
+    color-mix(in srgb, var(--pk-f-tone) 12%, transparent)
+  );
+}
+
+@media (max-width: 640px) {
+  .pk-formula-stage {
+    padding-inline: 14px;
+  }
+
+  .pk-formula[data-annotated] .pk-formula-stage math {
+    font-size: 1.2em;
+  }
+
+  .pk-formula-part {
+    column-gap: 12px;
+    padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pk-formula math [data-part],
+  .pk-formula-part,
+  .pk-formula-copy {
+    transition: none;
+  }
+}

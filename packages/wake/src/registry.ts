@@ -1,11 +1,14 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { getErrorCode, isProcessAlive } from "./process.ts";
 import { RegisteredAgentSchema } from "./types.ts";
 import type { AgentIdentity, RegisteredAgent } from "./types.ts";
 
+const execFileAsync = promisify(execFile);
 const AGENT_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
 
 export interface StateDirOptions {
@@ -204,6 +207,62 @@ function resolveRegistrationName(input: {
   return defaultAgentName(input.directory, input.id, taken);
 }
 
+function stripGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(env)) {
+    if (!key.startsWith("GIT_")) {
+      clean[key] = value;
+    }
+  }
+  return clean;
+}
+
+async function detectGitBranch(
+  directory: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | null> {
+  const execOpts = {
+    cwd: directory,
+    env: stripGitEnv(env),
+    timeout: 2000,
+  };
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["rev-parse", "--abbrev-ref", "HEAD"],
+      execOpts,
+    );
+    const branch = stdout.trim();
+    if (branch && branch !== "HEAD") return branch;
+    return null;
+  } catch {
+    try {
+      const { stdout } = await execFileAsync(
+        "git",
+        ["symbolic-ref", "--short", "HEAD"],
+        execOpts,
+      );
+      const unborn = stdout.trim();
+      return unborn || null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
+  if (options.pid !== undefined) return options.pid;
+  if (options.identity.pid !== undefined) return options.identity.pid;
+  const env = options.env ?? process.env;
+  const rawEnvPid = env.PAIR_AGENT_PID?.trim();
+  if (rawEnvPid) {
+    const parsed = Number(rawEnvPid);
+    if (Number.isInteger(parsed) && parsed > 0) return parsed;
+  }
+  if (process.ppid > 0) return process.ppid;
+  return process.pid;
+}
+
 export async function registerAgent(
   options: RegisterAgentOptions,
 ): Promise<RegisteredAgent> {
@@ -221,14 +280,18 @@ export async function registerAgent(
     directory,
     id,
   });
+  const branch =
+    options.branch === undefined
+      ? await detectGitBranch(directory, options.env ?? process.env)
+      : options.branch;
 
   const entry = RegisteredAgentSchema.parse({
     id,
     name: resolvedName,
     cli: options.identity.cli,
     directory,
-    branch: options.branch ?? null,
-    pid: options.pid ?? options.identity.pid ?? process.pid,
+    branch,
+    pid: resolveDefaultAgentPid(options),
     identity: options.identity,
     registeredAt: new Date().toISOString(),
   });

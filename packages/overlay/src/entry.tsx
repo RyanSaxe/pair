@@ -1,0 +1,446 @@
+/**
+ * Browser entrypoint injected by the local server. Mounts the z-index/LTR-isolated
+ * Shadow DOM overlay root with `popover="manual"` top-layer promotion, guarded
+ * `dialog:modal` reparenting + restore on close/unmount, window.__PAIR_OVERLAY_API__
+ * extensible dock bridge, subtle bottom clearance on raw HTML pages, and boots
+ * OverlayApp.
+ */
+import { options as preactOptions } from "preact";
+import { createRoot } from "react-dom/client";
+import type {
+  DockActionConfig,
+  OverlayConfig,
+  SendIntentOption,
+} from "@pair/protocol/overlay-types";
+import type { HighlightColorTokens } from "@pair/protocol/user-theme";
+import { OverlayApp } from "./App.tsx";
+import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import {
+  createDockActionRegistry,
+  installOverlayApi,
+  parseDockActionConfig,
+} from "./dockActions.ts";
+import { ensureHighlightStyles } from "./highlights.ts";
+import dockCss from "./styles/dock.css";
+import inboxCss from "./styles/inbox.css";
+import panelsCss from "./styles/panels.css";
+import richCss from "./styles/rich.css";
+import sheetFooterCss from "./styles/sheet-footer.css";
+import sheetCss from "./styles/sheet.css";
+import stageCss from "./styles/stage.css";
+import tokensCss from "./styles/tokens.css";
+import { createHttpTransport } from "./transport.ts";
+
+// Flush passive effects right after commit instead of waiting a full rAF+timer
+// frame, matching React 19 interactive listener/focus timing.
+preactOptions.requestAnimationFrame = (cb): void => {
+  queueMicrotask(cb);
+};
+
+function stringProp(obj: Record<string, unknown>, key: string): string | null {
+  const value = obj[key];
+  return typeof value === "string" ? value : null;
+}
+
+function parseHighlightColors(raw: unknown): HighlightColorTokens | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec: Record<string, unknown> = { ...raw };
+  const out: HighlightColorTokens = {};
+  const la = stringProp(rec, "lightAccent");
+  const da = stringProp(rec, "darkAccent");
+  const ln = stringProp(rec, "lightNote");
+  const dn = stringProp(rec, "darkNote");
+  if (la) out.lightAccent = la;
+  if (da) out.darkAccent = da;
+  if (ln) out.lightNote = ln;
+  if (dn) out.darkNote = dn;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseStringArray(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw.filter(
+    (item): item is string => typeof item === "string" && item.length > 0,
+  );
+  return list.length > 0 ? list : undefined;
+}
+
+function parseDockActions(raw: unknown): DockActionConfig[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .map(parseDockActionConfig)
+    .filter((item): item is DockActionConfig => item !== null);
+  return list.length > 0 ? list : undefined;
+}
+
+function parseSendIntentOption(raw: unknown): SendIntentOption | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const rec: Record<string, unknown> = { ...raw };
+  const id = stringProp(rec, "id");
+  const label = stringProp(rec, "label");
+  if (!id || !label) return null;
+  return {
+    id,
+    label,
+    description: stringProp(rec, "description") ?? "",
+    isDefault: rec.isDefault === true,
+  };
+}
+
+function parseSendIntents(raw: unknown): SendIntentOption[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw
+    .map(parseSendIntentOption)
+    .filter((item): item is SendIntentOption => item !== null);
+  return list.length > 0 ? list : undefined;
+}
+
+function parseLiveness(
+  raw: unknown,
+): "live" | "offline" | "archived" | undefined {
+  if (raw === "live" || raw === "offline" || raw === "archived") return raw;
+  return undefined;
+}
+
+function parseJsonRecord(raw: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return null;
+    }
+    return { ...parsed };
+  } catch {
+    return null;
+  }
+}
+
+function optionalStringProp(
+  obj: Record<string, unknown>,
+  key: string,
+): string | undefined {
+  return stringProp(obj, key) ?? undefined;
+}
+
+function parseOverlayConfig(raw: string): OverlayConfig | null {
+  const record = parseJsonRecord(raw);
+  if (!record) return null;
+  const artifactId = stringProp(record, "artifactId");
+  const apiBase = stringProp(record, "apiBase");
+  if (!artifactId || !apiBase) return null;
+  return {
+    artifactId,
+    apiBase,
+    title: stringProp(record, "title") ?? "",
+    revision: typeof record.revision === "number" ? record.revision : 1,
+    hasPrevious: record.hasPrevious === true,
+    themeCss: optionalStringProp(record, "themeCss"),
+    highlightColors: parseHighlightColors(record.highlightColors),
+    proxyOrigin: optionalStringProp(record, "proxyOrigin"),
+    ignoreSelectors: parseStringArray(record.ignoreSelectors),
+    dockActions: parseDockActions(record.dockActions),
+    sendIntents: parseSendIntents(record.sendIntents),
+    liveness: parseLiveness(record.liveness),
+    handoffPrompt: optionalStringProp(record, "handoffPrompt"),
+    namespace: optionalStringProp(record, "namespace"),
+    hubBase: optionalStringProp(record, "hubBase"),
+  };
+}
+
+const ISOLATED_SHADOW_EVENTS = [
+  "keydown",
+  "keyup",
+  "keypress",
+  "mousedown",
+  "pointerdown",
+  "click",
+] as const;
+
+function isolateShadowEvents(shadow: ShadowRoot): void {
+  for (const type of ISOLATED_SHADOW_EVENTS) {
+    shadow.addEventListener(type, (event) => {
+      event.stopPropagation();
+    });
+  }
+}
+
+const FALLBACK_HOST_STYLE =
+  "all: initial !important; position: absolute !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important; pointer-events: none !important;";
+
+const TOP_LAYER_HOST_STYLE =
+  "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; border: none !important; padding: 0 !important; margin: 0 !important; background: transparent !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important;";
+
+function showHostPopover(host: HTMLElement): boolean {
+  if (typeof host.showPopover !== "function") return false;
+  try {
+    if (host.matches(":popover-open")) host.hidePopover();
+    host.showPopover();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isModalDialog(dialog: HTMLDialogElement): boolean {
+  try {
+    if (dialog.matches(":modal")) return true;
+  } catch {
+    // Fallback to open attribute when :modal is unsupported
+  }
+  return dialog.open;
+}
+
+function findTopmostModalDialog(host: HTMLElement): HTMLDialogElement | null {
+  const dialogs = document.querySelectorAll("dialog[open]");
+  let topmost: HTMLDialogElement | null = null;
+  for (const node of dialogs) {
+    if (!(node instanceof HTMLDialogElement)) continue;
+    if (host.contains(node)) continue;
+    if (isModalDialog(node)) topmost = node;
+  }
+  return topmost;
+}
+
+function hasDialogInNode(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.tagName === "DIALOG") return true;
+  return node.querySelector("dialog") !== null;
+}
+
+function hasRelevantDialogMutation(
+  records: readonly MutationRecord[],
+  host: HTMLElement,
+): boolean {
+  if (!host.isConnected) return true;
+  for (const rec of records) {
+    if (host.contains(rec.target)) continue;
+    if (
+      rec.type === "attributes" &&
+      rec.target instanceof Element &&
+      rec.target.tagName === "DIALOG"
+    ) {
+      return true;
+    }
+    if (
+      rec.type === "childList" &&
+      (Array.from(rec.addedNodes).some(hasDialogInNode) ||
+        Array.from(rec.removedNodes).some(hasDialogInNode))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function promoteOverlayHost(host: HTMLElement): void {
+  const syncScrollVars = (): void => {
+    host.style.setProperty("--pair-scroll-x", `${-window.scrollX}px`);
+    host.style.setProperty("--pair-scroll-y", `${-window.scrollY}px`);
+  };
+  const applyTopLayer = (): void => {
+    if (typeof host.showPopover !== "function") {
+      host.style.cssText = FALLBACK_HOST_STYLE;
+      return;
+    }
+    host.setAttribute("popover", "manual");
+    host.style.cssText = TOP_LAYER_HOST_STYLE;
+    if (showHostPopover(host)) {
+      syncScrollVars();
+      return;
+    }
+    host.removeAttribute("popover");
+    host.style.cssText = FALLBACK_HOST_STYLE;
+  };
+
+  let reparenting = false;
+  let activeDialog: HTMLDialogElement | null = null;
+
+  const detachDialogListeners = (): void => {
+    if (!activeDialog) return;
+    activeDialog.removeEventListener("close", syncReparent);
+    activeDialog.removeEventListener("cancel", syncReparent);
+    activeDialog = null;
+  };
+
+  const moveHostTo = (parent: Element): void => {
+    if (host.parentElement === parent && host.isConnected) {
+      applyTopLayer();
+      return;
+    }
+    reparenting = true;
+    try {
+      parent.append(host);
+      applyTopLayer();
+    } finally {
+      reparenting = false;
+    }
+  };
+
+  function syncReparent(): void {
+    if (reparenting) return;
+    const modal = findTopmostModalDialog(host);
+    if (modal) {
+      if (activeDialog !== modal) {
+        detachDialogListeners();
+        activeDialog = modal;
+        modal.addEventListener("close", syncReparent);
+        modal.addEventListener("cancel", syncReparent);
+      }
+      moveHostTo(modal);
+      return;
+    }
+    detachDialogListeners();
+    moveHostTo(document.documentElement);
+  }
+
+  window.addEventListener("scroll", syncScrollVars, { passive: true });
+  window.addEventListener("resize", syncScrollVars, { passive: true });
+  syncReparent();
+
+  const observer = new MutationObserver((records) => {
+    if (reparenting) return;
+    if (hasRelevantDialogMutation(records, host)) syncReparent();
+  });
+  observer.observe(document.documentElement, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["open"],
+  });
+}
+
+function ensureRawHtmlBottomClearance(): void {
+  if (
+    !document.body ||
+    document.getElementById("__pair_clearance_style__") ||
+    document.querySelector(".pk-page")
+  ) {
+    return;
+  }
+  const cs = window.getComputedStyle(document.body);
+  if (cs.overflowY === "hidden" || cs.overflowY === "clip") return;
+  if (Number.parseFloat(cs.paddingBottom) >= 56) return;
+  const style = document.createElement("style");
+  style.id = "__pair_clearance_style__";
+  style.textContent = "body { padding-bottom: 64px; }";
+  (document.head ?? document.documentElement).append(style);
+}
+
+function isPlainPrimaryClick(event: MouseEvent): boolean {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.metaKey &&
+    !event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey
+  );
+}
+
+function rewriteProxyHref(
+  anchor: HTMLAnchorElement,
+  proxyOrigin: string,
+  artifactId: string,
+): string | null {
+  if (anchor.target && anchor.target !== "_self") return null;
+  try {
+    const targetUrl = new URL(anchor.href, window.location.href);
+    if (
+      targetUrl.origin !== proxyOrigin ||
+      targetUrl.origin === window.location.origin
+    ) {
+      return null;
+    }
+    const base = `/a/${encodeURIComponent(artifactId)}`;
+    const path = targetUrl.pathname.startsWith("/")
+      ? targetUrl.pathname
+      : `/${targetUrl.pathname}`;
+    return `${base}${path}${targetUrl.search}${targetUrl.hash}`;
+  } catch {
+    return null;
+  }
+}
+
+function installProxyLinkInterceptor(
+  config: OverlayConfig,
+  hostElement: HTMLElement,
+): void {
+  const { proxyOrigin, artifactId } = config;
+  if (!proxyOrigin) return;
+  document.addEventListener("click", (event) => {
+    if (!isPlainPrimaryClick(event)) return;
+    if (event.composedPath().includes(hostElement)) return;
+    const anchor =
+      event.target instanceof Element ? event.target.closest("a[href]") : null;
+    if (!(anchor instanceof HTMLAnchorElement)) return;
+    const rewritten = rewriteProxyHref(anchor, proxyOrigin, artifactId);
+    if (!rewritten) return;
+    event.preventDefault();
+    window.location.assign(rewritten);
+  });
+}
+
+function mountOverlay(): void {
+  if (document.getElementById(OVERLAY_HOST_ID)) return;
+  const el = document.getElementById("__pair_config__");
+  if (!el?.textContent) return;
+  const config = parseOverlayConfig(el.textContent);
+  if (!config) return;
+
+  ensureRawHtmlBottomClearance();
+
+  const host = document.createElement("div");
+  host.id = OVERLAY_HOST_ID;
+  host.setAttribute("popover", "manual");
+  host.style.cssText = FALLBACK_HOST_STYLE;
+  document.documentElement.append(host);
+  promoteOverlayHost(host);
+  installProxyLinkInterceptor(config, host);
+
+  ensureHighlightStyles(config.highlightColors);
+
+  const shadow = host.attachShadow({ mode: "open" });
+  isolateShadowEvents(shadow);
+  const style = document.createElement("style");
+  const cssBlocks = [
+    tokensCss,
+    dockCss,
+    panelsCss,
+    richCss,
+    sheetCss,
+    inboxCss,
+    sheetFooterCss,
+    stageCss,
+  ];
+  if (config.themeCss) cssBlocks.push(config.themeCss);
+  style.textContent = cssBlocks.join("\n");
+  const container = document.createElement("div");
+  shadow.append(style, container);
+
+  const dockActionRegistry = createDockActionRegistry(config.dockActions);
+  installOverlayApi(dockActionRegistry);
+
+  const transport = createHttpTransport(config);
+  const root = createRoot(container);
+  root.render(
+    <OverlayApp
+      config={config}
+      transport={transport}
+      hostElement={host}
+      dockActionRegistry={dockActionRegistry}
+    />,
+  );
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", mountOverlay, { once: true });
+} else {
+  mountOverlay();
+}

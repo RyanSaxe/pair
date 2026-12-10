@@ -1,31 +1,63 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getPhaseSendIntents } from "@pair/protocol";
-import type { NotificationItem, Thread } from "@pair/protocol";
+import type { NotificationItem, SearchHit } from "@pair/protocol";
+import type { Thread } from "@pair/protocol/overlay-types";
 import {
-  buildOverlayBundle,
-  buildOverlayCss,
-  clampDockPosition,
-  clearOverlayBundleCache,
-  createInitialState,
+  collectNamespaces,
+  countBellUnread,
+  createDockActionRegistry,
   cycleUnreadNotification,
-  getBellUnreadCount,
-  getSendDraftCount,
-  groupThreadsByState,
-  readCommentOnStorage,
-  reduceOverlayState,
-  splitCodeViewSelection,
-  writeCommentOnStorage,
+  groupThreadsByStatus,
+  isIgnoredElement,
+  isOriginRelativeHref,
+  OVERLAY_HOST_ID,
+  parseSnippetHighlights,
+  partitionNotifications,
+  readOverlayDistFile,
+  readOverlayManifest,
+  resolveHubBase,
+  threadPreviewText,
 } from "../src/index.ts";
-import type { SelectionNodeLike } from "../src/index.ts";
+
+interface MockNode {
+  readonly nodeType: number;
+  readonly id?: string;
+  readonly attrs?: ReadonlySet<string>;
+  readonly matchedSelectors?: ReadonlySet<string>;
+  readonly parentElement: MockNode | null;
+  hasAttribute(name: string): boolean;
+  matches(selector: string): boolean;
+}
+
+function makeMockElement(options: {
+  id?: string;
+  attrs?: string[];
+  matchedSelectors?: string[];
+  parentElement?: MockNode | null;
+}): MockNode {
+  const attrSet = new Set(options.attrs ?? []);
+  const selSet = new Set(options.matchedSelectors ?? []);
+  return {
+    nodeType: 1,
+    id: options.id,
+    attrs: attrSet,
+    matchedSelectors: selSet,
+    parentElement: options.parentElement ?? null,
+    hasAttribute: (name: string) => attrSet.has(name),
+    matches: (selector: string) => {
+      if (selector === "[invalid") throw new SyntaxError("Invalid selector");
+      return selSet.has(selector);
+    },
+  };
+}
 
 function makeNotification(
   overrides: Partial<NotificationItem> & { id: string; targetId: string },
 ): NotificationItem {
   return {
     id: overrides.id,
-    providerId: overrides.providerId ?? "pair",
-    namespace: overrides.namespace ?? "pair",
+    providerId: overrides.providerId ?? "hub",
+    namespace: overrides.namespace ?? "default",
     targetId: overrides.targetId,
     title: overrides.title ?? `Title ${overrides.id}`,
     summary: overrides.summary ?? `Summary ${overrides.id}`,
@@ -37,68 +69,125 @@ function makeNotification(
   };
 }
 
-function makeThread(
-  id: string,
-  state: Thread["state"],
-  targetId = "art-1",
-): Thread {
+function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
   return {
     id,
-    targetId,
-    revision: 1,
-    anchor: { type: "text", quote: `Anchor for ${id}` },
-    state,
-    messages: [
+    anchor: overrides.anchor ?? { kind: "page" },
+    messages: overrides.messages ?? [
       {
         id: `msg-${id}`,
         author: "reviewer",
-        text: `Message for ${id}`,
+        markdown: `Question for ${id}`,
+        attachments: [],
         createdAt: "2026-12-09T20:00:00.000Z",
       },
     ],
-    createdAt: "2026-12-09T20:00:00.000Z",
-    updatedAt: "2026-12-09T20:00:00.000Z",
+    includeInReview: overrides.includeInReview ?? true,
+    resolved: overrides.resolved ?? false,
+    unread: overrides.unread ?? false,
+    acknowledgedAt: overrides.acknowledgedAt,
+    acknowledgedMessageId: overrides.acknowledgedMessageId,
+    agreedAt: overrides.agreedAt,
+    agreedMessageId: overrides.agreedMessageId,
+    createdAt: overrides.createdAt ?? "2026-12-09T20:00:00.000Z",
+    updatedAt: overrides.updatedAt ?? "2026-12-09T20:00:00.000Z",
   };
 }
 
-void test("buildOverlayBundle compiles cleanly with esbuild into a browser IIFE bundle", async () => {
-  clearOverlayBundleCache();
-  const bundle = await buildOverlayBundle();
-  assert.ok(bundle.length > 2000, "Expected substantial compiled bundle");
-  assert.match(bundle, /\(\(\) => \{|^\s*!\s*function|\(\s*function/);
-  assert.match(bundle, /__pair_overlay_host__/);
-  assert.match(bundle, /pair-jump-pulse/);
+function makeSearchHit(id: string, namespace: string): SearchHit {
+  return {
+    document: {
+      id,
+      providerId: "hub",
+      namespace,
+      targetId: id,
+      title: `Doc ${id}`,
+      body: "Body text",
+      href: `/a/${id}`,
+      tier: "live",
+      tags: [],
+      updatedAt: "2026-12-09T20:00:00.000Z",
+    },
+    snippet: "Context [matched] text",
+    score: 100,
+  };
+}
 
-  const cached = await buildOverlayBundle();
-  assert.equal(cached, bundle, "Expected in-memory memoized bundle");
+void test("isIgnoredElement detects data-pair-ignore, overlay host, custom ignoreSelectors, and text node ancestors", () => {
+  assert.equal(isIgnoredElement(null), false);
+
+  const ignoredParent = makeMockElement({ attrs: ["data-pair-ignore"] });
+  const childInsideIgnored = makeMockElement({ parentElement: ignoredParent });
+  const textInsideIgnored = {
+    nodeType: 3,
+    parentElement: childInsideIgnored,
+  };
+  assert.equal(isIgnoredElement(ignoredParent), true);
+  assert.equal(isIgnoredElement(childInsideIgnored), true);
+  assert.equal(isIgnoredElement(textInsideIgnored), true);
+
+  const hostNode = makeMockElement({ id: OVERLAY_HOST_ID });
+  const insideHost = makeMockElement({ parentElement: hostNode });
+  assert.equal(isIgnoredElement(insideHost), true);
+
+  const customChrome = makeMockElement({ matchedSelectors: [".host-nav"] });
+  const childInChrome = makeMockElement({ parentElement: customChrome });
+  assert.equal(isIgnoredElement(childInChrome), false);
+  assert.equal(
+    isIgnoredElement(childInChrome, ["[invalid", ".host-nav"]),
+    true,
+  );
+
+  const normal = makeMockElement({ matchedSelectors: [".article-body"] });
+  assert.equal(isIgnoredElement(normal, [".host-nav"]), false);
 });
 
-void test("draft count stays exclusively on Send and never on Bell unread count", () => {
-  let state = createInitialState({ targetId: "target-a" });
-  assert.equal(getSendDraftCount(state), 0);
-  assert.equal(getBellUnreadCount(state), 0);
+void test("readOverlayDistFile rejects path traversal and reads built overlay bundle and manifest", () => {
+  assert.equal(readOverlayDistFile(""), null);
+  assert.equal(readOverlayDistFile("../package.json"), null);
+  assert.equal(readOverlayDistFile("nonexistent-file.js"), null);
 
-  state = reduceOverlayState(state, {
-    type: "add-draft",
-    draft: { id: "d-1", kind: "note", text: "Fix spacing" },
-  });
-  state = reduceOverlayState(state, {
-    type: "add-draft",
-    draft: { id: "d-2", kind: "drawing", text: "Highlighted box" },
-  });
+  const bundle = readOverlayDistFile("overlay.js");
+  assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
+  const manifest = readOverlayManifest();
+  assert.equal(typeof manifest["overlay.js"], "string");
+});
 
-  assert.equal(getSendDraftCount(state), 2);
-  assert.equal(getBellUnreadCount(state), 0);
+void test("partitionNotifications and countBellUnread split Here/Elsewhere and respect Focus mute", () => {
+  const items: NotificationItem[] = [
+    makeNotification({ id: "n-1", targetId: "target-a", unread: true }),
+    makeNotification({ id: "n-2", targetId: "target-a", unread: false }),
+    makeNotification({ id: "n-3", targetId: "target-b", unread: true }),
+  ];
 
-  state = reduceOverlayState(state, {
-    type: "set-notifications",
-    notifications: [
-      makeNotification({ id: "n-1", targetId: "target-a", unread: true }),
-      makeNotification({ id: "n-2", targetId: "target-a", unread: false }),
-    ],
-  });
-  assert.equal(getSendDraftCount(state), 2);
-  assert.equal(getBellUnreadCount(state), 1);
+  const split = partitionNotifications(items, "target-a");
+  assert.equal(split.here.length, 2);
+  assert.equal(split.elsewhere.length, 1);
+
+  assert.equal(
+    countBellUnread({
+      notifications: items,
+      currentTargetId: "target-a",
+      focusMute: false,
+    }),
+    2,
+  );
+  assert.equal(
+    countBellUnread({
+      notifications: items,
+      currentTargetId: "target-a",
+      focusMute: true,
+    }),
+    1,
+  );
+  assert.equal(
+    countBellUnread({
+      notifications: [],
+      unreadThreadIds: new Set(["t-1", "t-2"]),
+      currentTargetId: "target-a",
+    }),
+    2,
+  );
 });
 
 void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mute filtering", () => {
@@ -109,150 +198,182 @@ void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mut
     makeNotification({ id: "n-here-2", targetId: "here", unread: true }),
   ];
 
-  const first = cycleUnreadNotification(notifications, null, "next");
-  assert.equal(first?.id, "n-here-1");
-
-  const second = cycleUnreadNotification(notifications, "n-here-1", "next");
-  assert.equal(second?.id, "n-else-1");
-
-  const third = cycleUnreadNotification(notifications, "n-else-1", "next");
-  assert.equal(third?.id, "n-here-2");
-
-  const wrappedNext = cycleUnreadNotification(
-    notifications,
-    "n-here-2",
-    "next",
-  );
-  assert.equal(wrappedNext?.id, "n-here-1");
-
-  const wrappedPrev = cycleUnreadNotification(
-    notifications,
+  assert.equal(
+    cycleUnreadNotification(notifications, null, "next")?.id,
     "n-here-1",
-    "prev",
   );
-  assert.equal(wrappedPrev?.id, "n-here-2");
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-here-1", "next")?.id,
+    "n-else-1",
+  );
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-else-1", "next")?.id,
+    "n-here-2",
+  );
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-here-2", "next")?.id,
+    "n-here-1",
+  );
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-here-1", "prev")?.id,
+    "n-here-2",
+  );
+  assert.equal(
+    cycleUnreadNotification(notifications, null, "prev")?.id,
+    "n-here-2",
+  );
 
-  const fromNullPrev = cycleUnreadNotification(notifications, null, "prev");
-  assert.equal(fromNullPrev?.id, "n-here-2");
-
-  const focusNext = cycleUnreadNotification(notifications, "n-here-1", {
-    direction: "next",
-    currentTargetId: "here",
-    focusMute: true,
-  });
-  assert.equal(focusNext?.id, "n-here-2");
-
-  const focusWrap = cycleUnreadNotification(notifications, "n-here-2", {
-    direction: "next",
-    currentTargetId: "here",
-    focusMute: true,
-  });
-  assert.equal(focusWrap?.id, "n-here-1");
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-here-1", {
+      direction: "next",
+      currentTargetId: "here",
+      focusMute: true,
+    })?.id,
+    "n-here-2",
+  );
+  assert.equal(
+    cycleUnreadNotification(notifications, "n-here-2", {
+      direction: "next",
+      currentTargetId: "here",
+      focusMute: true,
+    })?.id,
+    "n-here-1",
+  );
 });
 
-void test("getPhaseSendIntents and phase transitions switch defaults across iterate, plan, and build", () => {
-  let state = createInitialState({ phase: "iterate" });
-  assert.equal(state.selectedIntent, "keep-iterating");
-  assert.equal(getPhaseSendIntents("iterate").length, 3);
-
-  state = reduceOverlayState(state, { type: "set-phase", phase: "plan" });
-  assert.equal(state.selectedIntent, "update-plan");
-  assert.equal(getPhaseSendIntents("plan").length, 3);
-
-  state = reduceOverlayState(state, { type: "set-phase", phase: "build" });
-  assert.equal(state.selectedIntent, "keep-building");
-  assert.equal(getPhaseSendIntents("build").length, 3);
-});
-
-void test("clampDockPosition constrains dock drag offsets to viewport bounds", () => {
-  const clampedDesktop = clampDockPosition({
-    position: { x: 2000, y: -2000 },
-    viewport: { width: 1280, height: 800 },
-  });
-  assert.ok(clampedDesktop.x <= (1280 - 275) / 2);
-  assert.ok(clampedDesktop.y >= -(800 - 42 - 28));
-  assert.ok(clampedDesktop.y <= 0);
-
-  const clampedBelow = clampDockPosition({
-    position: { x: -2000, y: 120 },
-    viewport: { width: 375, height: 667 },
-  });
-  assert.equal(clampedBelow.y, 0);
-  assert.ok(clampedBelow.x >= -((375 - 283) / 2));
-});
-
-void test("commentOn storage persistence and pending drawing preservation across composer close", () => {
-  const store = new Map<string, string>();
-  const fakeStorage = {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      store.set(key, value);
-    },
-  };
-  assert.equal(readCommentOnStorage(fakeStorage), true);
-  writeCommentOnStorage(fakeStorage, false);
-  assert.equal(readCommentOnStorage(fakeStorage), false);
-
-  let state = createInitialState();
-  state = reduceOverlayState(state, {
-    type: "set-pending-drawing",
-    drawing: { dataUrl: "data:image/png;base64,AAA", width: 300, height: 200 },
-  });
-  state = reduceOverlayState(state, { type: "open-composer", mode: "note" });
-  state = reduceOverlayState(state, { type: "set-modal", modal: "none" });
-  assert.equal(state.pendingDrawing?.dataUrl, "data:image/png;base64,AAA");
-});
-
-void test("groupThreadsByState partitions threads into unread, replying, waiting, and resolved", () => {
-  const groups = groupThreadsByState([
-    makeThread("t-1", "unread"),
-    makeThread("t-2", "replying"),
-    makeThread("t-3", "waiting"),
-    makeThread("t-4", "resolved"),
-    makeThread("t-5", "unread"),
-  ]);
-  assert.equal(groups.unread.length, 2);
-  assert.equal(groups.replying.length, 1);
-  assert.equal(groups.waiting.length, 1);
-  assert.equal(groups.resolved.length, 1);
-});
-
-void test("buildOverlayCss includes Catppuccin tokens, prefers-reduced-motion, and jump pulse animation", () => {
-  const css = buildOverlayCss();
-  assert.match(css, /--page:\s*#eff1f5;/);
-  assert.match(css, /--accent:\s*#1e66f5;/);
-  assert.match(css, /--page:\s*#1a1a27;/);
-  assert.match(css, /--accent:\s*#89b4fa;/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
-  assert.match(css, /@keyframes pair-jump-pulse/);
-  assert.match(css, /width:\s*275px;/);
-  assert.match(css, /width:\s*283px;/);
-});
-
-void test("splitCodeViewSelection excludes .pk-code-ln and .pk-code-sign gutter nodes", () => {
-  const selectionTree: SelectionNodeLike = {
-    childNodes: [
+void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and Resolved and formats attachment previews cleanly", () => {
+  const unreadThread = makeThread("t-unread", {
+    unread: true,
+    messages: [
       {
-        className: "pk-code-line",
-        childNodes: [
-          { className: "pk-code-ln", textContent: "41" },
-          { className: "pk-code-sign", textContent: "-" },
-          { className: "pk-code-src", textContent: "const oldVal = 1;" },
-        ],
+        id: "m1",
+        author: "reviewer",
+        markdown: "Can you check this?",
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
       },
       {
-        className: "pk-code-line",
-        childNodes: [
-          { className: "pk-code-ln", textContent: "42" },
-          { className: "pk-code-sign", textContent: "+" },
-          { className: "pk-code-src", textContent: "const newVal = 2;" },
-        ],
+        id: "m2",
+        author: "agent",
+        markdown: "Checked and fixed.",
+        attachments: [],
+        createdAt: "2026-12-09T20:01:00.000Z",
       },
     ],
-  };
+  });
+  const replyingThread = makeThread("t-replying", {
+    acknowledgedMessageId: "msg-t-replying",
+  });
+  const waitingThread = makeThread("t-waiting", {
+    messages: [
+      {
+        id: "m-att",
+        author: "reviewer",
+        markdown: "",
+        attachments: [
+          {
+            id: "att-1",
+            kind: "file",
+            mimeType: "application/pdf",
+            fileName: "spec.pdf",
+            filePath: "/api/uploads/t/att-1",
+            width: 0,
+            height: 0,
+          },
+        ],
+        createdAt: "2026-12-09T20:00:00.000Z",
+      },
+    ],
+  });
+  const resolvedThread = makeThread("t-resolved", { resolved: true });
+  const agreedThread = makeThread("t-agreed", {
+    agreedAt: "2026-12-09T20:05:00.000Z",
+    agreedMessageId: "m-ok",
+  });
 
-  const result = splitCodeViewSelection(selectionTree);
-  assert.deepEqual(result.lines, ["const oldVal = 1;", "const newVal = 2;"]);
-  assert.equal(result.text, "const oldVal = 1;\nconst newVal = 2;");
-  assert.doesNotMatch(result.text, /41|42|\+|-/);
+  const groups = groupThreadsByStatus(
+    [unreadThread, replyingThread, waitingThread, resolvedThread, agreedThread],
+    new Set(["t-unread"]),
+  );
+  assert.deepEqual(
+    groups.unread.map((t) => t.id),
+    ["t-unread"],
+  );
+  assert.deepEqual(
+    groups.replying.map((t) => t.id),
+    ["t-replying"],
+  );
+  assert.deepEqual(
+    groups.waiting.map((t) => t.id),
+    ["t-waiting"],
+  );
+  assert.equal(groups.resolved.length, 2);
+
+  const preview = threadPreviewText(waitingThread, "Fallback");
+  assert.equal(preview, "spec.pdf");
+  assert.doesNotMatch(preview, /\(attachment\)/i);
+});
+
+void test("parseSnippetHighlights strips FTS brackets into highlight segments and collectNamespaces keeps active filter visible", () => {
+  const segments = parseSnippetHighlights(
+    "Found [OAuth] token in [PKCE] flow...",
+  );
+  assert.deepEqual(segments, [
+    { text: "Found ", match: false },
+    { text: "OAuth", match: true },
+    { text: " token in ", match: false },
+    { text: "PKCE", match: true },
+    { text: " flow...", match: false },
+  ]);
+  for (const seg of segments) {
+    assert.doesNotMatch(seg.text, /[[\]]/);
+  }
+
+  const namespaces = collectNamespaces({
+    hits: [makeSearchHit("d1", "docs")],
+    activeNamespace: "empty-ns",
+    knownNamespaces: ["alpha"],
+  });
+  assert.deepEqual(namespaces, ["alpha", "docs", "empty-ns"]);
+});
+
+void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref behave cleanly", () => {
+  const registry = createDockActionRegistry([
+    { id: "nav", label: "Navigation", icon: "sidebar", position: "start" },
+  ]);
+  let notifyCount = 0;
+  const unsub = registry.subscribe(() => {
+    notifyCount += 1;
+  });
+  registry.setDockActionActive("nav", true);
+  assert.equal(registry.getActions()[0]?.active, true);
+  assert.equal(notifyCount, 1);
+
+  let clickedId = "";
+  registry.registerDockAction(
+    { id: "extra", label: "Layers", icon: "layers", position: "end" },
+    (id) => {
+      clickedId = id;
+    },
+  );
+  const extra = registry.getActions().find((a) => a.id === "extra");
+  assert.ok(extra);
+  registry.triggerAction(extra);
+  assert.equal(clickedId, "extra");
+  unsub();
+
+  assert.equal(
+    resolveHubBase({
+      apiBase: "/api/artifacts/a1",
+      hubBase: "http://127.0.0.1:4747/",
+    }),
+    "http://127.0.0.1:4747",
+  );
+  assert.equal(
+    resolveHubBase({ apiBase: "http://127.0.0.1:4880/api/artifacts/a1" }),
+    "http://127.0.0.1:4880",
+  );
+  assert.equal(isOriginRelativeHref("/a/123#t1"), true);
+  assert.equal(isOriginRelativeHref("//evil.example/x"), false);
+  assert.equal(isOriginRelativeHref("https://evil.example/x"), false);
 });

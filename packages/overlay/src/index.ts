@@ -1,13 +1,58 @@
-/**
- * @pair/overlay: Floating Shadow DOM annotation dock, Bell inbox, and screenshot stage.
- */
-export const PACKAGE_NAME = "@pair/overlay";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-export * from "./state.ts";
-export * from "./anchors.ts";
-export * from "./styles.ts";
-export * from "./top-layer.ts";
-export * from "./transport.ts";
-export * from "./stage.ts";
-export * from "./mount.ts";
-export * from "./bundle.ts";
+export { isIgnoredElement, OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+export {
+  createDockActionRegistry,
+  parseDockActionConfig,
+  type DockActionRegistry,
+  type PairOverlayApi,
+} from "./dockActions.ts";
+export {
+  countBellUnread,
+  cycleUnreadNotification,
+  groupThreadsByStatus,
+  isOriginRelativeHref,
+  parseNotificationListPayload,
+  partitionNotifications,
+  resolveHubBase,
+  threadPreviewText,
+  type CycleNotificationOptions,
+  type GroupedThreads,
+  type PartitionedNotifications,
+} from "./state/notifications.ts";
+export {
+  collectNamespaces,
+  parseSearchHitsPayload,
+  parseSnippetHighlights,
+  type SnippetSegment,
+} from "./state/search.ts";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const OVERLAY_DIST_DIR = path.resolve(HERE, "..", "dist");
+
+export function readOverlayDistFile(relPath: string): Buffer | null {
+  const normalized = path.posix.normalize(`/${relPath}`).slice(1);
+  if (normalized.length === 0 || normalized.includes("..")) return null;
+  const full = path.join(OVERLAY_DIST_DIR, normalized);
+  if (!full.startsWith(OVERLAY_DIST_DIR)) return null;
+  if (!existsSync(full)) return null;
+  return readFileSync(full);
+}
+
+export function readOverlayManifest(): Record<string, string> {
+  const raw = readOverlayDistFile("manifest.json");
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw.toString("utf8"));
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") out[k] = v;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}

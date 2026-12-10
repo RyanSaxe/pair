@@ -1,55 +1,52 @@
 /**
- * @pair/ui: Opt-in React component library for interactive artifacts.
+ * Public entrypoint for @/ui and @pair-mcp/sdk inside TSX artifacts.
  */
-export const PACKAGE_NAME = "@pair/ui";
-
-export { UI_BASE_CSS, buildUiThemeCss } from "./theme.ts";
+export { CodeView, type CodeViewProps } from "./components/CodeView.tsx";
 export {
-  AgreedCard,
-  ComparisonCard,
-  DecisionCard,
-  LiveProgressCard,
+  Formula,
+  type FormulaPart,
+  type FormulaProps,
+  type FormulaTone,
+} from "./components/Formula.tsx";
+export {
+  Badge,
+  Button,
+  Callout,
+  Card,
+  Metric,
+  MetricGrid,
   Page,
-  ProposalCard,
-  QuestionCard,
-  ScopeChecklistCard,
-  WorkCard,
-  formatElapsedSeconds,
-} from "./components/Cards.ts";
-export type {
-  AgreedCardProps,
-  AgreedItem,
-  AgreedTask,
-  ComparisonCardProps,
-  ComparisonColumn,
-  ComparisonRow,
-  DecisionCardProps,
-  DecisionOption,
-  LiveProgressCardProps,
-  LiveProgressRow,
-  LiveProgressStatus,
-  PageProps,
-  ProposalCardProps,
-  ProposalState,
-  QuestionCardProps,
-  ScopeChecklistCardProps,
-  ScopeChecklistItem,
-  WorkCardProps,
-  WorkStep,
-  WorkStepStatus,
-} from "./components/Cards.ts";
-export { Formula, renderFormulaToMathMl } from "./components/Formula.ts";
-export type { FormulaProps } from "./components/Formula.ts";
+  Section,
+  Tabs,
+  type TabSpec,
+} from "./components/Primitives.tsx";
 export {
-  CodeView,
-  computeUnifiedDiff,
-  highlightCodeHtml,
-} from "./components/CodeView.ts";
-export type {
-  CodeViewProps,
-  DiffLine,
-  DiffLineKind,
-  HighlightCodeOptions,
-} from "./components/CodeView.ts";
-export { renderUiHtml } from "./render.ts";
-export type { RenderUiHtmlOptions } from "./render.ts";
+  Checklist,
+  Decision,
+  Sources,
+  Steps,
+  type ChecklistItem,
+  type ChecklistProps,
+  type DecisionOption,
+  type DecisionProps,
+  type SourceItem,
+  type SourcesProps,
+  type StepItem,
+  type StepsProps,
+} from "./components/ReviewBlocks.tsx";
+export {
+  Chart,
+  Diagram,
+  Plot,
+  type ChartProps,
+  type DiagramProps,
+  type PlotProps,
+} from "./components/Visuals.tsx";
+export {
+  annotateElement,
+  useArtifactData,
+  useFeedbackState,
+  useInputMeta,
+  usePageTheme,
+} from "./hooks/useArtifactBridge.ts";
+export type { InputDescriptor } from "@pair/protocol/overlay-types";

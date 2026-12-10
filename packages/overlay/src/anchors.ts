@@ -1,360 +1,741 @@
-import type { Anchor } from "@pair/protocol";
+/**
+ * W3C TextQuoteSelector capture (with MathML LaTeX and multi-cell table
+ * quoting), cached resolution with subtree-pruned text indexing, cache
+ * invalidation, DOM visibility + overflow-clipped ancestor geometry lookup
+ * (clipRectToAncestors / resolveAnchorGeometry), and human-readable anchor
+ * label formatting without mutating the artifact DOM.
+ */
+import type { Anchor } from "@pair/protocol/overlay-types";
+import { isElementVisible } from "./sticky.ts";
 
-export const CODE_GUTTER_CLASSES = ["pk-code-ln", "pk-code-sign"] as const;
-export const CODE_GUTTER_SELECTOR = ".pk-code-ln, .pk-code-sign";
-export const OVERLAY_HOST_SELECTOR = "#__pair_overlay_host__";
+const CONTEXT_LEN = 32;
 
-const BLOCK_LINE_CLASSES = ["pk-code-line", "line"];
-const BLOCK_TAGS = new Set(["DIV", "P", "LI", "TR", "PRE", "CODE-LINE"]);
-
-export interface SelectionNodeLike {
-  readonly nodeType?: number;
-  readonly tagName?: string;
-  readonly textContent?: string | null;
-  readonly className?: string;
-  readonly classList?: { readonly contains: (token: string) => boolean };
-  readonly childNodes?: ArrayLike<SelectionNodeLike>;
-}
-
-export interface CodeSelectionResult {
-  readonly text: string;
-  readonly lines: readonly string[];
-}
-
-export interface TextAnchorOptions {
-  readonly range: Range;
-  readonly root?: Document | Element;
-  readonly route?: string;
-  readonly pageId?: string;
-}
-
-export interface ElementAnchorOptions {
-  readonly element: Element;
-  readonly route?: string;
-  readonly pageId?: string;
-}
-
-export interface RegionAnchorOptions {
-  readonly rect: {
-    readonly x: number;
-    readonly y: number;
-    readonly width: number;
-    readonly height: number;
-  };
-  readonly route?: string;
-  readonly pageId?: string;
-}
-
-function hasClass(node: SelectionNodeLike, token: string): boolean {
-  if (node.classList && typeof node.classList.contains === "function") {
-    return node.classList.contains(token);
-  }
-  if (typeof node.className === "string") {
-    return node.className.split(/\s+/).includes(token);
-  }
-  return false;
-}
-
-export function isCodeGutterNode(node: SelectionNodeLike | null): boolean {
-  if (!node) return false;
-  for (const gutterClass of CODE_GUTTER_CLASSES) {
-    if (hasClass(node, gutterClass)) return true;
-  }
-  return false;
-}
-
-function isLineContainer(node: SelectionNodeLike): boolean {
-  for (const cls of BLOCK_LINE_CLASSES) {
-    if (hasClass(node, cls)) return true;
-  }
-  if (typeof node.tagName === "string") {
-    return BLOCK_TAGS.has(node.tagName.toUpperCase());
-  }
-  return false;
-}
-
-function isBrNode(node: SelectionNodeLike): boolean {
-  return (
-    typeof node.tagName === "string" && node.tagName.toUpperCase() === "BR"
-  );
-}
-
-function collectNodeText(node: SelectionNodeLike, buffer: string[]): void {
-  if (isCodeGutterNode(node)) return;
-  if (isBrNode(node)) {
-    buffer.push("\n");
-    return;
-  }
-  const children = node.childNodes;
-  if (!children || children.length === 0) {
-    const raw = node.textContent;
-    if (raw) buffer.push(raw);
-    return;
-  }
-  const isBlock = isLineContainer(node);
-  const startLen = buffer.length;
-  for (let i = 0; i < children.length; i += 1) {
-    const child = children[i];
-    if (child) collectNodeText(child, buffer);
-  }
-  if (isBlock && buffer.length > startLen) {
-    buffer.push("\n");
-  }
-}
-
-function isRangeObject(value: unknown): value is Range {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "cloneContents" in value &&
-    typeof value.cloneContents === "function" &&
-    "commonAncestorContainer" in value
-  );
-}
-
-function isInsideGutterElement(node: Node | null): boolean {
-  let cursor: Node | null = node;
-  while (cursor) {
-    if (
-      typeof Element !== "undefined" &&
-      cursor instanceof Element &&
-      cursor.matches(CODE_GUTTER_SELECTOR)
-    ) {
-      return true;
-    }
-    cursor = cursor.parentNode;
-  }
-  return false;
-}
-
-function normalizeSelectedLines(rawText: string): CodeSelectionResult {
-  const normalized = rawText.replace(/\r\n/g, "\n").replace(/\n+$/, "");
-  if (normalized.length === 0) {
-    return { text: "", lines: [] };
-  }
-  const lines = normalized.split("\n");
-  return { text: lines.join("\n"), lines };
-}
-
-function isSelectionNodeArray(
-  value: SelectionNodeLike | readonly SelectionNodeLike[],
-): value is readonly SelectionNodeLike[] {
-  return Array.isArray(value);
-}
-
-export function splitCodeViewSelection(
-  input: Range | SelectionNodeLike | readonly SelectionNodeLike[],
-): CodeSelectionResult {
-  const buffer: string[] = [];
-  if (isRangeObject(input)) {
-    if (isInsideGutterElement(input.commonAncestorContainer)) {
-      return { text: "", lines: [] };
-    }
-    const fragment = input.cloneContents();
-    collectNodeText(fragment, buffer);
-    return normalizeSelectedLines(buffer.join(""));
-  }
-  if (isSelectionNodeArray(input)) {
-    for (const item of input) {
-      collectNodeText(item, buffer);
-    }
-    return normalizeSelectedLines(buffer.join(""));
-  }
-  collectNodeText(input, buffer);
-  return normalizeSelectedLines(buffer.join(""));
-}
+export type TextAnchor = Extract<Anchor, { kind: "text" }>;
 
 function escapeCssIdent(value: string): string {
-  return value.replace(/[^a-zA-Z0-9_-]/g, (ch) => `\\${ch}`);
+  if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+    return CSS.escape(value);
+  }
+  return value.replaceAll(/([^\w-])/g, "\\$1");
 }
 
-function buildSegmentForElement(element: Element): string {
-  const tag = element.tagName.toLowerCase();
-  const anchorAttr = element.getAttribute("data-pair-anchor");
-  if (anchorAttr) {
-    return `${tag}[data-pair-anchor="${anchorAttr.replace(/"/g, '\\"')}"]`;
-  }
-  if (element.id) {
-    return `#${escapeCssIdent(element.id)}`;
-  }
-  const parent = element.parentElement;
-  if (!parent) return tag;
-  let index = 1;
-  let sibling = element.previousElementSibling;
-  while (sibling) {
-    if (sibling.tagName === element.tagName) index += 1;
-    sibling = sibling.previousElementSibling;
-  }
-  return `${tag}:nth-of-type(${index})`;
+function segmentForElement(el: Element, parent: Element): string {
+  const tag = el.tagName.toLowerCase();
+  const siblings = Array.from(parent.children).filter(
+    (child) => child.tagName === el.tagName,
+  );
+  const index = siblings.indexOf(el) + 1;
+  return siblings.length > 1 ? `${tag}:nth-of-type(${index})` : tag;
 }
 
-export function buildElementSelector(element: Element): string {
+function isUniqueSelector(selector: string, element: Element): boolean {
+  try {
+    const matches = document.querySelectorAll(selector);
+    return matches.length === 1 && matches[0] === element;
+  } catch {
+    return false;
+  }
+}
+
+function buildAncestorChain(element: Element): string {
   const parts: string[] = [];
-  let current: Element | null = element;
-  while (current && parts.length < 6) {
-    const segment = buildSegmentForElement(current);
-    parts.unshift(segment);
-    if (segment.startsWith("#") || segment.includes("data-pair-anchor")) {
+  let cur: Element | null = element;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const parent: Element | null = cur.parentElement;
+    if (!parent) {
+      parts.unshift(cur.tagName.toLowerCase());
       break;
     }
-    if (current.tagName.toLowerCase() === "body") break;
-    current = current.parentElement;
+    parts.unshift(segmentForElement(cur, parent));
+    if (parent.id) {
+      const anchored = `#${escapeCssIdent(parent.id)} > ${parts.join(" > ")}`;
+      if (isUniqueSelector(anchored, element)) return anchored;
+    }
+    if (parts.length >= 4) {
+      const candidate = parts.join(" > ");
+      if (isUniqueSelector(candidate, element)) return candidate;
+    }
+    cur = parent;
   }
-  return parts.join(" > ");
+  return parts.join(" > ") || "body";
 }
 
-function toAnchorRect(rect: DOMRectReadOnly): {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-} {
-  return {
-    x: Math.round(rect.x),
-    y: Math.round(rect.y),
-    width: Math.max(0, Math.round(rect.width)),
-    height: Math.max(0, Math.round(rect.height)),
-  };
+export function computeStableSelector(element: Element): string {
+  if (element.id) {
+    const byId = `#${escapeCssIdent(element.id)}`;
+    if (isUniqueSelector(byId, element)) return byId;
+  }
+  const codeFile = element.getAttribute("data-code-file");
+  if (codeFile) {
+    const byFile = `[data-code-file="${codeFile.replaceAll('"', '\\"')}"]`;
+    if (isUniqueSelector(byFile, element)) return byFile;
+  }
+  return buildAncestorChain(element);
 }
 
-function closestElementFromNode(node: Node | null): Element | null {
-  if (!node) return null;
-  if (typeof Element !== "undefined" && node instanceof Element) {
-    return node;
+export function formatAnchorLabel(anchor: Anchor, includeLine = false): string {
+  if (anchor.kind === "text") {
+    const quoted = `“${anchor.quote.trim()}”`;
+    return includeLine && anchor.line ? `L${anchor.line} · ${quoted}` : quoted;
   }
+  if (anchor.kind === "page") return "Whole page";
+  if (anchor.kind === "element") return anchor.label || "Block";
+  return anchor.label || "Region";
+}
+
+function nodeToElement(node: Node): Element | null {
+  if (node instanceof Element) return node;
   return node.parentElement;
 }
 
-function extractContextAroundQuote(
-  fullText: string,
-  quote: string,
-): { prefix?: string; suffix?: string } {
-  const idx = fullText.indexOf(quote);
-  if (idx === -1) return {};
-  const prefix = fullText.slice(Math.max(0, idx - 32), idx).trim();
-  const suffix = fullText
-    .slice(idx + quote.length, idx + quote.length + 32)
-    .trim();
-  return {
-    ...(prefix.length > 0 ? { prefix } : {}),
-    ...(suffix.length > 0 ? { suffix } : {}),
-  };
-}
-
-export function buildTextAnchor(options: TextAnchorOptions): Anchor {
-  const { range, route, pageId } = options;
-  const cleaned = splitCodeViewSelection(range);
-  const quote = cleaned.text.trim();
-  const hostEl = closestElementFromNode(range.commonAncestorContainer);
-  const selector = hostEl ? buildElementSelector(hostEl) : undefined;
-  const containerText = hostEl?.textContent ?? "";
-  const context = quote ? extractContextAroundQuote(containerText, quote) : {};
-  const rect = toAnchorRect(range.getBoundingClientRect());
-  return {
-    type: "text",
-    ...(quote.length > 0 ? { quote } : {}),
-    ...context,
-    ...(selector ? { selector } : {}),
-    rect,
-    ...(route ? { route } : {}),
-    ...(pageId ? { pageId } : {}),
-  };
-}
-
-export function buildElementAnchor(options: ElementAnchorOptions): Anchor {
-  const { element, route, pageId } = options;
-  const rawText = (element.textContent ?? "").replace(/\s+/g, " ").trim();
-  const quote = rawText.length > 120 ? `${rawText.slice(0, 117)}...` : rawText;
-  return {
-    type: "element",
-    selector: buildElementSelector(element),
-    ...(quote.length > 0 ? { quote } : {}),
-    rect: toAnchorRect(element.getBoundingClientRect()),
-    ...(route ? { route } : {}),
-    ...(pageId ? { pageId } : {}),
-  };
-}
-
-export function buildRegionAnchor(options: RegionAnchorOptions): Anchor {
-  return {
-    type: "region",
-    rect: {
-      x: Math.round(options.rect.x),
-      y: Math.round(options.rect.y),
-      width: Math.max(0, Math.round(options.rect.width)),
-      height: Math.max(0, Math.round(options.rect.height)),
-    },
-    ...(options.route ? { route: options.route } : {}),
-    ...(options.pageId ? { pageId: options.pageId } : {}),
-  };
-}
-
-function querySelectorSafe(doc: Document, selector: string): Element | null {
-  try {
-    return doc.querySelector(selector);
-  } catch {
-    return null;
-  }
-}
-
-function isInsideOverlayHost(element: Element): boolean {
-  return element.closest(OVERLAY_HOST_SELECTOR) !== null;
-}
-
-function findElementByQuote(doc: Document, quote: string): Element | null {
-  const needle = quote.trim();
-  if (needle.length === 0) return null;
-  const root = doc.body ?? doc.documentElement;
-  if (!root) return null;
-  const candidates = root.querySelectorAll(
-    "p, h1, h2, h3, h4, li, td, th, pre, code, blockquote, section, article, div, span",
+function findAnchorContainer(node: Node): Element {
+  const start = nodeToElement(node) ?? document.body;
+  const codeBlock = start.closest("[data-code-file]");
+  if (codeBlock) return codeBlock;
+  const formula = start.closest(
+    "[data-formula-tex], .pk-formula-stage, .pk-formula, .pk-math, math",
   );
-  let best: Element | null = null;
-  let bestLen = Number.POSITIVE_INFINITY;
-  for (const el of candidates) {
-    if (isInsideOverlayHost(el)) continue;
-    const text = el.textContent ?? "";
-    if (text.includes(needle) && text.length < bestLen) {
-      best = el;
-      bestLen = text.length;
+  if (formula) return formula;
+  const block = start.closest(
+    "[data-pair-tab-id], table, article, section, pre, blockquote, p, li, td, th, h1, h2, h3, h4, main, [id]",
+  );
+  return block ?? document.body;
+}
+
+function readBraceGroup(
+  src: string,
+  openIdx: number,
+): { body: string; end: number } | null {
+  if (src[openIdx] !== "{") return null;
+  let depth = 0;
+  for (let i = openIdx; i < src.length; i += 1) {
+    const ch = src[i];
+    if (ch === "\\" && i + 1 < src.length) {
+      i += 1;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { body: src.slice(openIdx + 1, i), end: i + 1 };
+      }
+    }
+  }
+  return null;
+}
+
+export function stripFormulaPartWrappers(tex: string): string {
+  let out = "";
+  let i = 0;
+  while (i < tex.length) {
+    if (tex.startsWith("\\part{", i)) {
+      const idGroup = readBraceGroup(tex, i + 5);
+      const bodyGroup = idGroup ? readBraceGroup(tex, idGroup.end) : null;
+      if (bodyGroup) {
+        out += stripFormulaPartWrappers(bodyGroup.body);
+        i = bodyGroup.end;
+        continue;
+      }
+    }
+    out += tex[i] ?? "";
+    i += 1;
+  }
+  return out.trim();
+}
+
+function extractFormulaTexFromElement(el: Element): string | null {
+  const attrHost = el.closest("[data-formula-tex]");
+  const attrTex = attrHost?.getAttribute("data-formula-tex")?.trim();
+  if (attrTex) return stripFormulaPartWrappers(attrTex);
+  const mathEl = el.closest("math") ?? el.querySelector("math");
+  const ann = mathEl
+    ?.querySelector('annotation[encoding="application/x-tex"]')
+    ?.textContent?.trim();
+  if (ann) return stripFormulaPartWrappers(ann);
+  return null;
+}
+
+function findFormulaRangeHost(range: Range): Element | null {
+  const startEl = nodeToElement(range.startContainer);
+  const endEl = nodeToElement(range.endContainer);
+  const startMath = startEl?.closest(
+    "[data-formula-tex], .pk-formula-stage, .pk-math, math",
+  );
+  const endMath = endEl?.closest(
+    "[data-formula-tex], .pk-formula-stage, .pk-math, math",
+  );
+  if (!startMath || !endMath) return null;
+  if (
+    startMath === endMath ||
+    startMath.contains(endMath) ||
+    endMath.contains(startMath)
+  ) {
+    return startMath.contains(endMath) ? startMath : endMath;
+  }
+  return null;
+}
+
+function extractSelectedTextInElement(el: Element, range: Range): string {
+  const index = buildTextIndex(el);
+  const extracted = rangeOffsetsInIndex(index, range);
+  return extracted ? extracted.quote.trim().replaceAll(/\s+/g, " ") : "";
+}
+
+export function extractTableSelectionQuote(range: Range): string | null {
+  const commonEl = nodeToElement(range.commonAncestorContainer);
+  const table = commonEl?.closest("table");
+  if (!table) return null;
+  const rows: string[] = [];
+  let cellCount = 0;
+  for (const tr of Array.from(table.querySelectorAll("tr"))) {
+    const cells = Array.from(tr.children).filter(
+      (c) => c.tagName === "TD" || c.tagName === "TH",
+    );
+    const rowParts: string[] = [];
+    for (const cell of cells) {
+      if (!range.intersectsNode(cell)) continue;
+      cellCount += 1;
+      const text = extractSelectedTextInElement(cell, range);
+      if (text) rowParts.push(text);
+    }
+    if (rowParts.length > 0) rows.push(rowParts.join(" | "));
+  }
+  return cellCount >= 2 && rows.length > 0 ? rows.join("\n") : null;
+}
+
+function findCodeLine(node: Node): number | undefined {
+  const el = nodeToElement(node);
+  const raw = el?.closest("[data-code-line]")?.getAttribute("data-code-line");
+  if (!raw) return undefined;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+const IGNORED_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+
+interface TextIndex {
+  epoch: number;
+  nodes: Text[];
+  offsets: number[];
+  fullText: string;
+}
+
+let cacheEpoch = 0;
+const textIndexCache = new WeakMap<Node, TextIndex>();
+
+export function invalidateAnchorTextCache(): void {
+  cacheEpoch += 1;
+}
+
+function buildTextIndex(root: Node): TextIndex {
+  const rootEl = nodeToElement(root);
+  if (
+    rootEl &&
+    (IGNORED_TAGS.has(rootEl.tagName) ||
+      rootEl.closest('[data-pair-ignore="true"], #__pair_overlay_host__'))
+  ) {
+    return { epoch: cacheEpoch, nodes: [], offsets: [], fullText: "" };
+  }
+  const walker = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node: Node): number {
+        if (node instanceof Element) {
+          const ignored =
+            node.getAttribute("data-pair-ignore") === "true" ||
+            node.id === "__pair_overlay_host__" ||
+            IGNORED_TAGS.has(node.tagName);
+          return ignored ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
+        }
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    },
+  );
+  const nodes: Text[] = [];
+  const offsets: number[] = [];
+  const parts: string[] = [];
+  let offset = 0;
+  let current = walker.nextNode();
+  while (current) {
+    if (current instanceof Text && current.data.length > 0) {
+      nodes.push(current);
+      offsets.push(offset);
+      parts.push(current.data);
+      offset += current.data.length;
+    }
+    current = walker.nextNode();
+  }
+  return {
+    epoch: cacheEpoch,
+    nodes,
+    offsets,
+    fullText: parts.join(""),
+  };
+}
+
+function getTextIndex(root: Node): TextIndex {
+  const cached = textIndexCache.get(root);
+  if (cached && cached.epoch === cacheEpoch) return cached;
+  const index = buildTextIndex(root);
+  textIndexCache.set(root, index);
+  return index;
+}
+
+function rangeOffsetsInIndex(
+  index: TextIndex,
+  range: Range,
+): { startOffset: number; endOffset: number; quote: string } | null {
+  let startOffset = -1;
+  let endOffset = -1;
+  let quote = "";
+  for (const [i, node] of index.nodes.entries()) {
+    if (!range.intersectsNode(node)) continue;
+    const base = index.offsets[i] ?? 0;
+    const s = node === range.startContainer ? range.startOffset : 0;
+    const e = node === range.endContainer ? range.endOffset : node.data.length;
+    if (e <= s) continue;
+    if (startOffset === -1) startOffset = base + s;
+    endOffset = base + e;
+    quote += node.data.slice(s, e);
+  }
+  if (startOffset === -1 || quote.trim() === "") return null;
+  return { startOffset, endOffset, quote };
+}
+
+export function captureTextAnchor(range: Range): TextAnchor | null {
+  const formulaHost = findFormulaRangeHost(range);
+  const formulaTex = formulaHost
+    ? extractFormulaTexFromElement(formulaHost)
+    : null;
+  if (formulaHost && formulaTex) {
+    return {
+      kind: "text",
+      quote: formulaTex,
+      prefix: "",
+      suffix: "",
+      occurrence: 0,
+      selector: computeStableSelector(formulaHost),
+      scrollY: Math.max(0, Math.round(window.scrollY)),
+    };
+  }
+
+  const tableQuote = extractTableSelectionQuote(range);
+  const container = findAnchorContainer(range.commonAncestorContainer);
+  const index = buildTextIndex(container);
+  const extracted = rangeOffsetsInIndex(index, range);
+  if (!extracted) return null;
+
+  const { fullText } = index;
+  const { startOffset, endOffset } = extracted;
+  const quote = tableQuote ?? extracted.quote;
+
+  let occurrence = 0;
+  let cursor = fullText.indexOf(quote);
+  while (cursor !== -1 && cursor < startOffset) {
+    occurrence += 1;
+    cursor = fullText.indexOf(quote, cursor + 1);
+  }
+
+  return {
+    kind: "text",
+    quote,
+    prefix: fullText.slice(Math.max(0, startOffset - CONTEXT_LEN), startOffset),
+    suffix: fullText.slice(endOffset, endOffset + CONTEXT_LEN),
+    occurrence,
+    selector: computeStableSelector(container),
+    line: findCodeLine(range.startContainer),
+    scrollY: Math.max(0, Math.round(window.scrollY)),
+  };
+}
+
+function scoreMatch(
+  fullText: string,
+  index: number,
+  anchor: TextAnchor,
+): number {
+  let score = 0;
+  if (anchor.prefix) {
+    const before = fullText.slice(
+      Math.max(0, index - anchor.prefix.length),
+      index,
+    );
+    if (before === anchor.prefix) score += 4;
+    else if (before.endsWith(anchor.prefix.slice(-8))) score += 2;
+  }
+  if (anchor.suffix) {
+    const after = fullText.slice(
+      index + anchor.quote.length,
+      index + anchor.quote.length + anchor.suffix.length,
+    );
+    if (after === anchor.suffix) score += 4;
+    else if (after.startsWith(anchor.suffix.slice(0, 8))) score += 2;
+  }
+  return score;
+}
+
+function collectOccurrences(fullText: string, quote: string): number[] {
+  const indices: number[] = [];
+  let pos = fullText.indexOf(quote);
+  while (pos !== -1) {
+    indices.push(pos);
+    pos = fullText.indexOf(quote, pos + 1);
+  }
+  return indices;
+}
+
+function findBestQuoteIndex(fullText: string, anchor: TextAnchor): number {
+  const indices = collectOccurrences(fullText, anchor.quote);
+  const first = indices[0];
+  if (first === undefined) return -1;
+  if (indices.length === 1) return first;
+
+  let bestIndex = indices[anchor.occurrence] ?? first;
+  let bestScore = -1;
+  for (let i = 0; i < indices.length; i += 1) {
+    const idx = indices[i];
+    if (idx === undefined) continue;
+    const bonus = i === anchor.occurrence ? 1 : 0;
+    const score = scoreMatch(fullText, idx, anchor) + bonus;
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = idx;
+    }
+  }
+  return bestIndex;
+}
+
+function findOffsetIndex(
+  offsets: number[],
+  pos: number,
+  inclusive: boolean,
+): number {
+  let lo = 0;
+  let hi = offsets.length - 1;
+  let best = -1;
+  while (lo <= hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    const off = offsets[mid];
+    if (off === undefined) break;
+    const matches = inclusive ? off <= pos : off < pos;
+    if (matches) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
     }
   }
   return best;
 }
 
-export function findAnchorTarget(
-  doc: Document,
-  anchor: Anchor,
-): Element | null {
-  if (anchor.selector) {
-    const matched = querySelectorSafe(doc, anchor.selector);
-    if (matched && !isInsideOverlayHost(matched)) {
-      return matched;
-    }
+function rangeFromTextOffsets(
+  index: TextIndex,
+  start: number,
+  end: number,
+): Range | null {
+  if (
+    index.nodes.length === 0 ||
+    start < 0 ||
+    end <= start ||
+    end > index.fullText.length
+  ) {
+    return null;
   }
-  if (anchor.quote) {
-    return findElementByQuote(doc, anchor.quote);
+  const startIdx = findOffsetIndex(index.offsets, start, true);
+  const endIdx = findOffsetIndex(index.offsets, end, false);
+  const startNode = index.nodes[startIdx];
+  const startBase = index.offsets[startIdx];
+  const endNode = index.nodes[endIdx];
+  const endBase = index.offsets[endIdx];
+  if (
+    !startNode ||
+    startBase === undefined ||
+    !endNode ||
+    endBase === undefined
+  ) {
+    return null;
+  }
+  const range = document.createRange();
+  range.setStart(startNode, start - startBase);
+  range.setEnd(endNode, end - endBase);
+  return range;
+}
+
+function resolveFormulaAnchor(
+  container: Element | null,
+  quote: string,
+): Range | null {
+  const candidates: Element[] = [];
+  if (container) candidates.push(container);
+  for (const el of Array.from(
+    document.querySelectorAll("[data-formula-tex], math"),
+  )) {
+    candidates.push(el);
+  }
+  for (const el of candidates) {
+    if (extractFormulaTexFromElement(el) !== quote) continue;
+    const target =
+      el.tagName.toLowerCase() === "math"
+        ? el
+        : (el.querySelector("math") ?? el);
+    const range = document.createRange();
+    range.selectNodeContents(target);
+    return range;
   }
   return null;
 }
 
-function isHiddenByClosedDialog(element: Element): boolean {
-  const dialog = element.closest("dialog");
-  if (!dialog) return false;
-  return !dialog.hasAttribute("open");
+function collectNormalizedCells(table: Element): Array<{
+  el: Element;
+  text: string;
+}> {
+  return Array.from(table.querySelectorAll("td, th")).map((el) => ({
+    el,
+    text: (el.textContent ?? "").trim().replaceAll(/\s+/g, " "),
+  }));
 }
 
-export function isElementVisible(element: Element): boolean {
-  if (!element.isConnected) return false;
-  if (element.closest("[hidden]")) return false;
-  if (isHiddenByClosedDialog(element)) return false;
-  const rect = element.getBoundingClientRect();
-  return rect.width > 0 || rect.height > 0;
+function buildRangeAcrossCells(
+  startCell: Element,
+  endCell: Element,
+): Range | null {
+  const startIdx = getTextIndex(startCell);
+  const endIdx = getTextIndex(endCell);
+  const firstNode = startIdx.nodes[0];
+  const lastNode = endIdx.nodes.at(-1);
+  if (!firstNode || !lastNode) return null;
+  const range = document.createRange();
+  range.setStart(firstNode, 0);
+  range.setEnd(lastNode, lastNode.data.length);
+  return range;
 }
 
-export function isAnchorOffscreen(doc: Document, anchor: Anchor): boolean {
-  if (anchor.type === "page" || anchor.type === "region") return false;
-  const target = findAnchorTarget(doc, anchor);
-  if (!target) return true;
-  return !isElementVisible(target);
+function tableCellsMatchAt(
+  cells: ReadonlyArray<{ el: Element; text: string }>,
+  tokens: readonly string[],
+  startIndex: number,
+): boolean {
+  for (let j = 0; j < tokens.length; j += 1) {
+    const cellText = cells[startIndex + j]?.text ?? "";
+    const token = tokens[j] ?? "";
+    if (!cellText.includes(token)) return false;
+  }
+  return true;
+}
+
+function findTableFromContainer(container: Element | null): Element | null {
+  if (!container) return null;
+  if (container.tagName === "TABLE") return container;
+  return container.closest("table") ?? container.querySelector("table");
+}
+
+function splitTableQuoteTokens(quote: string): string[] {
+  if (!quote.includes(" | ") && !quote.includes("\n")) return [];
+  return quote
+    .split("\n")
+    .flatMap((row) => row.split(" | "))
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function resolveMultiCellTableAnchor(
+  container: Element | null,
+  quote: string,
+): Range | null {
+  const tokens = splitTableQuoteTokens(quote);
+  const table = tokens.length >= 2 ? findTableFromContainer(container) : null;
+  if (!table) return null;
+  const cells = collectNormalizedCells(table);
+  for (let i = 0; i <= cells.length - tokens.length; i += 1) {
+    if (!tableCellsMatchAt(cells, tokens, i)) continue;
+    const first = cells[i]?.el;
+    const last = cells[i + tokens.length - 1]?.el;
+    if (first && last) return buildRangeAcrossCells(first, last);
+  }
+  return null;
+}
+
+export function resolveTextAnchor(anchor: TextAnchor): Range | null {
+  let container: Element | null = null;
+  try {
+    container = document.querySelector(anchor.selector);
+  } catch {
+    container = null;
+  }
+  const roots = container ? [container, document.body] : [document.body];
+  for (const root of roots) {
+    const index = getTextIndex(root);
+    const idx = findBestQuoteIndex(index.fullText, anchor);
+    if (idx !== -1) {
+      const range = rangeFromTextOffsets(index, idx, idx + anchor.quote.length);
+      if (range) return range;
+    }
+  }
+  const tableRange = resolveMultiCellTableAnchor(container, anchor.quote);
+  if (tableRange) return tableRange;
+  return resolveFormulaAnchor(container, anchor.quote);
+}
+
+const CLIPPING_OVERFLOW = new Set(["hidden", "clip", "auto", "scroll"]);
+
+interface ClipBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function safeQuerySelector(selector: string): Element | null {
+  try {
+    return document.querySelector(selector);
+  } catch {
+    return null;
+  }
+}
+
+function ancestorClipBox(cur: Element, cs: CSSStyleDeclaration): ClipBounds {
+  const cr = cur.getBoundingClientRect();
+  if (cur instanceof HTMLElement && cs.display !== "inline") {
+    const left = cr.left + cur.clientLeft;
+    const top = cr.top + cur.clientTop;
+    return {
+      left,
+      top,
+      right: left + cur.clientWidth,
+      bottom: top + cur.clientHeight,
+    };
+  }
+  return { left: cr.left, top: cr.top, right: cr.right, bottom: cr.bottom };
+}
+
+function intersectAncestor(
+  bounds: ClipBounds,
+  cur: Element,
+): ClipBounds | null {
+  const cs = window.getComputedStyle(cur);
+  const clipX = CLIPPING_OVERFLOW.has(cs.overflowX);
+  const clipY = CLIPPING_OVERFLOW.has(cs.overflowY);
+  if (!clipX && !clipY) return bounds;
+  const box = ancestorClipBox(cur, cs);
+  const next: ClipBounds = {
+    left: clipX ? Math.max(bounds.left, box.left) : bounds.left,
+    right: clipX ? Math.min(bounds.right, box.right) : bounds.right,
+    top: clipY ? Math.max(bounds.top, box.top) : bounds.top,
+    bottom: clipY ? Math.min(bounds.bottom, box.bottom) : bounds.bottom,
+  };
+  return next.right - next.left < 1 || next.bottom - next.top < 1 ? null : next;
+}
+
+function startClipElement(
+  el: Element | null,
+  rect: DOMRect,
+  includeSelf: boolean,
+): Element | null {
+  if (!el) return null;
+  if (includeSelf) return el;
+  const er = el.getBoundingClientRect();
+  const sameBox =
+    Math.abs(er.left - rect.left) <= 1 &&
+    Math.abs(er.top - rect.top) <= 1 &&
+    Math.abs(er.right - rect.right) <= 1 &&
+    Math.abs(er.bottom - rect.bottom) <= 1;
+  return sameBox ? el.parentElement : el;
+}
+
+export function clipRectToAncestors(
+  el: Element | null,
+  rect: DOMRect,
+  includeSelf = false,
+): DOMRect | null {
+  let bounds: ClipBounds = {
+    left: rect.left,
+    top: rect.top,
+    right: rect.right,
+    bottom: rect.bottom,
+  };
+  let cur = startClipElement(el, rect, includeSelf);
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const next = intersectAncestor(bounds, cur);
+    if (!next) return null;
+    bounds = next;
+    cur = cur.parentElement;
+  }
+  return new DOMRect(
+    bounds.left,
+    bounds.top,
+    bounds.right - bounds.left,
+    bounds.bottom - bounds.top,
+  );
+}
+
+function resolveRawAnchor(
+  anchor: Anchor,
+): { el: Element | null; rawRect: DOMRect } | null {
+  if (anchor.kind === "page") return null;
+  if (anchor.kind === "text") {
+    const range = resolveTextAnchor(anchor);
+    if (!range) return null;
+    return {
+      el: nodeToElement(range.commonAncestorContainer),
+      rawRect: range.getBoundingClientRect(),
+    };
+  }
+  if (anchor.kind === "element") {
+    const el = safeQuerySelector(anchor.selector);
+    return el ? { el, rawRect: el.getBoundingClientRect() } : null;
+  }
+  const host = safeQuerySelector(anchor.hostSelector);
+  if (!host) return null;
+  const hr = host.getBoundingClientRect();
+  if (hr.width === 0 && hr.height === 0) return null;
+  const rawRect = new DOMRect(
+    hr.left + anchor.relBox.x * hr.width,
+    hr.top + anchor.relBox.y * hr.height,
+    anchor.relBox.w * hr.width,
+    anchor.relBox.h * hr.height,
+  );
+  return { el: host, rawRect };
+}
+
+export function resolveAnchorGeometry(
+  anchor: Anchor,
+): { el: Element | null; rect: DOMRect; rawRect: DOMRect } | null {
+  const raw = resolveRawAnchor(anchor);
+  if (!raw || raw.rawRect.width < 1 || raw.rawRect.height < 1) {
+    return null;
+  }
+  if (raw.el && !isElementVisible(raw.el)) {
+    return null;
+  }
+  const rect = clipRectToAncestors(
+    raw.el,
+    raw.rawRect,
+    anchor.kind !== "element",
+  );
+  return rect ? { el: raw.el, rect, rawRect: raw.rawRect } : null;
+}
+
+export function resolveAnchorRect(anchor: Anchor): DOMRect | null {
+  return resolveAnchorGeometry(anchor)?.rect ?? null;
+}
+
+export function measureSelectorBox(selector: string): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  const el = safeQuerySelector(selector);
+  const clipped = el
+    ? clipRectToAncestors(el, el.getBoundingClientRect())
+    : null;
+  return clipped
+    ? {
+        left: clipped.left,
+        top: clipped.top,
+        width: clipped.width,
+        height: clipped.height,
+      }
+    : { left: 24, top: 24, width: 100, height: 32 };
 }

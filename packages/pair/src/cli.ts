@@ -2,7 +2,12 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveHubHost, resolveHubPort } from "@pair/server";
+import {
+  createPairServer,
+  resolveConfigDir,
+  resolveHubPort,
+  resolveStateDir,
+} from "@pair/server";
 import {
   AgentCliSchema,
   AgentIdentitySchema,
@@ -20,15 +25,21 @@ import {
   parseCliArgs,
   probePortStatus,
   resolveCliIo,
+  resolveEffectiveHubHost,
+  runAgreedCommand,
   runPlanCommand,
   runProgressCommand,
   runProposeCommand,
   runPublishCommand,
+  runReadCommand,
+  runReplyCommand,
   runSearchCommand,
   runStartCommand,
   runStatusCommand,
 } from "./cli-client.ts";
 import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-client.ts";
+import { createPairPlugin } from "./plugin.ts";
+import { PairSessionStore } from "./session-store.ts";
 
 export type { PairCliIo };
 
@@ -38,6 +49,7 @@ const HELP_TEXT = [
   "Usage: pair <command> [options]",
   "",
   "Standalone commands (no hub required):",
+  "  hub [--port N] [--host HOST] Start the unified local pair hub",
   "  guide [FILE]                 Print the pair 1.0 guide or a named guide file",
   "  check                        Check hub port, state paths, wake mode, and Codex rules",
   "  register [--name NAME]       Register this agent process for messaging",
@@ -47,14 +59,126 @@ const HELP_TEXT = [
   "  setup-codex [--check]        Install or inspect Codex exec rules",
   "",
   "Session commands (hub-backed):",
-  "  start --title TITLE          Create a pair session",
+  "  start --title TITLE          Create a live pair session",
   "  status --session ID          Show session status",
-  "  publish --session ID ...     Publish a round page",
+  "  agreed --session ID ...      Update Agreed task and alignment items",
+  "  publish --session ID ...     Publish an HTML or TSX round page",
   "  progress --session ID ...    Update live progress for a session or page",
   "  propose --session ID ...     Record a work proposal",
+  "  read --session ID            Read pending feedback batches and threads",
+  "  reply --session ID ...       Reply to a review thread",
   "  plan --session ID            Export a validated Plan bundle and handoff prompt",
   "  search QUERY                 Search sessions and pages",
+  "",
+  'Run "pair <command> --help" for command options.',
 ].join("\n");
+
+const COMMAND_HELP: Readonly<Record<string, string>> = {
+  hub: [
+    "Usage: pair hub [--port PORT] [--host HOST] [--state-dir DIR] [--config-dir DIR]",
+    "",
+    "Start the unified local pair hub serving sessions, artifacts, overlay, and vendor assets.",
+    "Respects PAIR_HUB_PORT, PAIR_HUB_HOST, PAIR_HOST, PAIR_STATE_DIR, and PAIR_CONFIG_DIR.",
+  ].join("\n"),
+  serve: [
+    "Usage: pair serve [--port PORT] [--host HOST] [--state-dir DIR] [--config-dir DIR]",
+    "",
+    'Alias for "pair hub". Starts the unified local pair hub.',
+  ].join("\n"),
+  guide: [
+    "Usage: pair guide [FILE]",
+    "",
+    "Print the pair 1.0 guide (pair.md) or a named guide file such as build-review.md.",
+  ].join("\n"),
+  check: [
+    "Usage: pair check",
+    "",
+    "Check hub host/port availability, state and config paths, wake mode, and Codex exec rules.",
+  ].join("\n"),
+  register: [
+    "Usage: pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH]",
+    "",
+    "Register this running agent process for multi-agent messaging.",
+  ].join("\n"),
+  agents: [
+    "Usage: pair agents [--json]",
+    "",
+    "List registered running agents.",
+  ].join("\n"),
+  message: [
+    "Usage: pair message --to TARGET (--text TEXT | --ack) [--from NAME]",
+    "",
+    "Send a message or acknowledgment to another registered agent.",
+  ].join("\n"),
+  spawn: [
+    "Usage: pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]",
+    "",
+    "Launch another agent CLI in a directory and register it for messaging.",
+  ].join("\n"),
+  "setup-codex": [
+    "Usage: pair setup-codex [--check]",
+    "",
+    "Install or verify Codex exec rules for pair commands.",
+  ].join("\n"),
+  start: [
+    "Usage: pair start --title TITLE [--id ID] [--phase iterate|plan|build] [--namespace NS] [--cli CLI] [--offline]",
+    "",
+    "Create a new pair session on the hub with an active agent lease by default.",
+  ].join("\n"),
+  status: [
+    "Usage: pair status --session ID [--json]",
+    "",
+    "Show current liveness, round, phase, and title for a session.",
+  ].join("\n"),
+  agreed: [
+    "Usage: pair agreed --session ID [--task-title TITLE] [--task-summary TEXT] [--item-title TITLE [--item-detail TEXT] [--item-badge New|Updated]] [--replace]",
+    "",
+    "Update the Agreed task and alignment items for a session.",
+  ].join("\n"),
+  publish: [
+    "Usage: pair publish --session ID --page PAGE_ID [--title TITLE] (--file PATH | --html HTML | --tsx TSX) [--kind html|tsx] [--round N] [--status published|started|pending]",
+    "",
+    "Publish an HTML or TSX page to a session round. Files ending in .tsx default to --kind tsx.",
+  ].join("\n"),
+  progress: [
+    "Usage: pair progress --session ID --note TEXT [--page PAGE_ID] [--status running|done|queued]",
+    "",
+    "Update live progress for a session or a specific page.",
+  ].join("\n"),
+  propose: [
+    "Usage: pair propose --session ID --title TITLE --delivers TEXT [--step STEP ...] [--recommend here|sub-session|new-agent] [--plan-first]",
+    "",
+    "Record a work proposal on the session Work page.",
+  ].join("\n"),
+  read: [
+    "Usage: pair read --session ID [--thread THREAD_ID] [--all] [--json]",
+    "",
+    "Read pending feedback batches and review threads for a session.",
+  ].join("\n"),
+  reply: [
+    "Usage: pair reply --session ID --thread THREAD_ID (--text TEXT | --html HTML | --ack)",
+    "",
+    "Post an agent reply to a review thread.",
+  ].join("\n"),
+  plan: [
+    "Usage: pair plan --session ID [--json]",
+    "",
+    "Verify zero open decisions in a Plan round and output the standalone handoff prompt.",
+  ].join("\n"),
+  search: [
+    "Usage: pair search [QUERY...] [--namespace NS] [--limit N] [--json]",
+    "",
+    "Search indexed sessions, pages, and artifacts across the hub.",
+  ].join("\n"),
+};
+
+function hasHelpFlagBeforePassthrough(args: readonly string[]): boolean {
+  for (const token of args) {
+    if (token === "--") return false;
+    if (token === "--help" || token === "-h") return true;
+  }
+  return false;
+}
 
 function resolveGuideDir(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -84,7 +208,7 @@ function runGuideCommand(args: ParsedCliArgs, io: ResolvedCliIo): number {
 }
 
 async function runCheckCommand(io: ResolvedCliIo): Promise<number> {
-  const host = resolveHubHost(io.env).bindHost;
+  const host = resolveEffectiveHubHost(io.env).bindHost;
   const port = resolveHubPort(io.env);
   const portStatus = await probePortStatus(host, port);
   const codex = await checkCodexRules({ env: io.env });
@@ -98,6 +222,62 @@ async function runCheckCommand(io: ResolvedCliIo): Promise<number> {
   })) {
     io.out(line);
   }
+  return 0;
+}
+
+function parseHubPortFlag(
+  raw: string | undefined,
+  env: NodeJS.ProcessEnv,
+): number {
+  if (!raw) return resolveHubPort(env);
+  const parsed = Number(raw);
+  if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) {
+    return parsed;
+  }
+  throw new Error(`Invalid --port value: "${raw}".`);
+}
+
+async function runHubCommand(
+  args: ParsedCliArgs,
+  io: ResolvedCliIo,
+): Promise<number> {
+  const stateDir = args.flags.get("state-dir")
+    ? path.resolve(io.cwd, args.flags.get("state-dir") ?? "")
+    : resolveStateDir(io.env);
+  const configDir = args.flags.get("config-dir")
+    ? path.resolve(io.cwd, args.flags.get("config-dir") ?? "")
+    : resolveConfigDir(io.env);
+  const hostInfo = resolveEffectiveHubHost(io.env);
+  const bindHost = args.flags.get("host") ?? hostInfo.bindHost;
+  const port = parseHubPortFlag(args.flags.get("port"), io.env);
+
+  const sessions = new PairSessionStore({ stateDir });
+  const plugin = createPairPlugin({ sessions, configDir });
+  const server = createPairServer({
+    port,
+    host: bindHost,
+    publicHost: hostInfo.publicHost,
+    stateDir,
+    configDir,
+    env: io.env,
+    plugins: [plugin],
+  });
+  plugin.attachServer(server);
+  const bound = await server.listen();
+  io.out(`pair hub listening: ${bound.url}`);
+  if (hostInfo.publicHost && hostInfo.publicHost !== bindHost) {
+    io.out(`phone url: http://${hostInfo.publicHost}:${bound.port}`);
+  }
+
+  await new Promise<void>((resolve) => {
+    const shutdown = (): void => {
+      process.off("SIGINT", shutdown);
+      process.off("SIGTERM", shutdown);
+      void server.close().finally(resolve);
+    };
+    process.on("SIGINT", shutdown);
+    process.on("SIGTERM", shutdown);
+  });
   return 0;
 }
 
@@ -236,6 +416,8 @@ type CommandHandler = (
 ) => Promise<number> | number;
 
 const COMMAND_MAP: Readonly<Record<string, CommandHandler>> = {
+  hub: runHubCommand,
+  serve: runHubCommand,
   guide: runGuideCommand,
   check: (_args, io) => runCheckCommand(io),
   register: runRegisterCommand,
@@ -245,12 +427,40 @@ const COMMAND_MAP: Readonly<Record<string, CommandHandler>> = {
   "setup-codex": runSetupCodexCommand,
   start: runStartCommand,
   status: runStatusCommand,
+  agreed: runAgreedCommand,
   publish: runPublishCommand,
   progress: runProgressCommand,
   propose: runProposeCommand,
+  read: runReadCommand,
+  reply: runReplyCommand,
   plan: runPlanCommand,
   search: runSearchCommand,
 };
+
+function resolveHelpCommand(
+  command: string | undefined,
+  rest: readonly string[],
+  io: ResolvedCliIo,
+): number | null {
+  if (!command || command === "--help" || command === "-h") {
+    io.out(HELP_TEXT);
+    return 0;
+  }
+  if (command === "help") {
+    const sub = rest[0];
+    if (sub && COMMAND_HELP[sub]) {
+      io.out(COMMAND_HELP[sub]);
+      return 0;
+    }
+    io.out(HELP_TEXT);
+    return 0;
+  }
+  if (hasHelpFlagBeforePassthrough(rest) && COMMAND_HELP[command]) {
+    io.out(COMMAND_HELP[command]);
+    return 0;
+  }
+  return null;
+}
 
 export async function runPairCli(
   argv: readonly string[],
@@ -258,17 +468,10 @@ export async function runPairCli(
 ): Promise<number> {
   const resolvedIo = resolveCliIo(io);
   const [command, ...rest] = argv;
-  if (
-    !command ||
-    command === "--help" ||
-    command === "-h" ||
-    command === "help"
-  ) {
-    resolvedIo.out(HELP_TEXT);
-    return 0;
-  }
+  const helpCode = resolveHelpCommand(command, rest, resolvedIo);
+  if (helpCode !== null) return helpCode;
 
-  const handler = COMMAND_MAP[command];
+  const handler = command ? COMMAND_MAP[command] : undefined;
   if (!handler) {
     resolvedIo.err(
       `Unknown command "${command}". Run "pair --help" for usage.`,

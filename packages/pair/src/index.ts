@@ -53,6 +53,30 @@ export type {
 } from "./session-types.ts";
 
 export {
+  PAIR_CARDS_CSS,
+  formatElapsedSeconds,
+  renderAgreedCard,
+  renderLiveProgressCard,
+  renderProposalCard,
+  renderWorkCard,
+} from "./cards/pair-cards.ts";
+export type {
+  AgreedCardInput,
+  LiveProgressCardInput,
+  LiveProgressRow,
+  ProposalCardInput,
+  WorkCardInput,
+} from "./cards/pair-cards.ts";
+
+export {
+  PAIR_VENDOR_IMPORT_ENTRIES,
+  PairTsxCompiler,
+  buildPairImportMapTag,
+  buildTsxCompileErrorMarkup,
+  buildTsxMountMarkup,
+} from "./tsx-page.ts";
+
+export {
   PairSessionStore,
   PlanSnapshotError,
   assertSafeSessionId,
@@ -67,7 +91,7 @@ export type {
   PlanBundleResult,
 } from "./session-store.ts";
 
-export { PAIR_SHELL_CSS } from "./shell-styles.ts";
+export { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 export { buildShellClientScript } from "./shell-client.ts";
 export type { ShellClientBootstrap } from "./shell-client.ts";
 export { renderPairShellPage } from "./shell.ts";

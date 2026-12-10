@@ -39,6 +39,7 @@ export type {
   CreateCollectionInput,
   CreateFeedbackInput,
   CreateThreadInput,
+  FeedbackReplyMeta,
   LeaseHeartbeatInput,
   LeaseResult,
   ReplyFeedbackInput,
@@ -73,7 +74,11 @@ export {
 export type { ProxyUpstreamOptions } from "./proxy.ts";
 
 export { SseBroker } from "./sse.ts";
-export type { SseBrokerOptions, SseEventName } from "./sse.ts";
+export type {
+  SseBrokerOptions,
+  SseEventListener,
+  SseEventName,
+} from "./sse.ts";
 
 export { PluginHost } from "./plugins.ts";
 export type {
@@ -81,6 +86,62 @@ export type {
   PluginRoute,
   PluginRouteContext,
 } from "./plugins.ts";
+
+export {
+  DEFAULT_OVERLAY_SCRIPT_URL,
+  buildOverlayInjectionHtml,
+  formatOverlayScriptTag,
+} from "./http-utils.ts";
+
+export {
+  formatPageThemeCss,
+  renderArtifactHtml,
+  renderIndexHtml,
+} from "./html.ts";
+export type { IndexEntry, RenderArtifactHtmlOptions } from "./html.ts";
+
+export {
+  TsxCompiler,
+  VENDOR_IMPORT_ENTRIES,
+  compileTsxArtifact,
+  renderTsxPageFragment,
+  renderTsxShell,
+} from "./compiler/tsx.ts";
+export type {
+  CompileTsxArtifactOptions,
+  CompiledTsxModule,
+  RenderTsxPageFragmentOptions,
+  RenderTsxShellOptions,
+  TsxCompilerOptions,
+} from "./compiler/tsx.ts";
+
+export {
+  HighlightBatchRequestSchema,
+  HighlightDiffRequestSchema,
+  HighlightRequestSchema,
+  ShikiHighlightService,
+} from "./compiler/highlight.ts";
+export type {
+  HighlightDiffRequest,
+  HighlightDiffResult,
+  HighlightRequest,
+  HighlightResult,
+  HighlightToken,
+} from "./compiler/highlight.ts";
+
+export {
+  buildHtmlReplyShellHtml,
+  buildTsxReplyShellHtml,
+  normalizeReplyTheme,
+} from "./compiler/reply-render.ts";
+export type { ReplyTheme } from "./compiler/reply-render.ts";
+
+export {
+  buildArtifactIndexEntries,
+  buildArtifactSnapshot,
+  buildFeedbackState,
+  buildSnapshotSummaries,
+} from "./overlay-store.ts";
 
 export { createPairServer } from "./server.ts";
 export type { PairServerHandle, PairServerOptions } from "./server.ts";

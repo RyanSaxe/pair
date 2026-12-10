@@ -376,7 +376,7 @@ export class PairIndexDb {
             WHEN 'archived' THEN 3
             ELSE 4
           END AS tier_rank,
-          snippet(search_fts, 3, '[', ']', '...', 16) AS snippet,
+          snippet(search_fts, 3, '', '', '...', 16) AS snippet,
           bm25(search_fts) AS bm25_score
         FROM search_fts
         JOIN search_docs d ON d.id = search_fts.id

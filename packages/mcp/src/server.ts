@@ -9,12 +9,14 @@ import {
   CreateArtifactToolShape,
   GetPlanToolShape,
   ListArtifactsToolShape,
+  ListCollectionsToolShape,
   ReadFeedbackToolShape,
   ReadThreadToolShape,
   ReplyFeedbackToolShape,
   ReplyThreadToolShape,
   SearchAllToolShape,
   UpdateArtifactToolShape,
+  assertValidToolOptions,
   createToolHandlers,
 } from "./tools.ts";
 import type { PairToolHandlers, PlanBundleProvider } from "./tools.ts";
@@ -186,6 +188,17 @@ function registerDiscoveryAndPlanTools(
   );
 
   server.registerTool(
+    "list_collections",
+    {
+      title: "List Collections",
+      description:
+        "List review collections/sessions with their round, phase, liveness, and collectionId.",
+      inputSchema: ListCollectionsToolShape,
+    },
+    (args) => runJsonTool(() => handlers.list_collections(args)),
+  );
+
+  server.registerTool(
     "get_plan",
     {
       title: "Get Plan Bundle",
@@ -250,6 +263,7 @@ function registerSkillResources(server: McpServer, skillsDir: string): void {
 export function createPairMcpServer(
   options: CreatePairMcpServerOptions,
 ): McpServer {
+  assertValidToolOptions(options);
   const server = new McpServer({
     name: options.name ?? "@pair/mcp",
     version: options.version ?? "0.0.0-v1",
@@ -267,6 +281,12 @@ export function createPairMcpServer(
   registerFeedbackAndThreadTools(server, handlers);
   registerDiscoveryAndPlanTools(server, handlers);
   registerSkillResources(server, options.skillsDir ?? defaultSkillsDir());
+
+  const originalClose = server.close.bind(server);
+  server.close = async (): Promise<void> => {
+    handlers.releaseLeases();
+    await originalClose();
+  };
 
   return server;
 }

@@ -1,4 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
 import type {
   PairPlugin,
   PairPluginContext,
@@ -16,7 +18,7 @@ import type {
 } from "@pair/server";
 import { ZodError } from "zod";
 import { PairSessionStore, PlanSnapshotError } from "./session-store.ts";
-import type { PairRound, PairSession } from "./session-types.ts";
+import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 import {
   CreateAgreedInputSchema,
   CreateProposalInputSchema,
@@ -28,8 +30,10 @@ import {
 } from "./session-types.ts";
 import { renderPairShellPage } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
+import { PairTsxCompiler } from "./tsx-page.ts";
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
+const DEFAULT_OVERLAY_SCRIPT_URL = "/__pair/overlay/overlay.js";
 
 export type PairMutationKind =
   | "session:created"
@@ -50,6 +54,7 @@ export interface CreatePairPluginOptions {
   readonly sessions: PairSessionStore;
   readonly indexDb?: PairIndexDb;
   readonly sse?: SseBroker;
+  readonly configDir?: string;
   readonly overlayScriptUrl?: string;
   readonly getConfig?: () => ServerConfig;
   readonly onMutate?: (event: PairMutationEvent) => void;
@@ -78,6 +83,16 @@ function sendHtml(res: ServerResponse, statusCode: number, html: string): void {
   res.writeHead(statusCode, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
+  });
+  res.end(buf);
+}
+
+function sendJs(res: ServerResponse, statusCode: number, code: string): void {
+  const buf = Buffer.from(code, "utf8");
+  res.writeHead(statusCode, {
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Content-Length": buf.length,
+    "Cache-Control": "no-cache",
   });
   res.end(buf);
 }
@@ -168,6 +183,8 @@ function handleRouteError(res: ServerResponse, error: unknown): void {
 interface PluginState {
   readonly sessions: PairSessionStore;
   readonly overlayScriptUrl: string;
+  readonly configDir?: string;
+  readonly tsxCompiler: PairTsxCompiler;
   readonly onMutate?: (event: PairMutationEvent) => void;
   sse: SseBroker | null;
   getTheme: () => Partial<ThemeConfig> | undefined;
@@ -203,22 +220,94 @@ function tryBuildPlanPrompt(
   }
 }
 
-function renderShellResponse(options: {
+function readOptionalCssFile(filePath: string): string | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const text = readFileSync(filePath, "utf8").trim();
+    return text.length > 0 ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+function readUserThemeCss(
+  configDir: string | undefined,
+  theme: Partial<ThemeConfig> | undefined,
+): string | undefined {
+  if (!configDir) return undefined;
+  const parts: string[] = [];
+  const defaultCssPath = path.resolve(configDir, "theme.css");
+  const defaultCss = readOptionalCssFile(defaultCssPath);
+  if (defaultCss) parts.push(defaultCss);
+  const customFile = theme?.cssFile?.trim();
+  if (customFile) {
+    const customPath = path.resolve(configDir, customFile);
+    if (customPath !== defaultCssPath) {
+      const customCss = readOptionalCssFile(customPath);
+      if (customCss) parts.push(customCss);
+    }
+  }
+  return parts.length > 0 ? parts.join("\n\n") : undefined;
+}
+
+async function resolveTsxRenderProps(options: {
+  readonly state: PluginState;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly page: PairPage;
+}): Promise<{
+  readonly tsxModuleUrl?: string;
+  readonly tsxCompileError?: string;
+}> {
+  const { state, session, round, page } = options;
+  if (page.kind !== "tsx" || page.status !== "published") return {};
+  try {
+    await state.tsxCompiler.compile(page.content);
+    const hash = state.tsxCompiler.fingerprint(page.content);
+    const sid = encodeURIComponent(session.id);
+    const pid = encodeURIComponent(page.id);
+    const isLatest = round.number === session.round;
+    const base = isLatest
+      ? `/s/${sid}/p/${pid}/module.js`
+      : `/s/${sid}/r/${round.number}/p/${pid}/module.js`;
+    return { tsxModuleUrl: `${base}?v=${hash}` };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { tsxCompileError: message };
+  }
+}
+
+async function renderShellResponse(options: {
   readonly state: PluginState;
   readonly res: ServerResponse;
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
-}): void {
+}): Promise<void> {
   const { state, res, session, round, view } = options;
+  const theme = state.getTheme();
+  const userThemeCss = readUserThemeCss(state.configDir, theme);
+  const tsxProps =
+    view.kind === "page"
+      ? await resolveTsxRenderProps({
+          state,
+          session,
+          round,
+          page: view.page,
+        })
+      : {};
+
   const html = renderPairShellPage({
     session,
     allSessions: state.sessions.listSessions(),
     round,
     view,
-    theme: state.getTheme(),
+    theme,
+    userThemeCss,
     overlayScriptUrl: state.overlayScriptUrl,
     planPrompt: tryBuildPlanPrompt(state.sessions, session),
+    tsxModuleUrl: tsxProps.tsxModuleUrl,
+    tsxCompileError: tsxProps.tsxCompileError,
   });
   sendHtml(res, 200, html);
 }
@@ -249,22 +338,28 @@ function loadSessionOr404(
   return session;
 }
 
-function renderSessionPageOr404(options: {
+function findPageInRound(
+  round: PairRound | undefined,
+  rawPageId: string,
+): PairPage | null {
+  const pageId = decodeSegment(rawPageId);
+  if (!pageId || !round) return null;
+  return round.pages.find((p) => p.id === pageId) ?? null;
+}
+
+async function renderSessionPageOr404(options: {
   readonly state: PluginState;
   readonly res: ServerResponse;
   readonly session: PairSession;
   readonly round: PairRound | undefined;
   readonly rawPageId: string;
-}): boolean {
-  const pageId = decodeSegment(options.rawPageId);
-  const page = pageId
-    ? options.round?.pages.find((p) => p.id === pageId)
-    : undefined;
+}): Promise<boolean> {
+  const page = findPageInRound(options.round, options.rawPageId);
   if (!options.round || !page) {
     sendJson(options.res, 404, { error: "Page not found." });
     return true;
   }
-  renderShellResponse({
+  await renderShellResponse({
     state: options.state,
     res: options.res,
     session: options.session,
@@ -274,15 +369,39 @@ function renderSessionPageOr404(options: {
   return true;
 }
 
+async function serveTsxModuleOr404(options: {
+  readonly state: PluginState;
+  readonly res: ServerResponse;
+  readonly round: PairRound | undefined;
+  readonly rawPageId: string;
+}): Promise<boolean> {
+  const page = findPageInRound(options.round, options.rawPageId);
+  if (!page || page.kind !== "tsx") {
+    sendJson(options.res, 404, { error: "TSX module not found." });
+    return true;
+  }
+  try {
+    const code = await options.state.tsxCompiler.compile(page.content);
+    sendJs(options.res, 200, code);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    sendJson(options.res, 500, { error: message });
+  }
+  return true;
+}
+
 const BROWSER_BASE_RE = /^\/s\/([^/]+)(?:\/(agreed|work))?$/;
+const BROWSER_PAGE_MODULE_RE = /^\/s\/([^/]+)\/p\/([^/]+)\/module\.js$/;
+const BROWSER_ROUND_MODULE_RE =
+  /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)\/module\.js$/;
 const BROWSER_PAGE_RE = /^\/s\/([^/]+)\/p\/([^/]+)$/;
 const BROWSER_ROUND_PAGE_RE = /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)$/;
 
-function handleBrowserBaseMatch(
+async function handleBrowserBaseMatch(
   state: PluginState,
   ctx: PluginRouteContext,
   match: RegExpExecArray,
-): boolean {
+): Promise<boolean> {
   const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
   if (!session) return true;
   const latestRound = findLatestRound(session);
@@ -292,7 +411,7 @@ function handleBrowserBaseMatch(
   }
   const view: ShellView =
     match[2] === "work" ? { kind: "work" } : { kind: "agreed" };
-  renderShellResponse({
+  await renderShellResponse({
     state,
     res: ctx.res,
     session,
@@ -302,13 +421,44 @@ function handleBrowserBaseMatch(
   return true;
 }
 
+async function handleBrowserModuleRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): Promise<boolean> {
+  const latestMod = BROWSER_PAGE_MODULE_RE.exec(ctx.pathname);
+  if (latestMod) {
+    const session = loadSessionOr404(state, ctx.res, latestMod[1] ?? "");
+    if (!session) return true;
+    return serveTsxModuleOr404({
+      state,
+      res: ctx.res,
+      round: findLatestRound(session) ?? undefined,
+      rawPageId: latestMod[2] ?? "",
+    });
+  }
+
+  const roundMod = BROWSER_ROUND_MODULE_RE.exec(ctx.pathname);
+  if (roundMod) {
+    const session = loadSessionOr404(state, ctx.res, roundMod[1] ?? "");
+    if (!session) return true;
+    const roundNum = Number(roundMod[2]);
+    return serveTsxModuleOr404({
+      state,
+      res: ctx.res,
+      round: session.rounds.find((r) => r.number === roundNum),
+      rawPageId: roundMod[3] ?? "",
+    });
+  }
+  return false;
+}
+
 function handleBrowserPageMatch(
   state: PluginState,
   ctx: PluginRouteContext,
   match: RegExpExecArray,
-): boolean {
+): Promise<boolean> {
   const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return true;
+  if (!session) return Promise.resolve(true);
   return renderSessionPageOr404({
     state,
     res: ctx.res,
@@ -322,24 +472,25 @@ function handleBrowserRoundMatch(
   state: PluginState,
   ctx: PluginRouteContext,
   match: RegExpExecArray,
-): boolean {
+): Promise<boolean> {
   const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return true;
+  if (!session) return Promise.resolve(true);
   const roundNum = Number(match[2]);
-  const targetRound = session.rounds.find((r) => r.number === roundNum);
   return renderSessionPageOr404({
     state,
     res: ctx.res,
     session,
-    round: targetRound,
+    round: session.rounds.find((r) => r.number === roundNum),
     rawPageId: match[3] ?? "",
   });
 }
 
-function handleBrowserRoute(
+async function handleBrowserRoute(
   state: PluginState,
   ctx: PluginRouteContext,
-): boolean {
+): Promise<boolean> {
+  if (await handleBrowserModuleRoute(state, ctx)) return true;
+
   const baseMatch = BROWSER_BASE_RE.exec(ctx.pathname);
   if (baseMatch) return handleBrowserBaseMatch(state, ctx, baseMatch);
 
@@ -550,7 +701,9 @@ export function createPairPlugin(
 
   const state: PluginState = {
     sessions,
-    overlayScriptUrl: options.overlayScriptUrl ?? "/assets/overlay.js",
+    overlayScriptUrl: options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL,
+    configDir: options.configDir,
+    tsxCompiler: new PairTsxCompiler(),
     onMutate: options.onMutate,
     sse: options.sse ?? null,
     getTheme: () => options.getConfig?.().theme,

@@ -12,14 +12,17 @@ import type {
   NotificationCategory,
   NotificationItem,
 } from "@pair/protocol";
+import type { ArtifactMeta, OverlayConfig } from "@pair/protocol/overlay-types";
 import { z } from "zod";
+import type { ShikiHighlightService } from "./compiler/highlight.ts";
+import type { TsxCompiler } from "./compiler/tsx.ts";
 import { ServerConfigPatchSchema, saveConfig } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
 import { renderArtifactHtml, renderIndexHtml } from "./html.ts";
 import type { IndexEntry } from "./html.ts";
 import {
   HttpError,
-  formatOverlayScriptTag,
+  buildOverlayInjectionHtml,
   readJsonBody,
   sendError,
   sendHtml,
@@ -45,6 +48,8 @@ export interface ServerRouteContext {
   readonly indexDb: PairIndexDb;
   readonly sse: SseBroker;
   readonly plugins: PluginHost;
+  readonly tsxCompiler: TsxCompiler;
+  readonly highlighter: ShikiHighlightService;
   readonly configDir: string;
   readonly maxUploadBytes: number;
   readonly overlayScriptUrl: string;
@@ -235,20 +240,6 @@ export async function handleSystemRoutes(
   if (method === "GET" && pathname === "/") {
     const entries = await buildIndexEntries(ctx);
     sendHtml(res, 200, renderIndexHtml({ config: ctx.getConfig(), entries }));
-    return true;
-  }
-
-  if (method === "GET" && pathname === "/assets/overlay.js") {
-    if (ctx.overlayBundle === undefined) {
-      sendError(res, 404, "Overlay bundle not configured.");
-      return true;
-    }
-    const buf = Buffer.from(ctx.overlayBundle, "utf8");
-    res.writeHead(200, {
-      "Content-Type": "application/javascript; charset=utf-8",
-      "Content-Length": buf.length,
-    });
-    res.end(buf);
     return true;
   }
 
@@ -502,6 +493,91 @@ export function handleArtifactApiRoutes(
   return dispatchRouteRules(ctx, ARTIFACT_API_ROUTES);
 }
 
+function toDataRecord(value: unknown): Record<string, unknown> {
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    return { ...value };
+  }
+  return {};
+}
+
+function tryOrigin(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    return new URL(rawUrl).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildArtifactOverlayConfig(options: {
+  artifact: Artifact;
+  title: string;
+  revision: number;
+  liveness: LivenessState;
+}): OverlayConfig {
+  const { artifact, title, revision, liveness } = options;
+  const proxyOrigin =
+    artifact.kind === "url" ? tryOrigin(artifact.upstreamUrl) : undefined;
+  return {
+    artifactId: artifact.id,
+    title,
+    apiBase: `/__pair/api/artifacts/${encodeURIComponent(artifact.id)}`,
+    revision,
+    hasPrevious: artifact.revisions.length > 1,
+    liveness,
+    namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+    ...(proxyOrigin ? { proxyOrigin } : {}),
+  };
+}
+
+function toTsxArtifactMeta(artifact: Artifact, title: string): ArtifactMeta {
+  return {
+    artifactId: artifact.id,
+    title,
+    format: "tsx",
+    hasPrevious: artifact.revisions.length > 1,
+    revision: artifact.currentRevision,
+    createdAt: artifact.createdAt,
+    updatedAt: artifact.updatedAt,
+  };
+}
+
+async function serveTsxModule(options: {
+  ctx: ServerRouteContext;
+  artifactId: string;
+  revisionNum?: number;
+  previous?: boolean;
+}): Promise<void> {
+  const { ctx, artifactId, revisionNum, previous } = options;
+  const artifact = ctx.store.getArtifact(artifactId);
+  if (!artifact) {
+    sendError(ctx.res, 404, "Artifact not found.");
+    return;
+  }
+  let targetRev = revisionNum;
+  if (previous) {
+    const prevEntry = artifact.revisions[artifact.revisions.length - 2];
+    targetRev = prevEntry?.number;
+  } else if (targetRev === undefined) {
+    targetRev = parsePositiveInt(ctx.url.searchParams.get("rev"));
+  }
+  const read = ctx.store.readRevision(artifactId, targetRev);
+  if (!read || read.revision.kind !== "tsx") {
+    sendError(ctx.res, 404, "TSX revision not found.");
+    return;
+  }
+  const cacheKey = `${artifactId}:rev:${read.revision.number}`;
+  const code = await ctx.tsxCompiler.compileModule(read.content, cacheKey);
+  const buf = Buffer.from(code, "utf8");
+  ctx.res.writeHead(200, {
+    "Access-Control-Allow-Origin": "*",
+    "Content-Type": "application/javascript; charset=utf-8",
+    "Content-Length": buf.length,
+    "Cache-Control": "no-cache",
+  });
+  ctx.res.end(buf);
+}
+
 async function serveArtifactRevision(options: {
   ctx: ServerRouteContext;
   artifactId: string;
@@ -514,10 +590,18 @@ async function serveArtifactRevision(options: {
     sendError(ctx.res, 404, "Artifact revision not found.");
     return;
   }
-  const overlayScriptTag = formatOverlayScriptTag({
-    scriptUrl: ctx.overlayScriptUrl,
-    targetId: result.artifact.id,
+  const liveness = await computeArtifactLiveness(
+    result.artifact,
+    ctx.upstreamTimeoutMs,
+  );
+  const overlayConfig = buildArtifactOverlayConfig({
+    artifact: result.artifact,
+    title: result.title,
     revision: result.revision.number,
+    liveness,
+  });
+  const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
+    scriptUrl: ctx.overlayScriptUrl,
   });
 
   if (result.artifact.kind === "url") {
@@ -534,9 +618,35 @@ async function serveArtifactRevision(options: {
     return;
   }
 
+  if (result.revision.kind === "tsx") {
+    const meta = toTsxArtifactMeta(result.artifact, result.title);
+    const dataRecord = toDataRecord(result.data);
+    const html =
+      revisionNum === undefined
+        ? await ctx.tsxCompiler.renderDocument(meta, result.content, {
+            data: dataRecord,
+            hasData: result.hasData,
+            rawData: result.data,
+            overlayHtml: overlayScriptTag,
+          })
+        : await ctx.tsxCompiler.renderRevisionDocument(
+            meta,
+            result.revision.number,
+            {
+              source: result.content,
+              data: dataRecord,
+              hasData: result.hasData,
+              rawData: result.data,
+              overlayHtml: overlayScriptTag,
+            },
+          );
+    sendHtml(ctx.res, 200, html);
+    return;
+  }
+
   const html = renderArtifactHtml({
     content: result.content,
-    title: result.artifact.title,
+    title: result.title,
     overlayScriptTag,
     data: result.data,
     hasData: result.hasData,
@@ -560,6 +670,35 @@ function serveRevisionDataJson(
 }
 
 const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/rev\/(\d+)\/module\.js$/,
+    handle: (ctx, m) =>
+      serveTsxModule({
+        ctx,
+        artifactId: decodeSegment(m[1] ?? ""),
+        revisionNum: Number(m[2]),
+      }),
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/previous\/module\.js$/,
+    handle: (ctx, m) =>
+      serveTsxModule({
+        ctx,
+        artifactId: decodeSegment(m[1] ?? ""),
+        previous: true,
+      }),
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/a\/([^/]+)\/module\.js$/,
+    handle: (ctx, m) =>
+      serveTsxModule({
+        ctx,
+        artifactId: decodeSegment(m[1] ?? ""),
+      }),
+  },
   {
     methods: ["GET"],
     pattern: /^\/a\/([^/]+)\/rev\/(\d+)\/data\.json$/,

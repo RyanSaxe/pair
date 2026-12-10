@@ -319,7 +319,7 @@ void test("read_thread and reply_thread support ack: true and arbitrary HTML rep
     targetId: "arch-doc",
     threadId: createdThread.id,
   });
-  assert.equal(initial.thread?.state, "unread");
+  assert.equal(initial.thread?.state, "waiting");
 
   const acked = await handlers.reply_thread({
     targetId: "arch-doc",
@@ -337,7 +337,7 @@ void test("read_thread and reply_thread support ack: true and arbitrary HTML rep
     threadId: createdThread.id,
     html: richHtml,
   });
-  assert.equal(replied.thread.state, "waiting");
+  assert.equal(replied.thread.state, "unread");
   assert.equal(replied.message.html, richHtml);
   assert.equal(replied.thread.messages.length, 3);
 });
@@ -366,6 +366,7 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
     kind: "html",
     content: "<p>Delta compression strategy for beta.</p>",
     namespace: "beta",
+    lease: null,
   });
   await handlers.create_artifact({
     id: "alpha-archived",
@@ -501,6 +502,7 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
     "create_artifact",
     "get_plan",
     "list_artifacts",
+    "list_collections",
     "read_feedback",
     "read_thread",
     "reply_feedback",
@@ -579,4 +581,126 @@ void test("createPairMcpServer registers tools and SEP-2640 skill resources clea
     data: pngBytes.toString("base64"),
     mimeType: "image/png",
   });
+});
+
+void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, strict get_plan, list_collections, pendingCount, reply text, and cli --help", async (t) => {
+  const { spawnSync } = await import("node:child_process");
+  const env = await startTestHub(t);
+
+  // Loopback PAIR_HOST must NOT be returned as phoneUrl
+  const handlers = createToolHandlers({
+    hub: env.hub,
+    env: { PAIR_HOST: "127.0.0.1" },
+  });
+  const liveCreated = await handlers.create_artifact({
+    id: "auto-leased",
+    title: "Auto Leased",
+    kind: "html",
+    content: "<p>Live by default</p>",
+  });
+  assert.equal(liveCreated.liveness, "live");
+  assert.equal(liveCreated.phoneUrl, undefined);
+
+  handlers.releaseLeases();
+  assert.equal(env.hub.store.getTargetLiveness("auto-leased"), "offline");
+
+  // read_feedback(includeReplied: true) computes pendingCount ONLY over unreplied batches
+  const b1 = env.hub.store.createFeedback("auto-leased", {
+    revision: 1,
+    summary: "Batch 1",
+    items: [],
+  });
+  env.hub.store.createFeedback("auto-leased", {
+    revision: 1,
+    summary: "Batch 2",
+    items: [],
+  });
+  const replied = await handlers.reply_feedback({
+    targetId: "auto-leased",
+    batchId: b1.id,
+    outcome: "answered",
+    summary: "Explained trade-off",
+  });
+  assert.equal(replied.summary, "Explained trade-off");
+
+  const withReplied = await handlers.read_feedback({
+    targetId: "auto-leased",
+    includeReplied: true,
+  });
+  assert.equal(withReplied.batches.length, 2);
+  assert.equal(withReplied.pendingCount, 1);
+
+  // get_plan strictly enforces phase === "plan" and zero open decision controls
+  const iterateArt = env.hub.store.createArtifact({
+    id: "iter-page",
+    title: "Iterate",
+    kind: "html",
+    content: "<p>Still iterating</p>",
+  });
+  env.hub.store.createCollection({
+    id: "col-iterate",
+    title: "Iterating Session",
+    round: 1,
+    phase: "iterate",
+    pages: [
+      {
+        id: "agreed",
+        title: "Agreed",
+        artifactId: iterateArt.id,
+        href: `/a/${iterateArt.id}`,
+        status: "published",
+      },
+    ],
+  });
+  await assert.rejects(
+    () => handlers.get_plan({ collectionId: "col-iterate" }),
+    /requires phase "plan"/i,
+  );
+
+  const openChoiceArt = env.hub.store.createArtifact({
+    id: "open-choice-page",
+    title: "Plan With Choice",
+    kind: "tsx",
+    content: `<DecisionCard id="db" options={["pg", "sqlite"]} />`,
+  });
+  env.hub.store.createCollection({
+    id: "col-open-choice",
+    title: "Incomplete Plan",
+    round: 2,
+    phase: "plan",
+    pages: [
+      {
+        id: "agreed",
+        title: "Agreed",
+        artifactId: openChoiceArt.id,
+        href: `/a/${openChoiceArt.id}`,
+        status: "published",
+      },
+    ],
+  });
+  await assert.rejects(
+    () => handlers.get_plan({ collectionId: "col-open-choice" }),
+    /open decisions/i,
+  );
+
+  // list_collections discovers collectionIds and filters by phase
+  const listedAll = await handlers.list_collections();
+  assert.equal(listedAll.total, 2);
+  const listedPlan = await handlers.list_collections({ phase: "plan" });
+  assert.deepEqual(
+    listedPlan.collections.map((c) => c.id),
+    ["col-open-choice"],
+  );
+
+  // CLI --help prints usage and exits 0 without starting stdio server
+  const cliPath = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname),
+    "../src/cli.ts",
+  );
+  const helpRun = spawnSync(process.execPath, [cliPath, "--help"], {
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  assert.equal(helpRun.status, 0);
+  assert.match(helpRun.stdout, /Usage: pair-mcp/);
 });

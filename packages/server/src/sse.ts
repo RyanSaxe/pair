@@ -15,8 +15,12 @@ export interface SseBrokerOptions {
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
 
+export type SseEventListener = (event: SseEventName, data: unknown) => void;
+
 export class SseBroker {
   private readonly clients = new Set<ServerResponse>();
+  private readonly rawClients = new Set<ServerResponse>();
+  private readonly listeners = new Set<SseEventListener>();
   private readonly timer: NodeJS.Timeout | null;
 
   constructor(options: SseBrokerOptions = {}) {
@@ -31,6 +35,16 @@ export class SseBroker {
     }
   }
 
+  trackRawClient(req: IncomingMessage, res: ServerResponse): void {
+    this.rawClients.add(res);
+    const cleanup = (): void => {
+      this.rawClients.delete(res);
+    };
+    req.once("close", cleanup);
+    res.once("close", cleanup);
+    res.once("error", cleanup);
+  }
+
   connect(req: IncomingMessage, res: ServerResponse): void {
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -40,7 +54,6 @@ export class SseBroker {
     });
     res.write(": connected\n\n");
     this.clients.add(res);
-
     const cleanup = (): void => {
       this.clients.delete(res);
     };
@@ -49,10 +62,24 @@ export class SseBroker {
     res.once("error", cleanup);
   }
 
+  subscribe(listener: SseEventListener): () => void {
+    this.listeners.add(listener);
+    return (): void => {
+      this.listeners.delete(listener);
+    };
+  }
+
   broadcast(event: SseEventName, data: unknown): void {
     const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const client of this.clients) {
       this.writeSafe(client, payload);
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener(event, data);
+      } catch {
+        // Ignore failing listeners so other subscribers still receive events.
+      }
     }
   }
 
@@ -71,12 +98,32 @@ export class SseBroker {
         // Ignore already-closed sockets.
       }
     }
+    for (const client of this.rawClients) {
+      try {
+        client.end();
+      } catch {
+        // Ignore already-closed sockets.
+      }
+    }
     this.clients.clear();
+    this.rawClients.clear();
+    this.listeners.clear();
   }
 
   private sendHeartbeat(): void {
     for (const client of this.clients) {
       this.writeSafe(client, ": heartbeat\n\n");
+    }
+    for (const client of this.rawClients) {
+      if (client.writableEnded || client.destroyed) {
+        this.rawClients.delete(client);
+        continue;
+      }
+      try {
+        client.write(": heartbeat\n\n");
+      } catch {
+        this.rawClients.delete(client);
+      }
     }
   }
 

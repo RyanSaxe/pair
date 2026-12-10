@@ -6,9 +6,7 @@ import type {
   SearchDocument,
   SearchTier,
 } from "@pair/protocol";
-import { AgreedCard } from "@pair/ui";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { renderAgreedCard } from "./cards/pair-cards.ts";
 import type {
   PairAgreed,
   PairPage,
@@ -30,6 +28,25 @@ export function stripHtmlTags(raw: string): string {
     .trim();
 }
 
+const ANONYMOUS_DECISION = Symbol("anonymous-decision");
+
+function classifyDecisionTag(
+  tag: string,
+): string | typeof ANONYMOUS_DECISION | null {
+  const groupAttr = /\bdata-choice-group\s*=\s*["']([^"']+)["']/i.exec(tag);
+  if (groupAttr?.[1]) return groupAttr[1];
+  const choiceAttr = /\bdata-choice\s*=\s*["']([^"']+)["']/i.exec(tag);
+  if (choiceAttr?.[1]) return choiceAttr[1];
+  if (/^<Decision(?:\s|\/|>)/.test(tag)) {
+    const idAttr = /\bid\s*=\s*["']([^"']+)["']/.exec(tag);
+    return idAttr?.[1] ?? ANONYMOUS_DECISION;
+  }
+  const hasBareChoice = /\bdata-choice(?:\s|\/|>|$)/i.test(tag);
+  const hasDecisionClass =
+    /\bclass\s*=\s*["'][^"']*\bdecision\b[^"']*["']/i.test(tag);
+  return hasBareChoice || hasDecisionClass ? ANONYMOUS_DECISION : null;
+}
+
 export function countOpenDecisions(html: string): number {
   const cleaned = stripNonMarkup(html);
   const openTagRe = /<[a-zA-Z][^>]*>/g;
@@ -38,19 +55,11 @@ export function countOpenDecisions(html: string): number {
 
   let match = openTagRe.exec(cleaned);
   while (match !== null) {
-    const tag = match[0];
-    const groupAttr = /\bdata-choice-group\s*=\s*["']([^"']+)["']/i.exec(tag);
-    const choiceAttr = /\bdata-choice\s*=\s*["']([^"']+)["']/i.exec(tag);
-    const hasBareChoice = /\bdata-choice(?:\s|\/|>|$)/i.test(tag);
-    const hasDecisionClass =
-      /\bclass\s*=\s*["'][^"']*\bdecision\b[^"']*["']/i.test(tag);
-
-    if (groupAttr?.[1]) {
-      namedChoices.add(groupAttr[1]);
-    } else if (choiceAttr?.[1]) {
-      namedChoices.add(choiceAttr[1]);
-    } else if (hasBareChoice || hasDecisionClass) {
+    const kind = classifyDecisionTag(match[0]);
+    if (kind === ANONYMOUS_DECISION) {
       anonymousCount += 1;
+    } else if (kind !== null) {
+      namedChoices.add(kind);
     }
     match = openTagRe.exec(cleaned);
   }
@@ -67,11 +76,10 @@ export function countRoundOpenDecisions(round: PairRound): number {
 }
 
 export function renderAgreedStaticHtml(agreed: PairAgreed): string {
-  const element = createElement(AgreedCard, {
+  return renderAgreedCard({
     task: agreed.task,
     items: agreed.items,
   });
-  return renderToStaticMarkup(element);
 }
 
 export function buildOfflineHandoffPrompt(session: PairSession): string {

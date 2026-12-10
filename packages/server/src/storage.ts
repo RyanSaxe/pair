@@ -1,23 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import {
   AgentLeaseSchema,
-  AnchorSchema,
-  ArtifactKindSchema,
   ArtifactSchema,
   AttachmentSchema,
-  CollectionPageSchema,
   CollectionSchema,
   FeedbackBatchSchema,
-  FeedbackItemSchema,
-  NamespaceSchema,
   NotificationItemSchema,
   SearchDocumentSchema,
   SendIntentSchema,
-  SessionPhaseSchema,
   ThreadMessageSchema,
   ThreadSchema,
-  ThreadStateSchema,
   deriveLiveness,
   getPhaseSendIntents,
   resolveNamespace,
@@ -37,7 +31,7 @@ import type {
   ThreadMessage,
   ThreadState,
 } from "@pair/protocol";
-import { z } from "zod";
+import type { z } from "zod";
 import {
   assertSafeId,
   listDirNames,
@@ -46,144 +40,69 @@ import {
   writeFileAtomic,
   writeJsonAtomic,
 } from "./fs-utils.ts";
+import {
+  AddRevisionInputSchema,
+  AddThreadMessageInputSchema,
+  AgreeThreadInputSchema,
+  CreateArtifactInputSchema,
+  CreateCollectionInputSchema,
+  CreateFeedbackInputSchema,
+  CreateThreadInputSchema,
+  FeedbackReplyMetaSchema,
+  LeaseHeartbeatInputSchema,
+  ReplyFeedbackInputSchema,
+  RevisionMetaSidecarSchema,
+  UpdateArtifactInputSchema,
+  UpdateCollectionInputSchema,
+} from "./storage-schemas.ts";
+import type {
+  AddRevisionInput,
+  AddThreadMessageInput,
+  AgreeThreadInput,
+  CreateArtifactInput,
+  CreateCollectionInput,
+  CreateFeedbackInput,
+  CreateThreadInput,
+  FeedbackReplyMeta,
+  LeaseHeartbeatInput,
+  LeaseResult,
+  ReplyFeedbackInput,
+  RevisionReadResult,
+  UpdateArtifactInput,
+  UpdateCollectionInput,
+} from "./storage-schemas.ts";
+
+export {
+  AddRevisionInputSchema,
+  AddThreadMessageInputSchema,
+  AgreeThreadInputSchema,
+  CreateArtifactInputSchema,
+  CreateCollectionInputSchema,
+  CreateFeedbackInputSchema,
+  CreateThreadInputSchema,
+  LeaseHeartbeatInputSchema,
+  ReplyFeedbackInputSchema,
+  UpdateArtifactInputSchema,
+  UpdateCollectionInputSchema,
+} from "./storage-schemas.ts";
+export type {
+  AddRevisionInput,
+  AddThreadMessageInput,
+  AgreeThreadInput,
+  CreateArtifactInput,
+  CreateCollectionInput,
+  CreateFeedbackInput,
+  CreateThreadInput,
+  FeedbackReplyMeta,
+  LeaseHeartbeatInput,
+  LeaseResult,
+  ReplyFeedbackInput,
+  RevisionReadResult,
+  UpdateArtifactInput,
+  UpdateCollectionInput,
+} from "./storage-schemas.ts";
 
 const DEFAULT_LEASE_TTL_MS = 60_000;
-
-export const CreateArtifactInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  title: z.string().min(1),
-  kind: ArtifactKindSchema.default("html"),
-  content: z.string().default(""),
-  data: z.unknown().optional(),
-  summary: z.string().optional(),
-  providerId: z.string().min(1).default("artifact"),
-  namespace: NamespaceSchema.optional(),
-  upstreamUrl: z.string().url().optional(),
-  archived: z.boolean().default(false),
-  lease: AgentLeaseSchema.nullable().default(null),
-});
-export type CreateArtifactInput = z.input<typeof CreateArtifactInputSchema>;
-
-export const AddRevisionInputSchema = z.object({
-  content: z.string(),
-  data: z.unknown().optional(),
-  summary: z.string().optional(),
-  kind: ArtifactKindSchema.optional(),
-  title: z.string().min(1).optional(),
-  upstreamUrl: z.string().url().optional(),
-});
-export type AddRevisionInput = z.input<typeof AddRevisionInputSchema>;
-
-export const UpdateArtifactInputSchema = z.object({
-  title: z.string().min(1).optional(),
-  namespace: NamespaceSchema.optional(),
-  upstreamUrl: z.string().url().optional(),
-  archived: z.boolean().optional(),
-  lease: AgentLeaseSchema.nullable().optional(),
-});
-export type UpdateArtifactInput = z.input<typeof UpdateArtifactInputSchema>;
-
-export const CreateCollectionInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  title: z.string().min(1),
-  providerId: z.string().min(1).default("pair"),
-  namespace: NamespaceSchema.optional(),
-  round: z.number().int().positive().default(1),
-  phase: SessionPhaseSchema.default("iterate"),
-  archived: z.boolean().default(false),
-  lease: AgentLeaseSchema.nullable().default(null),
-  pages: z.array(CollectionPageSchema).default([]),
-});
-export type CreateCollectionInput = z.input<typeof CreateCollectionInputSchema>;
-
-export const UpdateCollectionInputSchema = z.object({
-  title: z.string().min(1).optional(),
-  namespace: NamespaceSchema.optional(),
-  round: z.number().int().positive().optional(),
-  phase: SessionPhaseSchema.optional(),
-  archived: z.boolean().optional(),
-  lease: AgentLeaseSchema.nullable().optional(),
-  pages: z.array(CollectionPageSchema).optional(),
-});
-export type UpdateCollectionInput = z.input<typeof UpdateCollectionInputSchema>;
-
-export const LeaseHeartbeatInputSchema = z.object({
-  holderId: z.string().min(1),
-  cli: z.string().min(1),
-  pid: z.number().int().positive().optional(),
-  host: z.string().min(1).optional(),
-  ttlMs: z.number().int().positive().optional(),
-  startedAt: z.string().datetime().optional(),
-  expiresAt: z.string().datetime().optional(),
-});
-export type LeaseHeartbeatInput = z.input<typeof LeaseHeartbeatInputSchema>;
-
-export const CreateThreadInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  pageId: z.string().min(1).optional(),
-  revision: z.number().int().positive().default(1),
-  anchor: AnchorSchema,
-  author: z.enum(["reviewer", "agent"]).default("reviewer"),
-  text: z.string().optional(),
-  html: z.string().optional(),
-  tsx: z.string().optional(),
-  ack: z.boolean().optional(),
-  agreed: z.boolean().optional(),
-  attachments: z.array(AttachmentSchema).optional(),
-});
-export type CreateThreadInput = z.input<typeof CreateThreadInputSchema>;
-
-export const AddThreadMessageInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  author: z.enum(["reviewer", "agent"]),
-  text: z.string().optional(),
-  html: z.string().optional(),
-  tsx: z.string().optional(),
-  ack: z.boolean().optional(),
-  agreed: z.boolean().optional(),
-  attachments: z.array(AttachmentSchema).optional(),
-  state: ThreadStateSchema.optional(),
-});
-export type AddThreadMessageInput = z.input<typeof AddThreadMessageInputSchema>;
-
-export const AgreeThreadInputSchema = z.object({
-  messageId: z.string().min(1).optional(),
-  text: z.string().optional(),
-});
-export type AgreeThreadInput = z.input<typeof AgreeThreadInputSchema>;
-
-export const CreateFeedbackInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  revision: z.number().int().positive().default(1),
-  phase: SessionPhaseSchema.default("iterate"),
-  intent: SendIntentSchema.optional(),
-  summary: z.string().optional(),
-  everythingElseLooksGood: z.boolean().default(false),
-  items: z.array(FeedbackItemSchema).default([]),
-  attachments: z.array(AttachmentSchema).default([]),
-});
-export type CreateFeedbackInput = z.input<typeof CreateFeedbackInputSchema>;
-
-export const ReplyFeedbackInputSchema = z.object({
-  outcome: z.enum(["updated", "answered", "acknowledged"]),
-  repliedAt: z.string().datetime().optional(),
-});
-export type ReplyFeedbackInput = z.input<typeof ReplyFeedbackInputSchema>;
-
-export interface RevisionReadResult {
-  readonly artifact: Artifact;
-  readonly revision: Revision;
-  readonly content: string;
-  readonly data: unknown;
-  readonly hasData: boolean;
-}
-
-export interface LeaseResult {
-  readonly targetId: string;
-  readonly targetKind: "artifact" | "collection";
-  readonly lease: AgentLease;
-  readonly liveness: LivenessState;
-}
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -221,13 +140,13 @@ function deriveNextThreadState(
 ): ThreadState {
   if (input.state) return input.state;
   if (input.author === "reviewer") {
-    return input.agreed ? "resolved" : "unread";
+    return input.agreed ? "resolved" : "waiting";
   }
   const hasBody = Boolean(input.text || input.html || input.tsx);
   if (input.ack && !hasBody) {
     return "replying";
   }
-  return "waiting";
+  return "unread";
 }
 
 function buildLeaseFromHeartbeat(
@@ -266,14 +185,24 @@ function updateAgreedMessages(
       );
     }
   }
-  const agreedMsg = ThreadMessageSchema.parse({
-    id: generateId("msg"),
-    author: "reviewer",
-    agreed: true,
-    ...(input.text ? { text: input.text } : {}),
-    createdAt: timestamp,
-  });
-  return [...messages, agreedMsg];
+  const trimmedText = input.text?.trim();
+  if (trimmedText) {
+    const agreedMsg = ThreadMessageSchema.parse({
+      id: generateId("msg"),
+      author: "reviewer",
+      agreed: true,
+      text: trimmedText,
+      createdAt: timestamp,
+    });
+    return [...messages, agreedMsg];
+  }
+  const lastIdx = messages.length - 1;
+  if (lastIdx >= 0) {
+    return messages.map((msg, i) =>
+      i === lastIdx ? { ...msg, agreed: true } : msg,
+    );
+  }
+  return [...messages];
 }
 
 export class PairStore {
@@ -353,9 +282,25 @@ export class PairStore {
     );
   }
 
+  private feedbackReplyMetaPath(targetId: string, batchId: string): string {
+    return path.join(
+      this.feedbackDir(targetId),
+      `${assertSafeId(batchId, "batchId")}.reply.json`,
+    );
+  }
+
+  private revisionMetaPath(artifactId: string, revNum: number): string {
+    return path.join(
+      this.artifactDir(artifactId),
+      "revisions",
+      `${revNum}.meta.json`,
+    );
+  }
+
   private writeRevisionFiles(options: {
     artifactId: string;
     revNum: number;
+    title: string;
     content: string;
     data?: unknown;
   }): { contentPath: string; dataPath?: string } {
@@ -365,6 +310,9 @@ export class PairStore {
       revRelContent,
     );
     writeFileAtomic(absContent, options.content);
+    writeJsonAtomic(this.revisionMetaPath(options.artifactId, options.revNum), {
+      title: options.title,
+    });
     if (options.data === undefined) {
       return { contentPath: revRelContent };
     }
@@ -381,6 +329,7 @@ export class PairStore {
     const files = this.writeRevisionFiles({
       artifactId: id,
       revNum: 1,
+      title: input.title,
       content: input.content,
       data: input.data,
     });
@@ -436,10 +385,12 @@ export class PairStore {
     const input = AddRevisionInputSchema.parse(rawInput);
     const nextNum = existing.currentRevision + 1;
     const nextKind = input.kind ?? existing.kind;
+    const nextTitle = input.title ?? existing.title;
     const timestamp = nowIso();
     const files = this.writeRevisionFiles({
       artifactId: existing.id,
       revNum: nextNum,
+      title: nextTitle,
       content: input.content,
       data: input.data,
     });
@@ -454,7 +405,7 @@ export class PairStore {
     const updated = ArtifactSchema.parse({
       ...existing,
       kind: nextKind,
-      title: input.title ?? existing.title,
+      title: nextTitle,
       upstreamUrl: input.upstreamUrl ?? existing.upstreamUrl,
       currentRevision: nextNum,
       revisions: [...existing.revisions, nextRevision],
@@ -462,6 +413,17 @@ export class PairStore {
     });
     writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
     return updated;
+  }
+
+  readRevisionTitle(artifact: Artifact, revNum: number): string {
+    const rawMeta = readJsonIfExists(
+      this.revisionMetaPath(artifact.id, revNum),
+    );
+    if (rawMeta !== null) {
+      const parsed = RevisionMetaSidecarSchema.safeParse(rawMeta);
+      if (parsed.success) return parsed.data.title;
+    }
+    return artifact.title;
   }
 
   readRevision(id: string, revisionNumber?: number): RevisionReadResult | null {
@@ -473,13 +435,22 @@ export class PairStore {
     const dir = this.artifactDir(artifact.id);
     const content = readTextIfExists(path.join(dir, revision.contentPath));
     if (content === null) return null;
+    const title = this.readRevisionTitle(artifact, revision.number);
     if (!revision.dataPath) {
-      return { artifact, revision, content, data: undefined, hasData: false };
+      return {
+        artifact,
+        revision,
+        title,
+        content,
+        data: undefined,
+        hasData: false,
+      };
     }
     const rawData = readJsonIfExists(path.join(dir, revision.dataPath));
     return {
       artifact,
       revision,
+      title,
       content,
       data: rawData,
       hasData: rawData !== null,
@@ -667,7 +638,7 @@ export class PairStore {
       createdAt: timestamp,
     });
     const initialState: ThreadState =
-      input.author === "reviewer" ? "unread" : "waiting";
+      input.author === "reviewer" ? "waiting" : "unread";
     const thread = ThreadSchema.parse({
       id,
       targetId: safeTarget,
@@ -739,9 +710,54 @@ export class PairStore {
     return updated;
   }
 
+  updateThreadState(
+    targetId: string,
+    threadId: string,
+    state: ThreadState,
+  ): Thread | null {
+    const existing = this.getThread(targetId, threadId);
+    if (!existing) return null;
+    const updated = ThreadSchema.parse({
+      ...existing,
+      state,
+      updatedAt: nowIso(),
+    });
+    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    return updated;
+  }
+
+  unagreeThread(targetId: string, threadId: string): Thread | null {
+    const existing = this.getThread(targetId, threadId);
+    if (!existing) return null;
+    const nextMessages = existing.messages.map((msg) => {
+      const { agreed: _agreed, ...rest } = msg;
+      return rest;
+    });
+    const nextState: ThreadState =
+      existing.state === "resolved" ? "waiting" : existing.state;
+    const updated = ThreadSchema.parse({
+      ...existing,
+      state: nextState,
+      messages: nextMessages,
+      updatedAt: nowIso(),
+    });
+    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    return updated;
+  }
+
+  deleteThread(targetId: string, threadId: string): boolean {
+    const filePath = this.threadPath(targetId, threadId);
+    const existing = readJsonIfExists(filePath);
+    if (existing === null) return false;
+    rmSync(filePath, { force: true });
+    return true;
+  }
+
   listFeedback(targetId: string): FeedbackBatch[] {
     const dir = this.feedbackDir(targetId);
-    const files = listDirNames(dir).filter((name) => name.endsWith(".json"));
+    const files = listDirNames(dir).filter(
+      (name) => name.endsWith(".json") && !name.endsWith(".reply.json"),
+    );
     const batches: FeedbackBatch[] = [];
     for (const file of files) {
       const raw = readJsonIfExists(path.join(dir, file));
@@ -790,13 +806,32 @@ export class PairStore {
     const existing = this.getFeedback(targetId, batchId);
     if (!existing) return null;
     const input = ReplyFeedbackInputSchema.parse(rawInput);
+    const repliedAt = input.repliedAt ?? nowIso();
     const updated = FeedbackBatchSchema.parse({
       ...existing,
       outcome: input.outcome,
-      repliedAt: input.repliedAt ?? nowIso(),
+      repliedAt,
     });
     writeJsonAtomic(this.feedbackPath(targetId, batchId), updated);
+    const replySummary = input.summary ?? input.text;
+    const meta: FeedbackReplyMeta = {
+      outcome: input.outcome,
+      repliedAt,
+      ...(input.text === undefined ? {} : { text: input.text }),
+      ...(replySummary === undefined ? {} : { summary: replySummary }),
+    };
+    writeJsonAtomic(this.feedbackReplyMetaPath(targetId, batchId), meta);
     return updated;
+  }
+
+  getFeedbackReplyMeta(
+    targetId: string,
+    batchId: string,
+  ): FeedbackReplyMeta | null {
+    const raw = readJsonIfExists(this.feedbackReplyMetaPath(targetId, batchId));
+    if (raw === null) return null;
+    const parsed = FeedbackReplyMetaSchema.safeParse(raw);
+    return parsed.success ? parsed.data : null;
   }
 
   saveAttachment(targetId: string, attachment: Attachment): Attachment {

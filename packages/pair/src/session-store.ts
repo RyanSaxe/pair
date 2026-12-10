@@ -236,19 +236,31 @@ function buildNotificationRecord(options: {
   };
 }
 
+function normalizeLatestRoundLabels(rounds: readonly PairRound[]): PairRound[] {
+  const sorted = rounds.toSorted((a, b) => a.number - b.number);
+  const highest = sorted[sorted.length - 1]?.number ?? 0;
+  const out: PairRound[] = [];
+  for (const round of sorted) {
+    if (round.number === highest) {
+      out.push(round.label ? round : { ...round, label: "Latest" });
+    } else if (round.label === "Latest") {
+      out.push({ ...round, label: undefined });
+    } else {
+      out.push(round);
+    }
+  }
+  return out;
+}
+
 function mergeRoundIntoList(
   existing: readonly PairRound[],
   nextRound: PairRound,
 ): PairRound[] {
-  const merged: PairRound[] = [];
-  for (const round of existing) {
-    if (round.number === nextRound.number) continue;
-    merged.push(
-      round.label === "Latest" ? { ...round, label: undefined } : round,
-    );
-  }
-  merged.push(nextRound);
-  return merged.toSorted((a, b) => a.number - b.number);
+  const filtered = existing.filter(
+    (round) => round.number !== nextRound.number,
+  );
+  filtered.push(nextRound);
+  return normalizeLatestRoundLabels(filtered);
 }
 
 function resolveAgreedUpdate(
@@ -513,7 +525,7 @@ export class PairSessionStore {
     const targetRoundNum = input.round ?? session.round;
     const page = buildPageFromInput(input, timestamp);
     const roundExists = session.rounds.some((r) => r.number === targetRoundNum);
-    const updatedRounds = roundExists
+    const rawRounds = roundExists
       ? session.rounds.map((r) => {
           if (r.number !== targetRoundNum) return r;
           const idx = r.pages.findIndex((p) => p.id === page.id);
@@ -528,11 +540,13 @@ export class PairSessionStore {
           PairRoundSchema.parse({
             number: targetRoundNum,
             phase: session.phase,
+            label: "Latest",
             pages: [page],
             createdAt: timestamp,
             updatedAt: timestamp,
           }),
-        ].toSorted((a, b) => a.number - b.number);
+        ];
+    const updatedRounds = normalizeLatestRoundLabels(rawRounds);
 
     return this.saveSession({
       ...session,

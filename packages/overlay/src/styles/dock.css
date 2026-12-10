@@ -1,0 +1,729 @@
+/* Fixed-width draggable dock with concentric pill radii */
+.dock {
+  --dock-pad: 5px;
+  --dock-btn: 32px;
+  --dock-btn-r: calc(var(--dock-btn) / 2);
+  --dock-r: calc(var(--dock-btn-r) + var(--dock-pad));
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147483000;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--dock-pad);
+  border-radius: var(--dock-r);
+  translate: var(--x, 0px) var(--y, 0px);
+  will-change: transform;
+  contain: layout style;
+  transition:
+    translate 300ms var(--ease),
+    transform 300ms var(--ease),
+    opacity 300ms var(--ease);
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.dock.still,
+.dock.dragging {
+  transition: opacity 0.15s;
+}
+
+.dock.dragging,
+.dock.dragging * {
+  cursor: grabbing;
+}
+
+.dock .pill {
+  --py: calc((var(--dock-btn) - 1lh) / 2);
+  --r: var(--dock-btn-r);
+  min-height: var(--dock-btn);
+  gap: 6px;
+  border-radius: var(--dock-btn-r);
+}
+
+.dock .pill > .ic {
+  --edge: min(0px, calc(var(--py) - var(--px)));
+}
+
+.dock-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 5px;
+  flex: none;
+}
+
+.dock:not(.rail) .dock-sep:has(+ .primary) {
+  margin-inline: 2px 6px;
+}
+
+.dock:not(.rail) .pill.primary + .dock-sep {
+  margin-inline: 6px 2px;
+}
+
+.dock .grip,
+.dock .dock-action-btn,
+.dock .comment-btn,
+.dock .capture-btn,
+.dock .general-btn,
+.dock .bell-btn,
+.dock .review-btn,
+.dock.rail .pill {
+  width: var(--dock-btn);
+  height: var(--dock-btn);
+  min-width: var(--dock-btn);
+  padding: 0;
+  justify-content: center;
+}
+
+.dock .grip {
+  color: var(--fg-3);
+}
+
+.dock .dock-action-btn,
+.dock .comment-btn,
+.dock .capture-btn,
+.dock .general-btn,
+.dock .bell-btn,
+.dock .review-btn {
+  color: var(--fg-2);
+}
+
+.dock .dock-action-btn:hover,
+.dock .comment-btn:hover,
+.dock .capture-btn:hover,
+.dock .general-btn:hover,
+.dock .bell-btn:hover,
+.dock .review-btn:hover {
+  color: var(--fg);
+}
+
+.dock .dock-action-btn.on,
+.dock .comment-btn.on,
+.dock .capture-btn.on {
+  color: var(--accent);
+}
+
+.dock .grip > *,
+.dock .dock-action-btn > *,
+.dock .comment-btn > *,
+.dock .capture-btn > *,
+.dock .general-btn > *,
+.dock .bell-btn > *,
+.dock .review-btn > *,
+.dock.rail .pill > * {
+  margin: 0;
+}
+
+.dock .grip:hover {
+  color: var(--fg);
+}
+
+.dock .grip .gc {
+  display: none;
+  width: 1lh;
+  height: 1lh;
+  place-items: center;
+  font-size: 12.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--note);
+}
+
+.dock [data-act="send"] {
+  position: relative;
+}
+
+.dock [data-act="send"] .send-cnt {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--on-accent) 22%, transparent);
+  color: var(--on-accent);
+  font: 700 10.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.dock.rail [data-act="send"] .send-cnt {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  background: var(--note);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+.dock:not(.rail) [data-act="send"] .ic {
+  display: none;
+}
+
+.dock:not(.rail) [data-act="send"] .lb {
+  margin-inline: var(--edge);
+}
+
+/* Side rail */
+.dock.rail {
+  flex-direction: column;
+}
+
+.dock.rail .lb {
+  display: none;
+}
+
+.dock.rail .dock-sep {
+  width: 16px;
+  height: 1px;
+  margin: 5px 0;
+}
+
+/* Folded circle */
+.dock.min {
+  --dock-pad: 2px;
+  --dock-btn: 28px;
+  opacity: 0.78;
+}
+
+.dock.min:hover,
+.dock.min.dragging,
+.dock.min.has {
+  opacity: 1;
+}
+
+.dock.min > :not(.grip) {
+  display: none;
+}
+
+.dock.min.has .grip .ic {
+  display: none;
+}
+
+.dock.min.has .grip .gc {
+  display: grid;
+}
+
+/* Unread dot anchored ONLY on Bell icon (never counting outgoing drafts) */
+.dock [data-act="bell"] .ic {
+  position: relative;
+}
+
+.dock [data-act="bell"] .ic::after {
+  content: "";
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--ink);
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    opacity 0.2s,
+    scale 0.24s var(--ease);
+  pointer-events: none;
+}
+
+.dock.unread:not(.min) [data-act="bell"] .ic::after {
+  opacity: 1;
+  scale: 1;
+}
+
+/* Folded dock beacon */
+.dock.min::after {
+  --beacon: var(--accent);
+  content: "";
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--beacon);
+  box-shadow: 0 0 0 2px var(--ink);
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    opacity 0.2s,
+    scale 0.24s var(--ease);
+  pointer-events: none;
+}
+
+.dock.min.unread::after,
+.dock.min.busy::after {
+  opacity: 1;
+  scale: 1;
+}
+
+.dock.min.busy::after {
+  animation: beacon-pulse 1.6s ease-in-out infinite;
+}
+
+.dock.min.busy[data-busy-tone="warn"]::after {
+  --beacon: var(--note);
+}
+
+.dock.min.busy[data-busy-tone="accent"]::after {
+  --beacon: var(--accent);
+}
+
+.dock[data-at="top"] [data-tip]::after {
+  bottom: auto;
+  top: calc(100% + 12px);
+}
+
+.dock[data-at="left"] [data-tip]::after,
+.dock[data-at="right"] [data-tip]::after {
+  bottom: auto;
+  top: 50%;
+  translate: 0 -50%;
+}
+
+.dock[data-at="left"] [data-tip]::after {
+  left: calc(100% + 12px);
+}
+
+.dock[data-at="right"] [data-tip]::after {
+  left: auto;
+  right: calc(100% + 12px);
+}
+
+.dock.min[data-at="bottom"] .grip[data-tip]::after,
+.dock.min[data-at="top"] .grip[data-tip]::after {
+  left: auto;
+  right: 0;
+  translate: 0 2px;
+}
+
+.dock.min[data-place="tl"] .grip[data-tip]::after,
+.dock.min[data-place="bl"] .grip[data-tip]::after {
+  left: 0;
+  right: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .dock.min[data-at="bottom"] .grip[data-tip]:hover::after,
+  .dock.min[data-at="top"] .grip[data-tip]:hover::after {
+    translate: 0 0;
+  }
+}
+
+.dock.dragging [data-tip]::after,
+.dock.has-pill [data-tip]::after,
+.dock.no-tips [data-tip]::after {
+  display: none;
+}
+
+/* Snap ghost while dragging */
+.snap-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 2147482990;
+  pointer-events: none;
+  border-radius: 21px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--accent) 65%, transparent);
+  transition:
+    translate 0.18s var(--ease),
+    width 0.18s var(--ease),
+    height 0.18s var(--ease),
+    border-radius 0.18s var(--ease);
+}
+
+/* Gliding priority status pill */
+.status-pill {
+  position: fixed;
+  z-index: 2147483002;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  max-width: min(460px, calc(100vw - 24px));
+  padding: 3px 10px;
+  border-radius: 15px;
+  font: 500 12.5px/20px var(--sans);
+  color: var(--fg-2);
+  white-space: nowrap;
+  will-change: transform;
+  contain: layout style;
+  transition:
+    opacity 0.2s,
+    translate 0.24s var(--ease),
+    width 0.36s var(--ease);
+}
+
+.status-pill[data-tone="ok"],
+.status-pill[data-tone="warn"],
+.status-pill[data-tone="neutral"] {
+  color: var(--fg);
+}
+
+.status-pill[data-tone="warn"] {
+  box-shadow:
+    var(--shadow-ink),
+    inset 0 0 0 1px color-mix(in srgb, var(--note) 42%, transparent);
+}
+
+.st-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--fg);
+  cursor: pointer;
+}
+
+.status-pill:has(.st-trigger):hover {
+  background: color-mix(in srgb, var(--fg) 8%, var(--ink));
+}
+
+.st-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+}
+
+.status-pill[data-tone="warn"] .st-dot {
+  background: var(--note);
+}
+
+.status-pill[data-tone="ok"] .st-dot {
+  background: var(--ok);
+}
+
+.status-pill[data-tone="neutral"] .st-dot {
+  background: var(--fg-2);
+}
+
+.status-pill[data-busy="true"] .st-dot {
+  animation: st-pulse 1.6s ease-in-out infinite;
+}
+
+.st-text {
+  display: block;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: st-in 0.3s var(--ease);
+}
+
+.st-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.st-btn {
+  flex: none;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 11px;
+  font: 600 11.5px/1 var(--sans);
+  color: var(--fg);
+  background: var(--wash-2);
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+
+.st-btn:hover {
+  background: color-mix(in srgb, var(--fg) 22%, transparent);
+}
+
+.st-btn.warn {
+  background: color-mix(in srgb, var(--note) 22%, transparent);
+  color: var(--note);
+}
+
+.st-btn.warn:hover {
+  background: color-mix(in srgb, var(--note) 34%, transparent);
+}
+
+.st-btn.accent {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.st-btn.accent:hover {
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+.st-btn.ok {
+  background: color-mix(in srgb, var(--ok) 18%, transparent);
+  color: var(--ok);
+}
+
+.st-btn.ok:hover {
+  background: color-mix(in srgb, var(--ok) 28%, transparent);
+}
+
+.st-div {
+  width: 1px;
+  height: 14px;
+  background: var(--line);
+  margin: 0 2px;
+  flex: none;
+}
+
+.st-btn[disabled] {
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.st-dismiss {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  flex: none;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.st-dismiss:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
+@keyframes st-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes beacon-pulse {
+  50% {
+    background-color: color-mix(in srgb, var(--beacon) 35%, var(--ink));
+  }
+}
+
+@keyframes st-in {
+  from {
+    opacity: 0;
+    translate: 0 9px;
+  }
+}
+
+.status-pill.above-sheet {
+  z-index: 2147483035;
+  left: 50%;
+  bottom: 16px;
+  translate: -50% 0;
+}
+
+/* Offline / archived handoff pill and HTTP-safe manual copy box */
+.offline-pill-wrap {
+  position: fixed;
+  z-index: 2147483002;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.offline-pill-wrap .offline-handoff {
+  position: static;
+  pointer-events: auto;
+}
+
+.offline-handoff .st-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.copy-fallback-box {
+  position: static;
+  margin: 0;
+  border: 0;
+  pointer-events: auto;
+  width: min(360px, calc(100vw - 24px));
+  padding: 10px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.copy-fallback-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.copy-fallback-area {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+  color: var(--fg);
+  font: 12px/1.45 var(--mono);
+  resize: vertical;
+}
+
+/* Selection toolbar */
+.seltool {
+  position: fixed;
+  z-index: 2147483010;
+  pointer-events: auto;
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 18px;
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+  animation: pop-in 0.14s var(--ease);
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .dock {
+    --dock-btn: 44px;
+  }
+  .dock .pill {
+    min-width: var(--dock-btn);
+    justify-content: center;
+  }
+  .dock.rail.has .cnt {
+    right: 3px;
+    bottom: 3px;
+  }
+  .dock.min {
+    --dock-pad: 2px;
+    --dock-btn: 44px;
+  }
+  .dock.min::after {
+    top: 2px;
+    right: 2px;
+  }
+  .st-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 16px;
+  }
+}
+
+@media (max-width: 480px) {
+  .dock.rail {
+    --dock-pad: 4px;
+  }
+  .status-pill {
+    padding: 4px 10px;
+    border-radius: 16px;
+  }
+  .dock:not(.rail):not(.min) {
+    --dock-pad: 4px;
+    --dock-btn: 44px;
+    max-width: calc(100vw - 16px);
+    gap: 1px;
+  }
+  .dock:not(.rail):not(.min) [data-act="comment"] {
+    width: var(--dock-btn);
+    min-width: var(--dock-btn);
+    padding: 0;
+  }
+  .dock:not(.rail):not(.min) [data-act="comment"] .lb {
+    display: none;
+  }
+  .dock:not(.rail):not(.min) [data-act="comment"] > * {
+    margin: 0;
+  }
+  .dock:not(.rail):not(.min)
+    .pill:not(.grip):not(.dock-action-btn):not(.comment-btn):not(
+      .capture-btn
+    ):not(.general-btn):not(.bell-btn):not(.review-btn) {
+    --px: 9px;
+    min-width: 44px;
+    gap: 4px;
+    font-size: 12.5px;
+  }
+  .dock:not(.rail):not(.min) [data-act="review"] .cnt {
+    top: 3px;
+    right: 3px;
+  }
+  .dock:not(.rail):not(.min) .pill > .lb {
+    --edge: 1px;
+  }
+  .dock:not(.rail):not(.min) .dock-sep {
+    margin-inline: 2px;
+  }
+  .dock:not(.rail):not(.min) .dock-sep:has(+ .primary) {
+    margin-inline: 2px 3px;
+  }
+  .dock:not(.rail):not(.min) .pill.primary + .dock-sep {
+    margin-inline: 3px 2px;
+  }
+}
+
+@media (max-width: 360px) {
+  .dock:not(.rail):not(.min) {
+    --dock-pad: 3px;
+    --dock-btn: 34px;
+    max-width: calc(100vw - 12px);
+    gap: 1px;
+  }
+  .dock:not(.rail):not(.min) .grip,
+  .dock:not(.rail):not(.min) .dock-action-btn,
+  .dock:not(.rail):not(.min) .comment-btn,
+  .dock:not(.rail):not(.min) .capture-btn,
+  .dock:not(.rail):not(.min) .general-btn,
+  .dock:not(.rail):not(.min) .bell-btn,
+  .dock:not(.rail):not(.min) .review-btn {
+    width: 32px;
+    min-width: 32px;
+  }
+  .dock:not(.rail):not(.min)
+    .pill:not(.grip):not(.dock-action-btn):not(.comment-btn):not(
+      .capture-btn
+    ):not(.general-btn):not(.bell-btn):not(.review-btn) {
+    --px: 7px;
+    min-width: 32px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .dock:not(.rail):not(.min) .pill > .lb {
+    --edge: 0px;
+  }
+  .dock:not(.rail):not(.min) .dock-sep {
+    margin-inline: 2px;
+  }
+  .dock:not(.rail):not(.min) .dock-sep:has(+ .primary) {
+    margin-inline: 1px 2px;
+  }
+}

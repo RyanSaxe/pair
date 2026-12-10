@@ -12,6 +12,8 @@ export {
   GetPlanToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
+  ListCollectionsToolInputSchema,
+  ListCollectionsToolShape,
   ReadFeedbackToolInputSchema,
   ReadFeedbackToolShape,
   ReadThreadToolInputSchema,
@@ -37,7 +39,10 @@ export type {
   GetPlanToolInput,
   ListArtifactsResult,
   ListArtifactsToolInput,
+  ListCollectionsResult,
+  ListCollectionsToolInput,
   ListedArtifactSummary,
+  ListedCollectionSummary,
   McpContentBlock,
   McpImageContent,
   McpTextContent,
@@ -67,5 +72,5 @@ export {
 } from "./server.ts";
 export type { CreatePairMcpServerOptions } from "./server.ts";
 
-export { startPairMcpCli } from "./cli.ts";
+export { formatPairMcpHelp, shouldPrintHelp, startPairMcpCli } from "./cli.ts";
 export type { StartPairMcpCliOptions, StartedPairMcpCli } from "./cli.ts";

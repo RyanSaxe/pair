@@ -1,0 +1,98 @@
+/**
+ * Theme-inheriting CSS tokens and document defaults for the optional @/ui kit.
+ * Inherits shadcn / host variables (--background, --foreground, --card,
+ * --border, --primary, --muted-foreground) first, falling back to warm
+ * editorial light and dark defaults via color-scheme + light-dark().
+ */
+:root {
+  color-scheme: light dark;
+  --pk-bg: var(--background, light-dark(#f8f7f4, #141416));
+  --pk-fg: var(--foreground, light-dark(#171614, #eceae4));
+  --pk-surface: var(--card, light-dark(#ffffff, #1b1b1f));
+  --pk-surface-2: var(
+    --secondary,
+    light-dark(
+      color-mix(in srgb, var(--pk-bg) 93%, var(--pk-fg)),
+      color-mix(in srgb, var(--pk-bg) 90%, var(--pk-fg))
+    )
+  );
+  --pk-border: var(
+    --border,
+    light-dark(rgba(23, 22, 20, 0.1), rgba(255, 255, 255, 0.1))
+  );
+  --pk-border-strong: light-dark(
+    rgba(23, 22, 20, 0.2),
+    rgba(255, 255, 255, 0.22)
+  );
+  --pk-muted: var(--muted-foreground, light-dark(#65615a, #9a968e));
+  --pk-accent: var(--primary, light-dark(#1e66f5, #89b4fa));
+  --pk-accent-fg: var(--primary-foreground, light-dark(#ffffff, #141416));
+  --pk-accent-soft: color-mix(in srgb, var(--pk-accent) 7%, transparent);
+  --pk-ok: light-dark(#1a7f37, #a6e3a1);
+  --pk-ok-soft: light-dark(rgba(26, 127, 55, 0.1), rgba(166, 227, 161, 0.14));
+  --pk-warn: light-dark(#9a6700, #f9e2af);
+  --pk-warn-soft: light-dark(
+    rgba(154, 103, 0, 0.11),
+    rgba(249, 226, 175, 0.14)
+  );
+  --pk-danger: light-dark(#cf222e, #f38ba8);
+  --pk-danger-soft: light-dark(
+    rgba(207, 34, 46, 0.1),
+    rgba(243, 139, 168, 0.14)
+  );
+
+  --pk-code-bg: light-dark(
+    color-mix(in srgb, var(--pk-bg) 97%, var(--pk-fg)),
+    color-mix(in srgb, var(--pk-bg) 96%, var(--pk-fg))
+  );
+  --pk-code-header: light-dark(
+    color-mix(in srgb, var(--pk-bg) 92%, var(--pk-fg)),
+    color-mix(in srgb, var(--pk-bg) 90%, var(--pk-fg))
+  );
+  --pk-code-fg: var(--pk-fg);
+  --pk-code-gutter: var(--pk-muted);
+  --pk-diff-add-bg: light-dark(
+    rgba(46, 160, 67, 0.11),
+    rgba(166, 227, 161, 0.11)
+  );
+  --pk-diff-add-word: light-dark(#b9dfc4, rgba(166, 227, 161, 0.26));
+  --pk-diff-add-sign: light-dark(#1a7f37, #a6e3a1);
+  --pk-diff-del-bg: light-dark(
+    rgba(207, 34, 46, 0.1),
+    rgba(243, 139, 168, 0.12)
+  );
+  --pk-diff-del-word: light-dark(#f4c3cb, rgba(243, 139, 168, 0.26));
+  --pk-diff-del-sign: light-dark(#cf222e, #f38ba8);
+
+  --pk-font-sans:
+    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
+    sans-serif;
+  --pk-font-mono:
+    ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --pk-radius: 12px;
+  --pk-radius-sm: 8px;
+}
+
+:root[data-theme="light"],
+:root.light {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"],
+:root.dark {
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--pk-bg);
+  color: var(--pk-fg);
+  font-family: var(--pk-font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}

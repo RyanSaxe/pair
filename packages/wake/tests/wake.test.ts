@@ -441,3 +441,47 @@ void test("installCodexRules creates, keeps idempotent, and updates rules in tem
   assert.equal(finalCheck.exists, true);
   assert.equal(finalCheck.upToDate, true);
 });
+
+void test("registerAgent prefers PAIR_AGENT_PID or process.ppid and auto-detects git branch", async (t) => {
+  const stateDir = makeTempDir(t, "pair-wake-pid-");
+  const repoDir = makeTempDir(t, "pair-wake-repo-");
+  const cleanEnv: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_")) cleanEnv[key] = value;
+  }
+
+  const init = spawnSync("git", ["init", "-b", "feat/wake-branch"], {
+    cwd: repoDir,
+    env: cleanEnv,
+    encoding: "utf8",
+  });
+  assert.equal(init.status, 0);
+  const topLevel = spawnSync("git", ["rev-parse", "--show-toplevel"], {
+    cwd: repoDir,
+    env: cleanEnv,
+    encoding: "utf8",
+  });
+  assert.equal(
+    await fs.realpath(topLevel.stdout.trim()),
+    await fs.realpath(repoDir),
+  );
+
+  const fromEnvPid = await registerAgent({
+    stateDir,
+    directory: repoDir,
+    env: { ...cleanEnv, PAIR_AGENT_PID: String(process.pid) },
+    identity: { cli: "codex", id: "env-pid-agent", threadId: "env-pid-agent" },
+  });
+  assert.equal(fromEnvPid.pid, process.pid);
+  assert.equal(fromEnvPid.branch, "feat/wake-branch");
+
+  const fromPpid = await registerAgent({
+    stateDir,
+    directory: stateDir,
+    env: cleanEnv,
+    isPidAlive: () => true,
+    identity: { cli: "pi", id: "ppid-agent", socket: "/tmp/ppid.sock" },
+  });
+  assert.equal(fromPpid.pid, process.ppid > 0 ? process.ppid : process.pid);
+  assert.equal(fromPpid.branch, null);
+});

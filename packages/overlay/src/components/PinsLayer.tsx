@@ -1,0 +1,463 @@
+/**
+ * Renders numbered draggable pins for element and block-relative region
+ * annotations (filtered to the current route, hidden behind sticky headers,
+ * and pinned in a fixed layer when anchored inside sticky/fixed headers),
+ * persisting user-dragged pinOffset values cleanly, plus per-line .target-box
+ * outlines for active multi-line text targets.
+ */
+import type { PointerEvent, ReactElement } from "react";
+import { useRef, useState } from "react";
+import type {
+  Anchor,
+  Note,
+  PinOffset,
+  Thread,
+} from "@pair/protocol/overlay-types";
+import { getDeferredPinOffset } from "../actions.ts";
+import { resolveAnchorGeometry } from "../anchors.ts";
+import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
+import { useViewportTick } from "../hooks/useViewportTick.ts";
+import { computeItemNumbers } from "../itemNumbers.ts";
+import { resolveAnchorLineRects } from "../popoverLayout.ts";
+import { anchorMatchesRoute } from "../route.ts";
+import {
+  collectTopStickyBars,
+  findStickyOrFixedAncestor,
+  stickyBottomForElement,
+  type StickyBar,
+} from "../sticky.ts";
+
+export interface PinItem {
+  itemType: "note" | "thread";
+  id: string;
+  number: number;
+  anchor: Anchor;
+  variant: "note" | "ask" | "done" | "draft";
+}
+
+export interface PinsLayerProps {
+  notes: Note[];
+  threads: Thread[];
+  activeId: string | null;
+  currentRoute?: string;
+  keyForId?: (id: string) => string;
+  hidden: boolean;
+  onSelect: (itemType: "note" | "thread", id: string) => void;
+  onMovePin: (
+    itemType: "note" | "thread",
+    id: string,
+    offset: PinOffset,
+  ) => void;
+}
+
+interface ActiveTextTarget {
+  id: string;
+  mode: "note" | "ask";
+  anchor: Extract<Anchor, { kind: "text" }>;
+}
+
+function matchesRoute(anchor: Anchor, currentRoute?: string): boolean {
+  return currentRoute === undefined || anchorMatchesRoute(anchor, currentRoute);
+}
+
+function findActiveTextTarget(
+  notes: Note[],
+  threads: Thread[],
+  opts: { activeId: string | null; currentRoute?: string },
+): ActiveTextTarget | null {
+  if (!opts.activeId) return null;
+  const note = notes.find((item) => item.id === opts.activeId);
+  if (
+    note?.anchor.kind === "text" &&
+    matchesRoute(note.anchor, opts.currentRoute)
+  ) {
+    return { id: note.id, mode: "note", anchor: note.anchor };
+  }
+  const thread = threads.find((item) => item.id === opts.activeId);
+  if (
+    thread?.anchor.kind === "text" &&
+    matchesRoute(thread.anchor, opts.currentRoute)
+  ) {
+    return { id: thread.id, mode: "ask", anchor: thread.anchor };
+  }
+  return null;
+}
+
+function isPinnableAnchor(anchor: Anchor, currentRoute?: string): boolean {
+  if (anchor.kind === "text" || anchor.kind === "page") return false;
+  return matchesRoute(anchor, currentRoute);
+}
+
+function noteVariant(note: Note): PinItem["variant"] {
+  if (note.draft) return "draft";
+  return note.submittedIn ? "done" : "note";
+}
+
+function collectPinItems(
+  notes: Note[],
+  threads: Thread[],
+  currentRoute?: string,
+): PinItem[] {
+  const numbers = computeItemNumbers(notes, threads);
+  const items: PinItem[] = [];
+  for (const note of notes) {
+    if (!isPinnableAnchor(note.anchor, currentRoute)) continue;
+    items.push({
+      itemType: "note",
+      id: note.id,
+      number: numbers.get(note.id) ?? 1,
+      anchor: note.anchor,
+      variant: noteVariant(note),
+    });
+  }
+  for (const thread of threads) {
+    if (!isPinnableAnchor(thread.anchor, currentRoute)) continue;
+    items.push({
+      itemType: "thread",
+      id: thread.id,
+      number: numbers.get(thread.id) ?? 1,
+      anchor: thread.anchor,
+      variant: thread.resolved ? "done" : "ask",
+    });
+  }
+  return items;
+}
+
+function pinOffsetOf(item: PinItem): PinOffset {
+  const deferred = getDeferredPinOffset(item.id);
+  if (deferred) return deferred;
+  if (item.anchor.kind === "text" || item.anchor.kind === "page") {
+    return { dx: 0, dy: 0 };
+  }
+  return item.anchor.pinOffset ?? { dx: 0, dy: 0 };
+}
+
+interface PinViewport {
+  scrollX: number;
+  scrollY: number;
+  docWidth: number;
+  viewWidth: number;
+  stickyBars: StickyBar[];
+}
+
+function readPinViewport(checkSticky = true): PinViewport {
+  return {
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    docWidth: Math.max(window.innerWidth, document.documentElement.scrollWidth),
+    viewWidth: window.innerWidth,
+    stickyBars: checkSticky ? collectTopStickyBars() : [],
+  };
+}
+
+function isCodeLineAnchor(anchor: Anchor): boolean {
+  return (
+    anchor.kind === "element" && anchor.selector.includes("data-code-line")
+  );
+}
+
+function isGutterClipped(rawRect: DOMRect, rect: DOMRect): boolean {
+  return rawRect.left + 20 < rect.left || rawRect.left > rect.right - 8;
+}
+
+interface PinBase {
+  left: number;
+  top: number;
+  fixed: boolean;
+}
+
+function isHiddenBehindSticky(
+  el: Element | null,
+  rect: DOMRect,
+  viewport: PinViewport,
+): boolean {
+  if (viewport.stickyBars.length === 0) return false;
+  const stickyBottom = stickyBottomForElement(viewport.stickyBars, el);
+  return stickyBottom > 0 && rect.top < stickyBottom;
+}
+
+function computePinBase(
+  item: PinItem,
+  isDragging: boolean,
+  viewport: PinViewport,
+): PinBase | null {
+  const geom = resolveAnchorGeometry(item.anchor);
+  if (!geom) return null;
+  const { el, rect, rawRect } = geom;
+  const isCodeLine = isCodeLineAnchor(item.anchor);
+  if (isCodeLine && !isDragging && isGutterClipped(rawRect, rect)) {
+    return null;
+  }
+  const inSticky = findStickyOrFixedAncestor(el) !== null;
+  if (!inSticky && !isDragging && isHiddenBehindSticky(el, rect, viewport)) {
+    return null;
+  }
+  const anchorX = isCodeLine ? rawRect.left + 10 : rect.left + rect.width - 8;
+  return inSticky
+    ? { left: anchorX, top: rect.top + 8, fixed: true }
+    : {
+        left: anchorX + viewport.scrollX,
+        top: rect.top + viewport.scrollY + 8,
+        fixed: false,
+      };
+}
+
+function clampPinCoords(
+  base: PinBase,
+  offset: PinOffset,
+  viewport: PinViewport,
+): PinBase {
+  const limitW = base.fixed ? viewport.viewWidth : viewport.docWidth;
+  const maxLeft = Math.max(14, limitW - 14);
+  return {
+    left: Math.min(maxLeft, Math.max(14, base.left + offset.dx)),
+    top: Math.max(14, base.top + offset.dy),
+    fixed: base.fixed,
+  };
+}
+
+function clampPinOffset(
+  item: PinItem,
+  offset: PinOffset,
+  viewport: PinViewport,
+): PinOffset {
+  const base = computePinBase(item, true, viewport);
+  if (!base) return offset;
+  const clamped = clampPinCoords(base, offset, viewport);
+  return { dx: clamped.left - base.left, dy: clamped.top - base.top };
+}
+
+function computePinCoords(
+  item: PinItem,
+  dragging: { id: string; dx: number; dy: number } | null,
+  viewport: PinViewport,
+): PinBase | null {
+  const isDragging = dragging?.id === item.id;
+  const base = computePinBase(item, isDragging, viewport);
+  if (!base) return null;
+  const offset = isDragging ? dragging : pinOffsetOf(item);
+  return clampPinCoords(base, offset, viewport);
+}
+
+function ActiveTextTargetBoxes(props: {
+  target: ActiveTextTarget | null;
+  scrollX: number;
+  scrollY: number;
+}): ReactElement | null {
+  if (!props.target) return null;
+  const lineRects = resolveAnchorLineRects(props.target.anchor);
+  if (lineRects.length === 0) return null;
+  return (
+    <>
+      {lineRects.map((rect) => (
+        <div
+          key={`${props.target?.id}:${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
+          className="target-box"
+          data-mode={props.target?.mode}
+          style={{
+            left: `${rect.left + props.scrollX}px`,
+            top: `${rect.top + props.scrollY}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+          }}
+        />
+      ))}
+    </>
+  );
+}
+
+interface PositionedPin {
+  item: PinItem;
+  pos: PinBase;
+}
+
+function PinButtonList(props: {
+  entries: readonly PositionedPin[];
+  activeId: string | null;
+  draggingId: string | null;
+  keyForId?: (id: string) => string;
+  onPointerDown: (e: PointerEvent<HTMLButtonElement>, item: PinItem) => void;
+}): ReactElement {
+  return (
+    <>
+      {props.entries.map(({ item, pos }) => {
+        const cls = [
+          "pin",
+          item.variant === "note" ? "" : item.variant,
+          props.activeId === item.id ? "active" : "",
+          props.draggingId === item.id ? "dragging" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+        return (
+          <button
+            key={props.keyForId ? props.keyForId(item.id) : item.id}
+            type="button"
+            className={cls}
+            aria-label={`Pin ${item.number}`}
+            style={{
+              left: `${pos.left}px`,
+              top: `${pos.top}px`,
+              pointerEvents: "auto",
+            }}
+            onPointerDown={(e) => props.onPointerDown(e, item)}
+          >
+            {item.number}
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+function partitionPositionedPins(
+  items: readonly PinItem[],
+  dragging: { id: string; dx: number; dy: number } | null,
+  viewport: PinViewport,
+): { docPins: PositionedPin[]; fixedPins: PositionedPin[] } {
+  const docPins: PositionedPin[] = [];
+  const fixedPins: PositionedPin[] = [];
+  for (const item of items) {
+    const pos = computePinCoords(item, dragging, viewport);
+    if (!pos) continue;
+    if (pos.fixed) fixedPins.push({ item, pos });
+    else docPins.push({ item, pos });
+  }
+  return { docPins, fixedPins };
+}
+
+export function PinsLayer(props: PinsLayerProps): ReactElement | null {
+  const items = collectPinItems(props.notes, props.threads, props.currentRoute);
+  const activeText = findActiveTextTarget(props.notes, props.threads, {
+    activeId: props.activeId,
+    currentRoute: props.currentRoute,
+  });
+  useViewportTick(!props.hidden && (items.length > 0 || activeText !== null), {
+    trackPageScroll: false,
+  });
+  useStickyPinSync(
+    !props.hidden && items.length > 0,
+    props.notes,
+    props.threads,
+  );
+  const [dragging, setDragging] = useState<{
+    id: string;
+    dx: number;
+    dy: number;
+  } | null>(null);
+  const dragRef = useRef<{
+    item: PinItem;
+    pointerId: number;
+    startPageX: number;
+    startPageY: number;
+    orig: PinOffset;
+    lastDx: number;
+    lastDy: number;
+    moved: boolean;
+  } | null>(null);
+
+  if (props.hidden || (items.length === 0 && !activeText)) return null;
+
+  const onPointerDown = (
+    event: PointerEvent<HTMLButtonElement>,
+    item: PinItem,
+  ): void => {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    const orig = pinOffsetOf(item);
+    const drag = {
+      item,
+      pointerId: event.pointerId,
+      startPageX: event.pageX,
+      startPageY: event.pageY,
+      orig,
+      lastDx: orig.dx,
+      lastDy: orig.dy,
+      moved: false,
+    };
+    dragRef.current = drag;
+
+    const cleanup = (): void => {
+      window.removeEventListener("pointermove", handleMove, true);
+      window.removeEventListener("pointerup", handleUp, true);
+      window.removeEventListener("pointercancel", handleCancel, true);
+    };
+    const handleMove = (ev: globalThis.PointerEvent): void => {
+      if (dragRef.current !== drag || ev.pointerId !== drag.pointerId) return;
+      const dx = ev.pageX - drag.startPageX;
+      const dy = ev.pageY - drag.startPageY;
+      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      drag.moved = true;
+      const clamped = clampPinOffset(
+        drag.item,
+        { dx: drag.orig.dx + dx, dy: drag.orig.dy + dy },
+        readPinViewport(false),
+      );
+      drag.lastDx = clamped.dx;
+      drag.lastDy = clamped.dy;
+      setDragging({ id: drag.item.id, dx: drag.lastDx, dy: drag.lastDy });
+    };
+    const handleUp = (ev: globalThis.PointerEvent): void => {
+      if (dragRef.current !== drag || ev.pointerId !== drag.pointerId) return;
+      dragRef.current = null;
+      cleanup();
+      ev.stopPropagation();
+      setDragging(null);
+      if (drag.moved) {
+        props.onMovePin(drag.item.itemType, drag.item.id, {
+          dx: drag.lastDx,
+          dy: drag.lastDy,
+        });
+      } else {
+        props.onSelect(drag.item.itemType, drag.item.id);
+      }
+    };
+    const handleCancel = (): void => {
+      if (dragRef.current !== drag) return;
+      dragRef.current = null;
+      cleanup();
+      setDragging(null);
+    };
+    window.addEventListener("pointermove", handleMove, true);
+    window.addEventListener("pointerup", handleUp, true);
+    window.addEventListener("pointercancel", handleCancel, true);
+  };
+
+  const viewport = readPinViewport();
+  const { docPins, fixedPins } = partitionPositionedPins(
+    items,
+    dragging,
+    viewport,
+  );
+  const draggingId = dragging?.id ?? null;
+
+  return (
+    <>
+      <div className="pins-layer">
+        <ActiveTextTargetBoxes
+          target={activeText}
+          scrollX={viewport.scrollX}
+          scrollY={viewport.scrollY}
+        />
+        <PinButtonList
+          entries={docPins}
+          activeId={props.activeId}
+          draggingId={draggingId}
+          keyForId={props.keyForId}
+          onPointerDown={onPointerDown}
+        />
+      </div>
+      {fixedPins.length > 0 && (
+        <div className="pins-fixed-layer">
+          <PinButtonList
+            entries={fixedPins}
+            activeId={props.activeId}
+            draggingId={draggingId}
+            keyForId={props.keyForId}
+            onPointerDown={onPointerDown}
+          />
+        </div>
+      )}
+    </>
+  );
+}

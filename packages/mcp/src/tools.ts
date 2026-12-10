@@ -1,303 +1,122 @@
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
-  AgentLeaseSchema,
-  NamespaceSchema,
+  NotificationItemSchema,
   PlanBundleSchema,
-  ThreadStateSchema,
   deriveLiveness,
   resolveNamespace,
 } from "@pair/protocol";
 import type {
+  AgentLease,
   Artifact,
   Attachment,
   FeedbackBatch,
-  FeedbackItem,
   LivenessState,
   PlanBundle,
-  SearchHit,
-  Thread,
-  ThreadMessage,
 } from "@pair/protocol";
 import { checkUpstreamReachable, isLoopbackUrl } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
-import { z } from "zod";
+import { detectCurrentAgent } from "@pair/wake";
+import type { z } from "zod";
+import {
+  AttachUrlToolInputSchema,
+  CreateArtifactToolInputSchema,
+  GetPlanToolInputSchema,
+  ListArtifactsToolInputSchema,
+  ListCollectionsToolInputSchema,
+  ReadFeedbackToolInputSchema,
+  ReadThreadToolInputSchema,
+  ReplyFeedbackToolInputSchema,
+  ReplyThreadToolInputSchema,
+  SearchAllToolInputSchema,
+  UpdateArtifactToolInputSchema,
+} from "./tool-schemas.ts";
+import type {
+  CreateToolHandlersOptions,
+  ListedArtifactSummary,
+  ListedCollectionSummary,
+  McpContentBlock,
+  McpImageContent,
+  PairToolHandlers,
+  ResolvedAttachmentInfo,
+  ResolvedFeedbackBatch,
+  ResolvedFeedbackItem,
+} from "./tool-schemas.ts";
 
-export const CreateArtifactToolShape = {
-  id: z.string().min(1).optional(),
-  title: z.string().min(1),
-  kind: z.enum(["html", "tsx"]).default("html"),
-  content: z.string(),
-  data: z.unknown().optional(),
-  summary: z.string().optional(),
-  namespace: NamespaceSchema.optional(),
-  providerId: z.string().min(1).default("artifact"),
-  lease: AgentLeaseSchema.nullable().optional(),
-};
-export const CreateArtifactToolInputSchema = z.object(CreateArtifactToolShape);
-export type CreateArtifactToolInput = z.input<
-  typeof CreateArtifactToolInputSchema
->;
+export {
+  AttachUrlToolInputSchema,
+  AttachUrlToolShape,
+  CreateArtifactToolInputSchema,
+  CreateArtifactToolShape,
+  GetPlanToolInputSchema,
+  GetPlanToolShape,
+  ListArtifactsToolInputSchema,
+  ListArtifactsToolShape,
+  ListCollectionsToolInputSchema,
+  ListCollectionsToolShape,
+  ReadFeedbackToolInputSchema,
+  ReadFeedbackToolShape,
+  ReadThreadToolInputSchema,
+  ReadThreadToolShape,
+  ReplyFeedbackToolInputSchema,
+  ReplyFeedbackToolShape,
+  ReplyThreadToolInputSchema,
+  ReplyThreadToolShape,
+  SearchAllToolInputSchema,
+  SearchAllToolShape,
+  UpdateArtifactToolInputSchema,
+  UpdateArtifactToolShape,
+} from "./tool-schemas.ts";
+export type {
+  AttachUrlResult,
+  AttachUrlToolInput,
+  CreateArtifactResult,
+  CreateArtifactToolInput,
+  CreateToolHandlersOptions,
+  GetPlanResult,
+  GetPlanToolInput,
+  ListArtifactsResult,
+  ListArtifactsToolInput,
+  ListCollectionsResult,
+  ListCollectionsToolInput,
+  ListedArtifactSummary,
+  ListedCollectionSummary,
+  McpContentBlock,
+  McpImageContent,
+  McpTextContent,
+  PairToolHandlers,
+  PlanBundleProvider,
+  ReadFeedbackResult,
+  ReadFeedbackToolInput,
+  ReadThreadResult,
+  ReadThreadToolInput,
+  ReplyFeedbackResult,
+  ReplyFeedbackToolInput,
+  ReplyThreadResult,
+  ReplyThreadToolInput,
+  ResolvedAttachmentInfo,
+  ResolvedFeedbackBatch,
+  ResolvedFeedbackItem,
+  SearchAllResult,
+  SearchAllToolInput,
+  UpdateArtifactResult,
+  UpdateArtifactToolInput,
+} from "./tool-schemas.ts";
 
-export const UpdateArtifactToolShape = {
-  id: z.string().min(1),
-  content: z.string(),
-  data: z.unknown().optional(),
-  summary: z.string().optional(),
-  title: z.string().min(1).optional(),
-  kind: z.enum(["html", "tsx"]).optional(),
-};
-export const UpdateArtifactToolInputSchema = z.object(UpdateArtifactToolShape);
-export type UpdateArtifactToolInput = z.input<
-  typeof UpdateArtifactToolInputSchema
->;
+const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
 
-export const AttachUrlToolShape = {
-  id: z.string().min(1).optional(),
-  title: z.string().min(1),
-  url: z.string().url(),
-  summary: z.string().optional(),
-  namespace: NamespaceSchema.optional(),
-  providerId: z.string().min(1).default("artifact"),
-  lease: AgentLeaseSchema.nullable().optional(),
-};
-export const AttachUrlToolInputSchema = z.object(AttachUrlToolShape);
-export type AttachUrlToolInput = z.input<typeof AttachUrlToolInputSchema>;
+const OPEN_DECISION_PATTERNS: readonly RegExp[] = [
+  /data-open-decision\s*=\s*["']true["']/i,
+  /data-decision-state\s*=\s*["']open["']/i,
+  /\bdata-choice(?:-group)?(?:\s*=|[\s>])/i,
+  /\bclass\s*=\s*["'][^"']*\bdecision\b[^"']*["']/i,
+  /<Decision(?:Card)?(?:\s|>|\/)/,
+];
 
-export const ReadFeedbackToolShape = {
-  targetId: z.string().min(1),
-  includeReplied: z.boolean().default(false),
-};
-export const ReadFeedbackToolInputSchema = z.object(ReadFeedbackToolShape);
-export type ReadFeedbackToolInput = z.input<typeof ReadFeedbackToolInputSchema>;
-
-export const ReplyFeedbackToolShape = {
-  targetId: z.string().min(1),
-  batchId: z.string().min(1),
-  outcome: z.enum(["updated", "answered", "acknowledged"]),
-};
-export const ReplyFeedbackToolInputSchema = z.object(ReplyFeedbackToolShape);
-export type ReplyFeedbackToolInput = z.input<
-  typeof ReplyFeedbackToolInputSchema
->;
-
-export const ReadThreadToolShape = {
-  targetId: z.string().min(1),
-  threadId: z.string().min(1).optional(),
-};
-export const ReadThreadToolInputSchema = z.object(ReadThreadToolShape);
-export type ReadThreadToolInput = z.input<typeof ReadThreadToolInputSchema>;
-
-export const ReplyThreadToolShape = {
-  targetId: z.string().min(1),
-  threadId: z.string().min(1),
-  ack: z.boolean().optional(),
-  text: z.string().optional(),
-  html: z.string().optional(),
-  tsx: z.string().optional(),
-  state: ThreadStateSchema.optional(),
-};
-export const ReplyThreadToolInputSchema = z.object(ReplyThreadToolShape);
-export type ReplyThreadToolInput = z.input<typeof ReplyThreadToolInputSchema>;
-
-export const ListArtifactsToolShape = {
-  namespace: NamespaceSchema.optional(),
-};
-export const ListArtifactsToolInputSchema = z.object(ListArtifactsToolShape);
-export type ListArtifactsToolInput = z.input<
-  typeof ListArtifactsToolInputSchema
->;
-
-export const SearchAllToolShape = {
-  text: z.string().default(""),
-  namespace: NamespaceSchema.optional(),
-  includeExcluded: z.boolean().default(false),
-  limit: z.number().int().positive().optional(),
-};
-export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
-export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
-
-export const GetPlanToolShape = {
-  collectionId: z.string().min(1),
-};
-export const GetPlanToolInputSchema = z.object(GetPlanToolShape);
-export type GetPlanToolInput = z.input<typeof GetPlanToolInputSchema>;
-
-export type PlanBundleProvider = (
-  collectionId: string,
-) => Promise<PlanBundle | null | undefined> | PlanBundle | null | undefined;
-
-export interface CreateToolHandlersOptions {
-  readonly hub: PairServerHandle;
-  readonly baseUrl?: string;
-  readonly phoneBaseUrl?: string;
-  readonly getPlanBundle?: PlanBundleProvider;
-  readonly upstreamTimeoutMs?: number;
-  readonly env?: NodeJS.ProcessEnv;
+function hasOpenDecisionControl(content: string): boolean {
+  return OPEN_DECISION_PATTERNS.some((pattern) => pattern.test(content));
 }
-
-export interface CreateArtifactResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly href: string;
-  readonly namespace: string;
-  readonly liveness: LivenessState;
-}
-
-export interface UpdateArtifactResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly revisionUrl: string;
-  readonly dataUrl?: string;
-  readonly createdAt: string;
-}
-
-export interface AttachUrlResult {
-  readonly id: string;
-  readonly revision: number;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly href: string;
-  readonly upstreamUrl: string;
-  readonly reachable: boolean;
-  readonly liveness: LivenessState;
-}
-
-export interface ResolvedAttachmentInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly mimeType: string;
-  readonly bytes: number;
-  readonly kind: "image" | "file";
-  readonly path: string;
-  readonly relativePath: string;
-  readonly createdAt: string;
-}
-
-export interface ResolvedFeedbackItem extends Omit<
-  FeedbackItem,
-  "attachments"
-> {
-  readonly attachments?: readonly ResolvedAttachmentInfo[];
-}
-
-export interface ResolvedFeedbackBatch extends Omit<
-  FeedbackBatch,
-  "items" | "attachments"
-> {
-  readonly items: readonly ResolvedFeedbackItem[];
-  readonly attachments: readonly ResolvedAttachmentInfo[];
-}
-
-export interface McpTextContent {
-  readonly type: "text";
-  readonly text: string;
-}
-
-export interface McpImageContent {
-  readonly type: "image";
-  readonly data: string;
-  readonly mimeType: string;
-}
-
-export type McpContentBlock = McpTextContent | McpImageContent;
-
-export interface ReadFeedbackResult {
-  readonly targetId: string;
-  readonly pendingCount: number;
-  readonly batches: readonly ResolvedFeedbackBatch[];
-  readonly attachments: readonly ResolvedAttachmentInfo[];
-  readonly imageBlocks: readonly McpImageContent[];
-  readonly content: readonly McpContentBlock[];
-}
-
-export interface ReplyFeedbackResult {
-  readonly feedback: FeedbackBatch;
-}
-
-export interface ReadThreadResult {
-  readonly targetId: string;
-  readonly thread?: Thread;
-  readonly threads: readonly Thread[];
-}
-
-export interface ReplyThreadResult {
-  readonly targetId: string;
-  readonly thread: Thread;
-  readonly message: ThreadMessage;
-}
-
-export interface ListedArtifactSummary {
-  readonly id: string;
-  readonly title: string;
-  readonly kind: Artifact["kind"];
-  readonly namespace: string;
-  readonly revision: number;
-  readonly liveness: LivenessState;
-  readonly href: string;
-  readonly url: string;
-  readonly phoneUrl?: string;
-  readonly upstreamUrl?: string;
-  readonly updatedAt: string;
-}
-
-export interface ListArtifactsResult {
-  readonly live: readonly ListedArtifactSummary[];
-  readonly offline: readonly ListedArtifactSummary[];
-  readonly archived: readonly ListedArtifactSummary[];
-  readonly total: number;
-}
-
-export interface SearchAllResult {
-  readonly query: string;
-  readonly namespace?: string;
-  readonly includeExcluded: boolean;
-  readonly total: number;
-  readonly hits: readonly SearchHit[];
-}
-
-export interface GetPlanResult {
-  readonly bundle: PlanBundle;
-  readonly handoffPrompt: string;
-}
-
-export interface PairToolHandlers {
-  readonly create_artifact: (
-    rawInput: CreateArtifactToolInput,
-  ) => Promise<CreateArtifactResult>;
-  readonly update_artifact: (
-    rawInput: UpdateArtifactToolInput,
-  ) => Promise<UpdateArtifactResult>;
-  readonly attach_url: (
-    rawInput: AttachUrlToolInput,
-  ) => Promise<AttachUrlResult>;
-  readonly read_feedback: (
-    rawInput: ReadFeedbackToolInput,
-  ) => Promise<ReadFeedbackResult>;
-  readonly reply_feedback: (
-    rawInput: ReplyFeedbackToolInput,
-  ) => Promise<ReplyFeedbackResult>;
-  readonly read_thread: (
-    rawInput: ReadThreadToolInput,
-  ) => Promise<ReadThreadResult>;
-  readonly reply_thread: (
-    rawInput: ReplyThreadToolInput,
-  ) => Promise<ReplyThreadResult>;
-  readonly list_artifacts: (
-    rawInput?: ListArtifactsToolInput,
-  ) => Promise<ListArtifactsResult>;
-  readonly search_all: (
-    rawInput?: SearchAllToolInput,
-  ) => Promise<SearchAllResult>;
-  readonly get_plan: (rawInput: GetPlanToolInput) => Promise<GetPlanResult>;
-}
-
-const OPEN_DECISION_PATTERN =
-  /data-open-decision\s*=\s*["']true["']|data-decision-state\s*=\s*["']open["']/i;
 
 function stripTrailingSlash(rawUrl: string): string {
   return rawUrl.replace(/\/+$/, "");
@@ -312,31 +131,39 @@ function formatHostBaseUrl(rawHost: string, port: number): string {
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
     return stripTrailingSlash(trimmed);
   }
-  return `http://${trimmed}:${port}`;
+  const hasPort = /:\d+$/.test(trimmed);
+  return hasPort ? `http://${trimmed}` : `http://${trimmed}:${port}`;
+}
+
+function acceptNonLoopbackUrl(candidate: string): string | undefined {
+  const normalized = stripTrailingSlash(candidate);
+  if (isLoopbackUrl(normalized)) return undefined;
+  return normalized;
 }
 
 function resolvePhoneBaseUrl(
   options: CreateToolHandlersOptions,
 ): string | undefined {
   if (options.phoneBaseUrl) {
-    return stripTrailingSlash(options.phoneBaseUrl);
+    return acceptNonLoopbackUrl(options.phoneBaseUrl);
   }
   const configHost = options.hub.getConfig().host?.trim();
   if (configHost) {
-    return formatHostBaseUrl(configHost, options.hub.port);
+    return acceptNonLoopbackUrl(
+      formatHostBaseUrl(configHost, options.hub.port),
+    );
   }
   const envHost = (options.env ?? process.env).PAIR_HOST?.trim();
   if (envHost) {
-    return formatHostBaseUrl(envHost, options.hub.port);
+    return acceptNonLoopbackUrl(formatHostBaseUrl(envHost, options.hub.port));
   }
   return undefined;
 }
 
-function buildArtifactUrls(
+function buildTargetUrls(
   options: CreateToolHandlersOptions,
-  artifactId: string,
+  href: string,
 ): { url: string; phoneUrl?: string; href: string } {
-  const href = `/a/${artifactId}`;
   const baseUrl = resolveBaseUrl(options);
   const phoneBase = resolvePhoneBaseUrl(options);
   return {
@@ -344,6 +171,132 @@ function buildArtifactUrls(
     url: `${baseUrl}${href}`,
     ...(phoneBase ? { phoneUrl: `${phoneBase}${href}` } : {}),
   };
+}
+
+function buildArtifactUrls(
+  options: CreateToolHandlersOptions,
+  artifactId: string,
+): { url: string; phoneUrl?: string; href: string } {
+  return buildTargetUrls(options, `/a/${artifactId}`);
+}
+
+interface LeaseSessionManager {
+  resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
+  trackOwned(targetId: string, lease: AgentLease | null): void;
+  refreshAll(): void;
+  releaseAll(): void;
+}
+
+function createLeaseSessionManager(
+  options: CreateToolHandlersOptions,
+): LeaseSessionManager {
+  const { hub } = options;
+  const detected = detectCurrentAgent(options.env ?? process.env);
+  const holderId = `mcp-${randomUUID().slice(0, 12)}`;
+  const cli = detected?.cli ?? "mcp";
+  const startedAt = new Date().toISOString();
+  const ownedTargetIds = new Set<string>();
+
+  const buildLease = (): AgentLease => ({
+    holderId,
+    cli,
+    pid: process.pid,
+    startedAt,
+    expiresAt: new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString(),
+  });
+
+  return {
+    resolveForCreate(explicit): AgentLease | null {
+      if (explicit !== undefined) return explicit;
+      return buildLease();
+    },
+    trackOwned(targetId, lease): void {
+      if (lease?.holderId === holderId) {
+        ownedTargetIds.add(targetId);
+      }
+    },
+    refreshAll(): void {
+      if (ownedTargetIds.size === 0) return;
+      const nextLease = buildLease();
+      for (const targetId of ownedTargetIds) {
+        const artifact = hub.store.getArtifact(targetId);
+        if (artifact?.lease?.holderId === holderId) {
+          hub.store.updateArtifact(targetId, { lease: nextLease });
+        }
+      }
+    },
+    releaseAll(): void {
+      for (const targetId of ownedTargetIds) {
+        const artifact = hub.store.getArtifact(targetId);
+        if (artifact?.lease?.holderId !== holderId) continue;
+        const updated = hub.store.updateArtifact(targetId, { lease: null });
+        if (!updated) continue;
+        hub.indexDb.upsertDocument(
+          hub.store.buildArtifactSearchDocument(updated),
+        );
+        const liveness = deriveLiveness({
+          archived: updated.archived,
+          lease: updated.lease,
+        });
+        hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
+      }
+      ownedTargetIds.clear();
+    },
+  };
+}
+
+function resolveNotificationTargetMeta(
+  hub: PairServerHandle,
+  targetId: string,
+): { baseHref: string; providerId: string; namespace: string } {
+  const artifact = hub.store.getArtifact(targetId);
+  if (artifact) {
+    return {
+      baseHref: `/a/${targetId}`,
+      providerId: artifact.providerId,
+      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+    };
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (collection) {
+    return {
+      baseHref: `/s/${targetId}`,
+      providerId: collection.providerId,
+      namespace: resolveNamespace(collection.namespace, collection.providerId),
+    };
+  }
+  return {
+    baseHref: `/a/${targetId}`,
+    providerId: "artifact",
+    namespace: "artifact",
+  };
+}
+
+function saveAgentReplyNotification(options: {
+  hub: PairServerHandle;
+  targetId: string;
+  title: string;
+  summary: string;
+  fragment?: string;
+}): void {
+  const { hub, targetId, title, summary, fragment } = options;
+  const meta = resolveNotificationTargetMeta(hub, targetId);
+  const item = NotificationItemSchema.parse({
+    id: `notif-${randomUUID().slice(0, 12)}`,
+    providerId: meta.providerId,
+    namespace: meta.namespace,
+    targetId,
+    title,
+    summary: summary.trim() || title,
+    category: "reply",
+    href: fragment ? `${meta.baseHref}#${fragment}` : meta.baseHref,
+    fallbackHref: meta.baseHref,
+    unread: true,
+    createdAt: new Date().toISOString(),
+  });
+  hub.store.saveNotification(item);
+  hub.indexDb.upsertNotification(item);
+  hub.sse.broadcast("notification:created", item);
 }
 
 function resolveAttachmentAbsolutePath(
@@ -483,11 +436,16 @@ function buildPlanBundleFromStore(
   if (!collection) {
     throw new Error(`Collection "${collectionId}" not found.`);
   }
+  if (collection.phase !== "plan") {
+    throw new Error(
+      `Collection "${collectionId}" is in phase "${collection.phase}"; get_plan requires phase "plan".`,
+    );
+  }
   const pages = [];
   for (const page of collection.pages) {
     const rev = hub.store.readRevision(page.artifactId);
     if (!rev) continue;
-    if (OPEN_DECISION_PATTERN.test(rev.content)) {
+    if (hasOpenDecisionControl(rev.content)) {
       throw new Error(
         `Plan for collection "${collectionId}" still has open decisions on page "${page.id}".`,
       );
@@ -556,12 +514,19 @@ function hasThreadReplyBody(
   return Boolean(input.ack || input.text || input.html || input.tsx);
 }
 
+function isBatchPending(batch: FeedbackBatch): boolean {
+  return batch.repliedAt === undefined && batch.outcome === undefined;
+}
+
 function buildCreateArtifactHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["create_artifact"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = CreateArtifactToolInputSchema.parse(rawInput);
+    const lease = leases.resolveForCreate(input.lease);
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,
@@ -571,8 +536,9 @@ function buildCreateArtifactHandler(
       summary: input.summary,
       namespace: input.namespace,
       providerId: input.providerId,
-      lease: input.lease ?? null,
+      lease,
     });
+    leases.trackOwned(artifact.id, lease);
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
     const liveness = deriveLiveness({
       archived: artifact.archived,
@@ -594,9 +560,11 @@ function buildCreateArtifactHandler(
 
 function buildUpdateArtifactHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["update_artifact"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
     const existing = hub.store.getArtifact(input.id);
     if (!existing) {
@@ -646,9 +614,11 @@ function buildUpdateArtifactHandler(
 
 function buildAttachUrlHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["attach_url"] {
   const { hub, upstreamTimeoutMs } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = AttachUrlToolInputSchema.parse(rawInput);
     if (!isLoopbackUrl(input.url)) {
       throw new Error(
@@ -659,6 +629,7 @@ function buildAttachUrlHandler(
       input.url,
       upstreamTimeoutMs,
     );
+    const lease = leases.resolveForCreate(input.lease);
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,
@@ -668,8 +639,9 @@ function buildAttachUrlHandler(
       summary: input.summary,
       namespace: input.namespace,
       providerId: input.providerId,
-      lease: input.lease ?? null,
+      lease,
     });
+    leases.trackOwned(artifact.id, lease);
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
     const liveness = deriveLiveness({
       archived: artifact.archived,
@@ -693,17 +665,17 @@ function buildAttachUrlHandler(
 
 function buildReadFeedbackHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["read_feedback"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = ReadFeedbackToolInputSchema.parse(rawInput);
     const allBatches = hub.store.listFeedback(input.targetId);
+    const pendingCount = allBatches.filter(isBatchPending).length;
     const selected = input.includeReplied
       ? allBatches
-      : allBatches.filter(
-          (batch) =>
-            batch.repliedAt === undefined && batch.outcome === undefined,
-        );
+      : allBatches.filter(isBatchPending);
     const deduped = new Map<string, ResolvedAttachmentInfo>();
     const resolvedBatches = selected.map((batch) =>
       collectBatchAttachments(hub.store.stateDir, batch, deduped),
@@ -712,7 +684,7 @@ function buildReadFeedbackHandler(
     const imageBlocks = buildImageContentBlocks(attachments);
     const textPayload = {
       targetId: input.targetId,
-      pendingCount: resolvedBatches.length,
+      pendingCount,
       batches: resolvedBatches,
       attachments,
     };
@@ -722,7 +694,7 @@ function buildReadFeedbackHandler(
     ];
     return {
       targetId: input.targetId,
-      pendingCount: resolvedBatches.length,
+      pendingCount,
       batches: resolvedBatches,
       attachments,
       imageBlocks,
@@ -733,9 +705,11 @@ function buildReadFeedbackHandler(
 
 function buildReplyFeedbackHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["reply_feedback"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = ReplyFeedbackToolInputSchema.parse(rawInput);
     const existing = hub.store.getFeedback(input.targetId, input.batchId);
     if (!existing) {
@@ -748,25 +722,41 @@ function buildReplyFeedbackHandler(
     }
     const updated = hub.store.replyFeedback(input.targetId, input.batchId, {
       outcome: input.outcome,
+      text: input.text,
+      summary: input.summary,
     });
     if (!updated) {
       throw new Error(
         `Feedback batch "${input.batchId}" not found for target "${input.targetId}".`,
       );
     }
+    const replySummary = input.summary ?? input.text;
     hub.sse.broadcast("feedback:created", {
       targetId: input.targetId,
       feedback: updated,
     });
-    return { feedback: updated };
+    saveAgentReplyNotification({
+      hub,
+      targetId: input.targetId,
+      title: "Feedback replied",
+      summary: replySummary ?? `Outcome: ${input.outcome}`,
+      fragment: updated.id,
+    });
+    return {
+      feedback: updated,
+      ...(input.text === undefined ? {} : { text: input.text }),
+      ...(replySummary === undefined ? {} : { summary: replySummary }),
+    };
   };
 }
 
 function buildReadThreadHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["read_thread"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = ReadThreadToolInputSchema.parse(rawInput);
     if (input.threadId) {
       const thread = hub.store.getThread(input.targetId, input.threadId);
@@ -784,9 +774,11 @@ function buildReadThreadHandler(
 
 function buildReplyThreadHandler(
   options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
 ): PairToolHandlers["reply_thread"] {
   const { hub } = options;
   return async (rawInput) => {
+    leases.refreshAll();
     const input = ReplyThreadToolInputSchema.parse(rawInput);
     if (!hasThreadReplyBody(input)) {
       throw new Error(
@@ -814,6 +806,15 @@ function buildReplyThreadHandler(
       targetId: input.targetId,
       thread: updated,
     });
+    if (input.text || input.html || input.tsx) {
+      saveAgentReplyNotification({
+        hub,
+        targetId: input.targetId,
+        title: "Agent replied",
+        summary: input.text ?? "Agent responded on thread",
+        fragment: updated.id,
+      });
+    }
     return { targetId: input.targetId, thread: updated, message };
   };
 }
@@ -871,6 +872,43 @@ function buildListArtifactsHandler(
   };
 }
 
+function buildListCollectionsHandler(
+  options: CreateToolHandlersOptions,
+): PairToolHandlers["list_collections"] {
+  const { hub } = options;
+  return async (rawInput = {}) => {
+    const input = ListCollectionsToolInputSchema.parse(rawInput);
+    const collections: ListedCollectionSummary[] = [];
+    for (const collection of hub.store.listCollections()) {
+      const namespace = resolveNamespace(
+        collection.namespace,
+        collection.providerId,
+      );
+      if (input.namespace && namespace !== input.namespace) continue;
+      if (input.phase && collection.phase !== input.phase) continue;
+      const liveness = deriveLiveness({
+        archived: collection.archived,
+        lease: collection.lease,
+      });
+      const urls = buildTargetUrls(options, `/s/${collection.id}`);
+      collections.push({
+        id: collection.id,
+        title: collection.title,
+        namespace,
+        round: collection.round,
+        phase: collection.phase,
+        liveness,
+        href: urls.href,
+        url: urls.url,
+        ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+        pageCount: collection.pages.length,
+        updatedAt: collection.updatedAt,
+      });
+    }
+    return { collections, total: collections.length };
+  };
+}
+
 function buildSearchAllHandler(
   options: CreateToolHandlersOptions,
 ): PairToolHandlers["search_all"] {
@@ -911,19 +949,38 @@ function buildGetPlanHandler(
   };
 }
 
+export function assertValidToolOptions(
+  options: CreateToolHandlersOptions,
+): void {
+  if (
+    !options ||
+    typeof options !== "object" ||
+    !options.hub ||
+    typeof options.hub.store !== "object"
+  ) {
+    throw new Error(
+      "createToolHandlers requires options.hub (a PairServerHandle from createPairServer).",
+    );
+  }
+}
+
 export function createToolHandlers(
   options: CreateToolHandlersOptions,
 ): PairToolHandlers {
+  assertValidToolOptions(options);
+  const leases = createLeaseSessionManager(options);
   return {
-    create_artifact: buildCreateArtifactHandler(options),
-    update_artifact: buildUpdateArtifactHandler(options),
-    attach_url: buildAttachUrlHandler(options),
-    read_feedback: buildReadFeedbackHandler(options),
-    reply_feedback: buildReplyFeedbackHandler(options),
-    read_thread: buildReadThreadHandler(options),
-    reply_thread: buildReplyThreadHandler(options),
+    create_artifact: buildCreateArtifactHandler(options, leases),
+    update_artifact: buildUpdateArtifactHandler(options, leases),
+    attach_url: buildAttachUrlHandler(options, leases),
+    read_feedback: buildReadFeedbackHandler(options, leases),
+    reply_feedback: buildReplyFeedbackHandler(options, leases),
+    read_thread: buildReadThreadHandler(options, leases),
+    reply_thread: buildReplyThreadHandler(options, leases),
     list_artifacts: buildListArtifactsHandler(options),
+    list_collections: buildListCollectionsHandler(options),
     search_all: buildSearchAllHandler(options),
     get_plan: buildGetPlanHandler(options),
+    releaseLeases: () => leases.releaseAll(),
   };
 }
