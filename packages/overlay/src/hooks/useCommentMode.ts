@@ -11,7 +11,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "@pair/protocol/overlay-types";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
-import { isIgnoredElement } from "../chromeIgnore.ts";
 import {
   buildRegionAnchor,
   COMMENT_MODE_CSS,
@@ -359,12 +358,7 @@ export function useCommentMode(options: {
       event: PointerEvent,
       hit: Element | null,
     ): void => {
-      if (
-        hit &&
-        (hit === hostElement ||
-          hostElement.contains(hit) ||
-          isIgnoredElement(hit, flagsRef.current.ignoreSelectors))
-      ) {
+      if (hit && (hit === hostElement || hostElement.contains(hit))) {
         return;
       }
       event.preventDefault();
