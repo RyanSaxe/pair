@@ -42,6 +42,35 @@ export interface LiveProgressCardInput {
   readonly rows: readonly LiveProgressRow[];
 }
 
+export interface RoundProgressItem {
+  readonly id: string;
+  readonly title: string;
+  readonly state: "done" | "now" | "queued";
+  readonly note?: string;
+  readonly updatedAt?: string;
+}
+
+export interface RoundProgressCardInput {
+  readonly title?: string;
+  readonly startedAt?: string;
+  readonly items: readonly RoundProgressItem[];
+  readonly nowMs?: number;
+}
+
+export interface RoundTimingPageItem {
+  readonly id: string;
+  readonly title: string;
+  readonly startedAt?: string;
+  readonly publishedAt?: string;
+}
+
+export interface RoundTimingSummaryInput {
+  readonly roundNumber: number;
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly pages: readonly RoundTimingPageItem[];
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll("&", "&amp;")
@@ -57,6 +86,49 @@ export function formatElapsedSeconds(seconds: number): string {
   const mins = Math.floor(safe / 60);
   const rem = safe % 60;
   return `${mins}m ${rem}s`;
+}
+
+export function formatDurationMs(durationMs: number): string {
+  const safeMs = Math.max(0, durationMs);
+  if (safeMs < 1000) return "< 1s";
+  const totalSec = Math.round(safeMs / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins < 60) {
+    return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
+}
+
+export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (deltaSec < 5) return "just now";
+  if (deltaSec < 60) return `${deltaSec}s ago`;
+  const mins = Math.floor(deltaSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function renderClockIcon(): string {
+  return '<span class="pair-step-ic clock" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>';
+}
+
+function renderRoundStateIcon(state: RoundProgressItem["state"]): string {
+  if (state === "done") {
+    return '<span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+  }
+  if (state === "now") {
+    return '<span class="pk-pulse" aria-hidden="true"></span>';
+  }
+  return renderClockIcon();
 }
 
 function renderStepDot(status: PairWorkStepStatus): string {
@@ -263,6 +335,113 @@ export function renderLiveProgressCard(input: LiveProgressCardInput): string {
   </div>
   <ul class="pair-progress-rows">${rows}</ul>
 </section>`;
+}
+
+function renderRoundProgressMeta(
+  item: RoundProgressItem,
+  nowMs: number,
+): string {
+  if (item.state === "done") {
+    return '<span class="pair-prog-meta">Done</span>';
+  }
+  if (item.state === "queued") {
+    return '<span class="pair-prog-meta">Queued</span>';
+  }
+  if (item.updatedAt) {
+    const age = formatRelativeAge(item.updatedAt, nowMs);
+    return `<time class="pair-prog-meta" data-rel-at="${escapeHtml(item.updatedAt)}">${escapeHtml(age)}</time>`;
+  }
+  return '<span class="pair-prog-meta">Building</span>';
+}
+
+function renderRoundProgressRow(
+  item: RoundProgressItem,
+  nowMs: number,
+): string {
+  const icon = renderRoundStateIcon(item.state);
+  const title = `<span class="pair-prog-title">${escapeHtml(item.title)}</span>`;
+  const meta = renderRoundProgressMeta(item, nowMs);
+  const note = item.note?.trim();
+  if (!note) {
+    return `<li class="pair-prog-li" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
+  <div class="pair-prog-row">${icon}${title}${meta}</div>
+</li>`;
+  }
+  const noteAge = item.updatedAt
+    ? ` <time class="pair-prog-note-age" data-rel-at="${escapeHtml(item.updatedAt)}">${escapeHtml(formatRelativeAge(item.updatedAt, nowMs))}</time>`
+    : "";
+  return `<li class="pair-prog-li" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
+  <details class="pair-prog-item">
+    <summary class="pair-prog-row pair-prog-expandable">${icon}${title}${meta}</summary>
+    <div class="pair-prog-note">${escapeHtml(note)}${noteAge}</div>
+  </details>
+</li>`;
+}
+
+export function renderRoundProgressCard(input: RoundProgressCardInput): string {
+  const nowMs = input.nowMs ?? Date.now();
+  const title = input.title ?? "Pages in progress";
+  const doneCount = input.items.filter((item) => item.state === "done").length;
+  const totalCount = input.items.length;
+  const elapsedMs = input.startedAt
+    ? Math.max(0, nowMs - Date.parse(input.startedAt))
+    : 0;
+  const elapsedTag = input.startedAt
+    ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(elapsedMs))}</time>`
+    : "";
+  const segments = input.items
+    .map((item) => `<i class="${item.state}"></i>`)
+    .join("");
+  const rows = input.items
+    .map((item) => renderRoundProgressRow(item, nowMs))
+    .join("\n");
+
+  return `<section class="pair-card pair-round-progress" data-round-progress="active">
+  <div class="pair-card-head">
+    <h2 class="pair-card-title">${escapeHtml(title)}</h2>
+    ${elapsedTag}
+  </div>
+  <div class="pair-progress-segments" role="progressbar" aria-valuemin="0" aria-valuemax="${totalCount}" aria-valuenow="${doneCount}">${segments}</div>
+  <ul class="pair-prog-list">${rows}</ul>
+</section>`;
+}
+
+function formatPageBuildDuration(page: RoundTimingPageItem): string {
+  if (!page.startedAt || !page.publishedAt) return "published";
+  const start = Date.parse(page.startedAt);
+  const end = Date.parse(page.publishedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
+    return "published";
+  }
+  return formatDurationMs(end - start);
+}
+
+export function renderRoundTimingSummary(
+  input: RoundTimingSummaryInput,
+): string {
+  const start = Date.parse(input.startedAt);
+  const end = Date.parse(input.completedAt);
+  const totalLabel =
+    !Number.isNaN(start) && !Number.isNaN(end) && end >= start
+      ? formatDurationMs(end - start)
+      : "< 1s";
+  const pageCount = input.pages.length;
+  const noun = pageCount === 1 ? "page" : "pages";
+  const summaryText = `Round ${input.roundNumber} · ${pageCount} ${noun} built in ${totalLabel}`;
+  const rows = input.pages
+    .map((page) => {
+      const dur = formatPageBuildDuration(page);
+      return `<li class="pair-round-summary-row"><span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span class="pair-prog-title">${escapeHtml(page.title)}</span><span class="pair-prog-meta">${escapeHtml(dur)}</span></li>`;
+    })
+    .join("\n");
+
+  return `<details class="pair-round-summary">
+  <summary class="pair-round-summary-head">
+    <span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
+    <span class="pair-round-summary-label">${escapeHtml(summaryText)}</span>
+  </summary>
+  <ul class="pair-round-summary-list">${rows}</ul>
+</details>`;
 }
 
 export const PAIR_CARDS_CSS = `
@@ -514,13 +693,146 @@ export const PAIR_CARDS_CSS = `
   font-size: 12.5px;
   color: var(--fg-2);
 }
+.pair-step-ic.clock {
+  color: var(--fg-3);
+}
+.pair-step-ic.clock svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pair-round-elapsed {
+  font: 450 12px/1 var(--mono);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.pair-progress-segments {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 10px;
+}
+.pair-progress-segments i {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--line);
+}
+.pair-progress-segments i.done {
+  background: var(--accent);
+}
+.pair-progress-segments i.now {
+  background: var(--accent);
+  animation: pair-seg-breathe 2s ease-in-out infinite;
+}
+@keyframes pair-seg-breathe {
+  50% { opacity: 0.35; }
+}
+.pair-prog-list,
+.pair-round-summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pair-prog-row,
+.pair-round-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 13.5px;
+  color: var(--fg);
+}
+.pair-prog-li[data-state="queued"] .pair-prog-title {
+  color: var(--fg-2);
+}
+.pair-prog-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pair-prog-meta {
+  font: 400 12px/1 var(--sans);
+  color: var(--fg-3);
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+summary.pair-prog-expandable {
+  list-style: none;
+  cursor: pointer;
+}
+summary.pair-prog-expandable::-webkit-details-marker {
+  display: none;
+}
+summary.pair-prog-expandable .pair-prog-meta::after {
+  content: " ▾";
+}
+.pair-prog-item[open] > summary.pair-prog-expandable .pair-prog-meta::after {
+  content: " ▴";
+}
+.pair-prog-note {
+  margin: 2px 0 6px 24px;
+  font-size: 12.5px;
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.pair-prog-note-age {
+  color: var(--fg-3);
+  font-size: 11.5px;
+  margin-left: 6px;
+}
+.pair-round-summary {
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+.pair-round-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--fg-2);
+}
+.pair-round-summary-head::-webkit-details-marker {
+  display: none;
+}
+.pair-round-summary-label {
+  flex: 1;
+  min-width: 0;
+}
+.pair-round-summary-head::after {
+  content: "▾";
+  color: var(--fg-3);
+  font-size: 11.5px;
+}
+.pair-round-summary[open] > .pair-round-summary-head::after {
+  content: "▴";
+}
+.pair-round-summary-list {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
 .pair-progress-time {
   font: 400 12px/1 var(--mono);
   color: var(--fg-3);
   flex: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  .pk-pulse {
+  .pk-pulse,
+  .pair-progress-segments i.now {
     animation: none;
   }
 }

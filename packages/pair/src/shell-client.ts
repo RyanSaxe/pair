@@ -1,6 +1,15 @@
+export interface RoundProgressSummary {
+  readonly active: boolean;
+  readonly title: string;
+  readonly done: number;
+  readonly total: number;
+}
+
 export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
+  readonly latestRound?: number;
+  readonly roundProgress?: RoundProgressSummary | null;
 }
 
 function escapeJsonForScript(value: unknown): string {
@@ -13,6 +22,8 @@ export function buildShellClientScript(
   const payload = escapeJsonForScript({
     sessionId: bootstrap.sessionId,
     round: bootstrap.round,
+    latestRound: bootstrap.latestRound ?? bootstrap.round,
+    roundProgress: bootstrap.roundProgress ?? null,
   });
 
   return `<script>
@@ -30,6 +41,7 @@ export function buildShellClientScript(
   const snapshotBadgeEl = document.getElementById("pairSnapshotBadge");
   const goLatestEl = document.getElementById("pairGoLatest");
   const goLatestSepEl = document.getElementById("pairGoLatestSep");
+  const exportRoundEl = document.getElementById("pairExportRound");
   const popMap = {
     session: document.getElementById("pairSessionPop"),
     round: document.getElementById("pairRoundPop"),
@@ -39,6 +51,8 @@ export function buildShellClientScript(
   let swallowNextOutsideClick = false;
   let swallowResetTimer = null;
   let activeNavSeq = 0;
+  let roundProgress = BOOT.roundProgress || null;
+  let roundProgressPushed = false;
 
   function isMobileViewport() {
     return window.innerWidth <= MOBILE_BREAKPOINT;
@@ -66,8 +80,7 @@ export function buildShellClientScript(
     }
   }
 
-  function pushOverlayStatus(key, tone, text) {
-    const detail = { key, kind: "event", tone, text };
+  function sendOverlayStatus(detail) {
     const api = window.__PAIR_OVERLAY_API__;
     if (api && typeof api.pushStatus === "function") {
       api.pushStatus(detail);
@@ -76,6 +89,50 @@ export function buildShellClientScript(
     window.dispatchEvent(
       new CustomEvent("pair-overlay:push-status", { detail }),
     );
+  }
+
+  function pushOverlayStatus(key, tone, text) {
+    sendOverlayStatus({ key, kind: "event", tone, text });
+  }
+
+  function isProgressVisibleOnPage() {
+    const route = parseSameSessionRoute(window.location.pathname);
+    if (route && route.view === "work") return true;
+    return Boolean(document.querySelector(".pair-doc .pair-loading-card"));
+  }
+
+  function syncCollapsedRailProgress(collapsed) {
+    if (
+      collapsed &&
+      !isProgressVisibleOnPage() &&
+      roundProgress &&
+      roundProgress.active &&
+      roundProgress.total > 0
+    ) {
+      const text =
+        "Building " +
+        roundProgress.title +
+        ", " +
+        roundProgress.done +
+        " of " +
+        roundProgress.total;
+      sendOverlayStatus({
+        key: "pair-round-progress",
+        kind: "activity",
+        tone: "neutral",
+        text,
+      });
+      roundProgressPushed = true;
+      return;
+    }
+    if (roundProgressPushed) {
+      sendOverlayStatus({
+        key: "pair-round-progress",
+        text: "",
+        clear: true,
+      });
+      roundProgressPushed = false;
+    }
   }
 
   function syncDockHiddenForRail(collapsed) {
@@ -157,6 +214,7 @@ export function buildShellClientScript(
     closeAllPops();
     syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
   }
 
   const initialCollapsed = isMobileViewport() ? true : readStoredSidebarClosed();
@@ -166,6 +224,11 @@ export function buildShellClientScript(
     const collapsed = isRailCollapsed();
     syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
+  });
+
+  window.addEventListener("load", () => {
+    syncCollapsedRailProgress(isRailCollapsed());
   });
 
   window.addEventListener("pair:toggle-sidebar", () => {
@@ -183,6 +246,7 @@ export function buildShellClientScript(
     app.classList.toggle("collapsed", collapsed);
     syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
   });
 
   /* Bounded centered frame draggable edge grips (pair 0.6.3) */
@@ -430,8 +494,107 @@ export function buildShellClientScript(
     }
   }
 
+  /* Seen-page persistence ("new" badge clearing per session & round) */
+  function seenStorageKey(round) {
+    return "pair:seen:" + BOOT.sessionId + ":r" + round;
+  }
+
+  function readSeenPages(round) {
+    try {
+      const raw = window.localStorage.getItem(seenStorageKey(round));
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((item) => typeof item === "string"))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  function markPageSeen(pageId, round) {
+    if (!pageId || !round) return;
+    const seen = readSeenPages(round);
+    if (seen.has(pageId)) return;
+    seen.add(pageId);
+    try {
+      window.localStorage.setItem(
+        seenStorageKey(round),
+        JSON.stringify(Array.from(seen)),
+      );
+    } catch {}
+  }
+
+  function syncNavNewBadges() {
+    if (!navEl) return;
+    const seen = readSeenPages(BOOT.latestRound);
+    for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
+      const pageId = badge.getAttribute("data-new-badge");
+      const link = badge.closest(".pair-nav-item");
+      if (
+        (pageId && seen.has(pageId)) ||
+        (link && link.getAttribute("aria-current") === "page")
+      ) {
+        badge.remove();
+      }
+    }
+  }
+
+  /* Live elapsed and relative timestamps on Work & in-progress page cards */
+  function formatElapsedMs(ms) {
+    const safe = Math.max(0, ms);
+    if (safe < 1000) return "< 1s";
+    const totalSec = Math.round(safe / 1000);
+    if (totalSec < 60) return totalSec + "s";
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    if (mins < 60) return secs === 0 ? mins + "m" : mins + "m " + secs + "s";
+    const hours = Math.floor(mins / 60);
+    const remMins = mins % 60;
+    return remMins === 0 ? hours + "h" : hours + "h " + remMins + "m";
+  }
+
+  function formatRelAge(iso, nowMs) {
+    const parsed = Date.parse(iso);
+    if (Number.isNaN(parsed)) return "";
+    const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+    if (deltaSec < 5) return "just now";
+    if (deltaSec < 60) return deltaSec + "s ago";
+    const mins = Math.floor(deltaSec / 60);
+    if (mins < 60) return mins + "m ago";
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + "h ago";
+    return Math.floor(hours / 24) + "d ago";
+  }
+
+  function tickLiveTimes() {
+    const nowMs = Date.now();
+    for (const el of document.querySelectorAll("[data-started-at]")) {
+      const iso = el.getAttribute("data-started-at");
+      const start = iso ? Date.parse(iso) : NaN;
+      if (!Number.isNaN(start)) {
+        el.textContent = formatElapsedMs(nowMs - start);
+      }
+    }
+    for (const el of document.querySelectorAll("[data-rel-at]")) {
+      const iso = el.getAttribute("data-rel-at");
+      if (iso) {
+        el.textContent = formatRelAge(iso, nowMs);
+      }
+    }
+  }
+
+  setInterval(() => {
+    if (
+      document.querySelector("[data-started-at], [data-rel-at]")
+    ) {
+      tickLiveTimes();
+    }
+  }, 1000);
+
   function syncRoundChrome(data) {
     BOOT.round = data.round;
+    BOOT.latestRound = data.latestRound;
     const isSnapshot = Boolean(data.isSnapshot);
     if (roundNumEl) roundNumEl.textContent = "Round " + data.round;
     if (roundMetaEl && typeof data.roundLabel === "string") {
@@ -447,6 +610,17 @@ export function buildShellClientScript(
       }
     }
     if (goLatestSepEl) goLatestSepEl.hidden = !isSnapshot;
+    if (exportRoundEl) {
+      exportRoundEl.href =
+        "/api/pair/sessions/" +
+        encodeURIComponent(BOOT.sessionId) +
+        "/export?round=" +
+        data.round;
+      exportRoundEl.setAttribute(
+        "download",
+        BOOT.sessionId + "-round-" + data.round + ".html",
+      );
+    }
     const roundPop = popMap.round;
     if (roundPop) {
       for (const row of roundPop.querySelectorAll("[data-round]")) {
@@ -466,7 +640,19 @@ export function buildShellClientScript(
       if (itemPath === data.route) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
     }
+    syncNavNewBadges();
   }
+
+  const initialRoute = parseSameSessionRoute(window.location.pathname);
+  if (
+    initialRoute &&
+    initialRoute.view === "page" &&
+    (!initialRoute.round || initialRoute.round === BOOT.latestRound) &&
+    !document.querySelector(".pair-doc .pair-loading-card")
+  ) {
+    markPageSeen(initialRoute.page, BOOT.latestRound);
+  }
+  syncNavNewBadges();
 
   async function navigateInPlace(href, parsed, pushState) {
     const navSeq = ++activeNavSeq;
@@ -515,8 +701,19 @@ export function buildShellClientScript(
       void mountTsxModule(tsxRoot, data.tsxModuleUrl, navSeq);
     }
 
-    syncNavChrome(data);
+    if (
+      !data.isSnapshot &&
+      parsed.view === "page" &&
+      parsed.page &&
+      !docEl.querySelector(".pair-loading-card")
+    ) {
+      markPageSeen(parsed.page, data.latestRound);
+    }
     syncRoundChrome(data);
+    syncNavChrome(data);
+    roundProgress = data.roundProgress || null;
+    syncCollapsedRailProgress(isRailCollapsed());
+    tickLiveTimes();
 
     if (typeof data.documentTitle === "string") {
       document.title = data.documentTitle;
@@ -535,10 +732,16 @@ export function buildShellClientScript(
     const cfg = window.__PAIR_OVERLAY_CONFIG__;
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
+      cfg.readOnlyNotes = Boolean(data.isSnapshot);
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:route-changed", {
-        detail: { route: data.route, round: data.round },
+        detail: {
+          route: data.route,
+          round: data.round,
+          isSnapshot: Boolean(data.isSnapshot),
+          readOnlyNotes: Boolean(data.isSnapshot),
+        },
       }),
     );
     return true;
@@ -606,6 +809,14 @@ export function buildShellClientScript(
     const body = {};
     if (action) body.action = action;
     if (typeof planItFirst === "boolean") body.planItFirst = planItFirst;
+    const revertToggle = () => {
+      if (action !== "toggle-plan" || typeof planItFirst !== "boolean") return;
+      const toggle = card.querySelector("[data-proposal-plan-first]");
+      if (toggle) {
+        toggle.setAttribute("aria-checked", String(!planItFirst));
+        toggle.dataset.proposalPlanFirst = String(!planItFirst);
+      }
+    };
     try {
       const res = await fetch(
         "/api/pair/sessions/" +
@@ -620,23 +831,17 @@ export function buildShellClientScript(
         },
       );
       if (!res.ok) {
+        revertToggle();
         pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
         return;
       }
       if (action === "toggle-plan") {
-        pushOverlayStatus(
-          "proposal-plan-first",
-          "neutral",
-          planItFirst ? "Plan it first enabled" : "Plan it first disabled",
-        );
         return;
       }
       const parsed = parseSameSessionRoute(window.location.pathname) || { view: "work" };
-      const ok = await navigateInPlace(window.location.pathname, parsed, false);
-      if (ok) {
-        pushOverlayStatus("proposal-saved", "ok", "Proposal updated");
-      }
+      await navigateInPlace(window.location.pathname, parsed, false);
     } catch {
+      revertToggle();
       pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
     }
   }
@@ -666,6 +871,12 @@ export function buildShellClientScript(
           return;
         }
       }
+    }
+
+    const downloadLink = target.closest(".pair-pop a[download]");
+    if (downloadLink) {
+      closeAllPops();
+      return;
     }
 
     const collapseBtn = target.closest('[data-act="collapse"]');

@@ -25,6 +25,7 @@ import dockCss from "./styles/dock.css";
 import inboxCss from "./styles/inbox.css";
 import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
+import sendSheetCss from "./styles/send-sheet.css";
 import sheetFooterCss from "./styles/sheet-footer.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
@@ -152,6 +153,14 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     namespace: optionalStringProp(record, "namespace"),
     hubBase: optionalStringProp(record, "hubBase"),
     revisionHrefTemplate: optionalStringProp(record, "revisionHrefTemplate"),
+    hideRevisionFooter:
+      typeof record.hideRevisionFooter === "boolean"
+        ? record.hideRevisionFooter
+        : undefined,
+    readOnlyNotes:
+      typeof record.readOnlyNotes === "boolean"
+        ? record.readOnlyNotes
+        : undefined,
   };
 }
 
@@ -416,6 +425,7 @@ function mountOverlay(): void {
     panelsCss,
     richCss,
     sheetCss,
+    sendSheetCss,
     inboxCss,
     sheetFooterCss,
     stageCss,

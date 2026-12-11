@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Copy,
   Home,
   Layers,
   Menu,
@@ -32,7 +31,6 @@ import type {
   DeliveryReceipt,
   DockActionConfig,
 } from "@pair/protocol/overlay-types";
-import { copyTextSafely } from "../clipboard.ts";
 import { useDockDrag } from "../hooks/useDockDrag.ts";
 import {
   computePlaceCoord,
@@ -70,8 +68,7 @@ export interface DockProps {
   hideTooltips?: boolean;
   statusPill: StatusPillModel | null;
   dockActions?: readonly DockActionConfig[];
-  liveness?: "live" | "offline" | "archived";
-  handoffText?: string;
+  readOnlyNotes?: boolean;
   onPlaceChange: (place: DockPlace) => void;
   onToggleFold: () => void;
   onGuardPageClick?: (ms: number) => void;
@@ -129,43 +126,25 @@ function barHorizontalAnchor(input: PillLayoutInput): CSSProperties {
 }
 
 function sideRailPillStyle(
-  input: PillLayoutInput,
+  safe: SafeInsets,
   side: "left" | "right",
 ): CSSProperties {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const edge = dockEdgeMargin(vw);
-  const { coord, size, safe } = input;
-  const roomBelow = vh - (coord.y + size.h);
-  if (roomBelow < 56 + safe.bottom) {
-    const bottom = `${Math.max(edge + safe.bottom, roomBelow)}px`;
-    if (side === "right") {
-      const maxW = Math.min(
-        MAX_PILL_WIDTH,
-        Math.max(180, coord.x - 8 - edge - safe.left),
-      );
-      return { bottom, right: `${vw - coord.x + 8}px`, maxWidth: `${maxW}px` };
-    }
-    const leftPx = coord.x + size.w + 8;
-    const maxW = Math.min(
-      MAX_PILL_WIDTH,
-      Math.max(180, vw - leftPx - edge - safe.right),
-    );
-    return { bottom, left: `${leftPx}px`, maxWidth: `${maxW}px` };
-  }
-  const bottom = `${edge + safe.bottom}px`;
-  if (vw <= 600) {
-    return { bottom, ...centeredInsetAnchor(edge, safe) };
-  }
+  const top = `${16 + safe.top}px`;
   return side === "right"
-    ? { bottom, right: `${edge + safe.right}px` }
-    : { bottom, left: `${edge + safe.left}px` };
+    ? { top, right: `${16 + safe.right}px` }
+    : { top, left: `${16 + safe.left}px` };
+}
+
+function statusPillAlign(place: DockPlace): "start" | "center" | "end" {
+  if (place.endsWith("r")) return "end";
+  if (place.endsWith("l")) return "start";
+  return "center";
 }
 
 function statusPillStyle(input: PillLayoutInput): CSSProperties {
   const side = dockSide(input.place);
   if (side === "left" || side === "right") {
-    return sideRailPillStyle(input, side);
+    return sideRailPillStyle(input.safe, side);
   }
   const horiz = barHorizontalAnchor(input);
   if (side === "top") {
@@ -271,104 +250,27 @@ function DockActionButtons(props: {
   );
 }
 
-function OfflineHandoffPill(props: {
-  handoffText: string;
-  style: CSSProperties;
-}): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const [showFallback, setShowFallback] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-  const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
-
-  const handleCopy = (): void => {
-    void copyTextSafely(props.handoffText).then((ok) => {
-      if (!ok) {
-        setCopied(false);
-        setShowFallback(true);
-        queueMicrotask(() => {
-          fallbackRef.current?.focus();
-          fallbackRef.current?.select();
-        });
-        return;
-      }
-      setShowFallback(false);
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1800);
-    });
-  };
-
-  return (
-    <div className="offline-pill-wrap" style={props.style}>
-      {showFallback && (
-        <dialog
-          open
-          className="copy-fallback-box ink"
-          aria-label="Manual copy handoff"
-        >
-          <div className="copy-fallback-hd">
-            <span>Clipboard blocked · press ⌘C / Ctrl+C to copy</span>
-            <button
-              type="button"
-              className="st-dismiss"
-              aria-label="Close copy box"
-              onClick={() => setShowFallback(false)}
-            >
-              <X size={12} />
-            </button>
-          </div>
-          <textarea
-            ref={fallbackRef}
-            className="copy-fallback-area"
-            readOnly
-            rows={4}
-            value={props.handoffText}
-            onFocus={(e) => e.currentTarget.select()}
-          />
-        </dialog>
-      )}
-      <output className="status-pill ink offline-handoff" data-tone="neutral">
-        <span className="st-dot" aria-hidden="true" />
-        <span className="st-text">
-          <span className="st-text-full">
-            No live agent · notes stay as drafts
-          </span>
-          <span className="st-text-short">No live agent</span>
-        </span>
-        <span className="st-actions">
-          <button type="button" className="st-btn" onClick={handleCopy}>
-            <Copy size={11} aria-hidden="true" />
-            <span>{copied ? "Copied" : "Copy handoff"}</span>
-          </button>
-        </span>
-      </output>
-    </div>
-  );
-}
-
 function DockSelectionButtons(props: {
+  readOnlyNotes?: boolean;
   onChoose: (mode: "note" | "ask") => void;
   onCancel?: () => void;
 }): ReactElement {
   return (
     <>
-      <button
-        type="button"
-        className="pill"
-        data-act="sel-note"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => props.onChoose("note")}
-      >
-        <span className="ic">
-          <MessageSquare size={15} />
-        </span>
-        <span className="lb">Note</span>
-      </button>
+      {!props.readOnlyNotes && (
+        <button
+          type="button"
+          className="pill"
+          data-act="sel-note"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => props.onChoose("note")}
+        >
+          <span className="ic">
+            <MessageSquare size={15} />
+          </span>
+          <span className="lb">Note</span>
+        </button>
+      )}
       <button
         type="button"
         className="pill primary"
@@ -397,14 +299,74 @@ function DockSelectionButtons(props: {
   );
 }
 
+function isRightSnappedBar(place: DockPlace): boolean {
+  return place === "br" || place === "tr";
+}
+
 function FoldChevron(props: {
   folded: boolean;
   place: DockPlace;
 }): ReactElement {
-  if (props.folded || props.place === "mr") return <ChevronRight size={16} />;
-  if (props.place === "ml") return <ChevronLeft size={16} />;
+  const rightSide =
+    props.place === "br" || props.place === "tr" || props.place === "mr";
+  const leftSide =
+    props.place === "bl" || props.place === "tl" || props.place === "ml";
+  if (props.folded) {
+    return rightSide ? <ChevronLeft size={16} /> : <ChevronRight size={16} />;
+  }
+  if (rightSide) return <ChevronRight size={16} />;
+  if (leftSide) return <ChevronLeft size={16} />;
   if (dockSide(props.place) === "top") return <ChevronUp size={16} />;
   return <ChevronDown size={16} />;
+}
+
+function DockGripButton(props: {
+  folded: boolean;
+  place: DockPlace;
+  reviewCount: number;
+  onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="pill grip"
+      data-tip={props.folded ? "Expand · H" : "Fold · H"}
+      aria-label={props.folded ? "Expand dock" : "Fold dock"}
+      onClick={props.onFoldClick}
+    >
+      <span className="ic">
+        <FoldChevron folded={props.folded} place={props.place} />
+      </span>
+      <span className="gc">{props.reviewCount}</span>
+    </button>
+  );
+}
+
+function DockSendButton(props: {
+  reviewCount: number;
+  readOnlyNotes?: boolean;
+  onOpenSend: () => void;
+}): ReactElement {
+  const readonly = props.readOnlyNotes === true;
+  return (
+    <button
+      type="button"
+      className="pill primary"
+      data-act="send"
+      data-tip={readonly ? "Read-only snapshot" : "Send · ⌘↵"}
+      aria-label="Send feedback"
+      disabled={readonly}
+      onClick={props.onOpenSend}
+    >
+      <span className="ic">
+        <ArrowUp size={16} />
+      </span>
+      <span className="lb">Send</span>
+      {props.reviewCount > 0 && !readonly && (
+        <span className="send-cnt">{props.reviewCount}</span>
+      )}
+    </button>
+  );
 }
 
 function DockDefaultButtons(
@@ -422,21 +384,22 @@ function DockDefaultButtons(
     props.bellUnreadCount > 0
       ? `Notifications (${props.bellUnreadCount} unread)`
       : "Notifications and threads";
+  const gripAtEnd = isRightSnappedBar(props.place);
+  const generalTip = props.readOnlyNotes
+    ? "Ask about page · G"
+    : "General note · G";
+  const grip = (
+    <DockGripButton
+      folded={props.folded}
+      place={props.place}
+      reviewCount={props.reviewCount}
+      onFoldClick={props.onFoldClick}
+    />
+  );
 
   return (
     <>
-      <button
-        type="button"
-        className="pill grip"
-        data-tip={props.folded ? "Expand · H" : "Fold · H"}
-        aria-label={props.folded ? "Expand dock" : "Fold dock"}
-        onClick={props.onFoldClick}
-      >
-        <span className="ic">
-          <FoldChevron folded={props.folded} place={props.place} />
-        </span>
-        <span className="gc">{props.reviewCount}</span>
-      </button>
+      {!gripAtEnd && grip}
       <div className="dock-items" aria-hidden={props.folded || undefined}>
         <div className="dock-items-inner">
           <DockActionButtons
@@ -477,8 +440,8 @@ function DockDefaultButtons(
             type="button"
             className="pill general-btn"
             data-act="general"
-            data-tip="General note · G"
-            aria-label="General note or question"
+            data-tip={generalTip}
+            aria-label={generalTip}
             onClick={props.onOpenGeneral}
           >
             <span className="ic">
@@ -510,28 +473,18 @@ function DockDefaultButtons(
             </span>
           </button>
           <span className="dock-sep" />
-          <button
-            type="button"
-            className="pill primary"
-            data-act="send"
-            data-tip="Send · ⌘↵"
-            aria-label="Send feedback"
-            onClick={props.onOpenSend}
-          >
-            <span className="ic">
-              <ArrowUp size={16} />
-            </span>
-            <span className="lb">Send</span>
-            {props.reviewCount > 0 && (
-              <span className="send-cnt">{props.reviewCount}</span>
-            )}
-          </button>
+          <DockSendButton
+            reviewCount={props.reviewCount}
+            readOnlyNotes={props.readOnlyNotes}
+            onOpenSend={props.onOpenSend}
+          />
           <DockActionButtons
             actions={endActions}
             onTrigger={props.onTriggerDockAction}
           />
         </div>
       </div>
+      {gripAtEnd && grip}
     </>
   );
 }
@@ -589,39 +542,6 @@ function resolveDockPresentation(props: DockProps): {
   };
 }
 
-function DockAbovePills(props: {
-  pill: StatusPillModel | null;
-  showOfflinePill: boolean;
-  handoffText: string;
-  pillPos: CSSProperties;
-  onStatusAction: (action: StatusPillAction) => void;
-  onDismissWake?: (key: string) => void;
-  onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement | null {
-  if (props.pill) {
-    return (
-      <StatusPill
-        pill={props.pill}
-        style={props.pillPos}
-        onStatusAction={props.onStatusAction}
-        onDismissWake={props.onDismissWake}
-        onRetryWake={props.onRetryWake}
-      />
-    );
-  }
-  if (props.showOfflinePill) {
-    return (
-      <OfflineHandoffPill
-        handoffText={props.handoffText}
-        style={props.pillPos}
-      />
-    );
-  }
-  return null;
-}
-
 function readNextRailY(
   place: DockPlace,
   el: HTMLDivElement | null,
@@ -630,25 +550,15 @@ function readNextRailY(
   return readDroppedTranslateY(el);
 }
 
-function isOfflineLiveness(
-  liveness: "live" | "offline" | "archived" | undefined,
-): boolean {
-  return liveness === "offline" || liveness === "archived";
-}
-
-function resolveAbovePillState(
+function resolveVisibleStatusPill(
   props: DockProps,
   chooseSelection: unknown,
   dragging: boolean,
-): { pill: StatusPillModel | null; showOfflinePill: boolean } {
+): StatusPillModel | null {
   if (chooseSelection || dragging || props.hideStatusPill || props.folded) {
-    return { pill: null, showOfflinePill: false };
+    return null;
   }
-  const pill = props.statusPill;
-  return {
-    pill,
-    showOfflinePill: pill === null && isOfflineLiveness(props.liveness),
-  };
+  return props.statusPill;
 }
 
 export function Dock(props: DockProps): ReactElement {
@@ -724,11 +634,7 @@ export function Dock(props: DockProps): ReactElement {
     props.onToggleFold();
   };
 
-  const { pill, showOfflinePill } = resolveAbovePillState(
-    props,
-    chooseSelection,
-    drag.dragging,
-  );
+  const pill = resolveVisibleStatusPill(props, chooseSelection, drag.dragging);
   const pillPos = statusPillStyle({ place: effectivePlace, coord, size, safe });
   const defaultBarW = estimateDockSize("bc", false, compact).w;
 
@@ -742,15 +648,16 @@ export function Dock(props: DockProps): ReactElement {
         railY={railY}
         barWidth={isBar ? size.w : defaultBarW}
       />
-      <DockAbovePills
-        pill={pill}
-        showOfflinePill={showOfflinePill}
-        handoffText={props.handoffText ?? ""}
-        pillPos={pillPos}
-        onStatusAction={props.onStatusAction}
-        onDismissWake={props.onDismissWake}
-        onRetryWake={props.onRetryWake}
-      />
+      {pill && (
+        <StatusPill
+          pill={pill}
+          style={pillPos}
+          align={statusPillAlign(effectivePlace)}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
       <div
         ref={dockRef}
         className={buildDockClass(
@@ -762,7 +669,7 @@ export function Dock(props: DockProps): ReactElement {
             suppressTips,
           },
           drag.dragging,
-          pill !== null || showOfflinePill,
+          pill !== null,
         )}
         data-at={dockSide(effectivePlace)}
         data-place={effectivePlace}
@@ -777,6 +684,7 @@ export function Dock(props: DockProps): ReactElement {
       >
         {chooseSelection ? (
           <DockSelectionButtons
+            readOnlyNotes={props.readOnlyNotes}
             onChoose={chooseSelection}
             onCancel={props.onCancelSelection}
           />

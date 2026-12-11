@@ -11,6 +11,7 @@ export {
   PairAgreedItemSchema,
   PairAgreedSchema,
   PairAgreedTaskSchema,
+  PairPageProgressLogEntrySchema,
   PairPageSchema,
   PairPageStatusSchema,
   PairProgressEntrySchema,
@@ -36,6 +37,7 @@ export type {
   PairAgreedItem,
   PairAgreedTask,
   PairPage,
+  PairPageProgressLogEntry,
   PairPageStatus,
   PairProgressEntry,
   PairProposal,
@@ -54,10 +56,14 @@ export type {
 
 export {
   PAIR_CARDS_CSS,
+  formatDurationMs,
   formatElapsedSeconds,
+  formatRelativeAge,
   renderAgreedCard,
   renderLiveProgressCard,
   renderProposalCard,
+  renderRoundProgressCard,
+  renderRoundTimingSummary,
   renderWorkCard,
 } from "./cards/pair-cards.ts";
 export type {
@@ -65,6 +71,10 @@ export type {
   LiveProgressCardInput,
   LiveProgressRow,
   ProposalCardInput,
+  RoundProgressCardInput,
+  RoundProgressItem,
+  RoundTimingPageItem,
+  RoundTimingSummaryInput,
   WorkCardInput,
 } from "./cards/pair-cards.ts";
 
@@ -93,10 +103,18 @@ export type {
 
 export { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 export { buildShellClientScript } from "./shell-client.ts";
-export type { ShellClientBootstrap } from "./shell-client.ts";
-export { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
+export type {
+  RoundProgressSummary,
+  ShellClientBootstrap,
+} from "./shell-client.ts";
+export {
+  renderPairRoundExportHtml,
+  renderPairShellPage,
+  renderPairViewFragment,
+} from "./shell.ts";
 export type {
   PairViewFragment,
+  RenderPairRoundExportOptions,
   RenderPairShellOptions,
   RenderPairViewFragmentOptions,
   ShellView,

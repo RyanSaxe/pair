@@ -4,7 +4,7 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
-import type { Anchor, FeedbackState } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@pair/protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
@@ -30,6 +30,8 @@ import {
   type SurfaceAction,
 } from "./state/surface.ts";
 import type { OverlayTransport } from "./transport.ts";
+
+export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
 
 const STAGE_LOAD_ERROR =
   "Could not load drawing tool — reload the page to retry";
@@ -191,7 +193,7 @@ function saveNewDraftWithToast(
   env: StageEnv,
   notifyDraftSaved: (noteId: string, draft: PopoverDraft) => void,
 ): void {
-  if (popover.selection.kind !== "new") return;
+  if (popover.selection.kind !== "new" || env.readOnlyNotes) return;
   const text = popover.draft.text.trim();
   if (text.length === 0 && popover.draft.attachments.length === 0) return;
   const savedDraft: PopoverDraft = {
@@ -302,27 +304,6 @@ export function pulseAnchorElement(anchor: Anchor | undefined): void {
   if (!anchor || anchor.kind === "page") return;
   const geom = resolveAnchorGeometry(anchor);
   if (geom) pulseTargetElement(geom.el);
-}
-
-export function buildOfflineHandoffText(options: {
-  title: string;
-  handoffPrompt?: string;
-  feedback: FeedbackState;
-  summary: string;
-}): string {
-  if (options.handoffPrompt && options.handoffPrompt.trim().length > 0) {
-    return options.handoffPrompt;
-  }
-  const lines: string[] = [`# Feedback handoff: ${options.title || "Page"}`];
-  if (options.summary.trim()) lines.push("", options.summary.trim());
-  const unsent = options.feedback.notes.filter((n) => !n.submittedIn);
-  if (unsent.length > 0) {
-    lines.push("", "## Notes");
-    for (const note of unsent) {
-      if (note.text.trim()) lines.push(`- ${note.text.trim()}`);
-    }
-  }
-  return lines.join("\n");
 }
 
 function reopenSavedDraft(

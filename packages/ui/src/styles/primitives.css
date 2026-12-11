@@ -268,3 +268,73 @@
     padding: 24px 14px calc(112px + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Crisp, thin, theme-matched scrollbars across @/ui scroll containers */
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2, var(--pk-border-strong)) transparent;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-thumb {
+  background: var(--line-2, var(--pk-border-strong));
+  border-radius: 999px;
+}
+
+:where(
+    html,
+    .pk-page *,
+    .pk-code-scroll,
+    .pk-split-pane,
+    .pk-figure-stage,
+    .pk-error-pre
+  )::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-3, var(--pk-muted));
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}

@@ -819,6 +819,7 @@ export function SnapshotsFooter(props: {
   revision: number;
   hasPrevious: boolean;
   revisionHrefTemplate?: string;
+  hideRevisionFooter?: boolean;
   snapshots: readonly SnapshotSummary[];
 }): ReactElement {
   const [open, setOpen] = useState(false);
@@ -835,7 +836,8 @@ export function SnapshotsFooter(props: {
     hasPrevious: props.hasPrevious,
     artifactTitle: props.artifactTitle,
   });
-  const hasMultiple = olderSnapshots.length > 0;
+  const showRevSwitcher =
+    !props.hideRevisionFooter && olderSnapshots.length > 0;
   const currentSnap = props.snapshots.find(
     (snap) => snap.revision === props.revision,
   );
@@ -844,7 +846,7 @@ export function SnapshotsFooter(props: {
 
   return (
     <div ref={wrapRef} className="cs-ft-wrap">
-      {open && hasMultiple && (
+      {open && showRevSwitcher && (
         <RevisionMenu
           artifactId={props.artifactId}
           revisionHrefTemplate={props.revisionHrefTemplate}
@@ -870,7 +872,7 @@ export function SnapshotsFooter(props: {
             <span>Open</span>
           </span>
         </div>
-        {hasMultiple && (
+        {showRevSwitcher && (
           <button
             ref={triggerRef}
             type="button"

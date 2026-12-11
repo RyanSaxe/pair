@@ -14,6 +14,7 @@ export interface SelectionBarProps {
     docLeft?: number;
     docTop?: number;
   };
+  readOnlyNotes?: boolean;
   onChoose: (mode: "note" | "ask") => void;
 }
 
@@ -24,9 +25,11 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
     window.innerWidth,
     document.documentElement.scrollWidth,
   );
+  const halfW = props.readOnlyNotes ? 38 : 78;
+  const maxRightPad = props.readOnlyNotes ? 96 : 172;
   const left = Math.min(
-    Math.max(12, docLeft + props.rect.width / 2 - 78),
-    Math.max(12, docWidth - 172),
+    Math.max(12, docLeft + props.rect.width / 2 - halfW),
+    Math.max(12, docWidth - maxRightPad),
   );
   const preferAbove = props.rect.top > 52 && docTop > 52;
   const top = Math.max(
@@ -46,17 +49,19 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
         width: "max-content",
       }}
     >
-      <button
-        type="button"
-        className="pill sm"
-        onPointerDown={(event) => event.preventDefault()}
-        onClick={() => props.onChoose("note")}
-      >
-        <span className="ic">
-          <MessageSquare size={15} />
-        </span>
-        <span className="lb">Note</span>
-      </button>
+      {!props.readOnlyNotes && (
+        <button
+          type="button"
+          className="pill sm"
+          onPointerDown={(event) => event.preventDefault()}
+          onClick={() => props.onChoose("note")}
+        >
+          <span className="ic">
+            <MessageSquare size={15} />
+          </span>
+          <span className="lb">Note</span>
+        </button>
+      )}
       <button
         type="button"
         className="pill sm"

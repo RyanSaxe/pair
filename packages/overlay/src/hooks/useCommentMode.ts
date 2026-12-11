@@ -187,6 +187,8 @@ export function useCommentMode(options: {
   const [hoverRect, setHoverRect] = useState<BoxRect | null>(null);
   const [dragRect, setDragRect] = useState<BoxRect | null>(null);
   const pendingTargetRef = useRef<Element | null>(null);
+  const cursorTargetRef = useRef<Element | null>(null);
+  const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
   const dragStartRef = useRef<PointerStart | null>(null);
   const suppressClickUntilRef = useRef(0);
@@ -239,6 +241,9 @@ export function useCommentMode(options: {
   useEffect(() => {
     if (!active) {
       pendingTargetRef.current = null;
+      cursorTargetRef.current?.removeAttribute("data-pair-comment-target");
+      cursorTargetRef.current = null;
+      lastPointerRef.current = null;
       dragStartRef.current = null;
       suppressClickUntilRef.current = 0;
       if (hoverTimerRef.current !== null) {
@@ -259,19 +264,33 @@ export function useCommentMode(options: {
     setRootFlag("data-pair-comment-mode", flagsRef.current.enabled);
     setRootFlag("data-pair-capture-mode", flagsRef.current.captureMode);
 
+    const setCursorTarget = (next: Element | null): void => {
+      const prev = cursorTargetRef.current;
+      if (prev === next) return;
+      prev?.removeAttribute("data-pair-comment-target");
+      cursorTargetRef.current = next;
+      next?.setAttribute("data-pair-comment-target", "true");
+    };
+
     const clearHover = (): void => {
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
       }
       pendingTargetRef.current = null;
+      setCursorTarget(null);
       setHoverRect(null);
     };
 
     const scheduleHoverRect = (target: Element): void => {
+      setCursorTarget(target);
       if (pendingTargetRef.current === target) return;
-      clearHover();
+      if (hoverTimerRef.current !== null) {
+        window.clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
       pendingTargetRef.current = target;
+      setHoverRect(null);
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
         if (pendingTargetRef.current !== target || !target.isConnected) return;
@@ -290,12 +309,12 @@ export function useCommentMode(options: {
       }, HOVER_SETTLE_MS);
     };
 
-    const updateHoverState = (event: PointerEvent): void => {
-      if (event.composedPath().includes(hostElement)) {
-        clearHover();
-        return;
-      }
-      const hit = document.elementFromPoint(event.clientX, event.clientY);
+    const evaluateHoverPoint = (
+      x: number,
+      y: number,
+      altKey: boolean,
+    ): void => {
+      const hit = document.elementFromPoint(x, y);
       if (
         !hit ||
         isExcludedHostTarget(hit, hostElement, flagsRef.current.ignoreSelectors)
@@ -303,14 +322,23 @@ export function useCommentMode(options: {
         clearHover();
         return;
       }
-      setRootFlag("data-pair-comment-alt", event.altKey);
-
-      const target = pickHoverBlock(hit, event.altKey);
+      setRootFlag("data-pair-comment-alt", altKey);
+      const target = pickHoverBlock(hit, altKey);
       if (!target) {
         clearHover();
         return;
       }
       scheduleHoverRect(target);
+    };
+
+    const updateHoverState = (event: PointerEvent): void => {
+      if (event.composedPath().includes(hostElement)) {
+        lastPointerRef.current = null;
+        clearHover();
+        return;
+      }
+      lastPointerRef.current = { x: event.clientX, y: event.clientY };
+      evaluateHoverPoint(event.clientX, event.clientY, event.altKey);
     };
 
     const onPointerMove = (event: PointerEvent): void => {
@@ -495,6 +523,13 @@ export function useCommentMode(options: {
       }
       if (flagsRef.current.enabled && !flagsRef.current.captureMode) {
         setRootFlag("data-pair-comment-alt", event.altKey);
+        if (event.key === "Alt" && lastPointerRef.current) {
+          evaluateHoverPoint(
+            lastPointerRef.current.x,
+            lastPointerRef.current.y,
+            event.altKey,
+          );
+        }
       }
     };
 
@@ -525,6 +560,8 @@ export function useCommentMode(options: {
     });
     return (): void => {
       detachStyle();
+      setCursorTarget(null);
+      lastPointerRef.current = null;
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;

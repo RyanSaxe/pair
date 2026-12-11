@@ -119,8 +119,11 @@ function optionalString(raw: unknown): string | undefined {
 function parseHostStatusMessage(raw: unknown): HostStatusMessage | null {
   const rec = toRecord(raw);
   if (!rec) return null;
+  const key = optionalString(rec.key);
   const text = typeof rec.text === "string" ? rec.text.trim() : "";
-  if (!text) return null;
+  if (rec.clear === true || !text) {
+    return key ? { key, text: "" } : null;
+  }
   const rawAction = rec.onAction;
   const onAction =
     typeof rawAction === "function"
@@ -129,13 +132,22 @@ function parseHostStatusMessage(raw: unknown): HostStatusMessage | null {
         }
       : undefined;
   return {
-    key: optionalString(rec.key),
+    key,
     kind: matchEnum(rec.kind, VALID_STATUS_KINDS),
     tone: matchEnum(rec.tone, VALID_STATUS_TONES),
     text,
     actionLabel: optionalString(rec.actionLabel),
     onAction,
   };
+}
+
+function shouldClearHostStatus(
+  current: HostStatusMessage | null,
+  msg: HostStatusMessage | null,
+): boolean {
+  if (current === null) return false;
+  if (!msg?.key) return true;
+  return current.key === msg.key;
 }
 
 export function createDockActionRegistry(
@@ -205,15 +217,16 @@ export function createDockActionRegistry(
       }
     },
     pushStatus(msg: HostStatusMessage | null): void {
-      clearStatusTimer();
       const text = msg?.text.trim() ?? "";
       if (!msg || !text) {
-        if (hostStatus !== null) {
+        if (shouldClearHostStatus(hostStatus, msg)) {
+          clearStatusTimer();
           hostStatus = null;
           emit();
         }
         return;
       }
+      clearStatusTimer();
       const next: HostStatusMessage = { ...msg, text };
       hostStatus = next;
       emit();

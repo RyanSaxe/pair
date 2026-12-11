@@ -56,6 +56,39 @@ export function attachRouteToAnchor<T extends Anchor>(
   return { ...anchor, route };
 }
 
+export interface RouteGroup<T> {
+  route: string;
+  items: T[];
+}
+
+export function countDistinctItemRoutes(
+  notes: ReadonlyArray<{ anchor: Anchor }>,
+  threads: ReadonlyArray<{ anchor: Anchor }>,
+): number {
+  const routes = new Set<string>();
+  for (const note of notes) {
+    routes.add(normalizeRoutePath(note.anchor.route ?? "/"));
+  }
+  for (const thread of threads) {
+    routes.add(normalizeRoutePath(thread.anchor.route ?? "/"));
+  }
+  return routes.size;
+}
+
+export function groupItemsByRoute<T>(
+  items: readonly T[],
+  getRoute: (item: T) => string | undefined,
+): RouteGroup<T>[] {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const route = normalizeRoutePath(getRoute(item) ?? "/");
+    const bucket = groups.get(route);
+    if (bucket) bucket.push(item);
+    else groups.set(route, [item]);
+  }
+  return Array.from(groups, ([route, grouped]) => ({ route, items: grouped }));
+}
+
 export function shouldShowRouteBadges(feedback: FeedbackState): boolean {
   const routes = new Set<string>();
   for (const note of feedback.notes) {

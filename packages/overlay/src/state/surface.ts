@@ -26,7 +26,7 @@ export interface PopoverSurface {
 }
 
 export type StageOrigin =
-  | { kind: "region"; anchor: Anchor; rect: BoxRect }
+  | { kind: "region"; anchor: Anchor; rect: BoxRect; mode?: "note" | "ask" }
   | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string };
 
 export type StageMode = "region" | "diagram" | "blank";
@@ -249,7 +249,7 @@ function applyStageAttached(
       kind: "popover",
       selection: {
         kind: "new",
-        mode: "note",
+        mode: origin.mode ?? "note",
         anchor: origin.anchor,
         rect: origin.rect,
       },

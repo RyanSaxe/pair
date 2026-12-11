@@ -324,23 +324,26 @@ function useSendFileUploads(options: {
   hubBase: string;
   artifactId: string;
   transport: OverlayTransport;
-  reportError: (msg: string) => void;
 }): {
   attachments: Attachment[];
   uploadState: { fileName: string; progress: number } | null;
+  uploadError: string | null;
   uploadFiles: (files: readonly File[]) => void;
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
+  clearUploadError: () => void;
 } {
-  const { hubBase, artifactId, transport, reportError } = options;
+  const { hubBase, artifactId, transport } = options;
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [uploadState, setUploadState] = useState<{
     fileName: string;
     progress: number;
   } | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
 
   const uploadFiles = useCallback(
     (files: readonly File[]): void => {
+      setUploadError(null);
       void (async (): Promise<void> => {
         for (const file of files) {
           setUploadState({ fileName: file.name, progress: 0 });
@@ -355,13 +358,13 @@ function useSendFileUploads(options: {
             });
             if (uploaded) setAttachments((prev) => [...prev, uploaded]);
           } catch {
-            reportError(`Could not upload ${file.name}.`);
+            setUploadError(`Could not upload ${file.name}.`);
           }
         }
         setUploadState(null);
       })();
     },
-    [hubBase, artifactId, transport, reportError],
+    [hubBase, artifactId, transport],
   );
 
   const removeAttachment = useCallback((id: string): void => {
@@ -370,14 +373,21 @@ function useSendFileUploads(options: {
 
   const clearAttachments = useCallback((): void => {
     setAttachments([]);
+    setUploadError(null);
+  }, []);
+
+  const clearUploadError = useCallback((): void => {
+    setUploadError(null);
   }, []);
 
   return {
     attachments,
     uploadState,
+    uploadError,
     uploadFiles,
     removeAttachment,
     clearAttachments,
+    clearUploadError,
   };
 }
 
@@ -392,7 +402,7 @@ function OverlayInteractionBoxes(props: {
         <div className="capture-backdrop" aria-hidden="true" />
       )}
       {props.hoverRect && (
-        <div className="inspect-box" style={boxStyle(props.hoverRect, 3)} />
+        <div className="inspect-box" style={boxStyle(props.hoverRect, 6)} />
       )}
       {props.dragRect && (
         <div className="capture-box" style={boxStyle(props.dragRect)} />
@@ -423,6 +433,28 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     props.dockActionRegistry,
   );
 
+  const [readOnlyNotes, setReadOnlyNotes] = useState(
+    () => props.config.readOnlyNotes === true,
+  );
+  useEffect(() => {
+    const onRouteChange = (event: Event): void => {
+      if (!(event instanceof CustomEvent)) return;
+      const detail: unknown = event.detail;
+      if (typeof detail !== "object" || detail === null) return;
+      const nextReadOnly: unknown = Reflect.get(detail, "readOnlyNotes");
+      if (typeof nextReadOnly !== "boolean") return;
+      setReadOnlyNotes(nextReadOnly);
+      if (nextReadOnly) {
+        dispatch({ type: "set_surface", next: IDLE_SURFACE });
+      }
+    };
+    window.addEventListener("pair-overlay:route-changed", onRouteChange);
+    return (): void => {
+      window.removeEventListener("pair-overlay:route-changed", onRouteChange);
+    };
+  }, []);
+  const defaultNewMode = readOnlyNotes ? "ask" : "note";
+
   const onAnnotate = useCallback(
     (selector: string, label: string): void => {
       ignoreDismissUntilRef.current = performance.now() + 150;
@@ -435,17 +467,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             { currentRoute: route, isProxy: route !== "/" },
           ),
           rect: measureSelectorBox(selector),
+          mode: defaultNewMode,
         },
         dispatch,
       );
     },
-    [props.config.artifactId, setPopoverError],
+    [props.config.artifactId, defaultNewMode, setPopoverError],
   );
   const sync = useOverlaySync({
     config: props.config,
     transport: props.transport,
     openThreadId: flags.openThreadId,
     sheetOpen: surface.kind === "sheet",
+    readOnlyNotes,
     hostStatus: dockActions.hostStatus,
     onAnnotate,
   });
@@ -458,7 +492,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hubBase,
     artifactId: props.config.artifactId,
     transport: props.transport,
-    reportError: sync.reportError,
   });
 
   const routeCtx = { currentRoute, isProxy: sync.isProxy };
@@ -469,6 +502,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     feedback: sync.feedback,
     transport: props.transport,
     dispatch,
+    readOnlyNotes,
   };
   const ui: SubmitUiState = {
     popoverSubmitting,
@@ -535,7 +569,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const toggleSend = (): void => {
-    if (surface.kind === "stage" || surface.kind === "lightbox") return;
+    if (
+      readOnlyNotes ||
+      surface.kind === "stage" ||
+      surface.kind === "lightbox"
+    ) {
+      return;
+    }
     setCaptureMode(false);
     setSheetError(null);
     dispatch({
@@ -602,6 +642,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           { currentRoute: route, isProxy: sync.isProxy },
         ),
         rect: { left: 0, top: 0, width: 0, height: 0 },
+        mode: defaultNewMode,
         returnToMinimized: pres.activeMinimized,
       },
       dispatch,
@@ -724,6 +765,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         {
           anchor: attachRouteToAnchor(anchor, routeCtx),
           rect,
+          mode: defaultNewMode,
           returnToMinimized: pres.activeMinimized,
         },
         dispatch,
@@ -775,7 +817,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       {
         anchor: attachRouteToAnchor(visibleSel.anchor, routeCtx),
         rect: visibleSel.rect,
-        mode,
+        mode: readOnlyNotes ? "ask" : mode,
         returnToMinimized: pres.activeMinimized,
       },
       dispatch,
@@ -813,7 +855,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         }}
       />
       {visibleSel && !inDockSelection && (
-        <SelectionBar rect={visibleSel.rect} onChoose={chooseSelection} />
+        <SelectionBar
+          rect={visibleSel.rect}
+          readOnlyNotes={readOnlyNotes}
+          onChoose={chooseSelection}
+        />
       )}
       <ChunkErrorBoundary
         resetKey={surface.kind}
@@ -828,6 +874,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             hubBase,
             namespace: props.config.namespace,
             revisionHrefTemplate: props.config.revisionHrefTemplate,
+            hideRevisionFooter: props.config.hideRevisionFooter,
+            readOnlyNotes,
             env,
             sync,
             ui,
@@ -839,9 +887,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               handoffText,
               attachments: sendUploads.attachments,
               uploadState: sendUploads.uploadState,
+              uploadError: sendUploads.uploadError,
               onUploadFiles: sendUploads.uploadFiles,
               onRemoveAttachment: sendUploads.removeAttachment,
               onClearAttachments: sendUploads.clearAttachments,
+              onClearUploadError: sendUploads.clearUploadError,
             },
             dockLayout: {
               place: dock.place,
@@ -870,8 +920,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           hideTooltips={pres.hideDockTooltips}
           statusPill={pres.dockStatusPill}
           dockActions={dockActions.actions}
-          liveness={props.config.liveness}
-          handoffText={handoffText}
+          readOnlyNotes={readOnlyNotes}
           onPlaceChange={dock.setPlace}
           onToggleFold={dock.toggleFolded}
           onGuardPageClick={(ms) => {

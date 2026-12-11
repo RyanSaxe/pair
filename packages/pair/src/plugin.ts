@@ -29,7 +29,11 @@ import {
   UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
-import { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
+import {
+  renderPairRoundExportHtml,
+  renderPairShellPage,
+  renderPairViewFragment,
+} from "./shell.ts";
 import type { ShellView } from "./shell.ts";
 import { PairTsxCompiler } from "./tsx-page.ts";
 
@@ -573,6 +577,7 @@ async function handleBrowserRoute(
 const API_LIST_RE = /^\/api\/pair\/sessions$/;
 const API_SINGLE_RE = /^\/api\/pair\/sessions\/([^/]+)$/;
 const API_VIEW_RE = /^\/api\/pair\/sessions\/([^/]+)\/view$/;
+const API_EXPORT_RE = /^\/api\/pair\/sessions\/([^/]+)\/export$/;
 const API_ACTION_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|progress|proposals|plan)$/;
 const API_PROP_ACTION_RE =
@@ -809,6 +814,40 @@ async function handleApiViewGet(
   return true;
 }
 
+function handleApiExportGet(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  rawId: string,
+): boolean {
+  const session = loadSessionOr404(state, ctx.res, rawId);
+  if (!session) return true;
+
+  const roundResult = resolveViewRound(
+    session,
+    ctx.url.searchParams.get("round"),
+  );
+  if ("error" in roundResult) {
+    sendNoStoreJson(ctx.res, roundResult.status, { error: roundResult.error });
+    return true;
+  }
+
+  const html = renderPairRoundExportHtml({
+    session,
+    round: roundResult.round,
+    theme: state.getTheme(),
+  });
+  const filename = `${session.id}-round-${roundResult.round.number}.html`;
+  const buf = Buffer.from(html, "utf8");
+  ctx.res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": buf.length,
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Cache-Control": "no-store",
+  });
+  ctx.res.end(buf);
+  return true;
+}
+
 async function dispatchApiGetRoute(
   state: PluginState,
   ctx: PluginRouteContext,
@@ -820,6 +859,10 @@ async function dispatchApiGetRoute(
   const viewMatch = API_VIEW_RE.exec(ctx.pathname);
   if (viewMatch) {
     return handleApiViewGet(state, ctx, viewMatch[1] ?? "");
+  }
+  const exportMatch = API_EXPORT_RE.exec(ctx.pathname);
+  if (exportMatch) {
+    return handleApiExportGet(state, ctx, exportMatch[1] ?? "");
   }
   return false;
 }

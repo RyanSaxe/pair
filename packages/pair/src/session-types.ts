@@ -64,6 +64,14 @@ export const PairAgreedSchema = z.object({
 });
 export type PairAgreed = z.infer<typeof PairAgreedSchema>;
 
+export const PairPageProgressLogEntrySchema = z.object({
+  at: z.string().datetime(),
+  note: z.string().min(1),
+});
+export type PairPageProgressLogEntry = z.infer<
+  typeof PairPageProgressLogEntrySchema
+>;
+
 export const PairPageSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -71,6 +79,9 @@ export const PairPageSchema = z.object({
   status: PairPageStatusSchema.default("published"),
   content: z.string().default(""),
   progressNote: z.string().optional(),
+  startedAt: z.string().datetime().optional(),
+  publishedAt: z.string().datetime().optional(),
+  progressLog: z.array(PairPageProgressLogEntrySchema).optional(),
   updated: z.boolean().default(false),
   updatedAt: z.string().datetime(),
 });
@@ -81,6 +92,8 @@ export const PairRoundSchema = z.object({
   phase: SessionPhaseSchema.default("iterate"),
   label: z.string().optional(),
   pages: z.array(PairPageSchema).default([]),
+  startedAt: z.string().datetime().optional(),
+  completedAt: z.string().datetime().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });

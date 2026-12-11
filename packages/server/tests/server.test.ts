@@ -917,3 +917,64 @@ void test("SSE: GET /api/events streams typed broadcasts in real time", async (t
   assert.match(streamText, /event: config:updated/);
   assert.match(streamText, /"preset":"neutral"/);
 });
+
+void test("GET /api/artifacts/:id/export returns clean self-contained downloadable HTML without overlay script", async (t) => {
+  const env = await startTestServer(t);
+
+  const createRes = await fetch(`${env.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "export-doc",
+      title: "Exportable Spec",
+      kind: "html",
+      content: "<main><h1>Spec v1</h1><p>Initial draft.</p></main>",
+    }),
+  });
+  assert.equal(createRes.status, 201);
+
+  const rev2Res = await fetch(`${env.url}/api/artifacts/export-doc/revisions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: "Exportable Spec v2",
+      content: "<main><h1>Spec v2</h1><p>Final release.</p></main>",
+    }),
+  });
+  assert.equal(rev2Res.status, 201);
+
+  const latestRes = await fetch(`${env.url}/api/artifacts/export-doc/export`);
+  assert.equal(latestRes.status, 200);
+  assert.equal(latestRes.headers.get("cache-control"), "no-store");
+  assert.equal(
+    latestRes.headers.get("content-disposition"),
+    'attachment; filename="export-doc-rev-2.html"',
+  );
+  const latestHtml = await latestRes.text();
+  assert.match(latestHtml, /Spec v2/);
+  assert.match(latestHtml, /Final release\./);
+  assert.equal(latestHtml.includes("__PAIR_OVERLAY_CONFIG__"), false);
+  assert.equal(latestHtml.includes("overlay.js"), false);
+
+  const rev1Res = await fetch(
+    `${env.url}/api/artifacts/export-doc/export?rev=1`,
+  );
+  assert.equal(rev1Res.status, 200);
+  assert.equal(
+    rev1Res.headers.get("content-disposition"),
+    'attachment; filename="export-doc-rev-1.html"',
+  );
+  const rev1Html = await rev1Res.text();
+  assert.match(rev1Html, /Spec v1/);
+  assert.equal(rev1Html.includes("Spec v2"), false);
+
+  const badRevRes = await fetch(
+    `${env.url}/api/artifacts/export-doc/export?rev=0`,
+  );
+  assert.equal(badRevRes.status, 400);
+
+  const missingRes = await fetch(
+    `${env.url}/api/artifacts/does-not-exist/export`,
+  );
+  assert.equal(missingRes.status, 404);
+});

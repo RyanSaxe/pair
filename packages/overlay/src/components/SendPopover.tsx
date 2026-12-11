@@ -6,7 +6,7 @@
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
 import type { ChangeEvent, ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -23,7 +23,7 @@ import type {
   InputDescriptor,
   SendIntentOption,
 } from "@pair/protocol/overlay-types";
-import { isFilledInputValue, partitionReviewQueue } from "../actions.ts";
+import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
@@ -31,10 +31,17 @@ import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
-import { normalizeRoutePath, shouldShowRouteBadges } from "../route.ts";
-import { latestWakeFailure, type WakeFailureSummary } from "../state/status.ts";
+import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
+import {
+  UNDO_DELETE_DURATION_MS,
+  latestWakeFailure,
+  type UndoDeleteToast,
+  type WakeFailureSummary,
+} from "../state/status.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
+
+const INLINE_COPY_CONFIRM_MS = 1500;
 
 export interface SendPopoverProps {
   apiBase: string;
@@ -45,14 +52,19 @@ export interface SendPopoverProps {
   summary: string;
   sending: boolean;
   errorMessage?: string | null;
+  uploadError?: string | null;
+  undoDelete?: UndoDeleteToast | null;
   sendIntents?: readonly SendIntentOption[];
   liveness?: "live" | "offline" | "archived";
   handoffText?: string;
+  readOnlyNotes?: boolean;
   attachments: readonly Attachment[];
   uploadState?: { fileName: string; progress: number } | null;
   onChangeSummary: (value: string) => void;
   onUploadFiles: (files: readonly File[]) => void;
   onRemoveAttachment: (id: string) => void;
+  onClearUploadError?: () => void;
+  onUndoDelete?: (noteId: string) => void;
   onClose: () => void;
   onSelectNote: (noteId: string) => void;
   onSelectThread?: (threadId: string) => void;
@@ -102,13 +114,43 @@ function resolveDefaultIntent(
   return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
 }
 
+function WakeCopyPromptButton(props: { prompt: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className="inline-warn-btn"
+      data-copied={copied ? "true" : undefined}
+      onClick={() => {
+        void copyTextSafely(props.prompt).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setCopied(false);
+          }, INLINE_COPY_CONFIRM_MS);
+        });
+      }}
+    >
+      {copied && <Check size={11} aria-hidden="true" />}
+      <span>{copied ? "Copied" : "Copy prompt"}</span>
+    </button>
+  );
+}
+
 function WakeOfflineNotice(props: {
   failure: WakeFailureSummary;
   onRetryWake: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const { failure } = props;
   return (
@@ -121,19 +163,7 @@ function WakeOfflineNotice(props: {
       </span>
       <span className="send-wake-actions">
         {failure.receipt.fallbackPrompt && (
-          <button
-            type="button"
-            className="inline-warn-btn"
-            onClick={() => {
-              const prompt = failure.receipt.fallbackPrompt;
-              if (!prompt) return;
-              void copyTextSafely(prompt).then((ok) => {
-                if (ok) setCopied(true);
-              });
-            }}
-          >
-            {copied ? "Copied" : "Copy prompt"}
-          </button>
+          <WakeCopyPromptButton prompt={failure.receipt.fallbackPrompt} />
         )}
         <button
           type="button"
@@ -242,19 +272,10 @@ function NoteRowThumbs(props: {
   );
 }
 
-function RouteTag(props: {
-  show: boolean;
-  route?: string;
-}): ReactElement | null {
-  if (!props.show || !props.route) return null;
-  return <span className="sh-route">{normalizeRoutePath(props.route)}</span>;
-}
-
 function SendNoteRow(props: {
   note: FeedbackState["notes"][number];
   num: number;
   apiBase: string;
-  showRoutes: boolean;
   onSelectNote: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
 }): ReactElement {
@@ -273,7 +294,6 @@ function SendNoteRow(props: {
         <span className="send-row-title-line">
           <span className="send-row-text">{note.text || anchorLabel}</span>
           {note.draft && <span className="send-draft-tag">Draft</span>}
-          <RouteTag show={props.showRoutes} route={note.anchor.route} />
         </span>
         {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
         <NoteRowThumbs attachments={note.attachments} apiBase={props.apiBase} />
@@ -293,7 +313,6 @@ function SendNoteRow(props: {
 function SendThreadRow(props: {
   thread: FeedbackState["threads"][number];
   num: number;
-  showRoutes: boolean;
   onSelectThread?: (threadId: string) => void;
   onToggleThreadInclude: (threadId: string, include: boolean) => void;
 }): ReactElement {
@@ -312,7 +331,6 @@ function SendThreadRow(props: {
       >
         <span className="send-row-title-line">
           <span className="send-row-text">{firstMsg || anchorLabel}</span>
-          <RouteTag show={props.showRoutes} route={thread.anchor.route} />
         </span>
         {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
       </button>
@@ -330,6 +348,99 @@ function SendThreadRow(props: {
   );
 }
 
+function SendNotesList(props: {
+  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
+  apiBase: string;
+  groupByRoute: boolean;
+  onSelectNote: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+}): ReactElement {
+  if (!props.groupByRoute) {
+    return (
+      <div className="send-list">
+        {props.notes.map(({ note, num }) => (
+          <SendNoteRow
+            key={note.id}
+            note={note}
+            num={num}
+            apiBase={props.apiBase}
+            onSelectNote={props.onSelectNote}
+            onDeleteNote={props.onDeleteNote}
+          />
+        ))}
+      </div>
+    );
+  }
+  const groups = groupItemsByRoute(
+    props.notes,
+    (entry) => entry.note.anchor.route,
+  );
+  return (
+    <div className="send-list">
+      {groups.map((group) => (
+        <div key={group.route} className="send-route-group">
+          <div className="send-route-hd">{group.route}</div>
+          {group.items.map(({ note, num }) => (
+            <SendNoteRow
+              key={note.id}
+              note={note}
+              num={num}
+              apiBase={props.apiBase}
+              onSelectNote={props.onSelectNote}
+              onDeleteNote={props.onDeleteNote}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SendThreadsList(props: {
+  threads: Array<{ thread: FeedbackState["threads"][number]; num: number }>;
+  groupByRoute: boolean;
+  onSelectThread?: (threadId: string) => void;
+  onToggleThreadInclude: (threadId: string, include: boolean) => void;
+}): ReactElement {
+  if (!props.groupByRoute) {
+    return (
+      <div className="send-list">
+        {props.threads.map(({ thread, num }) => (
+          <SendThreadRow
+            key={thread.id}
+            thread={thread}
+            num={num}
+            onSelectThread={props.onSelectThread}
+            onToggleThreadInclude={props.onToggleThreadInclude}
+          />
+        ))}
+      </div>
+    );
+  }
+  const groups = groupItemsByRoute(
+    props.threads,
+    (entry) => entry.thread.anchor.route,
+  );
+  return (
+    <div className="send-list">
+      {groups.map((group) => (
+        <div key={group.route} className="send-route-group">
+          <div className="send-route-hd">{group.route}</div>
+          {group.items.map(({ thread, num }) => (
+            <SendThreadRow
+              key={thread.id}
+              thread={thread}
+              num={num}
+              onSelectThread={props.onSelectThread}
+              onToggleThreadInclude={props.onToggleThreadInclude}
+            />
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function SendQueueSections(props: {
   notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
   threads: Array<{
@@ -338,8 +449,7 @@ function SendQueueSections(props: {
   }>;
   filledInputs: Array<[string, unknown]>;
   apiBase: string;
-  showRoutes: boolean;
-  hasAttachments: boolean;
+  hasOtherPayload: boolean;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   onSelectNote: (noteId: string) => void;
   onSelectThread?: (threadId: string) => void;
@@ -351,14 +461,21 @@ function SendQueueSections(props: {
     props.threads.length > 0 ||
     props.filledInputs.length > 0;
   if (!hasListItems) {
-    if (props.hasAttachments) return null;
+    if (props.hasOtherPayload) return null;
     return (
       <div className="send-empty">
-        Add an optional message below, attach a file, or annotate the page
-        first.
+        <span className="send-empty-title">Nothing to send yet</span>
+        <span className="send-empty-sub">
+          Annotate the page, attach a file, or add a message below.
+        </span>
       </div>
     );
   }
+  const groupByRoute =
+    countDistinctItemRoutes(
+      props.notes.map((entry) => entry.note),
+      props.threads.map((entry) => entry.thread),
+    ) >= 2;
   const includedCount = props.threads.filter(
     (t) => t.thread.includeInReview,
   ).length;
@@ -370,19 +487,13 @@ function SendQueueSections(props: {
             <span>Notes</span>
             <span>{props.notes.length}</span>
           </div>
-          <div className="send-list">
-            {props.notes.map(({ note, num }) => (
-              <SendNoteRow
-                key={note.id}
-                note={note}
-                num={num}
-                apiBase={props.apiBase}
-                showRoutes={props.showRoutes}
-                onSelectNote={props.onSelectNote}
-                onDeleteNote={props.onDeleteNote}
-              />
-            ))}
-          </div>
+          <SendNotesList
+            notes={props.notes}
+            apiBase={props.apiBase}
+            groupByRoute={groupByRoute}
+            onSelectNote={props.onSelectNote}
+            onDeleteNote={props.onDeleteNote}
+          />
         </div>
       )}
 
@@ -394,18 +505,12 @@ function SendQueueSections(props: {
               {includedCount}/{props.threads.length}
             </span>
           </div>
-          <div className="send-list">
-            {props.threads.map(({ thread, num }) => (
-              <SendThreadRow
-                key={thread.id}
-                thread={thread}
-                num={num}
-                showRoutes={props.showRoutes}
-                onSelectThread={props.onSelectThread}
-                onToggleThreadInclude={props.onToggleThreadInclude}
-              />
-            ))}
-          </div>
+          <SendThreadsList
+            threads={props.threads}
+            groupByRoute={groupByRoute}
+            onSelectThread={props.onSelectThread}
+            onToggleThreadInclude={props.onToggleThreadInclude}
+          />
         </div>
       )}
 
@@ -439,10 +544,16 @@ function SendQueueSections(props: {
 function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
   return (
     <button
       type="button"
       className="btn lg primary send-submit-btn"
+      data-copied={copied ? "true" : undefined}
       onClick={() => {
         void copyTextSafely(props.handoffText).then((ok) => {
           if (!ok) return;
@@ -451,11 +562,15 @@ function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
           timerRef.current = window.setTimeout(() => {
             timerRef.current = null;
             setCopied(false);
-          }, 1800);
+          }, INLINE_COPY_CONFIRM_MS);
         });
       }}
     >
-      <Copy size={13} aria-hidden="true" />
+      {copied ? (
+        <Check size={13} aria-hidden="true" />
+      ) : (
+        <Copy size={13} aria-hidden="true" />
+      )}
       <span>{copied ? "Copied" : "Copy handoff"}</span>
     </button>
   );
@@ -511,68 +626,87 @@ function SendFooterBar(props: {
   );
 }
 
-function SendComposeSection(props: {
-  sendIntents?: readonly SendIntentOption[];
-  effectiveIntent: string | undefined;
+function OptionalMessageField(props: {
   summary: string;
-  canSend: boolean;
-  sending: boolean;
+  onChangeSummary: (value: string) => void;
+}): ReactElement {
+  const [expanded, setExpanded] = useState(() => props.summary.length > 0);
+  const summaryRef = useRef<HTMLTextAreaElement | null>(null);
+  const showField = expanded || props.summary.length > 0;
+  useTextareaAutosize(
+    summaryRef,
+    props.summary,
+    showField && !isCoarsePointer(),
+  );
+
+  if (!showField) {
+    return (
+      <button
+        type="button"
+        className="send-msg-toggle"
+        onClick={() => {
+          setExpanded(true);
+          queueMicrotask(() => summaryRef.current?.focus());
+        }}
+      >
+        <Plus size={13} aria-hidden="true" />
+        <span>Add a message</span>
+      </button>
+    );
+  }
+  return (
+    <div className="summary-field">
+      <textarea
+        ref={summaryRef}
+        rows={1}
+        placeholder="Add an optional message…"
+        aria-label="Optional message"
+        value={props.summary}
+        onChange={(e) => props.onChangeSummary(e.target.value)}
+      />
+    </div>
+  );
+}
+
+function SendComposeBanners(props: {
   isOffline: boolean;
-  attachments: readonly Attachment[];
+  canSend: boolean;
   uploadState?: { fileName: string; progress: number } | null;
+  uploadError?: string | null;
+  undoDelete?: UndoDeleteToast | null;
   wakeFailure: WakeFailureSummary | null;
   errorMessage?: string | null;
-  onSelectIntent: (id: string) => void;
-  onChangeSummary: (value: string) => void;
-  onRemoveAttachment: (id: string) => void;
+  sending: boolean;
+  onClearUploadError?: () => void;
+  onUndoDelete?: (noteId: string) => void;
   onSubmit: () => void;
   onRetryWake: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement {
-  const summaryRef = useRef<HTMLTextAreaElement | null>(null);
-  useTextareaAutosize(summaryRef, props.summary, !isCoarsePointer());
+  const undo = props.undoDelete;
+  const onUndoDelete = props.onUndoDelete;
   return (
-    <div className="send-compose">
-      {props.isOffline && (
-        <output className="send-offline-note" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          <span>No live agent connected. Notes stay saved as drafts.</span>
+    <>
+      {undo && onUndoDelete && (
+        <output key={undo.noteId} className="send-undo-row" aria-live="polite">
+          <span>Note {undo.noteNumber} deleted</span>
+          <button
+            type="button"
+            className="inline-warn-btn"
+            onClick={() => onUndoDelete(undo.noteId)}
+          >
+            Undo
+          </button>
+          <span
+            className="st-drain"
+            aria-hidden="true"
+            style={{
+              animationDuration: `${UNDO_DELETE_DURATION_MS}ms`,
+            }}
+          />
         </output>
       )}
-      {!props.isOffline &&
-        props.sendIntents &&
-        props.sendIntents.length > 0 && (
-          <SendIntentsFieldset
-            intents={props.sendIntents}
-            selectedIntent={props.effectiveIntent}
-            onSelect={props.onSelectIntent}
-          />
-        )}
-      <SendAttachmentChips
-        attachments={props.attachments}
-        onRemoveAttachment={props.onRemoveAttachment}
-      />
-      <div className="summary-field">
-        <textarea
-          ref={summaryRef}
-          rows={1}
-          placeholder="Add an optional message…"
-          aria-label="Optional message"
-          value={props.summary}
-          onChange={(e) => props.onChangeSummary(e.target.value)}
-          onKeyDown={(e) => {
-            if (
-              (e.metaKey || e.ctrlKey) &&
-              e.key === "Enter" &&
-              props.canSend
-            ) {
-              e.preventDefault();
-              props.onSubmit();
-            }
-          }}
-        />
-      </div>
       {props.uploadState && (
         <div className="send-upload-progress" aria-live="polite">
           <span className="cs-muted">
@@ -593,19 +727,110 @@ function SendComposeSection(props: {
           onRetryWake={props.onRetryWake}
         />
       )}
+      {props.uploadError && (
+        <div className="inline-error" role="alert">
+          <span>{props.uploadError}</span>
+          {props.onClearUploadError && (
+            <button
+              type="button"
+              className="inline-warn-btn"
+              onClick={props.onClearUploadError}
+            >
+              Dismiss
+            </button>
+          )}
+        </div>
+      )}
       {props.errorMessage && (
         <div className="inline-error" role="alert">
           <span>{props.errorMessage}</span>
           <button
             type="button"
             className="inline-warn-btn"
-            disabled={props.sending}
+            disabled={props.sending || !props.canSend}
             onClick={props.onSubmit}
           >
             Retry
           </button>
         </div>
       )}
+    </>
+  );
+}
+
+function SendComposeSection(props: {
+  sendIntents?: readonly SendIntentOption[];
+  effectiveIntent: string | undefined;
+  summary: string;
+  canSend: boolean;
+  sending: boolean;
+  isOffline: boolean;
+  readOnlyNotes?: boolean;
+  attachments: readonly Attachment[];
+  uploadState?: { fileName: string; progress: number } | null;
+  uploadError?: string | null;
+  undoDelete?: UndoDeleteToast | null;
+  wakeFailure: WakeFailureSummary | null;
+  errorMessage?: string | null;
+  onSelectIntent: (id: string) => void;
+  onChangeSummary: (value: string) => void;
+  onRemoveAttachment: (id: string) => void;
+  onClearUploadError?: () => void;
+  onUndoDelete?: (noteId: string) => void;
+  onSubmit: () => void;
+  onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}): ReactElement {
+  const showIntents =
+    !props.isOffline &&
+    !props.readOnlyNotes &&
+    Boolean(props.sendIntents?.length);
+  return (
+    <div className="send-compose">
+      {props.readOnlyNotes && (
+        <output className="send-offline-note" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          <span>Read-only snapshot · Ask threads remain active.</span>
+        </output>
+      )}
+      {props.isOffline && (
+        <output className="send-offline-note" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          <span>No live agent connected. Notes stay saved as drafts.</span>
+        </output>
+      )}
+      {showIntents && props.sendIntents && (
+        <SendIntentsFieldset
+          intents={props.sendIntents}
+          selectedIntent={props.effectiveIntent}
+          onSelect={props.onSelectIntent}
+        />
+      )}
+      <SendAttachmentChips
+        attachments={props.attachments}
+        onRemoveAttachment={props.onRemoveAttachment}
+      />
+      {!props.readOnlyNotes && (
+        <OptionalMessageField
+          summary={props.summary}
+          onChangeSummary={props.onChangeSummary}
+        />
+      )}
+      <SendComposeBanners
+        isOffline={props.isOffline}
+        canSend={props.canSend}
+        uploadState={props.uploadState}
+        uploadError={props.uploadError}
+        undoDelete={props.undoDelete}
+        wakeFailure={props.wakeFailure}
+        errorMessage={props.errorMessage}
+        sending={props.sending}
+        onClearUploadError={props.onClearUploadError}
+        onUndoDelete={props.onUndoDelete}
+        onSubmit={props.onSubmit}
+        onRetryWake={props.onRetryWake}
+      />
     </div>
   );
 }
@@ -631,7 +856,7 @@ function deriveSendState(
     hasIntent: Boolean(effectiveIntent),
   });
   const notes = [...q.pending, ...q.drafts].toSorted((a, b) => a.num - b.num);
-  const filledInputs = q.inputs.filter(([, val]) => isFilledInputValue(val));
+  const filledInputs = listChangedFilledInputs(props.feedback);
   const isOffline =
     props.liveness === "offline" || props.liveness === "archived";
   const uploading = Boolean(props.uploadState);
@@ -641,7 +866,12 @@ function deriveSendState(
     filledInputs,
     isOffline,
     uploading,
-    canSend: !isOffline && !props.sending && !uploading && q.canSend,
+    canSend:
+      !props.readOnlyNotes &&
+      !isOffline &&
+      !props.sending &&
+      !uploading &&
+      q.canSend,
     effectiveIntent,
   };
 }
@@ -668,9 +898,13 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     effectiveIntent,
   } = deriveSendState(props, selectedIntent);
   const submit = (): void => {
-    if (isOffline) return;
+    if (isOffline || props.readOnlyNotes) return;
     void props.onSend(props.summary, effectiveIntent);
   };
+  const hasOtherPayload =
+    props.attachments.length > 0 ||
+    props.summary.trim().length > 0 ||
+    Boolean(effectiveIntent);
 
   return (
     <dialog
@@ -683,6 +917,16 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         dockFolded: props.dockFolded,
       })}
       tabIndex={-1}
+      onKeyDown={(event) => {
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          event.key === "Enter" &&
+          canSend
+        ) {
+          event.preventDefault();
+          submit();
+        }
+      }}
     >
       <div className="send-hd">
         <span className="send-title">
@@ -703,8 +947,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           threads={threads}
           filledInputs={filledInputs}
           apiBase={props.apiBase}
-          showRoutes={shouldShowRouteBadges(props.feedback)}
-          hasAttachments={props.attachments.length > 0}
+          hasOtherPayload={hasOtherPayload}
           inputMeta={props.inputMeta}
           onSelectNote={props.onSelectNote}
           onSelectThread={props.onSelectThread}
@@ -719,13 +962,18 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         canSend={canSend}
         sending={props.sending}
         isOffline={isOffline}
+        readOnlyNotes={props.readOnlyNotes}
         attachments={props.attachments}
         uploadState={props.uploadState}
+        uploadError={props.uploadError}
+        undoDelete={props.undoDelete}
         wakeFailure={latestWakeFailure(props.feedback)}
         errorMessage={props.errorMessage}
         onSelectIntent={setSelectedIntent}
         onChangeSummary={props.onChangeSummary}
         onRemoveAttachment={props.onRemoveAttachment}
+        onClearUploadError={props.onClearUploadError}
+        onUndoDelete={props.onUndoDelete}
         onSubmit={submit}
         onRetryWake={props.onRetryWake}
       />

@@ -5,7 +5,7 @@
  * warnings, and live working status.
  */
 import type { ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, FileText, Sparkles, ThumbsUp } from "lucide-react";
 import type {
   Attachment,
@@ -107,6 +107,42 @@ function renderStepRow(step: StepRef, idx: number): ReactElement | null {
   );
 }
 
+function InlineCopyPromptButton(props: { prompt: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    },
+    [],
+  );
+  return (
+    <button
+      type="button"
+      className="inline-warn-btn"
+      data-copied={copied ? "true" : undefined}
+      onClick={() => {
+        void copyTextSafely(props.prompt).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (copyTimerRef.current !== null) {
+            window.clearTimeout(copyTimerRef.current);
+          }
+          copyTimerRef.current = window.setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopied(false);
+          }, 1500);
+        });
+      }}
+    >
+      {copied && <Check size={11} aria-hidden="true" />}
+      <span>{copied ? "Copied" : "Copy prompt"}</span>
+    </button>
+  );
+}
+
 function MessageDeliveryFooter(props: {
   threadId: string;
   messageId: string;
@@ -116,9 +152,7 @@ function MessageDeliveryFooter(props: {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
   const { receipt } = props;
-  const [copied, setCopied] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
 
   if (receipt.state !== "wake_failed" && receipt.state !== "wake_unavailable") {
     return null;
@@ -135,27 +169,7 @@ function MessageDeliveryFooter(props: {
       {(receipt.fallbackPrompt || props.onRetryWake) && (
         <span className="msg-delivery-actions">
           {receipt.fallbackPrompt && (
-            <button
-              type="button"
-              className="inline-warn-btn"
-              onClick={() => {
-                const prompt = receipt.fallbackPrompt;
-                if (!prompt) return;
-                void copyTextSafely(prompt).then((ok) => {
-                  if (!ok) return;
-                  setCopied(true);
-                  if (copyTimerRef.current !== null) {
-                    window.clearTimeout(copyTimerRef.current);
-                  }
-                  copyTimerRef.current = window.setTimeout(() => {
-                    copyTimerRef.current = null;
-                    setCopied(false);
-                  }, 1800);
-                });
-              }}
-            >
-              {copied ? "Copied" : "Copy prompt"}
-            </button>
+            <InlineCopyPromptButton prompt={receipt.fallbackPrompt} />
           )}
           {props.onRetryWake && (
             <button

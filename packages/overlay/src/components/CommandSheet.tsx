@@ -59,6 +59,7 @@ export interface CommandSheetProps {
   hubBase?: string;
   namespace?: string;
   revisionHrefTemplate?: string;
+  hideRevisionFooter?: boolean;
   initialTab?: SheetInitialTab;
   theme?: "light" | "dark";
   hasPrevious: boolean;
@@ -74,7 +75,7 @@ export interface CommandSheetProps {
   onClose: () => void;
   onSelectNote: (noteId: string) => void;
   onSelectThread: (threadId: string) => void;
-  onDeleteNote: (noteId: string) => void;
+  onDeleteNote?: (noteId: string) => void;
   onResolveThread: (threadId: string, resolved: boolean) => void;
   onAgreeThread?: (threadId: string, messageId: string | null) => void;
   onMarkThreadRead: (threadId: string) => void;
@@ -734,6 +735,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           revisionHrefTemplate={props.revisionHrefTemplate}
+          hideRevisionFooter={props.hideRevisionFooter}
           snapshots={remote.snapshots}
         />
       </dialog>

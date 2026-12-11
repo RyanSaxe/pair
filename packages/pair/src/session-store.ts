@@ -164,12 +164,51 @@ function normalizeSteps(
   });
 }
 
+const MAX_PROGRESS_LOG_ENTRIES = 25;
+
+function appendProgressLog(
+  existing:
+    | readonly { readonly at: string; readonly note: string }[]
+    | undefined,
+  note: string | undefined,
+  timestamp: string,
+): { at: string; note: string }[] | undefined {
+  const list = existing ? existing.map((item) => ({ ...item })) : [];
+  const trimmed = note?.trim();
+  if (trimmed) {
+    const prev = list[list.length - 1];
+    if (!prev || prev.note !== trimmed || prev.at !== timestamp) {
+      list.push({ at: timestamp, note: trimmed });
+    }
+  }
+  if (list.length === 0) return undefined;
+  return list.slice(-MAX_PROGRESS_LOG_ENTRIES);
+}
+
+function resolvePageStartedAt(
+  status: PairPageStatus,
+  timestamp: string,
+  existing?: PairPage,
+): string | undefined {
+  if (existing?.startedAt) return existing.startedAt;
+  if (status === "started" || status === "published") return timestamp;
+  return undefined;
+}
+
 function buildPageFromInput(
   input: UpsertPageInput,
   timestamp: string,
+  existing?: PairPage,
 ): PairPage {
   const parsed = UpsertPageInputSchema.parse(input);
   const safeId = assertSafeSessionId(parsed.id, "pageId");
+  const startedAt = resolvePageStartedAt(parsed.status, timestamp, existing);
+  const publishedAt = parsed.status === "published" ? timestamp : undefined;
+  const progressLog = appendProgressLog(
+    existing?.progressLog,
+    parsed.progressNote,
+    timestamp,
+  );
   return PairPageSchema.parse({
     id: safeId,
     title: parsed.title,
@@ -177,9 +216,91 @@ function buildPageFromInput(
     status: parsed.status,
     content: parsed.content,
     ...(parsed.progressNote ? { progressNote: parsed.progressNote } : {}),
+    ...(startedAt ? { startedAt } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+    ...(progressLog ? { progressLog } : {}),
     updated: parsed.updated ?? parsed.status === "published",
     updatedAt: timestamp,
   });
+}
+
+function areAllPagesPublished(pages: readonly PairPage[]): boolean {
+  return pages.length > 0 && pages.every((p) => p.status === "published");
+}
+
+function applyProgressToPage(
+  page: PairPage,
+  input: UpdateProgressInput,
+  timestamp: string,
+): PairPage {
+  const nextStatus = resolvePageStatusFromProgress(input, page.status);
+  const startedAt = resolvePageStartedAt(nextStatus, timestamp, page);
+  const publishedAt =
+    nextStatus === "published" ? (page.publishedAt ?? timestamp) : undefined;
+  const progressLog = appendProgressLog(
+    page.progressLog,
+    input.detail,
+    timestamp,
+  );
+  return PairPageSchema.parse({
+    ...page,
+    status: nextStatus,
+    progressNote: input.detail,
+    startedAt,
+    publishedAt,
+    progressLog,
+    updated: nextStatus === "published" ? true : page.updated,
+    updatedAt: timestamp,
+  });
+}
+
+function updateRoundWithPage(
+  round: PairRound,
+  input: UpsertPageInput,
+  timestamp: string,
+): PairRound {
+  const existingPage = round.pages.find((p) => p.id === input.id);
+  const page = buildPageFromInput(input, timestamp, existingPage);
+  const idx = round.pages.findIndex((p) => p.id === page.id);
+  const nextPages =
+    idx >= 0
+      ? round.pages.map((p, i) => (i === idx ? page : p))
+      : [...round.pages, page];
+  const timings = buildRoundTimestamps(nextPages, timestamp, round);
+  return PairRoundSchema.parse({
+    ...round,
+    pages: nextPages,
+    startedAt: timings.startedAt,
+    completedAt: timings.completedAt,
+    updatedAt: timestamp,
+  });
+}
+
+function syncProgressForPublishedPages(
+  progress: readonly PairProgressEntry[],
+  publishedIds: ReadonlySet<string>,
+  timestamp: string,
+): PairProgressEntry[] {
+  if (publishedIds.size === 0 || progress.length === 0) {
+    return [...progress];
+  }
+  return progress.map((entry) =>
+    publishedIds.has(entry.id) && entry.status !== "done"
+      ? { ...entry, status: "done", updatedAt: timestamp }
+      : entry,
+  );
+}
+
+function buildRoundTimestamps(
+  pages: readonly PairPage[],
+  timestamp: string,
+  existing?: PairRound,
+): { readonly startedAt: string; readonly completedAt?: string } {
+  const startedAt = existing?.startedAt ?? existing?.createdAt ?? timestamp;
+  if (!areAllPagesPublished(pages)) {
+    return { startedAt };
+  }
+  return { startedAt, completedAt: timestamp };
 }
 
 function mapActionToProposalState(
@@ -411,11 +532,14 @@ export class PairSessionStore {
     const id = assertSafeSessionId(input.id ?? generateId("ses"), "sessionId");
     const timestamp = nowIso();
     const pages = input.pages.map((p) => buildPageFromInput(p, timestamp));
+    const timings = buildRoundTimestamps(pages, timestamp);
     const round: PairRound = PairRoundSchema.parse({
       number: 1,
       phase: input.phase,
       label: "Latest",
       pages,
+      startedAt: timings.startedAt,
+      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
       createdAt: timestamp,
       updatedAt: timestamp,
     });
@@ -480,16 +604,27 @@ export class PairSessionStore {
     const nextNum = input.number ?? session.round + 1;
     const nextPhase = input.phase ?? session.phase;
     const pages = input.pages.map((p) => buildPageFromInput(p, timestamp));
+    const timings = buildRoundTimestamps(pages, timestamp);
     const round = PairRoundSchema.parse({
       number: nextNum,
       phase: nextPhase,
       label: input.label ?? "Latest",
       pages,
+      startedAt: timings.startedAt,
+      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
       createdAt: timestamp,
       updatedAt: timestamp,
     });
     const rounds = mergeRoundIntoList(session.rounds, round);
     const agreed = resolveAgreedUpdate(session.agreed, input.agreed, timestamp);
+    const publishedIds = new Set(
+      pages.filter((p) => p.status === "published").map((p) => p.id),
+    );
+    const nextProgress = syncProgressForPublishedPages(
+      session.progress,
+      publishedIds,
+      timestamp,
+    );
     const firstHref = pages[0]
       ? `/s/${session.id}/p/${pages[0].id}`
       : `/s/${session.id}/agreed`;
@@ -506,6 +641,7 @@ export class PairSessionStore {
       phase: nextPhase,
       agreed,
       rounds,
+      progress: nextProgress,
       notifications: [notif, ...session.notifications].slice(0, 50),
       updatedAt: timestamp,
     });
@@ -519,35 +655,47 @@ export class PairSessionStore {
     const input = UpsertPageInputSchema.parse(rawInput);
     const timestamp = nowIso();
     const targetRoundNum = input.round ?? session.round;
-    const page = buildPageFromInput(input, timestamp);
     const roundExists = session.rounds.some((r) => r.number === targetRoundNum);
     const rawRounds = roundExists
-      ? session.rounds.map((r) => {
-          if (r.number !== targetRoundNum) return r;
-          const idx = r.pages.findIndex((p) => p.id === page.id);
-          const nextPages =
-            idx >= 0
-              ? r.pages.map((p, i) => (i === idx ? page : p))
-              : [...r.pages, page];
-          return { ...r, pages: nextPages, updatedAt: timestamp };
-        })
+      ? session.rounds.map((r) =>
+          r.number === targetRoundNum
+            ? updateRoundWithPage(r, input, timestamp)
+            : r,
+        )
       : [
           ...session.rounds,
-          PairRoundSchema.parse({
-            number: targetRoundNum,
-            phase: session.phase,
-            label: "Latest",
-            pages: [page],
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          }),
+          (() => {
+            const page = buildPageFromInput(input, timestamp);
+            const timings = buildRoundTimestamps([page], timestamp);
+            return PairRoundSchema.parse({
+              number: targetRoundNum,
+              phase: session.phase,
+              label: "Latest",
+              pages: [page],
+              startedAt: timings.startedAt,
+              ...(timings.completedAt
+                ? { completedAt: timings.completedAt }
+                : {}),
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            });
+          })(),
         ];
     const updatedRounds = normalizeLatestRoundLabels(rawRounds);
+    const nextProgress =
+      input.status === "published"
+        ? syncProgressForPublishedPages(
+            session.progress,
+            new Set([input.id]),
+            timestamp,
+          )
+        : session.progress;
 
     return this.saveSession({
       ...session,
       round: Math.max(session.round, targetRoundNum),
       rounds: updatedRounds,
+      progress: nextProgress,
       updatedAt: timestamp,
     });
   }
@@ -584,16 +732,19 @@ export class PairSessionStore {
     const rounds = input.pageId
       ? session.rounds.map((r) => {
           if (r.number !== session.round) return r;
-          const nextPages = r.pages.map((p) => {
-            if (p.id !== input.pageId) return p;
-            return {
-              ...p,
-              status: resolvePageStatusFromProgress(input, p.status),
-              progressNote: input.detail,
-              updatedAt: timestamp,
-            };
+          const nextPages = r.pages.map((p) =>
+            p.id === input.pageId
+              ? applyProgressToPage(p, input, timestamp)
+              : p,
+          );
+          const timings = buildRoundTimestamps(nextPages, timestamp, r);
+          return PairRoundSchema.parse({
+            ...r,
+            pages: nextPages,
+            startedAt: timings.startedAt,
+            completedAt: timings.completedAt,
+            updatedAt: timestamp,
           });
-          return { ...r, pages: nextPages, updatedAt: timestamp };
         })
       : session.rounds;
 

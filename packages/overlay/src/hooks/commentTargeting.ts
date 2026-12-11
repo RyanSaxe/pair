@@ -96,30 +96,42 @@ const CONTAINER_TARGET_SELECTOR = "aside, section, article, form";
 const EMBEDDED_WIDGET_CHILD_SELECTOR =
   ":scope > pre, :scope > table, :scope > svg, :scope > img, :scope > canvas, :scope > figure";
 
-const COMMENT_CURSOR_SVG = encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22"><path d="M3 19V9a7 7 0 0 1 7-7h2a7 7 0 0 1 0 14H8l-5 3z" fill="#ffffff" stroke="#1e293b" stroke-width="1.6" stroke-linejoin="round"/><circle cx="11" cy="9" r="2.2" fill="#1e66f5"/></svg>',
-);
+const EXCLUDED_CURSOR_DESCENDANTS =
+  ":not([data-pair-ignore]):not([data-pair-ignore] *)";
 
-const COMMENT_PIN_CURSOR = `url("data:image/svg+xml,${COMMENT_CURSOR_SVG}") 3 19, crosshair`;
+const TEXT_CURSOR_SELECTOR =
+  "p, h1, h2, h3, h4, h5, h6, li, dt, dd, pre, code, blockquote, td, th, figcaption";
 
 export const COMMENT_MODE_CSS = [
-  `[data-pair-comment-mode="true"] { cursor: ${COMMENT_PIN_CURSOR}; }`,
-  `[data-pair-comment-mode="true"] :not([data-pair-ignore]):not([data-pair-ignore] *) { cursor: ${COMMENT_PIN_CURSOR} !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *), [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *) * { cursor: pointer !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${TEXT_INPUT_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *) { cursor: text !important; }`,
+  `[data-pair-comment-mode="true"] [data-pair-comment-target="true"]${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"] [data-pair-comment-target="true"] *${EXCLUDED_CURSOR_DESCENDANTS} { cursor: pointer !important; }`,
+  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"]:is(${TEXT_CURSOR_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${TEXT_CURSOR_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} { cursor: text !important; }`,
+  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${POINTER_CONTROL_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${POINTER_CONTROL_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} * { cursor: pointer !important; }`,
+  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${TEXT_INPUT_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} { cursor: text !important; }`,
   `[data-pair-capture-mode="true"], [data-pair-capture-mode="true"] * { cursor: crosshair !important; user-select: none !important; -webkit-user-select: none !important; touch-action: none !important; }`,
 ].join("\n");
 
-const PAGE_SHELL_SELECTOR =
-  "#__pair_tsx_root__, main, .pk-page, [data-pair-canvas]";
+const PAGE_SHELL_SELECTOR = [
+  "#__pair_tsx_root__",
+  "main",
+  ".pk-page",
+  "[data-pair-canvas]",
+].join(", ");
+
+const EXCLUDED_CHROME_SELECTOR =
+  ".pk-code-add-btn, [data-pair-annotate-trigger], [data-pair-ignore]";
+
+const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
 
 export function isPageShellElement(el: Element): boolean {
   if (el === document.body || el === document.documentElement) return true;
   if (el.matches(PAGE_SHELL_SELECTOR)) return true;
   if (el.matches(BLOCK_HOVER_SELECTOR)) return false;
+  if (el.querySelector("main, .pk-page, [data-pair-canvas]") !== null) {
+    return true;
+  }
   const r = el.getBoundingClientRect();
   return (
-    r.width >= window.innerWidth * 0.85 && r.height >= window.innerHeight * 0.8
+    r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.8
   );
 }
 
@@ -131,7 +143,7 @@ export function isExcludedHostTarget(
   if (hit === hostElement || hostElement.contains(hit)) return true;
   if (isIgnoredElement(hit, ignoreSelectors)) return true;
   if (isPageShellElement(hit)) return true;
-  return hit.closest(".pk-code-add-btn, [data-pair-annotate-trigger]") !== null;
+  return hit.closest(EXCLUDED_CHROME_SELECTOR) !== null;
 }
 
 export function isInteractiveControl(hit: Element): boolean {
@@ -260,16 +272,57 @@ export function labelForElement(el: Element): string {
   return text ? truncateLabel(text) : "Block";
 }
 
-export function pickClickTarget(hit: Element): Element | null {
-  const specific = hit.closest(CLICK_TARGET_SELECTOR);
-  const container = hit.closest(CONTAINER_TARGET_SELECTOR);
-  let picked: Element;
-  if (specific && (!container || container.contains(specific))) {
-    picked = specific;
-  } else {
-    picked = findVisualBlockBeforeContainer(hit, container) ?? container ?? hit;
+function hasDirectTextContent(el: Element): boolean {
+  for (const node of Array.from(el.childNodes)) {
+    if (node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0) {
+      return true;
+    }
   }
-  return isPageShellElement(picked) ? null : picked;
+  return false;
+}
+
+function isWhitespaceOnlyContainer(hit: Element, container: Element): boolean {
+  if (isPageShellElement(container)) return true;
+  if (hit !== container || hasDirectTextContent(container)) return false;
+  return container.querySelectorAll(BLOCK_HOVER_SELECTOR).length >= 2;
+}
+
+function validTarget(el: Element | null): Element | null {
+  return el && !isPageShellElement(el) ? el : null;
+}
+
+function directContentTarget(
+  hit: Element,
+  container: Element | null,
+): Element | null {
+  return (
+    validTarget(findVisualBlockBeforeContainer(hit, container)) ??
+    validTarget(hit.closest(MEDIA_TARGET_SELECTOR)) ??
+    (hasDirectTextContent(hit) ? validTarget(hit) : null)
+  );
+}
+
+function resolveAnnotatableContent(
+  hit: Element,
+  includeControls: boolean,
+): Element | null {
+  const selector = includeControls
+    ? CLICK_TARGET_SELECTOR
+    : BLOCK_HOVER_SELECTOR;
+  const specific = validTarget(hit.closest(selector));
+  const container = hit.closest(CONTAINER_TARGET_SELECTOR);
+  if (specific && (!container || container.contains(specific))) {
+    return specific;
+  }
+  const direct = directContentTarget(hit, container);
+  if (direct) return direct;
+  return container && !isWhitespaceOnlyContainer(hit, container)
+    ? container
+    : null;
+}
+
+export function pickClickTarget(hit: Element): Element | null {
+  return resolveAnnotatableContent(hit, true);
 }
 
 export function pickHoverBlock(hit: Element, altKey: boolean): Element | null {
@@ -279,12 +332,7 @@ export function pickHoverBlock(hit: Element, altKey: boolean): Element | null {
   } else if (isInteractiveControl(hit)) {
     return null;
   }
-  const container = hit.closest(CONTAINER_TARGET_SELECTOR);
-  const candidate =
-    hit.closest(BLOCK_HOVER_SELECTOR) ??
-    findVisualBlockBeforeContainer(hit, container) ??
-    container;
-  return candidate && !isPageShellElement(candidate) ? candidate : null;
+  return resolveAnnotatableContent(hit, false);
 }
 
 export function resolveClickTarget(

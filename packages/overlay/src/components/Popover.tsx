@@ -71,6 +71,7 @@ export interface PopoverProps {
   statusText?: string;
   errorMessage?: string | null;
   submitting?: boolean;
+  readOnlyNotes?: boolean;
   onEdit: (edit: PopoverEdit) => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -121,6 +122,7 @@ function PopoverWhisperHeader(props: {
   target: PopoverTarget;
   mode: "note" | "ask";
   anchorText: string;
+  readOnlyNotes?: boolean;
   onEdit: (edit: PopoverEdit) => void;
   onToggleResolve?: () => void;
   onDelete: () => void;
@@ -128,7 +130,8 @@ function PopoverWhisperHeader(props: {
 }): ReactElement {
   const { target, mode } = props;
   const isThread = target.kind === "thread";
-  const isEditableNote = target.kind === "note" && !target.note.submittedIn;
+  const isEditableNote =
+    target.kind === "note" && !target.note.submittedIn && !props.readOnlyNotes;
   return (
     <div className="pop-whisper-hd">
       <span className="ctx pop-whisper-quote">
@@ -198,6 +201,7 @@ function SubmittedNoteView(props: {
   note: Note;
   outcome: NoteOutcome | null;
   apiBase: string;
+  readOnlyNotes?: boolean;
   onPreviewAttachment: (att: Attachment, editable: boolean) => void;
   onDelete: () => void;
 }): ReactElement {
@@ -205,6 +209,9 @@ function SubmittedNoteView(props: {
   const dotCls = outcome
     ? OUTCOME_DOT_CLASS[outcome.result]
     : "status-dot is-ok";
+  let footerLabel = "Sent in review";
+  if (outcome) footerLabel = "Addressed in latest update";
+  else if (props.readOnlyNotes) footerLabel = "Read-only snapshot";
   return (
     <div className="submitted-note-body">
       {outcome ? (
@@ -262,14 +269,16 @@ function SubmittedNoteView(props: {
         </div>
       )}
       <div className="submitted-note-ft">
-        <span>{outcome ? "Addressed in latest update" : "Sent in review"}</span>
-        <button
-          type="button"
-          className="btn-link danger"
-          onClick={props.onDelete}
-        >
-          Remove
-        </button>
+        <span>{footerLabel}</span>
+        {!props.readOnlyNotes && (
+          <button
+            type="button"
+            className="btn-link danger"
+            onClick={props.onDelete}
+          >
+            Remove
+          </button>
+        )}
       </div>
     </div>
   );
@@ -393,6 +402,7 @@ function PopoverBodyContent(props: {
       note={submittedNote}
       outcome={outcome}
       apiBase={p.apiBase}
+      readOnlyNotes={p.readOnlyNotes}
       onPreviewAttachment={p.onPreviewAttachment}
       onDelete={p.onDelete}
     />
@@ -415,7 +425,7 @@ function PopoverComposerSlot(props: {
       apiBase={p.apiBase}
       includeInReview={thread?.includeInReview}
       onModeChange={
-        p.target.kind === "new"
+        p.target.kind === "new" && !p.readOnlyNotes
           ? (mode): void => p.onEdit({ kind: "set_mode", mode })
           : undefined
       }
@@ -426,19 +436,26 @@ function PopoverComposerSlot(props: {
       onPreviewAttachment={(att) => p.onPreviewAttachment(att, true)}
       onEditDrawing={p.onEditDrawing}
       onOpenDraw={p.onOpenDraw}
-      onToggleIncludeInReview={thread ? p.onToggleIncludeInReview : undefined}
+      onToggleIncludeInReview={
+        thread && !p.readOnlyNotes ? p.onToggleIncludeInReview : undefined
+      }
     />
   );
 }
 
-function resolveExpandedParts(target: PopoverTarget): {
+function resolveExpandedParts(
+  target: PopoverTarget,
+  readOnlyNotes?: boolean,
+): {
   thread: Thread | null;
   submittedNote: Note | null;
   canCompose: boolean;
 } {
   const thread = target.kind === "thread" ? target.thread : null;
   const submittedNote =
-    target.kind === "note" && target.note.submittedIn ? target.note : null;
+    target.kind === "note" && (target.note.submittedIn || readOnlyNotes)
+      ? target.note
+      : null;
   return {
     thread,
     submittedNote,
@@ -455,7 +472,10 @@ function ExpandedPopover(props: {
   style: CSSProperties;
 }): ReactElement {
   const { p, meta, wide, style } = props;
-  const { thread, submittedNote, canCompose } = resolveExpandedParts(p.target);
+  const { thread, submittedNote, canCompose } = resolveExpandedParts(
+    p.target,
+    p.readOnlyNotes,
+  );
 
   return (
     <dialog
@@ -472,6 +492,7 @@ function ExpandedPopover(props: {
         target={p.target}
         mode={meta.mode}
         anchorText={props.anchorText}
+        readOnlyNotes={p.readOnlyNotes}
         onEdit={p.onEdit}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}

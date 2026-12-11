@@ -1,27 +1,51 @@
 /**
- * Gliding priority floating status capsule rendered above the dock (or above
- * the Command Sheet for Undo toasts): displays live agent status, 1-click
- * unread thread jumps, split working/reply notices, revision reload banners,
- * and wake failure copy/retry actions.
+ * Unified floating status capsule anchored to the dock (or top corner on side
+ * rails): renders live agent status, direct Undo interruptions with draining
+ * progress bar, inline ✓ Copied confirmation (with HTTP-safe fallback),
+ * hover-reveal × dismiss on persistent states, and a tight 8px +N multi-state
+ * stacked card with per-state actions and Show less.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useRef, useState } from "react";
-import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy, X } from "lucide-react";
 import type { DeliveryReceipt } from "@pair/protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 
-function CopyPromptButton(props: { text: string }): ReactElement {
+const INLINE_COPY_CONFIRM_MS = 1500;
+
+function CopyActionButton(props: {
+  text: string;
+  label: string;
+  tone: StatusPillModel["tone"];
+  showIcon?: boolean;
+  onCopyFallback?: (text: string) => void;
+}): ReactElement {
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return (): void => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const cls = props.tone === "warn" ? "st-btn warn" : "st-btn";
   return (
     <button
       type="button"
-      className="st-btn warn"
+      className={cls}
+      data-copied={copied ? "true" : undefined}
       onClick={() => {
         void copyTextSafely(props.text).then((ok) => {
-          if (!ok) return;
+          if (!ok) {
+            setCopied(false);
+            props.onCopyFallback?.(props.text);
+            return;
+          }
           setCopied(true);
           if (copyTimerRef.current !== null) {
             window.clearTimeout(copyTimerRef.current);
@@ -29,11 +53,16 @@ function CopyPromptButton(props: { text: string }): ReactElement {
           copyTimerRef.current = window.setTimeout(() => {
             copyTimerRef.current = null;
             setCopied(false);
-          }, 1800);
+          }, INLINE_COPY_CONFIRM_MS);
         });
       }}
     >
-      {copied ? "Copied" : "Copy prompt"}
+      {copied ? (
+        <Check size={11} aria-hidden="true" />
+      ) : (
+        props.showIcon && <Copy size={11} aria-hidden="true" />
+      )}
+      <span>{copied ? "Copied" : props.label}</span>
     </button>
   );
 }
@@ -108,31 +137,64 @@ function PrimaryActionButton(props: {
 
 function hasAnyPillAction(
   pill: StatusPillModel,
-  dismissKey: string | undefined,
+  opts: { dismissKey: string | undefined; extraCount: number },
 ): boolean {
   return Boolean(
     pill.copyText ||
     pill.retryTarget ||
     (pill.actionLabel && pill.action) ||
     (pill.secondaryLabel && pill.secondaryAction) ||
-    dismissKey,
+    opts.extraCount > 0 ||
+    opts.dismissKey,
+  );
+}
+
+function DismissPillButton(props: {
+  dismissKey: string | undefined;
+  persistent?: boolean;
+  onDismiss?: (key: string) => void;
+}): ReactElement | null {
+  const { dismissKey, onDismiss } = props;
+  if (!dismissKey || !onDismiss) return null;
+  const cls = props.persistent ? "st-dismiss st-dismiss-hover" : "st-dismiss";
+  return (
+    <button
+      type="button"
+      className={cls}
+      aria-label="Dismiss notice"
+      onClick={() => onDismiss(dismissKey)}
+    >
+      <X size={12} />
+    </button>
   );
 }
 
 function StatusPillActions(props: {
   pill: StatusPillModel;
+  extraCount?: number;
+  onExpandStack?: () => void;
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
+  onCopyFallback?: (text: string) => void;
   onRetryWake: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
   const { pill, onDismissWake } = props;
+  const extraCount = props.extraCount ?? 0;
   const dismissKey = onDismissWake ? pill.dismissKey : undefined;
-  if (!hasAnyPillAction(pill, dismissKey)) return null;
+  if (!hasAnyPillAction(pill, { dismissKey, extraCount })) return null;
   return (
     <span className="st-actions">
-      {pill.copyText && <CopyPromptButton text={pill.copyText} />}
+      {pill.copyText && (
+        <CopyActionButton
+          text={pill.copyText}
+          label={pill.copyLabel ?? "Copy prompt"}
+          tone={pill.tone}
+          showIcon={pill.copyFallback}
+          onCopyFallback={pill.copyFallback ? props.onCopyFallback : undefined}
+        />
+      )}
       {pill.retryTarget && (
         <RetryWakeButton
           target={pill.retryTarget}
@@ -144,17 +206,207 @@ function StatusPillActions(props: {
         pill={pill}
         onStatusAction={props.onStatusAction}
       />
-      {dismissKey && (
+      {extraCount > 0 && props.onExpandStack && (
+        <button
+          type="button"
+          className="st-more"
+          aria-expanded={false}
+          aria-label={`Show ${extraCount} more notices`}
+          onClick={props.onExpandStack}
+        >
+          +{extraCount}
+        </button>
+      )}
+      <DismissPillButton
+        dismissKey={dismissKey}
+        persistent={pill.persistent}
+        onDismiss={onDismissWake}
+      />
+    </span>
+  );
+}
+
+function StatusPillText(props: { pill: StatusPillModel }): ReactElement {
+  const { pill } = props;
+  if (pill.shortText) {
+    return (
+      <span className="st-text" title={pill.text}>
+        <span className="st-text-full">{pill.text}</span>
+        <span className="st-text-short">{pill.shortText}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="st-text" title={pill.text}>
+      {pill.text}
+    </span>
+  );
+}
+
+function StatusPillBody(props: {
+  pill: StatusPillModel;
+  onStatusAction: (action: StatusPillAction) => void;
+}): ReactElement {
+  const { pill } = props;
+  const bodyAction =
+    pill.action && !pill.actionLabel && !pill.copyText && !pill.retryTarget
+      ? pill.action
+      : null;
+  if (bodyAction) {
+    return (
+      <button
+        type="button"
+        className="st-trigger"
+        onClick={() => props.onStatusAction(bodyAction)}
+      >
+        <span className="st-dot" aria-hidden="true" />
+        <StatusPillText pill={pill} />
+      </button>
+    );
+  }
+  return (
+    <>
+      <span className="st-dot" aria-hidden="true" />
+      <StatusPillText pill={pill} />
+    </>
+  );
+}
+
+function CopyFallbackDialog(props: {
+  text: string;
+  onClose: () => void;
+}): ReactElement {
+  const fallbackRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    fallbackRef.current?.focus();
+    fallbackRef.current?.select();
+  }, []);
+
+  return (
+    <dialog
+      open
+      className="copy-fallback-box ink"
+      aria-label="Manual copy handoff"
+    >
+      <div className="copy-fallback-hd">
+        <span>Clipboard blocked · press ⌘C / Ctrl+C to copy</span>
         <button
           type="button"
           className="st-dismiss"
-          aria-label="Dismiss notice"
-          onClick={() => onDismissWake?.(dismissKey)}
+          aria-label="Close copy box"
+          onClick={props.onClose}
         >
           <X size={12} />
         </button>
+      </div>
+      <textarea
+        ref={fallbackRef}
+        className="copy-fallback-area"
+        readOnly
+        rows={4}
+        value={props.text}
+        onFocus={(e) => e.currentTarget.select()}
+      />
+    </dialog>
+  );
+}
+
+function StatusStackCard(props: {
+  items: readonly StatusPillModel[];
+  onCollapse: () => void;
+  onStatusAction: (action: StatusPillAction) => void;
+  onDismissWake?: (key: string) => void;
+  onCopyFallback: (text: string) => void;
+  onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}): ReactElement {
+  return (
+    <section
+      className="status-stack ink"
+      aria-label="Active status notices"
+      aria-live="polite"
+    >
+      <div className="st-stack-list">
+        {props.items.map((item) => (
+          <div
+            key={item.dismissKey ?? item.text}
+            className="st-stack-row"
+            data-tone={item.tone}
+            data-busy={item.busy ? "true" : undefined}
+          >
+            <StatusPillBody pill={item} onStatusAction={props.onStatusAction} />
+            <StatusPillActions
+              pill={item}
+              onStatusAction={props.onStatusAction}
+              onDismissWake={props.onDismissWake}
+              onCopyFallback={props.onCopyFallback}
+              onRetryWake={props.onRetryWake}
+            />
+          </div>
+        ))}
+      </div>
+      <div className="st-stack-ft">
+        <span className="st-stack-count">{props.items.length} notices</span>
+        <button
+          type="button"
+          className="st-less-btn"
+          onClick={props.onCollapse}
+        >
+          Show less
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function drainResetKey(pill: StatusPillModel): string {
+  if (pill.action?.kind === "undo_delete") {
+    return `${pill.action.noteId}:${pill.text}`;
+  }
+  return pill.text;
+}
+
+function SingleStatusPill(props: {
+  pill: StatusPillModel;
+  extraCount: number;
+  onExpandStack: () => void;
+  onStatusAction: (action: StatusPillAction) => void;
+  onDismissWake?: (key: string) => void;
+  onCopyFallback: (text: string) => void;
+  onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}): ReactElement {
+  const { pill } = props;
+  const drainMs = pill.drainDurationMs;
+  return (
+    <output
+      className="status-pill ink"
+      data-tone={pill.tone}
+      data-busy={pill.busy ? "true" : undefined}
+      data-drain={drainMs ? "true" : undefined}
+      aria-live="polite"
+    >
+      <StatusPillBody pill={pill} onStatusAction={props.onStatusAction} />
+      <StatusPillActions
+        pill={pill}
+        extraCount={props.extraCount}
+        onExpandStack={props.onExpandStack}
+        onStatusAction={props.onStatusAction}
+        onDismissWake={props.onDismissWake}
+        onCopyFallback={props.onCopyFallback}
+        onRetryWake={props.onRetryWake}
+      />
+      {drainMs && (
+        <span
+          key={drainResetKey(pill)}
+          className="st-drain"
+          style={{ animationDuration: `${drainMs}ms` }}
+          aria-hidden="true"
+        />
       )}
-    </span>
+    </output>
   );
 }
 
@@ -162,6 +414,7 @@ export function StatusPill(props: {
   pill: StatusPillModel;
   style?: CSSProperties;
   className?: string;
+  align?: "start" | "center" | "end";
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
   onRetryWake: (
@@ -169,48 +422,48 @@ export function StatusPill(props: {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement {
   const { pill } = props;
-  const bodyAction =
-    pill.action && !pill.actionLabel && !pill.copyText && !pill.retryTarget
-      ? pill.action
-      : null;
+  const [expanded, setExpanded] = useState(false);
+  const [fallbackText, setFallbackText] = useState<string | null>(null);
+  const extras = pill.extraStates ?? [];
+  const showStack = expanded && extras.length > 0;
 
   return (
-    <output
+    <div
       className={
-        props.className
-          ? `status-pill ink ${props.className}`
-          : "status-pill ink"
+        props.className ? `status-slot ${props.className}` : "status-slot"
       }
-      data-tone={pill.tone}
-      data-busy={pill.busy ? "true" : undefined}
-      aria-live="polite"
+      data-align={props.align ?? "end"}
       style={props.style}
     >
-      {bodyAction ? (
-        <button
-          type="button"
-          className="st-trigger"
-          onClick={() => props.onStatusAction(bodyAction)}
-        >
-          <span className="st-dot" aria-hidden="true" />
-          <span className="st-text" title={pill.text}>
-            {pill.text}
-          </span>
-        </button>
-      ) : (
-        <>
-          <span className="st-dot" aria-hidden="true" />
-          <span className="st-text" title={pill.text}>
-            {pill.text}
-          </span>
-        </>
+      {fallbackText !== null && (
+        <CopyFallbackDialog
+          text={fallbackText}
+          onClose={() => setFallbackText(null)}
+        />
       )}
-      <StatusPillActions
-        pill={pill}
-        onStatusAction={props.onStatusAction}
-        onDismissWake={props.onDismissWake}
-        onRetryWake={props.onRetryWake}
-      />
-    </output>
+      {showStack ? (
+        <StatusStackCard
+          items={[pill, ...extras]}
+          onCollapse={() => setExpanded(false)}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={(key) => {
+            if (extras.length <= 1) setExpanded(false);
+            props.onDismissWake?.(key);
+          }}
+          onCopyFallback={setFallbackText}
+          onRetryWake={props.onRetryWake}
+        />
+      ) : (
+        <SingleStatusPill
+          pill={pill}
+          extraCount={extras.length}
+          onExpandStack={() => setExpanded(true)}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onCopyFallback={setFallbackText}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+    </div>
   );
 }

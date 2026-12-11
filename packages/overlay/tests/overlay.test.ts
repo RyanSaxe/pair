@@ -3,8 +3,17 @@ import test from "node:test";
 import type { NotificationItem, SearchHit } from "@pair/protocol";
 import type { FeedbackState, Thread } from "@pair/protocol/overlay-types";
 import { partitionReviewQueue } from "../src/actions.ts";
-import { buildArtifactRouteUrl, buildRevisionHref } from "../src/route.ts";
-import { selectStatusPill } from "../src/state/status.ts";
+import { COMMENT_MODE_CSS } from "../src/hooks/commentTargeting.ts";
+import {
+  buildArtifactRouteUrl,
+  buildRevisionHref,
+  countDistinctItemRoutes,
+  groupItemsByRoute,
+} from "../src/route.ts";
+import {
+  selectStatusPill,
+  UNDO_DELETE_DURATION_MS,
+} from "../src/state/status.ts";
 import {
   collectNamespaces,
   countBellUnread,
@@ -554,4 +563,118 @@ void test("route URLs, host status pill, unified review queue, and non-sticky th
   });
   assert.equal(hostPill?.text, "Link copied");
   assert.equal(hostPill?.tone, "ok");
+});
+
+void test("status slot supports persistent dismiss, undo interrupt, and multi-state +N stack", () => {
+  const feedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+
+  const stacked = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback,
+    revision: 3,
+    loadedRevision: 2,
+    liveness: "offline",
+    handoffText: "# Handoff",
+  });
+  assert.ok(stacked);
+  assert.equal(stacked.text, "Updated to v3");
+  assert.equal(stacked.persistent, true);
+  assert.ok(stacked.dismissKey);
+  assert.equal(stacked.extraStates?.length, 1);
+  const second = stacked.extraStates?.[0];
+  assert.ok(second);
+  assert.equal(second.text, "No live agent · notes stay as drafts");
+  assert.equal(second.copyLabel, "Copy handoff");
+  assert.equal(second.copyFallback, true);
+
+  const dismissed = new Set<string>([stacked.dismissKey]);
+  const afterDismiss = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback,
+    revision: 3,
+    loadedRevision: 2,
+    liveness: "offline",
+    handoffText: "# Handoff",
+    dismissedStates: dismissed,
+  });
+  assert.ok(afterDismiss);
+  assert.equal(afterDismiss.text, "No live agent · notes stay as drafts");
+  assert.equal(afterDismiss.extraStates, undefined);
+
+  const nextRev = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback,
+    revision: 4,
+    loadedRevision: 2,
+    liveness: "offline",
+    handoffText: "# Handoff",
+    dismissedStates: dismissed,
+  });
+  assert.ok(nextRev);
+  assert.equal(nextRev.text, "Updated to v4");
+  assert.equal(nextRev.extraStates?.length, 1);
+
+  const undoPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback,
+    revision: 3,
+    loadedRevision: 2,
+    liveness: "offline",
+    undoDelete: { noteId: "n-1", noteNumber: 2 },
+  });
+  assert.ok(undoPill);
+  assert.equal(undoPill.text, "Note 2 deleted");
+  assert.equal(undoPill.actionLabel, "Undo");
+  assert.equal(undoPill.drainDurationMs, UNDO_DELETE_DURATION_MS);
+  assert.equal(UNDO_DELETE_DURATION_MS, 3500);
+});
+
+void test("route grouping and scoped comment cursor behave cleanly", () => {
+  const singleRouteNotes: Array<{ anchor: { kind: "page"; route: string } }> = [
+    { anchor: { kind: "page", route: "/overview" } },
+    { anchor: { kind: "page", route: "/overview/" } },
+  ];
+  assert.equal(countDistinctItemRoutes(singleRouteNotes, []), 1);
+
+  const multiRouteNotes: Array<{
+    id: string;
+    anchor: { kind: "page"; route: string };
+  }> = [
+    { id: "a", anchor: { kind: "page", route: "/overview" } },
+    { id: "b", anchor: { kind: "page", route: "/details" } },
+    { id: "c", anchor: { kind: "page", route: "/overview" } },
+  ];
+  assert.equal(countDistinctItemRoutes(multiRouteNotes, []), 2);
+  const grouped = groupItemsByRoute(multiRouteNotes, (n) => n.anchor.route);
+  assert.deepEqual(
+    grouped.map((g) => [g.route, g.items.map((i) => i.id)]),
+    [
+      ["/overview", ["a", "c"]],
+      ["/details", ["b"]],
+    ],
+  );
+
+  assert.doesNotMatch(
+    COMMENT_MODE_CSS,
+    /\[data-pair-comment-mode="true"\]\s*\{/,
+  );
+  assert.match(COMMENT_MODE_CSS, /\[data-pair-comment-target="true"\]/);
+  assert.match(COMMENT_MODE_CSS, /:not\(\[data-pair-ignore\]\)/);
+  assert.match(COMMENT_MODE_CSS, /cursor:\s*pointer\s*!important/);
+  assert.match(COMMENT_MODE_CSS, /cursor:\s*text\s*!important/);
+  assert.match(COMMENT_MODE_CSS, /cursor:\s*crosshair\s*!important/);
+  assert.equal(COMMENT_MODE_CSS.includes("data:image/svg+xml"), false);
+  assert.equal(COMMENT_MODE_CSS.includes("pair-rail"), false);
+  assert.equal(COMMENT_MODE_CSS.includes("pair-grip"), false);
 });

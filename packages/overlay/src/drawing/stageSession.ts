@@ -43,6 +43,7 @@ export interface StageEnv {
   feedback: FeedbackState;
   transport: OverlayTransport;
   dispatch: Dispatch<SurfaceAction>;
+  readOnlyNotes?: boolean;
 }
 
 export async function prepareRegionStage(
@@ -177,7 +178,12 @@ export function launchRegionStage(
         mode: "region",
         scene: payload.scene,
         scenes,
-        origin: { kind: "region", anchor: info.anchor, rect: info.rect },
+        origin: {
+          kind: "region",
+          anchor: info.anchor,
+          rect: info.rect,
+          mode: env.readOnlyNotes ? "ask" : "note",
+        },
       },
     });
   });

@@ -296,16 +296,19 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     waitUntil: "load",
   });
   await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-  const offlineCheck = await page.evaluate(() => ({
-    emptyText:
-      document.body.textContent?.includes("No alignments recorded yet.") ??
-      false,
-    hasOfflinePill: Boolean(
+  const offlineCheck = await page.evaluate(() => {
+    const pillText =
       document
         .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector(".offline-handoff"),
-    ),
-  }));
+        ?.shadowRoot?.querySelector(".status-pill")?.textContent ?? "";
+    return {
+      emptyText:
+        document.body.textContent?.includes("No alignments recorded yet.") ??
+        false,
+      hasOfflinePill:
+        pillText.includes("No live agent") && pillText.includes("Copy handoff"),
+    };
+  });
   assert.equal(offlineCheck.emptyText, true);
   assert.equal(offlineCheck.hasOfflinePill, true);
 

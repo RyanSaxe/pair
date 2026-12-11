@@ -22,6 +22,7 @@ import { renderArtifactHtml, renderEmptyRootHtml } from "./html.ts";
 import {
   HttpError,
   buildOverlayInjectionHtml,
+  escapeHtml,
   readJsonBody,
   sendError,
   sendHtml,
@@ -555,6 +556,80 @@ async function handleGetArtifact(
   });
 }
 
+function buildArtifactExportContent(options: {
+  readonly kind: string;
+  readonly title: string;
+  readonly content: string;
+  readonly upstreamUrl?: string;
+}): string {
+  if (options.kind === "tsx") {
+    return `<main style="max-width:860px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
+<h1>${escapeHtml(options.title)}</h1>
+<pre style="padding:16px;border-radius:8px;overflow-x:auto;background:var(--raise);border:1px solid var(--line)"><code>${escapeHtml(options.content)}</code></pre>
+</main>`;
+  }
+  if (options.kind === "url") {
+    const href = options.upstreamUrl ?? options.content.trim();
+    let safeLink = false;
+    try {
+      const parsed = new URL(href);
+      safeLink = parsed.protocol === "http:" || parsed.protocol === "https:";
+    } catch {
+      safeLink = false;
+    }
+    const body = safeLink
+      ? `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(href)}</a>`
+      : escapeHtml(href);
+    return `<main style="max-width:860px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
+<h1>${escapeHtml(options.title)}</h1>
+<p>${body}</p>
+</main>`;
+  }
+  return options.content;
+}
+
+function handleExportArtifact(ctx: ServerRouteContext, rawId: string): void {
+  const id = decodeSegment(rawId);
+  const rawRev = ctx.url.searchParams.get("rev");
+  let revisionNum: number | undefined;
+  if (rawRev !== null) {
+    revisionNum = parsePositiveInt(rawRev);
+    if (revisionNum === undefined) {
+      sendError(ctx.res, 400, "Invalid rev parameter.");
+      return;
+    }
+  }
+  const current = ctx.store.readRevision(id, revisionNum);
+  if (!current) {
+    sendError(ctx.res, 404, "Artifact not found.");
+    return;
+  }
+  const exportContent = buildArtifactExportContent({
+    kind: current.revision.kind,
+    title: current.title,
+    content: current.content,
+    upstreamUrl: current.artifact.upstreamUrl,
+  });
+  const html = renderArtifactHtml({
+    content: exportContent,
+    title: current.title,
+    overlayScriptTag: "",
+    data: current.data,
+    hasData: current.hasData,
+    theme: ctx.getConfig().theme,
+  });
+  const safeId = current.artifact.id.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const filename = `${safeId}-rev-${current.revision.number}.html`;
+  const buf = Buffer.from(html, "utf8");
+  ctx.res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": buf.length,
+    "Content-Disposition": `attachment; filename="${filename}"`,
+    "Cache-Control": "no-store",
+  });
+  ctx.res.end(buf);
+}
+
 const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET"],
@@ -565,6 +640,11 @@ const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
     methods: ["POST"],
     pattern: /^\/api\/artifacts$/,
     handle: (ctx) => handleCreateArtifact(ctx),
+  },
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/artifacts\/([^/]+)\/export$/,
+    handle: (ctx, m) => handleExportArtifact(ctx, m[1] ?? ""),
   },
   {
     methods: ["POST"],

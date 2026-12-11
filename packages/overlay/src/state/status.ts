@@ -28,11 +28,16 @@ export type StatusPillAction =
   | { kind: "cancel_capture" }
   | { kind: "host_action"; onAction: () => void };
 
+export const UNDO_DELETE_DURATION_MS = 3500;
+
 export interface StatusPillModel {
   tone: StatusPillTone;
   text: string;
+  shortText?: string;
   busy?: boolean;
   copyText?: string;
+  copyLabel?: string;
+  copyFallback?: boolean;
   retryTarget?: WakeRetryRequest;
   actionLabel?: string;
   actionTone?: "accent" | "ok" | "neutral";
@@ -40,6 +45,9 @@ export interface StatusPillModel {
   secondaryLabel?: string;
   secondaryAction?: StatusPillAction;
   dismissKey?: string;
+  persistent?: boolean;
+  drainDurationMs?: number;
+  extraStates?: readonly StatusPillModel[];
 }
 
 export type StatusBanner =
@@ -70,6 +78,10 @@ export interface StatusPillInput {
   undoDelete?: UndoDeleteToast | null;
   draftSaved?: DraftSavedToast | null;
   dismissedWakeKey?: string | null;
+  dismissedStates?: ReadonlySet<string>;
+  liveness?: "live" | "offline" | "archived";
+  readOnlyNotes?: boolean;
+  handoffText?: string;
   hostStatus?: HostStatusMessage | null;
 }
 
@@ -354,8 +366,10 @@ function formatDeliveryFailurePill(target: PendingTarget): StatusPillModel {
     tone: "warn",
     text,
     copyText: receipt?.fallbackPrompt,
+    copyLabel: "Copy prompt",
     retryTarget: target.retryTarget,
     dismissKey: `${target.kind}:${target.retryTarget.targetId}:${target.timestamp}`,
+    persistent: true,
   };
 }
 
@@ -421,15 +435,50 @@ function selectLiveStatusPill(
   return pill;
 }
 
-function selectEffectiveBanner(input: StatusPillInput): StatusBanner | null {
+function isStateDismissed(
+  key: string | undefined,
+  input: StatusPillInput,
+): boolean {
+  if (!key) return false;
+  if (input.dismissedWakeKey === key) return true;
+  return input.dismissedStates?.has(key) === true;
+}
+
+function resolveRevisionReadyNumber(input: StatusPillInput): number | null {
+  if (input.readOnlyNotes) return null;
   if (
     input.revision !== undefined &&
     input.loadedRevision !== undefined &&
     input.revision > input.loadedRevision
   ) {
-    return { kind: "revision_ready", revision: input.revision };
+    return input.revision;
   }
-  return input.banner ?? null;
+  return input.banner?.kind === "revision_ready" ? input.banner.revision : null;
+}
+
+function selectRevisionReadyState(
+  input: StatusPillInput,
+  unread: UnreadReplySummary | null,
+): StatusPillModel | null {
+  const rev = resolveRevisionReadyNumber(input);
+  if (rev === null) return null;
+  const text = `Updated to v${rev}`;
+  const dismissKey = `state:revision_ready:${text}`;
+  if (isStateDismissed(dismissKey, input)) return null;
+  const pill: StatusPillModel = {
+    tone: "ok",
+    text,
+    actionLabel: "Reload",
+    actionTone: "ok",
+    action: { kind: "reload_revision" },
+    dismissKey,
+    persistent: true,
+  };
+  if (unread) {
+    pill.secondaryLabel = `#${unread.number} replied ↗`;
+    pill.secondaryAction = { kind: "open_thread", threadId: unread.threadId };
+  }
+  return pill;
 }
 
 function isWaitingTarget(target: PendingTarget): boolean {
@@ -450,11 +499,11 @@ function selectWaitingPill(
   return { tone: "accent", text, busy: true };
 }
 
-function selectBannerPill(
+function selectTransientBannerPill(
   banner: StatusBanner | null | undefined,
   unread: UnreadReplySummary | null,
 ): StatusPillModel | null {
-  if (!banner) return null;
+  if (!banner || banner.kind === "revision_ready") return null;
   if (banner.kind === "thread_reply") {
     const countSuffix =
       unread && unread.count > 1 ? ` (${unread.count} unread)` : "";
@@ -465,20 +514,6 @@ function selectBannerPill(
       actionTone: "accent",
       action: { kind: "open_thread", threadId: banner.threadId },
     };
-  }
-  if (banner.kind === "revision_ready") {
-    const pill: StatusPillModel = {
-      tone: "ok",
-      text: `Updated to v${banner.revision}`,
-      actionLabel: "Reload",
-      actionTone: "ok",
-      action: { kind: "reload_revision" },
-    };
-    if (unread) {
-      pill.secondaryLabel = `#${unread.number} replied ↗`;
-      pill.secondaryAction = { kind: "open_thread", threadId: unread.threadId };
-    }
-    return pill;
   }
   return {
     tone: "ok",
@@ -497,6 +532,7 @@ function selectToastPill(
       text: `Note ${undoDelete.noteNumber} deleted`,
       actionLabel: "Undo",
       action: { kind: "undo_delete", noteId: undoDelete.noteId },
+      drainDurationMs: UNDO_DELETE_DURATION_MS,
     };
   }
   if (draftSaved) {
@@ -542,15 +578,14 @@ function formatHostStatusPill(msg: HostStatusMessage): StatusPillModel {
   };
 }
 
-function selectVisibleBannerPill(
+function selectVisibleTransientBanner(
   input: StatusPillInput,
   unread: UnreadReplySummary | null,
 ): StatusPillModel | null {
-  const effectiveBanner = selectEffectiveBanner(input);
-  if (effectiveBanner && !isSeenThreadBanner(effectiveBanner, input)) {
-    return selectBannerPill(effectiveBanner, unread);
-  }
-  return null;
+  const banner = input.banner;
+  if (!banner || banner.kind === "revision_ready") return null;
+  if (isSeenThreadBanner(banner, input)) return null;
+  return selectTransientBannerPill(banner, unread);
 }
 
 function selectFailurePill(
@@ -565,9 +600,36 @@ function selectFailurePill(
     return null;
   }
   const pill = formatDeliveryFailurePill(latestFailure);
-  return pill.dismissKey && pill.dismissKey === input.dismissedWakeKey
-    ? null
-    : pill;
+  return isStateDismissed(pill.dismissKey, input) ? null : pill;
+}
+
+function selectOfflineState(input: StatusPillInput): StatusPillModel | null {
+  if (input.liveness !== "offline" && input.liveness !== "archived") {
+    return null;
+  }
+  const text = "No live agent · notes stay as drafts";
+  const dismissKey = `state:offline:${input.liveness}:${text}`;
+  if (isStateDismissed(dismissKey, input)) return null;
+  return {
+    tone: "neutral",
+    text,
+    shortText: "No live agent",
+    copyText: input.handoffText || undefined,
+    copyLabel: "Copy handoff",
+    copyFallback: true,
+    dismissKey,
+    persistent: true,
+  };
+}
+
+function selectHostPersistentState(
+  input: StatusPillInput,
+): StatusPillModel | null {
+  const msg = input.hostStatus;
+  if (!msg || msg.kind !== "state") return null;
+  const dismissKey = `state:host:${msg.key ?? ""}:${msg.text}`;
+  if (isStateDismissed(dismissKey, input)) return null;
+  return { ...formatHostStatusPill(msg), dismissKey, persistent: true };
 }
 
 function selectHostStatusByKind(
@@ -579,6 +641,34 @@ function selectHostStatusByKind(
   return kind === expected ? formatHostStatusPill(msg) : null;
 }
 
+function combinePersistentStates(
+  states: readonly StatusPillModel[],
+): StatusPillModel | null {
+  const first = states[0];
+  if (!first) return null;
+  return states.length > 1 ? { ...first, extraStates: states.slice(1) } : first;
+}
+
+function collectPersistentStates(
+  input: StatusPillInput,
+  ctx: {
+    latestFailure: PendingTarget | null;
+    unread: UnreadReplySummary | null;
+  },
+): { urgent: StatusPillModel[]; passive: StatusPillModel[] } {
+  const urgent: StatusPillModel[] = [];
+  const passive: StatusPillModel[] = [];
+  const rev = selectRevisionReadyState(input, ctx.unread);
+  if (rev) urgent.push(rev);
+  const fail = selectFailurePill(input, ctx.latestFailure);
+  if (fail) urgent.push(fail);
+  const offline = selectOfflineState(input);
+  if (offline) passive.push(offline);
+  const hostState = selectHostPersistentState(input);
+  if (hostState) passive.push(hostState);
+  return { urgent, passive };
+}
+
 function selectAfterLiveStatus(
   input: StatusPillInput,
   pendingTargets: readonly PendingTarget[],
@@ -587,15 +677,18 @@ function selectAfterLiveStatus(
     unread: UnreadReplySummary | null;
   },
 ): StatusPillModel | null {
-  return (
+  const transient =
     selectToastPill(input.undoDelete, input.draftSaved) ??
     selectHostStatusByKind(input.hostStatus, "event") ??
-    selectVisibleBannerPill(input, ctx.unread) ??
-    (input.infoMessage ? { tone: "neutral", text: input.infoMessage } : null) ??
-    selectFailurePill(input, ctx.latestFailure) ??
-    selectWaitingPill(pendingTargets) ??
-    selectHostStatusByKind(input.hostStatus, "state")
-  );
+    selectVisibleTransientBanner(input, ctx.unread) ??
+    (input.infoMessage ? { tone: "neutral", text: input.infoMessage } : null);
+  if (transient) return transient;
+
+  const { urgent, passive } = collectPersistentStates(input, ctx);
+  if (urgent.length > 0) {
+    return combinePersistentStates([...urgent, ...passive]);
+  }
+  return selectWaitingPill(pendingTargets) ?? combinePersistentStates(passive);
 }
 
 export function selectStatusPill(
@@ -609,6 +702,8 @@ export function selectStatusPill(
   if (input.errorMessage) {
     return { tone: "warn", text: input.errorMessage };
   }
+  const undoPill = selectToastPill(input.undoDelete, null);
+  if (undoPill) return undoPill;
 
   const unread = listUnreadReplies(input);
   const pendingTargets = collectPendingTargets(input.feedback);

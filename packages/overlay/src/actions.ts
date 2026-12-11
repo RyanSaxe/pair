@@ -149,16 +149,22 @@ export function isFilledInputValue(value: unknown): boolean {
   return true;
 }
 
-export function countChangedFilledInputs(feedback: FeedbackState): number {
+export function listChangedFilledInputs(
+  feedback: FeedbackState,
+): Array<[string, unknown]> {
   const prevInputs = feedback.submissions.at(-1)?.inputs ?? {};
-  let count = 0;
+  const changed: Array<[string, unknown]> = [];
   for (const [key, value] of Object.entries(feedback.inputs)) {
     if (!isFilledInputValue(value)) continue;
     if (stableJson(value) !== stableJson(prevInputs[key])) {
-      count += 1;
+      changed.push([key, value]);
     }
   }
-  return count;
+  return changed;
+}
+
+export function countChangedFilledInputs(feedback: FeedbackState): number {
+  return listChangedFilledInputs(feedback).length;
 }
 
 export function hasWideHtmlContent(html?: string, markdown?: string): boolean {

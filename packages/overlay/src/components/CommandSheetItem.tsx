@@ -47,7 +47,7 @@ export interface CommandSheetItemProps {
   statusText?: string;
   onToggleExpand: () => void;
   onLocate: () => void;
-  onDeleteNote: (noteId: string) => void;
+  onDeleteNote?: (noteId: string) => void;
   onResolveThread: (threadId: string, resolved: boolean) => void;
   onAgreeThread?: (threadId: string, messageId: string | null) => void;
   onReplyThread: (
@@ -274,7 +274,7 @@ function ExpandedNoteBody(props: {
   outcome: NoteOutcome | null;
   apiBase: string;
   onLocate: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { note, outcome } = props;
@@ -354,15 +354,17 @@ function ExpandedNoteBody(props: {
       )}
       <div className="cs-item-ft">
         <span className="cs-muted">{noteFooterLabel(note)}</span>
-        <button
-          type="button"
-          className="btn-link danger"
-          aria-label="Delete note"
-          onClick={props.onDelete}
-        >
-          <Trash2 size={12} />
-          <span>Delete</span>
-        </button>
+        {props.onDelete && (
+          <button
+            type="button"
+            className="btn-link danger"
+            aria-label="Delete note"
+            onClick={props.onDelete}
+          >
+            <Trash2 size={12} />
+            <span>Delete</span>
+          </button>
+        )}
       </div>
     </div>
   );
@@ -404,7 +406,11 @@ function ExpandedItemSlot(props: CommandSheetItemProps): ReactElement | null {
       outcome={item.outcome}
       apiBase={props.apiBase}
       onLocate={props.onLocate}
-      onDelete={() => props.onDeleteNote(item.note.id)}
+      onDelete={
+        props.onDeleteNote
+          ? () => props.onDeleteNote?.(item.note.id)
+          : undefined
+      }
       onPreviewAttachment={props.onPreviewAttachment}
     />
   );

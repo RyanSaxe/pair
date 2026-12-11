@@ -59,9 +59,11 @@ export interface SendSurfaceState {
   handoffText?: string;
   attachments: readonly Attachment[];
   uploadState: { fileName: string; progress: number } | null;
+  uploadError: string | null;
   onUploadFiles: (files: readonly File[]) => void;
   onRemoveAttachment: (id: string) => void;
   onClearAttachments: () => void;
+  onClearUploadError: () => void;
 }
 
 export interface SurfaceRenderContext {
@@ -69,6 +71,8 @@ export interface SurfaceRenderContext {
   hubBase: string;
   namespace?: string;
   revisionHrefTemplate?: string;
+  hideRevisionFooter?: boolean;
+  readOnlyNotes?: boolean;
   env: StageEnv;
   sync: OverlaySyncState;
   ui: SubmitUiState;
@@ -166,6 +170,7 @@ function renderPopover(
       theme={env.theme}
       statusText={actions.activeThreadStatus(target, sync.feedback.status)}
       errorMessage={ui.popoverError}
+      readOnlyNotes={ctx.readOnlyNotes}
       submitting={
         ui.popoverSubmitting ||
         (thread !== null && thread.id.startsWith(OPTIMISTIC_ID_PREFIX))
@@ -277,6 +282,7 @@ function renderSheet(
       hubBase={ctx.hubBase}
       namespace={ctx.namespace}
       revisionHrefTemplate={ctx.revisionHrefTemplate}
+      hideRevisionFooter={ctx.hideRevisionFooter}
       initialTab={initialTab}
       theme={env.theme}
       hasPrevious={sync.hasPrevious}
@@ -304,7 +310,7 @@ function renderSheet(
         ui.setSheetError(null);
         ctx.onOpenFeedbackItem("thread", id);
       }}
-      onDeleteNote={sync.deleteNote}
+      onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
       onResolveThread={sync.resolveThread}
       onAgreeThread={sync.agreeThread}
       onMarkThreadRead={(threadId) => {
@@ -337,9 +343,12 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       summary={sync.summary}
       sending={sync.sending}
       errorMessage={ui.sheetError}
+      uploadError={sendState.uploadError}
+      undoDelete={sync.undoDelete}
       sendIntents={sendState.sendIntents}
       liveness={sendState.liveness}
       handoffText={sendState.handoffText}
+      readOnlyNotes={ctx.readOnlyNotes}
       attachments={sendState.attachments}
       uploadState={sendState.uploadState}
       onChangeSummary={(val) => {
@@ -348,8 +357,11 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       }}
       onUploadFiles={sendState.onUploadFiles}
       onRemoveAttachment={sendState.onRemoveAttachment}
+      onClearUploadError={sendState.onClearUploadError}
+      onUndoDelete={sync.cancelPendingDelete}
       onClose={() => {
         ui.setSheetError(null);
+        sendState.onClearUploadError();
         env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
       }}
       onSelectNote={(id) => {

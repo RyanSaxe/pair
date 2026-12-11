@@ -165,6 +165,27 @@ export function latestPendingToast(
   return latest;
 }
 
+export function buildOfflineHandoffText(options: {
+  title: string;
+  handoffPrompt?: string;
+  feedback: FeedbackState;
+  summary: string;
+}): string {
+  if (options.handoffPrompt && options.handoffPrompt.trim().length > 0) {
+    return options.handoffPrompt;
+  }
+  const lines: string[] = [`# Feedback handoff: ${options.title || "Page"}`];
+  if (options.summary.trim()) lines.push("", options.summary.trim());
+  const unsent = options.feedback.notes.filter((n) => !n.submittedIn);
+  if (unsent.length > 0) {
+    lines.push("", "## Notes");
+    for (const note of unsent) {
+      if (note.text.trim()) lines.push(`- ${note.text.trim()}`);
+    }
+  }
+  return lines.join("\n");
+}
+
 export function flushPendingDeletesOnUnload(
   pending: Map<string, PendingDeleteEntry>,
   apiBase: string,

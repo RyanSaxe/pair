@@ -294,6 +294,7 @@
   flex: 1 1 auto;
   min-height: 0;
   scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
 }
 
 .msg {
@@ -806,6 +807,9 @@
 
 .inline-warn-btn {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   height: 22px;
   padding: 0 7px;
   border-radius: 6px;
@@ -813,11 +817,18 @@
   background: color-mix(in srgb, var(--note) 20%, transparent);
   color: var(--fg);
   white-space: nowrap;
-  transition: background 0.15s;
+  transition:
+    background 0.15s,
+    color 0.15s;
 }
 
 .inline-warn-btn:hover {
   background: color-mix(in srgb, var(--note) 32%, transparent);
+}
+
+.inline-warn-btn[data-copied="true"] {
+  background: color-mix(in srgb, var(--ok) 20%, transparent);
+  color: var(--ok);
 }
 
 .inline-warn-btn[disabled] {
@@ -887,6 +898,8 @@
   .dock-items,
   .dock-items-inner,
   .status-pill,
+  .status-stack,
+  .st-drain,
   .st-text,
   .popover,
   .pop-chip,

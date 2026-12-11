@@ -136,6 +136,34 @@
   box-sizing: border-box;
 }
 
+/* Crisp, thin, theme-matched scrollbars across overlay scroll containers */
+:where(.ov-root *) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+:where(.ov-root *)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border-radius: 999px;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-3);
+}
+
+:where(.ov-root *)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 :where(.ov-root button, .ov-root textarea, .ov-root input) {
   font: inherit;
   color: inherit;
@@ -279,6 +307,11 @@
 
 .btn.primary:hover {
   background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  color: var(--on-accent);
+}
+
+.btn[data-copied="true"] {
+  background: var(--ok);
   color: var(--on-accent);
 }
 

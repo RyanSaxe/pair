@@ -245,7 +245,7 @@ export function submitPopoverSurface(
     attachments: popover.draft.attachments,
   };
   if (target.kind === "new") {
-    if (target.mode === "note") {
+    if (target.mode === "note" && !ctx.env.readOnlyNotes) {
       submitOptimisticNewNote({ anchor: target.anchor, popover, draft }, ctx);
     } else {
       submitOptimisticNewAsk({ anchor: target.anchor, popover, draft }, ctx);
@@ -253,6 +253,7 @@ export function submitPopoverSurface(
     return;
   }
   if (target.kind === "note") {
+    if (ctx.env.readOnlyNotes) return;
     submitOptimisticEditNote({ note: target.note, popover, draft }, ctx);
     return;
   }

@@ -299,4 +299,6 @@ export interface OverlayConfig {
   namespace?: string;
   hubBase?: string;
   revisionHrefTemplate?: string;
+  hideRevisionFooter?: boolean;
+  readOnlyNotes?: boolean;
 }

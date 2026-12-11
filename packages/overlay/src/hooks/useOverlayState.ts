@@ -42,6 +42,7 @@ import {
   readSeenState,
   selectStatusPill,
   threadLatestAgentReplyKey,
+  UNDO_DELETE_DURATION_MS,
   writeSeenState,
   type DraftSavedToast,
   type SeenRepliesState,
@@ -49,6 +50,7 @@ import {
   type UndoDeleteToast,
 } from "../state/status.ts";
 import {
+  buildOfflineHandoffText,
   clearTimer,
   filterPendingNotes,
   flushPendingDeletesOnUnload,
@@ -76,7 +78,6 @@ import {
   type WakeRetryRequest,
 } from "../transport.ts";
 
-const UNDO_DELETE_MS = 5000;
 const DRAFT_TOAST_MS = 2500;
 const REPLY_BANNER_MS = 7000;
 const ACTION_ERROR_MS = 5000;
@@ -94,6 +95,7 @@ export interface OverlaySyncState {
   hasPrevious: boolean;
   isProxy: boolean;
   statusPill: StatusPillModel | null;
+  undoDelete: UndoDeleteToast | null;
   unreadThreadIds: ReadonlySet<string>;
   hasUnreadSubmissionReply: boolean;
   hasUnread: boolean;
@@ -127,6 +129,7 @@ export function useOverlaySync(options: {
   transport: OverlayTransport;
   openThreadId: string | null;
   sheetOpen?: boolean;
+  readOnlyNotes?: boolean;
   hostStatus?: HostStatusMessage | null;
   onAnnotate: (selector: string, label: string) => void;
 }): OverlaySyncState {
@@ -135,6 +138,7 @@ export function useOverlaySync(options: {
     transport,
     openThreadId,
     sheetOpen = false,
+    readOnlyNotes = config.readOnlyNotes === true,
     hostStatus = null,
     onAnnotate,
   } = options;
@@ -164,7 +168,9 @@ export function useOverlaySync(options: {
   const [draftSaved, setDraftSaved] = useState<DraftSavedToast | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
-  const [dismissedWakeKey, setDismissedWakeKey] = useState<string | null>(null);
+  const [dismissedStates, setDismissedStates] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const [seenReplies, setSeenReplies] = useState<SeenRepliesState>(() =>
     readSeenState(config.artifactId),
   );
@@ -444,11 +450,13 @@ export function useOverlaySync(options: {
           return;
         case "updated":
           clearTimer(replyTimerRef);
-          setUndoDelete(null);
           setRevision(event.revision);
           setHasPrevious(event.hasPrevious);
-          setFeedback((prev) => ({ ...prev, status: undefined }));
-          setBanner({ kind: "revision_ready", revision: event.revision });
+          if (event.revision > config.revision) {
+            setUndoDelete(null);
+            setFeedback((prev) => ({ ...prev, status: undefined }));
+            setBanner({ kind: "revision_ready", revision: event.revision });
+          }
           return;
         case "thread_reply":
           handleThreadReply(event.threadId);
@@ -486,7 +494,13 @@ export function useOverlaySync(options: {
       unsubscribe();
       clearTimer(replyTimerRef);
     };
-  }, [transport, onAnnotate, applyIncomingFeedback, markSubmissionReplySeen]);
+  }, [
+    transport,
+    config.revision,
+    onAnnotate,
+    applyIncomingFeedback,
+    markSubmissionReplySeen,
+  ]);
 
   useEffect(() => subscribeDocumentTheme(setTheme), []);
 
@@ -577,7 +591,7 @@ export function useOverlaySync(options: {
       void executeDeleteNote(noteId).catch(() => {
         reportError("Could not delete note. Check connection.");
       });
-    }, UNDO_DELETE_MS);
+    }, UNDO_DELETE_DURATION_MS);
     pendingDeletesRef.current.set(noteId, { timerId, noteNumber, updatedAt });
     setPendingDeleteIds((prev) => new Set(prev).add(noteId));
     setUndoDelete({ noteId, noteNumber });
@@ -701,6 +715,16 @@ export function useOverlaySync(options: {
     );
   };
 
+  const handoffText =
+    config.liveness === "offline" || config.liveness === "archived"
+      ? buildOfflineHandoffText({
+          title: config.title,
+          handoffPrompt: config.handoffPrompt,
+          feedback: visibleFeedback,
+          summary,
+        })
+      : undefined;
+
   const statusPill = selectStatusPill({
     connectionState,
     sending: showSendingPill,
@@ -714,7 +738,10 @@ export function useOverlaySync(options: {
     banner: resolveStatusBanner(banner, visibleFeedback),
     undoDelete,
     draftSaved,
-    dismissedWakeKey,
+    dismissedStates,
+    liveness: config.liveness,
+    readOnlyNotes,
+    handoffText,
     hostStatus,
   });
 
@@ -727,6 +754,7 @@ export function useOverlaySync(options: {
     hasPrevious,
     isProxy,
     statusPill,
+    undoDelete,
     unreadThreadIds,
     hasUnreadSubmissionReply,
     hasUnread,
@@ -735,7 +763,13 @@ export function useOverlaySync(options: {
     summary,
     setSummary,
     dismissStatus: (): void => setBanner(null),
-    dismissWake: (key: string): void => setDismissedWakeKey(key),
+    dismissWake: (key: string): void =>
+      setDismissedStates((prev) => {
+        if (prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      }),
     markThreadSeen,
     markSheetOpened,
     optimistic,
