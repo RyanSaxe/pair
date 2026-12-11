@@ -180,78 +180,145 @@ export const PAIR_CARDS_CSS = `
   border-radius: 50%;
   border: 1.5px solid var(--fg-3);
 }
-.pair-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  background: transparent;
-  border: 0;
-  padding: 2px 0;
-  color: var(--fg-2);
-  font: 500 13px/1.2 var(--sans);
-  cursor: pointer;
-}
-.pair-switch-track {
-  width: 32px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--wash-2);
-  border: 1px solid var(--line-2);
-  position: relative;
-  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
-}
-.pair-switch-thumb {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--raise);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  transition: transform 0.16s var(--ease);
-}
-.pair-switch[aria-checked="true"] .pair-switch-track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.pair-switch[aria-checked="true"] .pair-switch-thumb {
-  transform: translateX(14px);
-}
 .pair-prop-foot {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px 12px;
   margin: 16px -20px -18px;
-  padding: 12px 20px;
+  padding: 10px 12px 10px 20px;
   border-top: 1px solid var(--line);
-  background: var(--wash);
+  background: none;
   border-radius: 0 0 11px 11px;
 }
-.pair-prop-foot .pair-switch {
-  padding: 0;
+.pair-prop-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
 }
-.pair-prop-grow {
-  flex: 1;
-}
-.pair-prop-split {
+.pair-check {
   position: relative;
   display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  color: var(--fg-2);
+  font: 500 13px/1 var(--sans);
+  cursor: pointer;
+  user-select: none;
+}
+.pair-check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.pair-check-box {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1.5px var(--line-2);
+  background: var(--raise);
+  color: var(--on-accent);
+  display: grid;
+  place-items: center;
+  transition: background 0.12s, box-shadow 0.12s;
+}
+.pair-check-box svg {
+  width: 10px;
+  height: 10px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.pair-check:hover .pair-check-box {
+  box-shadow: inset 0 0 0 1.5px var(--fg-3);
+}
+.pair-check input:checked + .pair-check-box {
+  background: var(--accent);
+  box-shadow: none;
+}
+.pair-check input:checked + .pair-check-box svg {
+  opacity: 1;
+}
+.pair-check input:checked ~ .pair-check-label {
+  color: var(--fg);
+}
+.pair-check input:focus-visible + .pair-check-box {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pair-card .pk-btn {
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+}
+.pair-card .pk-btn.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.pair-card .pk-btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  color: var(--on-accent);
+}
+.pair-card .pk-btn.pair-btn-ghost {
+  border-color: transparent;
+  background: none;
+  color: var(--fg-2);
+}
+.pair-card .pk-btn.pair-btn-ghost:hover {
+  border-color: transparent;
+  background: var(--wash);
+  color: var(--fg);
+}
+.pair-prop-split {
+  --pair-split-divider: color-mix(in srgb, var(--on-accent) 28%, transparent);
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  border-radius: 8px;
+}
+.pair-prop-split:has(> .pk-btn:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pair-card .pair-prop-split .pk-btn:focus-visible {
+  outline: none;
+}
+:root[data-theme="dark"] .pair-prop-split {
+  --pair-split-divider: color-mix(in srgb, var(--on-accent) 36%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .pair-prop-split {
+    --pair-split-divider: color-mix(in srgb, var(--on-accent) 36%, transparent);
+  }
 }
 .pair-prop-split .pk-btn {
   font-weight: 600;
 }
-.pair-prop-split .pair-prop-split-main {
+.pair-card .pk-btn.pair-prop-split-main {
   border-radius: 8px 0 0 8px;
+  padding: 0 12px 0 14px;
 }
-.pair-prop-split .pair-prop-split-caret {
+.pair-card .pk-btn.pair-prop-split-caret {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
   border-radius: 0 8px 8px 0;
-  padding: 0 8px;
-  border-left: 1px solid color-mix(in srgb, var(--on-accent) 30%, transparent);
+  border-left: 1px solid var(--pair-split-divider);
 }
-.pair-prop-split .pair-prop-split-caret:hover {
-  border-left-color: color-mix(in srgb, var(--on-accent) 30%, transparent);
+.pair-card .pk-btn.pair-prop-split-caret:hover {
+  border-left-color: var(--pair-split-divider);
 }
 .pair-prop-split-caret svg {
   width: 14px;
@@ -261,57 +328,117 @@ export const PAIR_CARDS_CSS = `
   stroke-width: 2.2;
   stroke-linecap: round;
   stroke-linejoin: round;
+  transition: rotate 0.14s var(--ease);
 }
-.pair-prop-menu {
-  right: 0;
-  bottom: calc(100% + 6px);
-  width: 280px;
-  max-width: calc(100vw - 48px);
+.pair-prop-split-caret[aria-expanded="true"] svg {
+  rotate: 180deg;
 }
-.pair-prop-menu[data-flip="down"] {
-  top: calc(100% + 6px);
-  bottom: auto;
-}
-.pair-prop-menu[data-align="start"] {
-  left: 0;
-  right: auto;
-}
-.pair-prop-menu .pair-pop-row {
-  text-align: left;
-  align-items: flex-start;
-}
-.pair-prop-menu .pair-t,
-.pair-prop-menu .pair-s {
-  display: block;
-  white-space: normal;
-}
-.pair-prop-menu .pair-pop-row:hover {
-  background: var(--wash);
-}
-.pair-prop-acts {
-  margin-top: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.pk-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-.pk-btn.primary:hover {
+.pair-card .pk-btn.pair-prop-split-caret[aria-expanded="true"] {
   background: color-mix(in srgb, var(--accent) 88%, var(--fg));
   border-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
-  color: var(--on-accent);
+  border-left-color: var(--pair-split-divider);
 }
-.pk-btn.pair-btn-quiet {
-  color: var(--fg-2);
+.pair-pop.pair-prop-menu {
+  top: calc(100% + 6px);
+  bottom: auto;
+  right: 0;
+  left: auto;
+  width: 300px;
+  max-width: calc(100vw - 32px);
+  padding: 4px;
+  transform-origin: top right;
+  animation: pair-prop-menu-in 0.14s var(--ease);
 }
-.pk-btn.pair-btn-quiet:hover {
+.pair-pop.pair-prop-menu[data-flip="up"] {
+  top: auto;
+  bottom: calc(100% + 6px);
+  transform-origin: bottom right;
+}
+.pair-pop.pair-prop-menu[data-align="start"] {
+  left: 0;
+  right: auto;
+  transform-origin: top left;
+}
+.pair-pop.pair-prop-menu[data-flip="up"][data-align="start"] {
+  transform-origin: bottom left;
+}
+@keyframes pair-prop-menu-in {
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+}
+.pair-prop-menu .pair-pop-row {
+  display: grid;
+  grid-template-columns: 16px 1fr;
+  gap: 8px;
+  align-items: start;
+  padding: 8px 10px 8px 8px;
+  border-radius: 8px;
+  text-align: left;
+}
+.pair-prop-menu .pair-pop-row:hover,
+.pair-prop-menu .pair-pop-row:focus-visible {
+  background: var(--wash);
+  outline: none;
+}
+.pair-prop-menu-check {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  visibility: hidden;
+}
+.pair-prop-menu-check svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pair-prop-menu [aria-checked="true"] .pair-prop-menu-check {
+  visibility: visible;
+}
+.pair-prop-menu .pair-pop-row .pair-t {
+  display: block;
+  font: 550 13px/18px var(--sans);
   color: var(--fg);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.pair-prop-menu .pair-pop-row .pair-s {
+  display: block;
+  font: 400 12.5px/17px var(--sans);
+  color: var(--fg-2);
+  white-space: normal;
 }
 .pair-proposal-card.is-declined {
-  opacity: 0.72;
+  opacity: 1;
+  background: none;
+  border-style: dashed;
+  border-color: var(--line-2);
+  padding: 12px 12px 12px 20px;
+}
+.pair-proposal-card.is-declined .pair-card-head {
+  align-items: center;
+  gap: 8px;
+}
+.pair-proposal-card.is-declined .pair-card-title {
+  color: var(--fg-2);
+  font-weight: 550;
+}
+.pair-proposal-card.is-declined .pair-card-sub {
+  color: var(--fg-3);
+  margin-top: 2px;
+}
+.pair-declined-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex: none;
 }
 .pair-progress-meta {
   flex: 1;
@@ -485,32 +612,34 @@ export const PAIR_CARDS_CSS = `
   color: var(--fg-3);
   flex: none;
 }
-@media (max-width: 560px) {
+@media (pointer: coarse), (max-width: 560px) {
   .pair-prop-foot {
-    gap: 10px;
+    padding: 10px 12px 10px 16px;
   }
-  .pair-prop-foot .pair-switch {
-    flex: 1 1 100%;
+  .pair-prop-actions {
+    gap: 8px;
   }
-  .pair-prop-foot .pair-prop-grow {
-    display: none;
+  .pair-prop-foot .pk-btn,
+  .pair-proposal-card.is-declined .pk-btn,
+  .pair-check {
+    min-height: 40px;
   }
-  .pair-prop-foot .pair-prop-split {
-    flex: 1;
+  .pair-card .pk-btn.pair-prop-split-caret {
+    width: 40px;
   }
-  .pair-prop-foot .pair-prop-split-main {
-    flex: 1;
-    justify-content: center;
-  }
-  .pair-prop-menu {
-    right: 0;
-    left: auto;
-    width: min(280px, calc(100vw - 64px));
+  .pair-prop-menu .pair-pop-row {
+    padding: 10px 12px 10px 8px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .pk-pulse {
+  .pk-pulse,
+  .pair-pop.pair-prop-menu {
     animation: none;
+  }
+  .pair-prop-split-caret svg,
+  .pair-check-box,
+  .pair-check-box svg {
+    transition: none;
   }
 }
 `.trim();

@@ -254,19 +254,18 @@ void test("decoupled pair-workflow cards render empty Agreed cleanly and read-on
     steps: ["Wire dockActions", "Persist state"],
     planItFirst: true,
   });
-  assert.doesNotMatch(propOpen, /<input\b/i);
-  assert.match(propOpen, /class="pair-prop-foot"/);
-  assert.match(propOpen, /class="pair-prop-split"/);
-  assert.match(
-    propOpen,
-    /pair-prop-split-main" data-proposal-action="here">Start here/,
-  );
-  assert.match(propOpen, /data-proposal-menu-toggle="1"/);
-  assert.match(propOpen, /class="pair-pop pair-prop-menu" role="menu" hidden/);
-  assert.match(propOpen, /data-proposal-action="sub"[\s\S]*Sub-session/);
-  assert.match(propOpen, /data-proposal-action="agent"[\s\S]*New agent/);
-  assert.match(propOpen, /data-proposal-action="decline">Decline/);
-  assert.match(propOpen, /role="switch"[^>]*aria-checked="true"/);
+  for (const re of [
+    /class="pair-prop-foot"/,
+    /<input type="checkbox" data-proposal-plan-first checked \/>/,
+    /pair-prop-split-main" data-proposal-action="here">Plan here/,
+    /data-proposal-menu-toggle="1"[^>]*aria-label="Other ways to start"/,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="here"[\s\S]*Plan here/,
+    /data-proposal-action="sub"[\s\S]*Plan in a sub-session/,
+    /data-proposal-action="agent"[\s\S]*Hand off the plan to a new agent/,
+    /pair-btn-ghost" data-proposal-action="decline">Decline/,
+  ]) {
+    assert.match(propOpen, re);
+  }
 
   const progressHtml = renderLiveProgressCard({
     title: "Round 34",

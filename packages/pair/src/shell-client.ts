@@ -532,7 +532,7 @@ export function buildShellClientScript(
   }
   syncNavNewBadges();
 
-  async function navigateInPlace(href, parsed, pushState) {
+  async function navigateInPlace(href, parsed, pushState, preserveScroll) {
     const navSeq = ++activeNavSeq;
     const params = new URLSearchParams();
     params.set("view", parsed.view);
@@ -600,8 +600,10 @@ export function buildShellClientScript(
       window.history.pushState({ route: data.route }, "", data.route);
     }
 
-    const scrollEl = document.querySelector(".pair-scroll");
-    if (scrollEl) scrollEl.scrollTop = 0;
+    if (!preserveScroll) {
+      const scrollEl = document.querySelector(".pair-scroll");
+      if (scrollEl) scrollEl.scrollTop = 0;
+    }
 
     if (isMobileViewport() && !isRailCollapsed()) {
       setRailCollapsed(true, false);
@@ -671,23 +673,30 @@ export function buildShellClientScript(
   window.addEventListener(
     "keydown",
     (evt) => {
-      if (evt.key !== "Escape") return;
-      if (openPop !== null) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        evt.stopImmediatePropagation();
-        closeAllPops();
+      if (evt.key === "Escape") {
+        if (openPop !== null) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeAllPops();
+          return;
+        }
+        if (hasOpenProposalMenu()) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeProposalMenus(true);
+        }
         return;
       }
-      if (hasOpenProposalMenu()) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        evt.stopImmediatePropagation();
-        closeProposalMenus(true);
-      }
+      handleProposalKeydown(evt);
     },
     true,
   );
+
+  document.addEventListener("change", (evt) => {
+    handleProposalChange(evt.target);
+  });
 
   document.addEventListener("click", (evt) => {
     const target = evt.target instanceof Element ? evt.target : null;

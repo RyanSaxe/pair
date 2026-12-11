@@ -446,10 +446,13 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
     await fetch(`${harness.url}/s/r39-ses/work`)
   ).text();
   assert.match(openWorkHtml, /class="pair-prop-foot"/);
-  assert.match(openWorkHtml, /Plan it first/);
   assert.match(
     openWorkHtml,
-    /data-proposal-action="decline">Decline<\/button>/,
+    /<label class="pair-check">[\s\S]*<input type="checkbox" data-proposal-plan-first \/>[\s\S]*Plan first/,
+  );
+  assert.match(
+    openWorkHtml,
+    /class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline<\/button>/,
   );
   assert.match(
     openWorkHtml,
@@ -457,7 +460,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     openWorkHtml,
-    /class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false"/,
+    /class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="Other ways to start"/,
   );
   assert.match(
     openWorkHtml,
@@ -465,29 +468,50 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     openWorkHtml,
-    /data-proposal-action="sub"[\s\S]*Sub-session[\s\S]*Child agent builds it here\./,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="here"[\s\S]*Start here[\s\S]*This agent builds it in this session\./,
   );
   assert.match(
     openWorkHtml,
-    /data-proposal-action="agent"[\s\S]*New agent[\s\S]*Copy a handoff for a fresh agent\./,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="sub"[\s\S]*Start a sub-session[\s\S]*A child agent builds it separately\./,
   );
+  assert.match(
+    openWorkHtml,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Hand off to a new agent[\s\S]*Copies a prompt for a fresh agent\./,
+  );
+  assert.equal(openWorkHtml.includes("Recommended"), false);
 
-  // Decline -> Declined + Undo preserved
+  // Toggle Plan first -> Decline -> compact Declined + Undo in head, no steps -> Undo remembers Plan first
   await fetch(
     `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "decline" }),
+      body: JSON.stringify({ action: "toggle-plan", planItFirst: true }),
+    },
+  );
+  await fetch(
+    `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "decline", planItFirst: true }),
     },
   );
   const declinedHtml = await (
     await fetch(`${harness.url}/s/r39-ses/work`)
   ).text();
   assert.match(declinedHtml, /data-proposal-state="declined"/);
-  assert.match(declinedHtml, /data-proposal-action="undo">Undo<\/button>/);
+  assert.match(
+    declinedHtml,
+    /class="pair-card-head"[\s\S]*pair-declined-pill">Declined<\/span>[\s\S]*class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo<\/button>/,
+  );
+  assert.match(
+    declinedHtml,
+    /<p class="pair-card-sub">The agent will not build this\.<\/p>/,
+  );
+  assert.equal(declinedHtml.includes('<ul class="pair-step-list">'), false);
 
-  // Undo -> back to open, then start-here -> Running preserved
+  // Undo -> back to open with Plan first preserved, then start-here -> Running preserved
   await fetch(
     `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
     {
@@ -495,6 +519,29 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "undo" }),
     },
+  );
+  const restoredHtml = await (
+    await fetch(`${harness.url}/s/r39-ses/work`)
+  ).text();
+  assert.match(
+    restoredHtml,
+    /<input type="checkbox" data-proposal-plan-first checked \/>/,
+  );
+  assert.match(
+    restoredHtml,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="here">Plan here<\/button>/,
+  );
+  assert.match(
+    restoredHtml,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="here"[\s\S]*Plan here[\s\S]*This agent writes the plan in this session\./,
+  );
+  assert.match(
+    restoredHtml,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="sub"[\s\S]*Plan in a sub-session[\s\S]*A child agent writes the plan separately\./,
+  );
+  assert.match(
+    restoredHtml,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Hand off the plan to a new agent[\s\S]*Copies a planning prompt for a fresh agent\./,
   );
   await fetch(
     `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
@@ -509,6 +556,10 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   ).text();
   assert.match(runningHtml, /data-proposal-state="here"/);
   assert.match(runningHtml, /Running<\/span>/);
+  assert.match(
+    runningHtml,
+    /<p class="pair-card-sub">Clean rows and single split-action footer\.<\/p>/,
+  );
 });
 
 void test("renderProposalCard and renderRoundProgressCard behavioral guards", () => {
@@ -521,9 +572,77 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
   });
   assert.match(
     recSubHtml,
-    /data-proposal-action="sub"[\s\S]*Sub-session <span class="pk-sig">Recommended<\/span>[\s\S]*Child agent builds it here\./,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="sub">Start sub-session<\/button>/,
   );
-  assert.equal(recSubHtml.includes("Plan it first"), false);
+  assert.match(
+    recSubHtml,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="sub"[\s\S]*Start a sub-session[\s\S]*A child agent builds it separately\./,
+  );
+  assert.equal(recSubHtml.includes("Recommended"), false);
+  assert.equal(recSubHtml.includes("Plan first"), false);
+
+  const recSubPlanHtml = renderProposalCard({
+    id: "prop-sub-plan",
+    title: "Plan in child session",
+    steps: ["Draft plan"],
+    recommend: "sub-session",
+    planItFirst: true,
+  });
+  assert.match(
+    recSubPlanHtml,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="sub">Plan in sub-session<\/button>/,
+  );
+
+  const recAgentHtml = renderProposalCard({
+    id: "prop-agent",
+    title: "Fresh agent handoff",
+    steps: ["Copy prompt"],
+    recommend: "new-agent",
+  });
+  assert.match(
+    recAgentHtml,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Copy handoff<\/button>/,
+  );
+  assert.match(
+    recAgentHtml,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="agent"[\s\S]*Hand off to a new agent/,
+  );
+
+  const recAgentPlanHtml = renderProposalCard({
+    id: "prop-agent-plan",
+    title: "Fresh agent plan handoff",
+    steps: ["Copy plan prompt"],
+    recommend: "new-agent",
+    planItFirst: true,
+  });
+  assert.match(
+    recAgentPlanHtml,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Copy plan handoff<\/button>/,
+  );
+
+  const runningSubHtml = renderProposalCard({
+    id: "prop-run-sub",
+    title: "Sub-session run",
+    subtitle: "Refactors the footer.",
+    steps: ["Edit styles"],
+    state: "sub",
+  });
+  assert.match(
+    runningSubHtml,
+    /<p class="pair-card-sub">In a sub-session\. Refactors the footer\.<\/p>/,
+  );
+
+  const runningAgentHtml = renderProposalCard({
+    id: "prop-run-agent",
+    title: "Handoff run",
+    subtitle: "Implements migration.",
+    steps: ["Run checks"],
+    state: "agent",
+  });
+  assert.match(
+    runningAgentHtml,
+    /<p class="pair-card-sub">Handoff copied\. Paste it into a new agent\. Implements migration\.<\/p>/,
+  );
 
   const nowMs = Date.parse("2026-04-12T10:01:30.000Z");
   const validProgressHtml = renderRoundProgressCard({

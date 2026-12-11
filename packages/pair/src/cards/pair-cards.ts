@@ -243,34 +243,95 @@ export function renderWorkCard(input: WorkCardInput): string {
 </section>`;
 }
 
-function isProposalActive(state: PairProposalState): boolean {
+type ProposalPrimaryAction = "here" | "sub" | "agent";
+
+function isProposalActive(
+  state: PairProposalState,
+): state is ProposalPrimaryAction {
   return state === "here" || state === "sub" || state === "agent";
 }
 
 const CHEVRON_DOWN_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 
+const CHECKBOX_MARK_SVG =
+  '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.3 4.8 8.9 9.8 3.3" stroke="currentColor"/></svg>';
+
+const MENU_CHECK_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
 const PROPOSAL_MENU_OPTIONS = [
   {
+    action: "here",
+    title: "Start here",
+    description: "This agent builds it in this session.",
+    planTitle: "Plan here",
+    planDescription: "This agent writes the plan in this session.",
+  },
+  {
     action: "sub",
-    recommend: "sub-session",
-    title: "Sub-session",
-    description: "Child agent builds it here.",
+    title: "Start a sub-session",
+    description: "A child agent builds it separately.",
+    planTitle: "Plan in a sub-session",
+    planDescription: "A child agent writes the plan separately.",
   },
   {
     action: "agent",
-    recommend: "new-agent",
-    title: "New agent",
-    description: "Copy a handoff for a fresh agent.",
+    title: "Hand off to a new agent",
+    description: "Copies a prompt for a fresh agent.",
+    planTitle: "Hand off the plan to a new agent",
+    planDescription: "Copies a planning prompt for a fresh agent.",
   },
 ] as const;
 
-function renderPlanSwitch(planItFirst: boolean): string {
-  const checked = String(planItFirst);
-  return `<button type="button" class="pair-switch" role="switch" aria-checked="${checked}" data-proposal-plan-first="${checked}">
-  <span class="pair-switch-track" aria-hidden="true"><span class="pair-switch-thumb"></span></span>
-  <span class="pair-switch-label">Plan it first</span>
-</button>`;
+const PROPOSAL_PRIMARY_LABELS: Record<
+  ProposalPrimaryAction,
+  readonly [string, string]
+> = {
+  here: ["Start here", "Plan here"],
+  sub: ["Start sub-session", "Plan in sub-session"],
+  agent: ["Copy handoff", "Copy plan handoff"],
+};
+
+function resolvePrimaryProposalAction(
+  recommend: PairProposalRecommend,
+): ProposalPrimaryAction {
+  if (recommend === "sub-session") return "sub";
+  if (recommend === "new-agent") return "agent";
+  return "here";
+}
+
+function resolvePrimaryProposalLabel(
+  action: ProposalPrimaryAction,
+  planItFirst: boolean,
+): string {
+  const [startLabel, planLabel] = PROPOSAL_PRIMARY_LABELS[action];
+  return planItFirst ? planLabel : startLabel;
+}
+
+function resolveRunningProposalSubtitle(
+  state: ProposalPrimaryAction,
+  subtitle?: string,
+): string | undefined {
+  const trimmed = subtitle?.trim();
+  if (state === "sub") {
+    return trimmed ? `In a sub-session. ${trimmed}` : "In a sub-session.";
+  }
+  if (state === "agent") {
+    return trimmed
+      ? `Handoff copied. Paste it into a new agent. ${trimmed}`
+      : "Handoff copied. Paste it into a new agent.";
+  }
+  return subtitle;
+}
+
+function renderPlanCheckbox(planItFirst: boolean): string {
+  const checkedAttr = planItFirst ? " checked" : "";
+  return `<label class="pair-check">
+  <input type="checkbox" data-proposal-plan-first${checkedAttr} />
+  <span class="pair-check-box" aria-hidden="true">${CHECKBOX_MARK_SVG}</span>
+  <span class="pair-check-label">Plan first</span>
+</label>`;
 }
 
 function renderProposalFooter(options: {
@@ -278,24 +339,31 @@ function renderProposalFooter(options: {
   readonly planItFirst: boolean;
   readonly recommend: PairProposalRecommend;
 }): string {
-  const planSwitch = options.showPlanItFirst
-    ? renderPlanSwitch(options.planItFirst)
+  const planCheck = options.showPlanItFirst
+    ? renderPlanCheckbox(options.planItFirst)
     : "";
+  const primaryAction = resolvePrimaryProposalAction(options.recommend);
+  const primaryLabel = resolvePrimaryProposalLabel(
+    primaryAction,
+    options.planItFirst,
+  );
   const menuItems = PROPOSAL_MENU_OPTIONS.map((item) => {
-    const recBadge =
-      options.recommend === item.recommend
-        ? ' <span class="pk-sig">Recommended</span>'
-        : "";
-    return `<button type="button" class="pair-pop-row" role="menuitem" data-proposal-action="${item.action}"><span class="pair-grow"><span class="pair-t">${item.title}${recBadge}</span><span class="pair-s">${item.description}</span></span></button>`;
+    const isPrimary = item.action === primaryAction;
+    const title = options.planItFirst ? item.planTitle : item.title;
+    const description = options.planItFirst
+      ? item.planDescription
+      : item.description;
+    return `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${String(isPrimary)}" data-proposal-action="${item.action}"><span class="pair-prop-menu-check" aria-hidden="true">${MENU_CHECK_SVG}</span><span class="pair-grow"><span class="pair-t">${title}</span><span class="pair-s">${description}</span></span></button>`;
   }).join("");
   return `<div class="pair-prop-foot">
-  ${planSwitch}
-  <span class="pair-prop-grow" aria-hidden="true"></span>
-  <button type="button" class="pk-btn pair-btn-quiet" data-proposal-action="decline">Decline</button>
-  <div class="pair-prop-split">
-    <button type="button" class="pk-btn primary pair-prop-split-main" data-proposal-action="here">Start here</button>
-    <button type="button" class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="More ways to start">${CHEVRON_DOWN_SVG}</button>
-    <div class="pair-pop pair-prop-menu" role="menu" hidden>${menuItems}</div>
+  ${planCheck}
+  <div class="pair-prop-actions">
+    <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline</button>
+    <div class="pair-prop-split">
+      <button type="button" class="pk-btn primary pair-prop-split-main" data-proposal-action="${primaryAction}">${primaryLabel}</button>
+      <button type="button" class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="Other ways to start">${CHEVRON_DOWN_SVG}</button>
+      <div class="pair-pop pair-prop-menu" role="menu" hidden>${menuItems}</div>
+    </div>
   </div>
 </div>`;
 }
@@ -306,7 +374,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
   if (isProposalActive(state)) {
     const workMarkup = renderWorkCard({
       title: input.title,
-      subtitle: input.subtitle,
+      subtitle: resolveRunningProposalSubtitle(state, input.subtitle),
       running: true,
       steps,
     });
@@ -320,12 +388,12 @@ export function renderProposalCard(input: ProposalCardInput): string {
     return `<section class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined">
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
-    <span class="pair-declined-pill">Declined</span>
+    <span class="pair-declined-actions">
+      <span class="pair-declined-pill">Declined</span>
+      <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo</button>
+    </span>
   </div>
-  ${subtitle}
-  <div class="pair-prop-acts">
-    <button type="button" class="pk-btn" data-proposal-action="undo">Undo</button>
-  </div>
+  <p class="pair-card-sub">The agent will not build this.</p>
 </section>`;
   }
   const footer = renderProposalFooter({
