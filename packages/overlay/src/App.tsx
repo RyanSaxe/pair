@@ -26,6 +26,7 @@ import { PinsLayer } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
+import { ELEMENT_HIGHLIGHT_OUTSET } from "./hooks/commentTargeting.ts";
 import { useCommentMode, type BoxRect } from "./hooks/useCommentMode.ts";
 import { useDockAndHotkeys } from "./hooks/useDockPosition.ts";
 import {
@@ -289,7 +290,10 @@ function OverlayInteractionBoxes(props: {
         <div className="capture-backdrop" aria-hidden="true" />
       )}
       {props.hoverRect && (
-        <div className="inspect-box" style={boxStyle(props.hoverRect, 6)} />
+        <div
+          className="inspect-box"
+          style={boxStyle(props.hoverRect, ELEMENT_HIGHLIGHT_OUTSET)}
+        />
       )}
       {props.dragRect && (
         <div className="capture-box" style={boxStyle(props.dragRect)} />
@@ -619,6 +623,22 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onCycleUnread: cycleUnread,
   });
 
+  const dismissOpenPopover = (): void => {
+    if (surface.kind === "send") {
+      setSheetError(null);
+      dispatch({ type: "set_surface", next: IDLE_SURFACE });
+      return;
+    }
+    if (
+      surface.kind === "popover" &&
+      !surface.minimized &&
+      !popoverSubmittingRef.current
+    ) {
+      setPopoverError(null);
+      closePopoverDraft(surface, env);
+    }
+  };
+
   const sel = useSelectionAndHighlights({
     hostElement: props.hostElement,
     ignoreSelectors: props.config.ignoreSelectors,
@@ -635,15 +655,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     },
     onDismissOutside: () => {
       if (performance.now() < ignoreDismissUntilRef.current) return;
-      if (surface.kind === "send") {
-        setSheetError(null);
-        dispatch({ type: "set_surface", next: IDLE_SURFACE });
-        return;
-      }
-      if (surface.kind === "popover" && !popoverSubmittingRef.current) {
-        setPopoverError(null);
-        closePopoverDraft(surface, env);
-      }
+      dismissOpenPopover();
     },
     onSelectionCaptured: () => {
       if (
@@ -850,6 +862,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onOpenSheet={toggleSheet}
           onOpenSettings={toggleSettings}
           onOpenSend={toggleSend}
+          onOpenOverflow={dismissOpenPopover}
           onChooseSelection={chooseSelection}
           onCancelSelection={() => {
             sel.clearSelection();

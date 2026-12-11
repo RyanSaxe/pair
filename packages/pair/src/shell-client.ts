@@ -1,3 +1,6 @@
+import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
+import { SHELL_CLIENT_WORK_SCRIPT } from "./shell-client-work.ts";
+
 export interface RoundProgressSummary {
   readonly active: boolean;
   readonly title: string;
@@ -60,7 +63,11 @@ export function buildShellClientScript(
 
   function isInsideOpenPopOrTrigger(target) {
     if (!(target instanceof Element)) return false;
-    return Boolean(target.closest(".pair-pop") || target.closest("[data-open]"));
+    return Boolean(
+      target.closest(".pair-pop") ||
+        target.closest("[data-open]") ||
+        target.closest("[data-proposal-menu-toggle]"),
+    );
   }
 
   function armOutsideClickSwallow() {
@@ -182,14 +189,20 @@ export function buildShellClientScript(
     return root.dataset.sidebar === "closed";
   }
 
-  function closeAllPops() {
+  function closeRailPops() {
     openPop = null;
     for (const el of Object.values(popMap)) {
       if (el) el.hidden = true;
     }
   }
 
+  function closeAllPops() {
+    closeRailPops();
+    closeProposalMenus(false);
+  }
+
   function setOpenPop(key) {
+    closeProposalMenus(false);
     openPop = openPop === key ? null : key;
     for (const [k, el] of Object.entries(popMap)) {
       if (el) el.hidden = openPop !== k;
@@ -237,6 +250,7 @@ export function buildShellClientScript(
   });
 
   window.addEventListener("resize", () => {
+    closeProposalMenus(false);
     if (!app) return;
     if (!isMobileViewport() && root.dataset.sidebar === "open") {
       setRailCollapsed(readStoredSidebarClosed(), false);
@@ -249,159 +263,18 @@ export function buildShellClientScript(
     syncCollapsedRailProgress(collapsed);
   });
 
-  /* Bounded centered frame draggable edge grips (pair 0.6.3) */
-  const pageEdge = {
-    key: "pair:page-width",
-    variable: "--page-width",
-    rest: 1160,
-  };
-  const sidebarEdge = {
-    key: "pair:sidebar-width",
-    variable: "--sidebar-saved",
-    rest: 224,
-  };
-  const SIDEBAR_WIDEST = 400;
-  const SNAP_PX = 24;
-  const TAB_ROOM_PX = 6;
-
-  function clamped(width, min, max) {
-    return Math.min(max, Math.max(min, Math.round(width)));
-  }
-
-  function pageWidthAt(x, windowWidth) {
-    if (x <= SNAP_PX || x >= windowWidth - SNAP_PX) return windowWidth;
-    return clamped(2 * Math.abs(x - windowWidth / 2), pageEdge.rest, windowWidth);
-  }
-
-  function sidebarWidthAt(x, bodyLeft) {
-    return clamped(x - bodyLeft, sidebarEdge.rest, SIDEBAR_WIDEST);
-  }
-
-  function savedPageWidth() {
-    try {
-      const value = Number(window.localStorage.getItem(pageEdge.key));
-      return Number.isInteger(value) && value >= pageEdge.rest + 1 ? value : null;
-    } catch {
-      return null;
-    }
-  }
-
-  function saveEdgeWidth(edge, width) {
-    try {
-      if (width === edge.rest) window.localStorage.removeItem(edge.key);
-      else window.localStorage.setItem(edge.key, String(width));
-    } catch {}
-  }
-
-  function applyEdgeWidth(edge, width) {
-    if (width === edge.rest) root.style.removeProperty(edge.variable);
-    else root.style.setProperty(edge.variable, width + "px");
-  }
-
-  function keepPlace() {
-    const pane = document.querySelector(".pair-scroll");
-    if (!pane) return () => {};
-    const middle = pane.getBoundingClientRect().top + pane.clientHeight / 2;
-    const tsxPage = document.querySelector("#__pair_tsx_root__ .pk-page");
-    const blocks = tsxPage
-      ? Array.from(tsxPage.children)
-      : Array.from(document.querySelectorAll(".pair-doc > *"));
-    const block = blocks.find(
-      (child) => child.getBoundingClientRect().bottom > middle,
-    );
-    if (!block) return () => {};
-    const top = block.getBoundingClientRect().top;
-    return () => {
-      pane.scrollTop += block.getBoundingClientRect().top - top;
-    };
-  }
-
-  function installGrip(grip, options) {
-    if (!grip) return;
-    const { kind, edge, widthAt, setWidth } = options;
-    grip.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      event.preventDefault();
-      grip.setPointerCapture(event.pointerId);
-      grip.classList.add("active");
-      root.dataset.edgeDrag = kind;
-      let width = null;
-      const restore = keepPlace();
-      const move = (moveEvent) => {
-        if (width === null && moveEvent.clientX === event.clientX) return;
-        width = widthAt(moveEvent.clientX);
-        setWidth(width);
-        restore();
-      };
-      grip.addEventListener("pointermove", move);
-      grip.addEventListener(
-        "lostpointercapture",
-        () => {
-          grip.removeEventListener("pointermove", move);
-          grip.classList.remove("active");
-          delete root.dataset.edgeDrag;
-          if (width !== null) saveEdgeWidth(edge, width);
-        },
-        { once: true },
-      );
-    });
-    grip.addEventListener("dblclick", () => {
-      const restore = keepPlace();
-      root.dataset.edgeDrag = kind;
-      setWidth(edge.rest);
-      root.getBoundingClientRect();
-      restore();
-      delete root.dataset.edgeDrag;
-      saveEdgeWidth(edge, edge.rest);
-    });
-  }
-
-  function installEdges() {
-    let pageWidth = savedPageWidth() ?? pageEdge.rest;
-    const syncFull = () => {
-      root.toggleAttribute(
-        "data-page-full",
-        window.innerWidth - pageWidth < TAB_ROOM_PX,
-      );
-    };
-    const setPageWidth = (width) => {
-      pageWidth = width;
-      applyEdgeWidth(pageEdge, width);
-      syncFull();
-    };
-    syncFull();
-    window.addEventListener("resize", syncFull);
-    for (const side of ["left", "right"]) {
-      installGrip(document.querySelector(".pair-grip." + side), {
-        kind: "page",
-        edge: pageEdge,
-        widthAt: (x) => pageWidthAt(x, window.innerWidth),
-        setWidth: setPageWidth,
-      });
-    }
-    installGrip(document.querySelector(".pair-grip.side"), {
-      kind: "side",
-      edge: sidebarEdge,
-      widthAt: (x) => {
-        const left = appBody ? appBody.getBoundingClientRect().left : 0;
-        return sidebarWidthAt(x, left);
+  const scrollPaneEl = document.querySelector(".pair-scroll");
+  if (scrollPaneEl) {
+    scrollPaneEl.addEventListener(
+      "scroll",
+      () => {
+        closeProposalMenus(false);
       },
-      setWidth: (width) => applyEdgeWidth(sidebarEdge, width),
-    });
-    return () => {
-      const restore = keepPlace();
-      root.dataset.edgeDrag = "page";
-      setPageWidth(pageEdge.rest);
-      applyEdgeWidth(sidebarEdge, sidebarEdge.rest);
-      root.getBoundingClientRect();
-      restore();
-      delete root.dataset.edgeDrag;
-      saveEdgeWidth(pageEdge, pageEdge.rest);
-      saveEdgeWidth(sidebarEdge, sidebarEdge.rest);
-    };
+      { passive: true },
+    );
   }
 
-  const resetLayoutWidths = installEdges();
+  ${SHELL_CLIENT_EDGES_SCRIPT}
 
   function triggerRoundExport() {
     const fallbackHref =
@@ -595,57 +468,7 @@ export function buildShellClientScript(
     }
   }
 
-  /* Live elapsed and relative timestamps on Work & in-progress page cards */
-  function formatElapsedMs(ms) {
-    const safe = Math.max(0, ms);
-    if (safe < 1000) return "< 1s";
-    const totalSec = Math.round(safe / 1000);
-    if (totalSec < 60) return totalSec + "s";
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    if (mins < 60) return secs === 0 ? mins + "m" : mins + "m " + secs + "s";
-    const hours = Math.floor(mins / 60);
-    const remMins = mins % 60;
-    return remMins === 0 ? hours + "h" : hours + "h " + remMins + "m";
-  }
-
-  function formatRelAge(iso, nowMs) {
-    const parsed = Date.parse(iso);
-    if (Number.isNaN(parsed)) return "";
-    const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-    if (deltaSec < 5) return "just now";
-    if (deltaSec < 60) return deltaSec + "s ago";
-    const mins = Math.floor(deltaSec / 60);
-    if (mins < 60) return mins + "m ago";
-    const hours = Math.floor(mins / 60);
-    if (hours < 24) return hours + "h ago";
-    return Math.floor(hours / 24) + "d ago";
-  }
-
-  function tickLiveTimes() {
-    const nowMs = Date.now();
-    for (const el of document.querySelectorAll("[data-started-at]")) {
-      const iso = el.getAttribute("data-started-at");
-      const start = iso ? Date.parse(iso) : NaN;
-      if (!Number.isNaN(start)) {
-        el.textContent = formatElapsedMs(nowMs - start);
-      }
-    }
-    for (const el of document.querySelectorAll("[data-rel-at]")) {
-      const iso = el.getAttribute("data-rel-at");
-      if (iso) {
-        el.textContent = formatRelAge(iso, nowMs);
-      }
-    }
-  }
-
-  setInterval(() => {
-    if (
-      document.querySelector("[data-started-at], [data-rel-at]")
-    ) {
-      tickLiveTimes();
-    }
-  }, 1000);
+  ${SHELL_CLIENT_WORK_SCRIPT}
 
   function syncRoundChrome(data) {
     BOOT.round = data.round;
@@ -814,7 +637,7 @@ export function buildShellClientScript(
   window.addEventListener(
     "pointerdown",
     (evt) => {
-      if (openPop === null) return;
+      if (openPop === null && !hasOpenProposalMenu()) return;
       if (isInsideOpenPopOrTrigger(evt.target)) return;
       evt.preventDefault();
       evt.stopPropagation();
@@ -835,7 +658,7 @@ export function buildShellClientScript(
         evt.stopImmediatePropagation();
         return;
       }
-      if (openPop === null) return;
+      if (openPop === null && !hasOpenProposalMenu()) return;
       if (isInsideOpenPopOrTrigger(evt.target)) return;
       evt.preventDefault();
       evt.stopPropagation();
@@ -848,64 +671,31 @@ export function buildShellClientScript(
   window.addEventListener(
     "keydown",
     (evt) => {
-      if (evt.key === "Escape" && openPop !== null) {
+      if (evt.key !== "Escape") return;
+      if (openPop !== null) {
         evt.preventDefault();
         evt.stopPropagation();
         evt.stopImmediatePropagation();
         closeAllPops();
+        return;
+      }
+      if (hasOpenProposalMenu()) {
+        evt.preventDefault();
+        evt.stopPropagation();
+        evt.stopImmediatePropagation();
+        closeProposalMenus(true);
       }
     },
     true,
   );
 
-  async function sendProposalAction(card, action, planItFirst) {
-    const propId = card.dataset.proposal;
-    if (!propId) return;
-    const body = {};
-    if (action) body.action = action;
-    if (typeof planItFirst === "boolean") body.planItFirst = planItFirst;
-    const revertToggle = () => {
-      if (action !== "toggle-plan" || typeof planItFirst !== "boolean") return;
-      const toggle = card.querySelector("[data-proposal-plan-first]");
-      if (toggle) {
-        toggle.setAttribute("aria-checked", String(!planItFirst));
-        toggle.dataset.proposalPlanFirst = String(!planItFirst);
-      }
-    };
-    try {
-      const res = await fetch(
-        "/api/pair/sessions/" +
-          encodeURIComponent(BOOT.sessionId) +
-          "/proposals/" +
-          encodeURIComponent(propId) +
-          "/action",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-      );
-      if (!res.ok) {
-        revertToggle();
-        pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
-        return;
-      }
-      if (action === "toggle-plan") {
-        return;
-      }
-      const parsed = parseSameSessionRoute(window.location.pathname) || { view: "work" };
-      await navigateInPlace(window.location.pathname, parsed, false);
-    } catch {
-      revertToggle();
-      pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
-    }
-  }
-
   document.addEventListener("click", (evt) => {
     const target = evt.target instanceof Element ? evt.target : null;
     if (!target) return;
 
-    const navLink = target.closest(".pair-nav-item, #pairRoundPop a");
+    const navLink = target.closest(
+      ".pair-nav-item, #pairRoundPop a, a.pair-prog-link",
+    );
     if (
       navLink instanceof HTMLAnchorElement &&
       evt.button === 0 &&
@@ -946,30 +736,12 @@ export function buildShellClientScript(
       return;
     }
 
-    const planToggle = target.closest("[data-proposal-plan-first]");
-    if (planToggle) {
-      const card = planToggle.closest("[data-proposal]");
-      if (card) {
-        const nextChecked = planToggle.getAttribute("aria-checked") !== "true";
-        planToggle.setAttribute("aria-checked", String(nextChecked));
-        planToggle.dataset.proposalPlanFirst = String(nextChecked);
-        void sendProposalAction(card, "toggle-plan", nextChecked);
-      }
+    if (handleProposalClick(target)) {
       return;
     }
 
-    const propBtn = target.closest("[data-proposal-action]");
-    if (propBtn) {
-      const card = propBtn.closest("[data-proposal]");
-      const action = propBtn.dataset.proposalAction;
-      if (card && action) {
-        const toggle = card.querySelector("[data-proposal-plan-first]");
-        const planFirst = toggle
-          ? toggle.getAttribute("aria-checked") === "true"
-          : undefined;
-        void sendProposalAction(card, action, planFirst);
-      }
-      return;
+    if (!target.closest(".pair-prop-split")) {
+      closeProposalMenus(false);
     }
 
     if (!target.closest(".pair-pop")) {

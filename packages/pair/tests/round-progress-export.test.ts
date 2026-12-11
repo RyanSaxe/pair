@@ -12,6 +12,8 @@ import {
   PairSessionStore,
   buildPairThemeCss,
   createPairPlugin,
+  renderProposalCard,
+  renderRoundProgressCard,
 } from "../src/index.ts";
 import type { PairPluginHandle } from "../src/index.ts";
 
@@ -191,16 +193,24 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.equal(metricsPage.publishedAt, undefined);
   assert.equal(metricsPage.progressLog?.length, 2);
 
-  // Work page shows segmented "Pages in progress" card with NO "Message the agent" button
+  // Work page shows Option A "Building Round 1" rows with inline note and zero segmented bar
   const workHtml = await (await fetch(`${harness.url}/s/r37-ses/work`)).text();
-  assert.match(workHtml, /Pages in progress/);
+  assert.match(workHtml, /Building Round 1/);
+  assert.equal(workHtml.includes("Pages in progress"), false);
   assert.match(workHtml, /data-started-at="/);
-  assert.match(workHtml, /class="pair-progress-segments"/);
+  assert.equal(workHtml.includes("pair-progress-segments"), false);
+  assert.equal(workHtml.includes("pair-prog-expandable"), false);
+  assert.match(workHtml, /class="pair-prog-ic done"/);
+  assert.match(workHtml, /class="pair-prog-ic queued"/);
   assert.match(
     workHtml,
-    /<i class="done"><\/i><i class="now"><\/i><i class="queued"><\/i>/,
+    /<a class="pair-prog-title pair-prog-link" href="\/s\/r37-ses\/p\/intro">Intro<\/a>/,
   );
-  assert.match(workHtml, /Rendering p95 chart/);
+  assert.match(
+    workHtml,
+    /<a class="pair-prog-title pair-prog-link" href="\/s\/r37-ses\/p\/metrics">Metrics<\/a>/,
+  );
+  assert.match(workHtml, /<p class="pair-prog-note">Rendering p95 chart<\/p>/);
   assert.equal(workHtml.includes("Message the agent"), false);
 
   // Zero "Plan it first enabled/disabled" or "Proposal updated" noise pills; keeps collapsed-rail progress
@@ -296,6 +306,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   const completedWorkHtml = await (
     await fetch(`${harness.url}/s/r37-ses/work`)
   ).text();
+  assert.equal(completedWorkHtml.includes("Building Round 1"), false);
   assert.equal(completedWorkHtml.includes("Pages in progress"), false);
   assert.match(completedWorkHtml, /<details class="pair-round-summary">/);
   assert.match(completedWorkHtml, /Round 1 · 3 pages built in /);
@@ -369,4 +380,223 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
     `${harness.url}/api/pair/sessions/r37-ses/export?round=99`,
   );
   assert.equal(missingRoundExport.status, 404);
+});
+
+void test("Round 39 Option A: proposal single split-action footer states and Agreed pk-card whole-card targeting", async (t) => {
+  const harness = await startPairHarness(t);
+
+  await fetch(`${harness.url}/api/pair/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "r39-ses",
+      title: "Round 39 Work Redesign",
+      lease: makeActiveLease("Claude Code"),
+      agreed: {
+        task: {
+          title: "Adopt Option A Work cards",
+          summary: "Rows for round progress and one footer for proposals.",
+        },
+        items: [
+          {
+            id: "opt-a",
+            title: "Use split Start here button",
+            detail: "Keep Sub-session and New agent in the chevron menu.",
+            badge: "New",
+          },
+        ],
+      },
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          status: "published",
+          content: "<h1>Overview</h1>",
+        },
+      ],
+    }),
+  });
+
+  // Agreed page emits pk-card and data-card="1" on both task and alignment list cards
+  const agreedHtml = await (
+    await fetch(`${harness.url}/s/r39-ses/agreed`)
+  ).text();
+  assert.match(
+    agreedHtml,
+    /<section class="pk-card pair-card pair-task-card" data-card="1">/,
+  );
+  assert.match(
+    agreedHtml,
+    /<section class="pk-card pair-card pair-agreed-list" data-card="1">/,
+  );
+
+  // Create an open proposal and verify Option A single footer markup + split button + dropdown menu
+  await fetch(`${harness.url}/api/pair/sessions/r39-ses/proposals`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "prop-r39",
+      title: "Build Option A Work page",
+      delivers: "Clean rows and single split-action footer.",
+      steps: ["Round progress rows", "Proposal split footer"],
+    }),
+  });
+
+  const openWorkHtml = await (
+    await fetch(`${harness.url}/s/r39-ses/work`)
+  ).text();
+  assert.match(openWorkHtml, /class="pair-prop-foot"/);
+  assert.match(openWorkHtml, /Plan it first/);
+  assert.match(
+    openWorkHtml,
+    /data-proposal-action="decline">Decline<\/button>/,
+  );
+  assert.match(
+    openWorkHtml,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="here">Start here<\/button>/,
+  );
+  assert.match(
+    openWorkHtml,
+    /class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false"/,
+  );
+  assert.match(
+    openWorkHtml,
+    /class="pair-pop pair-prop-menu" role="menu" hidden/,
+  );
+  assert.match(
+    openWorkHtml,
+    /data-proposal-action="sub"[\s\S]*Sub-session[\s\S]*Child agent builds it here\./,
+  );
+  assert.match(
+    openWorkHtml,
+    /data-proposal-action="agent"[\s\S]*New agent[\s\S]*Copy a handoff for a fresh agent\./,
+  );
+
+  // Decline -> Declined + Undo preserved
+  await fetch(
+    `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "decline" }),
+    },
+  );
+  const declinedHtml = await (
+    await fetch(`${harness.url}/s/r39-ses/work`)
+  ).text();
+  assert.match(declinedHtml, /data-proposal-state="declined"/);
+  assert.match(declinedHtml, /data-proposal-action="undo">Undo<\/button>/);
+
+  // Undo -> back to open, then start-here -> Running preserved
+  await fetch(
+    `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "undo" }),
+    },
+  );
+  await fetch(
+    `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "here", planItFirst: false }),
+    },
+  );
+  const runningHtml = await (
+    await fetch(`${harness.url}/s/r39-ses/work`)
+  ).text();
+  assert.match(runningHtml, /data-proposal-state="here"/);
+  assert.match(runningHtml, /Running<\/span>/);
+});
+
+void test("renderProposalCard and renderRoundProgressCard behavioral guards", () => {
+  const recSubHtml = renderProposalCard({
+    id: "prop-sub",
+    title: "Run in child session",
+    steps: ["Implement change"],
+    recommend: "sub-session",
+    showPlanItFirst: false,
+  });
+  assert.match(
+    recSubHtml,
+    /data-proposal-action="sub"[\s\S]*Sub-session <span class="pk-sig">Recommended<\/span>[\s\S]*Child agent builds it here\./,
+  );
+  assert.equal(recSubHtml.includes("Plan it first"), false);
+
+  const nowMs = Date.parse("2026-04-12T10:01:30.000Z");
+  const validProgressHtml = renderRoundProgressCard({
+    roundNumber: 2,
+    startedAt: "2026-04-12T10:00:00.000Z",
+    nowMs,
+    items: [
+      {
+        id: "overview",
+        title: "Overview",
+        state: "done",
+        href: "/s/demo/p/overview",
+      },
+      {
+        id: "docs",
+        title: "External docs",
+        state: "now",
+        href: "https://example.com/docs",
+      },
+      {
+        id: "queued",
+        title: "Queued page",
+        state: "queued",
+        href: "/s/demo/p/queued",
+      },
+    ],
+  });
+  assert.match(
+    validProgressHtml,
+    /<time class="pair-round-elapsed" data-started-at="2026-04-12T10:00:00\.000Z">1m 30s<\/time>/,
+  );
+  assert.match(
+    validProgressHtml,
+    /<a class="pair-prog-title pair-prog-link" href="\/s\/demo\/p\/overview">Overview<\/a>/,
+  );
+  assert.match(
+    validProgressHtml,
+    /<a class="pair-prog-title pair-prog-link" href="https:\/\/example\.com\/docs">External docs<\/a>/,
+  );
+  assert.match(
+    validProgressHtml,
+    /<span class="pair-prog-title">Queued page<\/span>/,
+  );
+
+  const guardedProgressHtml = renderRoundProgressCard({
+    roundNumber: 3,
+    startedAt: "not-a-valid-date",
+    nowMs,
+    items: [
+      {
+        id: "xss",
+        title: "Unsafe JS link",
+        state: "done",
+        href: "javascript:alert(1)",
+      },
+      {
+        id: "proto-rel",
+        title: "Protocol relative",
+        state: "now",
+        href: "//evil.example/payload",
+      },
+    ],
+  });
+  assert.equal(guardedProgressHtml.includes("NaN"), false);
+  assert.equal(guardedProgressHtml.includes("pair-round-elapsed"), false);
+  assert.equal(guardedProgressHtml.includes("javascript:"), false);
+  assert.equal(guardedProgressHtml.includes("<a "), false);
+  assert.match(
+    guardedProgressHtml,
+    /<span class="pair-prog-title">Unsafe JS link<\/span>/,
+  );
+  assert.match(
+    guardedProgressHtml,
+    /<span class="pair-prog-title">Protocol relative<\/span>/,
+  );
 });

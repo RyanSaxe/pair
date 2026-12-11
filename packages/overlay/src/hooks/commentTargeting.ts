@@ -63,9 +63,12 @@ const TEXT_INPUT_SELECTOR = [
   '[contenteditable]:not([contenteditable="false"])',
 ].join(", ");
 
+export const ELEMENT_HIGHLIGHT_OUTSET = 6;
+
 const BLOCK_HOVER_SELECTOR = [
   "[data-diagram]",
   "[data-code-file]",
+  "[data-card]",
   ".pk-callout",
   ".pk-card",
   ".pk-metric",
@@ -73,6 +76,7 @@ const BLOCK_HOVER_SELECTOR = [
   ".pk-checklist",
   ".pk-fold",
   ".card",
+  "article",
   "figure",
   "table",
   "pre",
@@ -125,9 +129,11 @@ const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
 export function isPageShellElement(el: Element): boolean {
   if (el === document.body || el === document.documentElement) return true;
   if (el.matches(PAGE_SHELL_SELECTOR)) return true;
-  if (el.matches(BLOCK_HOVER_SELECTOR)) return false;
   if (el.querySelector("main, .pk-page, [data-pair-canvas]") !== null) {
     return true;
+  }
+  if (el.matches(BLOCK_HOVER_SELECTOR) || hasVisibleCardChrome(el)) {
+    return false;
   }
   const r = el.getBoundingClientRect();
   return (
@@ -162,18 +168,28 @@ function isNonTransparent(color: string): boolean {
   return !/^rgba\(\s*0\s*,\s*0\s*,\s*0\s*,\s*0(?:\.0+)?\s*\)$/.test(normalized);
 }
 
-function hasVisibleCardChrome(el: Element): boolean {
-  const style = window.getComputedStyle(el);
-  if (style.display === "inline") return false;
+function hasCardBorder(style: CSSStyleDeclaration): boolean {
   const hasBorder =
     Number.parseFloat(style.borderTopWidth) > 0 ||
     Number.parseFloat(style.borderLeftWidth) > 0;
-  const hasRadius = Number.parseFloat(style.borderTopLeftRadius) > 0;
-  const hasShadow = style.boxShadow !== "none" && style.boxShadow.length > 0;
+  if (!hasBorder) return false;
   return (
-    (hasBorder && (hasRadius || isNonTransparent(style.backgroundColor))) ||
-    hasShadow
+    Number.parseFloat(style.borderTopLeftRadius) > 0 ||
+    isNonTransparent(style.backgroundColor)
   );
+}
+
+function hasVisibleCardChrome(el: Element): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
+    return false;
+  }
+  const style = window.getComputedStyle(el);
+  if (style.display === "inline") return false;
+  const hasShadow = style.boxShadow !== "none" && style.boxShadow.length > 0;
+  return hasCardBorder(style) || hasShadow;
 }
 
 function isSelfContainedVisualBlock(
@@ -229,7 +245,7 @@ function visualTitleForElement(el: Element): string | null {
     el.querySelector("svg") !== null;
   if (!isVisual) return null;
   return queryTrimmed(
-    el.closest(".pk-card, .card, section, article"),
+    el.closest(".pk-card, .card, [data-card], section, article"),
     "h1, h2, h3, h4",
   );
 }
@@ -283,6 +299,7 @@ function hasDirectTextContent(el: Element): boolean {
 
 function isWhitespaceOnlyContainer(hit: Element, container: Element): boolean {
   if (isPageShellElement(container)) return true;
+  if (hasVisibleCardChrome(container)) return false;
   if (hit !== container || hasDirectTextContent(container)) return false;
   return container.querySelectorAll(BLOCK_HOVER_SELECTOR).length >= 2;
 }

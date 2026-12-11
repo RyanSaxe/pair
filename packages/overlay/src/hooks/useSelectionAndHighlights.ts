@@ -120,6 +120,15 @@ function readCurrentSelection(
   };
 }
 
+function didTouchScroll(
+  start: { pointerType: string; scrollY: number } | null,
+): boolean {
+  return (
+    start?.pointerType === "touch" &&
+    Math.abs(window.scrollY - start.scrollY) >= 4
+  );
+}
+
 function isStationaryOutsideDismiss(
   start: {
     x: number;
@@ -312,9 +321,18 @@ export function useSelectionAndHighlights(options: {
     };
 
     const onPointerDown = (event: PointerEvent): void => {
-      if (stateRef.current.disabled) return;
       if (
-        event.composedPath().includes(hostElement) ||
+        stateRef.current.disabled &&
+        !stateRef.current.dismissOutsideEnabled
+      ) {
+        return;
+      }
+      if (event.composedPath().includes(hostElement)) {
+        downRef.current = null;
+        return;
+      }
+      if (
+        !stateRef.current.dismissOutsideEnabled &&
         isTargetIgnored(event.target)
       ) {
         downRef.current = null;
@@ -329,6 +347,10 @@ export function useSelectionAndHighlights(options: {
       };
     };
 
+    const onPointerCancel = (): void => {
+      downRef.current = null;
+    };
+
     const onTouchScroll = (): void => {
       if (!isCoarsePointer()) return;
       if (!hasNonEmptySelection()) {
@@ -340,51 +362,55 @@ export function useSelectionAndHighlights(options: {
       }
     };
 
-    const onPointerUp = (event: PointerEvent): void => {
-      if (stateRef.current.disabled) return;
-      if (
-        event.composedPath().includes(hostElement) ||
-        isTargetIgnored(event.target)
-      ) {
-        return;
-      }
-      const start = downRef.current;
-      downRef.current = null;
-      const scrolledTouch =
-        start?.pointerType === "touch" &&
-        Math.abs(window.scrollY - start.scrollY) >= 4;
-      if (scrolledTouch) {
-        if (!hasNonEmptySelection()) clearPendingSelection();
-        return;
-      }
-      const cx = event.clientX;
-      const cy = event.clientY;
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      // Defer 1 tick so clicking inside an existing selection collapses it first
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        if (stateRef.current.disabled) return;
-        const draft = syncSelectionNow();
-        if (draft) return;
+    const handlePointerUpDeferred = (info: {
+      start: typeof downRef.current;
+      cx: number;
+      cy: number;
+      ignored: boolean;
+    }): void => {
+      if (!stateRef.current.disabled && !info.ignored) {
+        if (syncSelectionNow()) return;
         if (stateRef.current.captureEnabled) {
-          const hit = hitTestPaintedRange(paintedRef.current, cx, cy);
+          const hit = hitTestPaintedRange(paintedRef.current, info.cx, info.cy);
           if (hit) {
             stateRef.current.onHitItem(hit.itemType, hit.itemId);
             return;
           }
         }
-        if (
-          stateRef.current.dismissOutsideEnabled &&
-          isStationaryOutsideDismiss(start, cx, cy)
-        ) {
-          stateRef.current.onDismissOutside();
-        }
+      }
+      if (
+        stateRef.current.dismissOutsideEnabled &&
+        isStationaryOutsideDismiss(info.start, info.cx, info.cy)
+      ) {
+        stateRef.current.onDismissOutside();
+      }
+    };
+
+    const onPointerUp = (event: PointerEvent): void => {
+      const dismissEnabled = stateRef.current.dismissOutsideEnabled;
+      if (stateRef.current.disabled && !dismissEnabled) return;
+      if (event.composedPath().includes(hostElement)) return;
+      const ignored = isTargetIgnored(event.target);
+      if (!dismissEnabled && ignored) return;
+      const start = downRef.current;
+      downRef.current = null;
+      if (didTouchScroll(start)) {
+        if (!hasNonEmptySelection()) clearPendingSelection();
+        return;
+      }
+      const info = { start, cx: event.clientX, cy: event.clientY, ignored };
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      // Defer 1 tick so clicking inside an existing selection collapses it first
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        handlePointerUpDeferred(info);
       }, 0);
     };
 
     document.addEventListener("selectionchange", onSelectionChange);
     document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("pointerup", onPointerUp);
+    document.addEventListener("pointerup", onPointerUp, true);
+    document.addEventListener("pointercancel", onPointerCancel, true);
     window.addEventListener("scroll", onTouchScroll, { passive: true });
     return (): void => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
@@ -393,7 +419,8 @@ export function useSelectionAndHighlights(options: {
       }
       document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("pointerup", onPointerUp);
+      document.removeEventListener("pointerup", onPointerUp, true);
+      document.removeEventListener("pointercancel", onPointerCancel, true);
       window.removeEventListener("scroll", onTouchScroll);
     };
   }, [hostElement]);

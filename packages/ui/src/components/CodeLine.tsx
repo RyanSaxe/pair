@@ -122,7 +122,8 @@ export function CodeLineRow(props: CodeLineRowProps): ReactElement {
           type="button"
           className="pk-code-add-btn"
           data-pair-ignore="true"
-          aria-label={`Annotate ${label}`}
+          tabIndex={-1}
+          aria-hidden="true"
           title={`Add note on ${label}`}
           onClick={() => annotateElement(selector, label)}
         >
@@ -142,9 +143,20 @@ export function CodeLineRow(props: CodeLineRowProps): ReactElement {
           </svg>
         </button>
       )}
-      <span className="pk-code-ln" data-pair-ignore="true">
-        {ln ?? ""}
-      </span>
+      {ln === undefined ? (
+        <span className="pk-code-ln" data-pair-ignore="true" />
+      ) : (
+        <button
+          type="button"
+          className="pk-code-ln"
+          data-pair-ignore="true"
+          aria-label={`Annotate ${label}`}
+          title={`Add note on ${label}`}
+          onClick={() => annotateElement(selector, label)}
+        >
+          {ln}
+        </button>
+      )}
       <span className="pk-code-sign" data-pair-ignore="true" aria-hidden="true">
         {signGlyph(props.kind)}
       </span>

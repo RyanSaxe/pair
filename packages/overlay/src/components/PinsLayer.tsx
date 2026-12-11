@@ -15,6 +15,7 @@ import type {
 } from "@pair/protocol/overlay-types";
 import { getDeferredPinOffset } from "../actions.ts";
 import { resolveAnchorGeometry } from "../anchors.ts";
+import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
 import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
@@ -50,32 +51,34 @@ export interface PinsLayerProps {
   ) => void;
 }
 
-interface ActiveTextTarget {
+interface ActiveTarget {
   id: string;
   mode: "note" | "ask";
-  anchor: Extract<Anchor, { kind: "text" }>;
+  anchor: Exclude<Anchor, { kind: "page" }>;
 }
 
 function matchesRoute(anchor: Anchor, currentRoute?: string): boolean {
   return currentRoute === undefined || anchorMatchesRoute(anchor, currentRoute);
 }
 
-function findActiveTextTarget(
+function findActiveTarget(
   notes: Note[],
   threads: Thread[],
   opts: { activeId: string | null; currentRoute?: string },
-): ActiveTextTarget | null {
+): ActiveTarget | null {
   if (!opts.activeId) return null;
   const note = notes.find((item) => item.id === opts.activeId);
   if (
-    note?.anchor.kind === "text" &&
+    note &&
+    note.anchor.kind !== "page" &&
     matchesRoute(note.anchor, opts.currentRoute)
   ) {
     return { id: note.id, mode: "note", anchor: note.anchor };
   }
   const thread = threads.find((item) => item.id === opts.activeId);
   if (
-    thread?.anchor.kind === "text" &&
+    thread &&
+    thread.anchor.kind !== "page" &&
     matchesRoute(thread.anchor, opts.currentRoute)
   ) {
     return { id: thread.id, mode: "ask", anchor: thread.anchor };
@@ -239,27 +242,29 @@ function computePinCoords(
   return clampPinCoords(base, offset, viewport);
 }
 
-function ActiveTextTargetBoxes(props: {
-  target: ActiveTextTarget | null;
+function ActiveTargetBoxes(props: {
+  target: ActiveTarget | null;
   scrollX: number;
   scrollY: number;
 }): ReactElement | null {
   if (!props.target) return null;
   const lineRects = resolveAnchorLineRects(props.target.anchor);
   if (lineRects.length === 0) return null;
+  const anchorKind = props.target.anchor.kind;
+  const outset = anchorKind === "element" ? ELEMENT_HIGHLIGHT_OUTSET : 0;
   return (
     <>
       {lineRects.map((rect) => (
         <div
           key={`${props.target?.id}:${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
           className="target-box"
-          data-kind="text"
+          data-kind={anchorKind}
           data-mode={props.target?.mode}
           style={{
-            left: `${rect.left + props.scrollX}px`,
-            top: `${rect.top + props.scrollY}px`,
-            width: `${rect.width}px`,
-            height: `${rect.height}px`,
+            left: `${rect.left + props.scrollX - outset}px`,
+            top: `${rect.top + props.scrollY - outset}px`,
+            width: `${rect.width + outset * 2}px`,
+            height: `${rect.height + outset * 2}px`,
           }}
         />
       ))}
@@ -329,13 +334,16 @@ function partitionPositionedPins(
 
 export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   const items = collectPinItems(props.notes, props.threads, props.currentRoute);
-  const activeText = findActiveTextTarget(props.notes, props.threads, {
+  const activeTarget = findActiveTarget(props.notes, props.threads, {
     activeId: props.activeId,
     currentRoute: props.currentRoute,
   });
-  useViewportTick(!props.hidden && (items.length > 0 || activeText !== null), {
-    trackPageScroll: false,
-  });
+  useViewportTick(
+    !props.hidden && (items.length > 0 || activeTarget !== null),
+    {
+      trackPageScroll: false,
+    },
+  );
   useStickyPinSync(
     !props.hidden && items.length > 0,
     props.notes,
@@ -357,7 +365,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     moved: boolean;
   } | null>(null);
 
-  if (props.hidden || (items.length === 0 && !activeText)) return null;
+  if (props.hidden || (items.length === 0 && !activeTarget)) return null;
 
   const onPointerDown = (
     event: PointerEvent<HTMLButtonElement>,
@@ -435,8 +443,8 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   return (
     <>
       <div className="pins-layer">
-        <ActiveTextTargetBoxes
-          target={activeText}
+        <ActiveTargetBoxes
+          target={activeTarget}
           scrollX={viewport.scrollX}
           scrollY={viewport.scrollY}
         />

@@ -217,6 +217,14 @@ void test("decoupled pair-workflow cards render empty Agreed cleanly and read-on
     ],
   });
   assert.match(populatedAgreed, /class="pk-stack"/);
+  assert.match(
+    populatedAgreed,
+    /class="pk-card pair-card pair-task-card" data-card="1"/,
+  );
+  assert.match(
+    populatedAgreed,
+    /class="pk-card pair-card pair-agreed-list" data-card="1"/,
+  );
   assert.match(populatedAgreed, /<span class="pk-sig">New<\/span>/);
   assert.match(populatedAgreed, /<span class="pk-sig">Updated<\/span>/);
 
@@ -247,10 +255,17 @@ void test("decoupled pair-workflow cards render empty Agreed cleanly and read-on
     planItFirst: true,
   });
   assert.doesNotMatch(propOpen, /<input\b/i);
-  assert.match(propOpen, /Start here/);
-  assert.match(propOpen, /Sub-session/);
-  assert.match(propOpen, /New agent/);
-  assert.match(propOpen, /Decline/);
+  assert.match(propOpen, /class="pair-prop-foot"/);
+  assert.match(propOpen, /class="pair-prop-split"/);
+  assert.match(
+    propOpen,
+    /pair-prop-split-main" data-proposal-action="here">Start here/,
+  );
+  assert.match(propOpen, /data-proposal-menu-toggle="1"/);
+  assert.match(propOpen, /class="pair-pop pair-prop-menu" role="menu" hidden/);
+  assert.match(propOpen, /data-proposal-action="sub"[\s\S]*Sub-session/);
+  assert.match(propOpen, /data-proposal-action="agent"[\s\S]*New agent/);
+  assert.match(propOpen, /data-proposal-action="decline">Decline/);
   assert.match(propOpen, /role="switch"[^>]*aria-checked="true"/);
 
   const progressHtml = renderLiveProgressCard({

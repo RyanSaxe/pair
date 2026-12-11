@@ -36,6 +36,7 @@ import {
   type PopoverTarget,
 } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
+import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
@@ -518,6 +519,7 @@ function NewTargetBoxes(props: {
     return null;
   }
   const anchorKind = props.target.anchor.kind;
+  const outset = anchorKind === "element" ? ELEMENT_HIGHLIGHT_OUTSET : 0;
   const lineRects = resolveTargetLineRects(props.target);
   return (
     <>
@@ -528,10 +530,10 @@ function NewTargetBoxes(props: {
           data-kind={anchorKind}
           data-mode={props.mode}
           style={{
-            left: `${rect.left + window.scrollX}px`,
-            top: `${rect.top + window.scrollY}px`,
-            width: `${rect.width}px`,
-            height: `${rect.height}px`,
+            left: `${rect.left + window.scrollX - outset}px`,
+            top: `${rect.top + window.scrollY - outset}px`,
+            width: `${rect.width + outset * 2}px`,
+            height: `${rect.height + outset * 2}px`,
           }}
         />
       ))}

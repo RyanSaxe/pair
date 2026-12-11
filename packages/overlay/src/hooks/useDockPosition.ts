@@ -170,6 +170,29 @@ export function useSafeInsets(): SafeInsets {
 
 export interface PlaceCoordOptions extends SafeInsets {
   railY?: number | null;
+  folded?: boolean;
+  compact?: boolean;
+  expandedRailHeight?: number;
+}
+
+function resolveSideRailY(
+  place: DockPlace,
+  bounds: { sizeH: number; ty: number; by: number; vh: number },
+  safe: PlaceCoordOptions,
+): number {
+  if (typeof safe.railY === "number" && Number.isFinite(safe.railY)) {
+    return Math.max(bounds.ty, Math.min(bounds.by, Math.round(safe.railY)));
+  }
+  const isSideRail = place === "ml" || place === "mr";
+  const anchorH =
+    isSideRail && safe.folded
+      ? (safe.expandedRailHeight ??
+        estimateDockSize(place, false, safe.compact ?? false).h)
+      : bounds.sizeH;
+  return Math.max(
+    bounds.ty,
+    Math.min(bounds.by, Math.round((bounds.vh - anchorH) / 2)),
+  );
 }
 
 export function computePlaceCoord(
@@ -185,11 +208,7 @@ export function computePlaceCoord(
   const rx = Math.max(lx, vw - size.w - edge - safe.right);
   const by = Math.max(ty, vh - size.h - edge - safe.bottom);
   const cx = Math.max(lx, Math.min(rx, Math.round((vw - size.w) / 2)));
-  const cy = Math.max(ty, Math.min(by, Math.round((vh - size.h) / 2)));
-  const sideY =
-    typeof safe.railY === "number" && Number.isFinite(safe.railY)
-      ? Math.max(ty, Math.min(by, Math.round(safe.railY)))
-      : cy;
+  const sideY = resolveSideRailY(place, { sizeH: size.h, ty, by, vh }, safe);
   const coords: Record<DockPlace, DockCoord> = {
     tl: { x: lx, y: ty },
     tc: { x: cx, y: ty },

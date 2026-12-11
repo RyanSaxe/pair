@@ -26,7 +26,7 @@ import {
 
 export type { BoxRect };
 
-const HOVER_SETTLE_MS = 25;
+const HOVER_DWELL_MS = 95;
 const STYLE_ELEMENT_ID = "__pair_comment_mode_style__";
 
 function ensureCommentStyleElement(): () => void {
@@ -41,6 +41,13 @@ function ensureCommentStyleElement(): () => void {
   return (): void => {
     if (created) styleEl.remove();
   };
+}
+
+function clearTimerRef(ref: { current: number | null }): void {
+  if (ref.current !== null) {
+    window.clearTimeout(ref.current);
+    ref.current = null;
+  }
 }
 
 function setRootFlag(name: string, active: boolean): void {
@@ -152,6 +159,18 @@ function buildElementAnchor(target: Element): {
   };
 }
 
+function useHoverRectState(
+  canHover: boolean,
+): [BoxRect | null, (next: BoxRect | null) => void] {
+  const [hoverRect, setHoverRect] = useState<BoxRect | null>(null);
+  const [prevCanHover, setPrevCanHover] = useState(canHover);
+  if (prevCanHover !== canHover) {
+    setPrevCanHover(canHover);
+    if (hoverRect !== null) setHoverRect(null);
+  }
+  return [canHover ? hoverRect : null, setHoverRect];
+}
+
 export function useCommentMode(options: {
   enabled: boolean;
   captureMode: boolean;
@@ -184,7 +203,7 @@ export function useCommentMode(options: {
     onExitCapture,
   } = options;
   const active = enabled || captureMode || allowShiftCapture;
-  const [hoverRect, setHoverRect] = useState<BoxRect | null>(null);
+  const [hoverRect, setHoverRect] = useHoverRectState(enabled && !captureMode);
   const [dragRect, setDragRect] = useState<BoxRect | null>(null);
   const pendingTargetRef = useRef<Element | null>(null);
   const cursorTargetRef = useRef<Element | null>(null);
@@ -225,6 +244,10 @@ export function useCommentMode(options: {
     setRootFlag("data-pair-capture-mode", captureMode);
     if (!enabled || captureMode) {
       setRootFlag("data-pair-comment-alt", false);
+      clearTimerRef(hoverTimerRef);
+      pendingTargetRef.current = null;
+      cursorTargetRef.current?.removeAttribute("data-pair-comment-target");
+      cursorTargetRef.current = null;
     }
   }, [
     enabled,
@@ -246,14 +269,8 @@ export function useCommentMode(options: {
       lastPointerRef.current = null;
       dragStartRef.current = null;
       suppressClickUntilRef.current = 0;
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
-      if (tapTimerRef.current !== null) {
-        window.clearTimeout(tapTimerRef.current);
-        tapTimerRef.current = null;
-      }
+      clearTimerRef(hoverTimerRef);
+      clearTimerRef(tapTimerRef);
       setRootFlag("data-pair-comment-mode", false);
       setRootFlag("data-pair-capture-mode", false);
       setRootFlag("data-pair-comment-alt", false);
@@ -273,10 +290,7 @@ export function useCommentMode(options: {
     };
 
     const clearHover = (): void => {
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
+      clearTimerRef(hoverTimerRef);
       pendingTargetRef.current = null;
       setCursorTarget(null);
       setHoverRect(null);
@@ -285,15 +299,19 @@ export function useCommentMode(options: {
     const scheduleHoverRect = (target: Element): void => {
       setCursorTarget(target);
       if (pendingTargetRef.current === target) return;
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
+      clearTimerRef(hoverTimerRef);
       pendingTargetRef.current = target;
       setHoverRect(null);
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
-        if (pendingTargetRef.current !== target || !target.isConnected) return;
+        if (
+          !flagsRef.current.enabled ||
+          flagsRef.current.captureMode ||
+          pendingTargetRef.current !== target ||
+          !target.isConnected
+        ) {
+          return;
+        }
         const clipped = clipRectToAncestors(
           target,
           target.getBoundingClientRect(),
@@ -306,7 +324,7 @@ export function useCommentMode(options: {
             height: clipped.height,
           });
         }
-      }, HOVER_SETTLE_MS);
+      }, HOVER_DWELL_MS);
     };
 
     const evaluateHoverPoint = (
@@ -390,24 +408,30 @@ export function useCommentMode(options: {
       (flagsRef.current.allowShiftCapture && event.shiftKey);
 
     const onPointerDown = (event: PointerEvent): void => {
-      if (isClickGuarded() || event.button !== 0) return;
-      if (event.composedPath().includes(hostElement)) return;
-      if (tapTimerRef.current !== null) {
-        window.clearTimeout(tapTimerRef.current);
-        tapTimerRef.current = null;
+      if (isClickGuarded()) {
+        clearHover();
+        return;
       }
+      if (event.button !== 0) return;
+      if (event.composedPath().includes(hostElement)) return;
+      clearTimerRef(hoverTimerRef);
+      clearTimerRef(tapTimerRef);
       const hit = resolvePointerHit(event);
       if (shouldStartCapture(event)) {
         startRegionCapture(event, hit);
         return;
       }
-      if (!flagsRef.current.enabled || !hit) return;
       if (
+        !flagsRef.current.enabled ||
+        !hit ||
         isExcludedHostTarget(hit, hostElement, flagsRef.current.ignoreSelectors)
       ) {
+        clearHover();
         return;
       }
-      dragStartRef.current = createPointerStart(event, hit, false);
+      const nextStart = createPointerStart(event, hit, false);
+      dragStartRef.current = nextStart;
+      if (!nextStart) clearHover();
     };
 
     const finishRegionDrag = (
@@ -457,7 +481,11 @@ export function useCommentMode(options: {
     const onPointerUp = (event: PointerEvent): void => {
       const start = dragStartRef.current;
       dragStartRef.current = null;
-      if (!start || isClickGuarded()) return;
+      if (isClickGuarded()) {
+        clearHover();
+        return;
+      }
+      if (!start) return;
       const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
       if (start.allowRegionDrag) {
         finishRegionDrag(start, event, dist);
@@ -465,22 +493,33 @@ export function useCommentMode(options: {
       }
       setDragRect(null);
       if (start.labelPassThrough) {
+        clearHover();
         handleLabelPassThroughUp(start, event, dist);
         return;
       }
-      if (!isStationaryElementClick(start, event, dist)) return;
+      if (!isStationaryElementClick(start, event, dist)) {
+        clearHover();
+        return;
+      }
       suppressClickUntilRef.current = performance.now() + 250;
       const cx = event.clientX;
       const cy = event.clientY;
       tapTimerRef.current = window.setTimeout(() => {
         tapTimerRef.current = null;
-        if (!flagsRef.current.enabled || hasActiveTextSelection()) return;
-        if (callbacksRef.current.hasHighlightAt?.(cx, cy)) return;
+        if (
+          !flagsRef.current.enabled ||
+          hasActiveTextSelection() ||
+          callbacksRef.current.hasHighlightAt?.(cx, cy)
+        ) {
+          clearHover();
+          return;
+        }
         const selectors = flagsRef.current.ignoreSelectors;
         const target = start.target?.isConnected
           ? start.target
           : resolveClickTarget({ x: cx, y: cy }, hostElement, selectors);
         if (!target || isExcludedHostTarget(target, hostElement, selectors)) {
+          clearHover();
           return;
         }
         const picked = buildElementAnchor(target);
@@ -541,6 +580,7 @@ export function useCommentMode(options: {
     const onPointerCancel = (): void => {
       dragStartRef.current = null;
       setDragRect(null);
+      clearHover();
     };
 
     document.addEventListener("pointermove", onPointerMove, true);
@@ -562,14 +602,8 @@ export function useCommentMode(options: {
       detachStyle();
       setCursorTarget(null);
       lastPointerRef.current = null;
-      if (hoverTimerRef.current !== null) {
-        window.clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
-      if (tapTimerRef.current !== null) {
-        window.clearTimeout(tapTimerRef.current);
-        tapTimerRef.current = null;
-      }
+      clearTimerRef(hoverTimerRef);
+      clearTimerRef(tapTimerRef);
       setRootFlag("data-pair-comment-mode", false);
       setRootFlag("data-pair-capture-mode", false);
       setRootFlag("data-pair-comment-alt", false);
@@ -586,10 +620,10 @@ export function useCommentMode(options: {
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("scroll", clearHover, true);
     };
-  }, [active, hostElement]);
+  }, [active, hostElement, setHoverRect]);
 
   return {
-    hoverRect: enabled && !captureMode ? hoverRect : null,
+    hoverRect,
     dragRect: active ? dragRect : null,
   };
 }

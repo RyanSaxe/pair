@@ -64,8 +64,8 @@ import { StatusPill } from "./StatusPill.tsx";
 export { StatusPill };
 
 const FOLD_CLICK_GUARD_MS = 240;
-const FOLD_ANIM_MS = 240;
-const POST_FOLD_TIP_SUPPRESS_MS = 300;
+const FOLD_ANIM_MS = 280;
+const POST_FOLD_TIP_SUPPRESS_MS = 320;
 
 export interface DockProps {
   place: DockPlace;
@@ -92,6 +92,7 @@ export interface DockProps {
   onOpenSheet: () => void;
   onOpenSettings: () => void;
   onOpenSend: () => void;
+  onOpenOverflow?: () => void;
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
   onRetryWake: (
@@ -207,17 +208,106 @@ function buildDockClass(
   ].join(" ");
 }
 
-function resolvedDockSize(
-  opts: { place: DockPlace; folded: boolean; compact: boolean },
+interface SettledExpandedSizes {
+  compact: boolean;
+  bar: { w: number; h: number } | null;
+  railH: number | null;
+}
+
+function sameSize(
+  a: { w: number; h: number } | null,
+  b: { w: number; h: number },
+): boolean {
+  return a !== null && a.w === b.w && a.h === b.h;
+}
+
+function nextSettledExpandedSizes(
+  settled: SettledExpandedSizes,
+  opts: {
+    place: DockPlace;
+    folded: boolean;
+    animatingFold: boolean;
+    compact: boolean;
+  },
   measured: { w: number; h: number },
+): SettledExpandedSizes | null {
+  if (settled.compact !== opts.compact) {
+    return { compact: opts.compact, bar: null, railH: null };
+  }
+  if (opts.folded || opts.animatingFold) return null;
+  if (opts.place === "ml" || opts.place === "mr") {
+    if (measured.h < 120 || settled.railH === measured.h) return null;
+    return { ...settled, railH: measured.h };
+  }
+  if (measured.w < 120 || sameSize(settled.bar, measured)) return null;
+  return { ...settled, bar: { w: measured.w, h: measured.h } };
+}
+
+function useSettledExpandedSizes(
+  opts: {
+    place: DockPlace;
+    folded: boolean;
+    animatingFold: boolean;
+    compact: boolean;
+  },
+  measured: { w: number; h: number },
+): SettledExpandedSizes {
+  const [settled, setSettled] = useState<SettledExpandedSizes>({
+    compact: opts.compact,
+    bar: null,
+    railH: null,
+  });
+  const next = nextSettledExpandedSizes(settled, opts, measured);
+  if (next) {
+    setSettled(next);
+    return next;
+  }
+  return settled;
+}
+
+function animatingTargetSize(
+  opts: { folded: boolean; isRail: boolean; isBar: boolean },
+  fallback: { w: number; h: number },
+  settled: SettledExpandedSizes,
 ): { w: number; h: number; isBar: boolean } {
-  const { place, folded, compact } = opts;
+  if (opts.folded) return { ...fallback, isBar: opts.isBar };
+  if (opts.isRail) {
+    return {
+      w: fallback.w,
+      h: settled.railH ?? fallback.h,
+      isBar: opts.isBar,
+    };
+  }
+  return { ...(settled.bar ?? fallback), isBar: opts.isBar };
+}
+
+function isStaleMeasurement(
+  mode: { folded: boolean; isRail: boolean; isBar: boolean },
+  measured: { w: number; h: number },
+): boolean {
+  if (mode.isBar) return measured.w < 120;
+  if (mode.isRail) return measured.w > 80 || measured.h < 120;
+  return mode.folded && (measured.w > 64 || measured.h > 64);
+}
+
+function resolvedDockSize(
+  opts: {
+    place: DockPlace;
+    folded: boolean;
+    compact: boolean;
+    animatingFold: boolean;
+  },
+  measured: { w: number; h: number },
+  settled: SettledExpandedSizes,
+): { w: number; h: number; isBar: boolean } {
+  const { place, folded, compact, animatingFold } = opts;
   const fallback = estimateDockSize(place, folded, compact);
   const isRail = !folded && (place === "ml" || place === "mr");
   const isBar = !folded && !isRail;
-  if (isBar && measured.w < 120) return { ...fallback, isBar };
-  if (isRail && measured.w > 80) return { ...fallback, isBar };
-  if (folded && measured.w > 64) return { ...fallback, isBar };
+  const mode = { folded, isRail, isBar };
+  if (animatingFold || isStaleMeasurement(mode, measured)) {
+    return animatingTargetSize(mode, fallback, settled);
+  }
   return { w: measured.w, h: measured.h, isBar };
 }
 
@@ -523,7 +613,11 @@ function DockDefaultButtons(
   return (
     <>
       {!gripAtEnd && grip}
-      <div className="dock-items" aria-hidden={props.folded || undefined}>
+      <div
+        className="dock-items"
+        aria-hidden={props.folded || undefined}
+        inert={props.folded || undefined}
+      >
         <div className="dock-items-inner">
           {startAndCore.map((item) => (
             <DockIconButton key={item.id} item={item} />
@@ -579,6 +673,7 @@ function DockGhost(props: {
   compact: boolean;
   safe: SafeInsets;
   railY: number | null;
+  expandedRailHeight?: number;
   barWidth: number;
 }): ReactElement | null {
   if (!props.ghostPlace) return null;
@@ -589,6 +684,9 @@ function DockGhost(props: {
   const coord = computePlaceCoord(props.ghostPlace, size, {
     ...props.safe,
     railY: props.railY,
+    folded: props.folded,
+    compact: props.compact,
+    expandedRailHeight: props.expandedRailHeight,
   });
   return (
     <div
@@ -638,6 +736,7 @@ function resolveVisibleStatusPill(
 }
 
 function useFoldTransition(options: {
+  folded: boolean;
   onGuardPageClick?: (ms: number) => void;
   onToggleFold: () => void;
 }): {
@@ -647,42 +746,38 @@ function useFoldTransition(options: {
   handleFoldClick: (event: MouseEvent<HTMLButtonElement>) => void;
 } {
   const foldGuardUntilRef = useRef(0);
-  const foldAnimTimerRef = useRef<number | null>(null);
-  const tipGuardTimerRef = useRef<number | null>(null);
+  const [foldSeq, setFoldSeq] = useState(0);
   const [animatingFold, setAnimatingFold] = useState(false);
   const [suppressTips, setSuppressTips] = useState(false);
+  const [prevFolded, setPrevFolded] = useState(options.folded);
+  if (prevFolded !== options.folded) {
+    setPrevFolded(options.folded);
+    setFoldSeq((seq) => seq + 1);
+    setAnimatingFold(true);
+    setSuppressTips(true);
+  }
 
   useEffect(() => {
+    if (foldSeq === 0) return undefined;
+    const animId = window.setTimeout(() => {
+      setAnimatingFold(false);
+    }, FOLD_ANIM_MS);
+    const tipId = window.setTimeout(() => {
+      setSuppressTips(false);
+    }, POST_FOLD_TIP_SUPPRESS_MS);
     return (): void => {
-      if (foldAnimTimerRef.current !== null) {
-        window.clearTimeout(foldAnimTimerRef.current);
-      }
-      if (tipGuardTimerRef.current !== null) {
-        window.clearTimeout(tipGuardTimerRef.current);
-      }
+      window.clearTimeout(animId);
+      window.clearTimeout(tipId);
     };
-  }, []);
+  }, [foldSeq]);
 
   const handleFoldClick = (event: MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault();
     event.stopPropagation();
     foldGuardUntilRef.current = performance.now() + FOLD_CLICK_GUARD_MS;
+    setFoldSeq((seq) => seq + 1);
     setAnimatingFold(true);
     setSuppressTips(true);
-    if (foldAnimTimerRef.current !== null) {
-      window.clearTimeout(foldAnimTimerRef.current);
-    }
-    foldAnimTimerRef.current = window.setTimeout(() => {
-      foldAnimTimerRef.current = null;
-      setAnimatingFold(false);
-    }, FOLD_ANIM_MS);
-    if (tipGuardTimerRef.current !== null) {
-      window.clearTimeout(tipGuardTimerRef.current);
-    }
-    tipGuardTimerRef.current = window.setTimeout(() => {
-      tipGuardTimerRef.current = null;
-      setSuppressTips(false);
-    }, POST_FOLD_TIP_SUPPRESS_MS);
     options.onGuardPageClick?.(FOLD_CLICK_GUARD_MS);
     options.onToggleFold();
   };
@@ -732,13 +827,13 @@ export function Dock(props: DockProps): ReactElement {
   const isNarrow = useNarrowViewport();
   const [railY, setRailY] = useDockRailY(props.place);
 
+  const { chooseSelection, effectivePlace, effectiveFolded } =
+    resolveDockPresentation(props);
   const fold = useFoldTransition({
+    folded: effectiveFolded,
     onGuardPageClick: props.onGuardPageClick,
     onToggleFold: props.onToggleFold,
   });
-
-  const { chooseSelection, effectivePlace, effectiveFolded } =
-    resolveDockPresentation(props);
   const allIconItems = buildDockIconItems(props);
   const { visible: visibleIconItems, overflow: overflowItems } =
     partitionByPriority(allIconItems, isNarrow, MAX_MOBILE_DOCK_ICONS);
@@ -746,12 +841,34 @@ export function Dock(props: DockProps): ReactElement {
     dockRef,
     estimateDockSize(effectivePlace, effectiveFolded, compact),
   );
-  const { w, h, isBar } = resolvedDockSize(
-    { place: effectivePlace, folded: effectiveFolded, compact },
+  const settled = useSettledExpandedSizes(
+    {
+      place: effectivePlace,
+      folded: effectiveFolded,
+      animatingFold: fold.animatingFold,
+      compact,
+    },
     measured,
   );
+  const { w, h, isBar } = resolvedDockSize(
+    {
+      place: effectivePlace,
+      folded: effectiveFolded,
+      compact,
+      animatingFold: fold.animatingFold,
+    },
+    measured,
+    settled,
+  );
   const size = { w, h };
-  const coord = computePlaceCoord(effectivePlace, size, { ...safe, railY });
+  const expandedRailHeight = settled.railH ?? undefined;
+  const coord = computePlaceCoord(effectivePlace, size, {
+    ...safe,
+    railY,
+    folded: effectiveFolded,
+    compact,
+    expandedRailHeight,
+  });
   const drag = useDockDrag({
     dockRef,
     place: effectivePlace,
@@ -789,6 +906,7 @@ export function Dock(props: DockProps): ReactElement {
         compact={compact}
         safe={safe}
         railY={railY}
+        expandedRailHeight={expandedRailHeight}
         barWidth={isBar ? size.w : defaultBarW}
       />
       {pill && !showOverflowMenu && (
@@ -849,7 +967,10 @@ export function Dock(props: DockProps): ReactElement {
             hasOverflow={overflowItems.length > 0}
             overflowOpen={showOverflowMenu}
             overflowTriggerRef={overflowTriggerRef}
-            onToggleOverflow={overflow.toggle}
+            onToggleOverflow={() => {
+              if (!overflow.open) props.onOpenOverflow?.();
+              overflow.toggle();
+            }}
             onFoldClick={fold.handleFoldClick}
           />
         )}

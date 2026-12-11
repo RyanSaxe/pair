@@ -296,15 +296,12 @@
   transition: opacity 0.12s;
 }
 
-.pk-code-line:hover .pk-code-add-btn,
-.pk-code-add-btn:focus-visible {
+.pk-code-line:hover .pk-code-add-btn {
   pointer-events: auto;
 }
 
 .pk-code-line:hover .pk-code-add-btn::before,
-.pk-code-line:hover .pk-code-add-btn svg,
-.pk-code-add-btn:focus-visible::before,
-.pk-code-add-btn:focus-visible svg {
+.pk-code-line:hover .pk-code-add-btn svg {
   opacity: 1;
 }
 
@@ -315,16 +312,41 @@
   align-self: stretch;
   width: var(--pk-gutter-ln);
   height: 100%;
+  border: 0;
+  padding: 0 10px 0 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   user-select: none;
   text-align: right;
-  padding-right: 10px;
+  font: inherit;
   color: var(--pk-code-gutter);
   background-color: var(--pk-code-bg);
   font-variant-numeric: tabular-nums;
   font-size: 11.5px;
+}
+
+button.pk-code-ln {
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color 0.12s;
+}
+
+button.pk-code-ln:active {
+  color: var(--pk-accent);
+}
+
+button.pk-code-ln:focus-visible {
+  outline: 2px solid var(--pk-accent);
+  outline-offset: -2px;
+  border-radius: 3px;
+  color: var(--pk-fg);
+}
+
+@media (hover: hover) {
+  button.pk-code-ln:hover {
+    color: var(--pk-fg);
+  }
 }
 
 .pk-code-line[data-diff="add"] > :first-child,
@@ -346,25 +368,15 @@
 }
 
 @media (hover: none), (pointer: coarse) {
-  .pk-code-add-btn {
-    pointer-events: auto;
-  }
-
-  .pk-code-add-btn::before,
-  .pk-code-add-btn svg {
-    opacity: 0.65;
-  }
-}
-
-@media (pointer: coarse) {
   .pk-code {
-    --pk-gutter-add: 32px;
-    --pk-gutter-ln: 36px;
+    --pk-gutter-add: 0px;
+    --pk-gutter-ln: 40px;
   }
 
-  .pk-code-add-btn::before {
-    width: 22px;
-    height: 19px;
+  .pk-code-add-btn {
+    visibility: hidden;
+    pointer-events: none;
+    overflow: hidden;
   }
 }
 

@@ -7,6 +7,8 @@ import type {
   PairWorkStepStatus,
 } from "../session-types.ts";
 
+export { PAIR_CARDS_CSS } from "./pair-cards-styles.ts";
+
 export interface AgreedCardInput {
   readonly task?: PairAgreedTask;
   readonly items: readonly PairAgreedItem[];
@@ -46,11 +48,14 @@ export interface RoundProgressItem {
   readonly id: string;
   readonly title: string;
   readonly state: "done" | "now" | "queued";
+  readonly href?: string;
   readonly note?: string;
+  readonly startedAt?: string;
   readonly updatedAt?: string;
 }
 
 export interface RoundProgressCardInput {
+  readonly roundNumber?: number;
   readonly title?: string;
   readonly startedAt?: string;
   readonly items: readonly RoundProgressItem[];
@@ -117,18 +122,14 @@ export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
   return `${days}d ago`;
 }
 
-function renderClockIcon(): string {
-  return '<span class="pair-step-ic clock" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>';
-}
-
 function renderRoundStateIcon(state: RoundProgressItem["state"]): string {
   if (state === "done") {
-    return '<span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+    return '<span class="pair-prog-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
   }
   if (state === "now") {
     return '<span class="pk-pulse" aria-hidden="true"></span>';
   }
-  return renderClockIcon();
+  return '<span class="pair-prog-ic queued" aria-hidden="true"></span>';
 }
 
 function renderStepDot(status: PairWorkStepStatus): string {
@@ -158,7 +159,7 @@ function renderTaskCard(task: PairAgreedTask): string {
   const summary = task.summary
     ? `<p class="pair-task-summary">${escapeHtml(task.summary)}</p>`
     : "";
-  return `<section class="pair-card pair-task-card">
+  return `<section class="pk-card pair-card pair-task-card" data-card="1">
   <div class="pair-card-eyebrow">${eyebrow}</div>
   <h2 class="pair-card-title">${title}</h2>
   ${summary}
@@ -203,7 +204,7 @@ export function renderAgreedCard(input: AgreedCardInput): string {
   if (hasItems) {
     const rows = input.items.map(renderAgreedItemRow).join("\n");
     blocks.push(
-      `<section class="pair-card pair-agreed-list"><ul class="pair-agreed-rows">${rows}</ul></section>`,
+      `<section class="pk-card pair-card pair-agreed-list" data-card="1"><ul class="pair-agreed-rows">${rows}</ul></section>`,
     );
   } else {
     blocks.push('<p class="pair-empty-state">No alignments recorded yet.</p>');
@@ -246,25 +247,56 @@ function isProposalActive(state: PairProposalState): boolean {
   return state === "here" || state === "sub" || state === "agent";
 }
 
+const CHEVRON_DOWN_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+const PROPOSAL_MENU_OPTIONS = [
+  {
+    action: "sub",
+    recommend: "sub-session",
+    title: "Sub-session",
+    description: "Child agent builds it here.",
+  },
+  {
+    action: "agent",
+    recommend: "new-agent",
+    title: "New agent",
+    description: "Copy a handoff for a fresh agent.",
+  },
+] as const;
+
 function renderPlanSwitch(planItFirst: boolean): string {
   const checked = String(planItFirst);
-  return `<div class="pair-plan-toggle-row">
-  <button type="button" class="pair-switch" role="switch" aria-checked="${checked}" data-proposal-plan-first="${checked}">
-    <span class="pair-switch-track" aria-hidden="true"><span class="pair-switch-thumb"></span></span>
-    <span class="pair-switch-label">Plan it first</span>
-  </button>
-</div>`;
+  return `<button type="button" class="pair-switch" role="switch" aria-checked="${checked}" data-proposal-plan-first="${checked}">
+  <span class="pair-switch-track" aria-hidden="true"><span class="pair-switch-thumb"></span></span>
+  <span class="pair-switch-label">Plan it first</span>
+</button>`;
 }
 
-function renderProposalActionButtons(recommend: PairProposalRecommend): string {
-  const hereCls = recommend === "here" ? "pk-btn primary" : "pk-btn";
-  const subCls = recommend === "sub-session" ? "pk-btn primary" : "pk-btn";
-  const agentCls = recommend === "new-agent" ? "pk-btn primary" : "pk-btn";
-  return `<div class="pair-prop-acts">
-  <button type="button" class="${hereCls}" data-proposal-action="here">Start here</button>
-  <button type="button" class="${subCls}" data-proposal-action="sub">Sub-session</button>
-  <button type="button" class="${agentCls}" data-proposal-action="agent">New agent</button>
+function renderProposalFooter(options: {
+  readonly showPlanItFirst: boolean;
+  readonly planItFirst: boolean;
+  readonly recommend: PairProposalRecommend;
+}): string {
+  const planSwitch = options.showPlanItFirst
+    ? renderPlanSwitch(options.planItFirst)
+    : "";
+  const menuItems = PROPOSAL_MENU_OPTIONS.map((item) => {
+    const recBadge =
+      options.recommend === item.recommend
+        ? ' <span class="pk-sig">Recommended</span>'
+        : "";
+    return `<button type="button" class="pair-pop-row" role="menuitem" data-proposal-action="${item.action}"><span class="pair-grow"><span class="pair-t">${item.title}${recBadge}</span><span class="pair-s">${item.description}</span></span></button>`;
+  }).join("");
+  return `<div class="pair-prop-foot">
+  ${planSwitch}
+  <span class="pair-prop-grow" aria-hidden="true"></span>
   <button type="button" class="pk-btn pair-btn-quiet" data-proposal-action="decline">Decline</button>
+  <div class="pair-prop-split">
+    <button type="button" class="pk-btn primary pair-prop-split-main" data-proposal-action="here">Start here</button>
+    <button type="button" class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="More ways to start">${CHEVRON_DOWN_SVG}</button>
+    <div class="pair-pop pair-prop-menu" role="menu" hidden>${menuItems}</div>
+  </div>
 </div>`;
 }
 
@@ -296,19 +328,18 @@ export function renderProposalCard(input: ProposalCardInput): string {
   </div>
 </section>`;
   }
-  const planSwitch =
-    input.showPlanItFirst === false
-      ? ""
-      : renderPlanSwitch(input.planItFirst === true);
-  const actions = renderProposalActionButtons(input.recommend ?? "here");
+  const footer = renderProposalFooter({
+    showPlanItFirst: input.showPlanItFirst !== false,
+    planItFirst: input.planItFirst === true,
+    recommend: input.recommend ?? "here",
+  });
   return `<section class="pair-card pair-proposal-card" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open">
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
   </div>
   ${subtitle}
   ${stepList}
-  ${planSwitch}
-  ${actions}
+  ${footer}
 </section>`;
 }
 
@@ -347,11 +378,21 @@ function renderRoundProgressMeta(
   if (item.state === "queued") {
     return '<span class="pair-prog-meta">Queued</span>';
   }
-  if (item.updatedAt) {
-    const age = formatRelativeAge(item.updatedAt, nowMs);
-    return `<time class="pair-prog-meta" data-rel-at="${escapeHtml(item.updatedAt)}">${escapeHtml(age)}</time>`;
+  const activeStart = item.startedAt ?? item.updatedAt;
+  if (activeStart) {
+    const startMs = Date.parse(activeStart);
+    const label = Number.isNaN(startMs)
+      ? "Building"
+      : formatDurationMs(Math.max(0, nowMs - startMs));
+    return `<time class="pair-prog-meta" data-started-at="${escapeHtml(activeStart)}">${escapeHtml(label)}</time>`;
   }
   return '<span class="pair-prog-meta">Building</span>';
+}
+
+function isSafeHref(href: string): boolean {
+  const trimmed = href.trim();
+  if (trimmed.startsWith("//")) return false;
+  return trimmed.startsWith("/") || /^https?:\/\//i.test(trimmed);
 }
 
 function renderRoundProgressRow(
@@ -359,39 +400,37 @@ function renderRoundProgressRow(
   nowMs: number,
 ): string {
   const icon = renderRoundStateIcon(item.state);
-  const title = `<span class="pair-prog-title">${escapeHtml(item.title)}</span>`;
+  const safeHref = item.href && isSafeHref(item.href) ? item.href.trim() : null;
+  const titleEl =
+    safeHref && item.state !== "queued"
+      ? `<a class="pair-prog-title pair-prog-link" href="${escapeHtml(safeHref)}">${escapeHtml(item.title)}</a>`
+      : `<span class="pair-prog-title">${escapeHtml(item.title)}</span>`;
   const meta = renderRoundProgressMeta(item, nowMs);
-  const note = item.note?.trim();
-  if (!note) {
-    return `<li class="pair-prog-li" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
-  <div class="pair-prog-row">${icon}${title}${meta}</div>
-</li>`;
-  }
-  const noteAge = item.updatedAt
-    ? ` <time class="pair-prog-note-age" data-rel-at="${escapeHtml(item.updatedAt)}">${escapeHtml(formatRelativeAge(item.updatedAt, nowMs))}</time>`
+  const note = item.state === "now" ? item.note?.trim() : "";
+  const noteEl = note
+    ? `<p class="pair-prog-note">${escapeHtml(note)}</p>`
     : "";
-  return `<li class="pair-prog-li" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
-  <details class="pair-prog-item">
-    <summary class="pair-prog-row pair-prog-expandable">${icon}${title}${meta}</summary>
-    <div class="pair-prog-note">${escapeHtml(note)}${noteAge}</div>
-  </details>
+  return `<li class="pair-prog-row" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
+  ${icon}${titleEl}${meta}${noteEl}
 </li>`;
+}
+
+function resolveRoundProgressTitle(input: RoundProgressCardInput): string {
+  if (input.title) return input.title;
+  if (input.roundNumber !== undefined) {
+    return `Building Round ${input.roundNumber}`;
+  }
+  return "Building round";
 }
 
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   const nowMs = input.nowMs ?? Date.now();
-  const title = input.title ?? "Pages in progress";
-  const doneCount = input.items.filter((item) => item.state === "done").length;
-  const totalCount = input.items.length;
-  const elapsedMs = input.startedAt
-    ? Math.max(0, nowMs - Date.parse(input.startedAt))
-    : 0;
-  const elapsedTag = input.startedAt
-    ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(elapsedMs))}</time>`
-    : "";
-  const segments = input.items
-    .map((item) => `<i class="${item.state}"></i>`)
-    .join("");
+  const title = resolveRoundProgressTitle(input);
+  const startedMs = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
+  const elapsedTag =
+    input.startedAt && Number.isFinite(startedMs)
+      ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`
+      : "";
   const rows = input.items
     .map((item) => renderRoundProgressRow(item, nowMs))
     .join("\n");
@@ -401,7 +440,6 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     <h2 class="pair-card-title">${escapeHtml(title)}</h2>
     ${elapsedTag}
   </div>
-  <div class="pair-progress-segments" role="progressbar" aria-valuemin="0" aria-valuemax="${totalCount}" aria-valuenow="${doneCount}">${segments}</div>
   <ul class="pair-prog-list">${rows}</ul>
 </section>`;
 }
@@ -443,397 +481,3 @@ export function renderRoundTimingSummary(
   <ul class="pair-round-summary-list">${rows}</ul>
 </details>`;
 }
-
-export const PAIR_CARDS_CSS = `
-.pk-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.pair-card {
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 18px 20px;
-  min-width: 0;
-}
-.pair-card-eyebrow {
-  font: 600 11px/1 var(--sans);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--fg-3);
-  margin-bottom: 6px;
-}
-.pair-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.pair-card-title {
-  margin: 0;
-  font-size: 15.5px;
-  line-height: 1.35;
-  font-weight: 620;
-  color: var(--fg);
-}
-.pair-card-sub,
-.pair-task-summary {
-  margin: 6px 0 0;
-  font-size: 13.5px;
-  color: var(--fg-2);
-}
-.pair-empty-state {
-  margin: 4px 0 0;
-  font-size: 14px;
-  color: var(--fg-2);
-}
-.pair-agreed-list {
-  padding: 6px 20px;
-}
-.pair-agreed-rows {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.pair-agreed-item {
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
-}
-.pair-agreed-item:last-child {
-  border-bottom: 0;
-}
-.pair-agreed-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.pair-agreed-title {
-  font-weight: 580;
-  font-size: 14px;
-  color: var(--fg);
-}
-.pair-agreed-detail {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--fg-2);
-}
-.pair-agreed-source {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--fg-3);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.pair-source-quote {
-  font-style: italic;
-}
-.pk-sig {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font: 600 11px/1.2 var(--sans);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.pk-pulse {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  flex: none;
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  animation: pair-pulse 1.8s ease-in-out infinite;
-}
-@keyframes pair-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.88); }
-}
-.pair-running-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font: 550 11.5px/1.2 var(--sans);
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-.pair-declined-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  font: 550 11.5px/1.2 var(--sans);
-  background: var(--wash-2);
-  color: var(--fg-3);
-}
-.pair-step-list,
-.pair-progress-rows {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.pair-step-row,
-.pair-progress-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 13.5px;
-  color: var(--fg);
-}
-.pair-step-row[data-status="queued"] .pair-step-label {
-  color: var(--fg-2);
-}
-.pair-step-ic {
-  width: 14px;
-  height: 14px;
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-}
-.pair-step-ic.done {
-  color: var(--ok);
-}
-.pair-step-ic.done svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.pair-step-ic.queued {
-  width: 8px;
-  height: 8px;
-  margin: 0 3px;
-  border-radius: 50%;
-  border: 1.5px solid var(--fg-3);
-}
-.pair-plan-toggle-row {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.pair-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  background: transparent;
-  border: 0;
-  padding: 2px 0;
-  color: var(--fg-2);
-  font: 500 13px/1.2 var(--sans);
-  cursor: pointer;
-}
-.pair-switch-track {
-  width: 32px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--wash-2);
-  border: 1px solid var(--line-2);
-  position: relative;
-  transition: background 0.16s var(--ease), border-color 0.16s var(--ease);
-}
-.pair-switch-thumb {
-  position: absolute;
-  top: 1px;
-  left: 1px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--raise);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
-  transition: transform 0.16s var(--ease);
-}
-.pair-switch[aria-checked="true"] .pair-switch-track {
-  background: var(--accent);
-  border-color: var(--accent);
-}
-.pair-switch[aria-checked="true"] .pair-switch-thumb {
-  transform: translateX(14px);
-}
-.pair-prop-acts {
-  margin-top: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.pk-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-}
-.pk-btn.pair-btn-quiet {
-  color: var(--fg-2);
-}
-.pair-proposal-card.is-declined {
-  opacity: 0.72;
-}
-.pair-progress-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.pair-progress-name {
-  font-weight: 560;
-  font-size: 13.5px;
-}
-.pair-progress-detail {
-  font-size: 12.5px;
-  color: var(--fg-2);
-}
-.pair-step-ic.clock {
-  color: var(--fg-3);
-}
-.pair-step-ic.clock svg {
-  width: 14px;
-  height: 14px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.9;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.pair-round-elapsed {
-  font: 450 12px/1 var(--mono);
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-}
-.pair-progress-segments {
-  display: flex;
-  gap: 4px;
-  margin: 12px 0 10px;
-}
-.pair-progress-segments i {
-  flex: 1;
-  height: 5px;
-  border-radius: 999px;
-  background: var(--line);
-}
-.pair-progress-segments i.done {
-  background: var(--accent);
-}
-.pair-progress-segments i.now {
-  background: var(--accent);
-  animation: pair-seg-breathe 2s ease-in-out infinite;
-}
-@keyframes pair-seg-breathe {
-  50% { opacity: 0.35; }
-}
-.pair-prog-list,
-.pair-round-summary-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.pair-prog-row,
-.pair-round-summary-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 4px 0;
-  font-size: 13.5px;
-  color: var(--fg);
-}
-.pair-prog-li[data-state="queued"] .pair-prog-title {
-  color: var(--fg-2);
-}
-.pair-prog-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pair-prog-meta {
-  font: 400 12px/1 var(--sans);
-  color: var(--fg-3);
-  flex: none;
-  font-variant-numeric: tabular-nums;
-}
-summary.pair-prog-expandable {
-  list-style: none;
-  cursor: pointer;
-}
-summary.pair-prog-expandable::-webkit-details-marker {
-  display: none;
-}
-summary.pair-prog-expandable .pair-prog-meta::after {
-  content: " ▾";
-}
-.pair-prog-item[open] > summary.pair-prog-expandable .pair-prog-meta::after {
-  content: " ▴";
-}
-.pair-prog-note {
-  margin: 2px 0 6px 24px;
-  font-size: 12.5px;
-  color: var(--fg-2);
-  overflow-wrap: anywhere;
-}
-.pair-prog-note-age {
-  color: var(--fg-3);
-  font-size: 11.5px;
-  margin-left: 6px;
-}
-.pair-round-summary {
-  background: var(--raise);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 10px 14px;
-}
-.pair-round-summary-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 13px;
-  font-weight: 520;
-  color: var(--fg-2);
-}
-.pair-round-summary-head::-webkit-details-marker {
-  display: none;
-}
-.pair-round-summary-label {
-  flex: 1;
-  min-width: 0;
-}
-.pair-round-summary-head::after {
-  content: "▾";
-  color: var(--fg-3);
-  font-size: 11.5px;
-}
-.pair-round-summary[open] > .pair-round-summary-head::after {
-  content: "▴";
-}
-.pair-round-summary-list {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line);
-}
-.pair-progress-time {
-  font: 400 12px/1 var(--mono);
-  color: var(--fg-3);
-  flex: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pk-pulse,
-  .pair-progress-segments i.now {
-    animation: none;
-  }
-}
-`.trim();

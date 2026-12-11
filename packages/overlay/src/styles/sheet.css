@@ -202,13 +202,18 @@
   font-weight: 500;
   color: var(--fg-2);
   white-space: nowrap;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     color 0.14s,
     border-color 0.14s;
 }
 
-.cs-tab:hover {
-  color: var(--fg);
+@media (hover: hover) {
+  .cs-tab:hover {
+    color: var(--fg);
+  }
 }
 
 .cs-tab.active {
@@ -230,6 +235,7 @@
   }
 
   .cs-tab {
+    min-height: 40px;
     font-size: 12px;
     gap: 4px;
   }

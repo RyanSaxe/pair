@@ -3,7 +3,16 @@ import test from "node:test";
 import type { NotificationItem, SearchHit } from "@pair/protocol";
 import type { FeedbackState, Thread } from "@pair/protocol/overlay-types";
 import { partitionReviewQueue } from "../src/actions.ts";
-import { COMMENT_MODE_CSS } from "../src/hooks/commentTargeting.ts";
+import {
+  COMMENT_MODE_CSS,
+  isPageShellElement,
+  pickHoverBlock,
+} from "../src/hooks/commentTargeting.ts";
+import {
+  computePlaceCoord,
+  estimateDockSize,
+  ZERO_INSETS,
+} from "../src/hooks/useDockPosition.ts";
 import {
   buildArtifactRouteUrl,
   buildRevisionHref,
@@ -807,4 +816,183 @@ void test("defaultDockPlace, dock action shortcut/priority parsing, mobile prior
   assert.deepEqual(selectEscapeAction(SETTINGS_SURFACE), {
     kind: "close_settings",
   });
+});
+
+function withMockViewport<T>(
+  viewport: {
+    innerWidth: number;
+    innerHeight: number;
+    getComputedStyle?: (el: FakeHoverEl) => Record<string, string>;
+  },
+  fn: () => T,
+): T {
+  const prevWindow: unknown = Reflect.get(globalThis, "window");
+  Reflect.set(globalThis, "window", viewport);
+  try {
+    return fn();
+  } finally {
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, "window");
+    } else {
+      Reflect.set(globalThis, "window", prevWindow);
+    }
+  }
+}
+
+void test("mr and ml side rails fold with 0px vertical jump across default, custom height, touch, and pinned railY", () => {
+  withMockViewport({ innerWidth: 1440, innerHeight: 900 }, () => {
+    for (const place of ["mr", "ml"] as const) {
+      const expanded = computePlaceCoord(
+        place,
+        estimateDockSize(place, false, false),
+      );
+      const folded = computePlaceCoord(
+        place,
+        estimateDockSize(place, true, false),
+        { ...ZERO_INSETS, folded: true },
+      );
+      assert.equal(folded.y, expanded.y);
+      if (place === "ml") assert.equal(folded.x, expanded.x);
+
+      const customExpanded = computePlaceCoord(place, { w: 42, h: 348 });
+      const customFolded = computePlaceCoord(
+        place,
+        estimateDockSize(place, true, false),
+        { ...ZERO_INSETS, folded: true, expandedRailHeight: 348 },
+      );
+      assert.equal(customFolded.y, customExpanded.y);
+
+      const pinnedExpanded = computePlaceCoord(
+        place,
+        estimateDockSize(place, false, false),
+        { ...ZERO_INSETS, railY: 164 },
+      );
+      const pinnedFolded = computePlaceCoord(
+        place,
+        estimateDockSize(place, true, false),
+        { ...ZERO_INSETS, railY: 164, folded: true },
+      );
+      assert.equal(pinnedExpanded.y, 164);
+      assert.equal(pinnedFolded.y, 164);
+    }
+  });
+
+  withMockViewport({ innerWidth: 390, innerHeight: 844 }, () => {
+    const touchExpanded = computePlaceCoord(
+      "mr",
+      estimateDockSize("mr", false, true),
+    );
+    const touchFolded = computePlaceCoord(
+      "mr",
+      estimateDockSize("mr", true, true),
+      { ...ZERO_INSETS, folded: true, compact: true },
+    );
+    assert.equal(touchFolded.y, touchExpanded.y);
+  });
+});
+
+interface FakeHoverEl {
+  cardChrome: boolean;
+  parentElement: FakeHoverEl | null;
+  childNodes: readonly never[];
+  matches(s: string): boolean;
+  closest(s: string): FakeHoverEl | null;
+  contains(n: FakeHoverEl | null): boolean;
+  querySelector(s: string): FakeHoverEl | null;
+  querySelectorAll(s: string): FakeHoverEl[];
+  getBoundingClientRect(): { width: number; height: number };
+}
+
+function makeFakeEl(
+  tokens: string[],
+  children: FakeHoverEl[] = [],
+  opts: { w?: number; h?: number; chrome?: boolean } = {},
+): FakeHoverEl {
+  const tokenSet = new Set(tokens);
+  const rect = { width: opts.w ?? 320, height: opts.h ?? 80 };
+  const el: FakeHoverEl = {
+    cardChrome: opts.chrome === true,
+    parentElement: null,
+    childNodes: [],
+    matches: (s) => s.split(",").some((p) => tokenSet.has(p.trim())),
+    closest(s) {
+      for (let c: FakeHoverEl | null = el; c; c = c.parentElement) {
+        if (c.matches(s)) return c;
+      }
+      return null;
+    },
+    contains(n) {
+      for (let c = n; c; c = c.parentElement) if (c === el) return true;
+      return false;
+    },
+    querySelector: (s) => el.querySelectorAll(s)[0] ?? null,
+    querySelectorAll: (s) =>
+      children.flatMap((c) => [
+        ...(c.matches(s) ? [c] : []),
+        ...c.querySelectorAll(s),
+      ]),
+    getBoundingClientRect: () => rect,
+  };
+  for (const child of children) child.parentElement = el;
+  return el;
+}
+
+function fakeHtmlElCtor(): void {
+  /* noop */
+}
+const shellOf = (el: FakeHoverEl): unknown =>
+  Reflect.apply(isPageShellElement, undefined, [el]);
+const hoverOf = (el: FakeHoverEl, alt = false): unknown =>
+  Reflect.apply(pickHoverBlock, undefined, [el, alt]);
+const restoreGlobal = (key: string, prev: unknown): void => {
+  if (prev === undefined) Reflect.deleteProperty(globalThis, key);
+  else Reflect.set(globalThis, key, prev);
+};
+
+void test("pickHoverBlock and isPageShellElement target cards while keeping inner headings/paragraphs individually targetable", () => {
+  const prevDoc: unknown = Reflect.get(globalThis, "document");
+  const prevHtml: unknown = Reflect.get(globalThis, "HTMLElement");
+  const h2 = makeFakeEl(["h2"]);
+  const p = makeFakeEl(["p"]);
+  const btn = makeFakeEl(["button"]);
+  const cardOpts = { w: 960, h: 780, chrome: true };
+  const card = makeFakeEl(["section", "[data-card]"], [h2, p, btn], cardOpts);
+  const pkCard = makeFakeEl(["div", ".pk-card"], [], cardOpts);
+  const shell = makeFakeEl(["div"], [], { w: 1000, h: 800 });
+  const body = makeFakeEl(["body"], [card, pkCard, shell]);
+  Reflect.set(globalThis, "document", {
+    body,
+    documentElement: makeFakeEl(["html"], [body]),
+  });
+  Reflect.set(globalThis, "HTMLElement", fakeHtmlElCtor);
+  try {
+    withMockViewport(
+      {
+        innerWidth: 1200,
+        innerHeight: 900,
+        getComputedStyle: (t) => ({
+          display: "block",
+          borderTopWidth: t.cardChrome ? "1px" : "0px",
+          borderLeftWidth: t.cardChrome ? "1px" : "0px",
+          borderTopLeftRadius: t.cardChrome ? "12px" : "0px",
+          backgroundColor: t.cardChrome ? "rgb(255, 255, 255)" : "",
+          boxShadow: "none",
+        }),
+      },
+      () => {
+        assert.deepEqual(
+          [shellOf(body), shellOf(shell), shellOf(card), shellOf(pkCard)],
+          [true, true, false, false],
+        );
+        assert.deepEqual(
+          [hoverOf(card), hoverOf(pkCard), hoverOf(h2), hoverOf(p)],
+          [card, pkCard, h2, p],
+        );
+        assert.deepEqual([hoverOf(btn), hoverOf(btn, true)], [null, btn]);
+      },
+    );
+  } finally {
+    restoreGlobal("document", prevDoc);
+    restoreGlobal("HTMLElement", prevHtml);
+  }
 });

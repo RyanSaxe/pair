@@ -91,7 +91,7 @@ body.pair-shell-body {
 .pair-shell-body [hidden] {
   display: none !important;
 }
-.pair-shell-body button {
+:where(.pair-rail button, .pair-pop button) {
   font: inherit;
   border: 0;
   background: none;
@@ -493,7 +493,8 @@ body.pair-shell-body {
   color: inherit;
   box-sizing: border-box;
 }
-a.pair-pop-row:hover {
+a.pair-pop-row:hover,
+button.pair-pop-row:hover {
   background: var(--wash);
 }
 .pair-pop-row .pair-grow {

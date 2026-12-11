@@ -31,6 +31,7 @@ import settingsCss from "./styles/settings.css";
 import sheetFooterCss from "./styles/sheet-footer.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
+import statusPillCss from "./styles/status-pill.css";
 import tokensCss from "./styles/tokens.css";
 import { createHttpTransport } from "./transport.ts";
 
@@ -425,6 +426,7 @@ function mountOverlay(): void {
   const cssBlocks = [
     tokensCss,
     dockCss,
+    statusPillCss,
     panelsCss,
     richCss,
     sheetCss,

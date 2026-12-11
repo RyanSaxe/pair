@@ -85,14 +85,19 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   transition:
     background 0.14s,
     color 0.14s;
 }
 
-.settings-tab:hover {
-  background: var(--wash-2);
-  color: var(--fg);
+@media (hover: hover) {
+  .settings-tab:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
 }
 
 .settings-tab[aria-selected="true"] {
@@ -401,7 +406,8 @@
   .settings-tab {
     width: auto;
     flex: none;
-    padding: 6px 10px;
+    min-height: 40px;
+    padding: 8px 12px;
   }
 
   .settings-pane {
@@ -413,10 +419,24 @@
   }
 }
 
+@media (max-width: 560px) {
+  .settings-rail {
+    padding: 8px 10px;
+    gap: 2px;
+  }
+
+  .settings-tab {
+    min-height: 40px;
+    padding: 0 9px;
+    gap: 5px;
+    font-size: 13px;
+  }
+}
+
 /* Narrow-screen dock overflow menu popover */
 .dock-overflow-menu {
   position: fixed;
-  z-index: 2147483006;
+  z-index: 2147483026;
   pointer-events: auto;
   min-width: 196px;
   max-width: min(260px, calc(100vw - 24px));
@@ -445,8 +465,10 @@
     color 0.12s;
 }
 
-.dock-overflow-item:hover {
-  background: var(--wash-2);
+@media (hover: hover) {
+  .dock-overflow-item:hover {
+    background: var(--wash-2);
+  }
 }
 
 .dock-overflow-item.on {

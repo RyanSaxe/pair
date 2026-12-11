@@ -360,18 +360,45 @@ function mapWorkStepToProgressState(
   return "queued";
 }
 
+function resolveProgressPageHref(options: {
+  readonly sid: string;
+  readonly pid: string;
+  readonly roundNumber: number;
+  readonly isLatest: boolean;
+  readonly state: RoundProgressItem["state"];
+}): string | undefined {
+  if (options.state === "queued") return undefined;
+  if (options.isLatest) return `/s/${options.sid}/p/${options.pid}`;
+  return `/s/${options.sid}/r/${options.roundNumber}/p/${options.pid}`;
+}
+
 function buildRoundProgressItems(
   session: PairSession,
   round: PairRound,
 ): RoundProgressItem[] {
+  const isLatest = round.number === session.round;
+  const sid = encodeURIComponent(session.id);
   if (round.pages.length > 0) {
-    return round.pages.map((page) => ({
-      id: page.id,
-      title: page.title,
-      state: mapPageToProgressState(page.status),
-      note: page.progressNote,
-      updatedAt: page.updatedAt,
-    }));
+    return round.pages.map((page) => {
+      const state = mapPageToProgressState(page.status);
+      const pid = encodeURIComponent(page.id);
+      const href = resolveProgressPageHref({
+        sid,
+        pid,
+        roundNumber: round.number,
+        isLatest,
+        state,
+      });
+      return {
+        id: page.id,
+        title: page.title,
+        state,
+        href,
+        note: page.progressNote,
+        startedAt: page.startedAt,
+        updatedAt: page.updatedAt,
+      };
+    });
   }
   return session.progress.map((entry) => ({
     id: entry.id,
@@ -390,7 +417,7 @@ function renderWorkProgressSection(
     const items = buildRoundProgressItems(session, round);
     if (items.length > 0) {
       return renderRoundProgressCard({
-        title: "Pages in progress",
+        roundNumber: round.number,
         startedAt: round.startedAt ?? round.createdAt,
         items,
       });

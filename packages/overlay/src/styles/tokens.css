@@ -244,8 +244,10 @@
   margin-inline-end: var(--edge, 0px);
 }
 
-.pill:hover {
-  background: var(--wash-2);
+@media (hover: hover) {
+  .pill:hover {
+    background: var(--wash-2);
+  }
 }
 
 .pill:active {
@@ -263,8 +265,10 @@
   font-weight: 600;
 }
 
-.pill.primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+@media (hover: hover) {
+  .pill.primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  }
 }
 
 .pill.sm {
@@ -383,8 +387,8 @@ kbd.k {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 0.12s 0.4s,
-    translate 0.12s 0.4s;
+    opacity 0.1s ease,
+    translate 0.1s ease;
   box-shadow: 0 0 0 1px rgba(205, 214, 244, 0.12);
   z-index: 2;
 }
@@ -393,6 +397,9 @@ kbd.k {
   [data-tip]:hover::after {
     opacity: 1;
     translate: -50% 0;
+    transition:
+      opacity 0.12s ease 0.4s,
+      translate 0.12s ease 0.4s;
   }
 }
 
