@@ -193,14 +193,14 @@ export function StatusPill(props: {
           onClick={() => props.onStatusAction(bodyAction)}
         >
           <span className="st-dot" aria-hidden="true" />
-          <span key={pill.text} className="st-text" title={pill.text}>
+          <span className="st-text" title={pill.text}>
             {pill.text}
           </span>
         </button>
       ) : (
         <>
           <span className="st-dot" aria-hidden="true" />
-          <span key={pill.text} className="st-text" title={pill.text}>
+          <span className="st-text" title={pill.text}>
             {pill.text}
           </span>
         </>

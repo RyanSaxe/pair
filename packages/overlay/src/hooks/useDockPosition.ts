@@ -364,6 +364,7 @@ function dispatchBubbleKey(
   event: KeyboardEvent,
   handlers: {
     onToggleComment: () => void;
+    onToggleCapture?: () => void;
     onCycleUnread?: (delta: 1 | -1) => void;
   },
 ): void {
@@ -376,6 +377,11 @@ function dispatchBubbleKey(
   if (!event.shiftKey && lower === "c") {
     event.preventDefault();
     handlers.onToggleComment();
+    return;
+  }
+  if (!event.shiftKey && lower === "s" && handlers.onToggleCapture) {
+    event.preventDefault();
+    handlers.onToggleCapture();
   }
 }
 
@@ -582,7 +588,8 @@ export function useDockAndHotkeys(options: {
     };
 
     // When Comment mode is OFF, stay out of the host app's way: only listen in
-    // bubble phase for unhandled `C` (re-enable Comment) or `U`/`Shift+U` (unread).
+    // bubble phase for unhandled `C` (re-enable Comment), `S` (capture), or
+    // `U`/`Shift+U` (unread).
     const onKeyDownBubble = (event: KeyboardEvent): void => {
       if (event.isComposing || event.defaultPrevented) return;
       if (stateRef.current.hotkeysEnabled || isEditableEventTarget(event)) {
@@ -591,6 +598,7 @@ export function useDockAndHotkeys(options: {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       dispatchBubbleKey(event, {
         onToggleComment: stateRef.current.onToggleComment,
+        onToggleCapture: stateRef.current.onToggleCapture,
         onCycleUnread: stateRef.current.onCycleUnread,
       });
     };

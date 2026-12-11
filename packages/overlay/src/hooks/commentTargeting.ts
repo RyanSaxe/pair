@@ -63,49 +63,33 @@ const TEXT_INPUT_SELECTOR = [
   '[contenteditable]:not([contenteditable="false"])',
 ].join(", ");
 
-const TEXT_CONTENT_SELECTOR = [
-  "p",
-  "span",
-  "li",
-  "td",
-  "th",
-  "dt",
-  "dd",
-  "code",
+const BLOCK_HOVER_SELECTOR = [
+  "[data-diagram]",
+  "[data-code-file]",
+  ".pk-callout",
+  ".pk-card",
+  ".pk-metric",
+  ".pk-decision",
+  ".pk-checklist",
+  ".pk-fold",
+  ".card",
+  "figure",
+  "table",
   "pre",
   "blockquote",
+  "p",
   "h1",
   "h2",
   "h3",
   "h4",
   "h5",
   "h6",
-  "em",
-  "strong",
-  "small",
-  "mark",
-  "q",
-  "cite",
-  "figcaption",
-  "legend",
-  ".pk-callout-title",
-  ".pk-callout-body",
-  ".pk-callout > div",
-  ".pk-metric-label",
-  ".pk-metric-val",
-  ".pk-metric-value",
-  ".pk-metric-delta",
-  ".pk-step-row > div",
-  ".pk-source-title",
-  ".pk-source-path",
-  ".pk-source-excerpt",
-  ".pk-code-text",
+  "li",
+  "dt",
+  "dd",
 ].join(", ");
 
-const BLOCK_HOVER_SELECTOR =
-  "[data-diagram], [data-code-file], .pk-callout, .pk-card, .pk-metric, .pk-decision, .pk-checklist, .pk-fold, .card, figure, table, pre, blockquote";
-
-const CLICK_TARGET_SELECTOR = `${BLOCK_HOVER_SELECTOR}, ${INTERACTIVE_CONTROL_SELECTOR}, h1, h2, h3, h4, p, li`;
+const CLICK_TARGET_SELECTOR = `${BLOCK_HOVER_SELECTOR}, ${INTERACTIVE_CONTROL_SELECTOR}`;
 
 const CONTAINER_TARGET_SELECTOR = "aside, section, article, form";
 
@@ -119,16 +103,15 @@ const COMMENT_CURSOR_SVG = encodeURIComponent(
 const COMMENT_PIN_CURSOR = `url("data:image/svg+xml,${COMMENT_CURSOR_SVG}") 3 19, crosshair`;
 
 export const COMMENT_MODE_CSS = [
-  `[data-pair-comment-mode="true"], [data-pair-comment-mode="true"] body, [data-pair-comment-mode="true"] #__pair_tsx_root__, [data-pair-comment-mode="true"] main, [data-pair-comment-mode="true"] .pk-page { cursor: default !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${TEXT_CONTENT_SELECTOR}) { cursor: text !important; }`,
-  `[data-pair-comment-mode="true"][data-pair-over-text="true"]:not([data-pair-comment-alt="true"]), [data-pair-comment-mode="true"][data-pair-over-text="true"]:not([data-pair-comment-alt="true"]) * { cursor: text !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}), [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}) * { cursor: pointer !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${TEXT_INPUT_SELECTOR}) { cursor: text !important; }`,
-  `[data-pair-comment-mode="true"][data-pair-comment-alt="true"], [data-pair-comment-mode="true"][data-pair-comment-alt="true"] * { cursor: ${COMMENT_PIN_CURSOR} !important; }`,
+  `[data-pair-comment-mode="true"] { cursor: ${COMMENT_PIN_CURSOR}; }`,
+  `[data-pair-comment-mode="true"] :not([data-pair-ignore]):not([data-pair-ignore] *) { cursor: ${COMMENT_PIN_CURSOR} !important; }`,
+  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *), [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${POINTER_CONTROL_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *) * { cursor: pointer !important; }`,
+  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) :is(${TEXT_INPUT_SELECTOR}):not([data-pair-ignore]):not([data-pair-ignore] *) { cursor: text !important; }`,
   `[data-pair-capture-mode="true"], [data-pair-capture-mode="true"] * { cursor: crosshair !important; user-select: none !important; -webkit-user-select: none !important; touch-action: none !important; }`,
 ].join("\n");
 
-const PAGE_SHELL_SELECTOR = "#__pair_tsx_root__, main, .pk-page";
+const PAGE_SHELL_SELECTOR =
+  "#__pair_tsx_root__, main, .pk-page, [data-pair-canvas]";
 
 export function isPageShellElement(el: Element): boolean {
   if (el === document.body || el === document.documentElement) return true;
@@ -159,55 +142,6 @@ export function isInteractiveControl(hit: Element): boolean {
 export function hasActiveTextSelection(): boolean {
   const sel = window.getSelection();
   return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
-}
-
-interface CaretHit {
-  node: Node;
-  offset: number;
-}
-
-function caretAtPoint(clientX: number, clientY: number): CaretHit | null {
-  const posFn: unknown = Reflect.get(document, "caretPositionFromPoint");
-  if (typeof posFn === "function") {
-    const pos: unknown = Reflect.apply(posFn, document, [clientX, clientY]);
-    if (pos && typeof pos === "object") {
-      const offsetNode: unknown = Reflect.get(pos, "offsetNode");
-      const offset: unknown = Reflect.get(pos, "offset");
-      if (offsetNode instanceof Node && typeof offset === "number") {
-        return { node: offsetNode, offset };
-      }
-    }
-  }
-  const rangeFn: unknown = Reflect.get(document, "caretRangeFromPoint");
-  if (typeof rangeFn === "function") {
-    const range: unknown = Reflect.apply(rangeFn, document, [clientX, clientY]);
-    if (range instanceof Range) {
-      return { node: range.startContainer, offset: range.startOffset };
-    }
-  }
-  return null;
-}
-
-export function isPointOverText(clientX: number, clientY: number): boolean {
-  const caret = caretAtPoint(clientX, clientY);
-  if (!caret || !(caret.node instanceof Text)) return false;
-  const text = caret.node.data;
-  if (text.trim().length === 0) return false;
-  const start = Math.max(0, Math.min(caret.offset, text.length - 1));
-  const end = Math.min(text.length, start + 1);
-  if (end <= start) return false;
-  const range = document.createRange();
-  range.setStart(caret.node, start);
-  range.setEnd(caret.node, end);
-  const rect = range.getBoundingClientRect();
-  if (rect.width <= 0 && rect.height <= 0) return false;
-  const pad = 6;
-  return (
-    clientX >= rect.left - pad &&
-    clientX <= rect.right + pad &&
-    clientY >= rect.top - pad &&
-    clientY <= rect.bottom + pad
-  );
 }
 
 function isNonTransparent(color: string): boolean {
@@ -342,12 +276,15 @@ export function pickHoverBlock(hit: Element, altKey: boolean): Element | null {
   if (altKey) {
     const control = hit.closest(INTERACTIVE_CONTROL_SELECTOR);
     if (control) return control;
+  } else if (isInteractiveControl(hit)) {
+    return null;
   }
-  if (!altKey && isInteractiveControl(hit)) return null;
-  const block = hit.closest(BLOCK_HOVER_SELECTOR);
-  if (block) return block;
   const container = hit.closest(CONTAINER_TARGET_SELECTOR);
-  return findVisualBlockBeforeContainer(hit, container);
+  const candidate =
+    hit.closest(BLOCK_HOVER_SELECTOR) ??
+    findVisualBlockBeforeContainer(hit, container) ??
+    container;
+  return candidate && !isPageShellElement(candidate) ? candidate : null;
 }
 
 export function resolveClickTarget(

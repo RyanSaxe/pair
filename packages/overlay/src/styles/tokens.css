@@ -193,9 +193,9 @@
   font: 500 13px/20px var(--sans);
   white-space: nowrap;
   transition:
-    background 0.15s,
-    color 0.15s,
-    transform 0.1s;
+    background 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
 }
 
 .pill > .ic {
@@ -217,11 +217,11 @@
 }
 
 .pill:hover {
-  background: var(--wash);
+  background: var(--wash-2);
 }
 
 .pill:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .pill.on {
@@ -350,8 +350,8 @@ kbd.k {
   opacity: 0;
   pointer-events: none;
   transition:
-    opacity 0.12s 0.25s,
-    translate 0.12s 0.25s;
+    opacity 0.12s 0.4s,
+    translate 0.12s 0.4s;
   box-shadow: 0 0 0 1px rgba(205, 214, 244, 0.12);
   z-index: 2;
 }

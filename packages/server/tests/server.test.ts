@@ -109,7 +109,7 @@ async function startUpstreamHttpServer(t: TestContext): Promise<{
   return { url, close };
 }
 
-void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:id/rev/1, and render GET / index", async (t) => {
+void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:id/rev/1, and redirect GET /", async (t) => {
   const env = await startTestServer(t);
 
   const healthSchema = z.object({
@@ -169,7 +169,13 @@ void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:
   assert.equal(rev2.status, 201);
   assert.equal(rev2.data.artifact.currentRevision, 2);
 
-  const curHtml = await (await fetch(`${env.url}/a/spec-doc`)).text();
+  const curRes = await fetch(`${env.url}/a/spec-doc`);
+  assert.equal(curRes.headers.get("cache-control"), "no-store");
+  assert.equal(
+    curRes.headers.get("set-cookie"),
+    "pair-last=spec-doc; Path=/; HttpOnly; SameSite=Lax",
+  );
+  const curHtml = await curRes.text();
   assert.match(curHtml, /<h1>Rev 2<\/h1>/);
   assert.match(curHtml, /data-pair-overlay="1"/);
   assert.match(curHtml, /"version":2/);
@@ -186,12 +192,10 @@ void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:
   assert.equal(curDataRes.status, 200);
   assert.deepEqual(await curDataRes.json(), { version: 2, metrics: [30, 40] });
 
-  const indexHtml = await (await fetch(`${env.url}/`)).text();
-  assert.match(indexHtml, /data-group="live"/);
-  assert.match(indexHtml, /data-group="offline"/);
-  assert.match(indexHtml, /data-group="archived"/);
-  assert.match(indexHtml, /Architecture Spec/);
-  assert.match(indexHtml, /--accent: #1e66f5;/);
+  const rootRes = await fetch(`${env.url}/`, { redirect: "manual" });
+  assert.equal(rootRes.status, 302);
+  assert.equal(rootRes.headers.get("location"), "/a/spec-doc");
+  assert.equal(rootRes.headers.get("cache-control"), "no-store");
 });
 
 void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archived), exclusion, and deleting index.sqlite + rebuild()", async (t) => {

@@ -234,6 +234,43 @@ function forwardFeedbackCreatedEvent(options: {
   }
 }
 
+function extractCollectionUpdate(
+  payload: unknown,
+  ctx: ServerRouteContext,
+): { id: string; revision: number; hasPrevious: boolean } | null {
+  const collection = extractRecordField(payload, "collection");
+  const rawId =
+    extractRecordField(payload, "collectionId") ??
+    extractRecordField(collection, "id");
+  if (typeof rawId !== "string") return null;
+  const rawRev =
+    extractRecordField(payload, "revision") ??
+    extractRecordField(payload, "round") ??
+    extractRecordField(collection, "round");
+  const stored = ctx.store.getCollection(rawId);
+  const revision = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
+  const rawHasPrev = extractRecordField(payload, "hasPrevious");
+  const hasPrevious =
+    typeof rawHasPrev === "boolean" ? rawHasPrev : revision > 1;
+  return { id: rawId, revision, hasPrevious };
+}
+
+function forwardArtifactUpdatedEvent(
+  targetId: string,
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  const artifact = extractRecordField(payload, "artifact");
+  if (extractRecordField(artifact, "id") !== targetId) return;
+  const rev = extractRecordField(artifact, "currentRevision");
+  const revisions = extractRecordField(artifact, "revisions");
+  writeEvent({
+    type: "updated",
+    revision: typeof rev === "number" ? rev : 1,
+    hasPrevious: Array.isArray(revisions) && revisions.length > 1,
+  });
+}
+
 function forwardHubEventToOverlay(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -243,14 +280,16 @@ function forwardHubEventToOverlay(options: {
 }): void {
   const { ctx, targetId, eventName, payload, writeEvent } = options;
   if (eventName === "artifact:updated") {
-    const artifact = extractRecordField(payload, "artifact");
-    if (extractRecordField(artifact, "id") !== targetId) return;
-    const rev = extractRecordField(artifact, "currentRevision");
-    const revisions = extractRecordField(artifact, "revisions");
+    forwardArtifactUpdatedEvent(targetId, payload, writeEvent);
+    return;
+  }
+  if (eventName === "collection:updated") {
+    const update = extractCollectionUpdate(payload, ctx);
+    if (!update || update.id !== targetId) return;
     writeEvent({
       type: "updated",
-      revision: typeof rev === "number" ? rev : 1,
-      hasPrevious: Array.isArray(revisions) && revisions.length > 1,
+      revision: update.revision,
+      hasPrevious: update.hasPrevious,
     });
     return;
   }

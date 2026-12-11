@@ -4,9 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createPairMcpServer } from "@pair/mcp";
 import { NotificationItemSchema, SearchDocumentSchema } from "@pair/protocol";
 import { createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
@@ -15,7 +12,6 @@ import {
   PairSessionStore,
   PlanBundleSchema,
   countOpenDecisions,
-  createPairMcpExtension,
   createPairPlugin,
   getPhaseSendIntents,
   renderAgreedCard,
@@ -235,18 +231,37 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
     }),
   });
 
-  const agreedHtml = await (
-    await fetch(`${harness.url}/s/design-v1/agreed`)
-  ).text();
+  const agreedRes = await fetch(`${harness.url}/s/design-v1/agreed`);
+  assert.equal(agreedRes.headers.get("cache-control"), "no-store");
+  assert.match(
+    agreedRes.headers.get("set-cookie") ?? "",
+    /pair-last=design-v1; Path=\/; HttpOnly; SameSite=Lax/,
+  );
+  const agreedHtml = await agreedRes.text();
   const railHtml = extractRailMarkup(agreedHtml);
 
-  // Non-selectable sidebar & scrim, zero floating reopen pill, zero rail bell
+  // Non-selectable sidebar, grips & scrim; zero floating reopen pill, zero rail bell, zero toast/copy modal
   assert.match(railHtml, /data-pair-ignore="1"/);
   assert.match(agreedHtml, /class="pair-scrim" data-pair-ignore="1"/);
+  assert.match(agreedHtml, /class="pair-grip left" data-pair-ignore="1"/);
+  assert.match(agreedHtml, /class="pair-grip right" data-pair-ignore="1"/);
+  assert.match(agreedHtml, /class="pair-grip side" data-pair-ignore="1"/);
   assert.equal(agreedHtml.includes("pair-reopen"), false);
   assert.equal(agreedHtml.includes("pair-mobile-open"), false);
+  assert.equal(agreedHtml.includes("pair-toast"), false);
+  assert.equal(agreedHtml.includes("pair-copy-"), false);
+  assert.equal(agreedHtml.includes("pair-plan-strip"), false);
+  assert.equal(agreedHtml.includes("pair-snapshot-bar"), false);
+  assert.equal(agreedHtml.includes('new EventSource("/api/events")'), false);
+  assert.equal(agreedHtml.includes('getElementById("__pair_config__")'), false);
   assert.equal(railHtml.includes("data-rail-bell"), false);
   assert.equal(railHtml.includes('aria-label="Notifications"'), false);
+
+  // Bounded centered frame pre-paint script & always-emitted importmap
+  assert.match(agreedHtml, /localStorage\.getItem\("pair:sidebar"\)/);
+  assert.match(agreedHtml, /localStorage\.getItem\("pair:page-width"\)/);
+  assert.match(agreedHtml, /localStorage\.getItem\("pair:sidebar-width"\)/);
+  assert.match(agreedHtml, /<script type="importmap">/);
 
   // Zero UI theme picker in rail or script
   assert.equal(agreedHtml.includes("pair-theme-row"), false);
@@ -254,28 +269,30 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(agreedHtml.includes("data-theme-preset-opt"), false);
   assert.equal(agreedHtml.includes("data-theme-mode-opt"), false);
 
-  // Quiet sidebar: zero redundant agent pills and zero idle progress card
+  // Quiet sidebar: zero redundant agent pills and zero bottom progress card
   assert.equal(railHtml.includes("Claude Code connected"), false);
   assert.equal(railHtml.includes("No live agent"), false);
   assert.equal(railHtml.includes("pair-badge"), false);
   assert.equal(railHtml.includes("pair-progress"), false);
-  assert.match(railHtml, /href="\/"[\s\S]*All sessions &amp; artifacts/);
+  assert.doesNotMatch(railHtml, /All sessions &amp; artifacts/);
 
   // Empty Agreed shows clean empty-state line, never a hollow card box
   assert.match(agreedHtml, /No alignments recorded yet\./);
 
-  // Real @pair/overlay config & module boot
+  // Real @pair/overlay config & module boot + unified overlay API bridge
   assert.match(agreedHtml, /window\.__PAIR_OVERLAY_CONFIG__\s*=/);
   assert.match(
     agreedHtml,
     /<script type="module" src="\/__pair\/overlay\/overlay\.js"><\/script>/,
   );
-  assert.match(agreedHtml, /pair:rail-collapsed/);
+  assert.match(agreedHtml, /pair:sidebar/);
   assert.match(agreedHtml, /pair:toggle-sidebar/);
   assert.match(agreedHtml, /pair-overlay:set-dock-action/);
   assert.match(agreedHtml, /pair-overlay:set-dock-hidden/);
+  assert.match(agreedHtml, /pair-overlay:push-status/);
+  assert.match(agreedHtml, /pair-overlay:route-changed/);
   assert.match(agreedHtml, /setDockHidden/);
-  assert.match(agreedHtml, /copyTextSafely/);
+  assert.match(agreedHtml, /pushStatus/);
 
   const overlayConfig = extractOverlayConfig(agreedHtml);
   assert.equal(overlayConfig.artifactId, "design-v1");
@@ -310,7 +327,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
     .parse(overlayConfig.sendIntents);
   assert.equal(sendIntents[0]?.id, "keep-iterating");
 
-  // Starting a page makes the compact bottom progress link appear
+  // Starting a page shows quiet pulsing dot in nav (no bottom .pair-progress card)
   await fetch(`${harness.url}/api/pair/sessions/design-v1/pages`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -326,8 +343,11 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
     await fetch(`${harness.url}/s/design-v1/p/theme-spec`)
   ).text();
   const activeRail = extractRailMarkup(activeHtml);
-  assert.match(activeRail, /class="pair-progress"/);
-  assert.match(activeRail, /href="\/s\/design-v1\/p\/theme-spec"/);
+  assert.equal(activeRail.includes("pair-progress"), false);
+  assert.match(
+    activeRail,
+    /href="\/s\/design-v1\/p\/theme-spec"[\s\S]*pk-pulse/,
+  );
   assert.match(activeHtml, /data-page-status="started"/);
   assert.match(activeHtml, /Checking contrast/);
 });
@@ -505,7 +525,141 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
   const readyHtml = await (
     await fetch(`${harness.url}/s/plan-ses/p/plan-doc`)
   ).text();
-  assert.match(readyHtml, /data-plan-handoff="1" data-pair-ignore="1"/);
+  // Pure content canvas: zero injected plan handoff banners inside .pair-doc
+  assert.equal(readyHtml.includes("data-plan-handoff"), false);
+  assert.equal(readyHtml.includes("pair-plan-strip"), false);
+  assert.match(
+    readyHtml,
+    /<article class="pair-doc" data-pair-canvas="1"><h1>Implementation plan<\/h1>/,
+  );
+});
+
+void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/view serves SPA fragments", async (t) => {
+  const harness = await startPairHarness(t);
+
+  await fetch(`${harness.url}/api/pair/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "spa-ses",
+      title: "SPA Demo",
+      lease: makeActiveLease("Codex"),
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          content: "<h1>Round 1 Overview</h1><p>Initial draft.</p>",
+        },
+      ],
+    }),
+  });
+
+  await fetch(`${harness.url}/api/pair/sessions/spa-ses/rounds`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      phase: "iterate",
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          content: "<h1>Round 2 Overview</h1><p>Refined.</p>",
+        },
+        {
+          id: "chart",
+          title: "Chart",
+          kind: "tsx",
+          content:
+            "export default function Chart() { return <div>Chart</div>; }",
+        },
+      ],
+    }),
+  });
+
+  // Older round HTML page keeps .pair-doc pure and renders Snapshot chrome on rail Round button
+  const snapRes = await fetch(`${harness.url}/s/spa-ses/r/1/p/overview`);
+  assert.equal(snapRes.status, 200);
+  assert.equal(snapRes.headers.get("cache-control"), "no-store");
+  assert.match(
+    snapRes.headers.get("set-cookie") ?? "",
+    /pair-last=spa-ses; Path=\/; HttpOnly; SameSite=Lax/,
+  );
+  const snapHtml = await snapRes.text();
+  assert.equal(snapHtml.includes("pair-snapshot-bar"), false);
+  assert.match(
+    snapHtml,
+    /<article class="pair-doc" data-pair-canvas="1"><h1>Round 1 Overview<\/h1>/,
+  );
+  const snapRail = extractRailMarkup(snapHtml);
+  assert.match(snapRail, /class="pair-round-btn is-snapshot"/);
+  assert.match(snapRail, /id="pairSnapshotBadge">Snapshot<\/span>/);
+  assert.match(snapRail, /Go to Latest \(Round 2\)/);
+
+  const FragmentSchema = z.object({
+    title: z.string(),
+    documentTitle: z.string(),
+    route: z.string(),
+    round: z.number(),
+    latestRound: z.number(),
+    view: z.enum(["agreed", "work", "page"]),
+    html: z.string(),
+    tsxModuleUrl: z.string().nullable(),
+    tsxCompileError: z.string().nullable(),
+    isSnapshot: z.boolean(),
+  });
+
+  // Agreed view fragment
+  const agreedFragRes = await fetch(
+    `${harness.url}/api/pair/sessions/spa-ses/view?view=agreed`,
+  );
+  assert.equal(agreedFragRes.status, 200);
+  assert.equal(agreedFragRes.headers.get("cache-control"), "no-store");
+  const agreedFrag = FragmentSchema.parse(await agreedFragRes.json());
+  assert.equal(agreedFrag.title, "Agreed");
+  assert.equal(agreedFrag.documentTitle, "Agreed · SPA Demo");
+  assert.equal(agreedFrag.route, "/s/spa-ses/agreed");
+  assert.equal(agreedFrag.round, 2);
+  assert.equal(agreedFrag.latestRound, 2);
+  assert.equal(agreedFrag.isSnapshot, false);
+  assert.equal(agreedFrag.tsxModuleUrl, null);
+  assert.match(agreedFrag.html, /<h1>Agreed<\/h1>/);
+
+  // TSX page fragment returns tsxModuleUrl + mount root
+  const tsxFragRes = await fetch(
+    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=chart`,
+  );
+  assert.equal(tsxFragRes.status, 200);
+  const tsxFrag = FragmentSchema.parse(await tsxFragRes.json());
+  assert.equal(tsxFrag.route, "/s/spa-ses/p/chart");
+  assert.equal(tsxFrag.isSnapshot, false);
+  assert.match(
+    tsxFrag.tsxModuleUrl ?? "",
+    /^\/s\/spa-ses\/p\/chart\/module\.js\?v=/,
+  );
+  assert.equal(tsxFrag.tsxCompileError, null);
+  assert.match(tsxFrag.html, /id="__pair_tsx_root__"/);
+
+  // Older round snapshot fragment
+  const snapFragRes = await fetch(
+    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=overview&round=1`,
+  );
+  assert.equal(snapFragRes.status, 200);
+  const snapFrag = FragmentSchema.parse(await snapFragRes.json());
+  assert.equal(snapFrag.route, "/s/spa-ses/r/1/p/overview");
+  assert.equal(snapFrag.round, 1);
+  assert.equal(snapFrag.latestRound, 2);
+  assert.equal(snapFrag.isSnapshot, true);
+  assert.match(snapFrag.html, /Round 1 Overview/);
+
+  // Validation error cases
+  const badView = await fetch(
+    `${harness.url}/api/pair/sessions/spa-ses/view?view=unknown`,
+  );
+  assert.equal(badView.status, 400);
+  const missingPage = await fetch(
+    `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=nope`,
+  );
+  assert.equal(missingPage.status, 404);
 });
 
 void test("FTS5 search and notifications index pair session pages with origin-relative /s/... hrefs", async (t) => {
@@ -760,138 +914,4 @@ void test("CLI --help has zero side effects, search --json works in any order, s
     0,
   );
   assert.match(replyRun.stdout.join("\n"), /replied: cli-ses\/th-1/);
-});
-
-void test("createPairMcpExtension registers get_plan and list_pair_sessions and extracts readable TSX text", async (t) => {
-  const harness = await startPairHarness(t);
-
-  const tsxPlanOpen = [
-    'import { Page, Section, Decision } from "@/ui";',
-    "export default function ThemePlan() {",
-    '  return <Page title="Catppuccin"><Section title="Palette"><Decision id="accent" question="Accent color?" options={[]} /></Section></Page>;',
-    "}",
-  ].join("\n");
-
-  const tsxPlanSettled = [
-    'import { Page, Section } from "@/ui";',
-    "export default function ThemePlan() {",
-    '  return <Page title="Catppuccin"><Section title="Palette"><p>Warm mocha surface with crisp contrast.</p></Section></Page>;',
-    "}",
-  ].join("\n");
-
-  harness.sessions.createSession({
-    id: "mcp-plan",
-    title: "Theme plan",
-    phase: "plan",
-    agreed: {
-      task: { title: "Ship Catppuccin defaults" },
-      items: [{ title: "Latte light and Mocha dark" }],
-    },
-    pages: [
-      {
-        id: "palette",
-        title: "Palette",
-        kind: "tsx",
-        content: tsxPlanOpen,
-      },
-    ],
-  });
-
-  const mcpServer = createPairMcpServer({
-    hub: harness.server,
-    extensions: [createPairMcpExtension({ sessions: harness.sessions })],
-  });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await mcpServer.connect(serverTransport);
-  const client = new Client({ name: "pair-test-client", version: "0.0.1" });
-  await client.connect(clientTransport);
-  t.after(async () => {
-    await client.close();
-    await mcpServer.close();
-  });
-
-  // Open decisions are rejected by get_plan
-  const openCall = await client.callTool({
-    name: "get_plan",
-    arguments: { collectionId: "mcp-plan" },
-  });
-  assert.equal(openCall.isError, true);
-
-  // Settle the TSX page and verify search + get_plan text extraction
-  harness.sessions.upsertPage("mcp-plan", {
-    id: "palette",
-    title: "Palette",
-    kind: "tsx",
-    content: tsxPlanSettled,
-  });
-
-  const searchRes = await fetch(
-    `${harness.url}/api/search?q=Catppuccin&namespace=pair`,
-  );
-  assert.equal(searchRes.status, 200);
-  const searchPayload = z
-    .object({
-      hits: z.array(
-        z.object({
-          document: SearchDocumentSchema,
-          snippet: z.string(),
-        }),
-      ),
-    })
-    .parse(await searchRes.json());
-  const tsxHit = searchPayload.hits.find(
-    (h) => h.document.href === "/s/mcp-plan/p/palette",
-  );
-  assert.ok(tsxHit, 'Expected TSX search hit for "Catppuccin"');
-  assert.equal(tsxHit.document.body.includes("export default function"), false);
-  assert.equal(tsxHit.document.body.includes("import { Page"), false);
-
-  const settledCall = await client.callTool({
-    name: "get_plan",
-    arguments: { sessionId: "mcp-plan" },
-  });
-  assert.notEqual(settledCall.isError, true);
-  const settledTextBlock = z
-    .array(z.object({ type: z.literal("text"), text: z.string() }))
-    .parse(settledCall.content)[0];
-  assert.ok(settledTextBlock);
-  const planResult = z
-    .object({
-      bundle: PlanBundleSchema,
-      handoffPrompt: z.string(),
-    })
-    .parse(JSON.parse(settledTextBlock.text));
-  assert.equal(planResult.bundle.collectionId, "mcp-plan");
-  assert.match(planResult.handoffPrompt, /Catppuccin/);
-  assert.match(planResult.handoffPrompt, /Warm mocha surface/);
-  assert.equal(
-    planResult.handoffPrompt.includes("export default function"),
-    false,
-  );
-
-  // list_pair_sessions returns the session with phase & URL
-  const listCall = await client.callTool({
-    name: "list_pair_sessions",
-    arguments: { phase: "plan" },
-  });
-  assert.notEqual(listCall.isError, true);
-  const listBlock = z
-    .array(z.object({ type: z.literal("text"), text: z.string() }))
-    .parse(listCall.content)[0];
-  assert.ok(listBlock);
-  const listResult = z
-    .object({
-      sessions: z.array(
-        z.object({
-          id: z.string(),
-          phase: z.string(),
-          url: z.string(),
-        }),
-      ),
-    })
-    .parse(JSON.parse(listBlock.text));
-  assert.equal(listResult.sessions[0]?.id, "mcp-plan");
-  assert.equal(listResult.sessions[0]?.phase, "plan");
-  assert.match(listResult.sessions[0]?.url ?? "", /\/s\/mcp-plan\/agreed$/);
 });

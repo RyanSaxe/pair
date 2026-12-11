@@ -7,6 +7,7 @@ export {
   createDockActionRegistry,
   parseDockActionConfig,
   type DockActionRegistry,
+  type HostStatusMessage,
   type PairOverlayApi,
 } from "./dockActions.ts";
 export {

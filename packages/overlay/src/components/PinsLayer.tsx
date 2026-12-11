@@ -253,6 +253,7 @@ function ActiveTextTargetBoxes(props: {
         <div
           key={`${props.target?.id}:${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
           className="target-box"
+          data-kind="text"
           data-mode={props.target?.mode}
           style={{
             left: `${rect.left + props.scrollX}px`,

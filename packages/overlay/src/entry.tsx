@@ -151,6 +151,7 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     handoffPrompt: optionalStringProp(record, "handoffPrompt"),
     namespace: optionalStringProp(record, "namespace"),
     hubBase: optionalStringProp(record, "hubBase"),
+    revisionHrefTemplate: optionalStringProp(record, "revisionHrefTemplate"),
   };
 }
 

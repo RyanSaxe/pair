@@ -42,14 +42,6 @@ export interface PopoverSubmitContext {
   onAliasThreadKey?: (fromId: string, toId: string) => void;
 }
 
-function isWakeFailedResponse(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  const delivery: unknown = Reflect.get(value, "delivery");
-  if (typeof delivery !== "object" || delivery === null) return false;
-  const state: unknown = Reflect.get(delivery, "state");
-  return state === "wake_failed" || state === "wake_unavailable";
-}
-
 function submitOptimisticNewNote(
   input: { anchor: Anchor; popover: PopoverSurface; draft: PopoverDraft },
   ctx: PopoverSubmitContext,
@@ -129,7 +121,6 @@ function submitOptimisticNewAsk(
       minimized: false,
     },
   });
-  ctx.env.setOptimisticStatus(tempThreadId, "Waiting for agent…");
 
   void ctx.env.transport
     .send({
@@ -152,9 +143,6 @@ function submitOptimisticNewAsk(
           fromId: tempThreadId,
           toId: savedId,
         });
-        if (!isWakeFailedResponse(res)) {
-          ctx.env.setOptimisticStatus(savedId, "Waiting for agent…");
-        }
       }
     })
     .catch(() => {
@@ -213,7 +201,6 @@ function submitOptimisticThreadReply(
   };
   ctx.sync.optimistic.addThreadMessage(thread.id, optimisticMsg);
   ctx.env.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
-  ctx.env.setOptimisticStatus(thread.id, "Waiting for agent…");
 
   void ctx.env.transport
     .send({
@@ -229,9 +216,6 @@ function submitOptimisticThreadReply(
         tempMsgId,
         savedId ? { ...optimisticMsg, id: savedId } : undefined,
       );
-      if (!isWakeFailedResponse(res)) {
-        ctx.env.setOptimisticStatus(thread.id, "Waiting for agent…");
-      }
     })
     .catch(() => {
       ctx.sync.optimistic.resolveThreadMessage(thread.id, tempMsgId);

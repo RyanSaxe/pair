@@ -38,21 +38,47 @@ function detectBackgroundTheme(): PageTheme | null {
   return null;
 }
 
-export function detectDocumentTheme(): PageTheme {
+function colorSchemeIncludesDark(raw: string | undefined): boolean {
+  if (!raw) return false;
+  return raw.toLowerCase().split(/\s+/).includes("dark");
+}
+
+function documentAllowsDarkColorScheme(): boolean {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return false;
+  }
+  for (const el of [document.documentElement, document.body]) {
+    if (!el) continue;
+    if (colorSchemeIncludesDark(window.getComputedStyle(el).colorScheme)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function detectExplicitTheme(): PageTheme | null {
   const root = document.documentElement;
   const attr = root.getAttribute("data-theme")?.toLowerCase();
   if (attr === "dark" || root.classList.contains("dark")) return "dark";
   if (attr === "light" || root.classList.contains("light")) return "light";
-  const bgTheme = detectBackgroundTheme();
-  if (bgTheme) return bgTheme;
-  if (
+  return null;
+}
+
+function prefersDarkMedia(): boolean {
+  return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
-  ) {
-    return "dark";
-  }
-  return "light";
+  );
+}
+
+export function detectDocumentTheme(): PageTheme {
+  const explicit = detectExplicitTheme();
+  if (explicit) return explicit;
+  const bgTheme = detectBackgroundTheme();
+  if (bgTheme) return bgTheme;
+  if (!documentAllowsDarkColorScheme()) return "light";
+  return prefersDarkMedia() ? "dark" : "light";
 }
 
 export function subscribeDocumentTheme(

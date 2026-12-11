@@ -39,10 +39,11 @@ export interface StageSurface {
   origin: StageOrigin;
 }
 
+export type SheetInitialTab = "all" | "updates";
+
 export type LightboxReturn =
   | { kind: "popover"; popover: PopoverSurface; editable: boolean }
-  | { kind: "sheet" }
-  | { kind: "bell" };
+  | { kind: "sheet"; initialTab?: SheetInitialTab };
 
 export interface LightboxSurface {
   kind: "lightbox";
@@ -53,8 +54,7 @@ export interface LightboxSurface {
 export type OverlaySurface =
   | { kind: "idle" }
   | PopoverSurface
-  | { kind: "sheet" }
-  | { kind: "bell" }
+  | { kind: "sheet"; initialTab?: SheetInitialTab }
   | { kind: "send" }
   | StageSurface
   | LightboxSurface;
@@ -98,14 +98,19 @@ export type EscapeAction =
   | { kind: "attach_stage"; stage: StageSurface }
   | { kind: "cancel_stage" }
   | { kind: "close_sheet" }
-  | { kind: "close_bell" }
   | { kind: "close_send" }
   | { kind: "close_popover"; popover: PopoverSurface };
 
 export const EMPTY_DRAFT: PopoverDraft = { text: "", attachments: [] };
 export const IDLE_SURFACE: OverlaySurface = { kind: "idle" };
-export const SHEET_SURFACE: OverlaySurface = { kind: "sheet" };
-export const BELL_SURFACE: OverlaySurface = { kind: "bell" };
+export const SHEET_SURFACE: OverlaySurface = {
+  kind: "sheet",
+  initialTab: "all",
+};
+export const UPDATES_SHEET_SURFACE: OverlaySurface = {
+  kind: "sheet",
+  initialTab: "updates",
+};
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 
 const BASE_FLAGS: SurfaceFlags = {
@@ -198,11 +203,23 @@ function applyStageEdit(
     case "switch_mode": {
       const targetScene = surface.scenes[edit.mode];
       if (surface.mode === edit.mode || !targetScene) return surface;
+      const syncedTarget =
+        edit.mode === "blank" && targetScene.elements.length === 0
+          ? {
+              ...targetScene,
+              canvasWidth: surface.scene.canvasWidth,
+              canvasHeight: surface.scene.canvasHeight,
+            }
+          : targetScene;
       return {
         ...surface,
         mode: edit.mode,
-        scene: targetScene,
-        scenes: { ...surface.scenes, [surface.mode]: surface.scene },
+        scene: syncedTarget,
+        scenes: {
+          ...surface.scenes,
+          [surface.mode]: surface.scene,
+          [edit.mode]: syncedTarget,
+        },
       };
     }
     case "set_scene":
@@ -257,8 +274,7 @@ function applyStageAttached(
 function closeLightbox(surface: OverlaySurface): OverlaySurface {
   if (surface.kind !== "lightbox") return surface;
   if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
-  if (surface.returnTo.kind === "bell") return BELL_SURFACE;
-  return SHEET_SURFACE;
+  return { kind: "sheet", initialTab: surface.returnTo.initialTab ?? "all" };
 }
 
 function dismissEscape(surface: OverlaySurface): OverlaySurface {
@@ -322,14 +338,10 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
         dismissOutsideEnabled: true,
       };
     case "sheet":
-    case "bell":
     case "stage":
       return MODAL_FLAGS;
     case "lightbox":
-      if (
-        surface.returnTo.kind === "sheet" ||
-        surface.returnTo.kind === "bell"
-      ) {
+      if (surface.returnTo.kind === "sheet") {
         return MODAL_FLAGS;
       }
       return {
@@ -352,8 +364,6 @@ export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
       return { kind: "close_popover", popover: surface };
     case "sheet":
       return { kind: "close_sheet" };
-    case "bell":
-      return { kind: "close_bell" };
     case "send":
       return { kind: "close_send" };
     case "stage":

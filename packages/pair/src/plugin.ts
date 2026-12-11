@@ -29,7 +29,7 @@ import {
   UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
-import { renderPairShellPage } from "./shell.ts";
+import { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
 import { PairTsxCompiler } from "./tsx-page.ts";
 
@@ -80,11 +80,31 @@ function sendJson(
   res.end(body);
 }
 
-function sendHtml(res: ServerResponse, statusCode: number, html: string): void {
-  const buf = Buffer.from(html, "utf8");
+function sendNoStoreJson(
+  res: ServerResponse,
+  statusCode: number,
+  data: unknown,
+): void {
+  const body = JSON.stringify(data);
   res.writeHead(statusCode, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function sendSessionHtml(
+  res: ServerResponse,
+  sessionId: string,
+  html: string,
+): void {
+  const buf = Buffer.from(html, "utf8");
+  res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
+    "Cache-Control": "no-store",
+    "Set-Cookie": `pair-last=${encodeURIComponent(sessionId)}; Path=/; HttpOnly; SameSite=Lax`,
   });
   res.end(buf);
 }
@@ -162,6 +182,14 @@ class TsxValidationError extends Error {
   }
 }
 
+function isBadRequestError(error: unknown): error is Error {
+  return (
+    error instanceof TsxValidationError ||
+    error instanceof SyntaxError ||
+    (error instanceof Error && error.message.startsWith("Invalid sessionId"))
+  );
+}
+
 function handleRouteError(res: ServerResponse, error: unknown): void {
   if (error instanceof PlanSnapshotError) {
     sendJson(res, error.statusCode, {
@@ -171,16 +199,12 @@ function handleRouteError(res: ServerResponse, error: unknown): void {
     });
     return;
   }
-  if (error instanceof TsxValidationError) {
-    sendJson(res, 400, { error: error.message });
-    return;
-  }
   if (error instanceof ZodError) {
     const first = error.issues[0];
     sendJson(res, 400, { error: first ? first.message : "Validation failed." });
     return;
   }
-  if (error instanceof SyntaxError) {
+  if (isBadRequestError(error)) {
     sendJson(res, 400, { error: error.message });
     return;
   }
@@ -239,6 +263,7 @@ function emitMutation(
     const eventName =
       kind === "progress:updated" ? "progress:updated" : "collection:updated";
     state.sse.broadcast(eventName, {
+      collectionId: session.id,
       sessionId: session.id,
       round: session.round,
       phase: session.phase,
@@ -246,18 +271,6 @@ function emitMutation(
     });
   }
   state.onMutate?.({ kind, session });
-}
-
-function tryBuildPlanPrompt(
-  sessions: PairSessionStore,
-  session: PairSession,
-): string | undefined {
-  if (session.phase !== "plan") return undefined;
-  try {
-    return sessions.buildPlanBundle(session.id).handoffPrompt;
-  } catch {
-    return undefined;
-  }
 }
 
 function readOptionalCssFile(filePath: string): string | null {
@@ -353,11 +366,10 @@ async function renderShellResponse(options: {
     theme,
     userThemeCss,
     overlayScriptUrl: state.overlayScriptUrl,
-    planPrompt: tryBuildPlanPrompt(state.sessions, session),
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
   });
-  sendHtml(res, 200, html);
+  sendSessionHtml(res, session.id, html);
 }
 
 function findLatestRound(session: PairSession): PairRound | null {
@@ -537,22 +549,30 @@ async function handleBrowserRoute(
   state: PluginState,
   ctx: PluginRouteContext,
 ): Promise<boolean> {
-  if (await handleBrowserModuleRoute(state, ctx)) return true;
+  try {
+    if (await handleBrowserModuleRoute(state, ctx)) return true;
 
-  const baseMatch = BROWSER_BASE_RE.exec(ctx.pathname);
-  if (baseMatch) return handleBrowserBaseMatch(state, ctx, baseMatch);
+    const baseMatch = BROWSER_BASE_RE.exec(ctx.pathname);
+    if (baseMatch) return await handleBrowserBaseMatch(state, ctx, baseMatch);
 
-  const pageMatch = BROWSER_PAGE_RE.exec(ctx.pathname);
-  if (pageMatch) return handleBrowserPageMatch(state, ctx, pageMatch);
+    const pageMatch = BROWSER_PAGE_RE.exec(ctx.pathname);
+    if (pageMatch) return await handleBrowserPageMatch(state, ctx, pageMatch);
 
-  const roundMatch = BROWSER_ROUND_PAGE_RE.exec(ctx.pathname);
-  if (roundMatch) return handleBrowserRoundMatch(state, ctx, roundMatch);
+    const roundMatch = BROWSER_ROUND_PAGE_RE.exec(ctx.pathname);
+    if (roundMatch) {
+      return await handleBrowserRoundMatch(state, ctx, roundMatch);
+    }
 
-  return false;
+    return false;
+  } catch (error) {
+    handleRouteError(ctx.res, error);
+    return true;
+  }
 }
 
 const API_LIST_RE = /^\/api\/pair\/sessions$/;
 const API_SINGLE_RE = /^\/api\/pair\/sessions\/([^/]+)$/;
+const API_VIEW_RE = /^\/api\/pair\/sessions\/([^/]+)\/view$/;
 const API_ACTION_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|progress|proposals|plan)$/;
 const API_PROP_ACTION_RE =
@@ -704,15 +724,114 @@ async function handleApiActionMatch(
   });
 }
 
+function resolveViewRound(
+  session: PairSession,
+  rawRound: string | null,
+):
+  | { readonly round: PairRound }
+  | { readonly status: number; readonly error: string } {
+  if (!rawRound) {
+    const latest = findLatestRound(session);
+    if (!latest) return { status: 404, error: "Session has no rounds." };
+    return { round: latest };
+  }
+  const roundNum = Number(rawRound);
+  if (!Number.isInteger(roundNum) || roundNum < 1) {
+    return { status: 400, error: "Invalid round parameter." };
+  }
+  const found = session.rounds.find((r) => r.number === roundNum);
+  if (!found) return { status: 404, error: `Round ${roundNum} not found.` };
+  return { round: found };
+}
+
+function resolveRequestedView(
+  round: PairRound,
+  params: URLSearchParams,
+):
+  | { readonly view: ShellView }
+  | { readonly status: number; readonly error: string } {
+  const rawView = params.get("view");
+  const rawPage = params.get("page");
+  const mode = rawView ?? (rawPage ? "page" : "agreed");
+  if (mode === "agreed") return { view: { kind: "agreed" } };
+  if (mode === "work") return { view: { kind: "work" } };
+  if (mode !== "page") return { status: 400, error: "Invalid view parameter." };
+  if (!rawPage) return { status: 400, error: "Missing page parameter." };
+  const page = round.pages.find((p) => p.id === rawPage);
+  if (!page) return { status: 404, error: "Page not found." };
+  return { view: { kind: "page", page } };
+}
+
+async function handleApiViewGet(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  rawId: string,
+): Promise<boolean> {
+  const session = loadSessionOr404(state, ctx.res, rawId);
+  if (!session) return true;
+
+  const roundResult = resolveViewRound(
+    session,
+    ctx.url.searchParams.get("round"),
+  );
+  if ("error" in roundResult) {
+    sendNoStoreJson(ctx.res, roundResult.status, { error: roundResult.error });
+    return true;
+  }
+
+  const viewResult = resolveRequestedView(
+    roundResult.round,
+    ctx.url.searchParams,
+  );
+  if ("error" in viewResult) {
+    sendNoStoreJson(ctx.res, viewResult.status, { error: viewResult.error });
+    return true;
+  }
+
+  const tsxProps =
+    viewResult.view.kind === "page"
+      ? await resolveTsxRenderProps({
+          state,
+          session,
+          round: roundResult.round,
+          page: viewResult.view.page,
+        })
+      : {};
+
+  const fragment = renderPairViewFragment({
+    session,
+    round: roundResult.round,
+    view: viewResult.view,
+    tsxModuleUrl: tsxProps.tsxModuleUrl,
+    tsxCompileError: tsxProps.tsxCompileError,
+  });
+  sendNoStoreJson(ctx.res, 200, fragment);
+  return true;
+}
+
+async function dispatchApiGetRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+): Promise<boolean> {
+  const singleMatch = API_SINGLE_RE.exec(ctx.pathname);
+  if (singleMatch) {
+    return handleApiSingleGet(state, ctx, singleMatch[1] ?? "");
+  }
+  const viewMatch = API_VIEW_RE.exec(ctx.pathname);
+  if (viewMatch) {
+    return handleApiViewGet(state, ctx, viewMatch[1] ?? "");
+  }
+  return false;
+}
+
 async function dispatchApiRoute(
   state: PluginState,
   ctx: PluginRouteContext,
 ): Promise<boolean> {
   if (await handleApiCollectionRoutes(state, ctx)) return true;
 
-  const singleMatch = API_SINGLE_RE.exec(ctx.pathname);
-  if (singleMatch && ctx.method === "GET") {
-    return handleApiSingleGet(state, ctx, singleMatch[1] ?? "");
+  if (ctx.method === "GET" && (await dispatchApiGetRoute(state, ctx))) {
+    return true;
   }
 
   const actionMatch = API_ACTION_RE.exec(ctx.pathname);

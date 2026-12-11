@@ -10,10 +10,7 @@ import {
   renderAgreedCard,
   renderProposalCard,
 } from "./cards/pair-cards.ts";
-import {
-  buildOfflineHandoffPrompt,
-  countRoundOpenDecisions,
-} from "./session-store.ts";
+import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type {
   PairPage,
   PairProposal,
@@ -43,9 +40,31 @@ export interface RenderPairShellOptions {
   readonly userThemeCss?: string;
   readonly overlayThemeCss?: string;
   readonly overlayScriptUrl?: string;
-  readonly planPrompt?: string;
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
+}
+
+export interface RenderPairViewFragmentOptions {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly view: ShellView;
+  readonly tsxModuleUrl?: string;
+  readonly tsxCompileError?: string;
+}
+
+export interface PairViewFragment {
+  readonly title: string;
+  readonly documentTitle: string;
+  readonly route: string;
+  readonly round: number;
+  readonly latestRound: number;
+  readonly roundLabel: string;
+  readonly view: "agreed" | "work" | "page";
+  readonly html: string;
+  readonly navHtml: string;
+  readonly tsxModuleUrl: string | null;
+  readonly tsxCompileError: string | null;
+  readonly isSnapshot: boolean;
 }
 
 const ICONS = {
@@ -56,6 +75,20 @@ const ICONS = {
 } as const;
 
 type IconName = keyof typeof ICONS;
+
+const PRE_PAINT_SCRIPT = `<script>
+try {
+  const root = document.documentElement;
+  if (localStorage.getItem("pair:sidebar") === "closed")
+    root.dataset.sidebar = "closed";
+  const page = Number(localStorage.getItem("pair:page-width"));
+  if (Number.isInteger(page) && page > 1160)
+    root.style.setProperty("--page-width", page + "px");
+  const sidebar = Number(localStorage.getItem("pair:sidebar-width"));
+  if (Number.isInteger(sidebar) && sidebar >= 225 && sidebar <= 400)
+    root.style.setProperty("--sidebar-saved", sidebar + "px");
+} catch {}
+</script>`;
 
 function escapeHtml(value: string): string {
   return value
@@ -147,9 +180,7 @@ function renderSessionPopover(
     }),
   ].filter((part) => part.length > 0);
 
-  const hubLink =
-    '<div class="pair-pop-sep"></div><a class="pair-pop-row pair-pop-hub" href="/"><span class="pair-grow"><div class="pair-t">All sessions &amp; artifacts</div></span><span class="pair-s">/</span></a>';
-  return `${parts.join("")}${hubLink}`;
+  return parts.join("");
 }
 
 function resolveRoundHref(session: PairSession, round: PairRound): string {
@@ -162,15 +193,21 @@ function resolveRoundHref(session: PairSession, round: PairRound): string {
 }
 
 function renderRoundPopover(session: PairSession, activeRound: number): string {
+  const sid = encodeURIComponent(session.id);
+  const isSnapshot = activeRound !== session.round;
+  const latestHidden = isSnapshot ? "" : " hidden";
+  const latestRow = `<a class="pair-pop-row pair-pop-latest" id="pairGoLatest" href="/s/${sid}/agreed"${latestHidden}><span class="pair-grow"><div class="pair-t">Go to Latest (Round ${session.round})</div></span></a><div class="pair-pop-sep" id="pairGoLatestSep"${latestHidden}></div>`;
   const ordered = session.rounds.toSorted((a, b) => b.number - a.number);
-  return ordered
+  const rows = ordered
     .map((r) => {
       const href = resolveRoundHref(session, r);
       const meta = r.label ?? r.phase;
-      const chk = r.number === activeRound ? renderIcon("check", "chk") : "";
-      return `<a class="pair-pop-row" href="${href}"><span class="pair-grow"><div class="pair-t">Round ${r.number}</div></span><span class="pair-s">${escapeHtml(meta)}</span>${chk}</a>`;
+      const chkHidden = r.number === activeRound ? "" : " hidden";
+      const chk = `<span class="pair-ic chk" aria-hidden="true"${chkHidden}><svg viewBox="0 0 24 24">${ICONS.check}</svg></span>`;
+      return `<a class="pair-pop-row" data-round="${r.number}" href="${href}"><span class="pair-grow"><div class="pair-t">Round ${r.number}</div></span><span class="pair-s">${escapeHtml(meta)}</span>${chk}</a>`;
     })
     .join("");
+  return `${latestRow}${rows}`;
 }
 
 function hasActiveProposalWork(session: PairSession): boolean {
@@ -220,77 +257,6 @@ function renderNavList(options: {
   return `${agreedLink}${pageLinks}${workLink}`;
 }
 
-interface ActiveProgressSummary {
-  readonly href: string;
-  readonly headline: string;
-  readonly detail: string;
-}
-
-function isRunningProposal(prop: PairProposal): boolean {
-  const active =
-    prop.state === "here" || prop.state === "sub" || prop.state === "agent";
-  return active && prop.steps.some((step) => step.status === "running");
-}
-
-function formatProposalProgress(
-  sid: string,
-  prop: PairProposal | undefined,
-  count: number,
-): ActiveProgressSummary {
-  const activeStep = prop?.steps.find((step) => step.status === "running");
-  return {
-    href: `/s/${sid}/work`,
-    headline: prop ? prop.title : `${count} tasks running`,
-    detail: activeStep?.label ?? "Running",
-  };
-}
-
-function resolveActiveProgress(
-  session: PairSession,
-  round: PairRound,
-): ActiveProgressSummary | null {
-  const sid = encodeURIComponent(session.id);
-  const startedPages = round.pages.filter((page) => page.status === "started");
-  const runningProgress = session.progress.filter(
-    (entry) => entry.status === "running",
-  );
-  const runningProposals = session.proposals.filter(isRunningProposal);
-
-  const count =
-    startedPages.length + runningProgress.length + runningProposals.length;
-  if (count === 0) return null;
-
-  const firstPage = startedPages[0];
-  if (firstPage) {
-    return {
-      href: `/s/${sid}/p/${encodeURIComponent(firstPage.id)}`,
-      headline:
-        count === 1 ? `Building ${firstPage.title}` : `${count} tasks running`,
-      detail: firstPage.progressNote ?? "Writing page",
-    };
-  }
-  const firstProgress = runningProgress[0];
-  if (firstProgress) {
-    return {
-      href: `/s/${sid}/work`,
-      headline: count === 1 ? firstProgress.name : `${count} tasks running`,
-      detail: firstProgress.detail,
-    };
-  }
-  return formatProposalProgress(sid, runningProposals[0], count);
-}
-
-function renderActiveRailFooter(
-  session: PairSession,
-  round: PairRound,
-): string {
-  const summary = resolveActiveProgress(session, round);
-  if (!summary) return "";
-  return `<div class="pair-rail-bottom">
-      <a class="pair-progress" id="pairProgressLink" href="${summary.href}"><span class="pk-pulse" aria-hidden="true"></span><b>${escapeHtml(summary.headline)}</b><small>${escapeHtml(summary.detail)}</small></a>
-    </div>`;
-}
-
 function renderProposalCardMarkup(proposal: PairProposal): string {
   return renderProposalCard({
     id: proposal.id,
@@ -328,6 +294,7 @@ function renderPageView(options: {
   readonly page: PairPage;
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
+  readonly fragmentOnly?: boolean;
 }): string {
   const { page } = options;
   if (page.status === "started" || page.status === "pending") {
@@ -354,24 +321,12 @@ function renderPageView(options: {
       return buildTsxCompileErrorMarkup(options.tsxCompileError);
     }
     if (options.tsxModuleUrl) {
-      return buildTsxMountMarkup(options.tsxModuleUrl);
+      return options.fragmentOnly
+        ? '<div id="__pair_tsx_root__" data-tsx-page="1"></div>'
+        : buildTsxMountMarkup(options.tsxModuleUrl);
     }
   }
   return page.content;
-}
-
-function renderPlanHandoffStrip(roundNumber: number): string {
-  return `<section class="pair-plan-strip" data-plan-handoff="1" data-pair-ignore="1">
-  <div class="pair-plan-strip-meta">
-    <b>Plan snapshot ready (Round ${roundNumber})</b>
-    <small>All decisions are settled. Build here or hand off to a fresh builder.</small>
-  </div>
-  <div class="pair-plan-strip-acts">
-    <button type="button" class="pk-btn primary" data-plan-action="build-here">Build here</button>
-    <button type="button" class="pk-btn" data-plan-action="spawn-builder">Spawn fresh builder</button>
-    <button type="button" class="pk-btn" data-plan-action="copy-prompt">Copy prompt</button>
-  </div>
-</section>`;
 }
 
 function buildOverlayConfig(options: {
@@ -382,6 +337,10 @@ function buildOverlayConfig(options: {
   readonly overlayThemeCss?: string;
 }): OverlayConfig {
   const { session, round, liveness, handoff, overlayThemeCss } = options;
+  const firstPageId = round.pages[0]?.id;
+  const revisionHrefTemplate = firstPageId
+    ? `/s/{id}/r/{revision}/p/${encodeURIComponent(firstPageId)}`
+    : `/s/{id}/agreed`;
   return {
     artifactId: session.id,
     title: session.title,
@@ -389,6 +348,7 @@ function buildOverlayConfig(options: {
     hubBase: "",
     revision: round.number,
     hasPrevious: round.number > 1,
+    revisionHrefTemplate,
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {
@@ -426,57 +386,75 @@ function buildOverlayBootTags(
 
 function renderCanvasBody(options: {
   readonly session: PairSession;
-  readonly round: PairRound;
   readonly view: ShellView;
-  readonly planPrompt?: string;
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
+  readonly fragmentOnly?: boolean;
 }): string {
-  const { session, round, view, planPrompt } = options;
-  const parts: string[] = [];
-  if (round.number !== session.round) {
-    parts.push(
-      `<div class="pair-snapshot-bar" data-pair-ignore="1"><span>Viewing Round ${round.number} snapshot.</span><a href="/s/${encodeURIComponent(session.id)}/agreed">Go to Latest (Round ${session.round})</a></div>`,
-    );
-  }
-  const isCompletePlan =
-    session.phase === "plan" &&
-    round.number === session.round &&
-    Boolean(planPrompt) &&
-    countRoundOpenDecisions(round) === 0;
-  if (isCompletePlan) {
-    parts.push(renderPlanHandoffStrip(round.number));
-  }
+  const { session, view } = options;
   if (view.kind === "agreed") {
-    parts.push(renderAgreedView(session));
-  } else if (view.kind === "work") {
-    parts.push(renderWorkView(session));
-  } else {
-    parts.push(
-      renderPageView({
-        page: view.page,
-        tsxModuleUrl: options.tsxModuleUrl,
-        tsxCompileError: options.tsxCompileError,
-      }),
-    );
+    return renderAgreedView(session);
   }
-  return parts.join("\n");
+  if (view.kind === "work") {
+    return renderWorkView(session);
+  }
+  return renderPageView({
+    page: view.page,
+    tsxModuleUrl: options.tsxModuleUrl,
+    tsxCompileError: options.tsxCompileError,
+    fragmentOnly: options.fragmentOnly,
+  });
+}
+
+function viewShortTitle(view: ShellView): string {
+  if (view.kind === "agreed") return "Agreed";
+  if (view.kind === "work") return "Work";
+  return view.page.title;
 }
 
 function pageDocumentTitle(session: PairSession, view: ShellView): string {
-  if (view.kind === "agreed") return `Agreed · ${session.title}`;
-  if (view.kind === "work") return `Work · ${session.title}`;
-  return `${view.page.title} · ${session.title}`;
+  return `${viewShortTitle(view)} · ${session.title}`;
 }
 
-function needsImportMap(options: RenderPairShellOptions): boolean {
-  return (
-    options.view.kind === "page" &&
-    options.view.page.kind === "tsx" &&
-    options.view.page.status === "published" &&
-    !options.tsxCompileError &&
-    Boolean(options.tsxModuleUrl)
-  );
+function resolveViewRoute(
+  session: PairSession,
+  round: PairRound,
+  view: ShellView,
+): string {
+  const sid = encodeURIComponent(session.id);
+  if (view.kind === "agreed") return `/s/${sid}/agreed`;
+  if (view.kind === "work") return `/s/${sid}/work`;
+  const pid = encodeURIComponent(view.page.id);
+  return round.number === session.round
+    ? `/s/${sid}/p/${pid}`
+    : `/s/${sid}/r/${round.number}/p/${pid}`;
+}
+
+export function renderPairViewFragment(
+  options: RenderPairViewFragmentOptions,
+): PairViewFragment {
+  const { session, round, view } = options;
+  const isLive = sessionLiveness(session) === "live";
+  return {
+    title: viewShortTitle(view),
+    documentTitle: pageDocumentTitle(session, view),
+    route: resolveViewRoute(session, round, view),
+    round: round.number,
+    latestRound: session.round,
+    roundLabel: round.label ?? round.phase,
+    view: view.kind,
+    html: renderCanvasBody({
+      session,
+      view,
+      tsxModuleUrl: options.tsxModuleUrl,
+      tsxCompileError: options.tsxCompileError,
+      fragmentOnly: true,
+    }),
+    navHtml: renderNavList({ session, round, view, isLive }),
+    tsxModuleUrl: options.tsxModuleUrl ?? null,
+    tsxCompileError: options.tsxCompileError ?? null,
+    isSnapshot: round.number !== session.round,
+  };
 }
 
 export function renderPairShellPage(options: RenderPairShellOptions): string {
@@ -484,6 +462,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const liveness = sessionLiveness(session);
   const isLive = liveness === "live";
   const roundLabel = round.label ?? round.phase;
+  const isSnapshot = round.number !== session.round;
   const handoff = buildOfflineHandoffPrompt(session);
 
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(options.theme));
@@ -492,7 +471,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const userStyle = options.userThemeCss
     ? formatInlineStyleTag(options.userThemeCss)
     : "";
-  const importMapTag = needsImportMap(options) ? buildPairImportMapTag() : "";
+  const importMapTag = buildPairImportMapTag();
 
   const overlayConfig = buildOverlayConfig({
     session,
@@ -508,13 +487,10 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const clientScript = buildShellClientScript({
     sessionId: session.id,
     round: round.number,
-    planPrompt: options.planPrompt,
   });
   const canvasBody = renderCanvasBody({
     session,
-    round,
     view,
-    planPrompt: options.planPrompt,
     tsxModuleUrl: options.tsxModuleUrl,
     tsxCompileError: options.tsxCompileError,
   });
@@ -530,37 +506,42 @@ ${themeStyle}
 ${cardsStyle}
 ${shellStyle}
 ${userStyle}
+${PRE_PAINT_SCRIPT}
 ${importMapTag}
 </head>
 <body class="pair-shell-body">
 <div class="pair-app" id="pairApp">
-  <aside class="pair-rail" data-pair-ignore="1" aria-label="Session navigation">
-    <div class="pair-rail-top">
-      <button type="button" class="pair-ses-btn" data-open="session" aria-haspopup="true">
-        <span class="pair-dot${isLive ? " live" : ""}"></span>
-        <span class="pair-ses-name">${escapeHtml(session.title)}</span>
-        ${renderIcon("updown")}
-      </button>
-      <button type="button" class="pair-rail-ic" data-act="collapse" aria-label="Hide navigation rail" title="Hide navigation rail">${renderIcon("panel")}</button>
-      <div class="pair-pop" id="pairSessionPop" hidden>${renderSessionPopover(allSessions, session.id)}</div>
-    </div>
-    <div class="pair-round-wrap">
-      <button type="button" class="pair-round-btn" data-open="round" aria-haspopup="true">
-        <span>Round ${round.number}<small>${escapeHtml(roundLabel)}</small></span>
-        ${renderIcon("down")}
-      </button>
-      <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
-    </div>
-    <div class="pair-rail-label">Pages</div>
-    <nav class="pair-nav" aria-label="Pages">${renderNavList({ session, round, view, isLive })}</nav>
-    ${renderActiveRailFooter(session, round)}
-  </aside>
-  <div class="pair-scrim" data-pair-ignore="1" data-act="collapse"></div>
-  <main class="pair-main pair-canvas">
-    <div class="pair-scroll"><article class="pair-doc">${canvasBody}</article></div>
-  </main>
+  <div class="pair-grip left" data-pair-ignore="1" aria-hidden="true"></div>
+  <div class="pair-grip right" data-pair-ignore="1" aria-hidden="true"></div>
+  <div class="pair-app-body" id="pairAppBody">
+    <aside class="pair-rail" data-pair-ignore="1" aria-label="Session navigation">
+      <div class="pair-rail-top">
+        <button type="button" class="pair-ses-btn" data-open="session" aria-haspopup="true">
+          <span class="pair-dot${isLive ? " live" : ""}"></span>
+          <span class="pair-ses-name">${escapeHtml(session.title)}</span>
+          ${renderIcon("updown")}
+        </button>
+        <button type="button" class="pair-rail-ic" data-act="collapse" aria-label="Hide navigation rail" title="Hide navigation rail">${renderIcon("panel")}</button>
+        <div class="pair-pop" id="pairSessionPop" hidden>${renderSessionPopover(allSessions, session.id)}</div>
+      </div>
+      <div class="pair-round-wrap">
+        <button type="button" class="pair-round-btn${isSnapshot ? " is-snapshot" : ""}" id="pairRoundBtn" data-open="round" aria-haspopup="true">
+          <span class="pair-round-text"><span id="pairRoundNum">Round ${round.number}</span><small id="pairRoundMeta">${escapeHtml(roundLabel)}</small></span>
+          <span class="pair-snapshot-badge" id="pairSnapshotBadge"${isSnapshot ? "" : " hidden"}>Snapshot</span>
+          ${renderIcon("down")}
+        </button>
+        <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
+      </div>
+      <div class="pair-rail-label">Pages</div>
+      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive })}</nav>
+    </aside>
+    <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
+    <div class="pair-scrim" data-pair-ignore="1" data-act="collapse"></div>
+    <main class="pair-main pair-canvas">
+      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1">${canvasBody}</article></div>
+    </main>
+  </div>
 </div>
-<div class="pair-toast" id="pairToast" data-pair-ignore="1" hidden></div>
 ${overlayBoot.configTags}
 ${clientScript}
 ${overlayBoot.moduleTag}

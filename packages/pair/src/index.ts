@@ -94,8 +94,13 @@ export type {
 export { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 export { buildShellClientScript } from "./shell-client.ts";
 export type { ShellClientBootstrap } from "./shell-client.ts";
-export { renderPairShellPage } from "./shell.ts";
-export type { RenderPairShellOptions, ShellView } from "./shell.ts";
+export { renderPairShellPage, renderPairViewFragment } from "./shell.ts";
+export type {
+  PairViewFragment,
+  RenderPairShellOptions,
+  RenderPairViewFragmentOptions,
+  ShellView,
+} from "./shell.ts";
 
 export { createPairPlugin } from "./plugin.ts";
 export type {

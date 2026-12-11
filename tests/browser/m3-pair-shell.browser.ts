@@ -354,25 +354,30 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
   assert.equal(ok.hasDockSidebarBtn, true);
   assert.equal(ok.overflow, false);
 
-  // Opening mobile sidebar drawer dispatches pair-overlay:set-dock-hidden (true -> false on close)
-  const dockHiddenEvents = await page.evaluate(() => {
-    const recorded: boolean[] = [];
-    window.addEventListener("pair-overlay:set-dock-hidden", (evt) => {
-      if (evt instanceof CustomEvent) {
-        const detail: unknown = evt.detail;
-        if (typeof detail === "object" && detail !== null) {
-          recorded.push(Boolean(Reflect.get(detail, "hidden")));
-        }
-      }
-    });
-    const btn = document
-      .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
+  // Opening mobile sidebar drawer hides the floating dock and closing via scrim restores it
+  const dockVisibility = await page.evaluate(async () => {
+    const host = document.getElementById("__pair_overlay_host__");
+    const isDockHidden = () => {
+      const dock = host?.shadowRoot?.querySelector(".dock");
+      return !dock || getComputedStyle(dock).display === "none";
+    };
+    const btn = host?.shadowRoot?.querySelector(
+      '[data-act="action:pair-sidebar"]',
+    );
+    const before = isDockHidden();
     if (btn instanceof HTMLElement) btn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const whileOpen = isDockHidden();
     const scrim = document.querySelector(".pair-scrim");
     if (scrim instanceof HTMLElement) scrim.click();
-    return recorded;
+    await new Promise((r) => setTimeout(r, 80));
+    const afterClose = isDockHidden();
+    return { before, whileOpen, afterClose };
   });
-  assert.deepEqual(dockHiddenEvents, [true, false]);
+  assert.deepEqual(dockVisibility, {
+    before: false,
+    whileOpen: true,
+    afterClose: false,
+  });
   assert.deepEqual(errors, []);
 });

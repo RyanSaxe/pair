@@ -223,7 +223,9 @@ export function buildTsxMountMarkup(moduleUrl: string): string {
     if (typeof View !== "function") {
       throw new Error("TSX page must export a default React component.");
     }
-    createRoot(rootEl).render(
+    const root = createRoot(rootEl);
+    window.__PAIR_TSX_ROOT__ = root;
+    root.render(
       createElement(PageErrorBoundary, null, createElement(View, { data })),
     );
   } catch (err) {

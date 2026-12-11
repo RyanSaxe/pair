@@ -223,6 +223,18 @@
   font-variant-numeric: tabular-nums;
 }
 
+@media (max-width: 480px) {
+  .cs-tabs {
+    gap: 11px;
+    padding: 0 12px;
+  }
+
+  .cs-tab {
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+
 /* Inner scrollable body (ONLY this scrolls) */
 .cs-body {
   flex: 1 1 auto;
@@ -636,10 +648,14 @@
 
 .send-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 6px 2px;
+  padding: 7px 2px;
   border-bottom: 1px solid var(--line);
+}
+
+.send-row.excluded {
+  opacity: 0.52;
 }
 
 .send-row:last-child {
@@ -650,15 +666,63 @@
   flex: 1 1 auto;
   min-width: 0;
   text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.send-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .send-row-text {
   display: block;
+  min-width: 0;
   font-size: 12.5px;
   color: var(--fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.send-row-sub {
+  display: block;
+  font-size: 11.5px;
+  font-style: italic;
+  color: var(--fg-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.send-draft-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--fg-2);
+  background: var(--wash-2);
+}
+
+.send-row-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.send-row-thumb {
+  width: 36px;
+  height: 26px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line-2);
 }
 
 .send-input-row {

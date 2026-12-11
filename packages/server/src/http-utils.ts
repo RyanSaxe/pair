@@ -93,6 +93,7 @@ export function sendHtml(
   res.writeHead(statusCode, {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
+    "Cache-Control": "no-store",
   });
   res.end(buf);
 }

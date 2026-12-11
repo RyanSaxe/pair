@@ -24,13 +24,14 @@ import type {
 import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
-import { Dock, StatusPill } from "./components/Dock.tsx";
+import { Dock } from "./components/Dock.tsx";
 import { renderOverlaySurface } from "./components/OverlaySurfaces.tsx";
 import { PinsLayer } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
 import {
   createDockActionRegistry,
   type DockActionRegistry,
+  type HostStatusMessage,
 } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode, type BoxRect } from "./hooks/useCommentMode.ts";
@@ -53,11 +54,11 @@ import {
 } from "./state/notifications.ts";
 import { OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
 import {
-  BELL_SURFACE,
   IDLE_SURFACE,
   overlayReducer,
   selectSurfaceFlags,
   SEND_SURFACE,
+  UPDATES_SHEET_SURFACE,
   type OverlaySurface,
   type PopoverSurface,
 } from "./state/surface.ts";
@@ -106,15 +107,6 @@ function isStageTextInputFocused(hostElement: HTMLElement): boolean {
   );
 }
 
-function selectSheetFloatingPill(
-  surface: OverlaySurface,
-  pill: OverlaySyncState["statusPill"],
-): OverlaySyncState["statusPill"] {
-  if (surface.kind !== "sheet" || !pill) return null;
-  if (pill.action?.kind === "undo_delete") return pill;
-  return null;
-}
-
 function shouldHideDockPill(surface: OverlaySurface): boolean {
   if (surface.kind === "send") return true;
   return (
@@ -125,7 +117,6 @@ function shouldHideDockPill(surface: OverlaySurface): boolean {
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "sheet",
-  "bell",
 ]);
 
 function resolveLiveStatusText(
@@ -166,18 +157,10 @@ function writeStoredCommentEnabled(artifactId: string, enabled: boolean): void {
   }
 }
 
-const SHIFT_CAPTURE_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
-  "stage",
-  "lightbox",
-  "sheet",
-  "bell",
-]);
-
 const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
-  "bell",
 ]);
 
 function deriveInteractionFlags(input: {
@@ -201,7 +184,7 @@ function deriveInteractionFlags(input: {
     activeMinimized,
     commentActive: commentEnabled && canComment,
     allowShiftCapture:
-      commentEnabled && !SHIFT_CAPTURE_BLOCKED_SURFACES.has(surface.kind),
+      commentEnabled && !MODAL_BLOCKED_SURFACES.has(surface.kind),
     selectionDisabled: flags.selectionDisabled || captureMode,
     allowSelectionBar:
       flags.selectionBarAllowed && commentEnabled && !captureMode,
@@ -216,7 +199,6 @@ function deriveOverlayPresentation(input: {
   commentEnabled: boolean;
   captureMode: boolean;
 }): {
-  sheetFloatingPill: OverlaySyncState["statusPill"];
   dockStatusPill: OverlaySyncState["statusPill"];
   hideDockPill: boolean;
   hideDockTooltips: boolean;
@@ -236,7 +218,6 @@ function deriveOverlayPresentation(input: {
   const hideDockPill = shouldHideDockPill(surface);
   return {
     ...deriveInteractionFlags({ surface, flags, commentEnabled, captureMode }),
-    sheetFloatingPill: selectSheetFloatingPill(surface, pill),
     dockStatusPill,
     hideDockPill,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
@@ -304,6 +285,7 @@ function useDockActionsState(
 ): {
   actions: readonly DockActionConfig[];
   dockHidden: boolean;
+  hostStatus: HostStatusMessage | null;
   trigger: (action: DockActionConfig) => void;
 } {
   const [fallbackRegistry] = useState(() =>
@@ -316,12 +298,16 @@ function useDockActionsState(
   const [dockHidden, setDockHidden] = useState<boolean>(() =>
     registry ? registry.isDockHidden() : false,
   );
+  const [hostStatus, setHostStatus] = useState<HostStatusMessage | null>(() =>
+    registry ? registry.getHostStatus() : null,
+  );
 
   useEffect(() => {
     if (!registry) return undefined;
     return registry.subscribe(() => {
       setList(registry.getActions());
       setDockHidden(registry.isDockHidden());
+      setHostStatus(registry.getHostStatus());
     });
   }, [registry]);
 
@@ -331,7 +317,7 @@ function useDockActionsState(
     },
     [registry],
   );
-  return { actions: list, dockHidden, trigger };
+  return { actions: list, dockHidden, hostStatus, trigger };
 }
 
 function useSendFileUploads(options: {
@@ -459,7 +445,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     config: props.config,
     transport: props.transport,
     openThreadId: flags.openThreadId,
-    sheetOpen: surface.kind === "sheet" || surface.kind === "bell",
+    sheetOpen: surface.kind === "sheet",
+    hostStatus: dockActions.hostStatus,
     onAnnotate,
   });
   const notifications = useNotifications({
@@ -482,7 +469,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     feedback: sync.feedback,
     transport: props.transport,
     dispatch,
-    setOptimisticStatus: sync.setOptimisticStatus,
   };
   const ui: SubmitUiState = {
     popoverSubmitting,
@@ -511,17 +497,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const toggleCaptureMode = (): void => {
-    if (surface.kind === "stage" || surface.kind === "lightbox") return;
+    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     setPopoverError(null);
     setSheetError(null);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync.notifyDraftSaved);
-    } else if (
-      surface.kind === "sheet" ||
-      surface.kind === "send" ||
-      surface.kind === "bell"
-    ) {
+    } else if (surface.kind === "send") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
     setCaptureMode((prev) => !prev);
@@ -530,11 +512,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const toggleSheet = (): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
     setCaptureMode(false);
-    if (surface.kind === "sheet") {
+    if (surface.kind === "sheet" && surface.initialTab !== "updates") {
       setSheetError(null);
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
       return;
     }
+    notifications.refresh();
     openReviewSheet({ env, sync, setSheetError });
   };
 
@@ -542,12 +525,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
     setCaptureMode(false);
     setSheetError(null);
-    if (surface.kind === "bell") {
+    if (surface.kind === "sheet" && surface.initialTab === "updates") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
       return;
     }
     notifications.refresh();
-    dispatch({ type: "set_surface", next: BELL_SURFACE });
+    sync.markSheetOpened();
+    dispatch({ type: "set_surface", next: UPDATES_SHEET_SURFACE });
   };
 
   const toggleSend = (): void => {
@@ -578,7 +562,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       {
         direction: delta > 0 ? "next" : "prev",
         currentTargetId: props.config.artifactId,
-        focusMute: notifications.focusMute,
       },
     );
     if (picked) {
@@ -772,7 +755,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     unreadThreadIds: sync.unreadThreadIds,
     hasUnreadSubmissionReply: sync.hasUnreadSubmissionReply,
     currentTargetId: props.config.artifactId,
-    focusMute: notifications.focusMute,
   });
   const handoffText = buildOfflineHandoffText({
     title: props.config.title,
@@ -845,6 +827,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             artifactTitle: props.config.title,
             hubBase,
             namespace: props.config.namespace,
+            revisionHrefTemplate: props.config.revisionHrefTemplate,
             env,
             sync,
             ui,
@@ -874,17 +857,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           })}
         </Suspense>
       </ChunkErrorBoundary>
-      {pres.sheetFloatingPill && (
-        <StatusPill
-          pill={pres.sheetFloatingPill}
-          className="above-sheet"
-          onStatusAction={(action) =>
-            handleStatusPillAction(action, { env, sync, openSeqRef })
-          }
-          onDismissWake={sync.dismissWake}
-          onRetryWake={sync.retryWake}
-        />
-      )}
       {flags.dockVisible && !dockActions.dockHidden && (
         <Dock
           place={dock.place}

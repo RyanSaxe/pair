@@ -78,13 +78,77 @@ export interface PendingOpenItem {
   id: string;
 }
 
+function sanitizeRootedPath(raw: string): string | null {
+  const withoutHash = raw.split("#")[0] ?? "";
+  const withoutQuery = withoutHash.split("?")[0] ?? "";
+  if (
+    !withoutQuery.startsWith("/") ||
+    withoutQuery.startsWith("//") ||
+    withoutQuery.startsWith("/\\")
+  ) {
+    return null;
+  }
+  const segments = withoutQuery.split("/").filter((s) => s.length > 0);
+  if (segments.some((s) => s === "." || s === "..")) return null;
+  return `/${segments.join("/")}`;
+}
+
 export function buildArtifactRouteUrl(
   artifactId: string,
   route: string,
 ): string {
+  const encodedId = encodeURIComponent(artifactId);
+  const safeRooted = sanitizeRootedPath(route);
+  if (
+    safeRooted &&
+    (safeRooted.startsWith(`/a/${encodedId}/`) ||
+      safeRooted === `/a/${encodedId}` ||
+      safeRooted.includes(`/${encodedId}/`) ||
+      safeRooted.endsWith(`/${encodedId}`))
+  ) {
+    return safeRooted;
+  }
   const normalized = normalizeRoutePath(route, artifactId);
-  const base = `/a/${encodeURIComponent(artifactId)}`;
+  const base = `/a/${encodedId}`;
   return normalized === "/" ? `${base}/` : `${base}${normalized}`;
+}
+
+export function reloadLatestRevision(): void {
+  const { pathname } = window.location;
+  const artMatch = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(pathname);
+  if (artMatch?.[1]) {
+    window.location.assign(artMatch[1]);
+    return;
+  }
+  const roundMatch = /^(\/[^/]+\/[^/]+)\/r\/\d+(\/.*)?$/.exec(pathname);
+  if (roundMatch?.[1]) {
+    const suffix = roundMatch[2] && roundMatch[2] !== "/" ? roundMatch[2] : "";
+    window.location.assign(`${roundMatch[1]}${suffix}`);
+    return;
+  }
+  window.location.reload();
+}
+
+export function buildRevisionHref(
+  artifactId: string,
+  revision: number,
+  template?: string,
+): string {
+  const encodedId = encodeURIComponent(artifactId);
+  if (template) {
+    const href = template
+      .replaceAll("{id}", encodedId)
+      .replaceAll("{artifactId}", encodedId)
+      .replaceAll("{revision}", String(revision));
+    if (
+      href.startsWith("/") &&
+      !href.startsWith("//") &&
+      !href.startsWith("/\\")
+    ) {
+      return href;
+    }
+  }
+  return `/a/${encodedId}/rev/${revision}`;
 }
 
 export function savePendingOpen(

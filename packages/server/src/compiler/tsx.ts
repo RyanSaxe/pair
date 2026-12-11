@@ -33,6 +33,13 @@ import {
   buildTsxPageFragment,
   buildTsxShellHtml,
 } from "./shell.ts";
+import {
+  UI_VALUE_EXPORTS,
+  validateCompiledTsxEntryExport,
+  validateCompiledTsxUiImports,
+} from "./tsx-validate.ts";
+
+export { UI_VALUE_EXPORTS };
 
 const TSX_CACHE_MAX = 32;
 const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
@@ -72,6 +79,7 @@ export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["pele", "pele.js"],
   ["temml", "temml.js"],
   ["@/ui", "kit.js"],
+  ["@pair/ui", "kit.js"],
   ["@pair-mcp/sdk", "kit.js"],
 ];
 
@@ -204,8 +212,9 @@ async function bundleTsx(
 ): Promise<CompiledTsxModule> {
   const esbuild = await loadEsbuild();
   const externalPackages = new Set<string>();
+  let result;
   try {
-    const result = await esbuild.build({
+    result = await esbuild.build({
       stdin: {
         contents: source,
         resolveDir: options.cwd,
@@ -220,6 +229,7 @@ async function bundleTsx(
       jsx: "automatic",
       sourcemap: "inline",
       write: false,
+      metafile: true,
       logLevel: "silent",
       define: {
         "process.env.NODE_ENV": '"production"',
@@ -233,17 +243,20 @@ async function bundleTsx(
         }),
       ],
     });
-    const output = result.outputFiles[0];
-    if (!output) {
-      throw new Error("TSX compiler produced no output bundle.");
-    }
-    return {
-      code: output.text,
-      externalPackages: [...externalPackages],
-    };
   } catch (err) {
     throw await formatBuildError(esbuild, err);
   }
+  const output = result.outputFiles[0];
+  if (!output) {
+    throw new Error("TSX compiler produced no output bundle.");
+  }
+  const outputMeta = Object.values(result.metafile.outputs)[0];
+  validateCompiledTsxUiImports(output.text);
+  validateCompiledTsxEntryExport(outputMeta?.exports ?? []);
+  return {
+    code: output.text,
+    externalPackages: [...externalPackages],
+  };
 }
 
 export class TsxCompiler {

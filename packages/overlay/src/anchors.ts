@@ -6,6 +6,7 @@
  * label formatting without mutating the artifact DOM.
  */
 import type { Anchor } from "@pair/protocol/overlay-types";
+import { isIgnoredElement } from "./chromeIgnore.ts";
 import { isElementVisible } from "./sticky.ts";
 
 const CONTEXT_LEN = 32;
@@ -232,8 +233,7 @@ function buildTextIndex(root: Node): TextIndex {
   const rootEl = nodeToElement(root);
   if (
     rootEl &&
-    (IGNORED_TAGS.has(rootEl.tagName) ||
-      rootEl.closest('[data-pair-ignore="true"], #__pair_overlay_host__'))
+    (IGNORED_TAGS.has(rootEl.tagName) || isIgnoredElement(rootEl))
   ) {
     return { epoch: cacheEpoch, nodes: [], offsets: [], fullText: "" };
   }
@@ -244,9 +244,7 @@ function buildTextIndex(root: Node): TextIndex {
       acceptNode(node: Node): number {
         if (node instanceof Element) {
           const ignored =
-            node.getAttribute("data-pair-ignore") === "true" ||
-            node.id === "__pair_overlay_host__" ||
-            IGNORED_TAGS.has(node.tagName);
+            isIgnoredElement(node) || IGNORED_TAGS.has(node.tagName);
           return ignored ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP;
         }
         return NodeFilter.FILTER_ACCEPT;

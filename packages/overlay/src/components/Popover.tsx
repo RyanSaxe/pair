@@ -496,6 +496,7 @@ function NewTargetBoxes(props: {
   if (props.target.kind !== "new" || props.target.anchor.kind === "page") {
     return null;
   }
+  const anchorKind = props.target.anchor.kind;
   const lineRects = resolveTargetLineRects(props.target);
   return (
     <>
@@ -503,6 +504,7 @@ function NewTargetBoxes(props: {
         <div
           key={`${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
           className="target-box"
+          data-kind={anchorKind}
           data-mode={props.mode}
           style={{
             left: `${rect.left + window.scrollX}px`,

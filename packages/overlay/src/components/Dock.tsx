@@ -7,7 +7,7 @@
  * pill with HTTP-safe copy fallback.
  */
 import type { CSSProperties, MouseEvent, ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
   Bell,
@@ -55,6 +55,8 @@ import { StatusPill } from "./StatusPill.tsx";
 export { StatusPill };
 
 const FOLD_CLICK_GUARD_MS = 240;
+const FOLD_ANIM_MS = 240;
+const POST_FOLD_TIP_SUPPRESS_MS = 300;
 
 export interface DockProps {
   place: DockPlace;
@@ -185,21 +187,25 @@ function resolveBusyTone(
 }
 
 function buildDockClass(
-  props: DockProps & { effectivePlace: DockPlace; effectiveFolded: boolean },
+  props: DockProps & {
+    effectivePlace: DockPlace;
+    effectiveFolded: boolean;
+    animatingFold: boolean;
+    suppressTips: boolean;
+  },
   dragging: boolean,
   hasPill: boolean,
 ): string {
-  const rail =
-    !props.effectiveFolded &&
-    (props.effectivePlace === "ml" || props.effectivePlace === "mr");
+  const rail = props.effectivePlace === "ml" || props.effectivePlace === "mr";
   const flags: Array<[boolean, string]> = [
     [rail, "rail"],
     [props.effectiveFolded, "min"],
+    [props.animatingFold, "folding"],
     [props.reviewCount > 0, "has"],
     [props.bellUnreadCount > 0, "unread"],
     [props.statusPill?.busy === true, "busy"],
     [hasPill, "has-pill"],
-    [props.hideTooltips === true, "no-tips"],
+    [props.hideTooltips === true || props.suppressTips, "no-tips"],
     [dragging, "dragging"],
   ];
   return [
@@ -431,97 +437,101 @@ function DockDefaultButtons(
         </span>
         <span className="gc">{props.reviewCount}</span>
       </button>
-      <DockActionButtons
-        actions={startActions}
-        onTrigger={props.onTriggerDockAction}
-      />
-      <button
-        type="button"
-        className={
-          props.commentMode ? "pill comment-btn on" : "pill comment-btn"
-        }
-        data-act="comment"
-        data-tip="Comment · C"
-        aria-pressed={props.commentMode}
-        aria-label="Comment mode"
-        onClick={props.onToggleComment}
-      >
-        <span className="ic">
-          <MessageSquarePlus size={16} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className={
-          props.captureMode ? "pill capture-btn on" : "pill capture-btn"
-        }
-        data-act="capture"
-        data-tip="Screenshot · S"
-        aria-pressed={props.captureMode === true}
-        aria-label="Capture screenshot"
-        onClick={props.onToggleCapture}
-      >
-        <span className="ic">
-          <Camera size={16} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="pill general-btn"
-        data-act="general"
-        data-tip="General note · G"
-        aria-label="General note or question"
-        onClick={props.onOpenGeneral}
-      >
-        <span className="ic">
-          <Plus size={16} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="pill bell-btn"
-        data-act="bell"
-        data-tip="Inbox · U"
-        aria-label={bellLabel}
-        onClick={props.onOpenBell}
-      >
-        <span className="ic">
-          <Bell size={16} />
-        </span>
-      </button>
-      <button
-        type="button"
-        className="pill review-btn"
-        data-act="review"
-        data-tip="Search &amp; history · ⌘K"
-        aria-label="Search notes, threads, and history"
-        onClick={props.onOpenSheet}
-      >
-        <span className="ic">
-          <Search size={16} />
-        </span>
-      </button>
-      <span className="dock-sep" />
-      <button
-        type="button"
-        className="pill primary"
-        data-act="send"
-        data-tip="Send · ⌘↵"
-        aria-label="Send feedback"
-        onClick={props.onOpenSend}
-      >
-        <span className="ic">
-          <ArrowUp size={16} />
-        </span>
-        <span className="lb">Send</span>
-        {props.reviewCount > 0 && (
-          <span className="send-cnt">{props.reviewCount}</span>
-        )}
-      </button>
-      <DockActionButtons
-        actions={endActions}
-        onTrigger={props.onTriggerDockAction}
-      />
+      <div className="dock-items" aria-hidden={props.folded || undefined}>
+        <div className="dock-items-inner">
+          <DockActionButtons
+            actions={startActions}
+            onTrigger={props.onTriggerDockAction}
+          />
+          <button
+            type="button"
+            className={
+              props.commentMode ? "pill comment-btn on" : "pill comment-btn"
+            }
+            data-act="comment"
+            data-tip="Comment · C"
+            aria-pressed={props.commentMode}
+            aria-label="Comment mode"
+            onClick={props.onToggleComment}
+          >
+            <span className="ic">
+              <MessageSquarePlus size={16} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className={
+              props.captureMode ? "pill capture-btn on" : "pill capture-btn"
+            }
+            data-act="capture"
+            data-tip="Screenshot · S"
+            aria-pressed={props.captureMode === true}
+            aria-label="Capture screenshot"
+            onClick={props.onToggleCapture}
+          >
+            <span className="ic">
+              <Camera size={16} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="pill general-btn"
+            data-act="general"
+            data-tip="General note · G"
+            aria-label="General note or question"
+            onClick={props.onOpenGeneral}
+          >
+            <span className="ic">
+              <Plus size={16} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="pill bell-btn"
+            data-act="bell"
+            data-tip="Inbox · U"
+            aria-label={bellLabel}
+            onClick={props.onOpenBell}
+          >
+            <span className="ic">
+              <Bell size={16} />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="pill review-btn"
+            data-act="review"
+            data-tip="Search &amp; history · ⌘K"
+            aria-label="Search notes, threads, and history"
+            onClick={props.onOpenSheet}
+          >
+            <span className="ic">
+              <Search size={16} />
+            </span>
+          </button>
+          <span className="dock-sep" />
+          <button
+            type="button"
+            className="pill primary"
+            data-act="send"
+            data-tip="Send · ⌘↵"
+            aria-label="Send feedback"
+            onClick={props.onOpenSend}
+          >
+            <span className="ic">
+              <ArrowUp size={16} />
+            </span>
+            <span className="lb">Send</span>
+            {props.reviewCount > 0 && (
+              <span className="send-cnt">{props.reviewCount}</span>
+            )}
+          </button>
+          <DockActionButtons
+            actions={endActions}
+            onTrigger={props.onTriggerDockAction}
+          />
+        </div>
+      </div>
     </>
   );
 }
@@ -644,9 +654,24 @@ function resolveAbovePillState(
 export function Dock(props: DockProps): ReactElement {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const foldGuardUntilRef = useRef(0);
+  const foldAnimTimerRef = useRef<number | null>(null);
+  const tipGuardTimerRef = useRef<number | null>(null);
+  const [animatingFold, setAnimatingFold] = useState(false);
+  const [suppressTips, setSuppressTips] = useState(false);
   const safe = useSafeInsets();
   const compact = isCompactViewport();
   const [railY, setRailY] = useDockRailY(props.place);
+
+  useEffect(() => {
+    return (): void => {
+      if (foldAnimTimerRef.current !== null) {
+        window.clearTimeout(foldAnimTimerRef.current);
+      }
+      if (tipGuardTimerRef.current !== null) {
+        window.clearTimeout(tipGuardTimerRef.current);
+      }
+    };
+  }, []);
   const { chooseSelection, effectivePlace, effectiveFolded } =
     resolveDockPresentation(props);
   const measured = useElementSize(
@@ -679,6 +704,22 @@ export function Dock(props: DockProps): ReactElement {
     event.preventDefault();
     event.stopPropagation();
     foldGuardUntilRef.current = performance.now() + FOLD_CLICK_GUARD_MS;
+    setAnimatingFold(true);
+    setSuppressTips(true);
+    if (foldAnimTimerRef.current !== null) {
+      window.clearTimeout(foldAnimTimerRef.current);
+    }
+    foldAnimTimerRef.current = window.setTimeout(() => {
+      foldAnimTimerRef.current = null;
+      setAnimatingFold(false);
+    }, FOLD_ANIM_MS);
+    if (tipGuardTimerRef.current !== null) {
+      window.clearTimeout(tipGuardTimerRef.current);
+    }
+    tipGuardTimerRef.current = window.setTimeout(() => {
+      tipGuardTimerRef.current = null;
+      setSuppressTips(false);
+    }, POST_FOLD_TIP_SUPPRESS_MS);
     props.onGuardPageClick?.(FOLD_CLICK_GUARD_MS);
     props.onToggleFold();
   };
@@ -713,7 +754,13 @@ export function Dock(props: DockProps): ReactElement {
       <div
         ref={dockRef}
         className={buildDockClass(
-          { ...props, effectivePlace, effectiveFolded },
+          {
+            ...props,
+            effectivePlace,
+            effectiveFolded,
+            animatingFold,
+            suppressTips,
+          },
           drag.dragging,
           pill !== null || showOfflinePill,
         )}

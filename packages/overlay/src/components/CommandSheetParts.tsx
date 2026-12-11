@@ -10,14 +10,13 @@ import {
   Check,
   ChevronsUpDown,
   ExternalLink,
-  EyeOff,
   History,
   Pin,
   RefreshCw,
   Search,
   X,
 } from "lucide-react";
-import type { SearchHit } from "@pair/protocol";
+import type { NotificationItem, SearchHit } from "@pair/protocol";
 import type {
   ArtifactIndexEntry,
   FeedbackState,
@@ -27,20 +26,21 @@ import type {
 import { findNoteOutcome } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
-import type { CurationUndoToast } from "../hooks/useHubSearch.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
+import { buildRevisionHref, reloadLatestRevision } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
 import type { SheetAccordionItem } from "./CommandSheetItem.tsx";
 
-export type CommandSheetTab = "all" | "unread" | "drafts" | "artifacts";
+export type CommandSheetTab = "all" | "updates" | "threads" | "notes" | "pages";
 
 export const TAB_ORDER: readonly CommandSheetTab[] = [
   "all",
-  "unread",
-  "drafts",
-  "artifacts",
+  "updates",
+  "threads",
+  "notes",
+  "pages",
 ];
 
 export function stepSheetTab(
@@ -115,15 +115,28 @@ export function filterItemsByTab(
   items: readonly SheetAccordionItem[],
   tab: CommandSheetTab,
 ): SheetAccordionItem[] {
-  if (tab === "unread") {
+  if (tab === "updates") {
     return items.filter((item) => item.kind === "thread" && item.unread);
   }
-  if (tab === "drafts") {
-    return items.filter(
-      (item) => item.kind === "note" && !item.note.submittedIn,
-    );
+  if (tab === "threads") {
+    return items.filter((item) => item.kind === "thread");
+  }
+  if (tab === "notes") {
+    return items.filter((item) => item.kind === "note");
   }
   return [...items];
+}
+
+export function matchesNotificationQuery(
+  item: NotificationItem,
+  needle: string,
+): boolean {
+  if (!needle) return true;
+  return (
+    item.title.toLowerCase().includes(needle) ||
+    item.summary.toLowerCase().includes(needle) ||
+    item.namespace.toLowerCase().includes(needle)
+  );
 }
 
 export function filterArtifactsList(
@@ -213,8 +226,8 @@ export function SheetSearchBar(props: {
           type="search"
           className="cs-search-input"
           data-has-query={props.query ? "true" : "false"}
-          placeholder="Search notes, threads, or artifacts…"
-          aria-label="Search notes, threads, or artifacts"
+          placeholder="Search updates, notes, threads, or pages…"
+          aria-label="Search updates, notes, threads, or pages"
           value={props.query}
           onChange={(e) => props.onQueryChange(e.target.value)}
           onKeyDown={props.onKeyDown}
@@ -285,7 +298,7 @@ function UpdateJumpLinks(props: {
         <button
           type="button"
           className="cs-jump-link strong"
-          onClick={() => window.location.reload()}
+          onClick={reloadLatestRevision}
         >
           <RefreshCw size={12} />
           <span>Load rev {props.revision}</span>
@@ -470,7 +483,6 @@ export function HubSearchHitsList(props: {
   indexOffset?: number;
   query?: string;
   onTogglePin: (hit: SearchHit) => void;
-  onExclude: (hit: SearchHit) => void;
 }): ReactElement {
   const offset = props.indexOffset ?? 0;
   return (
@@ -513,16 +525,6 @@ export function HubSearchHitsList(props: {
               >
                 <Pin size={13} />
               </button>
-              <button
-                type="button"
-                className="icon-btn danger"
-                data-tip="Exclude from search"
-                data-tip-pos={tipPos}
-                aria-label={`Exclude ${doc.title}`}
-                onClick={() => props.onExclude(hit)}
-              >
-                <EyeOff size={13} />
-              </button>
               <a
                 href={safeHref}
                 className="icon-btn"
@@ -538,24 +540,100 @@ export function HubSearchHitsList(props: {
   );
 }
 
-export function CurationUndoBanner(props: {
-  toast: CurationUndoToast | null;
-  onUndo: () => void;
-}): ReactElement | null {
-  if (!props.toast) return null;
-  let verb = "Updated";
-  if (props.toast.action === "pinned") verb = "Pinned";
-  else if (props.toast.action === "excluded") verb = "Excluded";
-  else if (props.toast.action === "cleared") verb = "Unpinned";
+function resolveNotificationHref(item: NotificationItem): string {
+  if (isOriginRelativeHref(item.href)) return item.href;
+  if (isOriginRelativeHref(item.fallbackHref)) return item.fallbackHref;
+  return "/";
+}
+
+function NotificationRow(props: {
+  item: NotificationItem;
+  isHere: boolean;
+  selected: boolean;
+  onMarkRead: (id: string) => void;
+  onJump: (item: NotificationItem) => void;
+}): ReactElement {
+  const { item, isHere } = props;
+  const safeHref = resolveNotificationHref(item);
   return (
-    <output className="cs-undo-bar" aria-live="polite">
-      <span className="cs-undo-text">
-        {verb} “{props.toast.title}”
-      </span>
-      <button type="button" className="st-btn" onClick={props.onUndo}>
-        Undo
-      </button>
-    </output>
+    <div
+      className={item.unread ? "bell-row unread" : "bell-row"}
+      data-notification-id={item.id}
+      data-selected={props.selected ? "true" : undefined}
+    >
+      <div className="bell-row-main">
+        <div className="bell-row-title-line">
+          {item.unread && (
+            <span className="status-dot is-accent" aria-label="Unread" />
+          )}
+          <span className="cs-row-title">{item.title}</span>
+          <span className="bell-age">{formatSnapshotAge(item.createdAt)}</span>
+        </div>
+        <div className="cs-row-sub">{item.summary}</div>
+      </div>
+      <div className="bell-row-actions">
+        {item.unread && (
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => props.onMarkRead(item.id)}
+          >
+            Mark read
+          </button>
+        )}
+        {isHere ? (
+          <button
+            type="button"
+            className="cs-jump-link strong"
+            onClick={() => props.onJump(item)}
+          >
+            <span>Jump</span>
+            <ArrowUpRight size={12} />
+          </button>
+        ) : (
+          <a
+            href={safeHref}
+            className="cs-jump-link strong"
+            onClick={() => {
+              if (item.unread) props.onMarkRead(item.id);
+            }}
+          >
+            <span>Jump</span>
+            <ArrowUpRight size={12} />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function NotificationsGroupSection(props: {
+  label: string;
+  items: readonly NotificationItem[];
+  isHere: boolean;
+  selectedIndex: number;
+  indexOffset: number;
+  onMarkRead: (id: string) => void;
+  onJump: (item: NotificationItem) => void;
+}): ReactElement | null {
+  if (props.items.length === 0) return null;
+  return (
+    <div className="bell-sec">
+      <div className="cs-group-label">
+        <span>{props.label}</span>
+        <span className="cs-tab-cnt">{props.items.length}</span>
+      </div>
+      {props.items.map((item, idx) => (
+        <NotificationRow
+          key={item.id}
+          item={item}
+          isHere={props.isHere}
+          selected={props.indexOffset + idx === props.selectedIndex}
+          onMarkRead={props.onMarkRead}
+          onJump={props.onJump}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -609,14 +687,6 @@ export function ArtifactsTabList(props: {
       {!props.hideFooter && props.loaded && props.filtered.length === 0 && (
         <div className="cs-empty">No matching artifacts.</div>
       )}
-      {!props.hideFooter && (
-        <div className="cs-art-index">
-          <a href="/" className="cs-jump-link">
-            <span>All artifacts</span>
-            <ArrowUpRight size={12} />
-          </a>
-        </div>
-      )}
     </div>
   );
 }
@@ -665,7 +735,8 @@ function snapshotSubtitle(
 }
 
 function RevisionMenu(props: {
-  encodedId: string;
+  artifactId: string;
+  revisionHrefTemplate?: string;
   revision: number;
   currentTitle: string;
   currentAge: string;
@@ -714,7 +785,11 @@ function RevisionMenu(props: {
               key={snap.revision}
               role="menuitem"
               className="cs-rev-row"
-              href={`/a/${props.encodedId}/rev/${snap.revision}`}
+              href={buildRevisionHref(
+                props.artifactId,
+                snap.revision,
+                props.revisionHrefTemplate,
+              )}
               target="_blank"
               rel="noreferrer"
               onClick={props.onClose}
@@ -743,6 +818,7 @@ export function SnapshotsFooter(props: {
   artifactTitle: string;
   revision: number;
   hasPrevious: boolean;
+  revisionHrefTemplate?: string;
   snapshots: readonly SnapshotSummary[];
 }): ReactElement {
   const [open, setOpen] = useState(false);
@@ -765,13 +841,13 @@ export function SnapshotsFooter(props: {
   );
   const currentTitle = currentSnap?.title || props.artifactTitle;
   const currentAge = formatSnapshotAge(currentSnap?.updatedAt ?? "");
-  const encodedId = encodeURIComponent(props.artifactId);
 
   return (
     <div ref={wrapRef} className="cs-ft-wrap">
       {open && hasMultiple && (
         <RevisionMenu
-          encodedId={encodedId}
+          artifactId={props.artifactId}
+          revisionHrefTemplate={props.revisionHrefTemplate}
           revision={props.revision}
           currentTitle={currentTitle}
           currentAge={currentAge}
@@ -794,7 +870,7 @@ export function SnapshotsFooter(props: {
             <span>Open</span>
           </span>
         </div>
-        {hasMultiple ? (
+        {hasMultiple && (
           <button
             ref={triggerRef}
             type="button"
@@ -808,8 +884,6 @@ export function SnapshotsFooter(props: {
             <span>Rev {props.revision} · Current</span>
             <ChevronsUpDown size={12} aria-hidden="true" />
           </button>
-        ) : (
-          <span className="cs-rev-static">Rev {props.revision} · Current</span>
         )}
       </div>
     </div>

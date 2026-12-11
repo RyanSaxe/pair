@@ -1,33 +1,19 @@
 /**
- * Hub search & curation hook for CommandSheet: queries `${hubBase}/api/search`,
- * preserves discovered namespaces across filtered queries so namespace chips
- * never vanish when a filter returns zero hits, and provides Pin/Exclude
- * curation mutations with a timed Undo toast.
+ * Hub search hook for CommandSheet: queries `${hubBase}/api/search`, preserves
+ * discovered namespaces across filtered queries, and supports Pin curation.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SearchHit, SearchTier } from "@pair/protocol";
+import type { SearchHit } from "@pair/protocol";
 import { collectNamespaces, parseSearchHitsPayload } from "../state/search.ts";
-
-export interface CurationUndoToast {
-  readonly docId: string;
-  readonly title: string;
-  readonly action: "pinned" | "excluded" | "cleared";
-  readonly previousTier: SearchTier;
-}
 
 export interface HubSearchState {
   readonly available: boolean;
   readonly hits: readonly SearchHit[];
   readonly namespaces: readonly string[];
   readonly activeNamespace: string | null;
-  readonly undoToast: CurationUndoToast | null;
   readonly setActiveNamespace: (ns: string | null) => void;
   readonly togglePin: (hit: SearchHit) => void;
-  readonly excludeHit: (hit: SearchHit) => void;
-  readonly undoCuration: () => void;
 }
-
-const UNDO_TOAST_MS = 4500;
 
 async function fetchHubSearch(
   hubBase: string,
@@ -48,10 +34,10 @@ async function fetchHubSearch(
   }
 }
 
-async function postCuration(
+async function postPinCuration(
   hubBase: string,
   docId: string,
-  tier: "pinned" | "excluded" | null,
+  tier: "pinned" | null,
 ): Promise<boolean> {
   try {
     const res = await fetch(
@@ -68,11 +54,6 @@ async function postCuration(
   }
 }
 
-function tierToCurationValue(tier: SearchTier): "pinned" | "excluded" | null {
-  if (tier === "pinned" || tier === "excluded") return tier;
-  return null;
-}
-
 export function useHubSearch(options: {
   hubBase: string;
   query: string;
@@ -85,8 +66,6 @@ export function useHubSearch(options: {
     defaultNamespace ? [defaultNamespace] : [],
   );
   const [activeNamespace, setActiveNamespace] = useState<string | null>(null);
-  const [undoToast, setUndoToast] = useState<CurationUndoToast | null>(null);
-  const undoTimerRef = useRef<number | null>(null);
   const queryRef = useRef({ hubBase, query, activeNamespace });
 
   useEffect(() => {
@@ -117,25 +96,6 @@ export function useHubSearch(options: {
     );
   }, [applyHits]);
 
-  const showUndoToast = useCallback((toast: CurationUndoToast): void => {
-    setUndoToast(toast);
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-    }
-    undoTimerRef.current = window.setTimeout(() => {
-      undoTimerRef.current = null;
-      setUndoToast(null);
-    }, UNDO_TOAST_MS);
-  }, []);
-
-  useEffect(() => {
-    return (): void => {
-      if (undoTimerRef.current !== null) {
-        window.clearTimeout(undoTimerRef.current);
-      }
-    };
-  }, []);
-
   useEffect(() => {
     let active = true;
     const runSearch = (): void => {
@@ -156,65 +116,21 @@ export function useHubSearch(options: {
 
   const togglePin = useCallback(
     (hit: SearchHit): void => {
-      const prevTier = hit.document.tier;
-      const nextTier = prevTier === "pinned" ? null : "pinned";
-      setHits((prev) => {
-        const updated: SearchHit[] = [];
-        for (const item of prev) {
-          if (item.document.id === hit.document.id) {
-            updated.push({
-              ...item,
-              document: {
-                ...item.document,
-                tier: nextTier ?? "live",
-              },
-            });
-          } else {
-            updated.push(item);
-          }
-        }
-        return updated;
-      });
-      showUndoToast({
-        docId: hit.document.id,
-        title: hit.document.title,
-        action: nextTier === "pinned" ? "pinned" : "cleared",
-        previousTier: prevTier,
-      });
-      void postCuration(hubBase, hit.document.id, nextTier).then(reloadNow);
-    },
-    [hubBase, showUndoToast, reloadNow],
-  );
-
-  const excludeHit = useCallback(
-    (hit: SearchHit): void => {
-      const prevTier = hit.document.tier;
+      const nextTier = hit.document.tier === "pinned" ? null : "pinned";
       setHits((prev) =>
-        prev.filter((item) => item.document.id !== hit.document.id),
+        prev.map((item) =>
+          item.document.id === hit.document.id
+            ? {
+                ...item,
+                document: { ...item.document, tier: nextTier ?? "live" },
+              }
+            : item,
+        ),
       );
-      showUndoToast({
-        docId: hit.document.id,
-        title: hit.document.title,
-        action: "excluded",
-        previousTier: prevTier,
-      });
-      void postCuration(hubBase, hit.document.id, "excluded").then(reloadNow);
+      void postPinCuration(hubBase, hit.document.id, nextTier).then(reloadNow);
     },
-    [hubBase, showUndoToast, reloadNow],
+    [hubBase, reloadNow],
   );
-
-  const undoCuration = useCallback((): void => {
-    if (!undoToast) return;
-    const { docId, previousTier } = undoToast;
-    setUndoToast(null);
-    if (undoTimerRef.current !== null) {
-      window.clearTimeout(undoTimerRef.current);
-      undoTimerRef.current = null;
-    }
-    void postCuration(hubBase, docId, tierToCurationValue(previousTier)).then(
-      reloadNow,
-    );
-  }, [hubBase, undoToast, reloadNow]);
 
   const namespaces = collectNamespaces({
     hits,
@@ -227,10 +143,7 @@ export function useHubSearch(options: {
     hits,
     namespaces,
     activeNamespace,
-    undoToast,
     setActiveNamespace,
     togglePin,
-    excludeHit,
-    undoCuration,
   };
 }

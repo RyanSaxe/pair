@@ -298,4 +298,5 @@ export interface OverlayConfig {
   handoffPrompt?: string;
   namespace?: string;
   hubBase?: string;
+  revisionHrefTemplate?: string;
 }

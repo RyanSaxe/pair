@@ -5,6 +5,18 @@
  */
 import type { DockActionConfig } from "@pair/protocol/overlay-types";
 
+export type HostStatusKind = "state" | "activity" | "event";
+export type HostStatusTone = "neutral" | "accent" | "ok" | "warn" | "danger";
+
+export interface HostStatusMessage {
+  key?: string;
+  kind?: HostStatusKind;
+  tone?: HostStatusTone;
+  text: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}
+
 export interface PairOverlayApi {
   registerDockAction(
     action: DockActionConfig,
@@ -12,11 +24,13 @@ export interface PairOverlayApi {
   ): void;
   setDockActionActive(id: string, active: boolean): void;
   setDockHidden(hidden: boolean): void;
+  pushStatus(msg: HostStatusMessage | null): void;
 }
 
 export interface DockActionRegistry {
   getActions(): readonly DockActionConfig[];
   isDockHidden(): boolean;
+  getHostStatus(): HostStatusMessage | null;
   subscribe(listener: () => void): () => void;
   registerDockAction(
     action: DockActionConfig,
@@ -24,6 +38,7 @@ export interface DockActionRegistry {
   ): void;
   setDockActionActive(id: string, active: boolean): void;
   setDockHidden(hidden: boolean): void;
+  pushStatus(msg: HostStatusMessage | null): void;
   triggerAction(action: DockActionConfig): void;
 }
 
@@ -72,11 +87,64 @@ export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
   };
 }
 
+const HOST_EVENT_MS = 3500;
+const VALID_STATUS_KINDS = new Set<HostStatusKind>([
+  "state",
+  "activity",
+  "event",
+]);
+const VALID_STATUS_TONES = new Set<HostStatusTone>([
+  "neutral",
+  "accent",
+  "ok",
+  "warn",
+  "danger",
+]);
+
+function matchEnum<T extends string>(
+  raw: unknown,
+  allowed: ReadonlySet<T>,
+): T | undefined {
+  if (typeof raw !== "string") return undefined;
+  for (const item of allowed) {
+    if (item === raw) return item;
+  }
+  return undefined;
+}
+
+function optionalString(raw: unknown): string | undefined {
+  return typeof raw === "string" ? raw : undefined;
+}
+
+function parseHostStatusMessage(raw: unknown): HostStatusMessage | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const text = typeof rec.text === "string" ? rec.text.trim() : "";
+  if (!text) return null;
+  const rawAction = rec.onAction;
+  const onAction =
+    typeof rawAction === "function"
+      ? (): void => {
+          Reflect.apply(rawAction, undefined, []);
+        }
+      : undefined;
+  return {
+    key: optionalString(rec.key),
+    kind: matchEnum(rec.kind, VALID_STATUS_KINDS),
+    tone: matchEnum(rec.tone, VALID_STATUS_TONES),
+    text,
+    actionLabel: optionalString(rec.actionLabel),
+    onAction,
+  };
+}
+
 export function createDockActionRegistry(
   initial?: readonly DockActionConfig[],
 ): DockActionRegistry {
   let actions: DockActionConfig[] = initial ? [...initial] : [];
   let dockHidden = false;
+  let hostStatus: HostStatusMessage | null = null;
+  let statusTimer: ReturnType<typeof setTimeout> | null = null;
   const callbacks = new Map<string, (id: string) => void>();
   const listeners = new Set<() => void>();
 
@@ -84,9 +152,17 @@ export function createDockActionRegistry(
     for (const listener of listeners) listener();
   };
 
+  const clearStatusTimer = (): void => {
+    if (statusTimer !== null) {
+      clearTimeout(statusTimer);
+      statusTimer = null;
+    }
+  };
+
   return {
     getActions: () => actions,
     isDockHidden: () => dockHidden,
+    getHostStatus: () => hostStatus,
     subscribe(listener: () => void): () => void {
       listeners.add(listener);
       return (): void => {
@@ -126,6 +202,29 @@ export function createDockActionRegistry(
       if (dockHidden !== hidden) {
         dockHidden = hidden;
         emit();
+      }
+    },
+    pushStatus(msg: HostStatusMessage | null): void {
+      clearStatusTimer();
+      const text = msg?.text.trim() ?? "";
+      if (!msg || !text) {
+        if (hostStatus !== null) {
+          hostStatus = null;
+          emit();
+        }
+        return;
+      }
+      const next: HostStatusMessage = { ...msg, text };
+      hostStatus = next;
+      emit();
+      if ((next.kind ?? "event") === "event") {
+        statusTimer = setTimeout(() => {
+          statusTimer = null;
+          if (hostStatus === next) {
+            hostStatus = null;
+            emit();
+          }
+        }, HOST_EVENT_MS);
       }
     },
     triggerAction(action: DockActionConfig): void {
@@ -169,6 +268,18 @@ function handleSetDockHiddenEvent(
   }
 }
 
+function handlePushStatusEvent(
+  event: Event,
+  registry: DockActionRegistry,
+): void {
+  if (!(event instanceof CustomEvent)) return;
+  if (event.detail === null || event.detail === undefined) {
+    registry.pushStatus(null);
+    return;
+  }
+  registry.pushStatus(parseHostStatusMessage(event.detail));
+}
+
 export function installOverlayApi(registry: DockActionRegistry): () => void {
   const api: PairOverlayApi = {
     registerDockAction: (action, onClick) =>
@@ -176,6 +287,7 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
     setDockActionActive: (id, active) =>
       registry.setDockActionActive(id, active),
     setDockHidden: (hidden) => registry.setDockHidden(hidden),
+    pushStatus: (msg) => registry.pushStatus(msg),
   };
   Object.defineProperty(window, "__PAIR_OVERLAY_API__", {
     value: api,
@@ -188,10 +300,15 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
   const onHiddenEvent = (event: Event): void => {
     handleSetDockHiddenEvent(event, registry);
   };
+  const onStatusEvent = (event: Event): void => {
+    handlePushStatusEvent(event, registry);
+  };
   window.addEventListener("pair-overlay:set-dock-action", onActionEvent);
   window.addEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
+  window.addEventListener("pair-overlay:push-status", onStatusEvent);
   return (): void => {
     window.removeEventListener("pair-overlay:set-dock-action", onActionEvent);
     window.removeEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
+    window.removeEventListener("pair-overlay:push-status", onStatusEvent);
   };
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { NotificationItem, SearchHit } from "@pair/protocol";
-import type { Thread } from "@pair/protocol/overlay-types";
+import type { FeedbackState, Thread } from "@pair/protocol/overlay-types";
+import { partitionReviewQueue } from "../src/actions.ts";
+import { buildArtifactRouteUrl, buildRevisionHref } from "../src/route.ts";
+import { selectStatusPill } from "../src/state/status.ts";
 import {
   collectNamespaces,
   countBellUnread,
@@ -468,4 +471,87 @@ void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref be
   assert.equal(isOriginRelativeHref("/a/123#t1"), true);
   assert.equal(isOriginRelativeHref("//evil.example/x"), false);
   assert.equal(isOriginRelativeHref("https://evil.example/x"), false);
+});
+
+void test("route URLs, host status pill, unified review queue, and non-sticky thread banners work cleanly", () => {
+  assert.equal(
+    buildArtifactRouteUrl("ses-1", "/s/ses-1/p/design"),
+    "/s/ses-1/p/design",
+  );
+  assert.equal(buildArtifactRouteUrl("art-1", "/a/art-1/sub"), "/a/art-1/sub");
+  assert.equal(
+    buildArtifactRouteUrl("art-1", "/settings"),
+    "/a/art-1/settings",
+  );
+  assert.equal(
+    buildRevisionHref("ses-1", 2, "/s/{id}/r/{revision}/p/agreed"),
+    "/s/ses-1/r/2/p/agreed",
+  );
+  assert.equal(buildRevisionHref("art-1", 2), "/a/art-1/rev/2");
+
+  const registry = createDockActionRegistry();
+  registry.pushStatus({ kind: "state", tone: "ok", text: "Synced" });
+  assert.equal(registry.getHostStatus()?.text, "Synced");
+  registry.pushStatus(null);
+  assert.equal(registry.getHostStatus(), null);
+
+  const emptyFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [
+      {
+        id: "n-draft",
+        anchor: { kind: "page" },
+        text: "Unfinished note",
+        draft: true,
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
+        updatedAt: "2026-12-09T20:00:00.000Z",
+      },
+    ],
+    threads: [
+      makeThread("t-unread", {
+        unread: true,
+        messages: [
+          {
+            id: "m1",
+            author: "agent",
+            markdown: "Replied!",
+            attachments: [],
+            createdAt: "2026-12-09T20:01:00.000Z",
+          },
+        ],
+      }),
+    ],
+    submissions: [],
+    inputs: {},
+  };
+
+  assert.equal(partitionReviewQueue(emptyFeedback, "").canSend, true);
+  assert.equal(
+    partitionReviewQueue({ ...emptyFeedback, notes: [], threads: [] }, "", {
+      hasIntent: true,
+    }).canSend,
+    true,
+  );
+
+  // Expired/absent banner must not re-emit permanent "Thread #N replied" pill
+  assert.equal(
+    selectStatusPill({
+      connectionState: "connected",
+      sending: false,
+      feedback: emptyFeedback,
+      banner: null,
+    }),
+    null,
+  );
+  // Host status flows through the unified dock status slot
+  const hostPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: emptyFeedback,
+    hostStatus: { kind: "event", tone: "ok", text: "Link copied" },
+  });
+  assert.equal(hostPill?.text, "Link copied");
+  assert.equal(hostPill?.tone, "ok");
 });

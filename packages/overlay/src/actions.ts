@@ -142,7 +142,7 @@ export function activeThreadStatus(
   return status.targetId === target.thread.id ? status.text : undefined;
 }
 
-function isFilledInputValue(value: unknown): boolean {
+export function isFilledInputValue(value: unknown): boolean {
   if (value === null || value === undefined || value === false) return false;
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) return value.length > 0;
@@ -193,9 +193,27 @@ export function summarizeFeedback(
   };
 }
 
+function hasSendableReview(input: {
+  noteCount: number;
+  includedThreadCount: number;
+  feedback: FeedbackState;
+  summary: string;
+  options?: { attachmentCount?: number; hasIntent?: boolean };
+}): boolean {
+  return (
+    input.noteCount > 0 ||
+    input.includedThreadCount > 0 ||
+    countChangedFilledInputs(input.feedback) > 0 ||
+    (input.options?.attachmentCount ?? 0) > 0 ||
+    input.summary.trim().length > 0 ||
+    Boolean(input.options?.hasIntent)
+  );
+}
+
 export function partitionReviewQueue(
   feedback: FeedbackState,
   summary: string,
+  options?: { attachmentCount?: number; hasIntent?: boolean },
 ): {
   pending: Array<{ note: Note; num: number }>;
   drafts: Array<{ note: Note; num: number }>;
@@ -203,7 +221,6 @@ export function partitionReviewQueue(
   inputs: Array<[string, unknown]>;
   latestReply: ReplyCard | undefined;
   canSend: boolean;
-  payloadJson: string;
 } {
   const numbers = computeItemNumbers(
     feedback.notes,
@@ -215,7 +232,7 @@ export function partitionReviewQueue(
     num: numbers.get(note.id) ?? 1,
   }));
   const pending = notes.filter(({ note }) => !note.draft && !note.submittedIn);
-  const drafts = notes.filter(({ note }) => note.draft);
+  const drafts = notes.filter(({ note }) => note.draft && !note.submittedIn);
   const threads = feedback.threads.map((thread) => ({
     thread,
     num: numbers.get(thread.id) ?? 1,
@@ -225,17 +242,13 @@ export function partitionReviewQueue(
   const latestReply = feedback.submissions
     .toReversed()
     .find((s) => s.reply)?.reply;
-  const canSend =
-    pending.length > 0 ||
-    included.length > 0 ||
-    countChangedFilledInputs(feedback) > 0 ||
-    summary.trim().length > 0;
-  const payload = {
+  const canSend = hasSendableReview({
+    noteCount: pending.length + drafts.length,
+    includedThreadCount: included.length,
+    feedback,
     summary,
-    notes: pending.map((x) => x.note),
-    threads: included,
-    inputs: feedback.inputs,
-  };
+    options,
+  });
   return {
     pending,
     drafts,
@@ -243,7 +256,6 @@ export function partitionReviewQueue(
     inputs,
     latestReply,
     canSend,
-    payloadJson: JSON.stringify(payload, null, 2),
   };
 }
 

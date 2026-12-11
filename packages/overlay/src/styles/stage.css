@@ -7,8 +7,9 @@
   z-index: 2147482980;
   pointer-events: none;
   border-radius: 10px;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 3%, transparent);
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--accent) 72%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
   animation: inspect-fade 0.14s ease-out both;
 }
 
@@ -60,6 +61,19 @@
 .target-box[data-mode="ask"] {
   box-shadow: inset 0 0 0 1.5px var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.target-box[data-kind="text"] {
+  border-radius: 2px;
+  box-shadow: none;
+  border-bottom: 2px solid var(--note);
+  background: color-mix(in srgb, var(--note) 22%, transparent);
+}
+
+.target-box[data-kind="text"][data-mode="ask"] {
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 /* Numbered draggable pins (document-anchored for locked 120fps scroll) */

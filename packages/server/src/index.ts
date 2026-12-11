@@ -97,12 +97,13 @@ export {
 export {
   formatPageThemeCss,
   renderArtifactHtml,
-  renderIndexHtml,
+  renderEmptyRootHtml,
 } from "./html.ts";
-export type { IndexEntry, RenderArtifactHtmlOptions } from "./html.ts";
+export type { RenderArtifactHtmlOptions } from "./html.ts";
 
 export {
   TsxCompiler,
+  UI_VALUE_EXPORTS,
   VENDOR_IMPORT_ENTRIES,
   compileTsxArtifact,
   renderTsxPageFragment,

@@ -26,12 +26,12 @@ import {
   type LightboxReturn,
   type OverlaySurface,
   type PopoverSurface,
+  type SheetInitialTab,
   type StageMode,
   type StageSurface,
   type SurfaceAction,
 } from "../state/surface.ts";
 import { uploadBinaryFile } from "../transport.ts";
-import { BellModal } from "./BellModal.tsx";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
@@ -68,6 +68,7 @@ export interface SurfaceRenderContext {
   artifactTitle: string;
   hubBase: string;
   namespace?: string;
+  revisionHrefTemplate?: string;
   env: StageEnv;
   sync: OverlaySyncState;
   ui: SubmitUiState;
@@ -250,7 +251,6 @@ function submitSheetThreadReply(
   ctx: SurfaceRenderContext,
 ): void {
   const { env, sync } = ctx;
-  env.setOptimisticStatus(reply.threadId, "Waiting for agent…");
   void env.transport
     .send({
       type: "add_thread_message",
@@ -263,21 +263,35 @@ function submitSheetThreadReply(
     });
 }
 
-function renderSheet(ctx: SurfaceRenderContext): ReactElement {
-  const { env, sync, ui } = ctx;
+function renderSheet(
+  initialTab: SheetInitialTab,
+  ctx: SurfaceRenderContext,
+): ReactElement {
+  const { env, sync, ui, notifications } = ctx;
   return (
     <CommandSheet
+      key={initialTab}
       artifactId={env.artifactId}
       artifactTitle={ctx.artifactTitle}
       apiBase={env.apiBase}
       hubBase={ctx.hubBase}
       namespace={ctx.namespace}
+      revisionHrefTemplate={ctx.revisionHrefTemplate}
+      initialTab={initialTab}
       theme={env.theme}
       hasPrevious={sync.hasPrevious}
       revision={sync.revision}
       loadedRevision={sync.loadedRevision}
       feedback={sync.feedback}
       unreadThreadIds={sync.unreadThreadIds}
+      hereNotifications={notifications.here}
+      elsewhereNotifications={notifications.elsewhere}
+      notificationsLoaded={notifications.loaded}
+      onMarkNotificationRead={notifications.markRead}
+      onJumpNotification={(item) => {
+        env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+        ctx.onJumpNotification(item);
+      }}
       onClose={() => {
         ui.setSheetError(null);
         env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -304,52 +318,9 @@ function renderSheet(ctx: SurfaceRenderContext): ReactElement {
       }
       onUploadImage={(file) => uploadFileForContext(file, ctx)}
       onPreviewAttachment={(att) =>
-        openLightboxSurface(att, { kind: "sheet" }, env.dispatch)
+        openLightboxSurface(att, { kind: "sheet", initialTab }, env.dispatch)
       }
       onRetryWake={sync.retryWake}
-    />
-  );
-}
-
-function renderBell(ctx: SurfaceRenderContext): ReactElement {
-  const { env, sync, notifications } = ctx;
-  return (
-    <BellModal
-      artifactId={env.artifactId}
-      apiBase={env.apiBase}
-      theme={env.theme}
-      feedback={sync.feedback}
-      unreadThreadIds={sync.unreadThreadIds}
-      hereNotifications={notifications.here}
-      elsewhereNotifications={notifications.elsewhere}
-      notificationsLoaded={notifications.loaded}
-      focusMute={notifications.focusMute}
-      onToggleFocusMute={() =>
-        notifications.setFocusMute(!notifications.focusMute)
-      }
-      onMarkNotificationRead={notifications.markRead}
-      onJumpNotification={(item) => {
-        env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
-        ctx.onJumpNotification(item);
-      }}
-      onSelectThread={(id) => ctx.onOpenFeedbackItem("thread", id)}
-      onMarkThreadRead={(threadId) => {
-        sync.markThreadSeen(threadId);
-        void env.transport
-          .send({ type: "update_thread", threadId, unread: false })
-          .catch(() => undefined);
-      }}
-      onResolveThread={sync.resolveThread}
-      onAgreeThread={sync.agreeThread}
-      onReplyThread={(threadId, markdown, attachments) =>
-        submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
-      }
-      onUploadFile={(file) => uploadFileForContext(file, ctx)}
-      onPreviewAttachment={(att) =>
-        openLightboxSurface(att, { kind: "bell" }, env.dispatch)
-      }
-      onRetryWake={sync.retryWake}
-      onClose={() => env.dispatch({ type: "set_surface", next: IDLE_SURFACE })}
     />
   );
 }
@@ -358,6 +329,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
   const { env, sync, ui, dockLayout, sendState } = ctx;
   return (
     <SendPopover
+      apiBase={env.apiBase}
       dockPlace={dockLayout.place}
       dockFolded={dockLayout.folded}
       feedback={sync.feedback}
@@ -383,6 +355,10 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       onSelectNote={(id) => {
         ui.setSheetError(null);
         ctx.onOpenFeedbackItem("note", id);
+      }}
+      onSelectThread={(id) => {
+        ui.setSheetError(null);
+        ctx.onOpenFeedbackItem("thread", id);
       }}
       onDeleteNote={sync.deleteNote}
       onToggleThreadInclude={sync.toggleThreadInclude}
@@ -469,9 +445,7 @@ export function renderOverlaySurface(
     case "send":
       return renderSendPopover(ctx);
     case "sheet":
-      return renderSheet(ctx);
-    case "bell":
-      return renderBell(ctx);
+      return renderSheet(surface.initialTab ?? "all", ctx);
     case "stage":
       return renderStage(surface, ctx);
     case "lightbox":

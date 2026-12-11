@@ -22,10 +22,10 @@ import type {
   OverlayConfig,
   PinOffset,
   ServerEvent,
-  StatusLine,
   Thread,
 } from "@pair/protocol/overlay-types";
 import { reconcileOptimisticAliases, resolveAliasedId } from "../actions.ts";
+import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import { applyOptimisticFeedback } from "../state/optimistic.ts";
 import {
@@ -81,6 +81,7 @@ const DRAFT_TOAST_MS = 2500;
 const REPLY_BANNER_MS = 7000;
 const ACTION_ERROR_MS = 5000;
 const INFO_TOAST_MS = 3500;
+const SENDING_PILL_DELAY_MS = 400;
 
 export type SendReviewOutcome = "sent" | "nothing_new" | "busy";
 
@@ -104,7 +105,6 @@ export interface OverlaySyncState {
   dismissWake: (key: string) => void;
   markThreadSeen: (threadId: string) => void;
   markSheetOpened: () => void;
-  setOptimisticStatus: (targetId: string, text: string) => void;
   optimistic: OptimisticFeedbackController;
   deleteNote: (noteId: string) => void;
   cancelPendingDelete: (noteId: string) => void;
@@ -127,6 +127,7 @@ export function useOverlaySync(options: {
   transport: OverlayTransport;
   openThreadId: string | null;
   sheetOpen?: boolean;
+  hostStatus?: HostStatusMessage | null;
   onAnnotate: (selector: string, label: string) => void;
 }): OverlaySyncState {
   const {
@@ -134,6 +135,7 @@ export function useOverlaySync(options: {
     transport,
     openThreadId,
     sheetOpen = false,
+    hostStatus = null,
     onAnnotate,
   } = options;
   const [feedback, setFeedback] = useState<FeedbackState>(() => ({
@@ -147,6 +149,7 @@ export function useOverlaySync(options: {
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("connecting");
   const [sending, setSending] = useState(false);
+  const [showSendingPill, setShowSendingPill] = useState(false);
   const [revision, setRevision] = useState(config.revision);
   const [hasPrevious, setHasPrevious] = useState(config.hasPrevious);
   const [isProxy, setIsProxy] = useState(false);
@@ -182,6 +185,7 @@ export function useOverlaySync(options: {
   const openThreadRef = useRef<string | null>(openThreadId);
   const sheetOpenRef = useRef<boolean>(sheetOpen);
   const sendingRef = useRef<boolean>(false);
+  const sendingPillTimerRef = useRef<number | null>(null);
   const replyTimerRef = useRef<number | null>(null);
   const draftTimerRef = useRef<number | null>(null);
   const errorTimerRef = useRef<number | null>(null);
@@ -297,6 +301,7 @@ export function useOverlaySync(options: {
       clearTimer(draftTimerRef);
       clearTimer(errorTimerRef);
       clearTimer(infoTimerRef);
+      clearTimer(sendingPillTimerRef);
     };
   }, [config.apiBase]);
 
@@ -511,15 +516,6 @@ export function useOverlaySync(options: {
     writeStoredSummary(config.artifactId, value);
   };
 
-  const setOptimisticStatus = (targetId: string, text: string): void => {
-    const next: StatusLine = {
-      targetId,
-      text,
-      updatedAt: new Date().toISOString(),
-    };
-    setFeedback((prev) => ({ ...prev, status: next }));
-  };
-
   const removePendingDeleteId = (noteId: string): void => {
     setPendingDeleteIds((prev) => {
       if (!prev.has(noteId)) return prev;
@@ -626,6 +622,11 @@ export function useOverlaySync(options: {
     setInfoMessage(null);
     setBanner(null);
     setSending(true);
+    clearTimer(sendingPillTimerRef);
+    sendingPillTimerRef.current = window.setTimeout(() => {
+      sendingPillTimerRef.current = null;
+      if (sendingRef.current) setShowSendingPill(true);
+    }, SENDING_PILL_DELAY_MS);
     try {
       await flushPendingDeletes();
       await transport.send({
@@ -649,6 +650,8 @@ export function useOverlaySync(options: {
       throw err;
     } finally {
       sendingRef.current = false;
+      clearTimer(sendingPillTimerRef);
+      setShowSendingPill(false);
       setSending(false);
     }
   };
@@ -700,7 +703,7 @@ export function useOverlaySync(options: {
 
   const statusPill = selectStatusPill({
     connectionState,
-    sending,
+    sending: showSendingPill,
     feedback: visibleFeedback,
     revision,
     loadedRevision: config.revision,
@@ -712,6 +715,7 @@ export function useOverlaySync(options: {
     undoDelete,
     draftSaved,
     dismissedWakeKey,
+    hostStatus,
   });
 
   return {
@@ -734,7 +738,6 @@ export function useOverlaySync(options: {
     dismissWake: (key: string): void => setDismissedWakeKey(key),
     markThreadSeen,
     markSheetOpened,
-    setOptimisticStatus,
     optimistic,
     deleteNote,
     cancelPendingDelete,

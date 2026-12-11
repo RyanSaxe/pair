@@ -3,6 +3,7 @@
  * SPA history.pushState / history.replaceState transitions.
  */
 import { useEffect, useState } from "react";
+import { invalidateAnchorTextCache } from "../anchors.ts";
 import { currentNormalizedRoute } from "../route.ts";
 
 const routeListeners = new Set<() => void>();
@@ -46,14 +47,23 @@ export function useRoutePath(artifactId: string): string {
       const next = currentNormalizedRoute(artifactId);
       setRoute((prev) => (prev === next ? prev : next));
     };
+    const onRouteChanged = (): void => {
+      invalidateAnchorTextCache();
+      sync();
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+    };
     sync();
     routeListeners.add(sync);
-    window.addEventListener("popstate", sync);
+    window.addEventListener("popstate", onRouteChanged);
     window.addEventListener("hashchange", sync);
+    window.addEventListener("pair-overlay:route-changed", onRouteChanged);
     return (): void => {
       routeListeners.delete(sync);
-      window.removeEventListener("popstate", sync);
+      window.removeEventListener("popstate", onRouteChanged);
       window.removeEventListener("hashchange", sync);
+      window.removeEventListener("pair-overlay:route-changed", onRouteChanged);
     };
   }, [artifactId]);
 

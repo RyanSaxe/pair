@@ -13,10 +13,11 @@ import type {
   Thread,
   ThreadMessage,
 } from "@pair/protocol/overlay-types";
+import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 
-export type StatusPillTone = "warn" | "accent" | "ok" | "neutral";
+export type StatusPillTone = "warn" | "accent" | "ok" | "neutral" | "danger";
 
 export type StatusPillAction =
   | { kind: "open_thread"; threadId: string }
@@ -24,7 +25,8 @@ export type StatusPillAction =
   | { kind: "reload_revision" }
   | { kind: "undo_delete"; noteId: string }
   | { kind: "reopen_draft"; noteId: string }
-  | { kind: "cancel_capture" };
+  | { kind: "cancel_capture" }
+  | { kind: "host_action"; onAction: () => void };
 
 export interface StatusPillModel {
   tone: StatusPillTone;
@@ -68,6 +70,7 @@ export interface StatusPillInput {
   undoDelete?: UndoDeleteToast | null;
   draftSaved?: DraftSavedToast | null;
   dismissedWakeKey?: string | null;
+  hostStatus?: HostStatusMessage | null;
 }
 
 export function threadLatestAgentReplyKey(thread: Thread): string | null {
@@ -521,6 +524,24 @@ function isSeenThreadBanner(
   return latestKey !== null && seenKey === latestKey;
 }
 
+function formatHostStatusPill(msg: HostStatusMessage): StatusPillModel {
+  const tone: StatusPillTone = msg.tone ?? "neutral";
+  const actionTone =
+    tone === "accent" || tone === "ok" || tone === "neutral" ? tone : undefined;
+  return {
+    tone,
+    text: msg.text,
+    busy: msg.kind === "activity",
+    ...(msg.actionLabel && msg.onAction
+      ? {
+          actionLabel: msg.actionLabel,
+          actionTone,
+          action: { kind: "host_action", onAction: msg.onAction },
+        }
+      : {}),
+  };
+}
+
 function selectVisibleBannerPill(
   input: StatusPillInput,
   unread: UnreadReplySummary | null,
@@ -528,16 +549,6 @@ function selectVisibleBannerPill(
   const effectiveBanner = selectEffectiveBanner(input);
   if (effectiveBanner && !isSeenThreadBanner(effectiveBanner, input)) {
     return selectBannerPill(effectiveBanner, unread);
-  }
-  if (unread) {
-    const countSuffix = unread.count > 1 ? ` (${unread.count} unread)` : "";
-    return {
-      tone: "accent",
-      text: `Thread #${unread.number} replied${countSuffix}`,
-      actionLabel: `Jump to #${unread.number} ↗`,
-      actionTone: "accent",
-      action: { kind: "open_thread", threadId: unread.threadId },
-    };
   }
   return null;
 }
@@ -559,6 +570,15 @@ function selectFailurePill(
     : pill;
 }
 
+function selectHostStatusByKind(
+  msg: HostStatusMessage | null | undefined,
+  expected: "event" | "state" | "activity",
+): StatusPillModel | null {
+  if (!msg) return null;
+  const kind = msg.kind ?? "event";
+  return kind === expected ? formatHostStatusPill(msg) : null;
+}
+
 function selectAfterLiveStatus(
   input: StatusPillInput,
   pendingTargets: readonly PendingTarget[],
@@ -567,16 +587,14 @@ function selectAfterLiveStatus(
     unread: UnreadReplySummary | null;
   },
 ): StatusPillModel | null {
-  const toastPill = selectToastPill(input.undoDelete, input.draftSaved);
-  if (toastPill) return toastPill;
-  const bannerPill = selectVisibleBannerPill(input, ctx.unread);
-  if (bannerPill) return bannerPill;
-  if (input.infoMessage) {
-    return { tone: "neutral", text: input.infoMessage };
-  }
   return (
+    selectToastPill(input.undoDelete, input.draftSaved) ??
+    selectHostStatusByKind(input.hostStatus, "event") ??
+    selectVisibleBannerPill(input, ctx.unread) ??
+    (input.infoMessage ? { tone: "neutral", text: input.infoMessage } : null) ??
     selectFailurePill(input, ctx.latestFailure) ??
-    selectWaitingPill(pendingTargets)
+    selectWaitingPill(pendingTargets) ??
+    selectHostStatusByKind(input.hostStatus, "state")
   );
 }
 
@@ -591,13 +609,6 @@ export function selectStatusPill(
   if (input.errorMessage) {
     return { tone: "warn", text: input.errorMessage };
   }
-  if (
-    Boolean(input.openThreadId) &&
-    Boolean(input.feedback.status?.text) &&
-    input.feedback.status?.targetId === input.openThreadId
-  ) {
-    return null;
-  }
 
   const unread = listUnreadReplies(input);
   const pendingTargets = collectPendingTargets(input.feedback);
@@ -607,6 +618,9 @@ export function selectStatusPill(
     unread,
   });
   if (liveStatus) return liveStatus;
+  if (input.hostStatus?.kind === "activity") {
+    return formatHostStatusPill(input.hostStatus);
+  }
 
   return selectAfterLiveStatus(input, pendingTargets, {
     latestFailure,

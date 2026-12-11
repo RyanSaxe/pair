@@ -5,9 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import esbuild from "esbuild";
 import { z } from "zod";
 import {
+  UI_VALUE_EXPORTS,
+  VENDOR_IMPORT_ENTRIES,
+  buildHtmlReplyShellHtml,
   buildOverlayInjectionHtml,
+  buildTsxReplyShellHtml,
   compileTsxArtifact,
   createPairServer,
   extractIndexableText,
@@ -658,4 +664,168 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   );
   assert.equal(shortReplyRes.status, 200);
   assert.match(await shortReplyRes.text(), /Short reply view works/);
+});
+
+void test("ReplyFrame shells define concrete palette colors with zero circular --pk-* references", () => {
+  for (const theme of ["light", "dark"] as const) {
+    const htmlShell = buildHtmlReplyShellHtml({
+      html: "<p>Hello reply</p>",
+      theme,
+      frameId: `f-${theme}`,
+    });
+    assert.doesNotMatch(htmlShell, /var\(--pk-/);
+    assert.match(htmlShell, /--foreground:\s*#[0-9a-f]{6};/i);
+
+    const tsxShell = buildTsxReplyShellHtml({
+      moduleUrl: "/__pair/reply/t/th/m/module.js",
+      vendorEntries: VENDOR_IMPORT_ENTRIES,
+      theme,
+      frameId: `ft-${theme}`,
+    });
+    assert.doesNotMatch(tsxShell, /var\(--pk-/);
+    assert.match(tsxShell, /--foreground:\s*#[0-9a-f]{6};/i);
+  }
+});
+
+void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-to-1", async () => {
+  const uiIndexPath = fileURLToPath(
+    new URL("../../ui/src/index.ts", import.meta.url),
+  );
+  const res = await esbuild.build({
+    entryPoints: [uiIndexPath],
+    bundle: true,
+    format: "esm",
+    jsx: "automatic",
+    write: false,
+    metafile: true,
+    packages: "external",
+  });
+  const outputMeta = Object.values(res.metafile.outputs)[0];
+  assert.ok(outputMeta);
+  assert.deepEqual(
+    [...UI_VALUE_EXPORTS].toSorted(),
+    outputMeta.exports.toSorted(),
+  );
+});
+
+void test("TSX publish-time validation rejects invalid @/ui imports and missing entry exports with HTTP 400", async (t) => {
+  const env = await startRealAssetServer(t);
+
+  // Invalid @/ui named import fails POST /api/artifacts with HTTP 400 and lists valid exports
+  const badStack = await fetch(`${env.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "bad-ui-import",
+      title: "Bad UI Import",
+      kind: "tsx",
+      content: `import { Page, Stack } from "@/ui"; export default function A() { return <Page title="T"><Stack>hi</Stack></Page>; }`,
+    }),
+  });
+  assert.equal(badStack.status, 400);
+  const badStackBody = z
+    .object({ error: z.string() })
+    .parse(await badStack.json());
+  assert.match(badStackBody.error, /Invalid @\/ui import.*"Stack"/);
+  assert.match(badStackBody.error, /Valid @\/ui exports:.*Badge.*Page.*Tabs/);
+  assert.equal(env.server.store.getArtifact("bad-ui-import"), null);
+
+  // Typo suggests closest valid export
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import { Metrics } from "@/ui"; export default function A() { return <Metrics label="x" value={1} />; }`,
+      ),
+    /did you mean "Metric"\?/,
+  );
+
+  // Default import from @/ui is rejected clearly
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import UI from "@/ui"; export default function A() { return <UI />; }`,
+      ),
+    /no default export/,
+  );
+
+  // Invalid @pair-mcp/sdk import is also rejected; valid one succeeds
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import { Bogus } from "@pair-mcp/sdk"; export default function A() { return <Bogus />; }`,
+      ),
+    /Invalid @\/ui import.*"Bogus"/,
+  );
+  await compileTsxArtifact(
+    `import { Badge } from "@pair-mcp/sdk"; export default function A() { return <Badge>ok</Badge>; }`,
+  );
+
+  // Type-only import & code string containing fake import both succeed
+  await compileTsxArtifact(`
+    import { CodeView, Page, TabSpec } from "@/ui";
+    const tab: TabSpec = { id: "a", label: "A", content: null };
+    const snippet = \`import { Fake } from "@/ui";\`;
+    export default function Ok() {
+      return <Page title={tab.label}><CodeView code={snippet} language="tsx" /></Page>;
+    }
+  `);
+
+  // Missing renderable entry export fails; named Artifact/App/Page/Reply succeed
+  await assert.rejects(
+    () => compileTsxArtifact(`export const helper = 42;`),
+    /must export a renderable React component/,
+  );
+  for (const name of ["Artifact", "App", "Reply"]) {
+    await compileTsxArtifact(
+      `export function ${name}() { return <div>ok</div>; }`,
+    );
+  }
+});
+
+void test("overlay SSE forwards collection:updated as updated event with revision and hasPrevious", async (t) => {
+  const env = await startRealAssetServer(t);
+  env.server.store.createCollection({
+    id: "sess-live",
+    title: "Live Session",
+    round: 1,
+    pages: [],
+  });
+
+  const eventsPromise = new Promise<string>((resolve, reject) => {
+    const req = http.get(`${env.url}/__pair/api/sess-live/events`, (res) => {
+      let buf = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        buf += chunk;
+        if (buf.includes('"revision":2') && buf.includes('"revision":3')) {
+          req.destroy();
+          resolve(buf);
+        }
+      });
+    });
+    req.on("error", (err) => {
+      if (!err.message.includes("socket hang up")) reject(err);
+    });
+  });
+
+  await new Promise((r) => setTimeout(r, 30));
+
+  // Unrelated collection is ignored
+  env.server.sse.broadcast("collection:updated", {
+    collectionId: "other-sess",
+    round: 9,
+  });
+  // Matching collectionId and nested collection.id both emit overlay updated events
+  env.server.sse.broadcast("collection:updated", {
+    collectionId: "sess-live",
+    round: 2,
+  });
+  env.server.sse.broadcast("collection:updated", {
+    collection: { id: "sess-live", round: 3 },
+  });
+
+  const rawStream = await eventsPromise;
+  assert.doesNotMatch(rawStream, /"revision":9/);
+  assert.match(rawStream, /"type":"updated","revision":2,"hasPrevious":true/);
+  assert.match(rawStream, /"type":"updated","revision":3,"hasPrevious":true/);
 });

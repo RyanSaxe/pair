@@ -1,7 +1,7 @@
 /**
- * Notifications hook for the Bell inbox and U/Shift+U cycling: fetches
- * `${hubBase}/api/notifications?targetId=${artifactId}`, partitions Here vs
- * Elsewhere, persists Focus mute state, and marks notifications read cleanly.
+ * Notifications hook for the unified inbox sheet and U/Shift+U cycling:
+ * fetches `${hubBase}/api/notifications?targetId=${artifactId}`, partitions
+ * Here vs Elsewhere, and marks notifications read cleanly.
  */
 import { useCallback, useEffect, useState } from "react";
 import type { NotificationItem } from "@pair/protocol";
@@ -15,31 +15,8 @@ export interface NotificationsController {
   readonly here: readonly NotificationItem[];
   readonly elsewhere: readonly NotificationItem[];
   readonly loaded: boolean;
-  readonly focusMute: boolean;
-  readonly setFocusMute: (muted: boolean) => void;
   readonly markRead: (id: string) => void;
   readonly refresh: () => void;
-}
-
-function readStoredFocusMute(artifactId: string): boolean {
-  try {
-    return (
-      window.sessionStorage.getItem(`pair:focus-mute:${artifactId}`) === "1"
-    );
-  } catch {
-    return false;
-  }
-}
-
-function writeStoredFocusMute(artifactId: string, muted: boolean): void {
-  try {
-    window.sessionStorage.setItem(
-      `pair:focus-mute:${artifactId}`,
-      muted ? "1" : "0",
-    );
-  } catch {
-    // Ignore restricted storage frames
-  }
 }
 
 async function fetchNotificationsList(
@@ -65,27 +42,13 @@ export function useNotifications(options: {
   const { hubBase, artifactId, refreshSignal } = options;
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [focusMute, setFocusMuteState] = useState(() =>
-    readStoredFocusMute(artifactId),
-  );
-  const loadNotifications = useCallback((): void => {
+
+  const refresh = useCallback((): void => {
     void fetchNotificationsList(hubBase, artifactId).then((items) => {
       if (items) setNotifications(items);
       setLoaded(true);
     });
   }, [hubBase, artifactId]);
-
-  const refresh = useCallback((): void => {
-    loadNotifications();
-  }, [loadNotifications]);
-
-  const setFocusMute = useCallback(
-    (muted: boolean): void => {
-      setFocusMuteState(muted);
-      writeStoredFocusMute(artifactId, muted);
-    },
-    [artifactId],
-  );
 
   useEffect(() => {
     if (refreshSignal < 0) return undefined;
@@ -102,17 +65,11 @@ export function useNotifications(options: {
 
   const markRead = useCallback(
     (id: string): void => {
-      setNotifications((prev) => {
-        const next: NotificationItem[] = [];
-        for (const item of prev) {
-          if (item.id === id && item.unread) {
-            next.push({ ...item, unread: false });
-          } else {
-            next.push(item);
-          }
-        }
-        return next;
-      });
+      setNotifications((prev) =>
+        prev.map((item) =>
+          item.id === id && item.unread ? { ...item, unread: false } : item,
+        ),
+      );
       const url = `${hubBase}/api/notifications/${encodeURIComponent(id)}/read`;
       void fetch(url, { method: "POST" }).catch(() => undefined);
     },
@@ -125,8 +82,6 @@ export function useNotifications(options: {
     here: partitioned.here,
     elsewhere: partitioned.elsewhere,
     loaded,
-    focusMute,
-    setFocusMute,
     markRead,
     refresh,
   };

@@ -43,7 +43,6 @@ export interface StageEnv {
   feedback: FeedbackState;
   transport: OverlayTransport;
   dispatch: Dispatch<SurfaceAction>;
-  setOptimisticStatus: (targetId: string, text: string) => void;
 }
 
 export async function prepareRegionStage(
@@ -162,7 +161,10 @@ export function launchRegionStage(
   setStageAttachStatus({ kind: "idle" });
   env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
   void prepareRegionStage(info, env.theme).then((payload) => {
-    const blankScene = createBlankScene({ width: 520, height: 320 });
+    const blankScene = createBlankScene({
+      width: payload.scene.canvasWidth,
+      height: payload.scene.canvasHeight,
+    });
     const scenes: Partial<Record<StageMode, ExcalidrawScene>> = {
       region: payload.scene,
       ...(payload.altScene ? { diagram: payload.altScene } : {}),
@@ -241,9 +243,12 @@ export function launchPopoverDrawingStage(
 
   setStageAttachStatus({ kind: "idle" });
   void prepareRegionStage(target, env.theme).then((payload) => {
-    const blankScene = createBlankScene({ width: 520, height: 320 });
     const initialMode: StageMode = payload.altScene ? "diagram" : "region";
     const initialScene = payload.altScene ?? payload.scene;
+    const blankScene = createBlankScene({
+      width: initialScene.canvasWidth,
+      height: initialScene.canvasHeight,
+    });
     const scenes: Partial<Record<StageMode, ExcalidrawScene>> = {
       ...(payload.altScene ? { diagram: payload.altScene } : {}),
       region: payload.scene,

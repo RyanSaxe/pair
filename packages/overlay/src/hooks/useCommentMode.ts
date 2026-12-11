@@ -17,7 +17,6 @@ import {
   hasActiveTextSelection,
   isExcludedHostTarget,
   isInteractiveControl,
-  isPointOverText,
   labelForElement,
   pickClickTarget,
   pickHoverBlock,
@@ -27,7 +26,7 @@ import {
 
 export type { BoxRect };
 
-const HOVER_SETTLE_MS = 90;
+const HOVER_SETTLE_MS = 25;
 const STYLE_ELEMENT_ID = "__pair_comment_mode_style__";
 
 function ensureCommentStyleElement(): () => void {
@@ -120,11 +119,6 @@ function createPointerStart(
       target: null,
     };
   }
-  const overText =
-    event.pointerType === "mouse" &&
-    !event.altKey &&
-    isPointOverText(event.clientX, event.clientY);
-  if (overText) return null;
   const target = pickClickTarget(hit);
   if (!target) return null;
   return {
@@ -228,7 +222,6 @@ export function useCommentMode(options: {
     setRootFlag("data-pair-comment-mode", enabled);
     setRootFlag("data-pair-capture-mode", captureMode);
     if (!enabled || captureMode) {
-      setRootFlag("data-pair-over-text", false);
       setRootFlag("data-pair-comment-alt", false);
     }
   }, [
@@ -258,7 +251,6 @@ export function useCommentMode(options: {
       }
       setRootFlag("data-pair-comment-mode", false);
       setRootFlag("data-pair-capture-mode", false);
-      setRootFlag("data-pair-over-text", false);
       setRootFlag("data-pair-comment-alt", false);
       return undefined;
     }
@@ -267,7 +259,7 @@ export function useCommentMode(options: {
     setRootFlag("data-pair-comment-mode", flagsRef.current.enabled);
     setRootFlag("data-pair-capture-mode", flagsRef.current.captureMode);
 
-    const clearPendingHover = (): void => {
+    const clearHover = (): void => {
       if (hoverTimerRef.current !== null) {
         window.clearTimeout(hoverTimerRef.current);
         hoverTimerRef.current = null;
@@ -276,14 +268,9 @@ export function useCommentMode(options: {
       setHoverRect(null);
     };
 
-    const clearHover = (): void => {
-      clearPendingHover();
-      setRootFlag("data-pair-over-text", false);
-    };
-
     const scheduleHoverRect = (target: Element): void => {
       if (pendingTargetRef.current === target) return;
-      clearPendingHover();
+      clearHover();
       pendingTargetRef.current = target;
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
@@ -316,16 +303,11 @@ export function useCommentMode(options: {
         clearHover();
         return;
       }
-      const overText =
-        !event.altKey &&
-        !isInteractiveControl(hit) &&
-        isPointOverText(event.clientX, event.clientY);
-      setRootFlag("data-pair-over-text", overText);
       setRootFlag("data-pair-comment-alt", event.altKey);
 
-      const target = overText ? null : pickHoverBlock(hit, event.altKey);
+      const target = pickHoverBlock(hit, event.altKey);
       if (!target) {
-        clearPendingHover();
+        clearHover();
         return;
       }
       scheduleHoverRect(target);
@@ -553,7 +535,6 @@ export function useCommentMode(options: {
       }
       setRootFlag("data-pair-comment-mode", false);
       setRootFlag("data-pair-capture-mode", false);
-      setRootFlag("data-pair-over-text", false);
       setRootFlag("data-pair-comment-alt", false);
       document.removeEventListener("pointermove", onPointerMove, true);
       document.removeEventListener("pointerdown", onPointerDown, true);

@@ -11,27 +11,27 @@ export type ReplyTheme = "light" | "dark";
 const REPLY_BASE_STYLE = `
   :root[data-theme="light"] {
     color-scheme: light;
-    --background: var(--pk-surface, #fdfdfe);
-    --card: var(--pk-surface, #f8f9fb);
-    --foreground: var(--pk-fg, #4c4f69);
-    --muted-foreground: var(--pk-muted, #6c6f85);
-    --border: var(--pk-border, rgba(76, 79, 105, 0.13));
-    --primary: var(--pk-accent, #1e66f5);
-    --primary-foreground: var(--pk-accent-fg, #ffffff);
+    --background: #fdfdfe;
+    --card: #f8f9fb;
+    --foreground: #4c4f69;
+    --muted-foreground: #6c6f85;
+    --border: rgba(76, 79, 105, 0.13);
+    --primary: #1e66f5;
+    --primary-foreground: #ffffff;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 5%, transparent);
-    --reply-page: var(--pk-bg, #eff1f5);
+    --reply-page: #eff1f5;
   }
   :root[data-theme="dark"] {
     color-scheme: dark;
-    --background: var(--pk-surface, #262637);
-    --card: var(--pk-surface, #1e1e2e);
-    --foreground: var(--pk-fg, #cdd6f4);
-    --muted-foreground: var(--pk-muted, #a6adc8);
-    --border: var(--pk-border, rgba(205, 214, 244, 0.13));
-    --primary: var(--pk-accent, #89b4fa);
-    --primary-foreground: var(--pk-accent-fg, #1e1e2e);
+    --background: #262637;
+    --card: #1e1e2e;
+    --foreground: #cdd6f4;
+    --muted-foreground: #a6adc8;
+    --border: rgba(205, 214, 244, 0.13);
+    --primary: #89b4fa;
+    --primary-foreground: #1e1e2e;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
-    --reply-page: var(--pk-bg, #1a1a27);
+    --reply-page: #1a1a27;
   }
   *, *::before, *::after { box-sizing: border-box; }
   html, body {

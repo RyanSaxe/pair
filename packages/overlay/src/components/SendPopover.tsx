@@ -7,7 +7,15 @@
  */
 import type { ChangeEvent, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { Check, Copy, FileText, Paperclip, Trash2, X } from "lucide-react";
+import {
+  Check,
+  Copy,
+  FileText,
+  Paperclip,
+  Plus,
+  Trash2,
+  X,
+} from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -15,7 +23,7 @@ import type {
   InputDescriptor,
   SendIntentOption,
 } from "@pair/protocol/overlay-types";
-import { countChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
+import { isFilledInputValue, partitionReviewQueue } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
@@ -23,11 +31,13 @@ import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
+import { normalizeRoutePath, shouldShowRouteBadges } from "../route.ts";
 import { latestWakeFailure, type WakeFailureSummary } from "../state/status.ts";
-import type { WakeRetryRequest } from "../transport.ts";
+import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
 
 export interface SendPopoverProps {
+  apiBase: string;
   dockPlace: DockPlace;
   dockFolded: boolean;
   feedback: FeedbackState;
@@ -45,6 +55,7 @@ export interface SendPopoverProps {
   onRemoveAttachment: (id: string) => void;
   onClose: () => void;
   onSelectNote: (noteId: string) => void;
+  onSelectThread?: (threadId: string) => void;
   onDeleteNote: (noteId: string) => void;
   onToggleThreadInclude: (threadId: string, include: boolean) => void;
   onSend: (summary: string, intent?: string) => Promise<void> | void;
@@ -143,12 +154,6 @@ function WakeOfflineNotice(props: {
   );
 }
 
-function isFilledVal(val: unknown): boolean {
-  if (val === null || val === undefined || val === false) return false;
-  if (typeof val === "string") return val.trim().length > 0;
-  return !Array.isArray(val) || val.length > 0;
-}
-
 function SendAttachmentChips(props: {
   attachments: readonly Attachment[];
   onRemoveAttachment: (id: string) => void;
@@ -217,91 +222,188 @@ function SendIntentsFieldset(props: {
   );
 }
 
+function NoteRowThumbs(props: {
+  attachments: readonly Attachment[];
+  apiBase: string;
+}): ReactElement | null {
+  const images = props.attachments.filter((a) => a.kind !== "file");
+  if (images.length === 0) return null;
+  return (
+    <span className="send-row-thumbs">
+      {images.map((att) => (
+        <img
+          key={att.id}
+          className="send-row-thumb"
+          src={attachmentUrl(att, props.apiBase)}
+          alt={att.fileName || "Attachment"}
+        />
+      ))}
+    </span>
+  );
+}
+
+function RouteTag(props: {
+  show: boolean;
+  route?: string;
+}): ReactElement | null {
+  if (!props.show || !props.route) return null;
+  return <span className="sh-route">{normalizeRoutePath(props.route)}</span>;
+}
+
+function SendNoteRow(props: {
+  note: FeedbackState["notes"][number];
+  num: number;
+  apiBase: string;
+  showRoutes: boolean;
+  onSelectNote: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+}): ReactElement {
+  const { note, num } = props;
+  const anchorLabel = formatAnchorLabel(note.anchor);
+  const hasQuoteSub =
+    note.text.trim().length > 0 && note.anchor.kind !== "page";
+  return (
+    <div className="send-row">
+      <span className="sh-num">{num}</span>
+      <button
+        type="button"
+        className="send-row-main"
+        onClick={() => props.onSelectNote(note.id)}
+      >
+        <span className="send-row-title-line">
+          <span className="send-row-text">{note.text || anchorLabel}</span>
+          {note.draft && <span className="send-draft-tag">Draft</span>}
+          <RouteTag show={props.showRoutes} route={note.anchor.route} />
+        </span>
+        {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
+        <NoteRowThumbs attachments={note.attachments} apiBase={props.apiBase} />
+      </button>
+      <button
+        type="button"
+        className="icon-btn danger"
+        aria-label="Delete note"
+        onClick={() => props.onDeleteNote(note.id)}
+      >
+        <Trash2 size={13} />
+      </button>
+    </div>
+  );
+}
+
+function SendThreadRow(props: {
+  thread: FeedbackState["threads"][number];
+  num: number;
+  showRoutes: boolean;
+  onSelectThread?: (threadId: string) => void;
+  onToggleThreadInclude: (threadId: string, include: boolean) => void;
+}): ReactElement {
+  const { thread, num } = props;
+  const included = thread.includeInReview;
+  const anchorLabel = formatAnchorLabel(thread.anchor);
+  const firstMsg = thread.messages[0]?.markdown.trim() ?? "";
+  const hasQuoteSub = firstMsg.length > 0 && thread.anchor.kind !== "page";
+  return (
+    <div className={included ? "send-row ask" : "send-row ask excluded"}>
+      <span className="sh-num">{num}</span>
+      <button
+        type="button"
+        className="send-row-main"
+        onClick={() => props.onSelectThread?.(thread.id)}
+      >
+        <span className="send-row-title-line">
+          <span className="send-row-text">{firstMsg || anchorLabel}</span>
+          <RouteTag show={props.showRoutes} route={thread.anchor.route} />
+        </span>
+        {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
+      </button>
+      <button
+        type="button"
+        className="icon-btn"
+        aria-label={
+          included ? "Exclude thread from review" : "Include thread in review"
+        }
+        onClick={() => props.onToggleThreadInclude(thread.id, !included)}
+      >
+        {included ? <Check size={13} /> : <Plus size={13} />}
+      </button>
+    </div>
+  );
+}
+
 function SendQueueSections(props: {
-  pending: Array<{ note: FeedbackState["notes"][number]; num: number }>;
-  includedThreads: Array<{
+  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
+  threads: Array<{
     thread: FeedbackState["threads"][number];
     num: number;
   }>;
   filledInputs: Array<[string, unknown]>;
+  apiBase: string;
+  showRoutes: boolean;
   hasAttachments: boolean;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   onSelectNote: (noteId: string) => void;
+  onSelectThread?: (threadId: string) => void;
   onDeleteNote: (noteId: string) => void;
   onToggleThreadInclude: (threadId: string, include: boolean) => void;
 }): ReactElement | null {
   const hasListItems =
-    props.pending.length > 0 ||
-    props.includedThreads.length > 0 ||
+    props.notes.length > 0 ||
+    props.threads.length > 0 ||
     props.filledInputs.length > 0;
   if (!hasListItems) {
     if (props.hasAttachments) return null;
     return (
       <div className="send-empty">
-        Add an overall note below, attach a file, or annotate the page first.
+        Add an optional message below, attach a file, or annotate the page
+        first.
       </div>
     );
   }
+  const includedCount = props.threads.filter(
+    (t) => t.thread.includeInReview,
+  ).length;
   return (
     <>
-      {props.pending.length > 0 && (
+      {props.notes.length > 0 && (
         <div className="send-sec">
           <div className="send-sec-hd">
             <span>Notes</span>
-            <span>{props.pending.length}</span>
+            <span>{props.notes.length}</span>
           </div>
           <div className="send-list">
-            {props.pending.map(({ note, num }) => (
-              <div key={note.id} className="send-row">
-                <span className="sh-num">{num}</span>
-                <button
-                  type="button"
-                  className="send-row-main"
-                  onClick={() => props.onSelectNote(note.id)}
-                >
-                  <span className="send-row-text">
-                    {note.text || formatAnchorLabel(note.anchor)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  aria-label="Delete note"
-                  onClick={() => props.onDeleteNote(note.id)}
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
+            {props.notes.map(({ note, num }) => (
+              <SendNoteRow
+                key={note.id}
+                note={note}
+                num={num}
+                apiBase={props.apiBase}
+                showRoutes={props.showRoutes}
+                onSelectNote={props.onSelectNote}
+                onDeleteNote={props.onDeleteNote}
+              />
             ))}
           </div>
         </div>
       )}
 
-      {props.includedThreads.length > 0 && (
+      {props.threads.length > 0 && (
         <div className="send-sec">
           <div className="send-sec-hd">
             <span>Threads</span>
-            <span>{props.includedThreads.length}</span>
+            <span>
+              {includedCount}/{props.threads.length}
+            </span>
           </div>
           <div className="send-list">
-            {props.includedThreads.map(({ thread, num }) => (
-              <div key={thread.id} className="send-row ask">
-                <span className="sh-num">{num}</span>
-                <span className="send-row-main">
-                  <span className="send-row-text">
-                    {thread.messages[0]?.markdown ??
-                      formatAnchorLabel(thread.anchor)}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  aria-label="Exclude thread from review"
-                  onClick={() => props.onToggleThreadInclude(thread.id, false)}
-                >
-                  <Check size={13} />
-                </button>
-              </div>
+            {props.threads.map(({ thread, num }) => (
+              <SendThreadRow
+                key={thread.id}
+                thread={thread}
+                num={num}
+                showRoutes={props.showRoutes}
+                onSelectThread={props.onSelectThread}
+                onToggleThreadInclude={props.onToggleThreadInclude}
+              />
             ))}
           </div>
         </div>
@@ -360,7 +462,6 @@ function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
 }
 
 function SendFooterBar(props: {
-  draftCount: number;
   uploading: boolean;
   sending: boolean;
   canSend: boolean;
@@ -394,12 +495,6 @@ function SendFooterBar(props: {
       >
         <Paperclip size={15} />
       </button>
-      {props.draftCount > 0 && (
-        <span className="cs-muted">
-          {props.draftCount}{" "}
-          {props.draftCount === 1 ? "unfinished draft" : "unfinished drafts"}
-        </span>
-      )}
       {props.isOffline ? (
         <OfflineCopyActionButton handoffText={props.handoffText} />
       ) : (
@@ -462,8 +557,8 @@ function SendComposeSection(props: {
         <textarea
           ref={summaryRef}
           rows={1}
-          placeholder="Overall note…"
-          aria-label="Overall note"
+          placeholder="Add an optional message…"
+          aria-label="Optional message"
           value={props.summary}
           onChange={(e) => props.onChangeSummary(e.target.value)}
           onKeyDown={(e) => {
@@ -515,58 +610,38 @@ function SendComposeSection(props: {
   );
 }
 
-function hasSendPayload(opts: {
-  pendingCount: number;
-  includedThreadCount: number;
-  attachmentCount: number;
-  feedback: FeedbackState;
-  summary: string;
-}): boolean {
-  return (
-    opts.pendingCount > 0 ||
-    opts.includedThreadCount > 0 ||
-    opts.attachmentCount > 0 ||
-    countChangedFilledInputs(opts.feedback) > 0 ||
-    opts.summary.trim().length > 0
-  );
-}
-
 function deriveSendState(
   props: SendPopoverProps,
   selectedIntent: string | undefined,
 ): {
-  q: ReturnType<typeof partitionReviewQueue>;
-  includedThreads: ReturnType<typeof partitionReviewQueue>["threads"];
+  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
+  threads: ReturnType<typeof partitionReviewQueue>["threads"];
   filledInputs: Array<[string, unknown]>;
   isOffline: boolean;
   uploading: boolean;
   canSend: boolean;
   effectiveIntent: string | undefined;
 } {
-  const q = partitionReviewQueue(props.feedback, props.summary);
-  const includedThreads = q.threads.filter((t) => t.thread.includeInReview);
-  const filledInputs = q.inputs.filter(([, val]) => isFilledVal(val));
-  const isOffline =
-    props.liveness === "offline" || props.liveness === "archived";
-  const hasPayload = hasSendPayload({
-    pendingCount: q.pending.length,
-    includedThreadCount: includedThreads.length,
-    attachmentCount: props.attachments.length,
-    feedback: props.feedback,
-    summary: props.summary,
-  });
-  const uploading = Boolean(props.uploadState);
   const effectiveIntent =
     props.sendIntents && props.sendIntents.length > 0
       ? (selectedIntent ?? resolveDefaultIntent(props.sendIntents))
       : undefined;
+  const q = partitionReviewQueue(props.feedback, props.summary, {
+    attachmentCount: props.attachments.length,
+    hasIntent: Boolean(effectiveIntent),
+  });
+  const notes = [...q.pending, ...q.drafts].toSorted((a, b) => a.num - b.num);
+  const filledInputs = q.inputs.filter(([, val]) => isFilledInputValue(val));
+  const isOffline =
+    props.liveness === "offline" || props.liveness === "archived";
+  const uploading = Boolean(props.uploadState);
   return {
-    q,
-    includedThreads,
+    notes,
+    threads: q.threads,
     filledInputs,
     isOffline,
     uploading,
-    canSend: !isOffline && !props.sending && !uploading && hasPayload,
+    canSend: !isOffline && !props.sending && !uploading && q.canSend,
     effectiveIntent,
   };
 }
@@ -584,8 +659,8 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   });
 
   const {
-    q,
-    includedThreads,
+    notes,
+    threads,
     filledInputs,
     isOffline,
     uploading,
@@ -624,12 +699,15 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       </div>
       <div className="send-body">
         <SendQueueSections
-          pending={q.pending}
-          includedThreads={includedThreads}
+          notes={notes}
+          threads={threads}
           filledInputs={filledInputs}
+          apiBase={props.apiBase}
+          showRoutes={shouldShowRouteBadges(props.feedback)}
           hasAttachments={props.attachments.length > 0}
           inputMeta={props.inputMeta}
           onSelectNote={props.onSelectNote}
+          onSelectThread={props.onSelectThread}
           onDeleteNote={props.onDeleteNote}
           onToggleThreadInclude={props.onToggleThreadInclude}
         />
@@ -652,7 +730,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         onRetryWake={props.onRetryWake}
       />
       <SendFooterBar
-        draftCount={q.drafts.length}
         uploading={uploading}
         sending={props.sending}
         canSend={canSend}

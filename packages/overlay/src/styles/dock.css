@@ -18,12 +18,45 @@
   will-change: transform;
   contain: layout style;
   transition:
-    translate 300ms var(--ease),
-    transform 300ms var(--ease),
-    opacity 300ms var(--ease);
+    translate 220ms var(--ease),
+    transform 220ms var(--ease),
+    opacity 220ms var(--ease);
   touch-action: none;
   user-select: none;
   cursor: grab;
+}
+
+.dock-items {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: visible;
+  transition: grid-template-columns 220ms var(--ease);
+}
+
+.dock.min .dock-items,
+.dock.folding .dock-items {
+  overflow: hidden;
+}
+
+.dock-items-inner {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 0;
+  opacity: 1;
+  transition: opacity 90ms ease 110ms;
+}
+
+.dock.min .dock-items {
+  grid-template-columns: 0fr;
+  transition: grid-template-columns 220ms var(--ease) 40ms;
+}
+
+.dock.min .dock-items-inner {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease;
 }
 
 .dock.still,
@@ -42,6 +75,18 @@
   min-height: var(--dock-btn);
   gap: 6px;
   border-radius: var(--dock-btn-r);
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
+}
+
+.dock .pill:hover {
+  background: var(--wash-2);
+}
+
+.dock .pill:active {
+  transform: scale(0.97);
 }
 
 .dock .pill > .ic {
@@ -176,6 +221,21 @@
   flex-direction: column;
 }
 
+.dock.rail .dock-items {
+  grid-template-columns: none;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 220ms var(--ease);
+}
+
+.dock.rail .dock-items-inner {
+  flex-direction: column;
+}
+
+.dock.rail.min .dock-items {
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 220ms var(--ease) 40ms;
+}
+
 .dock.rail .lb {
   display: none;
 }
@@ -190,6 +250,7 @@
 .dock.min {
   --dock-pad: 2px;
   --dock-btn: 28px;
+  gap: 0;
   opacity: 0.78;
 }
 
@@ -197,10 +258,6 @@
 .dock.min.dragging,
 .dock.min.has {
   opacity: 1;
-}
-
-.dock.min > :not(.grip) {
-  display: none;
 }
 
 .dock.min.has .grip .ic {
@@ -367,6 +424,7 @@
 
 .status-pill[data-tone="ok"],
 .status-pill[data-tone="warn"],
+.status-pill[data-tone="danger"],
 .status-pill[data-tone="neutral"] {
   color: var(--fg);
 }
@@ -375,6 +433,12 @@
   box-shadow:
     var(--shadow-ink),
     inset 0 0 0 1px color-mix(in srgb, var(--note) 42%, transparent);
+}
+
+.status-pill[data-tone="danger"] {
+  box-shadow:
+    var(--shadow-ink),
+    inset 0 0 0 1px color-mix(in srgb, var(--red) 42%, transparent);
 }
 
 .st-trigger {
@@ -403,6 +467,10 @@
   background: var(--note);
 }
 
+.status-pill[data-tone="danger"] .st-dot {
+  background: var(--red);
+}
+
 .status-pill[data-tone="ok"] .st-dot {
   background: var(--ok);
 }
@@ -422,7 +490,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  animation: st-in 0.3s var(--ease);
+  transition: opacity 120ms ease;
 }
 
 .st-actions {
@@ -518,20 +586,6 @@
   }
 }
 
-@keyframes st-in {
-  from {
-    opacity: 0;
-    translate: 0 9px;
-  }
-}
-
-.status-pill.above-sheet {
-  z-index: 2147483035;
-  left: 50%;
-  bottom: 16px;
-  translate: -50% 0;
-}
-
 /* Offline / archived handoff pill and HTTP-safe manual copy box */
 .offline-pill-wrap {
   position: fixed;
@@ -620,10 +674,6 @@
     min-width: var(--dock-btn);
     justify-content: center;
   }
-  .dock.rail.has .cnt {
-    right: 3px;
-    bottom: 3px;
-  }
   .dock.min {
     --dock-pad: 2px;
     --dock-btn: 44px;
@@ -679,12 +729,6 @@
     height: var(--dock-btn);
     padding: 0;
   }
-  .dock:not(.rail):not(.min) [data-act="comment"] .lb {
-    display: none;
-  }
-  .dock:not(.rail):not(.min) [data-act="comment"] > * {
-    margin: 0;
-  }
   .dock:not(.rail):not(.min)
     .pill:not(.grip):not(.dock-action-btn):not(.comment-btn):not(
       .capture-btn
@@ -704,10 +748,6 @@
     height: 16px;
     padding: 0 4px;
     font-size: 10px;
-  }
-  .dock:not(.rail):not(.min) [data-act="review"] .cnt {
-    top: 3px;
-    right: 3px;
   }
   .dock:not(.rail):not(.min) .pill > .lb {
     --edge: 0px;

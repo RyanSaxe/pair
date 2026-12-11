@@ -18,8 +18,7 @@ import type { ShikiHighlightService } from "./compiler/highlight.ts";
 import type { TsxCompiler } from "./compiler/tsx.ts";
 import { ServerConfigPatchSchema, saveConfig } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
-import { renderArtifactHtml, renderIndexHtml } from "./html.ts";
-import type { IndexEntry } from "./html.ts";
+import { renderArtifactHtml, renderEmptyRootHtml } from "./html.ts";
 import {
   HttpError,
   buildOverlayInjectionHtml,
@@ -176,21 +175,48 @@ async function syncPluginNotifications(ctx: ServerRouteContext): Promise<void> {
   }
 }
 
-async function buildIndexEntries(
-  ctx: ServerRouteContext,
-): Promise<IndexEntry[]> {
-  const entries: IndexEntry[] = [];
+interface RootTarget {
+  readonly id: string;
+  readonly href: string;
+  readonly liveness: LivenessState;
+  readonly updatedAt: string;
+}
+
+const LAST_TARGET_COOKIE = "pair-last";
+
+function formatLastTargetCookie(targetId: string): string {
+  return `${LAST_TARGET_COOKIE}=${encodeURIComponent(targetId)}; Path=/; HttpOnly; SameSite=Lax`;
+}
+
+function readCookie(
+  cookieHeader: string | undefined,
+  name: string,
+): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const eq = part.indexOf("=");
+    if (eq <= 0) continue;
+    if (part.slice(0, eq).trim() !== name) continue;
+    const raw = part.slice(eq + 1).trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return null;
+}
+
+async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
+  const targets: RootTarget[] = [];
   for (const artifact of ctx.store.listArtifacts()) {
     const liveness = await computeArtifactLiveness(
       artifact,
       ctx.upstreamTimeoutMs,
     );
-    entries.push({
+    targets.push({
       id: artifact.id,
-      title: artifact.title,
-      href: `/a/${artifact.id}`,
-      kind: artifact.kind,
-      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+      href: `/a/${encodeURIComponent(artifact.id)}`,
       liveness,
       updatedAt: artifact.updatedAt,
     });
@@ -200,17 +226,49 @@ async function buildIndexEntries(
       archived: collection.archived,
       lease: collection.lease,
     });
-    entries.push({
+    targets.push({
       id: collection.id,
-      title: collection.title,
-      href: `/s/${collection.id}`,
-      kind: `round ${collection.round}`,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
+      href: `/s/${encodeURIComponent(collection.id)}`,
       liveness,
       updatedAt: collection.updatedAt,
     });
   }
-  return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return targets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+async function findUnreadLiveTarget(
+  ctx: ServerRouteContext,
+  liveById: ReadonlyMap<string, RootTarget>,
+): Promise<RootTarget | null> {
+  if (liveById.size === 0) return null;
+  await syncPluginNotifications(ctx);
+  const unread = ctx.indexDb.listNotifications({ unreadOnly: true }).items;
+  for (const item of unread) {
+    const match = liveById.get(item.targetId);
+    if (match) return match;
+  }
+  return null;
+}
+
+async function pickRootTarget(
+  ctx: ServerRouteContext,
+): Promise<RootTarget | null> {
+  const targets = await listRootTargets(ctx);
+  const live = targets.filter((t) => t.liveness === "live");
+  const offline = targets.filter((t) => t.liveness === "offline");
+  if (live.length === 0 && offline.length === 0) return null;
+
+  const liveById = new Map(live.map((t) => [t.id, t]));
+  const unreadLive = await findUnreadLiveTarget(ctx, liveById);
+  if (unreadLive) return unreadLive;
+
+  const lastId = readCookie(ctx.req.headers.cookie, LAST_TARGET_COOKIE);
+  const lastLive = lastId ? liveById.get(lastId) : undefined;
+  if (lastLive) return lastLive;
+  if (live[0]) return live[0];
+
+  const lastOffline = lastId ? offline.find((t) => t.id === lastId) : undefined;
+  return lastOffline ?? offline[0] ?? null;
 }
 
 function resolveCurationTier(
@@ -239,8 +297,16 @@ export async function handleSystemRoutes(
   }
 
   if (method === "GET" && pathname === "/") {
-    const entries = await buildIndexEntries(ctx);
-    sendHtml(res, 200, renderIndexHtml({ config: ctx.getConfig(), entries }));
+    const target = await pickRootTarget(ctx);
+    if (target) {
+      res.writeHead(302, {
+        Location: target.href,
+        "Cache-Control": "no-store",
+      });
+      res.end();
+      return true;
+    }
+    sendHtml(res, 200, renderEmptyRootHtml(ctx.getConfig().theme));
     return true;
   }
 
@@ -619,6 +685,9 @@ async function serveArtifactRevision(options: {
   if (!result) {
     sendError(ctx.res, 404, "Artifact revision not found.");
     return;
+  }
+  if (!subPath || subPath === "/") {
+    ctx.res.setHeader("Set-Cookie", formatLastTargetCookie(artifactId));
   }
   const liveness = await computeArtifactLiveness(
     result.artifact,

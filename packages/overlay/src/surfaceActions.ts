@@ -15,6 +15,7 @@ import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
   currentNormalizedRoute,
+  reloadLatestRevision,
   savePendingOpen,
 } from "./route.ts";
 import type { StatusPillAction } from "./state/status.ts";
@@ -324,6 +325,31 @@ export function buildOfflineHandoffText(options: {
   return lines.join("\n");
 }
 
+function reopenSavedDraft(
+  noteId: string,
+  ctx: {
+    env: StageEnv;
+    sync: OverlaySyncState;
+    openSeqRef: { current: number };
+  },
+): void {
+  const { env, sync, openSeqRef } = ctx;
+  const fallback = sync.consumeDraftFallback(noteId);
+  if (env.feedback.notes.some((n) => n.id === noteId)) {
+    openItemSurface("note", noteId, { env, openSeqRef });
+  } else if (fallback) {
+    env.dispatch({
+      type: "set_surface",
+      next: {
+        kind: "popover",
+        selection: { kind: "note", noteId },
+        draft: fallback,
+        minimized: false,
+      },
+    });
+  }
+}
+
 export function handleStatusPillAction(
   action: StatusPillAction,
   ctx: {
@@ -345,29 +371,17 @@ export function handleStatusPillAction(
       env.dispatch({ type: "set_surface", next: SHEET_SURFACE });
       return;
     case "reload_revision":
-      window.location.reload();
+      reloadLatestRevision();
+      return;
+    case "host_action":
+      action.onAction();
       return;
     case "undo_delete":
       sync.cancelPendingDelete(action.noteId);
       return;
-    case "reopen_draft": {
-      const fallback = sync.consumeDraftFallback(action.noteId);
-      const exists = env.feedback.notes.some((n) => n.id === action.noteId);
-      if (exists) {
-        openItemSurface("note", action.noteId, { env, openSeqRef });
-      } else if (fallback) {
-        env.dispatch({
-          type: "set_surface",
-          next: {
-            kind: "popover",
-            selection: { kind: "note", noteId: action.noteId },
-            draft: fallback,
-            minimized: false,
-          },
-        });
-      }
+    case "reopen_draft":
+      reopenSavedDraft(action.noteId, ctx);
       return;
-    }
     case "cancel_capture":
       ctx.onCancelCapture?.();
       return;

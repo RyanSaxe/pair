@@ -47,14 +47,6 @@
   color: var(--fg-2);
 }
 
-.cs-rev-static {
-  margin-left: auto;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--fg-3);
-  white-space: nowrap;
-}
-
 .cs-rev-trigger {
   display: inline-flex;
   align-items: center;
