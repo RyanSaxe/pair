@@ -1,11 +1,11 @@
 /**
  * Overlay state synchronization hook: subscribes to OverlayTransport SSE
  * events (including delivery receipts and reconnect resync), tracks
- * ConnectionState, manages 5s delayed-delete undo (flushed before submit),
+ * ConnectionState, manages 3.5s delayed-delete undo (flushed before submit),
  * serialized per-pin PATCH queues with monotonic SSE reconciliation,
- * per-thread/submission unread tracking, and 2.5s draft-saved toasts, installs
- * window.__artifact, tracks document theme, and derives the dock status pill
- * via selectStatusPill.
+ * per-thread/submission unread tracking, background desktop/sound reply alerts,
+ * installs window.__artifact, tracks document theme, and derives the dock
+ * status pill via selectStatusPill.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -44,11 +44,11 @@ import {
   threadLatestAgentReplyKey,
   UNDO_DELETE_DURATION_MS,
   writeSeenState,
-  type DraftSavedToast,
   type SeenRepliesState,
   type StatusPillModel,
   type UndoDeleteToast,
 } from "../state/status.ts";
+import { notifyBackgroundAgentReply } from "../state/desktopNotifications.ts";
 import {
   buildOfflineHandoffText,
   clearTimer,
@@ -67,7 +67,6 @@ import {
   type PendingDeleteEntry,
   type RawBanner,
 } from "../state/syncHelpers.ts";
-import type { PopoverDraft } from "../state/surface.ts";
 import {
   useOptimisticFeedback,
   type OptimisticFeedbackController,
@@ -78,10 +77,8 @@ import {
   type WakeRetryRequest,
 } from "../transport.ts";
 
-const DRAFT_TOAST_MS = 2500;
 const REPLY_BANNER_MS = 7000;
 const ACTION_ERROR_MS = 5000;
-const INFO_TOAST_MS = 3500;
 const SENDING_PILL_DELAY_MS = 400;
 
 export type SendReviewOutcome = "sent" | "nothing_new" | "busy";
@@ -110,8 +107,6 @@ export interface OverlaySyncState {
   optimistic: OptimisticFeedbackController;
   deleteNote: (noteId: string) => void;
   cancelPendingDelete: (noteId: string) => void;
-  notifyDraftSaved: (noteId: string, draft: PopoverDraft) => void;
-  consumeDraftFallback: (noteId: string) => PopoverDraft | null;
   resolveThread: (threadId: string, resolved: boolean) => void;
   agreeThread: (threadId: string, messageId: string | null) => void;
   toggleThreadInclude: (threadId: string, includeInReview: boolean) => void;
@@ -165,9 +160,7 @@ export function useOverlaySync(options: {
     ReadonlyMap<string, PendingPinMove>
   >(() => new Map());
   const [undoDelete, setUndoDelete] = useState<UndoDeleteToast | null>(null);
-  const [draftSaved, setDraftSaved] = useState<DraftSavedToast | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [dismissedStates, setDismissedStates] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -193,10 +186,7 @@ export function useOverlaySync(options: {
   const sendingRef = useRef<boolean>(false);
   const sendingPillTimerRef = useRef<number | null>(null);
   const replyTimerRef = useRef<number | null>(null);
-  const draftTimerRef = useRef<number | null>(null);
   const errorTimerRef = useRef<number | null>(null);
-  const infoTimerRef = useRef<number | null>(null);
-  const draftFallbacksRef = useRef<Map<string, PopoverDraft>>(new Map());
   const pendingDeletesRef = useRef<Map<string, PendingDeleteEntry>>(new Map());
   const inFlightDeletesRef = useRef<Map<string, Promise<void>>>(new Map());
   const pinMoveSeqRef = useRef(0);
@@ -211,15 +201,6 @@ export function useOverlaySync(options: {
       errorTimerRef.current = null;
       setActionError(null);
     }, ACTION_ERROR_MS);
-  }, []);
-
-  const reportInfo = useCallback((message: string): void => {
-    setInfoMessage(message);
-    clearTimer(infoTimerRef);
-    infoTimerRef.current = window.setTimeout(() => {
-      infoTimerRef.current = null;
-      setInfoMessage(null);
-    }, INFO_TOAST_MS);
   }, []);
 
   const markSubmissionReplySeen = useCallback(
@@ -304,9 +285,7 @@ export function useOverlaySync(options: {
         window.clearTimeout(entry.timerId);
       }
       pending.clear();
-      clearTimer(draftTimerRef);
       clearTimer(errorTimerRef);
-      clearTimer(infoTimerRef);
       clearTimer(sendingPillTimerRef);
     };
   }, [config.apiBase]);
@@ -394,8 +373,17 @@ export function useOverlaySync(options: {
       new CustomEvent("__pair_inputs__", { detail: inputsRef.current }),
     );
 
-    const handleThreadReply = (threadId: string): void => {
+    const handleThreadReply = (
+      threadId: string,
+      message: Extract<ServerEvent, { type: "thread_reply" }>["message"],
+    ): void => {
       setUndoDelete(null);
+      const replyPreview = message.markdown.trim() || "Agent replied in thread";
+      notifyBackgroundAgentReply({
+        title: config.title || "pair",
+        body: replyPreview.slice(0, 140),
+        tag: `pair-thread-${threadId}`,
+      });
       if (openThreadRef.current === threadId) {
         void transport
           .send({
@@ -420,6 +408,11 @@ export function useOverlaySync(options: {
       clearTimer(replyTimerRef);
       setUndoDelete(null);
       setFeedback((prev) => ({ ...prev, status: undefined }));
+      notifyBackgroundAgentReply({
+        title: config.title || "pair",
+        body: reply.summary.trim() || "Agent replied to your feedback",
+        tag: `pair-reply-${reply.id}`,
+      });
       if (sheetOpenRef.current) {
         markSubmissionReplySeen(reply.id);
         if (reply.outcome === "updated") {
@@ -459,7 +452,7 @@ export function useOverlaySync(options: {
           }
           return;
         case "thread_reply":
-          handleThreadReply(event.threadId);
+          handleThreadReply(event.threadId, event.message);
           return;
         case "reply_feedback":
           handleReplyFeedback(event.reply);
@@ -497,6 +490,7 @@ export function useOverlaySync(options: {
   }, [
     transport,
     config.revision,
+    config.title,
     onAnnotate,
     applyIncomingFeedback,
     markSubmissionReplySeen,
@@ -607,24 +601,6 @@ export function useOverlaySync(options: {
     setUndoDelete(latestPendingToast(pendingDeletesRef.current));
   };
 
-  const notifyDraftSaved = (noteId: string, draft: PopoverDraft): void => {
-    draftFallbacksRef.current.set(noteId, draft);
-    setDraftSaved({ noteId });
-    clearTimer(draftTimerRef);
-    draftTimerRef.current = window.setTimeout(() => {
-      draftTimerRef.current = null;
-      setDraftSaved((prev) => (prev?.noteId === noteId ? null : prev));
-    }, DRAFT_TOAST_MS);
-  };
-
-  const consumeDraftFallback = (noteId: string): PopoverDraft | null => {
-    clearTimer(draftTimerRef);
-    setDraftSaved(null);
-    const draft = draftFallbacksRef.current.get(noteId) ?? null;
-    draftFallbacksRef.current.delete(noteId);
-    return draft;
-  };
-
   const sendReview = async (
     text: string,
     sendOptions?: { intent?: string; attachments?: Attachment[] },
@@ -632,8 +608,6 @@ export function useOverlaySync(options: {
     if (sendingRef.current) return "busy";
     sendingRef.current = true;
     clearTimer(replyTimerRef);
-    clearTimer(infoTimerRef);
-    setInfoMessage(null);
     setBanner(null);
     setSending(true);
     clearTimer(sendingPillTimerRef);
@@ -658,7 +632,6 @@ export function useOverlaySync(options: {
         await resyncFeedback(transport, openThreadRef, (sanitized) => {
           applyIncomingFeedback(sanitized, false);
         });
-        reportInfo("Nothing new to submit");
         return "nothing_new";
       }
       throw err;
@@ -734,10 +707,8 @@ export function useOverlaySync(options: {
     openThreadId,
     seenThreadReplyKeys: seenReplies.threads,
     errorMessage: actionError,
-    infoMessage,
     banner: resolveStatusBanner(banner, visibleFeedback),
     undoDelete,
-    draftSaved,
     dismissedStates,
     liveness: config.liveness,
     readOnlyNotes,
@@ -775,8 +746,6 @@ export function useOverlaySync(options: {
     optimistic,
     deleteNote,
     cancelPendingDelete,
-    notifyDraftSaved,
-    consumeDraftFallback,
     resolveThread: (threadId: string, resolved: boolean): void => {
       setFeedback((prev) => ({
         ...prev,

@@ -83,7 +83,6 @@ export interface PairViewFragment {
 const ICONS = {
   down: '<path d="m6 9 6 6 6-6"/>',
   updown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
-  panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
   download:
     '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
@@ -526,6 +525,32 @@ function buildOverlayConfig(options: {
         position: "start",
         active: true,
         eventName: "pair:toggle-sidebar",
+        shortcut: "[",
+        priority: 90,
+      },
+    ],
+    settingsSections: [
+      {
+        id: "pair-layout",
+        label: "Session",
+        description: "Layout and export controls for this pair session.",
+        eventName: "pair:setting-action",
+        fields: [
+          {
+            id: "reset-frame-width",
+            kind: "action",
+            label: "Reset frame and sidebar width",
+            description: "Restore default page and sidebar widths.",
+            actionLabel: "Reset",
+          },
+          {
+            id: "export-round",
+            kind: "action",
+            label: "Export current round HTML",
+            description: "Download a standalone HTML copy of this round.",
+            actionLabel: "Export",
+          },
+        ],
       },
     ],
     sendIntents: getPhaseSendIntents(session.phase).map((intent) => ({
@@ -824,7 +849,6 @@ ${importMapTag}
           <span class="pair-ses-name">${escapeHtml(session.title)}</span>
           ${renderIcon("updown")}
         </button>
-        <button type="button" class="pair-rail-ic" data-act="collapse" aria-label="Hide navigation rail" title="Hide navigation rail">${renderIcon("panel")}</button>
         <div class="pair-pop" id="pairSessionPop" hidden>${renderSessionPopover(allSessions, session.id)}</div>
       </div>
       <div class="pair-round-wrap">
@@ -839,7 +863,7 @@ ${importMapTag}
       <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive })}</nav>
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
-    <div class="pair-scrim" data-pair-ignore="1" data-act="collapse"></div>
+    <div class="pair-scrim" data-pair-ignore="1"></div>
     <main class="pair-main pair-canvas">
       <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1">${canvasBody}</article></div>
     </main>

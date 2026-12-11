@@ -25,7 +25,6 @@ import {
   selectEscapeAction,
   SHEET_SURFACE,
   type OverlaySurface,
-  type PopoverDraft,
   type PopoverSurface,
   type SurfaceAction,
 } from "./state/surface.ts";
@@ -188,18 +187,10 @@ export function openItemSurface(
   mountItemPopover(kind, id, env);
 }
 
-function saveNewDraftWithToast(
-  popover: PopoverSurface,
-  env: StageEnv,
-  notifyDraftSaved: (noteId: string, draft: PopoverDraft) => void,
-): void {
+function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
   if (popover.selection.kind !== "new" || env.readOnlyNotes) return;
   const text = popover.draft.text.trim();
   if (text.length === 0 && popover.draft.attachments.length === 0) return;
-  const savedDraft: PopoverDraft = {
-    text,
-    attachments: popover.draft.attachments,
-  };
   void env.transport
     .send({
       type: "create_note",
@@ -208,19 +199,14 @@ function saveNewDraftWithToast(
       draft: true,
       attachments: popover.draft.attachments,
     })
-    .then((res) => {
-      const noteId = actions.extractCreatedId(res);
-      if (noteId) notifyDraftSaved(noteId, savedDraft);
-    })
     .catch(() => undefined);
 }
 
 export function closePopoverDraft(
   popover: PopoverSurface,
   env: StageEnv,
-  notifyDraftSaved: (noteId: string, draft: PopoverDraft) => void,
 ): void {
-  saveNewDraftWithToast(popover, env, notifyDraftSaved);
+  saveNewDraftSilently(popover, env);
   env.dispatch({
     type: "set_surface",
     next: popover.returnToMinimized ?? IDLE_SURFACE,
@@ -244,7 +230,7 @@ export function handleEscapeAction(
       ops.attachStageAndUpload(esc.stage, esc.stage.scene, env);
     });
   } else if (esc.kind === "close_popover") {
-    closePopoverDraft(esc.popover, env, sync.notifyDraftSaved);
+    closePopoverDraft(esc.popover, env);
   } else {
     env.dispatch({ type: "dismiss_escape" });
   }
@@ -306,31 +292,6 @@ export function pulseAnchorElement(anchor: Anchor | undefined): void {
   if (geom) pulseTargetElement(geom.el);
 }
 
-function reopenSavedDraft(
-  noteId: string,
-  ctx: {
-    env: StageEnv;
-    sync: OverlaySyncState;
-    openSeqRef: { current: number };
-  },
-): void {
-  const { env, sync, openSeqRef } = ctx;
-  const fallback = sync.consumeDraftFallback(noteId);
-  if (env.feedback.notes.some((n) => n.id === noteId)) {
-    openItemSurface("note", noteId, { env, openSeqRef });
-  } else if (fallback) {
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "popover",
-        selection: { kind: "note", noteId },
-        draft: fallback,
-        minimized: false,
-      },
-    });
-  }
-}
-
 export function handleStatusPillAction(
   action: StatusPillAction,
   ctx: {
@@ -359,9 +320,6 @@ export function handleStatusPillAction(
       return;
     case "undo_delete":
       sync.cancelPendingDelete(action.noteId);
-      return;
-    case "reopen_draft":
-      reopenSavedDraft(action.noteId, ctx);
       return;
     case "cancel_capture":
       ctx.onCancelCapture?.();

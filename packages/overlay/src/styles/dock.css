@@ -124,6 +124,8 @@
 .dock .general-btn,
 .dock .bell-btn,
 .dock .review-btn,
+.dock .settings-btn,
+.dock .overflow-btn,
 .dock.rail .pill {
   width: var(--dock-btn);
   height: var(--dock-btn);
@@ -141,7 +143,9 @@
 .dock .capture-btn,
 .dock .general-btn,
 .dock .bell-btn,
-.dock .review-btn {
+.dock .review-btn,
+.dock .settings-btn,
+.dock .overflow-btn {
   color: var(--fg-2);
 }
 
@@ -150,13 +154,17 @@
 .dock .capture-btn:hover,
 .dock .general-btn:hover,
 .dock .bell-btn:hover,
-.dock .review-btn:hover {
+.dock .review-btn:hover,
+.dock .settings-btn:hover,
+.dock .overflow-btn:hover {
   color: var(--fg);
 }
 
 .dock .dock-action-btn.on,
 .dock .comment-btn.on,
-.dock .capture-btn.on {
+.dock .capture-btn.on,
+.dock .settings-btn.on,
+.dock .overflow-btn.on {
   color: var(--accent);
 }
 
@@ -167,6 +175,8 @@
 .dock .general-btn > *,
 .dock .bell-btn > *,
 .dock .review-btn > *,
+.dock .settings-btn > *,
+.dock .overflow-btn > *,
 .dock.rail .pill > * {
   margin: 0;
 }
@@ -893,7 +903,9 @@
   .dock:not(.rail):not(.min) .capture-btn,
   .dock:not(.rail):not(.min) .general-btn,
   .dock:not(.rail):not(.min) .bell-btn,
-  .dock:not(.rail):not(.min) .review-btn {
+  .dock:not(.rail):not(.min) .review-btn,
+  .dock:not(.rail):not(.min) .settings-btn,
+  .dock:not(.rail):not(.min) .overflow-btn {
     flex: 0 1 36px;
     width: 36px;
     min-width: 32px;
@@ -903,7 +915,9 @@
   .dock:not(.rail):not(.min)
     .pill:not(.grip):not(.dock-action-btn):not(.comment-btn):not(
       .capture-btn
-    ):not(.general-btn):not(.bell-btn):not(.review-btn) {
+    ):not(.general-btn):not(.bell-btn):not(.review-btn):not(.settings-btn):not(
+      .overflow-btn
+    ) {
     --px: 9px;
     flex: none;
     min-width: 44px;
@@ -947,7 +961,9 @@
   .dock:not(.rail):not(.min) .capture-btn,
   .dock:not(.rail):not(.min) .general-btn,
   .dock:not(.rail):not(.min) .bell-btn,
-  .dock:not(.rail):not(.min) .review-btn {
+  .dock:not(.rail):not(.min) .review-btn,
+  .dock:not(.rail):not(.min) .settings-btn,
+  .dock:not(.rail):not(.min) .overflow-btn {
     flex: 0 1 30px;
     width: 30px;
     min-width: 28px;
@@ -955,7 +971,9 @@
   .dock:not(.rail):not(.min)
     .pill:not(.grip):not(.dock-action-btn):not(.comment-btn):not(
       .capture-btn
-    ):not(.general-btn):not(.bell-btn):not(.review-btn) {
+    ):not(.general-btn):not(.bell-btn):not(.review-btn):not(.settings-btn):not(
+      .overflow-btn
+    ) {
     --px: 7px;
     min-width: 36px;
     gap: 3px;

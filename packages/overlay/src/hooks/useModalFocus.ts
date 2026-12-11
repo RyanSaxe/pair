@@ -29,6 +29,7 @@ function listFocusable(container: HTMLElement): HTMLElement[] {
 
 export interface ModalFocusOptions {
   autoFocus?: boolean;
+  focusContainer?: boolean;
   restoreSelector?: string;
   lockScroll?: boolean;
 }
@@ -150,7 +151,12 @@ export function useModalFocus(
   containerRef: RefObject<HTMLElement | null>,
   options: ModalFocusOptions = {},
 ): RefObject<number> {
-  const { autoFocus = true, restoreSelector, lockScroll = true } = options;
+  const {
+    autoFocus = true,
+    focusContainer = false,
+    restoreSelector,
+    lockScroll = true,
+  } = options;
   const openedAtRef = useRef<number>(0);
 
   useEffect(() => {
@@ -166,8 +172,10 @@ export function useModalFocus(
     if (autoFocus) {
       const currentActive = activeOverlayElement(container);
       if (!currentActive || !container.contains(currentActive)) {
-        const first = listFocusable(container)[0] ?? container;
-        first.focus({ preventScroll: true });
+        const target = focusContainer
+          ? container
+          : (listFocusable(container)[0] ?? container);
+        target.focus({ preventScroll: true });
       }
     }
 
@@ -196,7 +204,7 @@ export function useModalFocus(
       container.removeEventListener("keydown", onKeyDown);
       restoreModalFocus(prevFocus, rootNode, restoreSelector);
     };
-  }, [containerRef, autoFocus, restoreSelector, lockScroll]);
+  }, [containerRef, autoFocus, focusContainer, restoreSelector, lockScroll]);
 
   return openedAtRef;
 }

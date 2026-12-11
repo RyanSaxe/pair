@@ -16,11 +16,7 @@ import {
   useState,
 } from "react";
 import type { NotificationItem } from "@pair/protocol";
-import type {
-  Attachment,
-  DockActionConfig,
-  OverlayConfig,
-} from "@pair/protocol/overlay-types";
+import type { OverlayConfig } from "@pair/protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
@@ -28,14 +24,14 @@ import { Dock } from "./components/Dock.tsx";
 import { renderOverlaySurface } from "./components/OverlaySurfaces.tsx";
 import { PinsLayer } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
-import {
-  createDockActionRegistry,
-  type DockActionRegistry,
-  type HostStatusMessage,
-} from "./dockActions.ts";
+import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode, type BoxRect } from "./hooks/useCommentMode.ts";
 import { useDockAndHotkeys } from "./hooks/useDockPosition.ts";
+import {
+  useDockActionsState,
+  useSendFileUploads,
+} from "./hooks/useHostOverlayBridge.ts";
 import { useNotifications } from "./hooks/useNotifications.ts";
 import {
   useOverlaySync,
@@ -58,6 +54,7 @@ import {
   overlayReducer,
   selectSurfaceFlags,
   SEND_SURFACE,
+  SETTINGS_SURFACE,
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
   type PopoverSurface,
@@ -75,7 +72,7 @@ import {
   pulseTargetElement,
   runStageOps,
 } from "./surfaceActions.ts";
-import { uploadBinaryFile, type OverlayTransport } from "./transport.ts";
+import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
 
 const STAGE_LOAD_ERROR =
@@ -117,6 +114,7 @@ function shouldHideDockPill(surface: OverlaySurface): boolean {
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "sheet",
+  "settings",
 ]);
 
 function resolveLiveStatusText(
@@ -161,6 +159,7 @@ const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
+  "settings",
 ]);
 
 function deriveInteractionFlags(input: {
@@ -279,118 +278,6 @@ function jumpOnCurrentPage(
   }
 }
 
-function useDockActionsState(
-  configActions: readonly DockActionConfig[] | undefined,
-  externalRegistry?: DockActionRegistry,
-): {
-  actions: readonly DockActionConfig[];
-  dockHidden: boolean;
-  hostStatus: HostStatusMessage | null;
-  trigger: (action: DockActionConfig) => void;
-} {
-  const [fallbackRegistry] = useState(() =>
-    externalRegistry ? null : createDockActionRegistry(configActions),
-  );
-  const registry = externalRegistry ?? fallbackRegistry;
-  const [list, setList] = useState<readonly DockActionConfig[]>(() =>
-    registry ? registry.getActions() : [],
-  );
-  const [dockHidden, setDockHidden] = useState<boolean>(() =>
-    registry ? registry.isDockHidden() : false,
-  );
-  const [hostStatus, setHostStatus] = useState<HostStatusMessage | null>(() =>
-    registry ? registry.getHostStatus() : null,
-  );
-
-  useEffect(() => {
-    if (!registry) return undefined;
-    return registry.subscribe(() => {
-      setList(registry.getActions());
-      setDockHidden(registry.isDockHidden());
-      setHostStatus(registry.getHostStatus());
-    });
-  }, [registry]);
-
-  const trigger = useCallback(
-    (action: DockActionConfig): void => {
-      registry?.triggerAction(action);
-    },
-    [registry],
-  );
-  return { actions: list, dockHidden, hostStatus, trigger };
-}
-
-function useSendFileUploads(options: {
-  hubBase: string;
-  artifactId: string;
-  transport: OverlayTransport;
-}): {
-  attachments: Attachment[];
-  uploadState: { fileName: string; progress: number } | null;
-  uploadError: string | null;
-  uploadFiles: (files: readonly File[]) => void;
-  removeAttachment: (id: string) => void;
-  clearAttachments: () => void;
-  clearUploadError: () => void;
-} {
-  const { hubBase, artifactId, transport } = options;
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [uploadState, setUploadState] = useState<{
-    fileName: string;
-    progress: number;
-  } | null>(null);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-
-  const uploadFiles = useCallback(
-    (files: readonly File[]): void => {
-      setUploadError(null);
-      void (async (): Promise<void> => {
-        for (const file of files) {
-          setUploadState({ fileName: file.name, progress: 0 });
-          try {
-            const uploaded = await uploadBinaryFile({
-              file,
-              hubBase,
-              artifactId,
-              transport,
-              onProgress: (progress) =>
-                setUploadState({ fileName: file.name, progress }),
-            });
-            if (uploaded) setAttachments((prev) => [...prev, uploaded]);
-          } catch {
-            setUploadError(`Could not upload ${file.name}.`);
-          }
-        }
-        setUploadState(null);
-      })();
-    },
-    [hubBase, artifactId, transport],
-  );
-
-  const removeAttachment = useCallback((id: string): void => {
-    setAttachments((prev) => prev.filter((item) => item.id !== id));
-  }, []);
-
-  const clearAttachments = useCallback((): void => {
-    setAttachments([]);
-    setUploadError(null);
-  }, []);
-
-  const clearUploadError = useCallback((): void => {
-    setUploadError(null);
-  }, []);
-
-  return {
-    attachments,
-    uploadState,
-    uploadError,
-    uploadFiles,
-    removeAttachment,
-    clearAttachments,
-    clearUploadError,
-  };
-}
-
 function OverlayInteractionBoxes(props: {
   captureMode: boolean;
   hoverRect: BoxRect | null;
@@ -425,11 +312,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const guardPageClickUntilRef = useRef(0);
   const openSeqRef = useRef(0);
   const lastUnreadNotifIdRef = useRef<string | null>(null);
+  const sendSubmitRef = useRef<(() => void) | null>(null);
   const currentRoute = useRoutePath(props.config.artifactId);
   const hubBase = resolveHubBase(props.config);
   const flags = selectSurfaceFlags(surface);
   const dockActions = useDockActionsState(
     props.config.dockActions,
+    props.config.settingsSections,
     props.dockActionRegistry,
   );
 
@@ -519,7 +408,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setCaptureMode(false);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
-      closePopoverDraft(surface, env, sync.notifyDraftSaved);
+      closePopoverDraft(surface, env);
     }
     const next = !commentEnabled;
     setCommentEnabled(next);
@@ -536,7 +425,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setSheetError(null);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
-      closePopoverDraft(surface, env, sync.notifyDraftSaved);
+      closePopoverDraft(surface, env);
     } else if (surface.kind === "send") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
@@ -566,6 +455,16 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     notifications.refresh();
     sync.markSheetOpened();
     dispatch({ type: "set_surface", next: UPDATES_SHEET_SURFACE });
+  };
+
+  const toggleSettings = (): void => {
+    if (surface.kind === "stage" || surface.kind === "lightbox") return;
+    setCaptureMode(false);
+    setSheetError(null);
+    dispatch({
+      type: "set_surface",
+      next: surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
+    });
   };
 
   const toggleSend = (): void => {
@@ -664,6 +563,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hostElement: props.hostElement,
     hotkeysEnabled: commentEnabled,
     hasOpenSurface: pres.hasOpenSurface,
+    dockActions: dockActions.actions,
+    onTriggerDockAction: (action) => {
+      if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
+      dockActions.trigger(action);
+    },
     onEscape: () => {
       if (captureMode) {
         setCaptureMode(false);
@@ -685,8 +589,16 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       toggleCommentMode();
     },
     onToggleCapture: toggleCaptureMode,
+    onToggleBell: toggleBell,
+    onToggleSettings: toggleSettings,
     onToggleSheet: toggleSheet,
-    onSendHotkey: toggleSend,
+    onSendHotkey: () => {
+      if (surface.kind === "send") {
+        sendSubmitRef.current?.();
+        return;
+      }
+      toggleSend();
+    },
     onOpenGeneral: () => {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       openGeneralComposer();
@@ -730,7 +642,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       }
       if (surface.kind === "popover" && !popoverSubmittingRef.current) {
         setPopoverError(null);
-        closePopoverDraft(surface, env, sync.notifyDraftSaved);
+        closePopoverDraft(surface, env);
       }
     },
     onSelectionCaptured: () => {
@@ -774,7 +686,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onPickRegion: (info) => {
       setCaptureMode(false);
       if (surface.kind === "popover" && !surface.minimized) {
-        closePopoverDraft(surface, env, sync.notifyDraftSaved);
+        closePopoverDraft(surface, env);
       }
       runStageOps(sync.reportError, (ops) => {
         ops.launchRegionStage(
@@ -809,7 +721,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (!visibleSel) return;
     setPopoverError(null);
     if (surface.kind === "popover" && !surface.minimized) {
-      closePopoverDraft(surface, env, sync.notifyDraftSaved);
+      closePopoverDraft(surface, env);
     }
     sel.clearSelection();
     window.getSelection()?.removeAllRanges();
@@ -872,6 +784,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           {renderOverlaySurface(surface, {
             artifactTitle: props.config.title,
             hubBase,
+            hostElement: props.hostElement,
             namespace: props.config.namespace,
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
@@ -881,6 +794,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             ui,
             currentRoute,
             notifications,
+            sendSubmitRef,
+            settingsSections: dockActions.settingsSections,
+            onSettingChange: dockActions.triggerSettingChange,
             sendState: {
               sendIntents: props.config.sendIntents,
               liveness: props.config.liveness,
@@ -900,8 +816,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             },
             onJumpNotification: jumpToNotification,
             onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
-            onClosePopover: (pop) =>
-              closePopoverDraft(pop, env, sync.notifyDraftSaved),
+            onClosePopover: (pop) => closePopoverDraft(pop, env),
             onOpenFeedbackItem: (kind, id) =>
               openFeedbackItem(kind, id, { env, sync, openSeqRef }),
           })}
@@ -915,6 +830,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           bellUnreadCount={bellUnreadCount}
           commentMode={commentEnabled}
           captureMode={captureMode}
+          settingsOpen={surface.kind === "settings"}
           selectionMode={inDockSelection}
           hideStatusPill={pres.hideDockPill}
           hideTooltips={pres.hideDockTooltips}
@@ -932,6 +848,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onOpenGeneral={openGeneralComposer}
           onOpenBell={toggleBell}
           onOpenSheet={toggleSheet}
+          onOpenSettings={toggleSettings}
           onOpenSend={toggleSend}
           onChooseSelection={chooseSelection}
           onCancelSelection={() => {

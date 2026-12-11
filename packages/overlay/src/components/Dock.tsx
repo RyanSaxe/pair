@@ -6,7 +6,7 @@
  * Send with draft count badge, compact touch selection bar, and offline handoff
  * pill with HTTP-safe copy fallback.
  */
-import type { CSSProperties, MouseEvent, ReactElement } from "react";
+import type { CSSProperties, MouseEvent, ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
@@ -21,9 +21,11 @@ import {
   Menu,
   MessageSquare,
   MessageSquarePlus,
+  MoreHorizontal,
   PanelLeft,
   Plus,
   Search,
+  Settings,
   Sparkles,
   X,
 } from "lucide-react";
@@ -48,6 +50,15 @@ import { useElementSize } from "../hooks/useElementSize.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCompactViewport } from "../viewport.ts";
+import {
+  DOCK_ICON_PRIORITIES,
+  DockOverflowMenu,
+  MAX_MOBILE_DOCK_ICONS,
+  formatActionTip,
+  partitionByPriority,
+  useNarrowViewport,
+  type DockOverflowItem,
+} from "./DockOverflow.tsx";
 import { StatusPill } from "./StatusPill.tsx";
 
 export { StatusPill };
@@ -63,6 +74,7 @@ export interface DockProps {
   bellUnreadCount: number;
   commentMode: boolean;
   captureMode?: boolean;
+  settingsOpen?: boolean;
   selectionMode?: boolean;
   hideStatusPill?: boolean;
   hideTooltips?: boolean;
@@ -78,6 +90,7 @@ export interface DockProps {
   onOpenGeneral: () => void;
   onOpenBell: () => void;
   onOpenSheet: () => void;
+  onOpenSettings: () => void;
   onOpenSend: () => void;
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
@@ -221,32 +234,148 @@ function DockActionIcon(props: { action: DockActionConfig }): ReactElement {
   );
 }
 
-function DockActionButtons(props: {
-  actions: readonly DockActionConfig[];
-  onTrigger?: (action: DockActionConfig) => void;
-}): ReactElement | null {
-  if (props.actions.length === 0) return null;
+function buildHostIconItem(
+  action: DockActionConfig,
+  slot: "start" | "end",
+  onTrigger?: (action: DockActionConfig) => void,
+): DockOverflowItem {
+  return {
+    id: `action:${action.id}`,
+    slot,
+    priority: action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction,
+    label: action.label,
+    tip: formatActionTip(action.label, action.shortcut),
+    ariaLabel: action.label,
+    dataAct: `action:${action.id}`,
+    className: action.active
+      ? "pill dock-action-btn on"
+      : "pill dock-action-btn",
+    active: action.active === true,
+    ariaPressed: action.active === true,
+    shortcut: action.shortcut,
+    icon: <DockActionIcon action={action} />,
+    onClick: () => onTrigger?.(action),
+  };
+}
+
+function buildDockIconItems(props: DockProps): DockOverflowItem[] {
+  const actions = props.dockActions ?? [];
+  const startItems = actions
+    .filter((a) => a.position !== "end")
+    .map((a) => buildHostIconItem(a, "start", props.onTriggerDockAction));
+  const endItems = actions
+    .filter((a) => a.position === "end")
+    .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
+  const bellLabel =
+    props.bellUnreadCount > 0
+      ? `Notifications (${props.bellUnreadCount} unread)`
+      : "Notifications and threads";
+  const generalLabel = props.readOnlyNotes ? "Ask about page" : "General note";
+  const coreItems: DockOverflowItem[] = [
+    {
+      id: "comment",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.comment,
+      label: "Comment",
+      tip: "Comment · C",
+      ariaLabel: "Comment mode",
+      dataAct: "comment",
+      className: props.commentMode ? "pill comment-btn on" : "pill comment-btn",
+      active: props.commentMode,
+      ariaPressed: props.commentMode,
+      shortcut: "C",
+      icon: <MessageSquarePlus size={16} />,
+      onClick: props.onToggleComment,
+    },
+    {
+      id: "capture",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.capture,
+      label: "Screenshot",
+      tip: "Screenshot · S",
+      ariaLabel: "Capture screenshot",
+      dataAct: "capture",
+      className: props.captureMode ? "pill capture-btn on" : "pill capture-btn",
+      active: props.captureMode === true,
+      ariaPressed: props.captureMode === true,
+      shortcut: "S",
+      icon: <Camera size={16} />,
+      onClick: () => props.onToggleCapture?.(),
+    },
+    {
+      id: "general",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.general,
+      label: generalLabel,
+      tip: `${generalLabel} · G`,
+      ariaLabel: `${generalLabel} · G`,
+      dataAct: "general",
+      className: "pill general-btn",
+      shortcut: "G",
+      icon: <Plus size={16} />,
+      onClick: props.onOpenGeneral,
+    },
+    {
+      id: "bell",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.bell,
+      label: "Inbox",
+      tip: "Inbox · B",
+      ariaLabel: bellLabel,
+      dataAct: "bell",
+      className: "pill bell-btn",
+      shortcut: "B",
+      icon: <Bell size={16} />,
+      onClick: props.onOpenBell,
+    },
+    {
+      id: "review",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.search,
+      label: "Search & history",
+      tip: "Search & history · ⌘K",
+      ariaLabel: "Search notes, threads, and history",
+      dataAct: "review",
+      className: "pill review-btn",
+      shortcut: "⌘K",
+      icon: <Search size={16} />,
+      onClick: props.onOpenSheet,
+    },
+    {
+      id: "settings",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.settings,
+      label: "Settings",
+      tip: "Settings · ,",
+      ariaLabel: "Settings",
+      dataAct: "settings",
+      className: props.settingsOpen
+        ? "pill settings-btn on"
+        : "pill settings-btn",
+      active: props.settingsOpen === true,
+      ariaPressed: props.settingsOpen === true,
+      shortcut: ",",
+      icon: <Settings size={16} />,
+      onClick: props.onOpenSettings,
+    },
+  ];
+  return [...startItems, ...coreItems, ...endItems];
+}
+
+function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
+  const { item } = props;
   return (
-    <>
-      {props.actions.map((action) => (
-        <button
-          key={action.id}
-          type="button"
-          className={
-            action.active ? "pill dock-action-btn on" : "pill dock-action-btn"
-          }
-          data-act={`action:${action.id}`}
-          data-tip={action.label}
-          aria-label={action.label}
-          aria-pressed={action.active === true}
-          onClick={() => props.onTrigger?.(action)}
-        >
-          <span className="ic">
-            <DockActionIcon action={action} />
-          </span>
-        </button>
-      ))}
-    </>
+    <button
+      type="button"
+      className={item.className}
+      data-act={item.dataAct}
+      data-tip={item.tip}
+      aria-label={item.ariaLabel}
+      aria-pressed={item.ariaPressed}
+      onClick={item.onClick}
+    >
+      <span className="ic">{item.icon}</span>
+    </button>
   );
 }
 
@@ -371,23 +500,17 @@ function DockSendButton(props: {
 
 function DockDefaultButtons(
   props: DockProps & {
+    visibleItems: readonly DockOverflowItem[];
+    hasOverflow: boolean;
+    overflowOpen: boolean;
+    overflowTriggerRef: RefObject<HTMLButtonElement | null>;
+    onToggleOverflow: () => void;
     onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
   },
 ): ReactElement {
-  const startActions = (props.dockActions ?? []).filter(
-    (a) => a.position !== "end",
-  );
-  const endActions = (props.dockActions ?? []).filter(
-    (a) => a.position === "end",
-  );
-  const bellLabel =
-    props.bellUnreadCount > 0
-      ? `Notifications (${props.bellUnreadCount} unread)`
-      : "Notifications and threads";
+  const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
+  const endItems = props.visibleItems.filter((item) => item.slot === "end");
   const gripAtEnd = isRightSnappedBar(props.place);
-  const generalTip = props.readOnlyNotes
-    ? "Ask about page · G"
-    : "General note · G";
   const grip = (
     <DockGripButton
       folded={props.folded}
@@ -402,86 +525,39 @@ function DockDefaultButtons(
       {!gripAtEnd && grip}
       <div className="dock-items" aria-hidden={props.folded || undefined}>
         <div className="dock-items-inner">
-          <DockActionButtons
-            actions={startActions}
-            onTrigger={props.onTriggerDockAction}
-          />
-          <button
-            type="button"
-            className={
-              props.commentMode ? "pill comment-btn on" : "pill comment-btn"
-            }
-            data-act="comment"
-            data-tip="Comment · C"
-            aria-pressed={props.commentMode}
-            aria-label="Comment mode"
-            onClick={props.onToggleComment}
-          >
-            <span className="ic">
-              <MessageSquarePlus size={16} />
-            </span>
-          </button>
-          <button
-            type="button"
-            className={
-              props.captureMode ? "pill capture-btn on" : "pill capture-btn"
-            }
-            data-act="capture"
-            data-tip="Screenshot · S"
-            aria-pressed={props.captureMode === true}
-            aria-label="Capture screenshot"
-            onClick={props.onToggleCapture}
-          >
-            <span className="ic">
-              <Camera size={16} />
-            </span>
-          </button>
-          <button
-            type="button"
-            className="pill general-btn"
-            data-act="general"
-            data-tip={generalTip}
-            aria-label={generalTip}
-            onClick={props.onOpenGeneral}
-          >
-            <span className="ic">
-              <Plus size={16} />
-            </span>
-          </button>
-          <button
-            type="button"
-            className="pill bell-btn"
-            data-act="bell"
-            data-tip="Inbox · U"
-            aria-label={bellLabel}
-            onClick={props.onOpenBell}
-          >
-            <span className="ic">
-              <Bell size={16} />
-            </span>
-          </button>
-          <button
-            type="button"
-            className="pill review-btn"
-            data-act="review"
-            data-tip="Search &amp; history · ⌘K"
-            aria-label="Search notes, threads, and history"
-            onClick={props.onOpenSheet}
-          >
-            <span className="ic">
-              <Search size={16} />
-            </span>
-          </button>
+          {startAndCore.map((item) => (
+            <DockIconButton key={item.id} item={item} />
+          ))}
+          {props.hasOverflow && (
+            <button
+              ref={props.overflowTriggerRef}
+              type="button"
+              className={
+                props.overflowOpen
+                  ? "pill overflow-btn on"
+                  : "pill overflow-btn"
+              }
+              data-act="more"
+              data-tip="More actions"
+              aria-label="More dock actions"
+              aria-haspopup="menu"
+              aria-expanded={props.overflowOpen}
+              onClick={props.onToggleOverflow}
+            >
+              <span className="ic">
+                <MoreHorizontal size={16} />
+              </span>
+            </button>
+          )}
           <span className="dock-sep" />
           <DockSendButton
             reviewCount={props.reviewCount}
             readOnlyNotes={props.readOnlyNotes}
             onOpenSend={props.onOpenSend}
           />
-          <DockActionButtons
-            actions={endActions}
-            onTrigger={props.onTriggerDockAction}
-          />
+          {endItems.map((item) => (
+            <DockIconButton key={item.id} item={item} />
+          ))}
         </div>
       </div>
       {gripAtEnd && grip}
@@ -561,16 +637,20 @@ function resolveVisibleStatusPill(
   return props.statusPill;
 }
 
-export function Dock(props: DockProps): ReactElement {
-  const dockRef = useRef<HTMLDivElement | null>(null);
+function useFoldTransition(options: {
+  onGuardPageClick?: (ms: number) => void;
+  onToggleFold: () => void;
+}): {
+  foldGuardUntilRef: RefObject<number>;
+  animatingFold: boolean;
+  suppressTips: boolean;
+  handleFoldClick: (event: MouseEvent<HTMLButtonElement>) => void;
+} {
   const foldGuardUntilRef = useRef(0);
   const foldAnimTimerRef = useRef<number | null>(null);
   const tipGuardTimerRef = useRef<number | null>(null);
   const [animatingFold, setAnimatingFold] = useState(false);
   const [suppressTips, setSuppressTips] = useState(false);
-  const safe = useSafeInsets();
-  const compact = isCompactViewport();
-  const [railY, setRailY] = useDockRailY(props.place);
 
   useEffect(() => {
     return (): void => {
@@ -582,33 +662,6 @@ export function Dock(props: DockProps): ReactElement {
       }
     };
   }, []);
-  const { chooseSelection, effectivePlace, effectiveFolded } =
-    resolveDockPresentation(props);
-  const measured = useElementSize(
-    dockRef,
-    estimateDockSize(effectivePlace, effectiveFolded, compact),
-  );
-  const { w, h, isBar } = resolvedDockSize(
-    { place: effectivePlace, folded: effectiveFolded, compact },
-    measured,
-  );
-  const size = { w, h };
-  const coord = computePlaceCoord(effectivePlace, size, { ...safe, railY });
-  const drag = useDockDrag({
-    dockRef,
-    place: effectivePlace,
-    folded: effectiveFolded,
-    compact,
-    safe,
-    size,
-    coord,
-    guardUntilRef: foldGuardUntilRef,
-    onPlaceChange: (next) => {
-      setRailY(readNextRailY(next, dockRef.current));
-      props.onPlaceChange(next);
-    },
-  });
-  useSyncDockTranslate(dockRef, coord, drag.dragging);
 
   const handleFoldClick = (event: MouseEvent<HTMLButtonElement>): void => {
     event.preventDefault();
@@ -630,10 +683,100 @@ export function Dock(props: DockProps): ReactElement {
       tipGuardTimerRef.current = null;
       setSuppressTips(false);
     }, POST_FOLD_TIP_SUPPRESS_MS);
-    props.onGuardPageClick?.(FOLD_CLICK_GUARD_MS);
-    props.onToggleFold();
+    options.onGuardPageClick?.(FOLD_CLICK_GUARD_MS);
+    options.onToggleFold();
   };
 
+  return { foldGuardUntilRef, animatingFold, suppressTips, handleFoldClick };
+}
+
+function isOverflowMenuVisible(opts: {
+  open: boolean;
+  folded: boolean;
+  selection: unknown;
+  overflowCount: number;
+  dragging: boolean;
+}): boolean {
+  return (
+    opts.open &&
+    !opts.folded &&
+    !opts.selection &&
+    !opts.dragging &&
+    opts.overflowCount > 0
+  );
+}
+
+function useOverflowMenuState(contextKey: string): {
+  open: boolean;
+  close: () => void;
+  toggle: () => void;
+} {
+  const [open, setOpen] = useState(false);
+  const [prevKey, setPrevKey] = useState(contextKey);
+  if (prevKey !== contextKey) {
+    setPrevKey(contextKey);
+    if (open) setOpen(false);
+  }
+  return {
+    open,
+    close: () => setOpen(false),
+    toggle: () => setOpen((prev) => !prev),
+  };
+}
+
+export function Dock(props: DockProps): ReactElement {
+  const dockRef = useRef<HTMLDivElement | null>(null);
+  const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const safe = useSafeInsets();
+  const compact = isCompactViewport();
+  const isNarrow = useNarrowViewport();
+  const [railY, setRailY] = useDockRailY(props.place);
+
+  const fold = useFoldTransition({
+    onGuardPageClick: props.onGuardPageClick,
+    onToggleFold: props.onToggleFold,
+  });
+
+  const { chooseSelection, effectivePlace, effectiveFolded } =
+    resolveDockPresentation(props);
+  const allIconItems = buildDockIconItems(props);
+  const { visible: visibleIconItems, overflow: overflowItems } =
+    partitionByPriority(allIconItems, isNarrow, MAX_MOBILE_DOCK_ICONS);
+  const measured = useElementSize(
+    dockRef,
+    estimateDockSize(effectivePlace, effectiveFolded, compact),
+  );
+  const { w, h, isBar } = resolvedDockSize(
+    { place: effectivePlace, folded: effectiveFolded, compact },
+    measured,
+  );
+  const size = { w, h };
+  const coord = computePlaceCoord(effectivePlace, size, { ...safe, railY });
+  const drag = useDockDrag({
+    dockRef,
+    place: effectivePlace,
+    folded: effectiveFolded,
+    compact,
+    safe,
+    size,
+    coord,
+    guardUntilRef: fold.foldGuardUntilRef,
+    onPlaceChange: (next) => {
+      setRailY(readNextRailY(next, dockRef.current));
+      props.onPlaceChange(next);
+    },
+  });
+  const overflowKey = `${effectivePlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
+  const overflow = useOverflowMenuState(overflowKey);
+  useSyncDockTranslate(dockRef, coord, drag.dragging);
+
+  const showOverflowMenu = isOverflowMenuVisible({
+    open: overflow.open,
+    folded: effectiveFolded,
+    selection: chooseSelection,
+    overflowCount: overflowItems.length,
+    dragging: drag.dragging,
+  });
   const pill = resolveVisibleStatusPill(props, chooseSelection, drag.dragging);
   const pillPos = statusPillStyle({ place: effectivePlace, coord, size, safe });
   const defaultBarW = estimateDockSize("bc", false, compact).w;
@@ -648,7 +791,7 @@ export function Dock(props: DockProps): ReactElement {
         railY={railY}
         barWidth={isBar ? size.w : defaultBarW}
       />
-      {pill && (
+      {pill && !showOverflowMenu && (
         <StatusPill
           pill={pill}
           style={pillPos}
@@ -658,6 +801,17 @@ export function Dock(props: DockProps): ReactElement {
           onRetryWake={props.onRetryWake}
         />
       )}
+      {showOverflowMenu && (
+        <DockOverflowMenu
+          items={overflowItems}
+          place={effectivePlace}
+          coord={coord}
+          size={size}
+          safe={safe}
+          triggerRef={overflowTriggerRef}
+          onClose={overflow.close}
+        />
+      )}
       <div
         ref={dockRef}
         className={buildDockClass(
@@ -665,8 +819,8 @@ export function Dock(props: DockProps): ReactElement {
             ...props,
             effectivePlace,
             effectiveFolded,
-            animatingFold,
-            suppressTips,
+            animatingFold: fold.animatingFold,
+            suppressTips: fold.suppressTips || showOverflowMenu,
           },
           drag.dragging,
           pill !== null,
@@ -689,7 +843,15 @@ export function Dock(props: DockProps): ReactElement {
             onCancel={props.onCancelSelection}
           />
         ) : (
-          <DockDefaultButtons {...props} onFoldClick={handleFoldClick} />
+          <DockDefaultButtons
+            {...props}
+            visibleItems={visibleIconItems}
+            hasOverflow={overflowItems.length > 0}
+            overflowOpen={showOverflowMenu}
+            overflowTriggerRef={overflowTriggerRef}
+            onToggleOverflow={overflow.toggle}
+            onFoldClick={fold.handleFoldClick}
+          />
         )}
       </div>
     </>

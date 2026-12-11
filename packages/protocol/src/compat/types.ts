@@ -273,6 +273,57 @@ export interface DockActionConfig {
   position?: "start" | "end";
   active?: boolean;
   eventName?: string;
+  shortcut?: string;
+  priority?: number;
+}
+
+export interface SettingsSelectOption {
+  value: string;
+  label: string;
+}
+
+export type SettingsFieldConfig =
+  | {
+      id: string;
+      kind: "toggle";
+      label: string;
+      description?: string;
+      value: boolean;
+      disabled?: boolean;
+    }
+  | {
+      id: string;
+      kind: "select";
+      label: string;
+      description?: string;
+      value: string;
+      options: readonly SettingsSelectOption[];
+      disabled?: boolean;
+    }
+  | {
+      id: string;
+      kind: "action";
+      label: string;
+      description?: string;
+      actionLabel: string;
+      tone?: "neutral" | "accent" | "danger";
+      disabled?: boolean;
+    }
+  | {
+      id: string;
+      kind: "info";
+      label: string;
+      description?: string;
+      value: string;
+    };
+
+export interface SettingsSectionConfig {
+  id: string;
+  label: string;
+  icon?: string;
+  description?: string;
+  fields: readonly SettingsFieldConfig[];
+  eventName?: string;
 }
 
 export interface SendIntentOption {
@@ -293,6 +344,7 @@ export interface OverlayConfig {
   proxyOrigin?: string;
   ignoreSelectors?: string[];
   dockActions?: DockActionConfig[];
+  settingsSections?: readonly SettingsSectionConfig[];
   sendIntents?: SendIntentOption[];
   liveness?: "live" | "offline" | "archived";
   handoffPrompt?: string;

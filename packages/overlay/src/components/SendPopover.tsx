@@ -5,17 +5,9 @@
  * host-supplied sendIntents radio options when configured, provides an optional
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
-import type { ChangeEvent, ReactElement } from "react";
+import type { ChangeEvent, ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import {
-  Check,
-  Copy,
-  FileText,
-  Paperclip,
-  Plus,
-  Trash2,
-  X,
-} from "lucide-react";
+import { Check, Copy, FileText, Paperclip, Plus, X } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -24,22 +16,21 @@ import type {
   SendIntentOption,
 } from "@pair/protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
-import { formatAnchorLabel } from "../anchors.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
-import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
 import {
   UNDO_DELETE_DURATION_MS,
   latestWakeFailure,
   type UndoDeleteToast,
   type WakeFailureSummary,
 } from "../state/status.ts";
-import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
+import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import { SendQueueSections } from "./SendPopoverSections.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
@@ -60,6 +51,7 @@ export interface SendPopoverProps {
   readOnlyNotes?: boolean;
   attachments: readonly Attachment[];
   uploadState?: { fileName: string; progress: number } | null;
+  submitHandlerRef?: RefObject<(() => void) | null>;
   onChangeSummary: (value: string) => void;
   onUploadFiles: (files: readonly File[]) => void;
   onRemoveAttachment: (id: string) => void;
@@ -81,30 +73,6 @@ function formatBytes(bytes: number | undefined): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function formatInputValue(
-  value: unknown,
-  options?: Readonly<Record<string, string>>,
-): string {
-  return typeof value === "string"
-    ? (options?.[value] ?? value)
-    : JSON.stringify(value);
-}
-
-function formatInputEntry(
-  key: string,
-  value: unknown,
-  meta?: InputDescriptor,
-): { label: string; display: string } {
-  const label = meta?.label || key;
-  if (Array.isArray(value)) {
-    const joined = value
-      .map((item) => formatInputValue(item, meta?.options))
-      .join(" · ");
-    return { label, display: joined || (meta?.emptyText ?? "None selected") };
-  }
-  return { label, display: formatInputValue(value, meta?.options) };
 }
 
 function resolveDefaultIntent(
@@ -249,295 +217,6 @@ function SendIntentsFieldset(props: {
         );
       })}
     </fieldset>
-  );
-}
-
-function NoteRowThumbs(props: {
-  attachments: readonly Attachment[];
-  apiBase: string;
-}): ReactElement | null {
-  const images = props.attachments.filter((a) => a.kind !== "file");
-  if (images.length === 0) return null;
-  return (
-    <span className="send-row-thumbs">
-      {images.map((att) => (
-        <img
-          key={att.id}
-          className="send-row-thumb"
-          src={attachmentUrl(att, props.apiBase)}
-          alt={att.fileName || "Attachment"}
-        />
-      ))}
-    </span>
-  );
-}
-
-function SendNoteRow(props: {
-  note: FeedbackState["notes"][number];
-  num: number;
-  apiBase: string;
-  onSelectNote: (noteId: string) => void;
-  onDeleteNote: (noteId: string) => void;
-}): ReactElement {
-  const { note, num } = props;
-  const anchorLabel = formatAnchorLabel(note.anchor);
-  const hasQuoteSub =
-    note.text.trim().length > 0 && note.anchor.kind !== "page";
-  return (
-    <div className="send-row">
-      <span className="sh-num">{num}</span>
-      <button
-        type="button"
-        className="send-row-main"
-        onClick={() => props.onSelectNote(note.id)}
-      >
-        <span className="send-row-title-line">
-          <span className="send-row-text">{note.text || anchorLabel}</span>
-          {note.draft && <span className="send-draft-tag">Draft</span>}
-        </span>
-        {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
-        <NoteRowThumbs attachments={note.attachments} apiBase={props.apiBase} />
-      </button>
-      <button
-        type="button"
-        className="icon-btn danger"
-        aria-label="Delete note"
-        onClick={() => props.onDeleteNote(note.id)}
-      >
-        <Trash2 size={13} />
-      </button>
-    </div>
-  );
-}
-
-function SendThreadRow(props: {
-  thread: FeedbackState["threads"][number];
-  num: number;
-  onSelectThread?: (threadId: string) => void;
-  onToggleThreadInclude: (threadId: string, include: boolean) => void;
-}): ReactElement {
-  const { thread, num } = props;
-  const included = thread.includeInReview;
-  const anchorLabel = formatAnchorLabel(thread.anchor);
-  const firstMsg = thread.messages[0]?.markdown.trim() ?? "";
-  const hasQuoteSub = firstMsg.length > 0 && thread.anchor.kind !== "page";
-  return (
-    <div className={included ? "send-row ask" : "send-row ask excluded"}>
-      <span className="sh-num">{num}</span>
-      <button
-        type="button"
-        className="send-row-main"
-        onClick={() => props.onSelectThread?.(thread.id)}
-      >
-        <span className="send-row-title-line">
-          <span className="send-row-text">{firstMsg || anchorLabel}</span>
-        </span>
-        {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label={
-          included ? "Exclude thread from review" : "Include thread in review"
-        }
-        onClick={() => props.onToggleThreadInclude(thread.id, !included)}
-      >
-        {included ? <Check size={13} /> : <Plus size={13} />}
-      </button>
-    </div>
-  );
-}
-
-function SendNotesList(props: {
-  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
-  apiBase: string;
-  groupByRoute: boolean;
-  onSelectNote: (noteId: string) => void;
-  onDeleteNote: (noteId: string) => void;
-}): ReactElement {
-  if (!props.groupByRoute) {
-    return (
-      <div className="send-list">
-        {props.notes.map(({ note, num }) => (
-          <SendNoteRow
-            key={note.id}
-            note={note}
-            num={num}
-            apiBase={props.apiBase}
-            onSelectNote={props.onSelectNote}
-            onDeleteNote={props.onDeleteNote}
-          />
-        ))}
-      </div>
-    );
-  }
-  const groups = groupItemsByRoute(
-    props.notes,
-    (entry) => entry.note.anchor.route,
-  );
-  return (
-    <div className="send-list">
-      {groups.map((group) => (
-        <div key={group.route} className="send-route-group">
-          <div className="send-route-hd">{group.route}</div>
-          {group.items.map(({ note, num }) => (
-            <SendNoteRow
-              key={note.id}
-              note={note}
-              num={num}
-              apiBase={props.apiBase}
-              onSelectNote={props.onSelectNote}
-              onDeleteNote={props.onDeleteNote}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function SendThreadsList(props: {
-  threads: Array<{ thread: FeedbackState["threads"][number]; num: number }>;
-  groupByRoute: boolean;
-  onSelectThread?: (threadId: string) => void;
-  onToggleThreadInclude: (threadId: string, include: boolean) => void;
-}): ReactElement {
-  if (!props.groupByRoute) {
-    return (
-      <div className="send-list">
-        {props.threads.map(({ thread, num }) => (
-          <SendThreadRow
-            key={thread.id}
-            thread={thread}
-            num={num}
-            onSelectThread={props.onSelectThread}
-            onToggleThreadInclude={props.onToggleThreadInclude}
-          />
-        ))}
-      </div>
-    );
-  }
-  const groups = groupItemsByRoute(
-    props.threads,
-    (entry) => entry.thread.anchor.route,
-  );
-  return (
-    <div className="send-list">
-      {groups.map((group) => (
-        <div key={group.route} className="send-route-group">
-          <div className="send-route-hd">{group.route}</div>
-          {group.items.map(({ thread, num }) => (
-            <SendThreadRow
-              key={thread.id}
-              thread={thread}
-              num={num}
-              onSelectThread={props.onSelectThread}
-              onToggleThreadInclude={props.onToggleThreadInclude}
-            />
-          ))}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function SendQueueSections(props: {
-  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
-  threads: Array<{
-    thread: FeedbackState["threads"][number];
-    num: number;
-  }>;
-  filledInputs: Array<[string, unknown]>;
-  apiBase: string;
-  hasOtherPayload: boolean;
-  inputMeta: ReadonlyMap<string, InputDescriptor>;
-  onSelectNote: (noteId: string) => void;
-  onSelectThread?: (threadId: string) => void;
-  onDeleteNote: (noteId: string) => void;
-  onToggleThreadInclude: (threadId: string, include: boolean) => void;
-}): ReactElement | null {
-  const hasListItems =
-    props.notes.length > 0 ||
-    props.threads.length > 0 ||
-    props.filledInputs.length > 0;
-  if (!hasListItems) {
-    if (props.hasOtherPayload) return null;
-    return (
-      <div className="send-empty">
-        <span className="send-empty-title">Nothing to send yet</span>
-        <span className="send-empty-sub">
-          Annotate the page, attach a file, or add a message below.
-        </span>
-      </div>
-    );
-  }
-  const groupByRoute =
-    countDistinctItemRoutes(
-      props.notes.map((entry) => entry.note),
-      props.threads.map((entry) => entry.thread),
-    ) >= 2;
-  const includedCount = props.threads.filter(
-    (t) => t.thread.includeInReview,
-  ).length;
-  return (
-    <>
-      {props.notes.length > 0 && (
-        <div className="send-sec">
-          <div className="send-sec-hd">
-            <span>Notes</span>
-            <span>{props.notes.length}</span>
-          </div>
-          <SendNotesList
-            notes={props.notes}
-            apiBase={props.apiBase}
-            groupByRoute={groupByRoute}
-            onSelectNote={props.onSelectNote}
-            onDeleteNote={props.onDeleteNote}
-          />
-        </div>
-      )}
-
-      {props.threads.length > 0 && (
-        <div className="send-sec">
-          <div className="send-sec-hd">
-            <span>Threads</span>
-            <span>
-              {includedCount}/{props.threads.length}
-            </span>
-          </div>
-          <SendThreadsList
-            threads={props.threads}
-            groupByRoute={groupByRoute}
-            onSelectThread={props.onSelectThread}
-            onToggleThreadInclude={props.onToggleThreadInclude}
-          />
-        </div>
-      )}
-
-      {props.filledInputs.length > 0 && (
-        <div className="send-sec">
-          <div className="send-sec-hd">
-            <span>Inputs</span>
-            <span>{props.filledInputs.length}</span>
-          </div>
-          <div className="send-list">
-            {props.filledInputs.map(([key, value]) => {
-              const entry = formatInputEntry(
-                key,
-                value,
-                props.inputMeta.get(key),
-              );
-              return (
-                <div key={key} className="send-input-row">
-                  <span className="send-input-label">{entry.label}</span>
-                  <span className="send-input-val">{entry.display}</span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </>
   );
 }
 
@@ -883,7 +562,8 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     resolveDefaultIntent(props.sendIntents),
   );
   useModalFocus(dialogRef, {
-    autoFocus: isCoarsePointer(),
+    autoFocus: true,
+    focusContainer: !isCoarsePointer(),
     restoreSelector: '[data-act="send"]',
     lockScroll: false,
   });
@@ -898,9 +578,25 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     effectiveIntent,
   } = deriveSendState(props, selectedIntent);
   const submit = (): void => {
-    if (isOffline || props.readOnlyNotes) return;
+    if (!canSend || isOffline || props.readOnlyNotes) return;
     void props.onSend(props.summary, effectiveIntent);
   };
+  const submitRef = useRef(submit);
+  useEffect(() => {
+    submitRef.current = submit;
+  });
+
+  const { submitHandlerRef } = props;
+  useEffect(() => {
+    if (!submitHandlerRef) return undefined;
+    submitHandlerRef.current = (): void => {
+      submitRef.current();
+    };
+    return (): void => {
+      submitHandlerRef.current = null;
+    };
+  }, [submitHandlerRef]);
+
   const hasOtherPayload =
     props.attachments.length > 0 ||
     props.summary.trim().length > 0 ||
@@ -924,6 +620,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           canSend
         ) {
           event.preventDefault();
+          event.stopPropagation();
           submit();
         }
       }}

@@ -6,9 +6,11 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
+import { z } from "zod";
 import {
   PAIR_SHELL_CSS,
   PairSessionStore,
+  buildPairThemeCss,
   createPairPlugin,
 } from "../src/index.ts";
 import type { PairPluginHandle } from "../src/index.ts";
@@ -91,7 +93,7 @@ function extractOverlayConfig(html: string): Record<string, unknown> {
   return { ...Object(parsed) };
 }
 
-void test("Round 37 CSS: fluid .pair-doc width, thin theme-matched scrollbars, and no skeleton bars", () => {
+void test("Round 37/38 CSS: fluid .pair-doc width, .pair-rail matches --card, thin scrollbars, live theme overrides, no dead rail collapse", () => {
   const docRuleMatch = /\.pair-doc\s*\{([^}]*)\}/.exec(PAIR_SHELL_CSS);
   assert.ok(docRuleMatch, "Expected .pair-doc CSS rule");
   const docRule = docRuleMatch[1] ?? "";
@@ -100,6 +102,17 @@ void test("Round 37 CSS: fluid .pair-doc width, thin theme-matched scrollbars, a
   assert.match(docRule, /box-sizing:\s*border-box/);
   assert.match(docRule, /padding:\s*36px 40px 112px/);
   assert.equal(docRule.includes("820px"), false);
+
+  const railRuleMatch = /(?:^|\n)\.pair-rail\s*\{([^}]*)\}/.exec(
+    PAIR_SHELL_CSS,
+  );
+  assert.ok(railRuleMatch, "Expected .pair-rail CSS rule");
+  const railRule = railRuleMatch[1] ?? "";
+  assert.match(railRule, /background:\s*var\(--card\)/);
+  assert.equal(railRule.includes("var(--page)"), false);
+  assert.match(railRule, /border-right:\s*1px solid var\(--line\)/);
+  assert.equal(PAIR_SHELL_CSS.includes(".pair-rail-ic"), false);
+
   assert.match(PAIR_SHELL_CSS, /\.pair-scroll,\s*\.pair-nav,\s*\.pair-pop/);
   assert.match(PAIR_SHELL_CSS, /scrollbar-width:\s*thin/);
   assert.match(
@@ -108,6 +121,14 @@ void test("Round 37 CSS: fluid .pair-doc width, thin theme-matched scrollbars, a
   );
   assert.match(PAIR_SHELL_CSS, /::-webkit-scrollbar/);
   assert.equal(PAIR_SHELL_CSS.includes(".pair-skeleton"), false);
+
+  const themeCss = buildPairThemeCss({ preset: "catppuccin", mode: "light" });
+  assert.match(
+    themeCss,
+    /:where\(:root\),\s*:where\(:root\[data-theme="light"\]\)/,
+  );
+  assert.match(themeCss, /:where\(:root\[data-theme="dark"\]\)/);
+  assert.match(themeCss, /:where\(:root:not\(\[data-theme="light"\]\)\)/);
 });
 
 void test("Round 37 UX: progress card + collapsed timing summary, live page stub, new badge, overlay flags, and clean export", async (t) => {
@@ -189,8 +210,9 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.match(workHtml, /pair-round-progress/);
   assert.match(workHtml, /pair:seen:/);
 
-  // Rail shows "new" badge on published unseen page + Export round in #pairRoundPop
+  // Rail shows "new" badge on published unseen page, zero collapse button, + Export round in #pairRoundPop
   const workRail = extractRailMarkup(workHtml);
+  assert.equal(workRail.includes('data-act="collapse"'), false);
   assert.match(
     workRail,
     /<span class="pair-new-tag" data-new-badge="intro">new<\/span>/,
@@ -215,11 +237,39 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.equal(liveStubHtml.includes("pair-skeleton"), false);
   assert.equal(liveStubHtml.includes("pair-skel-line"), false);
 
-  // Overlay config on latest round sets hideRevisionFooter: true, readOnlyNotes: false, no revisionHrefTemplate
+  // Overlay config on latest round sets hideRevisionFooter: true, readOnlyNotes: false, shortcut/priority, and settingsSections
   const latestCfg = extractOverlayConfig(workHtml);
   assert.equal(latestCfg.hideRevisionFooter, true);
   assert.equal(latestCfg.readOnlyNotes, false);
   assert.equal(latestCfg.revisionHrefTemplate, undefined);
+  const dockActions = z
+    .array(
+      z.object({
+        id: z.string(),
+        shortcut: z.string(),
+        priority: z.number(),
+      }),
+    )
+    .parse(latestCfg.dockActions);
+  assert.deepEqual(dockActions, [
+    { id: "pair-sidebar", shortcut: "[", priority: 90 },
+  ]);
+  const settingsSections = z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        eventName: z.string(),
+      }),
+    )
+    .parse(latestCfg.settingsSections);
+  assert.deepEqual(settingsSections, [
+    {
+      id: "pair-layout",
+      label: "Session",
+      eventName: "pair:setting-action",
+    },
+  ]);
 
   // Publish remaining pages in Round 1 -> collapses Work progress into <details class="pair-round-summary">
   await fetch(`${harness.url}/api/pair/sessions/r37-ses/pages`, {

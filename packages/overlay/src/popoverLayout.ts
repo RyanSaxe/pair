@@ -454,7 +454,7 @@ function desktopAnchoredStyle(
   rawRect: BoxRect,
   placement: PopoverPlacement & { side: DesktopPlacementSide },
 ): CSSProperties {
-  const dockPlace = placement.dockPlace ?? "br";
+  const dockPlace = placement.dockPlace ?? "mr";
   const dockFolded = placement.dockFolded ?? false;
   const leftMargin = sideDockClearance(dockPlace, "ml", dockFolded);
   const rightMargin = sideDockClearance(dockPlace, "mr", dockFolded);
@@ -532,7 +532,7 @@ function pageDockAnchoredStyle(
 ): CSSProperties {
   const safe = readSafeInsets();
   const edge = dockEdgeMargin(window.innerWidth);
-  const dockPlace = placement.dockPlace ?? "br";
+  const dockPlace = placement.dockPlace ?? "mr";
   const side = dockSide(dockPlace);
   const width = desktopPopoverWidth(target, placement.wide);
   const extraClear = placement.hasStatusPill ? 40 : 0;

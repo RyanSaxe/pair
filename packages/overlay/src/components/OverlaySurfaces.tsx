@@ -3,12 +3,13 @@
  * compact anchored SendPopover, lazy DrawingStage, and lazy Lightbox from the
  * OverlaySurface state machine.
  */
-import type { Dispatch, ReactElement } from "react";
+import type { Dispatch, ReactElement, RefObject } from "react";
 import { lazy } from "react";
 import type { NotificationItem } from "@pair/protocol";
 import type {
   Attachment,
   SendIntentOption,
+  SettingsSectionConfig,
 } from "@pair/protocol/overlay-types";
 import * as actions from "../actions.ts";
 import type { StageEnv } from "../drawing/stageSession.ts";
@@ -35,6 +36,7 @@ import { uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
+import { SettingsModal } from "./SettingsModal.tsx";
 
 export type StageOpsModule = typeof import("../drawing/stageSession.ts");
 
@@ -69,6 +71,7 @@ export interface SendSurfaceState {
 export interface SurfaceRenderContext {
   artifactTitle: string;
   hubBase: string;
+  hostElement: HTMLElement;
   namespace?: string;
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
@@ -80,6 +83,13 @@ export interface SurfaceRenderContext {
   currentRoute: string;
   notifications: NotificationsController;
   sendState: SendSurfaceState;
+  sendSubmitRef: RefObject<(() => void) | null>;
+  settingsSections: readonly SettingsSectionConfig[];
+  onSettingChange: (
+    section: SettingsSectionConfig,
+    fieldId: string,
+    value: unknown,
+  ) => void;
   onJumpNotification: (item: NotificationItem) => void;
   onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
@@ -351,6 +361,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       readOnlyNotes={ctx.readOnlyNotes}
       attachments={sendState.attachments}
       uploadState={sendState.uploadState}
+      submitHandlerRef={ctx.sendSubmitRef}
       onChangeSummary={(val) => {
         if (ui.sheetError) ui.setSheetError(null);
         sync.setSummary(val);
@@ -382,9 +393,14 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
             intent,
             attachments: [...sendState.attachments],
           });
-          if (outcome !== "busy") {
+          if (outcome === "sent") {
             sendState.onClearAttachments();
             env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+            window.dispatchEvent(
+              new CustomEvent("pair-overlay:feedback-sent", {
+                detail: { artifactId: env.artifactId, intent },
+              }),
+            );
           }
         } catch {
           ui.setSheetError(SAVE_ERROR_TEXT);
@@ -445,6 +461,21 @@ function renderLightbox(
   );
 }
 
+function renderSettings(ctx: SurfaceRenderContext): ReactElement {
+  return (
+    <SettingsModal
+      hubBase={ctx.hubBase}
+      theme={ctx.env.theme}
+      hostElement={ctx.hostElement}
+      sections={ctx.settingsSections}
+      onSettingChange={ctx.onSettingChange}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+    />
+  );
+}
+
 export function renderOverlaySurface(
   surface: OverlaySurface,
   ctx: SurfaceRenderContext,
@@ -458,6 +489,8 @@ export function renderOverlaySurface(
       return renderSendPopover(ctx);
     case "sheet":
       return renderSheet(surface.initialTab ?? "all", ctx);
+    case "settings":
+      return renderSettings(ctx);
     case "stage":
       return renderStage(surface, ctx);
     case "lightbox":

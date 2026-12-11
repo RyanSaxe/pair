@@ -1,7 +1,6 @@
 import {
   THEME_TOKEN_KEYS,
   formatInlineStyleTag,
-  formatThemeCss,
   resolveThemePalettes,
 } from "@pair/protocol";
 import type { ThemeConfig, ThemeTokens } from "@pair/protocol";
@@ -26,25 +25,57 @@ body {
 }
 `;
 
-function formatTokenDecls(tokens: ThemeTokens): string {
-  return THEME_TOKEN_KEYS.map((key) => `    --${key}: ${tokens[key]};`).join(
-    "\n",
+function formatTokenDecls(tokens: ThemeTokens, indent = "  "): string {
+  const base = THEME_TOKEN_KEYS.map(
+    (key) => `${indent}--${key}: ${tokens[key]};`,
   );
+  const kit = [
+    `${indent}--pk-bg: ${tokens.page};`,
+    `${indent}--pk-surface: ${tokens.card};`,
+    `${indent}--pk-fg: ${tokens.fg};`,
+    `${indent}--pk-muted: ${tokens["fg-2"]};`,
+    `${indent}--pk-accent: ${tokens.accent};`,
+    `${indent}--pk-accent-fg: ${tokens["on-accent"]};`,
+    `${indent}--pk-warn: ${tokens.note};`,
+    `${indent}--pk-ok: ${tokens.ok};`,
+    `${indent}--pk-danger: ${tokens.red};`,
+  ];
+  return [...base, ...kit].join("\n");
 }
 
 export function formatPageThemeCss(theme: ThemeConfig): string {
-  const baseCss = formatThemeCss(theme);
-  if (theme.mode !== "system") return baseCss;
   const palettes = resolveThemePalettes(theme);
+  const lightBlock = `:root, :root[data-theme="light"], [data-theme="light"] {\n${formatTokenDecls(palettes.light)}\n  color-scheme: light;\n}`;
+  const darkBlock = `:root[data-theme="dark"], [data-theme="dark"] {\n${formatTokenDecls(palettes.dark)}\n  color-scheme: dark;\n}`;
+  const baseCss = `${lightBlock}\n${darkBlock}`;
+  if (theme.mode !== "system") return baseCss;
   const systemDarkRule = [
     "@media (prefers-color-scheme: dark) {",
-    '  :root:not([data-theme="light"]) {',
-    formatTokenDecls(palettes.dark),
+    '  :where(:root:not([data-theme="light"])) {',
+    formatTokenDecls(palettes.dark, "    "),
     "    color-scheme: dark;",
     "  }",
     "}",
   ].join("\n");
   return `${baseCss}\n${systemDarkRule}`;
+}
+
+export function formatOverlayThemeCss(theme: ThemeConfig): string {
+  const palettes = resolveThemePalettes(theme);
+  const lightDecls = [
+    ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.light[key]};`),
+    `  --blue: ${palettes.light.accent};`,
+    "  color-scheme: light;",
+  ].join("\n");
+  const darkDecls = [
+    ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.dark[key]};`),
+    `  --blue: ${palettes.dark.accent};`,
+    "  color-scheme: dark;",
+  ].join("\n");
+  return [
+    `.ov-root[data-theme="light"] {\n${lightDecls}\n}`,
+    `.ov-root[data-theme="dark"] {\n${darkDecls}\n}`,
+  ].join("\n");
 }
 
 function resolveHtmlThemeAttrs(theme: ThemeConfig): string {

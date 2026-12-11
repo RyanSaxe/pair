@@ -45,15 +45,17 @@ const DERIVED_DARK_VARS = `
 export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
   const palettes = resolveThemePalettes(theme);
   const coreCss = formatThemeCss(theme, {
-    lightSelector: ':root, :root[data-theme="light"]',
-    darkSelector: ':root[data-theme="dark"]',
+    lightSelector: ':where(:root), :where(:root[data-theme="light"])',
+    darkSelector: ':where(:root[data-theme="dark"])',
   });
-  const derivedCss = `:root {\n  color-scheme: light dark;\n  ${DERIVED_LIGHT_VARS}\n}\n:root[data-theme="dark"] {\n  ${DERIVED_DARK_VARS}\n}`;
-  if (palettes.mode !== "system") {
-    return `${coreCss}\n${derivedCss}`;
-  }
-  const systemDark = `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n${formatTokenBlock(palettes.dark)}\n  color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n  }\n}`;
-  return `${coreCss}\n${derivedCss}\n${systemDark}`;
+  const systemDarkTokens = `@media (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {\n${formatTokenBlock(palettes.dark)}\n  }\n}`;
+  const derivedCss = [
+    `:root {\n  color-scheme: light dark;\n  ${DERIVED_LIGHT_VARS}\n}`,
+    `:root[data-theme="light"] {\n  color-scheme: light;\n}`,
+    `:root[data-theme="dark"] {\n  color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n}`,
+    `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n    color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n  }\n}`,
+  ].join("\n");
+  return `${coreCss}\n${systemDarkTokens}\n${derivedCss}`;
 }
 
 export const PAIR_SHELL_CSS = `
@@ -277,7 +279,7 @@ body.pair-shell-body {
   flex: none;
   display: flex;
   flex-direction: column;
-  background: var(--page);
+  background: var(--card);
   border-right: 1px solid var(--line);
   box-sizing: border-box;
   position: relative;
@@ -312,8 +314,7 @@ body.pair-shell-body {
 }
 .pair-ses-btn:hover,
 .pair-round-btn:hover,
-.pair-nav-item:hover,
-.pair-rail-ic:hover {
+.pair-nav-item:hover {
   background: var(--wash);
 }
 .pair-ses-name {
@@ -338,18 +339,6 @@ body.pair-shell-body {
   background: var(--ok);
   opacity: 1;
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent);
-}
-.pair-rail-ic {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--fg-3);
-  flex: none;
-}
-.pair-rail-ic:hover {
-  color: var(--fg);
 }
 .pair-round-wrap {
   padding: 0 8px 8px;

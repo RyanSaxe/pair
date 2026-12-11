@@ -18,7 +18,12 @@ import type { ShikiHighlightService } from "./compiler/highlight.ts";
 import type { TsxCompiler } from "./compiler/tsx.ts";
 import { ServerConfigPatchSchema, saveConfig } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
-import { renderArtifactHtml, renderEmptyRootHtml } from "./html.ts";
+import {
+  formatOverlayThemeCss,
+  formatPageThemeCss,
+  renderArtifactHtml,
+  renderEmptyRootHtml,
+} from "./html.ts";
 import {
   HttpError,
   buildOverlayInjectionHtml,
@@ -27,6 +32,7 @@ import {
   sendError,
   sendHtml,
   sendJson,
+  validateCsrf,
 } from "./http-utils.ts";
 import type { CurationTier, PairIndexDb } from "./index-db.ts";
 import type { PluginHost } from "./plugins.ts";
@@ -57,6 +63,7 @@ export interface ServerRouteContext {
   readonly upstreamTimeoutMs?: number;
   readonly startedAtMs: number;
   readonly getPort: () => number;
+  readonly getAllowedHosts: () => ReadonlySet<string>;
   readonly getConfig: () => ServerConfig;
   readonly setConfig: (next: ServerConfig) => void;
   readonly markedReadIds: Set<string>;
@@ -319,27 +326,63 @@ export async function handleSystemRoutes(
   return handleConfigRoutes(ctx);
 }
 
+function applyAllowedCorsHeaders(ctx: ServerRouteContext): boolean {
+  const origin = ctx.req.headers.origin;
+  if (!origin) return true;
+  const check = validateCsrf({
+    req: ctx.req,
+    port: ctx.getPort(),
+    allowedHosts: ctx.getAllowedHosts(),
+  });
+  if (!check.ok) return false;
+  ctx.res.setHeader("Access-Control-Allow-Origin", origin);
+  ctx.res.setHeader("Access-Control-Allow-Methods", "GET, PATCH, OPTIONS");
+  ctx.res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  ctx.res.setHeader("Vary", "Origin");
+  return true;
+}
+
+function buildConfigPayload(config: ServerConfig): {
+  config: ServerConfig;
+  palettes: ReturnType<typeof resolveThemePalettes>;
+  themeCss: string;
+  overlayThemeCss: string;
+} {
+  return {
+    config,
+    palettes: resolveThemePalettes(config.theme),
+    themeCss: formatPageThemeCss(config.theme),
+    overlayThemeCss: formatOverlayThemeCss(config.theme),
+  };
+}
+
 async function handleConfigRoutes(ctx: ServerRouteContext): Promise<boolean> {
   const { method, pathname, res } = ctx;
-  if (method === "GET" && pathname === "/api/config") {
-    const config = ctx.getConfig();
-    sendJson(res, 200, {
-      config,
-      palettes: resolveThemePalettes(config.theme),
-    });
+  if (pathname !== "/api/config") return false;
+  if (method === "OPTIONS") {
+    if (!applyAllowedCorsHeaders(ctx)) {
+      sendError(res, 403, "Cross-origin request rejected.");
+      return true;
+    }
+    res.writeHead(204);
+    res.end();
     return true;
   }
 
-  if (method === "PATCH" && pathname === "/api/config") {
+  if (method === "GET") {
+    applyAllowedCorsHeaders(ctx);
+    sendJson(res, 200, buildConfigPayload(ctx.getConfig()));
+    return true;
+  }
+
+  if (method === "PATCH") {
+    applyAllowedCorsHeaders(ctx);
     const raw = await readJsonBody(ctx.req);
     const patch = ServerConfigPatchSchema.parse(raw);
     const updated = saveConfig(patch, ctx.configDir);
     ctx.setConfig(updated);
     ctx.sse.broadcast("config:updated", updated);
-    sendJson(res, 200, {
-      config: updated,
-      palettes: resolveThemePalettes(updated.theme),
-    });
+    sendJson(res, 200, buildConfigPayload(updated));
     return true;
   }
   return false;
@@ -690,8 +733,9 @@ function buildArtifactOverlayConfig(options: {
   title: string;
   revision: number;
   liveness: LivenessState;
+  themeCss?: string;
 }): OverlayConfig {
-  const { artifact, title, revision, liveness } = options;
+  const { artifact, title, revision, liveness, themeCss } = options;
   const proxyOrigin =
     artifact.kind === "url" ? tryOrigin(artifact.upstreamUrl) : undefined;
   return {
@@ -702,6 +746,7 @@ function buildArtifactOverlayConfig(options: {
     hasPrevious: artifact.revisions.length > 1,
     liveness,
     namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+    ...(themeCss ? { themeCss } : {}),
     ...(proxyOrigin ? { proxyOrigin } : {}),
   };
 }
@@ -778,6 +823,7 @@ async function serveArtifactRevision(options: {
     title: result.title,
     revision: result.revision.number,
     liveness,
+    themeCss: formatOverlayThemeCss(ctx.getConfig().theme),
   });
   const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,

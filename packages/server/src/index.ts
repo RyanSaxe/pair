@@ -95,6 +95,7 @@ export {
 } from "./http-utils.ts";
 
 export {
+  formatOverlayThemeCss,
   formatPageThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,

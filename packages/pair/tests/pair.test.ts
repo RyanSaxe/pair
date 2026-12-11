@@ -129,6 +129,77 @@ function extractOverlayConfig(html: string): Record<string, unknown> {
   return { ...Object(parsed) };
 }
 
+function assertQuietRailOverlayConfig(
+  overlayConfig: Record<string, unknown>,
+): void {
+  const dockActions = z
+    .array(
+      z.object({
+        id: z.string(),
+        icon: z.string(),
+        position: z.string(),
+        eventName: z.string(),
+        shortcut: z.string(),
+        priority: z.number(),
+      }),
+    )
+    .parse(overlayConfig.dockActions);
+  assert.deepEqual(dockActions[0], {
+    id: "pair-sidebar",
+    icon: "sidebar",
+    position: "start",
+    eventName: "pair:toggle-sidebar",
+    shortcut: "[",
+    priority: 90,
+  });
+
+  const settingsSections = z
+    .array(
+      z.object({
+        id: z.string(),
+        label: z.string(),
+        description: z.string(),
+        eventName: z.string(),
+        fields: z.array(
+          z.object({
+            id: z.string(),
+            kind: z.string(),
+            label: z.string(),
+            actionLabel: z.string(),
+          }),
+        ),
+      }),
+    )
+    .parse(overlayConfig.settingsSections);
+  const layoutSection = settingsSections[0];
+  assert.ok(layoutSection);
+  assert.equal(layoutSection.id, "pair-layout");
+  assert.equal(layoutSection.label, "Session");
+  assert.equal(layoutSection.eventName, "pair:setting-action");
+  assert.deepEqual(
+    layoutSection.fields.map((field) => ({
+      id: field.id,
+      kind: field.kind,
+      label: field.label,
+      actionLabel: field.actionLabel,
+    })),
+    [
+      {
+        id: "reset-frame-width",
+        kind: "action",
+        label: "Reset frame and sidebar width",
+        actionLabel: "Reset",
+      },
+      {
+        id: "export-round",
+        kind: "action",
+        label: "Export current round HTML",
+        actionLabel: "Export",
+      },
+    ],
+  );
+}
+
 void test("decoupled pair-workflow cards render empty Agreed cleanly and read-only Work/Proposal/Progress cards", () => {
   const emptyAgreed = renderAgreedCard({ items: [] });
   assert.match(emptyAgreed, /No alignments recorded yet\./);
@@ -256,6 +327,9 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(agreedHtml.includes('getElementById("__pair_config__")'), false);
   assert.equal(railHtml.includes("data-rail-bell"), false);
   assert.equal(railHtml.includes('aria-label="Notifications"'), false);
+  assert.equal(railHtml.includes('data-act="collapse"'), false);
+  assert.equal(agreedHtml.includes('data-act="collapse"'), false);
+  assert.equal(agreedHtml.includes("pair-rail-ic"), false);
 
   // Bounded centered frame pre-paint script & always-emitted importmap
   assert.match(agreedHtml, /localStorage\.getItem\("pair:sidebar"\)/);
@@ -287,6 +361,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   );
   assert.match(agreedHtml, /pair:sidebar/);
   assert.match(agreedHtml, /pair:toggle-sidebar/);
+  assert.match(agreedHtml, /pair:setting-action/);
   assert.match(agreedHtml, /pair-overlay:set-dock-action/);
   assert.match(agreedHtml, /pair-overlay:set-dock-hidden/);
   assert.match(agreedHtml, /pair-overlay:push-status/);
@@ -307,20 +382,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.deepEqual(syncedCollection?.metadata, { phase: "iterate" });
   assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");
 
-  const dockActions = z
-    .array(
-      z.object({
-        id: z.string(),
-        icon: z.string(),
-        position: z.string(),
-        eventName: z.string(),
-      }),
-    )
-    .parse(overlayConfig.dockActions);
-  assert.equal(dockActions[0]?.id, "pair-sidebar");
-  assert.equal(dockActions[0]?.icon, "sidebar");
-  assert.equal(dockActions[0]?.position, "start");
-  assert.equal(dockActions[0]?.eventName, "pair:toggle-sidebar");
+  assertQuietRailOverlayConfig(overlayConfig);
 
   const sendIntents = z
     .array(z.object({ id: z.string(), label: z.string() }))

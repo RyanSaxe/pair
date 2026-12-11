@@ -131,8 +131,14 @@ function isStationaryOutsideDismiss(
   cx: number,
   cy: number,
 ): boolean {
-  if (!start?.wasDismissEnabled || start.pointerType !== "mouse") return false;
-  if (isCoarsePointer()) return false;
+  if (!start?.wasDismissEnabled) return false;
+  if (
+    start.pointerType !== "mouse" &&
+    start.pointerType !== "touch" &&
+    start.pointerType !== "pen"
+  ) {
+    return false;
+  }
   return (
     Math.hypot(cx - start.x, cy - start.y) < 8 &&
     Math.abs(window.scrollY - start.scrollY) < 4

@@ -1,10 +1,11 @@
 /**
- * Draggable 8-place snap dock state (defaulting to bottom-right `br` on
- * desktop and bottom-center `bc` on mobile), safe-area inset measurement,
+ * Draggable 8-place snap dock state (defaulting to vertical center-right `mr`
+ * on desktop and bottom-center `bc` on mobile), safe-area inset measurement,
  * touch/desktop dock sizing, persisted side-rail vertical position
  * (`useDockRailY`) with DOM translate sync, localStorage persistence per
  * artifact, manual fold toggle, and global capture-phase keyboard shortcuts
- * (Escape, H, C, Cmd/Ctrl+K, Cmd/Ctrl+Enter).
+ * (Escape, H, C, S, G, B, U/Shift+U, ,, Cmd/Ctrl+,, Cmd/Ctrl+K, Cmd/Ctrl+Enter,
+ * and host dockAction shortcuts).
  */
 import type { RefObject } from "react";
 import {
@@ -14,6 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { DockActionConfig } from "@pair/protocol/overlay-types";
 
 export type DockPlace = "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
 
@@ -31,22 +33,23 @@ export interface SafeInsets {
 
 export const ZERO_INSETS: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
-const DEFAULT_DESKTOP_PLACE: DockPlace = "br";
-const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
+export const DEFAULT_DESKTOP_PLACE: DockPlace = "mr";
+export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
 const MOBILE_BREAKPOINT_PX = 640;
 
-function defaultDockPlace(): DockPlace {
-  if (
-    typeof window !== "undefined" &&
-    window.innerWidth <= MOBILE_BREAKPOINT_PX
-  ) {
-    return DEFAULT_MOBILE_PLACE;
-  }
-  return DEFAULT_DESKTOP_PLACE;
+export function defaultDockPlace(viewportWidth?: number): DockPlace {
+  const width =
+    viewportWidth ??
+    (typeof window === "undefined"
+      ? MOBILE_BREAKPOINT_PX + 1
+      : window.innerWidth);
+  return width <= MOBILE_BREAKPOINT_PX
+    ? DEFAULT_MOBILE_PLACE
+    : DEFAULT_DESKTOP_PLACE;
 }
 const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
-const DESKTOP_RAIL_SIZE = { w: 42, h: 258 };
-const DESKTOP_BAR_SIZE = { w: 275, h: 42 };
+const DESKTOP_RAIL_SIZE = { w: 42, h: 292 };
+const DESKTOP_BAR_SIZE = { w: 309, h: 42 };
 const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
 const TOUCH_RAIL_SIZE = { w: 54, h: 326 };
 const TOUCH_BAR_SIZE = { w: 283, h: 52 };
@@ -341,23 +344,66 @@ function isEditableEventTarget(event: KeyboardEvent): boolean {
   );
 }
 
-function dispatchModifierKey(
+function matchesDockActionShortcut(
   event: KeyboardEvent,
-  handlers: { onToggleSheet?: () => void; onSendHotkey: () => void },
+  shortcut: string,
 ): boolean {
-  if (!event.metaKey && !event.ctrlKey) return false;
+  const key = shortcut.trim();
+  if (!key) return false;
+  if (/^[a-z]$/i.test(key)) {
+    return !event.shiftKey && event.key.toLowerCase() === key.toLowerCase();
+  }
+  return event.key === key;
+}
+
+function findMatchingDockAction(
+  event: KeyboardEvent,
+  dockActions: readonly DockActionConfig[] | undefined,
+): DockActionConfig | null {
+  if (!dockActions || dockActions.length === 0) return null;
+  for (const action of dockActions) {
+    if (action.shortcut && matchesDockActionShortcut(event, action.shortcut)) {
+      return action;
+    }
+  }
+  return null;
+}
+
+function resolveModifierHandler(
+  event: KeyboardEvent,
+  handlers: {
+    onToggleSheet?: () => void;
+    onToggleSettings?: () => void;
+    onSendHotkey: () => void;
+  },
+): (() => void) | null {
   if (!event.altKey && event.key.toLowerCase() === "k") {
-    event.preventDefault();
-    event.stopPropagation();
-    handlers.onToggleSheet?.();
-    return true;
+    return handlers.onToggleSheet ?? null;
+  }
+  if (!event.altKey && !event.shiftKey && event.key === ",") {
+    return handlers.onToggleSettings ?? null;
   }
   if (event.key === "Enter" && !isEditableEventTarget(event)) {
-    event.preventDefault();
-    handlers.onSendHotkey();
-    return true;
+    return handlers.onSendHotkey;
   }
-  return false;
+  return null;
+}
+
+function dispatchModifierKey(
+  event: KeyboardEvent,
+  handlers: {
+    onToggleSheet?: () => void;
+    onToggleSettings?: () => void;
+    onSendHotkey: () => void;
+  },
+): boolean {
+  if (!event.metaKey && !event.ctrlKey) return false;
+  const handler = resolveModifierHandler(event, handlers);
+  if (!handler) return false;
+  event.preventDefault();
+  event.stopPropagation();
+  handler();
+  return true;
 }
 
 function dispatchBubbleKey(
@@ -365,7 +411,11 @@ function dispatchBubbleKey(
   handlers: {
     onToggleComment: () => void;
     onToggleCapture?: () => void;
+    onToggleBell?: () => void;
+    onToggleSettings?: () => void;
     onCycleUnread?: (delta: 1 | -1) => void;
+    dockActions?: readonly DockActionConfig[];
+    onTriggerDockAction?: (action: DockActionConfig) => void;
   },
 ): void {
   const lower = event.key.toLowerCase();
@@ -374,14 +424,23 @@ function dispatchBubbleKey(
     handlers.onCycleUnread(event.shiftKey ? -1 : 1);
     return;
   }
-  if (!event.shiftKey && lower === "c") {
+  if (event.shiftKey) return;
+  const map: Record<string, (() => void) | undefined> = {
+    c: handlers.onToggleComment,
+    s: handlers.onToggleCapture,
+    b: handlers.onToggleBell,
+    ",": handlers.onToggleSettings,
+  };
+  const fn = map[lower];
+  if (fn) {
     event.preventDefault();
-    handlers.onToggleComment();
+    fn();
     return;
   }
-  if (!event.shiftKey && lower === "s" && handlers.onToggleCapture) {
+  const matchedAction = findMatchingDockAction(event, handlers.dockActions);
+  if (matchedAction && handlers.onTriggerDockAction) {
     event.preventDefault();
-    handlers.onToggleCapture();
+    handlers.onTriggerDockAction(matchedAction);
   }
 }
 
@@ -407,26 +466,40 @@ function dispatchSingleKey(
     toggleFolded: () => void;
     onToggleComment: () => void;
     onToggleCapture?: () => void;
+    onToggleBell?: () => void;
+    onToggleSettings?: () => void;
     onOpenGeneral?: () => void;
     onCycleThread?: (delta: 1 | -1) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
+    dockActions?: readonly DockActionConfig[];
+    onTriggerDockAction?: (action: DockActionConfig) => void;
   },
 ): void {
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (isEditableEventTarget(event)) return;
   if (dispatchCycleKey(event, handlers)) return;
-  if (event.shiftKey) return;
-  const keyMap: Record<string, (() => void) | undefined> = {
-    h: handlers.toggleFolded,
-    c: handlers.onToggleComment,
-    s: handlers.onToggleCapture,
-    g: handlers.onOpenGeneral,
-  };
-  const fn = keyMap[event.key.toLowerCase()];
-  if (fn) {
+  if (!event.shiftKey) {
+    const keyMap: Record<string, (() => void) | undefined> = {
+      h: handlers.toggleFolded,
+      c: handlers.onToggleComment,
+      s: handlers.onToggleCapture,
+      g: handlers.onOpenGeneral,
+      b: handlers.onToggleBell,
+      ",": handlers.onToggleSettings,
+    };
+    const fn = keyMap[event.key.toLowerCase()];
+    if (fn) {
+      event.preventDefault();
+      event.stopPropagation();
+      fn();
+      return;
+    }
+  }
+  const matchedAction = findMatchingDockAction(event, handlers.dockActions);
+  if (matchedAction && handlers.onTriggerDockAction) {
     event.preventDefault();
     event.stopPropagation();
-    fn();
+    handlers.onTriggerDockAction(matchedAction);
   }
 }
 
@@ -435,9 +508,13 @@ export function useDockAndHotkeys(options: {
   hostElement?: HTMLElement;
   hotkeysEnabled?: boolean;
   hasOpenSurface?: boolean;
+  dockActions?: readonly DockActionConfig[];
+  onTriggerDockAction?: (action: DockActionConfig) => void;
   onEscape: () => boolean;
   onToggleComment: () => void;
   onToggleCapture?: () => void;
+  onToggleBell?: () => void;
+  onToggleSettings?: () => void;
   onToggleSheet?: () => void;
   onSendHotkey: () => void;
   onOpenGeneral?: () => void;
@@ -454,9 +531,13 @@ export function useDockAndHotkeys(options: {
     hostElement,
     hotkeysEnabled = true,
     hasOpenSurface = false,
+    dockActions,
+    onTriggerDockAction,
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleBell,
+    onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
@@ -473,9 +554,13 @@ export function useDockAndHotkeys(options: {
     folded,
     hotkeysEnabled,
     hasOpenSurface,
+    dockActions,
+    onTriggerDockAction,
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleBell,
+    onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
@@ -492,9 +577,13 @@ export function useDockAndHotkeys(options: {
       folded,
       hotkeysEnabled,
       hasOpenSurface,
+      dockActions,
+      onTriggerDockAction,
       onEscape,
       onToggleComment,
       onToggleCapture,
+      onToggleBell,
+      onToggleSettings,
       onToggleSheet,
       onSendHotkey,
       onOpenGeneral,
@@ -508,9 +597,13 @@ export function useDockAndHotkeys(options: {
     folded,
     hotkeysEnabled,
     hasOpenSurface,
+    dockActions,
+    onTriggerDockAction,
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleBell,
+    onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
@@ -552,6 +645,7 @@ export function useDockAndHotkeys(options: {
       if (
         dispatchModifierKey(event, {
           onToggleSheet: cur.onToggleSheet,
+          onToggleSettings: cur.onToggleSettings,
           onSendHotkey: cur.onSendHotkey,
         })
       ) {
@@ -561,9 +655,13 @@ export function useDockAndHotkeys(options: {
         toggleFolded,
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
+        onToggleBell: cur.onToggleBell,
+        onToggleSettings: cur.onToggleSettings,
         onOpenGeneral: cur.onOpenGeneral,
         onCycleThread: cur.onCycleThread,
         onCycleUnread: cur.onCycleUnread,
+        dockActions: cur.dockActions,
+        onTriggerDockAction: cur.onTriggerDockAction,
       });
     };
 
@@ -588,8 +686,7 @@ export function useDockAndHotkeys(options: {
     };
 
     // When Comment mode is OFF, stay out of the host app's way: only listen in
-    // bubble phase for unhandled `C` (re-enable Comment), `S` (capture), or
-    // `U`/`Shift+U` (unread).
+    // bubble phase for unhandled `C`, `S`, `B`, `,`, or `U`/`Shift+U`.
     const onKeyDownBubble = (event: KeyboardEvent): void => {
       if (event.isComposing || event.defaultPrevented) return;
       if (stateRef.current.hotkeysEnabled || isEditableEventTarget(event)) {
@@ -599,7 +696,11 @@ export function useDockAndHotkeys(options: {
       dispatchBubbleKey(event, {
         onToggleComment: stateRef.current.onToggleComment,
         onToggleCapture: stateRef.current.onToggleCapture,
+        onToggleBell: stateRef.current.onToggleBell,
+        onToggleSettings: stateRef.current.onToggleSettings,
         onCycleUnread: stateRef.current.onCycleUnread,
+        dockActions: stateRef.current.dockActions,
+        onTriggerDockAction: stateRef.current.onTriggerDockAction,
       });
     };
 

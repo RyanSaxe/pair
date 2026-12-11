@@ -6,10 +6,30 @@ export { isIgnoredElement, OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 export {
   createDockActionRegistry,
   parseDockActionConfig,
+  parseSettingsFieldConfig,
+  parseSettingsSectionConfig,
+  parseSettingsSections,
   type DockActionRegistry,
   type HostStatusMessage,
   type PairOverlayApi,
 } from "./dockActions.ts";
+export {
+  DEFAULT_DESKTOP_PLACE,
+  DEFAULT_MOBILE_PLACE,
+  defaultDockPlace,
+  type DockPlace,
+} from "./hooks/useDockPosition.ts";
+export {
+  DOCK_ICON_PRIORITIES,
+  MAX_MOBILE_DOCK_ICONS,
+  MOBILE_OVERFLOW_MAX_WIDTH,
+  formatActionTip,
+  formatAnswersCount,
+  formatNotesCount,
+  formatShortcutBadge,
+  formatThreadsCount,
+  partitionByPriority,
+} from "./state/dockPriority.ts";
 export {
   countBellUnread,
   cycleUnreadNotification,

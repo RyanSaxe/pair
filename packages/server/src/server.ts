@@ -228,12 +228,13 @@ export function createPairServer(
     const parsedUrl = new URL(rawUrl, `http://${bindHost}:${boundPort}`);
     const pathname = parsedUrl.pathname;
 
+    const allowedHosts = buildAllowedHosts({
+      bindHost,
+      publicHost,
+      configHost: currentConfig.host,
+    });
+
     if (requiresCsrfCheck(pathname, method)) {
-      const allowedHosts = buildAllowedHosts({
-        bindHost,
-        publicHost,
-        configHost: currentConfig.host,
-      });
       const csrf = validateCsrf({ req, port: boundPort, allowedHosts });
       if (!csrf.ok) {
         sendError(res, 403, csrf.reason);
@@ -260,6 +261,7 @@ export function createPairServer(
       upstreamTimeoutMs: options.upstreamTimeoutMs,
       startedAtMs,
       getPort: () => boundPort,
+      getAllowedHosts: () => allowedHosts,
       getConfig: () => currentConfig,
       setConfig: (next) => {
         currentConfig = next;

@@ -388,9 +388,64 @@ export function buildShellClientScript(
       },
       setWidth: (width) => applyEdgeWidth(sidebarEdge, width),
     });
+    return () => {
+      const restore = keepPlace();
+      root.dataset.edgeDrag = "page";
+      setPageWidth(pageEdge.rest);
+      applyEdgeWidth(sidebarEdge, sidebarEdge.rest);
+      root.getBoundingClientRect();
+      restore();
+      delete root.dataset.edgeDrag;
+      saveEdgeWidth(pageEdge, pageEdge.rest);
+      saveEdgeWidth(sidebarEdge, sidebarEdge.rest);
+    };
   }
 
-  installEdges();
+  const resetLayoutWidths = installEdges();
+
+  function triggerRoundExport() {
+    const fallbackHref =
+      "/api/pair/sessions/" +
+      encodeURIComponent(BOOT.sessionId) +
+      "/export?round=" +
+      BOOT.round;
+    const fallbackFile = BOOT.sessionId + "-round-" + BOOT.round + ".html";
+    const href =
+      exportRoundEl instanceof HTMLAnchorElement &&
+      exportRoundEl.getAttribute("href")
+        ? exportRoundEl.href
+        : fallbackHref;
+    const filename =
+      exportRoundEl instanceof HTMLAnchorElement &&
+      exportRoundEl.getAttribute("download")
+        ? exportRoundEl.getAttribute("download")
+        : fallbackFile;
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = filename || fallbackFile;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  window.addEventListener("pair:setting-action", (evt) => {
+    const detail = evt instanceof CustomEvent ? evt.detail : null;
+    const actionId =
+      detail && typeof detail === "object"
+        ? detail.fieldId || detail.id || detail.action || ""
+        : typeof detail === "string"
+          ? detail
+          : "";
+    if (actionId === "reset-frame-width") {
+      resetLayoutWidths();
+      return;
+    }
+    if (actionId === "export-round") {
+      triggerRoundExport();
+    }
+  });
 
   /* Instant in-place SPA navigation for same-session routes */
   function decodePathPart(raw) {
@@ -879,9 +934,8 @@ export function buildShellClientScript(
       return;
     }
 
-    const collapseBtn = target.closest('[data-act="collapse"]');
-    if (collapseBtn && app) {
-      setRailCollapsed(!isRailCollapsed(), true);
+    if (target.closest(".pair-scrim") && app) {
+      setRailCollapsed(true, false);
       return;
     }
 
@@ -920,6 +974,13 @@ export function buildShellClientScript(
 
     if (!target.closest(".pair-pop")) {
       closeAllPops();
+    }
+  });
+
+  window.addEventListener("pair-overlay:feedback-sent", () => {
+    const workPath = "/s/" + encodeURIComponent(BOOT.sessionId) + "/work";
+    if (window.location.pathname !== workPath) {
+      void navigateInPlace(workPath, { view: "work" }, true);
     }
   });
 

@@ -56,6 +56,7 @@ export type OverlaySurface =
   | PopoverSurface
   | { kind: "sheet"; initialTab?: SheetInitialTab }
   | { kind: "send" }
+  | { kind: "settings" }
   | StageSurface
   | LightboxSurface;
 
@@ -99,6 +100,7 @@ export type EscapeAction =
   | { kind: "cancel_stage" }
   | { kind: "close_sheet" }
   | { kind: "close_send" }
+  | { kind: "close_settings" }
   | { kind: "close_popover"; popover: PopoverSurface };
 
 export const EMPTY_DRAFT: PopoverDraft = { text: "", attachments: [] };
@@ -112,6 +114,7 @@ export const UPDATES_SHEET_SURFACE: OverlaySurface = {
   initialTab: "updates",
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
+export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 
 const BASE_FLAGS: SurfaceFlags = {
   selectionDisabled: false,
@@ -338,6 +341,7 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
         dismissOutsideEnabled: true,
       };
     case "sheet":
+    case "settings":
     case "stage":
       return MODAL_FLAGS;
     case "lightbox":
@@ -366,6 +370,8 @@ export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
       return { kind: "close_sheet" };
     case "send":
       return { kind: "close_send" };
+    case "settings":
+      return { kind: "close_settings" };
     case "stage":
       return surface.scene.elements.length > 0
         ? { kind: "attach_stage", stage: surface }

@@ -3,7 +3,7 @@
  * failure lookup, and harness display-name formatter. Resolves the single
  * highest-priority status pill from connection health, in-flight sends, action
  * errors, live agent status, reply banners (suppressing open/seen threads),
- * info/undo/draft toasts, dismissible wake delivery receipts, and waiting state.
+ * delete-undo toast, dismissible wake delivery receipts, and waiting state.
  */
 import type {
   ConnectionState,
@@ -24,7 +24,6 @@ export type StatusPillAction =
   | { kind: "open_sheet" }
   | { kind: "reload_revision" }
   | { kind: "undo_delete"; noteId: string }
-  | { kind: "reopen_draft"; noteId: string }
   | { kind: "cancel_capture" }
   | { kind: "host_action"; onAction: () => void };
 
@@ -60,10 +59,6 @@ export interface UndoDeleteToast {
   noteNumber: number;
 }
 
-export interface DraftSavedToast {
-  noteId: string;
-}
-
 export interface StatusPillInput {
   connectionState: ConnectionState;
   sending: boolean;
@@ -73,10 +68,8 @@ export interface StatusPillInput {
   revision?: number;
   loadedRevision?: number;
   errorMessage?: string | null;
-  infoMessage?: string | null;
   banner?: StatusBanner | null;
   undoDelete?: UndoDeleteToast | null;
-  draftSaved?: DraftSavedToast | null;
   dismissedWakeKey?: string | null;
   dismissedStates?: ReadonlySet<string>;
   liveness?: "live" | "offline" | "archived";
@@ -522,28 +515,17 @@ function selectTransientBannerPill(
   };
 }
 
-function selectToastPill(
+function selectUndoDeletePill(
   undoDelete: UndoDeleteToast | null | undefined,
-  draftSaved: DraftSavedToast | null | undefined,
 ): StatusPillModel | null {
-  if (undoDelete) {
-    return {
-      tone: "neutral",
-      text: `Note ${undoDelete.noteNumber} deleted`,
-      actionLabel: "Undo",
-      action: { kind: "undo_delete", noteId: undoDelete.noteId },
-      drainDurationMs: UNDO_DELETE_DURATION_MS,
-    };
-  }
-  if (draftSaved) {
-    return {
-      tone: "neutral",
-      text: "Draft saved",
-      actionLabel: "Reopen",
-      action: { kind: "reopen_draft", noteId: draftSaved.noteId },
-    };
-  }
-  return null;
+  if (!undoDelete) return null;
+  return {
+    tone: "neutral",
+    text: `Note ${undoDelete.noteNumber} deleted`,
+    actionLabel: "Undo",
+    action: { kind: "undo_delete", noteId: undoDelete.noteId },
+    drainDurationMs: UNDO_DELETE_DURATION_MS,
+  };
 }
 
 function isSeenThreadBanner(
@@ -678,10 +660,8 @@ function selectAfterLiveStatus(
   },
 ): StatusPillModel | null {
   const transient =
-    selectToastPill(input.undoDelete, input.draftSaved) ??
     selectHostStatusByKind(input.hostStatus, "event") ??
-    selectVisibleTransientBanner(input, ctx.unread) ??
-    (input.infoMessage ? { tone: "neutral", text: input.infoMessage } : null);
+    selectVisibleTransientBanner(input, ctx.unread);
   if (transient) return transient;
 
   const { urgent, passive } = collectPersistentStates(input, ctx);
@@ -702,7 +682,7 @@ export function selectStatusPill(
   if (input.errorMessage) {
     return { tone: "warn", text: input.errorMessage };
   }
-  const undoPill = selectToastPill(input.undoDelete, null);
+  const undoPill = selectUndoDeletePill(input.undoDelete);
   if (undoPill) return undoPill;
 
   const unread = listUnreadReplies(input);

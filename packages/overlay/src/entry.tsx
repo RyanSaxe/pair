@@ -19,6 +19,7 @@ import {
   createDockActionRegistry,
   installOverlayApi,
   parseDockActionConfig,
+  parseSettingsSections,
 } from "./dockActions.ts";
 import { ensureHighlightStyles } from "./highlights.ts";
 import dockCss from "./styles/dock.css";
@@ -26,6 +27,7 @@ import inboxCss from "./styles/inbox.css";
 import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
 import sendSheetCss from "./styles/send-sheet.css";
+import settingsCss from "./styles/settings.css";
 import sheetFooterCss from "./styles/sheet-footer.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
@@ -147,6 +149,7 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     proxyOrigin: optionalStringProp(record, "proxyOrigin"),
     ignoreSelectors: parseStringArray(record.ignoreSelectors),
     dockActions: parseDockActions(record.dockActions),
+    settingsSections: parseSettingsSections(record.settingsSections),
     sendIntents: parseSendIntents(record.sendIntents),
     liveness: parseLiveness(record.liveness),
     handoffPrompt: optionalStringProp(record, "handoffPrompt"),
@@ -426,16 +429,22 @@ function mountOverlay(): void {
     richCss,
     sheetCss,
     sendSheetCss,
+    settingsCss,
     inboxCss,
     sheetFooterCss,
     stageCss,
   ];
-  if (config.themeCss) cssBlocks.push(config.themeCss);
   style.textContent = cssBlocks.join("\n");
+  const themeStyle = document.createElement("style");
+  themeStyle.id = "__pair_shadow_theme__";
+  if (config.themeCss) themeStyle.textContent = config.themeCss;
   const container = document.createElement("div");
-  shadow.append(style, container);
+  shadow.append(style, themeStyle, container);
 
-  const dockActionRegistry = createDockActionRegistry(config.dockActions);
+  const dockActionRegistry = createDockActionRegistry(
+    config.dockActions,
+    config.settingsSections,
+  );
   installOverlayApi(dockActionRegistry);
 
   const transport = createHttpTransport(config);

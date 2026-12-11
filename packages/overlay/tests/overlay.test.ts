@@ -15,15 +15,32 @@ import {
   UNDO_DELETE_DURATION_MS,
 } from "../src/state/status.ts";
 import {
+  selectEscapeAction,
+  selectSurfaceFlags,
+  SETTINGS_SURFACE,
+} from "../src/state/surface.ts";
+import {
   collectNamespaces,
   countBellUnread,
   createDockActionRegistry,
   cycleUnreadNotification,
+  DEFAULT_DESKTOP_PLACE,
+  DEFAULT_MOBILE_PLACE,
+  defaultDockPlace,
+  DOCK_ICON_PRIORITIES,
+  formatActionTip,
+  formatAnswersCount,
+  formatNotesCount,
+  formatThreadsCount,
   groupThreadsByStatus,
   isIgnoredElement,
   isOriginRelativeHref,
+  MAX_MOBILE_DOCK_ICONS,
   OVERLAY_HOST_ID,
+  parseDockActionConfig,
+  parseSettingsSectionConfig,
   parseSnippetHighlights,
+  partitionByPriority,
   partitionNotifications,
   readOverlayDistFile,
   readOverlayManifest,
@@ -677,4 +694,117 @@ void test("route grouping and scoped comment cursor behave cleanly", () => {
   assert.equal(COMMENT_MODE_CSS.includes("data:image/svg+xml"), false);
   assert.equal(COMMENT_MODE_CSS.includes("pair-rail"), false);
   assert.equal(COMMENT_MODE_CSS.includes("pair-grip"), false);
+});
+
+void test("defaultDockPlace, dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
+  assert.equal(DEFAULT_DESKTOP_PLACE, "mr");
+  assert.equal(DEFAULT_MOBILE_PLACE, "bc");
+  assert.equal(defaultDockPlace(1280), "mr");
+  assert.equal(defaultDockPlace(640), "bc");
+  assert.equal(defaultDockPlace(375), "bc");
+
+  const parsedAction = parseDockActionConfig({
+    id: "sidebar",
+    label: "Sidebar",
+    icon: "sidebar",
+    position: "start",
+    shortcut: "[",
+    priority: 90,
+  });
+  assert.ok(parsedAction);
+  assert.equal(parsedAction.shortcut, "[");
+  assert.equal(parsedAction.priority, 90);
+  assert.equal(
+    formatActionTip(parsedAction.label, parsedAction.shortcut),
+    "Sidebar · [",
+  );
+  assert.equal(formatActionTip("Sidebar", "m"), "Sidebar · M");
+
+  const dockIcons = [
+    { id: "sidebar", priority: 90 },
+    { id: "comment", priority: DOCK_ICON_PRIORITIES.comment },
+    { id: "capture", priority: DOCK_ICON_PRIORITIES.capture },
+    { id: "general", priority: DOCK_ICON_PRIORITIES.general },
+    { id: "bell", priority: DOCK_ICON_PRIORITIES.bell },
+    { id: "search", priority: DOCK_ICON_PRIORITIES.search },
+    { id: "settings", priority: DOCK_ICON_PRIORITIES.settings },
+  ];
+  const desktop = partitionByPriority(dockIcons, false, MAX_MOBILE_DOCK_ICONS);
+  assert.equal(desktop.visible.length, 7);
+  assert.equal(desktop.overflow.length, 0);
+
+  const mobile = partitionByPriority(dockIcons, true, MAX_MOBILE_DOCK_ICONS);
+  assert.deepEqual(
+    mobile.visible.map((i) => i.id),
+    ["sidebar", "comment", "general", "bell", "search"],
+  );
+  assert.deepEqual(
+    mobile.overflow.map((i) => i.id),
+    ["settings", "capture"],
+  );
+
+  const section = parseSettingsSectionConfig({
+    id: "workspace",
+    label: "Workspace",
+    description: "Host preferences",
+    fields: [
+      { id: "autosave", kind: "toggle", label: "Auto-save", value: false },
+      {
+        id: "density",
+        kind: "select",
+        label: "Density",
+        value: "comfortable",
+        options: [
+          { value: "comfortable", label: "Comfortable" },
+          { value: "compact", label: "Compact" },
+        ],
+      },
+      {
+        id: "reset",
+        kind: "action",
+        label: "Reset",
+        actionLabel: "Reset now",
+        tone: "danger",
+      },
+      { id: "version", kind: "info", label: "Version", value: "1.0" },
+    ],
+  });
+  assert.ok(section);
+  assert.equal(section.fields.length, 4);
+
+  const registry = createDockActionRegistry();
+  const changes: Array<[string, unknown]> = [];
+  registry.registerSettingsSection(section, (fieldId, value) => {
+    changes.push([fieldId, value]);
+  });
+  registry.triggerSettingChange(section, "autosave", true);
+  registry.triggerSettingChange(section, "density", "compact");
+  assert.deepEqual(changes, [
+    ["autosave", true],
+    ["density", "compact"],
+  ]);
+  const updatedSection = registry.getSettingsSections()[0];
+  assert.equal(
+    updatedSection?.fields[0]?.kind === "toggle" &&
+      updatedSection.fields[0].value,
+    true,
+  );
+  assert.equal(
+    updatedSection?.fields[1]?.kind === "select" &&
+      updatedSection.fields[1].value,
+    "compact",
+  );
+
+  assert.equal(formatNotesCount(1), "1 note");
+  assert.equal(formatNotesCount(3), "3 notes");
+  assert.equal(formatThreadsCount(1, 1), "1 included");
+  assert.equal(formatThreadsCount(1, 2), "1 of 2 included");
+  assert.equal(formatAnswersCount(1), "1 answer");
+  assert.equal(formatAnswersCount(4), "4 answers");
+
+  assert.equal(selectSurfaceFlags(SETTINGS_SURFACE).dockVisible, false);
+  assert.equal(selectSurfaceFlags(SETTINGS_SURFACE).pinsHidden, true);
+  assert.deepEqual(selectEscapeAction(SETTINGS_SURFACE), {
+    kind: "close_settings",
+  });
 });
