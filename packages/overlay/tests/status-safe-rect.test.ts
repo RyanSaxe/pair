@@ -5,7 +5,7 @@ import type {
   LiveRun,
   Note,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   computeDockVisibleLimit,
   computeOverflowMenuPosition,

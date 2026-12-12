@@ -7,6 +7,7 @@ const BOOLEAN_FLAGS = new Set([
   "offline",
   "replace",
   "all",
+  "hook",
 ]);
 
 export interface PairCliIo {
@@ -14,6 +15,7 @@ export interface PairCliIo {
   readonly stderr?: (line: string) => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
+  readonly stdinText?: string;
   readonly fetchImpl?: typeof fetch;
   readonly isPidAlive?: (pid: number) => boolean;
 }
@@ -23,6 +25,7 @@ export interface ResolvedCliIo {
   readonly err: (line: string) => void;
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
+  readonly stdinText?: string;
   readonly fetchImpl: typeof fetch;
   readonly isPidAlive?: (pid: number) => boolean;
 }
@@ -49,6 +52,7 @@ export function resolveCliIo(io: PairCliIo = {}): ResolvedCliIo {
     err: io.stderr ?? defaultStderr,
     env: io.env ?? process.env,
     cwd: io.cwd ?? process.cwd(),
+    stdinText: io.stdinText,
     fetchImpl: io.fetchImpl ?? globalThis.fetch,
     isPidAlive: io.isPidAlive,
   };

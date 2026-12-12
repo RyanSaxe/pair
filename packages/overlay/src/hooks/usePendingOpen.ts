@@ -4,7 +4,7 @@
  * destination route.
  */
 import { useEffect, useRef } from "react";
-import type { FeedbackState } from "@pair/protocol/overlay-types";
+import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import { consumePendingOpen, type PendingOpenItem } from "../route.ts";
 
 export function usePendingOpen(options: {

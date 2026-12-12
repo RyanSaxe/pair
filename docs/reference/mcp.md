@@ -1,6 +1,6 @@
 # MCP tools and `@/ui` reference
 
-`@pair/mcp` exposes 12 core tools and 2 skill resources over MCP stdio.
+`@ryansaxe/pair-mcp` exposes 12 core tools and 2 skill resources over MCP stdio.
 
 ## Core MCP tools
 

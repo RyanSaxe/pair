@@ -7,7 +7,7 @@ import type {
   FeedbackBatch,
   Thread as ProtocolThread,
   ThreadMessage as ProtocolThreadMessage,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   Anchor as OverlayAnchor,
   ArtifactIndexEntry,
@@ -26,7 +26,7 @@ import type {
   Submission as OverlaySubmission,
   Thread as OverlayThread,
   ThreadMessage as OverlayThreadMessage,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import { assertSafeId, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 import type { SseBroker } from "./sse.ts";

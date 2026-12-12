@@ -156,4 +156,4 @@ export type {
 export { createPairServer } from "./server.ts";
 export type { PairServerHandle, PairServerOptions } from "./server.ts";
 
-export const PACKAGE_NAME = "@pair/server";
+export const PACKAGE_NAME = "@ryansaxe/pair-server";

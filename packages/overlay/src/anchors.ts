@@ -5,7 +5,7 @@
  * (clipRectToAncestors / resolveAnchorGeometry), and human-readable anchor
  * label formatting without mutating the artifact DOM.
  */
-import type { Anchor } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { isIgnoredElement } from "./chromeIgnore.ts";
 import { isElementVisible } from "./sticky.ts";
 

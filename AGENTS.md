@@ -9,43 +9,44 @@ pair. This file covers changing it.
 Each workspace package lives under `packages/` with its unit tests in
 `packages/<name>/tests/`. Integration and browser tests live under `tests/`.
 
-- `packages/protocol` (`@pair/protocol`): shared domain schemas (`Artifact`,
-  `Collection`, `Round`, `Session`, `Thread`, `NotificationItem`,
+- `packages/protocol` (`@ryansaxe/pair-protocol`): shared domain schemas
+  (`Artifact`, `Collection`, `Round`, `Session`, `Thread`, `NotificationItem`,
   `SearchDocument`), plugin contracts, and theme tokens (Catppuccin default plus
   four presets).
-- `packages/wake` (`@pair/wake`): agent CLI wake adapters, pluggable
+- `packages/wake` (`@ryansaxe/pair-wake`): agent CLI wake adapters, pluggable
   `wake.provider` protocol v1 runner, session registration (`register`,
   `setup-codex`), and standalone multi-agent terminal commands (`spawn`,
   `agents`, `message`).
-- `packages/overlay` (`@pair/overlay`): Preact Shadow DOM annotation dock,
-  dock-aware mobile selection pill, popovers, Bell inbox, Command Sheet, live
-  status drawer, region screenshots, and drawing stage.
-- `packages/ui` (`@pair/ui`): opt-in React TSX component library exposed to
-  compiled pages as `@/ui` (`Page`, `Section`, `Card`, `Callout`, `Decision`,
-  `Checklist`, `CodeView`, `Diagram`, `Formula`, `Chart`, `Plot`, and bridge
-  hooks).
-- `packages/server` (`@pair/server`): local HTTP/SSE hub on `127.0.0.1:4747`,
-  rebuildable `node:sqlite` FTS5 search index, streamed binary uploads, loopback
-  `attach_url` reverse proxy, TSX compiler, and plugin host (`PairPlugin`,
-  `NotificationProvider`, `SearchAdapter`).
-- `packages/mcp` (`@pair/mcp`): standalone MCP stdio server (`pair-mcp`),
-  `PairMcpExtension` hook, and bundled skill resources.
+- `packages/overlay` (`@ryansaxe/pair-overlay`): Preact Shadow DOM annotation
+  dock, dock-aware mobile selection pill, popovers, Bell inbox, Command Sheet,
+  live status drawer, region screenshots, and drawing stage.
+- `packages/ui` (`@ryansaxe/pair-ui`): opt-in React TSX component library
+  exposed to compiled pages as `@/ui` (`Page`, `Section`, `Card`, `Callout`,
+  `Decision`, `Checklist`, `CodeView`, `Diagram`, `Formula`, `Chart`, `Plot`,
+  and bridge hooks).
+- `packages/server` (`@ryansaxe/pair-server`): local HTTP/SSE hub on
+  `127.0.0.1:4747`, rebuildable `node:sqlite` FTS5 search index, streamed binary
+  uploads, loopback `attach_url` reverse proxy, TSX compiler, and plugin host
+  (`PairPlugin`, `NotificationProvider`, `SearchAdapter`).
+- `packages/mcp` (`@ryansaxe/pair-mcp`): standalone MCP stdio server
+  (`pair-mcp`), `PairMcpExtension` hook, and bundled skill resources.
 - `packages/pair` (`@ryansaxe/pair`): `pair 1.0` plugin, Quiet Left Rail shell,
   inline Prev/Next page strips, Rounds/Agreed/Work/Plan workflow, and `pair`
   CLI.
 
 ## Architecture rules
 
-- **Strict core decoupling:** The six core packages (`@pair/protocol`,
-  `@pair/wake`, `@pair/overlay`, `@pair/ui`, `@pair/server`, `@pair/mcp`) must
-  never import `@ryansaxe/pair` or hardcode session, workflow, or external
-  terminal-manager concepts. Layer host-specific behavior through generic
-  extension hooks (`PairPlugin`, `NotificationProvider`, `SearchAdapter`,
-  `PairMcpExtension`, `dockActions`, `suppressStatusPill`, `wake.provider`).
-- **Overlay-only UI:** Every `@pair/overlay` indicator and control lives inside
-  the floating Shadow DOM host (`#__pair_overlay_host__`). Never inject
-  host-page banners, sticky bars, or layout-mutating wrappers into arbitrary
-  HTML or `attach_url` pages.
+- **Strict core decoupling:** The six core packages (`@ryansaxe/pair-protocol`,
+  `@ryansaxe/pair-wake`, `@ryansaxe/pair-overlay`, `@ryansaxe/pair-ui`,
+  `@ryansaxe/pair-server`, `@ryansaxe/pair-mcp`) must never import
+  `@ryansaxe/pair` or hardcode session, workflow, or external terminal-manager
+  concepts. Layer host-specific behavior through generic extension hooks
+  (`PairPlugin`, `NotificationProvider`, `SearchAdapter`, `PairMcpExtension`,
+  `dockActions`, `suppressStatusPill`, `wake.provider`).
+- **Overlay-only UI:** Every `@ryansaxe/pair-overlay` indicator and control
+  lives inside the floating Shadow DOM host (`#__pair_overlay_host__`). Never
+  inject host-page banners, sticky bars, or layout-mutating wrappers into
+  arbitrary HTML or `attach_url` pages.
 - **File size limit:** Keep every source and test file at or below 1,000 lines
   (`prek` `max-file-lines`).
 - **Guide and skill text:** Text under `packages/pair/guide/`,

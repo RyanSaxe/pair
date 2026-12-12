@@ -11,8 +11,8 @@ import type {
   DockActionConfig,
   OverlayConfig,
   SendIntentOption,
-} from "@pair/protocol/overlay-types";
-import type { HighlightColorTokens } from "@pair/protocol/user-theme";
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { OverlayApp } from "./App.tsx";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 import {

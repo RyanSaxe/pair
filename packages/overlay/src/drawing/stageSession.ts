@@ -4,12 +4,12 @@
  * hydration from attachments, PNG upload, and stage dispatch.
  */
 import type { Dispatch } from "react";
-import type { PageTheme } from "@pair/protocol/page-theme";
+import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Anchor,
   Attachment,
   FeedbackState,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { resolvePopoverTarget } from "../actions.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
 import {

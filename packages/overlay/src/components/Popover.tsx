@@ -26,7 +26,7 @@ import type {
   NoteOutcome,
   Submission,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   findNoteOutcome,
   hasWideHtmlContent,

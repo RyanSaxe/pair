@@ -2,21 +2,25 @@
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "paths": {
-      "@pair/protocol": ["./packages/protocol/src/index.ts"],
-      "@pair/protocol/overlay-types": [
+      "@ryansaxe/pair-protocol": ["./packages/protocol/src/index.ts"],
+      "@ryansaxe/pair-protocol/overlay-types": [
         "./packages/protocol/src/compat/types.ts"
       ],
-      "@pair/protocol/page-theme": ["./packages/protocol/src/compat/theme.ts"],
-      "@pair/protocol/format": ["./packages/protocol/src/compat/format.ts"],
-      "@pair/protocol/user-theme": [
+      "@ryansaxe/pair-protocol/page-theme": [
+        "./packages/protocol/src/compat/theme.ts"
+      ],
+      "@ryansaxe/pair-protocol/format": [
+        "./packages/protocol/src/compat/format.ts"
+      ],
+      "@ryansaxe/pair-protocol/user-theme": [
         "./packages/protocol/src/compat/user-theme.ts"
       ],
-      "@pair/wake": ["./packages/wake/src/index.ts"],
-      "@pair/overlay": ["./packages/overlay/src/index.ts"],
-      "@pair/ui": ["./packages/ui/src/index.ts"],
-      "@pair/ui/vendor": ["./packages/ui/src/vendor.ts"],
-      "@pair/server": ["./packages/server/src/index.ts"],
-      "@pair/mcp": ["./packages/mcp/src/index.ts"],
+      "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
+      "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],
+      "@ryansaxe/pair-ui": ["./packages/ui/src/index.ts"],
+      "@ryansaxe/pair-ui/vendor": ["./packages/ui/src/vendor.ts"],
+      "@ryansaxe/pair-server": ["./packages/server/src/index.ts"],
+      "@ryansaxe/pair-mcp": ["./packages/mcp/src/index.ts"],
       "@ryansaxe/pair": ["./packages/pair/src/index.ts"]
     }
   },

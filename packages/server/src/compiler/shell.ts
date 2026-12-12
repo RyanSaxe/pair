@@ -2,9 +2,9 @@
  * HTML shell, import-map emitter, and compile-error document builder for
  * compiled TSX artifacts.
  */
-import { escapeHtml } from "@pair/protocol/format";
-import type { ArtifactMeta } from "@pair/protocol/overlay-types";
-import { formatInlineStyleTag } from "@pair/protocol/user-theme";
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
+import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
+import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
 
 export function vendorAssetUrl(
   fileName: string,

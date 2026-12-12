@@ -49,4 +49,4 @@ export {
   useInputMeta,
   usePageTheme,
 } from "./hooks/useArtifactBridge.ts";
-export type { InputDescriptor } from "@pair/protocol/overlay-types";
+export type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";

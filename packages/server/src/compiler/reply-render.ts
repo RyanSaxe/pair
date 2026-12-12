@@ -4,7 +4,7 @@
  * pipeline and arbitrary `html` with custom CSS, SVG, or scripts).
  */
 import { buildImportMap, safeJsonForScript, vendorAssetUrl } from "./shell.ts";
-import { formatInlineStyleTag } from "@pair/protocol/user-theme";
+import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
 
 export type ReplyTheme = "light" | "dark";
 

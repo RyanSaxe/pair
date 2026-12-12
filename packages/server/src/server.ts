@@ -1,6 +1,6 @@
 import http from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
-import type { PairPlugin } from "@pair/protocol";
+import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { ZodError } from "zod";
 import { ShikiHighlightService } from "./compiler/highlight.ts";
 import { TsxCompiler } from "./compiler/tsx.ts";

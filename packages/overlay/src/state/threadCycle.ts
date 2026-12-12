@@ -5,7 +5,7 @@
  * 3. Reviewer last responded, or reviewer gave thumbs-up on the latest agent reply
  * Within each tier, newest updatedAt comes first.
  */
-import type { Thread } from "@pair/protocol/overlay-types";
+import type { Thread } from "@ryansaxe/pair-protocol/overlay-types";
 
 export type ThreadPriorityTier = 1 | 2 | 3;
 

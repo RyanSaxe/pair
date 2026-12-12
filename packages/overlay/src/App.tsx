@@ -15,8 +15,8 @@ import {
   useRef,
   useState,
 } from "react";
-import type { NotificationItem } from "@pair/protocol";
-import type { OverlayConfig } from "@pair/protocol/overlay-types";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";

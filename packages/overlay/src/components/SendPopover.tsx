@@ -14,7 +14,7 @@ import type {
   FeedbackState,
   InputDescriptor,
   SendIntentOption,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";

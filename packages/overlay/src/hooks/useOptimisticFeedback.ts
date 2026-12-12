@@ -15,7 +15,7 @@ import type {
   Note,
   Thread,
   ThreadMessage,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   EMPTY_OPTIMISTIC,
   upsertServerNote,

@@ -12,7 +12,7 @@ import type {
   Note,
   PinOffset,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { getDeferredPinOffset } from "../actions.ts";
 import { resolveAnchorGeometry } from "../anchors.ts";
 import { syncActiveElementTarget } from "../highlights.ts";

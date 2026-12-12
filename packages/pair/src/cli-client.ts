@@ -1,15 +1,15 @@
 import { readFileSync } from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { FeedbackBatchSchema, ThreadSchema } from "@pair/protocol";
-import type { AgentLease } from "@pair/protocol";
+import { FeedbackBatchSchema, ThreadSchema } from "@ryansaxe/pair-protocol";
+import type { AgentLease } from "@ryansaxe/pair-protocol";
 import {
   DEFAULT_HUB_HOST,
   resolveConfigDir,
   resolveHubPort,
   resolveStateDir,
-} from "@pair/server";
-import { detectCurrentAgent } from "@pair/wake";
+} from "@ryansaxe/pair-server";
+import { detectCurrentAgent } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import { printReadOverview, printThreadSummary } from "./cli-format.ts";
 import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-args.ts";

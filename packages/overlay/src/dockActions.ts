@@ -2,14 +2,14 @@
  * Generic host-extensible dock action & settings section registry and
  * window.__PAIR_OVERLAY_API__ bridge allowing host pages to register custom
  * dock buttons, toggle their active state, push status messages, and register
- * Settings modal tabs without coupling @pair/overlay to any specific host app.
+ * Settings modal tabs without coupling @ryansaxe/pair-overlay to any specific host app.
  */
 import type {
   DockActionConfig,
   SettingsFieldConfig,
   SettingsSectionConfig,
   SettingsSelectOption,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 
 export type HostStatusKind = "state" | "activity" | "event";
 export type HostStatusTone = "neutral" | "accent" | "ok" | "warn" | "danger";

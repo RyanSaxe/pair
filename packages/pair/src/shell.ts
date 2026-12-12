@@ -2,9 +2,9 @@ import {
   deriveLiveness,
   formatInlineStyleTag,
   resolveThemePalettes,
-} from "@pair/protocol";
-import type { LivenessState, ThemeConfig } from "@pair/protocol";
-import type { OverlayConfig } from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol";
+import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   PAIR_CARDS_CSS,
   formatDurationMs,

@@ -20,12 +20,12 @@ import {
   THEME_PRESET_IDS,
   type ThemeMode,
   type ThemePresetId,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   SettingsFieldConfig,
   SettingsSectionConfig,
-} from "@pair/protocol/overlay-types";
-import type { PageTheme } from "@pair/protocol/page-theme";
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import {
   getDesktopNotifPermission,

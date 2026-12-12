@@ -6,7 +6,7 @@
  * (never closing on touch scroll or drag).
  */
 import { useEffect, useRef, useState } from "react";
-import type { Note, Thread } from "@pair/protocol/overlay-types";
+import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   captureTextAnchor,
   clipRectToAncestors,

@@ -1,5 +1,5 @@
-import { AgentLeaseSchema } from "@pair/protocol";
-import type { AgentLease } from "@pair/protocol";
+import { AgentLeaseSchema } from "@ryansaxe/pair-protocol";
+import type { AgentLease } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
 export const AgentCliSchema = z.enum([

@@ -2,8 +2,12 @@
  * CSS Custom Highlight API light/dark style injection, range painting, and
  * pointer hit-testing for anchored text notes and threads.
  */
-import type { Anchor, Note, Thread } from "@pair/protocol/overlay-types";
-import type { HighlightColorTokens } from "@pair/protocol/user-theme";
+import type {
+  Anchor,
+  Note,
+  Thread,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { resolveAnchorElement, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
 

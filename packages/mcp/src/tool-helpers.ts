@@ -5,17 +5,17 @@ import {
   NotificationItemSchema,
   deriveLiveness,
   resolveNamespace,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Artifact,
   Attachment,
   FeedbackBatch,
   LivenessState,
-} from "@pair/protocol";
-import { checkUpstreamReachable, isLoopbackUrl } from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
-import { detectCurrentAgent } from "@pair/wake";
+} from "@ryansaxe/pair-protocol";
+import { checkUpstreamReachable, isLoopbackUrl } from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
+import { detectCurrentAgent } from "@ryansaxe/pair-wake";
 import type {
   CreateToolHandlersOptions,
   McpImageContent,

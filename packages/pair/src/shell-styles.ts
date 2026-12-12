@@ -2,8 +2,8 @@ import {
   THEME_TOKEN_KEYS,
   formatThemeCss,
   resolveThemePalettes,
-} from "@pair/protocol";
-import type { ThemeConfig, ThemeTokens } from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
+import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
 
 function formatTokenBlock(tokens: ThemeTokens): string {
   return THEME_TOKEN_KEYS.map((key) => `  --${key}: ${tokens[key]};`).join(

@@ -25,7 +25,7 @@ import {
   resolveCustomComponentsDir,
   type CdnMode,
 } from "./settings.ts";
-import type { ArtifactMeta } from "@pair/protocol/overlay-types";
+import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
 import { createCustomComponentsPlugin } from "./custom-components-plugin.ts";
 import { LruCache } from "./lru.ts";
 import { buildTsxErrorHtml, buildTsxShellHtml } from "./shell.ts";
@@ -76,6 +76,7 @@ export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["pele", "pele.js"],
   ["temml", "temml.js"],
   ["@/ui", "kit.js"],
+  ["@ryansaxe/pair-ui", "kit.js"],
   ["@pair/ui", "kit.js"],
   ["@pair-mcp/sdk", "kit.js"],
 ];
@@ -136,7 +137,9 @@ function isDisallowedPairImport(specifier: string): boolean {
   return (
     specifier === "pair" ||
     specifier.startsWith("pair/") ||
-    (specifier.startsWith("@pair/") && !VENDOR_SPECIFIERS.has(specifier))
+    ((specifier.startsWith("@pair/") ||
+      specifier.startsWith("@ryansaxe/pair")) &&
+      !VENDOR_SPECIFIERS.has(specifier))
   );
 }
 

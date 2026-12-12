@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { createPairServer } from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+import { createPairServer } from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   PairSessionStore,

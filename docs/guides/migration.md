@@ -9,11 +9,11 @@ seven-package TypeScript monorepo. Existing `0.6` sessions remain readable under
 | Area | pair 0.6.x | pair 1.0 (`v1`) |
 | --- | --- | --- |
 | Packages | Single `pair` package (`src/`, `adapters/`, `guide/`) | Six core packages (`@pair/*`) plus `@ryansaxe/pair` |
-| Standalone artifacts | Not supported outside a session | First-class HTML/TSX artifacts and `attach_url` live app proxying via `@pair/mcp` (`pair-mcp`) |
+| Standalone artifacts | Not supported outside a session | First-class HTML/TSX artifacts and `attach_url` live app proxying via `@ryansaxe/pair-mcp` (`pair-mcp`) |
 | Page authoring | Pre-built HTML fragments (`pair build` + `pair publish`) | Direct HTML or React TSX (`--file page.tsx`) with opt-in `@/ui` components compiled by the hub |
 | Session addressing | `--session-dir PATH` | `--session ID` against the local hub (`PAIR_HUB_URL` or `PAIR_HUB_PORT`) |
 | Session phases | Implicit iterate or `plan: true` on Agreed | Explicit `pair phase --session ID <iterate\|plan\|build>` and `pair plan --session ID` validation |
-| Overlay UI | Frame chrome bundled into each built HTML file | Floating Shadow DOM overlay (`@pair/overlay`) with draggable dock, Bell inbox, Command Sheet, and live status drawer |
+| Overlay UI | Frame chrome bundled into each built HTML file | Floating Shadow DOM overlay (`@ryansaxe/pair-overlay`) with draggable dock, Bell inbox, Command Sheet, and live status drawer |
 | Wake routing | Hardcoded per-CLI adapters | Built-in adapters plus optional `wake.provider` CLI protocol v1 in `config.json` |
 
 ## Command mapping

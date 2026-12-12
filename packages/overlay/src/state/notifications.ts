@@ -4,8 +4,14 @@
  * Focus mute filtering, 4-bucket thread grouping (Unread / Replying / Waiting /
  * Resolved), and safe notification payload parsing.
  */
-import type { NotificationCategory, NotificationItem } from "@pair/protocol";
-import type { OverlayConfig, Thread } from "@pair/protocol/overlay-types";
+import type {
+  NotificationCategory,
+  NotificationItem,
+} from "@ryansaxe/pair-protocol";
+import type {
+  OverlayConfig,
+  Thread,
+} from "@ryansaxe/pair-protocol/overlay-types";
 
 export interface PartitionedNotifications {
   readonly here: NotificationItem[];

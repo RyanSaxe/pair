@@ -5,12 +5,12 @@
  */
 import type { Dispatch, ReactElement, RefObject } from "react";
 import { lazy } from "react";
-import type { NotificationItem } from "@pair/protocol";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
   SendIntentOption,
   SettingsSectionConfig,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "../actions.ts";
 import type { StageEnv } from "../drawing/stageSession.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";

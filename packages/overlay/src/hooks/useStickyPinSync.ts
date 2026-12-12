@@ -5,7 +5,7 @@
  * changes (preserving 0 Shadow DOM mutations during scroll on ordinary pages).
  */
 import { useEffect, useRef, useState } from "react";
-import type { Note, Thread } from "@pair/protocol/overlay-types";
+import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveAnchorGeometry } from "../anchors.ts";
 import {
   collectTopStickyBars,

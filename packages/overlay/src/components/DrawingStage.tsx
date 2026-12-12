@@ -4,7 +4,10 @@
  */
 import type { KeyboardEvent, PointerEvent, ReactElement } from "react";
 import { useRef, useState, useSyncExternalStore } from "react";
-import { detectDocumentTheme, type PageTheme } from "@pair/protocol/page-theme";
+import {
+  detectDocumentTheme,
+  type PageTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import {
   commitTextToScene,
   createDraftElement,

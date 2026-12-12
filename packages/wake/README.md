@@ -1,4 +1,4 @@
-# @pair/wake
+# @ryansaxe/pair-wake
 
 Agent CLI session registration, multi-agent terminal messaging, CLI spawning,
 and wake delivery for pair 1.0.

@@ -1,8 +1,8 @@
 import path from "node:path";
 import type { ServerResponse } from "node:http";
-import { readOverlayDistFile } from "@pair/overlay";
-import type { ThreadMessage } from "@pair/protocol";
-import { readUiVendorFile } from "@pair/ui/vendor";
+import { readOverlayDistFile } from "@ryansaxe/pair-overlay";
+import type { ThreadMessage } from "@ryansaxe/pair-protocol";
+import { readUiVendorFile } from "@ryansaxe/pair-ui/vendor";
 import {
   HighlightBatchRequestSchema,
   HighlightDiffRequestSchema,

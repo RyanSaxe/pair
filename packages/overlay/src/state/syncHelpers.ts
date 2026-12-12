@@ -6,7 +6,7 @@
 import type {
   FeedbackState,
   InputDescriptor,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { OverlayTransport } from "../transport.ts";
 import type { StatusBanner, UndoDeleteToast } from "./status.ts";

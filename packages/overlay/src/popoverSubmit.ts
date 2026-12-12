@@ -9,7 +9,7 @@ import type {
   Note,
   Thread,
   ThreadMessage,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { extractCreatedId, type PopoverTarget } from "./actions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";

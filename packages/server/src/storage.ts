@@ -13,7 +13,7 @@ import {
   ThreadSchema,
   deriveLiveness,
   resolveNamespace,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Artifact,
@@ -28,7 +28,7 @@ import type {
   Thread,
   ThreadMessage,
   ThreadState,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type { z } from "zod";
 import {
   assertSafeId,

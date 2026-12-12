@@ -4,7 +4,10 @@
  * construction, and canvas resize / expansion math.
  */
 import { createElement, type ReactElement } from "react";
-import { detectDocumentTheme, type PageTheme } from "@pair/protocol/page-theme";
+import {
+  detectDocumentTheme,
+  type PageTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import { getDiagramPalette } from "./mermaid.ts";
 import {
   shiftSceneContents,

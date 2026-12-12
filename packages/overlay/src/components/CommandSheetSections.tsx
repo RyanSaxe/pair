@@ -3,8 +3,8 @@
  * unread threads), grouped Threads, accordion item rows, and hub/artifact rows.
  */
 import type { ReactElement } from "react";
-import type { NotificationItem } from "@pair/protocol";
-import type { ArtifactIndexEntry } from "@pair/protocol/overlay-types";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HubSearchState } from "../hooks/useHubSearch.ts";
 import { groupThreadsByStatus } from "../state/notifications.ts";
 import type { CommandSheetProps } from "./CommandSheet.tsx";

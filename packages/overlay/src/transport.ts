@@ -13,7 +13,7 @@ import type {
   OverlayConfig,
   PinOffset,
   ServerEvent,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 
 export type OverlayAction =
   | {

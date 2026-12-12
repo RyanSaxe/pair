@@ -12,7 +12,7 @@ import {
   detectDocumentTheme,
   subscribeDocumentTheme,
   type PageTheme,
-} from "@pair/protocol/page-theme";
+} from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Attachment,
   ConnectionState,
@@ -23,7 +23,7 @@ import type {
   PinOffset,
   ServerEvent,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { reconcileOptimisticAliases, resolveAliasedId } from "../actions.ts";
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";

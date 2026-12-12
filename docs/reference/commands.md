@@ -34,7 +34,7 @@ Run from a workspace checkout as `node packages/pair/src/cli.ts <command>`.
 | `pair plan --session ID [--json]` | Validate zero open decisions in `plan` phase and export a `PlanBundle` |
 | `pair search [QUERY...] [--namespace NS] [--limit N] [--json]` | Search sessions, pages, and artifacts across the hub |
 
-## `pair-mcp` CLI (`@pair/mcp`)
+## `pair-mcp` CLI (`@ryansaxe/pair-mcp`)
 
 Run from a workspace checkout as `node packages/mcp/src/cli.ts`.
 
@@ -85,8 +85,8 @@ Global preferences live at `$PAIR_CONFIG_DIR/config.json` (default
 }
 ```
 
-When `wake.provider` is set to a non-empty argv array, `@pair/wake` delegates
-`list`, `register`, `message`, `spawn`, and `wake` requests over JSON stdin and
-stdout (`protocolVersion: 1`). Returning exit code `64` or
+When `wake.provider` is set to a non-empty argv array, `@ryansaxe/pair-wake`
+delegates `list`, `register`, `message`, `spawn`, and `wake` requests over JSON
+stdin and stdout (`protocolVersion: 1`). Returning exit code `64` or
 `{"unsupported": true}` falls back to built-in adapters (`claude-code`, `codex`,
 `antigravity`, `opencode`, `pi`, `copilot`, `generic`).

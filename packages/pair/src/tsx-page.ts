@@ -25,7 +25,7 @@ export const PAIR_VENDOR_IMPORT_ENTRIES: ReadonlyArray<
   ["temml", "temml.js"],
   ["@/ui", "kit.js"],
   ["@pair-mcp/sdk", "kit.js"],
-  ["@pair/ui", "kit.js"],
+  ["@ryansaxe/pair-ui", "kit.js"],
 ];
 
 const VENDOR_SPECIFIERS = new Set(

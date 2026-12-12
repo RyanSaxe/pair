@@ -1,4 +1,4 @@
-import { ArtifactKindSchema } from "@pair/protocol";
+import { ArtifactKindSchema } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
 export const SessionPhaseSchema = z.enum(["iterate", "plan", "build"]);

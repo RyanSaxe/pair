@@ -16,13 +16,13 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { NotificationItem, SearchHit } from "@pair/protocol";
+import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
   FeedbackState,
   ReplyCard,
   SnapshotSummary,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { findNoteOutcome } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";

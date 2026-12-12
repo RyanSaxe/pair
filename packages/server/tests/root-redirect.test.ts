@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { NotificationItemSchema } from "@pair/protocol";
+import { NotificationItemSchema } from "@ryansaxe/pair-protocol";
 import { createPairServer } from "../src/index.ts";
 
 void test("GET / empty state and 302 redirect priority (unread live > pair-last live > newest live > pair-last offline > newest offline)", async (t) => {

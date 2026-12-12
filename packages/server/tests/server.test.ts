@@ -18,7 +18,7 @@ import {
   NotificationItemSchema,
   SearchDocumentSchema,
   ThreadSchema,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { createPairServer, loadConfig } from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";

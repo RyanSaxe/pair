@@ -13,7 +13,7 @@ import type {
   SourceRef,
   StepRef,
   ThreadMessage,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import { useAutoScrollToBottom } from "../hooks/useAutoScroll.ts";
 import {

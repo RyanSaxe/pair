@@ -5,7 +5,7 @@
  * submitted note outcome lookup, review queue partitioning, and popover
  * submission.
  */
-import { stableJson } from "@pair/protocol/format";
+import { stableJson } from "@ryansaxe/pair-protocol/format";
 import type {
   Anchor,
   Attachment,
@@ -16,7 +16,7 @@ import type {
   ReplyCard,
   Submission,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveAnchorGeometry } from "./anchors.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";

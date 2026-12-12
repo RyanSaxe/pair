@@ -1,13 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { deriveLiveness, resolveNamespace } from "@pair/protocol";
-import type { Artifact, FeedbackBatch } from "@pair/protocol";
+import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import type { Artifact, FeedbackBatch } from "@ryansaxe/pair-protocol";
 import {
   checkUpstreamReachable,
   isLoopbackUrl,
   updateTargetStatus,
-} from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+} from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import {
   assertUpdatedRevisionAfterBatch,

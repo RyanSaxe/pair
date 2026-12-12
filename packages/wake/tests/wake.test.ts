@@ -6,7 +6,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { deriveLiveness } from "@pair/protocol";
+import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import {
   checkCodexRules,
   detectCurrentAgent,

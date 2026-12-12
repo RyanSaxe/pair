@@ -4,7 +4,7 @@
  * Here vs Elsewhere, and marks notifications read cleanly.
  */
 import { useCallback, useEffect, useState } from "react";
-import type { NotificationItem } from "@pair/protocol";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import {
   parseNotificationListPayload,
   partitionNotifications,

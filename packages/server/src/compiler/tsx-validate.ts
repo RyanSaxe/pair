@@ -1,7 +1,7 @@
 /**
  * Publish-time validation for compiled TSX modules: ensures every runtime
  * import from "@/ui" or "@pair-mcp/sdk" matches a real value export of
- * @pair/ui and that the module exports a renderable React component.
+ * @ryansaxe/pair-ui and that the module exports a renderable React component.
  */
 
 const UI_EXPORT_NAMES = [
@@ -58,6 +58,7 @@ const RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
 
 const UI_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
   "@/ui",
+  "@ryansaxe/pair-ui",
   "@pair/ui",
   "@pair-mcp/sdk",
 ]);

@@ -3,7 +3,7 @@
  * StageMode), pure reducer, surface visibility selector, and Escape-key action
  * selector governing all overlay surfaces.
  */
-import type { Anchor, Attachment } from "@pair/protocol/overlay-types";
+import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   activeItemId,
   upsertAttachment,

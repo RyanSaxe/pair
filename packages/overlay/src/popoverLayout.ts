@@ -7,7 +7,7 @@
  * clean MathML / multi-cell table / per-line text target geometry.
  */
 import type { CSSProperties } from "react";
-import type { Anchor } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PopoverTarget } from "./actions.ts";
 import {
   clipRectToAncestors,

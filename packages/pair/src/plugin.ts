@@ -5,7 +5,7 @@ import type {
   PairPlugin,
   PairPluginContext,
   ThemeConfig,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   ExtendedPluginContext,
   PairIndexDb,
@@ -16,7 +16,7 @@ import type {
   ServerConfig,
   SseBroker,
   TsxCompiler,
-} from "@pair/server";
+} from "@ryansaxe/pair-server";
 import { ZodError } from "zod";
 import { PairSessionStore, PlanSnapshotError } from "./session-store.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";

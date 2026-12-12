@@ -1,12 +1,12 @@
-import { SearchDocumentSchema } from "@pair/protocol";
+import { SearchDocumentSchema } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactKind,
   CollectionPage,
   LivenessState,
   SearchDocument,
   SearchTier,
-} from "@pair/protocol";
-import { extractIndexableText } from "@pair/server";
+} from "@ryansaxe/pair-protocol";
+import { extractIndexableText } from "@ryansaxe/pair-server";
 import { renderAgreedCard } from "./cards/pair-cards.ts";
 import type {
   PairAgreed,

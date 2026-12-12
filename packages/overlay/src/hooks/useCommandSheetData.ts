@@ -8,7 +8,7 @@ import type {
   ArtifactFormat,
   ArtifactIndexEntry,
   SnapshotSummary,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
 
 export interface CommandSheetRemoteData {

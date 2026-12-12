@@ -11,7 +11,7 @@
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy } from "lucide-react";
-import type { LiveRunStep } from "@pair/protocol/overlay-types";
+import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
 

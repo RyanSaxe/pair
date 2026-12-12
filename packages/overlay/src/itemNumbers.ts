@@ -3,7 +3,7 @@
  * server-assigned monotonic `seq` field and falls back to stable creation
  * order (never shifting an existing Thread's number when a Note is added).
  */
-import type { Note, Thread } from "@pair/protocol/overlay-types";
+import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 
 interface NumberedCandidate {
   id: string;

@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
-import { ThemeConfigSchema } from "@pair/protocol";
-import type { ThemeConfig } from "@pair/protocol";
+import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 

@@ -7,13 +7,13 @@ import {
   FeedbackItemSchema,
   NamespaceSchema,
   ThreadStateSchema,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Artifact,
   LivenessState,
   Revision,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
 export const CreateArtifactInputSchema = z.object({

@@ -1,0 +1,129 @@
+/**
+ * Compiles every workspace package's Node-facing TypeScript sources under
+ * packages/<dir>/src into publishable ESM .js and .d.ts files in
+ * packages/<dir>/dist using TypeScript's rewriteRelativeImportExtensions.
+ */
+import { chmod, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import ts from "typescript";
+
+const PACKAGES = [
+  {
+    dir: "protocol",
+    entries: [
+      "src/index.ts",
+      "src/compat/types.ts",
+      "src/compat/theme.ts",
+      "src/compat/format.ts",
+      "src/compat/user-theme.ts",
+    ],
+  },
+  { dir: "wake", entries: ["src/index.ts"] },
+  { dir: "overlay", entries: ["src/index.ts"], preserveDist: true },
+  { dir: "ui", entries: ["src/index.ts", "src/vendor.ts"], preserveDist: true },
+  { dir: "server", entries: ["src/index.ts"] },
+  { dir: "mcp", entries: ["src/index.ts", "src/cli.ts"], bin: "dist/cli.js" },
+  { dir: "pair", entries: ["src/index.ts", "src/cli.ts"], bin: "dist/cli.js" },
+];
+
+const PATH_MAP = {
+  "@ryansaxe/pair-protocol": ["./packages/protocol/src/index.ts"],
+  "@ryansaxe/pair-protocol/overlay-types": [
+    "./packages/protocol/src/compat/types.ts",
+  ],
+  "@ryansaxe/pair-protocol/page-theme": [
+    "./packages/protocol/src/compat/theme.ts",
+  ],
+  "@ryansaxe/pair-protocol/format": [
+    "./packages/protocol/src/compat/format.ts",
+  ],
+  "@ryansaxe/pair-protocol/user-theme": [
+    "./packages/protocol/src/compat/user-theme.ts",
+  ],
+  "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
+  "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],
+  "@ryansaxe/pair-ui": ["./packages/ui/src/index.ts"],
+  "@ryansaxe/pair-ui/vendor": ["./packages/ui/src/vendor.ts"],
+  "@ryansaxe/pair-server": ["./packages/server/src/index.ts"],
+  "@ryansaxe/pair-mcp": ["./packages/mcp/src/index.ts"],
+  "@ryansaxe/pair": ["./packages/pair/src/index.ts"],
+};
+
+async function collectTsFiles(dir) {
+  const results = [];
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...(await collectTsFiles(full)));
+    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+      results.push(full);
+    }
+  }
+  return results;
+}
+
+function formatDiagnostics(diagnostics) {
+  const host = {
+    getCurrentDirectory: () => process.cwd(),
+    getCanonicalFileName: (f) => f,
+    getNewLine: () => "\n",
+  };
+  return ts.formatDiagnosticsWithColorAndContext(diagnostics, host);
+}
+
+export async function compileWorkspacePackages(rootDir) {
+  let emittedFiles = 0;
+  for (const pkg of PACKAGES) {
+    const pkgDir = path.resolve(rootDir, "packages", pkg.dir);
+    const srcDir = path.join(pkgDir, "src");
+    const distDir = path.join(pkgDir, "dist");
+    if (!pkg.preserveDist) {
+      await rm(distDir, { recursive: true, force: true });
+    }
+    const rootNames = pkg.preserveDist
+      ? pkg.entries.map((rel) => path.join(pkgDir, rel))
+      : await collectTsFiles(srcDir);
+
+    const options = {
+      target: ts.ScriptTarget.ES2024,
+      module: ts.ModuleKind.ESNext,
+      moduleResolution: ts.ModuleResolutionKind.Bundler,
+      lib: ["lib.es2024.d.ts", "lib.dom.d.ts", "lib.dom.iterable.d.ts"],
+      types: ["node"],
+      jsx: ts.JsxEmit.ReactJSX,
+      strict: true,
+      noUncheckedIndexedAccess: true,
+      verbatimModuleSyntax: true,
+      erasableSyntaxOnly: true,
+      rewriteRelativeImportExtensions: true,
+      skipLibCheck: true,
+      declaration: true,
+      declarationMap: false,
+      sourceMap: false,
+      rootDir: srcDir,
+      outDir: distDir,
+      baseUrl: rootDir,
+      paths: PATH_MAP,
+    };
+
+    const program = ts.createProgram({ rootNames, options });
+    const emitResult = program.emit(undefined, (fileName, text) => {
+      if (!fileName.startsWith(distDir + path.sep)) return;
+      ts.sys.writeFile(fileName, text);
+      emittedFiles += 1;
+    });
+    const diagnostics = emitResult.diagnostics.filter(
+      (d) => d.category === ts.DiagnosticCategory.Error,
+    );
+    if (diagnostics.length > 0) {
+      throw new Error(
+        `Failed compiling packages/${pkg.dir}:\n${formatDiagnostics(diagnostics)}`,
+      );
+    }
+    if (pkg.bin) {
+      await chmod(path.join(pkgDir, pkg.bin), 0o755);
+    }
+  }
+  return emittedFiles;
+}

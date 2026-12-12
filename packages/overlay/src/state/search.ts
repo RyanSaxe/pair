@@ -4,7 +4,11 @@
  * lists so active filters remain visible even with zero hits, and validates
  * `/api/search` responses without unsafe casts.
  */
-import type { SearchDocument, SearchHit, SearchTier } from "@pair/protocol";
+import type {
+  SearchDocument,
+  SearchHit,
+  SearchTier,
+} from "@ryansaxe/pair-protocol";
 
 export interface SnippetSegment {
   readonly text: string;

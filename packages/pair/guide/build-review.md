@@ -17,7 +17,7 @@ communication, not a rigid template.
 4. Call out trade-offs and edge cases. State any constraint you hit, any scope
    boundary you kept, and any open question that still needs a decision.
 
-## Authoring with HTML, TSX, and `@pair/ui`
+## Authoring with HTML, TSX, and `@ryansaxe/pair-ui`
 
 - Author each page in plain HTML or React TSX. You do not have to force every
   review into one layout.

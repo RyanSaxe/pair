@@ -6,7 +6,7 @@ import type {
   Anchor,
   FeedbackState,
   PinOffset,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import type { OverlayAction } from "../transport.ts";
 
 export interface PendingPinMove {

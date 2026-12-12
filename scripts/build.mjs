@@ -1,7 +1,7 @@
 /**
  * Bundles the Preact Shadow DOM overlay (packages/overlay/dist/) and
- * offline React + @pair/ui vendor ESM bundles (packages/ui/dist/vendor/)
- * with content-hashed manifest.json so TSX artifacts and @pair/overlay run
+ * offline React + @ryansaxe/pair-ui vendor ESM bundles (packages/ui/dist/vendor/)
+ * with content-hashed manifest.json so TSX artifacts and @ryansaxe/pair-overlay run
  * with zero external CDN requests.
  */
 import { createHash } from "node:crypto";
@@ -16,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build, transform } from "esbuild";
+import { compileWorkspacePackages } from "./compile-packages.mjs";
 
 const rootDir = resolve(import.meta.dirname, "..");
 const overlayDistDir = resolve(rootDir, "packages/overlay/dist");
@@ -205,6 +206,7 @@ await writeFile(
   `${JSON.stringify(manifest, null, 2)}\n`,
   "utf8",
 );
+const emittedFiles = await compileWorkspacePackages(rootDir);
 console.log(
-  `Built @pair/overlay (${overlayEntries.length} entries) and @pair/ui vendor (${vendorEntries.length} files).`,
+  `Built @ryansaxe/pair-overlay (${overlayEntries.length} entries), @ryansaxe/pair-ui vendor (${vendorEntries.length} files), and ${emittedFiles} compiled package files.`,
 );

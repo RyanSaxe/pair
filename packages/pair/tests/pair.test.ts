@@ -4,9 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { NotificationItemSchema, SearchDocumentSchema } from "@pair/protocol";
-import { createPairServer } from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+import {
+  NotificationItemSchema,
+  SearchDocumentSchema,
+} from "@ryansaxe/pair-protocol";
+import { createPairServer } from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   PairSessionStore,
@@ -255,7 +258,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   // Empty Agreed shows clean empty-state line, never a hollow card box
   assert.match(agreedHtml, /No alignments recorded yet\./);
 
-  // Real @pair/overlay config & module boot
+  // Real @ryansaxe/pair-overlay config & module boot
   assert.match(agreedHtml, /window\.__PAIR_OVERLAY_CONFIG__\s*=/);
   assert.match(
     agreedHtml,
@@ -271,7 +274,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(overlayConfig.suppressStatusPill, false);
   assert.deepEqual(overlayConfig.ignoreSelectors, ["[data-pair-ignore]"]);
 
-  // Session phase syncs into Collection.metadata on @pair/server
+  // Session phase syncs into Collection.metadata on @ryansaxe/pair-server
   const syncedCollection = harness.server.store.getCollection("design-v1");
   assert.deepEqual(syncedCollection?.metadata, { phase: "iterate" });
   assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");

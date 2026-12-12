@@ -8,9 +8,9 @@ import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { AttachmentSchema } from "@pair/protocol";
-import { buildFeedbackState, createPairServer } from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+import { AttachmentSchema } from "@ryansaxe/pair-protocol";
+import { buildFeedbackState, createPairServer } from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   SKILL_COMPONENTS_URI,

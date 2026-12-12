@@ -1,5 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { NotificationItemSchema, SearchDocumentSchema } from "@pair/protocol";
+import {
+  NotificationItemSchema,
+  SearchDocumentSchema,
+} from "@ryansaxe/pair-protocol";
 import type {
   NotificationItem,
   NotificationProvider,
@@ -7,7 +10,7 @@ import type {
   PairPluginContext,
   SearchAdapter,
   SearchDocument,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 
 export interface PluginRouteContext {
   readonly req: IncomingMessage;

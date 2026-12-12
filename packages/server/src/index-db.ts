@@ -5,14 +5,14 @@ import {
   NotificationItemSchema,
   SearchDocumentSchema,
   SearchTierSchema,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   NotificationItem,
   SearchDocument,
   SearchHit,
   SearchQuery,
   SearchTier,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { ensureDir, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 

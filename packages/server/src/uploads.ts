@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { createWriteStream, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import path from "node:path";
-import { AttachmentSchema } from "@pair/protocol";
-import type { Attachment } from "@pair/protocol";
+import { AttachmentSchema } from "@ryansaxe/pair-protocol";
+import type { Attachment } from "@ryansaxe/pair-protocol";
 import { assertSafeId, ensureDir } from "./fs-utils.ts";
 import { HttpError } from "./http-utils.ts";
 

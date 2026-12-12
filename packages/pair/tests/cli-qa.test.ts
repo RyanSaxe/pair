@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { createPairServer } from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+import { createPairServer } from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   PairSessionStore,
@@ -154,6 +154,28 @@ void test("CLI QA fixes: register PID/branch, unknown flags, and standalone hub 
   assert.equal(qaAgent?.branch, "feat/qa-branch");
   const explicitAgent = agents.find((a) => a.name === "qa-explicit");
   assert.equal(explicitAgent?.pid, 42424);
+
+  const hookRun = createMemoryCliIo({ env: baseEnv, cwd: repoDir });
+  assert.equal(
+    await runPairCli(["register", "--hook", "--name", "qa-hook"], {
+      ...hookRun.io,
+      stdinText: JSON.stringify({ session_id: "hook-sess-1", cwd: repoDir }),
+    }),
+    0,
+  );
+  assert.equal(hookRun.stdout.length, 0);
+  const hookAgents = createMemoryCliIo({ env: baseEnv, cwd: repoDir });
+  assert.equal(await runPairCli(["agents", "--json"], hookAgents.io), 0);
+  assert.ok(hookAgents.stdout.join("\n").includes("hook-sess-1"));
+
+  const failingHook = createMemoryCliIo({ env: baseEnv, cwd: repoDir });
+  assert.equal(
+    await runPairCli(["register", "--hook", "--pid", "not-a-pid"], {
+      ...failingHook.io,
+      stdinText: "{bad json",
+    }),
+    0,
+  );
 
   const bogusRun = createMemoryCliIo({ env: baseEnv });
   assert.equal(

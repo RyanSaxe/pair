@@ -6,7 +6,7 @@
 import type { ReactElement } from "react";
 import { useRef } from "react";
 import { Pencil, X } from "lucide-react";
-import type { Attachment } from "@pair/protocol/overlay-types";
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { isExcalidrawScene } from "../drawing/scene.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { attachmentUrl } from "../transport.ts";

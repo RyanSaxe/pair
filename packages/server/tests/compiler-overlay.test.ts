@@ -473,7 +473,7 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.match(rev1Html, /<title>Original Title<\/title>/);
   assert.match(rev2Html, /<title>Renamed Title v2<\/title>/);
 
-  // FTS5 snippets include [...] highlight markers for @pair/overlay parseSnippetHighlights
+  // FTS5 snippets include [...] highlight markers for @ryansaxe/pair-overlay parseSnippetHighlights
   const searchRes = await fetch(`${env.url}/api/search?q=Nebula`);
   const searchJson = z
     .object({ hits: z.array(z.object({ snippet: z.string() })) })
@@ -766,10 +766,10 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
   await assert.rejects(
     () =>
       compileTsxArtifact(
-        `import { createPairServer } from "@pair/server"; export default function A() { return <div>{String(createPairServer)}</div>; }`,
+        `import { createPairServer } from "@ryansaxe/pair-server"; export default function A() { return <div>{String(createPairServer)}</div>; }`,
         { cdn: "esm.sh", cdnExplicit: true },
       ),
-    /Invalid import "@pair\/server": import built-in UI components from "@\/ui"/,
+    /Invalid import "@ryansaxe\/pair-server": import built-in UI components from "@\/ui"/,
   );
 
   // Unbound UI components fail publish-time POST /api/artifacts with HTTP 400 and crisp fix hint

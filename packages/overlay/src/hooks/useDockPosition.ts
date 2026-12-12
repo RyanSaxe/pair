@@ -15,7 +15,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { DockActionConfig } from "@pair/protocol/overlay-types";
+import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 
 export type DockPlace = "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
 

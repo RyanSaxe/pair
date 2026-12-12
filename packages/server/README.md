@@ -1,4 +1,4 @@
-# @pair/server
+# @ryansaxe/pair-server
 
 Local HTTP and SSE hub for pair 1.0 artifacts, reverse-proxied local web apps,
 feedback batches, threads, live status, uploads, and search.
@@ -11,6 +11,6 @@ feedback batches, threads, live status, uploads, and search.
 - Compiles TSX artifacts at publish time with `esbuild`, rejecting bare `"pair"`
   imports and unbound `@/ui` JSX tags with HTTP 400.
 - Proxies loopback servers (`127.0.0.1`, `localhost`, `::1`) under `/a/<id>`
-  with the `@pair/overlay` boot script injected into HTML responses.
+  with the `@ryansaxe/pair-overlay` boot script injected into HTML responses.
 - Hosts plugins through `PairPlugin`, `NotificationProvider`, and
   `SearchAdapter`.

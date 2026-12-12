@@ -5,9 +5,9 @@ import path from "node:path";
 import test from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { createPairMcpServer } from "@pair/mcp";
-import { SearchDocumentSchema } from "@pair/protocol";
-import { createPairServer } from "@pair/server";
+import { createPairMcpServer } from "@ryansaxe/pair-mcp";
+import { SearchDocumentSchema } from "@ryansaxe/pair-protocol";
+import { createPairServer } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   PairSessionStore,

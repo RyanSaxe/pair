@@ -8,7 +8,7 @@
 import type { CSSProperties, ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, X } from "lucide-react";
-import type { DeliveryReceipt } from "@pair/protocol/overlay-types";
+import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";

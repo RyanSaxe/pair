@@ -2,7 +2,7 @@ import {
   AgentLeaseSchema,
   NamespaceSchema,
   ThreadStateSchema,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   FeedbackBatch,
@@ -11,9 +11,12 @@ import type {
   SearchHit,
   Thread,
   ThreadMessage,
-} from "@pair/protocol";
-import type { LiveRun, StatusLine } from "@pair/protocol/overlay-types";
-import type { PairServerHandle } from "@pair/server";
+} from "@ryansaxe/pair-protocol";
+import type {
+  LiveRun,
+  StatusLine,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 
 export const CreateArtifactToolShape = {

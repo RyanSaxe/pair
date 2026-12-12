@@ -5,7 +5,7 @@
  */
 import type { ReactElement } from "react";
 import { useMemo } from "react";
-import type { InputDescriptor } from "@pair/protocol/overlay-types";
+import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 import { useFeedbackState, useInputMeta } from "../hooks/useArtifactBridge.ts";
 
 export interface DecisionOption {

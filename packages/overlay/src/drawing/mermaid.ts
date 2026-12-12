@@ -3,7 +3,10 @@
  * layout (with DFS back-edge detection and curved back-edge routing),
  * high-contrast light/dark diagram palette, and ExcalidrawScene builder.
  */
-import { detectDocumentTheme, type PageTheme } from "@pair/protocol/page-theme";
+import {
+  detectDocumentTheme,
+  type PageTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import type { ExcalidrawScene, SceneElement } from "./scene.ts";
 
 export interface DiagramPalette {

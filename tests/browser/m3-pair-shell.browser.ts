@@ -104,7 +104,8 @@ async function setupFullPairHub(): Promise<{
       agreed: {
         task: {
           title: "Ship pair 1.0 Quiet Left Rail shell",
-          summary: "Built cleanly on decoupled @pair/overlay and @pair/ui.",
+          summary:
+            "Built cleanly on decoupled @ryansaxe/pair-overlay and @ryansaxe/pair-ui.",
         },
         items: [
           {

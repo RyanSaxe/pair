@@ -10,7 +10,7 @@ import type {
   LiveRun,
   LiveRunStep,
   StatusLine,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 
 export const MINUTE_MS = 60_000;
 export const DONE_PILL_DRAIN_MS = 8_000;

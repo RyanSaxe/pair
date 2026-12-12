@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,8 +12,8 @@ import {
   resolveHubHost,
   resolveHubPort,
   resolveStateDir,
-} from "@pair/server";
-import type { PairServerHandle } from "@pair/server";
+} from "@ryansaxe/pair-server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { createPairMcpServer } from "./server.ts";
 import type { PairMcpExtension } from "./server.ts";
@@ -211,7 +212,7 @@ export function formatPairMcpHelp(): string {
   return [
     "Usage: pair-mcp [options]",
     "",
-    "Start the @pair/mcp stdio server connected to a local pair hub.",
+    "Start the @ryansaxe/pair-mcp stdio server connected to a local pair hub.",
     "",
     "Options:",
     "  -h, --help    Show this help message and exit",
@@ -226,10 +227,20 @@ export function formatPairMcpHelp(): string {
   ].join("\n");
 }
 
+function resolveRealPath(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
 function isDirectEntrypoint(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
-  return path.resolve(entry) === fileURLToPath(import.meta.url);
+  return (
+    resolveRealPath(entry) === resolveRealPath(fileURLToPath(import.meta.url))
+  );
 }
 
 async function runCliProcess(argv: readonly string[]): Promise<void> {
@@ -250,7 +261,7 @@ async function runCliProcess(argv: readonly string[]): Promise<void> {
 if (isDirectEntrypoint()) {
   void runCliProcess(process.argv.slice(2)).catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    process.stderr.write(`@pair/mcp failed to start: ${message}\n`);
+    process.stderr.write(`@ryansaxe/pair-mcp failed to start: ${message}\n`);
     process.exit(1);
   });
 }

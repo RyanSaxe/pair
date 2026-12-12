@@ -23,7 +23,7 @@ export default function Showcase() {
   return (
     <Page
       title="pair 1.0 Real TSX Showcase"
-      subtitle="Lifted pair-mcp @/ui kit hydrated live with Preact @pair/overlay."
+      subtitle="Lifted pair-mcp @/ui kit hydrated live with Preact @ryansaxe/pair-overlay."
     >
       <Section title="Interactive Decision">
         <Decision
@@ -148,7 +148,7 @@ async function setupLiveHub(): Promise<{
   };
 }
 
-void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) + lifted Preact @pair/overlay", async (t) => {
+void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) + lifted Preact @ryansaxe/pair-overlay", async (t) => {
   const env = await setupLiveHub();
   t.after(async () => {
     await env.close();
@@ -238,7 +238,7 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 });
 
-void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @pair/overlay render cleanly", async (t) => {
+void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansaxe/pair-overlay render cleanly", async (t) => {
   const env = await setupLiveHub();
   t.after(async () => {
     await env.close();

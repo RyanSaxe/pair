@@ -3,7 +3,10 @@
  * pin/highlight matching, cross-route navigation URLs + sessionStorage
  * pending-open handoff, and CommandSheet route-badge visibility helpers.
  */
-import type { Anchor, FeedbackState } from "@pair/protocol/overlay-types";
+import type {
+  Anchor,
+  FeedbackState,
+} from "@ryansaxe/pair-protocol/overlay-types";
 
 function stripArtifactPrefix(path: string, artifactId?: string): string {
   if (artifactId) {

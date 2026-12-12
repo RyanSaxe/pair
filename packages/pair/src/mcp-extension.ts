@@ -1,6 +1,9 @@
-import type { PairMcpExtension, PairMcpExtensionContext } from "@pair/mcp";
-import { NamespaceSchema } from "@pair/protocol";
-import type { LivenessState } from "@pair/protocol";
+import type {
+  PairMcpExtension,
+  PairMcpExtensionContext,
+} from "@ryansaxe/pair-mcp";
+import { NamespaceSchema } from "@ryansaxe/pair-protocol";
+import type { LivenessState } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import type { PairSessionStore } from "./session-store.ts";
 import { SessionPhaseSchema } from "./workflow.ts";

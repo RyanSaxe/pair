@@ -11,7 +11,7 @@ import type {
   Attachment,
   FeedbackState,
   InputDescriptor,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
 import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
 import {

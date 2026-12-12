@@ -4,7 +4,7 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
-import type { Anchor } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";

@@ -24,7 +24,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { Attachment } from "@pair/protocol/overlay-types";
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { attachmentUrl } from "../transport.ts";
 

@@ -9,7 +9,7 @@
  *   UI, charts, or diagrams) via captureMode (dock button / S) or Shift+Drag.
  */
 import { useEffect, useRef, useState } from "react";
-import type { Anchor } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
 import {
   buildRegionAnchor,

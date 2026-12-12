@@ -26,7 +26,7 @@ import {
 import type {
   DeliveryReceipt,
   DockActionConfig,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import { useDockDrag } from "../hooks/useDockDrag.ts";
 import {

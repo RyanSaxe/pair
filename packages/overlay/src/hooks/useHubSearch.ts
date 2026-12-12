@@ -3,7 +3,7 @@
  * discovered namespaces across filtered queries, and supports Pin curation.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SearchHit } from "@pair/protocol";
+import type { SearchHit } from "@ryansaxe/pair-protocol";
 import { collectNamespaces, parseSearchHitsPayload } from "../state/search.ts";
 
 export interface HubSearchState {

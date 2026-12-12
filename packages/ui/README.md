@@ -1,4 +1,4 @@
-# @pair/ui
+# @ryansaxe/pair-ui
 
 Opt-in React TSX component library and offline vendor bundle exposed to compiled
 pair artifacts and session pages as `"@/ui"`.
@@ -11,5 +11,5 @@ pair artifacts and session pages as `"@/ui"`.
 - **Rich renderers:** `CodeView`, `Formula`, `Chart`, `Diagram`, `Plot`.
 - **Bridge hooks:** `useArtifactData`, `useFeedbackState`, `useInputMeta`,
   `usePageTheme`, `annotateElement`.
-- **Vendor assets (`@pair/ui/vendor`):** reads pre-bundled offline ESM files
-  from `packages/ui/dist/vendor/` built by `npm run build`.
+- **Vendor assets (`@ryansaxe/pair-ui/vendor`):** reads pre-bundled offline ESM
+  files from `packages/ui/dist/vendor/` built by `npm run build`.

@@ -1,7 +1,7 @@
 /**
- * @pair/wake: Agent CLI wake adapters, registration hooks, and multi-agent messaging.
+ * @ryansaxe/pair-wake: Agent CLI wake adapters, registration hooks, and multi-agent messaging.
  */
-export const PACKAGE_NAME = "@pair/wake";
+export const PACKAGE_NAME = "@ryansaxe/pair-wake";
 
 export {
   AgentCliSchema,

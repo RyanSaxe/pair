@@ -5,14 +5,17 @@ import {
   deriveLiveness,
   resolveNamespace,
   resolveThemePalettes,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   LivenessState,
   NotificationCategory,
   NotificationItem,
-} from "@pair/protocol";
-import type { ArtifactMeta, OverlayConfig } from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol";
+import type {
+  ArtifactMeta,
+  OverlayConfig,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import type { ShikiHighlightService } from "./compiler/highlight.ts";
 import type { TsxCompiler } from "./compiler/tsx.ts";

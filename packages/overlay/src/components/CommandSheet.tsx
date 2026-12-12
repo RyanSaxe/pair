@@ -7,13 +7,13 @@
  */
 import type { KeyboardEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import type { NotificationItem } from "@pair/protocol";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
   Attachment,
   DeliveryReceipt,
   FeedbackState,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { useCommandSheetData } from "../hooks/useCommandSheetData.ts";
 import { useHubSearch, type HubSearchState } from "../hooks/useHubSearch.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";

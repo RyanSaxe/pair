@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { PairServerHandle } from "@pair/server";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
   AttachUrlToolShape,
   CreateArtifactToolShape,
@@ -277,7 +277,7 @@ function registerSkillResources(server: McpServer, skillsDir: string): void {
     {
       title: "pair UI Components Reference",
       description:
-        "Reference for opt-in @pair/ui components, theme tokens, and interactive artifact patterns.",
+        "Reference for opt-in @ryansaxe/pair-ui components, theme tokens, and interactive artifact patterns.",
       mimeType: "text/markdown",
     },
     (uri) => ({
@@ -321,7 +321,7 @@ export function createPairMcpServer(
   assertValidToolOptions(options);
   const server = new McpServer(
     {
-      name: options.name ?? "@pair/mcp",
+      name: options.name ?? "@ryansaxe/pair-mcp",
       version: options.version ?? "0.0.0-v1",
     },
     {

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { OverlayConfig } from "@pair/protocol/overlay-types";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 
 export const DEFAULT_OVERLAY_SCRIPT_URL = "/__pair/overlay/overlay.js";
 

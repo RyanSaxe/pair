@@ -8,7 +8,7 @@ import type {
   Attachment,
   DockActionConfig,
   SettingsSectionConfig,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   createDockActionRegistry,
   type DockActionRegistry,

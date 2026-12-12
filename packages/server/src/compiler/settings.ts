@@ -17,7 +17,7 @@ import {
   resolveUserTheme,
   type ResolvedUserTheme,
   type UserThemeConfig,
-} from "@pair/protocol/user-theme";
+} from "@ryansaxe/pair-protocol/user-theme";
 
 export const DEFAULT_PORT = 4757;
 const WILDCARD_HOSTS = new Set(["0.0.0.0", "::", "[::]", "*"]);

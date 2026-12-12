@@ -2,7 +2,7 @@
  * DOM targeting, interactive control pass-through detection, text-glyph hit
  * testing, and dynamic Comment/Capture mode cursor stylesheets.
  */
-import type { Anchor } from "@pair/protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { computeStableSelector } from "../anchors.ts";
 import { isIgnoredElement } from "../chromeIgnore.ts";
 

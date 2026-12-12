@@ -24,7 +24,7 @@ import type {
   Note,
   NoteOutcome,
   Thread,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { OUTCOME_DOT_CLASS, OUTCOME_LABEL } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";

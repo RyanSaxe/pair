@@ -8,11 +8,11 @@ send batched feedback or inline thread replies that wake the agent.
 
 ## Two ways to use pair
 
-- **Standalone artifacts and live app review (`pair-mcp`):** Connect `@pair/mcp`
-  to any MCP client. The agent publishes standalone HTML or TSX artifacts and
-  proxies live local servers with `attach_url`, while a floating Shadow DOM
-  overlay handles notes, threads, screenshots, and feedback delivery without
-  modifying host pages.
+- **Standalone artifacts and live app review (`pair-mcp`):** Connect
+  `@ryansaxe/pair-mcp` to any MCP client. The agent publishes standalone HTML or
+  TSX artifacts and proxies live local servers with `attach_url`, while a
+  floating Shadow DOM overlay handles notes, threads, screenshots, and feedback
+  delivery without modifying host pages.
 - **Structured rounds and sessions (`pair`):** Use `@ryansaxe/pair` when work
   benefits from multi-round sessions with an Agreed summary, a Work proposal
   queue, and validated Plan snapshots.
@@ -49,12 +49,12 @@ node packages/mcp/src/cli.ts
 
 | Package | Path | Job |
 | --- | --- | --- |
-| `@pair/protocol` | [packages/protocol](packages/protocol/README.md) | Shared domain schemas, plugin contracts, and theme tokens |
-| `@pair/wake` | [packages/wake](packages/wake/README.md) | Agent wake adapters, pluggable wake provider protocol, and terminal messaging |
-| `@pair/overlay` | [packages/overlay](packages/overlay/README.md) | Floating Shadow DOM dock, popovers, Bell inbox, Command Sheet, and drawing stage |
-| `@pair/ui` | [packages/ui](packages/ui/README.md) | Opt-in React TSX component kit (`@/ui`) for interactive artifacts and session pages |
-| `@pair/server` | [packages/server](packages/server/README.md) | Local HTTP/SSE hub, SQLite FTS5 search index, reverse proxy, and plugin host |
-| `@pair/mcp` | [packages/mcp](packages/mcp/README.md) | Standalone MCP stdio server (`pair-mcp`) and agent skill resources |
+| `@ryansaxe/pair-protocol` | [packages/protocol](packages/protocol/README.md) | Shared domain schemas, plugin contracts, and theme tokens |
+| `@ryansaxe/pair-wake` | [packages/wake](packages/wake/README.md) | Agent wake adapters, pluggable wake provider protocol, and terminal messaging |
+| `@ryansaxe/pair-overlay` | [packages/overlay](packages/overlay/README.md) | Floating Shadow DOM dock, popovers, Bell inbox, Command Sheet, and drawing stage |
+| `@ryansaxe/pair-ui` | [packages/ui](packages/ui/README.md) | Opt-in React TSX component kit (`@/ui`) for interactive artifacts and session pages |
+| `@ryansaxe/pair-server` | [packages/server](packages/server/README.md) | Local HTTP/SSE hub, SQLite FTS5 search index, reverse proxy, and plugin host |
+| `@ryansaxe/pair-mcp` | [packages/mcp](packages/mcp/README.md) | Standalone MCP stdio server (`pair-mcp`) and agent skill resources |
 | `@ryansaxe/pair` | [packages/pair](packages/pair/README.md) | Multi-round session plugin, Quiet Left Rail shell, Plan export, and `pair` CLI |
 
 ## Documentation

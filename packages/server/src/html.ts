@@ -2,8 +2,8 @@ import {
   THEME_TOKEN_KEYS,
   formatInlineStyleTag,
   resolveThemePalettes,
-} from "@pair/protocol";
-import type { ThemeConfig, ThemeTokens } from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
+import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
 import { escapeHtml, escapeJsonForScript } from "./http-utils.ts";
 import { injectOverlayBeforeBodyClose } from "./proxy.ts";
 

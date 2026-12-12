@@ -1,4 +1,4 @@
-# @pair/mcp
+# @ryansaxe/pair-mcp
 
 Standalone MCP stdio server (`pair-mcp`) and bundled agent skill resources for
 publishing interactive browser artifacts and proxying live local apps.

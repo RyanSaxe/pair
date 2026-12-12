@@ -4,13 +4,13 @@ import path from "node:path";
 import type {
   Attachment as ProtocolAttachment,
   FeedbackItem,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import type {
   Attachment as OverlayAttachment,
   DeliveryReceipt,
   Note as OverlayNote,
   ServerEvent,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";

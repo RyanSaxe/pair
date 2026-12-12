@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { NotificationItem, SearchHit } from "@pair/protocol";
-import type { FeedbackState, Thread } from "@pair/protocol/overlay-types";
+import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
+import type {
+  FeedbackState,
+  Thread,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { partitionReviewQueue } from "../src/actions.ts";
 import {
   computePlaceCoord,

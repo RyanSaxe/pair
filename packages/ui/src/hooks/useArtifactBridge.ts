@@ -9,8 +9,8 @@ import {
   detectDocumentTheme,
   subscribeDocumentTheme,
   type PageTheme,
-} from "@pair/protocol/page-theme";
-import type { InputDescriptor } from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/page-theme";
+import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 
 export { detectDocumentTheme };
 

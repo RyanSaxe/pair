@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,7 +7,7 @@ import {
   resolveConfigDir,
   resolveHubPort,
   resolveStateDir,
-} from "@pair/server";
+} from "@ryansaxe/pair-server";
 import {
   AgentCliSchema,
   AgentIdentitySchema,
@@ -18,8 +18,8 @@ import {
   registerAgent,
   sendMessageToAgent,
   spawnAgent,
-} from "@pair/wake";
-import type { AgentIdentity } from "@pair/wake";
+} from "@ryansaxe/pair-wake";
+import type { AgentIdentity } from "@ryansaxe/pair-wake";
 import {
   checkMissingPairPlugin,
   formatCheckSummary,
@@ -185,7 +185,16 @@ const COMMAND_ALLOWED_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   serve: new Set(["port", "host", "state-dir", "config-dir", "help"]),
   guide: new Set(["help"]),
   check: new Set(["help"]),
-  register: new Set(["name", "cli", "id", "dir", "branch", "pid", "help"]),
+  register: new Set([
+    "name",
+    "cli",
+    "id",
+    "dir",
+    "branch",
+    "pid",
+    "hook",
+    "help",
+  ]),
   agents: new Set(["json", "help"]),
   message: new Set(["to", "text", "ack", "from", "help"]),
   spawn: new Set(["name", "prompt", "dir", "help"]),
@@ -414,30 +423,82 @@ function resolveRegisterIdentity(options: {
   });
 }
 
+async function readHookStdin(io: ResolvedCliIo): Promise<string> {
+  if (io.stdinText !== undefined) return io.stdinText;
+  if (process.stdin.isTTY) return "";
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function parseHookPayload(raw: string): { id?: string; cwd?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    if (typeof parsed !== "object" || parsed === null) return {};
+    const idCandidates = [
+      Reflect.get(parsed, "session_id"),
+      Reflect.get(parsed, "sessionId"),
+      Reflect.get(parsed, "conversation_id"),
+      Reflect.get(parsed, "conversationId"),
+    ];
+    const id = idCandidates.find(
+      (v): v is string => typeof v === "string" && v.trim().length > 0,
+    );
+    const rawCwd: unknown = Reflect.get(parsed, "cwd");
+    const cwd =
+      typeof rawCwd === "string" && rawCwd.trim().length > 0
+        ? rawCwd
+        : undefined;
+    return { ...(id ? { id } : {}), ...(cwd ? { cwd } : {}) };
+  } catch {
+    return {};
+  }
+}
+
 async function runRegisterCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
-  const explicitPid = parseOptionalPidFlag(args.flags.get("pid"));
-  const dirFlag = args.flags.get("dir");
-  const directory = dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd;
-  const identity = resolveRegisterIdentity({
-    args,
-    io,
-    directory,
-    explicitPid,
-  });
-  const entry = await registerAgent({
-    identity,
-    name: args.flags.get("name"),
-    directory,
-    branch: args.flags.get("branch"),
-    ...(explicitPid === undefined ? {} : { pid: explicitPid }),
-    env: io.env,
-    isPidAlive: io.isPidAlive,
-  });
-  io.out(`registered: ${entry.name} (${entry.id})`);
-  return 0;
+  const isHook = args.booleans.has("hook");
+  try {
+    const hookInput = isHook ? parseHookPayload(await readHookStdin(io)) : {};
+    const explicitPid = parseOptionalPidFlag(args.flags.get("pid"));
+    const dirFlag = args.flags.get("dir") ?? hookInput.cwd;
+    const directory = dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd;
+    const mergedArgs =
+      hookInput.id && !args.flags.has("id")
+        ? {
+            ...args,
+            flags: new Map([...args.flags, ["id", hookInput.id]]),
+          }
+        : args;
+    const identity = resolveRegisterIdentity({
+      args: mergedArgs,
+      io,
+      directory,
+      explicitPid,
+    });
+    const entry = await registerAgent({
+      identity,
+      name: args.flags.get("name"),
+      directory,
+      branch: args.flags.get("branch"),
+      ...(explicitPid === undefined ? {} : { pid: explicitPid }),
+      env: io.env,
+      isPidAlive: io.isPidAlive,
+    });
+    if (!isHook) {
+      io.out(`registered: ${entry.name} (${entry.id})`);
+    }
+    return 0;
+  } catch (error) {
+    if (isHook) return 0;
+    throw error;
+  }
 }
 
 async function runAgentsCommand(
@@ -619,10 +680,20 @@ export async function runPairCli(
   }
 }
 
+function resolveRealPath(filePath: string): string {
+  try {
+    return realpathSync(filePath);
+  } catch {
+    return path.resolve(filePath);
+  }
+}
+
 function isDirectExecution(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
-  return path.resolve(entry) === path.resolve(fileURLToPath(import.meta.url));
+  return (
+    resolveRealPath(entry) === resolveRealPath(fileURLToPath(import.meta.url))
+  );
 }
 
 if (isDirectExecution()) {

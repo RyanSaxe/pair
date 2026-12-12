@@ -3,7 +3,7 @@ import type {
   FeedbackItem,
   Thread,
   ThreadMessage,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 
 export interface CliOutputSink {
   readonly out: (line: string) => void;

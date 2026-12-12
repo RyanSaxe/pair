@@ -7,13 +7,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { NotificationItemSchema, deriveLiveness } from "@pair/protocol";
+import {
+  NotificationItemSchema,
+  deriveLiveness,
+} from "@ryansaxe/pair-protocol";
 import type {
   LivenessState,
   NotificationItem,
   SearchDocument,
-} from "@pair/protocol";
-import type { PairIndexDb, PairStore } from "@pair/server";
+} from "@ryansaxe/pair-protocol";
+import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
 import { PlanBundleSchema } from "./workflow.ts";
 import type { PlanBundle, SessionPhase } from "./workflow.ts";
 import {

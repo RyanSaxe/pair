@@ -1,4 +1,4 @@
-# @pair/overlay
+# @ryansaxe/pair-overlay
 
 Floating Shadow DOM annotation overlay for pair 1.0 artifacts, proxied local
 apps, and session pages.

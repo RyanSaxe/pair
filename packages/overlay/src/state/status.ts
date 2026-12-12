@@ -12,7 +12,7 @@ import type {
   Submission,
   Thread,
   ThreadMessage,
-} from "@pair/protocol/overlay-types";
+} from "@ryansaxe/pair-protocol/overlay-types";
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { WakeRetryRequest } from "../transport.ts";

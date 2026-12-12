@@ -4,7 +4,7 @@ import {
   NamespaceSchema,
   NotificationCategorySchema,
   OriginRelativeHrefSchema,
-} from "@pair/protocol";
+} from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { SessionPhaseSchema } from "./workflow.ts";
 

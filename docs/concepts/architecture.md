@@ -17,18 +17,18 @@ Work proposals, Plan snapshots, and the Quiet Left Rail shell.
        ┌─────────────────────┼─────────────────────┐
        ▼                     ▼                     ▼
 ┌──────────────┐     ┌──────────────┐     ┌──────────────┐
-│  @pair/mcp   │────▶│ @pair/server │◀────│ @pair/overlay│
+│  @ryansaxe/pair-mcp   │────▶│ @ryansaxe/pair-server │◀────│ @ryansaxe/pair-overlay│
 │  (pair-mcp)  │     │ (HTTP/SSE/DB)│     │ (Shadow DOM) │
 └──────────────┘     └──┬────┬────┬─┘     └──────┬───────┘
                         │    │    │              │
                         ▼    │    ▼              │
                  ┌──────────┐│┌──────────┐       │
-                 │ @pair/ui │││@pair/wake│       │
+                 │ @ryansaxe/pair-ui │││@ryansaxe/pair-wake│       │
                  │ (@/ui)   │││(adapters)│       │
                  └────┬─────┘│└────┬─────┘       │
                       ▼      ▼     ▼             ▼
                  ┌──────────────────────────────────┐
-                 │          @pair/protocol          │
+                 │          @ryansaxe/pair-protocol          │
                  │  schemas · contracts · themes    │
                  └──────────────────────────────────┘
 ```
@@ -39,7 +39,8 @@ terminal managers.
 
 ## Hub, storage, and search
 
-`@pair/server` runs one local HTTP and SSE server (default `127.0.0.1:4747`):
+`@ryansaxe/pair-server` runs one local HTTP and SSE server (default
+`127.0.0.1:4747`):
 
 - **Durable files on disk:** Artifacts, revision sources, `data.json` snapshots,
   uploads, feedback batches, threads, live status sidecars, and plugin state
@@ -55,13 +56,13 @@ terminal managers.
   files in `packages/ui/dist/vendor/`.
 - **Loopback reverse proxy:** `attach_url` proxies a local server on
   `127.0.0.1`, `localhost`, or `::1` under `/a/<id>` and injects the
-  `@pair/overlay` boot script into HTML responses without modifying the upstream
-  application's source files.
+  `@ryansaxe/pair-overlay` boot script into HTML responses without modifying the
+  upstream application's source files.
 
 ## Floating overlay
 
-`@pair/overlay` builds into a standalone Preact bundle mounted inside a closed
-Shadow DOM root (`#__pair_overlay_host__`):
+`@ryansaxe/pair-overlay` builds into a standalone Preact bundle mounted inside a
+closed Shadow DOM root (`#__pair_overlay_host__`):
 
 - **Overlay-only UI:** Every dock button, badge, popover, Bell inbox, Command
   Sheet search modal, live status drawer, and drawing canvas renders inside the
@@ -91,24 +92,24 @@ Live agent progress uses two lean layers with no external process wrapper:
 
 ## Pluggable wake delivery
 
-`@pair/wake` registers running agent sessions, sends messages between agents,
-spawns new agent CLIs, and delivers hub wake messages over Unix sockets or CLI
-adapters. Users who manage agent sessions through an external multiplexer or
-orchestrator can configure `wake.provider` in `$PAIR_CONFIG_DIR/config.json` as
-an argv command array. `@pair/wake` invokes that command with protocol v1 JSON
-on stdin and reads JSON on stdout across `list`, `register`, `message`, `spawn`,
-and `wake`, falling back to built-in adapters when the provider exits `64` or
-returns `{"unsupported": true}`. `PAIR_WAKE=off` suppresses all wake delivery
-before any provider runs.
+`@ryansaxe/pair-wake` registers running agent sessions, sends messages between
+agents, spawns new agent CLIs, and delivers hub wake messages over Unix sockets
+or CLI adapters. Users who manage agent sessions through an external multiplexer
+or orchestrator can configure `wake.provider` in `$PAIR_CONFIG_DIR/config.json`
+as an argv command array. `@ryansaxe/pair-wake` invokes that command with
+protocol v1 JSON on stdin and reads JSON on stdout across `list`, `register`,
+`message`, `spawn`, and `wake`, falling back to built-in adapters when the
+provider exits `64` or returns `{"unsupported": true}`. `PAIR_WAKE=off`
+suppresses all wake delivery before any provider runs.
 
 ## Plugin extension points
 
-`@ryansaxe/pair` mounts into `@pair/server`, `@pair/overlay`, and `@pair/mcp`
-solely through public extension points:
+`@ryansaxe/pair` mounts into `@ryansaxe/pair-server`, `@ryansaxe/pair-overlay`,
+and `@ryansaxe/pair-mcp` solely through public extension points:
 
 - `PairPlugin` registers HTTP routes (`/s/:id/...`, `/api/pair/...`), a
   `NotificationProvider`, and a `SearchAdapter`.
 - `dockActions` and `suppressStatusPill` let host shells add a sidebar toggle or
   suppress the status pill on dedicated status views like `/work`.
 - `PairMcpExtension` registers optional session tools (`get_plan`,
-  `list_pair_sessions`) on top of `@pair/mcp`.
+  `list_pair_sessions`) on top of `@ryansaxe/pair-mcp`.
