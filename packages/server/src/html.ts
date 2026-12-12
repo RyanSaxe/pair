@@ -18,7 +18,7 @@ body {
   display: grid;
   place-items: center;
   padding: 2rem 1.25rem;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   background: var(--page);
   color: var(--fg-2);
   font-size: 0.95rem;

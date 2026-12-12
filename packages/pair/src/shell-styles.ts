@@ -19,7 +19,7 @@ const DERIVED_LIGHT_VARS = `
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --shadow-pop: 0 12px 32px rgba(20, 22, 34, 0.14), 0 0 0 1px var(--line);
   --shadow-ink: 0 6px 20px rgba(20, 22, 34, 0.14), 0 0 0 1px var(--line);
-  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --pk-bg: var(--page);

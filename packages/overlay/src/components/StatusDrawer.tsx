@@ -1,16 +1,16 @@
 /**
  * Option C per-agent status drawer anchored to the floating status pill:
- * - Multiple agents: one quiet 44px row per agent (state dot, 600 13px label,
- *   ellipsis current step, tabular elapsed minutes); clicking a row expands
- *   its last 5 steps (28px rows, done check in --ok, current pulsing dot),
- *   with strictly one row expanded at a time.
- * - Single agent (or status-only): opens directly to its steps with no
- *   redundant row header.
+ * - Multiple agents: one crisp single-line row per agent (state dot/check,
+ *   semibold label, inline truncated current step, monospace elapsed time,
+ *   rotating chevron); clicking a row opens its connected vertical timeline
+ *   rail (last 5 steps with mono HH:MM timestamps), one row open at a time.
+ * - Single agent (or status-only): opens directly to its connected vertical
+ *   timeline with no redundant accordion row.
  * - Offline state: quiet message and a Copy handoff button footer.
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronDown, Copy } from "lucide-react";
 import type { LiveRunStep } from "@pair/protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
@@ -35,22 +35,37 @@ function resolveStepVisualState(
   return isLast ? "running" : "done";
 }
 
-function StepStateIndicator(props: {
-  state: "running" | "done" | "error";
+function formatStepClock(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+}
+
+function AgentStateMark(props: {
+  state: CalmRunSummary["state"];
 }): ReactElement {
   if (props.state === "done") {
     return (
-      <span className="st-step-ic is-done" aria-hidden="true">
-        <Check size={12} />
+      <span className="st-dr-mark st-dr-check" aria-hidden="true">
+        <Check size={12} strokeWidth={2.6} />
       </span>
     );
   }
-  const cls =
-    props.state === "error" ? "st-step-dot is-error" : "st-step-dot is-running";
-  return <span className={cls} aria-hidden="true" />;
+  const dotCls =
+    props.state === "error"
+      ? "st-drawer-dot is-error"
+      : "st-drawer-dot is-running";
+  return (
+    <span className="st-dr-mark" aria-hidden="true">
+      <span className={dotCls} />
+    </span>
+  );
 }
 
-function DrawerStepsList(props: {
+function DrawerTimeline(props: {
   run: CalmRunSummary;
   direct?: boolean;
 }): ReactElement {
@@ -59,24 +74,28 @@ function DrawerStepsList(props: {
     run.recentSteps.length > 0
       ? run.recentSteps
       : [{ text: run.currentStep, at: run.updatedAt, status: run.state }];
-  const cls = direct ? "st-drawer-steps is-direct" : "st-drawer-steps";
+  const cls = direct ? "st-tl is-direct" : "st-tl";
   return (
-    <ul className={cls}>
+    <ol className={cls}>
       {steps.map((step, idx) => {
         const isLast = idx === steps.length - 1;
         const stepState = resolveStepVisualState(step, isLast, run.state);
+        let roleState: string = "past";
+        if (isLast) {
+          roleState = stepState === "done" ? "end" : stepState;
+        }
         return (
           <li
             key={`${run.runId}:${step.at}:${step.text}`}
-            className="st-drawer-step"
-            data-state={stepState}
+            className="st-tl-item"
+            data-state={roleState}
           >
-            <StepStateIndicator state={stepState} />
-            <span className="st-step-text">{step.text}</span>
+            <time className="st-tl-time">{formatStepClock(step.at)}</time>
+            <span className="st-tl-text">{step.text}</span>
           </li>
         );
       })}
-    </ul>
+    </ol>
   );
 }
 
@@ -87,7 +106,7 @@ function DrawerAgentRow(props: {
 }): ReactElement {
   const { run, expanded } = props;
   return (
-    <div className="st-drawer-agent-group">
+    <section className="st-drawer-agent-group" data-state={run.state}>
       <button
         type="button"
         className="st-drawer-agent"
@@ -95,15 +114,16 @@ function DrawerAgentRow(props: {
         aria-expanded={expanded}
         onClick={props.onToggle}
       >
-        <span className="st-drawer-dot" aria-hidden="true" />
-        <span className="st-drawer-agent-main">
-          <span className="st-drawer-agent-label">{run.label}</span>
-          <span className="st-drawer-agent-step">{run.currentStep}</span>
-        </span>
+        <AgentStateMark state={run.state} />
+        <span className="st-drawer-agent-label">{run.label}</span>
+        <span className="st-drawer-agent-step">{run.currentStep}</span>
         <span className="st-drawer-agent-time">{run.elapsed.text}</span>
+        <span className="st-dr-chev" aria-hidden="true">
+          <ChevronDown size={14} />
+        </span>
       </button>
-      {expanded && <DrawerStepsList run={run} />}
-    </div>
+      {expanded && <DrawerTimeline run={run} />}
+    </section>
   );
 }
 
@@ -180,7 +200,15 @@ function DrawerBody(props: {
   }
   const single = props.runs[0];
   if (single) {
-    return <DrawerStepsList run={single} direct />;
+    return (
+      <div className="st-drawer-solo">
+        <header className="st-drawer-solo-hd">
+          <span className="st-drawer-agent-label">{single.label}</span>
+          <span className="st-drawer-agent-time">{single.elapsed.text}</span>
+        </header>
+        <DrawerTimeline run={single} direct />
+      </div>
+    );
   }
   return (
     <div className="st-drawer-empty">

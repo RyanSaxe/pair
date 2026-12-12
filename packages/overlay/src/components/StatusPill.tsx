@@ -7,7 +7,7 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Copy, X } from "lucide-react";
+import { Check, ChevronDown, Copy, X } from "lucide-react";
 import type { DeliveryReceipt } from "@pair/protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
@@ -281,6 +281,9 @@ function StatusPillBody(props: {
       >
         <span className="st-dot" aria-hidden="true" />
         <StatusPillText pill={pill} />
+        <span className="st-chev" aria-hidden="true">
+          <ChevronDown size={13} />
+        </span>
       </button>
     );
   }

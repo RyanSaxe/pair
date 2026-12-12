@@ -65,8 +65,7 @@
   --pk-diff-del-sign: light-dark(#cf222e, #f38ba8);
 
   --pk-font-sans:
-    ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui,
-    sans-serif;
+    -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --pk-font-mono:
     ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --pk-radius: 12px;
