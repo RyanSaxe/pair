@@ -869,7 +869,11 @@
     font-size: 16px;
     line-height: 22px;
   }
-  .enter,
+  .enter {
+    width: auto;
+    height: 32px;
+    padding: 0 12px;
+  }
   .strip .icon-btn {
     width: 36px;
     height: 36px;
