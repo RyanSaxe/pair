@@ -22,6 +22,8 @@ export {
   ReplyThreadToolShape,
   SearchAllToolInputSchema,
   SearchAllToolShape,
+  SetStatusToolInputSchema,
+  SetStatusToolShape,
   UpdateArtifactToolInputSchema,
   UpdateArtifactToolShape,
   createToolHandlers,
@@ -55,11 +57,14 @@ export type {
   ResolvedFeedbackItem,
   SearchAllResult,
   SearchAllToolInput,
+  SetStatusResult,
+  SetStatusToolInput,
   UpdateArtifactResult,
   UpdateArtifactToolInput,
 } from "./tools.ts";
 
 export {
+  PAIR_MCP_INSTRUCTIONS,
   SKILL_COMPONENTS_URI,
   SKILL_MAIN_URI,
   createPairMcpServer,

@@ -12,6 +12,7 @@ import type {
   Thread,
   ThreadMessage,
 } from "@pair/protocol";
+import type { LiveRun, StatusLine } from "@pair/protocol/overlay-types";
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
 
@@ -120,6 +121,17 @@ export const SearchAllToolShape = {
 };
 export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
 export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
+
+export const SetStatusToolShape = {
+  targetId: z.string().min(1),
+  text: z.string().nullable().optional(),
+  runId: z.string().min(1).optional(),
+  label: z.string().min(1).optional(),
+  state: z.enum(["running", "done", "error"]).optional(),
+  threadId: z.string().min(1).optional(),
+};
+export const SetStatusToolInputSchema = z.object(SetStatusToolShape);
+export type SetStatusToolInput = z.input<typeof SetStatusToolInputSchema>;
 
 export interface CreateToolHandlersOptions {
   readonly hub: PairServerHandle;
@@ -274,6 +286,13 @@ export interface SearchAllResult {
   readonly hits: readonly SearchHit[];
 }
 
+export interface SetStatusResult {
+  readonly ok: true;
+  readonly targetId: string;
+  readonly status?: StatusLine;
+  readonly runs: Record<string, LiveRun>;
+}
+
 export interface PairToolHandlers {
   readonly create_artifact: (
     rawInput: CreateArtifactToolInput,
@@ -305,5 +324,8 @@ export interface PairToolHandlers {
   readonly search_all: (
     rawInput?: SearchAllToolInput,
   ) => Promise<SearchAllResult>;
+  readonly set_status: (
+    rawInput: SetStatusToolInput,
+  ) => Promise<SetStatusResult>;
   readonly releaseLeases: () => void;
 }

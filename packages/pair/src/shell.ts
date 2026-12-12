@@ -529,11 +529,12 @@ function renderPageView(options: {
 function buildOverlayConfig(options: {
   readonly session: PairSession;
   readonly round: PairRound;
+  readonly view: ShellView;
   readonly liveness: LivenessState;
   readonly handoff: string;
   readonly overlayThemeCss?: string;
 }): OverlayConfig {
-  const { session, round, liveness, handoff, overlayThemeCss } = options;
+  const { session, round, view, liveness, handoff, overlayThemeCss } = options;
   return {
     artifactId: session.id,
     title: session.title,
@@ -543,6 +544,7 @@ function buildOverlayConfig(options: {
     hasPrevious: round.number > 1,
     hideRevisionFooter: true,
     readOnlyNotes: round.number !== session.round,
+    suppressStatusPill: view.kind === "work",
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {
@@ -828,6 +830,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const overlayConfig = buildOverlayConfig({
     session,
     round,
+    view,
     liveness,
     handoff,
     overlayThemeCss: options.overlayThemeCss,

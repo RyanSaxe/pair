@@ -277,10 +277,10 @@ const PROPOSAL_MENU_OPTIONS = [
   },
   {
     action: "agent",
-    title: "Hand off to a new agent",
-    description: "Copies a prompt for a fresh agent.",
-    planTitle: "Hand off the plan to a new agent",
-    planDescription: "Copies a planning prompt for a fresh agent.",
+    title: "Start a new agent",
+    description: "A fresh agent builds it on its own.",
+    planTitle: "Plan with a new agent",
+    planDescription: "A fresh agent writes the plan on its own.",
   },
 ] as const;
 
@@ -290,7 +290,7 @@ const PROPOSAL_PRIMARY_LABELS: Record<
 > = {
   here: ["Start here", "Plan here"],
   sub: ["Start sub-session", "Plan in sub-session"],
-  agent: ["Copy handoff", "Copy plan handoff"],
+  agent: ["Start new agent", "Plan with new agent"],
 };
 
 function resolvePrimaryProposalAction(
@@ -318,9 +318,7 @@ function resolveRunningProposalSubtitle(
     return trimmed ? `In a sub-session. ${trimmed}` : "In a sub-session.";
   }
   if (state === "agent") {
-    return trimmed
-      ? `Handoff copied. Paste it into a new agent. ${trimmed}`
-      : "Handoff copied. Paste it into a new agent.";
+    return trimmed ? `In a new agent. ${trimmed}` : "In a new agent.";
   }
   return subtitle;
 }

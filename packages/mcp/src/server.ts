@@ -14,6 +14,7 @@ import {
   ReplyFeedbackToolShape,
   ReplyThreadToolShape,
   SearchAllToolShape,
+  SetStatusToolShape,
   UpdateArtifactToolShape,
   assertValidToolOptions,
   createToolHandlers,
@@ -23,6 +24,12 @@ import type { PairToolHandlers } from "./tools.ts";
 export const SKILL_MAIN_URI = "pair://skills/pair-mcp/SKILL.md";
 export const SKILL_COMPONENTS_URI =
   "pair://skills/pair-mcp/references/components.md";
+
+export const PAIR_MCP_INSTRUCTIONS = [
+  "Use pair MCP tools to create and iterate on interactive browser artifacts and live local app previews.",
+  "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact, and close batches with reply_feedback.",
+  "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits). Pass runId to track parallel workers.",
+].join(" ");
 
 export interface PairMcpExtensionContext {
   readonly mcpServer: McpServer;
@@ -39,6 +46,7 @@ export interface CreatePairMcpServerOptions {
   readonly hub: PairServerHandle;
   readonly name?: string;
   readonly version?: string;
+  readonly instructions?: string;
   readonly baseUrl?: string;
   readonly phoneBaseUrl?: string;
   readonly extensions?: readonly PairMcpExtension[];
@@ -180,6 +188,17 @@ function registerFeedbackAndThreadTools(
     },
     (args) => runJsonTool(() => handlers.reply_thread(args)),
   );
+
+  server.registerTool(
+    "set_status",
+    {
+      title: "Set Live Status",
+      description:
+        "Post or clear a live progress status update for a target while working on multi-step edits or feedback. Pass runId to track parallel runs.",
+      inputSchema: SetStatusToolShape,
+    },
+    (args) => runJsonTool(() => handlers.set_status(args)),
+  );
 }
 
 function registerDiscoveryTools(
@@ -286,10 +305,15 @@ export function createPairMcpServer(
   options: CreatePairMcpServerOptions,
 ): McpServer {
   assertValidToolOptions(options);
-  const server = new McpServer({
-    name: options.name ?? "@pair/mcp",
-    version: options.version ?? "0.0.0-v1",
-  });
+  const server = new McpServer(
+    {
+      name: options.name ?? "@pair/mcp",
+      version: options.version ?? "0.0.0-v1",
+    },
+    {
+      instructions: options.instructions ?? PAIR_MCP_INSTRUCTIONS,
+    },
+  );
   const handlers = createToolHandlers({
     hub: options.hub,
     baseUrl: options.baseUrl,

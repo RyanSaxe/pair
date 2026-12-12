@@ -13,7 +13,11 @@ import type {
   FeedbackBatch,
   LivenessState,
 } from "@pair/protocol";
-import { checkUpstreamReachable, isLoopbackUrl } from "@pair/server";
+import {
+  checkUpstreamReachable,
+  isLoopbackUrl,
+  updateTargetStatus,
+} from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
 import { detectCurrentAgent } from "@pair/wake";
 import type { z } from "zod";
@@ -27,6 +31,7 @@ import {
   ReplyFeedbackToolInputSchema,
   ReplyThreadToolInputSchema,
   SearchAllToolInputSchema,
+  SetStatusToolInputSchema,
   UpdateArtifactToolInputSchema,
 } from "./tool-schemas.ts";
 import type {
@@ -60,6 +65,8 @@ export {
   ReplyThreadToolShape,
   SearchAllToolInputSchema,
   SearchAllToolShape,
+  SetStatusToolInputSchema,
+  SetStatusToolShape,
   UpdateArtifactToolInputSchema,
   UpdateArtifactToolShape,
 } from "./tool-schemas.ts";
@@ -92,6 +99,8 @@ export type {
   ResolvedFeedbackItem,
   SearchAllResult,
   SearchAllToolInput,
+  SetStatusResult,
+  SetStatusToolInput,
   UpdateArtifactResult,
   UpdateArtifactToolInput,
 } from "./tool-schemas.ts";
@@ -510,6 +519,11 @@ function buildUpdateArtifactHandler(
       revision: latest,
       liveness,
     });
+    updateTargetStatus(hub, updated.id, {
+      text: "Updated artifact",
+      state: "done",
+      runId: "main",
+    });
     const urls = buildArtifactUrls(options, updated.id);
     const baseUrl = resolveBaseUrl(options);
     return {
@@ -596,11 +610,23 @@ function buildReadFeedbackHandler(
     );
     const attachments = [...deduped.values()];
     const imageBlocks = buildImageContentBlocks(attachments);
+    if (pendingCount > 0) {
+      updateTargetStatus(hub, input.targetId, {
+        text: "Read feedback",
+        state: "running",
+        runId: "main",
+      });
+    }
+    const next =
+      pendingCount > 0
+        ? "Next: if work is multi-step, call set_status with a brief phase update. Publish revisions with update_artifact (if needed), then close with reply_feedback."
+        : undefined;
     const textPayload = {
       targetId: input.targetId,
       pendingCount,
       batches: resolvedBatches,
       attachments,
+      ...(next ? { next } : {}),
     };
     const content: McpContentBlock[] = [
       { type: "text", text: JSON.stringify(textPayload, null, 2) },
@@ -648,6 +674,11 @@ function buildReplyFeedbackHandler(
     hub.sse.broadcast("feedback:created", {
       targetId: input.targetId,
       feedback: updated,
+    });
+    updateTargetStatus(hub, input.targetId, {
+      text: "Replied to feedback",
+      state: "done",
+      runId: "main",
     });
     saveAgentReplyNotification({
       hub,
@@ -721,12 +752,25 @@ function buildReplyThreadHandler(
       thread: updated,
     });
     if (input.text || input.html || input.tsx) {
+      updateTargetStatus(hub, input.targetId, {
+        text: "Replied to thread",
+        state: "done",
+        runId: "main",
+        threadId: input.threadId,
+      });
       saveAgentReplyNotification({
         hub,
         targetId: input.targetId,
         title: "Agent replied",
         summary: input.text ?? "Agent responded on thread",
         fragment: updated.id,
+      });
+    } else if (input.ack) {
+      updateTargetStatus(hub, input.targetId, {
+        text: "Replying to thread",
+        state: "running",
+        runId: "main",
+        threadId: input.threadId,
       });
     }
     return { targetId: input.targetId, thread: updated, message };
@@ -846,6 +890,30 @@ function buildSearchAllHandler(
   };
 }
 
+function buildSetStatusHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["set_status"] {
+  const { hub } = options;
+  return (rawInput) => {
+    leases.refreshAll();
+    const input = SetStatusToolInputSchema.parse(rawInput);
+    const result = updateTargetStatus(hub, input.targetId, {
+      text: input.text,
+      runId: input.runId,
+      label: input.label,
+      state: input.state,
+      threadId: input.threadId,
+    });
+    return Promise.resolve({
+      ok: true,
+      targetId: input.targetId,
+      ...(result.status ? { status: result.status } : {}),
+      runs: result.runs,
+    });
+  };
+}
+
 export function assertValidToolOptions(
   options: CreateToolHandlersOptions,
 ): void {
@@ -877,6 +945,7 @@ export function createToolHandlers(
     list_artifacts: buildListArtifactsHandler(options),
     list_collections: buildListCollectionsHandler(options),
     search_all: buildSearchAllHandler(options),
+    set_status: buildSetStatusHandler(options, leases),
     releaseLeases: () => leases.releaseAll(),
   };
 }

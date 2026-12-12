@@ -33,6 +33,7 @@ import type {
   DeliveryReceipt,
   DockActionConfig,
 } from "@pair/protocol/overlay-types";
+import { formatSendBadgeCount } from "../actions.ts";
 import { useDockDrag } from "../hooks/useDockDrag.ts";
 import {
   computePlaceCoord,
@@ -40,13 +41,13 @@ import {
   dockSide,
   estimateDockSize,
   useDockRailY,
-  useSafeInsets,
   useSyncDockTranslate,
   type DockCoord,
   type DockPlace,
   type SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import { useElementSize } from "../hooks/useElementSize.ts";
+import { useSafeRect } from "../hooks/useSafeRect.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCompactViewport } from "../viewport.ts";
@@ -81,6 +82,7 @@ export interface DockProps {
   statusPill: StatusPillModel | null;
   dockActions?: readonly DockActionConfig[];
   readOnlyNotes?: boolean;
+  safe?: SafeInsets;
   onPlaceChange: (place: DockPlace) => void;
   onToggleFold: () => void;
   onGuardPageClick?: (ms: number) => void;
@@ -153,6 +155,10 @@ function statusPillAlign(place: DockPlace): "start" | "center" | "end" {
   if (place.endsWith("r")) return "end";
   if (place.endsWith("l")) return "start";
   return "center";
+}
+
+function statusPillOpenDirection(place: DockPlace): "above" | "below" {
+  return dockSide(place) === "bottom" ? "above" : "below";
 }
 
 function statusPillStyle(input: PillLayoutInput): CSSProperties {
@@ -556,7 +562,7 @@ function DockGripButton(props: {
       <span className="ic">
         <FoldChevron folded={props.folded} place={props.place} />
       </span>
-      <span className="gc">{props.reviewCount}</span>
+      <span className="gc">{formatSendBadgeCount(props.reviewCount)}</span>
     </button>
   );
 }
@@ -567,6 +573,7 @@ function DockSendButton(props: {
   onOpenSend: () => void;
 }): ReactElement {
   const readonly = props.readOnlyNotes === true;
+  const badge = formatSendBadgeCount(props.reviewCount);
   return (
     <button
       type="button"
@@ -581,9 +588,7 @@ function DockSendButton(props: {
         <ArrowUp size={16} />
       </span>
       <span className="lb">Send</span>
-      {props.reviewCount > 0 && !readonly && (
-        <span className="send-cnt">{props.reviewCount}</span>
-      )}
+      {badge && !readonly && <span className="send-cnt">{badge}</span>}
     </button>
   );
 }
@@ -822,7 +827,8 @@ function useOverflowMenuState(contextKey: string): {
 export function Dock(props: DockProps): ReactElement {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const safe = useSafeInsets();
+  const measuredSafe = useSafeRect(props.safe === undefined);
+  const safe = props.safe ?? measuredSafe;
   const compact = isCompactViewport();
   const isNarrow = useNarrowViewport();
   const [railY, setRailY] = useDockRailY(props.place);
@@ -914,6 +920,7 @@ export function Dock(props: DockProps): ReactElement {
           pill={pill}
           style={pillPos}
           align={statusPillAlign(effectivePlace)}
+          openDirection={statusPillOpenDirection(effectivePlace)}
           onStatusAction={props.onStatusAction}
           onDismissWake={props.onDismissWake}
           onRetryWake={props.onRetryWake}

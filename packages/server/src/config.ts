@@ -8,9 +8,17 @@ import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 export const DEFAULT_HUB_PORT = 4747;
 export const DEFAULT_HUB_HOST = "127.0.0.1";
 
+export const WakeProviderCommandSchema = z.array(z.string().min(1)).min(1);
+
+export const WakeConfigSchema = z.object({
+  provider: WakeProviderCommandSchema.optional(),
+});
+export type WakeConfig = z.infer<typeof WakeConfigSchema>;
+
 export const ServerConfigSchema = z.object({
   theme: ThemeConfigSchema.default({}),
   host: z.string().min(1).optional(),
+  wake: WakeConfigSchema.optional(),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
@@ -23,9 +31,14 @@ export const ThemePatchSchema = z.object({
   cssFile: ThemeConfigSchema.shape.cssFile,
 });
 
+export const WakePatchSchema = z.object({
+  provider: WakeProviderCommandSchema.nullable().optional(),
+});
+
 export const ServerConfigPatchSchema = z.object({
   theme: ThemePatchSchema.optional(),
   host: z.string().min(1).nullable().optional(),
+  wake: WakePatchSchema.nullable().optional(),
 });
 
 export type ServerConfigPatch = z.infer<typeof ServerConfigPatchSchema>;
@@ -96,6 +109,21 @@ function mergeTheme(
   });
 }
 
+function mergeWakeConfig(
+  current: WakeConfig | undefined,
+  patch: z.infer<typeof WakePatchSchema> | null | undefined,
+): WakeConfig | undefined {
+  if (patch === undefined) return current;
+  if (patch === null) return undefined;
+  let nextProvider = current?.provider;
+  if (patch.provider === null) {
+    nextProvider = undefined;
+  } else if (patch.provider !== undefined) {
+    nextProvider = patch.provider;
+  }
+  return nextProvider ? { provider: nextProvider } : undefined;
+}
+
 export function saveConfig(
   patch: ServerConfigPatch,
   configDir?: string,
@@ -111,9 +139,11 @@ export function saveConfig(
   } else if (parsedPatch.host !== undefined) {
     nextHost = parsedPatch.host;
   }
+  const nextWake = mergeWakeConfig(current.wake, parsedPatch.wake);
   const nextConfig = ServerConfigSchema.parse({
     theme: nextTheme,
     ...(nextHost ? { host: nextHost } : {}),
+    ...(nextWake ? { wake: nextWake } : {}),
   });
   writeJsonAtomic(configFilePath(configDir), nextConfig);
   return nextConfig;

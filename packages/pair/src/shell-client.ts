@@ -613,6 +613,7 @@ export function buildShellClientScript(
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = Boolean(data.isSnapshot);
+      cfg.suppressStatusPill = parsed.view === "work";
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:route-changed", {
@@ -621,6 +622,7 @@ export function buildShellClientScript(
           round: data.round,
           isSnapshot: Boolean(data.isSnapshot),
           readOnlyNotes: Boolean(data.isSnapshot),
+          suppressStatusPill: parsed.view === "work",
         },
       }),
     );

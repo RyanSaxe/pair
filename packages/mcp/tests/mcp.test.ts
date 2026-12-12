@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { AttachmentSchema } from "@pair/protocol";
-import { createPairServer } from "@pair/server";
+import { buildFeedbackState, createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
 import {
@@ -540,8 +540,11 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
     "reply_feedback",
     "reply_thread",
     "search_all",
+    "set_status",
     "update_artifact",
   ]);
+  const instructions = client.getInstructions() ?? "";
+  assert.match(instructions, /set_status/);
 
   const resourcesList = await client.listResources();
   const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
@@ -759,4 +762,162 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   });
   assert.equal(helpRun.status, 0);
   assert.match(helpRun.stdout, /Usage: pair-mcp/);
+});
+
+void test("set_status MCP tool updates concurrent runs and clears cleanly over MCP transport", async (t) => {
+  const env = await startTestHub(t);
+  const mcpServer = createPairMcpServer({ hub: env.hub });
+  const client = new Client({ name: "mcp-status-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+
+  await mcpServer.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+  });
+
+  await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      id: "status-art",
+      title: "Status Artifact",
+      kind: "html",
+      content: "<p>Initial</p>",
+    },
+  });
+
+  const step1 = await client.callTool({
+    name: "set_status",
+    arguments: {
+      targetId: "status-art",
+      runId: "builder",
+      label: "Builder",
+      text: "Compiling charts",
+    },
+  });
+  assert.equal(step1.isError, undefined);
+  const after1 = buildFeedbackState(env.hub.store, "status-art");
+  assert.ok(after1.status);
+  assert.equal(after1.status.state, "running");
+  assert.equal(after1.status.text, "Compiling charts");
+
+  const done = await client.callTool({
+    name: "set_status",
+    arguments: {
+      targetId: "status-art",
+      runId: "builder",
+      text: "Charts ready",
+      state: "done",
+    },
+  });
+  assert.equal(done.isError, undefined);
+  const afterDone = buildFeedbackState(env.hub.store, "status-art");
+  assert.ok(afterDone.status);
+  assert.equal(afterDone.status.state, "done");
+
+  const cleared = await client.callTool({
+    name: "set_status",
+    arguments: { targetId: "status-art", text: null },
+  });
+  assert.equal(cleared.isError, undefined);
+  assert.equal(
+    buildFeedbackState(env.hub.store, "status-art").status,
+    undefined,
+  );
+});
+
+void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedback, reply_thread, and never reopen spinner when pendingCount is 0", async (t) => {
+  const env = await startTestHub(t);
+  const handlers = createToolHandlers({ hub: env.hub });
+  await handlers.create_artifact({
+    id: "milestone-art",
+    title: "Milestone Artifact",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+
+  // Reading feedback when pendingCount === 0 must not start a spinner
+  const emptyRead = await handlers.read_feedback({ targetId: "milestone-art" });
+  assert.equal(emptyRead.pendingCount, 0);
+  assert.equal(
+    buildFeedbackState(env.hub.store, "milestone-art").status,
+    undefined,
+  );
+
+  // Pending feedback triggers "Read feedback" running status and Next: hint
+  const batch = env.hub.store.createFeedback("milestone-art", {
+    revision: 1,
+    summary: "Polish heading",
+    items: [],
+  });
+  const pendingRead = await handlers.read_feedback({
+    targetId: "milestone-art",
+  });
+  assert.equal(pendingRead.pendingCount, 1);
+  const firstBlock = pendingRead.content[0];
+  assert.ok(firstBlock && firstBlock.type === "text");
+  assert.match(firstBlock.text, /Next:.*set_status/);
+  const afterRead = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.ok(afterRead.status);
+  assert.equal(afterRead.status.state, "running");
+  assert.equal(afterRead.status.text, "Read feedback");
+
+  await delay(10);
+  await handlers.update_artifact({
+    id: "milestone-art",
+    content: "<p>v2</p>",
+  });
+  const afterUpdate = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.ok(afterUpdate.status);
+  assert.equal(afterUpdate.status.state, "done");
+  assert.equal(afterUpdate.status.text, "Updated artifact");
+
+  await handlers.reply_feedback({
+    targetId: "milestone-art",
+    batchId: batch.id,
+    outcome: "updated",
+    summary: "Updated heading",
+  });
+  const afterReply = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.ok(afterReply.status);
+  assert.equal(afterReply.status.state, "done");
+  assert.equal(afterReply.status.text, "Replied to feedback");
+
+  // CRITICAL: post-reply verification read with pendingCount === 0 must NOT re-open spinner!
+  const verifyRead = await handlers.read_feedback({
+    targetId: "milestone-art",
+  });
+  assert.equal(verifyRead.pendingCount, 0);
+  const afterVerify = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.ok(afterVerify.status);
+  assert.equal(afterVerify.status.state, "done");
+  assert.equal(afterVerify.status.text, "Replied to feedback");
+
+  // reply_thread ack keeps running; follow-up text reply marks done
+  const thread = env.hub.store.createThread("milestone-art", {
+    revision: 2,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Why this spacing?",
+  });
+  await handlers.reply_thread({
+    targetId: "milestone-art",
+    threadId: thread.id,
+    ack: true,
+  });
+  assert.equal(
+    buildFeedbackState(env.hub.store, "milestone-art").status?.state,
+    "running",
+  );
+  await handlers.reply_thread({
+    targetId: "milestone-art",
+    threadId: thread.id,
+    text: "Matches 8px grid",
+  });
+  const afterThreadReply = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.ok(afterThreadReply.status);
+  assert.equal(afterThreadReply.status.state, "done");
+  assert.equal(afterThreadReply.status.text, "Replied to thread");
 });

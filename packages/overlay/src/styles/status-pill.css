@@ -9,7 +9,7 @@
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
-  max-width: min(460px, calc(100vw - 24px));
+  max-width: min(460px, calc(100vw - 16px));
 }
 
 .status-slot[data-align="start"] {
@@ -57,6 +57,10 @@
   transform-origin: left center;
   animation: st-drain-bar linear forwards;
   pointer-events: none;
+}
+
+.status-pill[data-tone="ok"] .st-drain {
+  background: var(--ok);
 }
 
 @keyframes st-drain-bar {
@@ -213,6 +217,218 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   transition: opacity 120ms ease;
+}
+
+.st-elapsed {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  color: var(--fg-3);
+}
+
+.st-elapsed-min {
+  min-width: 6ch;
+}
+
+.st-elapsed-hr {
+  min-width: 9ch;
+}
+
+/* Option C per-agent status drawer */
+.status-drawer {
+  position: static;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: auto;
+  width: min(340px, calc(100vw - 16px));
+  max-width: 100%;
+  max-height: 60vh;
+  background: var(--raise);
+  color: var(--fg);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: pop-in 0.14s var(--ease);
+}
+
+.st-drawer-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.st-drawer-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.st-drawer-agent-group {
+  border-bottom: 1px solid var(--line);
+}
+
+.st-drawer-agent-group:last-child {
+  border-bottom: 0;
+}
+
+.st-drawer-agent {
+  width: 100%;
+  min-height: 44px;
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+
+.st-drawer-agent:hover {
+  background: var(--wash);
+}
+
+.st-drawer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+}
+
+.st-drawer-agent[data-state="running"] .st-drawer-dot {
+  background: var(--accent);
+  animation: st-pulse 1.6s ease-in-out infinite;
+}
+
+.st-drawer-agent[data-state="done"] .st-drawer-dot {
+  background: var(--ok);
+}
+
+.st-drawer-agent[data-state="error"] .st-drawer-dot {
+  background: var(--red);
+}
+
+.st-drawer-agent-main {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.st-drawer-agent-label {
+  font: 600 13px/1.25 var(--sans);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-drawer-agent-step {
+  font: 400 12px/1.3 var(--sans);
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-drawer-agent-time {
+  flex: none;
+  font: 500 11.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.st-drawer-steps {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 6px;
+  display: flex;
+  flex-direction: column;
+}
+
+.st-drawer-steps.is-direct {
+  padding: 6px 0;
+}
+
+.st-drawer-step {
+  min-height: 28px;
+  padding: 4px 12px 4px 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 12px/1.35 var(--sans);
+  color: var(--fg-2);
+}
+
+.st-drawer-steps.is-direct .st-drawer-step {
+  padding-left: 12px;
+}
+
+.st-drawer-step[data-state="running"] {
+  color: var(--fg);
+}
+
+.st-step-ic {
+  width: 14px;
+  height: 14px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.st-step-ic.is-done {
+  color: var(--ok);
+}
+
+.st-step-dot {
+  width: 7px;
+  height: 7px;
+  margin: 0 3.5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.st-step-dot.is-running {
+  background: var(--accent);
+  animation: st-pulse 1.6s ease-in-out infinite;
+}
+
+.st-step-dot.is-error {
+  background: var(--red);
+}
+
+.st-step-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.st-drawer-empty {
+  padding: 12px 14px;
+  font: 400 12.5px/1.45 var(--sans);
+  color: var(--fg-2);
+}
+
+.st-drawer-ft {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
+}
+
+.st-drawer-handoff-btn {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 .st-actions {

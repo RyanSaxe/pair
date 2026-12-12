@@ -247,11 +247,18 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.equal(liveStubHtml.includes("pair-skeleton"), false);
   assert.equal(liveStubHtml.includes("pair-skel-line"), false);
 
-  // Overlay config on latest round sets hideRevisionFooter: true, readOnlyNotes: false, shortcut/priority, and settingsSections
+  // Overlay config on latest round sets hideRevisionFooter: true, readOnlyNotes: false, suppressStatusPill: true on /work
   const latestCfg = extractOverlayConfig(workHtml);
   assert.equal(latestCfg.hideRevisionFooter, true);
   assert.equal(latestCfg.readOnlyNotes, false);
+  assert.equal(latestCfg.suppressStatusPill, true);
   assert.equal(latestCfg.revisionHrefTemplate, undefined);
+  assert.equal(extractOverlayConfig(liveStubHtml).suppressStatusPill, false);
+  assert.match(workHtml, /suppressStatusPill:\s*parsed\.view === "work"/);
+  assert.match(workHtml, /if \(mins < 1\) return "just now";/);
+  assert.match(workHtml, /if \(mins < 60\) return mins \+ " min";/);
+  assert.match(workHtml, /hours \+ " h " \+ remMins \+ " min"/);
+  assert.match(workHtml, /\}, 15000\);/);
   const dockActions = z
     .array(
       z.object({
@@ -333,6 +340,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   const snapCfg = extractOverlayConfig(snapHtml);
   assert.equal(snapCfg.hideRevisionFooter, true);
   assert.equal(snapCfg.readOnlyNotes, true);
+  assert.equal(snapCfg.suppressStatusPill, false);
   assert.equal(snapCfg.revisionHrefTemplate, undefined);
 
   // GET /api/pair/sessions/:id/export (default latest + ?round=1)
@@ -421,6 +429,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   const agreedHtml = await (
     await fetch(`${harness.url}/s/r39-ses/agreed`)
   ).text();
+  assert.equal(extractOverlayConfig(agreedHtml).suppressStatusPill, false);
   assert.match(
     agreedHtml,
     /<section class="pk-card pair-card pair-task-card" data-card="1">/,
@@ -476,7 +485,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     openWorkHtml,
-    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Hand off to a new agent[\s\S]*Copies a prompt for a fresh agent\./,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Start a new agent[\s\S]*A fresh agent builds it on its own\./,
   );
   assert.equal(openWorkHtml.includes("Recommended"), false);
 
@@ -541,7 +550,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     restoredHtml,
-    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Hand off the plan to a new agent[\s\S]*Copies a planning prompt for a fresh agent\./,
+    /role="menuitemradio" aria-checked="false" data-proposal-action="agent"[\s\S]*Plan with a new agent[\s\S]*A fresh agent writes the plan on its own\./,
   );
   await fetch(
     `${harness.url}/api/pair/sessions/r39-ses/proposals/prop-r39/action`,
@@ -595,29 +604,29 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
 
   const recAgentHtml = renderProposalCard({
     id: "prop-agent",
-    title: "Fresh agent handoff",
-    steps: ["Copy prompt"],
+    title: "Fresh agent run",
+    steps: ["Start agent"],
     recommend: "new-agent",
   });
   assert.match(
     recAgentHtml,
-    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Copy handoff<\/button>/,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Start new agent<\/button>/,
   );
   assert.match(
     recAgentHtml,
-    /role="menuitemradio" aria-checked="true" data-proposal-action="agent"[\s\S]*Hand off to a new agent/,
+    /role="menuitemradio" aria-checked="true" data-proposal-action="agent"[\s\S]*Start a new agent/,
   );
 
   const recAgentPlanHtml = renderProposalCard({
     id: "prop-agent-plan",
-    title: "Fresh agent plan handoff",
-    steps: ["Copy plan prompt"],
+    title: "Fresh agent plan run",
+    steps: ["Draft plan in agent"],
     recommend: "new-agent",
     planItFirst: true,
   });
   assert.match(
     recAgentPlanHtml,
-    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Copy plan handoff<\/button>/,
+    /class="pk-btn primary pair-prop-split-main" data-proposal-action="agent">Plan with new agent<\/button>/,
   );
 
   const runningSubHtml = renderProposalCard({
@@ -634,14 +643,14 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
 
   const runningAgentHtml = renderProposalCard({
     id: "prop-run-agent",
-    title: "Handoff run",
+    title: "New agent run",
     subtitle: "Implements migration.",
     steps: ["Run checks"],
     state: "agent",
   });
   assert.match(
     runningAgentHtml,
-    /<p class="pair-card-sub">Handoff copied\. Paste it into a new agent\. Implements migration\.<\/p>/,
+    /<p class="pair-card-sub">In a new agent\. Implements migration\.<\/p>/,
   );
 
   const nowMs = Date.parse("2026-04-12T10:01:30.000Z");

@@ -1,51 +1,71 @@
 /**
  * Dark-ink document-anchored floating selection toolbar offering Note and Ask
- * on selected text with zero scroll-time JS.
+ * on selected text with zero scroll-time JS. On mobile / coarse pointers,
+ * places the toolbar 36px below the selection (clear of the native iOS
+ * Copy | Look Up | Translate callout above the text), flipping above only
+ * when there is not enough room above the bottom dock.
  */
 import type { ReactElement } from "react";
 import { MessageSquare, Sparkles } from "lucide-react";
+import {
+  computeSelectionBarPosition,
+  MOBILE_SELECTION_BREAKPOINT_PX,
+  type SelectionBarRect,
+} from "../selectionLayout.ts";
+
+export {
+  computeSelectionBarPosition,
+  DESKTOP_SELECTION_ABOVE_OFFSET_PX,
+  MOBILE_SELECTION_BELOW_GAP_PX,
+  SELECTION_BAR_HEIGHT_PX,
+  type SelectionBarLayoutInput,
+  type SelectionBarPosition,
+  type SelectionBarRect,
+} from "../selectionLayout.ts";
 
 export interface SelectionBarProps {
-  rect: {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-    docLeft?: number;
-    docTop?: number;
-  };
+  rect: SelectionBarRect;
   readOnlyNotes?: boolean;
+  dockTop?: number;
   onChoose: (mode: "note" | "ask") => void;
 }
 
+function isMobileOrCoarseViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.innerWidth <= MOBILE_SELECTION_BREAKPOINT_PX) return true;
+  return (
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
 export function SelectionBar(props: SelectionBarProps): ReactElement {
-  const docLeft = props.rect.docLeft ?? props.rect.left + window.scrollX;
-  const docTop = props.rect.docTop ?? props.rect.top + window.scrollY;
   const docWidth = Math.max(
     window.innerWidth,
     document.documentElement.scrollWidth,
   );
-  const halfW = props.readOnlyNotes ? 38 : 78;
-  const maxRightPad = props.readOnlyNotes ? 96 : 172;
-  const left = Math.min(
-    Math.max(12, docLeft + props.rect.width / 2 - halfW),
-    Math.max(12, docWidth - maxRightPad),
-  );
-  const preferAbove = props.rect.top > 52 && docTop > 52;
-  const top = Math.max(
-    12,
-    preferAbove ? docTop - 44 : docTop + props.rect.height + 8,
-  );
+  const pos = computeSelectionBarPosition({
+    rect: props.rect,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+    scrollX: window.scrollX,
+    scrollY: window.scrollY,
+    docWidth,
+    isMobileOrCoarse: isMobileOrCoarseViewport(),
+    readOnlyNotes: props.readOnlyNotes,
+    dockTop: props.dockTop,
+  });
 
   return (
     <div
       className="seltool ink"
       role="toolbar"
       aria-label="Annotate selection"
+      data-placement={pos.placement}
       style={{
         position: "absolute",
-        left: `${left}px`,
-        top: `${top}px`,
+        left: `${pos.left}px`,
+        top: `${pos.top}px`,
         width: "max-content",
       }}
     >

@@ -165,6 +165,10 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
       typeof record.readOnlyNotes === "boolean"
         ? record.readOnlyNotes
         : undefined,
+    suppressStatusPill:
+      typeof record.suppressStatusPill === "boolean"
+        ? record.suppressStatusPill
+        : undefined,
   };
 }
 

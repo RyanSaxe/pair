@@ -611,6 +611,7 @@ export const PAIR_CARDS_CSS = `
   font: 400 12px/1 var(--mono);
   color: var(--fg-3);
   flex: none;
+  font-variant-numeric: tabular-nums;
 }
 @media (pointer: coarse), (max-width: 560px) {
   .pair-prop-foot {

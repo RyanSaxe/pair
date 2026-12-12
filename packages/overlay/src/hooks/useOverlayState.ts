@@ -36,6 +36,10 @@ import {
   type PendingPinMove,
 } from "../state/pinMoves.ts";
 import {
+  deriveCalmLiveStatus,
+  nextRunsMinuteBoundaryMs,
+} from "../state/calmStatus.ts";
+import {
   applyDeliveryEvent,
   computeUnreadThreadIds,
   latestSubmissionReplyId,
@@ -117,6 +121,33 @@ export interface OverlaySyncState {
     options?: { intent?: string; attachments?: Attachment[] },
   ) => Promise<SendReviewOutcome>;
   retryWake: (req: WakeRetryRequest) => Promise<DeliveryReceipt | undefined>;
+}
+
+function computeCalmWakeupMs(
+  feedback: FeedbackState,
+  nowMs: number,
+): number | null {
+  const minuteDelay = nextRunsMinuteBoundaryMs(feedback, nowMs);
+  if (minuteDelay !== null) return minuteDelay;
+  const summary = deriveCalmLiveStatus(feedback, nowMs);
+  if (summary?.kind === "done") return summary.drainRemainingMs ?? null;
+  return null;
+}
+
+function useCalmStatusClock(feedback: FeedbackState): number {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const currentNow = Date.now();
+    const delayMs = computeCalmWakeupMs(feedback, currentNow);
+    const staleClock = currentNow - nowMs > 500;
+    if (delayMs === null && !staleClock) return undefined;
+    const waitMs = staleClock ? 0 : Math.max(50, (delayMs ?? 0) + 50);
+    const timerId = window.setTimeout(() => setNowMs(Date.now()), waitMs);
+    return (): void => {
+      window.clearTimeout(timerId);
+    };
+  }, [feedback, nowMs]);
+  return nowMs;
 }
 
 export function useOverlaySync(options: {
@@ -439,7 +470,11 @@ export function useOverlaySync(options: {
           applyIncomingFeedback(event.feedback, true);
           return;
         case "status":
-          setFeedback((prev) => ({ ...prev, status: event.status }));
+          setFeedback((prev) => ({
+            ...prev,
+            status: event.status,
+            ...(event.runs === undefined ? {} : { runs: event.runs }),
+          }));
           return;
         case "updated":
           clearTimer(replyTimerRef);
@@ -698,6 +733,8 @@ export function useOverlaySync(options: {
         })
       : undefined;
 
+  const calmNowMs = useCalmStatusClock(visibleFeedback);
+
   const statusPill = selectStatusPill({
     connectionState,
     sending: showSendingPill,
@@ -714,6 +751,7 @@ export function useOverlaySync(options: {
     readOnlyNotes,
     handoffText,
     hostStatus,
+    nowMs: calmNowMs,
   });
 
   return {

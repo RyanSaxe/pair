@@ -2,7 +2,21 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+export {
+  countSendItems,
+  formatSendBadgeCount,
+  MAX_SEND_BADGE_COUNT,
+  summarizeFeedback,
+} from "./actions.ts";
 export { isIgnoredElement, OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+export {
+  computeSelectionBarPosition,
+  MOBILE_SELECTION_BELOW_GAP_PX,
+  SELECTION_BAR_HEIGHT_PX,
+  type SelectionBarLayoutInput,
+  type SelectionBarPosition,
+  type SelectionBarRect,
+} from "./selectionLayout.ts";
 export {
   createDockActionRegistry,
   parseDockActionConfig,
@@ -19,6 +33,34 @@ export {
   defaultDockPlace,
   type DockPlace,
 } from "./hooks/useDockPosition.ts";
+export {
+  EDGE_PROBE_OFFSET_PX,
+  EDGE_SAMPLE_COUNT,
+  evaluateEdgeCandidate,
+  MAX_EDGE_INSET_PX,
+  measureSafeRect,
+  MIN_EDGE_SPAN_RATIO,
+  SCROLL_DEBOUNCE_MS,
+  useSafeRect,
+  type EdgeCandidateInput,
+  type EdgeCandidateRect,
+  type ViewportEdge,
+} from "./hooks/useSafeRect.ts";
+export {
+  deriveCalmLiveStatus,
+  DONE_PILL_DRAIN_MS,
+  formatCalmElapsed,
+  formatCalmMobileText,
+  formatCalmPillText,
+  groupRunsForDrawer,
+  MAX_DRAWER_STEPS,
+  msUntilNextMinuteBoundary,
+  nextRunsMinuteBoundaryMs,
+  type CalmElapsedFormat,
+  type CalmRunSummary,
+  type CalmStatusKind,
+  type CalmStatusSummary,
+} from "./state/calmStatus.ts";
 export {
   DOCK_ICON_PRIORITIES,
   MAX_MOBILE_DOCK_ICONS,

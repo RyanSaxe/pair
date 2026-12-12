@@ -28,7 +28,14 @@ import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { ELEMENT_HIGHLIGHT_OUTSET } from "./hooks/commentTargeting.ts";
 import { useCommentMode, type BoxRect } from "./hooks/useCommentMode.ts";
-import { useDockAndHotkeys } from "./hooks/useDockPosition.ts";
+import {
+  dockEdgeMargin,
+  dockSide,
+  estimateDockSize,
+  useDockAndHotkeys,
+  type DockPlace,
+} from "./hooks/useDockPosition.ts";
+import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
   useDockActionsState,
   useSendFileUploads,
@@ -198,6 +205,7 @@ function deriveOverlayPresentation(input: {
   flags: ReturnType<typeof selectSurfaceFlags>;
   commentEnabled: boolean;
   captureMode: boolean;
+  suppressStatusPill: boolean;
 }): {
   dockStatusPill: OverlaySyncState["statusPill"];
   hideDockPill: boolean;
@@ -212,10 +220,17 @@ function deriveOverlayPresentation(input: {
   liveStatusText: string;
   chunkErrMsg: string;
 } {
-  const { surface, sync, flags, commentEnabled, captureMode } = input;
+  const {
+    surface,
+    sync,
+    flags,
+    commentEnabled,
+    captureMode,
+    suppressStatusPill,
+  } = input;
   const pill = sync.statusPill;
   const dockStatusPill = captureMode ? CAPTURE_STATUS_PILL : pill;
-  const hideDockPill = shouldHideDockPill(surface);
+  const hideDockPill = shouldHideDockPill(surface) || suppressStatusPill;
   return {
     ...deriveInteractionFlags({ surface, flags, commentEnabled, captureMode }),
     dockStatusPill,
@@ -230,6 +245,17 @@ function deriveOverlayPresentation(input: {
     chunkErrMsg:
       surface.kind === "lightbox" ? LIGHTBOX_LOAD_ERROR : STAGE_LOAD_ERROR,
   };
+}
+
+function computeSelectionDockTop(
+  place: DockPlace,
+  folded: boolean,
+  safeBottom: number,
+): number {
+  const vh = window.innerHeight;
+  if (dockSide(place) !== "bottom") return vh - safeBottom;
+  const dockH = estimateDockSize(place, folded, isCompactViewport()).h;
+  return vh - dockEdgeMargin() - safeBottom - dockH;
 }
 
 function extractHrefFragment(href: string): string {
@@ -329,16 +355,24 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [readOnlyNotes, setReadOnlyNotes] = useState(
     () => props.config.readOnlyNotes === true,
   );
+  const [suppressStatusPill, setSuppressStatusPill] = useState(
+    () => props.config.suppressStatusPill === true,
+  );
   useEffect(() => {
     const onRouteChange = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
       const detail: unknown = event.detail;
       if (typeof detail !== "object" || detail === null) return;
       const nextReadOnly: unknown = Reflect.get(detail, "readOnlyNotes");
-      if (typeof nextReadOnly !== "boolean") return;
-      setReadOnlyNotes(nextReadOnly);
-      if (nextReadOnly) {
-        dispatch({ type: "set_surface", next: IDLE_SURFACE });
+      if (typeof nextReadOnly === "boolean") {
+        setReadOnlyNotes(nextReadOnly);
+        if (nextReadOnly) {
+          dispatch({ type: "set_surface", next: IDLE_SURFACE });
+        }
+      }
+      const nextSuppress: unknown = Reflect.get(detail, "suppressStatusPill");
+      if (typeof nextSuppress === "boolean") {
+        setSuppressStatusPill(nextSuppress);
       }
     };
     window.addEventListener("pair-overlay:route-changed", onRouteChange);
@@ -347,6 +381,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     };
   }, []);
   const defaultNewMode = readOnlyNotes ? "ask" : "note";
+  const safeRect = useSafeRect();
 
   const onAnnotate = useCallback(
     (selector: string, label: string): void => {
@@ -532,6 +567,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     flags,
     commentEnabled,
     captureMode,
+    suppressStatusPill,
   });
 
   const openGeneralComposer = (): void => {
@@ -710,12 +746,15 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const visibleSel = pres.allowSelectionBar ? sel.selection : null;
-  const inDockSelection = visibleSel !== null && isCompactViewport();
-  const { reviewCount } = actions.summarizeFeedback(
-    sync.feedback,
-    sync.unreadThreadIds,
+  const selectionDockTop = computeSelectionDockTop(
+    dock.place,
+    dock.folded,
+    safeRect.bottom,
   );
-  const sendDraftCount = reviewCount + sendUploads.attachments.length;
+  const sendDraftCount = actions.countSendItems(
+    sync.feedback,
+    sendUploads.attachments.length,
+  );
   const bellUnreadCount = countBellUnread({
     notifications: notifications.notifications,
     unreadThreadIds: sync.unreadThreadIds,
@@ -778,10 +817,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           sync.movePin(kind, resolved, offset);
         }}
       />
-      {visibleSel && !inDockSelection && (
+      {visibleSel && (
         <SelectionBar
           rect={visibleSel.rect}
           readOnlyNotes={readOnlyNotes}
+          dockTop={selectionDockTop}
           onChoose={chooseSelection}
         />
       )}
@@ -843,12 +883,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           commentMode={commentEnabled}
           captureMode={captureMode}
           settingsOpen={surface.kind === "settings"}
-          selectionMode={inDockSelection}
+          selectionMode={false}
           hideStatusPill={pres.hideDockPill}
           hideTooltips={pres.hideDockTooltips}
           statusPill={pres.dockStatusPill}
           dockActions={dockActions.actions}
           readOnlyNotes={readOnlyNotes}
+          safe={safeRect}
           onPlaceChange={dock.setPlace}
           onToggleFold={dock.toggleFolded}
           onGuardPageClick={(ms) => {

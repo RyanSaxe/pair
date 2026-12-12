@@ -207,10 +207,27 @@ export interface ArtifactMeta {
   updatedAt: string;
 }
 
+export interface LiveRunStep {
+  text: string;
+  at: string;
+  status?: "running" | "done" | "error";
+}
+
+export interface LiveRun {
+  runId: string;
+  label: string;
+  state: "running" | "done" | "error";
+  startedAt: string;
+  updatedAt: string;
+  steps: LiveRunStep[];
+}
+
 export interface StatusLine {
   targetId: string;
   text: string;
   updatedAt: string;
+  startedAt?: string;
+  state?: "running" | "done" | "error";
 }
 
 export interface FeedbackState {
@@ -223,6 +240,7 @@ export interface FeedbackState {
   inputs: Record<string, unknown>;
   inputMeta?: Record<string, InputDescriptor>;
   status?: StatusLine;
+  runs?: Record<string, LiveRun>;
 }
 
 export interface SnapshotSummary {
@@ -253,7 +271,7 @@ export interface ArtifactSnapshot {
 export type ServerEvent =
   | { type: "snapshot"; snapshot: ArtifactSnapshot }
   | { type: "feedback"; feedback: FeedbackState }
-  | { type: "status"; status?: StatusLine }
+  | { type: "status"; status?: StatusLine; runs?: Record<string, LiveRun> }
   | { type: "updated"; revision: number; hasPrevious: boolean }
   | { type: "thread_reply"; threadId: string; message: ThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }
@@ -353,4 +371,5 @@ export interface OverlayConfig {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  suppressStatusPill?: boolean;
 }

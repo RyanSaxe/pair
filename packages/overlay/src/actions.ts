@@ -186,13 +186,34 @@ export function findNoteOutcome(
   return null;
 }
 
+export const MAX_SEND_BADGE_COUNT = 99;
+
+export function countSendItems(
+  feedback: FeedbackState,
+  attachedFileCount = 0,
+): number {
+  const unsentNotes = feedback.notes.filter((n) => !n.submittedIn).length;
+  const changedAnswers = countChangedFilledInputs(feedback);
+  const files =
+    Number.isFinite(attachedFileCount) && attachedFileCount > 0
+      ? Math.floor(attachedFileCount)
+      : 0;
+  return unsentNotes + changedAnswers + files;
+}
+
+export function formatSendBadgeCount(count: number): string {
+  if (!Number.isFinite(count) || count <= 0) return "";
+  const whole = Math.floor(count);
+  return whole > MAX_SEND_BADGE_COUNT ? `${MAX_SEND_BADGE_COUNT}+` : `${whole}`;
+}
+
 export function summarizeFeedback(
   feedback: FeedbackState,
   unreadThreadIds?: ReadonlySet<string>,
+  attachedFileCount = 0,
 ): { reviewCount: number; hasUnread: boolean } {
-  const unsentNotes = feedback.notes.filter((n) => !n.submittedIn);
   return {
-    reviewCount: unsentNotes.length,
+    reviewCount: countSendItems(feedback, attachedFileCount),
     hasUnread: unreadThreadIds
       ? unreadThreadIds.size > 0
       : feedback.threads.some((t) => t.unread),

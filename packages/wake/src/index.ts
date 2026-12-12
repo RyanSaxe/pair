@@ -70,8 +70,36 @@ export {
   piAdapter,
 } from "./adapters.ts";
 
-export { detectCurrentAgent, wakeAgent } from "./wake.ts";
+export { detectCurrentAgent, isWakeOff, wakeAgent } from "./wake.ts";
 export type { DetectAgentOptions } from "./wake.ts";
+
+export {
+  DEFAULT_PROVIDER_TIMEOUT_MS,
+  DEFAULT_SPAWN_PROVIDER_TIMEOUT_MS,
+  ProviderListResponseSchema,
+  ProviderMessageResponseSchema,
+  ProviderRegisterResponseSchema,
+  ProviderSpawnResponseSchema,
+  ProviderWakeResponseSchema,
+  WAKE_PROVIDER_PROTOCOL_VERSION,
+  WAKE_PROVIDER_UNSUPPORTED_EXIT_CODE,
+  WakeProviderCommandSchema,
+  WakeProviderVerbSchema,
+  invokeWakeProvider,
+  resolveConfigDir,
+  resolveWakeProvider,
+} from "./provider.ts";
+export type {
+  InvokeWakeProviderOptions,
+  ProviderListResponse,
+  ProviderMessageResponse,
+  ProviderRegisterResponse,
+  ProviderSpawnResponse,
+  ProviderWakeResponse,
+  ResolveWakeProviderOptions,
+  WakeProviderCallResult,
+  WakeProviderVerb,
+} from "./provider.ts";
 
 export {
   buildSpawnPrompt,

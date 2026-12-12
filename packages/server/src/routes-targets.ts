@@ -3,6 +3,10 @@ import path from "node:path";
 import { isEnoent } from "./fs-utils.ts";
 import { HttpError, readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import {
+  TargetStatusUpdateInputSchema,
+  updateTargetStatus,
+} from "./overlay-store.ts";
+import {
   computeArtifactLiveness,
   createTargetNotification,
   decodeSegment,
@@ -270,7 +274,27 @@ async function handleReplyFeedback(
   sendJson(ctx.res, 200, { feedback });
 }
 
+async function handleUpdateTargetStatus(
+  ctx: ServerRouteContext,
+  rawTargetId: string,
+): Promise<void> {
+  const targetId = decodeSegment(rawTargetId);
+  const raw = await readJsonBody(ctx.req);
+  const input = TargetStatusUpdateInputSchema.parse(raw);
+  const result = updateTargetStatus(ctx, targetId, input);
+  sendJson(ctx.res, 200, {
+    ok: true,
+    ...(result.status ? { status: result.status } : {}),
+    runs: result.runs,
+  });
+}
+
 const TARGET_API_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["POST"],
+    pattern: /^\/api\/targets\/([^/]+)\/status$/,
+    handle: (ctx, m) => handleUpdateTargetStatus(ctx, m[1] ?? ""),
+  },
   {
     methods: ["POST"],
     pattern: /^\/api\/targets\/([^/]+)\/lease$/,

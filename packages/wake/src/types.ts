@@ -84,6 +84,8 @@ export interface LaunchArgsOptions {
 export interface WakeOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly stateDir?: string;
+  readonly configDir?: string;
+  readonly provider?: readonly string[] | null;
   readonly wakeMode?: WakeMode;
   readonly adapters?: readonly WakeAdapter[];
   readonly runProcess?: ProcessRunner;
@@ -112,6 +114,9 @@ export interface SpawnAgentOptions {
   readonly launchScript?: string;
   readonly env?: NodeJS.ProcessEnv;
   readonly stateDir?: string;
+  readonly configDir?: string;
+  readonly provider?: readonly string[] | null;
+  readonly timeoutMs?: number;
   readonly runProcess?: ProcessRunner;
   readonly adapters?: readonly WakeAdapter[];
   readonly waitForRegistrationMs?: number;
@@ -132,6 +137,9 @@ export interface SendMessageOptions {
   readonly ack?: boolean;
   readonly from?: string;
   readonly stateDir?: string;
+  readonly configDir?: string;
+  readonly provider?: readonly string[] | null;
+  readonly timeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly wakeMode?: WakeMode;
   readonly adapters?: readonly WakeAdapter[];

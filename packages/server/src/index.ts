@@ -4,6 +4,9 @@ export {
   ServerConfigPatchSchema,
   ServerConfigSchema,
   ThemePatchSchema,
+  WakeConfigSchema,
+  WakePatchSchema,
+  WakeProviderCommandSchema,
   loadConfig,
   resolveConfigDir,
   resolveHubHost,
@@ -15,6 +18,7 @@ export type {
   ResolvedHubHost,
   ServerConfig,
   ServerConfigPatch,
+  WakeConfig,
 } from "./config.ts";
 
 export {
@@ -140,10 +144,21 @@ export {
 export type { ReplyTheme } from "./compiler/reply-render.ts";
 
 export {
+  LiveRunSchema,
+  LiveRunStateSchema,
+  LiveRunStepSchema,
+  StatusLineSchema,
+  TargetStatusUpdateInputSchema,
   buildArtifactIndexEntries,
   buildArtifactSnapshot,
   buildFeedbackState,
   buildSnapshotSummaries,
+  updateTargetStatus,
+} from "./overlay-store.ts";
+export type {
+  LiveRunState,
+  TargetStatusUpdateInput,
+  TargetStatusUpdateResult,
 } from "./overlay-store.ts";
 
 export { createPairServer } from "./server.ts";

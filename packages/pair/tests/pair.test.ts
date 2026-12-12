@@ -261,7 +261,7 @@ void test("decoupled pair-workflow cards render empty Agreed cleanly and read-on
     /data-proposal-menu-toggle="1"[^>]*aria-label="Other ways to start"/,
     /role="menuitemradio" aria-checked="true" data-proposal-action="here"[\s\S]*Plan here/,
     /data-proposal-action="sub"[\s\S]*Plan in a sub-session/,
-    /data-proposal-action="agent"[\s\S]*Hand off the plan to a new agent/,
+    /data-proposal-action="agent"[\s\S]*Plan with a new agent/,
     /pair-btn-ghost" data-proposal-action="decline">Decline/,
   ]) {
     assert.match(propOpen, re);
@@ -389,6 +389,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(overlayConfig.hubBase, "");
   assert.equal(overlayConfig.liveness, "live");
   assert.equal(overlayConfig.namespace, "pair");
+  assert.equal(overlayConfig.suppressStatusPill, false);
   assert.deepEqual(overlayConfig.ignoreSelectors, ["[data-pair-ignore]"]);
 
   // Session phase syncs into Collection.metadata on @pair/server
@@ -426,6 +427,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   );
   assert.match(activeHtml, /data-page-status="started"/);
   assert.match(activeHtml, /Checking contrast/);
+  assert.equal(extractOverlayConfig(activeHtml).suppressStatusPill, false);
 });
 
 void test("TSX session pages compile to ESM modules with importmap and clear Latest label on older rounds", async (t) => {

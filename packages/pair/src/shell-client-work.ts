@@ -1,29 +1,24 @@
 export const SHELL_CLIENT_WORK_SCRIPT = `
-  /* Live elapsed and relative timestamps on Work & in-progress page cards */
+  /* Live elapsed and relative timestamps on Work & in-progress page cards (calm minute steps) */
   function formatElapsedMs(ms) {
     const safe = Math.max(0, ms);
-    if (safe < 1000) return "< 1s";
-    const totalSec = Math.round(safe / 1000);
-    if (totalSec < 60) return totalSec + "s";
-    const mins = Math.floor(totalSec / 60);
-    const secs = totalSec % 60;
-    if (mins < 60) return secs === 0 ? mins + "m" : mins + "m " + secs + "s";
+    const mins = Math.floor(safe / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return mins + " min";
     const hours = Math.floor(mins / 60);
     const remMins = mins % 60;
-    return remMins === 0 ? hours + "h" : hours + "h " + remMins + "m";
+    return remMins === 0 ? hours + " h" : hours + " h " + remMins + " min";
   }
 
   function formatRelAge(iso, nowMs) {
     const parsed = Date.parse(iso);
     if (Number.isNaN(parsed)) return "";
-    const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-    if (deltaSec < 5) return "just now";
-    if (deltaSec < 60) return deltaSec + "s ago";
-    const mins = Math.floor(deltaSec / 60);
-    if (mins < 60) return mins + "m ago";
+    const mins = Math.floor(Math.max(0, nowMs - parsed) / 60000);
+    if (mins < 1) return "just now";
+    if (mins < 60) return mins + " min ago";
     const hours = Math.floor(mins / 60);
-    if (hours < 24) return hours + "h ago";
-    return Math.floor(hours / 24) + "d ago";
+    if (hours < 24) return hours + " h ago";
+    return Math.floor(hours / 24) + " d ago";
   }
 
   function tickLiveTimes() {
@@ -32,28 +27,34 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
       const iso = el.getAttribute("data-started-at");
       const start = iso ? Date.parse(iso) : NaN;
       if (!Number.isNaN(start)) {
-        el.textContent = formatElapsedMs(nowMs - start);
+        const next = formatElapsedMs(nowMs - start);
+        if (el.textContent !== next) el.textContent = next;
       }
     }
     for (const el of document.querySelectorAll("[data-rel-at]")) {
       const iso = el.getAttribute("data-rel-at");
       if (iso) {
-        el.textContent = formatRelAge(iso, nowMs);
+        const next = formatRelAge(iso, nowMs);
+        if (el.textContent !== next) el.textContent = next;
       }
     }
+  }
+
+  if (document.querySelector("[data-started-at], [data-rel-at]")) {
+    tickLiveTimes();
   }
 
   setInterval(() => {
     if (document.querySelector("[data-started-at], [data-rel-at]")) {
       tickLiveTimes();
     }
-  }, 1000);
+  }, 15000);
 
   /* Proposal split-button popover, live checkbox labels & action submission */
   const PROPOSAL_PRIMARY_LABELS = {
     here: ["Start here", "Plan here"],
     sub: ["Start sub-session", "Plan in sub-session"],
-    agent: ["Copy handoff", "Copy plan handoff"],
+    agent: ["Start new agent", "Plan with new agent"],
   };
 
   const PROPOSAL_MENU_COPY = {
@@ -66,10 +67,10 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
       ["Plan in a sub-session", "A child agent writes the plan separately."],
     ],
     agent: [
-      ["Hand off to a new agent", "Copies a prompt for a fresh agent."],
+      ["Start a new agent", "A fresh agent builds it on its own."],
       [
-        "Hand off the plan to a new agent",
-        "Copies a planning prompt for a fresh agent.",
+        "Plan with a new agent",
+        "A fresh agent writes the plan on its own.",
       ],
     ],
   };

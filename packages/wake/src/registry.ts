@@ -5,6 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { getErrorCode, isProcessAlive } from "./process.ts";
+import {
+  ProviderRegisterResponseSchema,
+  invokeWakeProvider,
+  parseProviderAgents,
+  resolveWakeProvider,
+} from "./provider.ts";
 import { RegisteredAgentSchema } from "./types.ts";
 import type { AgentIdentity, RegisteredAgent } from "./types.ts";
 
@@ -18,6 +24,9 @@ export interface StateDirOptions {
 
 export interface RegistryOptions extends StateDirOptions {
   readonly isPidAlive?: (pid: number) => boolean;
+  readonly configDir?: string;
+  readonly provider?: readonly string[] | null;
+  readonly timeoutMs?: number;
 }
 
 export interface RegisterAgentOptions extends RegistryOptions {
@@ -118,9 +127,33 @@ async function parseAgentFile(
   }
 }
 
+async function tryProviderListAgents(
+  options?: RegistryOptions,
+): Promise<RegisteredAgent[] | null> {
+  const provider = await resolveWakeProvider({
+    configDir: options?.configDir,
+    provider: options?.provider,
+    env: options?.env,
+  });
+  if (!provider) return null;
+  const result = await invokeWakeProvider({
+    provider,
+    verb: "list",
+    payload: { stateDir: resolveStateDir(options) },
+    env: options?.env,
+    timeoutMs: options?.timeoutMs,
+  });
+  if (result.kind === "unsupported") return null;
+  if (result.kind === "error") throw new Error(result.message);
+  return parseProviderAgents(result.data);
+}
+
 export async function listAgents(
   options?: RegistryOptions,
 ): Promise<RegisteredAgent[]> {
+  const fromProvider = await tryProviderListAgents(options);
+  if (fromProvider !== null) return fromProvider;
+
   const dir = resolveAgentsDir(options);
   const checkPid = options?.isPidAlive ?? isProcessAlive;
   const files = await readAgentFiles(dir);
@@ -266,16 +299,56 @@ function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
   return process.pid;
 }
 
+async function tryProviderRegisterAgent(
+  options: RegisterAgentOptions,
+  directory: string,
+  pid: number,
+): Promise<RegisteredAgent | null> {
+  const provider = await resolveWakeProvider({
+    configDir: options.configDir,
+    provider: options.provider,
+    env: options.env,
+  });
+  if (!provider) return null;
+  const result = await invokeWakeProvider({
+    provider,
+    verb: "register",
+    payload: {
+      stateDir: resolveStateDir(options),
+      identity: options.identity,
+      directory,
+      pid,
+      ...(options.name === undefined ? {} : { name: options.name }),
+      ...(options.branch === undefined ? {} : { branch: options.branch }),
+    },
+    env: options.env,
+    timeoutMs: options.timeoutMs,
+  });
+  if (result.kind === "unsupported") return null;
+  if (result.kind === "error") throw new Error(result.message);
+  const parsed = ProviderRegisterResponseSchema.safeParse(result.data);
+  if (!parsed.success) {
+    throw new Error(
+      `Wake provider "register" returned invalid payload: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
+    );
+  }
+  return parsed.data.agent;
+}
+
 export async function registerAgent(
   options: RegisterAgentOptions,
 ): Promise<RegisteredAgent> {
-  const id = canonicalAgentId(options.identity);
-  const running = await listAgents(options);
-  const others = running.filter((entry) => entry.id !== id);
-  const existing = running.find((entry) => entry.id === id);
   const directory = path.resolve(
     options.directory ?? options.identity.cwd ?? process.cwd(),
   );
+  const pid = resolveDefaultAgentPid(options);
+  const fromProvider = await tryProviderRegisterAgent(options, directory, pid);
+  if (fromProvider !== null) return fromProvider;
+
+  const id = canonicalAgentId(options.identity);
+  const running = await listAgents({ ...options, provider: null });
+  const others = running.filter((entry) => entry.id !== id);
+  const existing = running.find((entry) => entry.id === id);
   const resolvedName = resolveRegistrationName({
     requested: options.name,
     existing,
@@ -294,7 +367,7 @@ export async function registerAgent(
     cli: options.identity.cli,
     directory,
     branch,
-    pid: resolveDefaultAgentPid(options),
+    pid,
     identity: options.identity,
     registeredAt: new Date().toISOString(),
   });

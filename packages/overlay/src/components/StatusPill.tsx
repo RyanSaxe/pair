@@ -6,12 +6,13 @@
  * stacked card with per-state actions and Show less.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, X } from "lucide-react";
 import type { DeliveryReceipt } from "@pair/protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import { StatusDrawer } from "./StatusDrawer.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
@@ -228,6 +229,25 @@ function StatusPillActions(props: {
 
 function StatusPillText(props: { pill: StatusPillModel }): ReactElement {
   const { pill } = props;
+  if (pill.calmLabel && pill.elapsedText) {
+    const elapsedCls = pill.elapsedIsHourScale
+      ? "st-elapsed st-elapsed-hr"
+      : "st-elapsed st-elapsed-min";
+    return (
+      <span className="st-text st-calm" title={pill.text}>
+        <span className="st-text-full">
+          <span className="st-calm-label">{pill.calmLabel}</span>
+          <span className="st-calm-sep" aria-hidden="true">
+            {" · "}
+          </span>
+          <span className={elapsedCls}>{pill.elapsedText}</span>
+        </span>
+        <span className="st-text-short">
+          {pill.shortText ?? pill.calmLabel}
+        </span>
+      </span>
+    );
+  }
   if (pill.shortText) {
     return (
       <span className="st-text" title={pill.text}>
@@ -245,9 +265,25 @@ function StatusPillText(props: { pill: StatusPillModel }): ReactElement {
 
 function StatusPillBody(props: {
   pill: StatusPillModel;
+  drawerOpen?: boolean;
+  onToggleDrawer?: () => void;
   onStatusAction: (action: StatusPillAction) => void;
 }): ReactElement {
   const { pill } = props;
+  if (pill.drawerEnabled && props.onToggleDrawer) {
+    return (
+      <button
+        type="button"
+        className="st-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={props.drawerOpen === true}
+        onClick={props.onToggleDrawer}
+      >
+        <span className="st-dot" aria-hidden="true" />
+        <StatusPillText pill={pill} />
+      </button>
+    );
+  }
   const bodyAction =
     pill.action && !pill.actionLabel && !pill.copyText && !pill.retryTarget
       ? pill.action
@@ -370,6 +406,8 @@ function drainResetKey(pill: StatusPillModel): string {
 function SingleStatusPill(props: {
   pill: StatusPillModel;
   extraCount: number;
+  drawerOpen: boolean;
+  onToggleDrawer: () => void;
   onExpandStack: () => void;
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
@@ -388,7 +426,12 @@ function SingleStatusPill(props: {
       data-drain={drainMs ? "true" : undefined}
       aria-live="polite"
     >
-      <StatusPillBody pill={pill} onStatusAction={props.onStatusAction} />
+      <StatusPillBody
+        pill={pill}
+        drawerOpen={props.drawerOpen}
+        onToggleDrawer={props.onToggleDrawer}
+        onStatusAction={props.onStatusAction}
+      />
       <StatusPillActions
         pill={pill}
         extraCount={props.extraCount}
@@ -410,11 +453,56 @@ function SingleStatusPill(props: {
   );
 }
 
+function useDrawerDismiss(
+  open: boolean,
+  slotRef: { current: HTMLDivElement | null },
+  onClose: () => void,
+): void {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    const onPointerDown = (event: PointerEvent): void => {
+      const slot = slotRef.current;
+      if (slot && !event.composedPath().includes(slot)) {
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return (): void => {
+      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [open, slotRef, onClose]);
+}
+
+function renderStatusDrawerIfOpen(
+  showDrawer: boolean,
+  pill: StatusPillModel,
+  onCopyFallback: (text: string) => void,
+): ReactElement | null {
+  if (!showDrawer) return null;
+  return (
+    <StatusDrawer
+      runs={pill.runs ?? []}
+      offlineHandoff={pill.drawerOfflineHandoff}
+      handoffText={pill.copyText}
+      onCopyFallback={onCopyFallback}
+    />
+  );
+}
+
 export function StatusPill(props: {
   pill: StatusPillModel;
   style?: CSSProperties;
   className?: string;
   align?: "start" | "center" | "end";
+  openDirection?: "above" | "below";
   onStatusAction: (action: StatusPillAction) => void;
   onDismissWake?: (key: string) => void;
   onRetryWake: (
@@ -422,16 +510,59 @@ export function StatusPill(props: {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement {
   const { pill } = props;
+  const slotRef = useRef<HTMLDivElement | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [fallbackText, setFallbackText] = useState<string | null>(null);
   const extras = pill.extraStates ?? [];
   const showStack = expanded && extras.length > 0;
+  const showDrawer = drawerOpen && !showStack && pill.drawerEnabled === true;
+  const openAbove = props.openDirection !== "below";
+  const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
+
+  useDrawerDismiss(showDrawer, slotRef, closeDrawer);
+
+  const drawerNode = renderStatusDrawerIfOpen(
+    showDrawer,
+    pill,
+    setFallbackText,
+  );
+  const slotClass = props.className
+    ? `status-slot ${props.className}`
+    : "status-slot";
+  const pillOrStack = showStack ? (
+    <StatusStackCard
+      items={[pill, ...extras]}
+      onCollapse={() => setExpanded(false)}
+      onStatusAction={props.onStatusAction}
+      onDismissWake={(key) => {
+        if (extras.length <= 1) setExpanded(false);
+        props.onDismissWake?.(key);
+      }}
+      onCopyFallback={setFallbackText}
+      onRetryWake={props.onRetryWake}
+    />
+  ) : (
+    <SingleStatusPill
+      pill={pill}
+      extraCount={extras.length}
+      drawerOpen={showDrawer}
+      onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
+      onExpandStack={() => {
+        setDrawerOpen(false);
+        setExpanded(true);
+      }}
+      onStatusAction={props.onStatusAction}
+      onDismissWake={props.onDismissWake}
+      onCopyFallback={setFallbackText}
+      onRetryWake={props.onRetryWake}
+    />
+  );
 
   return (
     <div
-      className={
-        props.className ? `status-slot ${props.className}` : "status-slot"
-      }
+      ref={slotRef}
+      className={slotClass}
       data-align={props.align ?? "end"}
       style={props.style}
     >
@@ -441,28 +572,16 @@ export function StatusPill(props: {
           onClose={() => setFallbackText(null)}
         />
       )}
-      {showStack ? (
-        <StatusStackCard
-          items={[pill, ...extras]}
-          onCollapse={() => setExpanded(false)}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={(key) => {
-            if (extras.length <= 1) setExpanded(false);
-            props.onDismissWake?.(key);
-          }}
-          onCopyFallback={setFallbackText}
-          onRetryWake={props.onRetryWake}
-        />
+      {openAbove ? (
+        <>
+          {drawerNode}
+          {pillOrStack}
+        </>
       ) : (
-        <SingleStatusPill
-          pill={pill}
-          extraCount={extras.length}
-          onExpandStack={() => setExpanded(true)}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onCopyFallback={setFallbackText}
-          onRetryWake={props.onRetryWake}
-        />
+        <>
+          {pillOrStack}
+          {drawerNode}
+        </>
       )}
     </div>
   );

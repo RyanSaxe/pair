@@ -1,6 +1,12 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { BUILTIN_ADAPTERS, getWakeAdapter } from "./adapters.ts";
+import { getErrorMessage } from "./process.ts";
+import {
+  ProviderWakeResponseSchema,
+  invokeWakeProvider,
+  resolveWakeProvider,
+} from "./provider.ts";
 import { resolveStateDir } from "./registry.ts";
 import type {
   AgentIdentity,
@@ -28,7 +34,10 @@ export function detectCurrentAgent(
   return null;
 }
 
-function isWakeOff(env: NodeJS.ProcessEnv, options?: WakeOptions): boolean {
+export function isWakeOff(
+  env: NodeJS.ProcessEnv,
+  options?: Pick<WakeOptions, "wakeMode">,
+): boolean {
   if (options?.wakeMode === "off") return true;
   if (options?.wakeMode === "live") return false;
   return env.PAIR_WAKE?.trim().toLowerCase() === "off";
@@ -53,6 +62,72 @@ async function appendHubLog(stateDir: string, line: string): Promise<string> {
   return logPath;
 }
 
+function providerWakeFailure(
+  identity: AgentIdentity,
+  reason: string,
+): WakeResult {
+  return {
+    ok: false,
+    mode: "failed",
+    cli: identity.cli,
+    via: "provider",
+    reason,
+  };
+}
+
+function parseProviderWakeResponse(
+  identity: AgentIdentity,
+  data: unknown,
+): WakeResult {
+  const parsed = ProviderWakeResponseSchema.safeParse(data);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]?.message ?? "schema mismatch";
+    return providerWakeFailure(
+      identity,
+      `Wake provider "wake" returned invalid payload: ${issue}`,
+    );
+  }
+  return { cli: identity.cli, ...parsed.data };
+}
+
+async function tryProviderWake(input: {
+  readonly target: AgentIdentity | RegisteredAgent;
+  readonly identity: AgentIdentity;
+  readonly message: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly options?: WakeOptions;
+}): Promise<WakeResult | null> {
+  const { target, identity, message, env, options } = input;
+  let provider: readonly string[] | null;
+  try {
+    provider = await resolveWakeProvider({
+      configDir: options?.configDir,
+      provider: options?.provider,
+      env,
+    });
+  } catch (err) {
+    return providerWakeFailure(identity, getErrorMessage(err));
+  }
+  if (!provider) return null;
+  const result = await invokeWakeProvider({
+    provider,
+    verb: "wake",
+    payload: {
+      stateDir: resolveStateDir({ stateDir: options?.stateDir, env }),
+      target: identity,
+      ...("identity" in target ? { agent: target } : {}),
+      message,
+    },
+    env,
+    timeoutMs: options?.timeoutMs,
+  });
+  if (result.kind === "unsupported") return null;
+  if (result.kind === "error") {
+    return providerWakeFailure(identity, result.message);
+  }
+  return parseProviderWakeResponse(identity, result.data);
+}
+
 export async function wakeAgent(
   target: AgentIdentity | RegisteredAgent,
   message: string,
@@ -73,6 +148,15 @@ export async function wakeAgent(
       logPath,
     };
   }
+
+  const fromProvider = await tryProviderWake({
+    target,
+    identity,
+    message,
+    env,
+    options,
+  });
+  if (fromProvider !== null) return fromProvider;
 
   const adapter = getWakeAdapter(identity.cli, options?.adapters);
   if (!adapter) {

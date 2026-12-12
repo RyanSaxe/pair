@@ -16,6 +16,14 @@ import type {
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import {
+  deriveCalmLiveStatus,
+  DONE_PILL_DRAIN_MS,
+  formatCalmMobileText,
+  formatCalmPillText,
+  type CalmRunSummary,
+  type CalmStatusSummary,
+} from "./calmStatus.ts";
 
 export type StatusPillTone = "warn" | "accent" | "ok" | "neutral" | "danger";
 
@@ -33,6 +41,13 @@ export interface StatusPillModel {
   tone: StatusPillTone;
   text: string;
   shortText?: string;
+  calmLabel?: string;
+  elapsedText?: string;
+  elapsedIsJustNow?: boolean;
+  elapsedIsHourScale?: boolean;
+  runs?: readonly CalmRunSummary[];
+  drawerEnabled?: boolean;
+  drawerOfflineHandoff?: boolean;
   busy?: boolean;
   copyText?: string;
   copyLabel?: string;
@@ -76,6 +91,7 @@ export interface StatusPillInput {
   readOnlyNotes?: boolean;
   handoffText?: string;
   hostStatus?: HostStatusMessage | null;
+  nowMs?: number;
 }
 
 export function threadLatestAgentReplyKey(thread: Thread): string | null {
@@ -396,29 +412,63 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
   };
 }
 
+function isStatusSupersededByFailure(
+  feedback: FeedbackState,
+  latestFailure: PendingTarget | null,
+): boolean {
+  if (!latestFailure) return false;
+  const hasNewerRun = Object.values(feedback.runs ?? {}).some(
+    (run) => run.updatedAt >= latestFailure.timestamp,
+  );
+  if (hasNewerRun) return false;
+  const { status } = feedback;
+  if (!status?.text) return true;
+  if (status.text === "Waiting for agent…") return true;
+  return status.updatedAt < latestFailure.timestamp;
+}
+
+function toneForCalmStatus(kind: CalmStatusSummary["kind"]): StatusPillTone {
+  if (kind === "done") return "ok";
+  if (kind === "waiting_for_you") return "warn";
+  if (kind === "error") return "danger";
+  return "accent";
+}
+
+function buildCalmStatusPill(summary: CalmStatusSummary): StatusPillModel {
+  const isBusy = summary.kind === "working" || summary.kind === "multi_working";
+  const elapsed = summary.elapsed;
+  return {
+    tone: toneForCalmStatus(summary.kind),
+    text: formatCalmPillText(summary.label, elapsed),
+    shortText: formatCalmMobileText(summary.mobileLabel, elapsed),
+    ...(elapsed
+      ? {
+          calmLabel: summary.label,
+          elapsedText: elapsed.text,
+          elapsedIsJustNow: elapsed.isJustNow,
+          elapsedIsHourScale: elapsed.isHourScale,
+        }
+      : {}),
+    busy: isBusy,
+    ...(summary.kind === "done" ? { drainDurationMs: DONE_PILL_DRAIN_MS } : {}),
+    ...(summary.runs.length > 0 ? { runs: summary.runs } : {}),
+    ...(summary.hasDrawer ? { drawerEnabled: true } : {}),
+  };
+}
+
 function selectLiveStatusPill(
   feedback: FeedbackState,
   ctx: {
     latestFailure: PendingTarget | null;
     unread: UnreadReplySummary | null;
+    nowMs: number;
   },
 ): StatusPillModel | null {
-  const { status } = feedback;
-  if (!status?.text) return null;
-  if (ctx.latestFailure) {
-    if (status.text === "Waiting for agent…") return null;
-    if (status.updatedAt < ctx.latestFailure.timestamp) return null;
-  }
-  const targetThread = feedback.threads.find((t) => t.id === status.targetId);
-  const pill: StatusPillModel = {
-    tone: "accent",
-    text: status.text,
-    busy: true,
-    action: targetThread
-      ? { kind: "open_thread", threadId: targetThread.id }
-      : undefined,
-  };
-  if (ctx.unread && ctx.unread.threadId !== status.targetId) {
+  if (isStatusSupersededByFailure(feedback, ctx.latestFailure)) return null;
+  const summary = deriveCalmLiveStatus(feedback, ctx.nowMs);
+  if (!summary) return null;
+  const pill = buildCalmStatusPill(summary);
+  if (ctx.unread && ctx.unread.threadId !== feedback.status?.targetId) {
     pill.secondaryLabel = `#${ctx.unread.number} replied ↗`;
     pill.secondaryAction = {
       kind: "open_thread",
@@ -489,7 +539,7 @@ function selectWaitingPill(
   const text = harness
     ? `Sent to ${formatHarness(harness)} · Waiting for reply…`
     : "Sent · Waiting for reply…";
-  return { tone: "accent", text, busy: true };
+  return { tone: "accent", text, shortText: "Waiting", busy: true };
 }
 
 function selectTransientBannerPill(
@@ -593,12 +643,14 @@ function selectOfflineState(input: StatusPillInput): StatusPillModel | null {
   const dismissKey = `state:offline:${input.liveness}:${text}`;
   if (isStateDismissed(dismissKey, input)) return null;
   return {
-    tone: "neutral",
+    tone: "danger",
     text,
     shortText: "No live agent",
     copyText: input.handoffText || undefined,
     copyLabel: "Copy handoff",
     copyFallback: true,
+    drawerEnabled: true,
+    drawerOfflineHandoff: true,
     dismissKey,
     persistent: true,
   };
@@ -691,6 +743,7 @@ export function selectStatusPill(
   const liveStatus = selectLiveStatusPill(input.feedback, {
     latestFailure,
     unread,
+    nowMs: input.nowMs ?? Date.now(),
   });
   if (liveStatus) return liveStatus;
   if (input.hostStatus?.kind === "activity") {

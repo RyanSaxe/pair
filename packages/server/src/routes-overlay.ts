@@ -16,9 +16,11 @@ import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import {
   InputDescriptorSchema,
+  LiveRunSchema,
   OverlayAnchorSchema,
   OverlayAttachmentSchema,
   PinOffsetSchema,
+  StatusLineSchema,
   applyPinOffsetToAnchor,
   buildArtifactIndexEntries,
   buildArtifactSnapshot,
@@ -28,6 +30,7 @@ import {
   protocolAttachmentToOverlay,
   protocolMessageToOverlay,
   readOverlaySidecar,
+  updateTargetStatus,
   writeOverlaySidecar,
 } from "./overlay-store.ts";
 import type { AssetMeta } from "./overlay-store.ts";
@@ -271,6 +274,25 @@ function forwardArtifactUpdatedEvent(
   });
 }
 
+const LiveRunsMapSchema = z.record(LiveRunSchema);
+
+function forwardProgressUpdatedEvent(
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  const parsedStatus = StatusLineSchema.safeParse(
+    extractRecordField(payload, "status"),
+  );
+  const parsedRuns = LiveRunsMapSchema.safeParse(
+    extractRecordField(payload, "runs"),
+  );
+  writeEvent({
+    type: "status",
+    ...(parsedStatus.success ? { status: parsedStatus.data } : {}),
+    ...(parsedRuns.success ? { runs: parsedRuns.data } : {}),
+  });
+}
+
 function forwardHubEventToOverlay(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -300,7 +322,25 @@ function forwardHubEventToOverlay(options: {
   }
   if (eventName === "feedback:created") {
     forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
   }
+  if (eventName === "progress:updated") {
+    forwardProgressUpdatedEvent(payload, writeEvent);
+  }
+}
+
+function recordWakeMilestoneIfLive(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId?: string,
+): void {
+  if (ctx.store.getTargetLiveness(targetId) !== "live") return;
+  updateTargetStatus(ctx, targetId, {
+    text: "Woke agent",
+    state: "running",
+    runId: "main",
+    ...(threadId ? { threadId } : {}),
+  });
 }
 
 async function handleCreateNote(
@@ -416,6 +456,7 @@ async function handleCreateOverlayThread(
       },
     },
   });
+  recordWakeMilestoneIfLive(ctx, targetId, thread.id);
   const feedback = buildFeedbackState(ctx.store, targetId);
   const overlayThread = feedback.threads.find((t) => t.id === thread.id);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
@@ -446,6 +487,7 @@ async function handleAddOverlayThreadMessage(
     ...sidecar,
     lastEventId: sidecar.lastEventId + 1,
   });
+  recordWakeMilestoneIfLive(ctx, targetId, threadId);
   const feedback = buildFeedbackState(ctx.store, targetId);
   const overlayThread = feedback.threads.find((t) => t.id === threadId);
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
@@ -770,6 +812,7 @@ async function handleCreateSubmission(
       },
     },
   });
+  recordWakeMilestoneIfLive(ctx, targetId);
   const feedback = buildFeedbackState(ctx.store, targetId);
   const submission = feedback.submissions.find((s) => s.id === batch.id);
   ctx.sse.broadcast("feedback:created", { targetId, feedback: batch });
