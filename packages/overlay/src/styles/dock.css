@@ -300,27 +300,27 @@
   font-variant-numeric: tabular-nums;
 }
 
-.dock [data-act="bell"] {
+.dock [data-act="bell"] .ic {
   position: relative;
   overflow: visible;
 }
 
-/* Numeric unread notification count badge anchored on Bell */
+/* Numeric unread notification count badge hugging the Bell icon shoulder */
 .dock [data-act="bell"] .bell-cnt {
   position: absolute;
-  top: -2px;
-  right: -2px;
+  top: -6px;
+  right: -7px;
   z-index: 1;
   display: inline-grid;
   place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
   border-radius: 999px;
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: 0 0 0 2px var(--ink);
-  font: 700 10px/1 var(--sans);
+  font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }

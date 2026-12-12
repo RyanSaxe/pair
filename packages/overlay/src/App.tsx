@@ -23,7 +23,10 @@ import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
 import { renderOverlaySurface } from "./components/OverlaySurfaces.tsx";
 import { PinsLayer } from "./components/PinsLayer.tsx";
-import { SelectionBar } from "./components/SelectionBar.tsx";
+import {
+  isMobileOrCoarseViewport,
+  SelectionBar,
+} from "./components/SelectionBar.tsx";
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { ELEMENT_HIGHLIGHT_OUTSET } from "./hooks/commentTargeting.ts";
@@ -787,6 +790,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     );
   };
 
+  const useDockSelection = Boolean(visibleSel && isMobileOrCoarseViewport());
+
   return (
     <div className="ov-root" data-theme={sync.theme}>
       <output className="sr-only" aria-live="polite" aria-atomic="true">
@@ -817,7 +822,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           sync.movePin(kind, resolved, offset);
         }}
       />
-      {visibleSel && (
+      {visibleSel && !useDockSelection && (
         <SelectionBar
           rect={visibleSel.rect}
           readOnlyNotes={readOnlyNotes}
@@ -883,7 +888,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           commentMode={commentEnabled}
           captureMode={captureMode}
           settingsOpen={surface.kind === "settings"}
-          selectionMode={false}
+          selectionMode={useDockSelection}
           hideStatusPill={pres.hideDockPill}
           hideTooltips={pres.hideDockTooltips}
           statusPill={pres.dockStatusPill}

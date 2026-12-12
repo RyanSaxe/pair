@@ -30,7 +30,7 @@ export interface SelectionBarProps {
   onChoose: (mode: "note" | "ask") => void;
 }
 
-function isMobileOrCoarseViewport(): boolean {
+export function isMobileOrCoarseViewport(): boolean {
   if (typeof window === "undefined") return false;
   if (window.innerWidth <= MOBILE_SELECTION_BREAKPOINT_PX) return true;
   return (

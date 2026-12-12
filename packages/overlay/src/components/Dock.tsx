@@ -468,8 +468,10 @@ function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
       aria-pressed={item.ariaPressed}
       onClick={item.onClick}
     >
-      <span className="ic">{item.icon}</span>
-      {item.badge && <span className="bell-cnt">{item.badge}</span>}
+      <span className="ic">
+        {item.icon}
+        {item.badge && <span className="bell-cnt">{item.badge}</span>}
+      </span>
     </button>
   );
 }
@@ -694,9 +696,10 @@ function resolveDockPresentation(props: DockProps): {
   const chooseSelection = props.selectionMode
     ? props.onChooseSelection
     : undefined;
+  const isSideRail = props.place === "ml" || props.place === "mr";
   return {
     chooseSelection,
-    effectivePlace: chooseSelection ? "bc" : props.place,
+    effectivePlace: chooseSelection && isSideRail ? "bc" : props.place,
     effectiveFolded: props.folded && !chooseSelection,
   };
 }
