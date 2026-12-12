@@ -76,6 +76,7 @@ export interface RebuildIndexInput {
 export type RebuildSource = () => RebuildIndexInput;
 
 const SCHEMA_SQL = `
+PRAGMA busy_timeout = 5000;
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 
@@ -454,6 +455,24 @@ export class PairIndexDb {
     return { items, here, elsewhere, unreadCount };
   }
 
+  private tryRemoveDbFiles(): boolean {
+    try {
+      rmSync(this.dbPath, { force: true });
+      rmSync(`${this.dbPath}-wal`, { force: true });
+      rmSync(`${this.dbPath}-shm`, { force: true });
+      return true;
+    } catch (error) {
+      const code =
+        typeof error === "object" && error !== null
+          ? Reflect.get(error, "code")
+          : undefined;
+      if (code === "EPERM" || code === "EBUSY") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
   rebuild(input?: RebuildIndexInput): void {
     const resolved = input ??
       this.rebuildSource?.() ?? {
@@ -461,12 +480,15 @@ export class PairIndexDb {
         notifications: [],
       };
     this.close();
-    rmSync(this.dbPath, { force: true });
-    rmSync(`${this.dbPath}-wal`, { force: true });
-    rmSync(`${this.dbPath}-shm`, { force: true });
+    const removed = this.tryRemoveDbFiles();
     this.db = this.openFreshConnection();
     this.db.exec("BEGIN");
     try {
+      if (!removed) {
+        this.db.exec(
+          "DELETE FROM search_docs; DELETE FROM search_fts; DELETE FROM notifications;",
+        );
+      }
       this.syncCurationFromDisk();
       for (const doc of resolved.documents) {
         this.upsertDocument(doc);
