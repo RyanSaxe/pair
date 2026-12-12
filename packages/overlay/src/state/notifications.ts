@@ -5,11 +5,7 @@
  * Resolved), and safe notification payload parsing.
  */
 import type { NotificationCategory, NotificationItem } from "@pair/protocol";
-import type {
-  Attachment,
-  OverlayConfig,
-  Thread,
-} from "@pair/protocol/overlay-types";
+import type { OverlayConfig, Thread } from "@pair/protocol/overlay-types";
 
 export interface PartitionedNotifications {
   readonly here: NotificationItem[];
@@ -212,28 +208,6 @@ export function groupThreadsByStatus(
     grouped[bucket].push(thread);
   }
   return grouped;
-}
-
-function attachmentFallbackLabel(attachments: readonly Attachment[]): string {
-  const first = attachments[0];
-  if (!first) return "";
-  if (first.kind === "drawing") return "Annotated drawing";
-  if (first.kind === "file" && first.fileName) return first.fileName;
-  return first.fileName || "Attached image";
-}
-
-function messageSummary(msg: Thread["messages"][number] | undefined): string {
-  if (!msg) return "";
-  const text = msg.markdown.trim();
-  if (text.length > 0) return text;
-  return attachmentFallbackLabel(msg.attachments);
-}
-
-export function threadPreviewText(thread: Thread, fallback: string): string {
-  const fromLast = messageSummary(thread.messages.at(-1));
-  if (fromLast) return fromLast;
-  const fromFirst = messageSummary(thread.messages[0]);
-  return fromFirst || fallback;
 }
 
 const VALID_CATEGORIES = new Set<NotificationCategory>([

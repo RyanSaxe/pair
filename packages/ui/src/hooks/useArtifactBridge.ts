@@ -151,10 +151,7 @@ function matchesInitialKind<T>(raw: unknown, initialValue: T): raw is T {
   return false;
 }
 
-export function defaultHydrate<T>(
-  raw: unknown,
-  initialValue: T,
-): T | undefined {
+function defaultHydrate<T>(raw: unknown, initialValue: T): T | undefined {
   if (!matchesInitialKind(raw, initialValue)) return undefined;
   return raw;
 }

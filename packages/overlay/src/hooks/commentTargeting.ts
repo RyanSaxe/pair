@@ -126,7 +126,7 @@ const EXCLUDED_CHROME_SELECTOR =
 
 const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
 
-export function isPageShellElement(el: Element): boolean {
+function isPageShellElement(el: Element): boolean {
   if (el === document.body || el === document.documentElement) return true;
   if (el.matches(PAGE_SHELL_SELECTOR)) return true;
   if (el.querySelector("main, .pk-page, [data-pair-canvas]") !== null) {

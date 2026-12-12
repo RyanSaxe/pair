@@ -14,7 +14,7 @@ export interface AgreedCardInput {
   readonly items: readonly PairAgreedItem[];
 }
 
-export interface WorkCardInput {
+interface WorkCardInput {
   readonly title: string;
   readonly subtitle?: string;
   readonly running?: boolean;
@@ -30,18 +30,6 @@ export interface ProposalCardInput {
   readonly recommend?: PairProposalRecommend;
   readonly planItFirst?: boolean;
   readonly showPlanItFirst?: boolean;
-}
-
-export interface LiveProgressRow {
-  readonly name: string;
-  readonly detail: string;
-  readonly status: PairWorkStepStatus;
-  readonly elapsedSeconds?: number;
-}
-
-export interface LiveProgressCardInput {
-  readonly title: string;
-  readonly rows: readonly LiveProgressRow[];
 }
 
 export interface RoundProgressItem {
@@ -83,14 +71,6 @@ function escapeHtml(value: string): string {
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#39;");
-}
-
-export function formatElapsedSeconds(seconds: number): string {
-  const safe = Math.max(0, Math.round(seconds));
-  if (safe < 60) return `${safe}s`;
-  const mins = Math.floor(safe / 60);
-  const rem = safe % 60;
-  return `${mins}m ${rem}s`;
 }
 
 export function formatDurationMs(durationMs: number): string {
@@ -223,7 +203,7 @@ function renderWorkStepList(steps: readonly PairWorkStep[]): string {
   return `<ul class="pair-step-list">${rows}</ul>`;
 }
 
-export function renderWorkCard(input: WorkCardInput): string {
+function renderWorkCard(input: WorkCardInput): string {
   const isRunning =
     input.running ?? input.steps.some((step) => step.status === "running");
   const runningBadge = isRunning
@@ -406,31 +386,6 @@ export function renderProposalCard(input: ProposalCardInput): string {
   ${subtitle}
   ${stepList}
   ${footer}
-</section>`;
-}
-
-export function renderLiveProgressCard(input: LiveProgressCardInput): string {
-  const rows = input.rows
-    .map((row) => {
-      const time =
-        row.elapsedSeconds === undefined
-          ? ""
-          : `<time class="pair-progress-time">${escapeHtml(formatElapsedSeconds(row.elapsedSeconds))}</time>`;
-      return `<li class="pair-progress-row" data-status="${escapeHtml(row.status)}">
-  ${renderStepDot(row.status)}
-  <span class="pair-progress-meta">
-    <span class="pair-progress-name">${escapeHtml(row.name)}</span>
-    <span class="pair-progress-detail">${escapeHtml(row.detail)}</span>
-  </span>
-  ${time}
-</li>`;
-    })
-    .join("\n");
-  return `<section class="pair-card pair-live-progress">
-  <div class="pair-card-head">
-    <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
-  </div>
-  <ul class="pair-progress-rows">${rows}</ul>
 </section>`;
 }
 

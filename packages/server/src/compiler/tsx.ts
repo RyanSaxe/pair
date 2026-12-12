@@ -28,11 +28,7 @@ import {
 import type { ArtifactMeta } from "@pair/protocol/overlay-types";
 import { createCustomComponentsPlugin } from "./custom-components-plugin.ts";
 import { LruCache } from "./lru.ts";
-import {
-  buildTsxErrorHtml,
-  buildTsxPageFragment,
-  buildTsxShellHtml,
-} from "./shell.ts";
+import { buildTsxErrorHtml, buildTsxShellHtml } from "./shell.ts";
 import {
   UI_VALUE_EXPORTS,
   validateCompiledTsxEntryExport,
@@ -511,52 +507,4 @@ export function compileTsxArtifact(
     ? new TsxCompiler(options)
     : defaultCompiler;
   return compiler.compile(source, options.cacheKey);
-}
-
-export interface RenderTsxShellOptions {
-  readonly meta: ArtifactMeta;
-  readonly data?: Record<string, unknown>;
-  readonly hasData?: boolean;
-  readonly rawData?: unknown;
-  readonly moduleUrl: string;
-  readonly getAssetHash?: (relPath: string) => string | undefined;
-  readonly userKitCss?: string;
-  readonly overlayHtml?: string;
-}
-
-export function renderTsxShell(options: RenderTsxShellOptions): string {
-  return buildTsxShellHtml({
-    meta: options.meta,
-    data: options.data ?? {},
-    hasData: options.hasData,
-    rawData: options.rawData,
-    moduleUrl: options.moduleUrl,
-    vendorEntries: VENDOR_IMPORT_ENTRIES,
-    getAssetHash: options.getAssetHash,
-    userKitCss: options.userKitCss,
-    overlayHtml: options.overlayHtml,
-  });
-}
-
-export interface RenderTsxPageFragmentOptions {
-  readonly moduleUrl: string;
-  readonly rootId?: string;
-  readonly data?: Record<string, unknown>;
-  readonly getAssetHash?: (relPath: string) => string | undefined;
-  readonly userKitCss?: string;
-  readonly includeImportMap?: boolean;
-}
-
-export function renderTsxPageFragment(
-  options: RenderTsxPageFragmentOptions,
-): string {
-  return buildTsxPageFragment({
-    moduleUrl: options.moduleUrl,
-    rootId: options.rootId,
-    data: options.data,
-    vendorEntries: VENDOR_IMPORT_ENTRIES,
-    getAssetHash: options.getAssetHash,
-    userKitCss: options.userKitCss,
-    includeImportMap: options.includeImportMap,
-  });
 }

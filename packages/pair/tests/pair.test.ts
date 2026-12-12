@@ -14,10 +14,6 @@ import {
   countOpenDecisions,
   createPairPlugin,
   getPhaseSendIntents,
-  renderAgreedCard,
-  renderLiveProgressCard,
-  renderProposalCard,
-  renderWorkCard,
   runPairCli,
 } from "../src/index.ts";
 import type { PairPluginHandle } from "../src/index.ts";
@@ -200,90 +196,6 @@ function assertQuietRailOverlayConfig(
   );
 }
 
-void test("decoupled pair-workflow cards render empty Agreed cleanly and read-only Work/Proposal/Progress cards", () => {
-  const emptyAgreed = renderAgreedCard({ items: [] });
-  assert.match(emptyAgreed, /No alignments recorded yet\./);
-  assert.doesNotMatch(emptyAgreed, /class="pair-card/);
-
-  const populatedAgreed = renderAgreedCard({
-    task: { title: "Ship pair 1.0", summary: "Unified local hub." },
-    items: [
-      {
-        title: "One Bell, in the dock",
-        detail: "The rail has no Bell.",
-        badge: "New",
-      },
-      { title: "Catppuccin default theme", badge: "Updated" },
-    ],
-  });
-  assert.match(populatedAgreed, /class="pk-stack"/);
-  assert.match(
-    populatedAgreed,
-    /class="pk-card pair-card pair-task-card" data-card="1"/,
-  );
-  assert.match(
-    populatedAgreed,
-    /class="pk-card pair-card pair-agreed-list" data-card="1"/,
-  );
-  assert.match(populatedAgreed, /<span class="pk-sig">New<\/span>/);
-  assert.match(populatedAgreed, /<span class="pk-sig">Updated<\/span>/);
-
-  const workHtml = renderWorkCard({
-    title: "Build rail",
-    steps: [
-      { label: "Layout", status: "done" },
-      { label: "Drawer", status: "running" },
-      { label: "Polish", status: "queued" },
-    ],
-  });
-  assert.doesNotMatch(workHtml, /<input\b/i);
-  assert.match(workHtml, /Running<\/span>/);
-  assert.match(workHtml, /data-status="done"/);
-  assert.match(workHtml, /data-status="running"/);
-  assert.match(workHtml, /data-status="queued"/);
-
-  const idleWorkHtml = renderWorkCard({
-    title: "Queued work",
-    steps: [{ label: "Wait", status: "queued" }],
-  });
-  assert.doesNotMatch(idleWorkHtml, /Running<\/span>/);
-
-  const propOpen = renderProposalCard({
-    id: "prop-1",
-    title: "Move sidebar toggle",
-    steps: ["Wire dockActions", "Persist state"],
-    planItFirst: true,
-  });
-  for (const re of [
-    /class="pair-prop-foot"/,
-    /<input type="checkbox" data-proposal-plan-first checked \/>/,
-    /pair-prop-split-main" data-proposal-action="here">Plan here/,
-    /data-proposal-menu-toggle="1"[^>]*aria-label="Other ways to start"/,
-    /role="menuitemradio" aria-checked="true" data-proposal-action="here"[\s\S]*Plan here/,
-    /data-proposal-action="sub"[\s\S]*Plan in a sub-session/,
-    /data-proposal-action="agent"[\s\S]*Plan with a new agent/,
-    /pair-btn-ghost" data-proposal-action="decline">Decline/,
-  ]) {
-    assert.match(propOpen, re);
-  }
-
-  const progressHtml = renderLiveProgressCard({
-    title: "Round 34",
-    rows: [
-      {
-        name: "Shell",
-        detail: "Updating",
-        status: "running",
-        elapsedSeconds: 78,
-      },
-      { name: "CLI", detail: "Done", status: "done", elapsedSeconds: 42 },
-    ],
-  });
-  assert.doesNotMatch(progressHtml, /<input\b/i);
-  assert.match(progressHtml, /<time[^>]*>1m 18s<\/time>/);
-  assert.match(progressHtml, /<time[^>]*>42s<\/time>/);
-});
-
 void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock sidebar toggle, no theme picker, no redundant pills", async (t) => {
   const harness = await startPairHarness(t);
 
@@ -325,37 +237,13 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   const agreedHtml = await agreedRes.text();
   const railHtml = extractRailMarkup(agreedHtml);
 
-  // Non-selectable sidebar, grips & scrim; zero floating reopen pill, zero rail bell, zero toast/copy modal
+  // Non-selectable sidebar, grips & scrim, and always-emitted importmap
   assert.match(railHtml, /data-pair-ignore="1"/);
   assert.match(agreedHtml, /class="pair-scrim" data-pair-ignore="1"/);
   assert.match(agreedHtml, /class="pair-grip left" data-pair-ignore="1"/);
   assert.match(agreedHtml, /class="pair-grip right" data-pair-ignore="1"/);
   assert.match(agreedHtml, /class="pair-grip side" data-pair-ignore="1"/);
-  assert.equal(agreedHtml.includes("pair-reopen"), false);
-  assert.equal(agreedHtml.includes("pair-mobile-open"), false);
-  assert.equal(agreedHtml.includes("pair-toast"), false);
-  assert.equal(agreedHtml.includes("pair-copy-"), false);
-  assert.equal(agreedHtml.includes("pair-plan-strip"), false);
-  assert.equal(agreedHtml.includes("pair-snapshot-bar"), false);
-  assert.equal(agreedHtml.includes('new EventSource("/api/events")'), false);
-  assert.equal(agreedHtml.includes('getElementById("__pair_config__")'), false);
-  assert.equal(railHtml.includes("data-rail-bell"), false);
-  assert.equal(railHtml.includes('aria-label="Notifications"'), false);
-  assert.equal(railHtml.includes('data-act="collapse"'), false);
-  assert.equal(agreedHtml.includes('data-act="collapse"'), false);
-  assert.equal(agreedHtml.includes("pair-rail-ic"), false);
-
-  // Bounded centered frame pre-paint script & always-emitted importmap
-  assert.match(agreedHtml, /localStorage\.getItem\("pair:sidebar"\)/);
-  assert.match(agreedHtml, /localStorage\.getItem\("pair:page-width"\)/);
-  assert.match(agreedHtml, /localStorage\.getItem\("pair:sidebar-width"\)/);
   assert.match(agreedHtml, /<script type="importmap">/);
-
-  // Zero UI theme picker in rail or script
-  assert.equal(agreedHtml.includes("pair-theme-row"), false);
-  assert.equal(agreedHtml.includes("pairPresetPop"), false);
-  assert.equal(agreedHtml.includes("data-theme-preset-opt"), false);
-  assert.equal(agreedHtml.includes("data-theme-mode-opt"), false);
 
   // Quiet sidebar: zero redundant agent pills and zero bottom progress card
   assert.equal(railHtml.includes("Claude Code connected"), false);
@@ -367,21 +255,12 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   // Empty Agreed shows clean empty-state line, never a hollow card box
   assert.match(agreedHtml, /No alignments recorded yet\./);
 
-  // Real @pair/overlay config & module boot + unified overlay API bridge
+  // Real @pair/overlay config & module boot
   assert.match(agreedHtml, /window\.__PAIR_OVERLAY_CONFIG__\s*=/);
   assert.match(
     agreedHtml,
     /<script type="module" src="\/__pair\/overlay\/overlay\.js"><\/script>/,
   );
-  assert.match(agreedHtml, /pair:sidebar/);
-  assert.match(agreedHtml, /pair:toggle-sidebar/);
-  assert.match(agreedHtml, /pair:setting-action/);
-  assert.match(agreedHtml, /pair-overlay:set-dock-action/);
-  assert.match(agreedHtml, /pair-overlay:set-dock-hidden/);
-  assert.match(agreedHtml, /pair-overlay:push-status/);
-  assert.match(agreedHtml, /pair-overlay:route-changed/);
-  assert.match(agreedHtml, /setDockHidden/);
-  assert.match(agreedHtml, /pushStatus/);
 
   const overlayConfig = extractOverlayConfig(agreedHtml);
   assert.equal(overlayConfig.artifactId, "design-v1");

@@ -222,6 +222,40 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
       ?.shadowRoot?.querySelector('[data-act="mode:comment"]');
     if (commentBtn instanceof HTMLElement) commentBtn.click();
   });
+
+  // Comment mode hover highlights real content cards/blocks and ignores data-pair-ignore rail
+  const cardBox = await page.locator(".pair-agreed-list").boundingBox();
+  assert.ok(cardBox, "Expected .pair-agreed-list card to be visible");
+  await page.mouse.move(cardBox.x + 12, cardBox.y + 12);
+  await page.waitForFunction(() => {
+    const box = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector(".inspect-box");
+    return box instanceof HTMLElement && box.getBoundingClientRect().width > 0;
+  });
+  const hoveredCard = await page.evaluate(() => {
+    const target = document.querySelector('[data-pair-comment-target="true"]');
+    return {
+      isContentBlock: Boolean(target && !target.closest(".pair-rail")),
+      isNotPageShell: !target?.matches(".pair-doc, main, body"),
+    };
+  });
+  assert.deepEqual(hoveredCard, { isContentBlock: true, isNotPageShell: true });
+
+  const railBox = await page.locator(".pair-rail").boundingBox();
+  assert.ok(railBox, "Expected .pair-rail to be visible");
+  await page.mouse.move(
+    railBox.x + railBox.width / 2,
+    railBox.y + railBox.height / 2,
+  );
+  await page.waitForFunction(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return (
+      !shadow?.querySelector(".inspect-box") &&
+      !document.querySelector('.pair-rail [data-pair-comment-target="true"]')
+    );
+  });
+
   await page.locator('[data-open="session"]').click();
   assert.equal(
     await page

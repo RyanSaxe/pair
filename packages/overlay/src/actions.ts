@@ -207,19 +207,6 @@ export function formatSendBadgeCount(count: number): string {
   return whole > MAX_SEND_BADGE_COUNT ? `${MAX_SEND_BADGE_COUNT}+` : `${whole}`;
 }
 
-export function summarizeFeedback(
-  feedback: FeedbackState,
-  unreadThreadIds?: ReadonlySet<string>,
-  attachedFileCount = 0,
-): { reviewCount: number; hasUnread: boolean } {
-  return {
-    reviewCount: countSendItems(feedback, attachedFileCount),
-    hasUnread: unreadThreadIds
-      ? unreadThreadIds.size > 0
-      : feedback.threads.some((t) => t.unread),
-  };
-}
-
 function hasSendableReview(input: {
   noteCount: number;
   includedThreadCount: number;

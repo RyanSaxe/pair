@@ -10,14 +10,9 @@ import esbuild from "esbuild";
 import { z } from "zod";
 import {
   UI_VALUE_EXPORTS,
-  VENDOR_IMPORT_ENTRIES,
-  buildHtmlReplyShellHtml,
-  buildOverlayInjectionHtml,
-  buildTsxReplyShellHtml,
   compileTsxArtifact,
   createPairServer,
   extractIndexableText,
-  renderTsxPageFragment,
 } from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
 
@@ -83,7 +78,7 @@ void test("auto-serves /__pair/overlay/*, /assets/overlay.js, and /__pair/vendor
   assert.equal(vendorReact.status, 200);
 });
 
-void test("TSX compiler compiles & serves kind: tsx artifacts, module.js, and exported helpers", async (t) => {
+void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", async (t) => {
   const env = await startRealAssetServer(t);
   const tsxSource = `
     import { useState } from "react";
@@ -99,30 +94,6 @@ void test("TSX compiler compiles & serves kind: tsx artifacts, module.js, and ex
       );
     }
   `;
-
-  const compiled = await compileTsxArtifact(tsxSource);
-  assert.match(compiled.code, /from "react"/);
-  assert.match(compiled.code, /from "@\/ui"/);
-
-  const fragment = renderTsxPageFragment({
-    moduleUrl: "/a/tsx-demo/module.js",
-    rootId: "page-root",
-    data: { label: "Metrics" },
-  });
-  assert.match(fragment, /type="importmap"/);
-  assert.match(fragment, /id="page-root"/);
-  assert.match(fragment, /\/__pair\/vendor\/kit\.js/);
-
-  const overlayHtml = buildOverlayInjectionHtml({
-    artifactId: "tsx-demo",
-    title: "TSX Demo",
-    apiBase: "/__pair/api/artifacts/tsx-demo",
-    revision: 1,
-    hasPrevious: false,
-  });
-  assert.match(overlayHtml, /id="__pair_config__"/);
-  assert.match(overlayHtml, /window\.__PAIR_OVERLAY_CONFIG__/);
-  assert.match(overlayHtml, /src="\/__pair\/overlay\/overlay\.js"/);
 
   const createRes = await fetch(`${env.url}/api/artifacts`, {
     method: "POST",
@@ -144,6 +115,7 @@ void test("TSX compiler compiles & serves kind: tsx artifacts, module.js, and ex
   assert.match(html, /\/__pair\/vendor\/kit\.js/);
   assert.match(html, /id="pair-revision-data"/);
   assert.match(html, /id="__pair_config__"/);
+  assert.match(html, /window\.__PAIR_OVERLAY_CONFIG__/);
   assert.match(html, /src="\/__pair\/overlay\/overlay\.js"/);
 
   const modRes = await fetch(`${env.url}/a/tsx-demo/module.js`);
@@ -152,7 +124,9 @@ void test("TSX compiler compiles & serves kind: tsx artifacts, module.js, and ex
     modRes.headers.get("content-type") ?? "",
     /application\/javascript/,
   );
-  assert.match(await modRes.text(), /from "@\/ui"/);
+  const modCode = await modRes.text();
+  assert.match(modCode, /from "react"/);
+  assert.match(modCode, /from "@\/ui"/);
 });
 
 void test("Shiki highlight, highlight-batch, highlight-diff, and ReplyFrame html/tsx endpoints work with CORS", async (t) => {
@@ -237,6 +211,16 @@ void test("Shiki highlight, highlight-batch, highlight-diff, and ReplyFrame html
   const htmlFrameBody = await htmlFrameRes.text();
   assert.match(htmlFrameBody, /data-theme="dark"/);
   assert.match(htmlFrameBody, /99%/);
+  assert.doesNotMatch(htmlFrameBody, /var\(--pk-/);
+  assert.match(htmlFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
+
+  const htmlLightRes = await fetch(
+    `${env.url}/__pair/reply/reply-target/${thread.id}/${htmlMsg.id}?kind=html&theme=light&frameId=f1l`,
+  );
+  assert.equal(htmlLightRes.status, 200);
+  const htmlLightBody = await htmlLightRes.text();
+  assert.doesNotMatch(htmlLightBody, /var\(--pk-/);
+  assert.match(htmlLightBody, /--foreground:\s*#[0-9a-f]{6};/i);
 
   const afterTsx = env.server.store.addThreadMessage(
     "reply-target",
@@ -255,6 +239,16 @@ void test("Shiki highlight, highlight-batch, highlight-diff, and ReplyFrame html
   const tsxFrameBody = await tsxFrameRes.text();
   assert.match(tsxFrameBody, /type="importmap"/);
   assert.match(tsxFrameBody, /\/module\.js/);
+  assert.doesNotMatch(tsxFrameBody, /var\(--pk-/);
+  assert.match(tsxFrameBody, /--foreground:\s*#[0-9a-f]{6};/i);
+
+  const tsxDarkRes = await fetch(
+    `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}?kind=tsx&theme=dark&frameId=f2d`,
+  );
+  assert.equal(tsxDarkRes.status, 200);
+  const tsxDarkBody = await tsxDarkRes.text();
+  assert.doesNotMatch(tsxDarkBody, /var\(--pk-/);
+  assert.match(tsxDarkBody, /--foreground:\s*#[0-9a-f]{6};/i);
 
   const tsxModRes = await fetch(
     `${env.url}/__pair/reply/reply-target/${thread.id}/${tsxMsg.id}/module.js`,
@@ -664,27 +658,6 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   );
   assert.equal(shortReplyRes.status, 200);
   assert.match(await shortReplyRes.text(), /Short reply view works/);
-});
-
-void test("ReplyFrame shells define concrete palette colors with zero circular --pk-* references", () => {
-  for (const theme of ["light", "dark"] as const) {
-    const htmlShell = buildHtmlReplyShellHtml({
-      html: "<p>Hello reply</p>",
-      theme,
-      frameId: `f-${theme}`,
-    });
-    assert.doesNotMatch(htmlShell, /var\(--pk-/);
-    assert.match(htmlShell, /--foreground:\s*#[0-9a-f]{6};/i);
-
-    const tsxShell = buildTsxReplyShellHtml({
-      moduleUrl: "/__pair/reply/t/th/m/module.js",
-      vendorEntries: VENDOR_IMPORT_ENTRIES,
-      theme,
-      frameId: `ft-${theme}`,
-    });
-    assert.doesNotMatch(tsxShell, /var\(--pk-/);
-    assert.match(tsxShell, /--foreground:\s*#[0-9a-f]{6};/i);
-  }
 });
 
 void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-to-1", async () => {

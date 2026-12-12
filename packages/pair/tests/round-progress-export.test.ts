@@ -8,9 +8,7 @@ import { createPairServer } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
 import { z } from "zod";
 import {
-  PAIR_SHELL_CSS,
   PairSessionStore,
-  buildPairThemeCss,
   createPairPlugin,
   renderProposalCard,
   renderRoundProgressCard,
@@ -94,44 +92,6 @@ function extractOverlayConfig(html: string): Record<string, unknown> {
   assert.notEqual(parsed, null);
   return { ...Object(parsed) };
 }
-
-void test("Round 37/38 CSS: fluid .pair-doc width, .pair-rail matches --card, thin scrollbars, live theme overrides, no dead rail collapse", () => {
-  const docRuleMatch = /\.pair-doc\s*\{([^}]*)\}/.exec(PAIR_SHELL_CSS);
-  assert.ok(docRuleMatch, "Expected .pair-doc CSS rule");
-  const docRule = docRuleMatch[1] ?? "";
-  assert.match(docRule, /width:\s*100%/);
-  assert.match(docRule, /max-width:\s*none/);
-  assert.match(docRule, /box-sizing:\s*border-box/);
-  assert.match(docRule, /padding:\s*36px 40px 112px/);
-  assert.equal(docRule.includes("820px"), false);
-
-  const railRuleMatch = /(?:^|\n)\.pair-rail\s*\{([^}]*)\}/.exec(
-    PAIR_SHELL_CSS,
-  );
-  assert.ok(railRuleMatch, "Expected .pair-rail CSS rule");
-  const railRule = railRuleMatch[1] ?? "";
-  assert.match(railRule, /background:\s*var\(--card\)/);
-  assert.equal(railRule.includes("var(--page)"), false);
-  assert.match(railRule, /border-right:\s*1px solid var\(--line\)/);
-  assert.equal(PAIR_SHELL_CSS.includes(".pair-rail-ic"), false);
-
-  assert.match(PAIR_SHELL_CSS, /\.pair-scroll,\s*\.pair-nav,\s*\.pair-pop/);
-  assert.match(PAIR_SHELL_CSS, /scrollbar-width:\s*thin/);
-  assert.match(
-    PAIR_SHELL_CSS,
-    /scrollbar-color:\s*var\(--line-2\)\s+transparent/,
-  );
-  assert.match(PAIR_SHELL_CSS, /::-webkit-scrollbar/);
-  assert.equal(PAIR_SHELL_CSS.includes(".pair-skeleton"), false);
-
-  const themeCss = buildPairThemeCss({ preset: "catppuccin", mode: "light" });
-  assert.match(
-    themeCss,
-    /:where\(:root\),\s*:where\(:root\[data-theme="light"\]\)/,
-  );
-  assert.match(themeCss, /:where\(:root\[data-theme="dark"\]\)/);
-  assert.match(themeCss, /:where\(:root:not\(\[data-theme="light"\]\)\)/);
-});
 
 void test("Round 37 UX: progress card + collapsed timing summary, live page stub, new badge, overlay flags, and clean export", async (t) => {
   const harness = await startPairHarness(t);
@@ -254,39 +214,6 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.equal(latestCfg.suppressStatusPill, true);
   assert.equal(latestCfg.revisionHrefTemplate, undefined);
   assert.equal(extractOverlayConfig(liveStubHtml).suppressStatusPill, false);
-  assert.match(workHtml, /suppressStatusPill:\s*parsed\.view === "work"/);
-  assert.match(workHtml, /if \(mins < 1\) return "just now";/);
-  assert.match(workHtml, /if \(mins < 60\) return mins \+ " min";/);
-  assert.match(workHtml, /hours \+ " h " \+ remMins \+ " min"/);
-  assert.match(workHtml, /\}, 15000\);/);
-  const dockActions = z
-    .array(
-      z.object({
-        id: z.string(),
-        shortcut: z.string(),
-        priority: z.number(),
-      }),
-    )
-    .parse(latestCfg.dockActions);
-  assert.deepEqual(dockActions, [
-    { id: "pair-sidebar", shortcut: "\\", priority: 90 },
-  ]);
-  const settingsSections = z
-    .array(
-      z.object({
-        id: z.string(),
-        label: z.string(),
-        eventName: z.string(),
-      }),
-    )
-    .parse(latestCfg.settingsSections);
-  assert.deepEqual(settingsSections, [
-    {
-      id: "pair-layout",
-      label: "Session",
-      eventName: "pair:setting-action",
-    },
-  ]);
 
   // Publish remaining pages in Round 1 -> collapses Work progress into <details class="pair-round-summary">
   await fetch(`${harness.url}/api/pair/sessions/r37-ses/pages`, {

@@ -134,8 +134,7 @@ export const PAIR_CARDS_CSS = `
   background: var(--wash-2);
   color: var(--fg-3);
 }
-.pair-step-list,
-.pair-progress-rows {
+.pair-step-list {
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
@@ -143,8 +142,7 @@ export const PAIR_CARDS_CSS = `
   flex-direction: column;
   gap: 8px;
 }
-.pair-step-row,
-.pair-progress-row {
+.pair-step-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -440,21 +438,6 @@ export const PAIR_CARDS_CSS = `
   margin-left: auto;
   flex: none;
 }
-.pair-progress-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.pair-progress-name {
-  font-weight: 560;
-  font-size: 13.5px;
-}
-.pair-progress-detail {
-  font-size: 12.5px;
-  color: var(--fg-2);
-}
 .pair-step-ic.clock {
   color: var(--fg-3);
 }
@@ -606,12 +589,6 @@ export const PAIR_CARDS_CSS = `
 .pair-round-summary-row .pair-prog-title {
   flex: 1;
   font-weight: 450;
-}
-.pair-progress-time {
-  font: 400 12px/1 var(--mono);
-  color: var(--fg-3);
-  flex: none;
-  font-variant-numeric: tabular-nums;
 }
 @media (pointer: coarse), (max-width: 560px) {
   .pair-prop-foot {

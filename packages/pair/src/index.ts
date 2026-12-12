@@ -57,25 +57,19 @@ export type {
 export {
   PAIR_CARDS_CSS,
   formatDurationMs,
-  formatElapsedSeconds,
   formatRelativeAge,
   renderAgreedCard,
-  renderLiveProgressCard,
   renderProposalCard,
   renderRoundProgressCard,
   renderRoundTimingSummary,
-  renderWorkCard,
 } from "./cards/pair-cards.ts";
 export type {
   AgreedCardInput,
-  LiveProgressCardInput,
-  LiveProgressRow,
   ProposalCardInput,
   RoundProgressCardInput,
   RoundProgressItem,
   RoundTimingPageItem,
   RoundTimingSummaryInput,
-  WorkCardInput,
 } from "./cards/pair-cards.ts";
 
 export {
@@ -101,7 +95,6 @@ export type {
   PlanBundleResult,
 } from "./session-store.ts";
 
-export { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 export { buildShellClientScript } from "./shell-client.ts";
 export type {
   RoundProgressSummary,

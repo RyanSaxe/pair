@@ -20,7 +20,7 @@ import {
   ThreadSchema,
 } from "@pair/protocol";
 import { z } from "zod";
-import { createPairServer } from "../src/index.ts";
+import { createPairServer, loadConfig } from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
 
 interface TestEnv {
@@ -63,6 +63,18 @@ async function fetchJson<T>(
   const res = await fetch(url, init);
   const raw: unknown = await res.json();
   return { status: res.status, data: schema.parse(raw) };
+}
+
+function jsonReq(
+  url: string,
+  body: unknown,
+  init?: { method?: "POST" | "PATCH"; headers?: Record<string, string> },
+): Promise<Response> {
+  return fetch(url, {
+    method: init?.method ?? "POST",
+    headers: { "Content-Type": "application/json", ...init?.headers },
+    body: JSON.stringify(body),
+  });
 }
 
 async function startUpstreamHttpServer(t: TestContext): Promise<{
@@ -202,21 +214,15 @@ void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archi
   const env = await startTestServer(t);
   const futureExpiry = new Date(Date.now() + 120_000).toISOString();
 
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+  for (const doc of [
+    {
       id: "doc-archived",
       title: "Billing Archived",
       namespace: "billing",
       archived: true,
       content: "<p>Quantum invoice ledger archived</p>",
-    }),
-  });
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    },
+    {
       id: "doc-live",
       title: "Billing Live",
       namespace: "billing",
@@ -227,37 +233,27 @@ void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archi
         expiresAt: futureExpiry,
       },
       content: "<p>Quantum invoice ledger live</p>",
-    }),
-  });
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    },
+    {
       id: "doc-pinned",
       title: "Billing Pinned",
       namespace: "billing",
       archived: true,
       content: "<p>Quantum invoice ledger pinned</p>",
-    }),
-  });
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    },
+    {
       id: "doc-other-ns",
       title: "Other Namespace",
       namespace: "analytics",
       content: "<p>Quantum invoice ledger analytics</p>",
-    }),
-  });
-
-  const pinRes = await fetch(
-    `${env.url}/api/search/${encodeURIComponent("artifact:doc-pinned")}/curation`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ tier: "pinned" }),
     },
+  ]) {
+    await jsonReq(`${env.url}/api/artifacts`, doc);
+  }
+
+  const pinRes = await jsonReq(
+    `${env.url}/api/search/${encodeURIComponent("artifact:doc-pinned")}/curation`,
+    { tier: "pinned" },
   );
   assert.equal(pinRes.status, 200);
 
@@ -655,24 +651,70 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
   assert.equal(plugSearch.data.hits[0]?.document.id, "demo:doc-1");
 });
 
-void test("config: PATCH /api/config persists theme to config.json and updates GET / CSS", async (t) => {
+void test("config: GET/OPTIONS/PATCH /api/config returns live CSS, enforces CORS, and persists theme + wake.provider", async (t) => {
   const env = await startTestServer(t);
-
-  const patchRes = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      theme: { preset: "tokyo-night", mode: "dark" },
+  const cfgUrl = `${env.url}/api/config`;
+  const origin = { Origin: env.url };
+  const cfgSchema = z.object({
+    config: z.object({
+      theme: z.object({ preset: z.string(), mode: z.string() }),
     }),
+    palettes: z.object({ preset: z.string(), mode: z.string() }),
+    themeCss: z.string(),
+    overlayThemeCss: z.string(),
+  });
+
+  const getRes = await fetch(cfgUrl, { headers: origin });
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.headers.get("access-control-allow-origin"), env.url);
+  const initial = cfgSchema.parse(await getRes.json());
+  assert.equal(initial.config.theme.preset, "catppuccin");
+  assert.match(initial.themeCss, /--page:/);
+  assert.match(initial.overlayThemeCss, /\.ov-root\[data-theme="light"\]/);
+
+  const okOpt = await fetch(cfgUrl, { method: "OPTIONS", headers: origin });
+  assert.equal(okOpt.status, 204);
+  assert.equal(okOpt.headers.get("access-control-allow-origin"), env.url);
+  assert.match(
+    okOpt.headers.get("access-control-allow-methods") ?? "",
+    /PATCH/,
+  );
+  const badOpt = await fetch(cfgUrl, {
+    method: "OPTIONS",
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(badOpt.status, 403);
+
+  const wakeProvider = ["/usr/local/bin/my-wake-provider", "--json"];
+  const patchCfg = (body: unknown): Promise<Response> =>
+    jsonReq(cfgUrl, body, { method: "PATCH", headers: origin });
+  assert.equal(
+    (await patchCfg({ wake: { provider: wakeProvider } })).status,
+    200,
+  );
+  assert.deepEqual(loadConfig(env.configDir).wake?.provider, wakeProvider);
+
+  const patchRes = await patchCfg({
+    theme: { preset: "tokyo-night", mode: "dark" },
   });
   assert.equal(patchRes.status, 200);
-
-  const persistedRaw = readFileSync(
-    path.join(env.configDir, "config.json"),
-    "utf8",
+  assert.equal(patchRes.headers.get("access-control-allow-origin"), env.url);
+  const updated = cfgSchema.parse(await patchRes.json());
+  assert.deepEqual(updated.config.theme, {
+    preset: "tokyo-night",
+    mode: "dark",
+  });
+  assert.match(updated.themeCss, /--accent: #7aa2f7;/);
+  assert.match(
+    updated.overlayThemeCss,
+    /\.ov-root\[data-theme="dark"\][\s\S]*--accent: #7aa2f7;/,
   );
-  assert.match(persistedRaw, /"tokyo-night"/);
-  assert.match(persistedRaw, /"dark"/);
+  assert.deepEqual(loadConfig(env.configDir).wake?.provider, wakeProvider);
+  assert.match(
+    readFileSync(path.join(env.configDir, "config.json"), "utf8"),
+    /"tokyo-night"[\s\S]*"dark"/,
+  );
+  assert.equal((await patchCfg({ wake: { provider: [] } })).status, 400);
 
   const indexHtml = await (await fetch(`${env.url}/`)).text();
   assert.match(indexHtml, /data-theme-preset="tokyo-night"/);
@@ -779,59 +821,33 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
 void test("feedback batches and strict CSRF Origin rejection on cross-origin mutating requests", async (t) => {
   const env = await startTestServer(t, { publicHost: "pair.tailnet.ts.net" });
 
-  // Cross-origin Origin rejected with 403
-  const crossOrigin = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: "https://evil.example",
-    },
-    body: JSON.stringify({ theme: { preset: "warm" } }),
-  });
-  assert.equal(crossOrigin.status, 403);
-
-  // Wrong localhost port Origin rejected with 403
-  const wrongPort = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: "http://127.0.0.1:1",
-    },
-    body: JSON.stringify({ theme: { preset: "warm" } }),
-  });
-  assert.equal(wrongPort.status, 403);
-
-  // Sec-Fetch-Site: cross-site rejected with 403
-  const crossSite = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      "Sec-Fetch-Site": "cross-site",
-    },
-    body: JSON.stringify({ theme: { preset: "warm" } }),
-  });
-  assert.equal(crossSite.status, 403);
+  // Cross-origin, wrong localhost port, and cross-site rejected with 403
+  const deniedHeaders: Record<string, string>[] = [
+    { Origin: "https://evil.example" },
+    { Origin: "http://127.0.0.1:1" },
+    { "Sec-Fetch-Site": "cross-site" },
+  ];
+  for (const headers of deniedHeaders) {
+    const res = await jsonReq(
+      `${env.url}/api/config`,
+      { theme: { preset: "warm" } },
+      { method: "PATCH", headers },
+    );
+    assert.equal(res.status, 403);
+  }
 
   // Same-origin localhost and configured PAIR_HOST allowed
-  const sameOrigin = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: env.url,
-    },
-    body: JSON.stringify({ theme: { preset: "warm" } }),
-  });
-  assert.equal(sameOrigin.status, 200);
-
-  const allowedPublic = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: {
-      "Content-Type": "application/json",
-      Origin: "https://pair.tailnet.ts.net",
-    },
-    body: JSON.stringify({ theme: { preset: "rose-pine" } }),
-  });
-  assert.equal(allowedPublic.status, 200);
+  for (const [origin, preset] of [
+    [env.url, "warm"],
+    ["https://pair.tailnet.ts.net", "rose-pine"],
+  ] as const) {
+    const res = await jsonReq(
+      `${env.url}/api/config`,
+      { theme: { preset } },
+      { method: "PATCH", headers: { Origin: origin } },
+    );
+    assert.equal(res.status, 200);
+  }
 
   // Feedback batch creation keeps intent optional & generic + reply outcome
   const fbSchema = z.object({ feedback: FeedbackBatchSchema });

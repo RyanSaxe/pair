@@ -28,7 +28,6 @@ import {
   nextRunsMinuteBoundaryMs,
   partitionByPriority,
   SELECTION_BAR_HEIGHT_PX,
-  summarizeFeedback,
 } from "../src/index.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 
@@ -341,7 +340,6 @@ void test("Send count strictly totals unsent notes + changed answers + attached 
 
   // 2 unsent notes + 2 changed answers + 3 attached files = 7 (2 threads excluded!)
   assert.equal(countSendItems(feedback, 3), 7);
-  assert.equal(summarizeFeedback(feedback, undefined, 3).reviewCount, 7);
 
   // Only thread replies present -> 0 send count
   const threadsOnly = makeFeedback({

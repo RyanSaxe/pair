@@ -3,7 +3,7 @@
  * `\part{id}{...}` markers into Temml `\data{part=id,tone=...}` wrappers, and
  * strips `\part{id}{...}` cleanly for clipboard Copy TeX.
  */
-export const FORMULA_TONES = [
+const FORMULA_TONES = [
   "blue",
   "amber",
   "green",
@@ -14,7 +14,7 @@ export const FORMULA_TONES = [
 
 export type FormulaTone = (typeof FORMULA_TONES)[number];
 
-export const MAX_FORMULA_PARTS = FORMULA_TONES.length;
+const MAX_FORMULA_PARTS = FORMULA_TONES.length;
 
 export interface FormulaPart {
   id: string;

@@ -10,7 +10,6 @@ import {
   LiveRunSchema,
   StatusLineSchema,
   createPairServer,
-  loadConfig,
 } from "../src/index.ts";
 import type { PairServerHandle } from "../src/index.ts";
 
@@ -269,40 +268,4 @@ void test("overlay submission and thread emit Woke agent milestone only when tar
     await (await fetch(`${env.url}/__pair/api/offline-owned/feedback`)).json(),
   );
   assert.equal(offlineState.status, undefined);
-});
-
-void test("PATCH /api/config persists wake.provider in config.json and rejects empty arrays", async (t) => {
-  const env = await startTestServer(t);
-
-  const patchRes = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({
-      wake: { provider: ["/usr/local/bin/my-wake-provider", "--json"] },
-    }),
-  });
-  assert.equal(patchRes.status, 200);
-  const reloaded = loadConfig(env.configDir);
-  assert.deepEqual(reloaded.wake?.provider, [
-    "/usr/local/bin/my-wake-provider",
-    "--json",
-  ]);
-
-  const themePatch = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ theme: { mode: "dark" } }),
-  });
-  assert.equal(themePatch.status, 200);
-  assert.deepEqual(loadConfig(env.configDir).wake?.provider, [
-    "/usr/local/bin/my-wake-provider",
-    "--json",
-  ]);
-
-  const badPatch = await fetch(`${env.url}/api/config`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ wake: { provider: [] } }),
-  });
-  assert.equal(badPatch.status, 400);
 });

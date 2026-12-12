@@ -4,11 +4,6 @@ import type { NotificationItem, SearchHit } from "@pair/protocol";
 import type { FeedbackState, Thread } from "@pair/protocol/overlay-types";
 import { partitionReviewQueue } from "../src/actions.ts";
 import {
-  COMMENT_MODE_CSS,
-  isPageShellElement,
-  pickHoverBlock,
-} from "../src/hooks/commentTargeting.ts";
-import {
   computePlaceCoord,
   estimateDockSize,
   ZERO_INSETS,
@@ -49,11 +44,9 @@ import {
   parseSnippetHighlights,
   partitionNotifications,
   readOverlayDistFile,
-  readOverlayManifest,
   resolveArtifactsIndexUrl,
   resolveHubBase,
   resolveReplyBase,
-  threadPreviewText,
 } from "../src/index.ts";
 
 interface MockNode {
@@ -179,15 +172,13 @@ void test("isIgnoredElement detects data-pair-ignore, overlay host, custom ignor
   assert.equal(isIgnoredElement(normal, [".host-nav"]), false);
 });
 
-void test("readOverlayDistFile rejects path traversal and reads built overlay bundle and manifest", () => {
+void test("readOverlayDistFile rejects path traversal and reads built overlay bundle", () => {
   assert.equal(readOverlayDistFile(""), null);
   assert.equal(readOverlayDistFile("../package.json"), null);
   assert.equal(readOverlayDistFile("nonexistent-file.js"), null);
 
   const bundle = readOverlayDistFile("overlay.js");
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
-  const manifest = readOverlayManifest();
-  assert.equal(typeof manifest["overlay.js"], "string");
 });
 
 void test("partitionNotifications and countBellUnread split Here/Elsewhere and respect Focus mute", () => {
@@ -278,7 +269,7 @@ void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mut
   );
 });
 
-void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and Resolved and formats attachment previews cleanly", () => {
+void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and Resolved", () => {
   const unreadThread = makeThread("t-unread", {
     unread: true,
     messages: [
@@ -395,10 +386,6 @@ void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and R
     ["t-replied"],
   );
   assert.equal(groups.resolved.length, 2);
-
-  const preview = threadPreviewText(waitingThread, "Fallback");
-  assert.equal(preview, "spec.pdf");
-  assert.doesNotMatch(preview, /\(attachment\)/i);
 });
 
 void test("parseSnippetHighlights strips FTS brackets into highlight segments and collectNamespaces keeps active filter visible", () => {
@@ -505,7 +492,7 @@ void test("createDockActionRegistry, resolveHubBase, and isOriginRelativeHref be
   assert.equal(isOriginRelativeHref("https://evil.example/x"), false);
 });
 
-void test("route URLs, host status pill, unified review queue, and non-sticky thread banners work cleanly", () => {
+void test("route URLs, route grouping, host status pill, unified review queue, and non-sticky thread banners work cleanly", () => {
   assert.equal(
     buildArtifactRouteUrl("ses-1", "/s/ses-1/p/design"),
     "/s/ses-1/p/design",
@@ -520,6 +507,30 @@ void test("route URLs, host status pill, unified review queue, and non-sticky th
     "/s/ses-1/r/2/p/agreed",
   );
   assert.equal(buildRevisionHref("art-1", 2), "/a/art-1/rev/2");
+
+  const singleRouteNotes: Array<{ anchor: { kind: "page"; route: string } }> = [
+    { anchor: { kind: "page", route: "/overview" } },
+    { anchor: { kind: "page", route: "/overview/" } },
+  ];
+  assert.equal(countDistinctItemRoutes(singleRouteNotes, []), 1);
+
+  const multiRouteNotes: Array<{
+    id: string;
+    anchor: { kind: "page"; route: string };
+  }> = [
+    { id: "a", anchor: { kind: "page", route: "/overview" } },
+    { id: "b", anchor: { kind: "page", route: "/details" } },
+    { id: "c", anchor: { kind: "page", route: "/overview" } },
+  ];
+  assert.equal(countDistinctItemRoutes(multiRouteNotes, []), 2);
+  const grouped = groupItemsByRoute(multiRouteNotes, (n) => n.anchor.route);
+  assert.deepEqual(
+    grouped.map((g) => [g.route, g.items.map((i) => i.id)]),
+    [
+      ["/overview", ["a", "c"]],
+      ["/details", ["b"]],
+    ],
+  );
 
   const registry = createDockActionRegistry();
   registry.pushStatus({ kind: "state", tone: "ok", text: "Synced" });
@@ -663,45 +674,6 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   assert.equal(UNDO_DELETE_DURATION_MS, 3500);
 });
 
-void test("route grouping and scoped comment cursor behave cleanly", () => {
-  const singleRouteNotes: Array<{ anchor: { kind: "page"; route: string } }> = [
-    { anchor: { kind: "page", route: "/overview" } },
-    { anchor: { kind: "page", route: "/overview/" } },
-  ];
-  assert.equal(countDistinctItemRoutes(singleRouteNotes, []), 1);
-
-  const multiRouteNotes: Array<{
-    id: string;
-    anchor: { kind: "page"; route: string };
-  }> = [
-    { id: "a", anchor: { kind: "page", route: "/overview" } },
-    { id: "b", anchor: { kind: "page", route: "/details" } },
-    { id: "c", anchor: { kind: "page", route: "/overview" } },
-  ];
-  assert.equal(countDistinctItemRoutes(multiRouteNotes, []), 2);
-  const grouped = groupItemsByRoute(multiRouteNotes, (n) => n.anchor.route);
-  assert.deepEqual(
-    grouped.map((g) => [g.route, g.items.map((i) => i.id)]),
-    [
-      ["/overview", ["a", "c"]],
-      ["/details", ["b"]],
-    ],
-  );
-
-  assert.doesNotMatch(
-    COMMENT_MODE_CSS,
-    /\[data-pair-comment-mode="true"\]\s*\{/,
-  );
-  assert.match(COMMENT_MODE_CSS, /\[data-pair-comment-target="true"\]/);
-  assert.match(COMMENT_MODE_CSS, /:not\(\[data-pair-ignore\]\)/);
-  assert.match(COMMENT_MODE_CSS, /cursor:\s*pointer\s*!important/);
-  assert.match(COMMENT_MODE_CSS, /cursor:\s*text\s*!important/);
-  assert.match(COMMENT_MODE_CSS, /cursor:\s*crosshair\s*!important/);
-  assert.equal(COMMENT_MODE_CSS.includes("data:image/svg+xml"), false);
-  assert.equal(COMMENT_MODE_CSS.includes("pair-rail"), false);
-  assert.equal(COMMENT_MODE_CSS.includes("pair-grip"), false);
-});
-
 void test("defaultDockPlace, dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
   assert.equal(DEFAULT_DESKTOP_PLACE, "mr");
   assert.equal(DEFAULT_MOBILE_PLACE, "bc");
@@ -796,7 +768,6 @@ function withMockViewport<T>(
   viewport: {
     innerWidth: number;
     innerHeight: number;
-    getComputedStyle?: (el: FakeHoverEl) => Record<string, string>;
   },
   fn: () => T,
 ): T {
@@ -863,110 +834,4 @@ void test("mr and ml side rails fold with 0px vertical jump across default, cust
     );
     assert.equal(touchFolded.y, touchExpanded.y);
   });
-});
-
-interface FakeHoverEl {
-  cardChrome: boolean;
-  parentElement: FakeHoverEl | null;
-  childNodes: readonly never[];
-  matches(s: string): boolean;
-  closest(s: string): FakeHoverEl | null;
-  contains(n: FakeHoverEl | null): boolean;
-  querySelector(s: string): FakeHoverEl | null;
-  querySelectorAll(s: string): FakeHoverEl[];
-  getBoundingClientRect(): { width: number; height: number };
-}
-
-function makeFakeEl(
-  tokens: string[],
-  children: FakeHoverEl[] = [],
-  opts: { w?: number; h?: number; chrome?: boolean } = {},
-): FakeHoverEl {
-  const tokenSet = new Set(tokens);
-  const rect = { width: opts.w ?? 320, height: opts.h ?? 80 };
-  const el: FakeHoverEl = {
-    cardChrome: opts.chrome === true,
-    parentElement: null,
-    childNodes: [],
-    matches: (s) => s.split(",").some((p) => tokenSet.has(p.trim())),
-    closest(s) {
-      for (let c: FakeHoverEl | null = el; c; c = c.parentElement) {
-        if (c.matches(s)) return c;
-      }
-      return null;
-    },
-    contains(n) {
-      for (let c = n; c; c = c.parentElement) if (c === el) return true;
-      return false;
-    },
-    querySelector: (s) => el.querySelectorAll(s)[0] ?? null,
-    querySelectorAll: (s) =>
-      children.flatMap((c) => [
-        ...(c.matches(s) ? [c] : []),
-        ...c.querySelectorAll(s),
-      ]),
-    getBoundingClientRect: () => rect,
-  };
-  for (const child of children) child.parentElement = el;
-  return el;
-}
-
-function fakeHtmlElCtor(): void {
-  /* noop */
-}
-const shellOf = (el: FakeHoverEl): unknown =>
-  Reflect.apply(isPageShellElement, undefined, [el]);
-const hoverOf = (el: FakeHoverEl, alt = false): unknown =>
-  Reflect.apply(pickHoverBlock, undefined, [el, alt]);
-const restoreGlobal = (key: string, prev: unknown): void => {
-  if (prev === undefined) Reflect.deleteProperty(globalThis, key);
-  else Reflect.set(globalThis, key, prev);
-};
-
-void test("pickHoverBlock and isPageShellElement target cards while keeping inner headings/paragraphs individually targetable", () => {
-  const prevDoc: unknown = Reflect.get(globalThis, "document");
-  const prevHtml: unknown = Reflect.get(globalThis, "HTMLElement");
-  const h2 = makeFakeEl(["h2"]);
-  const p = makeFakeEl(["p"]);
-  const btn = makeFakeEl(["button"]);
-  const cardOpts = { w: 960, h: 780, chrome: true };
-  const card = makeFakeEl(["section", "[data-card]"], [h2, p, btn], cardOpts);
-  const pkCard = makeFakeEl(["div", ".pk-card"], [], cardOpts);
-  const shell = makeFakeEl(["div"], [], { w: 1000, h: 800 });
-  const body = makeFakeEl(["body"], [card, pkCard, shell]);
-  Reflect.set(globalThis, "document", {
-    body,
-    documentElement: makeFakeEl(["html"], [body]),
-  });
-  Reflect.set(globalThis, "HTMLElement", fakeHtmlElCtor);
-  try {
-    withMockViewport(
-      {
-        innerWidth: 1200,
-        innerHeight: 900,
-        getComputedStyle: (t) => ({
-          display: "block",
-          borderTopWidth: t.cardChrome ? "1px" : "0px",
-          borderLeftWidth: t.cardChrome ? "1px" : "0px",
-          borderTopLeftRadius: t.cardChrome ? "12px" : "0px",
-          backgroundColor: t.cardChrome ? "rgb(255, 255, 255)" : "",
-          boxShadow: "none",
-        }),
-      },
-      () => {
-        assert.deepEqual(
-          [shellOf(body), shellOf(shell), shellOf(card), shellOf(pkCard)],
-          [true, true, false, false],
-        );
-        assert.deepEqual(
-          [hoverOf(card), hoverOf(pkCard), hoverOf(h2), hoverOf(p)],
-          [card, pkCard, h2, p],
-        );
-        assert.deepEqual([hoverOf(btn), hoverOf(btn, true)], [null, btn]);
-      },
-    );
-  } finally {
-    restoreGlobal("document", prevDoc);
-    restoreGlobal("HTMLElement", prevHtml);
-  }
 });

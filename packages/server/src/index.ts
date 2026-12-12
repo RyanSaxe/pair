@@ -111,14 +111,10 @@ export {
   UI_VALUE_EXPORTS,
   VENDOR_IMPORT_ENTRIES,
   compileTsxArtifact,
-  renderTsxPageFragment,
-  renderTsxShell,
 } from "./compiler/tsx.ts";
 export type {
   CompileTsxArtifactOptions,
   CompiledTsxModule,
-  RenderTsxPageFragmentOptions,
-  RenderTsxShellOptions,
   TsxCompilerOptions,
 } from "./compiler/tsx.ts";
 
@@ -136,11 +132,7 @@ export type {
   HighlightToken,
 } from "./compiler/highlight.ts";
 
-export {
-  buildHtmlReplyShellHtml,
-  buildTsxReplyShellHtml,
-  normalizeReplyTheme,
-} from "./compiler/reply-render.ts";
+export { normalizeReplyTheme } from "./compiler/reply-render.ts";
 export type { ReplyTheme } from "./compiler/reply-render.ts";
 
 export {
