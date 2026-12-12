@@ -21,10 +21,13 @@ import {
   buildOfflineHandoffPrompt,
   buildPageSearchDoc,
   buildPlanHandoffPrompt,
+  buildUpdatedProposalSteps,
   buildWorkSearchDoc,
   countOpenDecisions,
   countRoundOpenDecisions,
   livenessToSearchTier,
+  mapActionToProposalState,
+  normalizeSteps,
   renderAgreedStaticHtml,
   toCollectionPages,
 } from "./session-helpers.ts";
@@ -46,6 +49,7 @@ import {
   PairRoundSchema,
   PairSessionSchema,
   ProposalActionInputSchema,
+  UpdatePhaseInputSchema,
   UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
@@ -59,12 +63,11 @@ import type {
   PairPageStatus,
   PairProgressEntry,
   PairProposal,
-  PairProposalState,
   PairRound,
   PairSession,
   PairSessionNotification,
-  PairWorkStep,
   ProposalActionInput,
+  UpdatePhaseInput,
   UpdateProgressInput,
   UpsertPageInput,
 } from "./session-types.ts";
@@ -143,25 +146,6 @@ function readJsonIfExists(filePath: string): unknown {
     if (isEnoent(error)) return null;
     throw error;
   }
-}
-
-function normalizeSteps(
-  steps: readonly (string | PairWorkStep)[],
-): PairWorkStep[] {
-  return steps.map((step, index) => {
-    if (typeof step === "string") {
-      return {
-        id: `step-${index + 1}`,
-        label: step,
-        status: "queued",
-      };
-    }
-    return {
-      id: step.id ?? `step-${index + 1}`,
-      label: step.label,
-      status: step.status,
-    };
-  });
 }
 
 const MAX_PROGRESS_LOG_ENTRIES = 25;
@@ -269,6 +253,7 @@ function updateRoundWithPage(
   const timings = buildRoundTimestamps(nextPages, timestamp, round);
   return PairRoundSchema.parse({
     ...round,
+    phase: input.phase ?? round.phase,
     pages: nextPages,
     startedAt: timings.startedAt,
     completedAt: timings.completedAt,
@@ -301,37 +286,6 @@ function buildRoundTimestamps(
     return { startedAt };
   }
   return { startedAt, completedAt: timestamp };
-}
-
-function mapActionToProposalState(
-  action: ProposalActionInput["action"],
-  current: PairProposalState,
-): PairProposalState {
-  if (!action || action === "toggle-plan") return current;
-  if (action === "decline") return "declined";
-  if (action === "undo") return "open";
-  return action;
-}
-
-function buildUpdatedProposalSteps(
-  steps: readonly PairWorkStep[],
-  nextState: PairProposalState,
-): PairWorkStep[] {
-  if (nextState === "open" || nextState === "declined") {
-    return steps.map((step) => ({
-      ...step,
-      status: step.status === "done" ? "done" : "queued",
-    }));
-  }
-  let promoted = false;
-  return steps.map((step) => {
-    if (step.status === "done") return step;
-    if (!promoted) {
-      promoted = true;
-      return { ...step, status: "running" };
-    }
-    return { ...step, status: "queued" };
-  });
 }
 
 function buildNotificationRecord(options: {
@@ -669,7 +623,7 @@ export class PairSessionStore {
             const timings = buildRoundTimestamps([page], timestamp);
             return PairRoundSchema.parse({
               number: targetRoundNum,
-              phase: session.phase,
+              phase: input.phase ?? session.phase,
               label: "Latest",
               pages: [page],
               startedAt: timings.startedAt,
@@ -690,12 +644,57 @@ export class PairSessionStore {
             timestamp,
           )
         : session.progress;
+    const nextPhase =
+      input.phase && targetRoundNum >= session.round
+        ? input.phase
+        : session.phase;
 
     return this.saveSession({
       ...session,
       round: Math.max(session.round, targetRoundNum),
+      phase: nextPhase,
       rounds: updatedRounds,
       progress: nextProgress,
+      updatedAt: timestamp,
+    });
+  }
+
+  updatePhase(sessionId: string, rawInput: UpdatePhaseInput): PairSession {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session "${sessionId}" not found.`);
+    }
+    const input = UpdatePhaseInputSchema.parse(rawInput);
+    const timestamp = nowIso();
+    const targetRoundNum = input.round ?? session.round;
+    const roundExists = session.rounds.some((r) => r.number === targetRoundNum);
+    const rawRounds = roundExists
+      ? session.rounds.map((r) =>
+          r.number === targetRoundNum
+            ? PairRoundSchema.parse({
+                ...r,
+                phase: input.phase,
+                updatedAt: timestamp,
+              })
+            : r,
+        )
+      : [
+          ...session.rounds,
+          PairRoundSchema.parse({
+            number: targetRoundNum,
+            phase: input.phase,
+            label: "Latest",
+            pages: [],
+            startedAt: timestamp,
+            createdAt: timestamp,
+            updatedAt: timestamp,
+          }),
+        ];
+    return this.saveSession({
+      ...session,
+      round: Math.max(session.round, targetRoundNum),
+      phase: targetRoundNum >= session.round ? input.phase : session.phase,
+      rounds: normalizeLatestRoundLabels(rawRounds),
       updatedAt: timestamp,
     });
   }

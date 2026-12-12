@@ -753,6 +753,72 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
       `export function ${name}() { return <div>ok</div>; }`,
     );
   }
+
+  // Bare "pair" and non-UI "@pair/*" imports are rejected even with CDN enabled
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import { Callout, Decision } from "pair"; export default function A() { return <Callout><Decision id="d" label="D" options={[]} /></Callout>; }`,
+        { cdn: "esm.sh", cdnExplicit: true },
+      ),
+    /Invalid import "pair": import built-in UI components from "@\/ui"/,
+  );
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import { createPairServer } from "@pair/server"; export default function A() { return <div>{String(createPairServer)}</div>; }`,
+        { cdn: "esm.sh", cdnExplicit: true },
+      ),
+    /Invalid import "@pair\/server": import built-in UI components from "@\/ui"/,
+  );
+
+  // Unbound UI components fail publish-time POST /api/artifacts with HTTP 400 and crisp fix hint
+  const unboundRes = await fetch(`${env.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "unbound-decision",
+      title: "Unbound Decision",
+      kind: "tsx",
+      content: `export default function A() { return <Decision id="d" label="Pick" options={[]} />; }`,
+    }),
+  });
+  assert.equal(unboundRes.status, 400);
+  const unboundBody = z
+    .object({ error: z.string() })
+    .parse(await unboundRes.json());
+  assert.equal(
+    unboundBody.error,
+    'Unbound UI component <Decision>: add import { Decision } from "@/ui".',
+  );
+  assert.equal(env.server.store.getArtifact("unbound-decision"), null);
+
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(
+        `import { Page } from "@/ui"; export default function A() { return <Page title="T"><Callout>hi</Callout><Decision id="d" label="D" options={[]} /></Page>; }`,
+      ),
+    /Unbound UI components <Callout>, <Decision>: add import \{ Callout, Decision \} from "@\/ui"\./,
+  );
+
+  // Locally declared components, namespace JSX, string literals, and TS generics are not flagged
+  await compileTsxArtifact(`
+    import { useState } from "react";
+    import * as UI from "@/ui";
+    function Card({ children }: { children: string }) { return <div>{children}</div>; }
+    const components = { Callout: ({ children }: { children: string }) => <p>{children}</p> };
+    const { Callout } = components;
+    const rawSnippet = "<Decision id='x' />";
+    export default function LocalOk() {
+      const [picked] = useState<string | null>(null);
+      return (
+        <UI.Page title="Local">
+          <Card>{rawSnippet}</Card>
+          <Callout>{picked ?? "ok"}</Callout>
+        </UI.Page>
+      );
+    }
+  `);
 });
 
 void test("overlay SSE forwards collection:updated as updated event with revision and hasPrevious", async (t) => {

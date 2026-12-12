@@ -11,8 +11,11 @@ import { renderAgreedCard } from "./cards/pair-cards.ts";
 import type {
   PairAgreed,
   PairPage,
+  PairProposalState,
   PairRound,
   PairSession,
+  PairWorkStep,
+  ProposalActionInput,
 } from "./session-types.ts";
 import type { PlanBundle } from "./workflow.ts";
 
@@ -214,6 +217,52 @@ export function buildPageSearchDoc(options: {
     tier,
     tags: ["pair", "page", session.phase, page.status],
     updatedAt: page.updatedAt,
+  });
+}
+
+export function normalizeSteps(
+  steps: readonly (string | PairWorkStep)[],
+): PairWorkStep[] {
+  return steps.map((step, index) => {
+    if (typeof step === "string") {
+      return { id: `step-${index + 1}`, label: step, status: "queued" };
+    }
+    return {
+      id: step.id ?? `step-${index + 1}`,
+      label: step.label,
+      status: step.status,
+    };
+  });
+}
+
+export function mapActionToProposalState(
+  action: ProposalActionInput["action"],
+  current: PairProposalState,
+): PairProposalState {
+  if (!action || action === "toggle-plan") return current;
+  if (action === "decline") return "declined";
+  if (action === "undo") return "open";
+  return action;
+}
+
+export function buildUpdatedProposalSteps(
+  steps: readonly PairWorkStep[],
+  nextState: PairProposalState,
+): PairWorkStep[] {
+  if (nextState === "open" || nextState === "declined") {
+    return steps.map((step) => ({
+      ...step,
+      status: step.status === "done" ? "done" : "queued",
+    }));
+  }
+  let promoted = false;
+  return steps.map((step) => {
+    if (step.status === "done") return step;
+    if (!promoted) {
+      promoted = true;
+      return { ...step, status: "running" };
+    }
+    return { ...step, status: "queued" };
   });
 }
 

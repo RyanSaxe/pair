@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import {
   createPairServer,
   resolveConfigDir,
@@ -28,7 +29,7 @@ export interface StartPairMcpCliOptions {
   readonly configDir?: string;
   readonly skillsDir?: string;
   readonly extensions?: readonly PairMcpExtension[];
-  readonly transport?: StdioServerTransport;
+  readonly transport?: Transport;
 }
 
 export interface StartedPairMcpCli {
@@ -82,6 +83,57 @@ function probePairHealth(baseUrl: string, timeoutMs = 1500): Promise<boolean> {
   });
 }
 
+function parseUrlPort(parsed: URL): number | null {
+  const defaultPort = parsed.protocol === "https:" ? 443 : 80;
+  const port = parsed.port ? Number(parsed.port) : defaultPort;
+  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : null;
+}
+
+function parseHubUrlFallback(
+  rawUrl: string | undefined,
+): { host: string; port: number } | null {
+  const trimmed = rawUrl?.trim();
+  if (!trimmed) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
+  if (!isHttp || !parsed.hostname) return null;
+  const port = parseUrlPort(parsed);
+  if (port === null) return null;
+  return { host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"), port };
+}
+
+function resolveEnvWithHubUrl(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const fallback = parseHubUrlFallback(env.PAIR_HUB_URL);
+  if (!fallback) return env;
+  return {
+    ...env,
+    PAIR_HUB_HOST: env.PAIR_HUB_HOST?.trim() || fallback.host,
+    PAIR_HUB_PORT: env.PAIR_HUB_PORT?.trim() || String(fallback.port),
+  };
+}
+
+function resolveCliHubEndpoint(
+  options: StartPairMcpCliOptions,
+  env: NodeJS.ProcessEnv,
+): { port: number; bindHost: string; publicHost?: string } {
+  const effectiveEnv = resolveEnvWithHubUrl(env);
+  const resolvedHost = resolveHubHost(effectiveEnv);
+  return {
+    port: options.port ?? resolveHubPort(effectiveEnv),
+    bindHost: options.host ?? resolvedHost.bindHost,
+    ...(resolvedHost.publicHost ? { publicHost: resolvedHost.publicHost } : {}),
+  };
+}
+
+function formatHostForUrl(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
+}
+
 async function bootOrAttachHub(options: {
   hub: PairServerHandle;
   bindHost: string;
@@ -94,7 +146,7 @@ async function bootOrAttachHub(options: {
     if (!isAddrInUseError(error) || options.port === 0) {
       throw error;
     }
-    const existingUrl = `http://${options.bindHost}:${options.port}`;
+    const existingUrl = `http://${formatHostForUrl(options.bindHost)}:${options.port}`;
     const healthy = await probePairHealth(existingUrl);
     if (!healthy) {
       throw new Error(
@@ -112,14 +164,12 @@ export async function startPairMcpCli(
   const env = options.env ?? process.env;
   const stateDir = options.stateDir ?? resolveStateDir(env);
   const configDir = options.configDir ?? resolveConfigDir(env);
-  const port = options.port ?? resolveHubPort(env);
-  const resolvedHost = resolveHubHost(env);
-  const bindHost = options.host ?? resolvedHost.bindHost;
+  const { port, bindHost, publicHost } = resolveCliHubEndpoint(options, env);
 
   const hub = createPairServer({
     port,
     host: bindHost,
-    publicHost: resolvedHost.publicHost,
+    publicHost,
     stateDir,
     configDir,
     env,
@@ -167,6 +217,7 @@ export function formatPairMcpHelp(): string {
     "  -h, --help    Show this help message and exit",
     "",
     "Environment variables:",
+    "  PAIR_HUB_URL     Hub HTTP URL fallback when host/port are unset",
     "  PAIR_HUB_PORT    Hub HTTP port (default: 4747)",
     "  PAIR_HUB_HOST    Hub bind host (default: 127.0.0.1)",
     "  PAIR_HOST        Public host for phone URLs (non-loopback)",

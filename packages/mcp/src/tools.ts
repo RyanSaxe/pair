@@ -1,31 +1,33 @@
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  NotificationItemSchema,
-  deriveLiveness,
-  resolveNamespace,
-} from "@pair/protocol";
-import type {
-  AgentLease,
-  Artifact,
-  Attachment,
-  FeedbackBatch,
-  LivenessState,
-} from "@pair/protocol";
+import { deriveLiveness, resolveNamespace } from "@pair/protocol";
+import type { Artifact, FeedbackBatch } from "@pair/protocol";
 import {
   checkUpstreamReachable,
   isLoopbackUrl,
   updateTargetStatus,
 } from "@pair/server";
 import type { PairServerHandle } from "@pair/server";
-import { detectCurrentAgent } from "@pair/wake";
 import type { z } from "zod";
+import {
+  assertUpdatedRevisionAfterBatch,
+  buildArtifactUrls,
+  buildImageContentBlocks,
+  buildTargetUrls,
+  collectBatchAttachments,
+  computeArtifactLiveness,
+  createLeaseSessionManager,
+  resolveBaseUrl,
+  resolveContainedPath,
+  saveAgentReplyNotification,
+} from "./tool-helpers.ts";
+import type { LeaseSessionManager } from "./tool-helpers.ts";
 import {
   AttachUrlToolInputSchema,
   CreateArtifactToolInputSchema,
   ListArtifactsToolInputSchema,
   ListCollectionsToolInputSchema,
+  ReadArtifactToolInputSchema,
   ReadFeedbackToolInputSchema,
   ReadThreadToolInputSchema,
   ReplyFeedbackToolInputSchema,
@@ -39,11 +41,8 @@ import type {
   ListedArtifactSummary,
   ListedCollectionSummary,
   McpContentBlock,
-  McpImageContent,
   PairToolHandlers,
   ResolvedAttachmentInfo,
-  ResolvedFeedbackBatch,
-  ResolvedFeedbackItem,
 } from "./tool-schemas.ts";
 
 export {
@@ -55,6 +54,8 @@ export {
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
   ListCollectionsToolShape,
+  ReadArtifactToolInputSchema,
+  ReadArtifactToolShape,
   ReadFeedbackToolInputSchema,
   ReadFeedbackToolShape,
   ReadThreadToolInputSchema,
@@ -86,6 +87,8 @@ export type {
   McpImageContent,
   McpTextContent,
   PairToolHandlers,
+  ReadArtifactResult,
+  ReadArtifactToolInput,
   ReadFeedbackResult,
   ReadFeedbackToolInput,
   ReadThreadResult,
@@ -104,317 +107,6 @@ export type {
   UpdateArtifactResult,
   UpdateArtifactToolInput,
 } from "./tool-schemas.ts";
-
-const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
-
-function stripTrailingSlash(rawUrl: string): string {
-  return rawUrl.replace(/\/+$/, "");
-}
-
-function resolveBaseUrl(options: CreateToolHandlersOptions): string {
-  return stripTrailingSlash(options.baseUrl ?? options.hub.url);
-}
-
-function formatHostBaseUrl(rawHost: string, port: number): string {
-  const trimmed = rawHost.trim();
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    return stripTrailingSlash(trimmed);
-  }
-  const hasPort = /:\d+$/.test(trimmed);
-  return hasPort ? `http://${trimmed}` : `http://${trimmed}:${port}`;
-}
-
-function acceptNonLoopbackUrl(candidate: string): string | undefined {
-  const normalized = stripTrailingSlash(candidate);
-  if (isLoopbackUrl(normalized)) return undefined;
-  return normalized;
-}
-
-function resolvePhoneBaseUrl(
-  options: CreateToolHandlersOptions,
-): string | undefined {
-  if (options.phoneBaseUrl) {
-    return acceptNonLoopbackUrl(options.phoneBaseUrl);
-  }
-  const configHost = options.hub.getConfig().host?.trim();
-  if (configHost) {
-    return acceptNonLoopbackUrl(
-      formatHostBaseUrl(configHost, options.hub.port),
-    );
-  }
-  const envHost = (options.env ?? process.env).PAIR_HOST?.trim();
-  if (envHost) {
-    return acceptNonLoopbackUrl(formatHostBaseUrl(envHost, options.hub.port));
-  }
-  return undefined;
-}
-
-function buildTargetUrls(
-  options: CreateToolHandlersOptions,
-  href: string,
-): { url: string; phoneUrl?: string; href: string } {
-  const baseUrl = resolveBaseUrl(options);
-  const phoneBase = resolvePhoneBaseUrl(options);
-  return {
-    href,
-    url: `${baseUrl}${href}`,
-    ...(phoneBase ? { phoneUrl: `${phoneBase}${href}` } : {}),
-  };
-}
-
-function buildArtifactUrls(
-  options: CreateToolHandlersOptions,
-  artifactId: string,
-): { url: string; phoneUrl?: string; href: string } {
-  return buildTargetUrls(options, `/a/${artifactId}`);
-}
-
-interface LeaseSessionManager {
-  resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
-  trackOwned(targetId: string, lease: AgentLease | null): void;
-  refreshAll(): void;
-  releaseAll(): void;
-}
-
-function createLeaseSessionManager(
-  options: CreateToolHandlersOptions,
-): LeaseSessionManager {
-  const { hub } = options;
-  const detected = detectCurrentAgent(options.env ?? process.env);
-  const holderId = `mcp-${randomUUID().slice(0, 12)}`;
-  const cli = detected?.cli ?? "mcp";
-  const startedAt = new Date().toISOString();
-  const ownedTargetIds = new Set<string>();
-
-  const buildLease = (): AgentLease => ({
-    holderId,
-    cli,
-    pid: process.pid,
-    startedAt,
-    expiresAt: new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString(),
-  });
-
-  return {
-    resolveForCreate(explicit): AgentLease | null {
-      if (explicit !== undefined) return explicit;
-      return buildLease();
-    },
-    trackOwned(targetId, lease): void {
-      if (lease?.holderId === holderId) {
-        ownedTargetIds.add(targetId);
-      }
-    },
-    refreshAll(): void {
-      if (ownedTargetIds.size === 0) return;
-      const nextLease = buildLease();
-      for (const targetId of ownedTargetIds) {
-        const artifact = hub.store.getArtifact(targetId);
-        if (artifact?.lease?.holderId === holderId) {
-          hub.store.updateArtifact(targetId, { lease: nextLease });
-        }
-      }
-    },
-    releaseAll(): void {
-      for (const targetId of ownedTargetIds) {
-        const artifact = hub.store.getArtifact(targetId);
-        if (artifact?.lease?.holderId !== holderId) continue;
-        const updated = hub.store.updateArtifact(targetId, { lease: null });
-        if (!updated) continue;
-        hub.indexDb.upsertDocument(
-          hub.store.buildArtifactSearchDocument(updated),
-        );
-        const liveness = deriveLiveness({
-          archived: updated.archived,
-          lease: updated.lease,
-        });
-        hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
-      }
-      ownedTargetIds.clear();
-    },
-  };
-}
-
-function resolveNotificationTargetMeta(
-  hub: PairServerHandle,
-  targetId: string,
-): { baseHref: string; providerId: string; namespace: string } {
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) {
-    return {
-      baseHref: `/a/${targetId}`,
-      providerId: artifact.providerId,
-      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
-    };
-  }
-  const collection = hub.store.getCollection(targetId);
-  if (collection) {
-    return {
-      baseHref: `/s/${targetId}`,
-      providerId: collection.providerId,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-    };
-  }
-  return {
-    baseHref: `/a/${targetId}`,
-    providerId: "artifact",
-    namespace: "artifact",
-  };
-}
-
-function saveAgentReplyNotification(options: {
-  hub: PairServerHandle;
-  targetId: string;
-  title: string;
-  summary: string;
-  fragment?: string;
-}): void {
-  const { hub, targetId, title, summary, fragment } = options;
-  const meta = resolveNotificationTargetMeta(hub, targetId);
-  const item = NotificationItemSchema.parse({
-    id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: meta.providerId,
-    namespace: meta.namespace,
-    targetId,
-    title,
-    summary: summary.trim() || title,
-    category: "reply",
-    href: fragment ? `${meta.baseHref}#${fragment}` : meta.baseHref,
-    fallbackHref: meta.baseHref,
-    unread: true,
-    createdAt: new Date().toISOString(),
-  });
-  hub.store.saveNotification(item);
-  hub.indexDb.upsertNotification(item);
-  hub.sse.broadcast("notification:created", item);
-}
-
-function resolveAttachmentAbsolutePath(
-  stateDir: string,
-  storedPath: string,
-): string {
-  const root = path.resolve(stateDir);
-  const resolved = path.isAbsolute(storedPath)
-    ? path.resolve(storedPath)
-    : path.resolve(root, storedPath);
-  const prefix = `${root}${path.sep}`;
-  if (!resolved.startsWith(prefix)) {
-    throw new Error(
-      `Attachment path escapes state directory: "${storedPath}".`,
-    );
-  }
-  return resolved;
-}
-
-function toResolvedAttachment(
-  stateDir: string,
-  attachment: Attachment,
-): ResolvedAttachmentInfo {
-  const absPath = resolveAttachmentAbsolutePath(stateDir, attachment.path);
-  return {
-    id: attachment.id,
-    name: attachment.name,
-    mimeType: attachment.mimeType,
-    bytes: attachment.bytes,
-    kind: attachment.kind,
-    path: absPath,
-    relativePath: attachment.path,
-    createdAt: attachment.createdAt,
-  };
-}
-
-function collectBatchAttachments(
-  stateDir: string,
-  batch: FeedbackBatch,
-  deduped: Map<string, ResolvedAttachmentInfo>,
-): ResolvedFeedbackBatch {
-  const resolvedBatchAttachments = batch.attachments.map((att) => {
-    const info = toResolvedAttachment(stateDir, att);
-    deduped.set(info.id, info);
-    return info;
-  });
-  const resolvedItems: ResolvedFeedbackItem[] = batch.items.map((item) => {
-    const { attachments: rawAttachments, ...rest } = item;
-    if (!rawAttachments) return rest;
-    const itemAttachments = rawAttachments.map((att) => {
-      const info = toResolvedAttachment(stateDir, att);
-      deduped.set(info.id, info);
-      return info;
-    });
-    return { ...rest, attachments: itemAttachments };
-  });
-  return {
-    ...batch,
-    items: resolvedItems,
-    attachments: resolvedBatchAttachments,
-  };
-}
-
-function buildImageContentBlocks(
-  attachments: readonly ResolvedAttachmentInfo[],
-): McpImageContent[] {
-  const blocks: McpImageContent[] = [];
-  for (const att of attachments) {
-    if (att.kind !== "image") continue;
-    if (!existsSync(att.path)) continue;
-    const raw = readFileSync(att.path);
-    blocks.push({
-      type: "image",
-      data: raw.toString("base64"),
-      mimeType: att.mimeType,
-    });
-  }
-  return blocks;
-}
-
-function assertUpdatedRevisionAfterBatch(
-  hub: PairServerHandle,
-  targetId: string,
-  batch: FeedbackBatch,
-): void {
-  const batchMs = Date.parse(batch.createdAt);
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) {
-    const hasNewer = artifact.revisions.some(
-      (rev) =>
-        rev.number > batch.revision && Date.parse(rev.createdAt) > batchMs,
-    );
-    if (!hasNewer) {
-      throw new Error(
-        `Cannot reply with outcome "updated" for batch "${batch.id}": no revision newer than revision ${batch.revision} was created chronologically after ${batch.createdAt}.`,
-      );
-    }
-    return;
-  }
-  const collection = hub.store.getCollection(targetId);
-  if (collection && Date.parse(collection.updatedAt) > batchMs) {
-    return;
-  }
-  throw new Error(
-    `Cannot reply with outcome "updated" for batch "${batch.id}": no revision was created chronologically after ${batch.createdAt}.`,
-  );
-}
-
-async function computeArtifactLiveness(
-  artifact: Artifact,
-  upstreamTimeoutMs?: number,
-): Promise<LivenessState> {
-  if (artifact.archived) return "archived";
-  if (artifact.kind === "url" && artifact.upstreamUrl) {
-    const reachable = await checkUpstreamReachable(
-      artifact.upstreamUrl,
-      upstreamTimeoutMs,
-    );
-    return deriveLiveness({
-      archived: artifact.archived,
-      lease: artifact.lease,
-      upstreamReachable: reachable,
-    });
-  }
-  return deriveLiveness({
-    archived: artifact.archived,
-    lease: artifact.lease,
-  });
-}
 
 function hasThreadReplyBody(
   input: z.output<typeof ReplyThreadToolInputSchema>,
@@ -540,6 +232,82 @@ function buildUpdateArtifactHandler(
   };
 }
 
+function readContainedTextIfExists(
+  artifactDir: string,
+  relPath: string,
+  label: string,
+): string | null {
+  const absPath = resolveContainedPath(artifactDir, relPath, label);
+  if (!existsSync(absPath)) return null;
+  return readFileSync(absPath, "utf8");
+}
+
+function readContainedJsonIfExists(
+  artifactDir: string,
+  relPath: string | undefined,
+): unknown {
+  if (!relPath) return undefined;
+  const raw = readContainedTextIfExists(
+    artifactDir,
+    relPath,
+    "Artifact revision data path",
+  );
+  if (raw === null) return undefined;
+  return JSON.parse(raw);
+}
+
+function buildReadArtifactHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["read_artifact"] {
+  const { hub, upstreamTimeoutMs } = options;
+  return async (rawInput) => {
+    leases.refreshAll();
+    const input = ReadArtifactToolInputSchema.parse(rawInput);
+    const artifact = hub.store.getArtifact(input.artifactId);
+    if (!artifact) {
+      throw new Error(`Artifact "${input.artifactId}" not found.`);
+    }
+    const targetRev = input.revision ?? artifact.currentRevision;
+    const revision = artifact.revisions.find((rev) => rev.number === targetRev);
+    if (!revision) {
+      throw new Error(
+        `Revision ${targetRev} not found for artifact "${input.artifactId}".`,
+      );
+    }
+    const artifactDir = resolveContainedPath(
+      hub.store.stateDir,
+      path.join("artifacts", artifact.id),
+      "Artifact directory",
+    );
+    const content =
+      revision.kind === "url"
+        ? null
+        : readContainedTextIfExists(
+            artifactDir,
+            revision.contentPath,
+            "Artifact revision content path",
+          );
+    const data = readContainedJsonIfExists(artifactDir, revision.dataPath);
+    const title = hub.store.readRevisionTitle(artifact, revision.number);
+    const liveness = await computeArtifactLiveness(artifact, upstreamTimeoutMs);
+    const urls = buildArtifactUrls(options, artifact.id);
+    return {
+      artifactId: artifact.id,
+      title,
+      kind: revision.kind,
+      revision: revision.number,
+      currentRevision: artifact.currentRevision,
+      content,
+      ...(data === undefined ? {} : { data }),
+      url: urls.url,
+      ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+      liveness,
+      ...(artifact.upstreamUrl ? { upstreamUrl: artifact.upstreamUrl } : {}),
+    };
+  };
+}
+
 function buildAttachUrlHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -619,7 +387,7 @@ function buildReadFeedbackHandler(
     }
     const next =
       pendingCount > 0
-        ? "Next: if work is multi-step, call set_status with a brief phase update. Publish revisions with update_artifact (if needed), then close with reply_feedback."
+        ? "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback."
         : undefined;
     const textPayload = {
       targetId: input.targetId,
@@ -937,6 +705,7 @@ export function createToolHandlers(
   return {
     create_artifact: buildCreateArtifactHandler(options, leases),
     update_artifact: buildUpdateArtifactHandler(options, leases),
+    read_artifact: buildReadArtifactHandler(options, leases),
     attach_url: buildAttachUrlHandler(options, leases),
     read_feedback: buildReadFeedbackHandler(options, leases),
     reply_feedback: buildReplyFeedbackHandler(options, leases),

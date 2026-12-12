@@ -33,6 +33,7 @@ import {
   UI_VALUE_EXPORTS,
   validateCompiledTsxEntryExport,
   validateCompiledTsxUiImports,
+  validateCompiledTsxUnboundUiComponents,
 } from "./tsx-validate.ts";
 
 export { UI_VALUE_EXPORTS };
@@ -131,6 +132,14 @@ async function formatBuildError(
   return new Error(`TSX compile error:\n${formatted.join("\n").trim()}`);
 }
 
+function isDisallowedPairImport(specifier: string): boolean {
+  return (
+    specifier === "pair" ||
+    specifier.startsWith("pair/") ||
+    (specifier.startsWith("@pair/") && !VENDOR_SPECIFIERS.has(specifier))
+  );
+}
+
 async function resolveImport(
   pluginBuild: PluginBuild,
   args: OnResolveArgs,
@@ -138,6 +147,15 @@ async function resolveImport(
 ): Promise<OnResolveResult | null> {
   if (VENDOR_SPECIFIERS.has(args.path) || /^https?:\/\//i.test(args.path)) {
     return { path: args.path, external: true };
+  }
+  if (isDisallowedPairImport(args.path)) {
+    return {
+      errors: [
+        {
+          text: `Invalid import "${args.path}": import built-in UI components from "@/ui" (for example: import { Page, Callout, Decision } from "@/ui").`,
+        },
+      ],
+    };
   }
   if (!isBarePackageSpecifier(args.path)) {
     return null;
@@ -248,6 +266,7 @@ async function bundleTsx(
   }
   const outputMeta = Object.values(result.metafile.outputs)[0];
   validateCompiledTsxUiImports(output.text);
+  validateCompiledTsxUnboundUiComponents(output.text);
   validateCompiledTsxEntryExport(outputMeta?.exports ?? []);
   return {
     code: output.text,

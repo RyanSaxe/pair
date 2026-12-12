@@ -12,148 +12,21 @@ import {
 import { detectCurrentAgent } from "@pair/wake";
 import { z } from "zod";
 import { printReadOverview, printThreadSummary } from "./cli-format.ts";
+import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-args.ts";
+import { parseCliArgs, resolveCliIo } from "./cli-args.ts";
 import type { PairAgreedItem, PairAgreedTask } from "./session-types.ts";
+import { SessionPhaseSchema } from "./workflow.ts";
+import type { SessionPhase } from "./workflow.ts";
+
+export { parseCliArgs, resolveCliIo };
+export type { PairCliIo, ParsedCliArgs, ResolvedCliIo };
 
 const DEFAULT_LEASE_TTL_MS = 30 * 60_000;
-
-const BOOLEAN_FLAGS = new Set([
-  "json",
-  "check",
-  "ack",
-  "plan-first",
-  "help",
-  "offline",
-  "replace",
-  "all",
-]);
-
-export interface PairCliIo {
-  readonly stdout?: (line: string) => void;
-  readonly stderr?: (line: string) => void;
-  readonly env?: NodeJS.ProcessEnv;
-  readonly cwd?: string;
-  readonly fetchImpl?: typeof fetch;
-  readonly isPidAlive?: (pid: number) => boolean;
-}
-
-export interface ResolvedCliIo {
-  readonly out: (line: string) => void;
-  readonly err: (line: string) => void;
-  readonly env: NodeJS.ProcessEnv;
-  readonly cwd: string;
-  readonly fetchImpl: typeof fetch;
-  readonly isPidAlive?: (pid: number) => boolean;
-}
-
-export interface ParsedCliArgs {
-  readonly positionals: readonly string[];
-  readonly flags: ReadonlyMap<string, string>;
-  readonly booleans: ReadonlySet<string>;
-  readonly multi: ReadonlyMap<string, readonly string[]>;
-  readonly passthrough: readonly string[];
-}
 
 export interface EffectiveHubHost {
   readonly bindHost: string;
   readonly connectHost: string;
   readonly publicHost?: string;
-}
-
-function defaultStdout(line: string): void {
-  process.stdout.write(`${line}\n`);
-}
-
-function defaultStderr(line: string): void {
-  process.stderr.write(`${line}\n`);
-}
-
-export function resolveCliIo(io: PairCliIo = {}): ResolvedCliIo {
-  return {
-    out: io.stdout ?? defaultStdout,
-    err: io.stderr ?? defaultStderr,
-    env: io.env ?? process.env,
-    cwd: io.cwd ?? process.cwd(),
-    fetchImpl: io.fetchImpl ?? globalThis.fetch,
-    isPidAlive: io.isPidAlive,
-  };
-}
-
-function appendMultiFlag(
-  multi: Map<string, string[]>,
-  key: string,
-  value: string,
-): void {
-  const list = multi.get(key);
-  if (list) {
-    list.push(value);
-  } else {
-    multi.set(key, [value]);
-  }
-}
-
-function parseLongFlag(options: {
-  readonly token: string;
-  readonly next: string | undefined;
-  readonly flags: Map<string, string>;
-  readonly booleans: Set<string>;
-  readonly multi: Map<string, string[]>;
-}): boolean {
-  const { token, next, flags, booleans, multi } = options;
-  const eq = token.indexOf("=");
-  if (eq > 2) {
-    const key = token.slice(2, eq);
-    const val = token.slice(eq + 1);
-    flags.set(key, val);
-    appendMultiFlag(multi, key, val);
-    return false;
-  }
-  const key = token.slice(2);
-  if (BOOLEAN_FLAGS.has(key)) {
-    booleans.add(key);
-    return false;
-  }
-  if (next !== undefined && !next.startsWith("--") && next !== "-h") {
-    flags.set(key, next);
-    appendMultiFlag(multi, key, next);
-    return true;
-  }
-  booleans.add(key);
-  return false;
-}
-
-export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  const positionals: string[] = [];
-  const flags = new Map<string, string>();
-  const booleans = new Set<string>();
-  const multi = new Map<string, string[]>();
-  const passthrough: string[] = [];
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === undefined) continue;
-    if (token === "--") {
-      passthrough.push(...argv.slice(i + 1));
-      break;
-    }
-    if (token === "-h") {
-      booleans.add("help");
-      continue;
-    }
-    if (token.startsWith("--")) {
-      const consumedNext = parseLongFlag({
-        token,
-        next: argv[i + 1],
-        flags,
-        booleans,
-        multi,
-      });
-      if (consumedNext) i += 1;
-      continue;
-    }
-    positionals.push(token);
-  }
-
-  return { positionals, flags, booleans, multi, passthrough };
 }
 
 export function resolveEffectiveHubHost(
@@ -444,10 +317,34 @@ function resolvePublishSource(
   return null;
 }
 
-function parseOptionalRound(raw: string | undefined): number | undefined {
-  if (!raw) return undefined;
+function parseOptionalRoundFlag(
+  raw: string | undefined,
+):
+  | { readonly ok: true; readonly value?: number }
+  | { readonly ok: false; readonly error: string } {
+  if (raw === undefined) return { ok: true };
   const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  if (Number.isInteger(parsed) && parsed > 0) {
+    return { ok: true, value: parsed };
+  }
+  return {
+    ok: false,
+    error: `Invalid --round value "${raw}". Expected a positive integer.`,
+  };
+}
+
+function parseOptionalPhaseFlag(
+  raw: string | undefined,
+):
+  | { readonly ok: true; readonly value?: SessionPhase }
+  | { readonly ok: false; readonly error: string } {
+  if (raw === undefined) return { ok: true };
+  const parsed = SessionPhaseSchema.safeParse(raw);
+  if (parsed.success) return { ok: true, value: parsed.data };
+  return {
+    ok: false,
+    error: `Invalid phase "${raw}". Expected "iterate", "plan", or "build".`,
+  };
 }
 
 function resolvePublishKind(
@@ -480,6 +377,97 @@ function formatPublishedPageUrl(options: {
   return `${options.base}${pagePath}`;
 }
 
+const PHASE_USAGE =
+  "Usage: pair phase --session ID (<iterate|plan|build> | --phase iterate|plan|build) [--round N] [--json]";
+
+function parsePhaseArgs(args: ParsedCliArgs):
+  | {
+      readonly ok: true;
+      readonly sessionId: string;
+      readonly phase: SessionPhase;
+      readonly round?: number;
+    }
+  | { readonly ok: false; readonly error: string } {
+  const sessionFlag = args.flags.get("session");
+  const sessionId = sessionFlag ?? args.positionals[0];
+  const rawPhase =
+    args.flags.get("phase") ??
+    (sessionFlag ? args.positionals[0] : args.positionals[1]);
+  if (!sessionId || !rawPhase) return { ok: false, error: PHASE_USAGE };
+  const phase = parseOptionalPhaseFlag(rawPhase);
+  if (!phase.ok) return phase;
+  if (!phase.value) return { ok: false, error: PHASE_USAGE };
+  const round = parseOptionalRoundFlag(args.flags.get("round"));
+  if (!round.ok) return round;
+  return { ok: true, sessionId, phase: phase.value, round: round.value };
+}
+
+export async function runPhaseCommand(
+  args: ParsedCliArgs,
+  io: ResolvedCliIo,
+): Promise<number> {
+  const parsedArgs = parsePhaseArgs(args);
+  if (!parsedArgs.ok) {
+    io.err(parsedArgs.error);
+    return 1;
+  }
+  const { sessionId, phase, round } = parsedArgs;
+  const res = await hubRequest({
+    io,
+    pathname: `/api/pair/sessions/${encodeURIComponent(sessionId)}/phase`,
+    method: "POST",
+    body: {
+      phase,
+      ...(round === undefined ? {} : { round }),
+    },
+  });
+  if (res.status >= 400) return reportHubFailure(io, res.status, res.data);
+  if (args.booleans.has("json")) {
+    io.out(JSON.stringify(res.data, null, 2));
+    return 0;
+  }
+  const parsed = SessionResponseSchema.parse(res.data);
+  const base = resolveHubBaseUrl(io.env);
+  const href =
+    parsed.href ?? `/s/${encodeURIComponent(parsed.session.id)}/agreed`;
+  io.out(`phase: ${parsed.session.phase}`);
+  io.out(`round: ${parsed.session.round}`);
+  io.out(`url: ${base}${href}`);
+  return 0;
+}
+
+function parsePublishFlags(
+  args: ParsedCliArgs,
+  inferredKind: "html" | "tsx",
+):
+  | {
+      readonly ok: true;
+      readonly kind: "html" | "tsx";
+      readonly status: string;
+      readonly round?: number;
+      readonly phase?: SessionPhase;
+    }
+  | { readonly ok: false; readonly error: string } {
+  const kind = resolvePublishKind(args.flags.get("kind"), inferredKind);
+  if (!kind) {
+    return {
+      ok: false,
+      error: 'Invalid --kind value. Expected "html" or "tsx".',
+    };
+  }
+  const round = parseOptionalRoundFlag(args.flags.get("round"));
+  if (!round.ok) return round;
+  const phase = parseOptionalPhaseFlag(args.flags.get("phase"));
+  if (!phase.ok) return phase;
+  return {
+    ok: true,
+    kind,
+    status: args.flags.get("status") ?? "published",
+    round: round.value,
+    phase: phase.value,
+  };
+}
+
 export async function runPublishCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
@@ -490,17 +478,15 @@ export async function runPublishCommand(
   const source = resolvePublishSource(args, io.cwd);
   if (!sessionId || !pageId || !title || !source) {
     io.err(
-      "Usage: pair publish --session ID --page PAGE_ID [--title TITLE] (--file PATH | --html HTML | --tsx TSX) [--kind html|tsx] [--round N] [--status published|started|pending]",
+      "Usage: pair publish --session ID --page PAGE_ID [--title TITLE] (--file PATH | --html HTML | --tsx TSX) [--kind html|tsx] [--round N] [--phase iterate|plan|build] [--status published|started|pending]",
     );
     return 1;
   }
-  const kind = resolvePublishKind(args.flags.get("kind"), source.inferredKind);
-  if (!kind) {
-    io.err('Invalid --kind value. Expected "html" or "tsx".');
+  const opts = parsePublishFlags(args, source.inferredKind);
+  if (!opts.ok) {
+    io.err(opts.error);
     return 1;
   }
-  const status = args.flags.get("status") ?? "published";
-  const round = parseOptionalRound(args.flags.get("round"));
   const res = await hubRequest({
     io,
     pathname: `/api/pair/sessions/${encodeURIComponent(sessionId)}/pages`,
@@ -508,10 +494,11 @@ export async function runPublishCommand(
     body: {
       id: pageId,
       title,
-      kind,
+      kind: opts.kind,
       content: source.content,
-      status,
-      ...(round === undefined ? {} : { round }),
+      status: opts.status,
+      ...(opts.round === undefined ? {} : { round: opts.round }),
+      ...(opts.phase ? { phase: opts.phase } : {}),
     },
   });
   if (res.status >= 400) return reportHubFailure(io, res.status, res.data);
@@ -519,10 +506,10 @@ export async function runPublishCommand(
     base: resolveHubBaseUrl(io.env),
     sessionId,
     pageId,
-    round,
+    round: opts.round,
     responseData: res.data,
   });
-  io.out(`published (${kind}): ${pageUrl}`);
+  io.out(`published (${opts.kind}): ${pageUrl}`);
   return 0;
 }
 

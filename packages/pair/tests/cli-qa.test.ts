@@ -417,4 +417,136 @@ void test("CLI QA fixes: read checks existence, preserves full JSON/text fields,
     })
     .parse(JSON.parse(readAllAfterReply.stdout.join("\n")));
   assert.equal(allData.feedback[0]?.outcome, "answered");
+
+  // CLI phase transition flow strictly through runPairCli (no raw HTTP)
+  const startPhaseSes = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(
+      ["start", "--id", "phase-ses", "--title", "Phase Flow"],
+      startPhaseSes.io,
+    ),
+    0,
+  );
+  const agreedPhaseSes = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(
+      [
+        "agreed",
+        "--session",
+        "phase-ses",
+        "--task-title",
+        "Ship phase CLI",
+        "--item-title",
+        "Transition cleanly",
+      ],
+      agreedPhaseSes.io,
+    ),
+    0,
+  );
+  const pubIterPage = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(
+      [
+        "publish",
+        "--session",
+        "phase-ses",
+        "--page",
+        "spec",
+        "--title",
+        "Spec",
+        "--html",
+        "<h1>Spec</h1><p>Settled decisions only.</p>",
+      ],
+      pubIterPage.io,
+    ),
+    0,
+  );
+  const planBeforePhase = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(["plan", "--session", "phase-ses"], planBeforePhase.io),
+    1,
+  );
+  assert.match(planBeforePhase.stderr.join("\n"), /not "plan" phase/);
+
+  const badPhase = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(["phase", "--session", "phase-ses", "bogus"], badPhase.io),
+    1,
+  );
+  assert.match(
+    badPhase.stderr.join("\n"),
+    /Expected "iterate", "plan", or "build"/,
+  );
+
+  const toPlan = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(["phase", "--session", "phase-ses", "plan"], toPlan.io),
+    0,
+  );
+  const toPlanOut = toPlan.stdout.join("\n");
+  assert.match(toPlanOut, /phase: plan/);
+  assert.match(toPlanOut, /round: 1/);
+  assert.match(
+    toPlanOut,
+    /url: http:\/\/127\.0\.0\.1:\d+\/s\/phase-ses\/agreed/,
+  );
+
+  const planAfterPhase = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(["plan", "--session", "phase-ses"], planAfterPhase.io),
+    0,
+  );
+  assert.match(planAfterPhase.stdout.join("\n"), /Session ID: phase-ses/);
+  assert.match(planAfterPhase.stdout.join("\n"), /## Spec \(spec\)/);
+
+  const pubBuildRound = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(
+      [
+        "publish",
+        "--session",
+        "phase-ses",
+        "--page",
+        "build-log",
+        "--title",
+        "Build Log",
+        "--html",
+        "<h1>Built</h1><p>Verified.</p>",
+        "--round",
+        "2",
+        "--phase",
+        "build",
+      ],
+      pubBuildRound.io,
+    ),
+    0,
+  );
+  const statusBuild = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(["status", "--session", "phase-ses"], statusBuild.io),
+    0,
+  );
+  assert.match(statusBuild.stdout.join("\n"), /round 2 \[build\]/);
+
+  const toIterateJson = createMemoryCliIo({ env: hubEnv });
+  assert.equal(
+    await runPairCli(
+      ["phase", "--session", "phase-ses", "--phase", "iterate", "--json"],
+      toIterateJson.io,
+    ),
+    0,
+  );
+  const phaseJson = z
+    .object({
+      session: z.object({
+        id: z.string(),
+        round: z.number(),
+        phase: z.string(),
+      }),
+      href: z.string(),
+    })
+    .parse(JSON.parse(toIterateJson.stdout.join("\n")));
+  assert.equal(phaseJson.session.phase, "iterate");
+  assert.equal(phaseJson.session.round, 2);
+  assert.equal(phaseJson.href, "/s/phase-ses/agreed");
 });

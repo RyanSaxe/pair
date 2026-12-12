@@ -26,6 +26,7 @@ import {
   CreateRoundInputSchema,
   CreateSessionInputSchema,
   ProposalActionInputSchema,
+  UpdatePhaseInputSchema,
   UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
@@ -45,6 +46,7 @@ export type PairMutationKind =
   | "agreed:updated"
   | "round:created"
   | "page:upserted"
+  | "phase:updated"
   | "progress:updated"
   | "proposal:created"
   | "proposal:updated";
@@ -89,13 +91,8 @@ function sendNoStoreJson(
   statusCode: number,
   data: unknown,
 ): void {
-  const body = JSON.stringify(data);
-  res.writeHead(statusCode, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(body),
-    "Cache-Control": "no-store",
-  });
-  res.end(body);
+  res.setHeader("Cache-Control", "no-store");
+  sendJson(res, statusCode, data);
 }
 
 function sendSessionHtml(
@@ -579,7 +576,7 @@ const API_SINGLE_RE = /^\/api\/pair\/sessions\/([^/]+)$/;
 const API_VIEW_RE = /^\/api\/pair\/sessions\/([^/]+)\/view$/;
 const API_EXPORT_RE = /^\/api\/pair\/sessions\/([^/]+)\/export$/;
 const API_ACTION_RE =
-  /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|progress|proposals|plan)$/;
+  /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|phase|progress|proposals|plan)$/;
 const API_PROP_ACTION_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/proposals\/([^/]+)\/action$/;
 
@@ -589,11 +586,9 @@ async function handleApiCollectionRoutes(
 ): Promise<boolean> {
   if (!API_LIST_RE.test(ctx.pathname)) return false;
   if (ctx.method === "GET") {
-    const list = state.sessions.listSessions().map((session) => ({
-      session,
-      liveness: state.sessions.getSessionLiveness(session),
-      href: `/s/${session.id}/agreed`,
-    }));
+    const list = state.sessions
+      .listSessions()
+      .map((session) => sessionPayload(state, session));
     sendJson(ctx.res, 200, { sessions: list });
     return true;
   }
@@ -606,11 +601,72 @@ async function handleApiCollectionRoutes(
     }
     const session = state.sessions.createSession(input);
     emitMutation(state, "session:created", session);
-    sendJson(ctx.res, 201, {
-      session,
-      liveness: state.sessions.getSessionLiveness(session),
-      href: `/s/${session.id}/agreed`,
-    });
+    sendJson(ctx.res, 201, sessionPayload(state, session));
+    return true;
+  }
+  return false;
+}
+
+async function handleApiSessionPostAction(options: {
+  readonly state: PluginState;
+  readonly res: ServerResponse;
+  readonly sessionId: string;
+  readonly action: string;
+  readonly raw: unknown;
+}): Promise<boolean> {
+  const { state, res, sessionId, action, raw } = options;
+  if (action === "agreed") {
+    const session = state.sessions.updateAgreed(
+      sessionId,
+      CreateAgreedInputSchema.parse(raw),
+    );
+    emitMutation(state, "agreed:updated", session);
+    sendJson(res, 200, { session });
+    return true;
+  }
+  if (action === "rounds") {
+    const input = CreateRoundInputSchema.parse(raw);
+    for (const page of input.pages) {
+      await validateTsxPageInput(state, sessionId, page);
+    }
+    const session = state.sessions.createRound(sessionId, input);
+    emitMutation(state, "round:created", session);
+    sendJson(res, 201, { session });
+    return true;
+  }
+  if (action === "pages") {
+    const input = UpsertPageInputSchema.parse(raw);
+    await validateTsxPageInput(state, sessionId, input);
+    const session = state.sessions.upsertPage(sessionId, input);
+    emitMutation(state, "page:upserted", session);
+    sendJson(res, 200, { session });
+    return true;
+  }
+  if (action === "phase") {
+    const session = state.sessions.updatePhase(
+      sessionId,
+      UpdatePhaseInputSchema.parse(raw),
+    );
+    emitMutation(state, "phase:updated", session);
+    sendJson(res, 200, sessionPayload(state, session));
+    return true;
+  }
+  if (action === "progress") {
+    const session = state.sessions.updateProgress(
+      sessionId,
+      UpdateProgressInputSchema.parse(raw),
+    );
+    emitMutation(state, "progress:updated", session);
+    sendJson(res, 200, { session });
+    return true;
+  }
+  if (action === "proposals") {
+    const result = state.sessions.createProposal(
+      sessionId,
+      CreateProposalInputSchema.parse(raw),
+    );
+    emitMutation(state, "proposal:created", result.session);
+    sendJson(res, 201, result);
     return true;
   }
   return false;
@@ -632,52 +688,21 @@ async function handleApiSessionAction(options: {
   if (ctx.method !== "POST") return false;
 
   const raw = await readJsonBody(ctx.req);
-  if (action === "agreed") {
-    const session = state.sessions.updateAgreed(
-      sessionId,
-      CreateAgreedInputSchema.parse(raw),
-    );
-    emitMutation(state, "agreed:updated", session);
-    sendJson(ctx.res, 200, { session });
-    return true;
-  }
-  if (action === "rounds") {
-    const input = CreateRoundInputSchema.parse(raw);
-    for (const page of input.pages) {
-      await validateTsxPageInput(state, sessionId, page);
-    }
-    const session = state.sessions.createRound(sessionId, input);
-    emitMutation(state, "round:created", session);
-    sendJson(ctx.res, 201, { session });
-    return true;
-  }
-  if (action === "pages") {
-    const input = UpsertPageInputSchema.parse(raw);
-    await validateTsxPageInput(state, sessionId, input);
-    const session = state.sessions.upsertPage(sessionId, input);
-    emitMutation(state, "page:upserted", session);
-    sendJson(ctx.res, 200, { session });
-    return true;
-  }
-  if (action === "progress") {
-    const session = state.sessions.updateProgress(
-      sessionId,
-      UpdateProgressInputSchema.parse(raw),
-    );
-    emitMutation(state, "progress:updated", session);
-    sendJson(ctx.res, 200, { session });
-    return true;
-  }
-  if (action === "proposals") {
-    const result = state.sessions.createProposal(
-      sessionId,
-      CreateProposalInputSchema.parse(raw),
-    );
-    emitMutation(state, "proposal:created", result.session);
-    sendJson(ctx.res, 201, result);
-    return true;
-  }
-  return false;
+  return handleApiSessionPostAction({
+    state,
+    res: ctx.res,
+    sessionId,
+    action,
+    raw,
+  });
+}
+
+function sessionPayload(state: PluginState, session: PairSession) {
+  return {
+    session,
+    liveness: state.sessions.getSessionLiveness(session),
+    href: `/s/${session.id}/agreed`,
+  };
 }
 
 function handleApiSingleGet(
@@ -687,11 +712,7 @@ function handleApiSingleGet(
 ): boolean {
   const session = loadSessionOr404(state, ctx.res, rawId);
   if (!session) return true;
-  sendJson(ctx.res, 200, {
-    session,
-    liveness: state.sessions.getSessionLiveness(session),
-    href: `/s/${session.id}/agreed`,
-  });
+  sendJson(ctx.res, 200, sessionPayload(state, session));
   return true;
 }
 

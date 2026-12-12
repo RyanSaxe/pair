@@ -9,6 +9,7 @@ import {
   CreateArtifactToolShape,
   ListArtifactsToolShape,
   ListCollectionsToolShape,
+  ReadArtifactToolShape,
   ReadFeedbackToolShape,
   ReadThreadToolShape,
   ReplyFeedbackToolShape,
@@ -27,6 +28,8 @@ export const SKILL_COMPONENTS_URI =
 
 export const PAIR_MCP_INSTRUCTIONS = [
   "Use pair MCP tools to create and iterate on interactive browser artifacts and live local app previews.",
+  'For TSX artifacts, import built-in UI components from "@/ui" (for example: Page, Callout, Decision, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX.',
+  "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact, and close batches with reply_feedback.",
   "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits). Pass runId to track parallel workers.",
 ].join(" ");
@@ -94,10 +97,21 @@ function registerArtifactTools(
     {
       title: "Create Artifact",
       description:
-        "Create a new interactive HTML or TSX artifact on the pair hub and return its browser URL.",
+        'Create a new interactive HTML or TSX artifact on the pair hub and return its browser URL. TSX artifacts import built-in components from "@/ui" (e.g. Page, Callout, Decision, CodeView, Formula); read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX.',
       inputSchema: CreateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.create_artifact(args)),
+  );
+
+  server.registerTool(
+    "read_artifact",
+    {
+      title: "Read Artifact",
+      description:
+        "Read an existing artifact's metadata, stored HTML or TSX source, and optional revision JSON data (defaults to latest revision). Call before update_artifact to preserve existing code and imports.",
+      inputSchema: ReadArtifactToolShape,
+    },
+    (args) => runJsonTool(() => handlers.read_artifact(args)),
   );
 
   server.registerTool(
@@ -105,7 +119,7 @@ function registerArtifactTools(
     {
       title: "Update Artifact",
       description:
-        "Append a new revision and optional JSON data to an existing HTML or TSX artifact. Rejects attach_url proxy artifacts.",
+        "Append a new revision and optional JSON data to an existing HTML or TSX artifact. Call read_artifact first if you do not already have the current source. Rejects attach_url proxy artifacts.",
       inputSchema: UpdateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.update_artifact(args)),

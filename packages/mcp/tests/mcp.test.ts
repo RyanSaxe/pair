@@ -17,6 +17,7 @@ import {
   SKILL_MAIN_URI,
   createPairMcpServer,
   createToolHandlers,
+  startPairMcpCli,
 } from "../src/index.ts";
 import type { PairMcpExtension } from "../src/index.ts";
 
@@ -136,6 +137,32 @@ void test("create_artifact, update_artifact with revision data, and reject updat
     currency: "USD",
   });
 
+  const latestRead = await handlers.read_artifact({
+    artifactId: "pricing-card",
+  });
+  assert.equal(latestRead.revision, 2);
+  assert.equal(latestRead.currentRevision, 2);
+  assert.equal(latestRead.content, "<main><h1>Pricing v2</h1></main>");
+  assert.deepEqual(latestRead.data, {
+    tiers: ["free", "pro", "enterprise"],
+    currency: "USD",
+  });
+  const rev1Read = await handlers.read_artifact({
+    artifactId: "pricing-card",
+    revision: 1,
+  });
+  assert.equal(rev1Read.revision, 1);
+  assert.equal(rev1Read.content, "<main><h1>Pricing v1</h1></main>");
+  assert.deepEqual(rev1Read.data, { tiers: ["free", "pro"] });
+  await assert.rejects(
+    () => handlers.read_artifact({ artifactId: "missing-id" }),
+    /not found/i,
+  );
+  await assert.rejects(
+    () => handlers.read_artifact({ artifactId: "pricing-card", revision: 99 }),
+    /Revision 99 not found/i,
+  );
+
   const attached = await handlers.attach_url({
     id: "local-dev",
     title: "Local Dev Server",
@@ -144,6 +171,10 @@ void test("create_artifact, update_artifact with revision data, and reject updat
   });
   assert.equal(attached.reachable, true);
   assert.equal(attached.url, `${env.url}/a/local-dev`);
+  const urlRead = await handlers.read_artifact({ artifactId: "local-dev" });
+  assert.equal(urlRead.kind, "url");
+  assert.equal(urlRead.content, null);
+  assert.equal(urlRead.upstreamUrl, upstream.url);
 
   const proxiedHtml = await (await fetch(attached.url)).text();
   assert.match(proxiedHtml, /<h1>Live App<\/h1>/);
@@ -535,6 +566,7 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
     "create_artifact",
     "list_artifacts",
     "list_collections",
+    "read_artifact",
     "read_feedback",
     "read_thread",
     "reply_feedback",
@@ -545,6 +577,14 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
   ]);
   const instructions = client.getInstructions() ?? "";
   assert.match(instructions, /set_status/);
+  assert.match(instructions, /read_artifact/);
+  assert.match(instructions, /@\/ui/);
+  assert.match(instructions, /components\.md/);
+  const createToolDesc =
+    toolsList.tools.find((tool) => tool.name === "create_artifact")
+      ?.description ?? "";
+  assert.match(createToolDesc, /@\/ui/);
+  assert.match(createToolDesc, /components\.md/);
 
   const resourcesList = await client.listResources();
   const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
@@ -605,6 +645,16 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
     },
   });
   assert.equal(validTsxCall.isError, undefined);
+
+  const readTsxCall = await client.callTool({
+    name: "read_artifact",
+    arguments: { artifactId: "mcp-valid-tsx" },
+  });
+  assert.equal(readTsxCall.isError, undefined);
+  assert.ok(Array.isArray(readTsxCall.content));
+  const readTsxFirst = readTsxCall.content[0];
+  assert.ok(readTsxFirst && readTsxFirst.type === "text");
+  assert.match(readTsxFirst.text, /from \\"@\/ui\\"/);
 
   const brokenUpdateCall = await client.callTool({
     name: "update_artifact",
@@ -762,6 +812,31 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   });
   assert.equal(helpRun.status, 0);
   assert.match(helpRun.stdout, /Usage: pair-mcp/);
+  assert.match(helpRun.stdout, /PAIR_HUB_URL/);
+
+  // startPairMcpCli respects PAIR_HUB_URL fallback and lets PAIR_HUB_PORT override it
+  for (const cliEnv of [
+    {
+      PAIR_HUB_URL: env.url,
+      PAIR_STATE_DIR: env.stateDir,
+      PAIR_CONFIG_DIR: env.configDir,
+    },
+    {
+      PAIR_HUB_URL: "http://127.0.0.1:1",
+      PAIR_HUB_PORT: String(env.hub.port),
+      PAIR_STATE_DIR: env.stateDir,
+      PAIR_CONFIG_DIR: env.configDir,
+    },
+  ]) {
+    const [, cliTransport] = InMemoryTransport.createLinkedPair();
+    const started = await startPairMcpCli({
+      env: cliEnv,
+      transport: cliTransport,
+    });
+    t.after(() => started.close());
+    assert.equal(started.attached, true);
+    assert.equal(started.baseUrl, env.url);
+  }
 });
 
 void test("set_status MCP tool updates concurrent runs and clears cleanly over MCP transport", async (t) => {

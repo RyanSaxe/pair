@@ -25,6 +25,7 @@ export {
   PairWorkStepSchema,
   PairWorkStepStatusSchema,
   ProposalActionInputSchema,
+  UpdatePhaseInputSchema,
   UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
@@ -50,6 +51,7 @@ export type {
   PairWorkStep,
   PairWorkStepStatus,
   ProposalActionInput,
+  UpdatePhaseInput,
   UpdateProgressInput,
   UpsertPageInput,
 } from "./session-types.ts";

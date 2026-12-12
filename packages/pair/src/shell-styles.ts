@@ -588,7 +588,7 @@ button.pair-pop-row:hover {
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 36px 40px 112px;
+  padding: 56px 40px 112px;
   font-size: 14.5px;
   line-height: 1.6;
 }
@@ -615,7 +615,7 @@ button.pair-pop-row:hover {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin: -10px 0 18px;
+  margin: 0 0 18px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
   font: 400 12.5px/1.3 var(--sans);
@@ -800,7 +800,13 @@ button.pair-pop-row:hover {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
   .pair-doc {
-    padding: 24px 16px 112px;
+    padding: 56px 16px 112px;
+  }
+}
+
+@media (max-width: 720px) {
+  .pair-doc {
+    padding: 20px 18px 112px;
   }
 }
 

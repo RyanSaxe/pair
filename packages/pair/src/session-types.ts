@@ -176,8 +176,15 @@ export const UpsertPageInputSchema = z.object({
   progressNote: z.string().optional(),
   updated: z.boolean().optional(),
   round: z.number().int().positive().optional(),
+  phase: SessionPhaseSchema.optional(),
 });
 export type UpsertPageInput = z.input<typeof UpsertPageInputSchema>;
+
+export const UpdatePhaseInputSchema = z.object({
+  phase: SessionPhaseSchema,
+  round: z.number().int().positive().optional(),
+});
+export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 
 export const CreateSessionInputSchema = z.object({
   id: z.string().min(1).optional(),

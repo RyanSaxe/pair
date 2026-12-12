@@ -45,6 +45,13 @@ export type UpdateArtifactToolInput = z.input<
   typeof UpdateArtifactToolInputSchema
 >;
 
+export const ReadArtifactToolShape = {
+  artifactId: z.string().min(1),
+  revision: z.number().int().positive().optional(),
+};
+export const ReadArtifactToolInputSchema = z.object(ReadArtifactToolShape);
+export type ReadArtifactToolInput = z.input<typeof ReadArtifactToolInputSchema>;
+
 export const AttachUrlToolShape = {
   id: z.string().min(1).optional(),
   title: z.string().min(1),
@@ -159,6 +166,20 @@ export interface UpdateArtifactResult {
   readonly revisionUrl: string;
   readonly dataUrl?: string;
   readonly createdAt: string;
+}
+
+export interface ReadArtifactResult {
+  readonly artifactId: string;
+  readonly title: string;
+  readonly kind: Artifact["kind"];
+  readonly revision: number;
+  readonly currentRevision: number;
+  readonly content: string | null;
+  readonly data?: unknown;
+  readonly url: string;
+  readonly phoneUrl?: string;
+  readonly liveness: LivenessState;
+  readonly upstreamUrl?: string;
 }
 
 export interface AttachUrlResult {
@@ -300,6 +321,9 @@ export interface PairToolHandlers {
   readonly update_artifact: (
     rawInput: UpdateArtifactToolInput,
   ) => Promise<UpdateArtifactResult>;
+  readonly read_artifact: (
+    rawInput: ReadArtifactToolInput,
+  ) => Promise<ReadArtifactResult>;
   readonly attach_url: (
     rawInput: AttachUrlToolInput,
   ) => Promise<AttachUrlResult>;
