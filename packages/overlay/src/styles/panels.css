@@ -18,7 +18,7 @@
   background: var(--raise);
   box-shadow: var(--shadow-pop);
   transition: width 0.16s var(--ease);
-  animation: pop-in 0.16s var(--ease);
+  animation: pop-in 150ms var(--ease);
 }
 
 .popover[data-has-thread="true"] {
@@ -169,7 +169,7 @@
   max-width: min(364px, calc(100vw - 24px));
   padding: 5px 6px 5px 7px;
   border-radius: 999px;
-  animation: pop-in 0.16s var(--ease);
+  animation: pop-in 150ms var(--ease);
 }
 
 .pop-chip-main {
@@ -895,21 +895,39 @@
 
 @media (prefers-reduced-motion: reduce) {
   .dock,
+  .dock .grip,
+  .dock .grip .ic svg,
+  .dock .pill,
   .dock-items,
   .dock-items-inner,
+  .dock [data-act="bell"] .ic::after,
+  .dock.min::after,
+  .snap-ghost,
+  .dock-overflow-menu,
+  .send-popover,
+  .status-slot,
   .status-pill,
   .status-stack,
+  .status-drawer,
   .st-drain,
   .st-text,
+  .st-chev,
+  .st-dr-chev,
+  .st-drawer-dot,
+  .st-tl-item::before,
   .popover,
   .pop-chip,
   .seltool,
   .sheet,
   .working,
   .st-dot,
-  .status-dot,
-  .dock.min::after {
+  .status-dot {
     animation: none !important;
     transition: none !important;
+  }
+
+  .pill:active,
+  .dock:not(.dragging) .pill:active {
+    transform: none !important;
   }
 }

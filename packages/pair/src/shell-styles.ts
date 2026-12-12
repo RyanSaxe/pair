@@ -608,6 +608,86 @@ button.pair-pop-row:hover {
   color: var(--fg-2);
   margin: 0 0 20px;
 }
+
+/* Quiet inline Previous and Next page strip (Option C) */
+.pg-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: -10px 0 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font: 400 12.5px/1.3 var(--sans);
+  color: var(--fg-3);
+}
+.pg-strip.end {
+  margin: 28px 0 0;
+  padding: 12px 0 0;
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
+.pg-where {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pg-where b {
+  font-weight: 550;
+  color: var(--fg-2);
+}
+.pg-arrows {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+.pg-arrows .pg-arrow {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-2);
+  text-decoration: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+.pg-arrows .pg-arrow:disabled {
+  opacity: 0.32;
+  cursor: default;
+  background: none;
+}
+.pg-arrows .pg-arrow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.pg-arrows svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (hover: hover) {
+  .pg-arrows .pg-arrow:not(:disabled):hover {
+    background: var(--wash);
+    color: var(--fg);
+  }
+}
+@media (pointer: coarse), (max-width: 720px) {
+  .pg-arrows .pg-arrow {
+    width: 40px;
+    height: 36px;
+  }
+}
+
 .pair-scrim {
   display: none;
 }

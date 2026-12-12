@@ -10,6 +10,9 @@
   align-items: flex-end;
   gap: 8px;
   max-width: min(460px, calc(100vw - 16px));
+  transition:
+    bottom 220ms var(--ease),
+    top 220ms var(--ease);
 }
 
 .status-slot[data-align="start"] {
@@ -265,7 +268,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: pop-in 0.14s var(--ease);
+  animation: pop-in 150ms var(--ease);
 }
 
 .st-drawer-scroll {

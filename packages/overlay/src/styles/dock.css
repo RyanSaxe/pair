@@ -19,22 +19,35 @@
   will-change: transform;
   contain: layout style;
   transition:
-    translate 220ms var(--ease),
-    transform 220ms var(--ease),
-    padding 220ms var(--ease),
-    gap 220ms var(--ease),
-    border-radius 220ms var(--ease),
-    opacity 220ms var(--ease);
+    translate 240ms var(--ease),
+    transform 240ms var(--ease),
+    padding 240ms var(--ease),
+    gap 240ms var(--ease),
+    border-radius 240ms var(--ease),
+    opacity 240ms var(--ease);
   touch-action: none;
   user-select: none;
   cursor: grab;
 }
 
+.dock.settling {
+  transition:
+    translate 260ms var(--ease),
+    transform 240ms var(--ease),
+    padding 240ms var(--ease),
+    gap 240ms var(--ease),
+    border-radius 240ms var(--ease),
+    opacity 240ms var(--ease);
+}
+
 .dock-items {
   display: grid;
   grid-template-columns: 1fr;
+  opacity: 1;
   overflow: visible;
-  transition: grid-template-columns 220ms var(--ease);
+  transition:
+    grid-template-columns 240ms var(--ease),
+    opacity 180ms var(--ease);
 }
 
 .dock.min .dock-items,
@@ -50,11 +63,12 @@
   min-width: 0;
   min-height: 0;
   opacity: 1;
-  transition: opacity 90ms ease 110ms;
+  transition: opacity 110ms ease 90ms;
 }
 
 .dock.min .dock-items {
   grid-template-columns: 0fr;
+  opacity: 0;
 }
 
 .dock.min .dock-items-inner {
@@ -87,7 +101,14 @@
 
 .dock.still,
 .dock.dragging {
-  transition: opacity 0.15s;
+  transition: none;
+}
+
+.dock.still .dock-items,
+.dock.still .dock-items-inner,
+.dock.still .grip,
+.dock.still .grip .ic svg {
+  transition: none;
 }
 
 .dock.dragging,
@@ -122,8 +143,8 @@
   }
 }
 
-.dock .pill:active {
-  transform: scale(0.97);
+.dock:not(.dragging) .pill:active {
+  transform: scale(0.94);
 }
 
 .dock .pill > .ic {
@@ -166,13 +187,49 @@
 .dock .grip {
   color: var(--fg-3);
   transition:
-    width 220ms var(--ease),
-    height 220ms var(--ease),
-    min-width 220ms var(--ease),
-    min-height 220ms var(--ease),
+    width 240ms var(--ease),
+    height 240ms var(--ease),
+    min-width 240ms var(--ease),
+    min-height 240ms var(--ease),
     background 120ms ease,
     color 120ms ease,
     transform 100ms ease;
+}
+
+.dock .grip .ic svg {
+  transition: transform 240ms var(--ease);
+}
+
+.dock.min .grip .ic svg {
+  transform: rotate(180deg);
+}
+
+.dock[data-place="ml"] .grip .ic svg,
+.dock[data-place="bl"] .grip .ic svg,
+.dock[data-place="tl"] .grip .ic svg {
+  transform: rotate(180deg);
+}
+
+.dock.min[data-place="ml"] .grip .ic svg,
+.dock.min[data-place="bl"] .grip .ic svg,
+.dock.min[data-place="tl"] .grip .ic svg {
+  transform: rotate(0deg);
+}
+
+.dock[data-place="tc"] .grip .ic svg {
+  transform: rotate(-90deg);
+}
+
+.dock.min[data-place="tc"] .grip .ic svg {
+  transform: rotate(0deg);
+}
+
+.dock[data-place="bc"] .grip .ic svg {
+  transform: rotate(90deg);
+}
+
+.dock.min[data-place="bc"] .grip .ic svg {
+  transform: rotate(0deg);
 }
 
 .dock .dock-action-btn,
@@ -302,7 +359,9 @@
 .dock.rail .dock-items {
   grid-template-columns: none;
   grid-template-rows: 1fr;
-  transition: grid-template-rows 220ms var(--ease);
+  transition:
+    grid-template-rows 240ms var(--ease),
+    opacity 180ms var(--ease);
 }
 
 .dock.rail .dock-items-inner {

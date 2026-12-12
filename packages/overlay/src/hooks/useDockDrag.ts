@@ -34,11 +34,15 @@ interface DragState {
 }
 
 export interface DockDragController {
+  still: boolean;
   dragging: boolean;
+  settling: boolean;
   ghostPlace: DockPlace | null;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
+
+const DRAG_SETTLE_MS = 280;
 
 function clampDragPosition(
   drag: DragState,
@@ -86,8 +90,18 @@ export function useDockDrag(options: {
   const dragRef = useRef<DragState | null>(null);
   const ghostRef = useRef<DockPlace | null>(null);
   const suppressClickRef = useRef(false);
+  const settleTimerRef = useRef<number | null>(null);
+  const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [settling, setSettling] = useState(false);
   const [ghostPlace, setGhostPlace] = useState<DockPlace | null>(null);
+
+  const clearSettleTimer = useCallback((): void => {
+    if (settleTimerRef.current !== null) {
+      window.clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
+  }, []);
 
   const resetDrag = useCallback(
     (commit: boolean): void => {
@@ -102,28 +116,42 @@ export function useDockDrag(options: {
         window.setTimeout(() => {
           suppressClickRef.current = false;
         }, 0);
+        clearSettleTimer();
+        setSettling(true);
+        settleTimerRef.current = window.setTimeout(() => {
+          settleTimerRef.current = null;
+          setSettling(false);
+        }, DRAG_SETTLE_MS);
         if (commit && target) onPlaceChange(target);
-      }
-      const el = dockRef.current;
-      if (el && (!commit || !drag?.moved)) {
-        el.style.translate = `${coord.x}px ${coord.y}px`;
+      } else {
+        const el = dockRef.current;
+        if (el) el.style.translate = `${coord.x}px ${coord.y}px`;
       }
     },
-    [coord.x, coord.y, dockRef, onPlaceChange],
+    [clearSettleTimer, coord.x, coord.y, dockRef, onPlaceChange],
   );
 
-  // Suppress transition only on initial mount; allow smooth fold/expand animation
+  // Keep initial mount instant across first layout & size measurements so the
+  // dock never flies across the screen on page load.
   useLayoutEffect(() => {
-    const el = dockRef.current;
-    if (!el) return undefined;
-    el.classList.add("still");
-    const id = window.requestAnimationFrame(() => {
-      el.classList.remove("still");
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setStill(false);
+      });
     });
     return (): void => {
-      window.cancelAnimationFrame(id);
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
     };
-  }, [dockRef]);
+  }, []);
+
+  useEffect(
+    () => (): void => {
+      clearSettleTimer();
+    },
+    [clearSettleTimer],
+  );
 
   useLayoutEffect(() => {
     const el = dockRef.current;
@@ -143,6 +171,8 @@ export function useDockDrag(options: {
       if (!drag.moved && Math.hypot(dx, dy) < 4) return;
       if (!drag.moved) {
         drag.moved = true;
+        clearSettleTimer();
+        setSettling(false);
         setDragging(true);
       }
       const next = clampDragPosition(drag, dx, dy);
@@ -179,7 +209,7 @@ export function useDockDrag(options: {
       window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("blur", onCancel);
     };
-  }, [dockRef, resetDrag]);
+  }, [clearSettleTimer, dockRef, resetDrag]);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
@@ -235,7 +265,9 @@ export function useDockDrag(options: {
   );
 
   return {
+    still,
     dragging,
+    settling,
     ghostPlace,
     onPointerDown,
     onClickCapture,

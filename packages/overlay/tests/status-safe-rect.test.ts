@@ -7,20 +7,26 @@ import type {
   Thread,
 } from "@pair/protocol/overlay-types";
 import {
+  computeDockVisibleLimit,
+  computeOverflowMenuPosition,
   computeSelectionBarPosition,
+  CORE_DOCK_VISIBLE_ICONS,
   countSendItems,
   deriveCalmLiveStatus,
+  DOCK_ICON_PRIORITIES,
   DONE_PILL_DRAIN_MS,
   evaluateEdgeCandidate,
   formatCalmElapsed,
   formatCalmMobileText,
   formatSendBadgeCount,
   groupRunsForDrawer,
+  MAX_DOCK_VISIBLE_ICONS,
   MAX_DRAWER_STEPS,
   MAX_EDGE_INSET_PX,
   MOBILE_SELECTION_BELOW_GAP_PX,
   msUntilNextMinuteBoundary,
   nextRunsMinuteBoundaryMs,
+  partitionByPriority,
   SELECTION_BAR_HEIGHT_PX,
   summarizeFeedback,
 } from "../src/index.ts";
@@ -587,5 +593,169 @@ void test("evaluateEdgeCandidate detects fixed, sticky, and viewport-locked grid
       visibility: "visible",
     }),
     64,
+  );
+});
+
+void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot for high-priority host actions, and moves lower-frequency tools to More", () => {
+  const coreIcons = [
+    {
+      id: "comment",
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES.comment,
+    },
+    {
+      id: "capture",
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES.capture,
+    },
+    {
+      id: "general",
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES.general,
+    },
+    { id: "bell", slot: "core" as const, priority: DOCK_ICON_PRIORITIES.bell },
+    {
+      id: "search",
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES.search,
+    },
+    {
+      id: "settings",
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES.settings,
+    },
+  ];
+  assert.equal(computeDockVisibleLimit(coreIcons), CORE_DOCK_VISIBLE_ICONS);
+  const standalone = partitionByPriority(coreIcons);
+  assert.deepEqual(
+    standalone.visible.map((i) => i.id),
+    ["comment", "bell", "search"],
+  );
+  assert.deepEqual(
+    standalone.overflow.map((i) => i.id),
+    ["general", "settings", "capture"],
+  );
+
+  const withHost = [
+    { id: "toggle", slot: "start" as const, priority: 90 },
+    ...coreIcons,
+  ];
+  assert.equal(computeDockVisibleLimit(withHost), MAX_DOCK_VISIBLE_ICONS);
+  const hosted = partitionByPriority(withHost);
+  assert.deepEqual(
+    hosted.visible.map((i) => i.id),
+    ["toggle", "comment", "bell", "search"],
+  );
+  assert.deepEqual(
+    hosted.overflow.map((i) => i.id),
+    ["general", "settings", "capture"],
+  );
+
+  const twoHighHost = [
+    { id: "extra", slot: "start" as const, priority: 95 },
+    ...withHost,
+  ];
+  assert.equal(computeDockVisibleLimit(twoHighHost), MAX_DOCK_VISIBLE_ICONS);
+
+  const lowHost = [
+    { id: "low", slot: "start" as const, priority: 50 },
+    ...coreIcons,
+  ];
+  assert.equal(computeDockVisibleLimit(lowHost), CORE_DOCK_VISIBLE_ICONS);
+  assert.deepEqual(
+    partitionByPriority(lowHost).overflow.map((i) => i.id),
+    ["general", "low", "settings", "capture"],
+  );
+});
+
+void test("computeOverflowMenuPosition anchors beside mr/ml side rails and aligns/clamps horizontal bars inside viewport", () => {
+  const safe = { top: 0, right: 0, bottom: 0, left: 0 };
+  const menuSize = { w: 210, h: 124 };
+
+  // Desktop mr rail: opens to the left with 8px gap, aligned to More trigger
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "mr",
+      coord: { x: 1384, y: 337 },
+      dockSize: { w: 42, h: 226 },
+      menuSize,
+      viewport: { w: 1440, h: 900 },
+      safe,
+      edge: 14,
+      triggerTop: 450,
+    }),
+    { right: 64, top: 444 },
+  );
+
+  // Desktop mr rail near bottom clamps vertically inside viewport
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "mr",
+      coord: { x: 1384, y: 660 },
+      dockSize: { w: 42, h: 226 },
+      menuSize,
+      viewport: { w: 1440, h: 900 },
+      safe,
+      edge: 14,
+      triggerTop: 840,
+    }),
+    { right: 64, top: 762 },
+  );
+
+  // Desktop ml rail: opens to the right with 8px gap
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "ml",
+      coord: { x: 14, y: 337 },
+      dockSize: { w: 42, h: 226 },
+      menuSize,
+      viewport: { w: 1440, h: 900 },
+      safe,
+      edge: 14,
+      triggerTop: 450,
+    }),
+    { left: 64, top: 444 },
+  );
+
+  // Mobile bc bar: opens 8px above bar, right-aligned to dock
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "bc",
+      coord: { x: 64, y: 752 },
+      dockSize: { w: 248, h: 48 },
+      menuSize,
+      viewport: { w: 375, h: 812 },
+      safe,
+      edge: 8,
+    }),
+    { right: 63, bottom: 68 },
+  );
+
+  // Narrow bl bar: right-aligned menu clamps inside left viewport edge
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "bl",
+      coord: { x: 8, y: 752 },
+      dockSize: { w: 180, h: 48 },
+      menuSize: { w: 220, h: 124 },
+      viewport: { w: 375, h: 812 },
+      safe,
+      edge: 8,
+    }),
+    { right: 147, bottom: 68 },
+  );
+
+  // Top bar (tc): opens 8px below bar, right-aligned to dock
+  assert.deepEqual(
+    computeOverflowMenuPosition({
+      place: "tc",
+      coord: { x: 598, y: 14 },
+      dockSize: { w: 245, h: 42 },
+      menuSize,
+      viewport: { w: 1440, h: 900 },
+      safe,
+      edge: 14,
+    }),
+    { right: 597, top: 64 },
   );
 });

@@ -36,7 +36,6 @@ import {
   DEFAULT_DESKTOP_PLACE,
   DEFAULT_MOBILE_PLACE,
   defaultDockPlace,
-  DOCK_ICON_PRIORITIES,
   formatActionTip,
   formatAnswersCount,
   formatNotesCount,
@@ -44,12 +43,10 @@ import {
   groupThreadsByStatus,
   isIgnoredElement,
   isOriginRelativeHref,
-  MAX_MOBILE_DOCK_ICONS,
   OVERLAY_HOST_ID,
   parseDockActionConfig,
   parseSettingsSectionConfig,
   parseSnippetHighlights,
-  partitionByPriority,
   partitionNotifications,
   readOverlayDistFile,
   readOverlayManifest,
@@ -728,29 +725,6 @@ void test("defaultDockPlace, dock action shortcut/priority parsing, mobile prior
     "Sidebar · [",
   );
   assert.equal(formatActionTip("Sidebar", "m"), "Sidebar · M");
-
-  const dockIcons = [
-    { id: "sidebar", priority: 90 },
-    { id: "comment", priority: DOCK_ICON_PRIORITIES.comment },
-    { id: "capture", priority: DOCK_ICON_PRIORITIES.capture },
-    { id: "general", priority: DOCK_ICON_PRIORITIES.general },
-    { id: "bell", priority: DOCK_ICON_PRIORITIES.bell },
-    { id: "search", priority: DOCK_ICON_PRIORITIES.search },
-    { id: "settings", priority: DOCK_ICON_PRIORITIES.settings },
-  ];
-  const desktop = partitionByPriority(dockIcons, false, MAX_MOBILE_DOCK_ICONS);
-  assert.equal(desktop.visible.length, 7);
-  assert.equal(desktop.overflow.length, 0);
-
-  const mobile = partitionByPriority(dockIcons, true, MAX_MOBILE_DOCK_ICONS);
-  assert.deepEqual(
-    mobile.visible.map((i) => i.id),
-    ["sidebar", "comment", "general", "bell", "search"],
-  );
-  assert.deepEqual(
-    mobile.overflow.map((i) => i.id),
-    ["settings", "capture"],
-  );
 
   const section = parseSettingsSectionConfig({
     id: "workspace",

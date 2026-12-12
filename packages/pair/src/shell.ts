@@ -84,6 +84,8 @@ const ICONS = {
   down: '<path d="m6 9 6 6 6-6"/>',
   updown: '<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>',
   check: '<path d="M20 6 9 17l-5-5"/>',
+  chevronLeft: '<path d="m15 18-6-6 6-6"/>',
+  chevronRight: '<path d="m9 18 6-6-6-6"/>',
   download:
     '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>',
 } as const;
@@ -554,7 +556,7 @@ function buildOverlayConfig(options: {
         position: "start",
         active: true,
         eventName: "pair:toggle-sidebar",
-        shortcut: "[",
+        shortcut: "\\",
         priority: 90,
       },
     ],
@@ -606,6 +608,68 @@ function buildOverlayBootTags(
   return { configTags, moduleTag };
 }
 
+interface PageNavEntry {
+  readonly key: string;
+  readonly title: string;
+  readonly href: string;
+}
+
+function buildPageNavSequence(
+  session: PairSession,
+  round: PairRound,
+): readonly PageNavEntry[] {
+  const isLatest = round.number === session.round;
+  const sid = encodeURIComponent(session.id);
+  const pages: PageNavEntry[] = round.pages.map((page) => ({
+    key: `page:${page.id}`,
+    title: page.title,
+    href: isLatest
+      ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
+      : `/s/${sid}/r/${round.number}/p/${encodeURIComponent(page.id)}`,
+  }));
+  return [
+    { key: "agreed", title: "Agreed", href: `/s/${sid}/agreed` },
+    ...pages,
+    { key: "work", title: "Work", href: `/s/${sid}/work` },
+  ];
+}
+
+function viewNavKey(view: ShellView): string {
+  if (view.kind === "agreed") return "agreed";
+  if (view.kind === "work") return "work";
+  return `page:${view.page.id}`;
+}
+
+function renderPageStripArrow(
+  direction: "prev" | "next",
+  target: PageNavEntry | undefined,
+): string {
+  const isPrev = direction === "prev";
+  const path = isPrev ? ICONS.chevronLeft : ICONS.chevronRight;
+  const icon = `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+  if (!target) {
+    const label = isPrev ? "No previous page" : "No next page";
+    return `<button type="button" class="pg-arrow" disabled aria-label="${label}" title="${label}">${icon}</button>`;
+  }
+  const label = escapeHtml(
+    isPrev ? `Previous: ${target.title} ([)` : `Next: ${target.title} (])`,
+  );
+  return `<a class="pg-arrow" href="${target.href}" data-pg-nav="${direction}" title="${label}" aria-label="${label}">${icon}</a>`;
+}
+
+function renderPageStrip(
+  entries: readonly PageNavEntry[],
+  currentIndex: number,
+  end: boolean,
+): string {
+  const current = entries[currentIndex];
+  if (entries.length <= 1 || !current) return "";
+  const prevArrow = renderPageStripArrow("prev", entries[currentIndex - 1]);
+  const nextArrow = renderPageStripArrow("next", entries[currentIndex + 1]);
+  const cls = end ? "pg-strip end" : "pg-strip";
+  return `<nav class="${cls}" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>${escapeHtml(current.title)}</b> · ${currentIndex + 1} of ${entries.length}</span><span class="pg-arrows">${prevArrow}${nextArrow}</span></nav>`;
+}
+
 function renderCanvasBody(options: {
   readonly session: PairSession;
   readonly round: PairRound;
@@ -615,18 +679,26 @@ function renderCanvasBody(options: {
   readonly fragmentOnly?: boolean;
 }): string {
   const { session, round, view } = options;
+  let body: string;
   if (view.kind === "agreed") {
-    return renderAgreedView(session);
+    body = renderAgreedView(session);
+  } else if (view.kind === "work") {
+    body = renderWorkView(session, round);
+  } else {
+    body = renderPageView({
+      page: view.page,
+      tsxModuleUrl: options.tsxModuleUrl,
+      tsxCompileError: options.tsxCompileError,
+      fragmentOnly: options.fragmentOnly,
+    });
   }
-  if (view.kind === "work") {
-    return renderWorkView(session, round);
-  }
-  return renderPageView({
-    page: view.page,
-    tsxModuleUrl: options.tsxModuleUrl,
-    tsxCompileError: options.tsxCompileError,
-    fragmentOnly: options.fragmentOnly,
-  });
+  const entries = buildPageNavSequence(session, round);
+  const currentIndex = entries.findIndex(
+    (entry) => entry.key === viewNavKey(view),
+  );
+  const topStrip = renderPageStrip(entries, currentIndex, false);
+  const bottomStrip = renderPageStrip(entries, currentIndex, true);
+  return `${topStrip}${body}${bottomStrip}`;
 }
 
 function viewShortTitle(view: ShellView): string {

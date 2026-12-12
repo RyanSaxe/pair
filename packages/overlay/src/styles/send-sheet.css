@@ -14,7 +14,7 @@
   flex-direction: column;
   overflow: hidden;
   overscroll-behavior: contain;
-  animation: pop-in 0.15s var(--ease);
+  animation: pop-in 150ms var(--ease);
 }
 
 .send-popover:focus,

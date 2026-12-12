@@ -705,7 +705,7 @@ export function buildShellClientScript(
     if (!target) return;
 
     const navLink = target.closest(
-      ".pair-nav-item, #pairRoundPop a, a.pair-prog-link",
+      ".pair-nav-item, #pairRoundPop a, a.pair-prog-link, a.pg-arrow",
     );
     if (
       navLink instanceof HTMLAnchorElement &&
@@ -767,10 +767,71 @@ export function buildShellClientScript(
     }
   });
 
+  function isEditableElement(el) {
+    if (!(el instanceof Element)) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el instanceof HTMLElement && el.isContentEditable) return true;
+    return Boolean(
+      el.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      ),
+    );
+  }
+
+  function hasOpenDialog() {
+    const selector =
+      'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
+    if (document.querySelector(selector)) return true;
+    const overlayHost = document.getElementById("__pair_overlay_host__");
+    if (overlayHost && overlayHost.shadowRoot) {
+      if (overlayHost.shadowRoot.querySelector(selector)) return true;
+    }
+    return false;
+  }
+
+  function shouldIgnorePageNavKey(evt) {
+    if (evt.defaultPrevented || evt.isComposing) return true;
+    if (evt.metaKey || evt.ctrlKey || evt.altKey) return true;
+    if (openPop !== null || hasOpenProposalMenu()) return true;
+    const path = typeof evt.composedPath === "function" ? evt.composedPath() : [];
+    for (const node of path) {
+      if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
+        return true;
+      }
+      if (node instanceof Element && node.shadowRoot) return true;
+      if (isEditableElement(node)) return true;
+    }
+    const active = document.activeElement;
+    if (active instanceof Element) {
+      if (active.shadowRoot) return true;
+      if (isEditableElement(active)) return true;
+    }
+    return hasOpenDialog();
+  }
+
+  function navigatePageStrip(direction, evt) {
+    const link = document.querySelector(
+      '.pair-doc a.pg-arrow[data-pg-nav="' + direction + '"]',
+    );
+    if (!(link instanceof HTMLAnchorElement)) return;
+    const dest = new URL(link.href, window.location.origin);
+    if (dest.origin !== window.location.origin) return;
+    const parsed = parseSameSessionRoute(dest.pathname);
+    if (!parsed) return;
+    evt.preventDefault();
+    closeAllPops();
+    void navigateInPlace(dest.pathname, parsed, true);
+  }
+
   document.addEventListener("keydown", (evt) => {
     if (evt.key === "Escape") {
       closeAllPops();
+      return;
     }
+    if (evt.key !== "[" && evt.key !== "]") return;
+    if (shouldIgnorePageNavKey(evt)) return;
+    navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
   });
 })();
 </script>`;

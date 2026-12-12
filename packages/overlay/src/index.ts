@@ -62,15 +62,20 @@ export {
   type CalmStatusSummary,
 } from "./state/calmStatus.ts";
 export {
+  computeDockVisibleLimit,
+  computeOverflowMenuPosition,
+  CORE_DOCK_VISIBLE_ICONS,
   DOCK_ICON_PRIORITIES,
-  MAX_MOBILE_DOCK_ICONS,
-  MOBILE_OVERFLOW_MAX_WIDTH,
   formatActionTip,
   formatAnswersCount,
   formatNotesCount,
   formatShortcutBadge,
   formatThreadsCount,
+  HIGH_PRIORITY_HOST_THRESHOLD,
+  MAX_DOCK_VISIBLE_ICONS,
   partitionByPriority,
+  type OverflowMenuLayoutInput,
+  type OverflowMenuLayoutResult,
 } from "./state/dockPriority.ts";
 export {
   countBellUnread,

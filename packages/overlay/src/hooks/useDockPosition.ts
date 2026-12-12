@@ -48,12 +48,12 @@ export function defaultDockPlace(viewportWidth?: number): DockPlace {
     : DEFAULT_DESKTOP_PLACE;
 }
 const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
-const DESKTOP_RAIL_SIZE = { w: 42, h: 292 };
-const DESKTOP_BAR_SIZE = { w: 309, h: 42 };
+const DESKTOP_RAIL_SIZE = { w: 42, h: 226 };
+const DESKTOP_BAR_SIZE = { w: 245, h: 42 };
 const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
-const TOUCH_RAIL_SIZE = { w: 54, h: 326 };
-const TOUCH_BAR_SIZE = { w: 283, h: 52 };
-const NARROW_TOUCH_BAR_SIZE = { w: 272, h: 42 };
+const TOUCH_RAIL_SIZE = { w: 54, h: 298 };
+const TOUCH_BAR_SIZE = { w: 248, h: 52 };
+const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 42 };
 
 const PLACES: readonly DockPlace[] = [
   "tl",

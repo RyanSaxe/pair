@@ -269,7 +269,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
     )
     .parse(latestCfg.dockActions);
   assert.deepEqual(dockActions, [
-    { id: "pair-sidebar", shortcut: "[", priority: 90 },
+    { id: "pair-sidebar", shortcut: "\\", priority: 90 },
   ]);
   const settingsSections = z
     .array(
@@ -726,5 +726,77 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
   assert.match(
     guardedProgressHtml,
     /<span class="pair-prog-title">Protocol relative<\/span>/,
+  );
+});
+
+void test("Option C quiet inline page strip renders SSR & SPA parity with data-pair-ignore and older-round hrefs", async (t) => {
+  const harness = await startPairHarness(t);
+
+  await fetch(`${harness.url}/api/pair/sessions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: "nav-ses",
+      title: "Page Strip Demo",
+      lease: makeActiveLease("Claude Code"),
+      pages: [
+        { id: "intro", title: "Intro", content: "<h1>R1 Intro</h1>" },
+        { id: "details", title: "Details", content: "<h1>R1 Details</h1>" },
+      ],
+    }),
+  });
+
+  await fetch(`${harness.url}/api/pair/sessions/nav-ses/rounds`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      pages: [
+        { id: "intro", title: "Intro", content: "<h1>R2 Intro</h1>" },
+        { id: "summary", title: "Summary", content: "<h1>R2 Summary</h1>" },
+      ],
+    }),
+  });
+
+  // First view (Agreed): top & bottom strips, data-pair-ignore="1", disabled prev, next -> latest intro
+  const agreedHtml = await (
+    await fetch(`${harness.url}/s/nav-ses/agreed`)
+  ).text();
+  assert.match(
+    agreedHtml,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>Agreed<\/b> · 1 of 4<\/span><span class="pg-arrows"><button type="button" class="pg-arrow" disabled[^>]*>[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
+  );
+  assert.match(
+    agreedHtml,
+    /<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
+  );
+
+  // Last view (Work): active prev -> latest summary, disabled next
+  const workHtml = await (await fetch(`${harness.url}/s/nav-ses/work`)).text();
+  assert.match(
+    workHtml,
+    /<span class="pg-where"><b>Work<\/b> · 4 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/p\/summary" data-pg-nav="prev"[\s\S]*?<button type="button" class="pg-arrow" disabled/,
+  );
+
+  // Older round SSR + SPA fragment preserve /r/1/p/... prefix across sibling pages
+  const r1IntroHtml = await (
+    await fetch(`${harness.url}/s/nav-ses/r/1/p/intro`)
+  ).text();
+  assert.match(
+    r1IntroHtml,
+    /<span class="pg-where"><b>Intro<\/b> · 2 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
+  );
+
+  const r1DetailsFrag = z
+    .object({ html: z.string() })
+    .parse(
+      await (
+        await fetch(
+          `${harness.url}/api/pair/sessions/nav-ses/view?view=page&page=details&round=1`,
+        )
+      ).json(),
+    );
+  assert.match(
+    r1DetailsFrag.html,
+    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>Details<\/b> · 3 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
   );
 });

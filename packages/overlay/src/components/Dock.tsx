@@ -12,10 +12,7 @@ import {
   ArrowUp,
   Bell,
   Camera,
-  ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  ChevronUp,
   Home,
   Layers,
   Menu,
@@ -54,10 +51,8 @@ import { isCompactViewport } from "../viewport.ts";
 import {
   DOCK_ICON_PRIORITIES,
   DockOverflowMenu,
-  MAX_MOBILE_DOCK_ICONS,
   formatActionTip,
   partitionByPriority,
-  useNarrowViewport,
   type DockOverflowItem,
 } from "./DockOverflow.tsx";
 import { StatusPill } from "./StatusPill.tsx";
@@ -192,7 +187,7 @@ function buildDockClass(
     animatingFold: boolean;
     suppressTips: boolean;
   },
-  dragging: boolean,
+  motion: { still: boolean; dragging: boolean; settling: boolean },
   hasPill: boolean,
 ): string {
   const rail = props.effectivePlace === "ml" || props.effectivePlace === "mr";
@@ -200,12 +195,14 @@ function buildDockClass(
     [rail, "rail"],
     [props.effectiveFolded, "min"],
     [props.animatingFold, "folding"],
+    [motion.still, "still"],
+    [motion.settling, "settling"],
     [props.reviewCount > 0, "has"],
     [props.bellUnreadCount > 0, "unread"],
     [props.statusPill?.busy === true, "busy"],
     [hasPill, "has-pill"],
     [props.hideTooltips === true || props.suppressTips, "no-tips"],
-    [dragging, "dragging"],
+    [motion.dragging, "dragging"],
   ];
   return [
     "dock",
@@ -528,26 +525,8 @@ function isRightSnappedBar(place: DockPlace): boolean {
   return place === "br" || place === "tr";
 }
 
-function FoldChevron(props: {
-  folded: boolean;
-  place: DockPlace;
-}): ReactElement {
-  const rightSide =
-    props.place === "br" || props.place === "tr" || props.place === "mr";
-  const leftSide =
-    props.place === "bl" || props.place === "tl" || props.place === "ml";
-  if (props.folded) {
-    return rightSide ? <ChevronLeft size={16} /> : <ChevronRight size={16} />;
-  }
-  if (rightSide) return <ChevronRight size={16} />;
-  if (leftSide) return <ChevronLeft size={16} />;
-  if (dockSide(props.place) === "top") return <ChevronUp size={16} />;
-  return <ChevronDown size={16} />;
-}
-
 function DockGripButton(props: {
   folded: boolean;
-  place: DockPlace;
   reviewCount: number;
   onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
@@ -560,7 +539,7 @@ function DockGripButton(props: {
       onClick={props.onFoldClick}
     >
       <span className="ic">
-        <FoldChevron folded={props.folded} place={props.place} />
+        <ChevronRight size={16} />
       </span>
       <span className="gc">{formatSendBadgeCount(props.reviewCount)}</span>
     </button>
@@ -609,7 +588,6 @@ function DockDefaultButtons(
   const grip = (
     <DockGripButton
       folded={props.folded}
-      place={props.place}
       reviewCount={props.reviewCount}
       onFoldClick={props.onFoldClick}
     />
@@ -731,10 +709,24 @@ function readNextRailY(
 
 function resolveVisibleStatusPill(
   props: DockProps,
-  chooseSelection: unknown,
-  dragging: boolean,
+  opts: {
+    chooseSelection: unknown;
+    dragging: boolean;
+    showOverflowMenu: boolean;
+    side: "top" | "bottom" | "left" | "right";
+    coordY: number;
+  },
 ): StatusPillModel | null {
-  if (chooseSelection || dragging || props.hideStatusPill || props.folded) {
+  if (
+    opts.chooseSelection ||
+    opts.dragging ||
+    props.hideStatusPill ||
+    props.folded
+  ) {
+    return null;
+  }
+  const isSideRail = opts.side === "left" || opts.side === "right";
+  if (opts.showOverflowMenu && (!isSideRail || opts.coordY < 72)) {
     return null;
   }
   return props.statusPill;
@@ -830,7 +822,6 @@ export function Dock(props: DockProps): ReactElement {
   const measuredSafe = useSafeRect(props.safe === undefined);
   const safe = props.safe ?? measuredSafe;
   const compact = isCompactViewport();
-  const isNarrow = useNarrowViewport();
   const [railY, setRailY] = useDockRailY(props.place);
 
   const { chooseSelection, effectivePlace, effectiveFolded } =
@@ -842,7 +833,7 @@ export function Dock(props: DockProps): ReactElement {
   });
   const allIconItems = buildDockIconItems(props);
   const { visible: visibleIconItems, overflow: overflowItems } =
-    partitionByPriority(allIconItems, isNarrow, MAX_MOBILE_DOCK_ICONS);
+    partitionByPriority(allIconItems);
   const measured = useElementSize(
     dockRef,
     estimateDockSize(effectivePlace, effectiveFolded, compact),
@@ -900,7 +891,14 @@ export function Dock(props: DockProps): ReactElement {
     overflowCount: overflowItems.length,
     dragging: drag.dragging,
   });
-  const pill = resolveVisibleStatusPill(props, chooseSelection, drag.dragging);
+  const side = dockSide(effectivePlace);
+  const pill = resolveVisibleStatusPill(props, {
+    chooseSelection,
+    dragging: drag.dragging,
+    showOverflowMenu,
+    side,
+    coordY: coord.y,
+  });
   const pillPos = statusPillStyle({ place: effectivePlace, coord, size, safe });
   const defaultBarW = estimateDockSize("bc", false, compact).w;
 
@@ -915,7 +913,7 @@ export function Dock(props: DockProps): ReactElement {
         expandedRailHeight={expandedRailHeight}
         barWidth={isBar ? size.w : defaultBarW}
       />
-      {pill && !showOverflowMenu && (
+      {pill && (
         <StatusPill
           pill={pill}
           style={pillPos}
@@ -947,13 +945,16 @@ export function Dock(props: DockProps): ReactElement {
             animatingFold: fold.animatingFold,
             suppressTips: fold.suppressTips || showOverflowMenu,
           },
-          drag.dragging,
+          {
+            still: drag.still,
+            dragging: drag.dragging,
+            settling: drag.settling,
+          },
           pill !== null,
         )}
-        data-at={dockSide(effectivePlace)}
+        data-at={side}
         data-place={effectivePlace}
         data-busy-tone={resolveBusyTone(props.statusPill)}
-        style={{ translate: `${coord.x}px ${coord.y}px` }}
         role="toolbar"
         aria-label={
           chooseSelection ? "Annotate selection" : "Artifact feedback dock"

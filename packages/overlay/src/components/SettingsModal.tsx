@@ -542,7 +542,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [activeTab, setActiveTab] = useState<string>("appearance");
   const openedAtRef = useModalFocus(dialogRef, {
-    restoreSelector: '[data-act="settings"]',
+    restoreSelector: '[data-act="settings"], [data-act="more"]',
   });
   const themeSync = useThemeConfigSync({
     hubBase: props.hubBase,

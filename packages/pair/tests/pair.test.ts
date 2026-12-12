@@ -149,7 +149,7 @@ function assertQuietRailOverlayConfig(
     icon: "sidebar",
     position: "start",
     eventName: "pair:toggle-sidebar",
-    shortcut: "[",
+    shortcut: "\\",
     priority: 90,
   });
 
@@ -608,7 +608,7 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
   assert.equal(readyHtml.includes("pair-plan-strip"), false);
   assert.match(
     readyHtml,
-    /<article class="pair-doc" data-pair-canvas="1"><h1>Implementation plan<\/h1>/,
+    /<article class="pair-doc" data-pair-canvas="1"><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Implementation plan<\/h1>/,
   );
 });
 
@@ -666,7 +666,7 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
   assert.equal(snapHtml.includes("pair-snapshot-bar"), false);
   assert.match(
     snapHtml,
-    /<article class="pair-doc" data-pair-canvas="1"><h1>Round 1 Overview<\/h1>/,
+    /<article class="pair-doc" data-pair-canvas="1"><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Round 1 Overview<\/h1>/,
   );
   const snapRail = extractRailMarkup(snapHtml);
   assert.match(snapRail, /class="pair-round-btn is-snapshot"/);
