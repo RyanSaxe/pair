@@ -14,13 +14,14 @@ import {
   RotateCcw,
   Trash2,
 } from "lucide-react";
-import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
-import type {
-  WorkbenchItem,
-  WorkbenchPageItem,
-  WorkbenchThreadItem,
+import {
+  getWorkbenchItemPinDocId,
+  isWorkbenchItemPinned,
+  type WorkbenchItem,
+  type WorkbenchPageItem,
+  type WorkbenchThreadItem,
 } from "../hooks/workbenchTypes.ts";
 import { buildRevisionHref } from "../route.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
@@ -41,7 +42,7 @@ export interface PaneActionsProps {
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onMarkNotificationRead: (id: string) => void;
-  readonly onTogglePin: (hit: SearchHit) => void;
+  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
 }
 
 export function HighlightedProse(props: {
@@ -99,9 +100,9 @@ function ThreadOverflowItems(props: {
   readonly onCloseMenu: () => void;
   readonly onLocate: () => void;
   readonly onToggleResolve: () => void;
-}): ReactElement | null {
+  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
+}): ReactElement {
   const { item } = props;
-  if (!item.isLocal) return null;
   return (
     <>
       <button
@@ -109,16 +110,32 @@ function ThreadOverflowItems(props: {
         role="menuitem"
         className="cw-opt"
         onClick={() => {
-          props.onToggleResolve();
+          props.onTogglePin(item.pinDocId, item.isPinned);
           props.onCloseMenu();
         }}
       >
         <span className="ic" aria-hidden="true">
-          {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
+          <Pin size={13} />
         </span>
-        <span>{item.resolved ? "Reopen" : "Resolve"}</span>
+        <span>{item.isPinned ? "Unpin" : "Pin"}</span>
       </button>
-      {item.canLocateOnPage && (
+      {item.isLocal && (
+        <button
+          type="button"
+          role="menuitem"
+          className="cw-opt"
+          onClick={() => {
+            props.onToggleResolve();
+            props.onCloseMenu();
+          }}
+        >
+          <span className="ic" aria-hidden="true">
+            {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
+          </span>
+          <span>{item.resolved ? "Reopen" : "Resolve"}</span>
+        </button>
+      )}
+      {item.isLocal && item.canLocateOnPage && (
         <button
           type="button"
           role="menuitem"
@@ -147,7 +164,7 @@ function PageOverflowItems(props: {
   readonly hideRevisionFooter?: boolean;
   readonly snapshots: readonly SnapshotSummary[];
   readonly onCloseMenu: () => void;
-  readonly onTogglePin: (hit: SearchHit) => void;
+  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
 }): ReactElement {
   const { item } = props;
   const olderRevs =
@@ -160,22 +177,20 @@ function PageOverflowItems(props: {
       : [];
   return (
     <>
-      {item.hubHit && (
-        <button
-          type="button"
-          role="menuitem"
-          className="cw-opt"
-          onClick={() => {
-            if (item.hubHit) props.onTogglePin(item.hubHit);
-            props.onCloseMenu();
-          }}
-        >
-          <span className="ic" aria-hidden="true">
-            <Pin size={13} />
-          </span>
-          <span>{item.isPinned ? "Unpin" : "Pin"}</span>
-        </button>
-      )}
+      <button
+        type="button"
+        role="menuitem"
+        className="cw-opt"
+        onClick={() => {
+          props.onTogglePin(item.pinDocId, item.isPinned);
+          props.onCloseMenu();
+        }}
+      >
+        <span className="ic" aria-hidden="true">
+          <Pin size={13} />
+        </span>
+        <span>{item.isPinned ? "Unpin" : "Pin"}</span>
+      </button>
       {olderRevs.map((snap) => (
         <a
           key={snap.revision}
@@ -202,15 +217,9 @@ function PageOverflowItems(props: {
 
 function hasOverflowActions(props: PaneActionsProps): boolean {
   const { item } = props;
-  if (item.kind === "thread") return item.isLocal;
+  if (item.kind === "thread" || item.kind === "page") return true;
   if (item.kind === "note") return Boolean(props.onDeleteNote);
-  if (item.kind === "notification") return item.unread;
-  const hasRevs =
-    item.isCurrent &&
-    !props.hideRevisionFooter &&
-    collectOlderRevisions(props.snapshots, props.revision, props.hasPrevious)
-      .length > 0;
-  return Boolean(item.hubHit) || hasRevs;
+  return item.unread;
 }
 
 function showOpenButton(item: WorkbenchItem): boolean {
@@ -231,6 +240,7 @@ function OverflowMenuBody(props: PaneActionsProps): ReactElement {
           onToggleResolve={() =>
             props.onResolveThread(item.threadId, !item.resolved)
           }
+          onTogglePin={props.onTogglePin}
         />
       )}
       {item.kind === "page" && (
@@ -282,6 +292,27 @@ function OverflowMenuBody(props: PaneActionsProps): ReactElement {
   );
 }
 
+function PinActionButton(props: {
+  readonly pinDocId: string;
+  readonly isPinned: boolean;
+  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
+}): ReactElement {
+  const label = props.isPinned ? "Unpin" : "Pin";
+  return (
+    <button
+      type="button"
+      className="icon-btn cw-pin-btn"
+      aria-pressed={props.isPinned}
+      aria-label={label}
+      data-tip={label}
+      data-pinned={props.isPinned ? "" : undefined}
+      onClick={() => props.onTogglePin(props.pinDocId, props.isPinned)}
+    >
+      <Pin size={14} />
+    </button>
+  );
+}
+
 export function WorkbenchPaneActions(
   props: PaneActionsProps,
 ): ReactElement | null {
@@ -291,8 +322,10 @@ export function WorkbenchPaneActions(
   });
 
   const canOpen = showOpenButton(props.item);
+  const pinDocId = getWorkbenchItemPinDocId(props.item);
+  const isPinned = isWorkbenchItemPinned(props.item);
   const hasMenu = hasOverflowActions(props);
-  if (!canOpen && !hasMenu) return null;
+  if (!canOpen && !pinDocId && !hasMenu) return null;
 
   return (
     <div ref={wrapRef} className="cw-open">
@@ -305,6 +338,13 @@ export function WorkbenchPaneActions(
           <span>Open</span>
           <ArrowUpRight size={13} aria-hidden="true" />
         </button>
+      )}
+      {pinDocId && (
+        <PinActionButton
+          pinDocId={pinDocId}
+          isPinned={isPinned}
+          onTogglePin={props.onTogglePin}
+        />
       )}
       {hasMenu && (
         <button

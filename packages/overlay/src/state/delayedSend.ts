@@ -2,6 +2,7 @@
  * Real client-side delayed-send queue (3.5s) with Undo and flush-on-close.
  * Nothing reaches the server until the timer fires or an explicit flush runs.
  */
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 
 export const DELAYED_SEND_MS = 3500;
 
@@ -12,7 +13,9 @@ export interface DelayedSendPayload {
   readonly threadId: string;
   readonly text: string;
   readonly selectedOptionId?: string;
+  readonly attachments?: readonly Attachment[];
   readonly previousDraft: string;
+  readonly previousAttachments?: readonly Attachment[];
   readonly toastLabel: string;
 }
 
@@ -26,6 +29,7 @@ export interface UndoResult {
   readonly targetId: string;
   readonly threadId: string;
   readonly restoredDraft: string;
+  readonly restoredAttachments: readonly Attachment[];
   readonly selectedOptionId?: string;
 }
 
@@ -151,6 +155,8 @@ export function createDelayedSendQueue(
         targetId: target.targetId,
         threadId: target.threadId,
         restoredDraft: target.previousDraft,
+        restoredAttachments:
+          target.previousAttachments ?? target.attachments ?? [],
         selectedOptionId: target.selectedOptionId,
       };
     },

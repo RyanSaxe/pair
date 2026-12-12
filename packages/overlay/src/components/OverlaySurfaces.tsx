@@ -32,7 +32,7 @@ import {
   type StageSurface,
   type SurfaceAction,
 } from "../state/surface.ts";
-import { uploadBinaryFile } from "../transport.ts";
+import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
@@ -299,6 +299,7 @@ function renderSheet(
       hideRevisionFooter={ctx.hideRevisionFooter}
       initialTab={initialTab}
       initialThreadId={surface.initialThreadId}
+      pendingReplyDraft={surface.pendingReplyDraft}
       hasPrevious={sync.hasPrevious}
       revision={sync.revision}
       feedback={sync.feedback}
@@ -334,6 +335,38 @@ function renderSheet(
       }}
       onReplyThread={(threadId, markdown, attachments) =>
         submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
+      }
+      onUploadFile={(targetId, file) =>
+        uploadBinaryFile({
+          file,
+          hubBase: ctx.hubBase,
+          artifactId: targetId,
+          transport: targetId === env.artifactId ? env.transport : undefined,
+        }).catch(() => null)
+      }
+      onOpenDraw={(origin) => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchSheetDrawingStage(origin, env.dispatch);
+        });
+      }}
+      onEditDrawing={(att, origin) => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchEditSheetDrawingStage(att, origin, env);
+        });
+      }}
+      onPreviewAttachment={(req) =>
+        openLightboxSurface(
+          req.attachment,
+          {
+            kind: "sheet",
+            initialTab: req.initialTab,
+            initialThreadId: req.initialThreadId,
+            targetId: req.targetId,
+            pendingReplyDraft: req.pendingReplyDraft,
+            editable: req.editable,
+          },
+          env.dispatch,
+        )
       }
     />
   );
@@ -432,28 +465,64 @@ function renderStage(
   );
 }
 
+function buildLightboxEditHandler(
+  returnTo: LightboxReturn,
+  ctx: SurfaceRenderContext,
+): ((att: Attachment) => void) | undefined {
+  const { env } = ctx;
+  if (returnTo.kind === "popover" && returnTo.editable) {
+    const pop = returnTo.popover;
+    return (att: Attachment): void => {
+      ctx.onRunStageOps((ops) => {
+        ops.launchEditDrawingStage(att, pop, env);
+      });
+    };
+  }
+  if (
+    returnTo.kind === "sheet" &&
+    returnTo.editable &&
+    returnTo.pendingReplyDraft &&
+    returnTo.initialThreadId &&
+    returnTo.targetId
+  ) {
+    const draft = returnTo.pendingReplyDraft;
+    const threadId = returnTo.initialThreadId;
+    const targetId = returnTo.targetId;
+    const initialTab = returnTo.initialTab;
+    return (att: Attachment): void => {
+      ctx.onRunStageOps((ops) => {
+        ops.launchEditSheetDrawingStage(
+          att,
+          {
+            initialTab,
+            threadKey: draft.threadKey,
+            threadId,
+            targetId,
+            draftText: draft.text,
+            attachments: draft.attachments,
+          },
+          env,
+        );
+      });
+    };
+  }
+  return undefined;
+}
+
 function renderLightbox(
   surface: Extract<OverlaySurface, { kind: "lightbox" }>,
   ctx: SurfaceRenderContext,
 ): ReactElement {
   const { env } = ctx;
-  const pop =
-    surface.returnTo.kind === "popover" && surface.returnTo.editable
-      ? surface.returnTo.popover
-      : null;
+  const lightboxApiBase =
+    surface.returnTo.kind === "sheet" && surface.returnTo.targetId
+      ? resolveTargetApiBase(env.apiBase, surface.returnTo.targetId)
+      : env.apiBase;
   return (
     <LazyLightbox
       attachment={surface.attachment}
-      apiBase={env.apiBase}
-      onEdit={
-        pop
-          ? (att: Attachment): void => {
-              ctx.onRunStageOps((ops) => {
-                ops.launchEditDrawingStage(att, pop, env);
-              });
-            }
-          : undefined
-      }
+      apiBase={lightboxApiBase}
+      onEdit={buildLightboxEditHandler(surface.returnTo, ctx)}
       onClose={() => env.dispatch({ type: "close_lightbox" })}
     />
   );

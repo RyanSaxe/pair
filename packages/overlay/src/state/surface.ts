@@ -25,9 +25,25 @@ export interface PopoverSurface {
   returnToMinimized?: PopoverSurface;
 }
 
+export interface SheetPendingReplyDraft {
+  readonly threadKey: string;
+  readonly text: string;
+  readonly attachments: Attachment[];
+}
+
 export type StageOrigin =
   | { kind: "region"; anchor: Anchor; rect: BoxRect; mode?: "note" | "ask" }
-  | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string };
+  | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string }
+  | {
+      kind: "sheet";
+      initialTab?: SheetInitialTab;
+      threadKey: string;
+      threadId: string;
+      targetId: string;
+      draftText: string;
+      attachments: Attachment[];
+      replaceAttachmentId?: string;
+    };
 
 export type StageMode = "region" | "diagram" | "blank";
 
@@ -43,7 +59,14 @@ export type SheetInitialTab = "all" | "updates";
 
 export type LightboxReturn =
   | { kind: "popover"; popover: PopoverSurface; editable: boolean }
-  | { kind: "sheet"; initialTab?: SheetInitialTab };
+  | {
+      kind: "sheet";
+      initialTab?: SheetInitialTab;
+      initialThreadId?: string;
+      targetId?: string;
+      pendingReplyDraft?: SheetPendingReplyDraft;
+      editable?: boolean;
+    };
 
 export interface LightboxSurface {
   kind: "lightbox";
@@ -54,7 +77,12 @@ export interface LightboxSurface {
 export type OverlaySurface =
   | { kind: "idle" }
   | PopoverSurface
-  | { kind: "sheet"; initialTab?: SheetInitialTab; initialThreadId?: string }
+  | {
+      kind: "sheet";
+      initialTab?: SheetInitialTab;
+      initialThreadId?: string;
+      pendingReplyDraft?: SheetPendingReplyDraft;
+    }
   | { kind: "send" }
   | { kind: "settings" }
   | StageSurface
@@ -197,6 +225,23 @@ function applyPopoverEdit(
   }
 }
 
+function cancelStageOrigin(origin: StageOrigin): OverlaySurface {
+  if (origin.kind === "popover") return origin.popover;
+  if (origin.kind === "sheet") {
+    return {
+      kind: "sheet",
+      initialTab: origin.initialTab,
+      initialThreadId: origin.threadId,
+      pendingReplyDraft: {
+        threadKey: origin.threadKey,
+        text: origin.draftText,
+        attachments: origin.attachments,
+      },
+    };
+  }
+  return IDLE_SURFACE;
+}
+
 function applyStageEdit(
   surface: OverlaySurface,
   edit: StageEdit,
@@ -232,9 +277,7 @@ function applyStageEdit(
         scenes: { ...surface.scenes, [surface.mode]: edit.scene },
       };
     case "cancel":
-      return surface.origin.kind === "popover"
-        ? surface.origin.popover
-        : IDLE_SURFACE;
+      return cancelStageOrigin(surface.origin);
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -260,6 +303,22 @@ function applyStageAttached(
       minimized: false,
     };
   }
+  if (origin.kind === "sheet") {
+    return {
+      kind: "sheet",
+      initialTab: origin.initialTab,
+      initialThreadId: origin.threadId,
+      pendingReplyDraft: {
+        threadKey: origin.threadKey,
+        text: origin.draftText,
+        attachments: upsertAttachment(
+          origin.attachments,
+          attachment,
+          origin.replaceAttachmentId,
+        ),
+      },
+    };
+  }
   const base = surface.kind === "popover" ? surface : origin.popover;
   return {
     ...base,
@@ -277,7 +336,16 @@ function applyStageAttached(
 function closeLightbox(surface: OverlaySurface): OverlaySurface {
   if (surface.kind !== "lightbox") return surface;
   if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
-  return { kind: "sheet", initialTab: surface.returnTo.initialTab ?? "all" };
+  return {
+    kind: "sheet",
+    initialTab: surface.returnTo.initialTab ?? "all",
+    ...(surface.returnTo.initialThreadId
+      ? { initialThreadId: surface.returnTo.initialThreadId }
+      : {}),
+    ...(surface.returnTo.pendingReplyDraft
+      ? { pendingReplyDraft: surface.returnTo.pendingReplyDraft }
+      : {}),
+  };
 }
 
 function dismissEscape(surface: OverlaySurface): OverlaySurface {

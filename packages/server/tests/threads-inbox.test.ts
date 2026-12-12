@@ -228,3 +228,48 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
   const unread = env.server.indexDb.listNotifications({ unreadOnly: true });
   assert.equal(unread.items.length, 0);
 });
+
+void test("search curation persists pinned thread IDs and returns them in GET /api/search pinnedIds", async (t) => {
+  const env = await startServer(t);
+  const thread = env.server.store.createThread("ask-pin1", {
+    revision: 1,
+    anchor: { type: "external", source: "claude-code", label: "payments" },
+    title: "Webhook retention",
+    author: "agent",
+    text: "Keep claimed event IDs for 7 days?",
+  });
+  const docId = `thread:${thread.targetId}:${thread.id}`;
+
+  const pinRes = await fetch(
+    `${env.url}/api/search/${encodeURIComponent(docId)}/curation`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: "pinned" }),
+    },
+  );
+  assert.equal(pinRes.status, 200);
+
+  const searchRes = await fetch(`${env.url}/api/search`);
+  assert.equal(searchRes.status, 200);
+  const searchJson = z
+    .object({ pinnedIds: z.array(z.string()) })
+    .parse(await searchRes.json());
+  assert.ok(searchJson.pinnedIds.includes(docId));
+
+  const unpinRes = await fetch(
+    `${env.url}/api/search/${encodeURIComponent(docId)}/curation`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: null }),
+    },
+  );
+  assert.equal(unpinRes.status, 200);
+
+  const afterRes = await fetch(`${env.url}/api/search`);
+  const afterJson = z
+    .object({ pinnedIds: z.array(z.string()) })
+    .parse(await afterRes.json());
+  assert.equal(afterJson.pinnedIds.includes(docId), false);
+});

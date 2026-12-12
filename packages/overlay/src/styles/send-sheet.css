@@ -357,3 +357,150 @@
   font-size: 12px;
   color: var(--fg);
 }
+
+/* Shared route badge, numbers, status dots, and hairline summary field (used by SendPopover / Popover) */
+.sh-route {
+  flex: none;
+  max-width: 128px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--wash-2);
+  color: var(--fg-2);
+  font: 500 10.5px/1.35 var(--mono);
+}
+
+.sh-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font: 600 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--note) 20%, transparent);
+  color: var(--note);
+  flex: none;
+}
+
+.send-row.ask .sh-num {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.reply-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.source-chip {
+  font-size: 11.5px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--wash-2);
+  color: var(--fg-2);
+  text-decoration: none;
+}
+
+a.source-chip:hover {
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 15%, transparent);
+}
+
+.steps-list {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  align-self: center;
+  background: var(--fg-3);
+}
+
+.step-item .status-dot {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+.status-dot.is-ok {
+  background: var(--ok);
+}
+
+.status-dot.is-accent {
+  background: var(--accent);
+}
+
+.status-dot.is-warn {
+  background: var(--note);
+}
+
+.status-dot.is-red {
+  background: var(--red);
+}
+
+.status-dot.is-pulse {
+  animation: st-pulse 1.6s ease-in-out infinite;
+}
+
+.step-label {
+  font-weight: 500;
+  color: var(--fg);
+  flex: none;
+}
+
+.step-text {
+  color: var(--fg-2);
+}
+
+.summary-field {
+  border-radius: 12px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.summary-field:focus-within {
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.summary-field textarea {
+  display: block;
+  width: 100%;
+  min-height: 36px;
+  max-height: 120px;
+  padding: 8px 12px;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  font-size: 13px;
+  line-height: 1.48;
+  overscroll-behavior: contain;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .summary-field textarea {
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .send-hd .icon-btn,
+  .send-row .icon-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}

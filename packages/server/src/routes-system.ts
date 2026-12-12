@@ -455,7 +455,7 @@ async function handleSearchQuery(ctx: ServerRouteContext): Promise<void> {
     includeExcluded,
     limit,
   });
-  sendJson(ctx.res, 200, { hits });
+  sendJson(ctx.res, 200, { hits, pinnedIds: ctx.indexDb.listPinnedIds() });
 }
 
 async function handleSearchCuration(

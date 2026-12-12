@@ -7,6 +7,7 @@
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Bell, BellOff, ChevronLeft, Search, X } from "lucide-react";
+import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
   MirrorSegment,
   NamespaceCompletionState,
@@ -19,18 +20,51 @@ export interface WorkbenchSearchBarProps {
   readonly parsed: ParsedWorkbenchQuery;
   readonly completion: NamespaceCompletionState | null;
   readonly menuOpen: boolean;
+  readonly effectiveView: WorkbenchView;
+  readonly inboxCount: number;
   readonly backLabel: string;
   readonly focusMuted: boolean;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
   readonly onCompleteNamespace: (ns: string) => void;
   readonly onDismissMenu: () => void;
+  readonly onChangeView: (next: WorkbenchView) => void;
   readonly onMoveList: (delta: number) => void;
   readonly onEnterPane: () => void;
   readonly onActivateSelected: () => void;
   readonly onToggleFocusMuted: () => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
+}
+
+export function WorkbenchScopeToggle(props: {
+  readonly effectiveView: WorkbenchView;
+  readonly inboxCount: number;
+  readonly onChangeView: (next: WorkbenchView) => void;
+}): ReactElement {
+  return (
+    <fieldset className="cw-seg" aria-label="Scope">
+      <button
+        type="button"
+        className="cw-seg-btn"
+        aria-pressed={props.effectiveView === "inbox"}
+        data-active={props.effectiveView === "inbox" ? "" : undefined}
+        onClick={() => props.onChangeView("inbox")}
+      >
+        <span>Inbox</span>
+        {props.inboxCount > 0 && <i className="cw-seg-n">{props.inboxCount}</i>}
+      </button>
+      <button
+        type="button"
+        className="cw-seg-btn"
+        aria-pressed={props.effectiveView === "everything"}
+        data-active={props.effectiveView === "everything" ? "" : undefined}
+        onClick={() => props.onChangeView("everything")}
+      >
+        <span>All</span>
+      </button>
+    </fieldset>
+  );
 }
 
 interface KeyedSegment {
@@ -332,6 +366,13 @@ export function WorkbenchSearchBar(
             onSelect={props.onCompleteNamespace}
           />
         )}
+      </div>
+      <div className="cw-hd-seg">
+        <WorkbenchScopeToggle
+          effectiveView={props.effectiveView}
+          inboxCount={props.inboxCount}
+          onChangeView={props.onChangeView}
+        />
       </div>
       <FocusMuteButton
         focusMuted={props.focusMuted}

@@ -198,3 +198,11 @@ export function parseSearchHitsPayload(raw: unknown): SearchHit[] | null {
     .map(parseSearchHit)
     .filter((item): item is SearchHit => item !== null);
 }
+
+export function parsePinnedIdsPayload(raw: unknown): string[] | null {
+  const rec = toRecord(raw);
+  if (!rec || !Array.isArray(rec.pinnedIds)) return null;
+  return rec.pinnedIds.filter(
+    (id): id is string => typeof id === "string" && id.length > 0,
+  );
+}

@@ -1,9 +1,9 @@
 /**
  * Linear-grade Split Command Workbench (`.sheet.cw`): 48px borderless header
- * with inline `in:<ns>` query syntax and Focus mute toggle, 280px `--card`
- * single-line list with `Inbox / Everything` selector, `--raise` live reading
- * & reply pane with bare numbered quick-picks and 3.5s real delayed-send Undo,
- * plus 390px single-sheet phone drill-in with `visualViewport` `--kb` tracking.
+ * with inline `in:<ns>` query syntax, integrated `[Inbox N | All]` scope
+ * control, Focus mute toggle, 2-line semantic list with real Pinning,
+ * `--raise` live reading & reply pane with bare numbered quick-picks,
+ * image/file upload & Draw/Sketch stage, and 3.5s real delayed-send Undo.
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,8 +13,13 @@ import type {
   FeedbackState,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
+import {
+  useWorkbenchDrafts,
+  type SheetLightboxPayload,
+} from "../hooks/useWorkbenchDrafts.ts";
 import type {
   WorkbenchItem,
   WorkbenchThreadItem,
@@ -26,7 +31,10 @@ import {
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
-import type { SheetInitialTab } from "../state/surface.ts";
+import type {
+  SheetInitialTab,
+  SheetPendingReplyDraft,
+} from "../state/surface.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
@@ -35,6 +43,8 @@ import { isCoarsePointer } from "../viewport.ts";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
 import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
+
+export type SheetLightboxRequest = SheetLightboxPayload;
 
 export interface CommandSheetProps {
   readonly artifactId: string;
@@ -46,6 +56,7 @@ export interface CommandSheetProps {
   readonly hideRevisionFooter?: boolean;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
+  readonly pendingReplyDraft?: SheetPendingReplyDraft;
   readonly hasPrevious: boolean;
   readonly revision: number;
   readonly feedback: FeedbackState;
@@ -67,6 +78,16 @@ export interface CommandSheetProps {
     markdown: string,
     attachments: Attachment[],
   ) => void;
+  readonly onUploadFile: (
+    targetId: string,
+    file: File,
+  ) => Promise<Attachment | null>;
+  readonly onOpenDraw: (origin: SheetStageOriginInput) => void;
+  readonly onEditDrawing: (
+    attachment: Attachment,
+    origin: Omit<SheetStageOriginInput, "replaceAttachmentId">,
+  ) => void;
+  readonly onPreviewAttachment: (req: SheetLightboxRequest) => void;
 }
 
 const SCRIM_DISMISS_GUARD_MS = 250;
@@ -116,19 +137,23 @@ function focusElementInsidePane(
 }
 
 function useKeyboardInsetVar(
+  scrimRef: RefObject<HTMLDivElement | null>,
   dialogRef: RefObject<HTMLDialogElement | null>,
 ): void {
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return undefined;
     const sync = (): void => {
-      const el = dialogRef.current;
-      if (!el) return;
-      const kb = Math.max(
-        0,
-        Math.round(window.innerHeight - vv.height - vv.offsetTop),
-      );
-      el.style.setProperty("--kb", `${kb}px`);
+      const scrim = scrimRef.current;
+      const dlg = dialogRef.current;
+      if (!dlg) return;
+      const baseH =
+        scrim && scrim.clientHeight > 0
+          ? scrim.clientHeight
+          : window.innerHeight;
+      const kb = Math.max(0, Math.round(baseH - vv.height - vv.offsetTop));
+      dlg.style.setProperty("--kb", `${kb}px`);
+      scrim?.style.setProperty("--kb", `${kb}px`);
     };
     sync();
     vv.addEventListener("resize", sync);
@@ -137,7 +162,7 @@ function useKeyboardInsetVar(
       vv.removeEventListener("resize", sync);
       vv.removeEventListener("scroll", sync);
     };
-  }, [dialogRef]);
+  }, [scrimRef, dialogRef]);
 }
 
 function useDelayedSendController(
@@ -392,22 +417,35 @@ function resolveInitialMobileView(
   return initialThreadId ? "detail" : "list";
 }
 
+function resolveReplyToastLabel(
+  selectedOption: ThreadOption | undefined,
+  text: string,
+  attachmentCount: number,
+): string {
+  if (selectedOption) return formatPickToastLabel(selectedOption.label);
+  if (text.trim().length > 0) return "Sent reply";
+  return attachmentCount === 1 ? "Sent attachment" : "Sent attachments";
+}
+
 export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [view, setView] = useState<WorkbenchView>(() =>
     resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
   );
+  const [searchScopeOverride, setSearchScopeOverride] =
+    useState<WorkbenchView | null>(null);
   const [query, setQuery] = useState("");
   const [caret, setCaret] = useState(0);
   const [completionDismissed, setCompletionDismissed] = useState(false);
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    () => props.pendingReplyDraft?.threadKey ?? null,
+  );
   const [mobileView, setMobileView] = useState<"list" | "detail">(() =>
     resolveInitialMobileView(props.initialThreadId),
   );
-  const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
 
+  const scrimRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
@@ -420,7 +458,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         ? '[data-act="bell"]'
         : '[data-act="review"]',
   });
-  useKeyboardInsetVar(dialogRef);
+  useKeyboardInsetVar(scrimRef, dialogRef);
 
   const data = useWorkbenchData({
     artifactId: props.artifactId,
@@ -433,6 +471,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     unreadThreadIds: props.unreadThreadIds,
     notifications: props.notifications,
     view,
+    searchScopeOverride,
     rawQuery: query,
     caret,
     stickyInboxKeys: stickyKeys,
@@ -471,6 +510,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     initialThreadId: props.initialThreadId,
   });
 
+  const draftCtrl = useWorkbenchDrafts({
+    selected,
+    pendingReplyDraft: props.pendingReplyDraft,
+    onUploadFile: props.onUploadFile,
+  });
+
   const commitSend = useCallback(
     async (entry: DelayedSendEntry): Promise<boolean> => {
       const ok = await data.sendCrossTargetReply({
@@ -478,6 +523,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         threadId: entry.threadId,
         text: entry.text,
         selectedOptionId: entry.selectedOptionId,
+        attachments: entry.attachments,
       });
       if (ok) {
         if (entry.targetId === props.artifactId) {
@@ -486,7 +532,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         return true;
       }
       if (entry.targetId === props.artifactId && !entry.selectedOptionId) {
-        props.onReplyThread(entry.threadId, entry.text, []);
+        props.onReplyThread(entry.threadId, entry.text, [
+          ...(entry.attachments ?? []),
+        ]);
         props.onMarkThreadRead(entry.threadId);
         return true;
       }
@@ -513,25 +561,33 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     (
       thread: WorkbenchThreadItem,
       text: string,
-      selectedOption?: ThreadOption,
+      opts?: {
+        selectedOption?: ThreadOption;
+        attachments?: readonly Attachment[];
+      },
     ): void => {
-      const prevDraft = drafts[thread.key] ?? "";
+      const selectedOption = opts?.selectedOption;
+      const sendAttachments = opts?.attachments ?? [];
+      const prevDraft = draftCtrl.getDraftForKey(thread.key);
+      const prevAttachments = draftCtrl.getAttachmentsForKey(thread.key);
       setStickyKeys((prev) => addKeyToSet(prev, thread.key));
-      if (!selectedOption) {
-        setDrafts((prev) => ({ ...prev, [thread.key]: "" }));
-      }
+      if (!selectedOption) draftCtrl.clearDraftForKey(thread.key);
       delayed.queue.schedule({
         targetId: thread.targetId,
         threadId: thread.threadId,
         text,
         selectedOptionId: selectedOption?.id,
+        attachments: sendAttachments,
         previousDraft: selectedOption ? prevDraft : text,
-        toastLabel: selectedOption
-          ? formatPickToastLabel(selectedOption.label)
-          : "Sent reply",
+        previousAttachments: selectedOption ? prevAttachments : sendAttachments,
+        toastLabel: resolveReplyToastLabel(
+          selectedOption,
+          text,
+          sendAttachments.length,
+        ),
       });
     },
-    [delayed.queue, drafts],
+    [delayed.queue, draftCtrl],
   );
 
   const handleUndo = useCallback(
@@ -541,13 +597,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       const key = `thread:${undone.targetId}:${undone.threadId}`;
       setSelectedKey(key);
       if (!undone.selectedOptionId) {
-        setDrafts((prev) => ({ ...prev, [key]: undone.restoredDraft }));
+        draftCtrl.restoreDraftForKey(
+          key,
+          undone.restoredDraft,
+          undone.restoredAttachments,
+        );
         queueMicrotask(() =>
           composerRef.current?.focus({ preventScroll: true }),
         );
       }
     },
-    [delayed.queue],
+    [delayed.queue, draftCtrl],
   );
 
   const moveList = useCallback(
@@ -574,10 +634,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       setCompletionDismissed(true);
       return true;
     }
-    if (viewMenuOpen) {
-      setViewMenuOpen(false);
-      return true;
-    }
     if (overflowMenuOpen) {
       setOverflowMenuOpen(false);
       return true;
@@ -589,20 +645,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     if (query.length > 0) {
       setQuery("");
       setCaret(0);
+      setSearchScopeOverride(null);
       setCompletionDismissed(false);
       searchRef.current?.focus({ preventScroll: true });
       return true;
     }
     handleClose();
     return true;
-  }, [
-    menuOpen,
-    viewMenuOpen,
-    overflowMenuOpen,
-    mobileView,
-    query,
-    handleClose,
-  ]);
+  }, [menuOpen, overflowMenuOpen, mobileView, query, handleClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -613,7 +663,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     };
   }, [props.escapeHandlerRef, handleEscape]);
 
-  const currentDraft = selected ? (drafts[selected.key] ?? "") : "";
   const pendingForSelected = useMemo(() => {
     if (!selected || selected.kind !== "thread") return [];
     return delayed.entries.filter(
@@ -624,9 +673,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   }, [delayed.entries, selected]);
 
   const isSearching = isParsedQueryActive(data.parsedQuery);
+  const currentSheetTab: SheetInitialTab =
+    data.effectiveView === "inbox" ? "updates" : "all";
+
+  const handleChangeView = (next: WorkbenchView): void => {
+    setView(next);
+    if (isSearching) setSearchScopeOverride(next);
+  };
 
   return (
     <div
+      ref={scrimRef}
       className="sheet-scrim"
       role="presentation"
       onClick={(ev) => {
@@ -650,13 +707,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           handleWorkbenchDialogKeyDown(ev, {
             paneEl: paneRef.current,
             selected,
-            draft: currentDraft,
+            draft: draftCtrl.currentDraft,
             hasActiveToast: delayed.activeToast !== null,
             onUndo: () => handleUndo(),
             onOpenItem: handleOpenItem,
             onPickOption: (opt) => {
               if (selected?.kind === "thread") {
-                scheduleThreadSend(selected, opt.label, opt);
+                scheduleThreadSend(selected, opt.label, {
+                  selectedOption: opt,
+                });
               }
             },
             onMoveList: moveList,
@@ -669,9 +728,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           parsed={data.parsedQuery}
           completion={completion}
           menuOpen={menuOpen}
+          effectiveView={data.effectiveView}
+          inboxCount={data.inboxCount}
           backLabel={isSearching ? "Results" : "Inbox"}
           focusMuted={props.focusMuted}
           onQueryChange={(next, nextCaret) => {
+            if (query.trim().length === 0 || next.trim().length === 0) {
+              setSearchScopeOverride(null);
+            }
             setQuery(next);
             setCaret(nextCaret);
             setCompletionDismissed(false);
@@ -696,6 +760,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             });
           }}
           onDismissMenu={() => setCompletionDismissed(true)}
+          onChangeView={handleChangeView}
           onMoveList={moveList}
           onEnterPane={() =>
             focusElementInsidePane(
@@ -725,21 +790,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         <WorkbenchList
           items={visibleItems}
           selectedKey={selected?.key ?? null}
-          view={view}
           effectiveView={data.effectiveView}
           isSearching={isSearching}
+          searchText={data.parsedQuery.searchText}
+          scopedNamespace={data.parsedQuery.activeNamespace}
           unknownNamespace={data.parsedQuery.unknownNamespace}
           inboxCount={data.inboxCount}
-          viewMenuOpen={viewMenuOpen}
-          onToggleViewMenu={() => setViewMenuOpen((prev) => !prev)}
-          onCloseViewMenu={() => setViewMenuOpen(false)}
-          onChangeView={(next) => {
-            setView(next);
-            setViewMenuOpen(false);
-          }}
+          onChangeView={handleChangeView}
           onSelectItem={(item, fromPointer) => {
             setSelectedKey(item.key);
             setOverflowMenuOpen(false);
+            draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
             if (item.kind === "thread" && item.isLocal && item.unread) {
               props.onMarkThreadRead(item.threadId);
@@ -750,10 +811,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         <WorkbenchPane
           paneRef={paneRef}
           composerRef={composerRef}
+          apiBase={props.apiBase}
           item={selected}
           scopedNamespace={data.parsedQuery.activeNamespace}
           searchText={data.parsedQuery.searchText}
-          draft={currentDraft}
+          draft={draftCtrl.currentDraft}
+          attachments={draftCtrl.currentAttachments}
+          uploading={draftCtrl.uploading}
+          uploadError={draftCtrl.uploadError}
           pendingForItem={pendingForSelected}
           activeToast={delayed.activeToast}
           overflowMenuOpen={overflowMenuOpen}
@@ -765,19 +830,35 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           snapshots={data.snapshots}
           onToggleOverflow={() => setOverflowMenuOpen((prev) => !prev)}
           onCloseOverflow={() => setOverflowMenuOpen(false)}
-          onDraftChange={(text) => {
-            if (!selected) return;
-            setDrafts((prev) => ({ ...prev, [selected.key]: text }));
+          onDraftChange={draftCtrl.setDraftForSelected}
+          onUploadFiles={draftCtrl.uploadFiles}
+          onRemoveAttachment={draftCtrl.removeAttachment}
+          onPreviewAttachment={(att, editable) => {
+            const payload = draftCtrl.buildLightboxPayload(att, editable, {
+              initialTab: currentSheetTab,
+              artifactId: props.artifactId,
+            });
+            if (payload) props.onPreviewAttachment(payload);
+          }}
+          onEditDrawing={(att) => {
+            const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+            if (origin) props.onEditDrawing(att, origin);
+          }}
+          onOpenDraw={() => {
+            const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+            if (origin) props.onOpenDraw(origin);
           }}
           onSubmitReply={() => {
             if (selected?.kind !== "thread") return;
-            const trimmed = currentDraft.trim();
-            if (!trimmed) return;
-            scheduleThreadSend(selected, trimmed);
+            const trimmed = draftCtrl.currentDraft.trim();
+            if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
+            scheduleThreadSend(selected, trimmed, {
+              attachments: draftCtrl.currentAttachments,
+            });
           }}
           onPickOption={(opt) => {
             if (selected?.kind === "thread") {
-              scheduleThreadSend(selected, opt.label, opt);
+              scheduleThreadSend(selected, opt.label, { selectedOption: opt });
             }
           }}
           onUndoSend={handleUndo}
@@ -793,7 +874,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onResolveThread={props.onResolveThread}
           onDeleteNote={props.onDeleteNote}
           onMarkNotificationRead={props.onMarkNotificationRead}
-          onTogglePin={data.togglePin}
+          onTogglePin={data.togglePinByDocId}
         />
       </dialog>
     </div>

@@ -53,7 +53,11 @@ export {
   partitionNotifications,
   resolveHubBase,
 } from "./state/notifications.ts";
-export { collectNamespaces, parseSnippetHighlights } from "./state/search.ts";
+export {
+  collectNamespaces,
+  parsePinnedIdsPayload,
+  parseSnippetHighlights,
+} from "./state/search.ts";
 export {
   createDelayedSendQueue,
   DELAYED_SEND_MS,
@@ -64,7 +68,18 @@ export {
   parseInboxLocationParams,
   parseWorkbenchQuery,
 } from "./state/workbenchQuery.ts";
-export { resolveArtifactsIndexUrl, resolveReplyBase } from "./transport.ts";
+export { sortWorkbenchItems } from "./hooks/useWorkbenchData.ts";
+export {
+  buildRowSubline,
+  formatCompactAge,
+  getWorkbenchItemPinDocId,
+  isWorkbenchItemPinned,
+} from "./hooks/workbenchTypes.ts";
+export {
+  resolveArtifactsIndexUrl,
+  resolveReplyBase,
+  resolveTargetApiBase,
+} from "./transport.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const OVERLAY_DIST_DIR = path.resolve(HERE, "..", "dist");

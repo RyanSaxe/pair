@@ -16,10 +16,15 @@ import {
   IDLE_SURFACE,
   type PopoverSurface,
   type StageMode,
+  type StageOrigin,
   type StageSurface,
   type SurfaceAction,
 } from "../state/surface.ts";
-import { isAttachment, type OverlayTransport } from "../transport.ts";
+import {
+  isAttachment,
+  resolveTargetApiBase,
+  type OverlayTransport,
+} from "../transport.ts";
 import {
   captureRegionToDataUrl,
   loadImageUrlToDataUrl,
@@ -115,6 +120,32 @@ export async function uploadDrawingScene(
     scene,
   });
   return isAttachment(res) ? res : null;
+}
+
+async function uploadDrawingSceneToTarget(
+  scene: ExcalidrawScene,
+  theme: PageTheme,
+  targetApiBase: string,
+): Promise<Attachment | null> {
+  const exported = await exportSceneToPngBase64(scene, theme);
+  const res = await fetch(`${targetApiBase}/assets`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      type: "upload_asset",
+      kind: "drawing",
+      mimeType: "image/png",
+      dataBase64: exported.dataBase64,
+      width: exported.width,
+      height: exported.height,
+      scene,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Upload failed (${res.status})`);
+  }
+  const parsed: unknown = await res.json();
+  return isAttachment(parsed) ? parsed : null;
 }
 
 function resolveAnchorForPopover(
@@ -308,6 +339,55 @@ export function launchEditDrawingStage(
   });
 }
 
+export type SheetStageOriginInput = Omit<
+  Extract<StageOrigin, { kind: "sheet" }>,
+  "kind"
+>;
+
+export function launchSheetDrawingStage(
+  origin: SheetStageOriginInput,
+  dispatch: Dispatch<SurfaceAction>,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  const blank = createBlankScene({ width: 520, height: 320 });
+  dispatch({
+    type: "set_surface",
+    next: {
+      kind: "stage",
+      mode: "blank",
+      scene: blank,
+      scenes: { blank },
+      origin: { kind: "sheet", ...origin },
+    },
+  });
+}
+
+export function launchEditSheetDrawingStage(
+  attachment: Attachment,
+  origin: Omit<SheetStageOriginInput, "replaceAttachmentId">,
+  env: StageEnv,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  const targetApiBase = resolveTargetApiBase(env.apiBase, origin.targetId);
+  void loadEditableDrawingScene(attachment, targetApiBase).then((scene) => {
+    const mode = classifyEditableSceneMode(scene);
+    env.dispatch({
+      type: "set_surface",
+      next: {
+        kind: "stage",
+        mode,
+        scene,
+        scenes: { [mode]: scene },
+        origin: {
+          kind: "sheet",
+          ...origin,
+          replaceAttachmentId: attachment.id,
+        },
+      },
+    });
+  });
+}
+
 function formatAttachError(err: unknown, hasAltMode: boolean): string {
   const hint = hasAltMode
     ? "Try again or switch to Region mode."
@@ -316,6 +396,24 @@ function formatAttachError(err: unknown, hasAltMode: boolean): string {
     return `Could not attach drawing: ${err.message} ${hint}`;
   }
   return `Could not attach drawing. ${hint}`;
+}
+
+function uploadStageScene(
+  stage: StageSurface,
+  scene: ExcalidrawScene,
+  env: StageEnv,
+): Promise<Attachment | null> {
+  if (
+    stage.origin.kind === "sheet" &&
+    stage.origin.targetId !== env.artifactId
+  ) {
+    return uploadDrawingSceneToTarget(
+      scene,
+      env.theme,
+      resolveTargetApiBase(env.apiBase, stage.origin.targetId),
+    );
+  }
+  return uploadDrawingScene(scene, env.theme, env.transport);
 }
 
 export function attachStageAndUpload(
@@ -334,7 +432,7 @@ export function attachStageAndUpload(
     return;
   }
   setStageAttachStatus({ kind: "attaching" });
-  void uploadDrawingScene(scene, env.theme, env.transport)
+  void uploadStageScene(stage, scene, env)
     .then((attachment) => {
       if (!attachment) {
         setStageAttachStatus({

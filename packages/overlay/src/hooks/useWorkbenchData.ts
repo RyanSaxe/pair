@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
+  Attachment,
   FeedbackState,
   SnapshotSummary,
   Thread,
@@ -22,6 +23,7 @@ import {
 import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
+  isWorkbenchItemPinned,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
   summarizeLine,
@@ -46,6 +48,7 @@ export interface UseWorkbenchDataOptions {
   readonly unreadThreadIds: ReadonlySet<string>;
   readonly notifications: readonly NotificationItem[];
   readonly view: WorkbenchView;
+  readonly searchScopeOverride?: WorkbenchView | null;
   readonly rawQuery: string;
   readonly caret: number;
   readonly stickyInboxKeys: ReadonlySet<string>;
@@ -64,8 +67,10 @@ export interface WorkbenchDataState {
     threadId: string;
     text: string;
     selectedOptionId?: string;
+    attachments?: readonly Attachment[];
   }) => Promise<boolean>;
   readonly togglePin: (hit: SearchHit) => void;
+  readonly togglePinByDocId: (docId: string, currentlyPinned: boolean) => void;
   readonly refreshThreads: () => void;
 }
 
@@ -96,6 +101,7 @@ function toWorkbenchMessages(messages: Thread["messages"]): WorkbenchMessage[] {
     text: msg.markdown,
     html: msg.html,
     selectedOptionId: msg.selectedOptionId,
+    attachments: msg.attachments,
     createdAt: msg.createdAt,
   }));
 }
@@ -129,7 +135,11 @@ function resolveRemoteSource(remote: RemoteEnrichedThread): {
 function remoteThreadToItem(
   remote: RemoteEnrichedThread,
   localThread: Thread | undefined,
-  ctx: { artifactId: string; unreadThreadIds: ReadonlySet<string> },
+  ctx: {
+    artifactId: string;
+    unreadThreadIds: ReadonlySet<string>;
+    pinnedDocIds: ReadonlySet<string>;
+  },
 ): WorkbenchThreadItem {
   const isLocal = remote.targetId === ctx.artifactId;
   const resolved = localThread
@@ -142,9 +152,10 @@ function remoteThreadToItem(
   const source = resolveRemoteSource(remote);
   const canLocateOnPage =
     isLocal && localThread !== undefined && localThread.anchor.kind !== "page";
+  const pinDocId = `thread:${remote.targetId}:${remote.id}`;
   return {
     kind: "thread",
-    key: `thread:${remote.targetId}:${remote.id}`,
+    key: pinDocId,
     threadId: remote.id,
     targetId: remote.targetId,
     isLocal,
@@ -161,6 +172,8 @@ function remoteThreadToItem(
     messages: remote.messages,
     unread,
     resolved,
+    isPinned: ctx.pinnedDocIds.has(pinDocId),
+    pinDocId,
     agreedMessageId: localThread?.agreedMessageId,
     updatedAt: remote.updatedAt,
   };
@@ -178,6 +191,7 @@ function localThreadToItem(
     artifactTitle: string;
     namespace: string;
     unreadThreadIds: ReadonlySet<string>;
+    pinnedDocIds: ReadonlySet<string>;
   },
 ): WorkbenchThreadItem {
   const options = thread.options ?? [];
@@ -188,9 +202,10 @@ function localThreadToItem(
   );
   const unread =
     !thread.resolved && (thread.unread || ctx.unreadThreadIds.has(thread.id));
+  const pinDocId = `thread:${ctx.artifactId}:${thread.id}`;
   return {
     kind: "thread",
-    key: `thread:${ctx.artifactId}:${thread.id}`,
+    key: pinDocId,
     threadId: thread.id,
     targetId: ctx.artifactId,
     isLocal: true,
@@ -207,6 +222,8 @@ function localThreadToItem(
     messages: toWorkbenchMessages(thread.messages),
     unread,
     resolved: thread.resolved,
+    isPinned: ctx.pinnedDocIds.has(pinDocId),
+    pinDocId,
     agreedMessageId: thread.agreedMessageId,
     updatedAt: thread.updatedAt,
   };
@@ -219,6 +236,7 @@ function buildThreadItems(options: {
   artifactTitle: string;
   defaultNamespace: string;
   unreadThreadIds: ReadonlySet<string>;
+  pinnedDocIds: ReadonlySet<string>;
 }): WorkbenchThreadItem[] {
   const localById = new Map(options.localThreads.map((t) => [t.id, t]));
   const seenKeys = new Set<string>();
@@ -232,6 +250,7 @@ function buildThreadItems(options: {
     const item = remoteThreadToItem(remote, local, {
       artifactId: options.artifactId,
       unreadThreadIds: options.unreadThreadIds,
+      pinnedDocIds: options.pinnedDocIds,
     });
     seenKeys.add(item.key);
     items.push(item);
@@ -246,6 +265,7 @@ function buildThreadItems(options: {
         artifactTitle: options.artifactTitle,
         namespace: options.defaultNamespace,
         unreadThreadIds: options.unreadThreadIds,
+        pinnedDocIds: options.pinnedDocIds,
       }),
     );
   }
@@ -326,6 +346,7 @@ function buildPageItems(options: {
   artifactId: string;
   defaultNamespace: string;
   threadKeys: ReadonlySet<string>;
+  pinnedDocIds: ReadonlySet<string>;
 }): WorkbenchPageItem[] {
   if (options.hubAvailable) {
     const pages: WorkbenchPageItem[] = [];
@@ -339,6 +360,7 @@ function buildPageItems(options: {
         kind: "page",
         key: `page:${doc.id}`,
         docId: doc.id,
+        pinDocId: doc.id,
         targetId: doc.targetId,
         title: doc.title,
         subtitle: doc.subtitle ?? null,
@@ -346,7 +368,7 @@ function buildPageItems(options: {
         namespace: doc.namespace,
         href: safeHref,
         isCurrent: doc.targetId === options.artifactId,
-        isPinned: doc.tier === "pinned",
+        isPinned: doc.tier === "pinned" || options.pinnedDocIds.has(doc.id),
         revision: null,
         hubHit: hit,
         unread: false,
@@ -360,6 +382,7 @@ function buildPageItems(options: {
     kind: "page",
     key: `page:${entry.artifactId}`,
     docId: entry.artifactId,
+    pinDocId: entry.artifactId,
     targetId: entry.artifactId,
     title: entry.title,
     subtitle: null,
@@ -367,7 +390,7 @@ function buildPageItems(options: {
     namespace: options.defaultNamespace,
     href: isOriginRelativeHref(entry.url) ? entry.url : "/",
     isCurrent: entry.artifactId === options.artifactId,
-    isPinned: false,
+    isPinned: options.pinnedDocIds.has(entry.artifactId),
     revision: entry.revision,
     hubHit: null,
     unread: false,
@@ -439,8 +462,13 @@ function itemPriority(item: WorkbenchItem): number {
   return 5;
 }
 
-function sortWorkbenchItems(items: readonly WorkbenchItem[]): WorkbenchItem[] {
+export function sortWorkbenchItems(
+  items: readonly WorkbenchItem[],
+): WorkbenchItem[] {
   return items.toSorted((a, b) => {
+    const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
+    const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
+    if (pinA !== pinB) return pinA - pinB;
     const pa = itemPriority(a);
     const pb = itemPriority(b);
     if (pa !== pb) return pa - pb;
@@ -482,6 +510,7 @@ export function useWorkbenchData(
     unreadThreadIds,
     notifications,
     view,
+    searchScopeOverride = null,
     rawQuery,
     caret,
     stickyInboxKeys,
@@ -533,6 +562,7 @@ export function useWorkbenchData(
       threadId: string;
       text: string;
       selectedOptionId?: string;
+      attachments?: readonly Attachment[];
     }): Promise<boolean> => {
       const url = `${hubBase}/__pair/api/threads/${encodeURIComponent(input.targetId)}/${encodeURIComponent(input.threadId)}/reply`;
       try {
@@ -543,6 +573,9 @@ export function useWorkbenchData(
             text: input.text,
             ...(input.selectedOptionId
               ? { selectedOptionId: input.selectedOptionId }
+              : {}),
+            ...(input.attachments && input.attachments.length > 0
+              ? { attachments: input.attachments }
               : {}),
           }),
         });
@@ -586,6 +619,7 @@ export function useWorkbenchData(
         artifactTitle,
         defaultNamespace,
         unreadThreadIds,
+        pinnedDocIds: hubSearch.pinnedDocIds,
       }),
     [
       remoteThreads,
@@ -594,6 +628,7 @@ export function useWorkbenchData(
       artifactTitle,
       defaultNamespace,
       unreadThreadIds,
+      hubSearch.pinnedDocIds,
     ],
   );
 
@@ -608,6 +643,7 @@ export function useWorkbenchData(
       artifactId,
       defaultNamespace,
       threadKeys,
+      pinnedDocIds: hubSearch.pinnedDocIds,
     });
     return sortWorkbenchItems([
       ...threadItems,
@@ -622,6 +658,7 @@ export function useWorkbenchData(
     defaultNamespace,
     hubSearch.available,
     hubSearch.hits,
+    hubSearch.pinnedDocIds,
     remote.artifacts,
     artifactId,
   ]);
@@ -661,7 +698,9 @@ export function useWorkbenchData(
     parsedQuery.searchText.length > 0 ||
     parsedQuery.activeNamespace !== null ||
     parsedQuery.unknownNamespace !== null;
-  const effectiveView: WorkbenchView = isSearching ? "everything" : view;
+  const effectiveView: WorkbenchView = isSearching
+    ? (searchScopeOverride ?? "everything")
+    : view;
 
   const visibleItems = useMemo(() => {
     if (parsedQuery.unknownNamespace !== null) return [];
@@ -687,6 +726,7 @@ export function useWorkbenchData(
     effectiveView,
     sendCrossTargetReply,
     togglePin: hubSearch.togglePin,
+    togglePinByDocId: hubSearch.togglePinByDocId,
     refreshThreads,
   };
 }

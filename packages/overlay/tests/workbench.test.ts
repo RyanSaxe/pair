@@ -1,18 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   applyNamespaceCompletion,
+  buildRowSubline,
   createDelayedSendQueue,
   DELAYED_SEND_MS,
   detectNamespaceCompletion,
+  getWorkbenchItemPinDocId,
+  isWorkbenchItemPinned,
   parseInboxLocationParams,
+  parsePinnedIdsPayload,
   parseWorkbenchQuery,
+  resolveTargetApiBase,
+  sortWorkbenchItems,
 } from "../src/index.ts";
+import { createBlankScene } from "../src/drawing/scene.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchPageItem,
+  WorkbenchThreadItem,
+} from "../src/hooks/workbenchTypes.ts";
 import type {
   DelayedSendEntry,
   DelayedSendTimers,
   TimerHandle,
 } from "../src/state/delayedSend.ts";
+import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
 
 function makeFakeTimers(): {
   timers: DelayedSendTimers;
@@ -273,4 +287,305 @@ void test("createDelayedSendQueue holds sends for 3.5s, supports real Undo, flus
   assert.equal(committed.length, 4);
 
   queue.dispose();
+});
+
+void test("createDelayedSendQueue preserves attachments across schedule, Undo, and commit", async () => {
+  const fake = makeFakeTimers();
+  const committed: DelayedSendEntry[] = [];
+  const queue = createDelayedSendQueue({
+    timers: fake.timers,
+    onChange: () => undefined,
+    onCommit: async (entry) => {
+      committed.push(entry);
+      return true;
+    },
+  });
+
+  const sampleAtt: Attachment = {
+    id: "att-1",
+    kind: "image",
+    mimeType: "image/png",
+    fileName: "mockup.png",
+    filePath: "/api/targets/ask-1/uploads/att-1",
+    width: 400,
+    height: 300,
+  };
+  const withAtt = queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-att",
+    text: "",
+    attachments: [sampleAtt],
+    previousDraft: "",
+    previousAttachments: [sampleAtt],
+    toastLabel: "Sent attachment",
+  });
+  const undoneAtt = queue.undo(withAtt.id);
+  assert.ok(undoneAtt);
+  assert.equal(undoneAtt.restoredAttachments.length, 1);
+  assert.equal(undoneAtt.restoredAttachments[0]?.id, "att-1");
+
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-att",
+    text: "See sketch",
+    attachments: [sampleAtt],
+    previousDraft: "See sketch",
+    previousAttachments: [sampleAtt],
+    toastLabel: "Sent reply",
+  });
+  await queue.flushAll();
+  assert.equal(committed.at(-1)?.attachments?.length, 1);
+  assert.equal(committed.at(-1)?.attachments?.[0]?.id, "att-1");
+
+  queue.dispose();
+});
+
+function makePageItem(
+  overrides: Partial<WorkbenchPageItem> & { docId: string; title: string },
+): WorkbenchPageItem {
+  return {
+    kind: "page",
+    key: `page:${overrides.docId}`,
+    pinDocId: overrides.docId,
+    targetId: overrides.docId,
+    subtitle: null,
+    snippet: "",
+    namespace: "docs",
+    href: `/a/${overrides.docId}`,
+    isCurrent: false,
+    isPinned: false,
+    revision: null,
+    hubHit: null,
+    unread: false,
+    updatedAt: "2026-12-12T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeThreadItem(
+  overrides: Partial<WorkbenchThreadItem> & {
+    targetId: string;
+    threadId: string;
+    title: string;
+  },
+): WorkbenchThreadItem {
+  const pinDocId = `thread:${overrides.targetId}:${overrides.threadId}`;
+  return {
+    kind: "thread",
+    key: pinDocId,
+    pinDocId,
+    isLocal: false,
+    isExternal: true,
+    isAsk: true,
+    namespace: "payments",
+    targetTitle: "Payments",
+    sourceLabel: null,
+    sourceHref: null,
+    anchorQuote: null,
+    canLocateOnPage: false,
+    options: [],
+    messages: [],
+    unread: false,
+    resolved: false,
+    isPinned: false,
+    updatedAt: "2026-12-12T10:00:00Z",
+    ...overrides,
+  };
+}
+
+void test("pinning sorts pinned pages and threads to the top and exposes pinDocId on both", () => {
+  const unreadThread = makeThreadItem({
+    targetId: "ask-1",
+    threadId: "th-unread",
+    title: "Unread question",
+    unread: true,
+    updatedAt: "2026-12-12T12:00:00Z",
+  });
+  const pinnedPage = makePageItem({
+    docId: "artifact:guide",
+    title: "Architecture Guide",
+    isPinned: true,
+    updatedAt: "2026-12-12T08:00:00Z",
+  });
+  const pinnedThread = makeThreadItem({
+    targetId: "ask-2",
+    threadId: "th-pinned",
+    title: "Pinned webhook spec",
+    unread: true,
+    isPinned: true,
+    updatedAt: "2026-12-12T09:00:00Z",
+  });
+  const plainPage = makePageItem({
+    docId: "artifact:plain",
+    title: "Plain doc",
+    updatedAt: "2026-12-12T13:00:00Z",
+  });
+
+  assert.equal(
+    getWorkbenchItemPinDocId(pinnedThread),
+    "thread:ask-2:th-pinned",
+  );
+  assert.equal(getWorkbenchItemPinDocId(pinnedPage), "artifact:guide");
+  assert.equal(isWorkbenchItemPinned(pinnedThread), true);
+  assert.equal(isWorkbenchItemPinned(unreadThread), false);
+
+  const items: WorkbenchItem[] = [
+    plainPage,
+    unreadThread,
+    pinnedPage,
+    pinnedThread,
+  ];
+  const sorted = sortWorkbenchItems(items);
+  assert.deepEqual(
+    sorted.map((item) => item.key),
+    [pinnedThread.key, pinnedPage.key, unreadThread.key, plainPage.key],
+  );
+  assert.deepEqual(
+    parsePinnedIdsPayload({
+      hits: [],
+      pinnedIds: ["artifact:guide", "thread:ask-2:th-pinned"],
+    }),
+    ["artifact:guide", "thread:ask-2:th-pinned"],
+  );
+});
+
+void test("overlayReducer preserves Workbench thread draft and attachments across DrawingStage Done/Cancel and Lightbox Close", () => {
+  const existingAtt: Attachment = {
+    id: "att-existing",
+    kind: "image",
+    mimeType: "image/png",
+    fileName: "existing.png",
+    filePath: "/api/targets/ask-1/uploads/att-existing",
+    width: 100,
+    height: 100,
+  };
+  const drawnAtt: Attachment = {
+    id: "att-drawn",
+    kind: "drawing",
+    mimeType: "image/png",
+    fileName: "sketch.png",
+    filePath: "uploads/ask-1/att-drawn-sketch.png",
+    width: 520,
+    height: 320,
+  };
+  const scene = createBlankScene({ width: 520, height: 320 });
+  const stageSurface: OverlaySurface = {
+    kind: "stage",
+    mode: "blank",
+    scene,
+    scenes: { blank: scene },
+    origin: {
+      kind: "sheet",
+      initialTab: "updates",
+      threadKey: "thread:ask-1:th-1",
+      threadId: "th-1",
+      targetId: "ask-1",
+      draftText: "Here is my sketch",
+      attachments: [existingAtt],
+    },
+  };
+
+  // Cancel returns cleanly to sheet without losing draft or existing attachments
+  const cancelled = overlayReducer(stageSurface, {
+    type: "stage_edit",
+    edit: { kind: "cancel" },
+  });
+  assert.equal(cancelled.kind, "sheet");
+  assert.equal(cancelled.initialTab, "updates");
+  assert.equal(cancelled.initialThreadId, "th-1");
+  assert.equal(cancelled.pendingReplyDraft?.text, "Here is my sketch");
+  assert.deepEqual(
+    cancelled.pendingReplyDraft?.attachments.map((a) => a.id),
+    ["att-existing"],
+  );
+
+  // Done attaches the new drawing and returns to the same thread & draft
+  const attached = overlayReducer(stageSurface, {
+    type: "stage_attached",
+    origin: stageSurface.origin,
+    attachment: drawnAtt,
+  });
+  assert.equal(attached.kind, "sheet");
+  assert.equal(attached.initialThreadId, "th-1");
+  assert.equal(attached.pendingReplyDraft?.text, "Here is my sketch");
+  assert.deepEqual(
+    attached.pendingReplyDraft?.attachments.map((a) => a.id),
+    ["att-existing", "att-drawn"],
+  );
+
+  // Lightbox Close restores the sheet thread + pending draft
+  const lightboxSurface: OverlaySurface = {
+    kind: "lightbox",
+    attachment: drawnAtt,
+    returnTo: {
+      kind: "sheet",
+      initialTab: "updates",
+      initialThreadId: "th-1",
+      targetId: "ask-1",
+      pendingReplyDraft: {
+        threadKey: "thread:ask-1:th-1",
+        text: "Still typing",
+        attachments: [existingAtt, drawnAtt],
+      },
+      editable: true,
+    },
+  };
+  const closed = overlayReducer(lightboxSurface, { type: "close_lightbox" });
+  assert.equal(closed.kind, "sheet");
+  assert.equal(closed.initialThreadId, "th-1");
+  assert.equal(closed.pendingReplyDraft?.text, "Still typing");
+  assert.equal(closed.pendingReplyDraft?.attachments.length, 2);
+
+  assert.equal(
+    resolveTargetApiBase("/__pair/api/artifacts/doc-1", "ask-9"),
+    "/__pair/api/artifacts/ask-9",
+  );
+});
+
+void test("buildRowSubline formats quiet 2-line metadata without duplicating the title", () => {
+  const thread = makeThreadItem({
+    targetId: "ask-1",
+    threadId: "th-1",
+    title: "Webhook retry policy",
+    namespace: "payments",
+    messages: [
+      {
+        id: "m-1",
+        author: "agent",
+        text: "Keep claimed event IDs for 7 days?",
+        attachments: [],
+        createdAt: "2026-12-12T10:00:00Z",
+      },
+    ],
+  });
+  assert.equal(
+    buildRowSubline(thread, null),
+    "payments · Keep claimed event IDs for 7 days?",
+  );
+  // Scoped namespace hides the redundant namespace prefix
+  assert.equal(
+    buildRowSubline(thread, "payments"),
+    "Keep claimed event IDs for 7 days?",
+  );
+
+  // Duplicate snippet matching title verbatim is never repeated
+  const dupPage = makePageItem({
+    docId: "artifact:dup",
+    title: "Billing Runbook",
+    namespace: "payments",
+    snippet: "Billing Runbook",
+  });
+  assert.equal(buildRowSubline(dupPage, null), "payments");
+
+  // Leading repeated title in FTS fallback body snippet is stripped cleanly
+  const prefixedPage = makePageItem({
+    docId: "artifact:prefixed",
+    title: "Billing Incident Runbook",
+    namespace: "payments",
+    snippet: "Billing Incident Runbook Check dead-letter queue first.",
+  });
+  assert.equal(
+    buildRowSubline(prefixedPage, null),
+    "payments · Check dead-letter queue first.",
+  );
 });

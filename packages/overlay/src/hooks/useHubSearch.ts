@@ -1,23 +1,35 @@
 /**
  * Hub search hook for the Split Command Workbench: queries `${hubBase}/api/search`,
- * preserves discovered namespaces across filtered queries, and supports Pin curation.
+ * preserves discovered namespaces across filtered queries, hydrates pinned
+ * document IDs (pages AND threads), and supports optimistic Pin curation.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
-import { collectNamespaces, parseSearchHitsPayload } from "../state/search.ts";
+import {
+  collectNamespaces,
+  parsePinnedIdsPayload,
+  parseSearchHitsPayload,
+} from "../state/search.ts";
 
 export interface HubSearchState {
   readonly available: boolean;
   readonly hits: readonly SearchHit[];
   readonly namespaces: readonly string[];
+  readonly pinnedDocIds: ReadonlySet<string>;
   readonly togglePin: (hit: SearchHit) => void;
+  readonly togglePinByDocId: (docId: string, currentlyPinned: boolean) => void;
+}
+
+interface HubSearchFetchResult {
+  readonly hits: SearchHit[];
+  readonly pinnedIds: string[] | null;
 }
 
 async function fetchHubSearch(
   hubBase: string,
   query: string,
   namespace: string | null,
-): Promise<SearchHit[] | null> {
+): Promise<HubSearchFetchResult | null> {
   const params = new URLSearchParams();
   if (query.trim()) params.set("q", query.trim());
   if (namespace) params.set("namespace", namespace);
@@ -26,7 +38,9 @@ async function fetchHubSearch(
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) return null;
     const raw: unknown = await res.json();
-    return parseSearchHitsPayload(raw);
+    const hits = parseSearchHitsPayload(raw);
+    if (!hits) return null;
+    return { hits, pinnedIds: parsePinnedIdsPayload(raw) };
   } catch {
     return null;
   }
@@ -52,6 +66,28 @@ async function postPinCuration(
   }
 }
 
+function mergePinnedDocIds(
+  prev: ReadonlySet<string>,
+  result: HubSearchFetchResult,
+): Set<string> {
+  if (result.pinnedIds !== null) {
+    const next = new Set(result.pinnedIds);
+    for (const hit of result.hits) {
+      if (hit.document.tier === "pinned") next.add(hit.document.id);
+    }
+    return next;
+  }
+  const next = new Set(prev);
+  for (const hit of result.hits) {
+    if (hit.document.tier === "pinned") {
+      next.add(hit.document.id);
+    } else {
+      next.delete(hit.document.id);
+    }
+  }
+  return next;
+}
+
 export function useHubSearch(options: {
   hubBase: string;
   query: string;
@@ -68,6 +104,9 @@ export function useHubSearch(options: {
   } = options;
   const [available, setAvailable] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
+  const [pinnedDocIds, setPinnedDocIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [knownNamespaces, setKnownNamespaces] = useState<string[]>(() =>
     defaultNamespace ? [defaultNamespace] : [],
   );
@@ -77,12 +116,13 @@ export function useHubSearch(options: {
     queryRef.current = { hubBase, query, namespace };
   }, [hubBase, query, namespace]);
 
-  const applyHits = useCallback((next: SearchHit[]): void => {
+  const applyResult = useCallback((result: HubSearchFetchResult): void => {
     setAvailable(true);
-    setHits(next);
+    setHits(result.hits);
+    setPinnedDocIds((prev) => mergePinnedDocIds(prev, result));
     setKnownNamespaces((prev) =>
       collectNamespaces({
-        hits: next,
+        hits: result.hits,
         activeNamespace: null,
         knownNamespaces: prev,
       }),
@@ -92,9 +132,9 @@ export function useHubSearch(options: {
   const reloadNow = useCallback((): void => {
     const cur = queryRef.current;
     void fetchHubSearch(cur.hubBase, cur.query, cur.namespace).then((next) => {
-      if (next) applyHits(next);
+      if (next) applyResult(next);
     });
-  }, [applyHits]);
+  }, [applyResult]);
 
   useEffect(() => {
     if (disabled) return undefined;
@@ -102,7 +142,7 @@ export function useHubSearch(options: {
     const runSearch = (): void => {
       void fetchHubSearch(hubBase, query, namespace).then((next) => {
         if (!active || !next) return;
-        applyHits(next);
+        applyResult(next);
       });
     };
     const timer = window.setTimeout(
@@ -113,14 +153,21 @@ export function useHubSearch(options: {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [hubBase, query, namespace, disabled, applyHits]);
+  }, [hubBase, query, namespace, disabled, applyResult]);
 
-  const togglePin = useCallback(
-    (hit: SearchHit): void => {
-      const nextTier = hit.document.tier === "pinned" ? null : "pinned";
+  const togglePinByDocId = useCallback(
+    (docId: string, currentlyPinned: boolean): void => {
+      const nextPinned = !currentlyPinned;
+      const nextTier = nextPinned ? "pinned" : null;
+      setPinnedDocIds((prev) => {
+        const next = new Set(prev);
+        if (nextPinned) next.add(docId);
+        else next.delete(docId);
+        return next;
+      });
       setHits((prev) =>
         prev.map((item) =>
-          item.document.id === hit.document.id
+          item.document.id === docId
             ? {
                 ...item,
                 document: { ...item.document, tier: nextTier ?? "live" },
@@ -128,9 +175,18 @@ export function useHubSearch(options: {
             : item,
         ),
       );
-      void postPinCuration(hubBase, hit.document.id, nextTier).then(reloadNow);
+      void postPinCuration(hubBase, docId, nextTier).then(reloadNow);
     },
     [hubBase, reloadNow],
+  );
+
+  const togglePin = useCallback(
+    (hit: SearchHit): void => {
+      const currentlyPinned =
+        hit.document.tier === "pinned" || pinnedDocIds.has(hit.document.id);
+      togglePinByDocId(hit.document.id, currentlyPinned);
+    },
+    [pinnedDocIds, togglePinByDocId],
   );
 
   const namespaces = collectNamespaces({
@@ -143,6 +199,8 @@ export function useHubSearch(options: {
     available,
     hits: disabled ? [] : hits,
     namespaces,
+    pinnedDocIds,
     togglePin,
+    togglePinByDocId,
   };
 }

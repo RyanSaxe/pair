@@ -473,6 +473,19 @@ export function resolveArtifactsIndexUrl(apiBase: string): string {
   return `${trimmed.replace(/\/artifacts\/[^/]+$/, "")}/artifacts`;
 }
 
+export function resolveTargetApiBase(
+  apiBase: string,
+  targetId: string,
+): string {
+  const trimmed = apiBase.replace(/\/+$/, "");
+  const encoded = encodeURIComponent(targetId);
+  const replaced = trimmed.replace(
+    /(\/__pair\/api(?:\/artifacts)?)\/[^/]+$/,
+    `$1/${encoded}`,
+  );
+  return replaced === trimmed ? `/__pair/api/artifacts/${encoded}` : replaced;
+}
+
 function toRecord(raw: unknown): Record<string, unknown> | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;

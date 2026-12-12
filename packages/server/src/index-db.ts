@@ -257,6 +257,20 @@ export class PairIndexDb {
     return CurationFileSchema.parse(raw);
   }
 
+  listPinnedIds(): string[] {
+    const rows = this.db
+      .prepare("SELECT id FROM search_curation WHERE tier = 'pinned'")
+      .all();
+    const out: string[] = [];
+    for (const row of rows) {
+      if (typeof row === "object" && row !== null) {
+        const id: unknown = Reflect.get(row, "id");
+        if (typeof id === "string" && id.length > 0) out.push(id);
+      }
+    }
+    return out;
+  }
+
   private syncCurationFromDisk(): void {
     const map = this.loadCurationMap();
     const now = new Date().toISOString();

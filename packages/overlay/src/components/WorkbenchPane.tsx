@@ -1,15 +1,15 @@
 /**
  * Right live reading & reply pane of the Split Command Workbench (`.cw-pane`,
  * the ONLY `--raise` surface): editorial Ask/Thread view with bare numbered
- * quick-picks, conversation history, real 3.5s delayed-send Undo toast,
- * per-thread draft borderless bottom composer, and Page/Note/Notification
- * previews.
+ * quick-picks, conversation history with clickable attachments, real 3.5s
+ * delayed-send Undo toast, per-thread draft composer with file upload & draw,
+ * and Page/Note/Notification previews.
  */
-import type { FormEvent, KeyboardEvent, ReactElement, RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef } from "react";
-import { Check, CornerDownLeft } from "lucide-react";
-import type { SearchHit } from "@ryansaxe/pair-protocol";
+import type { ReactElement, RefObject } from "react";
+import { useEffect, useRef } from "react";
+import { Check } from "lucide-react";
 import type {
+  Attachment,
   SnapshotSummary,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -24,18 +24,27 @@ import {
 } from "../hooks/workbenchTypes.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
 import type { DelayedSendEntry } from "../state/delayedSend.ts";
+import { resolveTargetApiBase } from "../transport.ts";
 import {
   HighlightedProse,
   WorkbenchPaneActions,
 } from "./WorkbenchPaneActions.tsx";
+import {
+  WorkbenchMessageAttachments,
+  WorkbenchReplyForm,
+} from "./WorkbenchReplyForm.tsx";
 
 export interface WorkbenchPaneProps {
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
+  readonly apiBase: string;
   readonly item: WorkbenchItem | null;
   readonly scopedNamespace: string | null;
   readonly searchText: string;
   readonly draft: string;
+  readonly attachments: readonly Attachment[];
+  readonly uploading: boolean;
+  readonly uploadError: string | null;
   readonly pendingForItem: readonly DelayedSendEntry[];
   readonly activeToast: DelayedSendEntry | null;
   readonly overflowMenuOpen: boolean;
@@ -48,6 +57,11 @@ export interface WorkbenchPaneProps {
   readonly onToggleOverflow: () => void;
   readonly onCloseOverflow: () => void;
   readonly onDraftChange: (text: string) => void;
+  readonly onUploadFiles: (files: readonly File[]) => void;
+  readonly onRemoveAttachment: (id: string) => void;
+  readonly onPreviewAttachment: (att: Attachment, editable: boolean) => void;
+  readonly onEditDrawing: (att: Attachment) => void;
+  readonly onOpenDraw: () => void;
   readonly onSubmitReply: () => void;
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onUndoSend: (entryId?: string) => void;
@@ -57,7 +71,7 @@ export interface WorkbenchPaneProps {
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onMarkNotificationRead: (id: string) => void;
-  readonly onTogglePin: (hit: SearchHit) => void;
+  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
 }
 
 function buildThreadMetaParts(
@@ -95,8 +109,9 @@ function keyParagraphs(
   return out;
 }
 
-function EditorialProse(props: { readonly text: string }): ReactElement {
+function EditorialProse(props: { readonly text: string }): ReactElement | null {
   const normalized = props.text.replaceAll("\r\n", "\n").trim();
+  if (!normalized) return null;
   if (normalized.includes("```")) {
     return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
   }
@@ -171,10 +186,13 @@ function QuickPickList(props: {
 function MessageEntry(props: {
   readonly author: "reviewer" | "agent";
   readonly text: string;
+  readonly attachments: readonly Attachment[];
+  readonly targetApiBase: string;
   readonly createdAt: string;
   readonly pending?: boolean;
   readonly failed?: boolean;
   readonly onRetry?: () => void;
+  readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const who = props.author === "agent" ? "Agent" : "You";
   const age = formatShortAge(props.createdAt);
@@ -197,16 +215,23 @@ function MessageEntry(props: {
         )}
       </div>
       <EditorialProse text={props.text} />
+      <WorkbenchMessageAttachments
+        attachments={props.attachments}
+        targetApiBase={props.targetApiBase}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
     </div>
   );
 }
 
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
+  readonly targetApiBase: string;
   readonly scopedNamespace: string | null;
   readonly pending: readonly DelayedSendEntry[];
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onRetrySend: (entryId: string) => void;
+  readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
   const metaParts = buildThreadMetaParts(item, props.scopedNamespace);
@@ -237,7 +262,14 @@ function ThreadReadingDoc(props: {
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
       {showOpeningAsProse && firstMsg && (
-        <EditorialProse text={firstMsg.text} />
+        <>
+          <EditorialProse text={firstMsg.text} />
+          <WorkbenchMessageAttachments
+            attachments={firstMsg.attachments}
+            targetApiBase={props.targetApiBase}
+            onPreviewAttachment={props.onPreviewAttachment}
+          />
+        </>
       )}
       <QuickPickList
         options={item.options}
@@ -249,7 +281,10 @@ function ThreadReadingDoc(props: {
           key={msg.id}
           author={msg.author}
           text={msg.text}
+          attachments={msg.attachments}
+          targetApiBase={props.targetApiBase}
           createdAt={msg.createdAt}
+          onPreviewAttachment={props.onPreviewAttachment}
         />
       ))}
       {props.pending.map((entry) => (
@@ -257,10 +292,13 @@ function ThreadReadingDoc(props: {
           key={entry.id}
           author="reviewer"
           text={entry.text}
+          attachments={entry.attachments ?? []}
+          targetApiBase={props.targetApiBase}
           createdAt={entry.createdAt}
           pending={entry.status !== "failed"}
           failed={entry.status === "failed"}
           onRetry={() => props.onRetrySend(entry.id)}
+          onPreviewAttachment={props.onPreviewAttachment}
         />
       ))}
     </article>
@@ -269,7 +307,9 @@ function ThreadReadingDoc(props: {
 
 function NoteReadingDoc(props: {
   readonly item: WorkbenchNoteItem;
+  readonly targetApiBase: string;
   readonly searchText: string;
+  readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
   const age = formatShortAge(item.updatedAt);
@@ -286,6 +326,11 @@ function NoteReadingDoc(props: {
       ) : (
         <div className="cw-prose">{renderBlockMarkdown(item.note.text)}</div>
       )}
+      <WorkbenchMessageAttachments
+        attachments={item.note.attachments}
+        targetApiBase={props.targetApiBase}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
       {item.outcome && (
         <div className="cw-msg">
           <div className="cw-msg-who">Agent</div>
@@ -342,67 +387,9 @@ function NotificationReadingDoc(props: {
   );
 }
 
-function syncComposerHeight(
-  el: HTMLTextAreaElement | null,
-  draft: string,
-): void {
-  if (!el) return;
-  el.style.height = "auto";
-  const lineH = Math.max(27, draft.split("\n").length * 21 + 6);
-  el.style.height = `${Math.min(84, Math.max(el.scrollHeight, lineH))}px`;
-}
-
-function PaneReplyForm(props: {
-  readonly composerRef: RefObject<HTMLTextAreaElement | null>;
-  readonly draft: string;
-  readonly onDraftChange: (text: string) => void;
-  readonly onSubmit: () => void;
-}): ReactElement {
-  const canSend = props.draft.trim().length > 0;
-  const { composerRef, draft } = props;
-
-  useLayoutEffect(() => {
-    syncComposerHeight(composerRef.current, draft);
-  }, [composerRef, draft]);
-
-  const handleSubmit = (ev: FormEvent<HTMLFormElement>): void => {
-    ev.preventDefault();
-    if (canSend) props.onSubmit();
-  };
-
-  const handleKeyDown = (ev: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (ev.nativeEvent.isComposing) return;
-    if (ev.key === "Enter" && !ev.shiftKey) {
-      ev.preventDefault();
-      if (canSend) props.onSubmit();
-    }
-  };
-
-  return (
-    <form className="cw-reply" onSubmit={handleSubmit}>
-      <textarea
-        ref={props.composerRef}
-        rows={1}
-        placeholder="Reply…"
-        aria-label="Reply"
-        value={props.draft}
-        onChange={(ev) => props.onDraftChange(ev.currentTarget.value)}
-        onKeyDown={handleKeyDown}
-      />
-      <button
-        type="submit"
-        className="cw-send"
-        data-ready={canSend ? "" : undefined}
-        disabled={!canSend}
-        aria-label="Send reply"
-      >
-        <CornerDownLeft size={14} aria-hidden="true" />
-      </button>
-    </form>
-  );
-}
-
-function PaneReadingContent(props: WorkbenchPaneProps): ReactElement {
+function PaneReadingContent(
+  props: WorkbenchPaneProps & { readonly targetApiBase: string },
+): ReactElement {
   const { item } = props;
   if (!item) {
     return (
@@ -413,15 +400,24 @@ function PaneReadingContent(props: WorkbenchPaneProps): ReactElement {
     return (
       <ThreadReadingDoc
         item={item}
+        targetApiBase={props.targetApiBase}
         scopedNamespace={props.scopedNamespace}
         pending={props.pendingForItem}
         onPickOption={props.onPickOption}
         onRetrySend={props.onRetrySend}
+        onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
       />
     );
   }
   if (item.kind === "note") {
-    return <NoteReadingDoc item={item} searchText={props.searchText} />;
+    return (
+      <NoteReadingDoc
+        item={item}
+        targetApiBase={props.targetApiBase}
+        searchText={props.searchText}
+        onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
+      />
+    );
   }
   if (item.kind === "page") {
     return (
@@ -452,6 +448,10 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
 
   const showComposer =
     props.item !== null && props.item.kind === "thread" && !props.item.resolved;
+  const targetApiBase =
+    props.item?.kind === "thread"
+      ? resolveTargetApiBase(props.apiBase, props.item.targetId)
+      : props.apiBase;
 
   return (
     <section
@@ -481,7 +481,7 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
         />
       )}
       <div ref={scrollRef} className="cw-scroll">
-        <PaneReadingContent {...props} />
+        <PaneReadingContent {...props} targetApiBase={targetApiBase} />
       </div>
       {props.activeToast && (
         <output className="cw-toast">
@@ -495,10 +495,19 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
         </output>
       )}
       {showComposer && (
-        <PaneReplyForm
+        <WorkbenchReplyForm
           composerRef={props.composerRef}
           draft={props.draft}
+          attachments={props.attachments}
+          targetApiBase={targetApiBase}
+          uploading={props.uploading}
+          uploadError={props.uploadError}
           onDraftChange={props.onDraftChange}
+          onUploadFiles={props.onUploadFiles}
+          onRemoveAttachment={props.onRemoveAttachment}
+          onPreviewAttachment={props.onPreviewAttachment}
+          onEditDrawing={props.onEditDrawing}
+          onOpenDraw={props.onOpenDraw}
           onSubmit={props.onSubmitReply}
         />
       )}

@@ -192,7 +192,7 @@ const FALLBACK_HOST_STYLE =
   "all: initial !important; position: absolute !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important; pointer-events: none !important;";
 
 const TOP_LAYER_HOST_STYLE =
-  "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; border: none !important; padding: 0 !important; margin: 0 !important; background: transparent !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important;";
+  "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important; border: none !important; padding: 0 !important; margin: 0 !important; background: transparent !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important;";
 
 function showHostPopover(host: HTMLElement): boolean {
   if (typeof host.showPopover !== "function") return false;
