@@ -11,6 +11,11 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { createPairPlugin, PairSessionStore } from "@ryansaxe/pair";
 import { createPairServer } from "@ryansaxe/pair-server";
+import {
+  FAILURE_MODES_HTML,
+  HUB_WAKE_FLOW_TSX,
+  SOCKET_RETRY_TSX,
+} from "./screenshots-fixtures.mjs";
 
 if (
   process.platform !== "darwin" &&
@@ -27,217 +32,6 @@ const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 function tick() {
   return new Promise((resolve) => setTimeout(resolve, 5));
 }
-
-const WAKE_DELIVER_BEFORE = [
-  "export async function deliverWake(",
-  "  socketPath: string,",
-  "  payload: WakePayload,",
-  "  timeoutMs = 5000,",
-  "): Promise<SocketSendResult> {",
-  "  const result = await sendSocketRequest(socketPath, payload, { timeoutMs });",
-  "  if (result.ok) return result;",
-  "  return {",
-  "    ok: false,",
-  "    code: result.code,",
-  "    reason: result.reason,",
-  "  };",
-  "}",
-].join("\n");
-
-const WAKE_DELIVER_AFTER = [
-  'const RETRYABLE_CODES = new Set(["EAGAIN", "ECONNRESET"]);',
-  "",
-  "export async function deliverWake(",
-  "  socketPath: string,",
-  "  payload: WakePayload,",
-  "  timeoutMs = 5000,",
-  "): Promise<SocketSendResult> {",
-  "  const first = await sendSocketRequest(socketPath, payload, { timeoutMs });",
-  "  if (first.ok || !first.code || !RETRYABLE_CODES.has(first.code)) {",
-  "    return first;",
-  "  }",
-  "  await delay(200);",
-  "  return sendSocketRequest(socketPath, payload, { timeoutMs });",
-  "}",
-].join("\n");
-
-const SOCKET_RETRY_TSX = `
-import { Callout, Checklist, CodeView, Decision, Page, Section } from "@/ui";
-
-const BEFORE = ${JSON.stringify(WAKE_DELIVER_BEFORE)};
-const AFTER = ${JSON.stringify(WAKE_DELIVER_AFTER)};
-
-export default function SocketRetryPage() {
-  return (
-    <Page
-      title="Retry failed wake deliveries"
-      subtitle="The wake client returns a failure on the first transient socket error."
-    >
-      <Callout tone="warn">
-        When an agent restarts its listener, the hub sends one socket write and
-        fails on ECONNRESET.
-      </Callout>
-      <p>
-        The wake helper retries once after 200 ms when a socket write fails with
-        EAGAIN or ECONNRESET. If the listener exited with ENOENT or
-        ECONNREFUSED, the helper returns the failure right away.
-      </p>
-      <Section title="Retry policy">
-        <CodeView
-          before={BEFORE}
-          after={AFTER}
-          language="typescript"
-          file="packages/wake/src/deliver.ts"
-          mode="unified"
-        />
-      </Section>
-      <Section title="Retry scope">
-        <Decision
-          id="wake-retry-scope"
-          label="Which socket errors should trigger one retry?"
-          options={[
-            {
-              value: "transient",
-              label: "EAGAIN and ECONNRESET only",
-              description:
-                "Retry busy or reset sockets once, and fail immediately on closed listeners.",
-            },
-            {
-              value: "all",
-              label: "All non-timeout socket errors",
-              description:
-                "Also retry ECONNREFUSED in case the agent is restarting.",
-            },
-          ]}
-        />
-      </Section>
-      <Section title="Checks">
-        <Checklist
-          id="wake-checks"
-          items={[
-            {
-              id: "econnreset",
-              label: "deliverWake retries once after ECONNRESET and succeeds",
-            },
-            {
-              id: "enoent",
-              label: "deliverWake does not retry ENOENT or ECONNREFUSED",
-            },
-          ]}
-        />
-      </Section>
-    </Page>
-  );
-}
-`;
-
-const FAILURE_MODES_HTML = [
-  "<h1>Wake failure cases</h1>",
-  "<p>What the hub does when a wake attempt cannot reach the agent listener.</p>",
-  '<table style="width:100%;border-collapse:collapse;margin-top:16px">',
-  '<thead><tr><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Case</th><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Hub behavior</th></tr></thead>',
-  "<tbody>",
-  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Socket busy (EAGAIN)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Wait 200 ms and send the wake payload one more time.</td></tr>',
-  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Closed socket (ENOENT or ECONNREFUSED)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Skip retries, log the failure, and show the copy handoff.</td></tr>',
-  '<tr><td style="padding:8px 10px">Missing lease</td><td style="padding:8px 10px">Save the feedback batch on disk without sending a wake.</td></tr>',
-  "</tbody></table>",
-].join("");
-
-const WAKE_FLOW_DIAGRAM = [
-  "flowchart LR",
-  '  A["Browser sends feedback"] --> B["Local hub saves batch"]',
-  '  B --> C{"Agent leased?"}',
-  '  C -->|Yes| D["Wake over socket"]',
-  '  C -->|No| E["Show copy handoff"]',
-].join("\n");
-
-const HUB_WAKE_FLOW_TSX = `
-import { Decision, Diagram, Metric, MetricGrid, Page, Section } from "@/ui";
-
-const SOURCE = ${JSON.stringify(WAKE_FLOW_DIAGRAM)};
-
-export default function HubWakeFlowArtifact() {
-  return (
-    <Page
-      title="How the hub wakes an agent"
-      subtitle="Feedback stays on disk even if the agent socket is closed."
-    >
-      <style>{\`
-        .pk-grid {
-          display: grid !important;
-          grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-          gap: 10px !important;
-        }
-        .pk-figure {
-          margin: 14px 0 !important;
-        }
-        .pk-figure-stage svg {
-          width: 100%;
-          max-height: 240px;
-          height: auto;
-          margin: 0 auto;
-        }
-        @media (max-width: 520px) {
-          .pk-page {
-            padding: 20px 16px 88px !important;
-          }
-          .pk-title {
-            font-size: 20px !important;
-            line-height: 1.24 !important;
-          }
-          .pk-sub {
-            font-size: 13px !important;
-          }
-          .pk-metric {
-            padding: 9px 10px !important;
-          }
-          .pk-metric-label {
-            font-size: 11px !important;
-          }
-          .pk-metric-val {
-            font-size: 16px !important;
-          }
-          .pk-figure-stage svg {
-            max-height: 180px;
-          }
-        }
-      \`}</style>
-
-      <Diagram
-        source={SOURCE}
-        caption="The hub stores each batch before it tries to wake the agent."
-      />
-
-      <MetricGrid>
-        <Metric label="Hub port" value="4747" />
-        <Metric label="Socket timeout" value="5 s" />
-        <Metric label="Lease limit" value="30 min" />
-      </MetricGrid>
-
-      <Section title="Wake timeout">
-        <Decision
-          id="wake-timeout"
-          label="How long should the hub wait for a socket reply?"
-          options={[
-            {
-              value: "5s",
-              label: "Keep the 5-second timeout",
-              description:
-                "Match sendSocketRequest defaults and avoid cutting off slow hosts.",
-            },
-            {
-              value: "2s",
-              label: "Lower the timeout to 2 seconds",
-              description:
-                "Fall back to the copy handoff sooner when a listener stalls.",
-            },
-          ]}
-        />
-      </Section>
-    </Page>
-  );
-}
-`;
 
 async function postJson(url, body) {
   const res = await fetch(url, {
@@ -492,11 +286,20 @@ async function seedDemoData(baseUrl, server) {
 async function waitForDiagramSvg(page) {
   await page.waitForFunction(
     () => {
-      const svg = document.querySelector('[data-diagram="mermaid"] svg');
-      if (!svg) return false;
-      const rect = svg.getBoundingClientRect();
-      return rect.width > 80 && rect.height > 80;
+      const diagram = document.querySelector('[data-diagram="mermaid"] svg');
+      const chart = document.querySelector('[data-chart="echarts"] svg');
+      const shiki = document.querySelectorAll('.pk-code span[style*="color"]');
+      if (!diagram || !chart || shiki.length < 6) return false;
+      const dRect = diagram.getBoundingClientRect();
+      const cRect = chart.getBoundingClientRect();
+      return (
+        dRect.width > 80 &&
+        dRect.height > 80 &&
+        cRect.width > 80 &&
+        cRect.height > 80
+      );
     },
+    undefined,
     { timeout: 15_000 },
   );
 }
