@@ -109,8 +109,9 @@ export async function compileWorkspacePackages(rootDir) {
 
     const program = ts.createProgram({ rootNames, options });
     const emitResult = program.emit(undefined, (fileName, text) => {
-      if (!fileName.startsWith(distDir + path.sep)) return;
-      ts.sys.writeFile(fileName, text);
+      const resolved = path.resolve(fileName);
+      if (!resolved.startsWith(distDir + path.sep)) return;
+      ts.sys.writeFile(resolved, text);
       emittedFiles += 1;
     });
     const diagnostics = emitResult.diagnostics.filter(

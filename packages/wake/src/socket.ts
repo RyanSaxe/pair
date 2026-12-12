@@ -26,6 +26,18 @@ export type SocketSendResult =
   | { readonly ok: true; readonly value?: unknown }
   | { readonly ok: false; readonly code?: string; readonly reason: string };
 
+const MAX_UNIX_SOCKET_PATH_BYTES = 96;
+
+function resolveSocketBaseDir(requestedDir?: string): string {
+  const candidate = requestedDir ?? os.tmpdir();
+  if (process.platform === "win32") return candidate;
+  // macOS caps sun_path at 104 bytes; fall back to /tmp if candidate + "pw-XXXXXX/w.sock" would overflow.
+  const projectedBytes = Buffer.byteLength(
+    path.join(candidate, "pw-XXXXXX", "w.sock"),
+  );
+  return projectedBytes <= MAX_UNIX_SOCKET_PATH_BYTES ? candidate : "/tmp";
+}
+
 function allocateSocketPath(options?: SocketListenerOptions): {
   readonly socketPath: string;
   readonly ownedDir: string | null;
@@ -33,12 +45,12 @@ function allocateSocketPath(options?: SocketListenerOptions): {
   if (options?.socketPath) {
     return { socketPath: options.socketPath, ownedDir: null };
   }
-  const baseDir = options?.dir ?? os.tmpdir();
-  const ownedDir = mkdtempSync(path.join(baseDir, "pair-wake-"));
+  const baseDir = resolveSocketBaseDir(options?.dir);
+  const ownedDir = mkdtempSync(path.join(baseDir, "pw-"));
   const socketPath =
     process.platform === "win32"
       ? `\\\\.\\pipe\\${path.basename(ownedDir)}`
-      : path.join(ownedDir, "wake.sock");
+      : path.join(ownedDir, "w.sock");
   return { socketPath, ownedDir };
 }
 
