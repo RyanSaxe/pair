@@ -28,9 +28,38 @@ import {
   type PopoverSurface,
   type SurfaceAction,
 } from "./state/surface.ts";
+import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 import type { OverlayTransport } from "./transport.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
+
+export function readStoredFocusMuted(): boolean {
+  try {
+    return window.localStorage.getItem("pair-mcp:focus-mute") === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeStoredFocusMuted(muted: boolean): void {
+  try {
+    window.localStorage.setItem("pair-mcp:focus-mute", muted ? "1" : "0");
+  } catch {
+    // Ignore restricted storage frames
+  }
+}
+
+export function resolveInitialOverlaySurface(): OverlaySurface {
+  const { openInbox, threadId } = parseInboxLocationParams(
+    window.location.search,
+  );
+  if (!openInbox) return IDLE_SURFACE;
+  return {
+    kind: "sheet",
+    initialTab: "updates",
+    ...(threadId ? { initialThreadId: threadId } : {}),
+  };
+}
 
 const STAGE_LOAD_ERROR =
   "Could not load drawing tool — reload the page to retry";

@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  applyNamespaceCompletion,
+  createDelayedSendQueue,
+  DELAYED_SEND_MS,
+  detectNamespaceCompletion,
+  parseInboxLocationParams,
+  parseWorkbenchQuery,
+} from "../src/index.ts";
+import type {
+  DelayedSendEntry,
+  DelayedSendTimers,
+  TimerHandle,
+} from "../src/state/delayedSend.ts";
+
+function makeFakeTimers(): {
+  timers: DelayedSendTimers;
+  pendingCount: () => number;
+  fireNext: () => void;
+  lastDelayMs: () => number | null;
+} {
+  let seq = 0;
+  let lastDelay: number | null = null;
+  const scheduled = new Map<TimerHandle, () => void>();
+  const timers: DelayedSendTimers = {
+    setTimeout(fn, ms) {
+      seq += 1;
+      lastDelay = ms;
+      const handle: TimerHandle = globalThis.setTimeout(() => undefined, 0);
+      globalThis.clearTimeout(handle);
+      scheduled.set(handle, fn);
+      return handle;
+    },
+    clearTimeout(id) {
+      scheduled.delete(id);
+    },
+  };
+  return {
+    timers,
+    pendingCount: () => scheduled.size,
+    fireNext: () => {
+      const first = scheduled.entries().next().value;
+      if (!first) return;
+      const [id, fn] = first;
+      scheduled.delete(id);
+      fn();
+    },
+    lastDelayMs: () => lastDelay,
+  };
+}
+
+void test("parseWorkbenchQuery extracts inline in:<ns>, preserves text, and flags unknown namespaces", () => {
+  const known = ["ask", "docs", "payments"];
+
+  const empty = parseWorkbenchQuery({ raw: "", knownNamespaces: known });
+  assert.equal(empty.activeNamespace, null);
+  assert.equal(empty.unknownNamespace, null);
+  assert.equal(empty.searchText, "");
+  assert.equal(empty.token, null);
+  assert.deepEqual(empty.segments, []);
+
+  const scoped = parseWorkbenchQuery({
+    raw: "in:payments webhook retry",
+    knownNamespaces: known,
+    caret: 25,
+  });
+  assert.equal(scoped.activeNamespace, "payments");
+  assert.equal(scoped.unknownNamespace, null);
+  assert.equal(scoped.searchText, "webhook retry");
+  assert.deepEqual(scoped.token, {
+    raw: "in:payments",
+    value: "payments",
+    start: 0,
+    end: 11,
+    unknown: false,
+  });
+  assert.deepEqual(scoped.segments, [
+    { kind: "token", text: "in:payments", unknown: false },
+    { kind: "text", text: " webhook retry", unknown: false },
+  ]);
+
+  // Case-insensitive match resolves to canonical namespace
+  const upper = parseWorkbenchQuery({
+    raw: "webhook in:PAYMENTS",
+    knownNamespaces: known,
+  });
+  assert.equal(upper.activeNamespace, "payments");
+  assert.equal(upper.searchText, "webhook");
+
+  // Unknown namespace is flagged and never silently broadens
+  const unknown = parseWorkbenchQuery({
+    raw: "in:paymnts webhook",
+    knownNamespaces: known,
+    caret: 10,
+  });
+  assert.equal(unknown.activeNamespace, null);
+  assert.equal(unknown.unknownNamespace, "paymnts");
+  assert.equal(unknown.token?.unknown, true);
+
+  // Mid-typing valid prefix does not show error underline yet
+  const typing = parseWorkbenchQuery({
+    raw: "in:pa",
+    knownNamespaces: known,
+    caret: 5,
+  });
+  assert.equal(typing.activeNamespace, null);
+  assert.equal(typing.unknownNamespace, null);
+  assert.equal(typing.token?.unknown, false);
+
+  // Moving past an incomplete prefix marks it unknown
+  const abandoned = parseWorkbenchQuery({
+    raw: "in:pa webhook",
+    knownNamespaces: known,
+    caret: 13,
+  });
+  assert.equal(abandoned.activeNamespace, null);
+  assert.equal(abandoned.unknownNamespace, "pa");
+  assert.equal(abandoned.token?.unknown, true);
+});
+
+void test("detectNamespaceCompletion and applyNamespaceCompletion handle prefix matching, unknown rows, and single-namespace replacement", () => {
+  const known = ["ask", "docs", "payments"];
+
+  const openAll = detectNamespaceCompletion({
+    raw: "in:",
+    caret: 3,
+    knownNamespaces: known,
+  });
+  assert.ok(openAll);
+  assert.deepEqual(openAll.matches, ["ask", "docs", "payments"]);
+  assert.equal(openAll.unknownPrefix, null);
+
+  const filtered = detectNamespaceCompletion({
+    raw: "webhook in:pa",
+    caret: 13,
+    knownNamespaces: known,
+  });
+  assert.ok(filtered);
+  assert.deepEqual(filtered.matches, ["payments"]);
+  assert.equal(filtered.tokenStart, 8);
+  assert.equal(filtered.tokenEnd, 13);
+
+  const missing = detectNamespaceCompletion({
+    raw: "in:paymnts",
+    caret: 10,
+    knownNamespaces: known,
+  });
+  assert.ok(missing);
+  assert.deepEqual(missing.matches, []);
+  assert.equal(missing.unknownPrefix, "paymnts");
+
+  const completed = applyNamespaceCompletion({
+    raw: "webhook in:pa",
+    tokenStart: 8,
+    tokenEnd: 13,
+    namespace: "payments",
+  });
+  assert.equal(completed.query, "webhook in:payments ");
+  assert.equal(completed.caret, 20);
+
+  // Selecting a second namespace replaces any prior in: token
+  const replaced = applyNamespaceCompletion({
+    raw: "in:docs in:pa webhook",
+    tokenStart: 8,
+    tokenEnd: 13,
+    namespace: "payments",
+  });
+  assert.equal(replaced.query, "in:payments webhook");
+});
+
+void test("parseInboxLocationParams reads ?inbox=1 and ?thread=<id>", () => {
+  assert.deepEqual(parseInboxLocationParams(""), {
+    openInbox: false,
+    threadId: null,
+  });
+  assert.deepEqual(parseInboxLocationParams("?foo=1&thread=th-1"), {
+    openInbox: false,
+    threadId: null,
+  });
+  assert.deepEqual(parseInboxLocationParams("?inbox=1"), {
+    openInbox: true,
+    threadId: null,
+  });
+  assert.deepEqual(parseInboxLocationParams("?inbox=1&thread=th-abc"), {
+    openInbox: true,
+    threadId: "th-abc",
+  });
+});
+
+void test("createDelayedSendQueue holds sends for 3.5s, supports real Undo, flushes on second send or close, and retries failures", async () => {
+  assert.equal(DELAYED_SEND_MS, 3500);
+  const fake = makeFakeTimers();
+  const committed: DelayedSendEntry[] = [];
+  let shouldSucceed = true;
+  let changeCount = 0;
+
+  const queue = createDelayedSendQueue({
+    timers: fake.timers,
+    onChange: () => {
+      changeCount += 1;
+    },
+    onCommit: async (entry) => {
+      committed.push(entry);
+      return shouldSucceed;
+    },
+  });
+
+  // 1. Schedule holds client-side for 3500ms; Undo cancels before any commit
+  const first = queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-1",
+    text: "Keep IDs for 7 days",
+    selectedOptionId: "opt-7d",
+    previousDraft: "",
+    toastLabel: "Answered “Keep IDs for 7 days”",
+  });
+  assert.equal(fake.lastDelayMs(), 3500);
+  assert.equal(committed.length, 0);
+  assert.equal(queue.getActiveToast()?.id, first.id);
+  assert.ok(changeCount >= 1);
+
+  const undone = queue.undo(first.id);
+  assert.ok(undone);
+  assert.equal(undone.threadId, "th-1");
+  assert.equal(queue.getEntries().length, 0);
+  assert.equal(fake.pendingCount(), 0);
+  assert.equal(committed.length, 0);
+
+  // 2. Scheduling a second send flushes the first pending send immediately
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-1",
+    text: "First reply",
+    previousDraft: "First reply",
+    toastLabel: "Sent reply",
+  });
+  assert.equal(committed.length, 0);
+  queue.schedule({
+    targetId: "ask-2",
+    threadId: "th-2",
+    text: "Second reply",
+    previousDraft: "Second reply",
+    toastLabel: "Sent reply",
+  });
+  await Promise.resolve();
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0]?.text, "First reply");
+  assert.equal(queue.getActiveToast()?.text, "Second reply");
+
+  // 3. flushAll commits immediately (e.g. sheet close / pagehide)
+  await queue.flushAll();
+  assert.equal(committed.length, 2);
+  assert.equal(committed[1]?.text, "Second reply");
+  assert.equal(queue.getEntries().length, 0);
+
+  // 4. Failed commit stays visible as failed and Retry re-commits
+  shouldSucceed = false;
+  const third = queue.schedule({
+    targetId: "ask-3",
+    threadId: "th-3",
+    text: "Will fail once",
+    previousDraft: "Will fail once",
+    toastLabel: "Sent reply",
+  });
+  fake.fireNext();
+  await Promise.resolve();
+  assert.equal(queue.getEntries()[0]?.status, "failed");
+
+  shouldSucceed = true;
+  await queue.retry(third.id);
+  assert.equal(queue.getEntries().length, 0);
+  assert.equal(committed.length, 4);
+
+  queue.dispose();
+});

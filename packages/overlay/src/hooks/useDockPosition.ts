@@ -684,6 +684,15 @@ export function useDockAndHotkeys(options: {
       });
     };
 
+    const blurNonHostFocus = (host?: HTMLElement): void => {
+      if (
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== host
+      ) {
+        document.activeElement.blur();
+      }
+    };
+
     const onKeyDownCapture = (event: KeyboardEvent): void => {
       if (event.isComposing) return;
       const cur = stateRef.current;
@@ -692,9 +701,7 @@ export function useDockAndHotkeys(options: {
         if (!cur.onEscape()) return;
         event.preventDefault();
         event.stopPropagation();
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
+        blurNonHostFocus(cur.hostElement);
         return;
       }
       const inOverlayHost =

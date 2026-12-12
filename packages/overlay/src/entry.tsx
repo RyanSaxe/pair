@@ -28,7 +28,6 @@ import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
 import sendSheetCss from "./styles/send-sheet.css";
 import settingsCss from "./styles/settings.css";
-import sheetFooterCss from "./styles/sheet-footer.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
@@ -437,7 +436,6 @@ function mountOverlay(): void {
     sendSheetCss,
     settingsCss,
     inboxCss,
-    sheetFooterCss,
     stageCss,
   ];
   style.textContent = cssBlocks.join("\n");

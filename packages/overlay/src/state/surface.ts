@@ -54,7 +54,7 @@ export interface LightboxSurface {
 export type OverlaySurface =
   | { kind: "idle" }
   | PopoverSurface
-  | { kind: "sheet"; initialTab?: SheetInitialTab }
+  | { kind: "sheet"; initialTab?: SheetInitialTab; initialThreadId?: string }
   | { kind: "send" }
   | { kind: "settings" }
   | StageSurface

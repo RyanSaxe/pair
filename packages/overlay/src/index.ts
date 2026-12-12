@@ -54,6 +54,16 @@ export {
   resolveHubBase,
 } from "./state/notifications.ts";
 export { collectNamespaces, parseSnippetHighlights } from "./state/search.ts";
+export {
+  createDelayedSendQueue,
+  DELAYED_SEND_MS,
+} from "./state/delayedSend.ts";
+export {
+  applyNamespaceCompletion,
+  detectNamespaceCompletion,
+  parseInboxLocationParams,
+  parseWorkbenchQuery,
+} from "./state/workbenchQuery.ts";
 export { resolveArtifactsIndexUrl, resolveReplyBase } from "./transport.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));

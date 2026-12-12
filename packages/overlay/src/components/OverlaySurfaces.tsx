@@ -84,6 +84,9 @@ export interface SurfaceRenderContext {
   notifications: NotificationsController;
   sendState: SendSurfaceState;
   sendSubmitRef: RefObject<(() => void) | null>;
+  sheetEscapeRef: RefObject<(() => boolean) | null>;
+  focusMuted: boolean;
+  onToggleFocusMuted: () => void;
   settingsSections: readonly SettingsSectionConfig[];
   onSettingChange: (
     section: SettingsSectionConfig,
@@ -279,13 +282,14 @@ function submitSheetThreadReply(
 }
 
 function renderSheet(
-  initialTab: SheetInitialTab,
+  surface: Extract<OverlaySurface, { kind: "sheet" }>,
   ctx: SurfaceRenderContext,
 ): ReactElement {
   const { env, sync, ui, notifications } = ctx;
+  const initialTab: SheetInitialTab = surface.initialTab ?? "all";
   return (
     <CommandSheet
-      key={initialTab}
+      key={`${initialTab}:${surface.initialThreadId ?? ""}`}
       artifactId={env.artifactId}
       artifactTitle={ctx.artifactTitle}
       apiBase={env.apiBase}
@@ -294,15 +298,15 @@ function renderSheet(
       revisionHrefTemplate={ctx.revisionHrefTemplate}
       hideRevisionFooter={ctx.hideRevisionFooter}
       initialTab={initialTab}
-      theme={env.theme}
+      initialThreadId={surface.initialThreadId}
       hasPrevious={sync.hasPrevious}
       revision={sync.revision}
-      loadedRevision={sync.loadedRevision}
       feedback={sync.feedback}
       unreadThreadIds={sync.unreadThreadIds}
-      hereNotifications={notifications.here}
-      elsewhereNotifications={notifications.elsewhere}
-      notificationsLoaded={notifications.loaded}
+      notifications={notifications.notifications}
+      focusMuted={ctx.focusMuted}
+      escapeHandlerRef={ctx.sheetEscapeRef}
+      onToggleFocusMuted={ctx.onToggleFocusMuted}
       onMarkNotificationRead={notifications.markRead}
       onJumpNotification={(item) => {
         env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -322,7 +326,6 @@ function renderSheet(
       }}
       onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
       onResolveThread={sync.resolveThread}
-      onAgreeThread={sync.agreeThread}
       onMarkThreadRead={(threadId) => {
         sync.markThreadSeen(threadId);
         void env.transport
@@ -332,11 +335,6 @@ function renderSheet(
       onReplyThread={(threadId, markdown, attachments) =>
         submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
       }
-      onUploadImage={(file) => uploadFileForContext(file, ctx)}
-      onPreviewAttachment={(att) =>
-        openLightboxSurface(att, { kind: "sheet", initialTab }, env.dispatch)
-      }
-      onRetryWake={sync.retryWake}
     />
   );
 }
@@ -488,7 +486,7 @@ export function renderOverlaySurface(
     case "send":
       return renderSendPopover(ctx);
     case "sheet":
-      return renderSheet(surface.initialTab ?? "all", ctx);
+      return renderSheet(surface, ctx);
     case "settings":
       return renderSettings(ctx);
     case "stage":

@@ -81,7 +81,10 @@ import {
   openReviewSheet,
   pulseAnchorElement,
   pulseTargetElement,
+  readStoredFocusMuted,
+  resolveInitialOverlaySurface,
   runStageOps,
+  writeStoredFocusMuted,
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
@@ -331,8 +334,17 @@ function OverlayInteractionBoxes(props: {
   );
 }
 
+function nowTimestampMs(): number {
+  return performance.now();
+}
+
 export function OverlayApp(props: OverlayAppProps): ReactElement {
-  const [surface, dispatch] = useReducer(overlayReducer, IDLE_SURFACE);
+  const [surface, dispatch] = useReducer(
+    overlayReducer,
+    undefined,
+    resolveInitialOverlaySurface,
+  );
+  const [focusMuted, setFocusMuted] = useState(readStoredFocusMuted);
   const [commentEnabled, setCommentEnabled] = useState(() =>
     readStoredCommentEnabled(props.config.artifactId),
   );
@@ -346,6 +358,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const openSeqRef = useRef(0);
   const lastUnreadNotifIdRef = useRef<string | null>(null);
   const sendSubmitRef = useRef<(() => void) | null>(null);
+  const sheetEscapeRef = useRef<(() => boolean) | null>(null);
   const currentRoute = useRoutePath(props.config.artifactId);
   const hubBase = resolveHubBase(props.config);
   const flags = selectSurfaceFlags(surface);
@@ -535,6 +548,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     navigateToNotification(item);
   };
 
+  const toggleFocusMuted = (): void => {
+    setFocusMuted((prev) => {
+      const next = !prev;
+      writeStoredFocusMuted(next);
+      return next;
+    });
+  };
+
   const cycleUnread = (delta: 1 | -1): void => {
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     const picked = cycleUnreadNotification(
@@ -543,6 +564,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       {
         direction: delta > 0 ? "next" : "prev",
         currentTargetId: props.config.artifactId,
+        focusMute: focusMuted,
       },
     );
     if (picked) {
@@ -622,6 +644,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       ) {
         return false;
       }
+      if (surface.kind === "sheet" && sheetEscapeRef.current) {
+        return sheetEscapeRef.current();
+      }
       setPopoverError(null);
       setSheetError(null);
       if (popoverSubmittingRef.current) return false;
@@ -693,7 +718,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
     },
     onDismissOutside: () => {
-      if (performance.now() < ignoreDismissUntilRef.current) return;
+      if (nowTimestampMs() < ignoreDismissUntilRef.current) return;
       dismissOpenPopover();
     },
     onSelectionCaptured: () => {
@@ -722,7 +747,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hasHighlightAt: sel.hasHighlightAt,
     onExitCapture: () => setCaptureMode(false),
     onPickElement: (anchor, rect) => {
-      ignoreDismissUntilRef.current = performance.now() + 150;
+      ignoreDismissUntilRef.current = nowTimestampMs() + 150;
       setPopoverError(null);
       openNewPopoverSurface(
         {
@@ -763,6 +788,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     unreadThreadIds: sync.unreadThreadIds,
     hasUnreadSubmissionReply: sync.hasUnreadSubmissionReply,
     currentTargetId: props.config.artifactId,
+    focusMute: focusMuted,
   });
   const handoffText = buildOfflineHandoffText({
     title: props.config.title,
@@ -852,6 +878,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             currentRoute,
             notifications,
             sendSubmitRef,
+            sheetEscapeRef,
+            focusMuted,
+            onToggleFocusMuted: toggleFocusMuted,
             settingsSections: dockActions.settingsSections,
             onSettingChange: dockActions.triggerSettingChange,
             sendState: {

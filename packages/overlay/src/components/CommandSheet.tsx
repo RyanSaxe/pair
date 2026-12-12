@@ -1,110 +1,84 @@
 /**
- * Unified resizable Floating Command Sheet for Search (Cmd+K) and Notifications
- * (Bell): drag-resizable with Cmd/Ctrl+Shift+F fullscreen toggle, keyboard
- * navigation, calm underline scope tabs (All, Updates, Threads, Notes, Pages),
- * immediate unfiltered browsing + live search filtering, inline thread
- * expansion, and Snapshots footer.
+ * Linear-grade Split Command Workbench (`.sheet.cw`): 48px borderless header
+ * with inline `in:<ns>` query syntax and Focus mute toggle, 280px `--card`
+ * single-line list with `Inbox / Everything` selector, `--raise` live reading
+ * & reply pane with bare numbered quick-picks and 3.5s real delayed-send Undo,
+ * plus 390px single-sheet phone drill-in with `visualViewport` `--kb` tracking.
  */
-import type { KeyboardEvent, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactElement, RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
-  ArtifactIndexEntry,
   Attachment,
-  DeliveryReceipt,
   FeedbackState,
+  ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { useCommandSheetData } from "../hooks/useCommandSheetData.ts";
-import { useHubSearch, type HubSearchState } from "../hooks/useHubSearch.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
-import { useSheetResize, type ResizeEdge } from "../hooks/useSheetResize.ts";
-import { shouldShowRouteBadges } from "../route.ts";
+import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchThreadItem,
+  WorkbenchView,
+} from "../hooks/workbenchTypes.ts";
+import {
+  createDelayedSendQueue,
+  type DelayedSendEntry,
+  type DelayedSendQueue,
+} from "../state/delayedSend.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { SheetInitialTab } from "../state/surface.ts";
-import type { WakeRetryRequest } from "../transport.ts";
+import {
+  applyNamespaceCompletion,
+  detectNamespaceCompletion,
+} from "../state/workbenchQuery.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import type { SheetAccordionItem } from "./CommandSheetItem.tsx";
-import {
-  ArtifactsTabList,
-  collectSheetItems,
-  filterArtifactsList,
-  filterItemsByTab,
-  handleSheetSearchKey,
-  HubSearchHitsList,
-  LiveUpdateSummary,
-  matchesItemQuery,
-  matchesNotificationQuery,
-  NamespaceFilterBar,
-  SheetSearchBar,
-  SnapshotsFooter,
-  stepSheetTab,
-  type CommandSheetTab,
-} from "./CommandSheetParts.tsx";
-import {
-  buildGroupedThreadBuckets,
-  resolveSheetEmptyText,
-  SheetAccordionRows,
-  SheetExtraResults,
-  ThreadsTabBody,
-  UpdatesTabBody,
-  type GroupedThreadBucket,
-} from "./CommandSheetSections.tsx";
-
-export type { CommandSheetTab } from "./CommandSheetParts.tsx";
+import { WorkbenchList } from "./WorkbenchList.tsx";
+import { WorkbenchPane } from "./WorkbenchPane.tsx";
+import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
 
 export interface CommandSheetProps {
-  artifactId: string;
-  artifactTitle: string;
-  apiBase: string;
-  hubBase?: string;
-  namespace?: string;
-  revisionHrefTemplate?: string;
-  hideRevisionFooter?: boolean;
-  initialTab?: SheetInitialTab;
-  theme?: "light" | "dark";
-  hasPrevious: boolean;
-  revision: number;
-  loadedRevision: number;
-  feedback: FeedbackState;
-  unreadThreadIds: ReadonlySet<string>;
-  hereNotifications: readonly NotificationItem[];
-  elsewhereNotifications: readonly NotificationItem[];
-  notificationsLoaded: boolean;
-  onMarkNotificationRead: (id: string) => void;
-  onJumpNotification: (item: NotificationItem) => void;
-  onClose: () => void;
-  onSelectNote: (noteId: string) => void;
-  onSelectThread: (threadId: string) => void;
-  onDeleteNote?: (noteId: string) => void;
-  onResolveThread: (threadId: string, resolved: boolean) => void;
-  onAgreeThread?: (threadId: string, messageId: string | null) => void;
-  onMarkThreadRead: (threadId: string) => void;
-  onReplyThread: (
+  readonly artifactId: string;
+  readonly artifactTitle: string;
+  readonly apiBase: string;
+  readonly hubBase?: string;
+  readonly namespace?: string;
+  readonly revisionHrefTemplate?: string;
+  readonly hideRevisionFooter?: boolean;
+  readonly initialTab?: SheetInitialTab;
+  readonly initialThreadId?: string;
+  readonly hasPrevious: boolean;
+  readonly revision: number;
+  readonly feedback: FeedbackState;
+  readonly unreadThreadIds: ReadonlySet<string>;
+  readonly notifications: readonly NotificationItem[];
+  readonly focusMuted: boolean;
+  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
+  readonly onToggleFocusMuted: () => void;
+  readonly onMarkNotificationRead: (id: string) => void;
+  readonly onJumpNotification: (item: NotificationItem) => void;
+  readonly onClose: () => void;
+  readonly onSelectNote: (noteId: string) => void;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onDeleteNote?: (noteId: string) => void;
+  readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onMarkThreadRead: (threadId: string) => void;
+  readonly onReplyThread: (
     threadId: string,
     markdown: string,
     attachments: Attachment[],
   ) => void;
-  onUploadImage: (file: File) => Promise<Attachment | null>;
-  onPreviewAttachment: (att: Attachment) => void;
-  onRetryWake?: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
 const SCRIM_DISMISS_GUARD_MS = 250;
-const RESIZE_EDGES: readonly ResizeEdge[] = ["r", "l", "b", "br", "bl"];
+const PHONE_BREAKPOINT_PX = 640;
 
-function isFullscreenShortcut(
-  event: KeyboardEvent<HTMLDialogElement>,
-): boolean {
+function isPhoneViewport(): boolean {
   return (
-    (event.metaKey || event.ctrlKey) &&
-    event.shiftKey &&
-    event.key.toLowerCase() === "f"
+    typeof window !== "undefined" && window.innerWidth <= PHONE_BREAKPOINT_PX
   );
 }
 
-function isTypingTarget(target: EventTarget | null): boolean {
+function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   return (
     target.tagName === "INPUT" ||
@@ -114,629 +88,712 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-function scrollSelectedRowIntoView(dialog: HTMLDialogElement | null): void {
-  if (!dialog) return;
-  queueMicrotask(() => {
-    const selected = dialog.querySelector('[data-selected="true"]');
-    if (selected instanceof HTMLElement) {
-      selected.scrollIntoView({ block: "nearest" });
+function focusElementInsidePane(
+  paneEl: HTMLElement | null,
+  composerEl: HTMLTextAreaElement | null,
+  selected: WorkbenchItem | null,
+): void {
+  if (!paneEl) return;
+  if (selected?.kind === "thread") {
+    if (selected.options.length > 0) {
+      const firstPick = paneEl.querySelector(".cw-pick");
+      if (firstPick instanceof HTMLElement) {
+        firstPick.focus({ preventScroll: true });
+        return;
+      }
     }
-  });
-}
-
-function navigateSafe(href: string): void {
-  window.location.assign(isOriginRelativeHref(href) ? href : "/");
-}
-
-function SheetItemsSection(props: {
-  sheetProps: CommandSheetProps;
-  tab: CommandSheetTab;
-  needle: string;
-  visibleItems: readonly SheetAccordionItem[];
-  matchingArtifacts: readonly ArtifactIndexEntry[];
-  hubSearch: HubSearchState;
-  showHubInAll: boolean;
-  artifactsLoaded: boolean;
-  clampedIdx: number;
-  expandedKey: string | null;
-  replyHidden: boolean;
-  showRoutes: boolean;
-  onToggleExpand: (item: SheetAccordionItem, key: string) => void;
-  onToggleReplyHidden: () => void;
-}): ReactElement {
-  const { sheetProps, hubSearch } = props;
-  const latestReply = sheetProps.feedback.submissions
-    .toReversed()
-    .find((s) => s.reply)?.reply;
-  const hubHits = props.showHubInAll ? hubSearch.hits : [];
-  const hasAny =
-    props.visibleItems.length > 0 ||
-    props.matchingArtifacts.length > 0 ||
-    hubHits.length > 0;
-  const emptyText = resolveSheetEmptyText(
-    props.tab,
-    Boolean(props.needle || hubSearch.activeNamespace !== null),
-    sheetProps.notificationsLoaded,
-  );
-
-  return (
-    <>
-      {latestReply && props.tab === "all" && (
-        <LiveUpdateSummary
-          reply={latestReply}
-          feedback={sheetProps.feedback}
-          revision={sheetProps.revision}
-          loadedRevision={sheetProps.loadedRevision}
-          hidden={props.replyHidden}
-          onToggleHidden={props.onToggleReplyHidden}
-          onJumpNote={sheetProps.onSelectNote}
-        />
-      )}
-      {hasAny ? (
-        <>
-          <SheetAccordionRows
-            items={props.visibleItems}
-            sheetProps={sheetProps}
-            clampedIdx={props.clampedIdx}
-            expandedKey={props.expandedKey}
-            showRoutes={props.showRoutes}
-            onToggleExpand={props.onToggleExpand}
-          />
-          <SheetExtraResults
-            hubHits={hubHits}
-            matchingArtifacts={props.matchingArtifacts}
-            artifactsLoaded={props.artifactsLoaded}
-            artifactId={sheetProps.artifactId}
-            query={props.needle}
-            selectedIndex={props.clampedIdx}
-            indexOffset={props.visibleItems.length}
-            onTogglePin={hubSearch.togglePin}
-          />
-        </>
-      ) : (
-        <div className="cs-empty">{emptyText}</div>
-      )}
-    </>
-  );
-}
-
-function activatePageRow(
-  idx: number,
-  hubSearch: HubSearchState,
-  filteredArtifacts: readonly ArtifactIndexEntry[],
-): void {
-  if (hubSearch.available) {
-    const hit = hubSearch.hits[idx];
-    if (hit) navigateSafe(hit.document.href);
-    return;
-  }
-  const entry = filteredArtifacts[idx];
-  if (entry) window.location.assign(entry.url);
-}
-
-function buildSheetTabs(input: {
-  allItems: readonly SheetAccordionItem[];
-  updatesCount: number;
-  pagesCount: number;
-}): Array<{ id: CommandSheetTab; label: string; count: number }> {
-  const threadsCount = input.allItems.filter(
-    (item) => item.kind === "thread",
-  ).length;
-  const notesCount = input.allItems.filter(
-    (item) => item.kind === "note",
-  ).length;
-  return [
-    {
-      id: "all",
-      label: "All",
-      count: input.allItems.length + input.pagesCount,
-    },
-    { id: "updates", label: "Updates", count: input.updatesCount },
-    { id: "threads", label: "Threads", count: threadsCount },
-    { id: "notes", label: "Notes", count: notesCount },
-    { id: "pages", label: "Pages", count: input.pagesCount },
-  ];
-}
-
-function shouldShowNamespaceChips(
-  tab: CommandSheetTab,
-  hubSearch: HubSearchState,
-): boolean {
-  if (!hubSearch.available || (tab !== "all" && tab !== "pages")) {
-    return false;
-  }
-  return hubSearch.activeNamespace !== null || hubSearch.namespaces.length > 0;
-}
-
-function PagesOrHubBody(props: {
-  hubSearch: HubSearchState;
-  filteredArtifacts: readonly ArtifactIndexEntry[];
-  artifactsLoaded: boolean;
-  currentArtifactId: string;
-  query: string;
-  clampedIdx: number;
-}): ReactElement {
-  if (props.hubSearch.available) {
-    if (props.hubSearch.hits.length === 0) {
-      return <div className="cs-empty">No matching pages.</div>;
+    if (composerEl) {
+      composerEl.focus({ preventScroll: true });
+      return;
     }
-    return (
-      <HubSearchHitsList
-        hits={props.hubSearch.hits}
-        currentArtifactId={props.currentArtifactId}
-        selectedIndex={props.clampedIdx}
-        query={props.query}
-        onTogglePin={props.hubSearch.togglePin}
-      />
-    );
   }
-  return (
-    <ArtifactsTabList
-      filtered={props.filteredArtifacts}
-      loaded={props.artifactsLoaded}
-      currentArtifactId={props.currentArtifactId}
-      selectedIndex={props.clampedIdx}
-    />
-  );
+  const openBtn = paneEl.querySelector(".cw-open .btn");
+  if (openBtn instanceof HTMLElement) {
+    openBtn.focus({ preventScroll: true });
+    return;
+  }
+  paneEl.focus({ preventScroll: true });
 }
 
-interface SheetViewModel {
-  needle: string;
-  visibleItems: SheetAccordionItem[];
-  hereUpdates: NotificationItem[];
-  elsewhereUpdates: NotificationItem[];
-  threadBuckets: GroupedThreadBucket[];
-  orderedThreadItems: SheetAccordionItem[];
-  filteredArtifacts: ArtifactIndexEntry[];
-  allTabArtifacts: ArtifactIndexEntry[];
-  showHubInAll: boolean;
-  rowCount: number;
-  clampedIdx: number;
-  showNamespaceChips: boolean;
-  tabs: Array<{ id: CommandSheetTab; label: string; count: number }>;
-}
-
-function computeTabRowCount(
-  tab: CommandSheetTab,
-  counts: {
-    pages: number;
-    updates: number;
-    threads: number;
-    visible: number;
-    allExtra: number;
-  },
-): number {
-  if (tab === "pages") return counts.pages;
-  if (tab === "updates") return counts.updates;
-  if (tab === "threads") return counts.threads;
-  return counts.visible + counts.allExtra;
-}
-
-function deriveSheetViewModel(input: {
-  props: CommandSheetProps;
-  tab: CommandSheetTab;
-  query: string;
-  selectedIndex: number;
-  remoteArtifacts: readonly ArtifactIndexEntry[];
-  hubSearch: HubSearchState;
-}): SheetViewModel {
-  const { props, tab, query, selectedIndex, remoteArtifacts, hubSearch } =
-    input;
-  const allItems = collectSheetItems(props.feedback, props.unreadThreadIds);
-  const needle = query.trim().toLowerCase();
-  const filteredArtifacts = filterArtifactsList(
-    remoteArtifacts,
-    {
-      currentArtifactId: props.artifactId,
-      currentTitle: props.artifactTitle,
-      revision: props.revision,
-    },
-    query,
-  );
-  const visibleItems = filterItemsByTab(allItems, tab).filter((item) =>
-    matchesItemQuery(item, needle),
-  );
-  const hereUpdates = props.hereNotifications.filter((n) =>
-    matchesNotificationQuery(n, needle),
-  );
-  const elsewhereUpdates = props.elsewhereNotifications.filter((n) =>
-    matchesNotificationQuery(n, needle),
-  );
-  const threadBuckets =
-    tab === "threads" ? buildGroupedThreadBuckets(visibleItems, props) : [];
-  const orderedThreadItems = threadBuckets.flatMap((b) => b.items);
-  const showHubInAll = tab === "all" && hubSearch.available;
-  const allTabArtifacts =
-    tab === "all" && !hubSearch.available ? filteredArtifacts : [];
-  const pagesCount = hubSearch.available
-    ? hubSearch.hits.length
-    : filteredArtifacts.length;
-  const allExtra = showHubInAll
-    ? hubSearch.hits.length
-    : allTabArtifacts.length;
-  const updatesTabCount =
-    hereUpdates.length + elsewhereUpdates.length + visibleItems.length;
-  const rowCount = computeTabRowCount(tab, {
-    pages: pagesCount,
-    updates: updatesTabCount,
-    threads: orderedThreadItems.length,
-    visible: visibleItems.length,
-    allExtra,
-  });
-  const clampedIdx =
-    rowCount > 0 ? Math.min(Math.max(0, selectedIndex), rowCount - 1) : -1;
-  const totalUnreadThreads = allItems.filter(
-    (item) => item.kind === "thread" && item.unread,
-  ).length;
-  const totalUpdatesCount =
-    props.hereNotifications.length +
-    props.elsewhereNotifications.length +
-    totalUnreadThreads;
-
-  return {
-    needle,
-    visibleItems,
-    hereUpdates,
-    elsewhereUpdates,
-    threadBuckets,
-    orderedThreadItems,
-    filteredArtifacts,
-    allTabArtifacts,
-    showHubInAll,
-    rowCount,
-    clampedIdx,
-    showNamespaceChips: shouldShowNamespaceChips(tab, hubSearch),
-    tabs: buildSheetTabs({
-      allItems,
-      updatesCount: totalUpdatesCount,
-      pagesCount: hubSearch.available
-        ? hubSearch.hits.length
-        : Math.max(1, remoteArtifacts.length),
-    }),
-  };
-}
-
-function activateSheetItem(
-  item: SheetAccordionItem | undefined,
-  props: CommandSheetProps,
+function useKeyboardInsetVar(
+  dialogRef: RefObject<HTMLDialogElement | null>,
 ): void {
-  if (!item) return;
-  if (item.kind === "thread") props.onSelectThread(item.thread.id);
-  else props.onSelectNote(item.note.id);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const sync = (): void => {
+      const el = dialogRef.current;
+      if (!el) return;
+      const kb = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop),
+      );
+      el.style.setProperty("--kb", `${kb}px`);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return (): void => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [dialogRef]);
 }
 
-function activateUpdatesRow(
-  idx: number,
-  vm: SheetViewModel,
-  props: CommandSheetProps,
-): void {
-  const allNotifs = [...vm.hereUpdates, ...vm.elsewhereUpdates];
-  const notif = allNotifs[idx];
-  if (notif) {
-    props.onJumpNotification(notif);
-    return;
-  }
-  activateSheetItem(vm.visibleItems[idx - allNotifs.length], props);
-}
+function useDelayedSendController(
+  commitFn: (entry: DelayedSendEntry) => Promise<boolean>,
+): {
+  readonly queue: DelayedSendQueue;
+  readonly entries: readonly DelayedSendEntry[];
+  readonly activeToast: DelayedSendEntry | null;
+} {
+  const [snapshot, setSnapshot] = useState<{
+    entries: readonly DelayedSendEntry[];
+    activeToast: DelayedSendEntry | null;
+  }>({ entries: [], activeToast: null });
 
-function isPlainKey(event: KeyboardEvent<HTMLDialogElement>): boolean {
-  return !event.metaKey && !event.ctrlKey && !event.altKey;
-}
-
-function focusSearchOnKey(
-  event: KeyboardEvent<HTMLDialogElement>,
-  searchRef: { current: HTMLInputElement | null },
-): boolean {
-  if (!isPlainKey(event) || event.key.length !== 1) return false;
-  if (event.key === "/") event.preventDefault();
-  searchRef.current?.focus();
-  return true;
-}
-
-function handleDialogKeyDown(
-  event: KeyboardEvent<HTMLDialogElement>,
-  ctx: {
-    searchRef: { current: HTMLInputElement | null };
-    onToggleFullscreen: () => void;
-    onMoveSelection: (delta: number) => void;
-    onActivateSelected: () => void;
-  },
-): void {
-  if (isFullscreenShortcut(event)) {
-    event.preventDefault();
-    event.stopPropagation();
-    ctx.onToggleFullscreen();
-    return;
-  }
-  if (isTypingTarget(event.target) || focusSearchOnKey(event, ctx.searchRef)) {
-    return;
-  }
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    event.preventDefault();
-    ctx.onMoveSelection(event.key === "ArrowDown" ? 1 : -1);
-  } else if (event.key === "Enter") {
-    event.preventDefault();
-    ctx.onActivateSelected();
-  }
-}
-
-function activateSelectedRow(ctx: {
-  tab: CommandSheetTab;
-  vm: SheetViewModel;
-  hubSearch: HubSearchState;
-  props: CommandSheetProps;
-}): void {
-  const { tab, vm, hubSearch, props } = ctx;
-  if (vm.clampedIdx < 0) return;
-  if (tab === "pages") {
-    activatePageRow(vm.clampedIdx, hubSearch, vm.filteredArtifacts);
-    return;
-  }
-  if (tab === "updates") {
-    activateUpdatesRow(vm.clampedIdx, vm, props);
-    return;
-  }
-  if (tab === "threads") {
-    activateSheetItem(vm.orderedThreadItems[vm.clampedIdx], props);
-    return;
-  }
-  if (vm.clampedIdx >= vm.visibleItems.length) {
-    activatePageRow(
-      vm.clampedIdx - vm.visibleItems.length,
-      hubSearch,
-      vm.allTabArtifacts,
-    );
-    return;
-  }
-  activateSheetItem(vm.visibleItems[vm.clampedIdx], props);
-}
-
-function SheetBodyContent(props: {
-  sheetProps: CommandSheetProps;
-  tab: CommandSheetTab;
-  query: string;
-  vm: SheetViewModel;
-  hubSearch: HubSearchState;
-  artifactsLoaded: boolean;
-  expandedKey: string | null;
-  replyHidden: boolean;
-  onToggleReplyHidden: () => void;
-  onToggleExpand: (item: SheetAccordionItem, key: string) => void;
-}): ReactElement {
-  const { sheetProps, tab, vm, hubSearch } = props;
-  const showRoutes = shouldShowRouteBadges(sheetProps.feedback);
-  const hasFilter = Boolean(vm.needle || hubSearch.activeNamespace !== null);
-  if (tab === "pages") {
-    return (
-      <PagesOrHubBody
-        hubSearch={hubSearch}
-        filteredArtifacts={vm.filteredArtifacts}
-        artifactsLoaded={props.artifactsLoaded}
-        currentArtifactId={sheetProps.artifactId}
-        query={props.query}
-        clampedIdx={vm.clampedIdx}
-      />
-    );
-  }
-  if (tab === "updates") {
-    return (
-      <UpdatesTabBody
-        sheetProps={sheetProps}
-        here={vm.hereUpdates}
-        elsewhere={vm.elsewhereUpdates}
-        unreadThreads={vm.visibleItems}
-        clampedIdx={vm.clampedIdx}
-        expandedKey={props.expandedKey}
-        showRoutes={showRoutes}
-        hasFilter={hasFilter}
-        onToggleExpand={props.onToggleExpand}
-      />
-    );
-  }
-  if (tab === "threads") {
-    return (
-      <ThreadsTabBody
-        sheetProps={sheetProps}
-        buckets={vm.threadBuckets}
-        clampedIdx={vm.clampedIdx}
-        expandedKey={props.expandedKey}
-        showRoutes={showRoutes}
-        hasFilter={hasFilter}
-        onToggleExpand={props.onToggleExpand}
-      />
-    );
-  }
-  return (
-    <SheetItemsSection
-      sheetProps={sheetProps}
-      tab={tab}
-      needle={vm.needle}
-      visibleItems={vm.visibleItems}
-      matchingArtifacts={vm.allTabArtifacts}
-      hubSearch={hubSearch}
-      showHubInAll={vm.showHubInAll}
-      artifactsLoaded={props.artifactsLoaded}
-      clampedIdx={vm.clampedIdx}
-      expandedKey={props.expandedKey}
-      replyHidden={props.replyHidden}
-      showRoutes={showRoutes}
-      onToggleReplyHidden={props.onToggleReplyHidden}
-      onToggleExpand={props.onToggleExpand}
-    />
-  );
-}
-
-export function CommandSheet(props: CommandSheetProps): ReactElement {
-  const initialTab = props.initialTab ?? "all";
-  const [tab, setTab] = useState<CommandSheetTab>(initialTab);
-  const [query, setQuery] = useState("");
-  const [selectedIndex, setSelectedIndex] = useState(0);
-  const [expandedKey, setExpandedKey] = useState<string | null>(null);
-  const [replyHidden, setReplyHidden] = useState(false);
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const searchRef = useRef<HTMLInputElement | null>(null);
-  const resize = useSheetResize(dialogRef);
-
-  const shouldFocusSearch = initialTab !== "updates" && !isCoarsePointer();
-  const openedAtRef = useModalFocus(dialogRef, {
-    autoFocus: shouldFocusSearch,
-    restoreSelector:
-      initialTab === "updates" ? '[data-act="bell"]' : '[data-act="review"]',
+  const [queue] = useState<DelayedSendQueue>(() => {
+    const created = createDelayedSendQueue({
+      onCommit: async () => false,
+      onChange: () => {
+        setSnapshot({
+          entries: created.getEntries(),
+          activeToast: created.getActiveToast(),
+        });
+      },
+    });
+    return created;
   });
 
   useEffect(() => {
-    if (initialTab === "updates" && !isCoarsePointer()) {
-      dialogRef.current?.focus({ preventScroll: true });
-    }
-  }, [initialTab]);
+    queue.setCommitHandler(commitFn);
+  }, [queue, commitFn]);
 
-  const remote = useCommandSheetData(props.apiBase, props.revision);
-  const hubSearch = useHubSearch({
-    hubBase: props.hubBase ?? "",
-    query,
-    defaultNamespace: props.namespace,
-  });
-  const vm = deriveSheetViewModel({
-    props,
-    tab,
-    query,
-    selectedIndex,
-    remoteArtifacts: remote.artifacts,
-    hubSearch,
-  });
+  useEffect(() => {
+    const onPageHide = (): void => {
+      void queue.flushAll();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return (): void => {
+      window.removeEventListener("pagehide", onPageHide);
+      void queue.flushAll();
+    };
+  }, [queue]);
 
-  const moveSelection = (delta: number): void => {
-    setSelectedIndex((prev) =>
-      vm.rowCount > 0 ? (prev + delta + vm.rowCount) % vm.rowCount : 0,
+  return {
+    queue,
+    entries: snapshot.entries,
+    activeToast: snapshot.activeToast,
+  };
+}
+
+function navigateToHref(href: string): void {
+  window.location.assign(isOriginRelativeHref(href) ? href : "/");
+}
+
+function isUndoShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  return (
+    (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key.toLowerCase() === "z"
+  );
+}
+
+function isOpenShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  return (ev.metaKey || ev.ctrlKey) && ev.key === "Enter";
+}
+
+function pickOptionIndexForKey(ev: KeyboardEvent<HTMLDialogElement>): number {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || isPhoneViewport()) return -1;
+  if (!/^[1-9]$/.test(ev.key) || isEditableElement(ev.target)) return -1;
+  return Number(ev.key) - 1;
+}
+
+function handlePaneDigitPick(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    paneEl: HTMLElement | null;
+    selected: WorkbenchItem | null;
+    draft: string;
+    onPick: (option: ThreadOption) => void;
+  },
+): boolean {
+  const idx = pickOptionIndexForKey(ev);
+  if (
+    idx < 0 ||
+    ctx.draft.trim().length > 0 ||
+    ctx.selected?.kind !== "thread"
+  ) {
+    return false;
+  }
+  const target = ev.target instanceof Node ? ev.target : null;
+  if (!target || !ctx.paneEl?.contains(target)) return false;
+  const opt = ctx.selected.options[idx];
+  if (!opt) return false;
+  ev.preventDefault();
+  ctx.onPick(opt);
+  return true;
+}
+
+function handleDialogShortcuts(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    selected: WorkbenchItem | null;
+    hasActiveToast: boolean;
+    onUndo: () => void;
+    onOpenItem: (item: WorkbenchItem) => void;
+  },
+): boolean {
+  if (
+    isUndoShortcut(ev) &&
+    ctx.hasActiveToast &&
+    !isEditableElement(ev.target)
+  ) {
+    ev.preventDefault();
+    ctx.onUndo();
+    return true;
+  }
+  if (isOpenShortcut(ev) && ctx.selected && ctx.selected.kind !== "thread") {
+    ev.preventDefault();
+    ctx.onOpenItem(ctx.selected);
+    return true;
+  }
+  return false;
+}
+
+function handleWorkbenchDialogKeyDown(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    paneEl: HTMLElement | null;
+    selected: WorkbenchItem | null;
+    draft: string;
+    hasActiveToast: boolean;
+    onUndo: () => void;
+    onOpenItem: (item: WorkbenchItem) => void;
+    onPickOption: (option: ThreadOption) => void;
+    onMoveList: (delta: number) => void;
+  },
+): void {
+  if (ev.nativeEvent.isComposing) return;
+  if (handleDialogShortcuts(ev, ctx)) return;
+  if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
+  const isArrow = ev.key === "ArrowDown" || ev.key === "ArrowUp";
+  if (isArrow && !isEditableElement(ev.target)) {
+    ev.preventDefault();
+    ctx.onMoveList(ev.key === "ArrowDown" ? 1 : -1);
+  }
+}
+
+function resolveSelectedWorkbenchItem(options: {
+  visibleItems: readonly WorkbenchItem[];
+  selectedKey: string | null;
+  initialThreadId?: string;
+}): WorkbenchItem | null {
+  const { visibleItems, selectedKey, initialThreadId } = options;
+  if (selectedKey) {
+    const exact = visibleItems.find((item) => item.key === selectedKey);
+    if (exact) return exact;
+  }
+  if (initialThreadId) {
+    const byInitial = visibleItems.find(
+      (item) => item.kind === "thread" && item.threadId === initialThreadId,
     );
-    scrollSelectedRowIntoView(dialogRef.current);
-  };
+    if (byInitial) return byInitial;
+  }
+  return visibleItems[0] ?? null;
+}
 
-  const activateSelected = (): void => {
-    activateSelectedRow({ tab, vm, hubSearch, props });
-  };
+function formatPickToastLabel(optionLabel: string): string {
+  const short =
+    optionLabel.length > 28
+      ? `${optionLabel.slice(0, 27).trimEnd()}…`
+      : optionLabel;
+  return `Answered “${short}”`;
+}
 
-  const toggleExpand = (item: SheetAccordionItem, key: string): void => {
-    const opening = expandedKey !== key;
-    setExpandedKey(opening ? key : null);
-    if (opening && item.kind === "thread" && item.unread) {
-      props.onMarkThreadRead(item.thread.id);
+function addKeyToSet(prev: Set<string>, key: string): Set<string> {
+  if (prev.has(key)) return prev;
+  const next = new Set(prev);
+  next.add(key);
+  return next;
+}
+
+function openWorkbenchItemAction(
+  item: WorkbenchItem,
+  props: Pick<
+    CommandSheetProps,
+    "onSelectNote" | "onJumpNotification" | "onSelectThread"
+  >,
+  flushAll: () => Promise<void>,
+): void {
+  if (item.kind === "page") {
+    void flushAll();
+    navigateToHref(item.href);
+    return;
+  }
+  if (item.kind === "note") {
+    void flushAll();
+    props.onSelectNote(item.note.id);
+    return;
+  }
+  if (item.kind === "notification") {
+    void flushAll();
+    props.onJumpNotification(item.notification);
+    return;
+  }
+  if (item.canLocateOnPage) {
+    void flushAll();
+    props.onSelectThread(item.threadId);
+  } else if (item.sourceHref) {
+    void flushAll();
+    navigateToHref(item.sourceHref);
+  }
+}
+
+function includeInitialThread(options: {
+  visibleItems: readonly WorkbenchItem[];
+  allItems: readonly WorkbenchItem[];
+  effectiveView: WorkbenchView;
+  initialThreadId?: string;
+}): readonly WorkbenchItem[] {
+  const { visibleItems, allItems, effectiveView, initialThreadId } = options;
+  if (!initialThreadId || effectiveView !== "inbox") return visibleItems;
+  const initial = allItems.find(
+    (item) => item.kind === "thread" && item.threadId === initialThreadId,
+  );
+  if (!initial || visibleItems.some((item) => item.key === initial.key)) {
+    return visibleItems;
+  }
+  return [initial, ...visibleItems];
+}
+
+function isParsedQueryActive(parsed: {
+  searchText: string;
+  activeNamespace: string | null;
+  unknownNamespace: string | null;
+}): boolean {
+  return (
+    parsed.searchText.length > 0 ||
+    parsed.activeNamespace !== null ||
+    parsed.unknownNamespace !== null
+  );
+}
+
+function resolveInitialWorkbenchView(
+  initialTab: SheetInitialTab | undefined,
+  initialThreadId: string | undefined,
+): WorkbenchView {
+  return initialTab === "updates" || Boolean(initialThreadId)
+    ? "inbox"
+    : "everything";
+}
+
+function resolveInitialMobileView(
+  initialThreadId: string | undefined,
+): "list" | "detail" {
+  return initialThreadId ? "detail" : "list";
+}
+
+export function CommandSheet(props: CommandSheetProps): ReactElement {
+  const [view, setView] = useState<WorkbenchView>(() =>
+    resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
+  );
+  const [query, setQuery] = useState("");
+  const [caret, setCaret] = useState(0);
+  const [completionDismissed, setCompletionDismissed] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<"list" | "detail">(() =>
+    resolveInitialMobileView(props.initialThreadId),
+  );
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const paneRef = useRef<HTMLElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const openedAtRef = useModalFocus(dialogRef, {
+    autoFocus: !isCoarsePointer() && !props.initialThreadId,
+    restoreSelector:
+      props.initialTab === "updates"
+        ? '[data-act="bell"]'
+        : '[data-act="review"]',
+  });
+  useKeyboardInsetVar(dialogRef);
+
+  const data = useWorkbenchData({
+    artifactId: props.artifactId,
+    artifactTitle: props.artifactTitle,
+    apiBase: props.apiBase,
+    hubBase: props.hubBase ?? "",
+    namespace: props.namespace,
+    revision: props.revision,
+    feedback: props.feedback,
+    unreadThreadIds: props.unreadThreadIds,
+    notifications: props.notifications,
+    view,
+    rawQuery: query,
+    caret,
+    stickyInboxKeys: stickyKeys,
+  });
+
+  const visibleItems = useMemo(
+    () =>
+      includeInitialThread({
+        visibleItems: data.visibleItems,
+        allItems: data.allItems,
+        effectiveView: data.effectiveView,
+        initialThreadId: props.initialThreadId,
+      }),
+    [
+      data.visibleItems,
+      data.allItems,
+      data.effectiveView,
+      props.initialThreadId,
+    ],
+  );
+
+  const completion = useMemo(
+    () =>
+      detectNamespaceCompletion({
+        raw: query,
+        caret,
+        knownNamespaces: data.knownNamespaces,
+      }),
+    [query, caret, data.knownNamespaces],
+  );
+  const menuOpen = completion !== null && !completionDismissed;
+
+  const selected = resolveSelectedWorkbenchItem({
+    visibleItems,
+    selectedKey,
+    initialThreadId: props.initialThreadId,
+  });
+
+  const commitSend = useCallback(
+    async (entry: DelayedSendEntry): Promise<boolean> => {
+      const ok = await data.sendCrossTargetReply({
+        targetId: entry.targetId,
+        threadId: entry.threadId,
+        text: entry.text,
+        selectedOptionId: entry.selectedOptionId,
+      });
+      if (ok) {
+        if (entry.targetId === props.artifactId) {
+          props.onMarkThreadRead(entry.threadId);
+        }
+        return true;
+      }
+      if (entry.targetId === props.artifactId && !entry.selectedOptionId) {
+        props.onReplyThread(entry.threadId, entry.text, []);
+        props.onMarkThreadRead(entry.threadId);
+        return true;
+      }
+      return false;
+    },
+    [data, props],
+  );
+
+  const delayed = useDelayedSendController(commitSend);
+
+  const handleClose = useCallback((): void => {
+    void delayed.queue.flushAll();
+    props.onClose();
+  }, [delayed.queue, props]);
+
+  const handleOpenItem = useCallback(
+    (item: WorkbenchItem): void => {
+      openWorkbenchItemAction(item, props, () => delayed.queue.flushAll());
+    },
+    [delayed.queue, props],
+  );
+
+  const scheduleThreadSend = useCallback(
+    (
+      thread: WorkbenchThreadItem,
+      text: string,
+      selectedOption?: ThreadOption,
+    ): void => {
+      const prevDraft = drafts[thread.key] ?? "";
+      setStickyKeys((prev) => addKeyToSet(prev, thread.key));
+      if (!selectedOption) {
+        setDrafts((prev) => ({ ...prev, [thread.key]: "" }));
+      }
+      delayed.queue.schedule({
+        targetId: thread.targetId,
+        threadId: thread.threadId,
+        text,
+        selectedOptionId: selectedOption?.id,
+        previousDraft: selectedOption ? prevDraft : text,
+        toastLabel: selectedOption
+          ? formatPickToastLabel(selectedOption.label)
+          : "Sent reply",
+      });
+    },
+    [delayed.queue, drafts],
+  );
+
+  const handleUndo = useCallback(
+    (entryId?: string): void => {
+      const undone = delayed.queue.undo(entryId);
+      if (!undone) return;
+      const key = `thread:${undone.targetId}:${undone.threadId}`;
+      setSelectedKey(key);
+      if (!undone.selectedOptionId) {
+        setDrafts((prev) => ({ ...prev, [key]: undone.restoredDraft }));
+        queueMicrotask(() =>
+          composerRef.current?.focus({ preventScroll: true }),
+        );
+      }
+    },
+    [delayed.queue],
+  );
+
+  const moveList = useCallback(
+    (delta: number): void => {
+      if (visibleItems.length === 0) return;
+      const curIdx = selected
+        ? visibleItems.findIndex((item) => item.key === selected.key)
+        : -1;
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (curIdx + delta + visibleItems.length) % visibleItems.length;
+      const next = visibleItems[nextIdx];
+      if (next) {
+        setSelectedKey(next.key);
+        setOverflowMenuOpen(false);
+      }
+    },
+    [visibleItems, selected],
+  );
+
+  const handleEscape = useCallback((): boolean => {
+    if (menuOpen) {
+      setCompletionDismissed(true);
+      return true;
     }
-  };
+    if (viewMenuOpen) {
+      setViewMenuOpen(false);
+      return true;
+    }
+    if (overflowMenuOpen) {
+      setOverflowMenuOpen(false);
+      return true;
+    }
+    if (isPhoneViewport() && mobileView === "detail") {
+      setMobileView("list");
+      return true;
+    }
+    if (query.length > 0) {
+      setQuery("");
+      setCaret(0);
+      setCompletionDismissed(false);
+      searchRef.current?.focus({ preventScroll: true });
+      return true;
+    }
+    handleClose();
+    return true;
+  }, [
+    menuOpen,
+    viewMenuOpen,
+    overflowMenuOpen,
+    mobileView,
+    query,
+    handleClose,
+  ]);
+
+  useEffect(() => {
+    const ref = props.escapeHandlerRef;
+    if (!ref) return undefined;
+    ref.current = handleEscape;
+    return (): void => {
+      if (ref.current === handleEscape) ref.current = null;
+    };
+  }, [props.escapeHandlerRef, handleEscape]);
+
+  const currentDraft = selected ? (drafts[selected.key] ?? "") : "";
+  const pendingForSelected = useMemo(() => {
+    if (!selected || selected.kind !== "thread") return [];
+    return delayed.entries.filter(
+      (entry) =>
+        entry.targetId === selected.targetId &&
+        entry.threadId === selected.threadId,
+    );
+  }, [delayed.entries, selected]);
+
+  const isSearching = isParsedQueryActive(data.parsedQuery);
 
   return (
     <div
       className="sheet-scrim"
       role="presentation"
-      onClick={(e) => {
+      onClick={(ev) => {
         if (
-          e.target === e.currentTarget &&
+          ev.target === ev.currentTarget &&
           performance.now() - openedAtRef.current >= SCRIM_DISMISS_GUARD_MS
         ) {
-          props.onClose();
+          handleClose();
         }
       }}
     >
       <dialog
         ref={dialogRef}
         open
-        className="sheet"
-        data-fullscreen={resize.fullscreen ? "true" : undefined}
+        className="sheet cw"
+        data-view={mobileView}
         aria-modal="true"
-        aria-label="Search and notifications"
-        style={resize.style}
+        aria-label="Command workbench"
         tabIndex={-1}
-        onKeyDown={(event) =>
-          handleDialogKeyDown(event, {
-            searchRef,
-            onToggleFullscreen: resize.toggleFullscreen,
-            onMoveSelection: moveSelection,
-            onActivateSelected: activateSelected,
+        onKeyDown={(ev) =>
+          handleWorkbenchDialogKeyDown(ev, {
+            paneEl: paneRef.current,
+            selected,
+            draft: currentDraft,
+            hasActiveToast: delayed.activeToast !== null,
+            onUndo: () => handleUndo(),
+            onOpenItem: handleOpenItem,
+            onPickOption: (opt) => {
+              if (selected?.kind === "thread") {
+                scheduleThreadSend(selected, opt.label, opt);
+              }
+            },
+            onMoveList: moveList,
           })
         }
       >
-        {RESIZE_EDGES.map((edge) => (
-          <div
-            key={edge}
-            className={`cs-resize cs-resize-${edge}`}
-            onPointerDown={(ev) => resize.startResize(edge, ev)}
-          />
-        ))}
-        <SheetSearchBar
-          searchRef={searchRef}
+        <WorkbenchSearchBar
+          inputRef={searchRef}
           query={query}
-          onQueryChange={(next) => {
+          parsed={data.parsedQuery}
+          completion={completion}
+          menuOpen={menuOpen}
+          backLabel={isSearching ? "Results" : "Inbox"}
+          focusMuted={props.focusMuted}
+          onQueryChange={(next, nextCaret) => {
             setQuery(next);
-            setSelectedIndex(0);
+            setCaret(nextCaret);
+            setCompletionDismissed(false);
           }}
-          onKeyDown={(ev) =>
-            handleSheetSearchKey(ev, {
-              rowCount: vm.rowCount,
-              onCycleTab: (delta) => {
-                setTab((prev) => stepSheetTab(prev, delta));
-                setSelectedIndex(0);
-              },
-              onMoveSelection: moveSelection,
-              onActivateSelected: activateSelected,
-            })
+          onCaretChange={(nextCaret) => setCaret(nextCaret)}
+          onCompleteNamespace={(ns) => {
+            if (!completion) return;
+            const applied = applyNamespaceCompletion({
+              raw: query,
+              tokenStart: completion.tokenStart,
+              tokenEnd: completion.tokenEnd,
+              namespace: ns,
+            });
+            setQuery(applied.query);
+            setCaret(applied.caret);
+            setCompletionDismissed(true);
+            queueMicrotask(() => {
+              const el = searchRef.current;
+              if (!el) return;
+              el.focus({ preventScroll: true });
+              el.setSelectionRange(applied.caret, applied.caret);
+            });
+          }}
+          onDismissMenu={() => setCompletionDismissed(true)}
+          onMoveList={moveList}
+          onEnterPane={() =>
+            focusElementInsidePane(
+              paneRef.current,
+              composerRef.current,
+              selected,
+            )
           }
-          onToggleFullscreen={resize.toggleFullscreen}
-          onClose={props.onClose}
+          onActivateSelected={() => {
+            if (!selected) return;
+            if (selected.kind === "thread") {
+              if (isPhoneViewport()) setMobileView("detail");
+              focusElementInsidePane(
+                paneRef.current,
+                composerRef.current,
+                selected,
+              );
+              return;
+            }
+            handleOpenItem(selected);
+          }}
+          onToggleFocusMuted={props.onToggleFocusMuted}
+          onBack={() => setMobileView("list")}
+          onClose={handleClose}
         />
 
-        <div className="cs-tabs" role="tablist" aria-label="Filter items">
-          {vm.tabs.map((entry) => (
-            <button
-              key={entry.id}
-              type="button"
-              role="tab"
-              className={tab === entry.id ? "cs-tab active" : "cs-tab"}
-              aria-selected={tab === entry.id}
-              onClick={() => {
-                setTab(entry.id);
-                setSelectedIndex(0);
-              }}
-            >
-              <span>{entry.label}</span>
-              <span className="cs-tab-cnt">{entry.count}</span>
-            </button>
-          ))}
-        </div>
+        <WorkbenchList
+          items={visibleItems}
+          selectedKey={selected?.key ?? null}
+          view={view}
+          effectiveView={data.effectiveView}
+          isSearching={isSearching}
+          unknownNamespace={data.parsedQuery.unknownNamespace}
+          inboxCount={data.inboxCount}
+          viewMenuOpen={viewMenuOpen}
+          onToggleViewMenu={() => setViewMenuOpen((prev) => !prev)}
+          onCloseViewMenu={() => setViewMenuOpen(false)}
+          onChangeView={(next) => {
+            setView(next);
+            setViewMenuOpen(false);
+          }}
+          onSelectItem={(item, fromPointer) => {
+            setSelectedKey(item.key);
+            setOverflowMenuOpen(false);
+            if (fromPointer && isPhoneViewport()) setMobileView("detail");
+            if (item.kind === "thread" && item.isLocal && item.unread) {
+              props.onMarkThreadRead(item.threadId);
+            }
+          }}
+        />
 
-        {vm.showNamespaceChips && (
-          <NamespaceFilterBar
-            namespaces={hubSearch.namespaces}
-            activeNamespace={hubSearch.activeNamespace}
-            onSelect={(ns) => {
-              hubSearch.setActiveNamespace(ns);
-              setSelectedIndex(0);
-            }}
-          />
-        )}
-
-        <div className="cs-body">
-          <SheetBodyContent
-            sheetProps={props}
-            tab={tab}
-            query={query}
-            vm={vm}
-            hubSearch={hubSearch}
-            artifactsLoaded={remote.artifactsLoaded}
-            expandedKey={expandedKey}
-            replyHidden={replyHidden}
-            onToggleReplyHidden={() => setReplyHidden((prev) => !prev)}
-            onToggleExpand={toggleExpand}
-          />
-        </div>
-
-        <SnapshotsFooter
+        <WorkbenchPane
+          paneRef={paneRef}
+          composerRef={composerRef}
+          item={selected}
+          scopedNamespace={data.parsedQuery.activeNamespace}
+          searchText={data.parsedQuery.searchText}
+          draft={currentDraft}
+          pendingForItem={pendingForSelected}
+          activeToast={delayed.activeToast}
+          overflowMenuOpen={overflowMenuOpen}
           artifactId={props.artifactId}
-          artifactTitle={props.artifactTitle}
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           revisionHrefTemplate={props.revisionHrefTemplate}
           hideRevisionFooter={props.hideRevisionFooter}
-          snapshots={remote.snapshots}
+          snapshots={data.snapshots}
+          onToggleOverflow={() => setOverflowMenuOpen((prev) => !prev)}
+          onCloseOverflow={() => setOverflowMenuOpen(false)}
+          onDraftChange={(text) => {
+            if (!selected) return;
+            setDrafts((prev) => ({ ...prev, [selected.key]: text }));
+          }}
+          onSubmitReply={() => {
+            if (selected?.kind !== "thread") return;
+            const trimmed = currentDraft.trim();
+            if (!trimmed) return;
+            scheduleThreadSend(selected, trimmed);
+          }}
+          onPickOption={(opt) => {
+            if (selected?.kind === "thread") {
+              scheduleThreadSend(selected, opt.label, opt);
+            }
+          }}
+          onUndoSend={handleUndo}
+          onRetrySend={(id) => {
+            void delayed.queue.retry(id);
+          }}
+          onOpenItem={handleOpenItem}
+          onLocateLocal={(kind, id) => {
+            void delayed.queue.flushAll();
+            if (kind === "note") props.onSelectNote(id);
+            else props.onSelectThread(id);
+          }}
+          onResolveThread={props.onResolveThread}
+          onDeleteNote={props.onDeleteNote}
+          onMarkNotificationRead={props.onMarkNotificationRead}
+          onTogglePin={data.togglePin}
         />
       </dialog>
     </div>

@@ -1,6 +1,6 @@
 /**
- * Hub search hook for CommandSheet: queries `${hubBase}/api/search`, preserves
- * discovered namespaces across filtered queries, and supports Pin curation.
+ * Hub search hook for the Split Command Workbench: queries `${hubBase}/api/search`,
+ * preserves discovered namespaces across filtered queries, and supports Pin curation.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
@@ -10,8 +10,6 @@ export interface HubSearchState {
   readonly available: boolean;
   readonly hits: readonly SearchHit[];
   readonly namespaces: readonly string[];
-  readonly activeNamespace: string | null;
-  readonly setActiveNamespace: (ns: string | null) => void;
   readonly togglePin: (hit: SearchHit) => void;
 }
 
@@ -57,51 +55,54 @@ async function postPinCuration(
 export function useHubSearch(options: {
   hubBase: string;
   query: string;
+  namespace?: string | null;
   defaultNamespace?: string;
+  disabled?: boolean;
 }): HubSearchState {
-  const { hubBase, query, defaultNamespace } = options;
+  const {
+    hubBase,
+    query,
+    namespace = null,
+    defaultNamespace,
+    disabled = false,
+  } = options;
   const [available, setAvailable] = useState(false);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [knownNamespaces, setKnownNamespaces] = useState<string[]>(() =>
     defaultNamespace ? [defaultNamespace] : [],
   );
-  const [activeNamespace, setActiveNamespace] = useState<string | null>(null);
-  const queryRef = useRef({ hubBase, query, activeNamespace });
+  const queryRef = useRef({ hubBase, query, namespace });
 
   useEffect(() => {
-    queryRef.current = { hubBase, query, activeNamespace };
-  }, [hubBase, query, activeNamespace]);
+    queryRef.current = { hubBase, query, namespace };
+  }, [hubBase, query, namespace]);
 
-  const applyHits = useCallback(
-    (next: SearchHit[], ns: string | null): void => {
-      setAvailable(true);
-      setHits(next);
-      setKnownNamespaces((prev) =>
-        collectNamespaces({
-          hits: next,
-          activeNamespace: ns,
-          knownNamespaces: prev,
-        }),
-      );
-    },
-    [],
-  );
+  const applyHits = useCallback((next: SearchHit[]): void => {
+    setAvailable(true);
+    setHits(next);
+    setKnownNamespaces((prev) =>
+      collectNamespaces({
+        hits: next,
+        activeNamespace: null,
+        knownNamespaces: prev,
+      }),
+    );
+  }, []);
 
   const reloadNow = useCallback((): void => {
     const cur = queryRef.current;
-    void fetchHubSearch(cur.hubBase, cur.query, cur.activeNamespace).then(
-      (next) => {
-        if (next) applyHits(next, cur.activeNamespace);
-      },
-    );
+    void fetchHubSearch(cur.hubBase, cur.query, cur.namespace).then((next) => {
+      if (next) applyHits(next);
+    });
   }, [applyHits]);
 
   useEffect(() => {
+    if (disabled) return undefined;
     let active = true;
     const runSearch = (): void => {
-      void fetchHubSearch(hubBase, query, activeNamespace).then((next) => {
+      void fetchHubSearch(hubBase, query, namespace).then((next) => {
         if (!active || !next) return;
-        applyHits(next, activeNamespace);
+        applyHits(next);
       });
     };
     const timer = window.setTimeout(
@@ -112,7 +113,7 @@ export function useHubSearch(options: {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [hubBase, query, activeNamespace, applyHits]);
+  }, [hubBase, query, namespace, disabled, applyHits]);
 
   const togglePin = useCallback(
     (hit: SearchHit): void => {
@@ -134,16 +135,14 @@ export function useHubSearch(options: {
 
   const namespaces = collectNamespaces({
     hits,
-    activeNamespace,
+    activeNamespace: null,
     knownNamespaces,
   });
 
   return {
     available,
-    hits,
+    hits: disabled ? [] : hits,
     namespaces,
-    activeNamespace,
-    setActiveNamespace,
     togglePin,
   };
 }
