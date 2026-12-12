@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
+  AskUserToolShape,
   AttachUrlToolShape,
   CreateArtifactToolShape,
   ListArtifactsToolShape,
@@ -30,6 +31,7 @@ export const PAIR_MCP_INSTRUCTIONS = [
   "Use pair MCP tools to create and iterate on interactive browser artifacts and live local app previews.",
   'For TSX artifacts, import built-in UI components from "@/ui" (for example: Page, Callout, Decision, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX.',
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
+  "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
   "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact, and close batches with reply_feedback.",
   "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits). Pass runId to track parallel workers.",
 ].join(" ");
@@ -56,6 +58,7 @@ export interface CreatePairMcpServerOptions {
   readonly skillsDir?: string;
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
+  readonly openBrowserUrl?: (url: string) => void;
 }
 
 function defaultSkillsDir(): string {
@@ -204,6 +207,17 @@ function registerFeedbackAndThreadTools(
   );
 
   server.registerTool(
+    "ask_user",
+    {
+      title: "Ask User",
+      description:
+        "Open an agent-started question thread with optional quick-pick options, external context, or a targetId. Wakes this agent on each reviewer reply and continues via read_thread and reply_thread.",
+      inputSchema: AskUserToolShape,
+    },
+    (args) => runJsonTool(() => handlers.ask_user(args)),
+  );
+
+  server.registerTool(
     "set_status",
     {
       title: "Set Live Status",
@@ -334,6 +348,7 @@ export function createPairMcpServer(
     phoneBaseUrl: options.phoneBaseUrl,
     upstreamTimeoutMs: options.upstreamTimeoutMs,
     env: options.env,
+    openBrowserUrl: options.openBrowserUrl,
   });
 
   registerArtifactTools(server, handlers);

@@ -32,6 +32,7 @@ import type {
 import type { z } from "zod";
 import {
   assertSafeId,
+  isSafeId,
   listDirNames,
   readJsonIfExists,
   readTextIfExists,
@@ -71,6 +72,7 @@ import type {
 } from "./storage-schemas.ts";
 
 import { extractIndexableText } from "./text-extract.ts";
+import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
 
 export { extractIndexableText } from "./text-extract.ts";
 export {
@@ -147,6 +149,39 @@ function buildLeaseFromHeartbeat(
     ...(input.host === undefined ? {} : { host: input.host }),
     startedAt,
     expiresAt,
+  });
+}
+
+function buildThreadMessage(
+  input: Pick<
+    z.output<typeof AddThreadMessageInputSchema>,
+    | "id"
+    | "author"
+    | "text"
+    | "html"
+    | "tsx"
+    | "ack"
+    | "agreed"
+    | "selectedOptionId"
+    | "attachments"
+  >,
+  timestamp: string,
+): ThreadMessage {
+  return ThreadMessageSchema.parse({
+    id: input.id ?? generateId("msg"),
+    author: input.author,
+    ...(input.text === undefined ? {} : { text: input.text }),
+    ...(input.html === undefined ? {} : { html: input.html }),
+    ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
+    ...(input.ack === undefined ? {} : { ack: input.ack }),
+    ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
+    ...(input.selectedOptionId === undefined
+      ? {}
+      : { selectedOptionId: input.selectedOptionId }),
+    ...(input.attachments === undefined
+      ? {}
+      : { attachments: input.attachments }),
+    createdAt: timestamp,
   });
 }
 
@@ -597,6 +632,17 @@ export class PairStore {
     return threads.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
+  listAllThreads(): Thread[] {
+    const targetsRoot = path.join(this.stateDir, "targets");
+    const targetIds = listDirNames(targetsRoot);
+    const threads: Thread[] = [];
+    for (const targetId of targetIds) {
+      if (!isSafeId(targetId)) continue;
+      threads.push(...this.listThreads(targetId));
+    }
+    return threads.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
   getThread(targetId: string, threadId: string): Thread | null {
     const raw = readJsonIfExists(this.threadPath(targetId, threadId));
     if (raw === null) return null;
@@ -608,19 +654,7 @@ export class PairStore {
     const input = CreateThreadInputSchema.parse(rawInput);
     const id = assertSafeId(input.id ?? generateId("thr"), "threadId");
     const timestamp = nowIso();
-    const firstMsg = ThreadMessageSchema.parse({
-      id: generateId("msg"),
-      author: input.author,
-      ...(input.text === undefined ? {} : { text: input.text }),
-      ...(input.html === undefined ? {} : { html: input.html }),
-      ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
-      ...(input.ack === undefined ? {} : { ack: input.ack }),
-      ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
-      ...(input.attachments === undefined
-        ? {}
-        : { attachments: input.attachments }),
-      createdAt: timestamp,
-    });
+    const firstMsg = buildThreadMessage({ ...input, id: undefined }, timestamp);
     const initialState: ThreadState =
       input.author === "reviewer" ? "waiting" : "unread";
     const thread = ThreadSchema.parse({
@@ -629,6 +663,9 @@ export class PairStore {
       ...(input.pageId ? { pageId: input.pageId } : {}),
       revision: input.revision,
       anchor: input.anchor,
+      ...(input.title === undefined ? {} : { title: input.title }),
+      ...(input.options === undefined ? {} : { options: input.options }),
+      ...(input.lease === undefined ? {} : { lease: input.lease }),
       state: initialState,
       messages: [firstMsg],
       createdAt: timestamp,
@@ -647,19 +684,7 @@ export class PairStore {
     if (!existing) return null;
     const input = AddThreadMessageInputSchema.parse(rawInput);
     const timestamp = nowIso();
-    const message = ThreadMessageSchema.parse({
-      id: input.id ?? generateId("msg"),
-      author: input.author,
-      ...(input.text === undefined ? {} : { text: input.text }),
-      ...(input.html === undefined ? {} : { html: input.html }),
-      ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
-      ...(input.ack === undefined ? {} : { ack: input.ack }),
-      ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
-      ...(input.attachments === undefined
-        ? {}
-        : { attachments: input.attachments }),
-      createdAt: timestamp,
-    });
+    const message = buildThreadMessage(input, timestamp);
     const updated = ThreadSchema.parse({
       ...existing,
       state: deriveNextThreadState(input),
@@ -950,6 +975,11 @@ export class PairStore {
     }
     for (const collection of this.listCollections()) {
       docs.push(this.buildCollectionSearchDocument(collection, options?.nowMs));
+    }
+    for (const thread of this.listAllThreads()) {
+      if (shouldIndexThread(thread)) {
+        docs.push(buildThreadSearchDocument(this, thread));
+      }
     }
     return docs;
   }

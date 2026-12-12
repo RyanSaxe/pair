@@ -103,6 +103,8 @@ export {
   formatPageThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,
+  renderInboxPageForTarget,
+  renderInboxRootHtml,
 } from "./html.ts";
 export type { RenderArtifactHtmlOptions } from "./html.ts";
 
@@ -152,6 +154,20 @@ export type {
   TargetStatusUpdateInput,
   TargetStatusUpdateResult,
 } from "./overlay-store.ts";
+
+export {
+  buildThreadSearchDocument,
+  enrichThread,
+  listEnrichedThreads,
+  resolveThreadMeta,
+  shouldIndexThread,
+  toSafeNamespace,
+} from "./thread-meta.ts";
+export type {
+  EnrichedThread,
+  ResolvedThreadMeta,
+  ThreadLookupStore,
+} from "./thread-meta.ts";
 
 export { createPairServer } from "./server.ts";
 export type { PairServerHandle, PairServerOptions } from "./server.ts";

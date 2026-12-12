@@ -3,12 +3,15 @@ import path from "node:path";
 import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Artifact, FeedbackBatch } from "@ryansaxe/pair-protocol";
 import {
+  buildThreadSearchDocument,
   checkUpstreamReachable,
   isLoopbackUrl,
+  shouldIndexThread,
   updateTargetStatus,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
+import { buildAskUserHandler } from "./ask-user.ts";
 import {
   assertUpdatedRevisionAfterBatch,
   buildArtifactUrls,
@@ -46,6 +49,9 @@ import type {
 } from "./tool-schemas.ts";
 
 export {
+  AskUserContextSchema,
+  AskUserToolInputSchema,
+  AskUserToolShape,
   AttachUrlToolInputSchema,
   AttachUrlToolShape,
   CreateArtifactToolInputSchema,
@@ -72,6 +78,8 @@ export {
   UpdateArtifactToolShape,
 } from "./tool-schemas.ts";
 export type {
+  AskUserResult,
+  AskUserToolInput,
   AttachUrlResult,
   AttachUrlToolInput,
   CreateArtifactResult,
@@ -519,6 +527,9 @@ function buildReplyThreadHandler(
       targetId: input.targetId,
       thread: updated,
     });
+    if (shouldIndexThread(updated)) {
+      hub.indexDb.upsertDocument(buildThreadSearchDocument(hub.store, updated));
+    }
     if (input.text || input.html || input.tsx) {
       updateTargetStatus(hub, input.targetId, {
         text: "Replied to thread",
@@ -531,7 +542,7 @@ function buildReplyThreadHandler(
         targetId: input.targetId,
         title: "Agent replied",
         summary: input.text ?? "Agent responded on thread",
-        fragment: updated.id,
+        thread: updated,
       });
     } else if (input.ack) {
       updateTargetStatus(hub, input.targetId, {
@@ -711,6 +722,7 @@ export function createToolHandlers(
     reply_feedback: buildReplyFeedbackHandler(options, leases),
     read_thread: buildReadThreadHandler(options, leases),
     reply_thread: buildReplyThreadHandler(options, leases),
+    ask_user: buildAskUserHandler(options, leases),
     list_artifacts: buildListArtifactsHandler(options),
     list_collections: buildListCollectionsHandler(options),
     search_all: buildSearchAllHandler(options),

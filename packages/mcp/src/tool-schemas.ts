@@ -1,6 +1,7 @@
 import {
   AgentLeaseSchema,
   NamespaceSchema,
+  ThreadOptionSchema,
   ThreadStateSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
@@ -132,6 +133,28 @@ export const SearchAllToolShape = {
 export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
 export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
 
+export const AskUserContextSchema = z.object({
+  source: z.string().min(1),
+  label: z.string().min(1),
+  branch: z.string().min(1).optional(),
+  cwd: z.string().min(1).optional(),
+  href: z.string().min(1).optional(),
+});
+
+export const AskUserToolShape = {
+  question: z.string().trim().min(1),
+  title: z.string().trim().min(1).optional(),
+  targetId: z.string().min(1).optional(),
+  context: AskUserContextSchema.optional(),
+  namespace: NamespaceSchema.optional(),
+  options: z.array(ThreadOptionSchema).optional(),
+  html: z.string().optional(),
+  tsx: z.string().optional(),
+  openBrowser: z.boolean().default(true),
+};
+export const AskUserToolInputSchema = z.object(AskUserToolShape);
+export type AskUserToolInput = z.input<typeof AskUserToolInputSchema>;
+
 export const SetStatusToolShape = {
   targetId: z.string().min(1),
   text: z.string().nullable().optional(),
@@ -149,6 +172,7 @@ export interface CreateToolHandlersOptions {
   readonly phoneBaseUrl?: string;
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
+  readonly openBrowserUrl?: (url: string) => void;
 }
 
 export interface CreateArtifactResult {
@@ -310,6 +334,14 @@ export interface SearchAllResult {
   readonly hits: readonly SearchHit[];
 }
 
+export interface AskUserResult {
+  readonly threadId: string;
+  readonly targetId: string;
+  readonly url: string;
+  readonly phoneUrl?: string;
+  readonly openedBrowser: boolean;
+}
+
 export interface SetStatusResult {
   readonly ok: true;
   readonly targetId: string;
@@ -342,6 +374,7 @@ export interface PairToolHandlers {
   readonly reply_thread: (
     rawInput: ReplyThreadToolInput,
   ) => Promise<ReplyThreadResult>;
+  readonly ask_user: (rawInput: AskUserToolInput) => Promise<AskUserResult>;
   readonly list_artifacts: (
     rawInput?: ListArtifactsToolInput,
   ) => Promise<ListArtifactsResult>;

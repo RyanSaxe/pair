@@ -6,6 +6,7 @@ import {
   CollectionPageSchema,
   FeedbackItemSchema,
   NamespaceSchema,
+  ThreadOptionSchema,
   ThreadStateSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
@@ -90,12 +91,16 @@ export const CreateThreadInputSchema = z.object({
   pageId: z.string().min(1).optional(),
   revision: z.number().int().positive().default(1),
   anchor: AnchorSchema,
+  title: z.string().min(1).optional(),
+  options: z.array(ThreadOptionSchema).optional(),
+  lease: AgentLeaseSchema.optional(),
   author: z.enum(["reviewer", "agent"]).default("reviewer"),
   text: z.string().optional(),
   html: z.string().optional(),
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
   agreed: z.boolean().optional(),
+  selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
 });
 export type CreateThreadInput = z.input<typeof CreateThreadInputSchema>;
@@ -108,6 +113,7 @@ export const AddThreadMessageInputSchema = z.object({
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
   agreed: z.boolean().optional(),
+  selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   state: ThreadStateSchema.optional(),
 });

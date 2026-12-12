@@ -84,7 +84,7 @@ export class SseBroker {
   }
 
   clientCount(): number {
-    return this.clients.size;
+    return this.clients.size + this.rawClients.size;
   }
 
   close(): void {

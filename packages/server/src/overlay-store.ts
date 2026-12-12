@@ -342,6 +342,7 @@ export function protocolMessageToOverlay(
     markdown: msg.text ?? "",
     ...(msg.html ? { html: msg.html } : {}),
     ...(msg.tsx ? { tsx: msg.tsx } : {}),
+    ...(msg.selectedOptionId ? { selectedOptionId: msg.selectedOptionId } : {}),
     attachments: (msg.attachments ?? []).map((att) =>
       protocolAttachmentToOverlay(att, assetMeta[att.id]),
     ),
@@ -404,6 +405,8 @@ export function protocolThreadToOverlay(
   const result: OverlayThread = {
     id: thread.id,
     anchor,
+    ...(thread.title ? { title: thread.title } : {}),
+    ...(thread.options ? { options: thread.options } : {}),
     messages: thread.messages.map((m) =>
       protocolMessageToOverlay(m, sidecar.assetMeta),
     ),

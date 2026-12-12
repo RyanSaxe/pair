@@ -109,12 +109,19 @@ export type ConnectionState =
   | "reconnecting"
   | "offline";
 
+export interface ThreadOption {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface ThreadMessage {
   id: string;
   author: "reviewer" | "agent";
   markdown: string;
   html?: string;
   tsx?: string;
+  selectedOptionId?: string;
   attachments: Attachment[];
   sources?: SourceRef[];
   steps?: StepRef[];
@@ -126,6 +133,8 @@ export interface Thread {
   id: string;
   seq?: number;
   anchor: Anchor;
+  title?: string;
+  options?: ThreadOption[];
   messages: ThreadMessage[];
   includeInReview: boolean;
   resolved: boolean;

@@ -43,7 +43,7 @@ export const AnchorRectSchema = z.object({
 });
 
 export const AnchorSchema = z.object({
-  type: z.enum(["text", "element", "region", "page"]),
+  type: z.enum(["text", "element", "region", "page", "external"]),
   quote: z.string().optional(),
   prefix: z.string().optional(),
   suffix: z.string().optional(),
@@ -51,8 +51,20 @@ export const AnchorSchema = z.object({
   rect: AnchorRectSchema.optional(),
   route: z.string().optional(),
   pageId: z.string().optional(),
+  source: z.string().optional(),
+  label: z.string().optional(),
+  branch: z.string().optional(),
+  cwd: z.string().optional(),
+  href: z.string().optional(),
 });
 export type Anchor = z.infer<typeof AnchorSchema>;
+
+export const ThreadOptionSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  description: z.string().optional(),
+});
+export type ThreadOption = z.infer<typeof ThreadOptionSchema>;
 
 export const AttachmentSchema = z.object({
   id: z.string().min(1),
@@ -81,6 +93,7 @@ export const ThreadMessageSchema = z.object({
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
   agreed: z.boolean().optional(),
+  selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
   createdAt: z.string().datetime(),
 });
@@ -92,6 +105,9 @@ export const ThreadSchema = z.object({
   pageId: z.string().optional(),
   revision: z.number().int().positive(),
   anchor: AnchorSchema,
+  title: z.string().optional(),
+  options: z.array(ThreadOptionSchema).optional(),
+  lease: AgentLeaseSchema.optional(),
   state: ThreadStateSchema,
   messages: z.array(ThreadMessageSchema).min(1),
   createdAt: z.string().datetime(),

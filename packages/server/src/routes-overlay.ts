@@ -9,18 +9,16 @@ import type {
   Attachment as OverlayAttachment,
   DeliveryReceipt,
   Note as OverlayNote,
-  ServerEvent,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { sendOverlaySse } from "./overlay-sse.ts";
 import {
   InputDescriptorSchema,
-  LiveRunSchema,
   OverlayAnchorSchema,
   OverlayAttachmentSchema,
   PinOffsetSchema,
-  StatusLineSchema,
   applyPinOffsetToAnchor,
   buildArtifactIndexEntries,
   buildArtifactSnapshot,
@@ -28,7 +26,6 @@ import {
   buildSnapshotSummaries,
   overlayAnchorToProtocol,
   protocolAttachmentToOverlay,
-  protocolMessageToOverlay,
   readOverlaySidecar,
   updateTargetStatus,
   writeOverlaySidecar,
@@ -37,7 +34,11 @@ import type { AssetMeta } from "./overlay-store.ts";
 import { serveReplyView } from "./routes-assets.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
-import type { SseEventName } from "./sse.ts";
+import { enrichThread, listEnrichedThreads } from "./thread-meta.ts";
+import {
+  handleReviewerThreadReplyEffects,
+  resolveReplyText,
+} from "./thread-wake.ts";
 import { handleBinaryUpload, sanitizeFilename } from "./uploads.ts";
 
 const CreateNoteBodySchema = z.object({
@@ -65,6 +66,7 @@ const CreateOverlayThreadBodySchema = z.object({
 const AddOverlayThreadMessageBodySchema = z.object({
   markdown: z.string().default(""),
   text: z.string().optional(),
+  selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
 });
 
@@ -107,6 +109,8 @@ function parseOverlayTargetPath(
 ): { targetId: string; subPath: string } | null {
   if (
     pathname === "/__pair/api/artifacts" ||
+    pathname === "/__pair/api/threads" ||
+    pathname.startsWith("/__pair/api/threads/") ||
     pathname === "/__pair/api/highlight-batch"
   ) {
     return null;
@@ -149,184 +153,6 @@ function toProtocolAttachments(
     }
   }
   return out;
-}
-
-function sendOverlaySse(ctx: ServerRouteContext, targetId: string): void {
-  const { req, res } = ctx;
-  res.writeHead(200, {
-    "Content-Type": "text/event-stream; charset=utf-8",
-    "Cache-Control": "no-cache, no-transform",
-    Connection: "keep-alive",
-    "X-Accel-Buffering": "no",
-  });
-  ctx.sse.trackRawClient(req, res);
-  const writeEvent = (event: ServerEvent): void => {
-    if (res.writableEnded || res.destroyed) return;
-    res.write(`data: ${JSON.stringify(event)}\n\n`);
-  };
-  writeEvent({
-    type: "snapshot",
-    snapshot: buildArtifactSnapshot(ctx.store, targetId),
-  });
-  const unsubscribe = ctx.sse.subscribe((eventName, payload) => {
-    forwardHubEventToOverlay({
-      ctx,
-      targetId,
-      eventName,
-      payload,
-      writeEvent,
-    });
-  });
-  const cleanup = (): void => {
-    unsubscribe();
-  };
-  req.once("close", cleanup);
-  res.once("close", cleanup);
-  res.once("error", cleanup);
-}
-
-function extractRecordField(value: unknown, key: string): unknown {
-  if (typeof value !== "object" || value === null) return undefined;
-  return Reflect.get(value, key);
-}
-
-function forwardThreadUpdatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
-}): void {
-  const { ctx, targetId, payload, writeEvent } = options;
-  writeEvent({
-    type: "feedback",
-    feedback: buildFeedbackState(ctx.store, targetId),
-  });
-  const thread = extractRecordField(payload, "thread");
-  const threadId = extractRecordField(thread, "id");
-  if (typeof threadId !== "string") return;
-  const latest = ctx.store.getThread(targetId, threadId)?.messages.at(-1);
-  if (latest?.author !== "agent") return;
-  if (!latest.text && !latest.html && !latest.tsx) return;
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  writeEvent({
-    type: "thread_reply",
-    threadId,
-    message: protocolMessageToOverlay(latest, sidecar.assetMeta),
-  });
-}
-
-function forwardFeedbackCreatedEvent(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
-}): void {
-  const { ctx, targetId, payload, writeEvent } = options;
-  const feedback = buildFeedbackState(ctx.store, targetId);
-  writeEvent({ type: "feedback", feedback });
-  const batch = extractRecordField(payload, "feedback");
-  const batchId = extractRecordField(batch, "id");
-  if (typeof batchId !== "string") return;
-  const sub = feedback.submissions.find((s) => s.id === batchId);
-  if (sub?.reply) {
-    writeEvent({
-      type: "reply_feedback",
-      submissionId: sub.id,
-      reply: sub.reply,
-    });
-  }
-}
-
-function extractCollectionUpdate(
-  payload: unknown,
-  ctx: ServerRouteContext,
-): { id: string; revision: number; hasPrevious: boolean } | null {
-  const collection = extractRecordField(payload, "collection");
-  const rawId =
-    extractRecordField(payload, "collectionId") ??
-    extractRecordField(collection, "id");
-  if (typeof rawId !== "string") return null;
-  const rawRev =
-    extractRecordField(payload, "revision") ??
-    extractRecordField(payload, "round") ??
-    extractRecordField(collection, "round");
-  const stored = ctx.store.getCollection(rawId);
-  const revision = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
-  const rawHasPrev = extractRecordField(payload, "hasPrevious");
-  const hasPrevious =
-    typeof rawHasPrev === "boolean" ? rawHasPrev : revision > 1;
-  return { id: rawId, revision, hasPrevious };
-}
-
-function forwardArtifactUpdatedEvent(
-  targetId: string,
-  payload: unknown,
-  writeEvent: (ev: ServerEvent) => void,
-): void {
-  const artifact = extractRecordField(payload, "artifact");
-  if (extractRecordField(artifact, "id") !== targetId) return;
-  const rev = extractRecordField(artifact, "currentRevision");
-  const revisions = extractRecordField(artifact, "revisions");
-  writeEvent({
-    type: "updated",
-    revision: typeof rev === "number" ? rev : 1,
-    hasPrevious: Array.isArray(revisions) && revisions.length > 1,
-  });
-}
-
-const LiveRunsMapSchema = z.record(LiveRunSchema);
-
-function forwardProgressUpdatedEvent(
-  payload: unknown,
-  writeEvent: (ev: ServerEvent) => void,
-): void {
-  const parsedStatus = StatusLineSchema.safeParse(
-    extractRecordField(payload, "status"),
-  );
-  const parsedRuns = LiveRunsMapSchema.safeParse(
-    extractRecordField(payload, "runs"),
-  );
-  writeEvent({
-    type: "status",
-    ...(parsedStatus.success ? { status: parsedStatus.data } : {}),
-    ...(parsedRuns.success ? { runs: parsedRuns.data } : {}),
-  });
-}
-
-function forwardHubEventToOverlay(options: {
-  ctx: ServerRouteContext;
-  targetId: string;
-  eventName: SseEventName;
-  payload: unknown;
-  writeEvent: (ev: ServerEvent) => void;
-}): void {
-  const { ctx, targetId, eventName, payload, writeEvent } = options;
-  if (eventName === "artifact:updated") {
-    forwardArtifactUpdatedEvent(targetId, payload, writeEvent);
-    return;
-  }
-  if (eventName === "collection:updated") {
-    const update = extractCollectionUpdate(payload, ctx);
-    if (!update || update.id !== targetId) return;
-    writeEvent({
-      type: "updated",
-      revision: update.revision,
-      hasPrevious: update.hasPrevious,
-    });
-    return;
-  }
-  if (extractRecordField(payload, "targetId") !== targetId) return;
-  if (eventName === "thread:updated") {
-    forwardThreadUpdatedEvent({ ctx, targetId, payload, writeEvent });
-    return;
-  }
-  if (eventName === "feedback:created") {
-    forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
-    return;
-  }
-  if (eventName === "progress:updated") {
-    forwardProgressUpdatedEvent(payload, writeEvent);
-  }
 }
 
 function recordWakeMilestoneIfLive(
@@ -463,19 +289,33 @@ async function handleCreateOverlayThread(
   sendJson(ctx.res, 201, { thread: overlayThread, feedback });
 }
 
-async function handleAddOverlayThreadMessage(
-  ctx: ServerRouteContext,
-  targetId: string,
-  threadId: string,
-): Promise<void> {
+async function handleAddOverlayThreadMessage(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  threadId: string;
+  enriched?: boolean;
+}): Promise<void> {
+  const { ctx, targetId, threadId, enriched } = options;
+  const existing = ctx.store.getThread(targetId, threadId);
+  if (!existing) {
+    sendError(ctx.res, 404, "Thread not found.");
+    return;
+  }
   const input = AddOverlayThreadMessageBodySchema.parse(
     await readJsonBody(ctx.req),
   );
-  const text = input.markdown || input.text || "";
+  const text = resolveReplyText({
+    thread: existing,
+    rawText: input.markdown || input.text || "",
+    selectedOptionId: input.selectedOptionId,
+  });
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const updated = ctx.store.addThreadMessage(targetId, threadId, {
     author: "reviewer",
     text,
+    ...(input.selectedOptionId
+      ? { selectedOptionId: input.selectedOptionId }
+      : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
   });
   if (!updated) {
@@ -488,9 +328,23 @@ async function handleAddOverlayThreadMessage(
     lastEventId: sidecar.lastEventId + 1,
   });
   recordWakeMilestoneIfLive(ctx, targetId, threadId);
+  await handleReviewerThreadReplyEffects(ctx, {
+    targetId,
+    thread: updated,
+    text,
+    selectedOptionId: input.selectedOptionId,
+  });
   const feedback = buildFeedbackState(ctx.store, targetId);
-  const overlayThread = feedback.threads.find((t) => t.id === threadId);
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
+  if (enriched) {
+    sendJson(ctx.res, 200, {
+      thread: enrichThread(ctx.store, updated),
+      message: updated.messages.at(-1),
+      feedback,
+    });
+    return;
+  }
+  const overlayThread = feedback.threads.find((t) => t.id === threadId);
   sendJson(ctx.res, 200, {
     thread: overlayThread,
     message: overlayThread?.messages.at(-1),
@@ -830,7 +684,9 @@ function handleWakeRetry(ctx: ServerRouteContext): void {
 
 const NOTE_ID_RE = /^\/notes\/([^/]+)$/;
 const THREAD_ID_RE = /^\/threads\/([^/]+)$/;
-const THREAD_MSG_RE = /^\/threads\/([^/]+)\/messages$/;
+const THREAD_MSG_RE = /^\/threads\/([^/]+)\/(?:messages|reply)$/;
+const CROSS_TARGET_REPLY_RE =
+  /^\/__pair\/api\/threads\/([^/]+)\/([^/]+)\/reply$/;
 const ASSET_ID_RE = /^\/(?:assets|attachments)\/([^/]+)$/;
 const SHORT_REPLY_VIEW_RE = /^\/([^/]+)\/([^/]+)$/;
 
@@ -915,11 +771,11 @@ async function handleOverlayPost(
   }
   const msgMatch = THREAD_MSG_RE.exec(subPath);
   if (msgMatch) {
-    await handleAddOverlayThreadMessage(
+    await handleAddOverlayThreadMessage({
       ctx,
       targetId,
-      decodeSegment(msgMatch[1] ?? ""),
-    );
+      threadId: decodeSegment(msgMatch[1] ?? ""),
+    });
     return true;
   }
   return false;
@@ -957,7 +813,7 @@ async function handleOverlayPatchOrDelete(
   return false;
 }
 
-export async function handleOverlayBridgeRoutes(
+async function handleGlobalOverlayRoute(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   if (ctx.method === "GET" && ctx.pathname === "/__pair/api/artifacts") {
@@ -966,6 +822,29 @@ export async function handleOverlayBridgeRoutes(
     });
     return true;
   }
+  if (ctx.method === "GET" && ctx.pathname === "/__pair/api/threads") {
+    sendJson(ctx.res, 200, { threads: listEnrichedThreads(ctx.store) });
+    return true;
+  }
+  if (ctx.method === "POST") {
+    const crossMatch = CROSS_TARGET_REPLY_RE.exec(ctx.pathname);
+    if (crossMatch) {
+      await handleAddOverlayThreadMessage({
+        ctx,
+        targetId: decodeSegment(crossMatch[1] ?? ""),
+        threadId: decodeSegment(crossMatch[2] ?? ""),
+        enriched: true,
+      });
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function handleOverlayBridgeRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> {
+  if (await handleGlobalOverlayRoute(ctx)) return true;
   const parsed = parseOverlayTargetPath(ctx.pathname);
   if (!parsed) return false;
   if (ctx.method === "GET") {

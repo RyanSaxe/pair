@@ -35,6 +35,9 @@ change the repository itself.
    - Call `attach_url` for a live local server running on `127.0.0.1`,
      `localhost`, or `::1`. Share the returned proxied `/a/<id>` URL (and
      `phoneUrl` when present) with the user.
+   - Call `ask_user` to open a question thread with optional `options`,
+     `context`, or `targetId`. The hub wakes this agent on each reply, and you
+     continue the thread with `read_thread` and `reply_thread`.
 2. Read pending feedback and threads.
    - Call `read_feedback` with `targetId` to inspect pending feedback batches.
      Image attachments arrive as native MCP image content blocks that you can

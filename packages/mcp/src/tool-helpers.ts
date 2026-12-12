@@ -12,10 +12,16 @@ import type {
   Attachment,
   FeedbackBatch,
   LivenessState,
+  Thread,
 } from "@ryansaxe/pair-protocol";
-import { checkUpstreamReachable, isLoopbackUrl } from "@ryansaxe/pair-server";
+import {
+  checkUpstreamReachable,
+  isLoopbackUrl,
+  resolveThreadMeta,
+} from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { detectCurrentAgent } from "@ryansaxe/pair-wake";
+import type { AgentIdentity } from "@ryansaxe/pair-wake";
 import type {
   CreateToolHandlersOptions,
   McpImageContent,
@@ -89,10 +95,19 @@ export function buildArtifactUrls(
 }
 
 export interface LeaseSessionManager {
+  readonly detectedIdentity: AgentIdentity | null;
   resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
   trackOwned(targetId: string, lease: AgentLease | null): void;
   refreshAll(): void;
   releaseAll(): void;
+}
+
+function canonicalHolderId(detected: AgentIdentity | null): string {
+  if (!detected) return `mcp-${randomUUID().slice(0, 12)}`;
+  const prefix = `${detected.cli}:`;
+  return detected.id.startsWith(prefix)
+    ? detected.id
+    : `${prefix}${detected.id}`;
 }
 
 export function createLeaseSessionManager(
@@ -100,7 +115,7 @@ export function createLeaseSessionManager(
 ): LeaseSessionManager {
   const { hub } = options;
   const detected = detectCurrentAgent(options.env ?? process.env);
-  const holderId = `mcp-${randomUUID().slice(0, 12)}`;
+  const holderId = canonicalHolderId(detected);
   const cli = detected?.cli ?? "mcp";
   const startedAt = new Date().toISOString();
   const ownedTargetIds = new Set<string>();
@@ -114,6 +129,7 @@ export function createLeaseSessionManager(
   });
 
   return {
+    detectedIdentity: detected,
     resolveForCreate(explicit): AgentLease | null {
       if (explicit !== undefined) return explicit;
       return buildLease();
@@ -180,25 +196,62 @@ function resolveNotificationTargetMeta(
   };
 }
 
+interface ResolvedNotificationRoute {
+  readonly href: string;
+  readonly fallbackHref: string;
+  readonly providerId: string;
+  readonly namespace: string;
+}
+
+function resolveNotificationRoute(options: {
+  hub: PairServerHandle;
+  targetId: string;
+  fragment?: string;
+  thread?: Thread;
+}): ResolvedNotificationRoute {
+  const { hub, targetId, fragment, thread } = options;
+  if (thread) {
+    const meta = resolveThreadMeta(hub.store, thread);
+    return {
+      href: meta.href,
+      fallbackHref: meta.fallbackHref,
+      providerId: meta.providerId,
+      namespace: meta.namespace,
+    };
+  }
+  const meta = resolveNotificationTargetMeta(hub, targetId);
+  return {
+    href: fragment ? `${meta.baseHref}#${fragment}` : meta.baseHref,
+    fallbackHref: meta.baseHref,
+    providerId: meta.providerId,
+    namespace: meta.namespace,
+  };
+}
+
 export function saveAgentReplyNotification(options: {
   hub: PairServerHandle;
   targetId: string;
   title: string;
   summary: string;
   fragment?: string;
+  thread?: Thread;
+  href?: string;
+  fallbackHref?: string;
+  namespace?: string;
+  providerId?: string;
 }): void {
-  const { hub, targetId, title, summary, fragment } = options;
-  const meta = resolveNotificationTargetMeta(hub, targetId);
+  const { hub, targetId, title, summary } = options;
+  const route = resolveNotificationRoute(options);
   const item = NotificationItemSchema.parse({
     id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: meta.providerId,
-    namespace: meta.namespace,
+    providerId: options.providerId ?? route.providerId,
+    namespace: options.namespace ?? route.namespace,
     targetId,
     title,
     summary: summary.trim() || title,
     category: "reply",
-    href: fragment ? `${meta.baseHref}#${fragment}` : meta.baseHref,
-    fallbackHref: meta.baseHref,
+    href: options.href ?? route.href,
+    fallbackHref: options.fallbackHref ?? route.fallbackHref,
     unread: true,
     createdAt: new Date().toISOString(),
   });

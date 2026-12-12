@@ -21,6 +21,13 @@ import {
   LeaseHeartbeatInputSchema,
   ReplyFeedbackInputSchema,
 } from "./storage.ts";
+import {
+  buildThreadSearchDocument,
+  listEnrichedThreads,
+  resolveThreadMeta,
+  shouldIndexThread,
+} from "./thread-meta.ts";
+import { handleReviewerThreadReplyEffects } from "./thread-wake.ts";
 import { handleBinaryUpload } from "./uploads.ts";
 
 async function handleLeaseHeartbeat(
@@ -126,6 +133,10 @@ function handleDownloadUpload(
   });
 }
 
+function handleListAllThreads(ctx: ServerRouteContext): void {
+  sendJson(ctx.res, 200, { threads: listEnrichedThreads(ctx.store) });
+}
+
 function handleListThreads(ctx: ServerRouteContext, rawTargetId: string): void {
   const targetId = decodeSegment(rawTargetId);
   sendJson(ctx.res, 200, { threads: ctx.store.listThreads(targetId) });
@@ -140,15 +151,22 @@ async function handleCreateThread(
   const input = CreateThreadInputSchema.parse(raw);
   assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
   const thread = ctx.store.createThread(targetId, input);
+  if (shouldIndexThread(thread)) {
+    ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));
+  }
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   const firstMsg = thread.messages[0];
   if (firstMsg?.author === "agent") {
+    const meta = resolveThreadMeta(ctx.store, thread);
     createTargetNotification(ctx, {
       targetId,
-      title: "Agent started a thread",
+      title: thread.title ?? "Agent started a thread",
       summary: firstMsg.text ?? "New thread message",
       category: "reply",
-      fragment: thread.id,
+      href: meta.href,
+      fallbackHref: meta.fallbackHref,
+      namespace: meta.namespace,
+      providerId: meta.providerId,
     });
   }
   sendJson(ctx.res, 201, { thread });
@@ -169,15 +187,29 @@ async function handleAddThreadMessage(
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
+  if (input.author === "reviewer") {
+    await handleReviewerThreadReplyEffects(ctx, {
+      targetId,
+      thread,
+      text: input.text ?? "",
+      selectedOptionId: input.selectedOptionId,
+    });
+  } else if (shouldIndexThread(thread)) {
+    ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));
+  }
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   const hasReplyBody = Boolean(input.text || input.html || input.tsx);
   if (input.author === "agent" && hasReplyBody) {
+    const meta = resolveThreadMeta(ctx.store, thread);
     createTargetNotification(ctx, {
       targetId,
       title: "Agent replied",
       summary: input.text ?? "Agent responded on thread",
       category: "reply",
-      fragment: thread.id,
+      href: meta.href,
+      fallbackHref: meta.fallbackHref,
+      namespace: meta.namespace,
+      providerId: meta.providerId,
     });
   }
   sendJson(ctx.res, 200, { thread });
@@ -290,6 +322,11 @@ async function handleUpdateTargetStatus(
 }
 
 const TARGET_API_ROUTES: readonly RouteRule[] = [
+  {
+    methods: ["GET"],
+    pattern: /^\/api\/threads$/,
+    handle: (ctx) => handleListAllThreads(ctx),
+  },
   {
     methods: ["POST"],
     pattern: /^\/api\/targets\/([^/]+)\/status$/,

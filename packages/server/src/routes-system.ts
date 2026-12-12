@@ -26,6 +26,7 @@ import {
   formatPageThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,
+  renderInboxPageForTarget,
   resolveHtmlThemeAttrs,
 } from "./html.ts";
 import {
@@ -61,6 +62,7 @@ export interface ServerRouteContext {
   readonly tsxCompiler: TsxCompiler;
   readonly highlighter: ShikiHighlightService;
   readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
   readonly maxUploadBytes: number;
   readonly overlayScriptUrl: string;
   readonly overlayBundle?: string;
@@ -143,22 +145,26 @@ export function createTargetNotification(
     summary: string;
     category: NotificationCategory;
     fragment?: string;
+    href?: string;
+    fallbackHref?: string;
+    namespace?: string;
+    providerId?: string;
   },
 ): NotificationItem {
   const meta = resolveTargetNotificationMeta(ctx, options.targetId);
-  const href = options.fragment
+  const defaultHref = options.fragment
     ? `${meta.baseHref}#${options.fragment}`
     : meta.baseHref;
   const item = NotificationItemSchema.parse({
     id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: meta.providerId,
-    namespace: meta.namespace,
+    providerId: options.providerId ?? meta.providerId,
+    namespace: options.namespace ?? meta.namespace,
     targetId: options.targetId,
     title: options.title,
     summary: options.summary,
     category: options.category,
-    href,
-    fallbackHref: meta.baseHref,
+    href: options.href ?? defaultHref,
+    fallbackHref: options.fallbackHref ?? meta.baseHref,
     unread: true,
     createdAt: new Date().toISOString(),
   });
@@ -292,6 +298,27 @@ function resolveCurationTier(
   return null;
 }
 
+async function handleRootRequest(ctx: ServerRouteContext): Promise<void> {
+  const isInbox = ctx.url.searchParams.get("inbox") === "1";
+  const target = await pickRootTarget(ctx);
+  if (target) {
+    const location = isInbox ? `${target.href}${ctx.url.search}` : target.href;
+    ctx.res.writeHead(302, { Location: location, "Cache-Control": "no-store" });
+    ctx.res.end();
+    return;
+  }
+  const theme = ctx.getConfig().theme;
+  const html = isInbox
+    ? renderInboxPageForTarget({
+        theme,
+        threadId: ctx.url.searchParams.get("thread"),
+        listAllThreads: () => ctx.store.listAllThreads(),
+        overlayScriptUrl: ctx.overlayScriptUrl,
+      })
+    : renderEmptyRootHtml(theme);
+  sendHtml(ctx.res, 200, html);
+}
+
 export async function handleSystemRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
@@ -309,16 +336,7 @@ export async function handleSystemRoutes(
   }
 
   if (method === "GET" && pathname === "/") {
-    const target = await pickRootTarget(ctx);
-    if (target) {
-      res.writeHead(302, {
-        Location: target.href,
-        "Cache-Control": "no-store",
-      });
-      res.end();
-      return true;
-    }
-    sendHtml(res, 200, renderEmptyRootHtml(ctx.getConfig().theme));
+    await handleRootRequest(ctx);
     return true;
   }
 

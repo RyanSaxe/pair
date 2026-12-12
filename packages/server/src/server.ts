@@ -255,6 +255,7 @@ export function createPairServer(
       tsxCompiler,
       highlighter,
       configDir,
+      env,
       maxUploadBytes,
       overlayScriptUrl,
       overlayBundle: options.overlayBundle,

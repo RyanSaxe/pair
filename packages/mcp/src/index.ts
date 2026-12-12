@@ -4,6 +4,9 @@
 export const PACKAGE_NAME = "@ryansaxe/pair-mcp";
 
 export {
+  AskUserContextSchema,
+  AskUserToolInputSchema,
+  AskUserToolShape,
   AttachUrlToolInputSchema,
   AttachUrlToolShape,
   CreateArtifactToolInputSchema,
@@ -31,6 +34,8 @@ export {
   createToolHandlers,
 } from "./tools.ts";
 export type {
+  AskUserResult,
+  AskUserToolInput,
   AttachUrlResult,
   AttachUrlToolInput,
   CreateArtifactResult,

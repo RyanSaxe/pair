@@ -563,6 +563,7 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
   const toolsList = await client.listTools();
   const toolNames = toolsList.tools.map((tool) => tool.name).toSorted();
   assert.deepEqual(toolNames, [
+    "ask_user",
     "attach_url",
     "create_artifact",
     "list_artifacts",

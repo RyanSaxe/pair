@@ -4,7 +4,12 @@ import {
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
-import { escapeHtml, escapeJsonForScript } from "./http-utils.ts";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  buildOverlayInjectionHtml,
+  escapeHtml,
+  escapeJsonForScript,
+} from "./http-utils.ts";
 import { injectOverlayBeforeBodyClose } from "./proxy.ts";
 
 const VIEWPORT_META_TAG = `<meta name="viewport" content="width=device-width, initial-scale=1" />`;
@@ -106,6 +111,64 @@ ${layoutStyle}
 <p>No live sessions or artifacts yet.</p>
 </body>
 </html>`;
+}
+
+export function renderInboxRootHtml(
+  theme: ThemeConfig,
+  overlayScriptTag: string,
+): string {
+  const themeStyle = formatInlineStyleTag(formatPageThemeCss(theme));
+  const layoutStyle = formatInlineStyleTag(EMPTY_ROOT_CSS);
+  const themeAttrs = resolveHtmlThemeAttrs(theme);
+
+  return `<!doctype html>
+<html lang="en" ${themeAttrs}>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>pair</title>
+${themeStyle}
+${layoutStyle}
+</head>
+<body>
+<p>Open the inbox to review questions and replies.</p>
+${overlayScriptTag}
+</body>
+</html>`;
+}
+
+export function renderInboxPageForTarget(options: {
+  readonly theme: ThemeConfig;
+  readonly targetId?: string;
+  readonly threadId?: string | null;
+  readonly listAllThreads?: () => readonly {
+    readonly id: string;
+    readonly targetId: string;
+  }[];
+  readonly overlayScriptUrl: string;
+}): string {
+  const { theme, overlayScriptUrl, threadId, listAllThreads } = options;
+  const matched =
+    threadId && listAllThreads
+      ? listAllThreads().find((t) => t.id === threadId)
+      : undefined;
+  const targetId = options.targetId ?? matched?.targetId ?? "__inbox__";
+  const overlayConfig: OverlayConfig = {
+    artifactId: targetId,
+    title: "Inbox",
+    apiBase: `/__pair/api/artifacts/${encodeURIComponent(targetId)}`,
+    revision: 1,
+    hasPrevious: false,
+    liveness: "live",
+    namespace: "ask",
+    themeCss: formatOverlayThemeCss(theme),
+    hideRevisionFooter: true,
+    readOnlyNotes: true,
+  };
+  const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
+    scriptUrl: overlayScriptUrl,
+  });
+  return renderInboxRootHtml(theme, overlayScriptTag);
 }
 
 export interface RenderArtifactHtmlOptions {
