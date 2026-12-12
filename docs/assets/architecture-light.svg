@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 314" role="img" aria-label="pair 1.0 architecture. Your agent CLI uses pair commands for multi-round sessions or pair-mcp tools for standalone HTML/TSX artifacts and attach_url live app proxies. Both talk to the local pair hub (127.0.0.1:4747), which compiles TSX pages, indexes content in SQLite FTS5, serves the floating Shadow DOM overlay to your browser, and wakes the agent through built-in CLI adapters or a custom wake.provider command. Durable state lives on disk under ~/.local/state/pair/.">
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:#1f2328;text-anchor:middle;font-size:15.5px}
+.t{font-weight:600}.s{font-size:12.5px;fill:#59636e}.l{text-anchor:start}
+.line{fill:none;stroke:#1f2328;stroke-width:1.5}.head{fill:#1f2328}
+.bline{fill:none;stroke:#3a5bd9;stroke-width:1.5}.bhead{fill:#3a5bd9}
+.box{fill:#ffffff;stroke:#b8bec6;stroke-width:1.5}.round{fill:#eef2fd;stroke:#3a5bd9;stroke-width:1.5}
+</style>
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="head"/></marker>
+<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="bhead"/></marker>
+</defs>
+<rect class="box" x="24" y="24" width="232" height="142" rx="10"/>
+<text x="140" y="54" class="t">Your agent</text>
+<text x="140" y="79" class="s">pair CLI · rounds &amp; plans</text>
+<text x="140" y="100" class="s">pair-mcp · artifacts &amp; attach_url</text>
+<text x="140" y="121" class="s">reads feedback &amp; threads</text>
+<text x="140" y="142" class="s">edits code once approved</text>
+<rect class="round" x="344" y="24" width="232" height="142" rx="10"/>
+<text x="460" y="54" class="t">Local pair hub</text>
+<text x="460" y="79" class="s">HTTP &amp; SSE · 127.0.0.1:4747</text>
+<text x="460" y="100" class="s">TSX compiler &amp; loopback proxy</text>
+<text x="460" y="121" class="s">SQLite FTS5 search &amp; Bell inbox</text>
+<text x="460" y="142" class="s">wake adapters / wake.provider</text>
+<rect class="box" x="664" y="24" width="232" height="142" rx="10"/>
+<text x="780" y="54" class="t">Your browser</text>
+<text x="780" y="79" class="s">Shadow DOM annotation overlay</text>
+<text x="780" y="100" class="s">pair sessions or standalone pages</text>
+<text x="780" y="121" class="s">notes, threads, drawings &amp; ⌘K</text>
+<text x="780" y="142" class="s">live status drawer &amp; Work queue</text>
+<path class="line" d="M256 68 H339" marker-end="url(#a)"/>
+<text x="299" y="57" class="s">pages, tools</text>
+<path class="bline" d="M344 122 H261" marker-end="url(#b)"/>
+<text x="299" y="142" class="s">wake agent</text>
+<path class="line" d="M576 68 H659" marker-end="url(#a)"/>
+<text x="619" y="57" class="s">UI &amp; SSE</text>
+<path class="bline" d="M664 122 H581" marker-end="url(#b)"/>
+<text x="619" y="142" class="s">send, threads</text>
+<path class="line" d="M460 171 V211" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="472" y="196" class="s l">read &amp; save</text>
+<rect class="box" x="164" y="216" width="592" height="74" rx="10"/>
+<text x="460" y="246" class="t">Local state on disk</text>
+<text x="460" y="270" class="s">~/.local/state/pair/ · artifacts, sessions, uploads, threads, status sidecars &amp; index.sqlite</text>
+</svg>

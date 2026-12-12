@@ -19,6 +19,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "node --test tests/*.test.ts packages/*/tests/*.test.ts",
     "test:browser": "node --test tests/browser/*.browser.ts",
+    "screenshots": "node scripts/screenshots.mjs",
     "format": "npx --no-install oxfmt --write .",
     "lint": "npx --no-install oxlint --deny-warnings"
   },

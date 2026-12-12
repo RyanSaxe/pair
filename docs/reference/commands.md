@@ -11,7 +11,7 @@ Run from a workspace checkout as `node packages/pair/src/cli.ts <command>`.
 | `pair hub [--port PORT] [--host HOST] [--state-dir DIR] [--config-dir DIR]` | Start the local HTTP/SSE hub (alias: `pair serve`) |
 | `pair guide [FILE]` | Print the agent guide (`pair.md` by default, or `build-review.md`) |
 | `pair check` | Check hub port status, state and config paths, wake mode, and Codex rules |
-| `pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID]` | Register the current agent process for messaging and wakes |
+| `pair register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID] [--hook]` | Register the current agent process for messaging and wakes (`--hook` reads hook JSON from stdin and always exits `0`) |
 | `pair agents [--json]` | List registered running agents |
 | `pair message --to TARGET (--text TEXT \| --ack) [--from NAME]` | Send a message or acknowledgment to another registered agent |
 | `pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]` | Launch another agent CLI and return its registered name |

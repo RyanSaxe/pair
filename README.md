@@ -1,67 +1,123 @@
-# pair
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img alt="pair" src="assets/logo-light.svg">
+</picture>
+</h1>
 
-pair is a local web application and MCP toolkit for reviewing an agent's work in
-a browser, named for pair programming. An agent publishes HTML or React TSX
-pages, standalone interactive artifacts, or proxied local web applications to a
-local hub. You highlight text, click elements, attach drawings or files, and
-send batched feedback or inline thread replies that wake the agent.
+## Pair programming, now that your agent writes the code
+
+In pair programming, one person drives and the other navigates. Agents write
+most of the code now, so `pair` helps you navigate. Your agent publishes
+interactive pages, standalone artifacts, or proxied local web applications to a
+browser. You highlight text, click elements, pick options, attach drawings or
+files, and send batched feedback or inline thread replies that wake the agent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">
+  <img alt="A pair 1.0 session in a browser showing the Quiet Left Rail, a Retry strategy TSX page with highlighted text, a subtle-bordered Note popover, syntax-highlighted TypeScript code, and the floating annotation dock on the right edge." src="assets/pair-light.png">
+</picture>
 
 ## Two ways to use pair
 
-- **Standalone artifacts and live app review (`pair-mcp`):** Connect
-  `@ryansaxe/pair-mcp` to any MCP client. The agent publishes standalone HTML or
-  TSX artifacts and proxies live local servers with `attach_url`, while a
-  floating Shadow DOM overlay handles notes, threads, screenshots, and feedback
-  delivery without modifying host pages.
-- **Structured rounds and sessions (`pair`):** Use `@ryansaxe/pair` when work
-  benefits from multi-round sessions with an Agreed summary, a Work proposal
-  queue, and validated Plan snapshots.
+- **Structured sessions (`pair`):** Work through complex tasks in rounds with a
+  quiet left sidebar, an **Agreed** summary, a **Work** proposal queue, and
+  validated **Plan** snapshots before the agent edits your codebase.
+- **Standalone artifacts and live app review (`pair-mcp`):** Connect the
+  standalone MCP server to publish arbitrary HTML or React TSX artifacts with no
+  session chrome, or proxy any running local web server with `attach_url` so the
+  floating Shadow DOM overlay runs over your live app without editing its source
+  files.
 
-## Quick start
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-dark.png">
+  <img alt="A standalone interactive Cache rollout dashboard artifact published through pair-mcp with no session sidebar, showing metric cards, a rollback callout, decision options, a checklist, a calm live status pill, and the floating annotation dock." src="assets/pair-mcp-light.png">
+</picture>
 
-Requires Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
+## Get started
 
-```sh
-npm ci
-npm run build
-```
-
-Start the local hub:
-
-```sh
-node packages/pair/src/cli.ts hub
-```
-
-Create a live session and publish a page:
+`pair` needs Node 22.23.5 or newer in 22, 24.22.3 or newer in 24, or 26.13.1 or
+newer.
 
 ```sh
-node packages/pair/src/cli.ts start --title "Cache rollout"
-node packages/pair/src/cli.ts publish --session SESSION_ID --page overview --title "Overview" --file overview.tsx
+npm install -g @ryansaxe/pair             # the hub, pair CLI, and pair-mcp
+npx skills add RyanSaxe/pair -g           # the pair and pair-mcp agent skills
 ```
 
-Start the standalone MCP stdio server against the same local hub:
+To try a `pair` session, invoke the `pair` skill in your project with your task:
 
-```sh
-node packages/mcp/src/cli.ts
-```
+- "plan retrying a charge when the payment gateway times out"
+- "help me understand how this service handles retries"
 
-## Workspace packages
+To publish standalone artifacts or review a running local app over MCP, add
+`pair-mcp` as a stdio MCP server in your client.
+[Install](docs/getting-started/install.md) covers local development checkouts,
+MCP setup, and per-environment options.
 
-| Package | Path | Job |
-| --- | --- | --- |
-| `@ryansaxe/pair-protocol` | [packages/protocol](packages/protocol/README.md) | Shared domain schemas, plugin contracts, and theme tokens |
-| `@ryansaxe/pair-wake` | [packages/wake](packages/wake/README.md) | Agent wake adapters, pluggable wake provider protocol, and terminal messaging |
-| `@ryansaxe/pair-overlay` | [packages/overlay](packages/overlay/README.md) | Floating Shadow DOM dock, popovers, Bell inbox, Command Sheet, and drawing stage |
-| `@ryansaxe/pair-ui` | [packages/ui](packages/ui/README.md) | Opt-in React TSX component kit (`@/ui`) for interactive artifacts and session pages |
-| `@ryansaxe/pair-server` | [packages/server](packages/server/README.md) | Local HTTP/SSE hub, SQLite FTS5 search index, reverse proxy, and plugin host |
-| `@ryansaxe/pair-mcp` | [packages/mcp](packages/mcp/README.md) | Standalone MCP stdio server (`pair-mcp`) and agent skill resources |
-| `@ryansaxe/pair` | [packages/pair](packages/pair/README.md) | Multi-round session plugin, Quiet Left Rail shell, Plan export, and `pair` CLI |
+## How it works
+
+A `pair` session covers one task: exploring options, deciding between designs,
+locking a self-contained plan, and reviewing built work. You work in rounds. In
+each round, the agent publishes HTML or React TSX pages using optional `@/ui`
+components. Select any word, line, or element to leave a note or open an inline
+thread, and press **Send** when your draft is ready.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/work-dark.png">
+  <img alt="The Work view in pair 1.0 showing two agent proposals with step lists, Plan first toggles, Decline buttons, and split Start actions for running in a sub-session or a new agent." src="assets/work-light.png">
+</picture>
+
+The agent records distinct chunks of work as proposals on the **Work** page.
+Approve a proposal with **Start** to run it in the current session, in a linked
+sub-session, or in a new agent, or check **Plan first** to lock a Plan snapshot
+before any code changes.
+
+Press <kbd>⌘K</kbd> or select the search icon on the floating dock to open the
+Command Sheet and search across every session, standalone artifact, note, and
+thread. [Search and inbox](docs/guides/search.md) covers full-text search and
+the Bell inbox.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/search-dark.png">
+  <img alt="The Command Sheet search modal querying retry across billing and infra namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="docs/assets/search-light.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img alt="pair 1.0 architecture: your agent runs pair commands or pair-mcp tools against the local pair hub on 127.0.0.1:4747. The hub compiles TSX pages, indexes content in SQLite FTS5, proxies local apps, serves the Shadow DOM overlay to your browser, saves durable state under ~/.local/state/pair/, and wakes the agent through built-in CLI adapters or a custom wake.provider command." src="docs/assets/architecture-light.svg">
+</picture>
+
+One local server, the **hub**, serves both `pair` sessions and `pair-mcp`
+artifacts, stores durable state under `~/.local/state/pair/`, keeps a
+rebuildable SQLite FTS5 search index, and wakes your agent when you send
+feedback or start a thread. See [Architecture](docs/concepts/architecture.md)
+for the seven decoupled workspace packages and extension hooks.
 
 ## Documentation
 
-- [Documentation index](docs/README.md)
-- [Architecture](docs/concepts/architecture.md)
-- [CLI and configuration reference](docs/reference/commands.md)
-- [MCP tools and `@/ui` reference](docs/reference/mcp.md)
-- [Migrating from pair 0.6 to 1.0](docs/guides/migration.md)
-- [Working on pair](AGENTS.md)
+- [Getting started](docs/getting-started/install.md): install `pair`,
+  `pair-mcp`, skills, and test from a `develop` checkout.
+- [Sessions and rounds](docs/concepts/sessions-and-rounds.md): phases, Agreed,
+  Work proposals, and Plan snapshots.
+- [Standalone artifacts and MCP](docs/concepts/artifacts-and-mcp.md): HTML and
+  TSX artifacts, `attach_url` proxies, the Shadow DOM overlay, and live status.
+- [Architecture](docs/concepts/architecture.md): the seven `@ryansaxe/*`
+  packages, storage, search, and plugin hooks.
+- [Search and inbox](docs/guides/search.md): Command Sheet search, namespaces,
+  and the Bell inbox.
+- [Advanced setup](docs/guides/advanced-setup.md): themes, pluggable
+  `wake.provider`, phone URLs, and multi-agent messaging.
+- [Migrating from pair 0.6 to 1.0](docs/guides/migration.md): command mapping
+  and running alongside `0.6`.
+- [CLI and configuration reference](docs/reference/commands.md): `pair` and
+  `pair-mcp` commands, flags, environment variables, and `config.json`.
+- [MCP tools and `@/ui` reference](docs/reference/mcp.md): all 12 core MCP
+  tools, skill resources, and opt-in TSX components.
+- [Troubleshooting](docs/troubleshooting.md): fixes for common port, wake,
+  proxy, and index problems.
+
+To work on `pair` itself, read [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)

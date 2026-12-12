@@ -59,7 +59,6 @@ const RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
 const UI_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
   "@/ui",
   "@ryansaxe/pair-ui",
-  "@pair/ui",
   "@pair-mcp/sdk",
 ]);
 

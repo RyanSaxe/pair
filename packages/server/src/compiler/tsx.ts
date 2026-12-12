@@ -77,7 +77,6 @@ export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["temml", "temml.js"],
   ["@/ui", "kit.js"],
   ["@ryansaxe/pair-ui", "kit.js"],
-  ["@pair/ui", "kit.js"],
   ["@pair-mcp/sdk", "kit.js"],
 ];
 
