@@ -16,15 +16,12 @@ import {
   Home,
   Layers,
   Menu,
-  MessageSquare,
   MessageSquarePlus,
   MoreHorizontal,
   PanelLeft,
   Plus,
   Search,
   Settings,
-  Sparkles,
-  X,
 } from "lucide-react";
 import type {
   DeliveryReceipt,
@@ -55,6 +52,7 @@ import {
   partitionByPriority,
   type DockOverflowItem,
 } from "./DockOverflow.tsx";
+import { DockSelectionPill } from "./DockSelectionPill.tsx";
 import { StatusPill } from "./StatusPill.tsx";
 
 export { StatusPill };
@@ -476,55 +474,6 @@ function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
   );
 }
 
-function DockSelectionButtons(props: {
-  readOnlyNotes?: boolean;
-  onChoose: (mode: "note" | "ask") => void;
-  onCancel?: () => void;
-}): ReactElement {
-  return (
-    <>
-      {!props.readOnlyNotes && (
-        <button
-          type="button"
-          className="pill"
-          data-act="sel-note"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={() => props.onChoose("note")}
-        >
-          <span className="ic">
-            <MessageSquare size={15} />
-          </span>
-          <span className="lb">Note</span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="pill primary"
-        data-act="sel-ask"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={() => props.onChoose("ask")}
-      >
-        <span className="ic">
-          <Sparkles size={15} />
-        </span>
-        <span className="lb">Ask</span>
-      </button>
-      <span className="dock-sep" />
-      <button
-        type="button"
-        className="pill grip"
-        aria-label="Clear selection"
-        onMouseDown={(e) => e.preventDefault()}
-        onClick={props.onCancel}
-      >
-        <span className="ic">
-          <X size={16} />
-        </span>
-      </button>
-    </>
-  );
-}
-
 function isRightSnappedBar(place: DockPlace): boolean {
   return place === "br" || place === "tr";
 }
@@ -693,14 +642,10 @@ function resolveDockPresentation(props: DockProps): {
   effectivePlace: DockPlace;
   effectiveFolded: boolean;
 } {
-  const chooseSelection = props.selectionMode
-    ? props.onChooseSelection
-    : undefined;
-  const isSideRail = props.place === "ml" || props.place === "mr";
   return {
-    chooseSelection,
-    effectivePlace: chooseSelection && isSideRail ? "bc" : props.place,
-    effectiveFolded: props.folded && !chooseSelection,
+    chooseSelection: props.selectionMode ? props.onChooseSelection : undefined,
+    effectivePlace: props.place,
+    effectiveFolded: props.folded,
   };
 }
 
@@ -879,7 +824,6 @@ export function Dock(props: DockProps): ReactElement {
     safe,
     size,
     coord,
-    selectionActive: Boolean(chooseSelection),
     guardUntilRef: fold.foldGuardUntilRef,
     onPlaceChange: (next) => {
       setRailY(readNextRailY(next, dockRef.current));
@@ -906,6 +850,7 @@ export function Dock(props: DockProps): ReactElement {
     coordY: coord.y,
   });
   const pillPos = statusPillStyle({ place: effectivePlace, coord, size, safe });
+  const showSelectionPill = Boolean(chooseSelection && !drag.dragging);
   const defaultBarW = estimateDockSize("bc", false, compact).w;
 
   return (
@@ -919,6 +864,18 @@ export function Dock(props: DockProps): ReactElement {
         expandedRailHeight={expandedRailHeight}
         barWidth={isBar ? size.w : defaultBarW}
       />
+      {showSelectionPill && chooseSelection && (
+        <DockSelectionPill
+          place={effectivePlace}
+          folded={effectiveFolded}
+          coord={coord}
+          size={size}
+          safe={safe}
+          readOnlyNotes={props.readOnlyNotes}
+          onChoose={chooseSelection}
+          onCancel={props.onCancelSelection}
+        />
+      )}
       {pill && (
         <StatusPill
           pill={pill}
@@ -960,35 +917,24 @@ export function Dock(props: DockProps): ReactElement {
         )}
         data-at={side}
         data-place={effectivePlace}
-        data-selection={chooseSelection ? "true" : undefined}
         data-busy-tone={resolveBusyTone(props.statusPill)}
         role="toolbar"
-        aria-label={
-          chooseSelection ? "Annotate selection" : "Artifact feedback dock"
-        }
+        aria-label="Artifact feedback dock"
         onPointerDown={drag.onPointerDown}
         onClickCapture={drag.onClickCapture}
       >
-        {chooseSelection ? (
-          <DockSelectionButtons
-            readOnlyNotes={props.readOnlyNotes}
-            onChoose={chooseSelection}
-            onCancel={props.onCancelSelection}
-          />
-        ) : (
-          <DockDefaultButtons
-            {...props}
-            visibleItems={visibleIconItems}
-            hasOverflow={overflowItems.length > 0}
-            overflowOpen={showOverflowMenu}
-            overflowTriggerRef={overflowTriggerRef}
-            onToggleOverflow={() => {
-              if (!overflow.open) props.onOpenOverflow?.();
-              overflow.toggle();
-            }}
-            onFoldClick={fold.handleFoldClick}
-          />
-        )}
+        <DockDefaultButtons
+          {...props}
+          visibleItems={visibleIconItems}
+          hasOverflow={overflowItems.length > 0}
+          overflowOpen={showOverflowMenu}
+          overflowTriggerRef={overflowTriggerRef}
+          onToggleOverflow={() => {
+            if (!overflow.open) props.onOpenOverflow?.();
+            overflow.toggle();
+          }}
+          onFoldClick={fold.handleFoldClick}
+        />
       </div>
     </>
   );

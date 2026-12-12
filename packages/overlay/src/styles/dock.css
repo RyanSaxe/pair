@@ -104,26 +104,98 @@
   transition: none;
 }
 
-/* Morphed mobile selection dock: crisp accent ring + centered pop-in, zero lurch */
-.dock[data-selection="true"] {
+/* Dock-aware mobile selection pill: equal neutral Note | Ask with crisp light hairline */
+.sel-dock-pill {
+  position: fixed;
+  z-index: 2147483015;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 999px;
   box-shadow:
-    var(--shadow-ink),
-    0 0 0 1.5px color-mix(in srgb, var(--accent) 58%, transparent);
-  animation: pop-in 150ms var(--ease);
+    inset 0 0 0 1px var(--sel-pill-ring),
+    var(--shadow-ink);
+  animation: sel-rise-up 170ms var(--ease);
 }
 
-.dock[data-selection="true"] [data-act="sel-note"] {
-  background: var(--wash-2);
+.sel-dock-pill[data-direction="below"] {
+  animation-name: sel-rise-down;
+}
+
+@keyframes sel-rise-up {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 6px;
+  }
+}
+
+@keyframes sel-rise-down {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -6px;
+  }
+}
+
+.sel-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
   color: var(--fg);
-  font-weight: 600;
+  font: 500 12.5px/1 var(--sans);
+  white-space: nowrap;
+  transition:
+    background 120ms ease,
+    transform 100ms ease;
 }
 
-.dock[data-selection="true"] [data-act="sel-note"] .ic {
+.sel-dock-btn:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) {
+  .sel-dock-btn:hover,
+  .sel-dock-x:hover {
+    background: var(--wash-2);
+  }
+}
+
+.sel-dock-btn[data-act="sel-note"] .ic {
   color: var(--note);
 }
 
-.dock[data-selection="true"] [data-act="sel-ask"] {
-  font-weight: 600;
+.sel-dock-btn[data-act="sel-ask"] .ic {
+  color: var(--accent);
+}
+
+.sel-dock-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+  flex: none;
+}
+
+.sel-dock-x {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-2);
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.sel-dock-x:hover {
+  color: var(--fg);
 }
 
 .dock.still .dock-items,

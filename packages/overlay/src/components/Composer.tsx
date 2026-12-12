@@ -301,6 +301,18 @@ export function Composer(props: ComposerProps): ReactElement {
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
           />
+          <button
+            type="button"
+            className="enter"
+            disabled={!canSubmit}
+            data-tip={props.submitLabel}
+            aria-label={props.submitLabel}
+            onClick={props.onSubmit}
+          >
+            <span className="ic">
+              <CornerDownLeft size={16} />
+            </span>
+          </button>
         </div>
       </div>
 
@@ -310,16 +322,6 @@ export function Composer(props: ComposerProps): ReactElement {
             <ModeToggle mode={props.mode} onModeChange={props.onModeChange} />
             <span className="grow" />
             {tools}
-            <button
-              type="button"
-              className="enter"
-              disabled={!canSubmit}
-              aria-label={props.submitLabel}
-              onClick={props.onSubmit}
-            >
-              <span>{props.submitLabel}</span>
-              <CornerDownLeft size={12} aria-hidden="true" />
-            </button>
           </>
         ) : (
           <>
@@ -347,16 +349,6 @@ export function Composer(props: ComposerProps): ReactElement {
                 <span>Include in review</span>
               </label>
             )}
-            <button
-              type="button"
-              className="enter"
-              disabled={!canSubmit}
-              aria-label={props.submitLabel}
-              onClick={props.onSubmit}
-            >
-              <span>{props.submitLabel}</span>
-              <CornerDownLeft size={12} aria-hidden="true" />
-            </button>
           </>
         )}
       </div>

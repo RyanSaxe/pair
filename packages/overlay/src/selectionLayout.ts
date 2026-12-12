@@ -5,6 +5,14 @@
  * flipping above only when there is not enough room above the bottom dock.
  */
 
+import {
+  dockEdgeMargin,
+  dockSide,
+  type DockCoord,
+  type DockPlace,
+  type SafeInsets,
+} from "./hooks/useDockPosition.ts";
+
 export const MOBILE_SELECTION_BELOW_GAP_PX = 36;
 export const SELECTION_BAR_HEIGHT_PX = 38;
 export const DESKTOP_SELECTION_ABOVE_OFFSET_PX = 44;
@@ -93,4 +101,108 @@ export function computeSelectionBarPosition(
     ? computeMobileVertical(input, docTop, barHeight)
     : computeDesktopVertical(rect, docTop);
   return { left, ...vertical };
+}
+
+export interface DockSelectionPillLayoutInput {
+  place: DockPlace;
+  folded: boolean;
+  coord: DockCoord;
+  size: { w: number; h: number };
+  safe: SafeInsets;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface DockSelectionPillStyle {
+  top?: string;
+  bottom?: string;
+  left?: string;
+  right?: string;
+  width?: string;
+  marginInline?: string;
+  maxWidth?: string;
+}
+
+const MAX_DOCK_SEL_PILL_WIDTH = 460;
+
+function centeredSafeAnchor(
+  edge: number,
+  safe: SafeInsets,
+): DockSelectionPillStyle {
+  const left = edge + safe.left;
+  const right = edge + safe.right;
+  return {
+    left: `${left}px`,
+    right: `${right}px`,
+    width: "fit-content",
+    marginInline: "auto",
+    maxWidth: `min(${MAX_DOCK_SEL_PILL_WIDTH}px, calc(100vw - ${left + right}px))`,
+  };
+}
+
+function horizontalBarAnchor(
+  input: DockSelectionPillLayoutInput,
+  edge: number,
+): DockSelectionPillStyle {
+  if (input.place.endsWith("r")) {
+    const right = Math.max(
+      edge + input.safe.right,
+      input.viewportWidth - (input.coord.x + input.size.w),
+    );
+    return { right: `${right}px` };
+  }
+  if (input.place.endsWith("c")) {
+    return centeredSafeAnchor(edge, input.safe);
+  }
+  return { left: `${Math.max(edge + input.safe.left, input.coord.x)}px` };
+}
+
+/**
+ * Pure dock-aware placement for the mobile selection pill: sits 8px above
+ * bottom docks, 8px below top docks, and centered at the bottom safe edge when
+ * the dock is on a side rail or folded (or 8px above a folded bottom-center
+ * dock) so it never overlaps the dock or iOS's native text callout.
+ */
+export function computeDockSelectionPillPlacement(
+  input: DockSelectionPillLayoutInput,
+): { style: DockSelectionPillStyle; direction: "above" | "below" } {
+  const edge = dockEdgeMargin(input.viewportWidth);
+  const side = dockSide(input.place);
+  if (input.folded) {
+    const bottom =
+      input.place === "bc"
+        ? Math.max(
+            edge + input.safe.bottom,
+            input.viewportHeight - input.coord.y + 8,
+          )
+        : edge + input.safe.bottom;
+    return {
+      style: { bottom: `${bottom}px`, ...centeredSafeAnchor(edge, input.safe) },
+      direction: "above",
+    };
+  }
+  if (side === "left" || side === "right") {
+    return {
+      style: {
+        bottom: `${edge + input.safe.bottom}px`,
+        ...centeredSafeAnchor(edge, input.safe),
+      },
+      direction: "above",
+    };
+  }
+  const horiz = horizontalBarAnchor(input, edge);
+  if (side === "top") {
+    return {
+      style: { top: `${input.coord.y + input.size.h + 8}px`, ...horiz },
+      direction: "below",
+    };
+  }
+  const bottom = Math.max(
+    edge + input.safe.bottom,
+    input.viewportHeight - input.coord.y + 8,
+  );
+  return {
+    style: { bottom: `${bottom}px`, ...horiz },
+    direction: "above",
+  };
 }

@@ -29,6 +29,7 @@ import {
   partitionByPriority,
   SELECTION_BAR_HEIGHT_PX,
 } from "../src/index.ts";
+import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 
 function makeFeedback(overrides: Partial<FeedbackState> = {}): FeedbackState {
@@ -756,4 +757,76 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
     }),
     { right: 597, top: 64 },
   );
+});
+
+void test("computeDockSelectionPillPlacement anchors above bottom docks, below top docks, and bottom-center for side-rail or folded docks", () => {
+  const safe = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  // Bottom center dock: 8px above dock
+  const bc = computeDockSelectionPillPlacement({
+    place: "bc",
+    folded: false,
+    coord: { x: 32, y: 752 },
+    size: { w: 312, h: 48 },
+    safe,
+    viewportWidth: 375,
+    viewportHeight: 812,
+  });
+  assert.equal(bc.direction, "above");
+  assert.equal(bc.style.bottom, "68px");
+  assert.equal(bc.style.marginInline, "auto");
+
+  // Top center dock: 8px below dock
+  const tc = computeDockSelectionPillPlacement({
+    place: "tc",
+    folded: false,
+    coord: { x: 32, y: 12 },
+    size: { w: 312, h: 48 },
+    safe,
+    viewportWidth: 375,
+    viewportHeight: 812,
+  });
+  assert.equal(tc.direction, "below");
+  assert.equal(tc.style.top, "68px");
+
+  // Side rail (mr): bottom-center safe edge
+  const mr = computeDockSelectionPillPlacement({
+    place: "mr",
+    folded: false,
+    coord: { x: 319, y: 260 },
+    size: { w: 48, h: 240 },
+    safe,
+    viewportWidth: 375,
+    viewportHeight: 812,
+  });
+  assert.equal(mr.direction, "above");
+  assert.equal(mr.style.bottom, "8px");
+  assert.equal(mr.style.marginInline, "auto");
+
+  // Folded bottom-right corner dock: bottom-center safe edge (clear of corner circle)
+  const brFolded = computeDockSelectionPillPlacement({
+    place: "br",
+    folded: true,
+    coord: { x: 319, y: 756 },
+    size: { w: 48, h: 48 },
+    safe,
+    viewportWidth: 375,
+    viewportHeight: 812,
+  });
+  assert.equal(brFolded.direction, "above");
+  assert.equal(brFolded.style.bottom, "8px");
+  assert.equal(brFolded.style.marginInline, "auto");
+
+  // Folded bottom-center dock: 8px above the centered folded circle
+  const bcFolded = computeDockSelectionPillPlacement({
+    place: "bc",
+    folded: true,
+    coord: { x: 164, y: 756 },
+    size: { w: 48, h: 48 },
+    safe,
+    viewportWidth: 375,
+    viewportHeight: 812,
+  });
+  assert.equal(bcFolded.direction, "above");
+  assert.equal(bcFolded.style.bottom, "64px");
 });

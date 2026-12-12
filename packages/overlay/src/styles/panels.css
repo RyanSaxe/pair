@@ -16,9 +16,19 @@
   padding: 10px 10px 8px;
   border-radius: 16px;
   background: var(--raise);
-  box-shadow: var(--shadow-pop);
+  box-shadow:
+    0 0 0 1px var(--pop-ring),
+    var(--shadow-pop);
   transition: width 0.16s var(--ease);
-  animation: pop-in 150ms var(--ease);
+  animation: pop-rise 170ms var(--ease);
+}
+
+@keyframes pop-rise {
+  from {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 6px;
+  }
 }
 
 .popover[data-has-thread="true"] {
@@ -543,44 +553,31 @@
 
 .enter {
   position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
+  width: 28px;
   height: 28px;
-  padding: 0 11px;
-  margin-left: 4px;
-  border-radius: 999px;
+  margin: 4px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
   flex: none;
-  font: 600 12px/1 var(--sans);
-  background: var(--note);
-  color: var(--on-accent);
-  white-space: nowrap;
+  color: var(--note);
   transition:
     background 0.15s,
-    color 0.15s,
-    opacity 0.15s;
+    color 0.15s;
 }
 
 [data-mode="ask"] .enter {
-  background: var(--accent);
-  color: var(--on-accent);
+  color: var(--accent);
 }
 
 .enter:hover {
-  filter: brightness(1.06);
+  background: color-mix(in srgb, currentColor 14%, transparent);
 }
 
 .enter[disabled] {
-  background: color-mix(in srgb, var(--note) 20%, transparent);
-  color: color-mix(in srgb, var(--note) 75%, var(--fg-2));
-  opacity: 0.78;
+  color: var(--fg-3);
+  opacity: 0.6;
   pointer-events: none;
-}
-
-[data-mode="ask"] .enter[disabled] {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-  color: color-mix(in srgb, var(--accent) 78%, var(--fg-2));
 }
 
 .enter[data-tip]::after {
@@ -870,9 +867,8 @@
     line-height: 22px;
   }
   .enter {
-    width: auto;
-    height: 32px;
-    padding: 0 12px;
+    width: 36px;
+    height: 36px;
   }
   .strip .icon-btn {
     width: 36px;
@@ -935,6 +931,7 @@
   .popover,
   .pop-chip,
   .seltool,
+  .sel-dock-pill,
   .sheet,
   .working,
   .st-dot,
