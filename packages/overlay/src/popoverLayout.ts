@@ -699,6 +699,52 @@ function sendHorizontalPos(opts: {
   return { left: "auto", right: `${edge + safe.right + rail}px` };
 }
 
+function compactSendPopoverStyle(options: {
+  dockFolded: boolean;
+  safe: SafeInsets;
+  edge: number;
+}): CSSProperties {
+  const vp = readVisualBox();
+  const isShortLandscape = vp.height <= 460 && vp.width > 500;
+  let dockClear = 64;
+  if (options.dockFolded) dockClear = 56;
+  else if (isShortLandscape) dockClear = 54;
+  const kbOffset = Math.max(
+    0,
+    Math.round(window.innerHeight - (vp.top + vp.height)),
+  );
+  const bottom = vp.keyboardOpen
+    ? kbOffset + 10
+    : options.edge + options.safe.bottom + dockClear;
+  const topInset = 10 + options.safe.top;
+  const availH = Math.max(
+    180,
+    Math.round(vp.height - (bottom - kbOffset) - topInset),
+  );
+  if (isShortLandscape) {
+    const width = Math.min(440, Math.max(280, Math.round(vp.width - 24)));
+    const left = Math.round(vp.left + (vp.width - width) / 2);
+    return {
+      position: "fixed",
+      left: `${left}px`,
+      right: "auto",
+      top: "auto",
+      bottom: `${bottom}px`,
+      width: `${width}px`,
+      maxHeight: `${availH}px`,
+    };
+  }
+  return {
+    position: "fixed",
+    left: "10px",
+    right: "10px",
+    top: "auto",
+    bottom: `${bottom}px`,
+    width: "auto",
+    maxHeight: `${Math.min(Math.round(vp.height * 0.72), availH)}px`,
+  };
+}
+
 export function sendPopoverStyle(options: {
   dockPlace: DockPlace;
   dockFolded: boolean;
@@ -706,23 +752,18 @@ export function sendPopoverStyle(options: {
   const safe = readSafeInsets();
   const edge = dockEdgeMargin(window.innerWidth);
   if (isCompactViewport()) {
-    const bottom = edge + safe.bottom + (options.dockFolded ? 56 : 64);
-    return {
-      position: "fixed",
-      left: "10px",
-      right: "10px",
-      top: "auto",
-      bottom: `${bottom}px`,
-      width: "auto",
-      maxHeight: `min(70dvh, calc(100vh - ${bottom + 20}px))`,
-    };
+    return compactSendPopoverStyle({
+      dockFolded: options.dockFolded,
+      safe,
+      edge,
+    });
   }
   const width = Math.min(360, window.innerWidth - 24);
   const side = dockSide(options.dockPlace);
   return {
     position: "fixed",
     width: `${width}px`,
-    maxHeight: "min(520px, calc(100vh - 96px))",
+    maxHeight: "min(520px, calc(100dvh - 96px))",
     ...sendHorizontalPos({ dockPlace: options.dockPlace, width, safe, edge }),
     ...dockAnchoredVerticalPos({ side, safe, edge }),
   };

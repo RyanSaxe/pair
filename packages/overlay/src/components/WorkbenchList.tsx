@@ -6,9 +6,10 @@
  * metadata/preview line with `<mark>` search highlights.
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import {
   Bell,
+  Check,
   CircleHelp,
   FileText,
   GitPullRequest,
@@ -19,6 +20,7 @@ import {
 import {
   buildRowSubline,
   formatCompactAge,
+  groupWorkbenchListSections,
   isWorkbenchItemPinned,
   type WorkbenchItem,
   type WorkbenchView,
@@ -39,26 +41,22 @@ export interface WorkbenchListProps {
   readonly onSelectItem: (item: WorkbenchItem, fromPointer: boolean) => void;
 }
 
-function isProposalNotification(item: WorkbenchItem): boolean {
-  if (item.kind !== "notification") return false;
-  return (
-    item.notification.category === "proposal" ||
-    item.title.startsWith("Proposal:")
-  );
-}
-
 function RowTypeIcon(props: { readonly item: WorkbenchItem }): ReactElement {
   const { item } = props;
   if (item.kind === "page") return <FileText size={14} />;
   if (item.kind === "note") return <StickyNote size={14} />;
   if (item.kind === "notification") {
-    return isProposalNotification(item) ? (
+    return item.typeLabel === "Proposal" ? (
       <GitPullRequest size={14} />
     ) : (
       <Bell size={14} />
     );
   }
-  return item.isAsk ? <CircleHelp size={14} /> : <MessageSquare size={14} />;
+  return item.typeLabel === "Ask" ? (
+    <CircleHelp size={14} />
+  ) : (
+    <MessageSquare size={14} />
+  );
 }
 
 function HighlightedInline(props: {
@@ -101,6 +99,26 @@ function resolveEmptyMessage(options: {
   return options.view === "inbox" ? "Inbox is clear." : "Nothing here yet.";
 }
 
+function WorkbenchRowEnd(props: {
+  readonly age: string;
+  readonly isResolved: boolean;
+  readonly pinned: boolean;
+  readonly unread: boolean;
+}): ReactElement {
+  return (
+    <span className="cw-row-end">
+      {props.age && <span className="cw-row-age">{props.age}</span>}
+      {props.isResolved && (
+        <Check size={11} className="cw-resolved-ic" aria-label="Resolved" />
+      )}
+      {props.pinned && (
+        <Pin size={11} className="cw-pin-ic" aria-label="Pinned" />
+      )}
+      {props.unread && <span className="cw-dot" aria-hidden="true" />}
+    </span>
+  );
+}
+
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
@@ -113,6 +131,7 @@ function WorkbenchRow(props: {
   const age = formatCompactAge(item.updatedAt);
   const subline = buildRowSubline(item, props.scopedNamespace);
   const isOpenAsk = item.kind === "thread" && item.isAsk && !item.resolved;
+  const isResolved = item.kind === "thread" && item.resolved;
 
   return (
     <button
@@ -122,6 +141,7 @@ function WorkbenchRow(props: {
       aria-selected={props.selected}
       data-unread={item.unread ? "" : undefined}
       data-pinned={pinned ? "" : undefined}
+      data-resolved={isResolved ? "" : undefined}
       title={item.title}
       onClick={() => props.onSelect(item)}
     >
@@ -134,13 +154,12 @@ function WorkbenchRow(props: {
           <RowTypeIcon item={item} />
         </span>
         <span className="cw-row-t">{item.title}</span>
-        <span className="cw-row-end">
-          {age && <span className="cw-row-age">{age}</span>}
-          {pinned && (
-            <Pin size={11} className="cw-pin-ic" aria-label="Pinned" />
-          )}
-          {item.unread && <span className="cw-dot" aria-hidden="true" />}
-        </span>
+        <WorkbenchRowEnd
+          age={age}
+          isResolved={isResolved}
+          pinned={pinned}
+          unread={item.unread}
+        />
       </span>
       {subline && (
         <span className="cw-row-sub">
@@ -154,50 +173,23 @@ function WorkbenchRow(props: {
 function renderListItems(props: {
   readonly items: readonly WorkbenchItem[];
   readonly selectedKey: string | null;
-  readonly showSections: boolean;
+  readonly effectiveView: WorkbenchView;
+  readonly isSearching: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly onSelectItem: (item: WorkbenchItem) => void;
 }): ReactElement {
-  if (!props.showSections) {
-    return (
-      <>
-        {props.items.map((item) => (
-          <WorkbenchRow
-            key={item.key}
-            item={item}
-            selected={item.key === props.selectedKey}
-            searchText={props.searchText}
-            scopedNamespace={props.scopedNamespace}
-            onSelect={props.onSelectItem}
-          />
-        ))}
-      </>
-    );
-  }
-
-  const pinnedItems = props.items.filter(isWorkbenchItemPinned);
-  const recentItems = props.items.filter(
-    (item) => !isWorkbenchItemPinned(item),
-  );
+  const sections = groupWorkbenchListSections(props.items, {
+    view: props.effectiveView,
+    isSearching: props.isSearching,
+  });
 
   return (
     <>
-      <div className="cw-sec">Pinned</div>
-      {pinnedItems.map((item) => (
-        <WorkbenchRow
-          key={item.key}
-          item={item}
-          selected={item.key === props.selectedKey}
-          searchText={props.searchText}
-          scopedNamespace={props.scopedNamespace}
-          onSelect={props.onSelectItem}
-        />
-      ))}
-      {recentItems.length > 0 && (
-        <>
-          <div className="cw-sec">Recent</div>
-          {recentItems.map((item) => (
+      {sections.map((section) => (
+        <Fragment key={section.title ?? "__all__"}>
+          {section.title && <div className="cw-sec">{section.title}</div>}
+          {section.items.map((item) => (
             <WorkbenchRow
               key={item.key}
               item={item}
@@ -207,8 +199,8 @@ function renderListItems(props: {
               onSelect={props.onSelectItem}
             />
           ))}
-        </>
-      )}
+        </Fragment>
+      ))}
     </>
   );
 }
@@ -226,10 +218,6 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   }, [props.selectedKey]);
 
   const label = props.effectiveView === "inbox" ? "Inbox" : "All";
-  const showSections =
-    props.effectiveView === "everything" &&
-    !props.isSearching &&
-    props.items.some(isWorkbenchItemPinned);
 
   return (
     <nav className="cw-list" aria-label="Workbench list">
@@ -251,7 +239,8 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
           {renderListItems({
             items: props.items,
             selectedKey: props.selectedKey,
-            showSections,
+            effectiveView: props.effectiveView,
+            isSearching: props.isSearching,
             searchText: props.searchText,
             scopedNamespace: props.scopedNamespace,
             onSelectItem: (item) => props.onSelectItem(item, true),

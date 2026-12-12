@@ -21,10 +21,12 @@ import {
   type SheetLightboxPayload,
 } from "../hooks/useWorkbenchDrafts.ts";
 import type {
+  RemoteEnrichedThread,
   WorkbenchItem,
   WorkbenchThreadItem,
   WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
+import { appendInboxThreadQuery, buildArtifactRouteUrl } from "../route.ts";
 import {
   createDelayedSendQueue,
   type DelayedSendEntry,
@@ -62,9 +64,11 @@ export interface CommandSheetProps {
   readonly feedback: FeedbackState;
   readonly unreadThreadIds: ReadonlySet<string>;
   readonly notifications: readonly NotificationItem[];
-  readonly focusMuted: boolean;
+  readonly remoteThreads?: readonly RemoteEnrichedThread[];
+  readonly onUpsertRemoteThread?: (thread: RemoteEnrichedThread) => void;
+  readonly onRefreshThreads?: () => void;
+  readonly currentRoute: string;
   readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
-  readonly onToggleFocusMuted: () => void;
   readonly onMarkNotificationRead: (id: string) => void;
   readonly onJumpNotification: (item: NotificationItem) => void;
   readonly onClose: () => void;
@@ -341,6 +345,45 @@ function addKeyToSet(prev: Set<string>, key: string): Set<string> {
   return next;
 }
 
+function flushThenRun(flushAll: () => Promise<void>, fn: () => void): void {
+  void flushAll()
+    .catch(() => undefined)
+    .finally(fn);
+}
+
+function resolveCrossRouteThreadHref(item: WorkbenchThreadItem): string | null {
+  if (item.sourceHref) {
+    return item.isExternal
+      ? appendInboxThreadQuery(item.sourceHref, item.threadId)
+      : item.sourceHref;
+  }
+  if (item.isLocal && item.anchorRoute) {
+    return `${buildArtifactRouteUrl(item.targetId, item.anchorRoute)}#thread=${encodeURIComponent(item.threadId)}`;
+  }
+  return null;
+}
+
+function openWorkbenchThreadAction(
+  item: WorkbenchThreadItem,
+  onSelectThread: (threadId: string) => void,
+  flushAll: () => Promise<void>,
+): void {
+  if (item.isLocal && !item.isExternal && item.isOnCurrentRoute) {
+    void flushAll();
+    onSelectThread(item.threadId);
+    return;
+  }
+  const dest = resolveCrossRouteThreadHref(item);
+  if (dest) {
+    flushThenRun(flushAll, () => navigateToHref(dest));
+    return;
+  }
+  if (item.isLocal && !item.isExternal) {
+    void flushAll();
+    onSelectThread(item.threadId);
+  }
+}
+
 function openWorkbenchItemAction(
   item: WorkbenchItem,
   props: Pick<
@@ -350,8 +393,7 @@ function openWorkbenchItemAction(
   flushAll: () => Promise<void>,
 ): void {
   if (item.kind === "page") {
-    void flushAll();
-    navigateToHref(item.href);
+    flushThenRun(flushAll, () => navigateToHref(item.href));
     return;
   }
   if (item.kind === "note") {
@@ -360,17 +402,10 @@ function openWorkbenchItemAction(
     return;
   }
   if (item.kind === "notification") {
-    void flushAll();
-    props.onJumpNotification(item.notification);
+    flushThenRun(flushAll, () => props.onJumpNotification(item.notification));
     return;
   }
-  if (item.canLocateOnPage) {
-    void flushAll();
-    props.onSelectThread(item.threadId);
-  } else if (item.sourceHref) {
-    void flushAll();
-    navigateToHref(item.sourceHref);
-  }
+  openWorkbenchThreadAction(item, props.onSelectThread, flushAll);
 }
 
 function includeInitialThread(options: {
@@ -406,9 +441,9 @@ function resolveInitialWorkbenchView(
   initialTab: SheetInitialTab | undefined,
   initialThreadId: string | undefined,
 ): WorkbenchView {
-  return initialTab === "updates" || Boolean(initialThreadId)
-    ? "inbox"
-    : "everything";
+  if (initialTab === "all") return "everything";
+  if (initialTab === "updates") return "inbox";
+  return initialThreadId ? "inbox" : "everything";
 }
 
 function resolveInitialMobileView(
@@ -453,10 +488,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer() && !props.initialThreadId,
-    restoreSelector:
-      props.initialTab === "updates"
-        ? '[data-act="bell"]'
-        : '[data-act="review"]',
+    restoreSelector: '[data-act="bell"]',
   });
   useKeyboardInsetVar(scrimRef, dialogRef);
 
@@ -466,10 +498,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     apiBase: props.apiBase,
     hubBase: props.hubBase ?? "",
     namespace: props.namespace,
+    currentRoute: props.currentRoute,
     revision: props.revision,
     feedback: props.feedback,
     unreadThreadIds: props.unreadThreadIds,
     notifications: props.notifications,
+    remoteThreads: props.remoteThreads,
+    onUpsertRemoteThread: props.onUpsertRemoteThread,
+    onRefreshRemoteThreads: props.onRefreshThreads,
     view,
     searchScopeOverride,
     rawQuery: query,
@@ -518,20 +554,24 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const commitSend = useCallback(
     async (entry: DelayedSendEntry): Promise<boolean> => {
-      const ok = await data.sendCrossTargetReply({
+      const result = await data.sendCrossTargetReply({
         targetId: entry.targetId,
         threadId: entry.threadId,
         text: entry.text,
         selectedOptionId: entry.selectedOptionId,
         attachments: entry.attachments,
       });
-      if (ok) {
+      if (result.ok) {
         if (entry.targetId === props.artifactId) {
           props.onMarkThreadRead(entry.threadId);
         }
         return true;
       }
-      if (entry.targetId === props.artifactId && !entry.selectedOptionId) {
+      if (
+        result.notFound &&
+        entry.targetId === props.artifactId &&
+        !entry.selectedOptionId
+      ) {
         props.onReplyThread(entry.threadId, entry.text, [
           ...(entry.attachments ?? []),
         ]);
@@ -701,7 +741,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         className="sheet cw"
         data-view={mobileView}
         aria-modal="true"
-        aria-label="Command workbench"
+        aria-label="Inbox and search"
         tabIndex={-1}
         onKeyDown={(ev) =>
           handleWorkbenchDialogKeyDown(ev, {
@@ -731,7 +771,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           effectiveView={data.effectiveView}
           inboxCount={data.inboxCount}
           backLabel={isSearching ? "Results" : "Inbox"}
-          focusMuted={props.focusMuted}
           onQueryChange={(next, nextCaret) => {
             if (query.trim().length === 0 || next.trim().length === 0) {
               setSearchScopeOverride(null);
@@ -782,7 +821,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             }
             handleOpenItem(selected);
           }}
-          onToggleFocusMuted={props.onToggleFocusMuted}
           onBack={() => setMobileView("list")}
           onClose={handleClose}
         />
@@ -867,9 +905,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           }}
           onOpenItem={handleOpenItem}
           onLocateLocal={(kind, id) => {
-            void delayed.queue.flushAll();
-            if (kind === "note") props.onSelectNote(id);
-            else props.onSelectThread(id);
+            if (kind === "note") {
+              void delayed.queue.flushAll();
+              props.onSelectNote(id);
+            } else {
+              flushThenRun(
+                () => delayed.queue.flushAll(),
+                () => props.onSelectThread(id),
+              );
+            }
           }}
           onResolveThread={props.onResolveThread}
           onDeleteNote={props.onDeleteNote}

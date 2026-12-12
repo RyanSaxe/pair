@@ -89,6 +89,7 @@ export type LeaseHeartbeatInput = z.input<typeof LeaseHeartbeatInputSchema>;
 export const CreateThreadInputSchema = z.object({
   id: z.string().min(1).optional(),
   pageId: z.string().min(1).optional(),
+  namespace: NamespaceSchema.optional(),
   revision: z.number().int().positive().default(1),
   anchor: AnchorSchema,
   title: z.string().min(1).optional(),

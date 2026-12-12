@@ -15,7 +15,16 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { findNoteOutcome } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
-import { isOriginRelativeHref } from "../state/notifications.ts";
+import {
+  anchorMatchesRoute,
+  buildArtifactRouteUrl,
+  resolveAnchorRoute,
+} from "../route.ts";
+import {
+  countUnifiedInboxItems,
+  isOriginRelativeHref,
+  notificationMatchesThread,
+} from "../state/notifications.ts";
 import {
   parseWorkbenchQuery,
   type ParsedWorkbenchQuery,
@@ -23,9 +32,12 @@ import {
 import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
+  isNeedsAnswerItem,
   isWorkbenchItemPinned,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
+  resolveNotificationTypeLabel,
+  resolveThreadTypeLabel,
   summarizeLine,
   type RemoteEnrichedThread,
   type WorkbenchItem,
@@ -43,15 +55,24 @@ export interface UseWorkbenchDataOptions {
   readonly apiBase: string;
   readonly hubBase: string;
   readonly namespace?: string;
+  readonly currentRoute: string;
   readonly revision: number;
   readonly feedback: FeedbackState;
   readonly unreadThreadIds: ReadonlySet<string>;
   readonly notifications: readonly NotificationItem[];
+  readonly remoteThreads?: readonly RemoteEnrichedThread[];
+  readonly onUpsertRemoteThread?: (thread: RemoteEnrichedThread) => void;
+  readonly onRefreshRemoteThreads?: () => void;
   readonly view: WorkbenchView;
   readonly searchScopeOverride?: WorkbenchView | null;
   readonly rawQuery: string;
   readonly caret: number;
   readonly stickyInboxKeys: ReadonlySet<string>;
+}
+
+export interface CrossTargetReplyResult {
+  readonly ok: boolean;
+  readonly notFound?: boolean;
 }
 
 export interface WorkbenchDataState {
@@ -68,7 +89,7 @@ export interface WorkbenchDataState {
     text: string;
     selectedOptionId?: string;
     attachments?: readonly Attachment[];
-  }) => Promise<boolean>;
+  }) => Promise<CrossTargetReplyResult>;
   readonly togglePin: (hit: SearchHit) => void;
   readonly togglePinByDocId: (docId: string, currentlyPinned: boolean) => void;
   readonly refreshThreads: () => void;
@@ -113,14 +134,6 @@ function resolveRemoteTitle(remote: RemoteEnrichedThread): string {
   return summarizeLine(primary, fallback);
 }
 
-function isRemoteAsk(remote: RemoteEnrichedThread): boolean {
-  return (
-    remote.anchorType === "external" ||
-    remote.messages[0]?.author === "agent" ||
-    remote.options.length > 0
-  );
-}
-
 function resolveRemoteSource(remote: RemoteEnrichedThread): {
   label: string | null;
   href: string | null;
@@ -132,46 +145,90 @@ function resolveRemoteSource(remote: RemoteEnrichedThread): {
   };
 }
 
-function remoteThreadToItem(
+function computeRemoteThreadFlags(
   remote: RemoteEnrichedThread,
   localThread: Thread | undefined,
   ctx: {
     artifactId: string;
+    currentRoute: string;
     unreadThreadIds: ReadonlySet<string>;
-    pinnedDocIds: ReadonlySet<string>;
   },
-): WorkbenchThreadItem {
+): {
+  isLocal: boolean;
+  isExternal: boolean;
+  resolved: boolean;
+  unread: boolean;
+  isOnCurrentRoute: boolean;
+  canLocateOnPage: boolean;
+  typeLabel: "Ask" | "Thread";
+} {
   const isLocal = remote.targetId === ctx.artifactId;
+  const isExternal = remote.anchorType === "external";
   const resolved = localThread
     ? localThread.resolved
     : remote.state === "resolved";
   const unread =
     !resolved &&
-    (remote.state === "unread" ||
-      (isLocal && ctx.unreadThreadIds.has(remote.id)));
+    (localThread
+      ? ctx.unreadThreadIds.has(localThread.id)
+      : remote.state === "unread");
+  const isOnCurrentRoute =
+    isLocal &&
+    localThread !== undefined &&
+    anchorMatchesRoute(localThread.anchor, ctx.currentRoute, ctx.artifactId);
+  const typeLabel = resolveThreadTypeLabel({
+    isExternal,
+    firstAuthor: remote.messages[0]?.author,
+    optionCount: remote.options.length,
+    resolved,
+  });
+  return {
+    isLocal,
+    isExternal,
+    resolved,
+    unread,
+    isOnCurrentRoute,
+    canLocateOnPage: isOnCurrentRoute && !isExternal,
+    typeLabel,
+  };
+}
+
+function remoteThreadToItem(
+  remote: RemoteEnrichedThread,
+  localThread: Thread | undefined,
+  ctx: {
+    artifactId: string;
+    currentRoute: string;
+    unreadThreadIds: ReadonlySet<string>;
+    pinnedDocIds: ReadonlySet<string>;
+  },
+): WorkbenchThreadItem {
+  const flags = computeRemoteThreadFlags(remote, localThread, ctx);
   const source = resolveRemoteSource(remote);
-  const canLocateOnPage =
-    isLocal && localThread !== undefined && localThread.anchor.kind !== "page";
+  const anchorRoute = localThread?.anchor.route ?? remote.anchorRoute ?? null;
   const pinDocId = `thread:${remote.targetId}:${remote.id}`;
   return {
     kind: "thread",
+    typeLabel: flags.typeLabel,
     key: pinDocId,
     threadId: remote.id,
     targetId: remote.targetId,
-    isLocal,
-    isExternal: remote.anchorType === "external",
-    isAsk: isRemoteAsk(remote),
+    isLocal: flags.isLocal,
+    isExternal: flags.isExternal,
+    isAsk: flags.typeLabel === "Ask",
+    isOnCurrentRoute: flags.isOnCurrentRoute,
+    anchorRoute,
     title: resolveRemoteTitle(remote),
     namespace: remote.namespace,
     targetTitle: remote.targetTitle,
     sourceLabel: source.label,
     sourceHref: source.href,
     anchorQuote: remote.anchorQuote ?? null,
-    canLocateOnPage,
+    canLocateOnPage: flags.canLocateOnPage,
     options: remote.options,
     messages: remote.messages,
-    unread,
-    resolved,
+    unread: flags.unread,
+    resolved: flags.resolved,
     isPinned: ctx.pinnedDocIds.has(pinDocId),
     pinDocId,
     agreedMessageId: localThread?.agreedMessageId,
@@ -184,40 +241,75 @@ function resolveLocalTitle(thread: Thread, anchorLabel: string): string {
   return summarizeLine(primary, anchorLabel);
 }
 
+function resolveLocalThreadSource(
+  thread: Thread,
+  artifactId: string,
+  targetTitle: string,
+): {
+  anchorRoute: string | null;
+  sourceHref: string | null;
+  sourceLabel: string | null;
+} {
+  const anchorRoute = resolveAnchorRoute(thread.anchor, artifactId) ?? null;
+  if (!anchorRoute) {
+    return { anchorRoute: null, sourceHref: null, sourceLabel: null };
+  }
+  return {
+    anchorRoute,
+    sourceHref: `${buildArtifactRouteUrl(artifactId, anchorRoute)}#thread=${encodeURIComponent(thread.id)}`,
+    sourceLabel: targetTitle,
+  };
+}
+
 function localThreadToItem(
   thread: Thread,
   ctx: {
     artifactId: string;
     artifactTitle: string;
+    currentRoute: string;
     namespace: string;
     unreadThreadIds: ReadonlySet<string>;
     pinnedDocIds: ReadonlySet<string>;
   },
 ): WorkbenchThreadItem {
   const options = thread.options ?? [];
-  const isAsk = thread.messages[0]?.author === "agent" || options.length > 0;
+  const typeLabel = resolveThreadTypeLabel({
+    isExternal: false,
+    firstAuthor: thread.messages[0]?.author,
+    optionCount: options.length,
+    resolved: thread.resolved,
+  });
   const anchorLabel = formatAnchorLabel(thread.anchor).replaceAll(
     /^[“”]+|[“”]+$/g,
     "",
   );
-  const unread =
-    !thread.resolved && (thread.unread || ctx.unreadThreadIds.has(thread.id));
+  const unread = !thread.resolved && ctx.unreadThreadIds.has(thread.id);
+  const isOnCurrentRoute = anchorMatchesRoute(
+    thread.anchor,
+    ctx.currentRoute,
+    ctx.artifactId,
+  );
+  const targetTitle = ctx.artifactTitle || "Current page";
+  const source = resolveLocalThreadSource(thread, ctx.artifactId, targetTitle);
   const pinDocId = `thread:${ctx.artifactId}:${thread.id}`;
   return {
     kind: "thread",
+    typeLabel,
     key: pinDocId,
     threadId: thread.id,
     targetId: ctx.artifactId,
     isLocal: true,
     isExternal: false,
-    isAsk,
+    isAsk: typeLabel === "Ask",
+    isOnCurrentRoute,
+    anchorRoute: source.anchorRoute,
     title: resolveLocalTitle(thread, anchorLabel),
     namespace: ctx.namespace,
-    targetTitle: ctx.artifactTitle || "Current page",
-    sourceLabel: null,
-    sourceHref: null,
+    targetTitle,
+    sourceLabel: source.sourceLabel,
+    sourceHref: source.sourceHref,
     anchorQuote: thread.anchor.kind === "text" ? thread.anchor.quote : null,
-    canLocateOnPage: thread.anchor.kind !== "page",
+    canLocateOnPage: isOnCurrentRoute,
     options,
     messages: toWorkbenchMessages(thread.messages),
     unread,
@@ -234,6 +326,7 @@ function buildThreadItems(options: {
   localThreads: readonly Thread[];
   artifactId: string;
   artifactTitle: string;
+  currentRoute: string;
   defaultNamespace: string;
   unreadThreadIds: ReadonlySet<string>;
   pinnedDocIds: ReadonlySet<string>;
@@ -249,6 +342,7 @@ function buildThreadItems(options: {
         : undefined;
     const item = remoteThreadToItem(remote, local, {
       artifactId: options.artifactId,
+      currentRoute: options.currentRoute,
       unreadThreadIds: options.unreadThreadIds,
       pinnedDocIds: options.pinnedDocIds,
     });
@@ -263,6 +357,7 @@ function buildThreadItems(options: {
       localThreadToItem(local, {
         artifactId: options.artifactId,
         artifactTitle: options.artifactTitle,
+        currentRoute: options.currentRoute,
         namespace: options.defaultNamespace,
         unreadThreadIds: options.unreadThreadIds,
         pinnedDocIds: options.pinnedDocIds,
@@ -270,26 +365,6 @@ function buildThreadItems(options: {
     );
   }
   return items;
-}
-
-function notificationMatchesThread(
-  notif: NotificationItem,
-  threadIds: ReadonlySet<string>,
-): boolean {
-  for (const id of threadIds) {
-    const encoded = encodeURIComponent(id);
-    if (
-      notif.href.endsWith(`#${id}`) ||
-      notif.href.endsWith(`#${encoded}`) ||
-      notif.href.includes(`#thread=${id}`) ||
-      notif.href.includes(`#thread=${encoded}`) ||
-      notif.href.includes(`thread=${id}`) ||
-      notif.href.includes(`thread=${encoded}`)
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 function buildNotificationItems(
@@ -302,6 +377,7 @@ function buildNotificationItems(
     if (notificationMatchesThread(notif, threadIds)) continue;
     out.push({
       kind: "notification",
+      typeLabel: resolveNotificationTypeLabel(notif),
       key: `notif:${notif.id}`,
       notification: notif,
       title: notif.title,
@@ -322,6 +398,7 @@ function buildNoteItems(
     const quote = note.anchor.kind === "text" ? note.anchor.quote : anchorLabel;
     return {
       kind: "note",
+      typeLabel: "Note",
       key: `note:${note.id}`,
       note,
       outcome: note.submittedIn
@@ -358,6 +435,7 @@ function buildPageItems(options: {
       const safeHref = isOriginRelativeHref(doc.href) ? doc.href : "/";
       pages.push({
         kind: "page",
+        typeLabel: "Page",
         key: `page:${doc.id}`,
         docId: doc.id,
         pinDocId: doc.id,
@@ -380,6 +458,7 @@ function buildPageItems(options: {
 
   return options.remoteArtifacts.map((entry) => ({
     kind: "page",
+    typeLabel: "Page",
     key: `page:${entry.artifactId}`,
     docId: entry.artifactId,
     pinDocId: entry.artifactId,
@@ -443,37 +522,69 @@ function isInboxItem(
 ): boolean {
   if (stickyKeys.has(item.key)) return true;
   if (item.kind === "thread") {
-    return !item.resolved && (item.unread || item.isAsk);
+    return !item.resolved && item.unread;
   }
   if (item.kind === "notification") return item.unread;
   return false;
 }
 
-function threadPriority(item: WorkbenchThreadItem): number {
-  if (item.unread) return 0;
-  if (item.isAsk && !item.resolved) return 1;
-  return item.resolved ? 6 : 3;
+export type WorkbenchSortMode = "default" | "inbox" | "search";
+
+function defaultGroupRank(item: WorkbenchItem): number {
+  if (isWorkbenchItemPinned(item)) return 0;
+  if (item.unread) return 1;
+  return 2;
 }
 
-function itemPriority(item: WorkbenchItem): number {
-  if (item.kind === "thread") return threadPriority(item);
-  if (item.kind === "notification") return item.unread ? 2 : 6;
-  if (item.kind === "note") return 4;
-  return 5;
+function defaultSubRank(item: WorkbenchItem): number {
+  if (item.unread && isNeedsAnswerItem(item)) return 0;
+  if (item.unread) return 1;
+  return 2;
+}
+
+function compareDefaultItems(a: WorkbenchItem, b: WorkbenchItem): number {
+  const ga = defaultGroupRank(a);
+  const gb = defaultGroupRank(b);
+  if (ga !== gb) return ga - gb;
+  const sa = defaultSubRank(a);
+  const sb = defaultSubRank(b);
+  if (sa !== sb) return sa - sb;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function compareInboxItems(a: WorkbenchItem, b: WorkbenchItem): number {
+  const askA = isNeedsAnswerItem(a) ? 0 : 1;
+  const askB = isNeedsAnswerItem(b) ? 0 : 1;
+  if (askA !== askB) return askA - askB;
+  const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
+  const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
+  if (pinA !== pinB) return pinA - pinB;
+  const unA = a.unread ? 0 : 1;
+  const unB = b.unread ? 0 : 1;
+  if (unA !== unB) return unA - unB;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function sortSearchItems(items: readonly WorkbenchItem[]): WorkbenchItem[] {
+  const pinned: WorkbenchItem[] = [];
+  const unread: WorkbenchItem[] = [];
+  const read: WorkbenchItem[] = [];
+  for (const item of items) {
+    if (isWorkbenchItemPinned(item)) pinned.push(item);
+    else if (item.unread) unread.push(item);
+    else read.push(item);
+  }
+  return [...pinned, ...unread, ...read];
 }
 
 export function sortWorkbenchItems(
   items: readonly WorkbenchItem[],
+  options?: { readonly mode?: WorkbenchSortMode },
 ): WorkbenchItem[] {
-  return items.toSorted((a, b) => {
-    const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
-    const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
-    if (pinA !== pinB) return pinA - pinB;
-    const pa = itemPriority(a);
-    const pb = itemPriority(b);
-    if (pa !== pb) return pa - pb;
-    return b.updatedAt.localeCompare(a.updatedAt);
-  });
+  const mode = options?.mode ?? "default";
+  if (mode === "search") return sortSearchItems(items);
+  if (mode === "inbox") return items.toSorted(compareInboxItems);
+  return items.toSorted(compareDefaultItems);
 }
 
 function collectKnownNamespaces(input: {
@@ -505,10 +616,14 @@ export function useWorkbenchData(
     apiBase,
     hubBase,
     namespace,
+    currentRoute,
     revision,
     feedback,
     unreadThreadIds,
     notifications,
+    remoteThreads: sharedRemoteThreads,
+    onUpsertRemoteThread,
+    onRefreshRemoteThreads,
     view,
     searchScopeOverride = null,
     rawQuery,
@@ -516,28 +631,36 @@ export function useWorkbenchData(
     stickyInboxKeys,
   } = options;
   const defaultNamespace = namespace ?? "default";
-  const [remoteThreads, setRemoteThreads] = useState<RemoteEnrichedThread[]>(
-    [],
-  );
+  const [localRemoteThreads, setLocalRemoteThreads] = useState<
+    RemoteEnrichedThread[]
+  >([]);
+  const useSharedThreads = sharedRemoteThreads !== undefined;
+  const remoteThreads = useSharedThreads
+    ? sharedRemoteThreads
+    : localRemoteThreads;
 
   const refreshThreads = useCallback((): void => {
+    if (onRefreshRemoteThreads) {
+      onRefreshRemoteThreads();
+      return;
+    }
     void fetchCrossTargetThreads(hubBase).then((list) => {
-      if (list) setRemoteThreads(list);
+      if (list) setLocalRemoteThreads(list);
     });
-  }, [hubBase]);
+  }, [hubBase, onRefreshRemoteThreads]);
 
   const refreshSignal = feedback.lastEventId;
 
   useEffect(() => {
-    if (refreshSignal < 0) return undefined;
+    if (useSharedThreads || refreshSignal < 0) return undefined;
     let active = true;
     void fetchCrossTargetThreads(hubBase).then((list) => {
-      if (active && list) setRemoteThreads(list);
+      if (active && list) setLocalRemoteThreads(list);
     });
     return (): void => {
       active = false;
     };
-  }, [hubBase, refreshSignal]);
+  }, [useSharedThreads, hubBase, refreshSignal]);
 
   const remote = useCommandSheetData(apiBase, revision);
   const prelimQuery = useMemo(
@@ -556,6 +679,26 @@ export function useWorkbenchData(
     defaultNamespace: namespace,
   });
 
+  const applyUpsertThread = useCallback(
+    (parsed: RemoteEnrichedThread): void => {
+      if (onUpsertRemoteThread) {
+        onUpsertRemoteThread(parsed);
+        return;
+      }
+      setLocalRemoteThreads((prev) => {
+        const exists = prev.some(
+          (t) => t.id === parsed.id && t.targetId === parsed.targetId,
+        );
+        return exists
+          ? prev.map((t) =>
+              t.id === parsed.id && t.targetId === parsed.targetId ? parsed : t,
+            )
+          : [parsed, ...prev];
+      });
+    },
+    [onUpsertRemoteThread],
+  );
+
   const sendCrossTargetReply = useCallback(
     async (input: {
       targetId: string;
@@ -563,7 +706,7 @@ export function useWorkbenchData(
       text: string;
       selectedOptionId?: string;
       attachments?: readonly Attachment[];
-    }): Promise<boolean> => {
+    }): Promise<CrossTargetReplyResult> => {
       const url = `${hubBase}/__pair/api/threads/${encodeURIComponent(input.targetId)}/${encodeURIComponent(input.threadId)}/reply`;
       try {
         const res = await fetch(url, {
@@ -579,7 +722,8 @@ export function useWorkbenchData(
               : {}),
           }),
         });
-        if (!res.ok) return false;
+        if (res.status === 404) return { ok: false, notFound: true };
+        if (!res.ok) return { ok: false };
         const body: unknown = await res.json();
         const rawThread =
           typeof body === "object" && body !== null
@@ -587,27 +731,16 @@ export function useWorkbenchData(
             : null;
         const parsed = parseEnrichedThread(rawThread);
         if (parsed) {
-          setRemoteThreads((prev) => {
-            const exists = prev.some(
-              (t) => t.id === parsed.id && t.targetId === parsed.targetId,
-            );
-            return exists
-              ? prev.map((t) =>
-                  t.id === parsed.id && t.targetId === parsed.targetId
-                    ? parsed
-                    : t,
-                )
-              : [parsed, ...prev];
-          });
+          applyUpsertThread(parsed);
         } else {
           refreshThreads();
         }
-        return true;
+        return { ok: true };
       } catch {
-        return false;
+        return { ok: false };
       }
     },
-    [hubBase, refreshThreads],
+    [hubBase, applyUpsertThread, refreshThreads],
   );
 
   const threadItems = useMemo(
@@ -617,6 +750,7 @@ export function useWorkbenchData(
         localThreads: feedback.threads,
         artifactId,
         artifactTitle,
+        currentRoute,
         defaultNamespace,
         unreadThreadIds,
         pinnedDocIds: hubSearch.pinnedDocIds,
@@ -626,13 +760,14 @@ export function useWorkbenchData(
       feedback.threads,
       artifactId,
       artifactTitle,
+      currentRoute,
       defaultNamespace,
       unreadThreadIds,
       hubSearch.pinnedDocIds,
     ],
   );
 
-  const allItems = useMemo(() => {
+  const rawItems = useMemo(() => {
     const threadKeys = new Set(threadItems.map((t) => t.key));
     const notifItems = buildNotificationItems(notifications, threadItems);
     const noteItems = buildNoteItems(feedback, defaultNamespace);
@@ -645,12 +780,7 @@ export function useWorkbenchData(
       threadKeys,
       pinnedDocIds: hubSearch.pinnedDocIds,
     });
-    return sortWorkbenchItems([
-      ...threadItems,
-      ...notifItems,
-      ...noteItems,
-      ...pageItems,
-    ]);
+    return [...threadItems, ...notifItems, ...noteItems, ...pageItems];
   }, [
     threadItems,
     notifications,
@@ -662,6 +792,8 @@ export function useWorkbenchData(
     remote.artifacts,
     artifactId,
   ]);
+
+  const allItems = useMemo(() => sortWorkbenchItems(rawItems), [rawItems]);
 
   const knownNamespaces = useMemo(
     () =>
@@ -686,12 +818,16 @@ export function useWorkbenchData(
 
   const inboxCount = useMemo(
     () =>
-      allItems.filter(
-        (item) =>
-          (item.kind === "thread" && !item.resolved && item.unread) ||
-          (item.kind === "notification" && item.unread),
-      ).length,
-    [allItems],
+      countUnifiedInboxItems({
+        threads: threadItems.map((t) => ({
+          id: t.threadId,
+          targetId: t.targetId,
+          resolved: t.resolved,
+          unread: t.unread,
+        })),
+        notifications,
+      }),
+    [threadItems, notifications],
   );
 
   const isSearching =
@@ -705,16 +841,29 @@ export function useWorkbenchData(
   const visibleItems = useMemo(() => {
     if (parsedQuery.unknownNamespace !== null) return [];
     const needle = parsedQuery.searchText.toLowerCase();
-    const base =
+    const source = isSearching ? rawItems : allItems;
+    const scoped =
       effectiveView === "inbox"
-        ? allItems.filter((item) => isInboxItem(item, stickyInboxKeys))
-        : allItems;
-    return base.filter(
+        ? source.filter((item) => isInboxItem(item, stickyInboxKeys))
+        : source;
+    const filtered = scoped.filter(
       (item) =>
         matchesNamespaceFilter(item, parsedQuery.activeNamespace) &&
         matchesTextNeedle(item, needle),
     );
-  }, [allItems, effectiveView, parsedQuery, stickyInboxKeys]);
+    if (isSearching) return sortWorkbenchItems(filtered, { mode: "search" });
+    if (effectiveView === "inbox") {
+      return sortWorkbenchItems(filtered, { mode: "inbox" });
+    }
+    return filtered;
+  }, [
+    rawItems,
+    allItems,
+    isSearching,
+    effectiveView,
+    parsedQuery,
+    stickyInboxKeys,
+  ]);
 
   return {
     parsedQuery,

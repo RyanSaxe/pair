@@ -74,26 +74,32 @@ export interface WorkbenchPaneProps {
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
 }
 
+function shouldIncludeTargetTitle(
+  item: WorkbenchThreadItem,
+  scopedNamespace: string | null,
+): boolean {
+  if (!item.targetTitle) return false;
+  if (item.sourceHref !== null && item.sourceLabel === item.targetTitle) {
+    return false;
+  }
+  const hideNs =
+    scopedNamespace !== null &&
+    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
+  return !hideNs || item.targetTitle !== item.namespace;
+}
+
 function buildThreadMetaParts(
   item: WorkbenchThreadItem,
   scopedNamespace: string | null,
 ): string[] {
   const firstAuthor = item.messages[0]?.author === "agent" ? "Agent" : "You";
   const parts: string[] = [firstAuthor];
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  const sameAsSource =
-    item.sourceHref !== null && item.sourceLabel === item.targetTitle;
-  if (
-    item.targetTitle &&
-    !sameAsSource &&
-    (!hideNs || item.targetTitle !== item.namespace)
-  ) {
+  if (shouldIncludeTargetTitle(item, scopedNamespace)) {
     parts.push(item.targetTitle);
   }
   const age = formatShortAge(item.updatedAt);
   if (age) parts.push(age);
+  if (item.resolved) parts.push("Resolved");
   return parts;
 }
 
@@ -162,6 +168,7 @@ function QuickPickList(props: {
     >
       {props.options.map((opt, idx) => {
         const checked = props.answeredOptionId === opt.id;
+        const desc = opt.description?.trim();
         return (
           <button
             key={opt.id}
@@ -172,7 +179,10 @@ function QuickPickList(props: {
             onClick={() => props.onPick(opt)}
           >
             <span className="cw-pick-n">{idx + 1}</span>
-            <span>{opt.label}</span>
+            <span className="cw-pick-body">
+              <span className="cw-pick-label">{opt.label}</span>
+              {desc && <span className="cw-pick-desc">{desc}</span>}
+            </span>
             <span className="ic" aria-hidden="true">
               <Check size={14} />
             </span>
@@ -229,6 +239,7 @@ function ThreadReadingDoc(props: {
   readonly targetApiBase: string;
   readonly scopedNamespace: string | null;
   readonly pending: readonly DelayedSendEntry[];
+  readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onRetrySend: (entryId: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
@@ -253,7 +264,24 @@ function ThreadReadingDoc(props: {
         {item.sourceHref && item.sourceLabel && (
           <>
             {" · "}
-            <a href={item.sourceHref}>{item.sourceLabel} ↗</a>
+            <a
+              href={item.sourceHref}
+              onClick={(ev) => {
+                if (
+                  ev.button !== 0 ||
+                  ev.metaKey ||
+                  ev.ctrlKey ||
+                  ev.shiftKey ||
+                  ev.altKey
+                ) {
+                  return;
+                }
+                ev.preventDefault();
+                props.onOpenItem(item);
+              }}
+            >
+              {item.sourceLabel} ↗
+            </a>
           </>
         )}
       </p>
@@ -403,6 +431,7 @@ function PaneReadingContent(
         targetApiBase={props.targetApiBase}
         scopedNamespace={props.scopedNamespace}
         pending={props.pendingForItem}
+        onOpenItem={props.onOpenItem}
         onPickOption={props.onPickOption}
         onRetrySend={props.onRetrySend}
         onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}

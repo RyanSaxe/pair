@@ -166,7 +166,7 @@
   background: transparent;
 }
 
-:where(.ov-root button, .ov-root textarea, .ov-root input) {
+:where(.ov-root button, .ov-root textarea, .ov-root input, .ov-root select) {
   font: inherit;
   color: inherit;
 }
@@ -405,10 +405,11 @@ kbd.k {
   }
 }
 
-/* Prevent iOS Safari auto-zoom on focus for every overlay input/textarea */
-@media (max-width: 768px), (pointer: coarse) {
+/* Prevent iOS Safari auto-zoom on focus for every overlay input/textarea/select */
+@media (pointer: coarse), (max-width: 768px) {
   .ov-root input,
-  .ov-root textarea {
+  .ov-root textarea,
+  .ov-root select {
     font-size: 16px;
   }
 }

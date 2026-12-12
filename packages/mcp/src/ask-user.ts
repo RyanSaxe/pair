@@ -223,6 +223,7 @@ export function buildAskUserHandler(
     const thread = hub.store.createThread(target.targetId, {
       revision: target.revision,
       anchor: target.anchor,
+      namespace: target.namespace,
       title,
       options: input.options,
       lease,

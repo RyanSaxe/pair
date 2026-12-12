@@ -72,6 +72,7 @@ export function createDelayedSendQueue(
   let seq = 0;
   let entries: DelayedSendEntry[] = [];
   const timerIds = new Map<string, TimerHandle>();
+  const inFlight = new Map<string, Promise<void>>();
 
   const clearEntryTimer = (id: string): void => {
     const handle = timerIds.get(id);
@@ -93,34 +94,46 @@ export function createDelayedSendQueue(
     options.onChange();
   };
 
-  const commitEntry = async (id: string): Promise<void> => {
-    clearEntryTimer(id);
-    const current = entries.find((item) => item.id === id);
-    if (!current || current.status === "sending") return;
-    setStatus(id, "sending");
+  const runCommit = async (entry: DelayedSendEntry): Promise<void> => {
     let ok = false;
     try {
-      ok = await commitHandler(current);
+      ok = await commitHandler(entry);
     } catch {
       ok = false;
+    } finally {
+      inFlight.delete(entry.id);
     }
     if (ok) {
-      removeEntry(id);
+      removeEntry(entry.id);
       return;
     }
-    if (entries.some((item) => item.id === id)) {
-      setStatus(id, "failed");
+    if (entries.some((item) => item.id === entry.id)) {
+      setStatus(entry.id, "failed");
     }
+  };
+
+  const commitEntry = (id: string): Promise<void> => {
+    const active = inFlight.get(id);
+    if (active) return active;
+    clearEntryTimer(id);
+    const current = entries.find((item) => item.id === id);
+    if (!current || current.status === "sending") return Promise.resolve();
+    setStatus(id, "sending");
+    const task = runCommit(current);
+    inFlight.set(id, task);
+    return task;
   };
 
   const flushPending = (): Promise<void> => {
     const pending = entries
       .filter((item) => item.status === "pending")
       .map((item) => item.id);
-    if (pending.length === 0) return Promise.resolve();
-    return Promise.all(pending.map((id) => commitEntry(id))).then(
-      () => undefined,
-    );
+    for (const id of pending) {
+      void commitEntry(id);
+    }
+    const activeTasks = Array.from(inFlight.values());
+    if (activeTasks.length === 0) return Promise.resolve();
+    return Promise.all(activeTasks).then(() => undefined);
   };
 
   return {

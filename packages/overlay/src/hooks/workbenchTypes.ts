@@ -7,11 +7,23 @@ import type {
   Attachment,
   Note,
   NoteOutcome,
+  Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { isOriginRelativeHref } from "../state/notifications.ts";
+import {
+  isOriginRelativeHref,
+  type UnifiedInboxThreadInput,
+} from "../state/notifications.ts";
 
 export type WorkbenchView = "inbox" | "everything";
+
+export type WorkbenchItemTypeLabel =
+  | "Ask"
+  | "Thread"
+  | "Proposal"
+  | "Round"
+  | "Note"
+  | "Page";
 
 export interface WorkbenchMessage {
   readonly id: string;
@@ -32,6 +44,7 @@ export interface RemoteEnrichedThread {
   readonly title?: string;
   readonly state: "unread" | "replying" | "waiting" | "resolved";
   readonly anchorType: "text" | "element" | "region" | "page" | "external";
+  readonly anchorRoute?: string;
   readonly anchorQuote?: string;
   readonly anchorLabel?: string;
   readonly anchorSource?: string;
@@ -45,12 +58,15 @@ export interface RemoteEnrichedThread {
 
 export interface WorkbenchThreadItem {
   readonly kind: "thread";
+  readonly typeLabel: "Ask" | "Thread";
   readonly key: string;
   readonly threadId: string;
   readonly targetId: string;
   readonly isLocal: boolean;
   readonly isExternal: boolean;
   readonly isAsk: boolean;
+  readonly isOnCurrentRoute: boolean;
+  readonly anchorRoute: string | null;
   readonly title: string;
   readonly namespace: string;
   readonly targetTitle: string;
@@ -70,6 +86,7 @@ export interface WorkbenchThreadItem {
 
 export interface WorkbenchNotificationItem {
   readonly kind: "notification";
+  readonly typeLabel: "Proposal" | "Round";
   readonly key: string;
   readonly notification: NotificationItem;
   readonly title: string;
@@ -80,6 +97,7 @@ export interface WorkbenchNotificationItem {
 
 export interface WorkbenchNoteItem {
   readonly kind: "note";
+  readonly typeLabel: "Note";
   readonly key: string;
   readonly note: Note;
   readonly outcome: NoteOutcome | null;
@@ -92,6 +110,7 @@ export interface WorkbenchNoteItem {
 
 export interface WorkbenchPageItem {
   readonly kind: "page";
+  readonly typeLabel: "Page";
   readonly key: string;
   readonly docId: string;
   readonly pinDocId: string;
@@ -177,6 +196,7 @@ function parseList<T>(raw: unknown, parse: (item: unknown) => T | null): T[] {
 
 function parseAnchorFields(rawAnchor: unknown): {
   anchorType: RemoteEnrichedThread["anchorType"];
+  anchorRoute?: string;
   anchorQuote?: string;
   anchorLabel?: string;
   anchorSource?: string;
@@ -186,6 +206,7 @@ function parseAnchorFields(rawAnchor: unknown): {
   const anchor = toRecord(rawAnchor) ?? {};
   return {
     anchorType: parseAnchorType(anchor.type),
+    anchorRoute: optStr(anchor, "route"),
     anchorQuote: optStr(anchor, "quote"),
     anchorLabel: optStr(anchor, "label"),
     anchorSource: optStr(anchor, "source"),
@@ -380,14 +401,138 @@ function shouldShowNamespace(
   return namespace.toLowerCase() !== scopedNamespace.toLowerCase();
 }
 
+export function resolveThreadTypeLabel(options: {
+  readonly isExternal: boolean;
+  readonly firstAuthor?: "reviewer" | "agent";
+  readonly optionCount: number;
+  readonly resolved: boolean;
+}): "Ask" | "Thread" {
+  if (options.optionCount > 0) return "Ask";
+  if (options.isExternal && options.firstAuthor === "agent") return "Ask";
+  if (!options.resolved && options.firstAuthor === "agent") return "Ask";
+  return "Thread";
+}
+
+export function resolveNotificationTypeLabel(
+  notif: Pick<NotificationItem, "category" | "title">,
+): "Proposal" | "Round" {
+  if (notif.category === "proposal" || notif.title.startsWith("Proposal:")) {
+    return "Proposal";
+  }
+  return "Round";
+}
+
+export interface WorkbenchListSection {
+  readonly title: string | null;
+  readonly items: readonly WorkbenchItem[];
+}
+
+export function summarizeUnifiedThreads(options: {
+  readonly remoteThreads: readonly RemoteEnrichedThread[];
+  readonly localThreads: readonly Thread[];
+  readonly artifactId: string;
+  readonly unreadThreadIds: ReadonlySet<string>;
+}): UnifiedInboxThreadInput[] {
+  const localById = new Map(options.localThreads.map((t) => [t.id, t]));
+  const seen = new Set<string>();
+  const out: UnifiedInboxThreadInput[] = [];
+  for (const remote of options.remoteThreads) {
+    seen.add(`${remote.targetId}:${remote.id}`);
+    const local =
+      remote.targetId === options.artifactId
+        ? localById.get(remote.id)
+        : undefined;
+    const resolved = local ? local.resolved : remote.state === "resolved";
+    const unread =
+      !resolved &&
+      (local
+        ? options.unreadThreadIds.has(local.id)
+        : remote.state === "unread");
+    out.push({ id: remote.id, targetId: remote.targetId, resolved, unread });
+  }
+  for (const local of options.localThreads) {
+    if (seen.has(`${options.artifactId}:${local.id}`)) continue;
+    const unread = !local.resolved && options.unreadThreadIds.has(local.id);
+    out.push({
+      id: local.id,
+      targetId: options.artifactId,
+      resolved: local.resolved,
+      unread,
+    });
+  }
+  return out;
+}
+
+export function isNeedsAnswerItem(item: WorkbenchItem): boolean {
+  if (item.kind !== "thread" || item.typeLabel !== "Ask") return false;
+  if (item.resolved || !item.unread) return false;
+  return item.messages.at(-1)?.author !== "reviewer";
+}
+
+export function groupWorkbenchListSections(
+  items: readonly WorkbenchItem[],
+  options: { readonly view: WorkbenchView; readonly isSearching: boolean },
+): WorkbenchListSection[] {
+  if (items.length === 0) return [];
+  if (options.isSearching) return [{ title: null, items }];
+
+  if (options.view === "inbox") {
+    const needsAnswer = items.filter(isNeedsAnswerItem);
+    const otherInbox = items.filter((item) => !isNeedsAnswerItem(item));
+    if (needsAnswer.length === 0) return [{ title: null, items }];
+    if (otherInbox.length === 0) {
+      return [{ title: "Needs answer", items: needsAnswer }];
+    }
+    return [
+      { title: "Needs answer", items: needsAnswer },
+      { title: "Unread", items: otherInbox },
+    ];
+  }
+
+  const pinned = items.filter(isWorkbenchItemPinned);
+  const unread = items.filter(
+    (item) => !isWorkbenchItemPinned(item) && item.unread,
+  );
+  const recent = items.filter(
+    (item) => !isWorkbenchItemPinned(item) && !item.unread,
+  );
+  const sections: WorkbenchListSection[] = [];
+  if (pinned.length > 0) sections.push({ title: "Pinned", items: pinned });
+  if (unread.length > 0) sections.push({ title: "Unread", items: unread });
+  if (recent.length > 0) sections.push({ title: "Recent", items: recent });
+  if (sections.length <= 1) return [{ title: null, items }];
+  return sections;
+}
+
+function formatSublineParts(
+  item: {
+    readonly typeLabel: WorkbenchItemTypeLabel;
+    readonly namespace: string;
+  },
+  scopedNamespace: string | null,
+  preview: string,
+): string {
+  const parts: string[] = [item.typeLabel];
+  if (
+    shouldShowNamespace(item.namespace, scopedNamespace) &&
+    !isDuplicateText(item.namespace, item.typeLabel)
+  ) {
+    parts.push(item.namespace);
+  }
+  if (
+    preview &&
+    !isDuplicateText(preview, item.namespace) &&
+    !isDuplicateText(preview, item.typeLabel)
+  ) {
+    parts.push(preview);
+  }
+  return parts.join(" · ");
+}
+
 function buildThreadSubline(
   item: WorkbenchThreadItem,
   scopedNamespace: string | null,
 ): string {
-  const parts: string[] = [];
-  if (shouldShowNamespace(item.namespace, scopedNamespace)) {
-    parts.push(item.namespace);
-  }
   const latestMsg =
     item.messages.length > 1 ? item.messages.at(-1)?.text : undefined;
   const firstMsg = item.messages[0]?.text;
@@ -399,10 +544,7 @@ function buildThreadSubline(
     [latestMsg, firstMsg, item.anchorQuote, optionsText, item.targetTitle],
     item.title,
   );
-  if (preview && !isDuplicateText(preview, item.namespace)) {
-    parts.push(preview);
-  }
-  return parts.join(" · ");
+  return formatSublineParts(item, scopedNamespace, preview);
 }
 
 function previewCandidatesForPageOrNotif(
@@ -419,29 +561,16 @@ export function buildRowSubline(
   scopedNamespace: string | null,
 ): string {
   if (item.kind === "thread") return buildThreadSubline(item, scopedNamespace);
-  const parts: string[] = [];
   if (item.kind === "note") {
-    parts.push(
-      shouldShowNamespace(item.namespace, scopedNamespace)
-        ? item.namespace
-        : "Note",
-    );
     const preview = pickDistinctPreview(
       [item.anchorQuote, item.note.text],
       item.title,
     );
-    if (preview) parts.push(preview);
-    return parts.join(" · ");
-  }
-  if (shouldShowNamespace(item.namespace, scopedNamespace)) {
-    parts.push(item.namespace);
+    return formatSublineParts(item, scopedNamespace, preview);
   }
   const preview = pickDistinctPreview(
     previewCandidatesForPageOrNotif(item),
     item.title,
   );
-  if (preview && !isDuplicateText(preview, item.namespace)) {
-    parts.push(preview);
-  }
-  return parts.join(" · ");
+  return formatSublineParts(item, scopedNamespace, preview);
 }

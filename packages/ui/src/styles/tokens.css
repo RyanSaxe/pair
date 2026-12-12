@@ -96,3 +96,11 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }
+
+@media (pointer: coarse), (max-width: 768px) {
+  .pk-page input,
+  .pk-page textarea,
+  .pk-page select {
+    font-size: 16px;
+  }
+}

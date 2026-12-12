@@ -494,8 +494,13 @@ async function handleJsonAssetUpload(
   const buf = Buffer.from(input.dataBase64, "base64");
   const safeTarget = assertSafeId(targetId, "targetId");
   const id = `att-${randomUUID().slice(0, 12)}`;
-  const fileName = sanitizeFilename(input.fileName, input.mimeType);
-  const relPath = path.posix.join("uploads", safeTarget, `${id}-${fileName}`);
+  const baseName = sanitizeFilename(input.fileName, input.mimeType);
+  const ext = path.posix.extname(baseName) || ".png";
+  const fileName =
+    !input.fileName && input.kind === "drawing"
+      ? `drawing-${id}${ext}`
+      : `${id}-${baseName}`;
+  const relPath = path.posix.join("uploads", safeTarget, fileName);
   const absPath = path.join(ctx.store.stateDir, relPath);
   ensureDir(path.dirname(absPath));
   writeFileSync(absPath, buf);
@@ -544,8 +549,11 @@ async function handleUploadAsset(
     filename: queryName,
     maxBytes: ctx.maxUploadBytes,
   });
-  ctx.store.saveAttachment(targetId, canonical);
-  sendJson(ctx.res, 201, protocolAttachmentToOverlay(canonical));
+  const saved = ctx.store.saveAttachment(targetId, {
+    ...canonical,
+    name: `${canonical.id}-${canonical.name}`,
+  });
+  sendJson(ctx.res, 201, protocolAttachmentToOverlay(saved));
 }
 
 function handleGetAsset(

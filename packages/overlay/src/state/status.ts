@@ -388,6 +388,13 @@ interface UnreadReplySummary {
   count: number;
 }
 
+function hasAgentReplyAfterReviewer(thread: Thread): boolean {
+  if (thread.resolved || !thread.unread) return false;
+  const last = thread.messages.at(-1);
+  if (!last || last.author !== "agent") return false;
+  return thread.messages.some((msg) => msg.author === "reviewer");
+}
+
 function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
   const unreadIds = computeUnreadThreadIds(
     input.feedback,
@@ -396,7 +403,7 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
   );
   if (unreadIds.size === 0) return null;
   const unreadThreads = input.feedback.threads
-    .filter((t) => unreadIds.has(t.id))
+    .filter((t) => unreadIds.has(t.id) && hasAgentReplyAfterReviewer(t))
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const first = unreadThreads[0];
   if (!first) return null;

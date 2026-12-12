@@ -32,8 +32,11 @@ function forwardThreadUpdatedEvent(options: {
   const thread = extractRecordField(payload, "thread");
   const threadId = extractRecordField(thread, "id");
   if (typeof threadId !== "string") return;
-  const latest = ctx.store.getThread(targetId, threadId)?.messages.at(-1);
+  const storedThread = ctx.store.getThread(targetId, threadId);
+  const messages = storedThread?.messages ?? [];
+  const latest = messages.at(-1);
   if (latest?.author !== "agent") return;
+  if (!messages.slice(0, -1).some((m) => m.author === "reviewer")) return;
   if (!latest.text && !latest.html && !latest.tsx) return;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   writeEvent({
@@ -119,6 +122,38 @@ function forwardProgressUpdatedEvent(
   });
 }
 
+function emitInboxChanged(
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  const target = extractRecordField(payload, "targetId");
+  writeEvent({
+    type: "inbox_changed",
+    ...(typeof target === "string" ? { targetId: target } : {}),
+  });
+}
+
+function forwardTargetHubEvent(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  eventName: SseEventName;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, eventName, payload, writeEvent } = options;
+  if (eventName === "thread:updated") {
+    forwardThreadUpdatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
+  }
+  if (eventName === "feedback:created") {
+    forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
+  }
+  if (eventName === "progress:updated") {
+    forwardProgressUpdatedEvent(payload, writeEvent);
+  }
+}
+
 function forwardHubEventToOverlay(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -133,26 +168,24 @@ function forwardHubEventToOverlay(options: {
   }
   if (eventName === "collection:updated") {
     const update = extractCollectionUpdate(payload, ctx);
-    if (!update || update.id !== targetId) return;
-    writeEvent({
-      type: "updated",
-      revision: update.revision,
-      hasPrevious: update.hasPrevious,
-    });
+    if (update && update.id === targetId) {
+      writeEvent({
+        type: "updated",
+        revision: update.revision,
+        hasPrevious: update.hasPrevious,
+      });
+    }
     return;
   }
-  if (extractRecordField(payload, "targetId") !== targetId) return;
-  if (eventName === "thread:updated") {
-    forwardThreadUpdatedEvent({ ctx, targetId, payload, writeEvent });
+  if (eventName === "notification:created") {
+    emitInboxChanged(payload, writeEvent);
     return;
   }
-  if (eventName === "feedback:created") {
-    forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
+  if (extractRecordField(payload, "targetId") !== targetId) {
+    if (eventName === "thread:updated") emitInboxChanged(payload, writeEvent);
     return;
   }
-  if (eventName === "progress:updated") {
-    forwardProgressUpdatedEvent(payload, writeEvent);
-  }
+  forwardTargetHubEvent(options);
 }
 
 export function sendOverlaySse(

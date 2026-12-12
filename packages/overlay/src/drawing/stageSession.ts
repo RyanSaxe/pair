@@ -21,6 +21,7 @@ import {
   type SurfaceAction,
 } from "../state/surface.ts";
 import {
+  attachmentUrl,
   isAttachment,
   resolveTargetApiBase,
   type OverlayTransport,
@@ -90,7 +91,7 @@ export async function loadEditableDrawingScene(
   apiBase: string,
 ): Promise<ExcalidrawScene> {
   if (isExcalidrawScene(att.scene)) return att.scene;
-  const assetUrl = `${apiBase}/assets/${encodeURIComponent(att.fileName)}`;
+  const assetUrl = attachmentUrl(att, apiBase);
   const loaded = await loadImageUrlToDataUrl(assetUrl);
   const maxW = Math.max(240, window.innerWidth - 32);
   const maxH = Math.max(180, window.innerHeight - 132);

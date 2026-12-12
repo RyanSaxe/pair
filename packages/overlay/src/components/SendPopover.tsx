@@ -555,9 +555,35 @@ function deriveSendState(
   };
 }
 
+function useSendKeyboardInset(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const sync = (): void => {
+      const dlg = dialogRef.current;
+      if (!dlg) return;
+      const kb = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop),
+      );
+      dlg.style.setProperty("--kb", `${kb}px`);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return (): void => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [dialogRef]);
+}
+
 export function SendPopover(props: SendPopoverProps): ReactElement {
-  useViewportTick(true, { trackPageScroll: false });
+  useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  useSendKeyboardInset(dialogRef);
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
@@ -638,42 +664,44 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           <X size={15} />
         </button>
       </div>
-      <div className="send-body">
-        <SendQueueSections
-          notes={notes}
-          threads={threads}
-          filledInputs={filledInputs}
-          apiBase={props.apiBase}
-          hasOtherPayload={hasOtherPayload}
-          inputMeta={props.inputMeta}
-          onSelectNote={props.onSelectNote}
-          onSelectThread={props.onSelectThread}
-          onDeleteNote={props.onDeleteNote}
-          onToggleThreadInclude={props.onToggleThreadInclude}
+      <div className="send-scroll">
+        <div className="send-body">
+          <SendQueueSections
+            notes={notes}
+            threads={threads}
+            filledInputs={filledInputs}
+            apiBase={props.apiBase}
+            hasOtherPayload={hasOtherPayload}
+            inputMeta={props.inputMeta}
+            onSelectNote={props.onSelectNote}
+            onSelectThread={props.onSelectThread}
+            onDeleteNote={props.onDeleteNote}
+            onToggleThreadInclude={props.onToggleThreadInclude}
+          />
+        </div>
+        <SendComposeSection
+          sendIntents={props.sendIntents}
+          effectiveIntent={effectiveIntent}
+          summary={props.summary}
+          canSend={canSend}
+          sending={props.sending}
+          isOffline={isOffline}
+          readOnlyNotes={props.readOnlyNotes}
+          attachments={props.attachments}
+          uploadState={props.uploadState}
+          uploadError={props.uploadError}
+          undoDelete={props.undoDelete}
+          wakeFailure={latestWakeFailure(props.feedback)}
+          errorMessage={props.errorMessage}
+          onSelectIntent={setSelectedIntent}
+          onChangeSummary={props.onChangeSummary}
+          onRemoveAttachment={props.onRemoveAttachment}
+          onClearUploadError={props.onClearUploadError}
+          onUndoDelete={props.onUndoDelete}
+          onSubmit={submit}
+          onRetryWake={props.onRetryWake}
         />
       </div>
-      <SendComposeSection
-        sendIntents={props.sendIntents}
-        effectiveIntent={effectiveIntent}
-        summary={props.summary}
-        canSend={canSend}
-        sending={props.sending}
-        isOffline={isOffline}
-        readOnlyNotes={props.readOnlyNotes}
-        attachments={props.attachments}
-        uploadState={props.uploadState}
-        uploadError={props.uploadError}
-        undoDelete={props.undoDelete}
-        wakeFailure={latestWakeFailure(props.feedback)}
-        errorMessage={props.errorMessage}
-        onSelectIntent={setSelectedIntent}
-        onChangeSummary={props.onChangeSummary}
-        onRemoveAttachment={props.onRemoveAttachment}
-        onClearUploadError={props.onClearUploadError}
-        onUndoDelete={props.onUndoDelete}
-        onSubmit={submit}
-        onRetryWake={props.onRetryWake}
-      />
       <SendFooterBar
         uploading={uploading}
         sending={props.sending}

@@ -596,11 +596,18 @@ export function buildShellClientScript(
     if (typeof data.documentTitle === "string") {
       document.title = data.documentTitle;
     }
-    if (pushState && window.location.pathname !== data.route) {
-      window.history.pushState({ route: data.route }, "", data.route);
+    const hashIdx = typeof href === "string" ? href.indexOf("#") : -1;
+    const destHash = hashIdx >= 0 ? href.slice(hashIdx) : "";
+    const targetUrl = data.route + destHash;
+    if (
+      pushState &&
+      (window.location.pathname !== data.route ||
+        window.location.hash !== destHash)
+    ) {
+      window.history.pushState({ route: data.route }, "", targetUrl);
     }
 
-    if (!preserveScroll) {
+    if (!preserveScroll && !destHash) {
       const scrollEl = document.querySelector(".pair-scroll");
       if (scrollEl) scrollEl.scrollTop = 0;
     }
@@ -632,7 +639,11 @@ export function buildShellClientScript(
   window.addEventListener("popstate", () => {
     const parsed = parseSameSessionRoute(window.location.pathname);
     if (parsed) {
-      void navigateInPlace(window.location.pathname, parsed, false);
+      void navigateInPlace(
+        window.location.pathname + window.location.hash,
+        parsed,
+        false,
+      );
       return;
     }
     window.location.reload();
@@ -723,7 +734,7 @@ export function buildShellClientScript(
         if (parsed) {
           evt.preventDefault();
           closeAllPops();
-          void navigateInPlace(dest.pathname, parsed, true);
+          void navigateInPlace(dest.pathname + dest.hash, parsed, true);
           return;
         }
       }

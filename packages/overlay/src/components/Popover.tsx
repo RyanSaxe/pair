@@ -6,7 +6,7 @@
  * text target highlights.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   EyeOff,
@@ -73,6 +73,7 @@ export interface PopoverProps {
   errorMessage?: string | null;
   submitting?: boolean;
   readOnlyNotes?: boolean;
+  autoFocusComposer?: boolean;
   onEdit: (edit: PopoverEdit) => void;
   onSubmit: () => void;
   onClose: () => void;
@@ -424,6 +425,7 @@ function PopoverComposerSlot(props: {
       submitLabel={meta.submitLabel}
       attachments={p.draft.attachments}
       apiBase={p.apiBase}
+      focusOnOpen={p.autoFocusComposer !== false}
       includeInReview={thread?.includeInReview}
       onModeChange={
         p.target.kind === "new" && !p.readOnlyNotes
@@ -473,14 +475,22 @@ function ExpandedPopover(props: {
   style: CSSProperties;
 }): ReactElement {
   const { p, meta, wide, style } = props;
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
     p.readOnlyNotes,
   );
+  const suppressComposerFocus = p.autoFocusComposer === false;
+  useEffect(() => {
+    if (!suppressComposerFocus) return;
+    dialogRef.current?.focus({ preventScroll: true });
+  }, [suppressComposerFocus]);
 
   return (
     <dialog
+      ref={dialogRef}
       open
+      tabIndex={-1}
       className="popover"
       data-mode={meta.mode}
       data-has-thread={thread ? "true" : undefined}

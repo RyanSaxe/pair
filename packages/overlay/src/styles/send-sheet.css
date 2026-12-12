@@ -10,6 +10,7 @@
   border-radius: 16px;
   background: var(--raise);
   box-shadow: var(--shadow-pop);
+  max-height: calc(100dvh - 24px - var(--kb, 0px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -38,17 +39,23 @@
   color: var(--fg);
 }
 
-.send-body {
+.send-scroll {
   flex: 1 1 auto;
-  padding: 10px 12px;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
   display: flex;
   flex-direction: column;
+}
+
+.send-body {
+  flex: 0 0 auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
   gap: 10px;
-  min-height: 0;
 }
 
 .send-compose {

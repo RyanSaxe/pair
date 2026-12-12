@@ -161,6 +161,7 @@ export function useSelectionAndHighlights(options: {
   threads: Thread[];
   activeId: string | null;
   currentRoute?: string;
+  artifactId?: string;
   dismissOutsideEnabled: boolean;
   disabled: boolean;
   captureEnabled?: boolean;
@@ -179,6 +180,7 @@ export function useSelectionAndHighlights(options: {
     threads,
     activeId,
     currentRoute,
+    artifactId,
     dismissOutsideEnabled,
     disabled,
     captureEnabled = true,
@@ -235,6 +237,7 @@ export function useSelectionAndHighlights(options: {
         threads,
         activeId,
         currentRoute,
+        artifactId,
       });
     };
     invalidateAnchorTextCache();
@@ -263,7 +266,7 @@ export function useSelectionAndHighlights(options: {
       observer.disconnect();
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
     };
-  }, [hostElement, notes, threads, activeId, currentRoute]);
+  }, [hostElement, notes, threads, activeId, currentRoute, artifactId]);
 
   useEffect(() => {
     const isTargetIgnored = (target: EventTarget | null): boolean =>

@@ -1,8 +1,8 @@
 /**
- * Captures 4 light and dark retina PNG pairs (8 total) of pair 1.0 sessions,
- * standalone pair-mcp artifacts (desktop-left + phone-right composite), Work
- * proposals, and the Split Command Workbench into assets/ and docs/assets/
- * using an isolated temporary hub and Chrome for Testing.
+ * Captures four light and dark PNG pairs (eight files) into assets/ and
+ * docs/assets/ against a temporary hub in Chrome for Testing: a pair session,
+ * a standalone pair-mcp artifact on desktop and phone, the Work page, and the
+ * Split Command Workbench.
  */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -28,98 +28,100 @@ function tick() {
   return new Promise((resolve) => setTimeout(resolve, 5));
 }
 
-const WEBHOOK_BEFORE = [
-  "export async function applyWebhook(event: InvoicePaid) {",
-  '  const key = { provider: "stripe", eventId: event.id };',
-  "  const seen = await db.webhookEvent.findUnique({",
-  "    where: { provider_eventId: key },",
-  "  });",
-  "  if (seen) return;",
-  "  await db.$transaction(async (tx) => {",
-  "    await tx.ledgerEntry.create({",
-  "      data: { invoiceId: event.invoiceId, cents: event.cents },",
-  "    });",
-  "  });",
-  "  await db.webhookEvent.create({ data: key });",
+const WAKE_DELIVER_BEFORE = [
+  "export async function deliverWake(",
+  "  socketPath: string,",
+  "  payload: WakePayload,",
+  "  timeoutMs = 5000,",
+  "): Promise<SocketSendResult> {",
+  "  const result = await sendSocketRequest(socketPath, payload, { timeoutMs });",
+  "  if (result.ok) return result;",
+  "  return {",
+  "    ok: false,",
+  "    code: result.code,",
+  "    reason: result.reason,",
+  "  };",
   "}",
 ].join("\n");
 
-const WEBHOOK_AFTER = [
-  "export async function applyWebhook(event: InvoicePaid) {",
-  '  const key = { provider: "stripe", eventId: event.id };',
-  "  await db.$transaction(async (tx) => {",
-  "    const claim = await tx.webhookEvent.createMany({",
-  "      data: [key],",
-  "      skipDuplicates: true,",
-  "    });",
-  "    if (claim.count === 0) return;",
-  "    await tx.ledgerEntry.create({",
-  "      data: { invoiceId: event.invoiceId, cents: event.cents },",
-  "    });",
-  "  });",
+const WAKE_DELIVER_AFTER = [
+  'const RETRYABLE_CODES = new Set(["EAGAIN", "ECONNRESET"]);',
+  "",
+  "export async function deliverWake(",
+  "  socketPath: string,",
+  "  payload: WakePayload,",
+  "  timeoutMs = 5000,",
+  "): Promise<SocketSendResult> {",
+  "  const first = await sendSocketRequest(socketPath, payload, { timeoutMs });",
+  "  if (first.ok || !first.code || !RETRYABLE_CODES.has(first.code)) {",
+  "    return first;",
+  "  }",
+  "  await delay(200);",
+  "  return sendSocketRequest(socketPath, payload, { timeoutMs });",
   "}",
 ].join("\n");
 
-const WEBHOOK_FIX_TSX = `
+const SOCKET_RETRY_TSX = `
 import { Callout, Checklist, CodeView, Decision, Page, Section } from "@/ui";
 
-const BEFORE = ${JSON.stringify(WEBHOOK_BEFORE)};
-const AFTER = ${JSON.stringify(WEBHOOK_AFTER)};
+const BEFORE = ${JSON.stringify(WAKE_DELIVER_BEFORE)};
+const AFTER = ${JSON.stringify(WAKE_DELIVER_AFTER)};
 
-export default function WebhookIdempotencyPage() {
+export default function SocketRetryPage() {
   return (
     <Page
-      title="One event, one ledger entry"
-      subtitle="Concurrent deliveries currently pass the same existence check."
+      title="Retry failed wake deliveries"
+      subtitle="The wake client returns a failure on the first transient socket error."
     >
       <Callout tone="warn">
-        Two deliveries can both pass "seen?" before either records the event.
+        When an agent restarts its listener, the hub sends one socket write and
+        fails on ECONNRESET.
       </Callout>
       <p>
-        Claiming the unique event row inside the same transaction ensures the
-        ledger write and event claim commit together, while a failed write rolls
-        back cleanly so retries succeed.
+        The wake helper retries once after 200 ms when a socket write fails with
+        EAGAIN or ECONNRESET. If the listener exited with ENOENT or
+        ECONNREFUSED, the helper returns the failure right away.
       </p>
-      <Section title="Claim the event before writing">
+      <Section title="Retry policy">
         <CodeView
           before={BEFORE}
           after={AFTER}
           language="typescript"
-          file="src/billing/applyWebhook.ts"
+          file="packages/wake/src/deliver.ts"
           mode="unified"
         />
       </Section>
-      <Section title="Arbitration">
+      <Section title="Retry scope">
         <Decision
-          id="webhook-claim"
-          label="Use the database constraint to arbitrate duplicates?"
+          id="wake-retry-scope"
+          label="Which socket errors should trigger one retry?"
           options={[
             {
-              value: "atomic",
-              label: "Atomic claim + ledger transaction",
+              value: "transient",
+              label: "EAGAIN and ECONNRESET only",
               description:
-                "Enforce uniqueness in PostgreSQL inside the ledger transaction.",
+                "Retry busy or reset sockets once, and fail immediately on closed listeners.",
             },
             {
-              value: "exists",
-              label: "Keep the existence check",
+              value: "all",
+              label: "All non-timeout socket errors",
               description:
-                "Rely on application-level lookups before recording the event.",
+                "Also retry ECONNREFUSED in case the agent is restarting.",
             },
           ]}
         />
       </Section>
-      <Section title="Verification">
+      <Section title="Checks">
         <Checklist
-          id="webhook-verification"
+          id="wake-checks"
           items={[
             {
-              id: "concurrent",
-              label: "Two concurrent deliveries create one entry",
+              id: "econnreset",
+              label: "deliverWake retries once after ECONNRESET and succeeds",
             },
             {
-              id: "retryable",
-              label: "A failed ledger write leaves the event retryable",
+              id: "enoent",
+              label: "deliverWake does not retry ENOENT or ECONNREFUSED",
             },
           ]}
         />
@@ -129,37 +131,36 @@ export default function WebhookIdempotencyPage() {
 }
 `;
 
-const FAILURE_CASES_HTML = [
-  "<h1>Webhook failure cases</h1>",
-  "<p>Expected outcomes for duplicate deliveries, transaction failures, and replays after event retention expires.</p>",
+const FAILURE_MODES_HTML = [
+  "<h1>Wake failure cases</h1>",
+  "<p>What the hub does when a wake attempt cannot reach the agent listener.</p>",
   '<table style="width:100%;border-collapse:collapse;margin-top:16px">',
-  '<thead><tr><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Case</th><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Expected behavior</th></tr></thead>',
+  '<thead><tr><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Case</th><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Hub behavior</th></tr></thead>',
   "<tbody>",
-  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Concurrent delivery</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">One ledger entry and one claimed webhook event.</td></tr>',
-  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Transaction failure</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Claim rolls back with the ledger write so retry succeeds.</td></tr>',
-  '<tr><td style="padding:8px 10px">Replay after retention</td><td style="padding:8px 10px">Operational replay policy required before pruning event IDs.</td></tr>',
+  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Socket busy (EAGAIN)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Wait 200 ms and send the wake payload one more time.</td></tr>',
+  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Closed socket (ENOENT or ECONNREFUSED)</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Skip retries, log the failure, and show the copy handoff.</td></tr>',
+  '<tr><td style="padding:8px 10px">Missing lease</td><td style="padding:8px 10px">Save the feedback batch on disk without sending a wake.</td></tr>',
   "</tbody></table>",
 ].join("");
 
-const CACHE_DIAGRAM = [
+const WAKE_FLOW_DIAGRAM = [
   "flowchart LR",
-  '  A["Product API"] --> B{"Redis hit?"}',
-  '  B -->|Hit| E["Response"]',
-  '  B -->|Miss or error| C["Postgres"]',
-  '  C --> D["Cache description"]',
-  "  D --> E",
+  '  A["Browser sends feedback"] --> B["Local hub saves batch"]',
+  '  B --> C{"Agent leased?"}',
+  '  C -->|Yes| D["Wake over socket"]',
+  '  C -->|No| E["Show copy handoff"]',
 ].join("\n");
 
-const DESCRIPTION_CACHE_TSX = `
+const HUB_WAKE_FLOW_TSX = `
 import { Decision, Diagram, Metric, MetricGrid, Page, Section } from "@/ui";
 
-const SOURCE = ${JSON.stringify(CACHE_DIAGRAM)};
+const SOURCE = ${JSON.stringify(WAKE_FLOW_DIAGRAM)};
 
-export default function DescriptionCacheArtifact() {
+export default function HubWakeFlowArtifact() {
   return (
     <Page
-      title="Cache product descriptions for 60 seconds"
-      subtitle="Price and stock stay live. Redis failure falls through to Postgres."
+      title="How the hub wakes an agent"
+      subtitle="Feedback stays on disk even if the agent socket is closed."
     >
       <style>{\`
         .pk-grid {
@@ -204,31 +205,31 @@ export default function DescriptionCacheArtifact() {
 
       <Diagram
         source={SOURCE}
-        caption="Cache-aside reads; Postgres remains authoritative."
+        caption="The hub stores each batch before it tries to wake the agent."
       />
 
       <MetricGrid>
-        <Metric label="TTL" value="60 s" />
-        <Metric label="Redis timeout" value="25 ms" />
-        <Metric label="Max entry" value="64 KiB" />
+        <Metric label="Hub port" value="4747" />
+        <Metric label="Socket timeout" value="5 s" />
+        <Metric label="Lease limit" value="30 min" />
       </MetricGrid>
 
-      <Section title="Freshness policy">
+      <Section title="Wake timeout">
         <Decision
-          id="description-cache-policy"
-          label="How should descriptions expire?"
+          id="wake-timeout"
+          label="How long should the hub wait for a socket reply?"
           options={[
             {
-              value: "ttl",
-              label: "Use a 60-second TTL",
+              value: "5s",
+              label: "Keep the 5-second timeout",
               description:
-                "Accept up to one minute of stale description text.",
+                "Match sendSocketRequest defaults and avoid cutting off slow hosts.",
             },
             {
-              value: "invalidate",
-              label: "Invalidate after each edit",
+              value: "2s",
+              label: "Lower the timeout to 2 seconds",
               description:
-                "Add reliable invalidation delivery before enabling.",
+                "Fall back to the copy handoff sooner when a listener stalls.",
             },
           ]}
         />
@@ -270,95 +271,95 @@ async function seedDemoData(baseUrl, server) {
     expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
   };
 
-  // 1. Webhook delivery session (payments namespace)
+  // 1. Wake delivery session (pair namespace)
   await postJson(`${baseUrl}/api/pair/sessions`, {
-    id: "webhook-delivery",
-    title: "Webhook delivery",
+    id: "wake-delivery",
+    title: "Wake delivery",
     phase: "iterate",
-    namespace: "payments",
+    namespace: "pair",
     lease,
     agreed: {
       task: {
-        title: "Guarantee one ledger entry per Stripe webhook event",
+        title: "Retry transient wake socket errors once",
         summary:
-          "Claim the event inside the ledger transaction and verify concurrent delivery safety.",
+          "Retry once on EAGAIN or ECONNRESET before returning a wake failure.",
       },
       items: [
         {
-          id: "atomic-claim",
-          title: "Claim event IDs inside the ledger transaction",
+          id: "retry-once",
+          title: "Retry EAGAIN and ECONNRESET once",
           detail:
-            "Uses PostgreSQL unique (provider, eventId) with skipDuplicates so retries cannot double-post.",
+            "Wait 200 ms before the second socket attempt, and do not retry ENOENT or ECONNREFUSED.",
           badge: "New",
         },
         {
-          id: "retryable-failure",
-          title: "Keep failed ledger writes retryable",
+          id: "keep-feedback-on-disk",
+          title: "Keep feedback stored when wakes fail",
           detail:
-            "Rolling back the transaction removes the claim so the next delivery can succeed.",
+            "The hub saves the batch before calling the wake adapter, so the copy handoff still delivers it.",
         },
       ],
     },
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/rounds`, {
+  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/rounds`, {
     phase: "iterate",
     label: "Iterate",
     pages: [
       {
-        id: "idempotency-fix",
-        title: "Idempotency fix",
+        id: "socket-retry",
+        title: "Retry failed wake deliveries",
         kind: "tsx",
         status: "published",
         updated: true,
-        content: WEBHOOK_FIX_TSX,
+        content: SOCKET_RETRY_TSX,
       },
       {
-        id: "failure-cases",
+        id: "failure-modes",
         title: "Failure cases",
         kind: "html",
         status: "published",
-        content: FAILURE_CASES_HTML,
+        content: FAILURE_MODES_HTML,
       },
     ],
   });
 
   // 2. Matching Work continuation proposals
-  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/proposals`, {
-    id: "prop-concurrent-regression",
-    title: "Prove duplicate deliveries are safe",
-    delivers:
-      "A regression suite proving retries cannot create a second ledger entry.",
+  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/proposals`, {
+    id: "prop-windows-pipes",
+    title: "Test wake retries on Windows named pipes",
+    delivers: "Tests covering wake retries and cleanup on Windows named pipes.",
     steps: [
-      "Send the same event concurrently through two database connections.",
-      "Assert one ledger entry and one event claim.",
-      "Fail the ledger write; retry and assert one successful entry.",
+      "Open a named pipe listener with listenSocket on Windows.",
+      "Reset the first connection and verify deliverWake succeeds on retry.",
+      "Confirm closed pipes return ECONNREFUSED without waiting for a retry.",
     ],
     recommend: "new-agent",
     planItFirst: false,
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/proposals`, {
-    id: "prop-event-retention",
-    title: "Bound webhook event retention",
+  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/proposals`, {
+    id: "prop-copy-handoff",
+    title: "Fall back to copy handoff after failed wakes",
     delivers:
-      "A cleanup policy that bounds storage without shortening the retry window.",
+      "A browser notice with the copy handoff command when a wake fails.",
     steps: [
-      "Confirm the provider retry window and manual replay policy.",
-      "Delete expired claims in bounded batches.",
-      "Document how operators replay events older than retention.",
+      "Return the wake failure reason from the feedback submission route.",
+      "Show the copy handoff button in the overlay when no agent woke.",
+      "Keep the feedback batch unread until an agent reads it.",
     ],
     recommend: "sub-session",
     planItFirst: true,
   });
 
-  // 3. Standalone architecture artifact (catalog namespace)
+  // 3. Standalone pair-mcp artifact (mcp namespace)
   const created = await postJson(`${baseUrl}/api/artifacts`, {
-    title: "Description cache policy",
+    title: "How the hub wakes an agent",
     kind: "tsx",
-    content: DESCRIPTION_CACHE_TSX,
-    namespace: "catalog",
-    summary: "Cache product descriptions for 60 seconds with Redis fallback",
+    content: HUB_WAKE_FLOW_TSX,
+    namespace: "mcp",
+    summary:
+      "How the local hub stores feedback and wakes a leased agent over its socket",
     lease,
   });
   const artifactId = created.artifact?.id ?? created.id;
@@ -366,93 +367,115 @@ async function seedDemoData(baseUrl, server) {
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "fallback",
-      label: "Fallback check",
+      runId: "socket-check",
+      label: "Socket check",
       state: "running",
-      text: "Checking reads while Redis is unavailable.",
+      text: "Testing wake delivery on macOS and Windows.",
     },
   );
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "expiry",
-      label: "Expiry check",
+      runId: "lease-check",
+      label: "Lease check",
       state: "done",
-      text: "Verified the entry expires after 60 seconds.",
+      text: "Verified copy handoff when no lease is active.",
     },
   );
 
-  // 4. Seed real payments threads for the Split Command Workbench (in:payments webhook)
-  const concurrentThread = server.store.createThread("webhook-delivery", {
+  // 4. Seed pair threads and agent asks for the Split Command Workbench (in:pair wake)
+  const pathLengthThread = server.store.createThread("wake-delivery", {
     revision: 1,
-    title: "Concurrent webhook deliveries",
+    title: "Socket path length on macOS",
     anchor: {
       type: "external",
-      source: "payments",
-      label: "Idempotency fix",
-      href: "/s/webhook-delivery/p/idempotency-fix",
+      source: "pair",
+      label: "Retry failed wake deliveries",
+      href: "/s/wake-delivery/p/socket-retry",
     },
     author: "reviewer",
-    text: "Exercise two connections, not two calls sharing one transaction.",
+    text: "macOS caps sun_path at 104 bytes. Does wake socket allocation fall back to /tmp?",
   });
-  server.store.addThreadMessage("webhook-delivery", concurrentThread.id, {
+  server.store.addThreadMessage("wake-delivery", pathLengthThread.id, {
     author: "agent",
-    text: "Added the proposal under Work.",
+    text: "Yes. resolveSocketBaseDir falls back to /tmp when the projected path exceeds 96 bytes.",
   });
   await tick();
 
-  const rollbackThread = server.store.createThread("webhook-delivery", {
+  const pipeCleanupThread = server.store.createThread("wake-delivery", {
     revision: 1,
-    title: "Webhook rollback safety",
+    title: "Named pipe cleanup on Windows",
     anchor: {
       type: "external",
-      source: "payments",
-      label: "Idempotency fix",
-      href: "/s/webhook-delivery/p/idempotency-fix",
+      source: "pair",
+      label: "Retry failed wake deliveries",
+      href: "/s/wake-delivery/p/socket-retry",
     },
     author: "reviewer",
-    text: "If the ledger write fails, can the retry still claim this event?",
+    text: "Does closing a Windows wake pipe leave the temp directory behind?",
   });
-  server.store.addThreadMessage("webhook-delivery", rollbackThread.id, {
+  server.store.addThreadMessage("wake-delivery", pipeCleanupThread.id, {
     author: "agent",
-    text: "Yes. The claim rolls back with the ledger write; the retry can insert it again.",
+    text: "listenSocket deletes ownedDir on close, so the temporary directory is removed.",
   });
   await tick();
 
-  server.store.createThread("webhook-delivery", {
+  server.store.createThread("wake-delivery", {
     revision: 1,
-    title: "Webhook payload logging",
+    title: "Log failed wake payloads",
     anchor: {
       type: "external",
-      source: "payments",
-      label: "Webhook failure cases",
-      href: "/s/webhook-delivery/p/failure-cases",
+      source: "pair",
+      label: "Failure cases",
+      href: "/s/wake-delivery/p/failure-modes",
     },
     author: "agent",
-    text: "Do we need payloads for incident debugging, or only event IDs and outcomes?",
+    text: "Should hub.log record the full wake message or only the target CLI and error code?",
     options: [
-      { id: "meta", label: "Metadata only" },
-      { id: "enc24h", label: "Encrypted payloads for 24 hours" },
+      {
+        id: "summary",
+        label: "CLI and error code only",
+        description: "Keep feedback text out of hub.log.",
+      },
+      {
+        id: "full",
+        label: "Include wake message text",
+        description: "Write the full wake line to hub.log for debugging.",
+      },
     ],
     lease,
   });
   await tick();
 
-  const retentionThread = server.store.createThread("webhook-delivery", {
+  const retryLimitThread = server.store.createThread("wake-delivery", {
     revision: 1,
-    title: "Webhook ID retention",
+    title: "Wake retry limit",
     anchor: {
       type: "external",
-      source: "payments",
-      label: "Webhook failure cases",
-      href: "/s/webhook-delivery/p/failure-cases",
+      source: "pair",
+      label: "Failure cases",
+      href: "/s/wake-delivery/p/failure-modes",
     },
     author: "agent",
-    text: "The provider may retry for 72 hours. How long should we retain processed event IDs?\n\nUntil answered, cleanup stays disabled so no retried webhook can slip past the unique claim table.",
+    text: "How many retries should deliverWake make when a wake socket returns EAGAIN or ECONNRESET?\n\nUntil answered, deliverWake retries once after 200 ms and then falls back to the copy handoff.",
     options: [
-      { id: "7d", label: "Keep IDs for 7 days" },
-      { id: "30d", label: "Keep IDs for 30 days" },
-      { id: "forever", label: "Keep IDs indefinitely" },
+      {
+        id: "once",
+        label: "Retry once after 200 ms",
+        description:
+          "Cover brief listener restarts without delaying failed wakes.",
+      },
+      {
+        id: "twice",
+        label: "Retry twice with backoff",
+        description: "Wait 200 ms, then 500 ms before returning a failure.",
+      },
+      {
+        id: "none",
+        label: "Do not retry",
+        description:
+          "Show the copy handoff immediately after the first socket error.",
+      },
     ],
     lease,
   });
@@ -460,9 +483,9 @@ async function seedDemoData(baseUrl, server) {
   server.indexDb.rebuild();
 
   return {
-    sessionId: "webhook-delivery",
+    sessionId: "wake-delivery",
     artifactId,
-    retentionThreadId: retentionThread.id,
+    retryLimitThreadId: retryLimitThread.id,
   };
 }
 
@@ -483,7 +506,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   let desktopPng;
   let mobilePng;
 
-  // Capture standalone pair-mcp desktop viewport (Pele diagram + 3 limits + selected Decision + open status drawer)
+  // Capture standalone pair-mcp desktop viewport (Pele diagram + 3 settings + selected Decision + open status drawer)
   const desktopCtx = await browser.newContext({
     viewport: { width: 1280, height: 934 },
     deviceScaleFactor: 2,
@@ -494,13 +517,13 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     const page = await desktopCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
     await waitForDiagramSvg(page);
-    await page.waitForSelector('input[type="radio"][value="ttl"]', {
+    await page.waitForSelector('input[type="radio"][value="5s"]', {
       timeout: 10_000,
     });
-    await page.click('input[type="radio"][value="ttl"]');
+    await page.click('input[type="radio"][value="5s"]');
     await page.waitForFunction(
       () => {
-        const el = document.querySelector('input[type="radio"][value="ttl"]');
+        const el = document.querySelector('input[type="radio"][value="5s"]');
         return el instanceof HTMLInputElement && el.checked;
       },
       { timeout: 5_000 },
@@ -536,13 +559,13 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     const page = await mobileCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
     await waitForDiagramSvg(page);
-    await page.waitForSelector('input[type="radio"][value="ttl"]', {
+    await page.waitForSelector('input[type="radio"][value="5s"]', {
       timeout: 10_000,
     });
-    await page.click('input[type="radio"][value="ttl"]');
+    await page.click('input[type="radio"][value="5s"]');
     await page.waitForFunction(
       () => {
-        const el = document.querySelector('input[type="radio"][value="ttl"]');
+        const el = document.querySelector('input[type="radio"][value="5s"]');
         return el instanceof HTMLInputElement && el.checked;
       },
       undefined,
@@ -691,8 +714,8 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
   try {
     const page = await ctx.newPage();
 
-    // 1. pair 1.0 session screenshot (Webhook delivery + unified CodeView diff + Note popover)
-    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/idempotency-fix`, {
+    // 1. pair session screenshot (Wake delivery + unified CodeView diff + Note popover)
+    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/socket-retry`, {
       waitUntil: "load",
     });
     await page.waitForFunction(
@@ -701,7 +724,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
       { timeout: 10_000 },
     );
     await page.evaluate(() => {
-      const phrase = "ledger write and event claim commit together";
+      const phrase = "retries once after 200 ms";
       const walker = document.createTreeWalker(
         document.querySelector(".pair-doc") ?? document.body,
         NodeFilter.SHOW_TEXT,
@@ -745,7 +768,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const ta = sr?.querySelector(".popover textarea");
       if (ta instanceof HTMLTextAreaElement) {
-        ta.value = "Add a concurrent-delivery regression test.";
+        ta.value = "Add a test for ECONNRESET on the first write.";
         ta.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
@@ -762,9 +785,11 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     await page.waitForFunction(
       () =>
         document.body.textContent?.includes(
-          "Prove duplicate deliveries are safe",
+          "Test wake retries on Windows named pipes",
         ) &&
-        document.body.textContent?.includes("Bound webhook event retention"),
+        document.body.textContent?.includes(
+          "Fall back to copy handoff after failed wakes",
+        ),
       { timeout: 10_000 },
     );
     await page.waitForTimeout(150);
@@ -772,9 +797,9 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     const workPath = path.join(ROOT_DIR, `assets/work-${theme}.png`);
     if (await writeIfChanged(workPath, workPng)) rewritten.push(workPath);
 
-    // 3. Linear-grade Split Command Workbench screenshot (in:payments webhook)
+    // 3. Split Command Workbench screenshot (in:pair wake)
     await page.setViewportSize({ width: 1440, height: 860 });
-    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/idempotency-fix`, {
+    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/socket-retry`, {
       waitUntil: "load",
     });
     await page.waitForFunction(
@@ -782,11 +807,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
         document.querySelectorAll('.pk-code span[style*="color"]').length > 12,
       { timeout: 10_000 },
     );
-    await page.evaluate(() => {
-      const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-      const btn = sr?.querySelector('[data-act="review"]');
-      if (btn instanceof HTMLElement) btn.click();
-    });
+    await page.keyboard.press("Meta+k");
     await page.waitForFunction(
       () => {
         const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
@@ -799,7 +820,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
       '#__pair_overlay_host__ .cw-q input[role="combobox"]',
     );
     await searchInput.click();
-    await searchInput.fill("in:payments webhook");
+    await searchInput.fill("in:pair wake");
     await page.waitForFunction(
       () => {
         const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
@@ -807,7 +828,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
         return (
           rows.length >= 4 &&
           Array.from(rows).some((r) =>
-            r.textContent?.includes("Webhook ID retention"),
+            r.textContent?.includes("Wake retry limit"),
           )
         );
       },
@@ -818,7 +839,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const rows = Array.from(sr?.querySelectorAll(".cw-row") ?? []);
       const target = rows.find((r) =>
-        r.textContent?.includes("Webhook ID retention"),
+        r.textContent?.includes("Wake retry limit"),
       );
       if (target instanceof HTMLElement) target.click();
     });
@@ -828,7 +849,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
         const pane = sr?.querySelector(".cw-pane");
         const composer = sr?.querySelector(".cw-reply textarea");
         return Boolean(
-          pane?.textContent?.includes("Keep IDs for 7 days") && composer,
+          pane?.textContent?.includes("Retry once after 200 ms") && composer,
         );
       },
       undefined,
@@ -838,7 +859,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
       "#__pair_overlay_host__ .cw-reply textarea",
     );
     await replyComposer.click();
-    await replyComposer.fill("Does this cover manual replays too?");
+    await replyComposer.fill("Should this retry on ECONNREFUSED too?");
     await replyComposer.blur();
     await page.waitForTimeout(200);
     const searchPng = await page.screenshot();

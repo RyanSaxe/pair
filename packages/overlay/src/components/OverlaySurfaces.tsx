@@ -85,8 +85,6 @@ export interface SurfaceRenderContext {
   sendState: SendSurfaceState;
   sendSubmitRef: RefObject<(() => void) | null>;
   sheetEscapeRef: RefObject<(() => boolean) | null>;
-  focusMuted: boolean;
-  onToggleFocusMuted: () => void;
   settingsSections: readonly SettingsSectionConfig[];
   onSettingChange: (
     section: SettingsSectionConfig,
@@ -181,6 +179,7 @@ function renderPopover(
       hasStatusPill={dockLayout.hasStatusPill}
       apiBase={env.apiBase}
       theme={env.theme}
+      autoFocusComposer={popover.autoFocusComposer}
       statusText={actions.activeThreadStatus(target, sync.feedback.status)}
       errorMessage={ui.popoverError}
       readOnlyNotes={ctx.readOnlyNotes}
@@ -286,10 +285,10 @@ function renderSheet(
   ctx: SurfaceRenderContext,
 ): ReactElement {
   const { env, sync, ui, notifications } = ctx;
-  const initialTab: SheetInitialTab = surface.initialTab ?? "all";
+  const initialTab: SheetInitialTab | undefined = surface.initialTab;
   return (
     <CommandSheet
-      key={`${initialTab}:${surface.initialThreadId ?? ""}`}
+      key={`${initialTab ?? "default"}:${surface.initialThreadId ?? ""}`}
       artifactId={env.artifactId}
       artifactTitle={ctx.artifactTitle}
       apiBase={env.apiBase}
@@ -305,9 +304,11 @@ function renderSheet(
       feedback={sync.feedback}
       unreadThreadIds={sync.unreadThreadIds}
       notifications={notifications.notifications}
-      focusMuted={ctx.focusMuted}
+      remoteThreads={notifications.remoteThreads}
+      onUpsertRemoteThread={notifications.upsertRemoteThread}
+      onRefreshThreads={notifications.refresh}
+      currentRoute={ctx.currentRoute}
       escapeHandlerRef={ctx.sheetEscapeRef}
-      onToggleFocusMuted={ctx.onToggleFocusMuted}
       onMarkNotificationRead={notifications.markRead}
       onJumpNotification={(item) => {
         env.dispatch({ type: "set_surface", next: IDLE_SURFACE });

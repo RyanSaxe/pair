@@ -22,6 +22,7 @@ export interface PopoverSurface {
   selection: ActiveSelection;
   draft: PopoverDraft;
   minimized: boolean;
+  autoFocusComposer?: boolean;
   returnToMinimized?: PopoverSurface;
 }
 

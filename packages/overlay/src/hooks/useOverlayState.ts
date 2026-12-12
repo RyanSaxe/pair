@@ -89,6 +89,7 @@ export type SendReviewOutcome = "sent" | "nothing_new" | "busy";
 
 export interface OverlaySyncState {
   feedback: FeedbackState;
+  hydrated: boolean;
   connectionState: ConnectionState;
   sending: boolean;
   revision: number;
@@ -100,6 +101,7 @@ export interface OverlaySyncState {
   unreadThreadIds: ReadonlySet<string>;
   hasUnreadSubmissionReply: boolean;
   hasUnread: boolean;
+  inboxSignal: number;
   theme: PageTheme;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   summary: string;
@@ -176,6 +178,7 @@ export function useOverlaySync(options: {
     submissions: [],
     inputs: {},
   }));
+  const [hydrated, setHydrated] = useState(false);
   const [connectionState, setConnectionState] =
     useState<ConnectionState>("connecting");
   const [sending, setSending] = useState(false);
@@ -198,6 +201,7 @@ export function useOverlaySync(options: {
   const [seenReplies, setSeenReplies] = useState<SeenRepliesState>(() =>
     readSeenState(config.artifactId),
   );
+  const [inboxSeq, setInboxSeq] = useState(0);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
   const [summary, setSummaryState] = useState(() =>
     readStoredSummary(config.artifactId),
@@ -337,6 +341,7 @@ export function useOverlaySync(options: {
       reconcileOptimisticAliases(prev, sanitized, getOptimisticState());
       feedbackRef.current = sanitized;
       setFeedback(sanitized);
+      setHydrated(true);
       if (openThreadRef.current) {
         recordThreadReplySeen(openThreadRef.current, sanitized.threads);
       }
@@ -504,6 +509,9 @@ export function useOverlaySync(options: {
               event.receipt,
             ),
           );
+          return;
+        case "inbox_changed":
+          setInboxSeq((n) => n + 1);
           return;
       }
     };
@@ -756,6 +764,7 @@ export function useOverlaySync(options: {
 
   return {
     feedback: visibleFeedback,
+    hydrated,
     connectionState,
     sending,
     revision,
@@ -767,6 +776,7 @@ export function useOverlaySync(options: {
     unreadThreadIds,
     hasUnreadSubmissionReply,
     hasUnread,
+    inboxSignal: visibleFeedback.lastEventId + inboxSeq,
     theme,
     inputMeta,
     summary,

@@ -409,3 +409,31 @@ void test("ask_user -> reviewer reply with selectedOptionId wakes thread.lease o
     `/?inbox=1&thread=${encodeURIComponent(askPayload.threadId)}`,
   );
 });
+
+void test("ask_user preserves explicit namespace in GET /api/threads when context.source differs", async (t) => {
+  const env = await startTestHub(t, { PAIR_WAKE: "off" });
+  const handlers = createToolHandlers({
+    hub: env.hub,
+    env: {},
+    phoneBaseUrl: "http://macbook.tailnet.ts.net:4747",
+    openBrowserUrl: () => undefined,
+  });
+
+  const asked = await handlers.ask_user({
+    question: "Use idempotency keys for webhook retries?",
+    namespace: "payments",
+    context: { source: "claude-code", label: "checkout-api" },
+    options: [{ id: "yes", label: "Yes, 7d TTL" }],
+  });
+
+  const listRes = await fetch(`${env.url}/api/threads?namespace=payments`);
+  assert.equal(listRes.status, 200);
+  const body = z
+    .object({
+      threads: z.array(z.object({ id: z.string(), namespace: z.string() })),
+    })
+    .parse(await listRes.json());
+  const match = body.threads.find((item) => item.id === asked.threadId);
+  assert.ok(match);
+  assert.equal(match.namespace, "payments");
+});

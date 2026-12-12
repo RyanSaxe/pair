@@ -18,6 +18,7 @@ export {
   DEFAULT_DESKTOP_PLACE,
   DEFAULT_MOBILE_PLACE,
   defaultDockPlace,
+  resolveEffectiveDockPlace,
 } from "./hooks/useDockPosition.ts";
 export {
   evaluateEdgeCandidate,
@@ -47,9 +48,11 @@ export {
 } from "./state/dockPriority.ts";
 export {
   countBellUnread,
+  countUnifiedInboxItems,
   cycleUnreadNotification,
   groupThreadsByStatus,
   isOriginRelativeHref,
+  notificationMatchesThread,
   partitionNotifications,
   resolveHubBase,
 } from "./state/notifications.ts";
@@ -73,8 +76,19 @@ export {
   buildRowSubline,
   formatCompactAge,
   getWorkbenchItemPinDocId,
+  groupWorkbenchListSections,
+  isNeedsAnswerItem,
   isWorkbenchItemPinned,
+  resolveNotificationTypeLabel,
+  resolveThreadTypeLabel,
+  summarizeUnifiedThreads,
 } from "./hooks/workbenchTypes.ts";
+export {
+  anchorMatchesRoute,
+  appendInboxThreadQuery,
+  parseOverlayHashTarget,
+  resolveAnchorRoute,
+} from "./route.ts";
 export {
   resolveArtifactsIndexUrl,
   resolveReplyBase,

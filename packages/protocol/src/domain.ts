@@ -103,6 +103,7 @@ export const ThreadSchema = z.object({
   id: z.string().min(1),
   targetId: z.string().min(1),
   pageId: z.string().optional(),
+  namespace: NamespaceSchema.optional(),
   revision: z.number().int().positive(),
   anchor: AnchorSchema,
   title: z.string().optional(),

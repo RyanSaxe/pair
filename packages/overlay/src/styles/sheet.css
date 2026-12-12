@@ -351,6 +351,10 @@
   color: var(--fg);
 }
 
+.cw-row[data-resolved] .cw-row-t {
+  color: var(--fg-3);
+}
+
 .cw-row-end {
   display: inline-flex;
   align-items: center;
@@ -362,6 +366,11 @@
   font: 400 11px/16px var(--sans);
   font-variant-numeric: tabular-nums;
   color: var(--fg-3);
+}
+
+.cw-resolved-ic {
+  color: var(--fg-3);
+  flex: none;
 }
 
 .cw-pin-ic {
@@ -560,7 +569,7 @@
   min-height: 36px;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 16px;
-  align-items: center;
+  align-items: start;
   gap: 10px;
   padding: 7px 8px;
   border-radius: 5px;
@@ -570,8 +579,26 @@
 }
 
 .cw-pick-n {
+  margin-top: 4px;
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
+  color: var(--fg-3);
+}
+
+.cw-pick-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cw-pick-label {
+  display: block;
+}
+
+.cw-pick-desc {
+  display: block;
+  font: 400 12px/17px var(--sans);
   color: var(--fg-3);
 }
 
@@ -589,6 +616,7 @@
 }
 
 .cw-pick .ic {
+  margin-top: 3px;
   visibility: hidden;
   color: var(--fg);
 }
@@ -818,6 +846,23 @@
 
   .cw-toast {
     bottom: 48px;
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on touch inputs (portrait + landscape phones & iPads) */
+@media (pointer: coarse), (max-width: 768px) {
+  .cw-q {
+    font-size: 16px;
+  }
+
+  .cw-q > input,
+  .cw-q-mirror {
+    font-size: 16px;
+  }
+
+  .cw-reply textarea {
+    font-size: 16px;
+    line-height: 22px;
   }
 }
 

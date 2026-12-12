@@ -1,10 +1,10 @@
 /**
  * Fixed-width draggable 8-snap floating dock with concentric pill geometry,
  * smooth fold/expand with mobile click-through guard, host-supplied dockActions,
- * icon-only Comment toggle, single Bell inbox button with unread indicator
- * (counting ONLY unread notifications/replies, never outgoing drafts), Search,
- * Send with draft count badge, compact touch selection bar, and offline handoff
- * pill with HTTP-safe copy fallback.
+ * icon-only Comment toggle, unified Bell inbox & search button with unread
+ * indicator (counting ONLY unread notifications/replies, never outgoing
+ * drafts), Send with draft count badge, compact touch selection bar, and
+ * offline handoff pill with HTTP-safe copy fallback.
  */
 import type { CSSProperties, MouseEvent, ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +20,6 @@ import {
   MoreHorizontal,
   PanelLeft,
   Plus,
-  Search,
   Settings,
 } from "lucide-react";
 import type {
@@ -34,6 +33,7 @@ import {
   dockEdgeMargin,
   dockSide,
   estimateDockSize,
+  resolveEffectiveDockPlace,
   useDockRailY,
   useSyncDockTranslate,
   type DockCoord,
@@ -84,7 +84,6 @@ export interface DockProps {
   onToggleCapture?: () => void;
   onOpenGeneral: () => void;
   onOpenBell: () => void;
-  onOpenSheet: () => void;
   onOpenSettings: () => void;
   onOpenSend: () => void;
   onOpenOverflow?: () => void;
@@ -138,10 +137,10 @@ function sideRailPillStyle(
   safe: SafeInsets,
   side: "left" | "right",
 ): CSSProperties {
-  const top = `${16 + safe.top}px`;
+  const bottom = `${16 + safe.bottom}px`;
   return side === "right"
-    ? { top, right: `${16 + safe.right}px` }
-    : { top, left: `${16 + safe.left}px` };
+    ? { bottom, right: `${16 + safe.right}px` }
+    : { bottom, left: `${16 + safe.left}px` };
 }
 
 function statusPillAlign(place: DockPlace): "start" | "center" | "end" {
@@ -151,7 +150,7 @@ function statusPillAlign(place: DockPlace): "start" | "center" | "end" {
 }
 
 function statusPillOpenDirection(place: DockPlace): "above" | "below" {
-  return dockSide(place) === "bottom" ? "above" : "below";
+  return dockSide(place) === "top" ? "below" : "above";
 }
 
 function statusPillStyle(input: PillLayoutInput): CSSProperties {
@@ -359,8 +358,8 @@ function buildDockIconItems(props: DockProps): DockOverflowItem[] {
     .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
   const bellLabel =
     props.bellUnreadCount > 0
-      ? `Notifications (${props.bellUnreadCount} unread)`
-      : "Notifications and threads";
+      ? `Inbox & search (${props.bellUnreadCount} unread)`
+      : "Inbox & search";
   const generalLabel = props.readOnlyNotes ? "Ask about page" : "General note";
   const coreItems: DockOverflowItem[] = [
     {
@@ -410,28 +409,15 @@ function buildDockIconItems(props: DockProps): DockOverflowItem[] {
       id: "bell",
       slot: "core",
       priority: DOCK_ICON_PRIORITIES.bell,
-      label: "Inbox",
-      tip: "Inbox · B",
+      label: "Inbox & search",
+      tip: "Inbox & search · ⌘K",
       ariaLabel: bellLabel,
       dataAct: "bell",
       className: "pill bell-btn",
-      shortcut: "B",
+      shortcut: "⌘K",
       badge: formatSendBadgeCount(props.bellUnreadCount),
       icon: <Bell size={16} />,
       onClick: props.onOpenBell,
-    },
-    {
-      id: "review",
-      slot: "core",
-      priority: DOCK_ICON_PRIORITIES.search,
-      label: "Search & history",
-      tip: "Search & history · ⌘K",
-      ariaLabel: "Search notes, threads, and history",
-      dataAct: "review",
-      className: "pill review-btn",
-      shortcut: "⌘K",
-      icon: <Search size={16} />,
-      onClick: props.onOpenSheet,
     },
     {
       id: "settings",
@@ -644,7 +630,7 @@ function resolveDockPresentation(props: DockProps): {
 } {
   return {
     chooseSelection: props.selectionMode ? props.onChooseSelection : undefined,
-    effectivePlace: props.place,
+    effectivePlace: resolveEffectiveDockPlace(props.place),
     effectiveFolded: props.folded,
   };
 }
@@ -676,7 +662,10 @@ function resolveVisibleStatusPill(
     return null;
   }
   const isSideRail = opts.side === "left" || opts.side === "right";
-  if (opts.showOverflowMenu && (!isSideRail || opts.coordY < 72)) {
+  if (
+    opts.showOverflowMenu &&
+    (!isSideRail || window.innerHeight - opts.coordY < 160)
+  ) {
     return null;
   }
   return props.statusPill;
@@ -925,6 +914,7 @@ export function Dock(props: DockProps): ReactElement {
       >
         <DockDefaultButtons
           {...props}
+          place={effectivePlace}
           visibleItems={visibleIconItems}
           hasOverflow={overflowItems.length > 0}
           overflowOpen={showOverflowMenu}

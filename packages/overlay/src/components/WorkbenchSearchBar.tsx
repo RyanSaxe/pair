@@ -2,11 +2,11 @@
  * 48px borderless header for the Split Command Workbench: phone back button,
  * search icon, combobox input with synchronized `.cw-q-mirror` inline token
  * wash / wavy-red unknown indicator, anchored `in:<ns>` completion menu,
- * Focus mute bell toggle (icon swap only), and close button.
+ * integrated `[Inbox N | All]` scope control, and close button.
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Bell, BellOff, ChevronLeft, Search, X } from "lucide-react";
+import { ChevronLeft, Search, X } from "lucide-react";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
   MirrorSegment,
@@ -23,7 +23,6 @@ export interface WorkbenchSearchBarProps {
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
   readonly backLabel: string;
-  readonly focusMuted: boolean;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
   readonly onCompleteNamespace: (ns: string) => void;
@@ -32,7 +31,6 @@ export interface WorkbenchSearchBarProps {
   readonly onMoveList: (delta: number) => void;
   readonly onEnterPane: () => void;
   readonly onActivateSelected: () => void;
-  readonly onToggleFocusMuted: () => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
 }
@@ -219,27 +217,6 @@ function QueryMirror(props: {
   );
 }
 
-function FocusMuteButton(props: {
-  readonly focusMuted: boolean;
-  readonly onToggle: () => void;
-}): ReactElement {
-  const tip = props.focusMuted
-    ? "Focus on: unmute bell"
-    : "Focus: mute the bell";
-  return (
-    <button
-      type="button"
-      className="icon-btn"
-      aria-pressed={props.focusMuted}
-      aria-label={tip}
-      data-tip={tip}
-      onClick={props.onToggle}
-    >
-      {props.focusMuted ? <BellOff size={15} /> : <Bell size={15} />}
-    </button>
-  );
-}
-
 function syncTokenAnchor(
   wrapEl: HTMLDivElement | null,
   tokEl: HTMLSpanElement | null,
@@ -374,10 +351,6 @@ export function WorkbenchSearchBar(
           onChangeView={props.onChangeView}
         />
       </div>
-      <FocusMuteButton
-        focusMuted={props.focusMuted}
-        onToggle={props.onToggleFocusMuted}
-      />
       <button
         type="button"
         className="icon-btn"

@@ -301,11 +301,13 @@ export function openFeedbackSelection(
   }
   const thread = ctx.threads.find((item) => item.id === id);
   if (thread) scrollAnchorIfOffscreen(thread.anchor);
-  void ctx.transport.send({
-    type: "update_thread",
-    threadId: id,
-    unread: false,
-  });
+  void ctx.transport
+    .send({
+      type: "update_thread",
+      threadId: id,
+      unread: false,
+    })
+    .catch(() => undefined);
   return {
     selection: { kind: "thread", threadId: id },
     draft: { text: "", attachments: [] },

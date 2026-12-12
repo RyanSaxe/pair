@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { isShortLandscapeTouchViewport } from "../viewport.ts";
 
 export type DockPlace = "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
 
@@ -37,15 +38,33 @@ export const DEFAULT_DESKTOP_PLACE: DockPlace = "mr";
 export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
 const MOBILE_BREAKPOINT_PX = 640;
 
-export function defaultDockPlace(viewportWidth?: number): DockPlace {
+export function defaultDockPlace(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): DockPlace {
   const width =
     viewportWidth ??
     (typeof window === "undefined"
       ? MOBILE_BREAKPOINT_PX + 1
       : window.innerWidth);
-  return width <= MOBILE_BREAKPOINT_PX
-    ? DEFAULT_MOBILE_PLACE
-    : DEFAULT_DESKTOP_PLACE;
+  if (width <= MOBILE_BREAKPOINT_PX) return DEFAULT_MOBILE_PLACE;
+  if (isShortLandscapeTouchViewport(viewportHeight)) {
+    return DEFAULT_MOBILE_PLACE;
+  }
+  return DEFAULT_DESKTOP_PLACE;
+}
+
+export function resolveEffectiveDockPlace(
+  place: DockPlace,
+  viewportHeight?: number,
+): DockPlace {
+  if (
+    (place === "ml" || place === "mr") &&
+    isShortLandscapeTouchViewport(viewportHeight)
+  ) {
+    return DEFAULT_MOBILE_PLACE;
+  }
+  return place;
 }
 const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
 const DESKTOP_RAIL_SIZE = { w: 42, h: 226 };
@@ -69,7 +88,8 @@ const PLACES: readonly DockPlace[] = [
 export function dockEdgeMargin(vw?: number): number {
   const width = vw ?? window.innerWidth;
   if (width <= 360) return 6;
-  return width <= 480 ? 8 : 14;
+  if (width <= 480 || isShortLandscapeTouchViewport()) return 8;
+  return 14;
 }
 
 export function dockSide(
@@ -231,7 +251,9 @@ export function findNearestPlace(
   const safe = options.safe ?? ZERO_INSETS;
   let best: DockPlace = defaultDockPlace();
   let bestDist = Infinity;
+  const allowRails = !isShortLandscapeTouchViewport();
   for (const candidate of PLACES) {
+    if (!allowRails && (candidate === "ml" || candidate === "mr")) continue;
     const candSize = estimateDockSize(candidate, folded, compact);
     const coord = computePlaceCoord(candidate, candSize, safe);
     const dist = Math.hypot(
@@ -430,7 +452,9 @@ function dispatchBubbleKey(
   handlers: {
     onToggleComment: () => void;
     onToggleCapture?: () => void;
+    onOpenGeneral?: () => void;
     onToggleBell?: () => void;
+    onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onCycleUnread?: (delta: 1 | -1) => void;
     dockActions?: readonly DockActionConfig[];
@@ -447,7 +471,9 @@ function dispatchBubbleKey(
   const map: Record<string, (() => void) | undefined> = {
     c: handlers.onToggleComment,
     s: handlers.onToggleCapture,
+    g: handlers.onOpenGeneral,
     b: handlers.onToggleBell,
+    "/": handlers.onToggleSheet,
     ",": handlers.onToggleSettings,
   };
   const fn = map[lower];
@@ -486,6 +512,7 @@ function dispatchSingleKey(
     onToggleComment: () => void;
     onToggleCapture?: () => void;
     onToggleBell?: () => void;
+    onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onOpenGeneral?: () => void;
     onCycleThread?: (delta: 1 | -1) => void;
@@ -504,6 +531,7 @@ function dispatchSingleKey(
       s: handlers.onToggleCapture,
       g: handlers.onOpenGeneral,
       b: handlers.onToggleBell,
+      "/": handlers.onToggleSheet,
       ",": handlers.onToggleSettings,
     };
     const fn = keyMap[event.key.toLowerCase()];
@@ -675,6 +703,7 @@ export function useDockAndHotkeys(options: {
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
         onToggleBell: cur.onToggleBell,
+        onToggleSheet: cur.onToggleSheet,
         onToggleSettings: cur.onToggleSettings,
         onOpenGeneral: cur.onOpenGeneral,
         onCycleThread: cur.onCycleThread,
@@ -712,7 +741,7 @@ export function useDockAndHotkeys(options: {
     };
 
     // When Comment mode is OFF, stay out of the host app's way: only listen in
-    // bubble phase for unhandled `C`, `S`, `B`, `,`, or `U`/`Shift+U`.
+    // bubble phase for unhandled `C`, `S`, `G`, `B`, `/`, `,`, or `U`/`Shift+U`.
     const onKeyDownBubble = (event: KeyboardEvent): void => {
       if (event.isComposing || event.defaultPrevented) return;
       if (stateRef.current.hotkeysEnabled || isEditableEventTarget(event)) {
@@ -722,7 +751,9 @@ export function useDockAndHotkeys(options: {
       dispatchBubbleKey(event, {
         onToggleComment: stateRef.current.onToggleComment,
         onToggleCapture: stateRef.current.onToggleCapture,
+        onOpenGeneral: stateRef.current.onOpenGeneral,
         onToggleBell: stateRef.current.onToggleBell,
+        onToggleSheet: stateRef.current.onToggleSheet,
         onToggleSettings: stateRef.current.onToggleSettings,
         onCycleUnread: stateRef.current.onCycleUnread,
         dockActions: stateRef.current.dockActions,

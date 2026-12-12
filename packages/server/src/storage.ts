@@ -661,6 +661,7 @@ export class PairStore {
       id,
       targetId: safeTarget,
       ...(input.pageId ? { pageId: input.pageId } : {}),
+      ...(input.namespace ? { namespace: input.namespace } : {}),
       revision: input.revision,
       anchor: input.anchor,
       ...(input.title === undefined ? {} : { title: input.title }),

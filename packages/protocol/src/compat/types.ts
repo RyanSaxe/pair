@@ -29,6 +29,7 @@ export type Anchor =
       selector: string;
       line?: number;
       route?: string;
+      pageId?: string;
       scrollY?: number;
     }
   | {
@@ -37,6 +38,7 @@ export type Anchor =
       label: string;
       pinOffset?: PinOffset;
       route?: string;
+      pageId?: string;
       scrollY?: number;
     }
   | {
@@ -46,11 +48,13 @@ export type Anchor =
       relBox: RelBox;
       pinOffset?: PinOffset;
       route?: string;
+      pageId?: string;
       scrollY?: number;
     }
   | {
       kind: "page";
       route?: string;
+      pageId?: string;
     };
 
 export interface Attachment {
@@ -290,7 +294,8 @@ export type ServerEvent =
       targetId: string;
       messageId?: string;
       receipt: DeliveryReceipt;
-    };
+    }
+  | { type: "inbox_changed"; targetId?: string };
 
 export interface DockActionConfig {
   id: string;

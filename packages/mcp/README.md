@@ -1,19 +1,36 @@
 # @ryansaxe/pair-mcp
 
 Standalone MCP stdio server (`pair-mcp`) and bundled agent skill resources for
-publishing interactive browser artifacts and proxying live local apps.
+publishing interactive browser artifacts, asking the reviewer questions, and
+proxying live local apps.
 
 ## Core tools
 
+The server registers 13 core tools:
+
 - **Artifacts and proxies:** `create_artifact`, `read_artifact`,
   `update_artifact`, `attach_url`, `list_artifacts`
-- **Feedback and threads:** `read_feedback`, `reply_feedback`, `read_thread`,
-  `reply_thread`
+- **Feedback, threads, and questions:** `read_feedback`, `reply_feedback`,
+  `read_thread`, `reply_thread`, `ask_user`
 - **Status and discovery:** `set_status`, `search_all`, `list_collections`
+
+## Asking the user with `ask_user`
+
+Call `ask_user` with a `question` and optional `title`, `targetId`, `context`
+(`source`, `label`, and optional `branch`, `cwd`, `href`), `namespace`,
+`options` (`{ id, label, description? }`), `html`, `tsx`, or `openBrowser`
+(default `true`).
+
+`ask_user` creates an agent-started thread, indexes it for search, records an
+inbox notification, and returns
+`{ threadId, targetId, url, phoneUrl?, openedBrowser }` without blocking. When
+the reviewer replies, the hub wakes the agent holding the thread's lease, and
+the agent continues with `read_thread` and `reply_thread`.
 
 ## Skill resources
 
 - `pair://skills/pair-mcp/SKILL.md`
 - `pair://skills/pair-mcp/references/components.md`
 
-See [docs/reference/mcp.md](../../docs/reference/mcp.md) for full details.
+See [docs/reference/mcp.md](../../docs/reference/mcp.md) for parameter tables
+and `@/ui` component details.

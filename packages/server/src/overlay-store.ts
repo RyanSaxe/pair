@@ -54,6 +54,7 @@ export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
     selector: z.string(),
     line: z.number().int().optional(),
     route: z.string().optional(),
+    pageId: z.string().optional(),
     scrollY: z.number().optional(),
   }),
   z.object({
@@ -62,6 +63,7 @@ export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
     label: z.string(),
     pinOffset: PinOffsetSchema.optional(),
     route: z.string().optional(),
+    pageId: z.string().optional(),
     scrollY: z.number().optional(),
   }),
   z.object({
@@ -71,11 +73,13 @@ export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
     relBox: RelBoxSchema,
     pinOffset: PinOffsetSchema.optional(),
     route: z.string().optional(),
+    pageId: z.string().optional(),
     scrollY: z.number().optional(),
   }),
   z.object({
     kind: z.literal("page"),
     route: z.string().optional(),
+    pageId: z.string().optional(),
   }),
 ]);
 
@@ -227,6 +231,10 @@ export function writeOverlaySidecar(
 }
 
 export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
+  const shared = {
+    ...(anchor.route ? { route: anchor.route } : {}),
+    ...(anchor.pageId ? { pageId: anchor.pageId } : {}),
+  };
   if (anchor.kind === "text") {
     return {
       type: "text",
@@ -234,14 +242,14 @@ export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
       prefix: anchor.prefix,
       suffix: anchor.suffix,
       selector: anchor.selector,
-      ...(anchor.route ? { route: anchor.route } : {}),
+      ...shared,
     };
   }
   if (anchor.kind === "element") {
     return {
       type: "element",
       selector: anchor.selector,
-      ...(anchor.route ? { route: anchor.route } : {}),
+      ...shared,
     };
   }
   if (anchor.kind === "region") {
@@ -254,52 +262,70 @@ export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
         width: anchor.relBox.w,
         height: anchor.relBox.h,
       },
-      ...(anchor.route ? { route: anchor.route } : {}),
+      ...shared,
     };
   }
   return {
     type: "page",
-    ...(anchor.route ? { route: anchor.route } : {}),
+    ...shared,
   };
 }
 
-function protocolTextAnchorToOverlay(anchor: ProtocolAnchor): OverlayAnchor {
+function protocolAnchorExtras(
+  anchor: ProtocolAnchor,
+  fallback?: { route?: string; pageId?: string },
+): { route?: string; pageId?: string } {
+  const route = anchor.route ?? fallback?.route;
+  const pageId = anchor.pageId ?? fallback?.pageId;
   return {
-    kind: "text",
-    quote: anchor.quote ?? "",
-    prefix: anchor.prefix ?? "",
-    suffix: anchor.suffix ?? "",
-    occurrence: 0,
-    selector: anchor.selector ?? "",
-    ...(anchor.route ? { route: anchor.route } : {}),
+    ...(route ? { route } : {}),
+    ...(pageId ? { pageId } : {}),
   };
 }
 
-function protocolRegionAnchorToOverlay(anchor: ProtocolAnchor): OverlayAnchor {
-  const rect = anchor.rect ?? { x: 0, y: 0, width: 0, height: 0 };
-  return {
-    kind: "region",
-    hostSelector: anchor.selector ?? "",
-    relBox: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
-    ...(anchor.route ? { route: anchor.route } : {}),
-  };
+function protocolTextOrRegionToOverlay(
+  anchor: ProtocolAnchor,
+  shared: { route?: string; pageId?: string },
+): OverlayAnchor | null {
+  if (anchor.type === "text") {
+    return {
+      kind: "text",
+      quote: anchor.quote ?? "",
+      prefix: anchor.prefix ?? "",
+      suffix: anchor.suffix ?? "",
+      occurrence: 0,
+      selector: anchor.selector ?? "",
+      ...shared,
+    };
+  }
+  if (anchor.type === "region") {
+    const rect = anchor.rect ?? { x: 0, y: 0, width: 0, height: 0 };
+    return {
+      kind: "region",
+      hostSelector: anchor.selector ?? "",
+      relBox: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+      ...shared,
+    };
+  }
+  return null;
 }
 
-export function protocolAnchorToOverlay(anchor: ProtocolAnchor): OverlayAnchor {
-  if (anchor.type === "text") return protocolTextAnchorToOverlay(anchor);
-  if (anchor.type === "region") return protocolRegionAnchorToOverlay(anchor);
+export function protocolAnchorToOverlay(
+  anchor: ProtocolAnchor,
+  fallback?: { route?: string; pageId?: string },
+): OverlayAnchor {
+  const shared = protocolAnchorExtras(anchor, fallback);
+  const textOrRegion = protocolTextOrRegionToOverlay(anchor, shared);
+  if (textOrRegion) return textOrRegion;
   if (anchor.type === "element") {
     return {
       kind: "element",
       selector: anchor.selector ?? "",
       label: anchor.selector ?? "Element",
-      ...(anchor.route ? { route: anchor.route } : {}),
+      ...shared,
     };
   }
-  return {
-    kind: "page",
-    ...(anchor.route ? { route: anchor.route } : {}),
-  };
+  return { kind: "page", ...shared };
 }
 
 export function applyPinOffsetToAnchor(
@@ -396,12 +422,44 @@ function attachThreadOptionalFields(
   return result;
 }
 
+function enrichOverlayAnchorWithPageRoute(
+  anchor: OverlayAnchor,
+  derivedRoute: string | undefined,
+  pageId: string | undefined,
+): OverlayAnchor {
+  if ((anchor.route || !derivedRoute) && (anchor.pageId || !pageId)) {
+    return anchor;
+  }
+  return {
+    ...anchor,
+    ...(!anchor.route && derivedRoute ? { route: derivedRoute } : {}),
+    ...(!anchor.pageId && pageId ? { pageId } : {}),
+  };
+}
+
+function resolveOverlayThreadAnchor(
+  thread: ProtocolThread,
+  extra: ThreadExtra | undefined,
+  isCollection: boolean,
+): OverlayAnchor {
+  const pageId = thread.anchor.pageId ?? thread.pageId;
+  const derivedRoute =
+    !thread.anchor.route && pageId && isCollection
+      ? `/s/${encodeURIComponent(thread.targetId)}/p/${encodeURIComponent(pageId)}`
+      : undefined;
+  const baseAnchor =
+    extra?.anchor ??
+    protocolAnchorToOverlay(thread.anchor, { route: derivedRoute, pageId });
+  return enrichOverlayAnchorWithPageRoute(baseAnchor, derivedRoute, pageId);
+}
+
 export function protocolThreadToOverlay(
   thread: ProtocolThread,
   sidecar: OverlaySidecar,
+  isCollection = false,
 ): OverlayThread {
   const extra = sidecar.threadExtras[thread.id];
-  const anchor = extra?.anchor ?? protocolAnchorToOverlay(thread.anchor);
+  const anchor = resolveOverlayThreadAnchor(thread, extra, isCollection);
   const result: OverlayThread = {
     id: thread.id,
     anchor,
@@ -474,9 +532,10 @@ export function buildFeedbackState(
 ): FeedbackState {
   const sidecar = readOverlaySidecar(store, targetId);
   const notes: OverlayNote[] = sidecar.notes;
+  const isCollection = store.getCollection(targetId) !== null;
   const threads = store
     .listThreads(targetId)
-    .map((thread) => protocolThreadToOverlay(thread, sidecar));
+    .map((thread) => protocolThreadToOverlay(thread, sidecar, isCollection));
   const submissions = store
     .listFeedback(targetId)
     .map((batch) => batchToSubmission(store, batch, sidecar));

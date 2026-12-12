@@ -565,6 +565,13 @@
   }
 }
 
+@media (pointer: coarse), (max-width: 768px) {
+  .stage-text-input {
+    font-size: 16px;
+    line-height: 22px;
+  }
+}
+
 /* Narrow phone screens (<= 600px, including 375px–390px): size the 8-button
  * tool row cleanly within calc(100vw - 16px) so no button clips off-screen
  * and mode/tool/action rows stay balanced and centered. */

@@ -19,6 +19,16 @@ export function isCoarsePointer(): boolean {
   );
 }
 
+export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 460;
+
+export function isShortLandscapeTouchViewport(
+  viewportHeight?: number,
+): boolean {
+  if (typeof window === "undefined") return false;
+  const height = viewportHeight ?? window.innerHeight;
+  return height <= LANDSCAPE_MOBILE_MAX_HEIGHT_PX && isCoarsePointer();
+}
+
 export function isCompactViewport(breakpoint = 720): boolean {
   if (typeof window === "undefined") return false;
   return window.innerWidth <= breakpoint || isCoarsePointer();

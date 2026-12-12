@@ -143,6 +143,7 @@ export function useMenuDismiss(
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
+      event.stopImmediatePropagation();
       onDismiss(true);
     };
     window.addEventListener("pointerdown", handlePointerDown, true);

@@ -1,8 +1,8 @@
 /**
  * Claude-style hairline auto-growing composer shared across new notes, new
  * questions, edits, thread popovers, and inline Command Sheet replies.
- * Enter submits via the inline return arrow; Shift+Enter and Cmd/Ctrl+Enter
- * insert newlines; Note/Ask toggle and Paperclip/Pencil utilities sit in one
+ * Enter and Cmd/Ctrl+Enter submit via the inline return arrow; Shift+Enter
+ * inserts newlines; Note/Ask toggle and Paperclip/Pencil utilities sit in one
  * quiet row below the hairline box.
  */
 import type {
@@ -35,7 +35,7 @@ export interface ComposerProps {
   submitLabel: string;
   attachments: Attachment[];
   apiBase: string;
-  autoFocus?: boolean;
+  focusOnOpen?: boolean;
   includeInReview?: boolean;
   onModeChange?: (mode: "note" | "ask") => void;
   onChange: (value: string) => void;
@@ -60,28 +60,6 @@ function extractImageFiles(files: FileList | null | undefined): File[] {
     }
   }
   return images;
-}
-
-function insertNewlineAtCursor(
-  el: HTMLTextAreaElement,
-  value: string,
-  onChange: (next: string) => void,
-): void {
-  const start = el.selectionStart ?? value.length;
-  const end = el.selectionEnd ?? value.length;
-  if (typeof el.setRangeText === "function") {
-    el.setRangeText("\n", start, end, "end");
-    onChange(el.value);
-    return;
-  }
-  const next = `${value.slice(0, start)}\n${value.slice(end)}`;
-  el.value = next;
-  try {
-    el.setSelectionRange(start + 1, start + 1);
-  } catch {
-    // Ignore selection range errors on unsupported inputs
-  }
-  onChange(next);
 }
 
 function ComposerAttachments(props: {
@@ -186,21 +164,16 @@ export function Composer(props: ComposerProps): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
-  useTextareaAutosize(textareaRef, props.value, props.autoFocus !== false);
+  useTextareaAutosize(textareaRef, props.value, props.focusOnOpen !== false);
   const canSubmit =
     props.value.trim().length > 0 || props.attachments.length > 0;
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing) return;
     if (event.key !== "Enter") return;
-    if (event.metaKey || event.ctrlKey) {
-      event.preventDefault();
-      event.stopPropagation();
-      insertNewlineAtCursor(event.currentTarget, props.value, props.onChange);
-      return;
-    }
     if (!event.shiftKey && !event.altKey) {
       event.preventDefault();
+      event.stopPropagation();
       if (canSubmit) props.onSubmit();
     }
   };

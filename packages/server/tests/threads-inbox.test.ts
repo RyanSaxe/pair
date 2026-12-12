@@ -7,7 +7,7 @@ import test from "node:test";
 import type { TestContext } from "node:test";
 import { ThreadSchema } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
-import { createPairServer } from "../src/index.ts";
+import { createPairServer, resolveThreadMeta } from "../src/index.ts";
 import type { PairServerHandle } from "../src/index.ts";
 
 interface TestEnv {
@@ -272,4 +272,216 @@ void test("search curation persists pinned thread IDs and returns them in GET /a
     .object({ pinnedIds: z.array(z.string()) })
     .parse(await afterRes.json());
   assert.equal(afterJson.pinnedIds.includes(docId), false);
+});
+
+void test("resolveThreadMeta preserves anchor.route on collections and artifacts and preserves route on overlay thread creation", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createCollection({
+    id: "pair-1-preview",
+    providerId: "pair",
+    namespace: "pair",
+    title: "Pair Preview",
+    round: 1,
+  });
+  env.server.store.createArtifact({
+    id: "art-proxy",
+    title: "Proxy App",
+    kind: "html",
+    namespace: "docs",
+    content: "<p>App</p>",
+  });
+
+  // Create thread via overlay endpoint with explicit anchor.route on collection page
+  const createOverlayRes = await fetch(
+    `${env.url}/__pair/api/artifacts/pair-1-preview/threads`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        anchor: {
+          kind: "element",
+          selector: "#card-1",
+          label: "Card 1",
+          route: "/s/pair-1-preview/p/interactive-cards",
+        },
+        markdown: "Should this card stay expanded?",
+      }),
+    },
+  );
+  assert.equal(createOverlayRes.status, 201);
+  const createdBody = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await createOverlayRes.json());
+  const storedCollectionThread = env.server.store.getThread(
+    "pair-1-preview",
+    createdBody.thread.id,
+  );
+  assert.ok(storedCollectionThread);
+  assert.equal(
+    storedCollectionThread.anchor.route,
+    "/s/pair-1-preview/p/interactive-cards",
+  );
+  const colMeta = resolveThreadMeta(env.server.store, storedCollectionThread);
+  assert.equal(
+    colMeta.href,
+    `/s/pair-1-preview/p/interactive-cards#thread=${encodeURIComponent(storedCollectionThread.id)}`,
+  );
+  assert.equal(colMeta.fallbackHref, "/s/pair-1-preview/p/interactive-cards");
+
+  // Artifact with sub-route anchor.route resolves to /a/:id/:route#thread=...
+  const artThread = env.server.store.createThread("art-proxy", {
+    revision: 1,
+    anchor: { type: "element", selector: "#btn", route: "/settings" },
+    author: "agent",
+    text: "Check settings button",
+  });
+  const artMeta = resolveThreadMeta(env.server.store, artThread);
+  assert.equal(
+    artMeta.href,
+    `/a/art-proxy/settings#thread=${encodeURIComponent(artThread.id)}`,
+  );
+
+  // External thread preserves origin-relative anchor.href as source document link
+  const extThread = env.server.store.createThread("ask-ext", {
+    revision: 1,
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Webhook failure cases",
+      href: "/s/webhook/p/failure-cases",
+    },
+    author: "agent",
+    text: "Keep claimed event IDs for 7 days?",
+  });
+  const extMeta = resolveThreadMeta(env.server.store, extThread);
+  assert.equal(extMeta.href, "/s/webhook/p/failure-cases");
+
+  // Collection thread with anchor.pageId (no explicit anchor.route) resolves to /s/:id/p/:pageId#thread=...
+  const pageIdThread = env.server.store.createThread("pair-1-preview", {
+    revision: 1,
+    pageId: "overview",
+    anchor: {
+      type: "text",
+      quote: "Overview section",
+      pageId: "overview",
+    },
+    author: "agent",
+    text: "Check overview wording",
+  });
+  const pageIdMeta = resolveThreadMeta(env.server.store, pageIdThread);
+  assert.equal(
+    pageIdMeta.href,
+    `/s/pair-1-preview/p/overview#thread=${encodeURIComponent(pageIdThread.id)}`,
+  );
+  const snapRes = await fetch(
+    `${env.url}/__pair/api/artifacts/pair-1-preview/state`,
+  );
+  assert.equal(snapRes.status, 200);
+  const snapBody = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            anchor: z.object({
+              route: z.string().optional(),
+              pageId: z.string().optional(),
+            }),
+          }),
+        ),
+      }),
+    })
+    .parse(await snapRes.json());
+  const overlayPageThread = snapBody.feedback.threads.find(
+    (item) => item.id === pageIdThread.id,
+  );
+  assert.equal(overlayPageThread?.anchor.route, "/s/pair-1-preview/p/overview");
+  assert.equal(overlayPageThread?.anchor.pageId, "overview");
+});
+
+void test("overlay drawing & same-named uploads get unique filenames and never collide on asset URL", async (t) => {
+  const env = await startServer(t);
+
+  env.server.store.createArtifact({
+    id: "art-sketch",
+    title: "Sketch Target",
+    kind: "html",
+    namespace: "docs",
+    content: "<p>Canvas</p>",
+  });
+
+  const pngA = Buffer.from([137, 80, 78, 71, 1, 2, 3, 4]);
+  const pngB = Buffer.from([137, 80, 78, 71, 9, 8, 7, 6]);
+  const uploadDrawing = async (
+    bytes: Buffer,
+    fileName?: string,
+  ): Promise<{ id: string; fileName: string }> => {
+    const res = await fetch(
+      `${env.url}/__pair/api/artifacts/art-sketch/assets`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", Origin: env.url },
+        body: JSON.stringify({
+          kind: "drawing",
+          mimeType: "image/png",
+          dataBase64: bytes.toString("base64"),
+          ...(fileName ? { fileName } : {}),
+        }),
+      },
+    );
+    assert.equal(res.status, 201);
+    return z
+      .object({ id: z.string(), fileName: z.string() })
+      .parse(await res.json());
+  };
+
+  const sketch1 = await uploadDrawing(pngA);
+  const sketch2 = await uploadDrawing(pngB);
+  assert.notEqual(sketch1.fileName, sketch2.fileName);
+  assert.match(sketch1.fileName, /^drawing-/);
+  assert.match(sketch2.fileName, /^drawing-/);
+
+  const fetchBytes = async (fileName: string): Promise<Buffer> => {
+    const res = await fetch(
+      `${env.url}/__pair/api/artifacts/art-sketch/assets/${encodeURIComponent(fileName)}`,
+    );
+    assert.equal(res.status, 200);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  assert.deepEqual(await fetchBytes(sketch1.fileName), pngA);
+  assert.deepEqual(await fetchBytes(sketch2.fileName), pngB);
+
+  const dup1 = await uploadDrawing(pngA, "diagram.png");
+  const dup2 = await uploadDrawing(pngB, "diagram.png");
+  assert.notEqual(dup1.fileName, dup2.fileName);
+  assert.deepEqual(await fetchBytes(dup1.fileName), pngA);
+  assert.deepEqual(await fetchBytes(dup2.fileName), pngB);
+});
+
+void test("GET /api/threads preserves explicit thread namespace even when anchor.source differs", async (t) => {
+  const env = await startServer(t);
+
+  const ask = env.server.store.createThread("ask-ns", {
+    revision: 1,
+    namespace: "payments",
+    anchor: {
+      type: "external",
+      source: "claude-code",
+      label: "Checkout repo",
+    },
+    title: "Retention policy",
+    author: "agent",
+    text: "Keep webhook IDs for 7 days?",
+  });
+
+  const listRes = await fetch(`${env.url}/api/threads?namespace=payments`);
+  assert.equal(listRes.status, 200);
+  const body = z
+    .object({
+      threads: z.array(z.object({ id: z.string(), namespace: z.string() })),
+    })
+    .parse(await listRes.json());
+  const match = body.threads.find((item) => item.id === ask.id);
+  assert.ok(match, "expected explicit-namespace thread in ?namespace=payments");
+  assert.equal(match.namespace, "payments");
 });

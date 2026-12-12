@@ -35,6 +35,7 @@ import {
   dockEdgeMargin,
   dockSide,
   estimateDockSize,
+  resolveEffectiveDockPlace,
   useDockAndHotkeys,
   type DockPlace,
 } from "./hooks/useDockPosition.ts";
@@ -48,15 +49,16 @@ import {
   useOverlaySync,
   type OverlaySyncState,
 } from "./hooks/useOverlayState.ts";
+import { useHashTarget } from "./hooks/useHashTarget.ts";
 import { usePendingOpen } from "./hooks/usePendingOpen.ts";
 import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
+import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
 import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
 import {
-  countBellUnread,
+  countUnifiedInboxItems,
   cycleUnreadNotification,
-  isOriginRelativeHref,
   resolveHubBase,
 } from "./state/notifications.ts";
 import { OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
@@ -76,15 +78,15 @@ import {
   closePopoverDraft,
   handleEscapeAction,
   handleStatusPillAction,
+  jumpOnCurrentPage,
+  navigateToNotification,
   openFeedbackItem,
   openNewPopoverSurface,
   openReviewSheet,
   pulseAnchorElement,
-  pulseTargetElement,
   readStoredFocusMuted,
   resolveInitialOverlaySurface,
   runStageOps,
-  writeStoredFocusMuted,
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
@@ -264,53 +266,6 @@ function computeSelectionDockTop(
   return vh - dockEdgeMargin() - safeBottom - dockH;
 }
 
-function extractHrefFragment(href: string): string {
-  const hashIdx = href.indexOf("#");
-  if (hashIdx === -1) return "";
-  try {
-    return decodeURIComponent(href.slice(hashIdx + 1));
-  } catch {
-    return href.slice(hashIdx + 1);
-  }
-}
-
-function navigateToNotification(item: NotificationItem): void {
-  const target = isOriginRelativeHref(item.href)
-    ? item.href
-    : item.fallbackHref;
-  if (isOriginRelativeHref(target)) window.location.assign(target);
-}
-
-function jumpOnCurrentPage(
-  item: NotificationItem,
-  ctx: {
-    env: StageEnv;
-    sync: OverlaySyncState;
-    openSeqRef: { current: number };
-  },
-): void {
-  const frag = extractHrefFragment(item.href);
-  if (frag) {
-    const thread = ctx.sync.feedback.threads.find((t) => t.id === frag);
-    if (thread) {
-      openFeedbackItem("thread", thread.id, ctx);
-      pulseAnchorElement(thread.anchor);
-      return;
-    }
-    const note = ctx.sync.feedback.notes.find((n) => n.id === frag);
-    if (note) {
-      openFeedbackItem("note", note.id, ctx);
-      pulseAnchorElement(note.anchor);
-      return;
-    }
-    const el = document.getElementById(frag);
-    if (el) {
-      el.scrollIntoView({ block: "center", behavior: "smooth" });
-      pulseTargetElement(el);
-    }
-  }
-}
-
 function OverlayInteractionBoxes(props: {
   captureMode: boolean;
   hoverRect: BoxRect | null;
@@ -344,7 +299,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     undefined,
     resolveInitialOverlaySurface,
   );
-  const [focusMuted, setFocusMuted] = useState(readStoredFocusMuted);
+  const [focusMuted] = useState(readStoredFocusMuted);
   const [commentEnabled, setCommentEnabled] = useState(() =>
     readStoredCommentEnabled(props.config.artifactId),
   );
@@ -430,7 +385,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const notifications = useNotifications({
     hubBase,
     artifactId: props.config.artifactId,
-    refreshSignal: sync.feedback.lastEventId,
+    refreshSignal: sync.inboxSignal,
   });
   const sendUploads = useSendFileUploads({
     hubBase,
@@ -538,22 +493,22 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     });
   };
 
-  const jumpToNotification = (item: NotificationItem): void => {
+  const jumpToNotification = (
+    item: NotificationItem,
+    opts?: { autoFocusComposer?: boolean },
+  ): void => {
     lastUnreadNotifIdRef.current = item.id;
     if (item.unread) notifications.markRead(item.id);
     if (item.targetId === props.config.artifactId) {
-      jumpOnCurrentPage(item, { env, sync, openSeqRef });
+      jumpOnCurrentPage(item, {
+        env,
+        sync,
+        openSeqRef,
+        autoFocusComposer: opts?.autoFocusComposer,
+      });
       return;
     }
     navigateToNotification(item);
-  };
-
-  const toggleFocusMuted = (): void => {
-    setFocusMuted((prev) => {
-      const next = !prev;
-      writeStoredFocusMuted(next);
-      return next;
-    });
   };
 
   const cycleUnread = (delta: 1 | -1): void => {
@@ -570,7 +525,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (picked) {
       setCaptureMode(false);
       setPopoverError(null);
-      jumpToNotification(picked);
+      jumpToNotification(picked, { autoFocusComposer: false });
       return;
     }
     const nextThread = pickNextPriorityThread({
@@ -582,7 +537,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (!nextThread) return;
     setCaptureMode(false);
     setPopoverError(null);
-    openFeedbackItem("thread", nextThread.id, { env, sync, openSeqRef });
+    openFeedbackItem("thread", nextThread.id, {
+      env,
+      sync,
+      openSeqRef,
+      autoFocusComposer: false,
+    });
     pulseAnchorElement(nextThread.anchor);
   };
 
@@ -620,6 +580,33 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       setCaptureMode(false);
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
+    },
+  });
+
+  useHashTarget({
+    artifactId: props.config.artifactId,
+    currentRoute,
+    feedback: sync.feedback,
+    hydrated: sync.hydrated,
+    onOpenItem: (kind, id, anchor) => {
+      setCaptureMode(false);
+      setPopoverError(null);
+      openFeedbackItem(kind, id, { env, sync, openSeqRef });
+      pulseAnchorElement(anchor);
+    },
+    onOpenWorkbenchThread: (threadId) => {
+      setCaptureMode(false);
+      setSheetError(null);
+      notifications.refresh();
+      sync.markSheetOpened();
+      dispatch({
+        type: "set_surface",
+        next: {
+          kind: "sheet",
+          initialTab: "updates",
+          initialThreadId: threadId,
+        },
+      });
     },
   });
 
@@ -682,7 +669,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (!next) return;
       setCaptureMode(false);
       setPopoverError(null);
-      openFeedbackItem("thread", next.id, { env, sync, openSeqRef });
+      openFeedbackItem("thread", next.id, {
+        env,
+        sync,
+        openSeqRef,
+        autoFocusComposer: false,
+      });
     },
     onCycleUnread: cycleUnread,
   });
@@ -710,6 +702,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     threads: sync.feedback.threads,
     activeId: flags.activeId,
     currentRoute,
+    artifactId: props.config.artifactId,
     dismissOutsideEnabled: flags.dismissOutsideEnabled,
     disabled: pres.selectionDisabled,
     captureEnabled: commentEnabled,
@@ -774,8 +767,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const visibleSel = pres.allowSelectionBar ? sel.selection : null;
+  const effectiveDockPlace = resolveEffectiveDockPlace(dock.place);
   const selectionDockTop = computeSelectionDockTop(
-    dock.place,
+    effectiveDockPlace,
     dock.folded,
     safeRect.bottom,
   );
@@ -783,12 +777,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     sync.feedback,
     sendUploads.attachments.length,
   );
-  const bellUnreadCount = countBellUnread({
+  const bellUnreadCount = countUnifiedInboxItems({
+    threads: summarizeUnifiedThreads({
+      remoteThreads: notifications.remoteThreads,
+      localThreads: sync.feedback.threads,
+      artifactId: props.config.artifactId,
+      unreadThreadIds: sync.unreadThreadIds,
+    }),
     notifications: notifications.notifications,
-    unreadThreadIds: sync.unreadThreadIds,
-    hasUnreadSubmissionReply: sync.hasUnreadSubmissionReply,
-    currentTargetId: props.config.artifactId,
-    focusMute: focusMuted,
   });
   const handoffText = buildOfflineHandoffText({
     title: props.config.title,
@@ -833,6 +829,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         threads={sync.feedback.threads}
         activeId={flags.activeId}
         currentRoute={currentRoute}
+        artifactId={props.config.artifactId}
         keyForId={actions.stableItemKey}
         hidden={flags.pinsHidden}
         onSelect={(kind, id) => {
@@ -879,8 +876,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             notifications,
             sendSubmitRef,
             sheetEscapeRef,
-            focusMuted,
-            onToggleFocusMuted: toggleFocusMuted,
             settingsSections: dockActions.settingsSections,
             onSettingChange: dockActions.triggerSettingChange,
             sendState: {
@@ -896,15 +891,21 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               onClearUploadError: sendUploads.clearUploadError,
             },
             dockLayout: {
-              place: dock.place,
+              place: effectiveDockPlace,
               folded: dock.folded,
               hasStatusPill: pres.dockHasStatusPill,
             },
             onJumpNotification: jumpToNotification,
             onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
             onClosePopover: (pop) => closePopoverDraft(pop, env),
-            onOpenFeedbackItem: (kind, id) =>
-              openFeedbackItem(kind, id, { env, sync, openSeqRef }),
+            onOpenFeedbackItem: (kind, id) => {
+              openFeedbackItem(kind, id, { env, sync, openSeqRef });
+              const anchor =
+                kind === "note"
+                  ? sync.feedback.notes.find((n) => n.id === id)?.anchor
+                  : sync.feedback.threads.find((t) => t.id === id)?.anchor;
+              pulseAnchorElement(anchor);
+            },
           })}
         </Suspense>
       </ChunkErrorBoundary>
@@ -933,8 +934,22 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onToggleComment={toggleCommentMode}
           onToggleCapture={toggleCaptureMode}
           onOpenGeneral={openGeneralComposer}
-          onOpenBell={toggleBell}
-          onOpenSheet={toggleSheet}
+          onOpenBell={() => {
+            if (surface.kind === "stage" || surface.kind === "lightbox") return;
+            setCaptureMode(false);
+            setSheetError(null);
+            if (surface.kind === "sheet") {
+              dispatch({ type: "set_surface", next: IDLE_SURFACE });
+              return;
+            }
+            notifications.refresh();
+            if (bellUnreadCount > 0) {
+              sync.markSheetOpened();
+              dispatch({ type: "set_surface", next: UPDATES_SHEET_SURFACE });
+            } else {
+              openReviewSheet({ env, sync, setSheetError });
+            }
+          }}
           onOpenSettings={toggleSettings}
           onOpenSend={toggleSend}
           onOpenOverflow={dismissOpenPopover}

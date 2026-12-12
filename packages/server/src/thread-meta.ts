@@ -74,6 +74,24 @@ function resolveExternalThreadHref(thread: Thread): string {
   return `/?inbox=1&thread=${encodeURIComponent(thread.id)}`;
 }
 
+function resolveAnchoredBaseHref(
+  baseHref: string,
+  route: string | undefined,
+): string {
+  const trimmed = route?.split("#", 1)[0]?.trim();
+  if (!trimmed || trimmed === "/") return baseHref;
+  if (!isOriginRelativeHref(trimmed)) return baseHref;
+  if (
+    trimmed === baseHref ||
+    trimmed.startsWith(`${baseHref}/`) ||
+    trimmed.startsWith("/s/") ||
+    trimmed.startsWith("/a/")
+  ) {
+    return trimmed;
+  }
+  return `${baseHref}${trimmed}`;
+}
+
 function resolveExternalMeta(thread: Thread): ResolvedThreadMeta {
   return {
     targetTitle:
@@ -82,10 +100,31 @@ function resolveExternalMeta(thread: Thread): ResolvedThreadMeta {
         thread.anchor.source,
         thread.title,
       ]) || "Question",
-    namespace: toSafeNamespace(thread.anchor.source, "ask"),
+    namespace: thread.namespace ?? toSafeNamespace(thread.anchor.source, "ask"),
     href: resolveExternalThreadHref(thread),
     fallbackHref: "/?inbox=1",
     providerId: "ask",
+  };
+}
+
+function resolveCollectionThreadMeta(
+  collection: Collection,
+  thread: Thread,
+): ResolvedThreadMeta {
+  const defaultBase = `/s/${encodeURIComponent(collection.id)}`;
+  const pageId = thread.anchor.pageId ?? thread.pageId;
+  const effectiveRoute =
+    thread.anchor.route ??
+    (pageId ? `${defaultBase}/p/${encodeURIComponent(pageId)}` : undefined);
+  const baseHref = resolveAnchoredBaseHref(defaultBase, effectiveRoute);
+  return {
+    targetTitle: collection.title,
+    namespace:
+      thread.namespace ??
+      resolveNamespace(collection.namespace, collection.providerId),
+    href: `${baseHref}#thread=${encodeURIComponent(thread.id)}`,
+    fallbackHref: baseHref,
+    providerId: collection.providerId,
   };
 }
 
@@ -98,10 +137,13 @@ export function resolveThreadMeta(
   }
   const artifact = store.getArtifact(thread.targetId);
   if (artifact) {
-    const baseHref = `/a/${encodeURIComponent(artifact.id)}`;
+    const defaultBase = `/a/${encodeURIComponent(artifact.id)}`;
+    const baseHref = resolveAnchoredBaseHref(defaultBase, thread.anchor.route);
     return {
       targetTitle: artifact.title,
-      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+      namespace:
+        thread.namespace ??
+        resolveNamespace(artifact.namespace, artifact.providerId),
       href: `${baseHref}#thread=${encodeURIComponent(thread.id)}`,
       fallbackHref: baseHref,
       providerId: artifact.providerId,
@@ -109,19 +151,12 @@ export function resolveThreadMeta(
   }
   const collection = store.getCollection(thread.targetId);
   if (collection) {
-    const baseHref = `/s/${encodeURIComponent(collection.id)}`;
-    return {
-      targetTitle: collection.title,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-      href: `${baseHref}#thread=${encodeURIComponent(thread.id)}`,
-      fallbackHref: baseHref,
-      providerId: collection.providerId,
-    };
+    return resolveCollectionThreadMeta(collection, thread);
   }
   return {
     targetTitle:
       firstNonEmpty([thread.anchor.label, thread.title]) || thread.targetId,
-    namespace: toSafeNamespace(thread.anchor.source, "ask"),
+    namespace: thread.namespace ?? toSafeNamespace(thread.anchor.source, "ask"),
     href: `/?inbox=1&thread=${encodeURIComponent(thread.id)}`,
     fallbackHref: "/?inbox=1",
     providerId: "ask",

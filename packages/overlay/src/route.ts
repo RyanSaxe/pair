@@ -38,16 +38,47 @@ export function currentNormalizedRoute(artifactId?: string): string {
   return normalizeRoutePath(window.location.pathname, artifactId);
 }
 
+function extractRoutePageId(route: string): string | null {
+  const clean = route.split(/[?#]/, 1)[0] ?? "";
+  const match =
+    /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/]+)$/.exec(clean) ??
+    /^\/p\/([^/]+)$/.exec(clean);
+  if (!match?.[1]) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+export function resolveAnchorRoute(
+  anchor: Anchor,
+  artifactId?: string,
+): string | undefined {
+  if (anchor.route) return anchor.route;
+  if (!anchor.pageId) return undefined;
+  const encodedPage = encodeURIComponent(anchor.pageId);
+  if (artifactId) {
+    return `/s/${encodeURIComponent(artifactId)}/p/${encodedPage}`;
+  }
+  return `/p/${encodedPage}`;
+}
+
 export function anchorMatchesRoute(
   anchor: Anchor,
   currentRoute: string,
   artifactId?: string,
 ): boolean {
-  if (!anchor.route) return true;
-  return (
-    normalizeRoutePath(anchor.route, artifactId) ===
-    normalizeRoutePath(currentRoute, artifactId)
-  );
+  if (anchor.route) {
+    return (
+      normalizeRoutePath(anchor.route, artifactId) ===
+      normalizeRoutePath(currentRoute, artifactId)
+    );
+  }
+  if (anchor.pageId) {
+    return extractRoutePageId(currentRoute) === anchor.pageId;
+  }
+  return true;
 }
 
 export function attachRouteToAnchor<T extends Anchor>(
@@ -114,6 +145,48 @@ export interface PendingOpenItem {
   id: string;
 }
 
+export type OverlayHashTarget =
+  | { readonly kind: "thread"; readonly id: string }
+  | { readonly kind: "note"; readonly id: string }
+  | { readonly kind: "element"; readonly id: string };
+
+function safeDecodeFragment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function parseOverlayHashTarget(
+  hashOrHref: string,
+): OverlayHashTarget | null {
+  const hashIdx = hashOrHref.indexOf("#");
+  if (hashIdx === -1) return null;
+  const trimmed = hashOrHref.slice(hashIdx + 1).trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("thread=")) {
+    const id = safeDecodeFragment(trimmed.slice("thread=".length)).trim();
+    return id ? { kind: "thread", id } : null;
+  }
+  if (trimmed.startsWith("note=")) {
+    const id = safeDecodeFragment(trimmed.slice("note=".length)).trim();
+    return id ? { kind: "note", id } : null;
+  }
+  const id = safeDecodeFragment(trimmed).trim();
+  return id ? { kind: "element", id } : null;
+}
+
+export function appendInboxThreadQuery(href: string, threadId: string): string {
+  const [withoutHash, hash = ""] = href.split("#", 2);
+  const [pathname, query = ""] = (withoutHash || "/").split("?", 2);
+  const params = new URLSearchParams(query);
+  params.set("inbox", "1");
+  params.set("thread", threadId);
+  const hashPart = hash ? `#${hash}` : "";
+  return `${pathname || "/"}?${params.toString()}${hashPart}`;
+}
+
 function sanitizeRootedPath(raw: string): string | null {
   const withoutHash = raw.split("#")[0] ?? "";
   const withoutQuery = withoutHash.split("?")[0] ?? "";
@@ -129,24 +202,37 @@ function sanitizeRootedPath(raw: string): string | null {
   return `/${segments.join("/")}`;
 }
 
+function isCurrentCollectionPathname(encodedId: string): boolean {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname;
+  return (
+    pathname === `/s/${encodedId}` || pathname.startsWith(`/s/${encodedId}/`)
+  );
+}
+
+function isAlreadyTargetRooted(safeRooted: string, encodedId: string): boolean {
+  return (
+    safeRooted.startsWith(`/a/${encodedId}/`) ||
+    safeRooted === `/a/${encodedId}` ||
+    safeRooted.includes(`/${encodedId}/`) ||
+    safeRooted.endsWith(`/${encodedId}`)
+  );
+}
+
 export function buildArtifactRouteUrl(
   artifactId: string,
   route: string,
 ): string {
   const encodedId = encodeURIComponent(artifactId);
   const safeRooted = sanitizeRootedPath(route);
-  if (
-    safeRooted &&
-    (safeRooted.startsWith(`/a/${encodedId}/`) ||
-      safeRooted === `/a/${encodedId}` ||
-      safeRooted.includes(`/${encodedId}/`) ||
-      safeRooted.endsWith(`/${encodedId}`))
-  ) {
+  if (safeRooted && isAlreadyTargetRooted(safeRooted, encodedId)) {
     return safeRooted;
   }
   const normalized = normalizeRoutePath(route, artifactId);
-  const base = `/a/${encodedId}`;
-  return normalized === "/" ? `${base}/` : `${base}${normalized}`;
+  const onCollectionPath = isCurrentCollectionPathname(encodedId);
+  const base = onCollectionPath ? `/s/${encodedId}` : `/a/${encodedId}`;
+  if (normalized === "/") return onCollectionPath ? base : `${base}/`;
+  return `${base}${normalized}`;
 }
 
 export function reloadLatestRevision(): void {

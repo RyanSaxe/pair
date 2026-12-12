@@ -314,15 +314,23 @@ function applyCssHighlights(buckets: PaintBuckets): void {
 function matchesOptionalRoute(
   anchor: Note["anchor"],
   currentRoute: string | undefined,
+  artifactId?: string,
 ): boolean {
-  return currentRoute === undefined || anchorMatchesRoute(anchor, currentRoute);
+  return (
+    currentRoute === undefined ||
+    anchorMatchesRoute(anchor, currentRoute, artifactId)
+  );
 }
 
 function resolveItemRanges(
   anchor: Note["anchor"],
   currentRoute: string | undefined,
+  artifactId?: string,
 ): Range[] {
-  if (anchor.kind !== "text" || !matchesOptionalRoute(anchor, currentRoute)) {
+  if (
+    anchor.kind !== "text" ||
+    !matchesOptionalRoute(anchor, currentRoute, artifactId)
+  ) {
     return [];
   }
   const range = resolveTextAnchor(anchor);
@@ -334,6 +342,7 @@ export function paintHighlights(options: {
   threads: Thread[];
   activeId: string | null;
   currentRoute?: string;
+  artifactId?: string;
 }): PaintedRange[] {
   const buckets: PaintBuckets = {
     note: [],
@@ -347,7 +356,11 @@ export function paintHighlights(options: {
   const ctx = { activeId: options.activeId, buckets };
 
   for (const note of options.notes) {
-    const subRanges = resolveItemRanges(note.anchor, options.currentRoute);
+    const subRanges = resolveItemRanges(
+      note.anchor,
+      options.currentRoute,
+      options.artifactId,
+    );
     if (subRanges.length === 0) continue;
     for (const range of subRanges) {
       painted.push({ itemType: "note", itemId: note.id, range });
@@ -355,7 +368,11 @@ export function paintHighlights(options: {
     classifyNote(note, subRanges, ctx);
   }
   for (const thread of options.threads) {
-    const subRanges = resolveItemRanges(thread.anchor, options.currentRoute);
+    const subRanges = resolveItemRanges(
+      thread.anchor,
+      options.currentRoute,
+      options.artifactId,
+    );
     if (subRanges.length === 0) continue;
     for (const range of subRanges) {
       painted.push({ itemType: "thread", itemId: thread.id, range });

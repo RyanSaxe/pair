@@ -78,6 +78,54 @@ function isIncludedNotification(
   return true;
 }
 
+export interface UnifiedInboxThreadInput {
+  readonly id: string;
+  readonly targetId: string;
+  readonly resolved: boolean;
+  readonly unread: boolean;
+}
+
+function notifHrefMatchesThreadId(href: string, id: string): boolean {
+  const encoded = encodeURIComponent(id);
+  return (
+    href.endsWith(`#${id}`) ||
+    href.endsWith(`#${encoded}`) ||
+    href.includes(`#thread=${id}`) ||
+    href.includes(`#thread=${encoded}`) ||
+    href.includes(`thread=${id}`) ||
+    href.includes(`thread=${encoded}`)
+  );
+}
+
+export function notificationMatchesThread(
+  notif: Pick<NotificationItem, "id" | "href">,
+  threadIds: ReadonlySet<string>,
+): boolean {
+  if (threadIds.has(notif.id)) return true;
+  for (const id of threadIds) {
+    if (notifHrefMatchesThreadId(notif.href, id)) return true;
+  }
+  return false;
+}
+
+export function countUnifiedInboxItems(options: {
+  readonly threads: readonly UnifiedInboxThreadInput[];
+  readonly notifications: readonly NotificationItem[];
+}): number {
+  const threadIds = new Set<string>();
+  let count = 0;
+  for (const thread of options.threads) {
+    threadIds.add(thread.id);
+    if (!thread.resolved && thread.unread) count += 1;
+  }
+  for (const notif of options.notifications) {
+    if (!notif.unread) continue;
+    if (notificationMatchesThread(notif, threadIds)) continue;
+    count += 1;
+  }
+  return count;
+}
+
 export function countBellUnread(options: {
   readonly notifications: readonly NotificationItem[];
   readonly unreadThreadIds?: ReadonlySet<string>;
@@ -92,10 +140,7 @@ export function countBellUnread(options: {
   if (options.unreadThreadIds && options.unreadThreadIds.size > 0) {
     for (const threadId of options.unreadThreadIds) {
       const covered = active.some(
-        (n) =>
-          n.id === threadId ||
-          n.href.endsWith(`#${threadId}`) ||
-          n.href.endsWith(`#${encodeURIComponent(threadId)}`),
+        (n) => n.id === threadId || notifHrefMatchesThreadId(n.href, threadId),
       );
       if (!covered) count += 1;
     }

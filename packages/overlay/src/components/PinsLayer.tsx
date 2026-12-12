@@ -41,6 +41,7 @@ export interface PinsLayerProps {
   threads: Thread[];
   activeId: string | null;
   currentRoute?: string;
+  artifactId?: string;
   keyForId?: (id: string) => string;
   hidden: boolean;
   onSelect: (itemType: "note" | "thread", id: string) => void;
@@ -57,21 +58,28 @@ interface ActiveTarget {
   anchor: Exclude<Anchor, { kind: "page" }>;
 }
 
-function matchesRoute(anchor: Anchor, currentRoute?: string): boolean {
-  return currentRoute === undefined || anchorMatchesRoute(anchor, currentRoute);
+function matchesRoute(
+  anchor: Anchor,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean {
+  return (
+    currentRoute === undefined ||
+    anchorMatchesRoute(anchor, currentRoute, artifactId)
+  );
 }
 
 function findActiveTarget(
   notes: Note[],
   threads: Thread[],
-  opts: { activeId: string | null; currentRoute?: string },
+  opts: { activeId: string | null; currentRoute?: string; artifactId?: string },
 ): ActiveTarget | null {
   if (!opts.activeId) return null;
   const note = notes.find((item) => item.id === opts.activeId);
   if (
     note &&
     note.anchor.kind !== "page" &&
-    matchesRoute(note.anchor, opts.currentRoute)
+    matchesRoute(note.anchor, opts.currentRoute, opts.artifactId)
   ) {
     return { id: note.id, mode: "note", anchor: note.anchor };
   }
@@ -79,16 +87,20 @@ function findActiveTarget(
   if (
     thread &&
     thread.anchor.kind !== "page" &&
-    matchesRoute(thread.anchor, opts.currentRoute)
+    matchesRoute(thread.anchor, opts.currentRoute, opts.artifactId)
   ) {
     return { id: thread.id, mode: "ask", anchor: thread.anchor };
   }
   return null;
 }
 
-function isPinnableAnchor(anchor: Anchor, currentRoute?: string): boolean {
+function isPinnableAnchor(
+  anchor: Anchor,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean {
   if (anchor.kind === "text" || anchor.kind === "page") return false;
-  return matchesRoute(anchor, currentRoute);
+  return matchesRoute(anchor, currentRoute, artifactId);
 }
 
 function noteVariant(note: Note): PinItem["variant"] {
@@ -99,12 +111,14 @@ function noteVariant(note: Note): PinItem["variant"] {
 function collectPinItems(
   notes: Note[],
   threads: Thread[],
-  currentRoute?: string,
+  opts: { currentRoute?: string; artifactId?: string },
 ): PinItem[] {
   const numbers = computeItemNumbers(notes, threads);
   const items: PinItem[] = [];
   for (const note of notes) {
-    if (!isPinnableAnchor(note.anchor, currentRoute)) continue;
+    if (!isPinnableAnchor(note.anchor, opts.currentRoute, opts.artifactId)) {
+      continue;
+    }
     items.push({
       itemType: "note",
       id: note.id,
@@ -114,7 +128,9 @@ function collectPinItems(
     });
   }
   for (const thread of threads) {
-    if (!isPinnableAnchor(thread.anchor, currentRoute)) continue;
+    if (!isPinnableAnchor(thread.anchor, opts.currentRoute, opts.artifactId)) {
+      continue;
+    }
     items.push({
       itemType: "thread",
       id: thread.id,
@@ -342,10 +358,14 @@ function partitionPositionedPins(
 }
 
 export function PinsLayer(props: PinsLayerProps): ReactElement | null {
-  const items = collectPinItems(props.notes, props.threads, props.currentRoute);
+  const items = collectPinItems(props.notes, props.threads, {
+    currentRoute: props.currentRoute,
+    artifactId: props.artifactId,
+  });
   const activeTarget = findActiveTarget(props.notes, props.threads, {
     activeId: props.activeId,
     currentRoute: props.currentRoute,
+    artifactId: props.artifactId,
   });
   useViewportTick(
     !props.hidden && (items.length > 0 || activeTarget !== null),

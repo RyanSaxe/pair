@@ -4,6 +4,7 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
@@ -15,9 +16,13 @@ import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
   currentNormalizedRoute,
+  normalizeRoutePath,
+  parseOverlayHashTarget,
   reloadLatestRevision,
+  resolveAnchorRoute,
   savePendingOpen,
 } from "./route.ts";
+import { isOriginRelativeHref } from "./state/notifications.ts";
 import type { StatusPillAction } from "./state/status.ts";
 import {
   EMPTY_DRAFT,
@@ -154,11 +159,13 @@ export function openNewPopoverSurface(
   });
 }
 
-function mountItemPopover(
-  kind: "note" | "thread",
-  id: string,
-  env: StageEnv,
-): void {
+function mountItemPopover(options: {
+  kind: "note" | "thread";
+  id: string;
+  env: StageEnv;
+  autoFocusComposer?: boolean;
+}): void {
+  const { kind, id, env, autoFocusComposer } = options;
   const safeTransport: OverlayTransport = {
     ...env.transport,
     send: (action) => env.transport.send(action).catch(() => undefined),
@@ -171,17 +178,47 @@ function mountItemPopover(
   if (next) {
     env.dispatch({
       type: "set_surface",
-      next: { kind: "popover", ...next, minimized: false },
+      next: {
+        kind: "popover",
+        ...next,
+        minimized: false,
+        ...(autoFocusComposer === undefined ? {} : { autoFocusComposer }),
+      },
     });
   }
+}
+
+function redirectIfDifferentRoute(options: {
+  kind: "note" | "thread";
+  id: string;
+  anchor: Anchor | undefined;
+  artifactId: string;
+}): boolean {
+  const { kind, id, anchor, artifactId } = options;
+  if (!anchor) return false;
+  const targetRoute = resolveAnchorRoute(anchor, artifactId);
+  if (
+    !targetRoute ||
+    anchorMatchesRoute(anchor, currentNormalizedRoute(artifactId), artifactId)
+  ) {
+    return false;
+  }
+  savePendingOpen(artifactId, { kind, id });
+  const dest = buildArtifactRouteUrl(artifactId, targetRoute);
+  window.location.assign(`${dest}#${kind}=${encodeURIComponent(id)}`);
+  return true;
 }
 
 export function openItemSurface(
   kind: "note" | "thread",
   id: string,
-  ctx: { env: StageEnv; openSeqRef: { current: number } },
+  ctx: {
+    env: StageEnv;
+    openSeqRef: { current: number };
+    autoFocusComposer?: boolean;
+  },
 ): void {
-  const { env, openSeqRef } = ctx;
+  const { env, openSeqRef, autoFocusComposer } = ctx;
   openSeqRef.current += 1;
   const seq = openSeqRef.current;
   const anchor =
@@ -189,15 +226,8 @@ export function openItemSurface(
       ? env.feedback.notes.find((item) => item.id === id)?.anchor
       : env.feedback.threads.find((item) => item.id === id)?.anchor;
   if (
-    anchor?.route &&
-    !anchorMatchesRoute(
-      anchor,
-      currentNormalizedRoute(env.artifactId),
-      env.artifactId,
-    )
+    redirectIfDifferentRoute({ kind, id, anchor, artifactId: env.artifactId })
   ) {
-    savePendingOpen(env.artifactId, { kind, id });
-    window.location.assign(buildArtifactRouteUrl(env.artifactId, anchor.route));
     return;
   }
   const hiddenTab = anchor ? findHiddenTabDetail(anchor) : null;
@@ -209,11 +239,11 @@ export function openItemSurface(
     waitForAnchorThenRun(
       anchor,
       () => openSeqRef.current !== seq,
-      () => mountItemPopover(kind, id, env),
+      () => mountItemPopover({ kind, id, env, autoFocusComposer }),
     );
     return;
   }
-  mountItemPopover(kind, id, env);
+  mountItemPopover({ kind, id, env, autoFocusComposer });
 }
 
 function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
@@ -273,10 +303,15 @@ export function openFeedbackItem(
     env: StageEnv;
     sync: OverlaySyncState;
     openSeqRef: { current: number };
+    autoFocusComposer?: boolean;
   },
 ): void {
   if (kind === "thread") ctx.sync.markThreadSeen(id);
-  openItemSurface(kind, id, { env: ctx.env, openSeqRef: ctx.openSeqRef });
+  openItemSurface(kind, id, {
+    env: ctx.env,
+    openSeqRef: ctx.openSeqRef,
+    autoFocusComposer: ctx.autoFocusComposer,
+  });
 }
 
 export function openReviewSheet(ctx: {
@@ -318,7 +353,85 @@ export function pulseTargetElement(el: Element | null): void {
 export function pulseAnchorElement(anchor: Anchor | undefined): void {
   if (!anchor || anchor.kind === "page") return;
   const geom = resolveAnchorGeometry(anchor);
-  if (geom) pulseTargetElement(geom.el);
+  if (geom) {
+    pulseTargetElement(geom.el);
+    return;
+  }
+  let framesLeft = 10;
+  const retry = (): void => {
+    framesLeft -= 1;
+    const next = resolveAnchorGeometry(anchor);
+    if (next) {
+      actions.scrollAnchorIfOffscreen(anchor);
+      pulseTargetElement(next.el);
+      return;
+    }
+    if (framesLeft > 0) window.requestAnimationFrame(retry);
+  };
+  window.requestAnimationFrame(retry);
+}
+
+export function navigateToNotification(item: NotificationItem): void {
+  const target = isOriginRelativeHref(item.href)
+    ? item.href
+    : item.fallbackHref;
+  if (isOriginRelativeHref(target)) window.location.assign(target);
+}
+
+function jumpToHashElement(id: string): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  pulseTargetElement(el);
+}
+
+export function jumpOnCurrentPage(
+  item: NotificationItem,
+  ctx: {
+    env: StageEnv;
+    sync: OverlaySyncState;
+    openSeqRef: { current: number };
+    autoFocusComposer?: boolean;
+  },
+): void {
+  const itemPath = item.href.split(/[?#]/, 1)[0] ?? "";
+  if (
+    itemPath &&
+    normalizeRoutePath(itemPath, ctx.env.artifactId) !==
+      currentNormalizedRoute(ctx.env.artifactId)
+  ) {
+    navigateToNotification(item);
+    return;
+  }
+  const target = parseOverlayHashTarget(item.href);
+  if (!target) return;
+  const thread =
+    target.kind === "note"
+      ? undefined
+      : ctx.sync.feedback.threads.find((t) => t.id === target.id);
+  if (thread) {
+    openFeedbackItem("thread", thread.id, ctx);
+    pulseAnchorElement(thread.anchor);
+    return;
+  }
+  if (target.kind === "thread") {
+    ctx.env.dispatch({
+      type: "set_surface",
+      next: {
+        kind: "sheet",
+        initialTab: "updates",
+        initialThreadId: target.id,
+      },
+    });
+    return;
+  }
+  const note = ctx.sync.feedback.notes.find((n) => n.id === target.id);
+  if (note) {
+    openFeedbackItem("note", note.id, ctx);
+    pulseAnchorElement(note.anchor);
+    return;
+  }
+  if (target.kind === "element") jumpToHashElement(target.id);
 }
 
 export function handleStatusPillAction(
