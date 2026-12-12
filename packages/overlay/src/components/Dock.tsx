@@ -418,6 +418,7 @@ function buildDockIconItems(props: DockProps): DockOverflowItem[] {
       dataAct: "bell",
       className: "pill bell-btn",
       shortcut: "B",
+      badge: formatSendBadgeCount(props.bellUnreadCount),
       icon: <Bell size={16} />,
       onClick: props.onOpenBell,
     },
@@ -468,6 +469,7 @@ function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
       onClick={item.onClick}
     >
       <span className="ic">{item.icon}</span>
+      {item.badge && <span className="bell-cnt">{item.badge}</span>}
     </button>
   );
 }
@@ -527,7 +529,7 @@ function isRightSnappedBar(place: DockPlace): boolean {
 
 function DockGripButton(props: {
   folded: boolean;
-  reviewCount: number;
+  unreadCount: number;
   onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
   return (
@@ -541,7 +543,7 @@ function DockGripButton(props: {
       <span className="ic">
         <ChevronRight size={16} />
       </span>
-      <span className="gc">{formatSendBadgeCount(props.reviewCount)}</span>
+      <span className="gc">{formatSendBadgeCount(props.unreadCount)}</span>
     </button>
   );
 }
@@ -588,7 +590,7 @@ function DockDefaultButtons(
   const grip = (
     <DockGripButton
       folded={props.folded}
-      reviewCount={props.reviewCount}
+      unreadCount={props.bellUnreadCount}
       onFoldClick={props.onFoldClick}
     />
   );

@@ -294,18 +294,35 @@
   padding: 0 5px;
   border-radius: 999px;
   place-items: center;
-  background: var(--raise);
-  color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--line-2);
-  font: 650 11.5px/1 var(--sans);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 11px/1 var(--sans);
   font-variant-numeric: tabular-nums;
 }
 
-.ov-root[data-theme="dark"] .dock .grip .gc,
-.ov-root[data-theme="dark"] .dock.min .gc {
-  background: color-mix(in srgb, var(--fg) 15%, var(--ink));
-  color: var(--fg);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 28%, transparent);
+.dock [data-act="bell"] {
+  position: relative;
+  overflow: visible;
+}
+
+/* Numeric unread notification count badge anchored on Bell */
+.dock [data-act="bell"] .bell-cnt {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  z-index: 1;
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--ink);
+  font: 700 10px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 
 .dock [data-act="send"] {
@@ -391,7 +408,7 @@
 }
 
 .dock.min.dragging,
-.dock.min.has {
+.dock.min.unread {
   opacity: 1;
 }
 
@@ -401,43 +418,15 @@
   }
 }
 
-.dock.min.has .grip .ic {
+.dock.min.unread .grip .ic {
   display: none;
 }
 
-.dock.min.has .grip .gc {
+.dock.min.unread .grip .gc {
   display: grid;
 }
 
-/* Unread dot anchored ONLY on Bell icon (never counting outgoing drafts) */
-.dock [data-act="bell"] .ic {
-  position: relative;
-}
-
-.dock [data-act="bell"] .ic::after {
-  content: "";
-  position: absolute;
-  top: -1px;
-  right: -1px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 2px var(--ink);
-  opacity: 0;
-  scale: 0.4;
-  transition:
-    opacity 0.2s,
-    scale 0.24s var(--ease);
-  pointer-events: none;
-}
-
-.dock.unread:not(.min) [data-act="bell"] .ic::after {
-  opacity: 1;
-  scale: 1;
-}
-
-/* Folded dock beacon */
+/* Folded dock beacon (shown only while busy with no unread number) */
 .dock.min::after {
   --beacon: var(--accent);
   content: "";
@@ -457,8 +446,7 @@
   pointer-events: none;
 }
 
-.dock.min.unread::after,
-.dock.min.busy::after {
+.dock.min.busy:not(.unread)::after {
   opacity: 1;
   scale: 1;
 }

@@ -50,6 +50,7 @@ export interface DockOverflowItem {
   readonly active?: boolean;
   readonly ariaPressed?: boolean;
   readonly shortcut?: string;
+  readonly badge?: string;
   readonly icon: ReactElement;
   readonly onClick: () => void;
 }
