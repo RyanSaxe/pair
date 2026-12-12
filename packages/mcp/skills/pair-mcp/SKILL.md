@@ -42,7 +42,14 @@ change the repository itself.
      `name`, `mimeType`, and `bytes` so you can read them directly from disk.
    - Call `read_thread` with `targetId` (and optional `threadId`) to read inline
      comments anchored to text, elements, regions, or pages.
-3. Respond accurately.
+3. Read existing source and report progress on longer work.
+   - Always call `read_artifact` with `artifactId` before calling
+     `update_artifact` so you preserve existing source, `"@/ui"` imports, and
+     revision `data.json`.
+   - When starting multi-step work that takes more than a few seconds, call
+     `set_status` with a short phase update (skip it for trivial edits). Pass
+     `runId` when tracking parallel workers.
+4. Respond accurately.
    - For an HTML or TSX artifact that needs changes, call `update_artifact` to
      publish a new revision (with optional updated `data`). Do not call
      `update_artifact` on an `attach_url` proxy artifact. Edit the upstream app
@@ -56,7 +63,7 @@ change the repository itself.
    - Use `reply_thread` to answer inline threads. Send `ack: true` immediately
      when a deeper answer takes time, then send a follow-up reply with plain
      `text` or rich `html` or `tsx` content.
-4. Discover existing work.
+5. Discover existing work.
    - Call `list_artifacts` to see artifacts grouped into `live`, `offline`, and
      `archived` states.
    - Call `list_collections` to list collections with their round, liveness, and
