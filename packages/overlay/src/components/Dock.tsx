@@ -879,6 +879,7 @@ export function Dock(props: DockProps): ReactElement {
     safe,
     size,
     coord,
+    selectionActive: Boolean(chooseSelection),
     guardUntilRef: fold.foldGuardUntilRef,
     onPlaceChange: (next) => {
       setRailY(readNextRailY(next, dockRef.current));
@@ -959,6 +960,7 @@ export function Dock(props: DockProps): ReactElement {
         )}
         data-at={side}
         data-place={effectivePlace}
+        data-selection={chooseSelection ? "true" : undefined}
         data-busy-tone={resolveBusyTone(props.statusPill)}
         role="toolbar"
         aria-label={

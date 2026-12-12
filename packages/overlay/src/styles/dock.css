@@ -104,6 +104,28 @@
   transition: none;
 }
 
+/* Morphed mobile selection dock: crisp accent ring + centered pop-in, zero lurch */
+.dock[data-selection="true"] {
+  box-shadow:
+    var(--shadow-ink),
+    0 0 0 1.5px color-mix(in srgb, var(--accent) 58%, transparent);
+  animation: pop-in 150ms var(--ease);
+}
+
+.dock[data-selection="true"] [data-act="sel-note"] {
+  background: var(--wash-2);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+.dock[data-selection="true"] [data-act="sel-note"] .ic {
+  color: var(--note);
+}
+
+.dock[data-selection="true"] [data-act="sel-ask"] {
+  font-weight: 600;
+}
+
 .dock.still .dock-items,
 .dock.still .dock-items-inner,
 .dock.still .grip,

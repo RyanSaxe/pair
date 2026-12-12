@@ -11,6 +11,7 @@ import type { Anchor } from "@pair/protocol/overlay-types";
 import type { PopoverTarget } from "./actions.ts";
 import {
   clipRectToAncestors,
+  resolveAnchorElement,
   resolveAnchorRect,
   resolveTextAnchor,
 } from "./anchors.ts";
@@ -311,6 +312,9 @@ export function resolveTargetLineRects(target: PopoverTarget): BoxRect[] {
   } else {
     const lines = resolveAnchorLineRects(anchor);
     if (lines.length > 0) return lines;
+    // Element exists in DOM but scrolled out of view: hide cleanly instead of
+    // teleporting back to a stale viewport rect from click time.
+    if (resolveAnchorElement(anchor) !== null) return [];
   }
   return target.kind === "new" &&
     target.rect.width > 0 &&

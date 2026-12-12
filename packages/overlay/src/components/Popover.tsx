@@ -6,7 +6,7 @@
  * text target highlights.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Check,
   EyeOff,
@@ -36,7 +36,7 @@ import {
   type PopoverTarget,
 } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
-import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
+import { syncActiveElementTarget } from "../highlights.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
@@ -515,11 +515,23 @@ function NewTargetBoxes(props: {
   target: PopoverTarget;
   mode: "note" | "ask";
 }): ReactElement | null {
-  if (props.target.kind !== "new" || props.target.anchor.kind === "page") {
+  const newElementAnchor =
+    props.target.kind === "new" && props.target.anchor.kind === "element"
+      ? props.target.anchor
+      : null;
+  useEffect(
+    () => syncActiveElementTarget(newElementAnchor, props.mode),
+    [newElementAnchor, props.mode],
+  );
+  if (
+    props.target.kind !== "new" ||
+    props.target.anchor.kind === "page" ||
+    props.target.anchor.kind === "element"
+  ) {
     return null;
   }
   const anchorKind = props.target.anchor.kind;
-  const outset = anchorKind === "element" ? ELEMENT_HIGHLIGHT_OUTSET : 0;
+  const outset = 0;
   const lineRects = resolveTargetLineRects(props.target);
   return (
     <>

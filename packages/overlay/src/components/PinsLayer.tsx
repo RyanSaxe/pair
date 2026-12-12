@@ -6,7 +6,7 @@
  * outlines for active multi-line text targets.
  */
 import type { PointerEvent, ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   Anchor,
   Note,
@@ -15,7 +15,7 @@ import type {
 } from "@pair/protocol/overlay-types";
 import { getDeferredPinOffset } from "../actions.ts";
 import { resolveAnchorGeometry } from "../anchors.ts";
-import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
+import { syncActiveElementTarget } from "../highlights.ts";
 import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
@@ -247,11 +247,20 @@ function ActiveTargetBoxes(props: {
   scrollX: number;
   scrollY: number;
 }): ReactElement | null {
-  if (!props.target) return null;
+  const elAnchor =
+    props.target && props.target.anchor.kind === "element"
+      ? props.target.anchor
+      : null;
+  const elMode = props.target?.mode ?? null;
+  useEffect(
+    () => syncActiveElementTarget(elAnchor, elMode),
+    [elAnchor, elMode],
+  );
+  if (!props.target || props.target.anchor.kind === "element") return null;
   const lineRects = resolveAnchorLineRects(props.target.anchor);
   if (lineRects.length === 0) return null;
   const anchorKind = props.target.anchor.kind;
-  const outset = anchorKind === "element" ? ELEMENT_HIGHLIGHT_OUTSET : 0;
+  const outset = 0;
   return (
     <>
       {lineRects.map((rect) => (

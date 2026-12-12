@@ -73,6 +73,7 @@ export function useDockDrag(options: {
   safe: SafeInsets;
   size: { w: number; h: number };
   coord: DockCoord;
+  selectionActive?: boolean;
   guardUntilRef?: { current: number };
   onPlaceChange: (place: DockPlace) => void;
 }): DockDragController {
@@ -84,6 +85,7 @@ export function useDockDrag(options: {
     safe,
     size,
     coord,
+    selectionActive = false,
     guardUntilRef,
     onPlaceChange,
   } = options;
@@ -92,6 +94,11 @@ export function useDockDrag(options: {
   const suppressClickRef = useRef(false);
   const settleTimerRef = useRef<number | null>(null);
   const [still, setStill] = useState(true);
+  const [prevSelActive, setPrevSelActive] = useState(selectionActive);
+  if (prevSelActive !== selectionActive) {
+    setPrevSelActive(selectionActive);
+    setStill(true);
+  }
   const [dragging, setDragging] = useState(false);
   const [settling, setSettling] = useState(false);
   const [ghostPlace, setGhostPlace] = useState<DockPlace | null>(null);
@@ -131,9 +138,10 @@ export function useDockDrag(options: {
     [clearSettleTimer, coord.x, coord.y, dockRef, onPlaceChange],
   );
 
-  // Keep initial mount instant across first layout & size measurements so the
-  // dock never flies across the screen on page load.
+  // Keep initial mount and selection-mode morphs instant across first layout &
+  // size measurements so the dock never flies or lurches sideways while width changes.
   useLayoutEffect(() => {
+    if (!still) return undefined;
     let raf2 = 0;
     const raf1 = window.requestAnimationFrame(() => {
       raf2 = window.requestAnimationFrame(() => {
@@ -144,7 +152,7 @@ export function useDockDrag(options: {
       window.cancelAnimationFrame(raf1);
       window.cancelAnimationFrame(raf2);
     };
-  }, []);
+  }, [still]);
 
   useEffect(
     () => (): void => {

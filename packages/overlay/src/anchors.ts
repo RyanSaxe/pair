@@ -714,6 +714,10 @@ export function resolveAnchorGeometry(
   return rect ? { el: raw.el, rect, rawRect: raw.rawRect } : null;
 }
 
+export function resolveAnchorElement(anchor: Anchor): Element | null {
+  return resolveRawAnchor(anchor)?.el ?? null;
+}
+
 export function resolveAnchorRect(anchor: Anchor): DOMRect | null {
   return resolveAnchorGeometry(anchor)?.rect ?? null;
 }

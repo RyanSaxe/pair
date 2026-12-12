@@ -2,9 +2,9 @@
  * CSS Custom Highlight API light/dark style injection, range painting, and
  * pointer hit-testing for anchored text notes and threads.
  */
-import type { Note, Thread } from "@pair/protocol/overlay-types";
+import type { Anchor, Note, Thread } from "@pair/protocol/overlay-types";
 import type { HighlightColorTokens } from "@pair/protocol/user-theme";
-import { resolveTextAnchor } from "./anchors.ts";
+import { resolveAnchorElement, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
 
 export interface PaintedRange {
@@ -88,7 +88,27 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
+[data-pair-active-target="note"] {
+  outline: 1.5px solid ${lightNote} !important;
+  outline-offset: 4px !important;
+  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
+  border-radius: 10px;
+}
+[data-pair-active-target="ask"] {
+  outline: 1.5px solid ${lightAsk} !important;
+  outline-offset: 4px !important;
+  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
+  border-radius: 10px;
+}
 @media (prefers-color-scheme: dark) {
+  [data-pair-active-target="note"] {
+    outline-color: ${darkNote} !important;
+    background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
+  }
+  [data-pair-active-target="ask"] {
+    outline-color: ${darkAsk} !important;
+    background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
+  }
   ::highlight(ov-note) {
     background-color: color-mix(in srgb, ${darkNote} 22%, transparent);
     text-decoration-color: ${darkNote};
@@ -162,8 +182,51 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
 :root.dark ::highlight(ov-draft) {
   text-decoration-color: #9399b2;
 }
+:root[data-theme="light" i] [data-pair-active-target="note"],
+:root.light [data-pair-active-target="note"] {
+  outline-color: ${lightNote} !important;
+  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
+}
+:root[data-theme="light" i] [data-pair-active-target="ask"],
+:root.light [data-pair-active-target="ask"] {
+  outline-color: ${lightAsk} !important;
+  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="note"],
+:root.dark [data-pair-active-target="note"] {
+  outline-color: ${darkNote} !important;
+  background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="ask"],
+:root.dark [data-pair-active-target="ask"] {
+  outline-color: ${darkAsk} !important;
+  background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
+}
 `;
   if (!existing) document.head.append(style);
+}
+
+/**
+ * Applies a compositor-locked CSS outline directly on an active element target
+ * so scrolling inside window or inner scroll panes never causes border drift.
+ */
+export function syncActiveElementTarget(
+  anchor: Anchor | null,
+  mode: "note" | "ask" | null,
+): () => void {
+  if (!anchor || anchor.kind !== "element" || !mode) {
+    return () => undefined;
+  }
+  const el = resolveAnchorElement(anchor);
+  if (!(el instanceof HTMLElement)) {
+    return () => undefined;
+  }
+  el.dataset.pairActiveTarget = mode;
+  return () => {
+    if (el.dataset.pairActiveTarget === mode) {
+      delete el.dataset.pairActiveTarget;
+    }
+  };
 }
 
 interface PaintBuckets {
