@@ -1,0 +1,155 @@
+/**
+ * Hooks for the Floating Command Sheet: loading local artifact index entries
+ * and revision snapshot summaries (gracefully handling 404/offline servers),
+ * and dismissing floating footer menus on outside pointerdown or Escape.
+ */
+import { useEffect, useState, type RefObject } from "react";
+import type {
+  ArtifactFormat,
+  ArtifactIndexEntry,
+  SnapshotSummary,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { resolveArtifactsIndexUrl } from "../transport.ts";
+
+export interface CommandSheetRemoteData {
+  artifacts: ArtifactIndexEntry[];
+  artifactsLoaded: boolean;
+  snapshots: SnapshotSummary[];
+}
+
+function toRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? { ...value }
+    : null;
+}
+
+function stringField(rec: Record<string, unknown>, key: string): string | null {
+  const val = rec[key];
+  return typeof val === "string" ? val : null;
+}
+
+function numberField(rec: Record<string, unknown>, key: string): number {
+  const val = rec[key];
+  return typeof val === "number" ? val : 0;
+}
+
+function parseFormat(raw: unknown): ArtifactFormat {
+  if (raw === "html" || raw === "tsx" || raw === "proxy") return raw;
+  return "html";
+}
+
+function parseArtifactEntry(raw: unknown): ArtifactIndexEntry | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const artifactId = stringField(rec, "artifactId");
+  const title = stringField(rec, "title");
+  const url = stringField(rec, "url");
+  const updatedAt = stringField(rec, "updatedAt");
+  if (!artifactId || !title || !url || !updatedAt) return null;
+  return {
+    artifactId,
+    title,
+    format: parseFormat(rec.format),
+    url,
+    updatedAt,
+    revision: typeof rec.revision === "number" ? rec.revision : 1,
+    unreadCount: numberField(rec, "unreadCount"),
+    draftCount: numberField(rec, "draftCount"),
+  };
+}
+
+function parseSnapshotSummary(raw: unknown): SnapshotSummary | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const updatedAt = stringField(rec, "updatedAt");
+  const title = stringField(rec, "title");
+  if (typeof rec.revision !== "number" || !updatedAt || !title) return null;
+  return {
+    revision: rec.revision,
+    format: rec.format === "tsx" ? "tsx" : "html",
+    updatedAt,
+    title,
+  };
+}
+
+async function fetchJsonArray(url: string): Promise<unknown[] | null> {
+  try {
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) return null;
+    const parsed: unknown = await res.json();
+    if (Array.isArray(parsed)) return parsed;
+    const rec = toRecord(parsed);
+    if (rec && Array.isArray(rec.artifacts)) return rec.artifacts;
+    if (rec && Array.isArray(rec.snapshots)) return rec.snapshots;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function useCommandSheetData(
+  apiBase: string,
+  revision: number,
+): CommandSheetRemoteData {
+  const [artifacts, setArtifacts] = useState<ArtifactIndexEntry[]>([]);
+  const [artifactsLoaded, setArtifactsLoaded] = useState(false);
+  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const artifactsUrl = resolveArtifactsIndexUrl(apiBase);
+    const snapshotsUrl = `${apiBase}/snapshots?rev=${revision}`;
+
+    void fetchJsonArray(artifactsUrl).then((list) => {
+      if (!active) return;
+      if (list) {
+        const parsed = list
+          .map(parseArtifactEntry)
+          .filter((item): item is ArtifactIndexEntry => item !== null);
+        setArtifacts(parsed);
+      }
+      setArtifactsLoaded(true);
+    });
+
+    void fetchJsonArray(snapshotsUrl).then((list) => {
+      if (!active || !list) return;
+      const parsed = list
+        .map(parseSnapshotSummary)
+        .filter((item): item is SnapshotSummary => item !== null);
+      setSnapshots(parsed);
+    });
+
+    return (): void => {
+      active = false;
+    };
+  }, [apiBase, revision]);
+
+  return { artifacts, artifactsLoaded, snapshots };
+}
+
+export function useMenuDismiss(
+  open: boolean,
+  containerRef: RefObject<HTMLElement | null>,
+  onDismiss: (viaKeyboard: boolean) => void,
+): void {
+  useEffect(() => {
+    if (!open) return undefined;
+    const handlePointerDown = (event: PointerEvent): void => {
+      const el = containerRef.current;
+      if (!el || event.composedPath().includes(el)) return;
+      onDismiss(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onDismiss(true);
+    };
+    window.addEventListener("pointerdown", handlePointerDown, true);
+    window.addEventListener("keydown", handleKeyDown, true);
+    return (): void => {
+      window.removeEventListener("pointerdown", handlePointerDown, true);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [open, containerRef, onDismiss]);
+}

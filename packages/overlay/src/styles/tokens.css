@@ -1,0 +1,414 @@
+/* pair-mcp Shadow DOM overlay stylesheet.
+ * Tokens and component rules follow the finalized design-system.md spec. */
+
+:host {
+  all: initial;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-transform: none;
+  font-style: normal;
+  font-weight: 400;
+  word-spacing: normal;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+
+:host([popover]) {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.sr-only {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+  pointer-events: none;
+}
+
+.ov-root[data-theme="light"] {
+  --page: #eff1f5;
+  --card: #f8f9fb;
+  --raise: #fdfdfe;
+  --fg: #4c4f69;
+  --fg-2: #6c6f85;
+  --fg-3: #7c7f93;
+  --accent: #1e66f5;
+  --on-accent: #ffffff;
+  --note: #df8e1d;
+  --ok: #40a02b;
+  --red: #d20f39;
+  --blue: #1e66f5;
+  --ink: #fdfdfe;
+  --pop-ring: rgba(76, 79, 105, 0.16);
+  --sel-pill-ring: rgba(76, 79, 105, 0.22);
+  --shadow-pop:
+    0 0 0 1px rgba(76, 79, 105, 0.1), 0 1px 1px rgba(76, 79, 105, 0.04),
+    0 4px 10px -2px rgba(76, 79, 105, 0.1),
+    0 18px 36px -10px rgba(76, 79, 105, 0.22);
+  --shadow-ink:
+    0 0 0 1px rgba(76, 79, 105, 0.16), 0 2px 6px rgba(76, 79, 105, 0.08),
+    0 12px 26px -8px rgba(76, 79, 105, 0.22);
+  --scrim: rgba(76, 79, 105, 0.28);
+  color-scheme: light;
+}
+
+.ov-root[data-theme="dark"] {
+  --page: #1a1a27;
+  --card: #1e1e2e;
+  --raise: #262637;
+  --fg: #cdd6f4;
+  --fg-2: #a6adc8;
+  --fg-3: #7f849c;
+  --accent: #89b4fa;
+  --on-accent: #1e1e2e;
+  --note: #f9e2af;
+  --ok: #a6e3a1;
+  --red: #f38ba8;
+  --blue: #89b4fa;
+  --ink: #2b2c3d;
+  --pop-ring: rgba(205, 214, 244, 0.24);
+  --sel-pill-ring: rgba(205, 214, 244, 0.28);
+  --shadow-pop:
+    0 0 0 1px rgba(205, 214, 244, 0.09),
+    inset 0 1px 0 rgba(205, 214, 244, 0.05),
+    0 4px 10px -2px rgba(0, 0, 0, 0.35), 0 20px 40px -10px rgba(0, 0, 0, 0.6);
+  --shadow-ink:
+    0 0 0 1px rgba(205, 214, 244, 0.18),
+    inset 0 1px 0 rgba(205, 214, 244, 0.07), 0 12px 28px -8px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(10, 10, 16, 0.55);
+  color-scheme: dark;
+}
+
+.ov-root {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  direction: ltr;
+  unicode-bidi: isolate;
+  --ov-ink: var(--fg);
+  --line: color-mix(in srgb, var(--fg) 13%, transparent);
+  --line-2: color-mix(in srgb, var(--fg) 22%, transparent);
+  --wash: color-mix(in srgb, var(--fg) 6%, transparent);
+  --wash-2: color-mix(in srgb, var(--fg) 10%, transparent);
+  font-family: var(--sans);
+  font-size: 13px;
+  line-height: 1.45;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  font-style: normal;
+  font-weight: 400;
+  text-align: left;
+  color: var(--ov-ink);
+  box-sizing: border-box;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ov-root *,
+.ov-root *::before,
+.ov-root *::after {
+  box-sizing: border-box;
+}
+
+/* Crisp, thin, theme-matched scrollbars across overlay scroll containers */
+:where(.ov-root *) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
+}
+
+:where(.ov-root *)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border-radius: 999px;
+}
+
+:where(.ov-root *)::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-3);
+}
+
+:where(.ov-root *)::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:where(.ov-root button, .ov-root textarea, .ov-root input) {
+  font: inherit;
+  color: inherit;
+}
+
+:where(.ov-root button) {
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ov-root :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Floating bar surface (adapts natively to light and dark page themes) */
+.ink {
+  background: var(--ink);
+  color: var(--fg);
+  box-shadow: var(--shadow-ink);
+}
+
+.ic {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.ic svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Pill geometry (Diego Haz formula) */
+.pill {
+  --py: 6px;
+  --px: 12px;
+  --pill: calc(var(--py) + 0.5lh);
+  --r: var(--pill);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: var(--py) var(--px);
+  gap: max(var(--py), var(--px) - (1lh - 1cap) / 2);
+  border-radius: var(--r);
+  font: 500 13px/20px var(--sans);
+  white-space: nowrap;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    transform 100ms ease;
+}
+
+.pill > .ic {
+  width: 1lh;
+  height: 1lh;
+  --edge: calc(var(--py) - var(--px));
+}
+
+.pill > .lb {
+  --edge: calc(var(--r) * (1 - pi / 4) * var(--r) / var(--pill));
+}
+
+.pill > :first-child {
+  margin-inline-start: var(--edge, 0px);
+}
+
+.pill > :last-child {
+  margin-inline-end: var(--edge, 0px);
+}
+
+@media (hover: hover) {
+  .pill:hover {
+    background: var(--wash-2);
+  }
+}
+
+.pill:active {
+  transform: scale(0.94);
+}
+
+.pill.on {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+
+.pill.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .pill.primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  }
+}
+
+.pill.sm {
+  --py: 4px;
+  --px: 10px;
+  font-size: 12.5px;
+}
+
+.pill[disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+/* Rectangular buttons (8px radius inside popovers & Send sheet) */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font: 500 12.5px/1 var(--sans);
+  white-space: nowrap;
+  color: var(--fg-2);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.btn:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
+.btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  color: var(--on-accent);
+}
+
+.btn[data-copied="true"] {
+  background: var(--ok);
+  color: var(--on-accent);
+}
+
+.btn.lg {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.btn[disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+}
+
+a.btn {
+  text-decoration: none;
+}
+
+kbd.k {
+  font: inherit;
+  font-weight: 500;
+  color: inherit;
+  opacity: 0.55;
+  margin-left: 7px;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  kbd.k {
+    display: none;
+  }
+}
+
+.icon-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-3);
+  flex: none;
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.icon-btn:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
+.icon-btn.danger:hover {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 2px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: #1e1e2e;
+  color: #cdd6f4;
+  font: 500 11px/1.2 var(--sans);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.1s ease,
+    translate 0.1s ease;
+  box-shadow: 0 0 0 1px rgba(205, 214, 244, 0.12);
+  z-index: 2;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-tip]:hover::after {
+    opacity: 1;
+    translate: -50% 0;
+    transition:
+      opacity 0.12s ease 0.4s,
+      translate 0.12s ease 0.4s;
+  }
+}
+
+/* Prevent iOS Safari auto-zoom on focus for every overlay input/textarea */
+@media (max-width: 768px), (pointer: coarse) {
+  .ov-root input,
+  .ov-root textarea {
+    font-size: 16px;
+  }
+}

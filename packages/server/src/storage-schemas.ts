@@ -1,0 +1,181 @@
+import {
+  AgentLeaseSchema,
+  AnchorSchema,
+  ArtifactKindSchema,
+  AttachmentSchema,
+  CollectionPageSchema,
+  FeedbackItemSchema,
+  NamespaceSchema,
+  ThreadOptionSchema,
+  ThreadStateSchema,
+} from "@ryansaxe/pair-protocol";
+import type {
+  AgentLease,
+  Artifact,
+  LivenessState,
+  Revision,
+} from "@ryansaxe/pair-protocol";
+import { z } from "zod";
+
+export const CreateArtifactInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  kind: ArtifactKindSchema.default("html"),
+  content: z.string().default(""),
+  data: z.unknown().optional(),
+  summary: z.string().optional(),
+  providerId: z.string().min(1).default("artifact"),
+  namespace: NamespaceSchema.optional(),
+  upstreamUrl: z.string().url().optional(),
+  archived: z.boolean().default(false),
+  lease: AgentLeaseSchema.nullable().default(null),
+});
+export type CreateArtifactInput = z.input<typeof CreateArtifactInputSchema>;
+
+export const AddRevisionInputSchema = z.object({
+  content: z.string(),
+  data: z.unknown().optional(),
+  summary: z.string().optional(),
+  kind: ArtifactKindSchema.optional(),
+  title: z.string().min(1).optional(),
+  upstreamUrl: z.string().url().optional(),
+});
+export type AddRevisionInput = z.input<typeof AddRevisionInputSchema>;
+
+export const UpdateArtifactInputSchema = z.object({
+  title: z.string().min(1).optional(),
+  namespace: NamespaceSchema.optional(),
+  upstreamUrl: z.string().url().optional(),
+  archived: z.boolean().optional(),
+  lease: AgentLeaseSchema.nullable().optional(),
+});
+export type UpdateArtifactInput = z.input<typeof UpdateArtifactInputSchema>;
+
+export const CreateCollectionInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  providerId: z.string().min(1).default("pair"),
+  namespace: NamespaceSchema.optional(),
+  round: z.number().int().positive().default(1),
+  metadata: z.record(z.unknown()).optional(),
+  archived: z.boolean().default(false),
+  lease: AgentLeaseSchema.nullable().default(null),
+  pages: z.array(CollectionPageSchema).default([]),
+});
+export type CreateCollectionInput = z.input<typeof CreateCollectionInputSchema>;
+
+export const UpdateCollectionInputSchema = z.object({
+  title: z.string().min(1).optional(),
+  namespace: NamespaceSchema.optional(),
+  round: z.number().int().positive().optional(),
+  metadata: z.record(z.unknown()).optional(),
+  archived: z.boolean().optional(),
+  lease: AgentLeaseSchema.nullable().optional(),
+  pages: z.array(CollectionPageSchema).optional(),
+});
+export type UpdateCollectionInput = z.input<typeof UpdateCollectionInputSchema>;
+
+export const LeaseHeartbeatInputSchema = z.object({
+  holderId: z.string().min(1),
+  cli: z.string().min(1),
+  pid: z.number().int().positive().optional(),
+  host: z.string().min(1).optional(),
+  ttlMs: z.number().int().positive().optional(),
+  startedAt: z.string().datetime().optional(),
+  expiresAt: z.string().datetime().optional(),
+});
+export type LeaseHeartbeatInput = z.input<typeof LeaseHeartbeatInputSchema>;
+
+export const CreateThreadInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
+  revision: z.number().int().positive().default(1),
+  anchor: AnchorSchema,
+  title: z.string().min(1).optional(),
+  options: z.array(ThreadOptionSchema).optional(),
+  lease: AgentLeaseSchema.optional(),
+  author: z.enum(["reviewer", "agent"]).default("reviewer"),
+  text: z.string().optional(),
+  html: z.string().optional(),
+  tsx: z.string().optional(),
+  ack: z.boolean().optional(),
+  agreed: z.boolean().optional(),
+  selectedOptionId: z.string().min(1).optional(),
+  attachments: z.array(AttachmentSchema).optional(),
+});
+export type CreateThreadInput = z.input<typeof CreateThreadInputSchema>;
+
+export const AddThreadMessageInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  author: z.enum(["reviewer", "agent"]),
+  text: z.string().optional(),
+  html: z.string().optional(),
+  tsx: z.string().optional(),
+  ack: z.boolean().optional(),
+  agreed: z.boolean().optional(),
+  selectedOptionId: z.string().min(1).optional(),
+  attachments: z.array(AttachmentSchema).optional(),
+  state: ThreadStateSchema.optional(),
+});
+export type AddThreadMessageInput = z.input<typeof AddThreadMessageInputSchema>;
+
+export const AgreeThreadInputSchema = z.object({
+  messageId: z.string().min(1).optional(),
+  text: z.string().optional(),
+});
+export type AgreeThreadInput = z.input<typeof AgreeThreadInputSchema>;
+
+export const CreateFeedbackInputSchema = z
+  .object({
+    id: z.string().min(1).optional(),
+    revision: z.number().int().positive().default(1),
+    intent: z.string().min(1).optional(),
+    summary: z.string().optional(),
+    everythingElseLooksGood: z.boolean().default(false),
+    items: z.array(FeedbackItemSchema).default([]),
+    attachments: z.array(AttachmentSchema).default([]),
+  })
+  .strict();
+export type CreateFeedbackInput = z.input<typeof CreateFeedbackInputSchema>;
+
+export const ReplyFeedbackInputSchema = z.object({
+  outcome: z.enum(["updated", "answered", "acknowledged"]),
+  repliedAt: z.string().datetime().optional(),
+  text: z.string().optional(),
+  summary: z.string().optional(),
+});
+export type ReplyFeedbackInput = z.input<typeof ReplyFeedbackInputSchema>;
+
+export interface FeedbackReplyMeta {
+  readonly outcome: "updated" | "answered" | "acknowledged";
+  readonly repliedAt: string;
+  readonly text?: string;
+  readonly summary?: string;
+}
+
+export const FeedbackReplyMetaSchema = z.object({
+  outcome: z.enum(["updated", "answered", "acknowledged"]),
+  repliedAt: z.string().datetime(),
+  text: z.string().optional(),
+  summary: z.string().optional(),
+});
+
+export const RevisionMetaSidecarSchema = z.object({
+  title: z.string().min(1),
+});
+
+export interface RevisionReadResult {
+  readonly artifact: Artifact;
+  readonly revision: Revision;
+  readonly title: string;
+  readonly content: string;
+  readonly data: unknown;
+  readonly hasData: boolean;
+}
+
+export interface LeaseResult {
+  readonly targetId: string;
+  readonly targetKind: "artifact" | "collection";
+  readonly lease: AgentLease;
+  readonly liveness: LivenessState;
+}

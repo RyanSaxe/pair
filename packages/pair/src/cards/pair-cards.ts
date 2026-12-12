@@ -1,0 +1,504 @@
+import type {
+  PairAgreedItem,
+  PairAgreedTask,
+  PairProposalRecommend,
+  PairProposalState,
+  PairWorkStep,
+  PairWorkStepStatus,
+} from "../session-types.ts";
+
+export { PAIR_CARDS_CSS } from "./pair-cards-styles.ts";
+
+export interface AgreedCardInput {
+  readonly task?: PairAgreedTask;
+  readonly items: readonly PairAgreedItem[];
+}
+
+interface WorkCardInput {
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly running?: boolean;
+  readonly steps: readonly PairWorkStep[];
+}
+
+export interface ProposalCardInput {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly steps: readonly (string | PairWorkStep)[];
+  readonly state?: PairProposalState;
+  readonly recommend?: PairProposalRecommend;
+  readonly planItFirst?: boolean;
+  readonly showPlanItFirst?: boolean;
+}
+
+export interface RoundProgressItem {
+  readonly id: string;
+  readonly title: string;
+  readonly state: "done" | "now" | "queued";
+  readonly href?: string;
+  readonly note?: string;
+  readonly startedAt?: string;
+  readonly updatedAt?: string;
+}
+
+export interface RoundProgressCardInput {
+  readonly roundNumber?: number;
+  readonly title?: string;
+  readonly startedAt?: string;
+  readonly items: readonly RoundProgressItem[];
+  readonly nowMs?: number;
+}
+
+export interface RoundTimingPageItem {
+  readonly id: string;
+  readonly title: string;
+  readonly startedAt?: string;
+  readonly publishedAt?: string;
+}
+
+export interface RoundTimingSummaryInput {
+  readonly roundNumber: number;
+  readonly startedAt: string;
+  readonly completedAt: string;
+  readonly pages: readonly RoundTimingPageItem[];
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+export function formatDurationMs(durationMs: number): string {
+  const safeMs = Math.max(0, durationMs);
+  if (safeMs < 1000) return "< 1s";
+  const totalSec = Math.round(safeMs / 1000);
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  if (mins < 60) {
+    return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
+  }
+  const hours = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
+}
+
+export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
+  if (deltaSec < 5) return "just now";
+  if (deltaSec < 60) return `${deltaSec}s ago`;
+  const mins = Math.floor(deltaSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days}d ago`;
+}
+
+function renderRoundStateIcon(state: RoundProgressItem["state"]): string {
+  if (state === "done") {
+    return '<span class="pair-prog-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+  }
+  if (state === "now") {
+    return '<span class="pk-pulse" aria-hidden="true"></span>';
+  }
+  return '<span class="pair-prog-ic queued" aria-hidden="true"></span>';
+}
+
+function renderStepDot(status: PairWorkStepStatus): string {
+  if (status === "done") {
+    return '<span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+  }
+  if (status === "running") {
+    return '<span class="pk-pulse" aria-hidden="true"></span>';
+  }
+  return '<span class="pair-step-ic queued" aria-hidden="true"></span>';
+}
+
+function normalizeProposalSteps(
+  steps: readonly (string | PairWorkStep)[],
+): PairWorkStep[] {
+  return steps.map((step, index) => {
+    if (typeof step === "string") {
+      return { id: `step-${index + 1}`, label: step, status: "queued" };
+    }
+    return step;
+  });
+}
+
+function renderTaskCard(task: PairAgreedTask): string {
+  const eyebrow = escapeHtml(task.eyebrow ?? "Current task");
+  const title = escapeHtml(task.title);
+  const summary = task.summary
+    ? `<p class="pair-task-summary">${escapeHtml(task.summary)}</p>`
+    : "";
+  return `<section class="pk-card pair-card pair-task-card" data-card="1">
+  <div class="pair-card-eyebrow">${eyebrow}</div>
+  <h2 class="pair-card-title">${title}</h2>
+  ${summary}
+</section>`;
+}
+
+function renderAgreedItemRow(item: PairAgreedItem): string {
+  const badge = item.badge
+    ? `<span class="pk-sig">${escapeHtml(item.badge)}</span>`
+    : "";
+  const detail = item.detail
+    ? `<p class="pair-agreed-detail">${escapeHtml(item.detail)}</p>`
+    : "";
+  const hasSource = Boolean(item.sourceLabel || item.sourceQuote);
+  const sourceLabel = item.sourceLabel
+    ? `<span class="pair-source-label">${escapeHtml(item.sourceLabel)}</span>`
+    : "";
+  const sourceQuote = item.sourceQuote
+    ? `<q class="pair-source-quote">${escapeHtml(item.sourceQuote)}</q>`
+    : "";
+  const source = hasSource
+    ? `<div class="pair-agreed-source">${sourceLabel}${sourceQuote}</div>`
+    : "";
+  const idAttr = item.id ? ` data-agreed-id="${escapeHtml(item.id)}"` : "";
+  return `<li class="pair-agreed-item"${idAttr}>
+  <div class="pair-agreed-head"><span class="pair-agreed-title">${escapeHtml(item.title)}</span>${badge}</div>
+  ${detail}
+  ${source}
+</li>`;
+}
+
+export function renderAgreedCard(input: AgreedCardInput): string {
+  const hasTask = input.task !== undefined;
+  const hasItems = input.items.length > 0;
+  if (!hasTask && !hasItems) {
+    return '<p class="pair-empty-state">No alignments recorded yet.</p>';
+  }
+  const blocks: string[] = [];
+  if (input.task) {
+    blocks.push(renderTaskCard(input.task));
+  }
+  if (hasItems) {
+    const rows = input.items.map(renderAgreedItemRow).join("\n");
+    blocks.push(
+      `<section class="pk-card pair-card pair-agreed-list" data-card="1"><ul class="pair-agreed-rows">${rows}</ul></section>`,
+    );
+  } else {
+    blocks.push('<p class="pair-empty-state">No alignments recorded yet.</p>');
+  }
+  return `<div class="pk-stack">${blocks.join("\n")}</div>`;
+}
+
+function renderWorkStepList(steps: readonly PairWorkStep[]): string {
+  if (steps.length === 0) return "";
+  const rows = steps
+    .map(
+      (step) =>
+        `<li class="pair-step-row" data-status="${escapeHtml(step.status)}">${renderStepDot(step.status)}<span class="pair-step-label">${escapeHtml(step.label)}</span></li>`,
+    )
+    .join("\n");
+  return `<ul class="pair-step-list">${rows}</ul>`;
+}
+
+function renderWorkCard(input: WorkCardInput): string {
+  const isRunning =
+    input.running ?? input.steps.some((step) => step.status === "running");
+  const runningBadge = isRunning
+    ? '<span class="pair-running-pill"><span class="pk-pulse" aria-hidden="true"></span>Running</span>'
+    : "";
+  const subtitle = input.subtitle
+    ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
+    : "";
+  const stepList = renderWorkStepList(input.steps);
+  return `<section class="pair-card pair-work-card">
+  <div class="pair-card-head">
+    <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
+    ${runningBadge}
+  </div>
+  ${subtitle}
+  ${stepList}
+</section>`;
+}
+
+type ProposalPrimaryAction = "here" | "sub" | "agent";
+
+function isProposalActive(
+  state: PairProposalState,
+): state is ProposalPrimaryAction {
+  return state === "here" || state === "sub" || state === "agent";
+}
+
+const CHEVRON_DOWN_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+
+const CHECKBOX_MARK_SVG =
+  '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2.2 6.3 4.8 8.9 9.8 3.3" stroke="currentColor"/></svg>';
+
+const MENU_CHECK_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+
+const PROPOSAL_MENU_OPTIONS = [
+  {
+    action: "here",
+    title: "Start here",
+    description: "This agent builds it in this session.",
+    planTitle: "Plan here",
+    planDescription: "This agent writes the plan in this session.",
+  },
+  {
+    action: "sub",
+    title: "Start a sub-session",
+    description: "A child agent builds it separately.",
+    planTitle: "Plan in a sub-session",
+    planDescription: "A child agent writes the plan separately.",
+  },
+  {
+    action: "agent",
+    title: "Start a new agent",
+    description: "A fresh agent builds it on its own.",
+    planTitle: "Plan with a new agent",
+    planDescription: "A fresh agent writes the plan on its own.",
+  },
+] as const;
+
+const PROPOSAL_PRIMARY_LABELS: Record<
+  ProposalPrimaryAction,
+  readonly [string, string]
+> = {
+  here: ["Start here", "Plan here"],
+  sub: ["Start sub-session", "Plan in sub-session"],
+  agent: ["Start new agent", "Plan with new agent"],
+};
+
+function resolvePrimaryProposalAction(
+  recommend: PairProposalRecommend,
+): ProposalPrimaryAction {
+  if (recommend === "sub-session") return "sub";
+  if (recommend === "new-agent") return "agent";
+  return "here";
+}
+
+function resolvePrimaryProposalLabel(
+  action: ProposalPrimaryAction,
+  planItFirst: boolean,
+): string {
+  const [startLabel, planLabel] = PROPOSAL_PRIMARY_LABELS[action];
+  return planItFirst ? planLabel : startLabel;
+}
+
+function resolveRunningProposalSubtitle(
+  state: ProposalPrimaryAction,
+  subtitle?: string,
+): string | undefined {
+  const trimmed = subtitle?.trim();
+  if (state === "sub") {
+    return trimmed ? `In a sub-session. ${trimmed}` : "In a sub-session.";
+  }
+  if (state === "agent") {
+    return trimmed ? `In a new agent. ${trimmed}` : "In a new agent.";
+  }
+  return subtitle;
+}
+
+function renderPlanCheckbox(planItFirst: boolean): string {
+  const checkedAttr = planItFirst ? " checked" : "";
+  return `<label class="pair-check">
+  <input type="checkbox" data-proposal-plan-first${checkedAttr} />
+  <span class="pair-check-box" aria-hidden="true">${CHECKBOX_MARK_SVG}</span>
+  <span class="pair-check-label">Plan first</span>
+</label>`;
+}
+
+function renderProposalFooter(options: {
+  readonly showPlanItFirst: boolean;
+  readonly planItFirst: boolean;
+  readonly recommend: PairProposalRecommend;
+}): string {
+  const planCheck = options.showPlanItFirst
+    ? renderPlanCheckbox(options.planItFirst)
+    : "";
+  const primaryAction = resolvePrimaryProposalAction(options.recommend);
+  const primaryLabel = resolvePrimaryProposalLabel(
+    primaryAction,
+    options.planItFirst,
+  );
+  const menuItems = PROPOSAL_MENU_OPTIONS.map((item) => {
+    const isPrimary = item.action === primaryAction;
+    const title = options.planItFirst ? item.planTitle : item.title;
+    const description = options.planItFirst
+      ? item.planDescription
+      : item.description;
+    return `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${String(isPrimary)}" data-proposal-action="${item.action}"><span class="pair-prop-menu-check" aria-hidden="true">${MENU_CHECK_SVG}</span><span class="pair-grow"><span class="pair-t">${title}</span><span class="pair-s">${description}</span></span></button>`;
+  }).join("");
+  return `<div class="pair-prop-foot">
+  ${planCheck}
+  <div class="pair-prop-actions">
+    <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline</button>
+    <div class="pair-prop-split">
+      <button type="button" class="pk-btn primary pair-prop-split-main" data-proposal-action="${primaryAction}">${primaryLabel}</button>
+      <button type="button" class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="Other ways to start">${CHEVRON_DOWN_SVG}</button>
+      <div class="pair-pop pair-prop-menu" role="menu" hidden>${menuItems}</div>
+    </div>
+  </div>
+</div>`;
+}
+
+export function renderProposalCard(input: ProposalCardInput): string {
+  const state = input.state ?? "open";
+  const steps = normalizeProposalSteps(input.steps);
+  if (isProposalActive(state)) {
+    const workMarkup = renderWorkCard({
+      title: input.title,
+      subtitle: resolveRunningProposalSubtitle(state, input.subtitle),
+      running: true,
+      steps,
+    });
+    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}">${workMarkup}</div>`;
+  }
+  const subtitle = input.subtitle
+    ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
+    : "";
+  const stepList = renderWorkStepList(steps);
+  if (state === "declined") {
+    return `<section class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined">
+  <div class="pair-card-head">
+    <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
+    <span class="pair-declined-actions">
+      <span class="pair-declined-pill">Declined</span>
+      <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo</button>
+    </span>
+  </div>
+  <p class="pair-card-sub">The agent will not build this.</p>
+</section>`;
+  }
+  const footer = renderProposalFooter({
+    showPlanItFirst: input.showPlanItFirst !== false,
+    planItFirst: input.planItFirst === true,
+    recommend: input.recommend ?? "here",
+  });
+  return `<section class="pair-card pair-proposal-card" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open">
+  <div class="pair-card-head">
+    <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
+  </div>
+  ${subtitle}
+  ${stepList}
+  ${footer}
+</section>`;
+}
+
+function renderRoundProgressMeta(
+  item: RoundProgressItem,
+  nowMs: number,
+): string {
+  if (item.state === "done") {
+    return '<span class="pair-prog-meta">Done</span>';
+  }
+  if (item.state === "queued") {
+    return '<span class="pair-prog-meta">Queued</span>';
+  }
+  const activeStart = item.startedAt ?? item.updatedAt;
+  if (activeStart) {
+    const startMs = Date.parse(activeStart);
+    const label = Number.isNaN(startMs)
+      ? "Building"
+      : formatDurationMs(Math.max(0, nowMs - startMs));
+    return `<time class="pair-prog-meta" data-started-at="${escapeHtml(activeStart)}">${escapeHtml(label)}</time>`;
+  }
+  return '<span class="pair-prog-meta">Building</span>';
+}
+
+function isSafeHref(href: string): boolean {
+  const trimmed = href.trim();
+  if (trimmed.startsWith("//")) return false;
+  return trimmed.startsWith("/") || /^https?:\/\//i.test(trimmed);
+}
+
+function renderRoundProgressRow(
+  item: RoundProgressItem,
+  nowMs: number,
+): string {
+  const icon = renderRoundStateIcon(item.state);
+  const safeHref = item.href && isSafeHref(item.href) ? item.href.trim() : null;
+  const titleEl =
+    safeHref && item.state !== "queued"
+      ? `<a class="pair-prog-title pair-prog-link" href="${escapeHtml(safeHref)}">${escapeHtml(item.title)}</a>`
+      : `<span class="pair-prog-title">${escapeHtml(item.title)}</span>`;
+  const meta = renderRoundProgressMeta(item, nowMs);
+  const note = item.state === "now" ? item.note?.trim() : "";
+  const noteEl = note
+    ? `<p class="pair-prog-note">${escapeHtml(note)}</p>`
+    : "";
+  return `<li class="pair-prog-row" data-page-id="${escapeHtml(item.id)}" data-state="${item.state}">
+  ${icon}${titleEl}${meta}${noteEl}
+</li>`;
+}
+
+function resolveRoundProgressTitle(input: RoundProgressCardInput): string {
+  if (input.title) return input.title;
+  if (input.roundNumber !== undefined) {
+    return `Building Round ${input.roundNumber}`;
+  }
+  return "Building round";
+}
+
+export function renderRoundProgressCard(input: RoundProgressCardInput): string {
+  const nowMs = input.nowMs ?? Date.now();
+  const title = resolveRoundProgressTitle(input);
+  const startedMs = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
+  const elapsedTag =
+    input.startedAt && Number.isFinite(startedMs)
+      ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`
+      : "";
+  const rows = input.items
+    .map((item) => renderRoundProgressRow(item, nowMs))
+    .join("\n");
+
+  return `<section class="pair-card pair-round-progress" data-round-progress="active">
+  <div class="pair-card-head">
+    <h2 class="pair-card-title">${escapeHtml(title)}</h2>
+    ${elapsedTag}
+  </div>
+  <ul class="pair-prog-list">${rows}</ul>
+</section>`;
+}
+
+function formatPageBuildDuration(page: RoundTimingPageItem): string {
+  if (!page.startedAt || !page.publishedAt) return "published";
+  const start = Date.parse(page.startedAt);
+  const end = Date.parse(page.publishedAt);
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) {
+    return "published";
+  }
+  return formatDurationMs(end - start);
+}
+
+export function renderRoundTimingSummary(
+  input: RoundTimingSummaryInput,
+): string {
+  const start = Date.parse(input.startedAt);
+  const end = Date.parse(input.completedAt);
+  const totalLabel =
+    !Number.isNaN(start) && !Number.isNaN(end) && end >= start
+      ? formatDurationMs(end - start)
+      : "< 1s";
+  const pageCount = input.pages.length;
+  const noun = pageCount === 1 ? "page" : "pages";
+  const summaryText = `Round ${input.roundNumber} · ${pageCount} ${noun} built in ${totalLabel}`;
+  const rows = input.pages
+    .map((page) => {
+      const dur = formatPageBuildDuration(page);
+      return `<li class="pair-round-summary-row"><span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span><span class="pair-prog-title">${escapeHtml(page.title)}</span><span class="pair-prog-meta">${escapeHtml(dur)}</span></li>`;
+    })
+    .join("\n");
+
+  return `<details class="pair-round-summary">
+  <summary class="pair-round-summary-head">
+    <span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
+    <span class="pair-round-summary-label">${escapeHtml(summaryText)}</span>
+  </summary>
+  <ul class="pair-round-summary-list">${rows}</ul>
+</details>`;
+}

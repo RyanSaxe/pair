@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { z } from "zod";
+import {
+  LiveRunSchema,
+  StatusLineSchema,
+  createPairServer,
+} from "../src/index.ts";
+import type { PairServerHandle } from "../src/index.ts";
+
+const StatusResponseSchema = z.object({
+  ok: z.literal(true),
+  status: StatusLineSchema.optional(),
+  runs: z.record(LiveRunSchema),
+});
+
+const OverlayFeedbackStatusSchema = z.object({
+  status: StatusLineSchema.optional(),
+  runs: z.record(LiveRunSchema).optional(),
+});
+
+async function startTestServer(t: TestContext): Promise<{
+  readonly root: string;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly server: PairServerHandle;
+  readonly url: string;
+}> {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pair-live-status-"));
+  const stateDir = path.join(root, "state");
+  const configDir = path.join(root, "config");
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    heartbeatMs: 0,
+    overlayBundle: "window.__pairTestOverlay = true;",
+  });
+  const bound = await server.listen();
+  t.after(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  return { root, stateDir, configDir, server, url: bound.url };
+}
+
+async function postStatus(
+  baseUrl: string,
+  targetId: string,
+  body: Record<string, unknown>,
+): Promise<z.infer<typeof StatusResponseSchema>> {
+  const res = await fetch(`${baseUrl}/api/targets/${targetId}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: baseUrl },
+    body: JSON.stringify(body),
+  });
+  assert.equal(res.status, 200);
+  return StatusResponseSchema.parse(await res.json());
+}
+
+function isStatusEvent(value: unknown): boolean {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Reflect.get(value, "type") === "status"
+  );
+}
+
+function collectOverlayStatusEvents(
+  sseUrl: string,
+  expectedCount: number,
+): Promise<unknown[]> {
+  return new Promise<unknown[]>((resolve, reject) => {
+    const statusEvents: unknown[] = [];
+    const req = http.get(sseUrl, (res) => {
+      let buf = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        buf += chunk;
+        const frames = buf.split("\n\n");
+        buf = frames.pop() ?? "";
+        for (const frame of frames) {
+          if (!frame.startsWith("data: ")) continue;
+          const ev: unknown = JSON.parse(frame.slice("data: ".length));
+          if (isStatusEvent(ev)) statusEvents.push(ev);
+          if (statusEvents.length >= expectedCount) {
+            req.destroy();
+            resolve(statusEvents);
+          }
+        }
+      });
+    });
+    req.on("error", (err) => {
+      if (!err.message.includes("socket hang up")) reject(err);
+    });
+  });
+}
+
+void test("POST /api/targets/:id/status handles concurrent runIds, restores on reload, and forwards over overlay SSE", async (t) => {
+  const env = await startTestServer(t);
+  env.server.store.createArtifact({
+    id: "live-art",
+    title: "Live Artifact",
+    kind: "html",
+    content: "<p>Content</p>",
+  });
+
+  const ssePromise = collectOverlayStatusEvents(
+    `${env.url}/__pair/api/live-art/events`,
+    4,
+  );
+  await new Promise((r) => setTimeout(r, 30));
+
+  const r1 = await postStatus(env.url, "live-art", {
+    runId: "worker-a",
+    label: "API worker",
+    text: "Inspecting routes",
+  });
+  assert.ok(r1.status);
+  assert.equal(r1.status.state, "running");
+  assert.equal(r1.status.text, "Inspecting routes");
+  const runA1 = r1.runs["worker-a"];
+  assert.ok(runA1);
+
+  const r2 = await postStatus(env.url, "live-art", {
+    runId: "worker-b",
+    label: "UI worker",
+    text: "Building overlay",
+  });
+  assert.ok(r2.status);
+  assert.equal(r2.status.state, "running");
+  assert.equal(r2.status.startedAt, runA1.startedAt);
+  assert.equal(Object.keys(r2.runs).length, 2);
+
+  const r3 = await postStatus(env.url, "live-art", {
+    runId: "worker-a",
+    text: "Routes ready",
+    state: "done",
+  });
+  assert.ok(r3.status);
+  assert.equal(r3.runs["worker-a"]?.state, "done");
+  assert.equal(r3.runs["worker-b"]?.state, "running");
+  assert.equal(r3.status.state, "running");
+  assert.equal(r3.status.text, "Building overlay");
+
+  const restored = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${env.url}/__pair/api/live-art/feedback`)).json(),
+  );
+  assert.ok(restored.status);
+  assert.ok(restored.runs);
+  assert.equal(restored.status.state, "running");
+  assert.equal(restored.runs["worker-b"]?.state, "running");
+
+  const r4 = await postStatus(env.url, "live-art", {
+    runId: "worker-b",
+    text: "Overlay built",
+    state: "done",
+  });
+  assert.ok(r4.status);
+  assert.equal(r4.status.state, "done");
+  assert.equal(r4.status.text, "Overlay built");
+
+  const statusEvents = await ssePromise;
+  assert.equal(statusEvents.length, 4);
+});
+
+void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 20, and clears cleanly", async (t) => {
+  const env = await startTestServer(t);
+  env.server.store.createArtifact({
+    id: "cap-art",
+    title: "Cap Artifact",
+    kind: "html",
+    content: "<p>Cap</p>",
+  });
+
+  const first = await postStatus(env.url, "cap-art", {
+    runId: "capped",
+    text: "Step 1",
+  });
+  const dup = await postStatus(env.url, "cap-art", {
+    runId: "capped",
+    text: "Step 1",
+  });
+  const firstRun = first.runs.capped;
+  const dupRun = dup.runs.capped;
+  assert.ok(firstRun && dupRun);
+  assert.equal(dupRun.steps.length, 1);
+  assert.equal(dupRun.startedAt, firstRun.startedAt);
+
+  for (let i = 2; i <= 25; i += 1) {
+    await postStatus(env.url, "cap-art", {
+      runId: "capped",
+      text: `Step ${i}`,
+    });
+  }
+  const afterCap = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${env.url}/__pair/api/cap-art/feedback`)).json(),
+  );
+  const capped = afterCap.runs?.capped;
+  assert.ok(capped);
+  assert.equal(capped.steps.length, 20);
+  assert.deepEqual(
+    [capped.steps[0]?.text, capped.steps[19]?.text],
+    ["Step 6", "Step 25"],
+  );
+  assert.deepEqual(
+    [capped.steps[18]?.status, capped.steps[19]?.status],
+    ["done", "running"],
+  );
+
+  const cleared = await postStatus(env.url, "cap-art", { text: null });
+  assert.equal(cleared.status, undefined);
+  assert.deepEqual(cleared.runs, {});
+});
+
+void test("overlay submission and thread emit Woke agent milestone only when target has a live lease", async (t) => {
+  const env = await startTestServer(t);
+  const futureExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
+
+  env.server.store.createArtifact({
+    id: "live-owned",
+    title: "Live Owned",
+    kind: "html",
+    content: "<p>Live</p>",
+    lease: {
+      holderId: "holder-1",
+      cli: "codex",
+      startedAt: new Date().toISOString(),
+      expiresAt: futureExpiry,
+    },
+  });
+  env.server.store.createArtifact({
+    id: "offline-owned",
+    title: "Offline Owned",
+    kind: "html",
+    content: "<p>Offline</p>",
+  });
+
+  const liveSub = await fetch(`${env.url}/__pair/api/live-owned/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ summary: "Check layout" }),
+  });
+  assert.equal(liveSub.status, 201);
+  const liveState = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${env.url}/__pair/api/live-owned/feedback`)).json(),
+  );
+  assert.equal(liveState.status?.state, "running");
+  assert.equal(liveState.status?.text, "Woke agent");
+  assert.equal(liveState.runs?.main?.state, "running");
+
+  const offlineSub = await fetch(
+    `${env.url}/__pair/api/offline-owned/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ summary: "Offline note" }),
+    },
+  );
+  assert.equal(offlineSub.status, 201);
+  const offlineState = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${env.url}/__pair/api/offline-owned/feedback`)).json(),
+  );
+  assert.equal(offlineState.status, undefined);
+});

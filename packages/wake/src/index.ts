@@ -1,0 +1,121 @@
+/**
+ * @ryansaxe/pair-wake: Agent CLI wake adapters, registration hooks, and multi-agent messaging.
+ */
+export const PACKAGE_NAME = "@ryansaxe/pair-wake";
+
+export {
+  AgentCliSchema,
+  AgentIdentitySchema,
+  RegisteredAgentSchema,
+  toAgentLease,
+} from "./types.ts";
+export type {
+  AgentCli,
+  AgentIdentity,
+  LaunchArgsOptions,
+  ProcessRunOptions,
+  ProcessRunResult,
+  ProcessRunner,
+  RegisteredAgent,
+  SendMessageOptions,
+  SendMessageResult,
+  SpawnAgentOptions,
+  SpawnAgentResult,
+  WakeAdapter,
+  WakeMode,
+  WakeOptions,
+  WakeResult,
+} from "./types.ts";
+
+export {
+  findAgent,
+  listAgents,
+  matchAgent,
+  registerAgent,
+  resolveAgentsDir,
+  resolveStateDir,
+  unregisterAgent,
+  validateAgentName,
+} from "./registry.ts";
+export type {
+  RegisterAgentOptions,
+  RegistryOptions,
+  StateDirOptions,
+} from "./registry.ts";
+
+export {
+  listenSocket,
+  sendSocketLine,
+  sendSocketLines,
+  sendSocketRequest,
+} from "./socket.ts";
+export type {
+  SocketDeliverHandler,
+  SocketListener,
+  SocketListenerOptions,
+  SocketSendOptions,
+  SocketSendResult,
+} from "./socket.ts";
+
+export {
+  BUILTIN_ADAPTERS,
+  antigravityAdapter,
+  claudeCodeAdapter,
+  codexAdapter,
+  copilotAdapter,
+  findAdapterByCliOrCommand,
+  genericAdapter,
+  getWakeAdapter,
+  opencodeAdapter,
+  piAdapter,
+} from "./adapters.ts";
+
+export { detectCurrentAgent, isWakeOff, wakeAgent } from "./wake.ts";
+export type { DetectAgentOptions } from "./wake.ts";
+
+export {
+  DEFAULT_PROVIDER_TIMEOUT_MS,
+  DEFAULT_SPAWN_PROVIDER_TIMEOUT_MS,
+  ProviderListResponseSchema,
+  ProviderMessageResponseSchema,
+  ProviderRegisterResponseSchema,
+  ProviderSpawnResponseSchema,
+  ProviderWakeResponseSchema,
+  WAKE_PROVIDER_PROTOCOL_VERSION,
+  WAKE_PROVIDER_UNSUPPORTED_EXIT_CODE,
+  WakeProviderCommandSchema,
+  WakeProviderVerbSchema,
+  invokeWakeProvider,
+  resolveConfigDir,
+  resolveWakeProvider,
+} from "./provider.ts";
+export type {
+  InvokeWakeProviderOptions,
+  ProviderListResponse,
+  ProviderMessageResponse,
+  ProviderRegisterResponse,
+  ProviderSpawnResponse,
+  ProviderWakeResponse,
+  ResolveWakeProviderOptions,
+  WakeProviderCallResult,
+  WakeProviderVerb,
+} from "./provider.ts";
+
+export {
+  buildSpawnPrompt,
+  sendMessageToAgent,
+  spawnAgent,
+} from "./messaging.ts";
+
+export {
+  DEFAULT_PAIR_CODEX_RULE,
+  checkCodexRules,
+  installCodexRules,
+  resolveCodexHome,
+  resolveCodexRulesPath,
+} from "./setup-codex.ts";
+export type {
+  CodexRulesStatus,
+  InstallCodexRulesOptions,
+  InstallCodexRulesResult,
+} from "./setup-codex.ts";

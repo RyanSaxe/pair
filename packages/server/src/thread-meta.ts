@@ -1,0 +1,229 @@
+import {
+  NamespaceSchema,
+  SearchDocumentSchema,
+  isOriginRelativeHref,
+  resolveNamespace,
+} from "@ryansaxe/pair-protocol";
+import type {
+  Artifact,
+  Collection,
+  SearchDocument,
+  Thread,
+} from "@ryansaxe/pair-protocol";
+
+export interface ThreadLookupStore {
+  getArtifact(id: string): Artifact | null;
+  getCollection(id: string): Collection | null;
+  listAllThreads(): Thread[];
+}
+
+export interface ResolvedThreadMeta {
+  readonly targetTitle: string;
+  readonly namespace: string;
+  readonly href: string;
+  readonly fallbackHref: string;
+  readonly providerId: string;
+}
+
+export type EnrichedThread = Thread & {
+  readonly targetTitle: string;
+  readonly namespace: string;
+  readonly href: string;
+};
+
+export function toSafeNamespace(
+  raw: string | undefined,
+  fallback = "ask",
+): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return fallback;
+  if (NamespaceSchema.safeParse(trimmed).success) {
+    return trimmed;
+  }
+  const cleaned = trimmed
+    .replace(/[^a-zA-Z0-9._-]+/g, "-")
+    .replace(/^[^a-zA-Z0-9]+/, "")
+    .slice(0, 64);
+  return NamespaceSchema.safeParse(cleaned).success ? cleaned : fallback;
+}
+
+function firstNonEmpty(values: readonly (string | undefined)[]): string {
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) return trimmed;
+  }
+  return "";
+}
+
+function firstLineSnippet(text: string | undefined, maxLen = 60): string {
+  if (!text) return "";
+  const line =
+    text
+      .split(/\r?\n/)
+      .map((part) => part.trim())
+      .find((part) => part.length > 0) ?? "";
+  if (line.length <= maxLen) return line;
+  return `${line.slice(0, maxLen - 3).trimEnd()}...`;
+}
+
+function resolveExternalThreadHref(thread: Thread): string {
+  const candidate = thread.anchor.href?.trim();
+  if (candidate && isOriginRelativeHref(candidate)) {
+    return candidate;
+  }
+  return `/?inbox=1&thread=${encodeURIComponent(thread.id)}`;
+}
+
+function resolveExternalMeta(thread: Thread): ResolvedThreadMeta {
+  return {
+    targetTitle:
+      firstNonEmpty([
+        thread.anchor.label,
+        thread.anchor.source,
+        thread.title,
+      ]) || "Question",
+    namespace: toSafeNamespace(thread.anchor.source, "ask"),
+    href: resolveExternalThreadHref(thread),
+    fallbackHref: "/?inbox=1",
+    providerId: "ask",
+  };
+}
+
+export function resolveThreadMeta(
+  store: ThreadLookupStore,
+  thread: Thread,
+): ResolvedThreadMeta {
+  if (thread.anchor.type === "external") {
+    return resolveExternalMeta(thread);
+  }
+  const artifact = store.getArtifact(thread.targetId);
+  if (artifact) {
+    const baseHref = `/a/${encodeURIComponent(artifact.id)}`;
+    return {
+      targetTitle: artifact.title,
+      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+      href: `${baseHref}#thread=${encodeURIComponent(thread.id)}`,
+      fallbackHref: baseHref,
+      providerId: artifact.providerId,
+    };
+  }
+  const collection = store.getCollection(thread.targetId);
+  if (collection) {
+    const baseHref = `/s/${encodeURIComponent(collection.id)}`;
+    return {
+      targetTitle: collection.title,
+      namespace: resolveNamespace(collection.namespace, collection.providerId),
+      href: `${baseHref}#thread=${encodeURIComponent(thread.id)}`,
+      fallbackHref: baseHref,
+      providerId: collection.providerId,
+    };
+  }
+  return {
+    targetTitle:
+      firstNonEmpty([thread.anchor.label, thread.title]) || thread.targetId,
+    namespace: toSafeNamespace(thread.anchor.source, "ask"),
+    href: `/?inbox=1&thread=${encodeURIComponent(thread.id)}`,
+    fallbackHref: "/?inbox=1",
+    providerId: "ask",
+  };
+}
+
+export function enrichThread(
+  store: ThreadLookupStore,
+  thread: Thread,
+): EnrichedThread {
+  const meta = resolveThreadMeta(store, thread);
+  return {
+    ...thread,
+    targetTitle: meta.targetTitle,
+    namespace: meta.namespace,
+    href: meta.href,
+  };
+}
+
+export function listEnrichedThreads(
+  store: ThreadLookupStore,
+): EnrichedThread[] {
+  return store.listAllThreads().map((thread) => enrichThread(store, thread));
+}
+
+export function shouldIndexThread(thread: Thread): boolean {
+  return (
+    thread.anchor.type === "external" || thread.messages[0]?.author === "agent"
+  );
+}
+
+function collectNonEmpty(values: readonly (string | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const value of values) {
+    const trimmed = value?.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
+}
+
+function buildThreadSearchBody(thread: Thread, title: string): string {
+  const messageTexts = collectNonEmpty(thread.messages.map((msg) => msg.text));
+  const optionTexts = collectNonEmpty(
+    (thread.options ?? []).flatMap((opt) => [opt.label, opt.description]),
+  );
+  const anchorTexts = collectNonEmpty([
+    thread.anchor.label,
+    thread.anchor.branch,
+    thread.anchor.source,
+  ]);
+  return [...messageTexts, ...optionTexts, ...anchorTexts].join("\n") || title;
+}
+
+function buildThreadSearchSubtitle(
+  thread: Thread,
+  meta: ResolvedThreadMeta,
+): string {
+  if (thread.anchor.type === "external") {
+    const bits = collectNonEmpty([thread.anchor.label, thread.anchor.branch]);
+    if (bits.length > 0) return bits.join(" · ");
+    return thread.anchor.source?.trim() || "Ask";
+  }
+  return meta.targetTitle;
+}
+
+export function buildThreadSearchDocument(
+  store: ThreadLookupStore,
+  thread: Thread,
+  options?: { readonly namespace?: string },
+): SearchDocument {
+  const meta = resolveThreadMeta(store, thread);
+  const namespace = options?.namespace
+    ? toSafeNamespace(options.namespace, meta.namespace)
+    : meta.namespace;
+  const title =
+    firstNonEmpty([thread.title, firstLineSnippet(thread.messages[0]?.text)]) ||
+    meta.targetTitle;
+  const subtitle = buildThreadSearchSubtitle(thread, meta);
+  const body = buildThreadSearchBody(thread, title);
+  const tags = [
+    ...new Set(
+      collectNonEmpty([
+        "thread",
+        "ask",
+        namespace,
+        thread.anchor.type,
+        thread.anchor.source,
+        thread.anchor.branch,
+      ]),
+    ),
+  ];
+  return SearchDocumentSchema.parse({
+    id: `thread:${thread.targetId}:${thread.id}`,
+    providerId: meta.providerId,
+    namespace,
+    targetId: thread.targetId,
+    title,
+    subtitle,
+    body,
+    href: meta.href,
+    tier: thread.state === "resolved" ? "recent" : "live",
+    tags,
+    updatedAt: thread.updatedAt,
+  });
+}

@@ -1,0 +1,127 @@
+/**
+ * Lightweight markdown formatter for overlay thread messages, reply outcome
+ * cards, and review previews. Supports inline `code`, **bold**, *italic*, safe
+ * http(s) [label](url) links, plus block-level fenced code blocks and
+ * unordered bullet lists.
+ */
+import type { ReactNode } from "react";
+import {
+  hasBlockMarkdownSyntax,
+  parseMarkdownBlocks,
+} from "./markdownBlocks.ts";
+
+const INLINE_MD_RE =
+  /(`[^`\n]+`|\[[^\]\n]+\]\([^\s)\n]+\)|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+(?<!\s)\*)/g;
+const INLINE_CODE_RE = /(`[^`\n]+`)/g;
+const LINK_RE = /^\[([^\]\n]+)\]\(([^\s)\n]+)\)$/;
+
+export function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function renderCodeSpans(text: string, keyPrefix: string): ReactNode {
+  if (!text.includes("`")) return text;
+  const parts = text.split(INLINE_CODE_RE);
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return <code key={`${keyPrefix}:${start}`}>{part.slice(1, -1)}</code>;
+    }
+    return part;
+  });
+}
+
+function renderLinkToken(part: string, key: string): ReactNode {
+  const match = LINK_RE.exec(part);
+  if (!match) return part;
+  const label = match[1];
+  const href = match[2];
+  if (!label || !href || !isSafeHttpUrl(href)) return part;
+  return (
+    <a key={key} href={href} target="_blank" rel="noopener noreferrer">
+      {renderCodeSpans(label, key)}
+    </a>
+  );
+}
+
+function unwrapDelimited(part: string, delim: string): string | null {
+  if (
+    part.length > delim.length * 2 &&
+    part.startsWith(delim) &&
+    part.endsWith(delim)
+  ) {
+    return part.slice(delim.length, -delim.length);
+  }
+  return null;
+}
+
+function renderInlineToken(part: string, key: string): ReactNode {
+  const code = unwrapDelimited(part, "`");
+  if (code !== null) return <code key={key}>{code}</code>;
+  if (part.startsWith("[") && part.endsWith(")")) {
+    return renderLinkToken(part, key);
+  }
+  const bold = unwrapDelimited(part, "**");
+  if (bold !== null) {
+    return <strong key={key}>{renderCodeSpans(bold, key)}</strong>;
+  }
+  const italic = unwrapDelimited(part, "*");
+  if (italic !== null) {
+    return <em key={key}>{renderCodeSpans(italic, key)}</em>;
+  }
+  return part;
+}
+
+export function renderInlineMarkdown(text: string): ReactNode {
+  if (!text.includes("`") && !text.includes("*") && !text.includes("[")) {
+    return text;
+  }
+  const parts = text.split(INLINE_MD_RE);
+  let offset = 0;
+  return parts.map((part) => {
+    const start = offset;
+    offset += part.length;
+    return renderInlineToken(part, `${start}:${part}`);
+  });
+}
+
+export function renderBlockMarkdown(text: string): ReactNode {
+  const normalized = text.replaceAll("\r\n", "\n");
+  if (!hasBlockMarkdownSyntax(normalized)) {
+    return renderInlineMarkdown(normalized);
+  }
+  return parseMarkdownBlocks(normalized).map((block) => {
+    if (block.kind === "code") {
+      return (
+        <pre
+          key={`code:${block.startLine}:${block.lang}`}
+          className="md-pre"
+          data-lang={block.lang || undefined}
+        >
+          <code>{block.content}</code>
+        </pre>
+      );
+    }
+    if (block.kind === "list") {
+      return (
+        <ul key={`list:${block.startLine}`} className="md-list">
+          {block.items.map((item) => (
+            <li key={`li:${item.line}`}>{renderInlineMarkdown(item.text)}</li>
+          ))}
+        </ul>
+      );
+    }
+    return (
+      <p key={`p:${block.startLine}`} className="md-p">
+        {renderInlineMarkdown(block.text)}
+      </p>
+    );
+  });
+}

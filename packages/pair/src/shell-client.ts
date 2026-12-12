@@ -1,0 +1,838 @@
+import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
+import { SHELL_CLIENT_WORK_SCRIPT } from "./shell-client-work.ts";
+
+export interface RoundProgressSummary {
+  readonly active: boolean;
+  readonly title: string;
+  readonly done: number;
+  readonly total: number;
+}
+
+export interface ShellClientBootstrap {
+  readonly sessionId: string;
+  readonly round: number;
+  readonly latestRound?: number;
+  readonly roundProgress?: RoundProgressSummary | null;
+}
+
+function escapeJsonForScript(value: unknown): string {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
+
+export function buildShellClientScript(
+  bootstrap: ShellClientBootstrap,
+): string {
+  const payload = escapeJsonForScript({
+    sessionId: bootstrap.sessionId,
+    round: bootstrap.round,
+    latestRound: bootstrap.latestRound ?? bootstrap.round,
+    roundProgress: bootstrap.roundProgress ?? null,
+  });
+
+  return `<script>
+(() => {
+  const BOOT = ${payload};
+  const SIDEBAR_STORAGE_KEY = "pair:sidebar";
+  const MOBILE_BREAKPOINT = 820;
+  const root = document.documentElement;
+  const app = document.getElementById("pairApp");
+  const appBody = document.getElementById("pairAppBody");
+  const navEl = document.getElementById("pairNav");
+  const roundBtn = document.getElementById("pairRoundBtn");
+  const roundNumEl = document.getElementById("pairRoundNum");
+  const roundMetaEl = document.getElementById("pairRoundMeta");
+  const snapshotBadgeEl = document.getElementById("pairSnapshotBadge");
+  const goLatestEl = document.getElementById("pairGoLatest");
+  const goLatestSepEl = document.getElementById("pairGoLatestSep");
+  const exportRoundEl = document.getElementById("pairExportRound");
+  const popMap = {
+    session: document.getElementById("pairSessionPop"),
+    round: document.getElementById("pairRoundPop"),
+  };
+
+  let openPop = null;
+  let swallowNextOutsideClick = false;
+  let swallowResetTimer = null;
+  let activeNavSeq = 0;
+  let roundProgress = BOOT.roundProgress || null;
+  let roundProgressPushed = false;
+
+  function isMobileViewport() {
+    return window.innerWidth <= MOBILE_BREAKPOINT;
+  }
+
+  function isInsideOpenPopOrTrigger(target) {
+    if (!(target instanceof Element)) return false;
+    return Boolean(
+      target.closest(".pair-pop") ||
+        target.closest("[data-open]") ||
+        target.closest("[data-proposal-menu-toggle]"),
+    );
+  }
+
+  function armOutsideClickSwallow() {
+    swallowNextOutsideClick = true;
+    if (swallowResetTimer) clearTimeout(swallowResetTimer);
+    swallowResetTimer = setTimeout(() => {
+      swallowNextOutsideClick = false;
+      swallowResetTimer = null;
+    }, 400);
+  }
+
+  function clearOutsideClickSwallow() {
+    swallowNextOutsideClick = false;
+    if (swallowResetTimer) {
+      clearTimeout(swallowResetTimer);
+      swallowResetTimer = null;
+    }
+  }
+
+  function sendOverlayStatus(detail) {
+    const api = window.__PAIR_OVERLAY_API__;
+    if (api && typeof api.pushStatus === "function") {
+      api.pushStatus(detail);
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:push-status", { detail }),
+    );
+  }
+
+  function pushOverlayStatus(key, tone, text) {
+    sendOverlayStatus({ key, kind: "event", tone, text });
+  }
+
+  function isProgressVisibleOnPage() {
+    const route = parseSameSessionRoute(window.location.pathname);
+    if (route && route.view === "work") return true;
+    return Boolean(document.querySelector(".pair-doc .pair-loading-card"));
+  }
+
+  function syncCollapsedRailProgress(collapsed) {
+    if (
+      collapsed &&
+      !isProgressVisibleOnPage() &&
+      roundProgress &&
+      roundProgress.active &&
+      roundProgress.total > 0
+    ) {
+      const text =
+        "Building " +
+        roundProgress.title +
+        ", " +
+        roundProgress.done +
+        " of " +
+        roundProgress.total;
+      sendOverlayStatus({
+        key: "pair-round-progress",
+        kind: "activity",
+        tone: "neutral",
+        text,
+      });
+      roundProgressPushed = true;
+      return;
+    }
+    if (roundProgressPushed) {
+      sendOverlayStatus({
+        key: "pair-round-progress",
+        text: "",
+        clear: true,
+      });
+      roundProgressPushed = false;
+    }
+  }
+
+  function syncDockHiddenForRail(collapsed) {
+    const hidden = isMobileViewport() && !collapsed;
+    const api = window.__PAIR_OVERLAY_API__;
+    if (api && typeof api.setDockHidden === "function") {
+      api.setDockHidden(hidden);
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:set-dock-hidden", {
+        detail: { hidden },
+      }),
+    );
+  }
+
+  function syncDockSidebarActive(active) {
+    const api = window.__PAIR_OVERLAY_API__;
+    if (api && typeof api.setDockActionActive === "function") {
+      api.setDockActionActive("pair-sidebar", active);
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:set-dock-action", {
+        detail: { id: "pair-sidebar", active },
+      }),
+    );
+  }
+
+  function readStoredSidebarClosed() {
+    try {
+      return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "closed";
+    } catch {
+      return false;
+    }
+  }
+
+  function writeStoredSidebarClosed(closed) {
+    try {
+      if (closed) window.localStorage.setItem(SIDEBAR_STORAGE_KEY, "closed");
+      else window.localStorage.removeItem(SIDEBAR_STORAGE_KEY);
+    } catch {}
+  }
+
+  function isRailCollapsed() {
+    if (isMobileViewport()) return root.dataset.sidebar !== "open";
+    return root.dataset.sidebar === "closed";
+  }
+
+  function closeRailPops() {
+    openPop = null;
+    for (const el of Object.values(popMap)) {
+      if (el) el.hidden = true;
+    }
+  }
+
+  function closeAllPops() {
+    closeRailPops();
+    closeProposalMenus(false);
+  }
+
+  function setOpenPop(key) {
+    closeProposalMenus(false);
+    openPop = openPop === key ? null : key;
+    for (const [k, el] of Object.entries(popMap)) {
+      if (el) el.hidden = openPop !== k;
+    }
+  }
+
+  function setRailCollapsed(collapsed, persist) {
+    if (!app) return;
+    if (isMobileViewport()) {
+      if (collapsed) {
+        if (readStoredSidebarClosed()) root.dataset.sidebar = "closed";
+        else delete root.dataset.sidebar;
+      } else {
+        root.dataset.sidebar = "open";
+      }
+    } else {
+      if (collapsed) root.dataset.sidebar = "closed";
+      else delete root.dataset.sidebar;
+      if (persist) writeStoredSidebarClosed(collapsed);
+    }
+    app.classList.toggle("collapsed", collapsed);
+    closeAllPops();
+    syncDockSidebarActive(!collapsed);
+    syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
+  }
+
+  const initialCollapsed = isMobileViewport() ? true : readStoredSidebarClosed();
+  setRailCollapsed(initialCollapsed, false);
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const collapsed = isRailCollapsed();
+    syncDockSidebarActive(!collapsed);
+    syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
+  });
+
+  window.addEventListener("load", () => {
+    syncCollapsedRailProgress(isRailCollapsed());
+  });
+
+  window.addEventListener("pair:toggle-sidebar", () => {
+    if (!app) return;
+    setRailCollapsed(!isRailCollapsed(), true);
+  });
+
+  window.addEventListener("resize", () => {
+    closeProposalMenus(false);
+    if (!app) return;
+    if (!isMobileViewport() && root.dataset.sidebar === "open") {
+      setRailCollapsed(readStoredSidebarClosed(), false);
+      return;
+    }
+    const collapsed = isRailCollapsed();
+    app.classList.toggle("collapsed", collapsed);
+    syncDockSidebarActive(!collapsed);
+    syncDockHiddenForRail(collapsed);
+    syncCollapsedRailProgress(collapsed);
+  });
+
+  const scrollPaneEl = document.querySelector(".pair-scroll");
+  if (scrollPaneEl) {
+    scrollPaneEl.addEventListener(
+      "scroll",
+      () => {
+        closeProposalMenus(false);
+      },
+      { passive: true },
+    );
+  }
+
+  ${SHELL_CLIENT_EDGES_SCRIPT}
+
+  function triggerRoundExport() {
+    const fallbackHref =
+      "/api/pair/sessions/" +
+      encodeURIComponent(BOOT.sessionId) +
+      "/export?round=" +
+      BOOT.round;
+    const fallbackFile = BOOT.sessionId + "-round-" + BOOT.round + ".html";
+    const href =
+      exportRoundEl instanceof HTMLAnchorElement &&
+      exportRoundEl.getAttribute("href")
+        ? exportRoundEl.href
+        : fallbackHref;
+    const filename =
+      exportRoundEl instanceof HTMLAnchorElement &&
+      exportRoundEl.getAttribute("download")
+        ? exportRoundEl.getAttribute("download")
+        : fallbackFile;
+    const link = document.createElement("a");
+    link.href = href;
+    link.download = filename || fallbackFile;
+    link.rel = "noopener";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }
+
+  window.addEventListener("pair:setting-action", (evt) => {
+    const detail = evt instanceof CustomEvent ? evt.detail : null;
+    const actionId =
+      detail && typeof detail === "object"
+        ? detail.fieldId || detail.id || detail.action || ""
+        : typeof detail === "string"
+          ? detail
+          : "";
+    if (actionId === "reset-frame-width") {
+      resetLayoutWidths();
+      return;
+    }
+    if (actionId === "export-round") {
+      triggerRoundExport();
+    }
+  });
+
+  /* Instant in-place SPA navigation for same-session routes */
+  function decodePathPart(raw) {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+  }
+
+  function parseSameSessionRoute(pathname) {
+    const baseMatch = /^\\/s\\/([^/]+)(?:\\/(agreed|work))?$/.exec(pathname);
+    if (baseMatch) {
+      if (decodePathPart(baseMatch[1]) !== BOOT.sessionId) return null;
+      return { view: baseMatch[2] === "work" ? "work" : "agreed" };
+    }
+    const pageMatch = /^\\/s\\/([^/]+)\\/p\\/([^/]+)$/.exec(pathname);
+    if (pageMatch) {
+      if (decodePathPart(pageMatch[1]) !== BOOT.sessionId) return null;
+      const page = decodePathPart(pageMatch[2]);
+      return page ? { view: "page", page } : null;
+    }
+    const roundMatch = /^\\/s\\/([^/]+)\\/r\\/(\\d+)\\/p\\/([^/]+)$/.exec(pathname);
+    if (roundMatch) {
+      if (decodePathPart(roundMatch[1]) !== BOOT.sessionId) return null;
+      const page = decodePathPart(roundMatch[3]);
+      const round = Number(roundMatch[2]);
+      return page && Number.isInteger(round) && round > 0
+        ? { view: "page", page, round }
+        : null;
+    }
+    return null;
+  }
+
+  function unmountTsxRoot() {
+    const existing = window.__PAIR_TSX_ROOT__;
+    if (existing && typeof existing.unmount === "function") {
+      try {
+        existing.unmount();
+      } catch {}
+    }
+    window.__PAIR_TSX_ROOT__ = null;
+  }
+
+  async function mountTsxModule(rootEl, moduleUrl, navSeq) {
+    try {
+      const [reactMod, domMod, pageMod] = await Promise.all([
+        import("react"),
+        import("react-dom/client"),
+        import(moduleUrl),
+      ]);
+      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
+      const View = pageMod.default || pageMod.Artifact || pageMod.App;
+      if (typeof View !== "function") {
+        throw new Error("TSX page must export a default React component.");
+      }
+      const { Component: ReactComponent, createElement } = reactMod;
+      class PageErrorBoundary extends ReactComponent {
+        constructor(props) {
+          super(props);
+          this.state = { error: null };
+        }
+        static getDerivedStateFromError(error) {
+          return { error };
+        }
+        render() {
+          if (this.state.error) {
+            const msg =
+              this.state.error instanceof Error
+                ? this.state.error.stack || this.state.error.message
+                : String(this.state.error);
+            return createElement(
+              "section",
+              { className: "pk-callout", "data-tone": "danger" },
+              createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
+              createElement("pre", { className: "pk-error-pre" }, msg),
+            );
+          }
+          return this.props.children;
+        }
+      }
+      const reactRoot = domMod.createRoot(rootEl);
+      window.__PAIR_TSX_ROOT__ = reactRoot;
+      reactRoot.render(
+        createElement(PageErrorBoundary, null, createElement(View, { data: {} })),
+      );
+    } catch (err) {
+      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
+      const msg = err instanceof Error ? err.stack || err.message : String(err);
+      const box = document.createElement("section");
+      box.className = "pk-callout";
+      box.dataset.tone = "danger";
+      const title = document.createElement("div");
+      title.className = "pk-callout-title";
+      title.textContent = "Page runtime error";
+      const pre = document.createElement("pre");
+      pre.className = "pk-error-pre";
+      pre.textContent = msg;
+      box.append(title, pre);
+      rootEl.replaceChildren(box);
+    }
+  }
+
+  /* Seen-page persistence ("new" badge clearing per session & round) */
+  function seenStorageKey(round) {
+    return "pair:seen:" + BOOT.sessionId + ":r" + round;
+  }
+
+  function readSeenPages(round) {
+    try {
+      const raw = window.localStorage.getItem(seenStorageKey(round));
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((item) => typeof item === "string"))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  function markPageSeen(pageId, round) {
+    if (!pageId || !round) return;
+    const seen = readSeenPages(round);
+    if (seen.has(pageId)) return;
+    seen.add(pageId);
+    try {
+      window.localStorage.setItem(
+        seenStorageKey(round),
+        JSON.stringify(Array.from(seen)),
+      );
+    } catch {}
+  }
+
+  function syncNavNewBadges() {
+    if (!navEl) return;
+    const seen = readSeenPages(BOOT.latestRound);
+    for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
+      const pageId = badge.getAttribute("data-new-badge");
+      const link = badge.closest(".pair-nav-item");
+      if (
+        (pageId && seen.has(pageId)) ||
+        (link && link.getAttribute("aria-current") === "page")
+      ) {
+        badge.remove();
+      }
+    }
+  }
+
+  ${SHELL_CLIENT_WORK_SCRIPT}
+
+  function syncRoundChrome(data) {
+    BOOT.round = data.round;
+    BOOT.latestRound = data.latestRound;
+    const isSnapshot = Boolean(data.isSnapshot);
+    if (roundNumEl) roundNumEl.textContent = "Round " + data.round;
+    if (roundMetaEl && typeof data.roundLabel === "string") {
+      roundMetaEl.textContent = data.roundLabel;
+    }
+    if (roundBtn) roundBtn.classList.toggle("is-snapshot", isSnapshot);
+    if (snapshotBadgeEl) snapshotBadgeEl.hidden = !isSnapshot;
+    if (goLatestEl) {
+      goLatestEl.hidden = !isSnapshot;
+      const titleEl = goLatestEl.querySelector(".pair-t");
+      if (titleEl) {
+        titleEl.textContent = "Go to Latest (Round " + data.latestRound + ")";
+      }
+    }
+    if (goLatestSepEl) goLatestSepEl.hidden = !isSnapshot;
+    if (exportRoundEl) {
+      exportRoundEl.href =
+        "/api/pair/sessions/" +
+        encodeURIComponent(BOOT.sessionId) +
+        "/export?round=" +
+        data.round;
+      exportRoundEl.setAttribute(
+        "download",
+        BOOT.sessionId + "-round-" + data.round + ".html",
+      );
+    }
+    const roundPop = popMap.round;
+    if (roundPop) {
+      for (const row of roundPop.querySelectorAll("[data-round]")) {
+        const chk = row.querySelector(".chk");
+        if (chk) chk.hidden = Number(row.dataset.round) !== data.round;
+      }
+    }
+  }
+
+  function syncNavChrome(data) {
+    if (!navEl) return;
+    if (typeof data.navHtml === "string") {
+      navEl.innerHTML = data.navHtml;
+    }
+    for (const item of navEl.querySelectorAll(".pair-nav-item")) {
+      const itemPath = new URL(item.getAttribute("href") || "", window.location.origin).pathname;
+      if (itemPath === data.route) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    }
+    syncNavNewBadges();
+  }
+
+  const initialRoute = parseSameSessionRoute(window.location.pathname);
+  if (
+    initialRoute &&
+    initialRoute.view === "page" &&
+    (!initialRoute.round || initialRoute.round === BOOT.latestRound) &&
+    !document.querySelector(".pair-doc .pair-loading-card")
+  ) {
+    markPageSeen(initialRoute.page, BOOT.latestRound);
+  }
+  syncNavNewBadges();
+
+  async function navigateInPlace(href, parsed, pushState, preserveScroll) {
+    const navSeq = ++activeNavSeq;
+    const params = new URLSearchParams();
+    params.set("view", parsed.view);
+    if (parsed.page) params.set("page", parsed.page);
+    if (parsed.round) params.set("round", String(parsed.round));
+    const apiUrl =
+      "/api/pair/sessions/" +
+      encodeURIComponent(BOOT.sessionId) +
+      "/view?" +
+      params.toString();
+
+    let data;
+    try {
+      const res = await fetch(apiUrl, {
+        headers: { Accept: "application/json" },
+      });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      data = await res.json();
+    } catch {
+      if (navSeq !== activeNavSeq) return false;
+      if (pushState) window.location.assign(href);
+      else window.location.reload();
+      return false;
+    }
+
+    if (navSeq !== activeNavSeq) return false;
+    const docEl = document.querySelector(".pair-doc");
+    if (!docEl) {
+      if (pushState) window.location.assign(href);
+      else window.location.reload();
+      return false;
+    }
+
+    unmountTsxRoot();
+    docEl.innerHTML = data.html;
+    if (data.tsxModuleUrl && !data.tsxCompileError) {
+      let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
+      if (!tsxRoot) {
+        tsxRoot = document.createElement("div");
+        tsxRoot.id = "__pair_tsx_root__";
+        tsxRoot.dataset.tsxPage = "1";
+        docEl.replaceChildren(tsxRoot);
+      }
+      void mountTsxModule(tsxRoot, data.tsxModuleUrl, navSeq);
+    }
+
+    if (
+      !data.isSnapshot &&
+      parsed.view === "page" &&
+      parsed.page &&
+      !docEl.querySelector(".pair-loading-card")
+    ) {
+      markPageSeen(parsed.page, data.latestRound);
+    }
+    syncRoundChrome(data);
+    syncNavChrome(data);
+    roundProgress = data.roundProgress || null;
+    syncCollapsedRailProgress(isRailCollapsed());
+    tickLiveTimes();
+
+    if (typeof data.documentTitle === "string") {
+      document.title = data.documentTitle;
+    }
+    if (pushState && window.location.pathname !== data.route) {
+      window.history.pushState({ route: data.route }, "", data.route);
+    }
+
+    if (!preserveScroll) {
+      const scrollEl = document.querySelector(".pair-scroll");
+      if (scrollEl) scrollEl.scrollTop = 0;
+    }
+
+    if (isMobileViewport() && !isRailCollapsed()) {
+      setRailCollapsed(true, false);
+    }
+
+    const cfg = window.__PAIR_OVERLAY_CONFIG__;
+    if (cfg && typeof cfg === "object") {
+      cfg.revision = data.round;
+      cfg.readOnlyNotes = Boolean(data.isSnapshot);
+      cfg.suppressStatusPill = parsed.view === "work";
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:route-changed", {
+        detail: {
+          route: data.route,
+          round: data.round,
+          isSnapshot: Boolean(data.isSnapshot),
+          readOnlyNotes: Boolean(data.isSnapshot),
+          suppressStatusPill: parsed.view === "work",
+        },
+      }),
+    );
+    return true;
+  }
+
+  window.addEventListener("popstate", () => {
+    const parsed = parseSameSessionRoute(window.location.pathname);
+    if (parsed) {
+      void navigateInPlace(window.location.pathname, parsed, false);
+      return;
+    }
+    window.location.reload();
+  });
+
+  window.addEventListener(
+    "pointerdown",
+    (evt) => {
+      if (openPop === null && !hasOpenProposalMenu()) return;
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+      armOutsideClickSwallow();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "click",
+    (evt) => {
+      if (swallowNextOutsideClick) {
+        clearOutsideClickSwallow();
+        evt.preventDefault();
+        evt.stopPropagation();
+        evt.stopImmediatePropagation();
+        return;
+      }
+      if (openPop === null && !hasOpenProposalMenu()) return;
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keydown",
+    (evt) => {
+      if (evt.key === "Escape") {
+        if (openPop !== null) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeAllPops();
+          return;
+        }
+        if (hasOpenProposalMenu()) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeProposalMenus(true);
+        }
+        return;
+      }
+      handleProposalKeydown(evt);
+    },
+    true,
+  );
+
+  document.addEventListener("change", (evt) => {
+    handleProposalChange(evt.target);
+  });
+
+  document.addEventListener("click", (evt) => {
+    const target = evt.target instanceof Element ? evt.target : null;
+    if (!target) return;
+
+    const navLink = target.closest(
+      ".pair-nav-item, #pairRoundPop a, a.pair-prog-link, a.pg-arrow",
+    );
+    if (
+      navLink instanceof HTMLAnchorElement &&
+      evt.button === 0 &&
+      !evt.metaKey &&
+      !evt.ctrlKey &&
+      !evt.shiftKey &&
+      !evt.altKey &&
+      (!navLink.target || navLink.target === "_self") &&
+      !navLink.hasAttribute("download")
+    ) {
+      const dest = new URL(navLink.href, window.location.origin);
+      if (dest.origin === window.location.origin) {
+        const parsed = parseSameSessionRoute(dest.pathname);
+        if (parsed) {
+          evt.preventDefault();
+          closeAllPops();
+          void navigateInPlace(dest.pathname, parsed, true);
+          return;
+        }
+      }
+    }
+
+    const downloadLink = target.closest(".pair-pop a[download]");
+    if (downloadLink) {
+      closeAllPops();
+      return;
+    }
+
+    if (target.closest(".pair-scrim") && app) {
+      setRailCollapsed(true, false);
+      return;
+    }
+
+    const openBtn = target.closest("[data-open]");
+    if (openBtn) {
+      const key = openBtn.dataset.open;
+      if (key) setOpenPop(key);
+      return;
+    }
+
+    if (handleProposalClick(target)) {
+      return;
+    }
+
+    if (!target.closest(".pair-prop-split")) {
+      closeProposalMenus(false);
+    }
+
+    if (!target.closest(".pair-pop")) {
+      closeAllPops();
+    }
+  });
+
+  window.addEventListener("pair-overlay:feedback-sent", () => {
+    const workPath = "/s/" + encodeURIComponent(BOOT.sessionId) + "/work";
+    if (window.location.pathname !== workPath) {
+      void navigateInPlace(workPath, { view: "work" }, true);
+    }
+  });
+
+  function isEditableElement(el) {
+    if (!(el instanceof Element)) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el instanceof HTMLElement && el.isContentEditable) return true;
+    return Boolean(
+      el.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      ),
+    );
+  }
+
+  function hasOpenDialog() {
+    const selector =
+      'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
+    if (document.querySelector(selector)) return true;
+    const overlayHost = document.getElementById("__pair_overlay_host__");
+    if (overlayHost && overlayHost.shadowRoot) {
+      if (overlayHost.shadowRoot.querySelector(selector)) return true;
+    }
+    return false;
+  }
+
+  function shouldIgnorePageNavKey(evt) {
+    if (evt.defaultPrevented || evt.isComposing) return true;
+    if (evt.metaKey || evt.ctrlKey || evt.altKey) return true;
+    if (openPop !== null || hasOpenProposalMenu()) return true;
+    const path = typeof evt.composedPath === "function" ? evt.composedPath() : [];
+    for (const node of path) {
+      if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
+        return true;
+      }
+      if (node instanceof Element && node.shadowRoot) return true;
+      if (isEditableElement(node)) return true;
+    }
+    const active = document.activeElement;
+    if (active instanceof Element) {
+      if (active.shadowRoot) return true;
+      if (isEditableElement(active)) return true;
+    }
+    return hasOpenDialog();
+  }
+
+  function navigatePageStrip(direction, evt) {
+    const link = document.querySelector(
+      '.pair-doc a.pg-arrow[data-pg-nav="' + direction + '"]',
+    );
+    if (!(link instanceof HTMLAnchorElement)) return;
+    const dest = new URL(link.href, window.location.origin);
+    if (dest.origin !== window.location.origin) return;
+    const parsed = parseSameSessionRoute(dest.pathname);
+    if (!parsed) return;
+    evt.preventDefault();
+    closeAllPops();
+    void navigateInPlace(dest.pathname, parsed, true);
+  }
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.key === "Escape") {
+      closeAllPops();
+      return;
+    }
+    if (evt.key !== "[" && evt.key !== "]") return;
+    if (shouldIgnorePageNavKey(evt)) return;
+    navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
+  });
+})();
+</script>`;
+}

@@ -1,0 +1,186 @@
+/**
+ * Excalidraw v2-compatible scene model, pure coordinate transforms, export
+ * geometry validation, and reactive stage-attach upload status store.
+ */
+
+export type DrawTool = "pen" | "arrow" | "rect" | "text" | "move";
+
+export interface SceneElement {
+  id: string;
+  type: "freedraw" | "arrow" | "rectangle" | "text";
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  strokeColor: string;
+  points?: Array<[number, number]>;
+  text?: string;
+  fromId?: string;
+  toId?: string;
+  curveOffset?: number;
+}
+
+export interface ExcalidrawScene {
+  type: "excalidraw";
+  version: 2;
+  source: "pair-mcp";
+  canvasWidth: number;
+  canvasHeight: number;
+  backgroundDataUrl?: string;
+  backgroundColor?: string;
+  backgroundRect?: { x: number; y: number; w: number; h: number };
+  elements: SceneElement[];
+}
+
+export function isExcalidrawScene(value: unknown): value is ExcalidrawScene {
+  if (typeof value !== "object" || value === null) return false;
+  return (
+    "type" in value &&
+    value.type === "excalidraw" &&
+    "elements" in value &&
+    Array.isArray(value.elements)
+  );
+}
+
+export function moveElementsWithEdges(
+  elements: SceneElement[],
+  moving: { id: string; origX: number; origY: number },
+  delta: { dx: number; dy: number },
+): SceneElement[] {
+  const nextX = moving.origX + delta.dx;
+  const nextY = moving.origY + delta.dy;
+  const movedNode = elements.find((el) => el.id === moving.id);
+  const stepX = movedNode ? nextX - movedNode.x : 0;
+  const stepY = movedNode ? nextY - movedNode.y : 0;
+  return elements.map((el) => {
+    if (el.id === moving.id) return { ...el, x: nextX, y: nextY };
+    if (el.type === "arrow" && el.fromId === moving.id) {
+      return {
+        ...el,
+        x: el.x + stepX,
+        y: el.y + stepY,
+        width: el.width - stepX,
+        height: el.height - stepY,
+      };
+    }
+    if (el.type === "arrow" && el.toId === moving.id) {
+      return { ...el, width: el.width + stepX, height: el.height + stepY };
+    }
+    return el;
+  });
+}
+
+export function shiftSceneContents(
+  scene: ExcalidrawScene,
+  shiftX: number,
+  shiftY: number,
+): ExcalidrawScene {
+  if (shiftX === 0 && shiftY === 0) return scene;
+  return {
+    ...scene,
+    backgroundRect: scene.backgroundRect
+      ? {
+          ...scene.backgroundRect,
+          x: scene.backgroundRect.x + shiftX,
+          y: scene.backgroundRect.y + shiftY,
+        }
+      : undefined,
+    elements: scene.elements.map((el) => ({
+      ...el,
+      x: el.x + shiftX,
+      y: el.y + shiftY,
+    })),
+  };
+}
+
+export function createBlankScene(options: {
+  width: number;
+  height: number;
+  backgroundDataUrl?: string;
+  backgroundColor?: string;
+  backgroundRect?: { x: number; y: number; w: number; h: number };
+}): ExcalidrawScene {
+  return {
+    type: "excalidraw",
+    version: 2,
+    source: "pair-mcp",
+    canvasWidth: options.width,
+    canvasHeight: options.height,
+    backgroundDataUrl: options.backgroundDataUrl,
+    backgroundColor: options.backgroundColor,
+    backgroundRect: options.backgroundDataUrl
+      ? (options.backgroundRect ?? {
+          x: 0,
+          y: 0,
+          w: options.width,
+          h: options.height,
+        })
+      : undefined,
+    elements: [],
+  };
+}
+
+function isValidSceneElement(el: SceneElement): boolean {
+  if (![el.x, el.y, el.width, el.height].every(Number.isFinite)) {
+    return false;
+  }
+  if (el.curveOffset !== undefined && !Number.isFinite(el.curveOffset)) {
+    return false;
+  }
+  if (!el.points) return true;
+  return el.points.every(
+    (pt) => Number.isFinite(pt[0]) && Number.isFinite(pt[1]),
+  );
+}
+
+export function validateSceneForExport(scene: ExcalidrawScene): string | null {
+  const validSize =
+    Number.isFinite(scene.canvasWidth) &&
+    Number.isFinite(scene.canvasHeight) &&
+    scene.canvasWidth >= 1 &&
+    scene.canvasHeight >= 1;
+  if (!validSize) return "Drawing has invalid canvas dimensions.";
+  const bg = scene.backgroundRect;
+  if (bg && ![bg.x, bg.y, bg.w, bg.h].every(Number.isFinite)) {
+    return "Drawing background bounds are invalid.";
+  }
+  if (!scene.elements.every(isValidSceneElement)) {
+    return "Drawing contains invalid coordinates.";
+  }
+  return null;
+}
+
+export type StageAttachStatus =
+  | { kind: "idle" }
+  | { kind: "attaching" }
+  | { kind: "error"; message: string };
+
+const IDLE_ATTACH_STATUS: StageAttachStatus = { kind: "idle" };
+const ATTACHING_STATUS: StageAttachStatus = { kind: "attaching" };
+
+let stageAttachStatus: StageAttachStatus = IDLE_ATTACH_STATUS;
+const stageAttachListeners = new Set<() => void>();
+
+export function getStageAttachStatus(): StageAttachStatus {
+  return stageAttachStatus;
+}
+
+export function setStageAttachStatus(next: StageAttachStatus): void {
+  if (next.kind === "idle") {
+    if (stageAttachStatus === IDLE_ATTACH_STATUS) return;
+    stageAttachStatus = IDLE_ATTACH_STATUS;
+  } else if (next.kind === "attaching") {
+    if (stageAttachStatus === ATTACHING_STATUS) return;
+    stageAttachStatus = ATTACHING_STATUS;
+  } else {
+    stageAttachStatus = next;
+  }
+  for (const listener of stageAttachListeners) listener();
+}
+
+export function subscribeStageAttachStatus(listener: () => void): () => void {
+  stageAttachListeners.add(listener);
+  return (): void => {
+    stageAttachListeners.delete(listener);
+  };
+}

@@ -8,92 +8,98 @@
 ## Pair programming, now that your agent writes the code
 
 In pair programming, one person drives and the other navigates. Agents write
-most of the code now, so `pair` helps you navigate. You read what the agent
-publishes, point out mistakes, choose between options, and approve each piece of
-work before the agent edits your project.
+most of the code now, so `pair` helps you navigate: your agent publishes pages,
+artifacts, or proxied local apps to a browser, you comment or pick options, and
+the hub wakes your agent when you send feedback.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/illustration-dark.png">
-  <img alt="The agent's terminal beside pair in a browser, with arrows between them: pages go to the browser, what you send comes back to the agent, and a thread goes both ways. The terminal shows the pair commands the agent ran and what it read. The browser shows a page that asks where to retry a charge, and a thread on a selected line of code with the agent's answer." src="assets/illustration-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">
+  <img alt="A pair session reviewing a Stripe webhook idempotency diff with the left rail, highlighted prose, a Note popover, unified TypeScript diff, and the floating dock." src="assets/pair-light.png">
+</picture>
+
+## Two ways to use pair
+
+- **`pair` sessions:** Work in rounds with a left rail, **Agreed**, **Work**
+  proposals, and **Plan** snapshots before the agent edits your project.
+- **`pair-mcp`:** Publish standalone HTML or TSX artifacts with no sidebar, ask
+  blocking questions with `ask_user`, or proxy a local web server with
+  `attach_url`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-dark.png">
+  <img alt="A standalone pair-mcp caching architecture artifact shown side by side on desktop and phone, with a flowchart diagram, proposed limits, a selected decision, a live status drawer, and the floating dock." src="assets/pair-mcp-light.png">
 </picture>
 
 ## Get started
 
-`pair` needs Node 22.23.5 or newer in 22, 24.22.3 or newer in 24, or 26.13.1 or
-newer.
+`pair` requires Node 22.23.5 or newer in 22, 24.22.3 or newer in 24, or 26.13.1
+or newer.
 
 ```sh
-npm install -g @ryansaxe/pair             # the application and the pair command
-npx skills add RyanSaxe/pair -g           # the skill your agent CLI loads
+npm install -g @ryansaxe/pair             # hub, pair CLI, and pair-mcp
+npx skills add RyanSaxe/pair -g           # agent skills
 ```
 
-In your project, invoke the `pair` skill with your task:
+Invoke the `pair` skill in your project with a task:
 
 - "plan retrying a charge when the payment gateway times out"
 - "help me understand how this service handles retries"
 
-The agent starts a session and opens it in your browser, or gives you the link
-when a pair tab is already open. [Install](docs/getting-started/install.md)
-lists per-CLI setup, and
-[Sessions and rounds](docs/concepts/sessions-and-rounds.md) covers the workflow.
+Add `pair-mcp` as a stdio MCP server for standalone artifacts or live app
+review. See [Install](docs/getting-started/install.md) for MCP setup and local
+checkouts.
 
 ## How it works
 
-<img alt="Working in pair: Explain, Decide, Plan and Build, in any order, each over the loop of every round, in which the agent publishes pages, you review them, and you send your draft. Start leads from that loop to a sub-session beside it, with the same loop of pages and drafts." src="guide/flow.svg">
-
-A session covers one task: explaining code, deciding between options, planning a
-change, and building it, in any order. You work in rounds. In each round, the
-agent publishes pages, you review them and send your notes and choices, and the
-agent builds the next round from your feedback.
-
-Select any word or line to comment, or pick between options. Start a thread when
-you want an answer before the next round; the agent replies while it keeps
-working. The agent edits your project only for work you approve.
+The agent publishes rounds, you highlight text or pick options, and you press
+**Send**. Approve proposals on **Work** with **Start** in the current session, a
+sub-session, or a new agent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/work-dark.png">
-  <img alt="Three phone screens, with arrows between them. On the Work page, a proposal to add idempotency keys to charges, with Decline and Start. Then the Start popup, with In a sub-session chosen and a message to the agent. Then the sub-session, with the agent's pages in progress." src="assets/work-light.png">
+  <img alt="The Work page showing two proposals with Plan first toggles, Decline buttons, and Start actions." src="assets/work-light.png">
 </picture>
 
-The agent lists suggested work as proposals on the **Work** page. Approve one
-with **Start** or by asking in your own words. Above, starting a proposal in a
-sub-session opens a linked session beside the current one.
-
-Press <kbd>⌘K</kbd> or select the search icon to find anything you read or
-wrote. [Search](docs/guides/search.md) covers live sessions and, when enabled,
-closed ones.
+Press <kbd>⌘K</kbd> to search, filter with `in:namespace`, and answer agent
+questions or threads directly in the Split Command Workbench.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/search-dark.png">
-  <img alt="The search modal. The field, three filters and the results are on the left, and the block that matched is drawn on the right with the typed words highlighted." src="docs/assets/search-light.png">
+  <img alt="The Split Command Workbench filtered to in:payments webhook, showing matching threads and pages on the left and an agent retention question with quick-pick options and reply composer on the right." src="docs/assets/search-light.png">
 </picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-  <img alt="pair architecture: your agent CLI runs pair commands to publish pages and replies to the local pair hub, the hub serves the round UI to your browser and saves state under ~/.local/state/pair/, and when you send feedback or start a thread the hub wakes the holding agent through its CLI adapter." src="docs/assets/architecture-light.svg">
+  <img alt="pair architecture: the agent talks to the local hub on 127.0.0.1:4747, which serves the browser UI, stores state under ~/.local/state/pair/, indexes content in SQLite FTS5, and wakes the agent." src="docs/assets/architecture-light.svg">
 </picture>
 
-Your agent runs `pair` commands in its own shell. A local server, the **hub**,
-serves pages to your browser, saves session state on disk, and wakes the agent
-when you send feedback or start a thread. See
-[Architecture](docs/concepts/architecture.md) and [Concepts](docs/concepts/).
+One local **hub** serves sessions and artifacts, stores state under
+`~/.local/state/pair/`, maintains a SQLite FTS5 index, and wakes your agent on
+feedback or thread messages.
 
 ## Documentation
 
-- [Getting started](docs/getting-started/): install `pair`, its skill, and CLI
-  setup.
-- [Concepts](docs/concepts/): sessions, rounds, pages, Agreed, proposals, and
-  the hub.
-- [Guides](docs/guides/): plan a change, understand code, build the work, and
-  search.
-- [Advanced setup](docs/guides/advanced-setup.md): launch scripts, inter-agent
-  messaging, custom instructions, and custom components.
-- [Reference](docs/reference/): commands, environment variables, and agent guide
-  files.
-- [Troubleshooting](docs/troubleshooting.md): fixes for known problems.
+- [Install](docs/getting-started/install.md): `pair`, `pair-mcp`, skills, and
+  checkouts.
+- [Sessions and rounds](docs/concepts/sessions-and-rounds.md): rounds, Agreed,
+  Work proposals, and plans.
+- [Artifacts and MCP](docs/concepts/artifacts-and-mcp.md): HTML and TSX
+  artifacts, `attach_url`, and status.
+- [Architecture](docs/concepts/architecture.md): packages, storage, search, and
+  plugins.
+- [Search and inbox](docs/guides/search.md): Command Sheet search and the Bell
+  inbox.
+- [Advanced setup](docs/guides/advanced-setup.md): themes, `wake.provider`,
+  phone URLs, and messaging.
+- [Migration](docs/guides/migration.md): upgrading from 0.6 to 1.0.
+- [CLI and config reference](docs/reference/commands.md): commands, flags, env
+  vars, and `config.json`.
+- [MCP and `@/ui` reference](docs/reference/mcp.md): MCP tools, skills, and TSX
+  components.
+- [Troubleshooting](docs/troubleshooting.md): port, wake, proxy, and index
+  fixes.
 
-To change `pair`, start at [Contributing](docs/contributing/README.md).
-[BACKLOG.md](BACKLOG.md) lists planned work.
+To work on `pair`, read [AGENTS.md](AGENTS.md).
 
 ## License
 

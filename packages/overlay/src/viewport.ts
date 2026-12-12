@@ -1,0 +1,45 @@
+/**
+ * Shared browser viewport and pointer capability helpers used across overlay
+ * layout, selection, and focus logic.
+ */
+
+export interface VisualBox {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  keyboardOpen: boolean;
+}
+
+export function isCoarsePointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  );
+}
+
+export function isCompactViewport(breakpoint = 720): boolean {
+  if (typeof window === "undefined") return false;
+  return window.innerWidth <= breakpoint || isCoarsePointer();
+}
+
+export function readVisualBox(): VisualBox {
+  const vv = window.visualViewport;
+  if (!vv) {
+    return {
+      top: 0,
+      left: 0,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      keyboardOpen: false,
+    };
+  }
+  return {
+    top: vv.offsetTop,
+    left: vv.offsetLeft,
+    width: vv.width,
+    height: vv.height,
+    keyboardOpen: vv.height < window.innerHeight - 100,
+  };
+}

@@ -1,0 +1,801 @@
+/**
+ * Linear-grade Split Command Workbench (`.sheet.cw`): 48px borderless header
+ * with inline `in:<ns>` query syntax and Focus mute toggle, 280px `--card`
+ * single-line list with `Inbox / Everything` selector, `--raise` live reading
+ * & reply pane with bare numbered quick-picks and 3.5s real delayed-send Undo,
+ * plus 390px single-sheet phone drill-in with `visualViewport` `--kb` tracking.
+ */
+import type { KeyboardEvent, ReactElement, RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import type {
+  Attachment,
+  FeedbackState,
+  ThreadOption,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchThreadItem,
+  WorkbenchView,
+} from "../hooks/workbenchTypes.ts";
+import {
+  createDelayedSendQueue,
+  type DelayedSendEntry,
+  type DelayedSendQueue,
+} from "../state/delayedSend.ts";
+import { isOriginRelativeHref } from "../state/notifications.ts";
+import type { SheetInitialTab } from "../state/surface.ts";
+import {
+  applyNamespaceCompletion,
+  detectNamespaceCompletion,
+} from "../state/workbenchQuery.ts";
+import { isCoarsePointer } from "../viewport.ts";
+import { WorkbenchList } from "./WorkbenchList.tsx";
+import { WorkbenchPane } from "./WorkbenchPane.tsx";
+import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
+
+export interface CommandSheetProps {
+  readonly artifactId: string;
+  readonly artifactTitle: string;
+  readonly apiBase: string;
+  readonly hubBase?: string;
+  readonly namespace?: string;
+  readonly revisionHrefTemplate?: string;
+  readonly hideRevisionFooter?: boolean;
+  readonly initialTab?: SheetInitialTab;
+  readonly initialThreadId?: string;
+  readonly hasPrevious: boolean;
+  readonly revision: number;
+  readonly feedback: FeedbackState;
+  readonly unreadThreadIds: ReadonlySet<string>;
+  readonly notifications: readonly NotificationItem[];
+  readonly focusMuted: boolean;
+  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
+  readonly onToggleFocusMuted: () => void;
+  readonly onMarkNotificationRead: (id: string) => void;
+  readonly onJumpNotification: (item: NotificationItem) => void;
+  readonly onClose: () => void;
+  readonly onSelectNote: (noteId: string) => void;
+  readonly onSelectThread: (threadId: string) => void;
+  readonly onDeleteNote?: (noteId: string) => void;
+  readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onMarkThreadRead: (threadId: string) => void;
+  readonly onReplyThread: (
+    threadId: string,
+    markdown: string,
+    attachments: Attachment[],
+  ) => void;
+}
+
+const SCRIM_DISMISS_GUARD_MS = 250;
+const PHONE_BREAKPOINT_PX = 640;
+
+function isPhoneViewport(): boolean {
+  return (
+    typeof window !== "undefined" && window.innerWidth <= PHONE_BREAKPOINT_PX
+  );
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.tagName === "INPUT" ||
+    target.tagName === "TEXTAREA" ||
+    target.tagName === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
+function focusElementInsidePane(
+  paneEl: HTMLElement | null,
+  composerEl: HTMLTextAreaElement | null,
+  selected: WorkbenchItem | null,
+): void {
+  if (!paneEl) return;
+  if (selected?.kind === "thread") {
+    if (selected.options.length > 0) {
+      const firstPick = paneEl.querySelector(".cw-pick");
+      if (firstPick instanceof HTMLElement) {
+        firstPick.focus({ preventScroll: true });
+        return;
+      }
+    }
+    if (composerEl) {
+      composerEl.focus({ preventScroll: true });
+      return;
+    }
+  }
+  const openBtn = paneEl.querySelector(".cw-open .btn");
+  if (openBtn instanceof HTMLElement) {
+    openBtn.focus({ preventScroll: true });
+    return;
+  }
+  paneEl.focus({ preventScroll: true });
+}
+
+function useKeyboardInsetVar(
+  dialogRef: RefObject<HTMLDialogElement | null>,
+): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    const sync = (): void => {
+      const el = dialogRef.current;
+      if (!el) return;
+      const kb = Math.max(
+        0,
+        Math.round(window.innerHeight - vv.height - vv.offsetTop),
+      );
+      el.style.setProperty("--kb", `${kb}px`);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    return (): void => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+    };
+  }, [dialogRef]);
+}
+
+function useDelayedSendController(
+  commitFn: (entry: DelayedSendEntry) => Promise<boolean>,
+): {
+  readonly queue: DelayedSendQueue;
+  readonly entries: readonly DelayedSendEntry[];
+  readonly activeToast: DelayedSendEntry | null;
+} {
+  const [snapshot, setSnapshot] = useState<{
+    entries: readonly DelayedSendEntry[];
+    activeToast: DelayedSendEntry | null;
+  }>({ entries: [], activeToast: null });
+
+  const [queue] = useState<DelayedSendQueue>(() => {
+    const created = createDelayedSendQueue({
+      onCommit: async () => false,
+      onChange: () => {
+        setSnapshot({
+          entries: created.getEntries(),
+          activeToast: created.getActiveToast(),
+        });
+      },
+    });
+    return created;
+  });
+
+  useEffect(() => {
+    queue.setCommitHandler(commitFn);
+  }, [queue, commitFn]);
+
+  useEffect(() => {
+    const onPageHide = (): void => {
+      void queue.flushAll();
+    };
+    window.addEventListener("pagehide", onPageHide);
+    return (): void => {
+      window.removeEventListener("pagehide", onPageHide);
+      void queue.flushAll();
+    };
+  }, [queue]);
+
+  return {
+    queue,
+    entries: snapshot.entries,
+    activeToast: snapshot.activeToast,
+  };
+}
+
+function navigateToHref(href: string): void {
+  window.location.assign(isOriginRelativeHref(href) ? href : "/");
+}
+
+function isUndoShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  return (
+    (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key.toLowerCase() === "z"
+  );
+}
+
+function isOpenShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  return (ev.metaKey || ev.ctrlKey) && ev.key === "Enter";
+}
+
+function pickOptionIndexForKey(ev: KeyboardEvent<HTMLDialogElement>): number {
+  if (ev.metaKey || ev.ctrlKey || ev.altKey || isPhoneViewport()) return -1;
+  if (!/^[1-9]$/.test(ev.key) || isEditableElement(ev.target)) return -1;
+  return Number(ev.key) - 1;
+}
+
+function handlePaneDigitPick(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    paneEl: HTMLElement | null;
+    selected: WorkbenchItem | null;
+    draft: string;
+    onPick: (option: ThreadOption) => void;
+  },
+): boolean {
+  const idx = pickOptionIndexForKey(ev);
+  if (
+    idx < 0 ||
+    ctx.draft.trim().length > 0 ||
+    ctx.selected?.kind !== "thread"
+  ) {
+    return false;
+  }
+  const target = ev.target instanceof Node ? ev.target : null;
+  if (!target || !ctx.paneEl?.contains(target)) return false;
+  const opt = ctx.selected.options[idx];
+  if (!opt) return false;
+  ev.preventDefault();
+  ctx.onPick(opt);
+  return true;
+}
+
+function handleDialogShortcuts(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    selected: WorkbenchItem | null;
+    hasActiveToast: boolean;
+    onUndo: () => void;
+    onOpenItem: (item: WorkbenchItem) => void;
+  },
+): boolean {
+  if (
+    isUndoShortcut(ev) &&
+    ctx.hasActiveToast &&
+    !isEditableElement(ev.target)
+  ) {
+    ev.preventDefault();
+    ctx.onUndo();
+    return true;
+  }
+  if (isOpenShortcut(ev) && ctx.selected && ctx.selected.kind !== "thread") {
+    ev.preventDefault();
+    ctx.onOpenItem(ctx.selected);
+    return true;
+  }
+  return false;
+}
+
+function handleWorkbenchDialogKeyDown(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    paneEl: HTMLElement | null;
+    selected: WorkbenchItem | null;
+    draft: string;
+    hasActiveToast: boolean;
+    onUndo: () => void;
+    onOpenItem: (item: WorkbenchItem) => void;
+    onPickOption: (option: ThreadOption) => void;
+    onMoveList: (delta: number) => void;
+  },
+): void {
+  if (ev.nativeEvent.isComposing) return;
+  if (handleDialogShortcuts(ev, ctx)) return;
+  if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
+  const isArrow = ev.key === "ArrowDown" || ev.key === "ArrowUp";
+  if (isArrow && !isEditableElement(ev.target)) {
+    ev.preventDefault();
+    ctx.onMoveList(ev.key === "ArrowDown" ? 1 : -1);
+  }
+}
+
+function resolveSelectedWorkbenchItem(options: {
+  visibleItems: readonly WorkbenchItem[];
+  selectedKey: string | null;
+  initialThreadId?: string;
+}): WorkbenchItem | null {
+  const { visibleItems, selectedKey, initialThreadId } = options;
+  if (selectedKey) {
+    const exact = visibleItems.find((item) => item.key === selectedKey);
+    if (exact) return exact;
+  }
+  if (initialThreadId) {
+    const byInitial = visibleItems.find(
+      (item) => item.kind === "thread" && item.threadId === initialThreadId,
+    );
+    if (byInitial) return byInitial;
+  }
+  return visibleItems[0] ?? null;
+}
+
+function formatPickToastLabel(optionLabel: string): string {
+  const short =
+    optionLabel.length > 28
+      ? `${optionLabel.slice(0, 27).trimEnd()}…`
+      : optionLabel;
+  return `Answered “${short}”`;
+}
+
+function addKeyToSet(prev: Set<string>, key: string): Set<string> {
+  if (prev.has(key)) return prev;
+  const next = new Set(prev);
+  next.add(key);
+  return next;
+}
+
+function openWorkbenchItemAction(
+  item: WorkbenchItem,
+  props: Pick<
+    CommandSheetProps,
+    "onSelectNote" | "onJumpNotification" | "onSelectThread"
+  >,
+  flushAll: () => Promise<void>,
+): void {
+  if (item.kind === "page") {
+    void flushAll();
+    navigateToHref(item.href);
+    return;
+  }
+  if (item.kind === "note") {
+    void flushAll();
+    props.onSelectNote(item.note.id);
+    return;
+  }
+  if (item.kind === "notification") {
+    void flushAll();
+    props.onJumpNotification(item.notification);
+    return;
+  }
+  if (item.canLocateOnPage) {
+    void flushAll();
+    props.onSelectThread(item.threadId);
+  } else if (item.sourceHref) {
+    void flushAll();
+    navigateToHref(item.sourceHref);
+  }
+}
+
+function includeInitialThread(options: {
+  visibleItems: readonly WorkbenchItem[];
+  allItems: readonly WorkbenchItem[];
+  effectiveView: WorkbenchView;
+  initialThreadId?: string;
+}): readonly WorkbenchItem[] {
+  const { visibleItems, allItems, effectiveView, initialThreadId } = options;
+  if (!initialThreadId || effectiveView !== "inbox") return visibleItems;
+  const initial = allItems.find(
+    (item) => item.kind === "thread" && item.threadId === initialThreadId,
+  );
+  if (!initial || visibleItems.some((item) => item.key === initial.key)) {
+    return visibleItems;
+  }
+  return [initial, ...visibleItems];
+}
+
+function isParsedQueryActive(parsed: {
+  searchText: string;
+  activeNamespace: string | null;
+  unknownNamespace: string | null;
+}): boolean {
+  return (
+    parsed.searchText.length > 0 ||
+    parsed.activeNamespace !== null ||
+    parsed.unknownNamespace !== null
+  );
+}
+
+function resolveInitialWorkbenchView(
+  initialTab: SheetInitialTab | undefined,
+  initialThreadId: string | undefined,
+): WorkbenchView {
+  return initialTab === "updates" || Boolean(initialThreadId)
+    ? "inbox"
+    : "everything";
+}
+
+function resolveInitialMobileView(
+  initialThreadId: string | undefined,
+): "list" | "detail" {
+  return initialThreadId ? "detail" : "list";
+}
+
+export function CommandSheet(props: CommandSheetProps): ReactElement {
+  const [view, setView] = useState<WorkbenchView>(() =>
+    resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
+  );
+  const [query, setQuery] = useState("");
+  const [caret, setCaret] = useState(0);
+  const [completionDismissed, setCompletionDismissed] = useState(false);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [mobileView, setMobileView] = useState<"list" | "detail">(() =>
+    resolveInitialMobileView(props.initialThreadId),
+  );
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const paneRef = useRef<HTMLElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const openedAtRef = useModalFocus(dialogRef, {
+    autoFocus: !isCoarsePointer() && !props.initialThreadId,
+    restoreSelector:
+      props.initialTab === "updates"
+        ? '[data-act="bell"]'
+        : '[data-act="review"]',
+  });
+  useKeyboardInsetVar(dialogRef);
+
+  const data = useWorkbenchData({
+    artifactId: props.artifactId,
+    artifactTitle: props.artifactTitle,
+    apiBase: props.apiBase,
+    hubBase: props.hubBase ?? "",
+    namespace: props.namespace,
+    revision: props.revision,
+    feedback: props.feedback,
+    unreadThreadIds: props.unreadThreadIds,
+    notifications: props.notifications,
+    view,
+    rawQuery: query,
+    caret,
+    stickyInboxKeys: stickyKeys,
+  });
+
+  const visibleItems = useMemo(
+    () =>
+      includeInitialThread({
+        visibleItems: data.visibleItems,
+        allItems: data.allItems,
+        effectiveView: data.effectiveView,
+        initialThreadId: props.initialThreadId,
+      }),
+    [
+      data.visibleItems,
+      data.allItems,
+      data.effectiveView,
+      props.initialThreadId,
+    ],
+  );
+
+  const completion = useMemo(
+    () =>
+      detectNamespaceCompletion({
+        raw: query,
+        caret,
+        knownNamespaces: data.knownNamespaces,
+      }),
+    [query, caret, data.knownNamespaces],
+  );
+  const menuOpen = completion !== null && !completionDismissed;
+
+  const selected = resolveSelectedWorkbenchItem({
+    visibleItems,
+    selectedKey,
+    initialThreadId: props.initialThreadId,
+  });
+
+  const commitSend = useCallback(
+    async (entry: DelayedSendEntry): Promise<boolean> => {
+      const ok = await data.sendCrossTargetReply({
+        targetId: entry.targetId,
+        threadId: entry.threadId,
+        text: entry.text,
+        selectedOptionId: entry.selectedOptionId,
+      });
+      if (ok) {
+        if (entry.targetId === props.artifactId) {
+          props.onMarkThreadRead(entry.threadId);
+        }
+        return true;
+      }
+      if (entry.targetId === props.artifactId && !entry.selectedOptionId) {
+        props.onReplyThread(entry.threadId, entry.text, []);
+        props.onMarkThreadRead(entry.threadId);
+        return true;
+      }
+      return false;
+    },
+    [data, props],
+  );
+
+  const delayed = useDelayedSendController(commitSend);
+
+  const handleClose = useCallback((): void => {
+    void delayed.queue.flushAll();
+    props.onClose();
+  }, [delayed.queue, props]);
+
+  const handleOpenItem = useCallback(
+    (item: WorkbenchItem): void => {
+      openWorkbenchItemAction(item, props, () => delayed.queue.flushAll());
+    },
+    [delayed.queue, props],
+  );
+
+  const scheduleThreadSend = useCallback(
+    (
+      thread: WorkbenchThreadItem,
+      text: string,
+      selectedOption?: ThreadOption,
+    ): void => {
+      const prevDraft = drafts[thread.key] ?? "";
+      setStickyKeys((prev) => addKeyToSet(prev, thread.key));
+      if (!selectedOption) {
+        setDrafts((prev) => ({ ...prev, [thread.key]: "" }));
+      }
+      delayed.queue.schedule({
+        targetId: thread.targetId,
+        threadId: thread.threadId,
+        text,
+        selectedOptionId: selectedOption?.id,
+        previousDraft: selectedOption ? prevDraft : text,
+        toastLabel: selectedOption
+          ? formatPickToastLabel(selectedOption.label)
+          : "Sent reply",
+      });
+    },
+    [delayed.queue, drafts],
+  );
+
+  const handleUndo = useCallback(
+    (entryId?: string): void => {
+      const undone = delayed.queue.undo(entryId);
+      if (!undone) return;
+      const key = `thread:${undone.targetId}:${undone.threadId}`;
+      setSelectedKey(key);
+      if (!undone.selectedOptionId) {
+        setDrafts((prev) => ({ ...prev, [key]: undone.restoredDraft }));
+        queueMicrotask(() =>
+          composerRef.current?.focus({ preventScroll: true }),
+        );
+      }
+    },
+    [delayed.queue],
+  );
+
+  const moveList = useCallback(
+    (delta: number): void => {
+      if (visibleItems.length === 0) return;
+      const curIdx = selected
+        ? visibleItems.findIndex((item) => item.key === selected.key)
+        : -1;
+      const nextIdx =
+        curIdx < 0
+          ? 0
+          : (curIdx + delta + visibleItems.length) % visibleItems.length;
+      const next = visibleItems[nextIdx];
+      if (next) {
+        setSelectedKey(next.key);
+        setOverflowMenuOpen(false);
+      }
+    },
+    [visibleItems, selected],
+  );
+
+  const handleEscape = useCallback((): boolean => {
+    if (menuOpen) {
+      setCompletionDismissed(true);
+      return true;
+    }
+    if (viewMenuOpen) {
+      setViewMenuOpen(false);
+      return true;
+    }
+    if (overflowMenuOpen) {
+      setOverflowMenuOpen(false);
+      return true;
+    }
+    if (isPhoneViewport() && mobileView === "detail") {
+      setMobileView("list");
+      return true;
+    }
+    if (query.length > 0) {
+      setQuery("");
+      setCaret(0);
+      setCompletionDismissed(false);
+      searchRef.current?.focus({ preventScroll: true });
+      return true;
+    }
+    handleClose();
+    return true;
+  }, [
+    menuOpen,
+    viewMenuOpen,
+    overflowMenuOpen,
+    mobileView,
+    query,
+    handleClose,
+  ]);
+
+  useEffect(() => {
+    const ref = props.escapeHandlerRef;
+    if (!ref) return undefined;
+    ref.current = handleEscape;
+    return (): void => {
+      if (ref.current === handleEscape) ref.current = null;
+    };
+  }, [props.escapeHandlerRef, handleEscape]);
+
+  const currentDraft = selected ? (drafts[selected.key] ?? "") : "";
+  const pendingForSelected = useMemo(() => {
+    if (!selected || selected.kind !== "thread") return [];
+    return delayed.entries.filter(
+      (entry) =>
+        entry.targetId === selected.targetId &&
+        entry.threadId === selected.threadId,
+    );
+  }, [delayed.entries, selected]);
+
+  const isSearching = isParsedQueryActive(data.parsedQuery);
+
+  return (
+    <div
+      className="sheet-scrim"
+      role="presentation"
+      onClick={(ev) => {
+        if (
+          ev.target === ev.currentTarget &&
+          performance.now() - openedAtRef.current >= SCRIM_DISMISS_GUARD_MS
+        ) {
+          handleClose();
+        }
+      }}
+    >
+      <dialog
+        ref={dialogRef}
+        open
+        className="sheet cw"
+        data-view={mobileView}
+        aria-modal="true"
+        aria-label="Command workbench"
+        tabIndex={-1}
+        onKeyDown={(ev) =>
+          handleWorkbenchDialogKeyDown(ev, {
+            paneEl: paneRef.current,
+            selected,
+            draft: currentDraft,
+            hasActiveToast: delayed.activeToast !== null,
+            onUndo: () => handleUndo(),
+            onOpenItem: handleOpenItem,
+            onPickOption: (opt) => {
+              if (selected?.kind === "thread") {
+                scheduleThreadSend(selected, opt.label, opt);
+              }
+            },
+            onMoveList: moveList,
+          })
+        }
+      >
+        <WorkbenchSearchBar
+          inputRef={searchRef}
+          query={query}
+          parsed={data.parsedQuery}
+          completion={completion}
+          menuOpen={menuOpen}
+          backLabel={isSearching ? "Results" : "Inbox"}
+          focusMuted={props.focusMuted}
+          onQueryChange={(next, nextCaret) => {
+            setQuery(next);
+            setCaret(nextCaret);
+            setCompletionDismissed(false);
+          }}
+          onCaretChange={(nextCaret) => setCaret(nextCaret)}
+          onCompleteNamespace={(ns) => {
+            if (!completion) return;
+            const applied = applyNamespaceCompletion({
+              raw: query,
+              tokenStart: completion.tokenStart,
+              tokenEnd: completion.tokenEnd,
+              namespace: ns,
+            });
+            setQuery(applied.query);
+            setCaret(applied.caret);
+            setCompletionDismissed(true);
+            queueMicrotask(() => {
+              const el = searchRef.current;
+              if (!el) return;
+              el.focus({ preventScroll: true });
+              el.setSelectionRange(applied.caret, applied.caret);
+            });
+          }}
+          onDismissMenu={() => setCompletionDismissed(true)}
+          onMoveList={moveList}
+          onEnterPane={() =>
+            focusElementInsidePane(
+              paneRef.current,
+              composerRef.current,
+              selected,
+            )
+          }
+          onActivateSelected={() => {
+            if (!selected) return;
+            if (selected.kind === "thread") {
+              if (isPhoneViewport()) setMobileView("detail");
+              focusElementInsidePane(
+                paneRef.current,
+                composerRef.current,
+                selected,
+              );
+              return;
+            }
+            handleOpenItem(selected);
+          }}
+          onToggleFocusMuted={props.onToggleFocusMuted}
+          onBack={() => setMobileView("list")}
+          onClose={handleClose}
+        />
+
+        <WorkbenchList
+          items={visibleItems}
+          selectedKey={selected?.key ?? null}
+          view={view}
+          effectiveView={data.effectiveView}
+          isSearching={isSearching}
+          unknownNamespace={data.parsedQuery.unknownNamespace}
+          inboxCount={data.inboxCount}
+          viewMenuOpen={viewMenuOpen}
+          onToggleViewMenu={() => setViewMenuOpen((prev) => !prev)}
+          onCloseViewMenu={() => setViewMenuOpen(false)}
+          onChangeView={(next) => {
+            setView(next);
+            setViewMenuOpen(false);
+          }}
+          onSelectItem={(item, fromPointer) => {
+            setSelectedKey(item.key);
+            setOverflowMenuOpen(false);
+            if (fromPointer && isPhoneViewport()) setMobileView("detail");
+            if (item.kind === "thread" && item.isLocal && item.unread) {
+              props.onMarkThreadRead(item.threadId);
+            }
+          }}
+        />
+
+        <WorkbenchPane
+          paneRef={paneRef}
+          composerRef={composerRef}
+          item={selected}
+          scopedNamespace={data.parsedQuery.activeNamespace}
+          searchText={data.parsedQuery.searchText}
+          draft={currentDraft}
+          pendingForItem={pendingForSelected}
+          activeToast={delayed.activeToast}
+          overflowMenuOpen={overflowMenuOpen}
+          artifactId={props.artifactId}
+          revision={props.revision}
+          hasPrevious={props.hasPrevious}
+          revisionHrefTemplate={props.revisionHrefTemplate}
+          hideRevisionFooter={props.hideRevisionFooter}
+          snapshots={data.snapshots}
+          onToggleOverflow={() => setOverflowMenuOpen((prev) => !prev)}
+          onCloseOverflow={() => setOverflowMenuOpen(false)}
+          onDraftChange={(text) => {
+            if (!selected) return;
+            setDrafts((prev) => ({ ...prev, [selected.key]: text }));
+          }}
+          onSubmitReply={() => {
+            if (selected?.kind !== "thread") return;
+            const trimmed = currentDraft.trim();
+            if (!trimmed) return;
+            scheduleThreadSend(selected, trimmed);
+          }}
+          onPickOption={(opt) => {
+            if (selected?.kind === "thread") {
+              scheduleThreadSend(selected, opt.label, opt);
+            }
+          }}
+          onUndoSend={handleUndo}
+          onRetrySend={(id) => {
+            void delayed.queue.retry(id);
+          }}
+          onOpenItem={handleOpenItem}
+          onLocateLocal={(kind, id) => {
+            void delayed.queue.flushAll();
+            if (kind === "note") props.onSelectNote(id);
+            else props.onSelectThread(id);
+          }}
+          onResolveThread={props.onResolveThread}
+          onDeleteNote={props.onDeleteNote}
+          onMarkNotificationRead={props.onMarkNotificationRead}
+          onTogglePin={data.togglePin}
+        />
+      </dialog>
+    </div>
+  );
+}

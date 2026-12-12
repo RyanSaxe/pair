@@ -1,0 +1,340 @@
+/**
+ * Layout and core UI primitive styles for @/ui: Page, Section, Card, Metric,
+ * Badge, Button, Callout, and Tabs.
+ */
+.pk-page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 56px 24px 96px;
+}
+
+.pk-page-head {
+  margin-bottom: 28px;
+}
+
+.pk-page-title {
+  margin: 0 0 6px;
+  font-size: 28px;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  font-weight: 650;
+}
+
+.pk-page-sub {
+  margin: 0;
+  color: var(--pk-muted);
+  font-size: 15px;
+}
+
+.pk-page > :not(.pk-page-head) + :not(.pk-section) {
+  margin-top: 20px;
+}
+
+.pk-section {
+  margin-top: 28px;
+  min-width: 0;
+}
+
+.pk-section > :not(.pk-section-head) + * {
+  margin-top: 16px;
+}
+
+.pk-section-head {
+  margin-bottom: 12px;
+}
+
+.pk-section-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.pk-section-desc {
+  margin: 4px 0 0;
+  font-size: 13.5px;
+  color: var(--pk-muted);
+}
+
+.pk-card {
+  background: var(--pk-surface);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  padding: 18px 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pk-card + .pk-card {
+  margin-top: 12px;
+}
+
+.pk-card-title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.pk-card-sub {
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--pk-muted);
+}
+
+.pk-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+}
+
+.pk-grid > * {
+  min-width: 0;
+}
+
+.pk-metric {
+  background: var(--pk-surface);
+  border: 1px solid var(--pk-border);
+  border-radius: var(--pk-radius);
+  padding: 14px 16px;
+}
+
+.pk-metric-label {
+  font-size: 12px;
+  color: var(--pk-muted);
+}
+
+.pk-metric-val {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pk-metric-delta {
+  font-size: 12px;
+  color: var(--pk-muted);
+  margin-top: 2px;
+}
+
+.pk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 550;
+  background: var(--pk-surface-2);
+  color: var(--pk-fg);
+  border: 1px solid var(--pk-border);
+}
+
+.pk-badge[data-tone="accent"] {
+  background: var(--pk-accent-soft);
+  color: var(--pk-accent);
+  border-color: color-mix(in srgb, var(--pk-accent) 22%, transparent);
+}
+
+.pk-badge[data-tone="ok"] {
+  background: var(--pk-ok-soft);
+  color: var(--pk-ok);
+  border-color: transparent;
+}
+
+.pk-badge[data-tone="warn"] {
+  background: var(--pk-warn-soft);
+  color: var(--pk-warn);
+  border-color: transparent;
+}
+
+.pk-badge[data-tone="danger"] {
+  background: var(--pk-danger-soft);
+  color: var(--pk-danger);
+  border-color: transparent;
+}
+
+.pk-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--pk-radius-sm);
+  border: 1px solid var(--pk-border);
+  background: var(--pk-surface);
+  color: var(--pk-fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pk-btn:hover {
+  border-color: var(--pk-border-strong);
+  background: var(--pk-surface-2);
+}
+
+.pk-btn[data-variant="primary"] {
+  background: var(--pk-accent);
+  border-color: var(--pk-accent);
+  color: var(--pk-accent-fg);
+}
+
+/* Soft inset callout — no coloured edge stripe */
+.pk-callout {
+  border-radius: var(--pk-radius-sm);
+  border: 1px solid var(--pk-border);
+  background: var(--pk-surface-2);
+  padding: 14px 16px;
+}
+
+.pk-callout[data-tone="ok"] {
+  background: var(--pk-ok-soft);
+  border-color: color-mix(in srgb, var(--pk-ok) 22%, transparent);
+}
+
+.pk-callout[data-tone="warn"] {
+  background: var(--pk-warn-soft);
+  border-color: color-mix(in srgb, var(--pk-warn) 22%, transparent);
+}
+
+.pk-callout[data-tone="danger"] {
+  background: var(--pk-danger-soft);
+  border-color: color-mix(in srgb, var(--pk-danger) 22%, transparent);
+}
+
+.pk-callout-title {
+  font-weight: 600;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+}
+
+.pk-error-pre {
+  margin: 8px 0 0;
+  font-family: var(--pk-font-mono);
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+.pk-tabs-bar {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  gap: 4px;
+  padding: 3px;
+  background: var(--pk-surface-2);
+  border-radius: var(--pk-radius-sm);
+  border: 1px solid var(--pk-border);
+  margin-bottom: 12px;
+}
+
+.pk-tabs-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.pk-tab {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--pk-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.pk-tab:hover {
+  color: var(--pk-fg);
+}
+
+.pk-tab[aria-selected="true"],
+.pk-tab[aria-pressed="true"] {
+  background: var(--pk-surface);
+  color: var(--pk-fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+@media (max-width: 640px) {
+  .pk-page {
+    padding: 24px 14px calc(112px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Crisp, thin, theme-matched scrollbars across @/ui scroll containers */
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2, var(--pk-border-strong)) transparent;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-thumb {
+  background: var(--line-2, var(--pk-border-strong));
+  border-radius: 999px;
+}
+
+:where(
+    html,
+    .pk-page *,
+    .pk-code-scroll,
+    .pk-split-pane,
+    .pk-figure-stage,
+    .pk-error-pre
+  )::-webkit-scrollbar-thumb:hover {
+  background: var(--fg-3, var(--pk-muted));
+}
+
+:where(
+  html,
+  .pk-page *,
+  .pk-code-scroll,
+  .pk-split-pane,
+  .pk-figure-stage,
+  .pk-error-pre
+)::-webkit-scrollbar-corner {
+  background: transparent;
+}

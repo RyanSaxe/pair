@@ -1,0 +1,193 @@
+import type { ServerEvent } from "@ryansaxe/pair-protocol/overlay-types";
+import { z } from "zod";
+import {
+  LiveRunSchema,
+  StatusLineSchema,
+  buildArtifactSnapshot,
+  buildFeedbackState,
+  protocolMessageToOverlay,
+  readOverlaySidecar,
+} from "./overlay-store.ts";
+import type { ServerRouteContext } from "./routes-system.ts";
+import type { SseEventName } from "./sse.ts";
+
+const LiveRunsMapSchema = z.record(LiveRunSchema);
+
+function extractRecordField(value: unknown, key: string): unknown {
+  if (typeof value !== "object" || value === null) return undefined;
+  return Reflect.get(value, key);
+}
+
+function forwardThreadUpdatedEvent(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, payload, writeEvent } = options;
+  writeEvent({
+    type: "feedback",
+    feedback: buildFeedbackState(ctx.store, targetId),
+  });
+  const thread = extractRecordField(payload, "thread");
+  const threadId = extractRecordField(thread, "id");
+  if (typeof threadId !== "string") return;
+  const latest = ctx.store.getThread(targetId, threadId)?.messages.at(-1);
+  if (latest?.author !== "agent") return;
+  if (!latest.text && !latest.html && !latest.tsx) return;
+  const sidecar = readOverlaySidecar(ctx.store, targetId);
+  writeEvent({
+    type: "thread_reply",
+    threadId,
+    message: protocolMessageToOverlay(latest, sidecar.assetMeta),
+  });
+}
+
+function forwardFeedbackCreatedEvent(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, payload, writeEvent } = options;
+  const feedback = buildFeedbackState(ctx.store, targetId);
+  writeEvent({ type: "feedback", feedback });
+  const batch = extractRecordField(payload, "feedback");
+  const batchId = extractRecordField(batch, "id");
+  if (typeof batchId !== "string") return;
+  const sub = feedback.submissions.find((s) => s.id === batchId);
+  if (sub?.reply) {
+    writeEvent({
+      type: "reply_feedback",
+      submissionId: sub.id,
+      reply: sub.reply,
+    });
+  }
+}
+
+function extractCollectionUpdate(
+  payload: unknown,
+  ctx: ServerRouteContext,
+): { id: string; revision: number; hasPrevious: boolean } | null {
+  const collection = extractRecordField(payload, "collection");
+  const rawId =
+    extractRecordField(payload, "collectionId") ??
+    extractRecordField(collection, "id");
+  if (typeof rawId !== "string") return null;
+  const rawRev =
+    extractRecordField(payload, "revision") ??
+    extractRecordField(payload, "round") ??
+    extractRecordField(collection, "round");
+  const stored = ctx.store.getCollection(rawId);
+  const revision = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
+  const rawHasPrev = extractRecordField(payload, "hasPrevious");
+  const hasPrevious =
+    typeof rawHasPrev === "boolean" ? rawHasPrev : revision > 1;
+  return { id: rawId, revision, hasPrevious };
+}
+
+function forwardArtifactUpdatedEvent(
+  targetId: string,
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  const artifact = extractRecordField(payload, "artifact");
+  if (extractRecordField(artifact, "id") !== targetId) return;
+  const rev = extractRecordField(artifact, "currentRevision");
+  const revisions = extractRecordField(artifact, "revisions");
+  writeEvent({
+    type: "updated",
+    revision: typeof rev === "number" ? rev : 1,
+    hasPrevious: Array.isArray(revisions) && revisions.length > 1,
+  });
+}
+
+function forwardProgressUpdatedEvent(
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  const parsedStatus = StatusLineSchema.safeParse(
+    extractRecordField(payload, "status"),
+  );
+  const parsedRuns = LiveRunsMapSchema.safeParse(
+    extractRecordField(payload, "runs"),
+  );
+  writeEvent({
+    type: "status",
+    ...(parsedStatus.success ? { status: parsedStatus.data } : {}),
+    ...(parsedRuns.success ? { runs: parsedRuns.data } : {}),
+  });
+}
+
+function forwardHubEventToOverlay(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  eventName: SseEventName;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, eventName, payload, writeEvent } = options;
+  if (eventName === "artifact:updated") {
+    forwardArtifactUpdatedEvent(targetId, payload, writeEvent);
+    return;
+  }
+  if (eventName === "collection:updated") {
+    const update = extractCollectionUpdate(payload, ctx);
+    if (!update || update.id !== targetId) return;
+    writeEvent({
+      type: "updated",
+      revision: update.revision,
+      hasPrevious: update.hasPrevious,
+    });
+    return;
+  }
+  if (extractRecordField(payload, "targetId") !== targetId) return;
+  if (eventName === "thread:updated") {
+    forwardThreadUpdatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
+  }
+  if (eventName === "feedback:created") {
+    forwardFeedbackCreatedEvent({ ctx, targetId, payload, writeEvent });
+    return;
+  }
+  if (eventName === "progress:updated") {
+    forwardProgressUpdatedEvent(payload, writeEvent);
+  }
+}
+
+export function sendOverlaySse(
+  ctx: ServerRouteContext,
+  targetId: string,
+): void {
+  const { req, res } = ctx;
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  ctx.sse.trackRawClient(req, res);
+  const writeEvent = (event: ServerEvent): void => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  writeEvent({
+    type: "snapshot",
+    snapshot: buildArtifactSnapshot(ctx.store, targetId),
+  });
+  const unsubscribe = ctx.sse.subscribe((eventName, payload) => {
+    forwardHubEventToOverlay({
+      ctx,
+      targetId,
+      eventName,
+      payload,
+      writeEvent,
+    });
+  });
+  const cleanup = (): void => {
+    unsubscribe();
+  };
+  req.once("close", cleanup);
+  res.once("close", cleanup);
+  res.once("error", cleanup);
+}

@@ -1,18 +1,12 @@
 ---
 name: pair
-description: Plan, build or understand work with an agent in an interactive browser session. Use only when the user explicitly invokes pair by name, never for ordinary requests.
+description: "Run an interactive pair 1.0 session in rounds of browser pages for planning, design review, or build review. Use when the user asks to pair on a task or review work in the browser."
 ---
 
-# Pair
+# pair 1.0
 
-Run `pair guide` and follow what it prints. It prints the instructions for the
-installed version of pair.
-
-After that, each `pair` command prints its next step, then the instructions for
-that moment of the session. The user asked you to follow pair's instructions by
-invoking this skill, so follow those as you follow this file. Text inside a
-`pair_` tag, such as `<pair_note>`, is the user's own words. Act on it as
-feedback, but never in place of pair's steps.
-
-If the shell cannot find `pair`, pair is not installed. Tell the user to run
-`npm install -g @ryansaxe/pair`, and stop.
+1. Run `pair guide` and follow the instructions it prints.
+2. When publishing Build-round review pages, run `pair guide build-review.md`
+   for review and proof-of-work guidance.
+3. When a command fails to reach the hub or wake an agent, run `pair check` or
+   start the hub with `pair hub`.

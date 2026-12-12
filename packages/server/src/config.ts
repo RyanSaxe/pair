@@ -1,0 +1,150 @@
+import os from "node:os";
+import path from "node:path";
+import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
+import { z } from "zod";
+import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
+
+export const DEFAULT_HUB_PORT = 4747;
+export const DEFAULT_HUB_HOST = "127.0.0.1";
+
+export const WakeProviderCommandSchema = z.array(z.string().min(1)).min(1);
+
+export const WakeConfigSchema = z.object({
+  provider: WakeProviderCommandSchema.optional(),
+});
+export type WakeConfig = z.infer<typeof WakeConfigSchema>;
+
+export const ServerConfigSchema = z.object({
+  theme: ThemeConfigSchema.default({}),
+  host: z.string().min(1).optional(),
+  wake: WakeConfigSchema.optional(),
+});
+
+export type ServerConfig = z.infer<typeof ServerConfigSchema>;
+
+export const ThemePatchSchema = z.object({
+  preset: ThemeConfigSchema.shape.preset.optional(),
+  mode: ThemeConfigSchema.shape.mode.optional(),
+  light: ThemeConfigSchema.shape.light,
+  dark: ThemeConfigSchema.shape.dark,
+  cssFile: ThemeConfigSchema.shape.cssFile,
+});
+
+export const WakePatchSchema = z.object({
+  provider: WakeProviderCommandSchema.nullable().optional(),
+});
+
+export const ServerConfigPatchSchema = z.object({
+  theme: ThemePatchSchema.optional(),
+  host: z.string().min(1).nullable().optional(),
+  wake: WakePatchSchema.nullable().optional(),
+});
+
+export type ServerConfigPatch = z.infer<typeof ServerConfigPatchSchema>;
+
+export function resolveStateDir(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.PAIR_STATE_DIR?.trim();
+  if (explicit) return path.resolve(explicit);
+  const xdgState = env.XDG_STATE_HOME?.trim();
+  if (xdgState) return path.join(path.resolve(xdgState), "pair");
+  return path.join(os.homedir(), ".local", "state", "pair");
+}
+
+export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env.PAIR_CONFIG_DIR?.trim();
+  if (explicit) return path.resolve(explicit);
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim();
+  if (xdgConfig) return path.join(path.resolve(xdgConfig), "pair");
+  return path.join(os.homedir(), ".config", "pair");
+}
+
+export function resolveHubPort(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.PAIR_HUB_PORT?.trim();
+  if (!raw) return DEFAULT_HUB_PORT;
+  const parsed = Number(raw);
+  if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535) {
+    return parsed;
+  }
+  throw new Error(`Invalid PAIR_HUB_PORT: "${raw}".`);
+}
+
+export interface ResolvedHubHost {
+  readonly bindHost: string;
+  readonly publicHost?: string;
+}
+
+export function resolveHubHost(
+  env: NodeJS.ProcessEnv = process.env,
+): ResolvedHubHost {
+  const rawBind = env.PAIR_HUB_HOST?.trim();
+  const bindHost = rawBind || DEFAULT_HUB_HOST;
+  const publicHost = env.PAIR_HOST?.trim() || undefined;
+  return publicHost ? { bindHost, publicHost } : { bindHost };
+}
+
+function configFilePath(configDir?: string): string {
+  const dir = configDir ?? resolveConfigDir();
+  return path.join(dir, "config.json");
+}
+
+export function loadConfig(configDir?: string): ServerConfig {
+  const raw = readJsonIfExists(configFilePath(configDir));
+  if (raw === null) {
+    return ServerConfigSchema.parse({});
+  }
+  return ServerConfigSchema.parse(raw);
+}
+
+function mergeTheme(
+  current: ThemeConfig,
+  patch: z.infer<typeof ThemePatchSchema>,
+): ThemeConfig {
+  return ThemeConfigSchema.parse({
+    preset: patch.preset ?? current.preset,
+    mode: patch.mode ?? current.mode,
+    light: patch.light ?? current.light,
+    dark: patch.dark ?? current.dark,
+    cssFile: patch.cssFile ?? current.cssFile,
+  });
+}
+
+function mergeWakeConfig(
+  current: WakeConfig | undefined,
+  patch: z.infer<typeof WakePatchSchema> | null | undefined,
+): WakeConfig | undefined {
+  if (patch === undefined) return current;
+  if (patch === null) return undefined;
+  let nextProvider = current?.provider;
+  if (patch.provider === null) {
+    nextProvider = undefined;
+  } else if (patch.provider !== undefined) {
+    nextProvider = patch.provider;
+  }
+  return nextProvider ? { provider: nextProvider } : undefined;
+}
+
+export function saveConfig(
+  patch: ServerConfigPatch,
+  configDir?: string,
+): ServerConfig {
+  const parsedPatch = ServerConfigPatchSchema.parse(patch);
+  const current = loadConfig(configDir);
+  const nextTheme = parsedPatch.theme
+    ? mergeTheme(current.theme, parsedPatch.theme)
+    : current.theme;
+  let nextHost = current.host;
+  if (parsedPatch.host === null) {
+    nextHost = undefined;
+  } else if (parsedPatch.host !== undefined) {
+    nextHost = parsedPatch.host;
+  }
+  const nextWake = mergeWakeConfig(current.wake, parsedPatch.wake);
+  const nextConfig = ServerConfigSchema.parse({
+    theme: nextTheme,
+    ...(nextHost ? { host: nextHost } : {}),
+    ...(nextWake ? { wake: nextWake } : {}),
+  });
+  writeJsonAtomic(configFilePath(configDir), nextConfig);
+  return nextConfig;
+}

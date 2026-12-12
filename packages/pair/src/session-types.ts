@@ -1,0 +1,238 @@
+import {
+  AgentLeaseSchema,
+  ArtifactKindSchema,
+  NamespaceSchema,
+  NotificationCategorySchema,
+  OriginRelativeHrefSchema,
+} from "@ryansaxe/pair-protocol";
+import { z } from "zod";
+import { SessionPhaseSchema } from "./workflow.ts";
+
+export const PairPageStatusSchema = z.enum(["pending", "started", "published"]);
+export type PairPageStatus = z.infer<typeof PairPageStatusSchema>;
+
+export const PairWorkStepStatusSchema = z.enum(["done", "running", "queued"]);
+export type PairWorkStepStatus = z.infer<typeof PairWorkStepStatusSchema>;
+
+export const PairProposalRecommendSchema = z.enum([
+  "here",
+  "sub-session",
+  "new-agent",
+]);
+export type PairProposalRecommend = z.infer<typeof PairProposalRecommendSchema>;
+
+export const PairProposalStateSchema = z.enum([
+  "open",
+  "here",
+  "sub",
+  "agent",
+  "declined",
+]);
+export type PairProposalState = z.infer<typeof PairProposalStateSchema>;
+
+export const PairProposalActionSchema = z.enum([
+  "here",
+  "sub",
+  "agent",
+  "decline",
+  "undo",
+  "toggle-plan",
+]);
+export type PairProposalAction = z.infer<typeof PairProposalActionSchema>;
+
+export const PairAgreedTaskSchema = z.object({
+  eyebrow: z.string().min(1).optional(),
+  title: z.string().min(1),
+  summary: z.string().min(1).optional(),
+});
+export type PairAgreedTask = z.infer<typeof PairAgreedTaskSchema>;
+
+export const PairAgreedItemSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  detail: z.string().optional(),
+  badge: z.enum(["New", "Updated"]).optional(),
+  sourceLabel: z.string().optional(),
+  sourceQuote: z.string().optional(),
+});
+export type PairAgreedItem = z.infer<typeof PairAgreedItemSchema>;
+
+export const PairAgreedSchema = z.object({
+  task: PairAgreedTaskSchema.optional(),
+  items: z.array(PairAgreedItemSchema).default([]),
+  updatedAt: z.string().datetime(),
+});
+export type PairAgreed = z.infer<typeof PairAgreedSchema>;
+
+export const PairPageProgressLogEntrySchema = z.object({
+  at: z.string().datetime(),
+  note: z.string().min(1),
+});
+export type PairPageProgressLogEntry = z.infer<
+  typeof PairPageProgressLogEntrySchema
+>;
+
+export const PairPageSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  kind: ArtifactKindSchema.default("html"),
+  status: PairPageStatusSchema.default("published"),
+  content: z.string().default(""),
+  progressNote: z.string().optional(),
+  startedAt: z.string().datetime().optional(),
+  publishedAt: z.string().datetime().optional(),
+  progressLog: z.array(PairPageProgressLogEntrySchema).optional(),
+  updated: z.boolean().default(false),
+  updatedAt: z.string().datetime(),
+});
+export type PairPage = z.infer<typeof PairPageSchema>;
+
+export const PairRoundSchema = z.object({
+  number: z.number().int().positive(),
+  phase: SessionPhaseSchema.default("iterate"),
+  label: z.string().optional(),
+  pages: z.array(PairPageSchema).default([]),
+  startedAt: z.string().datetime().optional(),
+  completedAt: z.string().datetime().optional(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type PairRound = z.infer<typeof PairRoundSchema>;
+
+export const PairWorkStepSchema = z.object({
+  id: z.string().min(1).optional(),
+  label: z.string().min(1),
+  status: PairWorkStepStatusSchema.default("queued"),
+});
+export type PairWorkStep = z.infer<typeof PairWorkStepSchema>;
+
+export const PairProposalSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  delivers: z.string().min(1),
+  steps: z.array(PairWorkStepSchema).default([]),
+  recommend: PairProposalRecommendSchema.default("here"),
+  planItFirst: z.boolean().default(false),
+  state: PairProposalStateSchema.default("open"),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type PairProposal = z.infer<typeof PairProposalSchema>;
+
+export const PairProgressEntrySchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  detail: z.string().min(1),
+  status: PairWorkStepStatusSchema.default("running"),
+  elapsedSeconds: z.number().nonnegative().optional(),
+  updatedAt: z.string().datetime(),
+});
+export type PairProgressEntry = z.infer<typeof PairProgressEntrySchema>;
+
+export const PairSessionNotificationSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  summary: z.string().min(1),
+  category: NotificationCategorySchema,
+  href: OriginRelativeHrefSchema,
+  fallbackHref: OriginRelativeHrefSchema,
+  unread: z.boolean().default(true),
+  createdAt: z.string().datetime(),
+});
+export type PairSessionNotification = z.infer<
+  typeof PairSessionNotificationSchema
+>;
+
+export const PairSessionSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  namespace: NamespaceSchema.default("pair"),
+  round: z.number().int().positive(),
+  phase: SessionPhaseSchema.default("iterate"),
+  archived: z.boolean().default(false),
+  lease: AgentLeaseSchema.nullable().default(null),
+  agreed: PairAgreedSchema,
+  rounds: z.array(PairRoundSchema).min(1),
+  proposals: z.array(PairProposalSchema).default([]),
+  progress: z.array(PairProgressEntrySchema).default([]),
+  notifications: z.array(PairSessionNotificationSchema).default([]),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export type PairSession = z.infer<typeof PairSessionSchema>;
+
+export const CreateAgreedInputSchema = z.object({
+  task: PairAgreedTaskSchema.optional(),
+  items: z.array(PairAgreedItemSchema).default([]),
+});
+export type CreateAgreedInput = z.input<typeof CreateAgreedInputSchema>;
+
+export const UpsertPageInputSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  kind: ArtifactKindSchema.default("html"),
+  status: PairPageStatusSchema.default("published"),
+  content: z.string().default(""),
+  progressNote: z.string().optional(),
+  updated: z.boolean().optional(),
+  round: z.number().int().positive().optional(),
+  phase: SessionPhaseSchema.optional(),
+});
+export type UpsertPageInput = z.input<typeof UpsertPageInputSchema>;
+
+export const UpdatePhaseInputSchema = z.object({
+  phase: SessionPhaseSchema,
+  round: z.number().int().positive().optional(),
+});
+export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
+
+export const CreateSessionInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  namespace: NamespaceSchema.default("pair"),
+  phase: SessionPhaseSchema.default("iterate"),
+  archived: z.boolean().default(false),
+  lease: AgentLeaseSchema.nullable().default(null),
+  agreed: CreateAgreedInputSchema.optional(),
+  pages: z.array(UpsertPageInputSchema).default([]),
+});
+export type CreateSessionInput = z.input<typeof CreateSessionInputSchema>;
+
+export const CreateRoundInputSchema = z.object({
+  number: z.number().int().positive().optional(),
+  phase: SessionPhaseSchema.optional(),
+  label: z.string().optional(),
+  agreed: CreateAgreedInputSchema.optional(),
+  pages: z.array(UpsertPageInputSchema).default([]),
+});
+export type CreateRoundInput = z.input<typeof CreateRoundInputSchema>;
+
+export const UpdateProgressInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
+  name: z.string().min(1).optional(),
+  detail: z.string().min(1),
+  status: PairWorkStepStatusSchema.optional(),
+  pageStatus: PairPageStatusSchema.optional(),
+  elapsedSeconds: z.number().nonnegative().optional(),
+});
+export type UpdateProgressInput = z.input<typeof UpdateProgressInputSchema>;
+
+const StepInputSchema = z.union([z.string().min(1), PairWorkStepSchema]);
+
+export const CreateProposalInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  delivers: z.string().min(1),
+  steps: z.array(StepInputSchema).default([]),
+  recommend: PairProposalRecommendSchema.default("here"),
+  planItFirst: z.boolean().default(false),
+  state: PairProposalStateSchema.default("open"),
+});
+export type CreateProposalInput = z.input<typeof CreateProposalInputSchema>;
+
+export const ProposalActionInputSchema = z.object({
+  action: PairProposalActionSchema.optional(),
+  planItFirst: z.boolean().optional(),
+});
+export type ProposalActionInput = z.input<typeof ProposalActionInputSchema>;

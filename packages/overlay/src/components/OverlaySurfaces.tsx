@@ -1,0 +1,501 @@
+/**
+ * Active overlay surface renderer: dispatches Popover, Floating CommandSheet,
+ * compact anchored SendPopover, lazy DrawingStage, and lazy Lightbox from the
+ * OverlaySurface state machine.
+ */
+import type { Dispatch, ReactElement, RefObject } from "react";
+import { lazy } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import type {
+  Attachment,
+  SendIntentOption,
+  SettingsSectionConfig,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import * as actions from "../actions.ts";
+import type { StageEnv } from "../drawing/stageSession.ts";
+import type { DockPlace } from "../hooks/useDockPosition.ts";
+import type { NotificationsController } from "../hooks/useNotifications.ts";
+import type { OverlaySyncState } from "../hooks/useOverlayState.ts";
+import {
+  SAVE_ERROR_TEXT,
+  submitPopoverSurface,
+  type SubmitUiState,
+} from "../popoverSubmit.ts";
+import { OPTIMISTIC_ID_PREFIX } from "../state/optimistic.ts";
+import {
+  IDLE_SURFACE,
+  type LightboxReturn,
+  type OverlaySurface,
+  type PopoverSurface,
+  type SheetInitialTab,
+  type StageMode,
+  type StageSurface,
+  type SurfaceAction,
+} from "../state/surface.ts";
+import { uploadBinaryFile } from "../transport.ts";
+import { CommandSheet } from "./CommandSheet.tsx";
+import { Popover } from "./Popover.tsx";
+import { SendPopover } from "./SendPopover.tsx";
+import { SettingsModal } from "./SettingsModal.tsx";
+
+export type StageOpsModule = typeof import("../drawing/stageSession.ts");
+
+const LazyDrawingStage = lazy(() =>
+  import("./DrawingStage.tsx").then((m) => ({
+    default: m.DrawingStage,
+  })),
+);
+const LazyLightbox = lazy(() =>
+  import("./Lightbox.tsx").then((m) => ({ default: m.Lightbox })),
+);
+
+export interface DockLayoutInfo {
+  place: DockPlace;
+  folded: boolean;
+  hasStatusPill: boolean;
+}
+
+export interface SendSurfaceState {
+  sendIntents?: readonly SendIntentOption[];
+  liveness?: "live" | "offline" | "archived";
+  handoffText?: string;
+  attachments: readonly Attachment[];
+  uploadState: { fileName: string; progress: number } | null;
+  uploadError: string | null;
+  onUploadFiles: (files: readonly File[]) => void;
+  onRemoveAttachment: (id: string) => void;
+  onClearAttachments: () => void;
+  onClearUploadError: () => void;
+}
+
+export interface SurfaceRenderContext {
+  artifactTitle: string;
+  hubBase: string;
+  hostElement: HTMLElement;
+  namespace?: string;
+  revisionHrefTemplate?: string;
+  hideRevisionFooter?: boolean;
+  readOnlyNotes?: boolean;
+  env: StageEnv;
+  sync: OverlaySyncState;
+  ui: SubmitUiState;
+  dockLayout: DockLayoutInfo;
+  currentRoute: string;
+  notifications: NotificationsController;
+  sendState: SendSurfaceState;
+  sendSubmitRef: RefObject<(() => void) | null>;
+  sheetEscapeRef: RefObject<(() => boolean) | null>;
+  focusMuted: boolean;
+  onToggleFocusMuted: () => void;
+  settingsSections: readonly SettingsSectionConfig[];
+  onSettingChange: (
+    section: SettingsSectionConfig,
+    fieldId: string,
+    value: unknown,
+  ) => void;
+  onJumpNotification: (item: NotificationItem) => void;
+  onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
+  onClosePopover: (popover: PopoverSurface) => void;
+  onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
+}
+
+function openLightboxSurface(
+  attachment: Attachment,
+  returnTo: LightboxReturn,
+  dispatch: Dispatch<SurfaceAction>,
+): void {
+  dispatch({
+    type: "set_surface",
+    next: { kind: "lightbox", attachment, returnTo },
+  });
+}
+
+function deriveStageTitle(surface: StageSurface): string | undefined {
+  if (surface.origin.kind === "region") {
+    const label =
+      surface.origin.anchor.kind === "region" ||
+      surface.origin.anchor.kind === "element"
+        ? surface.origin.anchor.label
+        : undefined;
+    if (!label) return undefined;
+    return label.replace(/^(?:Region|Diagram)\s*·\s*/i, "").trim() || undefined;
+  }
+  return surface.origin.replaceAttachmentId ? "Edit drawing" : "Sketch";
+}
+
+function stablePopoverKey(target: actions.PopoverTarget): string {
+  if (target.kind === "thread") {
+    return `thread:${actions.stableItemKey(target.thread.id)}`;
+  }
+  return actions.popoverKey(target);
+}
+
+function uploadFileForContext(
+  file: File,
+  ctx: SurfaceRenderContext,
+): Promise<Attachment | null> {
+  return uploadBinaryFile({
+    file,
+    hubBase: ctx.hubBase,
+    artifactId: ctx.env.artifactId,
+    transport: ctx.env.transport,
+  }).catch(() => {
+    ctx.sync.reportError("Could not upload file. Check connection.");
+    return null;
+  });
+}
+
+function uploadAndAttachFile(file: File, ctx: SurfaceRenderContext): void {
+  void uploadFileForContext(file, ctx).then((attachment) => {
+    if (attachment) {
+      ctx.env.dispatch({
+        type: "popover_edit",
+        edit: { kind: "add_attachment", attachment },
+      });
+    }
+  });
+}
+
+function renderPopover(
+  popover: PopoverSurface,
+  ctx: SurfaceRenderContext,
+): ReactElement | null {
+  const { env, sync, ui, dockLayout, currentRoute } = ctx;
+  const target = actions.resolvePopoverTarget(
+    popover.selection,
+    sync.feedback.notes,
+    sync.feedback.threads,
+  );
+  if (!target) return null;
+  const thread = target.kind === "thread" ? target.thread : null;
+  return (
+    <Popover
+      key={stablePopoverKey(target)}
+      target={target}
+      draft={popover.draft}
+      minimized={popover.minimized}
+      submissions={sync.feedback.submissions}
+      currentRoute={currentRoute}
+      dockPlace={dockLayout.place}
+      dockFolded={dockLayout.folded}
+      hasStatusPill={dockLayout.hasStatusPill}
+      apiBase={env.apiBase}
+      theme={env.theme}
+      statusText={actions.activeThreadStatus(target, sync.feedback.status)}
+      errorMessage={ui.popoverError}
+      readOnlyNotes={ctx.readOnlyNotes}
+      submitting={
+        ui.popoverSubmitting ||
+        (thread !== null && thread.id.startsWith(OPTIMISTIC_ID_PREFIX))
+      }
+      onEdit={(edit) => {
+        if (ui.popoverError) ui.setPopoverError(null);
+        env.dispatch({ type: "popover_edit", edit });
+      }}
+      onSubmit={() =>
+        submitPopoverSurface(target, popover, {
+          env,
+          sync,
+          ui,
+          onAliasNoteKey: (fromId, toId) =>
+            actions.aliasItemKey(fromId, toId, sync.movePin),
+          onAliasThreadKey: (fromId, toId) =>
+            actions.aliasItemKey(fromId, toId, sync.movePin),
+        })
+      }
+      onClose={() => {
+        ui.setPopoverError(null);
+        if (ui.popoverSubmittingRef.current) {
+          env.dispatch({
+            type: "set_surface",
+            next: popover.returnToMinimized ?? IDLE_SURFACE,
+          });
+          return;
+        }
+        ctx.onClosePopover(popover);
+      }}
+      onDelete={() => {
+        ui.setPopoverError(null);
+        if (target.kind === "note") sync.deleteNote(target.note.id);
+        env.dispatch({
+          type: "set_surface",
+          next: popover.returnToMinimized ?? IDLE_SURFACE,
+        });
+      }}
+      onToggleResolve={
+        thread
+          ? (): void => sync.resolveThread(thread.id, !thread.resolved)
+          : undefined
+      }
+      onToggleAgree={
+        thread
+          ? (msgId): void => {
+              const next = thread.agreedMessageId === msgId ? null : msgId;
+              sync.agreeThread(thread.id, next);
+            }
+          : undefined
+      }
+      onToggleIncludeInReview={
+        thread
+          ? (): void =>
+              sync.toggleThreadInclude(thread.id, !thread.includeInReview)
+          : undefined
+      }
+      onUploadImage={(file) => uploadAndAttachFile(file, ctx)}
+      onPreviewAttachment={(att, editable) =>
+        openLightboxSurface(
+          att,
+          { kind: "popover", popover, editable },
+          env.dispatch,
+        )
+      }
+      onEditDrawing={(att) => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchEditDrawingStage(att, popover, env);
+        });
+      }}
+      onOpenDraw={() => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchPopoverDrawingStage(popover, env);
+        });
+      }}
+      onRetryWake={sync.retryWake}
+    />
+  );
+}
+
+function submitSheetThreadReply(
+  reply: { threadId: string; markdown: string; attachments: Attachment[] },
+  ctx: SurfaceRenderContext,
+): void {
+  const { env, sync } = ctx;
+  void env.transport
+    .send({
+      type: "add_thread_message",
+      threadId: reply.threadId,
+      markdown: reply.markdown,
+      attachments: reply.attachments,
+    })
+    .catch(() => {
+      sync.reportError(SAVE_ERROR_TEXT);
+    });
+}
+
+function renderSheet(
+  surface: Extract<OverlaySurface, { kind: "sheet" }>,
+  ctx: SurfaceRenderContext,
+): ReactElement {
+  const { env, sync, ui, notifications } = ctx;
+  const initialTab: SheetInitialTab = surface.initialTab ?? "all";
+  return (
+    <CommandSheet
+      key={`${initialTab}:${surface.initialThreadId ?? ""}`}
+      artifactId={env.artifactId}
+      artifactTitle={ctx.artifactTitle}
+      apiBase={env.apiBase}
+      hubBase={ctx.hubBase}
+      namespace={ctx.namespace}
+      revisionHrefTemplate={ctx.revisionHrefTemplate}
+      hideRevisionFooter={ctx.hideRevisionFooter}
+      initialTab={initialTab}
+      initialThreadId={surface.initialThreadId}
+      hasPrevious={sync.hasPrevious}
+      revision={sync.revision}
+      feedback={sync.feedback}
+      unreadThreadIds={sync.unreadThreadIds}
+      notifications={notifications.notifications}
+      focusMuted={ctx.focusMuted}
+      escapeHandlerRef={ctx.sheetEscapeRef}
+      onToggleFocusMuted={ctx.onToggleFocusMuted}
+      onMarkNotificationRead={notifications.markRead}
+      onJumpNotification={(item) => {
+        env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+        ctx.onJumpNotification(item);
+      }}
+      onClose={() => {
+        ui.setSheetError(null);
+        env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+      }}
+      onSelectNote={(id) => {
+        ui.setSheetError(null);
+        ctx.onOpenFeedbackItem("note", id);
+      }}
+      onSelectThread={(id) => {
+        ui.setSheetError(null);
+        ctx.onOpenFeedbackItem("thread", id);
+      }}
+      onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
+      onResolveThread={sync.resolveThread}
+      onMarkThreadRead={(threadId) => {
+        sync.markThreadSeen(threadId);
+        void env.transport
+          .send({ type: "update_thread", threadId, unread: false })
+          .catch(() => undefined);
+      }}
+      onReplyThread={(threadId, markdown, attachments) =>
+        submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
+      }
+    />
+  );
+}
+
+function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
+  const { env, sync, ui, dockLayout, sendState } = ctx;
+  return (
+    <SendPopover
+      apiBase={env.apiBase}
+      dockPlace={dockLayout.place}
+      dockFolded={dockLayout.folded}
+      feedback={sync.feedback}
+      inputMeta={sync.inputMeta}
+      summary={sync.summary}
+      sending={sync.sending}
+      errorMessage={ui.sheetError}
+      uploadError={sendState.uploadError}
+      undoDelete={sync.undoDelete}
+      sendIntents={sendState.sendIntents}
+      liveness={sendState.liveness}
+      handoffText={sendState.handoffText}
+      readOnlyNotes={ctx.readOnlyNotes}
+      attachments={sendState.attachments}
+      uploadState={sendState.uploadState}
+      submitHandlerRef={ctx.sendSubmitRef}
+      onChangeSummary={(val) => {
+        if (ui.sheetError) ui.setSheetError(null);
+        sync.setSummary(val);
+      }}
+      onUploadFiles={sendState.onUploadFiles}
+      onRemoveAttachment={sendState.onRemoveAttachment}
+      onClearUploadError={sendState.onClearUploadError}
+      onUndoDelete={sync.cancelPendingDelete}
+      onClose={() => {
+        ui.setSheetError(null);
+        sendState.onClearUploadError();
+        env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+      }}
+      onSelectNote={(id) => {
+        ui.setSheetError(null);
+        ctx.onOpenFeedbackItem("note", id);
+      }}
+      onSelectThread={(id) => {
+        ui.setSheetError(null);
+        ctx.onOpenFeedbackItem("thread", id);
+      }}
+      onDeleteNote={sync.deleteNote}
+      onToggleThreadInclude={sync.toggleThreadInclude}
+      onRetryWake={sync.retryWake}
+      onSend={async (text, intent) => {
+        ui.setSheetError(null);
+        try {
+          const outcome = await sync.sendReview(text, {
+            intent,
+            attachments: [...sendState.attachments],
+          });
+          if (outcome === "sent") {
+            sendState.onClearAttachments();
+            env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+            window.dispatchEvent(
+              new CustomEvent("pair-overlay:feedback-sent", {
+                detail: { artifactId: env.artifactId, intent },
+              }),
+            );
+          }
+        } catch {
+          ui.setSheetError(SAVE_ERROR_TEXT);
+        }
+      }}
+    />
+  );
+}
+
+function renderStage(
+  surface: StageSurface,
+  ctx: SurfaceRenderContext,
+): ReactElement {
+  const { env } = ctx;
+  const modeOrder: StageMode[] = ["diagram", "region", "blank"];
+  const availableModes = modeOrder.filter((m) => Boolean(surface.scenes[m]));
+  return (
+    <LazyDrawingStage
+      scene={surface.scene}
+      stageMode={surface.mode}
+      availableModes={availableModes}
+      title={deriveStageTitle(surface)}
+      theme={env.theme}
+      onEdit={(edit) => env.dispatch({ type: "stage_edit", edit })}
+      onAttach={(scene) => {
+        ctx.onRunStageOps((ops) => {
+          ops.attachStageAndUpload(surface, scene, env);
+        });
+      }}
+    />
+  );
+}
+
+function renderLightbox(
+  surface: Extract<OverlaySurface, { kind: "lightbox" }>,
+  ctx: SurfaceRenderContext,
+): ReactElement {
+  const { env } = ctx;
+  const pop =
+    surface.returnTo.kind === "popover" && surface.returnTo.editable
+      ? surface.returnTo.popover
+      : null;
+  return (
+    <LazyLightbox
+      attachment={surface.attachment}
+      apiBase={env.apiBase}
+      onEdit={
+        pop
+          ? (att: Attachment): void => {
+              ctx.onRunStageOps((ops) => {
+                ops.launchEditDrawingStage(att, pop, env);
+              });
+            }
+          : undefined
+      }
+      onClose={() => env.dispatch({ type: "close_lightbox" })}
+    />
+  );
+}
+
+function renderSettings(ctx: SurfaceRenderContext): ReactElement {
+  return (
+    <SettingsModal
+      hubBase={ctx.hubBase}
+      theme={ctx.env.theme}
+      hostElement={ctx.hostElement}
+      sections={ctx.settingsSections}
+      onSettingChange={ctx.onSettingChange}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+    />
+  );
+}
+
+export function renderOverlaySurface(
+  surface: OverlaySurface,
+  ctx: SurfaceRenderContext,
+): ReactElement | null {
+  switch (surface.kind) {
+    case "idle":
+      return null;
+    case "popover":
+      return renderPopover(surface, ctx);
+    case "send":
+      return renderSendPopover(ctx);
+    case "sheet":
+      return renderSheet(surface, ctx);
+    case "settings":
+      return renderSettings(ctx);
+    case "stage":
+      return renderStage(surface, ctx);
+    case "lightbox":
+      return renderLightbox(surface, ctx);
+    default: {
+      const exhaustive: never = surface;
+      return exhaustive;
+    }
+  }
+}

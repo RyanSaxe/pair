@@ -1,0 +1,32 @@
+{
+  "name": "@ryansaxe/pair-server",
+  "version": "0.0.0-v1",
+  "description": "Local HTTP/SSE hub, node:sqlite FTS5 index, proxy, and plugin host",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": "^22.23.5 || ^24.22.3 || >=26.13.1"
+  },
+  "dependencies": {
+    "@ryansaxe/pair-overlay": "*",
+    "@ryansaxe/pair-protocol": "*",
+    "@ryansaxe/pair-ui": "*",
+    "@ryansaxe/pair-wake": "*",
+    "esbuild": "^0.25.4",
+    "shiki": "^4.6.0",
+    "zod": "^3.25.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,657 @@
+/* Comment mode hover outline, region marquee, draggable pins, expandable
+ * drawing stage, and lightbox styles. */
+
+/* Calm opacity-only comment hover outline & region drag marquee */
+.inspect-box {
+  position: fixed;
+  z-index: 2147482980;
+  pointer-events: none;
+  border-radius: 11px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--accent) 3.5%, transparent);
+  animation: inspect-fade 0.14s ease-out both;
+}
+
+@keyframes inspect-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.capture-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482984;
+  pointer-events: none;
+  touch-action: none;
+}
+
+.capture-box {
+  position: fixed;
+  z-index: 2147482985;
+  pointer-events: none;
+  touch-action: none;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+}
+
+.target-box {
+  position: absolute;
+  z-index: 2147482982;
+  pointer-events: none;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1.5px var(--note);
+  background: color-mix(in srgb, var(--note) 14%, transparent);
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+}
+
+.pins-layer .target-box {
+  transform: none;
+}
+
+.target-box[data-kind="element"] {
+  border-radius: 11px;
+}
+
+.target-box[data-mode="ask"] {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.target-box[data-kind="text"] {
+  border-radius: 2px;
+  box-shadow: none;
+  border-bottom: 2px solid var(--note);
+  background: color-mix(in srgb, var(--note) 22%, transparent);
+}
+
+.target-box[data-kind="text"][data-mode="ask"] {
+  box-shadow: none;
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* Numbered draggable pins (document-anchored for locked 120fps scroll) */
+.pins-layer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 2147482970;
+  pointer-events: none;
+  transform: translate3d(
+    var(--pair-scroll-x, 0px),
+    var(--pair-scroll-y, 0px),
+    0
+  );
+}
+
+.pins-fixed-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 2147482971;
+  pointer-events: none;
+}
+
+.pin {
+  position: absolute;
+  pointer-events: auto;
+  translate: -50% -50%;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 11px 11px 11px 3px;
+  display: grid;
+  place-items: center;
+  font: 650 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  background: var(--note);
+  color: #1e1e2e;
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 3px 8px rgba(0, 0, 0, 0.25);
+  cursor: grab;
+  touch-action: none;
+  transition: scale 0.15s var(--ease);
+}
+
+.ov-root[data-theme="light"] .pin {
+  color: #ffffff;
+}
+
+.pin.ask {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.pin.done {
+  background: var(--fg-3);
+  color: var(--card);
+}
+
+.ov-root .pin.draft {
+  background: var(--card);
+  color: var(--fg);
+  outline: 1.5px dashed var(--fg-2);
+  outline-offset: -1.5px;
+}
+
+.pin:hover,
+.pin.active {
+  scale: 1.15;
+}
+
+.pin.dragging {
+  cursor: grabbing;
+  scale: 1.15;
+  transition: none;
+}
+
+/* Expandable drawing stage */
+.stage-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483040;
+  pointer-events: auto;
+  background: var(--scrim);
+  display: grid;
+  place-items: center;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.stage-wrap {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 24px);
+}
+
+.stage-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--red) 18%, var(--ink));
+  border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  font: 500 12px/1.35 var(--sans);
+  text-align: center;
+}
+
+.stage-frame {
+  position: relative;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 120px);
+  border-radius: 10px;
+  background: var(--page) radial-gradient(var(--line-2) 1px, transparent 1px)
+    8px 8px / 16px 16px;
+  box-shadow:
+    0 0 0 1.5px var(--accent),
+    var(--shadow-pop);
+  touch-action: none;
+}
+
+.stage-bg {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  border-radius: inherit;
+}
+
+.stage-svg {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  border-radius: inherit;
+  user-select: none;
+}
+
+.stage-svg.move {
+  cursor: default;
+}
+
+.stage-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  max-width: calc(100vw - 16px);
+  gap: 2px;
+  padding: 4px 6px;
+  border-radius: 18px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.stage-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.stage-row,
+.stage-swatches,
+.stage-commit {
+  display: contents;
+}
+
+.tool-btn {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-2);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.tool-btn:hover {
+  background: var(--wash);
+  color: var(--fg);
+}
+
+.tool-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+
+.tool-btn[disabled] {
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.swatch i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: block;
+}
+
+.swatch[aria-pressed="true"] {
+  background: none;
+}
+
+.swatch[aria-pressed="true"] i {
+  box-shadow:
+    0 0 0 2px var(--ink),
+    0 0 0 3.5px #ffffff;
+}
+
+.stage-bar .pill[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent);
+}
+
+.stage-bar .sep,
+.stage-bar .stage-sep,
+.stage-bar .stage-div {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin: 0 5px;
+}
+
+.stage-handle {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+
+.stage-handle[data-h="e"] {
+  top: 14px;
+  bottom: 14px;
+  right: -6px;
+  width: 12px;
+  cursor: ew-resize;
+}
+
+.stage-handle[data-h="s"] {
+  left: 14px;
+  right: 14px;
+  bottom: -6px;
+  height: 12px;
+  cursor: ns-resize;
+}
+
+.stage-handle[data-h="nw"],
+.stage-handle[data-h="ne"],
+.stage-handle[data-h="sw"],
+.stage-handle[data-h="se"] {
+  width: 18px;
+  height: 18px;
+  border: 0 solid var(--accent);
+}
+
+.stage-handle[data-h="nw"] {
+  left: -7px;
+  top: -7px;
+  border-width: 2.5px 0 0 2.5px;
+  border-radius: 13px 0 0 0;
+  cursor: nwse-resize;
+}
+
+.stage-handle[data-h="ne"] {
+  right: -7px;
+  top: -7px;
+  border-width: 2.5px 2.5px 0 0;
+  border-radius: 0 13px 0 0;
+  cursor: nesw-resize;
+}
+
+.stage-handle[data-h="sw"] {
+  left: -7px;
+  bottom: -7px;
+  border-width: 0 0 2.5px 2.5px;
+  border-radius: 0 0 0 13px;
+  cursor: nesw-resize;
+}
+
+.stage-handle[data-h="se"] {
+  right: -7px;
+  bottom: -7px;
+  border-width: 0 2.5px 2.5px 0;
+  border-radius: 0 0 13px 0;
+  cursor: nwse-resize;
+}
+
+.stage-text-input {
+  position: absolute;
+  box-sizing: border-box;
+  min-width: 96px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1.5px solid var(--accent);
+  background: var(--raise);
+  color: var(--fg);
+  font: 500 12.5px/24px var(--sans);
+  outline: 0;
+}
+
+/* Lightbox */
+.lightbox-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483050;
+  pointer-events: auto;
+  background: var(--scrim);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.lightbox-box {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.lightbox-box img {
+  max-width: 100%;
+  max-height: calc(100vh - 150px);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Split-screen desktop (<= 840px): drop the 3-mode toolbar cleanly into stacked
+ * rows before it can overflow horizontally while keeping compact desktop sizing. */
+@media (max-width: 840px) {
+  .stage-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 16px;
+  }
+
+  .stage-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .stage-row.stage-actions {
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-swatches {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    flex: none;
+  }
+
+  .stage-commit {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex: none;
+  }
+
+  .stage-bar .sep,
+  .stage-bar .stage-sep,
+  .stage-bar .stage-div {
+    display: none;
+  }
+}
+
+/* Mobile & coarse-pointer stage: clean 2-row toolbar, 44px touch targets, and
+ * 16px text input font-size to prevent iOS Safari auto-zoom on focus. */
+@media (max-width: 720px), (pointer: coarse) {
+  .stage-frame {
+    max-height: calc(100vh - 190px);
+    max-height: calc(100dvh - 190px);
+  }
+
+  .stage-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 16px;
+  }
+
+  .stage-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+
+  .stage-row.stage-actions {
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .stage-swatches {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 2px;
+    flex: none;
+  }
+
+  .stage-commit {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 4px;
+    flex: none;
+  }
+
+  .stage-bar .sep,
+  .stage-bar .stage-sep,
+  .stage-bar .stage-div {
+    display: none;
+  }
+
+  .stage-bar .tool-btn {
+    flex: 0 1 44px;
+    min-width: 36px;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+
+  .stage-swatches .tool-btn {
+    flex: none;
+    width: 40px;
+    min-width: 36px;
+    height: 44px;
+  }
+
+  .stage-commit .tool-btn {
+    flex: none;
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .stage-bar .pill {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    --py: 10px;
+    --px: 14px;
+  }
+
+  .stage-text-input {
+    font-size: 16px;
+    line-height: 22px;
+  }
+}
+
+/* Narrow phone screens (<= 600px, including 375px–390px): size the 8-button
+ * tool row cleanly within calc(100vw - 16px) so no button clips off-screen
+ * and mode/tool/action rows stay balanced and centered. */
+@media (max-width: 600px) {
+  .stage-bar {
+    width: auto;
+    max-width: calc(100vw - 16px);
+    padding: 6px;
+    gap: 5px;
+  }
+
+  .stage-row {
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .stage-row.stage-actions {
+    gap: 6px;
+  }
+
+  .stage-bar .tool-btn {
+    flex: 0 1 38px;
+    min-width: 0;
+    width: 38px;
+    height: 40px;
+    border-radius: 11px;
+  }
+
+  .stage-swatches .tool-btn {
+    flex: none;
+    width: 36px;
+    min-width: 0;
+    height: 40px;
+  }
+
+  .stage-commit .tool-btn {
+    flex: none;
+    width: 40px;
+    min-width: 0;
+    height: 40px;
+  }
+
+  .stage-bar .pill {
+    min-width: 40px;
+    min-height: 40px;
+    --py: 8px;
+    --px: 12px;
+  }
+}
+
+@media (max-width: 380px) {
+  .stage-bar {
+    width: calc(100vw - 16px);
+    max-width: calc(100vw - 16px);
+    padding: 5px;
+    gap: 4px;
+  }
+
+  .stage-row {
+    width: 100%;
+    max-width: 100%;
+    gap: 2px;
+  }
+
+  .stage-tools .tool-btn {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 28px;
+    max-width: 36px;
+    height: 36px;
+  }
+
+  .stage-swatches .tool-btn {
+    width: 30px;
+    height: 36px;
+  }
+
+  .stage-commit .tool-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .stage-commit .pill {
+    min-width: 36px;
+    min-height: 36px;
+    --py: 6px;
+    --px: 10px;
+    font-size: 12px;
+  }
+}
