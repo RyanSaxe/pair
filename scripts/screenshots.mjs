@@ -1,8 +1,8 @@
 /**
- * Captures 4 light and dark retina PNG pairs (8 total) of pair 1.0 sessions
- * and standalone pair-mcp artifacts (desktop-left + phone-right composite)
- * into assets/ and docs/assets/ using an isolated temporary hub and Chrome for
- * Testing.
+ * Captures 4 light and dark retina PNG pairs (8 total) of pair 1.0 sessions,
+ * standalone pair-mcp artifacts (desktop-left + phone-right composite), Work
+ * proposals, and the Split Command Workbench into assets/ and docs/assets/
+ * using an isolated temporary hub and Chrome for Testing.
  */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -24,60 +24,102 @@ if (
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 
-const SELECTION_LAYOUT_CODE = [
-  "export function computeDockSelectionPillPlacement(",
-  "  dock: DockGeometry,",
-  "  viewport: ViewportSize,",
-  "): PillPlacement {",
-  "  const gap = 10;",
-  '  if (dock.side === "bottom" && !dock.folded) {',
-  '    return { bottom: viewport.height - dock.top + gap, align: "center" };',
-  "  }",
-  '  if (dock.side === "top" && !dock.folded) {',
-  '    return { top: dock.bottom + gap, align: "center" };',
-  "  }",
-  '  return { bottom: 20, align: "center" };',
+function tick() {
+  return new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+const WEBHOOK_BEFORE = [
+  "export async function applyWebhook(event: InvoicePaid) {",
+  '  const key = { provider: "stripe", eventId: event.id };',
+  "  const seen = await db.webhookEvent.findUnique({",
+  "    where: { provider_eventId: key },",
+  "  });",
+  "  if (seen) return;",
+  "  await db.$transaction(async (tx) => {",
+  "    await tx.ledgerEntry.create({",
+  "      data: { invoiceId: event.invoiceId, cents: event.cents },",
+  "    });",
+  "  });",
+  "  await db.webhookEvent.create({ data: key });",
   "}",
 ].join("\n");
 
-const PAIR_OVERLAY_TSX = `
-import { Callout, CodeView, Decision, Page, Section } from "@/ui";
+const WEBHOOK_AFTER = [
+  "export async function applyWebhook(event: InvoicePaid) {",
+  '  const key = { provider: "stripe", eventId: event.id };',
+  "  await db.$transaction(async (tx) => {",
+  "    const claim = await tx.webhookEvent.createMany({",
+  "      data: [key],",
+  "      skipDuplicates: true,",
+  "    });",
+  "    if (claim.count === 0) return;",
+  "    await tx.ledgerEntry.create({",
+  "      data: { invoiceId: event.invoiceId, cents: event.cents },",
+  "    });",
+  "  });",
+  "}",
+].join("\n");
 
-const SELECTION_LAYOUT_CODE = ${JSON.stringify(SELECTION_LAYOUT_CODE)};
+const WEBHOOK_FIX_TSX = `
+import { Callout, Checklist, CodeView, Decision, Page, Section } from "@/ui";
 
-export default function OverlayDockPage() {
+const BEFORE = ${JSON.stringify(WEBHOOK_BEFORE)};
+const AFTER = ${JSON.stringify(WEBHOOK_AFTER)};
+
+export default function WebhookIdempotencyPage() {
   return (
     <Page
-      title="Dock & popovers"
-      subtitle="Keep the floating review bar clear of page content across desktop and phone viewports."
+      title="One event, one ledger entry"
+      subtitle="Concurrent deliveries currently pass the same existence check."
     >
-      <Callout tone="info" title="Shadow DOM isolation">
-        The review overlay mounts inside one Shadow Root so host page styles
-        never leak into popovers, threads, or the floating dock.
+      <Callout tone="warn">
+        Two deliveries can both pass "seen?" before either records the event.
       </Callout>
-      <Section title="Selection pill placement">
+      <p>
+        Claiming the unique event row inside the same transaction ensures the
+        ledger write and event claim commit together, while a failed write rolls
+        back cleanly so retries succeed.
+      </p>
+      <Section title="Claim the event before writing">
         <CodeView
+          before={BEFORE}
+          after={AFTER}
           language="typescript"
-          file="packages/overlay/src/selectionLayout.ts"
-          code={SELECTION_LAYOUT_CODE}
+          file="src/billing/applyWebhook.ts"
+          mode="unified"
         />
       </Section>
-      <Section title="Mobile selection actions">
+      <Section title="Arbitration">
         <Decision
-          id="mobile-sel-action"
-          label="Where should Note and Ask appear on phones?"
+          id="webhook-claim"
+          label="Use the database constraint to arbitrate duplicates?"
           options={[
             {
-              value: "dock-pill",
-              label: "Floating pill beside the dock",
+              value: "atomic",
+              label: "Atomic claim + ledger transaction",
               description:
-                "Leaves the dock stable and opens a compact Note | Ask pill above bottom docks.",
+                "Enforce uniqueness in PostgreSQL inside the ledger transaction.",
             },
             {
-              value: "inline-callout",
-              label: "Inline beside the highlighted line",
+              value: "exists",
+              label: "Keep the existence check",
               description:
-                "Tracks the text range directly when system copy menus are hidden.",
+                "Rely on application-level lookups before recording the event.",
+            },
+          ]}
+        />
+      </Section>
+      <Section title="Verification">
+        <Checklist
+          id="webhook-verification"
+          items={[
+            {
+              id: "concurrent",
+              label: "Two concurrent deliveries create one entry",
+            },
+            {
+              id: "retryable",
+              label: "A failed ledger write leaves the event retryable",
             },
           ]}
         />
@@ -87,66 +129,106 @@ export default function OverlayDockPage() {
 }
 `;
 
-const MCP_ARTIFACT_TSX = String.raw`
-import {
-  Callout,
-  Checklist,
-  Decision,
-  Metric,
-  MetricGrid,
-  Page,
-  Section,
-} from "@/ui";
+const FAILURE_CASES_HTML = [
+  "<h1>Webhook failure cases</h1>",
+  "<p>Expected outcomes for duplicate deliveries, transaction failures, and replays after event retention expires.</p>",
+  '<table style="width:100%;border-collapse:collapse;margin-top:16px">',
+  '<thead><tr><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Case</th><th style="text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25)">Expected behavior</th></tr></thead>',
+  "<tbody>",
+  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Concurrent delivery</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">One ledger entry and one claimed webhook event.</td></tr>',
+  '<tr><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Transaction failure</td><td style="padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.16)">Claim rolls back with the ledger write so retry succeeds.</td></tr>',
+  '<tr><td style="padding:8px 10px">Replay after retention</td><td style="padding:8px 10px">Operational replay policy required before pruning event IDs.</td></tr>',
+  "</tbody></table>",
+].join("");
 
-export default function OverlayTokenAuditArtifact() {
+const CACHE_DIAGRAM = [
+  "flowchart LR",
+  '  A["Product API"] --> B{"Redis hit?"}',
+  '  B -->|Hit| E["Response"]',
+  '  B -->|Miss or error| C["Postgres"]',
+  '  C --> D["Cache description"]',
+  "  D --> E",
+].join("\n");
+
+const DESCRIPTION_CACHE_TSX = `
+import { Decision, Diagram, Metric, MetricGrid, Page, Section } from "@/ui";
+
+const SOURCE = ${JSON.stringify(CACHE_DIAGRAM)};
+
+export default function DescriptionCacheArtifact() {
   return (
     <Page
-      title="Overlay token audit"
-      subtitle="Standalone interactive artifact published with pair-mcp and zero session chrome."
+      title="Cache product descriptions for 60 seconds"
+      subtitle="Price and stock stay live. Redis failure falls through to Postgres."
     >
-      <MetricGrid columns={3}>
-        <Metric label="Overlay Bundle" value="41 KB" delta="Single Shadow Root" tone="ok" />
-        <Metric label="Theme Tokens" value="18 vars" delta="Latte & Mocha" tone="ok" />
-        <Metric label="Browser Checks" value="4 / 4" delta="Chrome + iOS WebKit" />
+      <style>{\`
+        .pk-grid {
+          display: grid !important;
+          grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+          gap: 10px !important;
+        }
+        .pk-figure {
+          margin: 14px 0 !important;
+        }
+        .pk-figure-stage svg {
+          width: 100%;
+          max-height: 240px;
+          height: auto;
+          margin: 0 auto;
+        }
+        @media (max-width: 520px) {
+          .pk-page {
+            padding: 20px 16px 88px !important;
+          }
+          .pk-title {
+            font-size: 20px !important;
+            line-height: 1.24 !important;
+          }
+          .pk-sub {
+            font-size: 13px !important;
+          }
+          .pk-metric {
+            padding: 9px 10px !important;
+          }
+          .pk-metric-label {
+            font-size: 11px !important;
+          }
+          .pk-metric-val {
+            font-size: 16px !important;
+          }
+          .pk-figure-stage svg {
+            max-height: 180px;
+          }
+        }
+      \`}</style>
+
+      <Diagram
+        source={SOURCE}
+        caption="Cache-aside reads; Postgres remains authoritative."
+      />
+
+      <MetricGrid>
+        <Metric label="TTL" value="60 s" />
+        <Metric label="Redis timeout" value="25 ms" />
+        <Metric label="Max entry" value="64 KiB" />
       </MetricGrid>
-      <Callout tone="info" title="Same overlay, zero session shell">
-        Any MCP client can publish standalone HTML or TSX artifacts and get
-        highlight notes, live threads, and calm status updates with no sidebar.
-      </Callout>
-      <Section title="Outer hairline contrast">
+
+      <Section title="Freshness policy">
         <Decision
-          id="hairline-contrast"
-          label="Choose outer ring brightness on dark surfaces"
+          id="description-cache-policy"
+          label="How should descriptions expire?"
           options={[
             {
-              value: "stepped",
-              label: "Stepped dock, popover, and selection rings",
+              value: "ttl",
+              label: "Use a 60-second TTL",
               description:
-                "Keeps the resting dock subtle while lifting active popovers and selection pills.",
+                "Accept up to one minute of stale description text.",
             },
             {
-              value: "uniform",
-              label: "Uniform hairline on all floating surfaces",
+              value: "invalidate",
+              label: "Invalidate after each edit",
               description:
-                "Applies the same border alpha across the dock and active cards.",
-            },
-          ]}
-        />
-      </Section>
-      <Section title="Pre-release checks">
-        <Checklist
-          id="release-checks"
-          label="Confirm before tagging v1"
-          items={[
-            {
-              id: "shadow-css",
-              label: "Verify overlay styles stay isolated inside the Shadow Root",
-              detail: "Host Tailwind or reset sheets must not shift popover metrics.",
-            },
-            {
-              id: "phone-safe",
-              label: "Verify 375px iPhone WebKit safe-area clearance",
-              detail: "Bottom dock and selection pill clear the home indicator.",
+                "Add reliable invalidation delivery before enabling.",
             },
           ]}
         />
@@ -188,109 +270,95 @@ async function seedDemoData(baseUrl, server) {
     expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
   };
 
+  // 1. Webhook delivery session (payments namespace)
   await postJson(`${baseUrl}/api/pair/sessions`, {
-    id: "overlay-architecture",
-    title: "Overlay architecture",
+    id: "webhook-delivery",
+    title: "Webhook delivery",
     phase: "iterate",
-    namespace: "pair",
+    namespace: "payments",
     lease,
     agreed: {
       task: {
-        title: "Keep the review overlay decoupled from the pair session shell",
+        title: "Guarantee one ledger entry per Stripe webhook event",
         summary:
-          "Share one Shadow DOM overlay across full pair sessions and standalone pair-mcp artifacts.",
+          "Claim the event inside the ledger transaction and verify concurrent delivery safety.",
       },
       items: [
         {
-          id: "shadow-root",
-          title: "Mount all overlay UI inside one Shadow Root",
+          id: "atomic-claim",
+          title: "Claim event IDs inside the ledger transaction",
           detail:
-            "Prevents host page styles from breaking popovers, threads, or the floating dock.",
+            "Uses PostgreSQL unique (provider, eventId) with skipDuplicates so retries cannot double-post.",
           badge: "New",
         },
         {
-          id: "zero-back-imports",
-          title: "Keep core packages free of @ryansaxe/pair imports",
+          id: "retryable-failure",
+          title: "Keep failed ledger writes retryable",
           detail:
-            "Standalone pair-mcp runs on protocol, wake, overlay, ui, and server alone.",
+            "Rolling back the transaction removes the claim so the next delivery can succeed.",
         },
       ],
     },
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/overlay-architecture/rounds`, {
+  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/rounds`, {
     phase: "iterate",
     label: "Iterate",
     pages: [
       {
-        id: "dock-popovers",
-        title: "Dock & popovers",
+        id: "idempotency-fix",
+        title: "Idempotency fix",
         kind: "tsx",
         status: "published",
         updated: true,
-        content: PAIR_OVERLAY_TSX,
+        content: WEBHOOK_FIX_TSX,
       },
       {
-        id: "wake-protocol",
-        title: "Wake protocol",
+        id: "failure-cases",
+        title: "Failure cases",
         kind: "html",
         status: "published",
-        content:
-          "<p>Delivers browser feedback and thread replies back to the active agent over Unix sockets, Windows named pipes, or a custom wake provider.</p>",
+        content: FAILURE_CASES_HTML,
       },
     ],
   });
 
-  await postJson(
-    `${baseUrl}/api/pair/sessions/overlay-architecture/proposals`,
-    {
-      id: "prop-mcp-artifact",
-      title: "Ship standalone pair-mcp artifact tool",
-      delivers:
-        "Let any MCP-compatible agent publish interactive TSX or HTML artifacts without starting a full pair session.",
-      steps: [
-        "Expose publish_artifact, read_feedback, and set_status over stdio MCP",
-        "Auto-lease artifacts so browser feedback wakes the publishing agent",
-        "Render artifacts with zero sidebar chrome on desktop and phones",
-      ],
-      recommend: "sub-session",
-      planItFirst: true,
-    },
-  );
-
-  await postJson(
-    `${baseUrl}/api/pair/sessions/overlay-architecture/proposals`,
-    {
-      id: "prop-windows-wake",
-      title: "Verify cross-OS wake transport on Windows and macOS",
-      delivers:
-        "Ensure named pipes on Windows and short socket paths on macOS pass CI on every commit.",
-      steps: [
-        "Fallback to /tmp when macOS sun_path exceeds 96 bytes",
-        "Use Windows named pipes for local wake socket tests",
-      ],
-      recommend: "new-agent",
-      planItFirst: false,
-    },
-  );
-
-  const seededThread = server.store.createThread("overlay-architecture", {
-    revision: 1,
-    anchor: { type: "page" },
-    author: "reviewer",
-    text: "Should the overlay remember its dock edge separately on phones?",
-  });
-  server.store.addThreadMessage("overlay-architecture", seededThread.id, {
-    author: "agent",
-    text: "Yes, phones default to bottom-center so the dock clears the side edges cleanly.",
+  // 2. Matching Work continuation proposals
+  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/proposals`, {
+    id: "prop-concurrent-regression",
+    title: "Prove duplicate deliveries are safe",
+    delivers:
+      "A regression suite proving retries cannot create a second ledger entry.",
+    steps: [
+      "Send the same event concurrently through two database connections.",
+      "Assert one ledger entry and one event claim.",
+      "Fail the ledger write; retry and assert one successful entry.",
+    ],
+    recommend: "new-agent",
+    planItFirst: false,
   });
 
+  await postJson(`${baseUrl}/api/pair/sessions/webhook-delivery/proposals`, {
+    id: "prop-event-retention",
+    title: "Bound webhook event retention",
+    delivers:
+      "A cleanup policy that bounds storage without shortening the retry window.",
+    steps: [
+      "Confirm the provider retry window and manual replay policy.",
+      "Delete expired claims in bounded batches.",
+      "Document how operators replay events older than retention.",
+    ],
+    recommend: "sub-session",
+    planItFirst: true,
+  });
+
+  // 3. Standalone architecture artifact (catalog namespace)
   const created = await postJson(`${baseUrl}/api/artifacts`, {
-    title: "Overlay token audit",
+    title: "Description cache policy",
     kind: "tsx",
-    content: MCP_ARTIFACT_TSX,
-    namespace: "mcp",
-    summary: "Standalone pair-mcp token audit",
+    content: DESCRIPTION_CACHE_TSX,
+    namespace: "catalog",
+    summary: "Cache product descriptions for 60 seconds with Redis fallback",
     lease,
   });
   const artifactId = created.artifact?.id ?? created.id;
@@ -298,23 +366,116 @@ async function seedDemoData(baseUrl, server) {
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "main",
-      label: "Overlay audit",
+      runId: "fallback",
+      label: "Fallback check",
       state: "running",
-      text: "Checking ring contrast across Latte and Mocha",
+      text: "Checking reads while Redis is unavailable.",
     },
   );
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "verifier",
-      label: "WebKit check",
+      runId: "expiry",
+      label: "Expiry check",
       state: "done",
-      text: "Verified 375px iPhone safe-area clearance",
+      text: "Verified the entry expires after 60 seconds.",
     },
   );
 
-  return { sessionId: "overlay-architecture", artifactId };
+  // 4. Seed real payments threads for the Split Command Workbench (in:payments webhook)
+  const concurrentThread = server.store.createThread("webhook-delivery", {
+    revision: 1,
+    title: "Concurrent webhook deliveries",
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Idempotency fix",
+      href: "/s/webhook-delivery/p/idempotency-fix",
+    },
+    author: "reviewer",
+    text: "Exercise two connections, not two calls sharing one transaction.",
+  });
+  server.store.addThreadMessage("webhook-delivery", concurrentThread.id, {
+    author: "agent",
+    text: "Added the proposal under Work.",
+  });
+  await tick();
+
+  const rollbackThread = server.store.createThread("webhook-delivery", {
+    revision: 1,
+    title: "Webhook rollback safety",
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Idempotency fix",
+      href: "/s/webhook-delivery/p/idempotency-fix",
+    },
+    author: "reviewer",
+    text: "If the ledger write fails, can the retry still claim this event?",
+  });
+  server.store.addThreadMessage("webhook-delivery", rollbackThread.id, {
+    author: "agent",
+    text: "Yes. The claim rolls back with the ledger write; the retry can insert it again.",
+  });
+  await tick();
+
+  server.store.createThread("webhook-delivery", {
+    revision: 1,
+    title: "Webhook payload logging",
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Webhook failure cases",
+      href: "/s/webhook-delivery/p/failure-cases",
+    },
+    author: "agent",
+    text: "Do we need payloads for incident debugging, or only event IDs and outcomes?",
+    options: [
+      { id: "meta", label: "Metadata only" },
+      { id: "enc24h", label: "Encrypted payloads for 24 hours" },
+    ],
+    lease,
+  });
+  await tick();
+
+  const retentionThread = server.store.createThread("webhook-delivery", {
+    revision: 1,
+    title: "Webhook ID retention",
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Webhook failure cases",
+      href: "/s/webhook-delivery/p/failure-cases",
+    },
+    author: "agent",
+    text: "The provider may retry for 72 hours. How long should we retain processed event IDs?\n\nUntil answered, cleanup stays disabled so no retried webhook can slip past the unique claim table.",
+    options: [
+      { id: "7d", label: "Keep IDs for 7 days" },
+      { id: "30d", label: "Keep IDs for 30 days" },
+      { id: "forever", label: "Keep IDs indefinitely" },
+    ],
+    lease,
+  });
+
+  server.indexDb.rebuild();
+
+  return {
+    sessionId: "webhook-delivery",
+    artifactId,
+    retentionThreadId: retentionThread.id,
+  };
+}
+
+async function waitForDiagramSvg(page) {
+  await page.waitForFunction(
+    () => {
+      const svg = document.querySelector('[data-diagram="mermaid"] svg');
+      if (!svg) return false;
+      const rect = svg.getBoundingClientRect();
+      return rect.width > 80 && rect.height > 80;
+    },
+    { timeout: 15_000 },
+  );
 }
 
 async function captureMcpComposite(browser, ctxConfig, theme) {
@@ -322,7 +483,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   let desktopPng;
   let mobilePng;
 
-  // Capture standalone pair-mcp desktop viewport (zero sidebar + selected Decision + open status drawer)
+  // Capture standalone pair-mcp desktop viewport (Pele diagram + 3 limits + selected Decision + open status drawer)
   const desktopCtx = await browser.newContext({
     viewport: { width: 1280, height: 934 },
     deviceScaleFactor: 2,
@@ -332,30 +493,39 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   try {
     const page = await desktopCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+    await waitForDiagramSvg(page);
+    await page.waitForSelector('input[type="radio"][value="ttl"]', {
       timeout: 10_000,
     });
-    await page.evaluate(() => {
-      const opt = document.querySelector(
-        'input[type="radio"][value="stepped"]',
-      );
-      if (opt instanceof HTMLElement) opt.click();
-    });
-    await page.waitForTimeout(200);
+    await page.click('input[type="radio"][value="ttl"]');
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('input[type="radio"][value="ttl"]');
+        return el instanceof HTMLInputElement && el.checked;
+      },
+      { timeout: 5_000 },
+    );
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector(".status-pill button");
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        return Boolean(sr?.querySelector(".status-drawer"));
+      },
+      { timeout: 5_000 },
+    );
+    await page.waitForTimeout(150);
     desktopPng = await page.screenshot();
   } finally {
     await desktopCtx.close();
   }
 
-  // Capture standalone pair-mcp phone viewport (zero sidebar + compact status pill + bottom dock)
+  // Capture standalone pair-mcp phone viewport at 390x844 (same artifact + compact status pill + bottom dock)
   const mobileCtx = await browser.newContext({
-    viewport: { width: 375, height: 760 },
+    viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     isMobile: true,
     hasTouch: true,
@@ -365,22 +535,26 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   try {
     const page = await mobileCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+    await waitForDiagramSvg(page);
+    await page.waitForSelector('input[type="radio"][value="ttl"]', {
       timeout: 10_000,
     });
-    await page.evaluate(() => {
-      const opt = document.querySelector(
-        'input[type="radio"][value="stepped"]',
-      );
-      if (opt instanceof HTMLElement) opt.click();
-    });
-    await page.waitForTimeout(300);
+    await page.click('input[type="radio"][value="ttl"]');
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('input[type="radio"][value="ttl"]');
+        return el instanceof HTMLInputElement && el.checked;
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.waitForTimeout(150);
     mobilePng = await page.screenshot();
   } finally {
     await mobileCtx.close();
   }
 
-  // Composite desktop (left, ~75%) and phone (right, ~25%) at matched height on a Catppuccin backdrop
   const isDark = theme === "dark";
   const palette = isDark
     ? {
@@ -517,46 +691,65 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
   try {
     const page = await ctx.newPage();
 
-    // 1. pair 1.0 session screenshot (Quiet Left Rail + Shiki-highlighted CodeView + single-line Note popover)
-    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/dock-popovers`, {
+    // 1. pair 1.0 session screenshot (Webhook delivery + unified CodeView diff + Note popover)
+    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/idempotency-fix`, {
       waitUntil: "load",
     });
     await page.waitForFunction(
       () =>
-        document.querySelectorAll('.pk-code span[style*="color"]').length > 8,
+        document.querySelectorAll('.pk-code span[style*="color"]').length > 12,
       { timeout: 10_000 },
     );
-    await page.waitForTimeout(250);
     await page.evaluate(() => {
-      const p = document.querySelector(".pair-doc p");
-      if (!p) return;
-      const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
-      const node = walker.nextNode();
-      if (!node || !node.textContent) return;
-      const range = document.createRange();
-      range.setStart(node, 0);
-      range.setEnd(node, Math.min(28, node.textContent.length));
-      const sel = window.getSelection();
-      sel?.removeAllRanges();
-      sel?.addRange(range);
-      document.dispatchEvent(new Event("selectionchange"));
+      const phrase = "ledger write and event claim commit together";
+      const walker = document.createTreeWalker(
+        document.querySelector(".pair-doc") ?? document.body,
+        NodeFilter.SHOW_TEXT,
+      );
+      let node;
+      while ((node = walker.nextNode())) {
+        const text = node.textContent ?? "";
+        const idx = text.indexOf(phrase);
+        if (idx >= 0) {
+          const range = document.createRange();
+          range.setStart(node, idx);
+          range.setEnd(node, idx + phrase.length);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(range);
+          document.dispatchEvent(new Event("selectionchange"));
+          return;
+        }
+      }
     });
-    await page.waitForTimeout(200);
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        return Boolean(sr?.querySelector(".seltool button"));
+      },
+      { timeout: 5_000 },
+    );
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector(".seltool button");
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(200);
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        return Boolean(sr?.querySelector(".popover textarea"));
+      },
+      { timeout: 5_000 },
+    );
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const ta = sr?.querySelector(".popover textarea");
       if (ta instanceof HTMLTextAreaElement) {
-        ta.value = "Keep the pill above bottom docks.";
+        ta.value = "Add a concurrent-delivery regression test.";
         ta.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(150);
     const pairPng = await page.screenshot();
     const pairPath = path.join(ROOT_DIR, `assets/pair-${theme}.png`);
     if (await writeIfChanged(pairPath, pairPng)) rewritten.push(pairPath);
@@ -566,34 +759,88 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     await page.goto(`${baseUrl}/s/${ids.sessionId}/work`, {
       waitUntil: "load",
     });
-    await page.waitForTimeout(400);
+    await page.waitForFunction(
+      () =>
+        document.body.textContent?.includes(
+          "Prove duplicate deliveries are safe",
+        ) &&
+        document.body.textContent?.includes("Bound webhook event retention"),
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(150);
     const workPng = await page.screenshot();
     const workPath = path.join(ROOT_DIR, `assets/work-${theme}.png`);
     if (await writeIfChanged(workPath, workPng)) rewritten.push(workPath);
 
-    // 3. Command Sheet (Cmd+K) search screenshot
+    // 3. Linear-grade Split Command Workbench screenshot (in:payments webhook)
     await page.setViewportSize({ width: 1440, height: 860 });
-    await page.goto(`${baseUrl}/s/${ids.sessionId}/agreed`, {
+    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/idempotency-fix`, {
       waitUntil: "load",
     });
-    await page.waitForTimeout(400);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('.pk-code span[style*="color"]').length > 12,
+      { timeout: 10_000 },
+    );
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector('[data-act="review"]');
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(250);
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        return Boolean(sr?.querySelector('.cw-q input[role="combobox"]'));
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    const searchInput = page.locator(
+      '#__pair_overlay_host__ .cw-q input[role="combobox"]',
+    );
+    await searchInput.click();
+    await searchInput.fill("in:payments webhook");
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        const rows = sr?.querySelectorAll(".cw-row") ?? [];
+        return (
+          rows.length >= 4 &&
+          Array.from(rows).some((r) =>
+            r.textContent?.includes("Webhook ID retention"),
+          )
+        );
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-      const input = sr?.querySelector(
-        ".sh-search input, .sheet input[type='search'], .sheet input",
+      const rows = Array.from(sr?.querySelectorAll(".cw-row") ?? []);
+      const target = rows.find((r) =>
+        r.textContent?.includes("Webhook ID retention"),
       );
-      if (input instanceof HTMLInputElement) {
-        input.value = "overlay";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
-      }
+      if (target instanceof HTMLElement) target.click();
     });
-    await page.waitForTimeout(400);
+    await page.waitForFunction(
+      () => {
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        const pane = sr?.querySelector(".cw-pane");
+        const composer = sr?.querySelector(".cw-reply textarea");
+        return Boolean(
+          pane?.textContent?.includes("Keep IDs for 7 days") && composer,
+        );
+      },
+      undefined,
+      { timeout: 5_000 },
+    );
+    const replyComposer = page.locator(
+      "#__pair_overlay_host__ .cw-reply textarea",
+    );
+    await replyComposer.click();
+    await replyComposer.fill("Does this cover manual replays too?");
+    await replyComposer.blur();
+    await page.waitForTimeout(200);
     const searchPng = await page.screenshot();
     const searchPath = path.join(ROOT_DIR, `docs/assets/search-${theme}.png`);
     if (await writeIfChanged(searchPath, searchPng)) rewritten.push(searchPath);
@@ -603,47 +850,50 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
   return rewritten;
 }
 
-const workDir = await mkdtemp(path.join(tmpdir(), "pair-v1-screenshots-"));
-const stateDir = path.join(workDir, "state");
-const configDir = path.join(workDir, "config");
-const sessions = new PairSessionStore({ stateDir });
-const plugin = createPairPlugin({ sessions, configDir });
-const server = createPairServer({
-  port: 0,
-  host: "127.0.0.1",
-  stateDir,
-  configDir,
-  heartbeatMs: 0,
-  env: { ...process.env, PAIR_WAKE: "off" },
-  plugins: [plugin],
-});
-plugin.attachServer(server);
-const bound = await server.listen();
+async function captureThemeSuite(browser, theme) {
+  const workDir = await mkdtemp(
+    path.join(tmpdir(), `pair-v1-screenshots-${theme}-`),
+  );
+  const stateDir = path.join(workDir, "state");
+  const configDir = path.join(workDir, "config");
+  const sessions = new PairSessionStore({ stateDir });
+  const plugin = createPairPlugin({ sessions, configDir });
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    heartbeatMs: 0,
+    env: { ...process.env, PAIR_WAKE: "off" },
+    plugins: [plugin],
+  });
+  plugin.attachServer(server);
+  const bound = await server.listen();
+  try {
+    const ids = await seedDemoData(bound.url, server);
+    return [
+      ...(await captureDesktopTheme(
+        browser,
+        { baseUrl: bound.url, ids },
+        theme,
+      )),
+      ...(await captureMcpComposite(
+        browser,
+        { baseUrl: bound.url, ids },
+        theme,
+      )),
+    ];
+  } finally {
+    await server.close();
+    await rm(workDir, { recursive: true, force: true });
+  }
+}
 
 const browser = await chromium.launch({ headless: true });
 try {
-  const ids = await seedDemoData(bound.url, server);
   const rewritten = [
-    ...(await captureDesktopTheme(
-      browser,
-      { baseUrl: bound.url, ids },
-      "light",
-    )),
-    ...(await captureDesktopTheme(
-      browser,
-      { baseUrl: bound.url, ids },
-      "dark",
-    )),
-    ...(await captureMcpComposite(
-      browser,
-      { baseUrl: bound.url, ids },
-      "light",
-    )),
-    ...(await captureMcpComposite(
-      browser,
-      { baseUrl: bound.url, ids },
-      "dark",
-    )),
+    ...(await captureThemeSuite(browser, "light")),
+    ...(await captureThemeSuite(browser, "dark")),
   ];
   console.log(
     rewritten.length === 0
@@ -652,6 +902,4 @@ try {
   );
 } finally {
   await browser.close();
-  await server.close();
-  await rm(workDir, { recursive: true, force: true });
 }

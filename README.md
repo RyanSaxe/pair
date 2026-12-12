@@ -14,19 +14,20 @@ the hub wakes your agent when you send feedback.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">
-  <img alt="A pair session in a browser with the left rail, highlighted text, a Note popover, TypeScript code, and the floating dock." src="assets/pair-light.png">
+  <img alt="A pair session reviewing a Stripe webhook idempotency diff with the left rail, highlighted prose, a Note popover, unified TypeScript diff, and the floating dock." src="assets/pair-light.png">
 </picture>
 
 ## Two ways to use pair
 
 - **`pair` sessions:** Work in rounds with a left rail, **Agreed**, **Work**
   proposals, and **Plan** snapshots before the agent edits your project.
-- **`pair-mcp`:** Publish standalone HTML or TSX artifacts with no sidebar, or
-  proxy a local web server with `attach_url` to review a live app.
+- **`pair-mcp`:** Publish standalone HTML or TSX artifacts with no sidebar, ask
+  blocking questions with `ask_user`, or proxy a local web server with
+  `attach_url`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-dark.png">
-  <img alt="A standalone pair-mcp artifact shown side by side on desktop and phone, with metric cards, a selected decision, a live status drawer, and the floating dock." src="assets/pair-mcp-light.png">
+  <img alt="A standalone pair-mcp caching architecture artifact shown side by side on desktop and phone, with a flowchart diagram, proposed limits, a selected decision, a live status drawer, and the floating dock." src="assets/pair-mcp-light.png">
 </picture>
 
 ## Get started
@@ -59,11 +60,12 @@ sub-session, or a new agent.
   <img alt="The Work page showing two proposals with Plan first toggles, Decline buttons, and Start actions." src="assets/work-light.png">
 </picture>
 
-Press <kbd>⌘K</kbd> to search across every session, artifact, note, and thread.
+Press <kbd>⌘K</kbd> to search, filter with `in:namespace`, and answer agent
+questions or threads directly in the Split Command Workbench.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/search-dark.png">
-  <img alt="The Command Sheet search modal showing matches across mcp and pair namespaces." src="docs/assets/search-light.png">
+  <img alt="The Split Command Workbench filtered to in:payments webhook, showing matching threads and pages on the left and an agent retention question with quick-pick options and reply composer on the right." src="docs/assets/search-light.png">
 </picture>
 
 <picture>
