@@ -26,6 +26,7 @@ import {
   formatPageThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,
+  resolveHtmlThemeAttrs,
 } from "./html.ts";
 import {
   HttpError,
@@ -849,12 +850,17 @@ async function serveArtifactRevision(options: {
   if (result.revision.kind === "tsx") {
     const meta = toTsxArtifactMeta(result.artifact, result.title);
     const dataRecord = toDataRecord(result.data);
+    const theme = ctx.getConfig().theme;
+    const userKitCss = formatPageThemeCss(theme);
+    const htmlThemeAttrs = resolveHtmlThemeAttrs(theme);
     const html =
       revisionNum === undefined
         ? await ctx.tsxCompiler.renderDocument(meta, result.content, {
             data: dataRecord,
             hasData: result.hasData,
             rawData: result.data,
+            userKitCss,
+            htmlThemeAttrs,
             overlayHtml: overlayScriptTag,
           })
         : await ctx.tsxCompiler.renderRevisionDocument(
@@ -865,6 +871,8 @@ async function serveArtifactRevision(options: {
               data: dataRecord,
               hasData: result.hasData,
               rawData: result.data,
+              userKitCss,
+              htmlThemeAttrs,
               overlayHtml: overlayScriptTag,
             },
           );

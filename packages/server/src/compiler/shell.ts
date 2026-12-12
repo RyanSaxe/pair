@@ -66,6 +66,7 @@ export function buildTsxShellHtml(options: {
   vendorEntries: ReadonlyArray<readonly [string, string]>;
   getAssetHash?: (relPath: string) => string | undefined;
   userKitCss?: string;
+  htmlThemeAttrs?: string;
   overlayHtml?: string;
 }): string {
   const importMapJson = safeJsonForScript(
@@ -81,10 +82,11 @@ export function buildTsxShellHtml(options: {
     options.userKitCss,
     "__pair_user_theme__",
   );
+  const themeAttrs = options.htmlThemeAttrs ? ` ${options.htmlThemeAttrs}` : "";
   const overlayBlock = options.overlayHtml ? `\n  ${options.overlayHtml}` : "";
 
   return `<!doctype html>
-<html lang="en">
+<html lang="en"${themeAttrs}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

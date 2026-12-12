@@ -113,6 +113,9 @@ void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", as
   const html = await htmlRes.text();
   assert.match(html, /type="importmap"/);
   assert.match(html, /\/__pair\/vendor\/kit\.js/);
+  assert.match(html, /id="__pair_user_theme__"/);
+  assert.match(html, /data-theme-preset="catppuccin"/);
+  assert.match(html, /#1a1a27/);
   assert.match(html, /id="pair-revision-data"/);
   assert.match(html, /id="__pair_config__"/);
   assert.match(html, /window\.__PAIR_OVERLAY_CONFIG__/);

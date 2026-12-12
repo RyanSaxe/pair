@@ -1,7 +1,8 @@
 /**
- * Captures light and dark retina PNG screenshots of pair 1.0 sessions and
- * standalone pair-mcp artifacts (desktop and phone) into assets/ and
- * docs/assets/ using an isolated temporary hub and Chrome for Testing.
+ * Captures 4 light and dark retina PNG pairs (8 total) of pair 1.0 sessions
+ * and standalone pair-mcp artifacts (desktop-left + phone-right composite)
+ * into assets/ and docs/assets/ using an isolated temporary hub and Chrome for
+ * Testing.
  */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -219,7 +220,7 @@ async function seedDemoData(baseUrl, server) {
 
   await postJson(`${baseUrl}/api/pair/sessions/overlay-architecture/rounds`, {
     phase: "iterate",
-    label: "Round 1",
+    label: "Iterate",
     pages: [
       {
         id: "dock-popovers",
@@ -316,6 +317,194 @@ async function seedDemoData(baseUrl, server) {
   return { sessionId: "overlay-architecture", artifactId };
 }
 
+async function captureMcpComposite(browser, ctxConfig, theme) {
+  const { baseUrl, ids } = ctxConfig;
+  let desktopPng;
+  let mobilePng;
+
+  // Capture standalone pair-mcp desktop viewport (zero sidebar + selected Decision + open status drawer)
+  const desktopCtx = await browser.newContext({
+    viewport: { width: 1280, height: 934 },
+    deviceScaleFactor: 2,
+    colorScheme: theme,
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await desktopCtx.newPage();
+    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
+    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+      timeout: 10_000,
+    });
+    await page.evaluate(() => {
+      const opt = document.querySelector(
+        'input[type="radio"][value="stepped"]',
+      );
+      if (opt instanceof HTMLElement) opt.click();
+    });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+      const btn = sr?.querySelector(".status-pill button");
+      if (btn instanceof HTMLElement) btn.click();
+    });
+    await page.waitForTimeout(250);
+    desktopPng = await page.screenshot();
+  } finally {
+    await desktopCtx.close();
+  }
+
+  // Capture standalone pair-mcp phone viewport (zero sidebar + compact status pill + bottom dock)
+  const mobileCtx = await browser.newContext({
+    viewport: { width: 375, height: 760 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: theme,
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await mobileCtx.newPage();
+    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
+    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+      timeout: 10_000,
+    });
+    await page.evaluate(() => {
+      const opt = document.querySelector(
+        'input[type="radio"][value="stepped"]',
+      );
+      if (opt instanceof HTMLElement) opt.click();
+    });
+    await page.waitForTimeout(300);
+    mobilePng = await page.screenshot();
+  } finally {
+    await mobileCtx.close();
+  }
+
+  // Composite desktop (left, ~75%) and phone (right, ~25%) at matched height on a Catppuccin backdrop
+  const isDark = theme === "dark";
+  const palette = isDark
+    ? {
+        bg: "#11111b",
+        desktopBg: "#1a1a27",
+        desktopBorder: "rgba(205, 214, 244, 0.13)",
+        desktopShadow:
+          "0 20px 44px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28)",
+        phoneShellBg: "#181825",
+        phoneBorder: "rgba(205, 214, 244, 0.18)",
+        phoneInnerBorder: "rgba(205, 214, 244, 0.08)",
+        phoneShadow:
+          "0 20px 44px rgba(0, 0, 0, 0.52), 0 2px 8px rgba(0, 0, 0, 0.32)",
+      }
+    : {
+        bg: "#e6e9ef",
+        desktopBg: "#eff1f5",
+        desktopBorder: "rgba(76, 79, 105, 0.14)",
+        desktopShadow:
+          "0 18px 40px rgba(76, 79, 105, 0.11), 0 2px 6px rgba(76, 79, 105, 0.06)",
+        phoneShellBg: "#dce0e8",
+        phoneBorder: "rgba(76, 79, 105, 0.18)",
+        phoneInnerBorder: "rgba(76, 79, 105, 0.09)",
+        phoneShadow:
+          "0 18px 40px rgba(76, 79, 105, 0.13), 0 2px 6px rgba(76, 79, 105, 0.07)",
+      };
+
+  const desktopSrc = `data:image/png;base64,${desktopPng.toString("base64")}`;
+  const mobileSrc = `data:image/png;base64,${mobilePng.toString("base64")}`;
+
+  const compCtx = await browser.newContext({
+    viewport: { width: 1440, height: 780 },
+    deviceScaleFactor: 2,
+    colorScheme: theme,
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await compCtx.newPage();
+    await page.setContent(
+      `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1440px;
+    height: 780px;
+    overflow: hidden;
+    background: ${palette.bg};
+  }
+  .stage {
+    width: 1440px;
+    height: 780px;
+    padding: 24px;
+    display: flex;
+    align-items: stretch;
+    gap: 22px;
+  }
+  .desktop {
+    width: 1003px;
+    height: 732px;
+    border-radius: 14px;
+    overflow: hidden;
+    background: ${palette.desktopBg};
+    border: 1px solid ${palette.desktopBorder};
+    box-shadow: ${palette.desktopShadow};
+    flex: none;
+  }
+  .desktop img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .phone {
+    width: 367px;
+    height: 732px;
+    padding: 6px;
+    border-radius: 32px;
+    background: ${palette.phoneShellBg};
+    border: 1px solid ${palette.phoneBorder};
+    box-shadow: ${palette.phoneShadow};
+    flex: none;
+  }
+  .phone-screen {
+    width: 100%;
+    height: 100%;
+    border-radius: 26px;
+    overflow: hidden;
+    border: 1px solid ${palette.phoneInnerBorder};
+    background: ${palette.desktopBg};
+  }
+  .phone-screen img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+</style>
+</head>
+<body>
+  <div class="stage">
+    <div class="desktop"><img src="${desktopSrc}" alt="Desktop pair-mcp artifact" /></div>
+    <div class="phone"><div class="phone-screen"><img src="${mobileSrc}" alt="Phone pair-mcp artifact" /></div></div>
+  </div>
+</body>
+</html>`,
+      { waitUntil: "load" },
+    );
+    await page.evaluate(async () => {
+      const imgs = [...document.querySelectorAll("img")];
+      await Promise.all(imgs.map((img) => img.decode()));
+    });
+    const compositePng = await page.screenshot();
+    const mcpPath = path.join(ROOT_DIR, `assets/pair-mcp-${theme}.png`);
+    return (await writeIfChanged(mcpPath, compositePng)) ? [mcpPath] : [];
+  } finally {
+    await compCtx.close();
+  }
+}
+
 async function captureDesktopTheme(browser, ctxConfig, theme) {
   const { baseUrl, ids } = ctxConfig;
   const ctx = await browser.newContext({
@@ -372,29 +561,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     const pairPath = path.join(ROOT_DIR, `assets/pair-${theme}.png`);
     if (await writeIfChanged(pairPath, pairPng)) rewritten.push(pairPath);
 
-    // 2. Standalone pair-mcp desktop screenshot (zero sidebar + selected Decision + open status drawer)
-    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await page.waitForSelector('input[type="radio"][value="stepped"]', {
-      timeout: 10_000,
-    });
-    await page.evaluate(() => {
-      const opt = document.querySelector(
-        'input[type="radio"][value="stepped"]',
-      );
-      if (opt instanceof HTMLElement) opt.click();
-    });
-    await page.waitForTimeout(200);
-    await page.evaluate(() => {
-      const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-      const btn = sr?.querySelector(".status-pill button");
-      if (btn instanceof HTMLElement) btn.click();
-    });
-    await page.waitForTimeout(250);
-    const mcpPng = await page.screenshot();
-    const mcpPath = path.join(ROOT_DIR, `assets/pair-mcp-${theme}.png`);
-    if (await writeIfChanged(mcpPath, mcpPng)) rewritten.push(mcpPath);
-
-    // 3. Work proposals page screenshot
+    // 2. Work proposals page screenshot
     await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto(`${baseUrl}/s/${ids.sessionId}/work`, {
       waitUntil: "load",
@@ -404,7 +571,7 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     const workPath = path.join(ROOT_DIR, `assets/work-${theme}.png`);
     if (await writeIfChanged(workPath, workPng)) rewritten.push(workPath);
 
-    // 4. Command Sheet (Cmd+K) search screenshot
+    // 3. Command Sheet (Cmd+K) search screenshot
     await page.setViewportSize({ width: 1440, height: 860 });
     await page.goto(`${baseUrl}/s/${ids.sessionId}/agreed`, {
       waitUntil: "load",
@@ -430,42 +597,6 @@ async function captureDesktopTheme(browser, ctxConfig, theme) {
     const searchPng = await page.screenshot();
     const searchPath = path.join(ROOT_DIR, `docs/assets/search-${theme}.png`);
     if (await writeIfChanged(searchPath, searchPng)) rewritten.push(searchPath);
-  } finally {
-    await ctx.close();
-  }
-  return rewritten;
-}
-
-async function captureMobileTheme(browser, ctxConfig, theme) {
-  const { baseUrl, ids } = ctxConfig;
-  const ctx = await browser.newContext({
-    viewport: { width: 390, height: 780 },
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-    colorScheme: theme,
-    reducedMotion: "reduce",
-  });
-  const rewritten = [];
-  try {
-    const page = await ctx.newPage();
-    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await page.waitForSelector('input[type="radio"][value="stepped"]', {
-      timeout: 10_000,
-    });
-    await page.evaluate(() => {
-      const opt = document.querySelector(
-        'input[type="radio"][value="stepped"]',
-      );
-      if (opt instanceof HTMLElement) opt.click();
-    });
-    await page.waitForTimeout(300);
-    const mobilePng = await page.screenshot();
-    const mobilePath = path.join(
-      ROOT_DIR,
-      `assets/pair-mcp-mobile-${theme}.png`,
-    );
-    if (await writeIfChanged(mobilePath, mobilePng)) rewritten.push(mobilePath);
   } finally {
     await ctx.close();
   }
@@ -503,16 +634,20 @@ try {
       { baseUrl: bound.url, ids },
       "dark",
     )),
-    ...(await captureMobileTheme(
+    ...(await captureMcpComposite(
       browser,
       { baseUrl: bound.url, ids },
       "light",
     )),
-    ...(await captureMobileTheme(browser, { baseUrl: bound.url, ids }, "dark")),
+    ...(await captureMcpComposite(
+      browser,
+      { baseUrl: bound.url, ids },
+      "dark",
+    )),
   ];
   console.log(
     rewritten.length === 0
-      ? "All 10 screenshots unchanged."
+      ? "All 8 screenshots unchanged."
       : `Wrote ${rewritten.length} screenshots:\n${rewritten.map((p) => `  - ${path.relative(ROOT_DIR, p)}`).join("\n")}`,
   );
 } finally {

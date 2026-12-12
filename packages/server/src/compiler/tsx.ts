@@ -396,6 +396,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
   ): Promise<string> {
@@ -408,6 +409,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
   }
@@ -420,6 +422,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
   ): Promise<string> {
@@ -432,6 +435,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
   }
@@ -445,6 +449,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
   ): Promise<string> {
@@ -457,6 +462,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
   }
@@ -471,6 +477,7 @@ export class TsxCompiler {
       moduleUrl: string;
       cacheKey: string;
       userKitCss?: string;
+      htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
   ): Promise<string> {
@@ -500,6 +507,7 @@ export class TsxCompiler {
       vendorEntries: VENDOR_IMPORT_ENTRIES,
       getAssetHash: this.getAssetHash,
       userKitCss: options.userKitCss,
+      htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
   }

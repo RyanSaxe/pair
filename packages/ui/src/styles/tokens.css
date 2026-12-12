@@ -1,45 +1,46 @@
 /**
  * Theme-inheriting CSS tokens and document defaults for the optional @/ui kit.
- * Inherits shadcn / host variables (--background, --foreground, --card,
- * --border, --primary, --muted-foreground) first, falling back to warm
- * editorial light and dark defaults via color-scheme + light-dark().
+ * Inherits pair theme tokens (--page, --card, --raise, --fg, --fg-2, --accent,
+ * --on-accent, --ok, --note, --red) and shadcn host variables (--background,
+ * --foreground, --border, --primary, --muted-foreground) first, falling back
+ * to Catppuccin Latte and Mocha defaults via color-scheme + light-dark().
  */
 :root {
   color-scheme: light dark;
-  --pk-bg: var(--background, light-dark(#f8f7f4, #141416));
-  --pk-fg: var(--foreground, light-dark(#171614, #eceae4));
-  --pk-surface: var(--card, light-dark(#ffffff, #1b1b1f));
+  --pk-bg: var(--page, var(--background, light-dark(#eff1f5, #1a1a27)));
+  --pk-fg: var(--fg, var(--foreground, light-dark(#4c4f69, #cdd6f4)));
+  --pk-surface: var(--card, light-dark(#f8f9fb, #1e1e2e));
   --pk-surface-2: var(
-    --secondary,
-    light-dark(
-      color-mix(in srgb, var(--pk-bg) 93%, var(--pk-fg)),
-      color-mix(in srgb, var(--pk-bg) 90%, var(--pk-fg))
-    )
+    --wash,
+    var(--secondary, color-mix(in srgb, var(--pk-fg) 5%, var(--pk-bg)))
   );
   --pk-border: var(
-    --border,
-    light-dark(rgba(23, 22, 20, 0.1), rgba(255, 255, 255, 0.1))
+    --line,
+    var(--border, color-mix(in srgb, var(--pk-fg) 10%, transparent))
   );
-  --pk-border-strong: light-dark(
-    rgba(23, 22, 20, 0.2),
-    rgba(255, 255, 255, 0.22)
+  --pk-border-strong: var(
+    --line-2,
+    color-mix(in srgb, var(--pk-fg) 18%, transparent)
   );
-  --pk-muted: var(--muted-foreground, light-dark(#65615a, #9a968e));
-  --pk-accent: var(--primary, light-dark(#1e66f5, #89b4fa));
-  --pk-accent-fg: var(--primary-foreground, light-dark(#ffffff, #141416));
-  --pk-accent-soft: color-mix(in srgb, var(--pk-accent) 7%, transparent);
-  --pk-ok: light-dark(#1a7f37, #a6e3a1);
-  --pk-ok-soft: light-dark(rgba(26, 127, 55, 0.1), rgba(166, 227, 161, 0.14));
-  --pk-warn: light-dark(#9a6700, #f9e2af);
-  --pk-warn-soft: light-dark(
-    rgba(154, 103, 0, 0.11),
-    rgba(249, 226, 175, 0.14)
+  --pk-muted: var(
+    --fg-2,
+    var(--muted-foreground, light-dark(#6c6f85, #a6adc8))
   );
-  --pk-danger: light-dark(#cf222e, #f38ba8);
-  --pk-danger-soft: light-dark(
-    rgba(207, 34, 46, 0.1),
-    rgba(243, 139, 168, 0.14)
+  --pk-accent: var(--accent, var(--primary, light-dark(#1e66f5, #89b4fa)));
+  --pk-accent-fg: var(
+    --on-accent,
+    var(--primary-foreground, light-dark(#ffffff, #1e1e2e))
   );
+  --pk-accent-soft: var(
+    --accent-soft,
+    color-mix(in srgb, var(--pk-accent) 12%, transparent)
+  );
+  --pk-ok: var(--ok, light-dark(#40a02b, #a6e3a1));
+  --pk-ok-soft: color-mix(in srgb, var(--pk-ok) 12%, transparent);
+  --pk-warn: var(--note, light-dark(#df8e1d, #f9e2af));
+  --pk-warn-soft: color-mix(in srgb, var(--pk-warn) 12%, transparent);
+  --pk-danger: var(--red, light-dark(#d20f39, #f38ba8));
+  --pk-danger-soft: color-mix(in srgb, var(--pk-danger) 12%, transparent);
 
   --pk-code-bg: light-dark(
     color-mix(in srgb, var(--pk-bg) 97%, var(--pk-fg)),

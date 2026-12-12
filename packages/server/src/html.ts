@@ -47,17 +47,16 @@ export function formatPageThemeCss(theme: ThemeConfig): string {
   const palettes = resolveThemePalettes(theme);
   const lightBlock = `:root, :root[data-theme="light"], [data-theme="light"] {\n${formatTokenDecls(palettes.light)}\n  color-scheme: light;\n}`;
   const darkBlock = `:root[data-theme="dark"], [data-theme="dark"] {\n${formatTokenDecls(palettes.dark)}\n  color-scheme: dark;\n}`;
-  const baseCss = `${lightBlock}\n${darkBlock}`;
-  if (theme.mode !== "system") return baseCss;
+  if (theme.mode !== "system") return `${lightBlock}\n${darkBlock}`;
   const systemDarkRule = [
     "@media (prefers-color-scheme: dark) {",
-    '  :where(:root:not([data-theme="light"])) {',
+    '  :root:not([data-theme="light"]) {',
     formatTokenDecls(palettes.dark, "    "),
     "    color-scheme: dark;",
     "  }",
     "}",
   ].join("\n");
-  return `${baseCss}\n${systemDarkRule}`;
+  return `${lightBlock}\n${systemDarkRule}\n${darkBlock}`;
 }
 
 export function formatOverlayThemeCss(theme: ThemeConfig): string {
@@ -78,7 +77,7 @@ export function formatOverlayThemeCss(theme: ThemeConfig): string {
   ].join("\n");
 }
 
-function resolveHtmlThemeAttrs(theme: ThemeConfig): string {
+export function resolveHtmlThemeAttrs(theme: ThemeConfig): string {
   const attrs = [
     `data-theme-preset="${escapeHtml(theme.preset)}"`,
     `data-theme-mode="${escapeHtml(theme.mode)}"`,
