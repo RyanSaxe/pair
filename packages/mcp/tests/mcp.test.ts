@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import type { TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -803,7 +804,7 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
 
   // CLI --help prints usage and exits 0 without starting stdio server
   const cliPath = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname),
+    path.dirname(fileURLToPath(import.meta.url)),
     "../src/cli.ts",
   );
   const helpRun = spawnSync(process.execPath, [cliPath, "--help"], {

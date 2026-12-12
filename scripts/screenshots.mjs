@@ -1,7 +1,7 @@
 /**
  * Captures light and dark retina PNG screenshots of pair 1.0 sessions and
- * standalone pair-mcp artifacts into assets/ and docs/assets/ using an
- * isolated temporary hub and Chrome for Testing.
+ * standalone pair-mcp artifacts (desktop and phone) into assets/ and
+ * docs/assets/ using an isolated temporary hub and Chrome for Testing.
  */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -23,64 +23,60 @@ if (
 
 const ROOT_DIR = path.resolve(import.meta.dirname, "..");
 
-const RETRY_CODE = [
-  "export async function chargeWithRetry(",
-  "  gateway: GatewayClient,",
-  "  req: ChargeRequest,",
-  "): Promise<ChargeReceipt> {",
-  "  const key = req.idempotencyKey;",
-  "  for (let attempt = 1; attempt <= 2; attempt += 1) {",
-  "    try {",
-  "      return await gateway.charge({ ...req, idempotencyKey: key });",
-  "    } catch (err) {",
-  "      if (!isTransientTimeout(err) || attempt === 2) throw err;",
-  "      await sleep(attempt * 800);",
-  "    }",
+const SELECTION_LAYOUT_CODE = [
+  "export function computeDockSelectionPillPlacement(",
+  "  dock: DockGeometry,",
+  "  viewport: ViewportSize,",
+  "): PillPlacement {",
+  "  const gap = 10;",
+  '  if (dock.side === "bottom" && !dock.folded) {',
+  '    return { bottom: viewport.height - dock.top + gap, align: "center" };',
   "  }",
-  '  throw new Error("Unreachable");',
+  '  if (dock.side === "top" && !dock.folded) {',
+  '    return { top: dock.bottom + gap, align: "center" };',
+  "  }",
+  '  return { bottom: 20, align: "center" };',
   "}",
 ].join("\n");
 
-const PAIR_RETRY_TSX = `
+const PAIR_OVERLAY_TSX = `
 import { Callout, CodeView, Decision, Page, Section } from "@/ui";
 
-const RETRY_CODE = ${JSON.stringify(RETRY_CODE)};
+const SELECTION_LAYOUT_CODE = ${JSON.stringify(SELECTION_LAYOUT_CODE)};
 
-export default function RetryPolicyPage() {
+export default function OverlayDockPage() {
   return (
     <Page
-      title="Retry strategy"
-      subtitle="Handle brief payment gateway timeouts without double-charging orders."
+      title="Dock & popovers"
+      subtitle="Keep the floating review bar clear of page content across desktop and phone viewports."
     >
-      <Callout tone="info" title="Why retry once">
-        Gateway timeouts cluster in short 1 to 2 second spikes. One bounded retry
-        with a stable idempotency key recovers 94% of transient drops without
-        risking duplicate charges.
+      <Callout tone="info" title="Shadow DOM isolation">
+        The review overlay mounts inside one Shadow Root so host page styles
+        never leak into popovers, threads, or the floating dock.
       </Callout>
-      <Section title="Proposed client wrapper">
+      <Section title="Selection pill placement">
         <CodeView
-          lang="typescript"
-          title="src/billing/charge.ts"
-          code={RETRY_CODE}
+          language="typescript"
+          file="packages/overlay/src/selectionLayout.ts"
+          code={SELECTION_LAYOUT_CODE}
         />
       </Section>
-      <Section title="Where should the retry run?">
+      <Section title="Mobile selection actions">
         <Decision
-          id="retry-location"
-          question="Choose where retries wait"
+          id="mobile-sel-action"
+          label="Where should Note and Ask appear on phones?"
           options={[
             {
-              value: "checkout-handler",
-              label: "Inline in checkout handler",
+              value: "dock-pill",
+              label: "Floating pill beside the dock",
               description:
-                "Keeps the user on the payment step for 800 ms and returns a receipt on the same request.",
-              recommended: true,
+                "Leaves the dock stable and opens a compact Note | Ask pill above bottom docks.",
             },
             {
-              value: "background-job",
-              label: "Async retry worker",
+              value: "inline-callout",
+              label: "Inline beside the highlighted line",
               description:
-                "Returns a pending order immediately and settles via webhook after retry.",
+                "Tracks the text range directly when system copy menus are hidden.",
             },
           ]}
         />
@@ -101,56 +97,55 @@ import {
   Section,
 } from "@/ui";
 
-export default function CacheRolloutArtifact() {
+export default function OverlayTokenAuditArtifact() {
   return (
     <Page
-      title="Cache rollout dashboard"
-      subtitle="Standalone interactive artifact published directly via pair-mcp with zero session rail."
+      title="Overlay token audit"
+      subtitle="Standalone interactive artifact published with pair-mcp and zero session chrome."
     >
       <MetricGrid columns={3}>
-        <Metric label="p95 Latency" value="18 ms" delta="-62% vs origin" tone="ok" />
-        <Metric label="Cache Hit Rate" value="94.2%" delta="+11.4 pts" tone="ok" />
-        <Metric label="Error Budget" value="99.98%" delta="0 regressions" />
+        <Metric label="Overlay Bundle" value="41 KB" delta="Single Shadow Root" tone="ok" />
+        <Metric label="Theme Tokens" value="18 vars" delta="Latte & Mocha" tone="ok" />
+        <Metric label="Browser Checks" value="4 / 4" delta="Chrome + iOS WebKit" />
       </MetricGrid>
-      <Callout tone="info" title="Rollback safety">
-        Disabling the cache feature flag routes traffic straight back to the
-        primary database with zero schema migration or cache drain required.
+      <Callout tone="info" title="Same overlay, zero session shell">
+        Any MCP client can publish standalone HTML or TSX artifacts and get
+        highlight notes, live threads, and calm status updates with no sidebar.
       </Callout>
-      <Section title="Rollout pace">
+      <Section title="Outer hairline contrast">
         <Decision
-          id="rollout-pace"
-          question="Pick the initial traffic split"
+          id="hairline-contrast"
+          label="Choose outer ring brightness on dark surfaces"
           options={[
             {
-              value: "canary-1",
-              label: "Canary 1% for 30 minutes",
+              value: "stepped",
+              label: "Stepped dock, popover, and selection rings",
               description:
-                "Validates hit ratio and tail latency on live read traffic first.",
-              recommended: true,
+                "Keeps the resting dock subtle while lifting active popovers and selection pills.",
             },
             {
-              value: "gradual-10",
-              label: "Gradual 10% ramp",
+              value: "uniform",
+              label: "Uniform hairline on all floating surfaces",
               description:
-                "Faster ramp when shadow metrics already look steady.",
+                "Applies the same border alpha across the dock and active cards.",
             },
           ]}
         />
       </Section>
-      <Section title="Pre-flight checks">
+      <Section title="Pre-release checks">
         <Checklist
-          id="preflight"
-          title="Confirm before flipping the flag"
+          id="release-checks"
+          label="Confirm before tagging v1"
           items={[
             {
-              id: "ttl",
-              label: "Cap object TTL at 5 minutes on hot keys",
-              description: "Prevents stale pricing data during rollout.",
+              id: "shadow-css",
+              label: "Verify overlay styles stay isolated inside the Shadow Root",
+              detail: "Host Tailwind or reset sheets must not shift popover metrics.",
             },
             {
-              id: "alerts",
-              label: "Verify p99 alert threshold fires above 80 ms",
-              description: "Routes straight to on-call before expanding traffic.",
+              id: "phone-safe",
+              label: "Verify 375px iPhone WebKit safe-area clearance",
+              detail: "Bottom dock and selection pill clear the home indicator.",
             },
           ]}
         />
@@ -193,101 +188,108 @@ async function seedDemoData(baseUrl, server) {
   };
 
   await postJson(`${baseUrl}/api/pair/sessions`, {
-    id: "payment-retries",
-    title: "Payment retry policy",
+    id: "overlay-architecture",
+    title: "Overlay architecture",
     phase: "iterate",
-    namespace: "billing",
+    namespace: "pair",
     lease,
     agreed: {
       task: {
-        title: "Retry transient payment gateway timeouts safely",
+        title: "Keep the review overlay decoupled from the pair session shell",
         summary:
-          "Add one idempotent retry on gateway timeout without changing checkout latency budgets.",
+          "Share one Shadow DOM overlay across full pair sessions and standalone pair-mcp artifacts.",
       },
       items: [
         {
-          id: "idem-key",
-          title: "Keep one idempotency key per checkout attempt",
+          id: "shadow-root",
+          title: "Mount all overlay UI inside one Shadow Root",
           detail:
-            "Generated before the first charge call and reused across retries.",
+            "Prevents host page styles from breaking popovers, threads, or the floating dock.",
           badge: "New",
         },
         {
-          id: "no-decline-retry",
-          title: "Never retry HTTP 402 or card declines",
-          detail: "Only network timeouts and 502/503 responses are eligible.",
+          id: "zero-back-imports",
+          title: "Keep core packages free of @ryansaxe/pair imports",
+          detail:
+            "Standalone pair-mcp runs on protocol, wake, overlay, ui, and server alone.",
         },
       ],
     },
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/payment-retries/rounds`, {
+  await postJson(`${baseUrl}/api/pair/sessions/overlay-architecture/rounds`, {
     phase: "iterate",
     label: "Round 1",
     pages: [
       {
-        id: "retry-strategy",
-        title: "Retry strategy",
+        id: "dock-popovers",
+        title: "Dock & popovers",
         kind: "tsx",
         status: "published",
         updated: true,
-        content: PAIR_RETRY_TSX,
+        content: PAIR_OVERLAY_TSX,
       },
       {
-        id: "rollout-checks",
-        title: "Rollout checks",
+        id: "wake-protocol",
+        title: "Wake protocol",
         kind: "html",
         status: "published",
         content:
-          "<p>Monitor gateway timeout recovery rate and p99 checkout latency for 24 hours after enabling retries.</p>",
+          "<p>Delivers browser feedback and thread replies back to the active agent over Unix sockets, Windows named pipes, or a custom wake provider.</p>",
       },
     ],
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/payment-retries/proposals`, {
-    id: "prop-idempotency",
-    title: "Add idempotency keys to gateway requests",
-    delivers:
-      "Persist one stable idempotency key per checkout intent so retries never double-charge.",
-    steps: [
-      "Add idempotency_key column with unique index",
-      "Thread key through chargeWithRetry wrapper",
-      "Add timeout replay integration test",
-    ],
-    recommend: "sub-session",
-    planItFirst: true,
-  });
+  await postJson(
+    `${baseUrl}/api/pair/sessions/overlay-architecture/proposals`,
+    {
+      id: "prop-mcp-artifact",
+      title: "Ship standalone pair-mcp artifact tool",
+      delivers:
+        "Let any MCP-compatible agent publish interactive TSX or HTML artifacts without starting a full pair session.",
+      steps: [
+        "Expose publish_artifact, read_feedback, and set_status over stdio MCP",
+        "Auto-lease artifacts so browser feedback wakes the publishing agent",
+        "Render artifacts with zero sidebar chrome on desktop and phones",
+      ],
+      recommend: "sub-session",
+      planItFirst: true,
+    },
+  );
 
-  await postJson(`${baseUrl}/api/pair/sessions/payment-retries/proposals`, {
-    id: "prop-metrics",
-    title: "Add retry latency and recovery metrics",
-    delivers:
-      "Emit structured counters for retry attempts, recovered charges, and exhausted timeouts.",
-    steps: [
-      "Record attempt count on gateway client metrics",
-      "Add alert panel for retry rate above 3%",
-    ],
-    recommend: "new-agent",
-    planItFirst: false,
-  });
+  await postJson(
+    `${baseUrl}/api/pair/sessions/overlay-architecture/proposals`,
+    {
+      id: "prop-windows-wake",
+      title: "Verify cross-OS wake transport on Windows and macOS",
+      delivers:
+        "Ensure named pipes on Windows and short socket paths on macOS pass CI on every commit.",
+      steps: [
+        "Fallback to /tmp when macOS sun_path exceeds 96 bytes",
+        "Use Windows named pipes for local wake socket tests",
+      ],
+      recommend: "new-agent",
+      planItFirst: false,
+    },
+  );
 
-  const seededThread = server.store.createThread("payment-retries", {
+  const seededThread = server.store.createThread("overlay-architecture", {
     revision: 1,
     anchor: { type: "page" },
     author: "reviewer",
-    text: "Should timeouts retry on HTTP 429 rate limits too?",
+    text: "Should the overlay remember its dock edge separately on phones?",
   });
-  server.store.addThreadMessage("payment-retries", seededThread.id, {
+  server.store.addThreadMessage("overlay-architecture", seededThread.id, {
     author: "agent",
-    text: "Only when the gateway returns a Retry-After header, capped at 5 seconds.",
+    text: "Yes, phones default to bottom-center so the dock clears the side edges cleanly.",
   });
 
   const created = await postJson(`${baseUrl}/api/artifacts`, {
-    title: "Cache rollout dashboard",
+    title: "Overlay token audit",
     kind: "tsx",
     content: MCP_ARTIFACT_TSX,
-    namespace: "infra",
-    summary: "Initial rollout dashboard",
+    namespace: "mcp",
+    summary: "Standalone pair-mcp token audit",
     lease,
   });
   const artifactId = created.artifact?.id ?? created.id;
@@ -296,40 +298,46 @@ async function seedDemoData(baseUrl, server) {
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
       runId: "main",
-      label: "Rollout agent",
+      label: "Overlay audit",
       state: "running",
-      text: "Running load test against 1% canary",
+      text: "Checking ring contrast across Latte and Mocha",
     },
   );
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
       runId: "verifier",
-      label: "Rollback check",
+      label: "WebKit check",
       state: "done",
-      text: "Verified instant flag-off fallback",
+      text: "Verified 375px iPhone safe-area clearance",
     },
   );
 
-  return { sessionId: "payment-retries", artifactId };
+  return { sessionId: "overlay-architecture", artifactId };
 }
 
-async function captureTheme(browser, ctxConfig, theme) {
+async function captureDesktopTheme(browser, ctxConfig, theme) {
   const { baseUrl, ids } = ctxConfig;
   const ctx = await browser.newContext({
-    viewport: { width: 1280, height: 800 },
+    viewport: { width: 1440, height: 860 },
     deviceScaleFactor: 2,
     colorScheme: theme,
+    reducedMotion: "reduce",
   });
   const rewritten = [];
   try {
     const page = await ctx.newPage();
 
-    // 1. pair 1.0 session screenshot (Quiet Left Rail + Retry strategy + open Note popover)
-    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/retry-strategy`, {
+    // 1. pair 1.0 session screenshot (Quiet Left Rail + Shiki-highlighted CodeView + single-line Note popover)
+    await page.goto(`${baseUrl}/s/${ids.sessionId}/p/dock-popovers`, {
       waitUntil: "load",
     });
-    await page.waitForTimeout(600);
+    await page.waitForFunction(
+      () =>
+        document.querySelectorAll('.pk-code span[style*="color"]').length > 8,
+      { timeout: 10_000 },
+    );
+    await page.waitForTimeout(250);
     await page.evaluate(() => {
       const p = document.querySelector(".pair-doc p");
       if (!p) return;
@@ -344,18 +352,18 @@ async function captureTheme(browser, ctxConfig, theme) {
       sel?.addRange(range);
       document.dispatchEvent(new Event("selectionchange"));
     });
-    await page.waitForTimeout(250);
+    await page.waitForTimeout(200);
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector(".seltool button");
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(200);
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const ta = sr?.querySelector(".popover textarea");
       if (ta instanceof HTMLTextAreaElement) {
-        ta.value = "Cap the backoff at 500 ms so checkout stays snappy.";
+        ta.value = "Keep the pill above bottom docks.";
         ta.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
@@ -364,60 +372,100 @@ async function captureTheme(browser, ctxConfig, theme) {
     const pairPath = path.join(ROOT_DIR, `assets/pair-${theme}.png`);
     if (await writeIfChanged(pairPath, pairPng)) rewritten.push(pairPath);
 
-    // 2. Standalone pair-mcp artifact screenshot (zero rail + selected Decision + open Option C status drawer)
+    // 2. Standalone pair-mcp desktop screenshot (zero sidebar + selected Decision + open status drawer)
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await page.waitForTimeout(600);
+    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+      timeout: 10_000,
+    });
     await page.evaluate(() => {
-      const opt = document.querySelector('[data-value="canary-1"]');
+      const opt = document.querySelector(
+        'input[type="radio"][value="stepped"]',
+      );
       if (opt instanceof HTMLElement) opt.click();
     });
     await page.waitForTimeout(200);
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-      const btn = sr?.querySelector(".status-pill button, .status-pill");
+      const btn = sr?.querySelector(".status-pill button");
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(300);
+    await page.waitForTimeout(250);
     const mcpPng = await page.screenshot();
     const mcpPath = path.join(ROOT_DIR, `assets/pair-mcp-${theme}.png`);
     if (await writeIfChanged(mcpPath, mcpPng)) rewritten.push(mcpPath);
 
     // 3. Work proposals page screenshot
-    await page.setViewportSize({ width: 1280, height: 760 });
+    await page.setViewportSize({ width: 1440, height: 800 });
     await page.goto(`${baseUrl}/s/${ids.sessionId}/work`, {
       waitUntil: "load",
     });
-    await page.waitForTimeout(550);
+    await page.waitForTimeout(400);
     const workPng = await page.screenshot();
     const workPath = path.join(ROOT_DIR, `assets/work-${theme}.png`);
     if (await writeIfChanged(workPath, workPng)) rewritten.push(workPath);
 
     // 4. Command Sheet (Cmd+K) search screenshot
-    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.setViewportSize({ width: 1440, height: 860 });
     await page.goto(`${baseUrl}/s/${ids.sessionId}/agreed`, {
       waitUntil: "load",
     });
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(400);
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector('[data-act="review"]');
       if (btn instanceof HTMLElement) btn.click();
     });
-    await page.waitForTimeout(350);
+    await page.waitForTimeout(250);
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const input = sr?.querySelector(
         ".sh-search input, .sheet input[type='search'], .sheet input",
       );
       if (input instanceof HTMLInputElement) {
-        input.value = "retry";
+        input.value = "overlay";
         input.dispatchEvent(new Event("input", { bubbles: true }));
       }
     });
-    await page.waitForTimeout(450);
+    await page.waitForTimeout(400);
     const searchPng = await page.screenshot();
     const searchPath = path.join(ROOT_DIR, `docs/assets/search-${theme}.png`);
     if (await writeIfChanged(searchPath, searchPng)) rewritten.push(searchPath);
+  } finally {
+    await ctx.close();
+  }
+  return rewritten;
+}
+
+async function captureMobileTheme(browser, ctxConfig, theme) {
+  const { baseUrl, ids } = ctxConfig;
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 780 },
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    colorScheme: theme,
+    reducedMotion: "reduce",
+  });
+  const rewritten = [];
+  try {
+    const page = await ctx.newPage();
+    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
+    await page.waitForSelector('input[type="radio"][value="stepped"]', {
+      timeout: 10_000,
+    });
+    await page.evaluate(() => {
+      const opt = document.querySelector(
+        'input[type="radio"][value="stepped"]',
+      );
+      if (opt instanceof HTMLElement) opt.click();
+    });
+    await page.waitForTimeout(300);
+    const mobilePng = await page.screenshot();
+    const mobilePath = path.join(
+      ROOT_DIR,
+      `assets/pair-mcp-mobile-${theme}.png`,
+    );
+    if (await writeIfChanged(mobilePath, mobilePng)) rewritten.push(mobilePath);
   } finally {
     await ctx.close();
   }
@@ -445,12 +493,26 @@ const browser = await chromium.launch({ headless: true });
 try {
   const ids = await seedDemoData(bound.url, server);
   const rewritten = [
-    ...(await captureTheme(browser, { baseUrl: bound.url, ids }, "light")),
-    ...(await captureTheme(browser, { baseUrl: bound.url, ids }, "dark")),
+    ...(await captureDesktopTheme(
+      browser,
+      { baseUrl: bound.url, ids },
+      "light",
+    )),
+    ...(await captureDesktopTheme(
+      browser,
+      { baseUrl: bound.url, ids },
+      "dark",
+    )),
+    ...(await captureMobileTheme(
+      browser,
+      { baseUrl: bound.url, ids },
+      "light",
+    )),
+    ...(await captureMobileTheme(browser, { baseUrl: bound.url, ids }, "dark")),
   ];
   console.log(
     rewritten.length === 0
-      ? "All 8 screenshots unchanged."
+      ? "All 10 screenshots unchanged."
       : `Wrote ${rewritten.length} screenshots:\n${rewritten.map((p) => `  - ${path.relative(ROOT_DIR, p)}`).join("\n")}`,
   );
 } finally {

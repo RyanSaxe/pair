@@ -15,7 +15,7 @@ files, and send batched feedback or inline thread replies that wake the agent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">
-  <img alt="A pair 1.0 session in a browser showing the Quiet Left Rail, a Retry strategy TSX page with highlighted text, a subtle-bordered Note popover, syntax-highlighted TypeScript code, and the floating annotation dock on the right edge." src="assets/pair-light.png">
+  <img alt="A pair 1.0 session in a browser showing the Quiet Left Rail, an Overlay architecture TSX page with highlighted text, a single-line Note popover, Shiki syntax-highlighted TypeScript code, and the floating annotation dock in the right margin." src="assets/pair-light.png">
 </picture>
 
 ## Two ways to use pair
@@ -31,7 +31,15 @@ files, and send batched feedback or inline thread replies that wake the agent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-dark.png">
-  <img alt="A standalone interactive Cache rollout dashboard artifact published through pair-mcp with no session sidebar, showing metric cards, a rollback callout, decision options, a checklist, a calm live status pill, and the floating annotation dock." src="assets/pair-mcp-light.png">
+  <img alt="A standalone interactive Overlay token audit artifact published through pair-mcp with no session sidebar, showing metric cards, a selected decision option, a checklist, an expanded live status drawer, and the floating annotation dock." src="assets/pair-mcp-light.png">
+</picture>
+
+Standalone `pair-mcp` artifacts and `pair` sessions adapt cleanly to phones with
+no sidebar, a bottom-center dock, and a dock-aware selection pill:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-mobile-dark.png">
+  <img alt="A standalone pair-mcp artifact viewed on a phone viewport with zero sidebar, stacked metric cards, a compact Working status pill, and a bottom-center review dock showing Send with a pending count." src="assets/pair-mcp-mobile-light.png" width="320">
 </picture>
 
 ## Get started
@@ -79,7 +87,7 @@ the Bell inbox.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/search-dark.png">
-  <img alt="The Command Sheet search modal querying retry across billing and infra namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="docs/assets/search-light.png">
+  <img alt="The Command Sheet search modal querying overlay across mcp and pair namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="docs/assets/search-light.png">
 </picture>
 
 <picture>

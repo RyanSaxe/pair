@@ -233,7 +233,10 @@ void test("wakeAgent delivers over a real temp Unix domain socket listener", asy
 
 void test("wakeAgent delivers Claude Code inbox protocol over temp Unix socket and Antigravity via injected runner", async (t) => {
   const dir = makeTempDir(t, "pair-wake-claude-");
-  const claudeSocketPath = path.join(dir, "claude-inbox.sock");
+  const claudeSocketPath =
+    process.platform === "win32"
+      ? `\\\\.\\pipe\\pair-wake-claude-${path.basename(dir)}`
+      : path.join(dir, "claude-inbox.sock");
   const rawChunks: string[] = [];
 
   let resolveEnded: (() => void) | undefined;
@@ -407,9 +410,16 @@ void test("spawnAgent invokes injectable process runner and picks up registered 
   assert.equal(result.cli, "claude-code");
   assert.equal(result.agent?.name, "feature-bot");
   assert.equal(calls.length, 1);
-  assert.equal(calls[0]?.cmd, "/fake/launch");
-  assert.equal(calls[0]?.args[0], stateDir);
-  assert.equal(calls[0]?.args[1], "claude");
+  if (process.platform === "win32") {
+    assert.equal(calls[0]?.cmd, "powershell.exe");
+    assert.ok(calls[0]?.args.includes("/fake/launch"));
+    assert.ok(calls[0]?.args.includes(stateDir));
+    assert.ok(calls[0]?.args.includes("claude"));
+  } else {
+    assert.equal(calls[0]?.cmd, "/fake/launch");
+    assert.equal(calls[0]?.args[0], stateDir);
+    assert.equal(calls[0]?.args[1], "claude");
+  }
   assert.ok(result.command.includes("--name"));
   assert.ok(result.command.includes("feature-bot"));
 });
@@ -581,7 +591,10 @@ if (verb === "list") {
 `,
   );
 
-  await writeWakeProviderConfig(xdgConfigHome, [providerScript]);
+  await writeWakeProviderConfig(xdgConfigHome, [
+    process.execPath,
+    providerScript,
+  ]);
   const env: NodeJS.ProcessEnv = {
     XDG_CONFIG_HOME: xdgConfigHome,
     XDG_STATE_HOME: stateDir,
@@ -677,7 +690,10 @@ if (verb === "list" || verb === "wake") {
 process.stdout.write(JSON.stringify({ unsupported: true }));
 `,
   );
-  await writeWakeProviderConfig(xdgConfigHome, [providerScript]);
+  await writeWakeProviderConfig(xdgConfigHome, [
+    process.execPath,
+    providerScript,
+  ]);
   const env: NodeJS.ProcessEnv = {
     XDG_CONFIG_HOME: xdgConfigHome,
     XDG_STATE_HOME: stateDir,
@@ -736,7 +752,10 @@ fs.appendFileSync(${JSON.stringify(markerPath)}, process.argv[2] + "\\n");
 process.stdout.write(JSON.stringify({ ok: true, mode: "delivered", via: "spy" }));
 `,
   );
-  await writeWakeProviderConfig(xdgConfigHome, [providerScript]);
+  await writeWakeProviderConfig(xdgConfigHome, [
+    process.execPath,
+    providerScript,
+  ]);
 
   // Register locally with provider disabled so agent exists in stateDir
   await registerAgent({
@@ -796,7 +815,11 @@ void test("wake provider returns structured failure on non-zero exit or malforme
   const badWake = await wakeAgent(
     { cli: "pi", id: "pi-1", socket: "/tmp/unused.sock" },
     "Hi",
-    { stateDir, wakeMode: "live", provider: [badJsonScript] },
+    {
+      stateDir,
+      wakeMode: "live",
+      provider: [process.execPath, badJsonScript],
+    },
   );
   assert.equal(badWake.ok, false);
   assert.equal(badWake.mode, "failed");
@@ -805,14 +828,14 @@ void test("wake provider returns structured failure on non-zero exit or malforme
   const crashWake = await wakeAgent(
     { cli: "pi", id: "pi-1", socket: "/tmp/unused.sock" },
     "Hi",
-    { stateDir, wakeMode: "live", provider: [crashScript] },
+    { stateDir, wakeMode: "live", provider: [process.execPath, crashScript] },
   );
   assert.equal(crashWake.ok, false);
   assert.equal(crashWake.mode, "failed");
   assert.match(crashWake.reason ?? "", /provider crashed loudly/);
 
   await assert.rejects(
-    () => listAgents({ stateDir, provider: [crashScript] }),
+    () => listAgents({ stateDir, provider: [process.execPath, crashScript] }),
     /provider crashed loudly/,
   );
   await assert.rejects(
@@ -822,7 +845,7 @@ void test("wake provider returns structured failure on non-zero exit or malforme
         text: "Hello",
         stateDir,
         wakeMode: "live",
-        provider: [badJsonScript],
+        provider: [process.execPath, badJsonScript],
       }),
     /malformed JSON/i,
   );

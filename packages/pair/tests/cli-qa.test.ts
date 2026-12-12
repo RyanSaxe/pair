@@ -195,25 +195,25 @@ void test("CLI QA fixes: register PID/branch, unknown flags, and standalone hub 
     configDir: path.join(standaloneDir, "config"),
     heartbeatMs: 0,
   });
-  const standaloneBound = await standaloneServer.listen();
-  t.after(async () => {
+  try {
+    const standaloneBound = await standaloneServer.listen();
+    const standaloneEnv: NodeJS.ProcessEnv = {
+      ...baseEnv,
+      PAIR_HUB_HOST: "127.0.0.1",
+      PAIR_HUB_PORT: String(standaloneBound.port),
+    };
+    const standaloneStart = createMemoryCliIo({ env: standaloneEnv });
+    assert.equal(
+      await runPairCli(["start", "--title", "No plugin"], standaloneStart.io),
+      1,
+    );
+    assert.match(
+      standaloneStart.stderr.join("\n"),
+      /standalone artifact hub is running.*without the pair session plugin/,
+    );
+  } finally {
     await standaloneServer.close();
-  });
-
-  const standaloneEnv: NodeJS.ProcessEnv = {
-    ...baseEnv,
-    PAIR_HUB_HOST: "127.0.0.1",
-    PAIR_HUB_PORT: String(standaloneBound.port),
-  };
-  const standaloneStart = createMemoryCliIo({ env: standaloneEnv });
-  assert.equal(
-    await runPairCli(["start", "--title", "No plugin"], standaloneStart.io),
-    1,
-  );
-  assert.match(
-    standaloneStart.stderr.join("\n"),
-    /standalone artifact hub is running.*without the pair session plugin/,
-  );
+  }
 });
 
 void test("CLI QA fixes: read checks existence, preserves full JSON/text fields, and reply supports --tsx-file and --feedback", async (t) => {
