@@ -29,11 +29,12 @@ export const SKILL_COMPONENTS_URI =
 
 export const PAIR_MCP_INSTRUCTIONS = [
   "Use pair MCP tools to create and iterate on interactive browser artifacts and live local app previews.",
-  'For TSX artifacts, import built-in UI components from "@/ui" (for example: Page, Callout, Decision, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX.',
+  'For TSX artifacts, import built-in UI components from "@/ui" (for example: Page, Callout, Decision, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX. Callout tone must be accent, ok, warn, or danger.',
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
   "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact, and close batches with reply_feedback.",
-  "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits). Pass runId to track parallel workers.",
+  "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits) using an existing target ID or the same custom id passed to create_artifact, and set state to done when finished. Pass runId to track parallel workers.",
+  "Write plain, direct prose in artifacts and replies without em dashes, prose semicolons, or filler openings.",
 ].join(" ");
 
 export interface PairMcpExtensionContext {
@@ -100,7 +101,7 @@ function registerArtifactTools(
     {
       title: "Create Artifact",
       description:
-        'Create a new interactive HTML or TSX artifact on the pair hub and return its browser URL. TSX artifacts import built-in components from "@/ui" (e.g. Page, Callout, Decision, CodeView, Formula); read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX.',
+        'Create a new interactive HTML or TSX artifact on the pair hub and return its browser URL. TSX artifacts import built-in components from "@/ui" (Callout tone: accent|ok|warn|danger; Decision: id, label, options with value/label/description); read pair://skills/pair-mcp/references/components.md for full component props. Write plain prose without em dashes or prose semicolons.',
       inputSchema: CreateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.create_artifact(args)),
@@ -222,7 +223,7 @@ function registerFeedbackAndThreadTools(
     {
       title: "Set Live Status",
       description:
-        "Post or clear a live progress status update for a target while working on multi-step edits or feedback. Pass runId to track parallel runs.",
+        "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
       inputSchema: SetStatusToolShape,
     },
     (args) => runJsonTool(() => handlers.set_status(args)),

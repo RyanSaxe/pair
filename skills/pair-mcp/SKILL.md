@@ -12,7 +12,18 @@ local web applications.
 
 Read the components reference resource at
 `pair://skills/pair-mcp/references/components.md` before authoring pages that
-use opt-in `@/ui` components or theme CSS variables.
+use opt-in `@/ui` components or theme CSS variables. `Callout` accepts only
+`tone="accent"`, `"ok"`, `"warn"`, or `"danger"` (never `"info"` or
+`"warning"`). For plain HTML artifacts, use injected `:root` CSS variables such
+as `var(--page)`, `var(--card)`, `var(--fg)`, and `var(--accent)` instead of
+hardcoded light-mode colors so dark mode stays readable.
+
+## Writing prose
+
+Write plain, direct sentences in artifacts, headings, summaries, and replies. Do
+not use em dashes, prose semicolons, or filler openings such as
+`Great question`, `Certainly`, or `Here is`. Split compound sentences into two
+short sentences, or use commas and colons.
 
 ## Keep repository source files free of pair runtime code
 
@@ -50,8 +61,10 @@ change the repository itself.
      `update_artifact` so you preserve existing source, `"@/ui"` imports, and
      revision `data.json`.
    - When starting multi-step work that takes more than a few seconds, call
-     `set_status` with a short phase update (skip it for trivial edits). Pass
-     `runId` when tracking parallel workers.
+     `set_status` with a short phase update (skip it for trivial edits). Pass an
+     existing target ID from `search_all`, `create_artifact`, or `read_feedback`
+     (or reuse the same custom `id` when calling `create_artifact`), and set
+     `state: "done"` when finished. Pass `runId` when tracking parallel workers.
 4. Respond accurately.
    - For an HTML or TSX artifact that needs changes, call `update_artifact` to
      publish a new revision (with optional updated `data`). Do not call

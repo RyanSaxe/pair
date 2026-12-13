@@ -43,6 +43,13 @@ Every session runs in one of three phases: `iterate`, `plan`, or `build`. Run
    (`Page`, `Section`, `Card`, `Callout`, `Decision`, `Checklist`, `CodeView`,
    `Formula`, `Chart`, `Diagram`, `Plot`, `Tabs`, `Sources`, `Steps`) imported
    from `"@/ui"`. Keep each page focused on one topic.
+   - `Callout` accepts `tone` (`"accent"`, `"ok"`, `"warn"`, `"danger"`),
+     optional `title`, and `children`.
+   - `Decision` accepts `id`, `label`, `options`
+     (`{ value, label, description? }[]`), and optional `defaultValue`.
+5. Write plain, direct sentences in pages, Agreed items, and replies. Do not use
+   em dashes, prose semicolons, or filler openings. Split compound sentences
+   into two short sentences.
 
 ## Reading feedback and replying
 
