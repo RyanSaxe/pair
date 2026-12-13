@@ -57,7 +57,7 @@ async function writeIfChanged(outPath, nextBytes) {
   return true;
 }
 
-async function seedDemoData(baseUrl, server) {
+async function seedHeroArtifact(baseUrl, server) {
   const lease = {
     holderId: "demo-agent",
     cli: "Claude Code",
@@ -65,6 +65,64 @@ async function seedDemoData(baseUrl, server) {
     expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
   };
 
+  const created = await postJson(`${baseUrl}/api/artifacts`, {
+    title: "Checkout payment retries",
+    kind: "tsx",
+    content: HUB_WAKE_FLOW_TSX,
+    namespace: "mcp",
+    summary:
+      "Idempotent gateway retries with jitter backoff and load test latency comparison",
+    lease,
+  });
+  const artifactId = created.artifact?.id ?? created.id;
+
+  await postJson(
+    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
+    {
+      runId: "unit-tests",
+      label: "Unit tests",
+      state: "done",
+      text: "42/42 passed",
+    },
+  );
+  await postJson(
+    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
+    {
+      runId: "load-test",
+      label: "Load test",
+      state: "running",
+      text: "p99 68 ms at 500 rps",
+    },
+  );
+
+  const heroThread = server.store.createThread(artifactId, {
+    revision: 1,
+    title: "Duplicate charge safety",
+    anchor: {
+      type: "text",
+      quote: "same idempotency key",
+      prefix: "Retries reuse the ",
+      suffix: " so the gateway",
+    },
+    author: "reviewer",
+    text: "What if the gateway already charged before timing out?",
+  });
+  server.store.addThreadMessage(artifactId, heroThread.id, {
+    author: "agent",
+    text: "Each retry sends the same idempotencyKey so the gateway returns the original charge.",
+  });
+
+  server.indexDb.rebuild();
+
+  return {
+    sessionId: "wake-delivery",
+    artifactId,
+    heroThreadId: heroThread.id,
+    lease,
+  };
+}
+
+async function seedSessionAndWorkbench(baseUrl, server, lease) {
   // 1. Wake delivery session (pair namespace)
   await postJson(`${baseUrl}/api/pair/sessions`, {
     id: "wake-delivery",
@@ -146,38 +204,7 @@ async function seedDemoData(baseUrl, server) {
     planItFirst: true,
   });
 
-  // 3. Standalone pair-mcp artifact (mcp namespace)
-  const created = await postJson(`${baseUrl}/api/artifacts`, {
-    title: "How the hub wakes an agent",
-    kind: "tsx",
-    content: HUB_WAKE_FLOW_TSX,
-    namespace: "mcp",
-    summary:
-      "How the local hub stores feedback and wakes a leased agent over its socket",
-    lease,
-  });
-  const artifactId = created.artifact?.id ?? created.id;
-
-  await postJson(
-    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
-    {
-      runId: "socket-check",
-      label: "Socket check",
-      state: "running",
-      text: "Testing wake delivery on macOS and Windows.",
-    },
-  );
-  await postJson(
-    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
-    {
-      runId: "lease-check",
-      label: "Lease check",
-      state: "done",
-      text: "Verified copy handoff when no lease is active.",
-    },
-  );
-
-  // 4. Seed pair threads and agent asks for the Split Command Workbench (in:pair wake)
+  // 3. Seed pair threads and agent asks for the Split Command Workbench (in:pair wake)
   const pathLengthThread = server.store.createThread("wake-delivery", {
     revision: 1,
     title: "Socket path length on macOS",
@@ -275,31 +302,28 @@ async function seedDemoData(baseUrl, server) {
   });
 
   server.indexDb.rebuild();
-
-  return {
-    sessionId: "wake-delivery",
-    artifactId,
-    retryLimitThreadId: retryLimitThread.id,
-  };
+  return retryLimitThread.id;
 }
 
-async function waitForDiagramSvg(page) {
+async function waitForHeroVisuals(page, requireDesktop = true) {
   await page.waitForFunction(
-    () => {
-      const diagram = document.querySelector('[data-diagram="mermaid"] svg');
+    (needDesktop) => {
       const chart = document.querySelector('[data-chart="echarts"] svg');
-      const shiki = document.querySelectorAll('.pk-code span[style*="color"]');
-      if (!diagram || !chart || shiki.length < 6) return false;
-      const dRect = diagram.getBoundingClientRect();
+      if (!chart) return false;
       const cRect = chart.getBoundingClientRect();
-      return (
-        dRect.width > 80 &&
-        dRect.height > 80 &&
-        cRect.width > 80 &&
-        cRect.height > 80
-      );
+      if (cRect.width <= 80 || cRect.height <= 80) return false;
+      if (needDesktop) {
+        const diagram = document.querySelector('[data-diagram="mermaid"] svg');
+        const shiki = document.querySelectorAll(
+          '.pk-code span[style*="color"]',
+        );
+        if (!diagram || shiki.length < 6) return false;
+        const dRect = diagram.getBoundingClientRect();
+        if (dRect.width <= 80 || dRect.height <= 80) return false;
+      }
+      return true;
     },
-    undefined,
+    requireDesktop,
     { timeout: 15_000 },
   );
 }
@@ -309,9 +333,9 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   let desktopPng;
   let mobilePng;
 
-  // Capture standalone pair-mcp desktop viewport (Pele diagram + 3 settings + selected Decision + open status drawer)
+  // Capture standalone pair-mcp desktop viewport (1280x914 matches 1022x730 inner frame 1:1)
   const desktopCtx = await browser.newContext({
-    viewport: { width: 1280, height: 934 },
+    viewport: { width: 1280, height: 914 },
     deviceScaleFactor: 2,
     colorScheme: theme,
     reducedMotion: "reduce",
@@ -319,18 +343,21 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   try {
     const page = await desktopCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await waitForDiagramSvg(page);
-    await page.waitForSelector('input[type="radio"][value="5s"]', {
+    await waitForHeroVisuals(page, true);
+    await page.waitForSelector('input[type="radio"][value="jitter"]', {
       timeout: 10_000,
     });
-    await page.click('input[type="radio"][value="5s"]');
+    await page.click('input[type="radio"][value="jitter"]');
     await page.waitForFunction(
       () => {
-        const el = document.querySelector('input[type="radio"][value="5s"]');
+        const el = document.querySelector(
+          'input[type="radio"][value="jitter"]',
+        );
         return el instanceof HTMLInputElement && el.checked;
       },
       { timeout: 5_000 },
     );
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
       const btn = sr?.querySelector(".status-pill button");
@@ -349,7 +376,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     await desktopCtx.close();
   }
 
-  // Capture standalone pair-mcp phone viewport at 390x844 (same artifact + compact status pill + bottom dock)
+  // Capture standalone pair-mcp phone viewport at 390x844 showing live two-way thread modal
   const mobileCtx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
@@ -360,21 +387,26 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
   });
   try {
     const page = await mobileCtx.newPage();
-    await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
-    await waitForDiagramSvg(page);
-    await page.waitForSelector('input[type="radio"][value="5s"]', {
-      timeout: 10_000,
-    });
-    await page.click('input[type="radio"][value="5s"]');
+    await page.goto(
+      `${baseUrl}/a/${ids.artifactId}#thread=${encodeURIComponent(ids.heroThreadId)}`,
+      { waitUntil: "load" },
+    );
+    await waitForHeroVisuals(page, false);
     await page.waitForFunction(
       () => {
-        const el = document.querySelector('input[type="radio"][value="5s"]');
-        return el instanceof HTMLInputElement && el.checked;
+        const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
+        return Boolean(
+          sr?.textContent?.includes("Each retry sends the same idempotencyKey"),
+        );
       },
       undefined,
-      { timeout: 5_000 },
+      { timeout: 10_000 },
     );
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => {
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+    });
     await page.waitForTimeout(150);
     mobilePng = await page.screenshot();
   } finally {
@@ -443,7 +475,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     gap: 22px;
   }
   .desktop {
-    width: 1003px;
+    width: 1024px;
     height: 732px;
     border-radius: 14px;
     overflow: hidden;
@@ -456,10 +488,10 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
   .phone {
-    width: 367px;
+    width: 346px;
     height: 732px;
     padding: 6px;
     border-radius: 32px;
@@ -480,7 +512,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     display: block;
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
 </style>
 </head>
@@ -694,19 +726,23 @@ async function captureThemeSuite(browser, theme) {
   plugin.attachServer(server);
   const bound = await server.listen();
   try {
-    const ids = await seedDemoData(bound.url, server);
-    return [
-      ...(await captureDesktopTheme(
-        browser,
-        { baseUrl: bound.url, ids },
-        theme,
-      )),
-      ...(await captureMcpComposite(
-        browser,
-        { baseUrl: bound.url, ids },
-        theme,
-      )),
-    ];
+    const ids = await seedHeroArtifact(bound.url, server);
+    const mcpFiles = await captureMcpComposite(
+      browser,
+      { baseUrl: bound.url, ids },
+      theme,
+    );
+    ids.retryLimitThreadId = await seedSessionAndWorkbench(
+      bound.url,
+      server,
+      ids.lease,
+    );
+    const desktopFiles = await captureDesktopTheme(
+      browser,
+      { baseUrl: bound.url, ids },
+      theme,
+    );
+    return [...desktopFiles, ...mcpFiles];
   } finally {
     await server.close();
     await rm(workDir, { recursive: true, force: true });

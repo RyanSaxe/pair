@@ -1,19 +1,21 @@
 # Install
 
-`pair` requires Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
+`pair-mcp` and `pair` require Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
 
 ## Install from npm
 
-```sh
-npm install -g @ryansaxe/pair
-npx skills add RyanSaxe/pair -g
-```
-
-To install only the standalone MCP server without the session CLI:
+To install the standalone MCP server and skill:
 
 ```sh
 npm install -g @ryansaxe/pair-mcp
 npx skills add RyanSaxe/pair -g -s pair-mcp
+```
+
+To install the `pair` session app as well (which includes `pair-mcp`):
+
+```sh
+npm install -g @ryansaxe/pair
+npx skills add RyanSaxe/pair -g
 ```
 
 ## Configure `pair-mcp` in an MCP client
@@ -63,8 +65,9 @@ env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_WAKE=o
 
 ## Agent startup hooks
 
-To register running agent sessions automatically for waking and inter-agent
-messaging, point your CLI's session start hook at:
+When `@ryansaxe/pair` is installed, you can register running agent sessions
+automatically for waking and inter-agent messaging by pointing your CLI's
+session start hook at:
 
 ```sh
 pair register --hook

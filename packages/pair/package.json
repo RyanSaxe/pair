@@ -11,7 +11,8 @@
     "README.md"
   ],
   "bin": {
-    "pair": "./dist/cli.js"
+    "pair": "./dist/cli.js",
+    "pair-mcp": "./dist/mcp-cli.js"
   },
   "exports": {
     ".": {

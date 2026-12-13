@@ -116,25 +116,29 @@ export const FAILURE_MODES_HTML = [
   "</tbody></table>",
 ].join("");
 
-const WAKE_FLOW_DIAGRAM = [
+const CHECKOUT_RETRY_DIAGRAM = [
   "flowchart LR",
-  '  A["Browser sends feedback"] --> B["Local hub saves batch"]',
-  '  B --> C{"Agent leased?"}',
-  '  C -->|Yes| D["Wake over socket"]',
-  '  C -->|No| E["Show copy handoff"]',
+  '  A["Charge gateway"] --> B{"Timeout?"}',
+  '  B -->|Yes| C["Reuse key + jitter"]',
+  '  C --> D["Confirm order"]',
+  "  B -->|No| D",
 ].join("\n");
 
-const COMPACT_DIFF_BEFORE = [
-  "const res = await sendSocketRequest(path, payload);",
-  "if (!res.ok) return { ok: false, code: res.code };",
-  "return res;",
+const CHECKOUT_DIFF_BEFORE = [
+  "export async function chargeOrder(order: Order) {",
+  "  return gateway.charge({ amount: order.total });",
+  "}",
 ].join("\n");
 
-const COMPACT_DIFF_AFTER = [
-  "const res = await sendSocketRequest(path, payload);",
-  'if (res.ok || res.code !== "EAGAIN") return res;',
-  "await delay(200);",
-  "return sendSocketRequest(path, payload);",
+const CHECKOUT_DIFF_AFTER = [
+  "export async function chargeOrder(order: Order) {",
+  "  const key = order.idempotencyKey;",
+  "  for (let i = 0; i < 3; i++) {",
+  "    try { return await gateway.charge({ amount: order.total, key }); }",
+  "    catch (err) { if (!isTimeout(err) || i === 2) throw err; }",
+  "    await sleep(jitterDelayMs(i));",
+  "  }",
+  "}",
 ].join("\n");
 
 export const HUB_WAKE_FLOW_TSX = `
@@ -152,26 +156,35 @@ import {
   usePageTheme,
 } from "@/ui";
 
-const SOURCE = ${JSON.stringify(WAKE_FLOW_DIAGRAM)};
-const BEFORE = ${JSON.stringify(COMPACT_DIFF_BEFORE)};
-const AFTER = ${JSON.stringify(COMPACT_DIFF_AFTER)};
+const SOURCE = ${JSON.stringify(CHECKOUT_RETRY_DIAGRAM)};
+const BEFORE = ${JSON.stringify(CHECKOUT_DIFF_BEFORE)};
+const AFTER = ${JSON.stringify(CHECKOUT_DIFF_AFTER)};
 
-export default function HubWakeFlowArtifact() {
+export default function CheckoutRetryArtifact() {
   const theme = usePageTheme();
   const isDark = theme === "dark";
+  const isMobile =
+    typeof window !== "undefined" &&
+    window.matchMedia("(max-width: 720px)").matches;
   const fg = isDark ? "#cdd6f4" : "#4c4f69";
   const muted = isDark ? "#a6adc8" : "#6c6f85";
   const gridLine = isDark ? "rgba(205, 214, 244, 0.1)" : "rgba(76, 79, 105, 0.12)";
-  const accent = isDark ? "#89b4fa" : "#1e66f5";
-  const teal = isDark ? "#94e2d5" : "#179299";
-  const peach = isDark ? "#fab387" : "#fe640b";
+  const beforeColor = isDark ? "#6c7086" : "#9ca0b0";
+  const afterColor = isDark ? "#89b4fa" : "#1e66f5";
 
   const chartOption = {
     animation: false,
-    grid: { top: 26, right: 16, bottom: 28, left: 42 },
+    legend: {
+      top: 0,
+      right: 8,
+      itemWidth: 10,
+      itemHeight: 10,
+      textStyle: { color: muted, fontSize: 11 },
+    },
+    grid: { top: 28, right: 14, bottom: 24, left: 42 },
     xAxis: {
       type: "category",
-      data: ["Unix socket", "Named pipe", "Retry path"],
+      data: ["p50", "p95", "p99"],
       axisLine: { lineStyle: { color: gridLine } },
       axisLabel: { color: muted, fontSize: 11 },
       axisTick: { show: false },
@@ -185,19 +198,31 @@ export default function HubWakeFlowArtifact() {
     },
     series: [
       {
+        name: "Before",
         type: "bar",
-        barWidth: 34,
-        data: [
-          { value: 18, itemStyle: { color: accent, borderRadius: [6, 6, 0, 0] } },
-          { value: 34, itemStyle: { color: teal, borderRadius: [6, 6, 0, 0] } },
-          { value: 224, itemStyle: { color: peach, borderRadius: [6, 6, 0, 0] } },
-        ],
+        barMaxWidth: 24,
+        data: [42, 184, 412],
+        itemStyle: { color: beforeColor, borderRadius: [4, 4, 0, 0] },
         label: {
           show: true,
           position: "top",
-          formatter: "{c} ms",
+          formatter: "{c}",
+          color: muted,
+          fontSize: 10,
+        },
+      },
+      {
+        name: "With jitter retry",
+        type: "bar",
+        barMaxWidth: 24,
+        data: [42, 58, 68],
+        itemStyle: { color: afterColor, borderRadius: [4, 4, 0, 0] },
+        label: {
+          show: true,
+          position: "top",
+          formatter: "{c}",
           color: fg,
-          fontSize: 11,
+          fontSize: 10,
           fontWeight: 600,
         },
       },
@@ -206,115 +231,166 @@ export default function HubWakeFlowArtifact() {
 
   return (
     <Page
-      title="Hub wake delivery"
-      subtitle="Feedback stays on disk even if the agent socket is closed."
+      title="Checkout payment retries"
+      subtitle="Retries reuse the same idempotency key so the gateway never double-charges."
     >
       <style>{\`
         .pk-page {
           max-width: 1140px !important;
-          padding: 18px 40px 84px !important;
+          padding: 10px 34px 16px !important;
+        }
+        .pk-head {
+          margin-bottom: 8px !important;
+        }
+        .pk-title {
+          font-size: 22px !important;
+          margin-bottom: 2px !important;
         }
         .pk-grid {
           display: grid !important;
           grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
           gap: 10px !important;
-          margin-bottom: 12px !important;
+          margin-bottom: 8px !important;
         }
         .pk-metric {
-          padding: 10px 14px !important;
+          padding: 6px 12px !important;
+        }
+        .pk-metric-val {
+          font-size: 18px !important;
         }
         .hero-diagram .pk-figure {
-          margin: 10px 0 12px !important;
+          margin: 4px 0 6px !important;
+          padding: 6px 14px !important;
         }
         .hero-diagram .pk-figure-stage svg {
           width: 100%;
-          max-height: 155px;
+          max-height: 102px;
           height: auto;
           margin: 0 auto;
         }
+        .hero-diagram .pk-caption {
+          margin-top: 4px !important;
+          font-size: 11.5px !important;
+        }
         .hero-split {
           display: grid;
-          grid-template-columns: 1fr 1.25fr;
-          gap: 14px;
+          grid-template-columns: 0.92fr 1.38fr;
+          gap: 12px;
           align-items: stretch;
-          margin: 0 0 12px;
+          margin: 0 0 10px;
         }
         .hero-split > * {
           min-width: 0;
         }
         .hero-split .pk-figure {
           margin: 0 !important;
+          padding: 8px 12px !important;
           height: 100%;
           display: flex;
           flex-direction: column;
           justify-content: space-between;
         }
+        .hero-split .pk-code pre {
+          font-size: 11px !important;
+          line-height: 1.38 !important;
+        }
         .hero-decision {
-          max-width: 68%;
+          max-width: 71%;
         }
         .hero-decision .pk-sec {
           margin-top: 0 !important;
         }
-        .hero-decision .pk-opts {
+        .hero-decision .pk-sec-title {
+          display: none !important;
+        }
+        .hero-decision .pk-decision {
+          padding: 8px 12px !important;
+        }
+        .hero-decision .pk-decision-legend {
+          margin-bottom: 6px !important;
+        }
+        .hero-decision .pk-decision-opt {
+          padding: 7px 10px !important;
+        }
+        .hero-decision .pk-decision-list {
           display: grid !important;
           grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
           gap: 8px !important;
         }
         @media (max-width: 720px) {
           .pk-page {
-            padding: 18px 14px 88px !important;
+            padding: 14px 14px 136px !important;
+          }
+          .pk-head {
+            margin-bottom: 10px !important;
           }
           .pk-title {
             font-size: 20px !important;
-            line-height: 1.22 !important;
+            line-height: 1.2 !important;
+            margin-bottom: 4px !important;
           }
           .pk-sub {
             font-size: 13px !important;
+            line-height: 1.4 !important;
+          }
+          .pk-grid {
+            gap: 8px !important;
+            margin-bottom: 10px !important;
           }
           .pk-metric {
-            padding: 8px 10px !important;
+            padding: 7px 9px !important;
           }
           .pk-metric-label {
-            font-size: 11px !important;
+            font-size: 10.5px !important;
           }
           .pk-metric-val {
             font-size: 15px !important;
           }
-          .hero-diagram .pk-figure-stage svg {
-            max-height: 215px;
+          .hero-diagram,
+          .hero-tabs {
+            display: none !important;
           }
           .hero-split {
             grid-template-columns: 1fr;
+            gap: 10px;
+          }
+          .hero-split .pk-figure {
+            padding: 8px 12px !important;
+          }
+          .hero-split .pk-caption {
+            font-size: 11px !important;
+            margin-top: 4px !important;
           }
           .hero-decision {
             max-width: 100%;
           }
-          .hero-decision .pk-opts {
+          .hero-decision .pk-decision-list {
             grid-template-columns: 1fr !important;
           }
         }
       \`}</style>
 
       <MetricGrid>
-        <Metric label="Hub port" value="4747" />
-        <Metric label="Socket timeout" value="5 s" />
-        <Metric label="Lease limit" value="30 min" />
+        <Metric label="p99 checkout" value="68 ms" delta="was 412 ms" />
+        <Metric label="Retry recovery" value="99.94%" delta="3 attempts" />
+        <Metric label="Duplicate charges" value="0" delta="deduped" />
       </MetricGrid>
 
       <div className="hero-diagram">
         <Diagram
           source={SOURCE}
-          caption="The hub stores each batch before it tries to wake the agent."
+          caption="Transient gateway timeouts retry with backoff while reusing the original idempotency key."
         />
       </div>
 
       <div className="hero-split">
         <Chart
           option={chartOption}
-          height={190}
-          caption="Measured p95 wake delivery by transport (local loopback)."
+          height={isMobile ? 148 : 200}
+          caption="Checkout latency at 500 rps with 2% gateway timeouts."
         />
-        <Tabs
+        <div className="hero-tabs">
+          <Tabs
           tabs={[
             {
               id: "diff",
@@ -324,7 +400,7 @@ export default function HubWakeFlowArtifact() {
                   before={BEFORE}
                   after={AFTER}
                   language="typescript"
-                  file="packages/wake/src/deliver.ts"
+                  file="src/payments/charge.ts"
                   mode="unified"
                 />
               ),
@@ -334,35 +410,34 @@ export default function HubWakeFlowArtifact() {
               label: "Checks",
               content: (
                 <Checklist
-                  id="wake-hero-checks"
+                  id="checkout-checks"
                   items={[
-                    { id: "retry", label: "Retry once after 200 ms on EAGAIN" },
-                    { id: "handoff", label: "Show copy handoff when no lease is active" },
+                    { id: "key", label: "Reuse order.idempotencyKey on every retry" },
+                    { id: "cap", label: "Stop after 3 attempts and surface gateway error" },
                   ]}
                 />
               ),
             },
           ]}
         />
+        </div>
       </div>
 
       <div className="hero-decision">
-        <Section title="Wake timeout">
+        <Section title="Backoff strategy">
           <Decision
-            id="wake-timeout"
-            label="How long should the hub wait for a socket reply?"
+            id="backoff-strategy"
+            label="How should chargeOrder space retries after a gateway timeout?"
             options={[
               {
-                value: "5s",
-                label: "Keep 5 seconds",
-                description:
-                  "Match sendSocketRequest defaults on slower hosts.",
+                value: "jitter",
+                label: "Exponential + jitter",
+                description: "200 ms, then 500 ms with jitter to avoid spikes.",
               },
               {
-                value: "2s",
-                label: "Lower to 2 seconds",
-                description:
-                  "Show copy handoff sooner when a listener stalls.",
+                value: "fixed",
+                label: "Fixed 500 ms delay",
+                description: "Simple timing, but retries cluster during pauses.",
               },
             ]}
           />
