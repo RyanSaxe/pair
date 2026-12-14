@@ -271,43 +271,18 @@ function MessageEntry(props: {
   );
 }
 
-function isPlainLeftClick(ev: {
-  button: number;
-  metaKey: boolean;
-  ctrlKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}): boolean {
-  return (
-    ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey
-  );
-}
-
 function ThreadMetaLine(props: {
   readonly item: WorkbenchThreadItem;
   readonly scopedNamespace: string | null;
-  readonly onOpenItem: (item: WorkbenchItem) => void;
 }): ReactElement {
   const { item } = props;
   const metaParts = buildThreadMetaParts(item, props.scopedNamespace);
+  if (item.sourceLabel && !metaParts.includes(item.sourceLabel)) {
+    metaParts.push(item.sourceLabel);
+  }
   return (
     <p className="cw-meta">
       <span>{metaParts.join(" · ")}</span>
-      {item.sourceHref && item.sourceLabel && (
-        <>
-          {" · "}
-          <a
-            href={item.sourceHref}
-            onClick={(ev) => {
-              if (!isPlainLeftClick(ev)) return;
-              ev.preventDefault();
-              props.onOpenItem(item);
-            }}
-          >
-            {item.sourceLabel} ↗
-          </a>
-        </>
-      )}
     </p>
   );
 }
@@ -315,17 +290,10 @@ function ThreadMetaLine(props: {
 function PaneMetaBar(props: {
   readonly item: WorkbenchItem;
   readonly scopedNamespace: string | null;
-  readonly onOpenItem: (item: WorkbenchItem) => void;
 }): ReactElement | null {
   const { item, scopedNamespace } = props;
   if (item.kind === "thread") {
-    return (
-      <ThreadMetaLine
-        item={item}
-        scopedNamespace={scopedNamespace}
-        onOpenItem={props.onOpenItem}
-      />
-    );
+    return <ThreadMetaLine item={item} scopedNamespace={scopedNamespace} />;
   }
   if (item.kind === "note") {
     const age = formatShortAge(item.updatedAt);
@@ -567,7 +535,6 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           <PaneMetaBar
             item={props.item}
             scopedNamespace={props.scopedNamespace}
-            onOpenItem={props.onOpenItem}
           />
           <WorkbenchPaneActions
             item={props.item}

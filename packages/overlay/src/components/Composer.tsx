@@ -132,6 +132,18 @@ function ComposerAttachments(props: {
   );
 }
 
+function isShiftTabModeToggle(
+  event: KeyboardEvent<HTMLTextAreaElement>,
+): boolean {
+  return (
+    event.key === "Tab" &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  );
+}
+
 function ModeToggle(props: {
   mode: "note" | "ask";
   onModeChange: (mode: "note" | "ask") => void;
@@ -142,6 +154,7 @@ function ModeToggle(props: {
         type="button"
         className={props.mode === "note" ? "mode-pill on note" : "mode-pill"}
         aria-pressed={props.mode === "note"}
+        data-tip={props.mode === "note" ? undefined : "Note · Shift+Tab"}
         onClick={() => props.onModeChange("note")}
       >
         <MessageSquare size={12} aria-hidden="true" />
@@ -151,6 +164,7 @@ function ModeToggle(props: {
         type="button"
         className={props.mode === "ask" ? "mode-pill on ask" : "mode-pill"}
         aria-pressed={props.mode === "ask"}
+        data-tip={props.mode === "ask" ? undefined : "Ask · Shift+Tab"}
         onClick={() => props.onModeChange("ask")}
       >
         <Sparkles size={12} aria-hidden="true" />
@@ -170,6 +184,12 @@ export function Composer(props: ComposerProps): ReactElement {
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing) return;
+    if (isShiftTabModeToggle(event) && props.onModeChange) {
+      event.preventDefault();
+      event.stopPropagation();
+      props.onModeChange(props.mode === "note" ? "ask" : "note");
+      return;
+    }
     if (event.key !== "Enter") return;
     if (!event.shiftKey && !event.altKey) {
       event.preventDefault();
