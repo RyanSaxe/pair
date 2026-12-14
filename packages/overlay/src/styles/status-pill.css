@@ -708,7 +708,21 @@
     var(--pair-scroll-y, 0px),
     0
   );
-  animation: pop-in 0.14s var(--ease);
+  animation:
+    pop-in 0.14s var(--ease),
+    seltool-cue-arrive 720ms var(--ease);
+}
+
+@keyframes seltool-cue-arrive {
+  0% {
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--accent) 18%, transparent),
+      var(--shadow-ink);
+  }
+  100% {
+    box-shadow: var(--shadow-ink);
+  }
 }
 
 @keyframes pop-in {

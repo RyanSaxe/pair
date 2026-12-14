@@ -36,13 +36,12 @@
     padding: 6px 8px;
   }
 
-  .cw-scroll {
-    padding: 14px 18px 12px;
+  .cw-pane-bar {
+    padding: 8px 10px 8px 18px;
   }
 
-  .cw-open {
-    top: 8px;
-    right: 8px;
+  .cw-scroll {
+    padding: 12px 18px 12px;
   }
 
   .cw-reply {
@@ -127,25 +126,16 @@
     background: var(--card);
   }
 
+  .cw-pane-bar {
+    padding: 6px 12px 6px 16px;
+    gap: 8px;
+  }
+
   .cw-scroll {
-    padding: 10px 16px 20px;
-  }
-
-  .cw-meta {
-    min-height: 36px;
-    display: flex;
-    align-items: center;
-    margin: 0 0 8px;
-    padding-right: 84px;
-  }
-
-  .cw-h {
-    padding-right: 0;
+    padding: 14px 16px 20px;
   }
 
   .cw-open {
-    top: 10px;
-    right: 12px;
     gap: 2px;
   }
 

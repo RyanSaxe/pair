@@ -1,5 +1,6 @@
 /* Popover (Note / Ask / Thread) */
 .popover {
+  --pop-cue: var(--accent);
   position: fixed;
   z-index: 2147483020;
   pointer-events: auto;
@@ -20,7 +21,17 @@
     0 0 0 1px var(--pop-ring),
     var(--shadow-pop);
   transition: width 0.16s var(--ease);
-  animation: pop-rise 170ms var(--ease);
+  animation:
+    pop-rise 170ms var(--ease),
+    pop-cue-arrive 720ms var(--ease);
+}
+
+.popover[data-mode="note"] {
+  --pop-cue: var(--note);
+}
+
+.popover[data-mode="ask"] {
+  --pop-cue: var(--accent);
 }
 
 @keyframes pop-rise {
@@ -28,6 +39,20 @@
     opacity: 0;
     scale: 0.97;
     translate: 0 6px;
+  }
+}
+
+@keyframes pop-cue-arrive {
+  0% {
+    box-shadow:
+      0 0 0 1.5px color-mix(in srgb, var(--pop-cue) 72%, transparent),
+      0 0 0 6px color-mix(in srgb, var(--pop-cue) 18%, transparent),
+      var(--shadow-pop);
+  }
+  100% {
+    box-shadow:
+      0 0 0 1px var(--pop-ring),
+      var(--shadow-pop);
   }
 }
 
@@ -510,7 +535,8 @@
 }
 
 .composer:focus-within {
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--pop-cue, var(--accent)) 46%, transparent);
 }
 
 /* Composer drag-over drop state */

@@ -64,12 +64,12 @@
   --red: #d20f39;
   --blue: #1e66f5;
   --ink: #fdfdfe;
-  --pop-ring: rgba(76, 79, 105, 0.16);
-  --sel-pill-ring: rgba(76, 79, 105, 0.22);
+  --pop-ring: rgba(76, 79, 105, 0.22);
+  --sel-pill-ring: rgba(76, 79, 105, 0.26);
   --shadow-pop:
-    0 0 0 1px rgba(76, 79, 105, 0.1), 0 1px 1px rgba(76, 79, 105, 0.04),
-    0 4px 10px -2px rgba(76, 79, 105, 0.1),
-    0 18px 36px -10px rgba(76, 79, 105, 0.22);
+    0 0 0 1px rgba(76, 79, 105, 0.12), 0 2px 4px rgba(76, 79, 105, 0.06),
+    0 8px 18px -4px rgba(76, 79, 105, 0.14),
+    0 24px 48px -12px rgba(76, 79, 105, 0.3);
   --shadow-ink:
     0 0 0 1px rgba(76, 79, 105, 0.16), 0 2px 6px rgba(76, 79, 105, 0.08),
     0 12px 26px -8px rgba(76, 79, 105, 0.22);
@@ -91,12 +91,11 @@
   --red: #f38ba8;
   --blue: #89b4fa;
   --ink: #2b2c3d;
-  --pop-ring: rgba(205, 214, 244, 0.24);
-  --sel-pill-ring: rgba(205, 214, 244, 0.28);
+  --pop-ring: rgba(205, 214, 244, 0.32);
+  --sel-pill-ring: rgba(205, 214, 244, 0.34);
   --shadow-pop:
-    0 0 0 1px rgba(205, 214, 244, 0.09),
-    inset 0 1px 0 rgba(205, 214, 244, 0.05),
-    0 4px 10px -2px rgba(0, 0, 0, 0.35), 0 20px 40px -10px rgba(0, 0, 0, 0.6);
+    0 0 0 1px rgba(205, 214, 244, 0.12), inset 0 1px 0 rgba(205, 214, 244, 0.1),
+    0 6px 14px -2px rgba(0, 0, 0, 0.42), 0 24px 48px -10px rgba(0, 0, 0, 0.68);
   --shadow-ink:
     0 0 0 1px rgba(205, 214, 244, 0.18),
     inset 0 1px 0 rgba(205, 214, 244, 0.07), 0 12px 28px -8px rgba(0, 0, 0, 0.6);

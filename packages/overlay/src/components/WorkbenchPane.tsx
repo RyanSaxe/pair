@@ -7,7 +7,7 @@
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef } from "react";
-import { Check } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
   SnapshotSummary,
@@ -79,6 +79,13 @@ function shouldIncludeTargetTitle(
   scopedNamespace: string | null,
 ): boolean {
   if (!item.targetTitle) return false;
+  if (
+    item.isAsk &&
+    item.sourceHref === null &&
+    item.targetTitle === "Question"
+  ) {
+    return false;
+  }
   if (item.sourceHref !== null && item.sourceLabel === item.targetTitle) {
     return false;
   }
@@ -193,6 +200,32 @@ function QuickPickList(props: {
   );
 }
 
+function MessageFooter(props: {
+  readonly createdAt: string;
+  readonly age: string;
+  readonly failed?: boolean;
+  readonly onRetry?: () => void;
+}): ReactElement | null {
+  if (!props.age && !props.failed) return null;
+  return (
+    <div className="cw-msg-foot">
+      {props.age && <time dateTime={props.createdAt}>{props.age}</time>}
+      {props.failed && props.onRetry && (
+        <span className="cw-msg-err">
+          {" · Not delivered · "}
+          <button
+            type="button"
+            className="cw-retry-btn"
+            onClick={props.onRetry}
+          >
+            Retry
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
 function MessageEntry(props: {
   readonly author: "reviewer" | "agent";
   readonly text: string;
@@ -204,48 +237,121 @@ function MessageEntry(props: {
   readonly onRetry?: () => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
-  const who = props.author === "agent" ? "Agent" : "You";
+  const isAgent = props.author === "agent";
   const age = formatShortAge(props.createdAt);
   return (
-    <div className="cw-msg" data-pending={props.pending ? "" : undefined}>
-      <div className="cw-msg-who">
-        <span>{who}</span>
-        {age && <time dateTime={props.createdAt}>{age}</time>}
-        {props.failed && props.onRetry && (
-          <span className="cw-msg-err">
-            {" · Not delivered · "}
-            <button
-              type="button"
-              className="cw-retry-btn"
-              onClick={props.onRetry}
-            >
-              Retry
-            </button>
-          </span>
-        )}
+    <div
+      className={isAgent ? "cw-msg is-agent" : "cw-msg is-you"}
+      data-pending={props.pending ? "" : undefined}
+    >
+      {isAgent && (
+        <div className="cw-msg-who">
+          <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
+          <b>Agent</b>
+          {age && <time dateTime={props.createdAt}>{age}</time>}
+        </div>
+      )}
+      <div className="cw-msg-body">
+        <EditorialProse text={props.text} />
+        <WorkbenchMessageAttachments
+          attachments={props.attachments}
+          targetApiBase={props.targetApiBase}
+          onPreviewAttachment={props.onPreviewAttachment}
+        />
       </div>
-      <EditorialProse text={props.text} />
-      <WorkbenchMessageAttachments
-        attachments={props.attachments}
-        targetApiBase={props.targetApiBase}
-        onPreviewAttachment={props.onPreviewAttachment}
-      />
+      {!isAgent && (
+        <MessageFooter
+          createdAt={props.createdAt}
+          age={age}
+          failed={props.failed}
+          onRetry={props.onRetry}
+        />
+      )}
     </div>
   );
+}
+
+function isPlainLeftClick(ev: {
+  button: number;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}): boolean {
+  return (
+    ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey
+  );
+}
+
+function ThreadMetaLine(props: {
+  readonly item: WorkbenchThreadItem;
+  readonly scopedNamespace: string | null;
+  readonly onOpenItem: (item: WorkbenchItem) => void;
+}): ReactElement {
+  const { item } = props;
+  const metaParts = buildThreadMetaParts(item, props.scopedNamespace);
+  return (
+    <p className="cw-meta">
+      <span>{metaParts.join(" · ")}</span>
+      {item.sourceHref && item.sourceLabel && (
+        <>
+          {" · "}
+          <a
+            href={item.sourceHref}
+            onClick={(ev) => {
+              if (!isPlainLeftClick(ev)) return;
+              ev.preventDefault();
+              props.onOpenItem(item);
+            }}
+          >
+            {item.sourceLabel} ↗
+          </a>
+        </>
+      )}
+    </p>
+  );
+}
+
+function PaneMetaBar(props: {
+  readonly item: WorkbenchItem;
+  readonly scopedNamespace: string | null;
+  readonly onOpenItem: (item: WorkbenchItem) => void;
+}): ReactElement | null {
+  const { item, scopedNamespace } = props;
+  if (item.kind === "thread") {
+    return (
+      <ThreadMetaLine
+        item={item}
+        scopedNamespace={scopedNamespace}
+        onOpenItem={props.onOpenItem}
+      />
+    );
+  }
+  if (item.kind === "note") {
+    const age = formatShortAge(item.updatedAt);
+    return <p className="cw-meta">{age ? `Note · ${age}` : "Note"}</p>;
+  }
+  const hideNs =
+    scopedNamespace !== null &&
+    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
+  const metaBits: string[] = [];
+  if (!hideNs && item.namespace) metaBits.push(item.namespace);
+  const age = formatShortAge(item.updatedAt);
+  if (age) metaBits.push(age);
+  return metaBits.length > 0 ? (
+    <p className="cw-meta">{metaBits.join(" · ")}</p>
+  ) : null;
 }
 
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
-  readonly scopedNamespace: string | null;
   readonly pending: readonly DelayedSendEntry[];
-  readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onRetrySend: (entryId: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
-  const metaParts = buildThreadMetaParts(item, props.scopedNamespace);
   const firstMsg = item.messages[0];
   const showOpeningAsProse =
     item.isAsk &&
@@ -259,33 +365,7 @@ function ThreadReadingDoc(props: {
 
   return (
     <article className="cw-doc">
-      <p className="cw-meta">
-        <span>{metaParts.join(" · ")}</span>
-        {item.sourceHref && item.sourceLabel && (
-          <>
-            {" · "}
-            <a
-              href={item.sourceHref}
-              onClick={(ev) => {
-                if (
-                  ev.button !== 0 ||
-                  ev.metaKey ||
-                  ev.ctrlKey ||
-                  ev.shiftKey ||
-                  ev.altKey
-                ) {
-                  return;
-                }
-                ev.preventDefault();
-                props.onOpenItem(item);
-              }}
-            >
-              {item.sourceLabel} ↗
-            </a>
-          </>
-        )}
-      </p>
-      <h2 className="cw-h">{item.title}</h2>
+      {item.isAsk && <h2 className="cw-h">{item.title}</h2>}
       {item.anchorQuote && (
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
@@ -304,31 +384,33 @@ function ThreadReadingDoc(props: {
         answeredOptionId={answeredOptionId}
         onPick={props.onPickOption}
       />
-      {restMessages.map((msg) => (
-        <MessageEntry
-          key={msg.id}
-          author={msg.author}
-          text={msg.text}
-          attachments={msg.attachments}
-          targetApiBase={props.targetApiBase}
-          createdAt={msg.createdAt}
-          onPreviewAttachment={props.onPreviewAttachment}
-        />
-      ))}
-      {props.pending.map((entry) => (
-        <MessageEntry
-          key={entry.id}
-          author="reviewer"
-          text={entry.text}
-          attachments={entry.attachments ?? []}
-          targetApiBase={props.targetApiBase}
-          createdAt={entry.createdAt}
-          pending={entry.status !== "failed"}
-          failed={entry.status === "failed"}
-          onRetry={() => props.onRetrySend(entry.id)}
-          onPreviewAttachment={props.onPreviewAttachment}
-        />
-      ))}
+      <div className="cw-thread">
+        {restMessages.map((msg) => (
+          <MessageEntry
+            key={msg.id}
+            author={msg.author}
+            text={msg.text}
+            attachments={msg.attachments}
+            targetApiBase={props.targetApiBase}
+            createdAt={msg.createdAt}
+            onPreviewAttachment={props.onPreviewAttachment}
+          />
+        ))}
+        {props.pending.map((entry) => (
+          <MessageEntry
+            key={entry.id}
+            author="reviewer"
+            text={entry.text}
+            attachments={entry.attachments ?? []}
+            targetApiBase={props.targetApiBase}
+            createdAt={entry.createdAt}
+            pending={entry.status !== "failed"}
+            failed={entry.status === "failed"}
+            onRetry={() => props.onRetrySend(entry.id)}
+            onPreviewAttachment={props.onPreviewAttachment}
+          />
+        ))}
+      </div>
     </article>
   );
 }
@@ -340,11 +422,8 @@ function NoteReadingDoc(props: {
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
-  const age = formatShortAge(item.updatedAt);
-  const meta = age ? `Note · ${age}` : "Note";
   return (
     <article className="cw-doc">
-      <p className="cw-meta">{meta}</p>
       <h2 className="cw-h">{item.title}</h2>
       {item.anchorQuote && (
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
@@ -360,10 +439,15 @@ function NoteReadingDoc(props: {
         onPreviewAttachment={props.onPreviewAttachment}
       />
       {item.outcome && (
-        <div className="cw-msg">
-          <div className="cw-msg-who">Agent</div>
-          <div className="cw-prose">
-            {renderBlockMarkdown(item.outcome.text)}
+        <div className="cw-msg is-agent">
+          <div className="cw-msg-who">
+            <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
+            <b>Agent</b>
+          </div>
+          <div className="cw-msg-body">
+            <div className="cw-prose">
+              {renderBlockMarkdown(item.outcome.text)}
+            </div>
           </div>
         </div>
       )}
@@ -373,21 +457,12 @@ function NoteReadingDoc(props: {
 
 function PageReadingDoc(props: {
   readonly item: WorkbenchPageItem;
-  readonly scopedNamespace: string | null;
   readonly searchText: string;
 }): ReactElement {
-  const { item, scopedNamespace } = props;
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  const metaBits: string[] = [];
-  if (!hideNs && item.namespace) metaBits.push(item.namespace);
-  const age = formatShortAge(item.updatedAt);
-  if (age) metaBits.push(age);
+  const { item } = props;
   const body = item.snippet || item.subtitle || "";
   return (
     <article className="cw-doc">
-      {metaBits.length > 0 && <p className="cw-meta">{metaBits.join(" · ")}</p>}
       <h2 className="cw-h">{item.title}</h2>
       {body && <HighlightedProse text={body} query={props.searchText} />}
     </article>
@@ -396,19 +471,10 @@ function PageReadingDoc(props: {
 
 function NotificationReadingDoc(props: {
   readonly item: WorkbenchNotificationItem;
-  readonly scopedNamespace: string | null;
 }): ReactElement {
-  const { item, scopedNamespace } = props;
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  const metaBits: string[] = [];
-  if (!hideNs && item.namespace) metaBits.push(item.namespace);
-  const age = formatShortAge(item.updatedAt);
-  if (age) metaBits.push(age);
+  const { item } = props;
   return (
     <article className="cw-doc">
-      {metaBits.length > 0 && <p className="cw-meta">{metaBits.join(" · ")}</p>}
       <h2 className="cw-h">{item.title}</h2>
       <p className="cw-prose">{item.notification.summary}</p>
     </article>
@@ -429,9 +495,7 @@ function PaneReadingContent(
       <ThreadReadingDoc
         item={item}
         targetApiBase={props.targetApiBase}
-        scopedNamespace={props.scopedNamespace}
         pending={props.pendingForItem}
-        onOpenItem={props.onOpenItem}
         onPickOption={props.onPickOption}
         onRetrySend={props.onRetrySend}
         onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
@@ -449,38 +513,47 @@ function PaneReadingContent(
     );
   }
   if (item.kind === "page") {
-    return (
-      <PageReadingDoc
-        item={item}
-        scopedNamespace={props.scopedNamespace}
-        searchText={props.searchText}
-      />
-    );
+    return <PageReadingDoc item={item} searchText={props.searchText} />;
   }
-  return (
-    <NotificationReadingDoc
-      item={item}
-      scopedNamespace={props.scopedNamespace}
-    />
-  );
+  return <NotificationReadingDoc item={item} />;
+}
+
+function useWorkbenchAutoScroll(
+  scrollRef: RefObject<HTMLDivElement | null>,
+  itemKey: string,
+  scrollToBottom: boolean,
+): void {
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !itemKey) return;
+    el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
+  }, [scrollRef, itemKey, scrollToBottom]);
+}
+
+function derivePaneState(props: WorkbenchPaneProps): {
+  itemKey: string;
+  scrollToBottom: boolean;
+  showComposer: boolean;
+  targetApiBase: string;
+} {
+  const item = props.item;
+  const threadItem = item?.kind === "thread" ? item : null;
+  return {
+    itemKey: item?.key ?? "",
+    scrollToBottom:
+      props.pendingForItem.length > 0 || (threadItem?.messages.length ?? 0) > 1,
+    showComposer: threadItem !== null && !threadItem.resolved,
+    targetApiBase: threadItem
+      ? resolveTargetApiBase(props.apiBase, threadItem.targetId)
+      : props.apiBase,
+  };
 }
 
 export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const pendingCount = props.pendingForItem.length;
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || pendingCount === 0) return;
-    el.scrollTop = el.scrollHeight;
-  }, [pendingCount]);
-
-  const showComposer =
-    props.item !== null && props.item.kind === "thread" && !props.item.resolved;
-  const targetApiBase =
-    props.item?.kind === "thread"
-      ? resolveTargetApiBase(props.apiBase, props.item.targetId)
-      : props.apiBase;
+  const { itemKey, scrollToBottom, showComposer, targetApiBase } =
+    derivePaneState(props);
+  useWorkbenchAutoScroll(scrollRef, itemKey, scrollToBottom);
 
   return (
     <section
@@ -490,24 +563,31 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
       tabIndex={-1}
     >
       {props.item && (
-        <WorkbenchPaneActions
-          item={props.item}
-          artifactId={props.artifactId}
-          revision={props.revision}
-          hasPrevious={props.hasPrevious}
-          revisionHrefTemplate={props.revisionHrefTemplate}
-          hideRevisionFooter={props.hideRevisionFooter}
-          snapshots={props.snapshots}
-          menuOpen={props.overflowMenuOpen}
-          onToggleMenu={props.onToggleOverflow}
-          onCloseMenu={props.onCloseOverflow}
-          onOpenItem={props.onOpenItem}
-          onLocateLocal={props.onLocateLocal}
-          onResolveThread={props.onResolveThread}
-          onDeleteNote={props.onDeleteNote}
-          onMarkNotificationRead={props.onMarkNotificationRead}
-          onTogglePin={props.onTogglePin}
-        />
+        <div className="cw-pane-bar">
+          <PaneMetaBar
+            item={props.item}
+            scopedNamespace={props.scopedNamespace}
+            onOpenItem={props.onOpenItem}
+          />
+          <WorkbenchPaneActions
+            item={props.item}
+            artifactId={props.artifactId}
+            revision={props.revision}
+            hasPrevious={props.hasPrevious}
+            revisionHrefTemplate={props.revisionHrefTemplate}
+            hideRevisionFooter={props.hideRevisionFooter}
+            snapshots={props.snapshots}
+            menuOpen={props.overflowMenuOpen}
+            onToggleMenu={props.onToggleOverflow}
+            onCloseMenu={props.onCloseOverflow}
+            onOpenItem={props.onOpenItem}
+            onLocateLocal={props.onLocateLocal}
+            onResolveThread={props.onResolveThread}
+            onDeleteNote={props.onDeleteNote}
+            onMarkNotificationRead={props.onMarkNotificationRead}
+            onTogglePin={props.onTogglePin}
+          />
+        </div>
       )}
       <div ref={scrollRef} className="cw-scroll">
         <PaneReadingContent {...props} targetApiBase={targetApiBase} />
