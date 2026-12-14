@@ -209,17 +209,6 @@ export const CreateRoundInputSchema = z.object({
 });
 export type CreateRoundInput = z.input<typeof CreateRoundInputSchema>;
 
-export const UpdateProgressInputSchema = z.object({
-  id: z.string().min(1).optional(),
-  pageId: z.string().min(1).optional(),
-  name: z.string().min(1).optional(),
-  detail: z.string().min(1),
-  status: PairWorkStepStatusSchema.optional(),
-  pageStatus: PairPageStatusSchema.optional(),
-  elapsedSeconds: z.number().nonnegative().optional(),
-});
-export type UpdateProgressInput = z.input<typeof UpdateProgressInputSchema>;
-
 const StepInputSchema = z.union([z.string().min(1), PairWorkStepSchema]);
 
 export const CreateProposalInputSchema = z.object({

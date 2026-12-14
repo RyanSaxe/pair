@@ -6,6 +6,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { z } from "zod";
+import { createToolHandlers } from "../../packages/mcp/src/index.ts";
 import {
   PairSessionStore,
   createPairPlugin,
@@ -107,33 +108,30 @@ async function setupMobileAndNavHub(): Promise<{
   plugin.attachServer(hub);
   await hub.listen();
 
+  const tools = createToolHandlers({ hub });
   const sessionId = "pair-nav";
-  const createSession = await fetch(`${hub.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: sessionId,
-      title: "Navigation & Mobile Audit",
-      phase: "iterate",
-      namespace: "pair",
-      lease: {
-        holderId: "agent-qa",
-        cli: "Claude Code",
-        startedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  await tools.create_collection({
+    id: sessionId,
+    title: "Navigation & Mobile Audit",
+    providerId: "pair",
+    namespace: "pair",
+    lease: {
+      holderId: "agent-qa",
+      cli: "Claude Code",
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    },
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "page-two",
+        title: "Interactive Cards",
+        kind: "html",
+        content:
+          '<section style="padding-top:900px"><div id="target-card"><h2>Target Card</h2><p>Deep linked content.</p></div></section>',
       },
-      pages: [
-        {
-          id: "page-two",
-          title: "Interactive Cards",
-          kind: "html",
-          content:
-            '<section style="padding-top:900px"><div id="target-card"><h2>Target Card</h2><p>Deep linked content.</p></div></section>',
-        },
-      ],
-    }),
+    ],
   });
-  assert.equal(createSession.status, 201);
 
   const threadRes = await fetch(
     `${hub.url}/__pair/api/artifacts/${sessionId}/threads`,

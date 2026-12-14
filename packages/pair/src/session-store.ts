@@ -21,7 +21,6 @@ import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
 import { PlanBundleSchema } from "./workflow.ts";
 import type { PlanBundle, SessionPhase } from "./workflow.ts";
 import {
-  appendProgressLog,
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
   buildPageFromInput,
@@ -38,7 +37,6 @@ import {
   normalizeLatestRoundLabels,
   normalizeSteps,
   renderAgreedStaticHtml,
-  resolvePageStartedAt,
   toCollectionPages,
 } from "./session-helpers.ts";
 
@@ -54,13 +52,11 @@ import {
   CreateProposalInputSchema,
   CreateRoundInputSchema,
   CreateSessionInputSchema,
-  PairPageSchema,
   PairProposalSchema,
   PairRoundSchema,
   PairSessionSchema,
   ProposalActionInputSchema,
   UpdatePhaseInputSchema,
-  UpdateProgressInputSchema,
   UpsertPageInputSchema,
 } from "./session-types.ts";
 import type {
@@ -70,7 +66,6 @@ import type {
   CreateSessionInput,
   PairAgreed,
   PairPage,
-  PairPageStatus,
   PairProgressEntry,
   PairProposal,
   PairRound,
@@ -78,7 +73,6 @@ import type {
   PairSessionNotification,
   ProposalActionInput,
   UpdatePhaseInput,
-  UpdateProgressInput,
   UpsertPageInput,
 } from "./session-types.ts";
 
@@ -167,32 +161,6 @@ function createValidatedPage(
   return buildPageFromInput({ input, safeId, timestamp, existing });
 }
 
-function applyProgressToPage(
-  page: PairPage,
-  input: UpdateProgressInput,
-  timestamp: string,
-): PairPage {
-  const nextStatus = resolvePageStatusFromProgress(input, page.status);
-  const startedAt = resolvePageStartedAt(nextStatus, timestamp, page);
-  const publishedAt =
-    nextStatus === "published" ? (page.publishedAt ?? timestamp) : undefined;
-  const progressLog = appendProgressLog(
-    page.progressLog,
-    input.detail,
-    timestamp,
-  );
-  return PairPageSchema.parse({
-    ...page,
-    status: nextStatus,
-    progressNote: input.detail,
-    startedAt,
-    publishedAt,
-    progressLog,
-    updated: nextStatus === "published" ? true : page.updated,
-    updatedAt: timestamp,
-  });
-}
-
 function updateRoundWithPage(
   round: PairRound,
   input: UpsertPageInput,
@@ -262,17 +230,6 @@ function resolveAgreedUpdate(
     items: parsed.items,
     updatedAt: timestamp,
   };
-}
-
-function resolvePageStatusFromProgress(
-  input: UpdateProgressInput,
-  existing: PairPageStatus,
-): PairPageStatus {
-  if (input.pageStatus) return input.pageStatus;
-  if (input.status === "done") return "published";
-  if (input.status === "running") return "started";
-  if (input.status === "queued") return "pending";
-  return existing;
 }
 
 export class PairSessionStore {
@@ -626,62 +583,6 @@ export class PairSessionStore {
       round: Math.max(session.round, targetRoundNum),
       phase: targetRoundNum >= session.round ? input.phase : session.phase,
       rounds: normalizeLatestRoundLabels(rawRounds),
-      updatedAt: timestamp,
-    });
-  }
-
-  updateProgress(
-    sessionId: string,
-    rawInput: UpdateProgressInput,
-  ): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = UpdateProgressInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const entryId = input.id ?? input.pageId ?? generateId("prog");
-    const status = input.status ?? "running";
-    const entry: PairProgressEntry = {
-      id: entryId,
-      name: input.name ?? input.pageId ?? session.title,
-      detail: input.detail,
-      status,
-      ...(input.elapsedSeconds === undefined
-        ? {}
-        : { elapsedSeconds: input.elapsedSeconds }),
-      updatedAt: timestamp,
-    };
-
-    const existingIdx = session.progress.findIndex((p) => p.id === entryId);
-    const nextProgress =
-      existingIdx >= 0
-        ? session.progress.map((p, i) => (i === existingIdx ? entry : p))
-        : [...session.progress, entry];
-
-    const rounds = input.pageId
-      ? session.rounds.map((r) => {
-          if (r.number !== session.round) return r;
-          const nextPages = r.pages.map((p) =>
-            p.id === input.pageId
-              ? applyProgressToPage(p, input, timestamp)
-              : p,
-          );
-          const timings = buildRoundTimestamps(nextPages, timestamp, r);
-          return PairRoundSchema.parse({
-            ...r,
-            pages: nextPages,
-            startedAt: timings.startedAt,
-            completedAt: timings.completedAt,
-            updatedAt: timestamp,
-          });
-        })
-      : session.rounds;
-
-    return this.saveSession({
-      ...session,
-      rounds,
-      progress: nextProgress,
       updatedAt: timestamp,
     });
   }

@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { createToolHandlers } from "@ryansaxe/pair-mcp";
+import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import {
   NotificationItemSchema,
   SearchDocumentSchema,
@@ -28,6 +30,7 @@ interface PairTestHarness {
   readonly sessions: PairSessionStore;
   readonly plugin: PairPluginHandle;
   readonly server: PairServerHandle;
+  readonly tools: PairToolHandlers;
   readonly url: string;
   readonly port: number;
 }
@@ -49,6 +52,7 @@ async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
   });
   plugin.attachServer(server);
   const bound = await server.listen();
+  const tools = createToolHandlers({ hub: server });
 
   t.after(async () => {
     await server.close();
@@ -62,6 +66,7 @@ async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
     sessions,
     plugin,
     server,
+    tools,
     url: bound.url,
     port: bound.port,
   };
@@ -202,33 +207,27 @@ function assertQuietRailOverlayConfig(
 void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock sidebar toggle, no theme picker, no redundant pills", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "design-v1",
-      title: "pair 1.0 design",
-      phase: "iterate",
-      lease: makeActiveLease("Claude Code"),
-      pages: [
-        {
-          id: "shell-spec",
-          title: "Shell layout",
-          status: "published",
-          content:
-            "<h1>Shell layout</h1><p>Quiet rail and centered canvas.</p>",
-        },
-      ],
-    }),
+  await harness.tools.create_collection({
+    id: "design-v1",
+    title: "pair 1.0 design",
+    providerId: "pair",
+    lease: makeActiveLease("Claude Code"),
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "shell-spec",
+        title: "Shell layout",
+        status: "published",
+        content: "<h1>Shell layout</h1><p>Quiet rail and centered canvas.</p>",
+      },
+    ],
   });
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "offline-ses",
-      title: "Offline exploration",
-    }),
+  await harness.tools.create_collection({
+    id: "offline-ses",
+    title: "Offline exploration",
+    providerId: "pair",
+    lease: null,
   });
 
   const agreedRes = await fetch(`${harness.url}/s/design-v1/agreed`);
@@ -287,16 +286,17 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(sendIntents[0]?.id, "keep-iterating");
 
   // Starting a page shows quiet pulsing dot in nav (no bottom .pair-progress card)
-  await fetch(`${harness.url}/api/pair/sessions/design-v1/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "theme-spec",
-      title: "Theme tokens",
-      status: "started",
-      content: "",
-      progressNote: "Checking contrast",
-    }),
+  await harness.tools.update_collection({
+    collectionId: "design-v1",
+    pages: [
+      {
+        id: "theme-spec",
+        title: "Theme tokens",
+        status: "started",
+        content: "",
+        progressNote: "Checking contrast",
+      },
+    ],
   });
   const activeHtml = await (
     await fetch(`${harness.url}/s/design-v1/p/theme-spec`)
@@ -315,24 +315,21 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
 void test("TSX session pages compile to ESM modules with importmap and clear Latest label on older rounds", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "tsx-ses",
-      title: "TSX Review",
-      lease: makeActiveLease("Codex"),
-      pages: [
-        {
-          id: "intro",
-          title: "Intro",
-          content: "<h1>Round 1</h1>",
-        },
-      ],
-    }),
+  await harness.tools.create_collection({
+    id: "tsx-ses",
+    title: "TSX Review",
+    providerId: "pair",
+    lease: makeActiveLease("Codex"),
+    pages: [
+      {
+        id: "intro",
+        title: "Intro",
+        content: "<h1>Round 1</h1>",
+      },
+    ],
   });
 
-  // Publish Round 2 TSX page via upsertPage (tests both TSX compilation and Latest label bug!)
+  // Publish Round 2 TSX page via create_artifact(collectionId, pageId, round: 2)
   const tsxSource = [
     'import { Page, CodeView } from "@/ui";',
     "export default function ReviewPage() {",
@@ -340,18 +337,15 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
     "}",
   ].join("\n");
 
-  const pubRes = await fetch(`${harness.url}/api/pair/sessions/tsx-ses/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "diff-view",
-      title: "Diff View",
-      kind: "tsx",
-      round: 2,
-      content: tsxSource,
-    }),
+  const pubRes = await harness.tools.create_artifact({
+    collectionId: "tsx-ses",
+    pageId: "diff-view",
+    title: "Diff View",
+    kind: "tsx",
+    round: 2,
+    content: tsxSource,
   });
-  assert.equal(pubRes.status, 200);
+  assert.equal(pubRes.href, "/s/tsx-ses/p/diff-view");
 
   // Verify ONLY Round 2 carries the "Latest" label
   const session = harness.sessions.getSession("tsx-ses");
@@ -381,25 +375,18 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
   const modCode = await modRes.text();
   assert.match(modCode, /from\s*["']@\/ui["']/);
 
-  // Verify eager TSX compilation rejects broken TSX with HTTP 400 before saving
-  const brokenRes = await fetch(
-    `${harness.url}/api/pair/sessions/tsx-ses/pages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "broken-tsx",
+  // Verify eager TSX compilation rejects broken TSX before saving
+  await assert.rejects(
+    () =>
+      harness.tools.create_artifact({
+        collectionId: "tsx-ses",
+        pageId: "broken-tsx",
         title: "Broken",
         kind: "tsx",
         content: "export default function Broken( { return <div /",
       }),
-    },
+    /TSX compile error/i,
   );
-  assert.equal(brokenRes.status, 400);
-  const brokenPayload = z
-    .object({ error: z.string() })
-    .parse(await brokenRes.json());
-  assert.match(brokenPayload.error, /TSX compile error/i);
   const afterBroken = harness.sessions.getSession("tsx-ses");
   assert.equal(
     afterBroken?.rounds
@@ -436,40 +423,40 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
 
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "plan-ses",
-      title: "Auth refactor",
+  await harness.tools.create_collection({
+    id: "plan-ses",
+    title: "Auth refactor",
+    providerId: "pair",
+    metadata: {
       phase: "plan",
       agreed: {
         task: { title: "Migrate session tokens" },
         items: [{ title: "Use opaque tokens", detail: "Rotate every 24h." }],
       },
-      pages: [
-        {
-          id: "plan-doc",
-          title: "Implementation plan",
-          content:
-            '<h1>Plan</h1><button type="button" data-choice="storage">SQLite</button>',
-        },
-      ],
-    }),
+    },
+    pages: [
+      {
+        id: "plan-doc",
+        title: "Implementation plan",
+        content:
+          '<h1>Plan</h1><button type="button" data-choice="storage">SQLite</button>',
+      },
+    ],
   });
 
   const openRes = await fetch(`${harness.url}/api/pair/sessions/plan-ses/plan`);
   assert.equal(openRes.status, 409);
 
-  await fetch(`${harness.url}/api/pair/sessions/plan-ses/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "plan-doc",
-      title: "Implementation plan",
-      content:
-        '<h1>Implementation plan</h1><div class="bg-card grid grid-cols-2 p-6"><p>Store opaque tokens in SQLite.</p></div>',
-    }),
+  await harness.tools.update_collection({
+    collectionId: "plan-ses",
+    pages: [
+      {
+        id: "plan-doc",
+        title: "Implementation plan",
+        content:
+          '<h1>Implementation plan</h1><div class="bg-card grid grid-cols-2 p-6"><p>Store opaque tokens in SQLite.</p></div>',
+      },
+    ],
   });
 
   const okRes = await fetch(`${harness.url}/api/pair/sessions/plan-ses/plan`);
@@ -505,43 +492,37 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
 void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/view serves SPA fragments", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "spa-ses",
-      title: "SPA Demo",
-      lease: makeActiveLease("Codex"),
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          content: "<h1>Round 1 Overview</h1><p>Initial draft.</p>",
-        },
-      ],
-    }),
+  await harness.tools.create_collection({
+    id: "spa-ses",
+    title: "SPA Demo",
+    providerId: "pair",
+    lease: makeActiveLease("Codex"),
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        content: "<h1>Round 1 Overview</h1><p>Initial draft.</p>",
+      },
+    ],
   });
 
-  await fetch(`${harness.url}/api/pair/sessions/spa-ses/rounds`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      phase: "iterate",
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          content: "<h1>Round 2 Overview</h1><p>Refined.</p>",
-        },
-        {
-          id: "chart",
-          title: "Chart",
-          kind: "tsx",
-          content:
-            "export default function Chart() { return <div>Chart</div>; }",
-        },
-      ],
-    }),
+  await harness.tools.update_collection({
+    collectionId: "spa-ses",
+    round: 2,
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        content: "<h1>Round 2 Overview</h1><p>Refined.</p>",
+      },
+      {
+        id: "chart",
+        title: "Chart",
+        kind: "tsx",
+        content: "export default function Chart() { return <div>Chart</div>; }",
+      },
+    ],
   });
 
   // Older round HTML page keeps .pair-doc pure and renders Snapshot chrome on rail Round button
@@ -628,43 +609,54 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
     `${harness.url}/api/pair/sessions/spa-ses/view?view=page&page=nope`,
   );
   assert.equal(missingPage.status, 404);
+
+  // Legacy CLI HTTP write & list routes are removed (404)
+  for (const [method, endpoint] of [
+    ["GET", "/api/pair/sessions"],
+    ["POST", "/api/pair/sessions"],
+    ["GET", "/api/pair/sessions/spa-ses"],
+    ["POST", "/api/pair/sessions/spa-ses/agreed"],
+    ["POST", "/api/pair/sessions/spa-ses/rounds"],
+    ["POST", "/api/pair/sessions/spa-ses/pages"],
+    ["POST", "/api/pair/sessions/spa-ses/phase"],
+    ["POST", "/api/pair/sessions/spa-ses/progress"],
+    ["POST", "/api/pair/sessions/spa-ses/proposals"],
+  ] as const) {
+    const res = await fetch(`${harness.url}${endpoint}`, { method });
+    assert.equal(res.status, 404, `${method} ${endpoint} should return 404`);
+  }
 });
 
 void test("FTS5 search and notifications index pair session pages with origin-relative /s/... hrefs", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "search-ses",
-      title: "Telemetry pipeline",
-      lease: makeActiveLease("Codex"),
-      pages: [
-        {
-          id: "ingest",
-          title: "Ingest worker",
-          content:
-            "<h1>Ingest worker</h1><p>Nebula batching collector handles 10k spans.</p>",
-        },
-      ],
-    }),
+  await harness.tools.create_collection({
+    id: "search-ses",
+    title: "Telemetry pipeline",
+    providerId: "pair",
+    lease: makeActiveLease("Codex"),
+    pages: [
+      {
+        id: "ingest",
+        title: "Ingest worker",
+        content:
+          "<h1>Ingest worker</h1><p>Nebula batching collector handles 10k spans.</p>",
+      },
+    ],
   });
 
-  await fetch(`${harness.url}/api/pair/sessions/search-ses/rounds`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      phase: "iterate",
-      pages: [
-        {
-          id: "ingest",
-          title: "Ingest worker",
-          content:
-            "<h1>Ingest worker</h1><p>Nebula batching collector handles 25k spans.</p>",
-        },
-      ],
-    }),
+  await harness.tools.update_collection({
+    collectionId: "search-ses",
+    round: 2,
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "ingest",
+        title: "Ingest worker",
+        content:
+          "<h1>Ingest worker</h1><p>Nebula batching collector handles 25k spans.</p>",
+      },
+    ],
   });
 
   const searchRes = await fetch(

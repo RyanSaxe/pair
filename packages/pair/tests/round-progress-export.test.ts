@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import { createToolHandlers } from "@ryansaxe/pair-mcp";
+import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import { createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
@@ -22,6 +24,7 @@ interface PairTestHarness {
   readonly sessions: PairSessionStore;
   readonly plugin: PairPluginHandle;
   readonly server: PairServerHandle;
+  readonly tools: PairToolHandlers;
   readonly url: string;
   readonly port: number;
 }
@@ -43,6 +46,7 @@ async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
   });
   plugin.attachServer(server);
   const bound = await server.listen();
+  const tools = createToolHandlers({ hub: server });
 
   t.after(async () => {
     await server.close();
@@ -56,6 +60,7 @@ async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
     sessions,
     plugin,
     server,
+    tools,
     url: bound.url,
     port: bound.port,
   };
@@ -96,49 +101,51 @@ function extractOverlayConfig(html: string): Record<string, unknown> {
 void test("Round 37 UX: progress card + collapsed timing summary, live page stub, new badge, overlay flags, and clean export", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "r37-ses",
-      title: "Round 37 Polish",
-      lease: makeActiveLease("Claude Code"),
+  await harness.tools.create_collection({
+    id: "r37-ses",
+    title: "Round 37 Polish",
+    providerId: "pair",
+    lease: makeActiveLease("Claude Code"),
+    metadata: {
       agreed: {
         task: { title: "Secret agreed task only for session record" },
         items: [{ title: "Agreed item excluded from export" }],
       },
-      pages: [
-        {
-          id: "intro",
-          title: "Intro",
-          status: "published",
-          content: "<h1>Intro</h1><p>Round 1 intro body.</p>",
-        },
-        {
-          id: "metrics",
-          title: "Metrics",
-          status: "started",
-          content: "",
-          progressNote: "Collecting latency traces",
-        },
-        {
-          id: "rollout",
-          title: "Rollout",
-          status: "pending",
-          content: "",
-        },
-      ],
-    }),
+    },
+    pages: [
+      {
+        id: "intro",
+        title: "Intro",
+        status: "published",
+        content: "<h1>Intro</h1><p>Round 1 intro body.</p>",
+      },
+      {
+        id: "metrics",
+        title: "Metrics",
+        status: "started",
+        content: "",
+        progressNote: "Collecting latency traces",
+      },
+      {
+        id: "rollout",
+        title: "Rollout",
+        status: "pending",
+        content: "",
+      },
+    ],
   });
 
-  await fetch(`${harness.url}/api/pair/sessions/r37-ses/progress`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      pageId: "metrics",
-      detail: "Rendering p95 chart",
-      status: "running",
-    }),
+  await harness.tools.update_collection({
+    collectionId: "r37-ses",
+    pages: [
+      {
+        id: "metrics",
+        title: "Metrics",
+        status: "started",
+        content: "",
+        progressNote: "Rendering p95 chart",
+      },
+    ],
   });
 
   const savedSession = harness.sessions.getSession("r37-ses");
@@ -216,25 +223,22 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.equal(extractOverlayConfig(liveStubHtml).suppressStatusPill, false);
 
   // Publish remaining pages in Round 1 -> collapses Work progress into <details class="pair-round-summary">
-  await fetch(`${harness.url}/api/pair/sessions/r37-ses/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "metrics",
-      title: "Metrics",
-      status: "published",
-      content: "<h1>Metrics</h1><p>p95 is 42ms.</p>",
-    }),
-  });
-  await fetch(`${harness.url}/api/pair/sessions/r37-ses/pages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "rollout",
-      title: "Rollout",
-      status: "published",
-      content: "<h1>Rollout</h1><p>Staged canary plan.</p>",
-    }),
+  await harness.tools.update_collection({
+    collectionId: "r37-ses",
+    pages: [
+      {
+        id: "metrics",
+        title: "Metrics",
+        status: "published",
+        content: "<h1>Metrics</h1><p>p95 is 42ms.</p>",
+      },
+      {
+        id: "rollout",
+        title: "Rollout",
+        status: "published",
+        content: "<h1>Rollout</h1><p>Staged canary plan.</p>",
+      },
+    ],
   });
 
   const completedWorkHtml = await (
@@ -246,19 +250,17 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.match(completedWorkHtml, /Round 1 · 3 pages built in /);
 
   // Create Round 2 so Round 1 becomes an older snapshot -> readOnlyNotes: true on Round 1
-  await fetch(`${harness.url}/api/pair/sessions/r37-ses/rounds`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      pages: [
-        {
-          id: "final",
-          title: "Final Summary",
-          status: "published",
-          content: "<h1>Final Summary</h1><p>Round 2 content.</p>",
-        },
-      ],
-    }),
+  await harness.tools.update_collection({
+    collectionId: "r37-ses",
+    round: 2,
+    pages: [
+      {
+        id: "final",
+        title: "Final Summary",
+        status: "published",
+        content: "<h1>Final Summary</h1><p>Round 2 content.</p>",
+      },
+    ],
   });
 
   const snapHtml = await (
@@ -320,13 +322,12 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
 void test("Round 39 Option A: proposal single split-action footer states and Agreed pk-card whole-card targeting", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "r39-ses",
-      title: "Round 39 Work Redesign",
-      lease: makeActiveLease("Claude Code"),
+  await harness.tools.create_collection({
+    id: "r39-ses",
+    title: "Round 39 Work Redesign",
+    providerId: "pair",
+    lease: makeActiveLease("Claude Code"),
+    metadata: {
       agreed: {
         task: {
           title: "Adopt Option A Work cards",
@@ -341,15 +342,15 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
           },
         ],
       },
-      pages: [
-        {
-          id: "overview",
-          title: "Overview",
-          status: "published",
-          content: "<h1>Overview</h1>",
-        },
-      ],
-    }),
+    },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Overview</h1>",
+      },
+    ],
   });
 
   // Agreed page emits pk-card and data-card="1" on both task and alignment list cards
@@ -367,15 +368,18 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
 
   // Create an open proposal and verify Option A single footer markup + split button + dropdown menu
-  await fetch(`${harness.url}/api/pair/sessions/r39-ses/proposals`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "prop-r39",
-      title: "Build Option A Work page",
-      delivers: "Clean rows and single split-action footer.",
-      steps: ["Round progress rows", "Proposal split footer"],
-    }),
+  await harness.tools.update_collection({
+    collectionId: "r39-ses",
+    metadata: {
+      proposals: [
+        {
+          id: "prop-r39",
+          title: "Build Option A Work page",
+          delivers: "Clean rows and single split-action footer.",
+          steps: ["Round progress rows", "Proposal split footer"],
+        },
+      ],
+    },
   });
 
   const openWorkHtml = await (
@@ -659,29 +663,24 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
 void test("Option C quiet inline page strip renders SSR & SPA parity with data-pair-ignore and older-round hrefs", async (t) => {
   const harness = await startPairHarness(t);
 
-  await fetch(`${harness.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "nav-ses",
-      title: "Page Strip Demo",
-      lease: makeActiveLease("Claude Code"),
-      pages: [
-        { id: "intro", title: "Intro", content: "<h1>R1 Intro</h1>" },
-        { id: "details", title: "Details", content: "<h1>R1 Details</h1>" },
-      ],
-    }),
+  await harness.tools.create_collection({
+    id: "nav-ses",
+    title: "Page Strip Demo",
+    providerId: "pair",
+    lease: makeActiveLease("Claude Code"),
+    pages: [
+      { id: "intro", title: "Intro", content: "<h1>R1 Intro</h1>" },
+      { id: "details", title: "Details", content: "<h1>R1 Details</h1>" },
+    ],
   });
 
-  await fetch(`${harness.url}/api/pair/sessions/nav-ses/rounds`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      pages: [
-        { id: "intro", title: "Intro", content: "<h1>R2 Intro</h1>" },
-        { id: "summary", title: "Summary", content: "<h1>R2 Summary</h1>" },
-      ],
-    }),
+  await harness.tools.update_collection({
+    collectionId: "nav-ses",
+    round: 2,
+    pages: [
+      { id: "intro", title: "Intro", content: "<h1>R2 Intro</h1>" },
+      { id: "summary", title: "Summary", content: "<h1>R2 Summary</h1>" },
+    ],
   });
 
   // First view (Agreed): top & bottom strips, data-pair-ignore="1", disabled prev, next -> latest intro

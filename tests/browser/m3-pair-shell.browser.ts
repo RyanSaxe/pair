@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
+import { createToolHandlers } from "../../packages/mcp/src/index.ts";
 import {
   PairSessionStore,
   createPairPlugin,
@@ -88,19 +89,20 @@ async function setupFullPairHub(): Promise<{
   plugin.attachServer(hub);
   await hub.listen();
 
-  const liveRes = await fetch(`${hub.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "pair-1-launch",
-      title: "pair 1.0 launch",
+  const tools = createToolHandlers({ hub });
+
+  await tools.create_collection({
+    id: "pair-1-launch",
+    title: "pair 1.0 launch",
+    providerId: "pair",
+    lease: {
+      holderId: "agent-claude",
+      cli: "Claude Code",
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    },
+    metadata: {
       phase: "iterate",
-      lease: {
-        holderId: "agent-claude",
-        cli: "Claude Code",
-        startedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-      },
       agreed: {
         task: {
           title: "Ship pair 1.0 Quiet Left Rail shell",
@@ -121,37 +123,33 @@ async function setupFullPairHub(): Promise<{
           },
         ],
       },
-      pages: [
-        {
-          id: "interactive-cards",
-          title: "Interactive cards",
-          kind: "tsx",
-          status: "published",
-          content: TSX_CARDS_PAGE,
-        },
-      ],
-    }),
+    },
+    pages: [
+      {
+        id: "interactive-cards",
+        title: "Interactive cards",
+        kind: "tsx",
+        status: "published",
+        content: TSX_CARDS_PAGE,
+      },
+    ],
   });
-  assert.equal(liveRes.status, 201);
 
-  const offlineRes = await fetch(`${hub.url}/api/pair/sessions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "offline-research",
-      title: "Offline research",
-      pages: [
-        {
-          id: "notes",
-          title: "Notes",
-          status: "published",
-          content:
-            "<h1>Offline research</h1><p>Readable and annotatable even when no agent is attached.</p>",
-        },
-      ],
-    }),
+  await tools.create_collection({
+    id: "offline-research",
+    title: "Offline research",
+    providerId: "pair",
+    lease: null,
+    pages: [
+      {
+        id: "notes",
+        title: "Notes",
+        status: "published",
+        content:
+          "<h1>Offline research</h1><p>Readable and annotatable even when no agent is attached.</p>",
+      },
+    ],
   });
-  assert.equal(offlineRes.status, 201);
   hub.indexDb.rebuild();
 
   return {

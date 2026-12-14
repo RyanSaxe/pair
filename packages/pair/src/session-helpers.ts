@@ -292,7 +292,7 @@ export function buildWorkSearchDoc(
 
 const MAX_PROGRESS_LOG_ENTRIES = 25;
 
-export function appendProgressLog(
+function appendProgressLog(
   existing:
     | readonly { readonly at: string; readonly note: string }[]
     | undefined,
@@ -311,7 +311,7 @@ export function appendProgressLog(
   return list.slice(-MAX_PROGRESS_LOG_ENTRIES);
 }
 
-export function resolvePageStartedAt(
+function resolvePageStartedAt(
   status: PairPageStatus,
   timestamp: string,
   existing?: PairPage,

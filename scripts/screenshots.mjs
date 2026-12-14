@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright-core";
 import { createPairPlugin, PairSessionStore } from "@ryansaxe/pair";
+import { createToolHandlers } from "@ryansaxe/pair-mcp";
 import { createPairServer } from "@ryansaxe/pair-server";
 import {
   FAILURE_MODES_HTML,
@@ -122,41 +123,47 @@ async function seedHeroArtifact(baseUrl, server) {
   };
 }
 
-async function seedSessionAndWorkbench(baseUrl, server, lease) {
+async function seedSessionAndWorkbench(server, lease) {
+  const tools = createToolHandlers({ hub: server });
+
   // 1. Wake delivery session (pair namespace)
-  await postJson(`${baseUrl}/api/pair/sessions`, {
+  await tools.create_collection({
     id: "wake-delivery",
     title: "Wake delivery",
-    phase: "iterate",
+    providerId: "pair",
     namespace: "pair",
     lease,
-    agreed: {
-      task: {
-        title: "Retry transient wake socket errors once",
-        summary:
-          "Retry once on EAGAIN or ECONNRESET before returning a wake failure.",
+    metadata: {
+      phase: "iterate",
+      agreed: {
+        task: {
+          title: "Retry transient wake socket errors once",
+          summary:
+            "Retry once on EAGAIN or ECONNRESET before returning a wake failure.",
+        },
+        items: [
+          {
+            id: "retry-once",
+            title: "Retry EAGAIN and ECONNRESET once",
+            detail:
+              "Wait 200 ms before the second socket attempt, and do not retry ENOENT or ECONNREFUSED.",
+            badge: "New",
+          },
+          {
+            id: "keep-feedback-on-disk",
+            title: "Keep feedback stored when wakes fail",
+            detail:
+              "The hub saves the batch before calling the wake adapter, so the copy handoff still delivers it.",
+          },
+        ],
       },
-      items: [
-        {
-          id: "retry-once",
-          title: "Retry EAGAIN and ECONNRESET once",
-          detail:
-            "Wait 200 ms before the second socket attempt, and do not retry ENOENT or ECONNREFUSED.",
-          badge: "New",
-        },
-        {
-          id: "keep-feedback-on-disk",
-          title: "Keep feedback stored when wakes fail",
-          detail:
-            "The hub saves the batch before calling the wake adapter, so the copy handoff still delivers it.",
-        },
-      ],
     },
   });
 
-  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/rounds`, {
-    phase: "iterate",
-    label: "Iterate",
+  // 2. Round 2 pages + matching Work continuation proposals
+  await tools.update_collection({
+    collectionId: "wake-delivery",
+    round: 2,
     pages: [
       {
         id: "socket-retry",
@@ -174,34 +181,37 @@ async function seedSessionAndWorkbench(baseUrl, server, lease) {
         content: FAILURE_MODES_HTML,
       },
     ],
-  });
-
-  // 2. Matching Work continuation proposals
-  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/proposals`, {
-    id: "prop-windows-pipes",
-    title: "Test wake retries on Windows named pipes",
-    delivers: "Tests covering wake retries and cleanup on Windows named pipes.",
-    steps: [
-      "Open a named pipe listener with listenSocket on Windows.",
-      "Reset the first connection and verify deliverWake succeeds on retry.",
-      "Confirm closed pipes return ECONNREFUSED without waiting for a retry.",
-    ],
-    recommend: "new-agent",
-    planItFirst: false,
-  });
-
-  await postJson(`${baseUrl}/api/pair/sessions/wake-delivery/proposals`, {
-    id: "prop-copy-handoff",
-    title: "Fall back to copy handoff after failed wakes",
-    delivers:
-      "A browser notice with the copy handoff command when a wake fails.",
-    steps: [
-      "Return the wake failure reason from the feedback submission route.",
-      "Show the copy handoff button in the overlay when no agent woke.",
-      "Keep the feedback batch unread until an agent reads it.",
-    ],
-    recommend: "sub-session",
-    planItFirst: true,
+    metadata: {
+      phase: "iterate",
+      proposals: [
+        {
+          id: "prop-windows-pipes",
+          title: "Test wake retries on Windows named pipes",
+          delivers:
+            "Tests covering wake retries and cleanup on Windows named pipes.",
+          steps: [
+            "Open a named pipe listener with listenSocket on Windows.",
+            "Reset the first connection and verify deliverWake succeeds on retry.",
+            "Confirm closed pipes return ECONNREFUSED without waiting for a retry.",
+          ],
+          recommend: "new-agent",
+          planItFirst: false,
+        },
+        {
+          id: "prop-copy-handoff",
+          title: "Fall back to copy handoff after failed wakes",
+          delivers:
+            "A browser notice with the copy handoff command when a wake fails.",
+          steps: [
+            "Return the wake failure reason from the feedback submission route.",
+            "Show the copy handoff button in the overlay when no agent woke.",
+            "Keep the feedback batch unread until an agent reads it.",
+          ],
+          recommend: "sub-session",
+          planItFirst: true,
+        },
+      ],
+    },
   });
 
   // 3. Seed pair threads and agent asks for the Split Command Workbench (in:pair wake)
@@ -732,11 +742,7 @@ async function captureThemeSuite(browser, theme) {
       { baseUrl: bound.url, ids },
       theme,
     );
-    ids.retryLimitThreadId = await seedSessionAndWorkbench(
-      bound.url,
-      server,
-      ids.lease,
-    );
+    ids.retryLimitThreadId = await seedSessionAndWorkbench(server, ids.lease);
     const desktopFiles = await captureDesktopTheme(
       browser,
       { baseUrl: bound.url, ids },

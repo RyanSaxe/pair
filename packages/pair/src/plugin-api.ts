@@ -15,16 +15,7 @@ import { ZodError } from "zod";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
 import { PlanSnapshotError } from "./session-store.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
-import {
-  CreateAgreedInputSchema,
-  CreateProposalInputSchema,
-  CreateRoundInputSchema,
-  CreateSessionInputSchema,
-  ProposalActionInputSchema,
-  UpdatePhaseInputSchema,
-  UpdateProgressInputSchema,
-  UpsertPageInputSchema,
-} from "./session-types.ts";
+import { ProposalActionInputSchema } from "./session-types.ts";
 import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
 import { buildPairThemeCss } from "./shell-styles.ts";
@@ -37,7 +28,6 @@ export type PairMutationKind =
   | "round:created"
   | "page:upserted"
   | "phase:updated"
-  | "progress:updated"
   | "proposal:created"
   | "proposal:updated";
 
@@ -56,13 +46,6 @@ export interface PluginState {
   readonly onMutate?: (event: PairMutationEvent) => void;
   sse: SseBroker | null;
   getTheme: () => Partial<ThemeConfig> | undefined;
-}
-
-export class TsxValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "TsxValidationError";
-  }
 }
 
 export function sendJson(
@@ -148,7 +131,6 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
 
 function isBadRequestError(error: unknown): error is Error {
   return (
-    error instanceof TsxValidationError ||
     error instanceof SyntaxError ||
     (error instanceof Error && error.message.startsWith("Invalid sessionId"))
   );
@@ -181,37 +163,13 @@ export function handleRouteError(res: ServerResponse, error: unknown): void {
   sendJson(res, 500, { error: message });
 }
 
-export async function validateTsxPageInput(
-  state: PluginState,
-  sessionId: string,
-  page: {
-    readonly id: string;
-    readonly kind: string;
-    readonly status: string;
-    readonly content: string;
-    readonly round?: number;
-  },
-): Promise<void> {
-  if (page.kind !== "tsx") return;
-  if (page.status !== "published" && page.content.trim().length === 0) return;
-  const cacheKey = `pair:${sessionId}:${page.round ?? "latest"}:${page.id}`;
-  try {
-    await state.tsxCompiler.compile(page.content, cacheKey);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new TsxValidationError(message);
-  }
-}
-
 export function emitMutation(
   state: PluginState,
   kind: PairMutationKind,
   session: PairSession,
 ): void {
   if (state.sse) {
-    const eventName =
-      kind === "progress:updated" ? "progress:updated" : "collection:updated";
-    state.sse.broadcast(eventName, {
+    state.sse.broadcast("collection:updated", {
       collectionId: session.id,
       sessionId: session.id,
       round: session.round,
@@ -305,114 +263,11 @@ export type ResolveTsxPropsFn = (options: {
   readonly tsxCompileError?: string;
 }>;
 
-const API_LIST_RE = /^\/api\/pair\/sessions$/;
-const API_SINGLE_RE = /^\/api\/pair\/sessions\/([^/]+)$/;
 const API_VIEW_RE = /^\/api\/pair\/sessions\/([^/]+)\/view$/;
 const API_EXPORT_RE = /^\/api\/pair\/sessions\/([^/]+)\/export$/;
-const API_ACTION_RE =
-  /^\/api\/pair\/sessions\/([^/]+)\/(agreed|rounds|pages|phase|progress|proposals|plan)$/;
+const API_PLAN_RE = /^\/api\/pair\/sessions\/([^/]+)\/plan$/;
 const API_PROP_ACTION_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/proposals\/([^/]+)\/action$/;
-
-function sessionPayload(state: PluginState, session: PairSession) {
-  return {
-    session,
-    liveness: state.sessions.getSessionLiveness(session),
-    href: `/s/${session.id}/agreed`,
-  };
-}
-
-async function handleApiCollectionRoutes(
-  state: PluginState,
-  ctx: PluginRouteContext,
-): Promise<boolean> {
-  if (!API_LIST_RE.test(ctx.pathname)) return false;
-  if (ctx.method === "GET") {
-    const list = state.sessions
-      .listSessions()
-      .map((session) => sessionPayload(state, session));
-    sendJson(ctx.res, 200, { sessions: list });
-    return true;
-  }
-  if (ctx.method === "POST") {
-    const raw = await readJsonBody(ctx.req);
-    const input = CreateSessionInputSchema.parse(raw);
-    const targetId = input.id ?? "new";
-    for (const page of input.pages) {
-      await validateTsxPageInput(state, targetId, page);
-    }
-    const session = state.sessions.createSession(input);
-    emitMutation(state, "session:created", session);
-    sendJson(ctx.res, 201, sessionPayload(state, session));
-    return true;
-  }
-  return false;
-}
-
-async function handleApiSessionPostAction(options: {
-  readonly state: PluginState;
-  readonly res: ServerResponse;
-  readonly sessionId: string;
-  readonly action: string;
-  readonly raw: unknown;
-}): Promise<boolean> {
-  const { state, res, sessionId, action, raw } = options;
-  if (action === "agreed") {
-    const session = state.sessions.updateAgreed(
-      sessionId,
-      CreateAgreedInputSchema.parse(raw),
-    );
-    emitMutation(state, "agreed:updated", session);
-    sendJson(res, 200, { session });
-    return true;
-  }
-  if (action === "rounds") {
-    const input = CreateRoundInputSchema.parse(raw);
-    for (const page of input.pages) {
-      await validateTsxPageInput(state, sessionId, page);
-    }
-    const session = state.sessions.createRound(sessionId, input);
-    emitMutation(state, "round:created", session);
-    sendJson(res, 201, { session });
-    return true;
-  }
-  if (action === "pages") {
-    const input = UpsertPageInputSchema.parse(raw);
-    await validateTsxPageInput(state, sessionId, input);
-    const session = state.sessions.upsertPage(sessionId, input);
-    emitMutation(state, "page:upserted", session);
-    sendJson(res, 200, { session });
-    return true;
-  }
-  if (action === "phase") {
-    const session = state.sessions.updatePhase(
-      sessionId,
-      UpdatePhaseInputSchema.parse(raw),
-    );
-    emitMutation(state, "phase:updated", session);
-    sendJson(res, 200, sessionPayload(state, session));
-    return true;
-  }
-  if (action === "progress") {
-    const session = state.sessions.updateProgress(
-      sessionId,
-      UpdateProgressInputSchema.parse(raw),
-    );
-    emitMutation(state, "progress:updated", session);
-    sendJson(res, 200, { session });
-    return true;
-  }
-  if (action === "proposals") {
-    const result = state.sessions.createProposal(
-      sessionId,
-      CreateProposalInputSchema.parse(raw),
-    );
-    emitMutation(state, "proposal:created", result.session);
-    sendJson(res, 201, result);
-    return true;
-  }
-  return false;
-}
 
 function resolveViewRound(
   session: PairSession,
@@ -557,13 +412,6 @@ async function dispatchApiGetRoute(options: {
   readonly resolveTsxRenderProps: ResolveTsxPropsFn;
 }): Promise<boolean> {
   const { state, ctx, resolveTsxRenderProps } = options;
-  const singleMatch = API_SINGLE_RE.exec(ctx.pathname);
-  if (singleMatch) {
-    const session = loadSessionOr404(state, ctx.res, singleMatch[1] ?? "");
-    if (!session) return true;
-    sendJson(ctx.res, 200, sessionPayload(state, session));
-    return true;
-  }
   const viewMatch = API_VIEW_RE.exec(ctx.pathname);
   if (viewMatch) {
     return handleApiViewGet({
@@ -577,30 +425,17 @@ async function dispatchApiGetRoute(options: {
   if (exportMatch) {
     return handleApiExportGet(state, ctx, exportMatch[1] ?? "");
   }
-  return false;
-}
-
-async function dispatchApiSessionActionRoute(
-  state: PluginState,
-  ctx: PluginRouteContext,
-  match: RegExpExecArray,
-): Promise<boolean> {
-  const sessionId = decodeSegment(match[1] ?? "");
-  const action = match[2] ?? "";
-  if (!sessionId) return false;
-  if (ctx.method === "GET" && action === "plan") {
+  const planMatch = API_PLAN_RE.exec(ctx.pathname);
+  if (planMatch) {
+    const sessionId = decodeSegment(planMatch[1] ?? "");
+    if (!sessionId) {
+      sendJson(ctx.res, 400, { error: "Invalid session ID." });
+      return true;
+    }
     sendJson(ctx.res, 200, state.sessions.buildPlanBundle(sessionId));
     return true;
   }
-  if (ctx.method !== "POST") return false;
-  const raw = await readJsonBody(ctx.req);
-  return handleApiSessionPostAction({
-    state,
-    res: ctx.res,
-    sessionId,
-    action,
-    raw,
-  });
+  return false;
 }
 
 async function dispatchApiProposalRoute(
@@ -622,21 +457,6 @@ async function dispatchApiProposalRoute(
   return true;
 }
 
-async function dispatchApiActionOrProposal(
-  state: PluginState,
-  ctx: PluginRouteContext,
-): Promise<boolean> {
-  const actionMatch = API_ACTION_RE.exec(ctx.pathname);
-  if (actionMatch) {
-    return dispatchApiSessionActionRoute(state, ctx, actionMatch);
-  }
-  const propMatch = API_PROP_ACTION_RE.exec(ctx.pathname);
-  if (propMatch && ctx.method === "POST") {
-    return dispatchApiProposalRoute(state, ctx, propMatch);
-  }
-  return false;
-}
-
 export async function handlePairApiRoute(options: {
   readonly state: PluginState;
   readonly ctx: PluginRouteContext;
@@ -644,14 +464,16 @@ export async function handlePairApiRoute(options: {
 }): Promise<boolean> {
   const { state, ctx, resolveTsxRenderProps } = options;
   try {
-    if (await handleApiCollectionRoutes(state, ctx)) return true;
-    if (
-      ctx.method === "GET" &&
-      (await dispatchApiGetRoute({ state, ctx, resolveTsxRenderProps }))
-    ) {
-      return true;
+    if (ctx.method === "GET") {
+      return await dispatchApiGetRoute({ state, ctx, resolveTsxRenderProps });
     }
-    return await dispatchApiActionOrProposal(state, ctx);
+    if (ctx.method === "POST") {
+      const propMatch = API_PROP_ACTION_RE.exec(ctx.pathname);
+      if (propMatch) {
+        return await dispatchApiProposalRoute(state, ctx, propMatch);
+      }
+    }
+    return false;
   } catch (error) {
     handleRouteError(ctx.res, error);
     return true;
