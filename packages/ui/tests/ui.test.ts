@@ -3,8 +3,8 @@ import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import temml from "temml";
-import * as ui from "../dist/index.js";
-import * as uiRadix from "../dist/radix.js";
+import * as ui from "@ryansaxe/pair-ui";
+import * as uiRadix from "@ryansaxe/pair-ui/radix";
 import {
   computeLineDiff,
   pairSplitRows,

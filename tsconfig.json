@@ -18,6 +18,7 @@
       "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
       "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],
       "@ryansaxe/pair-ui": ["./packages/ui/src/index.ts"],
+      "@ryansaxe/pair-ui/radix": ["./packages/ui/src/radix.ts"],
       "@ryansaxe/pair-ui/vendor": ["./packages/ui/src/vendor.ts"],
       "@ryansaxe/pair-server": ["./packages/server/src/index.ts"],
       "@ryansaxe/pair-mcp": ["./packages/mcp/src/index.ts"],
