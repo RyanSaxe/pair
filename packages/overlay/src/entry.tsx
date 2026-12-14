@@ -28,6 +28,7 @@ import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
 import sendSheetCss from "./styles/send-sheet.css";
 import settingsCss from "./styles/settings.css";
+import sheetFiltersCss from "./styles/sheet-filters.css";
 import sheetResponsiveCss from "./styles/sheet-responsive.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
@@ -155,6 +156,8 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     liveness: parseLiveness(record.liveness),
     handoffPrompt: optionalStringProp(record, "handoffPrompt"),
     namespace: optionalStringProp(record, "namespace"),
+    scopeLabel: optionalStringProp(record, "scopeLabel"),
+    revisionLabel: optionalStringProp(record, "revisionLabel"),
     hubBase: optionalStringProp(record, "hubBase"),
     revisionHrefTemplate: optionalStringProp(record, "revisionHrefTemplate"),
     hideRevisionFooter:
@@ -435,6 +438,7 @@ function mountOverlay(): void {
     richCss,
     sheetCss,
     sheetResponsiveCss,
+    sheetFiltersCss,
     sendSheetCss,
     settingsCss,
     inboxCss,

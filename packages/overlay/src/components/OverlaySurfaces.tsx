@@ -73,6 +73,8 @@ export interface SurfaceRenderContext {
   hubBase: string;
   hostElement: HTMLElement;
   namespace?: string;
+  scopeLabel?: string;
+  revisionLabel?: string;
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
@@ -294,6 +296,8 @@ function renderSheet(
       apiBase={env.apiBase}
       hubBase={ctx.hubBase}
       namespace={ctx.namespace}
+      scopeLabel={ctx.scopeLabel}
+      revisionLabel={ctx.revisionLabel}
       revisionHrefTemplate={ctx.revisionHrefTemplate}
       hideRevisionFooter={ctx.hideRevisionFooter}
       initialTab={initialTab}

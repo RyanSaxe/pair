@@ -381,6 +381,8 @@ export interface OverlayConfig {
   liveness?: "live" | "offline" | "archived";
   handoffPrompt?: string;
   namespace?: string;
+  scopeLabel?: string;
+  revisionLabel?: string;
   hubBase?: string;
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;

@@ -866,6 +866,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             hubBase,
             hostElement: props.hostElement,
             namespace: props.config.namespace,
+            scopeLabel: props.config.scopeLabel,
+            revisionLabel: props.config.revisionLabel,
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
             readOnlyNotes,

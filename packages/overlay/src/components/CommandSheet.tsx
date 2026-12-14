@@ -41,7 +41,15 @@ import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
 } from "../state/workbenchQuery.ts";
+import {
+  hasNamespaceToken,
+  setNamespaceInQuery,
+} from "../state/workbenchFilters.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import {
+  useWorkbenchFilters,
+  WorkbenchFilterBar,
+} from "./WorkbenchFilterBar.tsx";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
 import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
@@ -54,6 +62,8 @@ export interface CommandSheetProps {
   readonly apiBase: string;
   readonly hubBase?: string;
   readonly namespace?: string;
+  readonly scopeLabel?: string;
+  readonly revisionLabel?: string;
   readonly revisionHrefTemplate?: string;
   readonly hideRevisionFooter?: boolean;
   readonly initialTab?: SheetInitialTab;
@@ -513,7 +523,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     stickyInboxKeys: stickyKeys,
   });
 
-  const visibleItems = useMemo(
+  const baseVisibleItems = useMemo(
     () =>
       includeInitialThread({
         visibleItems: data.visibleItems,
@@ -528,6 +538,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       props.initialThreadId,
     ],
   );
+
+  const filters = useWorkbenchFilters({
+    items: baseVisibleItems,
+    artifactId: props.artifactId,
+  });
+  const visibleItems = filters.filteredItems;
 
   const completion = useMemo(
     () =>
@@ -682,17 +698,18 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       setMobileView("list");
       return true;
     }
-    if (query.length > 0) {
+    if (query.length > 0 || filters.hasActiveFilters) {
       setQuery("");
       setCaret(0);
       setSearchScopeOverride(null);
       setCompletionDismissed(false);
+      filters.clearFilters();
       searchRef.current?.focus({ preventScroll: true });
       return true;
     }
     handleClose();
     return true;
-  }, [menuOpen, overflowMenuOpen, mobileView, query, handleClose]);
+  }, [menuOpen, overflowMenuOpen, mobileView, query, filters, handleClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -775,6 +792,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             if (query.trim().length === 0 || next.trim().length === 0) {
               setSearchScopeOverride(null);
             }
+            if (hasNamespaceToken(next)) filters.setLocalOnly(false);
             setQuery(next);
             setCaret(nextCaret);
             setCompletionDismissed(false);
@@ -788,6 +806,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               tokenEnd: completion.tokenEnd,
               namespace: ns,
             });
+            filters.setLocalOnly(false);
             setQuery(applied.query);
             setCaret(applied.caret);
             setCompletionDismissed(true);
@@ -825,11 +844,34 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onClose={handleClose}
         />
 
+        <WorkbenchFilterBar
+          scopeLabel={props.scopeLabel}
+          revisionLabel={props.revisionLabel}
+          localOnly={filters.localOnly}
+          activeNamespace={data.parsedQuery.activeNamespace}
+          knownNamespaces={data.knownNamespaces}
+          availableRevisions={filters.availableRevisions}
+          currentRevision={props.revision}
+          revisionFilter={filters.revisionFilter}
+          kindCounts={filters.kindCounts}
+          totalScopedCount={filters.totalScopedCount}
+          selectedKinds={filters.selectedKinds}
+          onSelectScope={(next) => {
+            filters.setLocalOnly(next.localOnly);
+            const updated = setNamespaceInQuery(query, next.namespace);
+            setQuery(updated);
+            setCaret(updated.length);
+            setCompletionDismissed(true);
+          }}
+          onSelectRevision={filters.setRevisionFilter}
+          onToggleKind={filters.toggleKind}
+        />
+
         <WorkbenchList
           items={visibleItems}
           selectedKey={selected?.key ?? null}
           effectiveView={data.effectiveView}
-          isSearching={isSearching}
+          isSearching={isSearching || filters.hasActiveFilters}
           searchText={data.parsedQuery.searchText}
           scopedNamespace={data.parsedQuery.activeNamespace}
           unknownNamespace={data.parsedQuery.unknownNamespace}

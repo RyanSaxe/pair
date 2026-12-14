@@ -598,6 +598,8 @@ function buildOverlayConfig(options: {
     liveness,
     handoffPrompt: handoff,
     namespace: session.namespace,
+    scopeLabel: "session",
+    revisionLabel: "round",
     ...(overlayThemeCss ? { themeCss: overlayThemeCss } : {}),
   };
 }

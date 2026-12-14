@@ -33,6 +33,13 @@ import type {
   TimerHandle,
 } from "../src/state/delayedSend.ts";
 import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
+import {
+  collectAvailableRevisions,
+  collectKindCounts,
+  filterWorkbenchItems,
+  hasNamespaceToken,
+  setNamespaceInQuery,
+} from "../src/state/workbenchFilters.ts";
 
 function makeFakeTimers(): {
   timers: DelayedSendTimers;
@@ -826,4 +833,110 @@ void test("parseOverlayHashTarget and appendInboxThreadQuery handle #thread=, #n
     appendInboxThreadQuery("/a/doc-1?tab=diff#sec-1", "thr-99"),
     "/a/doc-1?tab=diff&inbox=1&thread=thr-99#sec-1",
   );
+});
+
+void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic kinds, and sync in: namespace queries", () => {
+  const localThread = makeThreadItem({
+    targetId: "doc-1",
+    threadId: "t-local",
+    title: "Local thread",
+    isLocal: true,
+    isAsk: false,
+  });
+  const remoteAsk = makeThreadItem({
+    targetId: "doc-2",
+    threadId: "t-remote",
+    title: "Remote question",
+    isLocal: false,
+    isAsk: true,
+  });
+  const pageRev2: WorkbenchPageItem = {
+    ...makePageItem({ docId: "p-2", title: "Latest page" }),
+    targetId: "doc-1",
+    revision: 2,
+  };
+  const pageRev1: WorkbenchPageItem = {
+    ...makePageItem({ docId: "p-1", title: "Older page" }),
+    targetId: "doc-2",
+    revision: 1,
+  };
+  const proposal = makeNotifItem({
+    id: "n-prop",
+    title: "Add caching",
+    summary: "Proposal summary",
+    category: "proposal",
+  });
+  const all: WorkbenchItem[] = [
+    localThread,
+    remoteAsk,
+    pageRev2,
+    pageRev1,
+    proposal,
+  ];
+
+  // Dynamic kind counts respect core order then alphabetical plugin kinds
+  assert.deepEqual(
+    collectKindCounts(all).map((k) => [k.label, k.plural, k.count]),
+    [
+      ["Thread", "Threads", 1],
+      ["Ask", "Questions", 1],
+      ["Page", "Pages", 2],
+      ["Proposal", "Proposals", 1],
+    ],
+  );
+
+  // Available revisions sorted descending
+  assert.deepEqual(collectAvailableRevisions(all), [2, 1]);
+
+  // Local scope keeps only items belonging to current artifactId
+  const localOnly = filterWorkbenchItems(
+    all,
+    { localOnly: true, selectedKinds: [], revisionFilter: null },
+    "doc-1",
+  );
+  assert.deepEqual(
+    localOnly.map((item) => item.key),
+    [localThread.key, pageRev2.key],
+  );
+
+  // Multi-select kinds filter composes with scope
+  const threadsAndProposals = filterWorkbenchItems(
+    all,
+    {
+      localOnly: false,
+      selectedKinds: ["Thread", "Proposal"],
+      revisionFilter: null,
+    },
+    "doc-1",
+  );
+  assert.deepEqual(
+    threadsAndProposals.map((item) => item.key),
+    [localThread.key, proposal.key],
+  );
+
+  // Revision filter matches pages at the selected revision
+  const rev1Only = filterWorkbenchItems(
+    all,
+    { localOnly: false, selectedKinds: [], revisionFilter: 1 },
+    "doc-1",
+  );
+  assert.deepEqual(
+    rev1Only.map((item) => item.key),
+    [pageRev1.key],
+  );
+
+  // Scope dropdown <-> in:<ns> search syntax stays cleanly in sync
+  assert.equal(
+    setNamespaceInQuery("auth flow", "payments"),
+    "in:payments auth flow",
+  );
+  assert.equal(
+    setNamespaceInQuery("in:old auth flow", "payments"),
+    "in:payments auth flow",
+  );
+  assert.equal(setNamespaceInQuery("in:payments auth flow", null), "auth flow");
+  assert.equal(setNamespaceInQuery("in:payments", null), "");
+  assert.equal(hasNamespaceToken("in:payments"), true);
+  assert.equal(hasNamespaceToken("auth in:payments"), true);
+  assert.equal(hasNamespaceToken("login"), false);
 });
