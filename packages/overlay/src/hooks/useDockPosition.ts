@@ -300,15 +300,29 @@ export function useDockRailY(
 
 export function useSyncDockTranslate(
   dockRef: RefObject<HTMLDivElement | null>,
-  coord: DockCoord,
-  dragging: boolean,
+  opts: {
+    readonly coord: DockCoord;
+    readonly dragging: boolean;
+    readonly place?: DockPlace;
+    readonly safeBottom?: number;
+    readonly settling?: boolean;
+  },
 ): void {
+  const { coord, dragging, place, safeBottom = 0, settling = false } = opts;
   useLayoutEffect(() => {
     const el = dockRef.current;
-    if (el && !dragging) {
-      el.style.translate = `${coord.x}px ${coord.y}px`;
+    if (!el || dragging) return;
+    if (place && !settling && dockSide(place) === "bottom") {
+      const bottomOffset = dockEdgeMargin(window.innerWidth) + safeBottom;
+      el.style.top = "auto";
+      el.style.bottom = `${bottomOffset}px`;
+      el.style.translate = `${coord.x}px 0px`;
+      return;
     }
-  }, [coord.x, coord.y, dockRef, dragging]);
+    el.style.top = "0px";
+    el.style.bottom = "auto";
+    el.style.translate = `${coord.x}px ${coord.y}px`;
+  }, [coord.x, coord.y, dockRef, dragging, place, safeBottom, settling]);
 }
 
 const NON_TEXT_INPUT_TYPES = new Set([

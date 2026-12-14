@@ -131,12 +131,9 @@ export function useDockDrag(options: {
           setSettling(false);
         }, DRAG_SETTLE_MS);
         if (commit && target) onPlaceChange(target);
-      } else {
-        const el = dockRef.current;
-        if (el) el.style.translate = `${coord.x}px ${coord.y}px`;
       }
     },
-    [clearSettleTimer, coord.x, coord.y, dockRef, onPlaceChange],
+    [clearSettleTimer, onPlaceChange],
   );
 
   // Keep initial mount instant across first layout measurement so the dock
@@ -178,7 +175,11 @@ export function useDockDrag(options: {
       }
       const next = clampDragPosition(drag, dx, dy);
       const el = dockRef.current;
-      if (el) el.style.translate = `${next.x}px ${next.y}px`;
+      if (el) {
+        el.style.top = "0px";
+        el.style.bottom = "auto";
+        el.style.translate = `${next.x}px ${next.y}px`;
+      }
       const nearest = findNearestPlace(
         { x: next.x + drag.size.w / 2, y: next.y + drag.size.h / 2 },
         { folded: drag.folded, compact: drag.compact, safe: drag.safe },

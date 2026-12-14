@@ -821,7 +821,13 @@ export function Dock(props: DockProps): ReactElement {
   });
   const overflowKey = `${effectivePlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
   const overflow = useOverflowMenuState(overflowKey);
-  useSyncDockTranslate(dockRef, coord, drag.dragging);
+  useSyncDockTranslate(dockRef, {
+    coord,
+    dragging: drag.dragging,
+    place: effectivePlace,
+    safeBottom: safe.bottom,
+    settling: drag.settling,
+  });
 
   const showOverflowMenu = isOverflowMenuVisible({
     open: overflow.open,

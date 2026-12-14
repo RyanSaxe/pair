@@ -19,7 +19,6 @@
   will-change: transform;
   contain: layout style;
   transition:
-    translate 240ms var(--ease),
     transform 240ms var(--ease),
     padding 240ms var(--ease),
     gap 240ms var(--ease),
@@ -30,6 +29,7 @@
   cursor: grab;
 }
 
+.dock.folding,
 .dock.settling {
   transition:
     translate 260ms var(--ease),
@@ -54,6 +54,14 @@
 .dock.folding .dock-items {
   overflow: hidden;
   pointer-events: none;
+}
+
+.dock.min .bell-cnt,
+.dock.min .send-cnt,
+.dock.folding .bell-cnt,
+.dock.folding .send-cnt {
+  opacity: 0;
+  transition: none;
 }
 
 .dock-items-inner {
@@ -534,6 +542,11 @@
     opacity 0.2s,
     scale 0.24s var(--ease);
   pointer-events: none;
+}
+
+.dock.min.unread::after {
+  content: none;
+  animation: none;
 }
 
 .dock.min.busy:not(.unread)::after {
