@@ -43,6 +43,14 @@ export interface DockDragController {
 }
 
 const DRAG_SETTLE_MS = 280;
+const MOUSE_DRAG_THRESHOLD_PX = 4;
+const TOUCH_DRAG_THRESHOLD_PX = 16;
+
+function dragThresholdForPointer(pointerType: string): number {
+  return pointerType === "mouse"
+    ? MOUSE_DRAG_THRESHOLD_PX
+    : TOUCH_DRAG_THRESHOLD_PX;
+}
 
 function clampDragPosition(
   drag: DragState,
@@ -160,7 +168,8 @@ export function useDockDrag(options: {
       }
       const dx = event.clientX - drag.startX;
       const dy = event.clientY - drag.startY;
-      if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+      const threshold = dragThresholdForPointer(event.pointerType);
+      if (!drag.moved && Math.hypot(dx, dy) < threshold) return;
       if (!drag.moved) {
         drag.moved = true;
         clearSettleTimer();
