@@ -532,6 +532,20 @@ export function buildShellClientScript(
   }
   syncNavNewBadges();
 
+  function syncTailwindCss(css) {
+    let el = document.getElementById("__pair_tw__");
+    if (!css) {
+      if (el) el.textContent = "";
+      return;
+    }
+    if (!el) {
+      el = document.createElement("style");
+      el.id = "__pair_tw__";
+      document.head.appendChild(el);
+    }
+    el.textContent = css;
+  }
+
   async function navigateInPlace(href, parsed, pushState, preserveScroll) {
     const navSeq = ++activeNavSeq;
     const params = new URLSearchParams();
@@ -567,6 +581,7 @@ export function buildShellClientScript(
     }
 
     unmountTsxRoot();
+    syncTailwindCss(typeof data.tailwindCss === "string" ? data.tailwindCss : "");
     docEl.innerHTML = data.html;
     if (data.tsxModuleUrl && !data.tsxCompileError) {
       let tsxRoot = docEl.querySelector("#__pair_tsx_root__");

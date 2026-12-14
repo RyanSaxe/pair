@@ -13,6 +13,7 @@ import {
 } from "../diff.ts";
 import { useCompactMedia } from "../hooks/useCompactMedia.ts";
 import { useShikiTokens, type CodeToken } from "../hooks/useShikiTokens.ts";
+import { cx } from "./classNames.ts";
 import { CodeLineRow } from "./CodeLine.tsx";
 
 type CodeViewMode = "code" | "unified" | "split";
@@ -32,6 +33,8 @@ export interface CodeViewProps {
   after?: string;
   mode?: CodeViewMode;
   startLine?: number;
+  className?: string;
+  style?: CSSProperties;
 }
 
 interface DiffBodyProps {
@@ -506,12 +509,17 @@ export function CodeView(props: CodeViewProps): ReactElement {
     });
   };
 
+  const mergedStyle: CSSProperties = {
+    ...diffCssVars(afterShiki.diffOverrides),
+    ...props.style,
+  };
+
   return (
     <div
-      className="pk-code"
+      className={cx("pk-code", props.className)}
       data-code-file={file}
       data-wrap={wrap}
-      style={diffCssVars(afterShiki.diffOverrides)}
+      style={mergedStyle}
     >
       <CodeViewHeader
         file={file}

@@ -66,6 +66,7 @@ export function buildTsxShellHtml(options: {
   vendorEntries: ReadonlyArray<readonly [string, string]>;
   getAssetHash?: (relPath: string) => string | undefined;
   userKitCss?: string;
+  tailwindCss?: string;
   htmlThemeAttrs?: string;
   overlayHtml?: string;
 }): string {
@@ -82,6 +83,10 @@ export function buildTsxShellHtml(options: {
     options.userKitCss,
     "__pair_user_theme__",
   );
+  const tailwindStyle = formatInlineStyleTag(
+    options.tailwindCss,
+    "__pair_tw__",
+  );
   const themeAttrs = options.htmlThemeAttrs ? ` ${options.htmlThemeAttrs}` : "";
   const overlayBlock = options.overlayHtml ? `\n  ${options.overlayHtml}` : "";
 
@@ -91,7 +96,7 @@ export function buildTsxShellHtml(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>${escapeHtml(options.meta.title)}</title>
-  <link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}
+  <link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}
   <script type="importmap">${importMapJson}</script>${revisionDataTag}
 </head>
 <body>

@@ -35,6 +35,25 @@ const DERIVED_LIGHT_VARS = `
   --pk-ok: var(--ok);
   --pk-warn: var(--note);
   --pk-danger: var(--red);
+  --pk-radius: 12px;
+  --pk-radius-sm: 8px;
+  --background: var(--page);
+  --foreground: var(--fg);
+  --card-foreground: var(--fg);
+  --popover: var(--raise);
+  --popover-foreground: var(--fg);
+  --primary: var(--accent);
+  --primary-foreground: var(--on-accent);
+  --secondary: var(--wash);
+  --secondary-foreground: var(--fg);
+  --muted: var(--wash);
+  --muted-foreground: var(--fg-2);
+  --border: var(--line);
+  --input: var(--line-2);
+  --ring: var(--accent);
+  --destructive: var(--red);
+  --destructive-foreground: var(--on-accent);
+  --radius: 8px;
 `.trim();
 
 const DERIVED_DARK_VARS = `
@@ -55,10 +74,12 @@ export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
     `:root[data-theme="dark"] {\n  color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n}`,
     `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n    color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n  }\n}`,
   ].join("\n");
-  return `${coreCss}\n${systemDarkTokens}\n${derivedCss}`;
+  return `@layer theme, base, components, utilities;\n${coreCss}\n${systemDarkTokens}\n${derivedCss}`;
 }
 
 export const PAIR_SHELL_CSS = `
+@layer theme, base, components, utilities;
+@layer components {
 :root {
   --page-width: 1160px;
   --page-left: round(
@@ -835,5 +856,6 @@ button.pair-pop-row:hover {
     transition: none !important;
     animation: none !important;
   }
+}
 }
 `.trim();

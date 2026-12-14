@@ -3,7 +3,7 @@
  * display math with optional Copy TeX, and color-annotated equations whose
  * pieces link bidirectionally with their explanation rows via CSS :has().
  */
-import type { ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 import { useMemo, useRef, useState } from "react";
 import {
   resolveFormulaParts,
@@ -18,6 +18,7 @@ import {
   useTemml,
   type TemmlRenderer,
 } from "../hooks/useTemml.ts";
+import { cx } from "./classNames.ts";
 
 export type { FormulaPart, FormulaTone };
 
@@ -27,6 +28,8 @@ export interface FormulaProps {
   caption?: string;
   copy?: boolean;
   parts?: FormulaPart[];
+  className?: string;
+  style?: CSSProperties;
 }
 
 interface RenderedPartItem {
@@ -185,6 +188,8 @@ function FormulaDisplay(props: {
   copy?: boolean;
   rendered: RenderedFormula | null;
   hasPartsProp: boolean;
+  className?: string;
+  style?: CSSProperties;
 }): ReactElement {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [hoveredTone, setHoveredTone] = useState<FormulaTone | null>(null);
@@ -198,10 +203,11 @@ function FormulaDisplay(props: {
 
   return (
     <figure
-      className="pk-formula"
+      className={cx("pk-formula", props.className)}
       data-formula-tex={cleanTex}
       data-annotated={annotated ? "" : undefined}
       data-active-tone={activeTone ?? undefined}
+      style={props.style}
     >
       {props.rendered ? (
         <div
@@ -275,13 +281,18 @@ export function Formula(props: FormulaProps): ReactElement {
     const cleanTex = stripPartWrappers(tex);
     return rendered ? (
       <span
-        className="pk-math"
+        className={cx("pk-math", props.className)}
         data-formula-tex={cleanTex}
+        style={props.style}
         // Safe: HTML comes solely from Temml with trust restricted to \data
         dangerouslySetInnerHTML={{ __html: rendered.mainHtml }}
       />
     ) : (
-      <span className="pk-math" data-formula-tex={cleanTex}>
+      <span
+        className={cx("pk-math", props.className)}
+        data-formula-tex={cleanTex}
+        style={props.style}
+      >
         {cleanTex}
       </span>
     );
@@ -294,6 +305,8 @@ export function Formula(props: FormulaProps): ReactElement {
       copy={copy}
       rendered={rendered}
       hasPartsProp={Boolean(parts?.length)}
+      className={props.className}
+      style={props.style}
     />
   );
 }

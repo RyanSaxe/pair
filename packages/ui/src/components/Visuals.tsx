@@ -5,17 +5,20 @@
  */
 import type * as ObservablePlot from "@observablehq/plot";
 import type * as echarts from "echarts";
-import type { ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 import { useRef } from "react";
 import {
   useECharts,
   useObservablePlot,
   usePeleDiagram,
 } from "../hooks/useVisualMounts.ts";
+import { cx } from "./classNames.ts";
 
 export interface DiagramProps {
   source: string;
   caption?: string;
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Diagram(props: DiagramProps): ReactElement {
@@ -24,9 +27,10 @@ export function Diagram(props: DiagramProps): ReactElement {
 
   return (
     <figure
-      className="pk-figure"
+      className={cx("pk-figure", props.className)}
       data-diagram="mermaid"
       data-mermaid-source={props.source}
+      style={props.style}
     >
       <div className="pk-figure-stage" ref={hostRef} />
       {props.caption && (
@@ -40,6 +44,8 @@ export interface ChartProps {
   option: echarts.EChartsOption;
   height?: number;
   caption?: string;
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Chart(props: ChartProps): ReactElement {
@@ -47,7 +53,11 @@ export function Chart(props: ChartProps): ReactElement {
   useECharts(hostRef, props.option);
 
   return (
-    <figure className="pk-figure" data-chart="echarts">
+    <figure
+      className={cx("pk-figure", props.className)}
+      data-chart="echarts"
+      style={props.style}
+    >
       <div
         className="pk-figure-stage"
         ref={hostRef}
@@ -67,6 +77,8 @@ export interface PlotProps {
     theme: "light" | "dark",
   ) => SVGSVGElement | HTMLElement;
   caption?: string;
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Plot(props: PlotProps): ReactElement {
@@ -74,7 +86,11 @@ export function Plot(props: PlotProps): ReactElement {
   useObservablePlot(hostRef, props.render);
 
   return (
-    <figure className="pk-figure" data-plot="observable">
+    <figure
+      className={cx("pk-figure", props.className)}
+      data-plot="observable"
+      style={props.style}
+    >
       <div className="pk-figure-stage" ref={hostRef} />
       {props.caption && (
         <figcaption className="pk-figure-cap">{props.caption}</figcaption>

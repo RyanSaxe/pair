@@ -182,7 +182,7 @@ export type CollectionPage = z.infer<typeof CollectionPageSchema>;
 export const CollectionSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
-  providerId: z.string().min(1).default("pair"),
+  providerId: z.string().min(1).default("collection"),
   namespace: NamespaceSchema.optional(),
   round: z.number().int().positive(),
   metadata: z.record(z.unknown()).optional(),

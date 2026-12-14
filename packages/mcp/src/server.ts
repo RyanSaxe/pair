@@ -8,6 +8,7 @@ import {
   AskUserToolShape,
   AttachUrlToolShape,
   CreateArtifactToolShape,
+  CreateCollectionToolShape,
   ListArtifactsToolShape,
   ListCollectionsToolShape,
   ReadArtifactToolShape,
@@ -18,23 +19,23 @@ import {
   SearchAllToolShape,
   SetStatusToolShape,
   UpdateArtifactToolShape,
+  UpdateCollectionToolShape,
   assertValidToolOptions,
   createToolHandlers,
 } from "./tools.ts";
 import type { PairToolHandlers } from "./tools.ts";
 
-export const SKILL_MAIN_URI = "pair://skills/pair-mcp/SKILL.md";
 export const SKILL_COMPONENTS_URI =
   "pair://skills/pair-mcp/references/components.md";
 
 export const PAIR_MCP_INSTRUCTIONS = [
-  "Use pair MCP tools to create and iterate on interactive browser artifacts and live local app previews.",
-  'For TSX artifacts, import built-in UI components from "@/ui" (for example: Page, Callout, Decision, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX. Callout tone must be accent, ok, warn, or danger.',
+  "Use pair-mcp whenever rendering any visual, diagram, chart, report, diff, mockup, page, or local web app for the user in the browser, unless the user asked for a static file to share elsewhere.",
+  "Use create_artifact and update_artifact for single pages or visuals, attach_url for live local dev servers, and create_collection and update_collection for multi-page workspaces.",
+  'Offline Tailwind v4 utility classes work in both HTML and TSX artifacts. For TSX artifacts or pages, import built-in UI components from "@/ui" (for example: Page, Card, Callout, Decision, DataTable, Dialog, CodeView, Formula) and read pair://skills/pair-mcp/references/components.md for exact component props before writing TSX. Callout tone must be accent, ok, warn, or danger.',
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
-  "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact, and close batches with reply_feedback.",
+  "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact or update_collection, and close batches with reply_feedback.",
   "When starting multi-step work that takes more than a few seconds, call set_status with a short phase update (skip it for trivial edits) using an existing target ID or the same custom id passed to create_artifact, and set state to done when finished. Pass runId to track parallel workers.",
-  "Write plain, direct prose in artifacts and replies without em dashes, prose semicolons, or filler openings.",
 ].join(" ");
 
 export interface PairMcpExtensionContext {
@@ -56,15 +57,15 @@ export interface CreatePairMcpServerOptions {
   readonly baseUrl?: string;
   readonly phoneBaseUrl?: string;
   readonly extensions?: readonly PairMcpExtension[];
-  readonly skillsDir?: string;
+  readonly referencesDir?: string;
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly openBrowserUrl?: (url: string) => void;
 }
 
-function defaultSkillsDir(): string {
+function defaultReferencesDir(): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, "..", "skills");
+  return path.resolve(currentDir, "..", "references");
 }
 
 function formatErrorMessage(error: unknown): string {
@@ -101,7 +102,7 @@ function registerArtifactTools(
     {
       title: "Create Artifact",
       description:
-        'Create a new interactive HTML or TSX artifact on the pair hub and return its browser URL. TSX artifacts import built-in components from "@/ui" (Callout tone: accent|ok|warn|danger; Decision: id, label, options with value/label/description); read pair://skills/pair-mcp/references/components.md for full component props. Write plain prose without em dashes or prose semicolons.',
+        'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Read pair://skills/pair-mcp/references/components.md for full component props.',
       inputSchema: CreateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.create_artifact(args)),
@@ -123,10 +124,32 @@ function registerArtifactTools(
     {
       title: "Update Artifact",
       description:
-        "Append a new revision and optional JSON data to an existing HTML or TSX artifact. Call read_artifact first if you do not already have the current source. Rejects attach_url proxy artifacts.",
+        "Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source. Rejects attach_url proxy artifacts.",
       inputSchema: UpdateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.update_artifact(args)),
+  );
+
+  server.registerTool(
+    "create_collection",
+    {
+      title: "Create Collection",
+      description:
+        "Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId).",
+      inputSchema: CreateCollectionToolShape,
+    },
+    (args) => runJsonTool(() => handlers.create_collection(args)),
+  );
+
+  server.registerTool(
+    "update_collection",
+    {
+      title: "Update Collection",
+      description:
+        "Update a collection's title, round, pages, metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.",
+      inputSchema: UpdateCollectionToolShape,
+    },
+    (args) => runJsonTool(() => handlers.update_collection(args)),
   );
 
   server.registerTool(
@@ -223,7 +246,7 @@ function registerFeedbackAndThreadTools(
     {
       title: "Set Live Status",
       description:
-        "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
+        "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
       inputSchema: SetStatusToolShape,
     },
     (args) => runJsonTool(() => handlers.set_status(args)),
@@ -257,34 +280,11 @@ function registerDiscoveryTools(
   );
 }
 
-function registerSkillResources(server: McpServer, skillsDir: string): void {
-  const skillPath = path.join(skillsDir, "pair-mcp", "SKILL.md");
-  const componentsPath = path.join(
-    skillsDir,
-    "pair-mcp",
-    "references",
-    "components.md",
-  );
-
-  server.registerResource(
-    "pair-mcp-skill",
-    SKILL_MAIN_URI,
-    {
-      title: "pair MCP Skill",
-      description:
-        "Companion skill instructions for creating, updating, and reviewing interactive pair artifacts over MCP.",
-      mimeType: "text/markdown",
-    },
-    (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "text/markdown",
-          text: readFileSync(skillPath, "utf8"),
-        },
-      ],
-    }),
-  );
+function registerReferenceResources(
+  server: McpServer,
+  referencesDir: string,
+): void {
+  const componentsPath = path.join(referencesDir, "components.md");
 
   server.registerResource(
     "pair-mcp-components",
@@ -355,7 +355,10 @@ export function createPairMcpServer(
   registerArtifactTools(server, handlers);
   registerFeedbackAndThreadTools(server, handlers);
   registerDiscoveryTools(server, handlers);
-  registerSkillResources(server, options.skillsDir ?? defaultSkillsDir());
+  registerReferenceResources(
+    server,
+    options.referencesDir ?? defaultReferencesDir(),
+  );
 
   const resolvedBaseUrl = (options.baseUrl ?? options.hub.url).replace(
     /\/+$/,

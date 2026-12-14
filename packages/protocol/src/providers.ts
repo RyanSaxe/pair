@@ -1,4 +1,10 @@
 import { z } from "zod";
+import type {
+  AgentLease,
+  ArtifactKind,
+  Collection,
+  CollectionPage,
+} from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
 export const NotificationCategorySchema = z.enum([
@@ -78,6 +84,82 @@ export interface SearchAdapter {
     | readonly SearchDocument[];
 }
 
+export interface PluginCollectionPageInput {
+  readonly id: string;
+  readonly title: string;
+  readonly kind?: ArtifactKind;
+  readonly content?: string;
+  readonly data?: unknown;
+  readonly status?: CollectionPage["status"];
+  readonly progressNote?: string;
+  readonly summary?: string;
+  readonly updated?: boolean;
+}
+
+export interface PluginCreateCollectionInput {
+  readonly id?: string;
+  readonly title: string;
+  readonly providerId: string;
+  readonly namespace?: string;
+  readonly round?: number;
+  readonly pages?: readonly PluginCollectionPageInput[];
+  readonly metadata?: Record<string, unknown>;
+  readonly lease?: AgentLease | null;
+}
+
+export interface PluginUpdateCollectionInput {
+  readonly collectionId: string;
+  readonly title?: string;
+  readonly round?: number;
+  readonly pages?: readonly PluginCollectionPageInput[];
+  readonly metadata?: Record<string, unknown>;
+  readonly archived?: boolean;
+  readonly lease?: AgentLease | null;
+}
+
+export interface PluginUpsertCollectionPageInput {
+  readonly collectionId: string;
+  readonly pageId: string;
+  readonly title: string;
+  readonly kind: "html" | "tsx";
+  readonly content: string;
+  readonly data?: unknown;
+  readonly summary?: string;
+  readonly round?: number;
+  readonly status?: CollectionPage["status"];
+  readonly artifactId: string;
+}
+
+export interface PluginCollectionMutationResult {
+  readonly collection?: Collection;
+  readonly href?: string;
+  readonly extra?: Record<string, unknown>;
+}
+
+export interface PluginCollectionPageResult {
+  readonly href?: string;
+  readonly round?: number;
+  readonly extra?: Record<string, unknown>;
+}
+
+export type PluginAfterToolName =
+  | "create_collection"
+  | "update_collection"
+  | "create_artifact"
+  | "update_artifact"
+  | "read_feedback"
+  | "reply_feedback"
+  | "read_thread"
+  | "reply_thread";
+
+export interface PluginAfterToolEvent {
+  readonly tool: PluginAfterToolName;
+  readonly targetId: string;
+  readonly providerId: string;
+  readonly input: Record<string, unknown>;
+  readonly result: Record<string, unknown>;
+}
+
 export interface PairPluginContext {
   registerNotificationProvider(provider: NotificationProvider): void;
   registerSearchAdapter(adapter: SearchAdapter): void;
@@ -85,6 +167,28 @@ export interface PairPluginContext {
 
 export interface PairPlugin {
   readonly id: string;
+  readonly version?: string;
   readonly namespace?: string;
   register(context: PairPluginContext): Promise<void> | void;
+  onCreateCollection?(
+    input: PluginCreateCollectionInput,
+  ):
+    | Promise<PluginCollectionMutationResult | void>
+    | PluginCollectionMutationResult
+    | void;
+  onUpdateCollection?(
+    input: PluginUpdateCollectionInput,
+  ):
+    | Promise<PluginCollectionMutationResult | void>
+    | PluginCollectionMutationResult
+    | void;
+  onUpsertCollectionPage?(
+    input: PluginUpsertCollectionPageInput,
+  ):
+    | Promise<PluginCollectionPageResult | void>
+    | PluginCollectionPageResult
+    | void;
+  afterTool?(
+    event: PluginAfterToolEvent,
+  ): Promise<string | undefined> | string | undefined;
 }

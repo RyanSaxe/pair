@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Anchor } from "@ryansaxe/pair-protocol";
@@ -10,7 +9,11 @@ import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { registerAgent } from "@ryansaxe/pair-wake";
 import type { AgentIdentity } from "@ryansaxe/pair-wake";
 import type { z } from "zod";
-import { buildTargetUrls, saveAgentReplyNotification } from "./tool-helpers.ts";
+import {
+  buildTargetUrls,
+  maybeOpenBrowser,
+  saveAgentReplyNotification,
+} from "./tool-helpers.ts";
 import type { LeaseSessionManager } from "./tool-helpers.ts";
 import { AskUserToolInputSchema } from "./tool-schemas.ts";
 import type {
@@ -28,35 +31,6 @@ function deriveQuestionTitle(question: string, explicit?: string): string {
       .find((line) => line.length > 0) ?? question.trim();
   if (firstLine.length <= 60) return firstLine;
   return `${firstLine.slice(0, 57).trimEnd()}...`;
-}
-
-function isTestProcess(env: NodeJS.ProcessEnv): boolean {
-  return (
-    env.NODE_ENV === "test" ||
-    process.env.NODE_ENV === "test" ||
-    process.env.NODE_TEST_CONTEXT !== undefined
-  );
-}
-
-function resolveBrowserCommand(url: string): [string, readonly string[]] {
-  if (process.platform === "darwin") return ["open", [url]];
-  if (process.platform === "win32") return ["cmd", ["/c", "start", "", url]];
-  return ["xdg-open", [url]];
-}
-
-function defaultOpenBrowserUrl(url: string): void {
-  if (isTestProcess(process.env)) return;
-  const [command, args] = resolveBrowserCommand(url);
-  try {
-    const child = spawn(command, [...args], {
-      detached: true,
-      stdio: "ignore",
-    });
-    child.on("error", () => undefined);
-    child.unref();
-  } catch {
-    // Best-effort browser open; never fail ask_user if launcher is unavailable.
-  }
 }
 
 interface ResolvedAskTarget {
@@ -174,30 +148,6 @@ async function registerDetectedAgentBestEffort(options: {
     });
   } catch {
     // Best-effort agent registration; lease still persists on the thread.
-  }
-}
-
-function maybeOpenBrowser(options: {
-  readonly handlerOptions: CreateToolHandlersOptions;
-  readonly env: NodeJS.ProcessEnv;
-  readonly openBrowser: boolean;
-  readonly url: string;
-}): boolean {
-  const { handlerOptions, env, openBrowser, url } = options;
-  const wakeOff = (env.PAIR_WAKE ?? "").trim().toLowerCase() === "off";
-  if (!openBrowser || wakeOff || handlerOptions.hub.sse.clientCount() !== 0) {
-    return false;
-  }
-  const injected = handlerOptions.openBrowserUrl;
-  if (!injected && isTestProcess(env)) {
-    return false;
-  }
-  const opener = injected ?? defaultOpenBrowserUrl;
-  try {
-    opener(url);
-    return true;
-  } catch {
-    return false;
   }
 }
 

@@ -1,4 +1,6 @@
 export const PAIR_CARDS_CSS = `
+@layer theme, base, components, utilities;
+@layer components {
 .pk-stack {
   display: flex;
   flex-direction: column;
@@ -619,5 +621,6 @@ export const PAIR_CARDS_CSS = `
   .pair-check-box svg {
     transition: none;
   }
+}
 }
 `.trim();

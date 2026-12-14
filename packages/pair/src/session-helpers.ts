@@ -8,14 +8,17 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import { extractIndexableText } from "@ryansaxe/pair-server";
 import { renderAgreedCard } from "./cards/pair-cards.ts";
+import { PairPageSchema, UpsertPageInputSchema } from "./session-types.ts";
 import type {
   PairAgreed,
   PairPage,
+  PairPageStatus,
   PairProposalState,
   PairRound,
   PairSession,
   PairWorkStep,
   ProposalActionInput,
+  UpsertPageInput,
 } from "./session-types.ts";
 import type { PlanBundle } from "./workflow.ts";
 
@@ -91,7 +94,7 @@ export function renderAgreedStaticHtml(agreed: PairAgreed): string {
 export function buildOfflineHandoffPrompt(session: PairSession): string {
   const lines = [
     `Continue the pair session "${session.title}".`,
-    `Run: pair status --session ${session.id}`,
+    `Collection ID: ${session.id} (use pair-mcp read_feedback and read_thread).`,
     `Current round: ${session.round} (${session.phase} phase).`,
   ];
   if (session.agreed.task) {
@@ -159,7 +162,7 @@ export function toCollectionPages(session: PairSession): CollectionPage[] {
     pages.push({
       id: page.id,
       title: page.title,
-      artifactId: `${session.id}-${page.id}`,
+      artifactId: page.artifactId ?? `${session.id}-${page.id}`,
       href: `/s/${session.id}/p/${page.id}`,
       status: page.status,
       ...(page.progressNote ? { progressNote: page.progressNote } : {}),
@@ -289,4 +292,109 @@ export function buildWorkSearchDoc(
     tags: ["pair", "work", session.phase],
     updatedAt: session.updatedAt,
   });
+}
+
+const MAX_PROGRESS_LOG_ENTRIES = 25;
+
+export function appendProgressLog(
+  existing:
+    | readonly { readonly at: string; readonly note: string }[]
+    | undefined,
+  note: string | undefined,
+  timestamp: string,
+): { at: string; note: string }[] | undefined {
+  const list = existing ? existing.map((item) => ({ ...item })) : [];
+  const trimmed = note?.trim();
+  if (trimmed) {
+    const prev = list[list.length - 1];
+    if (!prev || prev.note !== trimmed || prev.at !== timestamp) {
+      list.push({ at: timestamp, note: trimmed });
+    }
+  }
+  if (list.length === 0) return undefined;
+  return list.slice(-MAX_PROGRESS_LOG_ENTRIES);
+}
+
+export function resolvePageStartedAt(
+  status: PairPageStatus,
+  timestamp: string,
+  existing?: PairPage,
+): string | undefined {
+  if (existing?.startedAt) return existing.startedAt;
+  if (status === "started" || status === "published") return timestamp;
+  return undefined;
+}
+
+export function buildPageFromInput(options: {
+  readonly input: UpsertPageInput;
+  readonly safeId: string;
+  readonly timestamp: string;
+  readonly existing?: PairPage;
+}): PairPage {
+  const { safeId, timestamp, existing } = options;
+  const parsed = UpsertPageInputSchema.parse(options.input);
+  const startedAt = resolvePageStartedAt(parsed.status, timestamp, existing);
+  const publishedAt = parsed.status === "published" ? timestamp : undefined;
+  const progressLog = appendProgressLog(
+    existing?.progressLog,
+    parsed.progressNote,
+    timestamp,
+  );
+  return PairPageSchema.parse({
+    id: safeId,
+    title: parsed.title,
+    kind: parsed.kind,
+    status: parsed.status,
+    content: parsed.content,
+    artifactId: parsed.artifactId ?? existing?.artifactId,
+    progressNote: parsed.progressNote,
+    startedAt,
+    publishedAt,
+    progressLog,
+    updated: parsed.updated ?? parsed.status === "published",
+    updatedAt: timestamp,
+  });
+}
+
+export function buildRoundTimestamps(
+  pages: readonly PairPage[],
+  timestamp: string,
+  existing?: PairRound,
+): { readonly startedAt: string; readonly completedAt?: string } {
+  const startedAt = existing?.startedAt ?? existing?.createdAt ?? timestamp;
+  const allPublished =
+    pages.length > 0 && pages.every((p) => p.status === "published");
+  if (!allPublished) {
+    return { startedAt };
+  }
+  return { startedAt, completedAt: timestamp };
+}
+
+export function normalizeLatestRoundLabels(
+  rounds: readonly PairRound[],
+): PairRound[] {
+  const sorted = rounds.toSorted((a, b) => a.number - b.number);
+  const highest = sorted[sorted.length - 1]?.number ?? 0;
+  const out: PairRound[] = [];
+  for (const round of sorted) {
+    if (round.number === highest) {
+      out.push(round.label ? round : { ...round, label: "Latest" });
+    } else if (round.label === "Latest") {
+      out.push({ ...round, label: undefined });
+    } else {
+      out.push(round);
+    }
+  }
+  return out;
+}
+
+export function mergeRoundIntoList(
+  existing: readonly PairRound[],
+  nextRound: PairRound,
+): PairRound[] {
+  const filtered = existing.filter(
+    (round) => round.number !== nextRound.number,
+  );
+  filtered.push(nextRound);
+  return normalizeLatestRoundLabels(filtered);
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -468,7 +468,7 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
       id: "plan-doc",
       title: "Implementation plan",
       content:
-        "<h1>Implementation plan</h1><p>Store opaque tokens in SQLite.</p>",
+        '<h1>Implementation plan</h1><div class="bg-card grid grid-cols-2 p-6"><p>Store opaque tokens in SQLite.</p></div>',
     }),
   });
 
@@ -481,6 +481,14 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
     })
     .parse(await okRes.json());
   assert.equal(planPayload.bundle.openDecisionCount, 0);
+
+  // GET /s/:id/plan HTML injects compiled Tailwind v4 utilities
+  const planHtmlRes = await fetch(`${harness.url}/s/plan-ses/plan`);
+  assert.equal(planHtmlRes.status, 200);
+  const planHtml = await planHtmlRes.text();
+  assert.match(planHtml, /@layer theme, base, components, utilities;/);
+  assert.match(planHtml, /<style id="__pair_tw__">[^<]*\.grid-cols-2\{/);
+  assert.match(planHtml, /\.bg-card\{background-color:var\(--card\)\}/);
 
   const readyHtml = await (
     await fetch(`${harness.url}/s/plan-ses/p/plan-doc`)
@@ -689,7 +697,7 @@ void test("FTS5 search and notifications index pair session pages with origin-re
   assert.equal(notifData.here[0]?.href, "/s/search-ses/p/ingest");
 });
 
-void test("CLI --help has zero side effects, search --json works in any order, start is live, and agreed/read/reply/tsx work", async (t) => {
+void test("pair CLI exposes only the 5 OS/terminal commands with zero side effects on --help", async (t) => {
   const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pair-cli-test-"));
   t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
 
@@ -698,12 +706,17 @@ void test("CLI --help has zero side effects, search --json works in any order, s
     XDG_STATE_HOME: path.join(tempRoot, "xdg-state"),
     XDG_CONFIG_HOME: path.join(tempRoot, "xdg-config"),
     CODEX_HOME: path.join(tempRoot, "codex-home"),
-    PAIR_HUB_PORT: "0",
-    PAIR_HUB_HOST: undefined,
-    PAIR_HUB_URL: undefined,
-    PAIR_HOST: "127.0.0.1",
     PAIR_WAKE: "off",
   };
+
+  // Top-level --help lists only the 5 OS commands and points browser sessions to pair-mcp
+  const topHelp = createMemoryCliIo({ env, cwd: tempRoot });
+  assert.equal(await runPairCli(["--help"], topHelp.io), 0);
+  const helpOut = topHelp.stdout.join("\n");
+  for (const cmd of ["register", "agents", "message", "spawn", "setup-codex"]) {
+    assert.match(helpOut, new RegExp(`\\b${cmd}\\b`));
+  }
+  assert.match(helpOut, /pair-mcp/);
 
   // --help on subcommands exits 0 with zero side effects
   const regHelp = createMemoryCliIo({ env, cwd: tempRoot });
@@ -714,164 +727,35 @@ void test("CLI --help has zero side effects, search --json works in any order, s
   assert.equal(await runPairCli(["agents"], agentsAfterHelp.io), 0);
   assert.match(agentsAfterHelp.stdout.join("\n"), /No registered agents/);
 
-  const searchHelp = createMemoryCliIo({ env });
-  assert.equal(await runPairCli(["search", "-h"], searchHelp.io), 0);
-  assert.match(searchHelp.stdout.join("\n"), /Usage: pair search/);
+  // Removed session/guide/hub/check commands fail clearly as unknown commands
+  for (const removed of [
+    "start",
+    "status",
+    "phase",
+    "agreed",
+    "publish",
+    "progress",
+    "propose",
+    "read",
+    "reply",
+    "plan",
+    "search",
+    "guide",
+    "hub",
+    "check",
+  ]) {
+    const run = createMemoryCliIo({ env, cwd: tempRoot });
+    assert.equal(await runPairCli([removed], run.io), 1);
+    assert.match(
+      run.stderr.join("\n"),
+      new RegExp(`Unknown command "${removed}"`),
+    );
+  }
 
-  // guide files have zero em dashes and zero prose semicolons
-  const guideRun = createMemoryCliIo({ env });
-  assert.equal(await runPairCli(["guide"], guideRun.io), 0);
-  const guideText = guideRun.stdout.join("\n");
-  assert.equal(guideText.includes("\u2014"), false);
-  assert.equal(guideText.includes(";"), false);
-
-  // check honors PAIR_HOST
-  const checkRun = createMemoryCliIo({ env });
-  assert.equal(await runPairCli(["check"], checkRun.io), 0);
-  assert.match(checkRun.stdout.join("\n"), /hub host: 127\.0\.0\.1/);
-
-  // Connection refused prints actionable hub message
-  const deadRun = createMemoryCliIo({
-    env: { ...env, PAIR_HUB_PORT: "1" },
-  });
-  assert.equal(
-    await runPairCli(["status", "--session", "none"], deadRun.io),
-    1,
-  );
-  assert.match(deadRun.stderr.join("\n"), /pair hub/);
-
-  // Hub-backed commands
-  const harness = await startPairHarness(t);
-  const hubEnv: NodeJS.ProcessEnv = {
-    ...env,
-    PAIR_HUB_PORT: String(harness.port),
-    PAIR_HUB_HOST: "127.0.0.1",
-  };
-
-  // pair start creates a LIVE session by default
-  const startRun = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(
-      ["start", "--id", "cli-ses", "--title", "CLI Workflow"],
-      startRun.io,
-    ),
-    0,
-  );
-  assert.match(startRun.stdout.join("\n"), /liveness: live/);
-
-  const statusRun = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(["status", "--session", "cli-ses"], statusRun.io),
-    0,
-  );
-  assert.match(statusRun.stdout.join("\n"), /cli-ses \(live\)/);
-
-  // pair agreed updates Agreed
-  const agreedRun = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(
-      [
-        "agreed",
-        "--session",
-        "cli-ses",
-        "--task-title",
-        "Ship CLI",
-        "--item-title",
-        "Auto-live lease",
-        "--item-detail",
-        "pair start starts live",
-      ],
-      agreedRun.io,
-    ),
-    0,
-  );
-  assert.match(agreedRun.stdout.join("\n"), /agreed updated: cli-ses \(1 item/);
-
-  // pair publish auto-detects .tsx extension
-  const tsxFile = path.join(tempRoot, "demo.tsx");
-  writeFileSync(
-    tsxFile,
-    "export default function Demo() { return <div>Quasar TSX</div>; }",
-    "utf8",
-  );
-  const pubRun = createMemoryCliIo({ env: hubEnv, cwd: tempRoot });
-  assert.equal(
-    await runPairCli(
-      [
-        "publish",
-        "--session",
-        "cli-ses",
-        "--page",
-        "demo",
-        "--title",
-        "Demo",
-        "--file",
-        tsxFile,
-      ],
-      pubRun.io,
-    ),
-    0,
-  );
-  assert.match(
-    pubRun.stdout.join("\n"),
-    /published \(tsx\): http:\/\/127\.0\.0\.1:\d+\/s\/cli-ses\/p\/demo/,
-  );
-
-  // pair search --json Quasar and pair search Quasar --json match identically
-  const searchBefore = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(["search", "--json", "Quasar"], searchBefore.io),
-    0,
-  );
-  const searchAfter = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(["search", "Quasar", "--json"], searchAfter.io),
-    0,
-  );
-  assert.equal(searchBefore.stdout.join("\n"), searchAfter.stdout.join("\n"));
-  assert.match(searchBefore.stdout.join("\n"), /\/s\/cli-ses\/p\/demo/);
-
-  // pair read & pair reply against a thread
-  const threadCreate = await fetch(
-    `${harness.url}/api/targets/cli-ses/threads`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: "th-1",
-        anchor: { type: "page" },
-        author: "reviewer",
-        text: "Looks crisp, ship it?",
-      }),
-    },
-  );
-  assert.equal(threadCreate.status, 201);
-
-  const readRun = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(
-      ["read", "--session", "cli-ses", "--thread", "th-1"],
-      readRun.io,
-    ),
-    0,
-  );
-  assert.match(readRun.stdout.join("\n"), /Looks crisp, ship it\?/);
-
-  const replyRun = createMemoryCliIo({ env: hubEnv });
-  assert.equal(
-    await runPairCli(
-      [
-        "reply",
-        "--session",
-        "cli-ses",
-        "--thread",
-        "th-1",
-        "--text",
-        "Shipping now.",
-      ],
-      replyRun.io,
-    ),
-    0,
-  );
-  assert.match(replyRun.stdout.join("\n"), /replied: cli-ses\/th-1/);
+  // setup-codex installs and verifies rules cleanly
+  const setupRun = createMemoryCliIo({ env, cwd: tempRoot });
+  assert.equal(await runPairCli(["setup-codex"], setupRun.io), 0);
+  const checkRun = createMemoryCliIo({ env, cwd: tempRoot });
+  assert.equal(await runPairCli(["setup-codex", "--check"], checkRun.io), 0);
+  assert.match(checkRun.stdout.join("\n"), /installed:/);
 });

@@ -30,18 +30,19 @@ import { createCustomComponentsPlugin } from "./custom-components-plugin.ts";
 import { LruCache } from "./lru.ts";
 import { buildTsxErrorHtml, buildTsxShellHtml } from "./shell.ts";
 import {
+  RADIX_VALUE_EXPORTS,
   UI_VALUE_EXPORTS,
   validateCompiledTsxEntryExport,
   validateCompiledTsxUiImports,
   validateCompiledTsxUnboundUiComponents,
 } from "./tsx-validate.ts";
 
-export { UI_VALUE_EXPORTS };
+export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS };
 
 const TSX_CACHE_MAX = 32;
 const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
 const BUNDLED_SUMMARY =
-  "react, lucide-react, echarts, @observablehq/plot, pele, temml, @/ui, @pair-mcp/sdk, @/components/<name>";
+  "react, lucide-react, echarts, @observablehq/plot, pele, temml, @/ui, @/ui/radix, @pair-mcp/sdk, @/components/<name>";
 
 type EsbuildModule = typeof import("esbuild");
 
@@ -78,6 +79,8 @@ export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
   ["@/ui", "kit.js"],
   ["@ryansaxe/pair-ui", "kit.js"],
   ["@pair-mcp/sdk", "kit.js"],
+  ["@/ui/radix", "radix.js"],
+  ["@ryansaxe/pair-ui/radix", "radix.js"],
 ];
 
 const VENDOR_SPECIFIERS = new Set(
@@ -396,6 +399,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
@@ -409,6 +413,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
@@ -422,6 +427,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
@@ -435,6 +441,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
@@ -449,6 +456,7 @@ export class TsxCompiler {
       hasData?: boolean;
       rawData?: unknown;
       userKitCss?: string;
+      tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
@@ -462,6 +470,7 @@ export class TsxCompiler {
       moduleUrl,
       cacheKey,
       userKitCss: options.userKitCss,
+      tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });
@@ -477,6 +486,7 @@ export class TsxCompiler {
       moduleUrl: string;
       cacheKey: string;
       userKitCss?: string;
+      tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
     },
@@ -507,6 +517,7 @@ export class TsxCompiler {
       vendorEntries: VENDOR_IMPORT_ENTRIES,
       getAssetHash: this.getAssetHash,
       userKitCss: options.userKitCss,
+      tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
     });

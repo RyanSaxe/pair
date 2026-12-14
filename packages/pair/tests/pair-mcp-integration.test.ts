@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { createPairMcpServer } from "@ryansaxe/pair-mcp";
+import { createPairServer } from "@ryansaxe/pair-server";
+import { z } from "zod";
+import { PlanBundleSchema, createPairAppPlugin } from "../src/index.ts";
+
+function parseToolJson(
+  callResult: Awaited<ReturnType<Client["callTool"]>>,
+): Record<string, unknown> {
+  assert.notEqual(callResult.isError, true, JSON.stringify(callResult.content));
+  const blocks = z
+    .array(z.object({ type: z.string(), text: z.string().optional() }))
+    .parse(callResult.content);
+  const firstText = blocks.find((b) => b.type === "text")?.text;
+  assert.ok(firstText, "Expected JSON text content block");
+  return z.record(z.unknown()).parse(JSON.parse(firstText));
+}
+
+void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(collectionId), update_collection(agreed/proposals/plan/build), and afterTool + moments", async (t) => {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-on-mcp-"));
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const momentsDir = path.join(configDir, "moments");
+  mkdirSync(momentsDir, { recursive: true });
+  writeFileSync(
+    path.join(momentsDir, "read-feedback.md"),
+    "CUSTOM MOMENT: Always verify phone layout at 375px.",
+    "utf8",
+  );
+
+  // Load via createPairAppPlugin factory — zero manual attachServer() call!
+  const plugin = createPairAppPlugin({
+    stateDir,
+    configDir,
+    env: { ...process.env, PAIR_WAKE: "off" },
+  });
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    heartbeatMs: 0,
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+    plugins: [plugin],
+    loadSettingsPlugins: false,
+  });
+  const bound = await server.listen();
+  const mcpServer = createPairMcpServer({ hub: server });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await mcpServer.connect(serverTransport);
+  const client = new Client({ name: "pair-mcp-test", version: "1.0.0" });
+  await client.connect(clientTransport);
+
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+    await server.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  // 1. Standalone artifact gets ZERO guidance (complete isolation!)
+  const standalone = parseToolJson(
+    await client.callTool({
+      name: "create_artifact",
+      arguments: {
+        id: "standalone-chart",
+        title: "Standalone Chart",
+        kind: "html",
+        content: "<p>Chart</p>",
+      },
+    }),
+  );
+  assert.equal(standalone.guidance, undefined);
+
+  // 2. create_collection({ providerId: "pair" }) starts a live pair session
+  const created = parseToolJson(
+    await client.callTool({
+      name: "create_collection",
+      arguments: {
+        id: "rearch-ses",
+        title: "Rearchitecture",
+        providerId: "pair",
+      },
+    }),
+  );
+  assert.equal(created.collectionId, "rearch-ses");
+  assert.equal(created.providerId, "pair");
+  assert.equal(created.href, "/s/rearch-ses/agreed");
+  assert.equal(typeof created.guidance, "string");
+  assert.match(String(created.guidance), /update_collection/);
+
+  const agreedRes = await fetch(`${bound.url}/s/rearch-ses/agreed`);
+  assert.equal(agreedRes.status, 200);
+  assert.match(await agreedRes.text(), /Rearchitecture/);
+
+  // 3. create_artifact({ collectionId, pageId, kind: "tsx" }) compiles through server.tsxCompiler
+  const brokenCall = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      collectionId: "rearch-ses",
+      pageId: "bad-tsx",
+      title: "Bad TSX",
+      kind: "tsx",
+      content:
+        'import { NonExistent } from "@/ui"; export default function Bad() { return <NonExistent />; }',
+    },
+  });
+  assert.equal(brokenCall.isError, true);
+
+  const openPlanTsx = [
+    'import { Page, Decision } from "@/ui";',
+    "export default function ArchPage() {",
+    '  return <Page title="Arch"><Decision id="loader" label="Loader" options={[{ value: "fail-fast", label: "Fail fast" }]} /></Page>;',
+    "}",
+  ].join("\n");
+
+  const pageCreated = parseToolJson(
+    await client.callTool({
+      name: "create_artifact",
+      arguments: {
+        collectionId: "rearch-ses",
+        pageId: "arch",
+        title: "Architecture",
+        kind: "tsx",
+        content: openPlanTsx,
+      },
+    }),
+  );
+  assert.equal(pageCreated.collectionId, "rearch-ses");
+  assert.equal(pageCreated.pageId, "arch");
+  assert.equal(pageCreated.href, "/s/rearch-ses/p/arch");
+  assert.equal(typeof pageCreated.guidance, "string");
+
+  // Module compiles & serves through server.tsxCompiler
+  const modRes = await fetch(`${bound.url}/s/rearch-ses/p/arch/module.js`);
+  assert.equal(modRes.status, 200);
+  assert.match(await modRes.text(), /from\s*["']@\/ui["']/);
+
+  // 4. Reviewer feedback -> read_feedback injects Agreed-first + writing rules + custom moment file!
+  server.store.createFeedback("rearch-ses", {
+    revision: 1,
+    summary: "Pick fail-fast loader",
+    items: [
+      { id: "d1", kind: "decision", label: "Loader", value: "fail-fast" },
+    ],
+  });
+  const fbRead = parseToolJson(
+    await client.callTool({
+      name: "read_feedback",
+      arguments: { targetId: "rearch-ses" },
+    }),
+  );
+  assert.equal(fbRead.pendingCount, 1);
+  assert.match(String(fbRead.guidance), /Update Agreed first/i);
+  assert.match(String(fbRead.guidance), /em dashes/i);
+  assert.match(
+    String(fbRead.guidance),
+    /CUSTOM MOMENT: Always verify phone layout at 375px\./,
+  );
+
+  // 5. read_thread injects answer concisely + metadata.proposals reminder
+  const thread = server.store.createThread("rearch-ses", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Should we also add plugin CLI commands?",
+  });
+  const thRead = parseToolJson(
+    await client.callTool({
+      name: "read_thread",
+      arguments: { targetId: "rearch-ses", threadId: thread.id },
+    }),
+  );
+  assert.match(String(thRead.guidance), /metadata\.proposals/);
+
+  // 6. Unknown keys on metadata.agreed fail loudly instead of silently dropping
+  const badAgreed = await client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "rearch-ses",
+      metadata: {
+        agreed: { html: "<p>wrong shape</p>" },
+      },
+    },
+  });
+  assert.equal(badAgreed.isError, true);
+
+  // 7. update_collection updates Agreed and upserts Work proposals + returns publish/set_status guidance
+  const agreedUp = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "rearch-ses",
+        metadata: {
+          agreed: {
+            task: { title: "Ship pair-on-pair-mcp" },
+            items: [
+              {
+                title: "Fail-fast plugin loader",
+                detail: "Loud errors on bad plugins.",
+              },
+            ],
+          },
+          proposals: [
+            {
+              id: "prop-cli",
+              title: "Add plugin CLI subcommands",
+              delivers: "pair-mcp plugin add/remove/list.",
+              steps: ["Edit settings.json", "Signal running hub"],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.match(String(agreedUp.guidance), /set_status/);
+  const workHtml = await (await fetch(`${bound.url}/s/rearch-ses/work`)).text();
+  assert.match(workHtml, /Add plugin CLI subcommands/);
+
+  // 7. Entering phase: "plan" fails while open Decision remains
+  const refusedPlan = await client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "rearch-ses",
+      metadata: { phase: "plan" },
+    },
+  });
+  assert.equal(refusedPlan.isError, true);
+  assert.match(JSON.stringify(refusedPlan.content), /open decision/i);
+
+  // 8. update_artifact settles the page -> entering phase: "plan" succeeds with planBundle, handoffPrompt, and /s/:id/plan URL!
+  const settledTsx = [
+    'import { Page } from "@/ui";',
+    "export default function ArchPage() {",
+    '  return <Page title="Arch"><p>Fail-fast plugin loader settled.</p></Page>;',
+    "}",
+  ].join("\n");
+  await client.callTool({
+    name: "update_artifact",
+    arguments: {
+      id: String(pageCreated.id),
+      content: settledTsx,
+    },
+  });
+
+  const planRes = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "rearch-ses",
+        metadata: { phase: "plan" },
+      },
+    }),
+  );
+  const bundle = PlanBundleSchema.parse(planRes.planBundle);
+  assert.equal(bundle.openDecisionCount, 0);
+  assert.match(
+    String(planRes.handoffPrompt),
+    /Fail-fast plugin loader settled/,
+  );
+  assert.equal(planRes.planUrl, `${bound.url}/s/rearch-ses/plan`);
+
+  const planPageRes = await fetch(`${bound.url}/s/rearch-ses/plan`);
+  assert.equal(planPageRes.status, 200);
+  assert.match(await planPageRes.text(), /Handoff Prompt/);
+
+  // 9. Entering phase: "build" injects inline build-review proof-of-work checklist
+  const buildRes = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "rearch-ses",
+        metadata: { phase: "build" },
+      },
+    }),
+  );
+  assert.match(
+    String(buildRes.guidance),
+    /Build-review proof-of-work checklist/i,
+  );
+  assert.match(String(buildRes.guidance), /CodeView/);
+});
+
+void test("skills/pair and packages/pair/skills/pair stay synced with explicit-only invocation metadata", () => {
+  const repoRoot = path.resolve(
+    path.dirname(fileURLToPath(import.meta.url)),
+    "../../..",
+  );
+  const rootSkill = readFileSync(
+    path.join(repoRoot, "skills/pair/SKILL.md"),
+    "utf8",
+  );
+  const pkgSkill = readFileSync(
+    path.join(repoRoot, "packages/pair/skills/pair/SKILL.md"),
+    "utf8",
+  );
+  assert.equal(rootSkill, pkgSkill);
+  assert.match(rootSkill, /disable-model-invocation:\s*true/);
+  assert.match(rootSkill, /create_collection/);
+  assert.match(rootSkill, /providerId:\s*"pair"/);
+  assert.doesNotMatch(rootSkill, /pair guide|pair start|pair publish/);
+  assert.equal(rootSkill.includes("\u2014"), false);
+  assert.equal(rootSkill.includes(";"), false);
+
+  const rootOpenAi = readFileSync(
+    path.join(repoRoot, "skills/pair/agents/openai.yaml"),
+    "utf8",
+  );
+  const pkgOpenAi = readFileSync(
+    path.join(repoRoot, "packages/pair/skills/pair/agents/openai.yaml"),
+    "utf8",
+  );
+  assert.equal(rootOpenAi, pkgOpenAi);
+  assert.match(rootOpenAi, /allow_implicit_invocation:\s*false/);
+});

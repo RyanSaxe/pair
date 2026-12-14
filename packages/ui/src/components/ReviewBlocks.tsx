@@ -3,10 +3,11 @@
  * window.__artifact inputs via useFeedbackState and registered via
  * useInputMeta), Sources, and Steps.
  */
-import type { ReactElement } from "react";
+import type { CSSProperties, ReactElement } from "react";
 import { useMemo } from "react";
 import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 import { useFeedbackState, useInputMeta } from "../hooks/useArtifactBridge.ts";
+import { cx } from "./classNames.ts";
 
 export interface DecisionOption {
   value: string;
@@ -19,6 +20,8 @@ export interface DecisionProps {
   label: string;
   options: DecisionOption[];
   defaultValue?: string;
+  className?: string;
+  style?: CSSProperties;
 }
 
 function hydrateString(raw: unknown): string | undefined {
@@ -49,7 +52,11 @@ export function Decision(props: DecisionProps): ReactElement {
   );
 
   return (
-    <fieldset className="pk-decision" data-decision-id={props.id}>
+    <fieldset
+      className={cx("pk-decision", props.className)}
+      data-decision-id={props.id}
+      style={props.style}
+    >
       <legend className="pk-decision-legend">{props.label}</legend>
       <div className="pk-decision-list">
         {props.options.map((opt) => {
@@ -92,6 +99,8 @@ export interface ChecklistProps {
   label: string;
   items: ChecklistItem[];
   defaultChecked?: string[];
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Checklist(props: ChecklistProps): ReactElement {
@@ -121,7 +130,11 @@ export function Checklist(props: ChecklistProps): ReactElement {
   };
 
   return (
-    <fieldset className="pk-decision" data-checklist-id={props.id}>
+    <fieldset
+      className={cx("pk-decision", props.className)}
+      data-checklist-id={props.id}
+      style={props.style}
+    >
       <legend className="pk-decision-legend">{props.label}</legend>
       <div className="pk-check-list">
         {props.items.map((item) => {
@@ -162,11 +175,17 @@ export interface SourcesProps {
   title?: string;
   items: SourceItem[];
   defaultOpen?: boolean;
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Sources(props: SourcesProps): ReactElement {
   return (
-    <details className="pk-fold" open={props.defaultOpen ?? false}>
+    <details
+      className={cx("pk-fold", props.className)}
+      open={props.defaultOpen ?? false}
+      style={props.style}
+    >
       <summary className="pk-fold-summary">
         <span>{props.title ?? "Sources"}</span>
         <span className="pk-badge">{props.items.length}</span>
@@ -199,12 +218,18 @@ export interface StepsProps {
   title?: string;
   items: StepItem[];
   defaultOpen?: boolean;
+  className?: string;
+  style?: CSSProperties;
 }
 
 export function Steps(props: StepsProps): ReactElement {
   const doneCount = props.items.filter((item) => item.status === "done").length;
   return (
-    <details className="pk-fold" open={props.defaultOpen ?? true}>
+    <details
+      className={cx("pk-fold", props.className)}
+      open={props.defaultOpen ?? true}
+      style={props.style}
+    >
       <summary className="pk-fold-summary">
         <span>{props.title ?? "Steps"}</span>
         <span className="pk-badge">

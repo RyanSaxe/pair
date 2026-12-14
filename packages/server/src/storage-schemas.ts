@@ -54,7 +54,7 @@ export type UpdateArtifactInput = z.input<typeof UpdateArtifactInputSchema>;
 export const CreateCollectionInputSchema = z.object({
   id: z.string().min(1).optional(),
   title: z.string().min(1),
-  providerId: z.string().min(1).default("pair"),
+  providerId: z.string().min(1).default("collection"),
   namespace: NamespaceSchema.optional(),
   round: z.number().int().positive().default(1),
   metadata: z.record(z.unknown()).optional(),

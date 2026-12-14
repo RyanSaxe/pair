@@ -6,6 +6,7 @@ import { ShikiHighlightService } from "./compiler/highlight.ts";
 import { TsxCompiler } from "./compiler/tsx.ts";
 import {
   loadConfig,
+  loadMcpSettings,
   resolveConfigDir,
   resolveHubHost,
   resolveHubPort,
@@ -20,8 +21,14 @@ import {
   validateCsrf,
 } from "./http-utils.ts";
 import { PairIndexDb } from "./index-db.ts";
+import { loadConfiguredPlugins } from "./plugin-loader.ts";
 import { PluginHost } from "./plugins.ts";
 import { handleAssetAndComputeRoutes } from "./routes-assets.ts";
+import {
+  getHubPackageVersion,
+  handleGenericCollectionFallback,
+  handleLifecycleRoutes,
+} from "./routes-lifecycle.ts";
 import { handleOverlayBridgeRoutes } from "./routes-overlay.ts";
 import {
   handleArtifactApiRoutes,
@@ -50,15 +57,22 @@ export interface PairServerOptions {
   readonly heartbeatMs?: number;
   readonly upstreamTimeoutMs?: number;
   readonly plugins?: readonly PairPlugin[];
+  readonly defaultPlugins?: readonly PairPlugin[];
+  readonly pluginSpecifiers?: readonly string[];
+  readonly loadSettingsPlugins?: boolean;
+  readonly onShutdown?: () => void;
 }
 
 export interface PairServerHandle {
   readonly server: Server;
+  readonly prepare: () => Promise<void>;
   readonly listen: () => Promise<{ url: string; port: number }>;
   readonly close: () => Promise<void>;
   readonly listening: boolean;
   readonly url: string;
   readonly port: number;
+  readonly version: string;
+  readonly fingerprint: string;
   readonly store: PairStore;
   readonly indexDb: PairIndexDb;
   readonly sse: SseBroker;
@@ -166,14 +180,23 @@ function formatErrorResponse(res: ServerResponse, error: unknown): void {
   sendError(res, 500, message);
 }
 
+const CORE_ROUTE_HANDLERS: ReadonlyArray<
+  (ctx: ServerRouteContext) => Promise<boolean> | boolean
+> = [
+  handleLifecycleRoutes,
+  handleAssetAndComputeRoutes,
+  handleSystemRoutes,
+  handleDiscoveryRoutes,
+  handleOverlayBridgeRoutes,
+  handleArtifactApiRoutes,
+  handleTargetApiRoutes,
+  handleArtifactViewRoutes,
+];
+
 async function routeRequest(ctx: ServerRouteContext): Promise<void> {
-  if (await handleAssetAndComputeRoutes(ctx)) return;
-  if (await handleSystemRoutes(ctx)) return;
-  if (await handleDiscoveryRoutes(ctx)) return;
-  if (await handleOverlayBridgeRoutes(ctx)) return;
-  if (await handleArtifactApiRoutes(ctx)) return;
-  if (await handleTargetApiRoutes(ctx)) return;
-  if (await handleArtifactViewRoutes(ctx)) return;
+  for (const handler of CORE_ROUTE_HANDLERS) {
+    if (await handler(ctx)) return;
+  }
   const handledByPlugin = await ctx.plugins.dispatchRoute({
     req: ctx.req,
     res: ctx.res,
@@ -181,9 +204,74 @@ async function routeRequest(ctx: ServerRouteContext): Promise<void> {
     pathname: ctx.pathname,
     method: ctx.method,
   });
-  if (!handledByPlugin) {
-    sendError(ctx.res, 404, "Not found.");
+  if (handledByPlugin || handleGenericCollectionFallback(ctx)) return;
+  sendError(ctx.res, 404, "Not found.");
+}
+
+async function indexRegisteredPlugins(
+  plugins: PluginHost,
+  indexDb: PairIndexDb,
+): Promise<void> {
+  if (plugins.listPlugins().length === 0) return;
+  const pluginDocs = await plugins.collectSearchDocuments();
+  for (const doc of pluginDocs) {
+    indexDb.upsertDocument(doc);
   }
+  const pluginNotifs = await plugins.collectNotifications();
+  for (const notif of pluginNotifs) {
+    indexDb.upsertNotification(notif);
+  }
+}
+
+function collectPluginSpecifiers(
+  serverOptions: PairServerOptions,
+  env: NodeJS.ProcessEnv,
+): string[] {
+  const settingsSpecifiers =
+    serverOptions.loadSettingsPlugins === false
+      ? []
+      : loadMcpSettings({ configDir: serverOptions.configDir, env }).plugins;
+  return [...settingsSpecifiers, ...(serverOptions.pluginSpecifiers ?? [])];
+}
+
+async function registerServerPlugins(options: {
+  readonly serverOptions: PairServerOptions;
+  readonly plugins: PluginHost;
+  readonly indexDb: PairIndexDb;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+}): Promise<void> {
+  const { serverOptions, plugins, indexDb, stateDir, configDir, env } = options;
+
+  for (const plugin of serverOptions.plugins ?? []) {
+    await plugins.registerPlugin(plugin);
+  }
+
+  const specifiers = collectPluginSpecifiers(serverOptions, env);
+  if (specifiers.length > 0) {
+    const loaded = await loadConfiguredPlugins({
+      specifiers,
+      ctx: { stateDir, configDir, env },
+    });
+    for (const entry of loaded) {
+      await plugins.registerPlugin(entry.plugin, {
+        specifier: entry.specifier,
+      });
+    }
+  }
+
+  for (const plugin of serverOptions.defaultPlugins ?? []) {
+    if (!plugins.hasPlugin(plugin.id)) {
+      await plugins.registerPlugin(plugin);
+    }
+  }
+
+  await indexRegisteredPlugins(plugins, indexDb);
+}
+
+function noopAsync(): Promise<void> {
+  return Promise.resolve();
 }
 
 export function createPairServer(
@@ -201,10 +289,12 @@ export function createPairServer(
   const overlayScriptUrl =
     options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
   const startedAtMs = Date.now();
+  const version = getHubPackageVersion();
 
   let currentConfig = loadConfig(configDir);
   let boundPort = 0;
   let isListening = false;
+  let pluginsPrepared = false;
   const markedReadIds = new Set<string>();
 
   const store = new PairStore(stateDir);
@@ -217,7 +307,19 @@ export function createPairServer(
   const tsxCompiler = new TsxCompiler({ configDir });
   const highlighter = new ShikiHighlightService(configDir);
 
+  plugins.setServerContext({
+    store,
+    indexDb,
+    sse,
+    tsxCompiler,
+    stateDir,
+    configDir,
+    getConfig: () => currentConfig,
+  });
+
   indexDb.rebuild();
+
+  let closeFn: () => Promise<void> = noopAsync;
 
   const onRequest = async (
     req: IncomingMessage,
@@ -267,6 +369,10 @@ export function createPairServer(
       setConfig: (next) => {
         currentConfig = next;
       },
+      requestShutdown: async () => {
+        await closeFn();
+        options.onShutdown?.();
+      },
       markedReadIds,
     };
 
@@ -279,20 +385,21 @@ export function createPairServer(
     });
   });
 
+  const prepare = async (): Promise<void> => {
+    if (pluginsPrepared) return;
+    await registerServerPlugins({
+      serverOptions: options,
+      plugins,
+      indexDb,
+      stateDir,
+      configDir,
+      env,
+    });
+    pluginsPrepared = true;
+  };
+
   const listen = async (): Promise<{ url: string; port: number }> => {
-    if (options.plugins) {
-      for (const plugin of options.plugins) {
-        await plugins.registerPlugin(plugin);
-      }
-      const pluginDocs = await plugins.collectSearchDocuments();
-      for (const doc of pluginDocs) {
-        indexDb.upsertDocument(doc);
-      }
-      const pluginNotifs = await plugins.collectNotifications();
-      for (const notif of pluginNotifs) {
-        indexDb.upsertNotification(notif);
-      }
-    }
+    await prepare();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(requestedPort, bindHost, () => {
@@ -324,9 +431,11 @@ export function createPairServer(
     boundPort = 0;
     indexDb.close();
   };
+  closeFn = close;
 
   return {
     server,
+    prepare,
     listen,
     close,
     get listening(): boolean {
@@ -337,6 +446,10 @@ export function createPairServer(
     },
     get port(): number {
       return boundPort;
+    },
+    version,
+    get fingerprint(): string {
+      return plugins.computeFingerprint(version);
     },
     store,
     indexDb,

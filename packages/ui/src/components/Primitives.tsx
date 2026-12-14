@@ -1,19 +1,31 @@
 /**
  * Lightweight, theme-inheriting layout and content primitives for @/ui:
- * Page, Section, Card, Badge, Button, Callout, Metric, MetricGrid, and Tabs.
+ * Page, Section, Card, Badge, Callout, Metric, MetricGrid, and Tabs.
  */
-import type { ReactElement, ReactNode } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 import { useState } from "react";
 import { useTabReveal } from "../hooks/useTabReveal.ts";
+import { cx } from "./classNames.ts";
 
-export function Page(props: {
+export {
+  Button,
+  type ButtonProps,
+  type ButtonSize,
+  type ButtonVariant,
+} from "./FormAndData.tsx";
+
+export interface PageProps {
   title: string;
   subtitle?: string;
   badge?: string;
-  children: ReactNode;
-}): ReactElement {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Page(props: PageProps): ReactElement {
   return (
-    <main className="pk-page">
+    <main className={cx("pk-page", props.className)} style={props.style}>
       <header className="pk-page-head">
         {props.badge && (
           <div style={{ marginBottom: "8px" }}>
@@ -28,13 +40,17 @@ export function Page(props: {
   );
 }
 
-export function Section(props: {
+export interface SectionProps {
   title: string;
   description?: string;
-  children: ReactNode;
-}): ReactElement {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Section(props: SectionProps): ReactElement {
   return (
-    <section className="pk-section">
+    <section className={cx("pk-section", props.className)} style={props.style}>
       <div className="pk-section-head">
         <h2 className="pk-section-title">{props.title}</h2>
         {props.description && (
@@ -46,13 +62,17 @@ export function Section(props: {
   );
 }
 
-export function Card(props: {
+export interface CardProps {
   title?: string;
   subtitle?: string;
-  children: ReactNode;
-}): ReactElement {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Card(props: CardProps): ReactElement {
   return (
-    <div className="pk-card">
+    <div className={cx("pk-card", props.className)} style={props.style}>
       {props.title && <h3 className="pk-card-title">{props.title}</h3>}
       {props.subtitle && <p className="pk-card-sub">{props.subtitle}</p>}
       {props.children}
@@ -60,58 +80,71 @@ export function Card(props: {
   );
 }
 
-export function Badge(props: {
+export interface BadgeProps {
   tone?: "default" | "accent" | "ok" | "warn" | "danger";
-  children: ReactNode;
-}): ReactElement {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Badge(props: BadgeProps): ReactElement {
   return (
-    <span className="pk-badge" data-tone={props.tone ?? "default"}>
+    <span
+      className={cx("pk-badge", props.className)}
+      data-tone={props.tone ?? "default"}
+      style={props.style}
+    >
       {props.children}
     </span>
   );
 }
 
-export function Button(props: {
-  variant?: "default" | "primary";
-  onClick?: () => void;
-  children: ReactNode;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      className="pk-btn"
-      data-variant={props.variant ?? "default"}
-      onClick={props.onClick}
-    >
-      {props.children}
-    </button>
-  );
-}
-
-export function Callout(props: {
+export interface CalloutProps {
   tone?: "accent" | "ok" | "warn" | "danger";
   title?: string;
-  children: ReactNode;
-}): ReactElement {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Callout(props: CalloutProps): ReactElement {
   return (
-    <aside className="pk-callout" data-tone={props.tone ?? "accent"}>
+    <aside
+      className={cx("pk-callout", props.className)}
+      data-tone={props.tone ?? "accent"}
+      style={props.style}
+    >
       {props.title && <div className="pk-callout-title">{props.title}</div>}
       <div>{props.children}</div>
     </aside>
   );
 }
 
-export function MetricGrid(props: { children: ReactNode }): ReactElement {
-  return <div className="pk-grid">{props.children}</div>;
+export interface MetricGridProps {
+  children?: ReactNode;
+  className?: string;
+  style?: CSSProperties;
 }
 
-export function Metric(props: {
+export function MetricGrid(props: MetricGridProps): ReactElement {
+  return (
+    <div className={cx("pk-grid", props.className)} style={props.style}>
+      {props.children}
+    </div>
+  );
+}
+
+export interface MetricProps {
   label: string;
   value: string | number;
   delta?: string;
-}): ReactElement {
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Metric(props: MetricProps): ReactElement {
   return (
-    <div className="pk-metric">
+    <div className={cx("pk-metric", props.className)} style={props.style}>
       <div className="pk-metric-label">{props.label}</div>
       <div className="pk-metric-val">{props.value}</div>
       {props.delta && <div className="pk-metric-delta">{props.delta}</div>}
@@ -125,10 +158,14 @@ export interface TabSpec {
   content: ReactNode;
 }
 
-export function Tabs(props: {
+export interface TabsProps {
   tabs: TabSpec[];
   defaultTab?: string;
-}): ReactElement {
+  className?: string;
+  style?: CSSProperties;
+}
+
+export function Tabs(props: TabsProps): ReactElement {
   const [activeId, setActiveId] = useState(
     props.defaultTab ?? props.tabs[0]?.id ?? "",
   );
@@ -140,7 +177,7 @@ export function Tabs(props: {
     "";
 
   return (
-    <div>
+    <div className={props.className} style={props.style}>
       <div className="pk-tabs-bar" role="tablist">
         {props.tabs.map((tab) => (
           <button

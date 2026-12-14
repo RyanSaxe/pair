@@ -5,6 +5,8 @@
  */
 
 const UI_EXPORT_NAMES = [
+  "Accordion",
+  "Alert",
   "Badge",
   "Button",
   "Callout",
@@ -12,17 +14,29 @@ const UI_EXPORT_NAMES = [
   "Chart",
   "Checklist",
   "CodeView",
+  "DataTable",
   "Decision",
   "Diagram",
+  "Dialog",
   "Formula",
+  "Input",
   "Metric",
   "MetricGrid",
   "Page",
   "Plot",
+  "Popover",
+  "Progress",
   "Section",
+  "Select",
+  "Separator",
+  "Slider",
   "Sources",
   "Steps",
+  "Switch",
+  "Table",
   "Tabs",
+  "Textarea",
+  "Tooltip",
   "annotateElement",
   "useArtifactData",
   "useFeedbackState",
@@ -31,6 +45,20 @@ const UI_EXPORT_NAMES = [
 ] as const;
 
 export const UI_VALUE_EXPORTS: ReadonlySet<string> = new Set(UI_EXPORT_NAMES);
+
+const RADIX_EXPORT_NAMES = [
+  "Accordion",
+  "Dialog",
+  "Popover",
+  "Select",
+  "Slider",
+  "Switch",
+  "Tooltip",
+] as const;
+
+export const RADIX_VALUE_EXPORTS: ReadonlySet<string> = new Set(
+  RADIX_EXPORT_NAMES,
+);
 
 const UI_COMPONENT_EXPORTS: ReadonlySet<string> = new Set(
   UI_EXPORT_NAMES.filter((name) => /^[A-Z]/.test(name)),
@@ -48,6 +76,7 @@ const JSX_RUNTIME_EXPORTS: ReadonlySet<string> = new Set([
 ]);
 
 const UI_EXPORTS_SUMMARY = UI_EXPORT_NAMES.join(", ");
+const RADIX_EXPORTS_SUMMARY = RADIX_EXPORT_NAMES.join(", ");
 
 const RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
   "default",
@@ -62,20 +91,30 @@ const UI_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
   "@pair-mcp/sdk",
 ]);
 
-function hasUiModuleSuffix(trimmed: string, keywordLen: number): number {
+const RADIX_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
+  "@/ui/radix",
+  "@ryansaxe/pair-ui/radix",
+]);
+
+function hasModuleSuffix(
+  trimmed: string,
+  keywordLen: number,
+  specifiers: ReadonlySet<string>,
+): number {
   const quote = trimmed.at(-1);
   if (quote !== '"' && quote !== "'") return -1;
   const specStart = trimmed.lastIndexOf(quote, trimmed.length - 2);
   if (specStart <= keywordLen) return -1;
-  return UI_MODULE_SPECIFIERS.has(trimmed.slice(specStart + 1, -1))
-    ? specStart
-    : -1;
+  return specifiers.has(trimmed.slice(specStart + 1, -1)) ? specStart : -1;
 }
 
-function extractUiClause(statement: string): string | null {
+function extractModuleClause(
+  statement: string,
+  specifiers: ReadonlySet<string>,
+): string | null {
   const trimmed = statement.trim().replace(/;$/, "").trimEnd();
   if (!/^(?:import|export)[\s{*]/.test(trimmed)) return null;
-  const specStart = hasUiModuleSuffix(trimmed, 6);
+  const specStart = hasModuleSuffix(trimmed, 6, specifiers);
   if (specStart === -1) return null;
   const beforeSpec = trimmed.slice(6, specStart).trimEnd();
   if (!beforeSpec.endsWith("from")) return null;
@@ -249,8 +288,11 @@ function parseNamedBindings(block: string): string[] {
   return names;
 }
 
-function extractUiImportedNames(statement: string): string[] {
-  const clause = extractUiClause(statement);
+function extractModuleImportedNames(
+  statement: string,
+  specifiers: ReadonlySet<string>,
+): string[] {
+  const clause = extractModuleClause(statement, specifiers);
   if (!clause) return [];
   if (clause.startsWith("*")) return [];
   const names: string[] = [];
@@ -288,21 +330,22 @@ function editDistance(a: string, b: string): number {
   return prev[b.length] ?? 0;
 }
 
-function suggestUiExport(invalid: string): string | null {
+function suggestExport(
+  invalid: string,
+  validNames: readonly string[],
+): string | null {
   const lower = invalid.toLowerCase();
-  const exactCase = UI_EXPORT_NAMES.find(
-    (name) => name.toLowerCase() === lower,
-  );
+  const exactCase = validNames.find((name) => name.toLowerCase() === lower);
   if (exactCase) return exactCase;
   if (lower.length >= 3) {
-    const prefix = UI_EXPORT_NAMES.find((name) =>
+    const prefix = validNames.find((name) =>
       name.toLowerCase().startsWith(lower),
     );
     if (prefix) return prefix;
   }
   let best: string | null = null;
   let bestDist = Math.max(2, Math.floor(invalid.length / 3)) + 1;
-  for (const candidate of UI_EXPORT_NAMES) {
+  for (const candidate of validNames) {
     const dist = editDistance(lower, candidate.toLowerCase());
     if (dist < bestDist) {
       bestDist = dist;
@@ -312,30 +355,76 @@ function suggestUiExport(invalid: string): string | null {
   return best;
 }
 
-function formatInvalidImport(name: string): string {
-  if (name === "default") {
-    return `"default" (@/ui has no default export; use named imports like \`import { Page, Section } from "@/ui"\`)`;
+function formatInvalidModuleImport(options: {
+  readonly name: string;
+  readonly moduleLabel: string;
+  readonly exampleImport: string;
+  readonly validNames: readonly string[];
+}): string {
+  if (options.name === "default") {
+    return `"default" (${options.moduleLabel} has no default export; use named imports like \`${options.exampleImport}\`)`;
   }
-  const suggestion = suggestUiExport(name);
-  return suggestion ? `"${name}" (did you mean "${suggestion}"?)` : `"${name}"`;
+  const suggestion = suggestExport(options.name, options.validNames);
+  return suggestion
+    ? `"${options.name}" (did you mean "${suggestion}"?)`
+    : `"${options.name}"`;
 }
 
-export function validateCompiledTsxUiImports(code: string): void {
+function validateModuleImports(options: {
+  readonly statements: readonly string[];
+  readonly specifiers: ReadonlySet<string>;
+  readonly validSet: ReadonlySet<string>;
+  readonly validNames: readonly string[];
+  readonly summary: string;
+  readonly moduleLabel: string;
+  readonly exampleImport: string;
+}): void {
   const invalid: string[] = [];
   const seen = new Set<string>();
-  for (const stmt of extractTopLevelModuleStatements(code)) {
-    for (const name of extractUiImportedNames(stmt)) {
-      if (UI_VALUE_EXPORTS.has(name) || seen.has(name)) continue;
+  for (const stmt of options.statements) {
+    for (const name of extractModuleImportedNames(stmt, options.specifiers)) {
+      if (options.validSet.has(name) || seen.has(name)) continue;
       seen.add(name);
       invalid.push(name);
     }
   }
   if (invalid.length === 0) return;
   const label = invalid.length === 1 ? "import" : "imports";
-  const details = invalid.map(formatInvalidImport).join(", ");
+  const details = invalid
+    .map((name) =>
+      formatInvalidModuleImport({
+        name,
+        moduleLabel: options.moduleLabel,
+        exampleImport: options.exampleImport,
+        validNames: options.validNames,
+      }),
+    )
+    .join(", ");
   throw new Error(
-    `Invalid @/ui ${label}: ${details}. Valid @/ui exports: ${UI_EXPORTS_SUMMARY}.`,
+    `Invalid ${options.moduleLabel} ${label}: ${details}. Valid ${options.moduleLabel} exports: ${options.summary}.`,
   );
+}
+
+export function validateCompiledTsxUiImports(code: string): void {
+  const statements = extractTopLevelModuleStatements(code);
+  validateModuleImports({
+    statements,
+    specifiers: UI_MODULE_SPECIFIERS,
+    validSet: UI_VALUE_EXPORTS,
+    validNames: UI_EXPORT_NAMES,
+    summary: UI_EXPORTS_SUMMARY,
+    moduleLabel: "@/ui",
+    exampleImport: 'import { Page, Section } from "@/ui"',
+  });
+  validateModuleImports({
+    statements,
+    specifiers: RADIX_MODULE_SPECIFIERS,
+    validSet: RADIX_VALUE_EXPORTS,
+    validNames: RADIX_EXPORT_NAMES,
+    summary: RADIX_EXPORTS_SUMMARY,
+    moduleLabel: "@/ui/radix",
+    exampleImport: 'import { Dialog, Select } from "@/ui/radix"',
+  });
 }
 
 export function validateCompiledTsxEntryExport(

@@ -12,6 +12,7 @@ import {
   deriveLiveness,
 } from "@ryansaxe/pair-protocol";
 import type {
+  AgentLease,
   LivenessState,
   NotificationItem,
   SearchDocument,
@@ -20,18 +21,24 @@ import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
 import { PlanBundleSchema } from "./workflow.ts";
 import type { PlanBundle, SessionPhase } from "./workflow.ts";
 import {
+  appendProgressLog,
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
+  buildPageFromInput,
   buildPageSearchDoc,
   buildPlanHandoffPrompt,
+  buildRoundTimestamps,
   buildUpdatedProposalSteps,
   buildWorkSearchDoc,
   countOpenDecisions,
   countRoundOpenDecisions,
   livenessToSearchTier,
   mapActionToProposalState,
+  mergeRoundIntoList,
+  normalizeLatestRoundLabels,
   normalizeSteps,
   renderAgreedStaticHtml,
+  resolvePageStartedAt,
   toCollectionPages,
 } from "./session-helpers.ts";
 
@@ -151,68 +158,13 @@ function readJsonIfExists(filePath: string): unknown {
   }
 }
 
-const MAX_PROGRESS_LOG_ENTRIES = 25;
-
-function appendProgressLog(
-  existing:
-    | readonly { readonly at: string; readonly note: string }[]
-    | undefined,
-  note: string | undefined,
-  timestamp: string,
-): { at: string; note: string }[] | undefined {
-  const list = existing ? existing.map((item) => ({ ...item })) : [];
-  const trimmed = note?.trim();
-  if (trimmed) {
-    const prev = list[list.length - 1];
-    if (!prev || prev.note !== trimmed || prev.at !== timestamp) {
-      list.push({ at: timestamp, note: trimmed });
-    }
-  }
-  if (list.length === 0) return undefined;
-  return list.slice(-MAX_PROGRESS_LOG_ENTRIES);
-}
-
-function resolvePageStartedAt(
-  status: PairPageStatus,
-  timestamp: string,
-  existing?: PairPage,
-): string | undefined {
-  if (existing?.startedAt) return existing.startedAt;
-  if (status === "started" || status === "published") return timestamp;
-  return undefined;
-}
-
-function buildPageFromInput(
+function createValidatedPage(
   input: UpsertPageInput,
   timestamp: string,
   existing?: PairPage,
 ): PairPage {
-  const parsed = UpsertPageInputSchema.parse(input);
-  const safeId = assertSafeSessionId(parsed.id, "pageId");
-  const startedAt = resolvePageStartedAt(parsed.status, timestamp, existing);
-  const publishedAt = parsed.status === "published" ? timestamp : undefined;
-  const progressLog = appendProgressLog(
-    existing?.progressLog,
-    parsed.progressNote,
-    timestamp,
-  );
-  return PairPageSchema.parse({
-    id: safeId,
-    title: parsed.title,
-    kind: parsed.kind,
-    status: parsed.status,
-    content: parsed.content,
-    ...(parsed.progressNote ? { progressNote: parsed.progressNote } : {}),
-    ...(startedAt ? { startedAt } : {}),
-    ...(publishedAt ? { publishedAt } : {}),
-    ...(progressLog ? { progressLog } : {}),
-    updated: parsed.updated ?? parsed.status === "published",
-    updatedAt: timestamp,
-  });
-}
-
-function areAllPagesPublished(pages: readonly PairPage[]): boolean {
-  return pages.length > 0 && pages.every((p) => p.status === "published");
+  const safeId = assertSafeSessionId(input.id, "pageId");
+  return buildPageFromInput({ input, safeId, timestamp, existing });
 }
 
 function applyProgressToPage(
@@ -247,7 +199,7 @@ function updateRoundWithPage(
   timestamp: string,
 ): PairRound {
   const existingPage = round.pages.find((p) => p.id === input.id);
-  const page = buildPageFromInput(input, timestamp, existingPage);
+  const page = createValidatedPage(input, timestamp, existingPage);
   const idx = round.pages.findIndex((p) => p.id === page.id);
   const nextPages =
     idx >= 0
@@ -279,18 +231,6 @@ function syncProgressForPublishedPages(
   );
 }
 
-function buildRoundTimestamps(
-  pages: readonly PairPage[],
-  timestamp: string,
-  existing?: PairRound,
-): { readonly startedAt: string; readonly completedAt?: string } {
-  const startedAt = existing?.startedAt ?? existing?.createdAt ?? timestamp;
-  if (!areAllPagesPublished(pages)) {
-    return { startedAt };
-  }
-  return { startedAt, completedAt: timestamp };
-}
-
 function buildNotificationRecord(options: {
   readonly title: string;
   readonly summary: string;
@@ -308,33 +248,6 @@ function buildNotificationRecord(options: {
     unread: true,
     createdAt: nowIso(),
   };
-}
-
-function normalizeLatestRoundLabels(rounds: readonly PairRound[]): PairRound[] {
-  const sorted = rounds.toSorted((a, b) => a.number - b.number);
-  const highest = sorted[sorted.length - 1]?.number ?? 0;
-  const out: PairRound[] = [];
-  for (const round of sorted) {
-    if (round.number === highest) {
-      out.push(round.label ? round : { ...round, label: "Latest" });
-    } else if (round.label === "Latest") {
-      out.push({ ...round, label: undefined });
-    } else {
-      out.push(round);
-    }
-  }
-  return out;
-}
-
-function mergeRoundIntoList(
-  existing: readonly PairRound[],
-  nextRound: PairRound,
-): PairRound[] {
-  const filtered = existing.filter(
-    (round) => round.number !== nextRound.number,
-  );
-  filtered.push(nextRound);
-  return normalizeLatestRoundLabels(filtered);
 }
 
 function resolveAgreedUpdate(
@@ -488,7 +401,7 @@ export class PairSessionStore {
     const input = CreateSessionInputSchema.parse(rawInput);
     const id = assertSafeSessionId(input.id ?? generateId("ses"), "sessionId");
     const timestamp = nowIso();
-    const pages = input.pages.map((p) => buildPageFromInput(p, timestamp));
+    const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
     const timings = buildRoundTimestamps(pages, timestamp);
     const round: PairRound = PairRoundSchema.parse({
       number: 1,
@@ -551,6 +464,21 @@ export class PairSessionStore {
     });
   }
 
+  updateSessionMeta(
+    sessionId: string,
+    patch: { title?: string; archived?: boolean; lease?: AgentLease | null },
+  ): PairSession {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error(`Session "${sessionId}" not found.`);
+    return this.saveSession({
+      ...session,
+      ...(patch.title === undefined ? {} : { title: patch.title }),
+      ...(patch.archived === undefined ? {} : { archived: patch.archived }),
+      ...(patch.lease === undefined ? {} : { lease: patch.lease }),
+      updatedAt: nowIso(),
+    });
+  }
+
   createRound(sessionId: string, rawInput: CreateRoundInput): PairSession {
     const session = this.getSession(sessionId);
     if (!session) {
@@ -560,7 +488,7 @@ export class PairSessionStore {
     const timestamp = nowIso();
     const nextNum = input.number ?? session.round + 1;
     const nextPhase = input.phase ?? session.phase;
-    const pages = input.pages.map((p) => buildPageFromInput(p, timestamp));
+    const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
     const timings = buildRoundTimestamps(pages, timestamp);
     const round = PairRoundSchema.parse({
       number: nextNum,
@@ -622,7 +550,7 @@ export class PairSessionStore {
       : [
           ...session.rounds,
           (() => {
-            const page = buildPageFromInput(input, timestamp);
+            const page = createValidatedPage(input, timestamp);
             const timings = buildRoundTimestamps([page], timestamp);
             return PairRoundSchema.parse({
               number: targetRoundNum,
@@ -797,6 +725,41 @@ export class PairSessionStore {
       updatedAt: timestamp,
     });
     return { session: updated, proposal };
+  }
+
+  upsertProposal(
+    sessionId: string,
+    rawInput: CreateProposalInput,
+  ): { readonly session: PairSession; readonly proposal: PairProposal } {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error(`Session "${sessionId}" not found.`);
+    const input = CreateProposalInputSchema.parse(rawInput);
+    const existing = input.id
+      ? session.proposals.find((p) => p.id === input.id)
+      : undefined;
+    if (!existing) return this.createProposal(sessionId, input);
+    const timestamp = nowIso();
+    const proposal = PairProposalSchema.parse({
+      ...existing,
+      title: input.title,
+      delivers: input.delivers,
+      steps: normalizeSteps(input.steps),
+      recommend: input.recommend,
+      planItFirst: input.planItFirst,
+      state: input.state,
+      updatedAt: timestamp,
+    });
+    const proposals = session.proposals.map((p) =>
+      p.id === existing.id ? proposal : p,
+    );
+    return {
+      session: this.saveSession({
+        ...session,
+        proposals,
+        updatedAt: timestamp,
+      }),
+      proposal,
+    };
   }
 
   applyProposalAction(

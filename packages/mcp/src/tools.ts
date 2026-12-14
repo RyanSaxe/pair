@@ -8,10 +8,17 @@ import {
   isLoopbackUrl,
   shouldIndexThread,
   updateTargetStatus,
+  validateHtmlContent,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
 import { buildAskUserHandler } from "./ask-user.ts";
+import {
+  buildCreateCollectionHandler,
+  buildUpdateCollectionHandler,
+  createCollectionPageArtifact,
+  finalizeUpdatedArtifactResult,
+} from "./collection-tools.ts";
 import {
   assertUpdatedRevisionAfterBatch,
   buildArtifactUrls,
@@ -20,8 +27,8 @@ import {
   collectBatchAttachments,
   computeArtifactLiveness,
   createLeaseSessionManager,
-  resolveBaseUrl,
   resolveContainedPath,
+  runPluginAfterTool,
   saveAgentReplyNotification,
 } from "./tool-helpers.ts";
 import type { LeaseSessionManager } from "./tool-helpers.ts";
@@ -40,6 +47,7 @@ import {
   UpdateArtifactToolInputSchema,
 } from "./tool-schemas.ts";
 import type {
+  CreateArtifactResult,
   CreateToolHandlersOptions,
   ListedArtifactSummary,
   ListedCollectionSummary,
@@ -54,8 +62,11 @@ export {
   AskUserToolShape,
   AttachUrlToolInputSchema,
   AttachUrlToolShape,
+  CollectionPageInputSchema,
   CreateArtifactToolInputSchema,
   CreateArtifactToolShape,
+  CreateCollectionToolInputSchema,
+  CreateCollectionToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
@@ -76,14 +87,19 @@ export {
   SetStatusToolShape,
   UpdateArtifactToolInputSchema,
   UpdateArtifactToolShape,
+  UpdateCollectionToolInputSchema,
+  UpdateCollectionToolShape,
 } from "./tool-schemas.ts";
 export type {
   AskUserResult,
   AskUserToolInput,
   AttachUrlResult,
   AttachUrlToolInput,
+  CollectionPageInput,
   CreateArtifactResult,
   CreateArtifactToolInput,
+  CreateCollectionResult,
+  CreateCollectionToolInput,
   CreateToolHandlersOptions,
   ListArtifactsResult,
   ListArtifactsToolInput,
@@ -114,6 +130,8 @@ export type {
   SetStatusToolInput,
   UpdateArtifactResult,
   UpdateArtifactToolInput,
+  UpdateCollectionResult,
+  UpdateCollectionToolInput,
 } from "./tool-schemas.ts";
 
 function hasThreadReplyBody(
@@ -136,6 +154,15 @@ function buildCreateArtifactHandler(
     const input = CreateArtifactToolInputSchema.parse(rawInput);
     if (input.kind === "tsx") {
       await hub.tsxCompiler.compile(input.content);
+    } else if (input.kind === "html") {
+      validateHtmlContent(input.content);
+    }
+    if (input.collectionId) {
+      return createCollectionPageArtifact({
+        handlerOptions: options,
+        leases,
+        input,
+      });
     }
     const lease = leases.resolveForCreate(input.lease);
     const artifact = hub.store.createArtifact({
@@ -157,7 +184,7 @@ function buildCreateArtifactHandler(
     });
     hub.sse.broadcast("artifact:updated", { artifact, liveness });
     const urls = buildArtifactUrls(options, artifact.id);
-    return {
+    const baseResult: CreateArtifactResult = {
       id: artifact.id,
       revision: artifact.currentRevision,
       url: urls.url,
@@ -166,20 +193,37 @@ function buildCreateArtifactHandler(
       namespace: resolveNamespace(artifact.namespace, artifact.providerId),
       liveness,
     };
+    const guidance = await runPluginAfterTool({
+      hub,
+      tool: "create_artifact",
+      targetId: artifact.id,
+      providerId: artifact.providerId,
+      input: { ...input },
+      result: { ...baseResult },
+    });
+    return guidance ? { ...baseResult, guidance } : baseResult;
   };
 }
 
-function assertUpdatableArtifact(
+function resolveUpdatableArtifact(
   hub: PairServerHandle,
-  artifactId: string,
+  input: z.output<typeof UpdateArtifactToolInputSchema>,
 ): Artifact {
-  const existing = hub.store.getArtifact(artifactId);
+  let existing = hub.store.getArtifact(input.id);
+  if (!existing && input.collectionId) {
+    const col = hub.store.getCollection(input.collectionId);
+    const pageKey = input.pageId ?? input.id;
+    const match = col?.pages.find((p) => p.id === pageKey);
+    if (match) {
+      existing = hub.store.getArtifact(match.artifactId);
+    }
+  }
   if (!existing) {
-    throw new Error(`Artifact "${artifactId}" not found.`);
+    throw new Error(`Artifact "${input.id}" not found.`);
   }
   if (existing.kind === "url") {
     throw new Error(
-      `Cannot update artifact "${artifactId}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
+      `Cannot update artifact "${existing.id}" with update_artifact because it is a live URL proxy (kind: "url") created by attach_url.`,
     );
   }
   return existing;
@@ -193,12 +237,14 @@ function buildUpdateArtifactHandler(
   return async (rawInput) => {
     leases.refreshAll();
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
-    const existing = assertUpdatableArtifact(hub, input.id);
+    const existing = resolveUpdatableArtifact(hub, input);
     const nextKind = input.kind ?? existing.kind;
     if (nextKind === "tsx") {
       await hub.tsxCompiler.compile(input.content);
+    } else if (nextKind === "html") {
+      validateHtmlContent(input.content);
     }
-    const updated = hub.store.addRevision(input.id, {
+    const updated = hub.store.addRevision(existing.id, {
       content: input.content,
       data: input.data,
       summary: input.summary,
@@ -206,7 +252,7 @@ function buildUpdateArtifactHandler(
       kind: input.kind,
     });
     if (!updated) {
-      throw new Error(`Artifact "${input.id}" not found.`);
+      throw new Error(`Artifact "${existing.id}" not found.`);
     }
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
     const liveness = deriveLiveness({
@@ -224,19 +270,12 @@ function buildUpdateArtifactHandler(
       state: "done",
       runId: "main",
     });
-    const urls = buildArtifactUrls(options, updated.id);
-    const baseUrl = resolveBaseUrl(options);
-    return {
-      id: updated.id,
-      revision: updated.currentRevision,
-      url: urls.url,
-      ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
-      revisionUrl: `${baseUrl}/a/${updated.id}/rev/${updated.currentRevision}`,
-      ...(latest?.dataPath
-        ? { dataUrl: `${baseUrl}/a/${updated.id}/data.json` }
-        : {}),
-      createdAt: latest?.createdAt ?? updated.updatedAt,
-    };
+    return finalizeUpdatedArtifactResult({
+      handlerOptions: options,
+      updated,
+      nextKind,
+      input,
+    });
   };
 }
 
@@ -397,12 +436,24 @@ function buildReadFeedbackHandler(
       pendingCount > 0
         ? "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback."
         : undefined;
+    const guidance = await runPluginAfterTool({
+      hub,
+      tool: "read_feedback",
+      targetId: input.targetId,
+      input: { ...input },
+      result: {
+        targetId: input.targetId,
+        pendingCount,
+        batches: resolvedBatches,
+      },
+    });
     const textPayload = {
       targetId: input.targetId,
       pendingCount,
       batches: resolvedBatches,
       attachments,
       ...(next ? { next } : {}),
+      ...(guidance ? { guidance } : {}),
     };
     const content: McpContentBlock[] = [
       { type: "text", text: JSON.stringify(textPayload, null, 2) },
@@ -415,6 +466,7 @@ function buildReadFeedbackHandler(
       attachments,
       imageBlocks,
       content,
+      ...(guidance ? { guidance } : {}),
     };
   };
 }
@@ -463,11 +515,19 @@ function buildReplyFeedbackHandler(
       summary: replySummary ?? `Outcome: ${input.outcome}`,
       fragment: updated.id,
     });
-    return {
+    const baseResult = {
       feedback: updated,
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(replySummary === undefined ? {} : { summary: replySummary }),
     };
+    const guidance = await runPluginAfterTool({
+      hub,
+      tool: "reply_feedback",
+      targetId: input.targetId,
+      input: { ...input },
+      result: { ...baseResult },
+    });
+    return guidance ? { ...baseResult, guidance } : baseResult;
   };
 }
 
@@ -486,11 +546,64 @@ function buildReadThreadHandler(
           `Thread "${input.threadId}" not found for target "${input.targetId}".`,
         );
       }
-      return { targetId: input.targetId, thread, threads: [thread] };
+      const baseResult = {
+        targetId: input.targetId,
+        thread,
+        threads: [thread],
+      };
+      const guidance = await runPluginAfterTool({
+        hub,
+        tool: "read_thread",
+        targetId: input.targetId,
+        input: { ...input },
+        result: { ...baseResult },
+      });
+      return guidance ? { ...baseResult, guidance } : baseResult;
     }
     const threads = hub.store.listThreads(input.targetId);
-    return { targetId: input.targetId, threads };
+    const baseResult = { targetId: input.targetId, threads };
+    const guidance = await runPluginAfterTool({
+      hub,
+      tool: "read_thread",
+      targetId: input.targetId,
+      input: { ...input },
+      result: { ...baseResult },
+    });
+    return guidance ? { ...baseResult, guidance } : baseResult;
   };
+}
+
+function recordThreadReplyStatus(options: {
+  readonly hub: PairServerHandle;
+  readonly input: z.output<typeof ReplyThreadToolInputSchema>;
+  readonly updated: ReturnType<PairServerHandle["store"]["addThreadMessage"]>;
+}): void {
+  const { hub, input, updated } = options;
+  if (!updated) return;
+  if (input.text || input.html || input.tsx) {
+    updateTargetStatus(hub, input.targetId, {
+      text: "Replied to thread",
+      state: "done",
+      runId: "main",
+      threadId: input.threadId,
+    });
+    saveAgentReplyNotification({
+      hub,
+      targetId: input.targetId,
+      title: "Agent replied",
+      summary: input.text ?? "Agent responded on thread",
+      thread: updated,
+    });
+    return;
+  }
+  if (input.ack) {
+    updateTargetStatus(hub, input.targetId, {
+      text: "Replying to thread",
+      state: "running",
+      runId: "main",
+      threadId: input.threadId,
+    });
+  }
 }
 
 function buildReplyThreadHandler(
@@ -530,29 +643,16 @@ function buildReplyThreadHandler(
     if (shouldIndexThread(updated)) {
       hub.indexDb.upsertDocument(buildThreadSearchDocument(hub.store, updated));
     }
-    if (input.text || input.html || input.tsx) {
-      updateTargetStatus(hub, input.targetId, {
-        text: "Replied to thread",
-        state: "done",
-        runId: "main",
-        threadId: input.threadId,
-      });
-      saveAgentReplyNotification({
-        hub,
-        targetId: input.targetId,
-        title: "Agent replied",
-        summary: input.text ?? "Agent responded on thread",
-        thread: updated,
-      });
-    } else if (input.ack) {
-      updateTargetStatus(hub, input.targetId, {
-        text: "Replying to thread",
-        state: "running",
-        runId: "main",
-        threadId: input.threadId,
-      });
-    }
-    return { targetId: input.targetId, thread: updated, message };
+    recordThreadReplyStatus({ hub, input, updated });
+    const baseResult = { targetId: input.targetId, thread: updated, message };
+    const guidance = await runPluginAfterTool({
+      hub,
+      tool: "reply_thread",
+      targetId: input.targetId,
+      input: { ...input },
+      result: { ...baseResult },
+    });
+    return guidance ? { ...baseResult, guidance } : baseResult;
   };
 }
 
@@ -716,6 +816,8 @@ export function createToolHandlers(
   return {
     create_artifact: buildCreateArtifactHandler(options, leases),
     update_artifact: buildUpdateArtifactHandler(options, leases),
+    create_collection: buildCreateCollectionHandler(options, leases),
+    update_collection: buildUpdateCollectionHandler(options, leases),
     read_artifact: buildReadArtifactHandler(options, leases),
     attach_url: buildAttachUrlHandler(options, leases),
     read_feedback: buildReadFeedbackHandler(options, leases),

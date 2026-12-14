@@ -148,3 +148,89 @@ export function saveConfig(
   writeJsonAtomic(configFilePath(configDir), nextConfig);
   return nextConfig;
 }
+
+export const McpSettingsSchema = z
+  .object({
+    plugins: z.array(z.string().min(1)).default([]),
+  })
+  .passthrough();
+export type McpSettings = z.infer<typeof McpSettingsSchema>;
+
+export interface McpSettingsPathOptions {
+  readonly configDir?: string;
+  readonly env?: NodeJS.ProcessEnv;
+}
+
+export function resolveMcpSettingsPath(
+  options: McpSettingsPathOptions = {},
+): string {
+  if (options.configDir?.trim()) {
+    return path.join(path.resolve(options.configDir.trim()), "settings.json");
+  }
+  const env = options.env ?? process.env;
+  const explicit = env.PAIR_CONFIG_DIR?.trim();
+  if (explicit) {
+    return path.join(path.resolve(explicit), "settings.json");
+  }
+  const xdgConfig = env.XDG_CONFIG_HOME?.trim();
+  if (xdgConfig) {
+    return path.join(path.resolve(xdgConfig), "pair-mcp", "settings.json");
+  }
+  return path.join(os.homedir(), ".config", "pair-mcp", "settings.json");
+}
+
+export function loadMcpSettings(
+  options: McpSettingsPathOptions = {},
+): McpSettings {
+  const filePath = resolveMcpSettingsPath(options);
+  const raw = readJsonIfExists(filePath);
+  if (raw === null) {
+    return McpSettingsSchema.parse({});
+  }
+  return McpSettingsSchema.parse(raw);
+}
+
+export function saveMcpSettings(
+  settings: McpSettings,
+  options: McpSettingsPathOptions = {},
+): McpSettings {
+  const parsed = McpSettingsSchema.parse(settings);
+  writeJsonAtomic(resolveMcpSettingsPath(options), parsed);
+  return parsed;
+}
+
+export function addPluginToSettings(
+  specifier: string,
+  options: McpSettingsPathOptions = {},
+): { readonly settings: McpSettings; readonly added: boolean } {
+  const trimmed = specifier.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Plugin specifier must not be empty.");
+  }
+  const current = loadMcpSettings(options);
+  if (current.plugins.includes(trimmed)) {
+    return { settings: current, added: false };
+  }
+  const next = saveMcpSettings(
+    { ...current, plugins: [...current.plugins, trimmed] },
+    options,
+  );
+  return { settings: next, added: true };
+}
+
+export function removePluginFromSettings(
+  specifier: string,
+  options: McpSettingsPathOptions = {},
+): { readonly settings: McpSettings; readonly removed: boolean } {
+  const trimmed = specifier.trim();
+  if (trimmed.length === 0) {
+    throw new Error("Plugin specifier must not be empty.");
+  }
+  const current = loadMcpSettings(options);
+  const nextPlugins = current.plugins.filter((entry) => entry !== trimmed);
+  if (nextPlugins.length === current.plugins.length) {
+    return { settings: current, removed: false };
+  }
+  const next = saveMcpSettings({ ...current, plugins: nextPlugins }, options);
+  return { settings: next, removed: true };
+}

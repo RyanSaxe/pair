@@ -24,6 +24,7 @@
     "@ryansaxe/pair-wake": "*",
     "esbuild": "^0.25.4",
     "shiki": "^4.6.0",
+    "tailwindcss": "^4.3.5",
     "zod": "^3.25.0"
   },
   "publishConfig": {

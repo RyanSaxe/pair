@@ -3,6 +3,30 @@
  */
 export { CodeView, type CodeViewProps } from "./components/CodeView.tsx";
 export {
+  Alert,
+  Button,
+  DataTable,
+  Input,
+  Progress,
+  Separator,
+  Table,
+  Textarea,
+  type AlertProps,
+  type AlertTone,
+  type ButtonProps,
+  type ButtonSize,
+  type ButtonVariant,
+  type CellScalar,
+  type DataTableColumn,
+  type DataTableProps,
+  type InputProps,
+  type ProgressProps,
+  type ProgressTone,
+  type SeparatorProps,
+  type TableProps,
+  type TextareaProps,
+} from "./components/FormAndData.tsx";
+export {
   Formula,
   type FormulaPart,
   type FormulaProps,
@@ -10,7 +34,6 @@ export {
 } from "./components/Formula.tsx";
 export {
   Badge,
-  Button,
   Callout,
   Card,
   Metric,
@@ -18,8 +41,36 @@ export {
   Page,
   Section,
   Tabs,
+  type BadgeProps,
+  type CalloutProps,
+  type CardProps,
+  type MetricGridProps,
+  type MetricProps,
+  type PageProps,
+  type SectionProps,
   type TabSpec,
+  type TabsProps,
 } from "./components/Primitives.tsx";
+export {
+  Accordion,
+  Dialog,
+  Popover,
+  Select,
+  Slider,
+  Switch,
+  Tooltip,
+} from "./components/RadixLazy.tsx";
+export type {
+  AccordionItemSpec,
+  AccordionProps,
+  DialogProps,
+  PopoverProps,
+  SelectOption,
+  SelectProps,
+  SliderProps,
+  SwitchProps,
+  TooltipProps,
+} from "./components/RadixPrimitives.tsx";
 export {
   Checklist,
   Decision,

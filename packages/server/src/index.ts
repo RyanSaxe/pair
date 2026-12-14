@@ -1,20 +1,28 @@
 export {
   DEFAULT_HUB_HOST,
   DEFAULT_HUB_PORT,
+  McpSettingsSchema,
   ServerConfigPatchSchema,
   ServerConfigSchema,
   ThemePatchSchema,
   WakeConfigSchema,
   WakePatchSchema,
   WakeProviderCommandSchema,
+  addPluginToSettings,
   loadConfig,
+  loadMcpSettings,
+  removePluginFromSettings,
   resolveConfigDir,
   resolveHubHost,
   resolveHubPort,
+  resolveMcpSettingsPath,
   resolveStateDir,
   saveConfig,
+  saveMcpSettings,
 } from "./config.ts";
 export type {
+  McpSettings,
+  McpSettingsPathOptions,
   ResolvedHubHost,
   ServerConfig,
   ServerConfigPatch,
@@ -85,12 +93,27 @@ export type {
   SseEventName,
 } from "./sse.ts";
 
-export { PluginHost } from "./plugins.ts";
+export { PluginHost, computeHubFingerprint } from "./plugins.ts";
 export type {
   ExtendedPluginContext,
+  PluginDescriptor,
   PluginRoute,
   PluginRouteContext,
+  PluginServerContext,
 } from "./plugins.ts";
+
+export {
+  loadConfiguredPlugins,
+  loadPluginFromSpecifier,
+} from "./plugin-loader.ts";
+export type {
+  LoadConfiguredPluginsOptions,
+  LoadedPluginEntry,
+  PairPluginFactory,
+  PairPluginFactoryContext,
+} from "./plugin-loader.ts";
+
+export { getHubPackageVersion } from "./routes-lifecycle.ts";
 
 export {
   DEFAULT_OVERLAY_SCRIPT_URL,
@@ -101,14 +124,22 @@ export {
 export {
   formatOverlayThemeCss,
   formatPageThemeCss,
+  formatZeroSpecificityThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,
   renderInboxPageForTarget,
   renderInboxRootHtml,
+  validateHtmlContent,
 } from "./html.ts";
 export type { RenderArtifactHtmlOptions } from "./html.ts";
 
 export {
+  compileTailwindCss,
+  extractTailwindCandidates,
+} from "./compiler/tailwind.ts";
+
+export {
+  RADIX_VALUE_EXPORTS,
   TsxCompiler,
   UI_VALUE_EXPORTS,
   VENDOR_IMPORT_ENTRIES,

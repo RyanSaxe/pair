@@ -131,6 +131,7 @@ try {
         "react-dom-client": join(shimDir, "react-dom-client.js"),
         "lucide-react": join(shimDir, "lucide-react.js"),
         kit: resolve(rootDir, "packages/ui/src/index.ts"),
+        radix: resolve(rootDir, "packages/ui/src/radix.ts"),
       },
       external: ["echarts", "@observablehq/plot", "pele", "temml"],
       outdir: vendorDir,

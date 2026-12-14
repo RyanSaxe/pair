@@ -18,21 +18,23 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import type { ShikiHighlightService } from "./compiler/highlight.ts";
+import { compileTailwindCss } from "./compiler/tailwind.ts";
 import type { TsxCompiler } from "./compiler/tsx.ts";
 import { ServerConfigPatchSchema, saveConfig } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
 import {
+  buildArtifactExportContent,
   formatOverlayThemeCss,
   formatPageThemeCss,
   renderArtifactHtml,
   renderEmptyRootHtml,
   renderInboxPageForTarget,
   resolveHtmlThemeAttrs,
+  validateHtmlContent,
 } from "./html.ts";
 import {
   HttpError,
   buildOverlayInjectionHtml,
-  escapeHtml,
   readJsonBody,
   sendError,
   sendHtml,
@@ -72,6 +74,7 @@ export interface ServerRouteContext {
   readonly getAllowedHosts: () => ReadonlySet<string>;
   readonly getConfig: () => ServerConfig;
   readonly setConfig: (next: ServerConfig) => void;
+  readonly requestShutdown: () => Promise<void>;
   readonly markedReadIds: Set<string>;
 }
 
@@ -324,17 +327,6 @@ export async function handleSystemRoutes(
 ): Promise<boolean> {
   const { method, pathname, res } = ctx;
 
-  if (method === "GET" && pathname === "/health") {
-    sendJson(res, 200, {
-      ok: true,
-      status: "ok",
-      port: ctx.getPort(),
-      uptimeMs: Date.now() - ctx.startedAtMs,
-      plugins: ctx.plugins.listPluginIds(),
-    });
-    return true;
-  }
-
   if (method === "GET" && pathname === "/") {
     await handleRootRequest(ctx);
     return true;
@@ -522,12 +514,17 @@ export function handleDiscoveryRoutes(
   return dispatchRouteRules(ctx, DISCOVERY_ROUTES);
 }
 
-async function validateTsxOrThrowHttp400(
+async function validateArtifactContentOrThrowHttp400(
   compiler: TsxCompiler,
+  kind: string,
   source: string,
 ): Promise<void> {
   try {
-    await compiler.compile(source);
+    if (kind === "tsx") {
+      await compiler.compile(source);
+    } else if (kind === "html") {
+      validateHtmlContent(source);
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new HttpError(400, message);
@@ -537,9 +534,11 @@ async function validateTsxOrThrowHttp400(
 async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
   const raw = await readJsonBody(ctx.req);
   const input = CreateArtifactInputSchema.parse(raw);
-  if (input.kind === "tsx") {
-    await validateTsxOrThrowHttp400(ctx.tsxCompiler, input.content);
-  }
+  await validateArtifactContentOrThrowHttp400(
+    ctx.tsxCompiler,
+    input.kind,
+    input.content,
+  );
   const artifact = ctx.store.createArtifact(input);
   const doc = ctx.store.buildArtifactSearchDocument(artifact);
   ctx.indexDb.upsertDocument(doc);
@@ -567,9 +566,11 @@ async function handleAddRevision(
     return;
   }
   const nextKind = input.kind ?? existing.kind;
-  if (nextKind === "tsx") {
-    await validateTsxOrThrowHttp400(ctx.tsxCompiler, input.content);
-  }
+  await validateArtifactContentOrThrowHttp400(
+    ctx.tsxCompiler,
+    nextKind,
+    input.content,
+  );
   const artifact = ctx.store.addRevision(artifactId, input);
   if (!artifact) {
     sendError(ctx.res, 404, "Artifact not found.");
@@ -621,39 +622,10 @@ async function handleGetArtifact(
   });
 }
 
-function buildArtifactExportContent(options: {
-  readonly kind: string;
-  readonly title: string;
-  readonly content: string;
-  readonly upstreamUrl?: string;
-}): string {
-  if (options.kind === "tsx") {
-    return `<main style="max-width:860px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
-<h1>${escapeHtml(options.title)}</h1>
-<pre style="padding:16px;border-radius:8px;overflow-x:auto;background:var(--raise);border:1px solid var(--line)"><code>${escapeHtml(options.content)}</code></pre>
-</main>`;
-  }
-  if (options.kind === "url") {
-    const href = options.upstreamUrl ?? options.content.trim();
-    let safeLink = false;
-    try {
-      const parsed = new URL(href);
-      safeLink = parsed.protocol === "http:" || parsed.protocol === "https:";
-    } catch {
-      safeLink = false;
-    }
-    const body = safeLink
-      ? `<a href="${escapeHtml(href)}" rel="noopener noreferrer">${escapeHtml(href)}</a>`
-      : escapeHtml(href);
-    return `<main style="max-width:860px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
-<h1>${escapeHtml(options.title)}</h1>
-<p>${body}</p>
-</main>`;
-  }
-  return options.content;
-}
-
-function handleExportArtifact(ctx: ServerRouteContext, rawId: string): void {
+async function handleExportArtifact(
+  ctx: ServerRouteContext,
+  rawId: string,
+): Promise<void> {
   const id = decodeSegment(rawId);
   const rawRev = ctx.url.searchParams.get("rev");
   let revisionNum: number | undefined;
@@ -675,6 +647,10 @@ function handleExportArtifact(ctx: ServerRouteContext, rawId: string): void {
     content: current.content,
     upstreamUrl: current.artifact.upstreamUrl,
   });
+  const tailwindCss =
+    current.revision.kind === "url"
+      ? undefined
+      : await compileTailwindCss(current.content);
   const html = renderArtifactHtml({
     content: exportContent,
     title: current.title,
@@ -682,6 +658,7 @@ function handleExportArtifact(ctx: ServerRouteContext, rawId: string): void {
     data: current.data,
     hasData: current.hasData,
     theme: ctx.getConfig().theme,
+    tailwindCss,
   });
   const safeId = current.artifact.id.replace(/[^a-zA-Z0-9._-]/g, "_");
   const filename = `${safeId}-rev-${current.revision.number}.html`;
@@ -865,6 +842,8 @@ async function serveArtifactRevision(options: {
     return;
   }
 
+  const tailwindCss = await compileTailwindCss(result.content);
+
   if (result.revision.kind === "tsx") {
     const meta = toTsxArtifactMeta(result.artifact, result.title);
     const dataRecord = toDataRecord(result.data);
@@ -878,6 +857,7 @@ async function serveArtifactRevision(options: {
             hasData: result.hasData,
             rawData: result.data,
             userKitCss,
+            tailwindCss,
             htmlThemeAttrs,
             overlayHtml: overlayScriptTag,
           })
@@ -890,6 +870,7 @@ async function serveArtifactRevision(options: {
               hasData: result.hasData,
               rawData: result.data,
               userKitCss,
+              tailwindCss,
               htmlThemeAttrs,
               overlayHtml: overlayScriptTag,
             },
@@ -905,6 +886,7 @@ async function serveArtifactRevision(options: {
     data: result.data,
     hasData: result.hasData,
     theme: ctx.getConfig().theme,
+    tailwindCss,
   });
   sendHtml(ctx.res, 200, html);
 }

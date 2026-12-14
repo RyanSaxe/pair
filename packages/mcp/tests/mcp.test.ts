@@ -15,7 +15,6 @@ import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
   SKILL_COMPONENTS_URI,
-  SKILL_MAIN_URI,
   createPairMcpServer,
   createToolHandlers,
   startPairMcpCli,
@@ -566,6 +565,7 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
     "ask_user",
     "attach_url",
     "create_artifact",
+    "create_collection",
     "list_artifacts",
     "list_collections",
     "read_artifact",
@@ -576,10 +576,18 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
     "search_all",
     "set_status",
     "update_artifact",
+    "update_collection",
   ]);
   const instructions = client.getInstructions() ?? "";
   assert.match(instructions, /set_status/);
   assert.match(instructions, /read_artifact/);
+  assert.match(instructions, /create_collection/);
+  assert.match(instructions, /update_collection/);
+  assert.match(instructions, /visual|diagram|chart|report|diff|mockup/i);
+  assert.doesNotMatch(
+    instructions,
+    /em dashes|prose semicolons|filler openings/i,
+  );
   assert.match(instructions, /@\/ui/);
   assert.match(instructions, /components\.md/);
   const createToolDesc =
@@ -587,22 +595,11 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
       ?.description ?? "";
   assert.match(createToolDesc, /@\/ui/);
   assert.match(createToolDesc, /components\.md/);
+  assert.doesNotMatch(createToolDesc, /em dashes|prose semicolons/i);
 
   const resourcesList = await client.listResources();
   const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
-  assert.deepEqual(
-    resourceUris,
-    [SKILL_MAIN_URI, SKILL_COMPONENTS_URI].toSorted(),
-  );
-
-  const skillRead = await client.readResource({ uri: SKILL_MAIN_URI });
-  const firstSkillBlock = skillRead.contents[0];
-  assert.ok(firstSkillBlock && "text" in firstSkillBlock);
-  assert.doesNotMatch(firstSkillBlock.text, /—/);
-  assert.doesNotMatch(firstSkillBlock.text, /;/);
-  assert.doesNotMatch(firstSkillBlock.text, /verify-pr/i);
-  assert.doesNotMatch(firstSkillBlock.text, /\bget_plan\b/);
-  assert.match(firstSkillBlock.text, /attach_url/);
+  assert.deepEqual(resourceUris, [SKILL_COMPONENTS_URI]);
 
   const componentsRead = await client.readResource({
     uri: SKILL_COMPONENTS_URI,

@@ -1,20 +1,15 @@
 /**
- * Verifies the v1 monorepo package inventory and acyclic dependency graph.
+ * Verifies the v1 monorepo package inventory, acyclic dependency graph,
+ * and strict decoupling between the 6 core packages and @ryansaxe/pair.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 
-const EXPECTED_PACKAGES = [
-  "protocol",
-  "wake",
-  "overlay",
-  "ui",
-  "server",
-  "mcp",
-  "pair",
-];
+const CORE_PACKAGES = ["protocol", "wake", "overlay", "ui", "server", "mcp"];
+
+const EXPECTED_PACKAGES = [...CORE_PACKAGES, "pair"];
 
 interface PackageManifest {
   name: string;
@@ -24,6 +19,19 @@ interface PackageManifest {
 function readManifest(dir: string): PackageManifest {
   const raw = readFileSync(join("packages", dir, "package.json"), "utf8");
   return JSON.parse(raw);
+}
+
+function collectSourceFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...collectSourceFiles(full));
+    } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+      files.push(full);
+    }
+  }
+  return files;
 }
 
 void test("v1 workspace defines all 7 decoupled packages with an acyclic dependency graph", () => {
@@ -53,4 +61,25 @@ void test("v1 workspace defines all 7 decoupled packages with an acyclic depende
     walk(name);
   }
   assert.equal(visited.size, EXPECTED_PACKAGES.length);
+});
+
+void test("core packages never depend on or import @ryansaxe/pair", () => {
+  for (const dir of CORE_PACKAGES) {
+    const manifest = readManifest(dir);
+    const deps = manifest.dependencies ?? {};
+    assert.equal(
+      "@ryansaxe/pair" in deps,
+      false,
+      `packages/${dir}/package.json must not depend on @ryansaxe/pair`,
+    );
+    const srcFiles = collectSourceFiles(join("packages", dir, "src"));
+    for (const file of srcFiles) {
+      const text = readFileSync(file, "utf8");
+      assert.doesNotMatch(
+        text,
+        /from\s+["']@ryansaxe\/pair["']|import\(["']@ryansaxe\/pair["']\)/,
+        `${file} must not import @ryansaxe/pair`,
+      );
+    }
+  }
 });

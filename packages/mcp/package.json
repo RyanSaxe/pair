@@ -1,12 +1,12 @@
 {
   "name": "@ryansaxe/pair-mcp",
   "version": "0.0.0-v1",
-  "description": "Standalone MCP server and SEP-2640 skills for interactive artifacts",
+  "description": "Standalone MCP server and component references for browser visuals and interactive artifacts",
   "license": "MIT",
   "type": "module",
   "files": [
     "dist",
-    "skills",
+    "references",
     "README.md"
   ],
   "bin": {

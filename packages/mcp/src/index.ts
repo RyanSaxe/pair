@@ -1,5 +1,5 @@
 /**
- * @ryansaxe/pair-mcp: Standalone MCP server and SEP-2640 skills for interactive artifacts.
+ * @ryansaxe/pair-mcp: Standalone MCP server and component references for browser visuals and interactive artifacts.
  */
 export const PACKAGE_NAME = "@ryansaxe/pair-mcp";
 
@@ -9,8 +9,11 @@ export {
   AskUserToolShape,
   AttachUrlToolInputSchema,
   AttachUrlToolShape,
+  CollectionPageInputSchema,
   CreateArtifactToolInputSchema,
   CreateArtifactToolShape,
+  CreateCollectionToolInputSchema,
+  CreateCollectionToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,
@@ -31,6 +34,8 @@ export {
   SetStatusToolShape,
   UpdateArtifactToolInputSchema,
   UpdateArtifactToolShape,
+  UpdateCollectionToolInputSchema,
+  UpdateCollectionToolShape,
   createToolHandlers,
 } from "./tools.ts";
 export type {
@@ -38,8 +43,11 @@ export type {
   AskUserToolInput,
   AttachUrlResult,
   AttachUrlToolInput,
+  CollectionPageInput,
   CreateArtifactResult,
   CreateArtifactToolInput,
+  CreateCollectionResult,
+  CreateCollectionToolInput,
   CreateToolHandlersOptions,
   ListArtifactsResult,
   ListArtifactsToolInput,
@@ -70,12 +78,13 @@ export type {
   SetStatusToolInput,
   UpdateArtifactResult,
   UpdateArtifactToolInput,
-} from "./tools.ts";
+  UpdateCollectionResult,
+  UpdateCollectionToolInput,
+} from "./tool-schemas.ts";
 
 export {
   PAIR_MCP_INSTRUCTIONS,
   SKILL_COMPONENTS_URI,
-  SKILL_MAIN_URI,
   createPairMcpServer,
 } from "./server.ts";
 export type {
@@ -84,5 +93,14 @@ export type {
   PairMcpExtensionContext,
 } from "./server.ts";
 
-export { formatPairMcpHelp, shouldPrintHelp, startPairMcpCli } from "./cli.ts";
-export type { StartPairMcpCliOptions, StartedPairMcpCli } from "./cli.ts";
+export {
+  formatPairMcpHelp,
+  runPairMcpCli,
+  shouldPrintHelp,
+  startPairMcpCli,
+} from "./cli.ts";
+export type {
+  PairMcpCliIo,
+  StartPairMcpCliOptions,
+  StartedPairMcpCli,
+} from "./cli.ts";

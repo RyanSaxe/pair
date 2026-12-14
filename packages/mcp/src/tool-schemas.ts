@@ -29,6 +29,10 @@ export const CreateArtifactToolShape = {
   summary: z.string().optional(),
   namespace: NamespaceSchema.optional(),
   providerId: z.string().min(1).default("artifact"),
+  collectionId: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
+  round: z.number().int().positive().optional(),
+  status: z.enum(["pending", "started", "published"]).optional(),
   lease: AgentLeaseSchema.nullable().optional(),
 };
 export const CreateArtifactToolInputSchema = z.object(CreateArtifactToolShape);
@@ -43,10 +47,60 @@ export const UpdateArtifactToolShape = {
   summary: z.string().optional(),
   title: z.string().min(1).optional(),
   kind: z.enum(["html", "tsx"]).optional(),
+  collectionId: z.string().min(1).optional(),
+  pageId: z.string().min(1).optional(),
+  round: z.number().int().positive().optional(),
+  status: z.enum(["pending", "started", "published"]).optional(),
 };
 export const UpdateArtifactToolInputSchema = z.object(UpdateArtifactToolShape);
 export type UpdateArtifactToolInput = z.input<
   typeof UpdateArtifactToolInputSchema
+>;
+
+export const CollectionPageInputSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  kind: z.enum(["html", "tsx"]).default("html"),
+  content: z.string().default(""),
+  data: z.unknown().optional(),
+  status: z.enum(["pending", "started", "published"]).default("published"),
+  progressNote: z.string().optional(),
+  summary: z.string().optional(),
+  updated: z.boolean().optional(),
+});
+export type CollectionPageInput = z.input<typeof CollectionPageInputSchema>;
+
+export const CreateCollectionToolShape = {
+  title: z.string().min(1),
+  id: z.string().min(1).optional(),
+  namespace: NamespaceSchema.optional(),
+  providerId: z.string().min(1).default("collection"),
+  round: z.number().int().positive().default(1),
+  pages: z.array(CollectionPageInputSchema).default([]),
+  metadata: z.record(z.unknown()).optional(),
+  openBrowser: z.boolean().default(false),
+  lease: AgentLeaseSchema.nullable().optional(),
+};
+export const CreateCollectionToolInputSchema = z.object(
+  CreateCollectionToolShape,
+);
+export type CreateCollectionToolInput = z.input<
+  typeof CreateCollectionToolInputSchema
+>;
+
+export const UpdateCollectionToolShape = {
+  collectionId: z.string().min(1),
+  title: z.string().min(1).optional(),
+  round: z.number().int().positive().optional(),
+  pages: z.array(CollectionPageInputSchema).optional(),
+  metadata: z.record(z.unknown()).optional(),
+  archived: z.boolean().optional(),
+};
+export const UpdateCollectionToolInputSchema = z.object(
+  UpdateCollectionToolShape,
+);
+export type UpdateCollectionToolInput = z.input<
+  typeof UpdateCollectionToolInputSchema
 >;
 
 export const ReadArtifactToolShape = {
@@ -183,6 +237,9 @@ export interface CreateArtifactResult {
   readonly href: string;
   readonly namespace: string;
   readonly liveness: LivenessState;
+  readonly collectionId?: string;
+  readonly pageId?: string;
+  readonly guidance?: string;
 }
 
 export interface UpdateArtifactResult {
@@ -193,6 +250,45 @@ export interface UpdateArtifactResult {
   readonly revisionUrl: string;
   readonly dataUrl?: string;
   readonly createdAt: string;
+  readonly collectionId?: string;
+  readonly pageId?: string;
+  readonly guidance?: string;
+}
+
+export interface CreateCollectionResult {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly title: string;
+  readonly providerId: string;
+  readonly namespace: string;
+  readonly round: number;
+  readonly href: string;
+  readonly url: string;
+  readonly phoneUrl?: string;
+  readonly liveness: LivenessState;
+  readonly pageCount: number;
+  readonly metadata?: Record<string, unknown>;
+  readonly openedBrowser: boolean;
+  readonly guidance?: string;
+  readonly [key: string]: unknown;
+}
+
+export interface UpdateCollectionResult {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly title: string;
+  readonly providerId: string;
+  readonly namespace: string;
+  readonly round: number;
+  readonly href: string;
+  readonly url: string;
+  readonly phoneUrl?: string;
+  readonly liveness: LivenessState;
+  readonly pageCount: number;
+  readonly metadata?: Record<string, unknown>;
+  readonly archived: boolean;
+  readonly guidance?: string;
+  readonly [key: string]: unknown;
 }
 
 export interface ReadArtifactResult {
@@ -266,24 +362,28 @@ export interface ReadFeedbackResult {
   readonly attachments: readonly ResolvedAttachmentInfo[];
   readonly imageBlocks: readonly McpImageContent[];
   readonly content: readonly McpContentBlock[];
+  readonly guidance?: string;
 }
 
 export interface ReplyFeedbackResult {
   readonly feedback: FeedbackBatch;
   readonly text?: string;
   readonly summary?: string;
+  readonly guidance?: string;
 }
 
 export interface ReadThreadResult {
   readonly targetId: string;
   readonly thread?: Thread;
   readonly threads: readonly Thread[];
+  readonly guidance?: string;
 }
 
 export interface ReplyThreadResult {
   readonly targetId: string;
   readonly thread: Thread;
   readonly message: ThreadMessage;
+  readonly guidance?: string;
 }
 
 export interface ListedArtifactSummary {
@@ -356,6 +456,12 @@ export interface PairToolHandlers {
   readonly update_artifact: (
     rawInput: UpdateArtifactToolInput,
   ) => Promise<UpdateArtifactResult>;
+  readonly create_collection: (
+    rawInput: CreateCollectionToolInput,
+  ) => Promise<CreateCollectionResult>;
+  readonly update_collection: (
+    rawInput: UpdateCollectionToolInput,
+  ) => Promise<UpdateCollectionResult>;
   readonly read_artifact: (
     rawInput: ReadArtifactToolInput,
   ) => Promise<ReadArtifactResult>;

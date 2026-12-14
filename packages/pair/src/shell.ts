@@ -1,5 +1,6 @@
 import {
   deriveLiveness,
+  escapeInlineStyleCss,
   formatInlineStyleTag,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
@@ -29,13 +30,14 @@ import {
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
-} from "./tsx-page.ts";
+} from "./tsx-mount.ts";
 import { getPhaseSendIntents } from "./workflow.ts";
 
 export interface RenderPairRoundExportOptions {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly theme?: Partial<ThemeConfig>;
+  readonly tailwindCss?: string;
 }
 
 export type ShellView =
@@ -50,6 +52,7 @@ export interface RenderPairShellOptions {
   readonly view: ShellView;
   readonly theme?: Partial<ThemeConfig>;
   readonly userThemeCss?: string;
+  readonly tailwindCss?: string;
   readonly overlayThemeCss?: string;
   readonly overlayScriptUrl?: string;
   readonly tsxModuleUrl?: string;
@@ -62,6 +65,7 @@ export interface RenderPairViewFragmentOptions {
   readonly view: ShellView;
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
+  readonly tailwindCss?: string;
 }
 
 export interface PairViewFragment {
@@ -76,6 +80,7 @@ export interface PairViewFragment {
   readonly navHtml: string;
   readonly tsxModuleUrl: string | null;
   readonly tsxCompileError: string | null;
+  readonly tailwindCss: string;
   readonly isSnapshot: boolean;
   readonly roundProgress: RoundProgressSummary;
 }
@@ -749,12 +754,14 @@ export function renderPairViewFragment(
     navHtml: renderNavList({ session, round, view, isLive }),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     tsxCompileError: options.tsxCompileError ?? null,
+    tailwindCss: options.tailwindCss ?? "",
     isSnapshot: round.number !== session.round,
     roundProgress: computeRoundProgressSummary(session, round),
   };
 }
 
 const EXPORT_DOC_CSS = `
+@layer base {
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
@@ -823,6 +830,7 @@ body {
   font: 400 13px/1.55 var(--mono);
 }
 .pair-export-empty { color: var(--fg-2); }
+}
 `.trim();
 
 function renderExportPageSection(page: PairPage, showLabel: boolean): string {
@@ -845,6 +853,9 @@ export function renderPairRoundExportHtml(
   const publishedPages = round.pages.filter((p) => p.status === "published");
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(theme));
   const exportStyle = formatInlineStyleTag(EXPORT_DOC_CSS);
+  const twStyle = options.tailwindCss
+    ? `\n<style id="__pair_tw__">${escapeInlineStyleCss(options.tailwindCss)}</style>`
+    : "";
   const toc =
     publishedPages.length > 1
       ? `<nav class="pair-export-toc" aria-label="Pages">${publishedPages
@@ -868,7 +879,7 @@ export function renderPairRoundExportHtml(
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(session.title)} · Round ${round.number}</title>
 ${themeStyle}
-${exportStyle}
+${exportStyle}${twStyle}
 </head>
 <body>
 <main class="pair-export-wrap">
@@ -897,6 +908,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const userStyle = options.userThemeCss
     ? formatInlineStyleTag(options.userThemeCss)
     : "";
+  const tailwindStyle = `<style id="__pair_tw__">${escapeInlineStyleCss(options.tailwindCss ?? "")}</style>`;
   const importMapTag = buildPairImportMapTag();
 
   const overlayConfig = buildOverlayConfig({
@@ -936,6 +948,7 @@ ${themeStyle}
 ${cardsStyle}
 ${shellStyle}
 ${userStyle}
+${tailwindStyle}
 ${PRE_PAINT_SCRIPT}
 ${importMapTag}
 </head>

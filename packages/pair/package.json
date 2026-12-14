@@ -6,7 +6,6 @@
   "type": "module",
   "files": [
     "dist",
-    "guide",
     "skills",
     "README.md"
   ],
@@ -30,7 +29,6 @@
     "@ryansaxe/pair-server": "*",
     "@ryansaxe/pair-ui": "*",
     "@ryansaxe/pair-wake": "*",
-    "esbuild": "^0.25.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.0"

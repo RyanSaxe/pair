@@ -1,5 +1,5 @@
 /**
- * @ryansaxe/pair: pair 1.0 Quiet Left Rail shell, Rounds/Agreed/Work/Plan workflow, and CLI.
+ * @ryansaxe/pair: pair 1.0 Quiet Left Rail shell, Rounds/Agreed/Work/Plan workflow, and OS terminal CLI.
  */
 export const PACKAGE_NAME = "@ryansaxe/pair";
 
@@ -75,12 +75,10 @@ export type {
 } from "./cards/pair-cards.ts";
 
 export {
-  PAIR_VENDOR_IMPORT_ENTRIES,
-  PairTsxCompiler,
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
-} from "./tsx-page.ts";
+} from "./tsx-mount.ts";
 
 export {
   PairSessionStore,
@@ -115,13 +113,15 @@ export type {
   ShellView,
 } from "./shell.ts";
 
-export { createPairPlugin } from "./plugin.ts";
+export { createPairAppPlugin, createPairPlugin, default } from "./plugin.ts";
 export type {
   CreatePairPluginOptions,
   PairMutationEvent,
   PairMutationKind,
   PairPluginHandle,
 } from "./plugin.ts";
+
+export { buildPairAfterToolGuidance } from "./plugin-guidance.ts";
 
 export {
   PlanBundleSchema,
@@ -137,20 +137,6 @@ export type {
   SendIntent,
   SessionPhase,
 } from "./workflow.ts";
-
-export {
-  GetPlanToolInputSchema,
-  GetPlanToolShape,
-  ListPairSessionsToolInputSchema,
-  ListPairSessionsToolShape,
-  createPairMcpExtension,
-} from "./mcp-extension.ts";
-export type {
-  CreatePairMcpExtensionOptions,
-  GetPlanToolInput,
-  ListPairSessionsToolInput,
-  ListedPairSessionSummary,
-} from "./mcp-extension.ts";
 
 export { runPairCli } from "./cli.ts";
 export type { PairCliIo } from "./cli.ts";
