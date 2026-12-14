@@ -116,28 +116,29 @@ export const FAILURE_MODES_HTML = [
   "</tbody></table>",
 ].join("");
 
-const CHECKOUT_RETRY_DIAGRAM = [
+const PAIR_MCP_PIPELINE_DIAGRAM = [
   "flowchart LR",
-  '  A["Charge gateway"] --> B{"Timeout?"}',
-  '  B -->|Yes| C["Reuse key + jitter"]',
-  '  C --> D["Confirm order"]',
-  "  B -->|No| D",
+  '  A["create_artifact"] --> B["esbuild + import map"]',
+  '  B --> C["Shadow DOM overlay"]',
+  '  C --> D{"Agent leased?"}',
+  '  D -->|Yes| E["Wake over socket"]',
+  '  D -->|No| F["Copy handoff"]',
 ].join("\n");
 
-const CHECKOUT_DIFF_BEFORE = [
-  "export async function chargeOrder(order: Order) {",
-  "  return gateway.charge({ amount: order.total });",
+const COMPILER_DIFF_BEFORE = [
+  "export function resolveImport(specifier: string) {",
+  "  return { path: `https://esm.sh/${specifier}`, external: true };",
   "}",
 ].join("\n");
 
-const CHECKOUT_DIFF_AFTER = [
-  "export async function chargeOrder(order: Order) {",
-  "  const key = order.idempotencyKey;",
-  "  for (let i = 0; i < 3; i++) {",
-  "    try { return await gateway.charge({ amount: order.total, key }); }",
-  "    catch (err) { if (!isTimeout(err) || i === 2) throw err; }",
-  "    await sleep(jitterDelayMs(i));",
-  "  }",
+const COMPILER_DIFF_AFTER = [
+  "export function resolveImport(specifier: string, cdn: CdnMode) {",
+  "  if (VENDOR_SPECIFIERS.has(specifier))",
+  "    return { path: specifier, external: true }; // /__pair/vendor/*",
+  "  const local = resolveNodeModules(specifier, cwd);",
+  "  if (local) return { path: local };",
+  '  if (cdn === "off") throw new OfflineImportError(specifier);',
+  "  return { path: `https://esm.sh/${specifier}`, external: true };",
   "}",
 ].join("\n");
 
@@ -156,11 +157,11 @@ import {
   usePageTheme,
 } from "@/ui";
 
-const SOURCE = ${JSON.stringify(CHECKOUT_RETRY_DIAGRAM)};
-const BEFORE = ${JSON.stringify(CHECKOUT_DIFF_BEFORE)};
-const AFTER = ${JSON.stringify(CHECKOUT_DIFF_AFTER)};
+const SOURCE = ${JSON.stringify(PAIR_MCP_PIPELINE_DIAGRAM)};
+const BEFORE = ${JSON.stringify(COMPILER_DIFF_BEFORE)};
+const AFTER = ${JSON.stringify(COMPILER_DIFF_AFTER)};
 
-export default function CheckoutRetryArtifact() {
+export default function PairMcpPipelineArtifact() {
   const theme = usePageTheme();
   const isDark = theme === "dark";
   const isMobile =
@@ -169,8 +170,8 @@ export default function CheckoutRetryArtifact() {
   const fg = isDark ? "#cdd6f4" : "#4c4f69";
   const muted = isDark ? "#a6adc8" : "#6c6f85";
   const gridLine = isDark ? "rgba(205, 214, 244, 0.1)" : "rgba(76, 79, 105, 0.12)";
-  const beforeColor = isDark ? "#6c7086" : "#9ca0b0";
-  const afterColor = isDark ? "#89b4fa" : "#1e66f5";
+  const rawColor = isDark ? "#6c7086" : "#9ca0b0";
+  const gzipColor = isDark ? "#89b4fa" : "#1e66f5";
 
   const chartOption = {
     animation: false,
@@ -181,48 +182,41 @@ export default function CheckoutRetryArtifact() {
       itemHeight: 10,
       textStyle: { color: muted, fontSize: 11 },
     },
-    grid: { top: 28, right: 14, bottom: 24, left: 42 },
+    grid: { top: 28, right: 10, bottom: 24, left: 42 },
     xAxis: {
       type: "category",
-      data: ["p50", "p95", "p99"],
+      data: ["base", "temml", "plot", "lucide", "pele", "echarts"],
       axisLine: { lineStyle: { color: gridLine } },
-      axisLabel: { color: muted, fontSize: 11 },
+      axisLabel: { color: muted, fontSize: 10 },
       axisTick: { show: false },
     },
     yAxis: {
       type: "value",
-      name: "ms",
-      nameTextStyle: { color: muted, fontSize: 11, padding: [0, 22, 0, 0] },
+      name: "KB",
+      nameTextStyle: { color: muted, fontSize: 10, padding: [0, 20, 0, 0] },
       splitLine: { lineStyle: { color: gridLine } },
-      axisLabel: { color: muted, fontSize: 11 },
+      axisLabel: { color: muted, fontSize: 10 },
     },
     series: [
       {
-        name: "Before",
+        name: "Raw KB",
         type: "bar",
-        barMaxWidth: 24,
-        data: [42, 184, 412],
-        itemStyle: { color: beforeColor, borderRadius: [4, 4, 0, 0] },
-        label: {
-          show: true,
-          position: "top",
-          formatter: "{c}",
-          color: muted,
-          fontSize: 10,
-        },
+        barMaxWidth: 14,
+        data: [286, 214, 387, 635, 729, 1141],
+        itemStyle: { color: rawColor, borderRadius: [3, 3, 0, 0] },
       },
       {
-        name: "With jitter retry",
+        name: "Gzip KB",
         type: "bar",
-        barMaxWidth: 24,
-        data: [42, 58, 68],
-        itemStyle: { color: afterColor, borderRadius: [4, 4, 0, 0] },
+        barMaxWidth: 14,
+        data: [87, 60, 131, 156, 274, 383],
+        itemStyle: { color: gzipColor, borderRadius: [3, 3, 0, 0] },
         label: {
           show: true,
           position: "top",
           formatter: "{c}",
           color: fg,
-          fontSize: 10,
+          fontSize: 9.5,
           fontWeight: 600,
         },
       },
@@ -231,8 +225,8 @@ export default function CheckoutRetryArtifact() {
 
   return (
     <Page
-      title="Checkout payment retries"
-      subtitle="Retries reuse the same idempotency key so the gateway never double-charges."
+      title="pair-mcp: TSX compiler & overlay pipeline"
+      subtitle="Compiles agent TSX with esbuild, maps lazy vendor chunks, and injects the Shadow DOM review overlay."
     >
       <style>{\`
         .pk-page {
@@ -264,7 +258,7 @@ export default function CheckoutRetryArtifact() {
         }
         .hero-diagram .pk-figure-stage svg {
           width: 100%;
-          max-height: 102px;
+          max-height: 92px;
           height: auto;
           margin: 0 auto;
         }
@@ -371,73 +365,73 @@ export default function CheckoutRetryArtifact() {
       \`}</style>
 
       <MetricGrid>
-        <Metric label="p99 checkout" value="68 ms" delta="was 412 ms" />
-        <Metric label="Retry recovery" value="99.94%" delta="3 attempts" />
-        <Metric label="Duplicate charges" value="0" delta="deduped" />
+        <Metric label="Baseline TSX" value="87 KB" delta="gzipped" />
+        <Metric label="Vendor kit" value="1.09 MB" delta="13 chunks" />
+        <Metric label="MCP tools" value="13" delta="stdio + hub" />
       </MetricGrid>
 
       <div className="hero-diagram">
         <Diagram
           source={SOURCE}
-          caption="Transient gateway timeouts retry with backoff while reusing the original idempotency key."
+          caption="Artifacts compile locally, load vendor chunks lazily, and wake the leased agent on Send."
         />
       </div>
 
       <div className="hero-split">
         <Chart
           option={chartOption}
-          height={isMobile ? 148 : 200}
-          caption="Checkout latency at 500 rps with 2% gateway timeouts."
+          height={isMobile ? 148 : 192}
+          caption="Measured @ryansaxe/pair-ui lazy vendor chunks."
         />
         <div className="hero-tabs">
           <Tabs
-          tabs={[
-            {
-              id: "diff",
-              label: "Retry diff",
-              content: (
-                <CodeView
-                  before={BEFORE}
-                  after={AFTER}
-                  language="typescript"
-                  file="src/payments/charge.ts"
-                  mode="unified"
-                />
-              ),
-            },
-            {
-              id: "checks",
-              label: "Checks",
-              content: (
-                <Checklist
-                  id="checkout-checks"
-                  items={[
-                    { id: "key", label: "Reuse order.idempotencyKey on every retry" },
-                    { id: "cap", label: "Stop after 3 attempts and surface gateway error" },
-                  ]}
-                />
-              ),
-            },
-          ]}
-        />
+            tabs={[
+              {
+                id: "diff",
+                label: "3-tier resolver",
+                content: (
+                  <CodeView
+                    before={BEFORE}
+                    after={AFTER}
+                    language="typescript"
+                    file="packages/server/src/compiler/tsx.ts"
+                    mode="unified"
+                  />
+                ),
+              },
+              {
+                id: "checks",
+                label: "Invariants",
+                content: (
+                  <Checklist
+                    id="compiler-checks"
+                    items={[
+                      { id: "offline", label: "Serve bundled vendor chunks from /__pair/vendor/* offline" },
+                      { id: "cdn", label: "Reject esm.sh imports unless cdn mode is explicitly enabled" },
+                    ]}
+                  />
+                ),
+              },
+            ]}
+          />
         </div>
       </div>
 
       <div className="hero-decision">
-        <Section title="Backoff strategy">
+        <Section title="Tailwind v4 strategy">
           <Decision
-            id="backoff-strategy"
-            label="How should chargeOrder space retries after a gateway timeout?"
+            id="tailwind-strategy"
+            label="Where should pair-mcp compile Tailwind v4 utilities for HTML and TSX?"
             options={[
               {
-                value: "jitter",
-                label: "Exponential + jitter",
-                description: "200 ms, then 500 ms with jitter to avoid spikes.",
+                value: "server-jit",
+                label: "Pure-JS server JIT",
+                description: "Inline CSS in 1-5 ms offline, zero client JS.",
               },
               {
-                value: "fixed",
-                label: "Fixed 500 ms delay",
-                description: "Simple timing, but retries cluster during pauses.",
+                value: "browser-runtime",
+                label: "Browser runtime",
+                description: "Ships 284 KB client compiler and causes FOUC.",
               },
             ]}
           />

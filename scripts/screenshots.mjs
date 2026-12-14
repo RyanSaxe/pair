@@ -66,12 +66,12 @@ async function seedHeroArtifact(baseUrl, server) {
   };
 
   const created = await postJson(`${baseUrl}/api/artifacts`, {
-    title: "Checkout payment retries",
+    title: "pair-mcp: TSX compiler & overlay pipeline",
     kind: "tsx",
     content: HUB_WAKE_FLOW_TSX,
     namespace: "mcp",
     summary:
-      "Idempotent gateway retries with jitter backoff and load test latency comparison",
+      "Local esbuild TSX compilation, lazy vendor import-map bundle sizes, and Shadow DOM overlay isolation",
     lease,
   });
   const artifactId = created.artifact?.id ?? created.id;
@@ -79,37 +79,37 @@ async function seedHeroArtifact(baseUrl, server) {
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "unit-tests",
-      label: "Unit tests",
+      runId: "eval-suite",
+      label: "Eval suite",
       state: "done",
-      text: "42/42 passed",
+      text: "18/18 across 3 CLIs",
     },
   );
   await postJson(
     `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
     {
-      runId: "load-test",
-      label: "Load test",
+      runId: "browser-qa",
+      label: "Browser QA",
       state: "running",
-      text: "p99 68 ms at 500 rps",
+      text: "8/8 Chrome + WebKit",
     },
   );
 
   const heroThread = server.store.createThread(artifactId, {
     revision: 1,
-    title: "Duplicate charge safety",
+    title: "Shadow DOM style isolation",
     anchor: {
       type: "text",
-      quote: "same idempotency key",
-      prefix: "Retries reuse the ",
-      suffix: " so the gateway",
+      quote: "Shadow DOM review overlay",
+      prefix: "and injects the ",
+      suffix: ".",
     },
     author: "reviewer",
-    text: "What if the gateway already charged before timing out?",
+    text: "Does overlay CSS ever leak into an agent's TSX page or attached localhost app?",
   });
   server.store.addThreadMessage(artifactId, heroThread.id, {
     author: "agent",
-    text: "Each retry sends the same idempotencyKey so the gateway returns the original charge.",
+    text: "No. The overlay mounts inside a Shadow DOM host (#__pair_overlay_host__) so page styles stay isolated.",
   });
 
   server.indexDb.rebuild();
@@ -344,14 +344,14 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     const page = await desktopCtx.newPage();
     await page.goto(`${baseUrl}/a/${ids.artifactId}`, { waitUntil: "load" });
     await waitForHeroVisuals(page, true);
-    await page.waitForSelector('input[type="radio"][value="jitter"]', {
+    await page.waitForSelector('input[type="radio"][value="server-jit"]', {
       timeout: 10_000,
     });
-    await page.click('input[type="radio"][value="jitter"]');
+    await page.click('input[type="radio"][value="server-jit"]');
     await page.waitForFunction(
       () => {
         const el = document.querySelector(
-          'input[type="radio"][value="jitter"]',
+          'input[type="radio"][value="server-jit"]',
         );
         return el instanceof HTMLInputElement && el.checked;
       },
@@ -396,7 +396,7 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
       () => {
         const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
         return Boolean(
-          sr?.textContent?.includes("Each retry sends the same idempotencyKey"),
+          sr?.textContent?.includes("mounts inside a Shadow DOM host"),
         );
       },
       undefined,
