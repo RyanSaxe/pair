@@ -595,6 +595,7 @@ function DockGhost(props: {
   compact: boolean;
   safe: SafeInsets;
   railY: number | null;
+  dragRailY?: number | null;
   expandedRailHeight?: number;
   barWidth: number;
 }): ReactElement | null {
@@ -605,7 +606,7 @@ function DockGhost(props: {
   const size = isBar ? { w: props.barWidth, h: base.h } : base;
   const coord = computePlaceCoord(props.ghostPlace, size, {
     ...props.safe,
-    railY: props.railY,
+    railY: props.dragRailY ?? props.railY,
     folded: props.folded,
     compact: props.compact,
     expandedRailHeight: props.expandedRailHeight,
@@ -827,6 +828,7 @@ export function Dock(props: DockProps): ReactElement {
     place: effectivePlace,
     safeBottom: safe.bottom,
     settling: drag.settling,
+    animatingFold: fold.animatingFold,
   });
 
   const showOverflowMenu = isOverflowMenuVisible({
@@ -848,6 +850,8 @@ export function Dock(props: DockProps): ReactElement {
   const showSelectionPill = Boolean(chooseSelection && !drag.dragging);
   const defaultBarW = estimateDockSize("bc", false, compact).w;
 
+  const barW = isBar ? size.w : defaultBarW;
+
   return (
     <>
       <DockGhost
@@ -856,8 +860,9 @@ export function Dock(props: DockProps): ReactElement {
         compact={compact}
         safe={safe}
         railY={railY}
+        dragRailY={drag.dragY}
         expandedRailHeight={expandedRailHeight}
-        barWidth={isBar ? size.w : defaultBarW}
+        barWidth={barW}
       />
       {showSelectionPill && chooseSelection && (
         <DockSelectionPill

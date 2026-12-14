@@ -560,6 +560,47 @@ void test("evaluateEdgeCandidate detects fixed, sticky, and viewport-locked grid
     0,
   );
 
+  // Wide sidebar (> MAX_EDGE_INSET_PX, e.g. 240px .pair-rail) -> 0px so dock snaps to viewport edge instead of mid-sidebar
+  assert.equal(
+    evaluateEdgeCandidate({
+      edge: "left",
+      rect: {
+        top: 0,
+        right: 240,
+        bottom: 900,
+        left: 0,
+        width: 240,
+        height: 900,
+      },
+      viewport: desktop,
+      position: "static",
+      display: "flex",
+      visibility: "visible",
+      inViewportLockedGrid: true,
+    }),
+    0,
+  );
+
+  // Narrow icon rail (<= MAX_EDGE_INSET_PX) -> exact rail width
+  assert.equal(
+    evaluateEdgeCandidate({
+      edge: "left",
+      rect: {
+        top: 0,
+        right: 64,
+        bottom: 900,
+        left: 0,
+        width: 64,
+        height: 900,
+      },
+      viewport: desktop,
+      position: "fixed",
+      display: "flex",
+      visibility: "visible",
+    }),
+    64,
+  );
+
   // Overlay shadow host or hidden element -> 0px
   assert.equal(
     evaluateEdgeCandidate({

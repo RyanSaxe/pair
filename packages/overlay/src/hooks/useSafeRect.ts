@@ -101,10 +101,14 @@ function measureHorizontalEdgeInset(candidate: EdgeCandidateInput): number {
 function measureVerticalEdgeInset(candidate: EdgeCandidateInput): number {
   const { edge, rect, viewport } = candidate;
   const tol = EDGE_TOUCH_TOLERANCE_PX + (candidate.envInset ?? 0);
-  if (rect.height < viewport.height * MIN_EDGE_SPAN_RATIO) return 0;
+  const maxWidth = Math.min(
+    MAX_EDGE_INSET_PX,
+    viewport.width * MAX_EDGE_THICKNESS_RATIO,
+  );
   if (
+    rect.height < viewport.height * MIN_EDGE_SPAN_RATIO ||
     rect.width <= 0 ||
-    rect.width > viewport.width * MAX_EDGE_THICKNESS_RATIO
+    rect.width > maxWidth
   ) {
     return 0;
   }

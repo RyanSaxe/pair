@@ -68,10 +68,10 @@ export function resolveEffectiveDockPlace(
 }
 const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
 const DESKTOP_RAIL_SIZE = { w: 42, h: 226 };
-const DESKTOP_BAR_SIZE = { w: 245, h: 42 };
+const DESKTOP_BAR_SIZE = { w: 280, h: 42 };
 const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
 const TOUCH_RAIL_SIZE = { w: 54, h: 298 };
-const TOUCH_BAR_SIZE = { w: 248, h: 52 };
+const TOUCH_BAR_SIZE = { w: 344, h: 54 };
 const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 42 };
 
 const PLACES: readonly DockPlace[] = [
@@ -146,21 +146,25 @@ export interface PlaceCoordOptions extends SafeInsets {
 
 function resolveSideRailY(
   place: DockPlace,
-  bounds: { sizeH: number; ty: number; by: number; vh: number },
+  bounds: { sizeH: number; ty: number; by: number; vh: number; edge: number },
   safe: PlaceCoordOptions,
 ): number {
-  if (typeof safe.railY === "number" && Number.isFinite(safe.railY)) {
-    return Math.max(bounds.ty, Math.min(bounds.by, Math.round(safe.railY)));
-  }
   const isSideRail = place === "ml" || place === "mr";
-  const anchorH =
-    isSideRail && safe.folded
-      ? (safe.expandedRailHeight ??
-        estimateDockSize(place, false, safe.compact ?? false).h)
-      : bounds.sizeH;
+  const expandedH = isSideRail
+    ? (safe.expandedRailHeight ??
+      estimateDockSize(place, false, safe.compact ?? false).h)
+    : bounds.sizeH;
+  const railMaxY = isSideRail
+    ? Math.max(bounds.ty, bounds.vh - expandedH - bounds.edge - safe.bottom)
+    : bounds.by;
+  const maxY = Math.min(bounds.by, railMaxY);
+  if (typeof safe.railY === "number" && Number.isFinite(safe.railY)) {
+    return Math.max(bounds.ty, Math.min(maxY, Math.round(safe.railY)));
+  }
+  const anchorH = isSideRail && safe.folded ? expandedH : bounds.sizeH;
   return Math.max(
     bounds.ty,
-    Math.min(bounds.by, Math.round((bounds.vh - anchorH) / 2)),
+    Math.min(maxY, Math.round((bounds.vh - anchorH) / 2)),
   );
 }
 
@@ -177,7 +181,11 @@ export function computePlaceCoord(
   const rx = Math.max(lx, vw - size.w - edge - safe.right);
   const by = Math.max(ty, vh - size.h - edge - safe.bottom);
   const cx = Math.max(lx, Math.min(rx, Math.round((vw - size.w) / 2)));
-  const sideY = resolveSideRailY(place, { sizeH: size.h, ty, by, vh }, safe);
+  const sideY = resolveSideRailY(
+    place,
+    { sizeH: size.h, ty, by, vh, edge },
+    safe,
+  );
   const coords: Record<DockPlace, DockCoord> = {
     tl: { x: lx, y: ty },
     tc: { x: cx, y: ty },
@@ -306,13 +314,21 @@ export function useSyncDockTranslate(
     readonly place?: DockPlace;
     readonly safeBottom?: number;
     readonly settling?: boolean;
+    readonly animatingFold?: boolean;
   },
 ): void {
-  const { coord, dragging, place, safeBottom = 0, settling = false } = opts;
+  const {
+    coord,
+    dragging,
+    place,
+    safeBottom = 0,
+    settling = false,
+    animatingFold = false,
+  } = opts;
   useLayoutEffect(() => {
     const el = dockRef.current;
     if (!el || dragging) return;
-    if (place && !settling && dockSide(place) === "bottom") {
+    if (place && !settling && !animatingFold && dockSide(place) === "bottom") {
       const bottomOffset = dockEdgeMargin(window.innerWidth) + safeBottom;
       el.style.top = "auto";
       el.style.bottom = `${bottomOffset}px`;
@@ -322,7 +338,16 @@ export function useSyncDockTranslate(
     el.style.top = "0px";
     el.style.bottom = "auto";
     el.style.translate = `${coord.x}px ${coord.y}px`;
-  }, [coord.x, coord.y, dockRef, dragging, place, safeBottom, settling]);
+  }, [
+    animatingFold,
+    coord.x,
+    coord.y,
+    dockRef,
+    dragging,
+    place,
+    safeBottom,
+    settling,
+  ]);
 }
 
 const NON_TEXT_INPUT_TYPES = new Set([

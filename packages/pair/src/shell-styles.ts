@@ -609,7 +609,7 @@ button.pair-pop-row:hover {
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 14px 40px 112px;
+  padding: 14px 40px 64px;
   font-size: 14.5px;
   line-height: 1.6;
 }
@@ -824,7 +824,7 @@ button.pair-pop-row:hover {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
   .pair-doc {
-    padding: 14px 20px 112px;
+    padding: 14px 20px calc(64px + env(safe-area-inset-bottom, 0px));
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 32px;
@@ -833,10 +833,16 @@ button.pair-pop-row:hover {
 
 @media (max-width: 720px) {
   .pair-doc {
-    padding: 14px 18px 112px;
+    padding: 14px 18px calc(64px + env(safe-area-inset-bottom, 0px));
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 24px;
+  }
+}
+
+@media (max-height: 500px) {
+  .pair-doc {
+    padding-bottom: 48px;
   }
 }
 

@@ -19,7 +19,7 @@ export function isCoarsePointer(): boolean {
   );
 }
 
-export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 460;
+export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 
 export function isShortLandscapeTouchViewport(
   viewportHeight?: number,

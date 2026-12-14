@@ -665,7 +665,7 @@
   }
 }
 
-@media (pointer: coarse) and (max-height: 460px) {
+@media (pointer: coarse) and (max-height: 500px) {
   .dock:not(.rail):not(.min) {
     --dock-pad: 4px;
     --dock-btn: 40px;

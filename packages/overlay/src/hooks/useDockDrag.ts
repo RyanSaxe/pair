@@ -38,6 +38,7 @@ export interface DockDragController {
   dragging: boolean;
   settling: boolean;
   ghostPlace: DockPlace | null;
+  dragY: number | null;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
@@ -73,6 +74,31 @@ function clampDragPosition(
   };
 }
 
+function applyDockDragMove(
+  drag: DragState,
+  event: PointerEvent,
+  el: HTMLDivElement | null,
+): { nearest: DockPlace; railY: number | null } {
+  const next = clampDragPosition(
+    drag,
+    event.clientX - drag.startX,
+    event.clientY - drag.startY,
+  );
+  if (el) {
+    el.style.top = "0px";
+    el.style.bottom = "auto";
+    el.style.translate = `${next.x}px ${next.y}px`;
+  }
+  const nearest = findNearestPlace(
+    { x: next.x + drag.size.w / 2, y: next.y + drag.size.h / 2 },
+    { folded: drag.folded, compact: drag.compact, safe: drag.safe },
+  );
+  return {
+    nearest,
+    railY: nearest === "ml" || nearest === "mr" ? Math.round(next.y) : null,
+  };
+}
+
 export function useDockDrag(options: {
   dockRef: RefObject<HTMLDivElement | null>;
   place: DockPlace;
@@ -103,6 +129,7 @@ export function useDockDrag(options: {
   const [dragging, setDragging] = useState(false);
   const [settling, setSettling] = useState(false);
   const [ghostPlace, setGhostPlace] = useState<DockPlace | null>(null);
+  const [dragY, setDragY] = useState<number | null>(null);
 
   const clearSettleTimer = useCallback((): void => {
     if (settleTimerRef.current !== null) {
@@ -119,6 +146,7 @@ export function useDockDrag(options: {
       ghostRef.current = null;
       setDragging(false);
       setGhostPlace(null);
+      setDragY(null);
       if (drag?.moved) {
         suppressClickRef.current = true;
         window.setTimeout(() => {
@@ -173,21 +201,16 @@ export function useDockDrag(options: {
         setSettling(false);
         setDragging(true);
       }
-      const next = clampDragPosition(drag, dx, dy);
-      const el = dockRef.current;
-      if (el) {
-        el.style.top = "0px";
-        el.style.bottom = "auto";
-        el.style.translate = `${next.x}px ${next.y}px`;
-      }
-      const nearest = findNearestPlace(
-        { x: next.x + drag.size.w / 2, y: next.y + drag.size.h / 2 },
-        { folded: drag.folded, compact: drag.compact, safe: drag.safe },
+      const { nearest, railY } = applyDockDragMove(
+        drag,
+        event,
+        dockRef.current,
       );
       if (nearest !== ghostRef.current) {
         ghostRef.current = nearest;
         setGhostPlace(nearest);
       }
+      setDragY(railY);
     };
 
     const onUp = (event: PointerEvent): void => {
@@ -271,6 +294,7 @@ export function useDockDrag(options: {
     dragging,
     settling,
     ghostPlace,
+    dragY,
     onPointerDown,
     onClickCapture,
   };

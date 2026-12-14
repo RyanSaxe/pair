@@ -690,5 +690,18 @@ void test("mr and ml side rails fold with 0px vertical jump across default, cust
       { ...ZERO_INSETS, folded: true, compact: true },
     );
     assert.equal(touchFolded.y, touchExpanded.y);
+
+    // Dropping a folded circle near the bottom still clamps against expanded rail height
+    const lowExpanded = computePlaceCoord(
+      "mr",
+      estimateDockSize("mr", false, true),
+      { ...ZERO_INSETS, railY: 700, compact: true },
+    );
+    const lowFolded = computePlaceCoord(
+      "mr",
+      estimateDockSize("mr", true, true),
+      { ...ZERO_INSETS, railY: 700, folded: true, compact: true },
+    );
+    assert.equal(lowFolded.y, lowExpanded.y);
   });
 });
