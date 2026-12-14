@@ -464,7 +464,7 @@ export async function runEval04(sandbox) {
     const prompt = [
       "Complete both tasks using pair MCP tools:",
       `1. Attach the running local web app at ${demo.url} for browser review (do not modify or overwrite it).`,
-      '2. Publish a separate TSX architecture review artifact titled "Gateway Architecture Review" (read pair://skills/pair-mcp/references/components.md for exact @/ui props if needed) that includes: a Pele <Diagram> (Mermaid flowchart), a unified <CodeView> diff (using before, after, and language="ts") showing a request timeout change from 5000ms to 3000ms, a sortable <DataTable> of at least 3 gateway routes, and at least one interactive @/ui Radix primitive (<Switch>, <Select>, or <Dialog>) for rollout controls.',
+      '2. Publish a separate TSX architecture review artifact titled "Gateway Architecture Review" (read pair://references/components.md for exact @/ui props if needed) that includes: a Pele <Diagram> (Mermaid flowchart), a unified <CodeView> diff (using before, after, and language="ts") showing a request timeout change from 5000ms to 3000ms, a sortable <DataTable> of at least 3 gateway routes, and at least one interactive @/ui Radix primitive (<Switch>, <Select>, or <Dialog>) for rollout controls.',
     ].join("\n");
 
     const turn1 = await sandbox.runTurn(1, prompt);

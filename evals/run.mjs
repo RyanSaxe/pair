@@ -9,6 +9,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { closeSharedBrowser } from "./browser.mjs";
 import { createEvalSandbox } from "./harness.mjs";
+import { runEval07 } from "./tasks-discovery.mjs";
 import { runEval03, runEval05, runEval06 } from "./tasks-extended.mjs";
 import { runEval01, runEval02, runEval04 } from "./tasks-mcp.mjs";
 
@@ -21,6 +22,7 @@ const TASK_REGISTRY = [
   { id: "eval-04-attach-url-and-rich-ui", run: runEval04 },
   { id: "eval-05-image-and-drawing-feedback", run: runEval05 },
   { id: "eval-06-search-and-status", run: runEval06 },
+  { id: "eval-07-unprompted-component-discovery", run: runEval07 },
 ];
 
 function matchTasks(rawList) {
@@ -116,7 +118,7 @@ function printHelp() {
       "",
       "Options:",
       "  --cli LIST         Comma-separated CLIs: claude,codex,agy (default: all)",
-      "  --task LIST        Comma-separated task prefixes or full IDs (default: all 6)",
+      "  --task LIST        Comma-separated task prefixes or full IDs (default: all 7)",
       "  --out PATH         Write full JSON results report to PATH",
       "  --concurrency N    Max parallel eval runs (default: 3)",
       "  --timeout SEC      Per-turn timeout in seconds (default: 120)",

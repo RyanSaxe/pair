@@ -377,6 +377,108 @@ export async function verifyChartAboveMetrics(url) {
   }
 }
 
+async function readDiscoveryVisualMetrics(page) {
+  return page.evaluate(() => {
+    const pkCodeCount = document.querySelectorAll(".pk-code").length;
+    const shikiSpans = document.querySelectorAll(
+      '.pk-code span[style*="color"]',
+    ).length;
+    const diffAddLines = document.querySelectorAll(
+      '.pk-code [data-diff="add"], .pk-code [data-kind="add"], .pk-code .pk-code-line-add',
+    ).length;
+    const diffDelLines = document.querySelectorAll(
+      '.pk-code [data-diff="del"], .pk-code [data-kind="del"], .pk-code .pk-code-line-del',
+    ).length;
+    const visualEls = [
+      ...document.querySelectorAll(
+        '[data-chart="echarts"] svg, [data-chart="echarts"] canvas, [data-plot="observable"] svg',
+      ),
+    ];
+    let chartWidth = 0;
+    let chartHeight = 0;
+    for (const el of visualEls) {
+      const r = el.getBoundingClientRect();
+      if (r.width * r.height > chartWidth * chartHeight) {
+        chartWidth = Math.round(r.width);
+        chartHeight = Math.round(r.height);
+      }
+    }
+    return {
+      pkCodeCount,
+      shikiSpans,
+      diffAddLines,
+      diffDelLines,
+      chartWidth,
+      chartHeight,
+    };
+  });
+}
+
+function summarizeDiscoveryCheck(options) {
+  const { status, metrics, health, consoleErrors, pageErrors } = options;
+  const zeroConsoleErrors =
+    consoleErrors.length === 0 && pageErrors.length === 0;
+  const pageClean = [
+    status === 200,
+    !health.hasErrorBox,
+    health.textLength > 20,
+    health.noHorizontalOverflow,
+    zeroConsoleErrors,
+  ].every(Boolean);
+  const hasCodeViewDiff = [
+    metrics.pkCodeCount > 0,
+    metrics.shikiSpans >= 2,
+    metrics.diffAddLines > 0,
+    metrics.diffDelLines > 0,
+  ].every(Boolean);
+  const hasChartOrPlot = metrics.chartWidth > 100 && metrics.chartHeight > 80;
+  return {
+    ok: pageClean && hasCodeViewDiff && hasChartOrPlot,
+    pageClean,
+    hasCodeViewDiff,
+    hasChartOrPlot,
+    status,
+    noHorizontalOverflow: health.noHorizontalOverflow,
+    hasErrorBox: health.hasErrorBox,
+    textLength: health.textLength,
+    zeroConsoleErrors,
+    ...metrics,
+    consoleErrors,
+    pageErrors,
+  };
+}
+
+export async function verifyComponentDiscoveryPage(url) {
+  const { context, page, status, consoleErrors, pageErrors } =
+    await openTrackedPage(url);
+  try {
+    await waitForOptionalTsxMount(page);
+    await Promise.all([
+      page
+        .waitForSelector('.pk-code span[style*="color"]', { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector(
+          '[data-chart="echarts"] svg, [data-chart="echarts"] canvas, [data-plot="observable"] svg',
+          { timeout: 10_000 },
+        )
+        .catch(() => null),
+    ]);
+
+    const metrics = await readDiscoveryVisualMetrics(page);
+    const health = await readPageLayoutHealth(page);
+    return summarizeDiscoveryCheck({
+      status,
+      metrics,
+      health,
+      consoleErrors,
+      pageErrors,
+    });
+  } finally {
+    await context.close();
+  }
+}
+
 const SKETCH_HTML = `<!doctype html>
 <html>
 <head>
