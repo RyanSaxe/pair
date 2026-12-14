@@ -34,7 +34,6 @@
     "radix-ui": "^1.8.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
-    "shiki": "^4.6.0",
     "temml": "^0.14.0"
   },
   "publishConfig": {

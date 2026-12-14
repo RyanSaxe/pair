@@ -137,57 +137,6 @@ export function readSafeInsets(): SafeInsets {
   return insets;
 }
 
-function sameInsets(a: SafeInsets, b: SafeInsets): boolean {
-  return (
-    a.top === b.top &&
-    a.right === b.right &&
-    a.bottom === b.bottom &&
-    a.left === b.left
-  );
-}
-
-interface ViewportInsetsState {
-  insets: SafeInsets;
-  vw: number;
-  vh: number;
-}
-
-function readViewportInsets(): ViewportInsetsState {
-  return {
-    insets: readSafeInsets(),
-    vw: typeof window === "undefined" ? 0 : window.innerWidth,
-    vh: typeof window === "undefined" ? 0 : window.innerHeight,
-  };
-}
-
-export function useSafeInsets(): SafeInsets {
-  const [state, setState] = useState<ViewportInsetsState>(() =>
-    readViewportInsets(),
-  );
-
-  useEffect(() => {
-    const update = (): void => {
-      const next = readViewportInsets();
-      setState((prev) =>
-        sameInsets(prev.insets, next.insets) &&
-        prev.vw === next.vw &&
-        prev.vh === next.vh
-          ? prev
-          : next,
-      );
-    };
-    update();
-    window.addEventListener("resize", update);
-    window.addEventListener("orientationchange", update);
-    return (): void => {
-      window.removeEventListener("resize", update);
-      window.removeEventListener("orientationchange", update);
-    };
-  }, []);
-
-  return state.insets;
-}
-
 export interface PlaceCoordOptions extends SafeInsets {
   railY?: number | null;
   folded?: boolean;

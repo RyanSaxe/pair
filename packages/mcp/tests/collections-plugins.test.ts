@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -364,23 +364,31 @@ void test("settings.json plugins fail fast on broken/duplicate plugins and pair-
   assert.match(brokenErr.join("\n"), /failed validation and was not saved/);
   assert.doesNotMatch(brokenErr.join("\n"), /pair-mcp plugin remove/);
 
-  // plugin add resolves relative ./plugin.mjs to an absolute path in settings.json
-  const relSpec = `./${path.relative(process.cwd(), goodPluginPath)}`;
+  // plugin add resolves relative ./good-plugin.mjs to an absolute path in settings.json
   const addOut: string[] = [];
-  assert.equal(
-    await runPairMcpCli(["plugin", "add", relSpec], {
+  const prevCwd = process.cwd();
+  process.chdir(dirs.rootDir);
+  let addCode: number;
+  try {
+    addCode = await runPairMcpCli(["plugin", "add", "./good-plugin.mjs"], {
       env: cliEnv,
       configDir: dirs.configDir,
       stateDir: dirs.stateDir,
       stdout: (l) => addOut.push(l),
       stderr: () => undefined,
-    }),
-    0,
-  );
+    });
+  } finally {
+    process.chdir(prevCwd);
+  }
+  assert.equal(addCode, 0);
   assert.match(addOut.join("\n"), /Added plugin/);
-  assert.deepEqual(loadMcpSettings({ configDir: dirs.configDir }).plugins, [
-    goodPluginPath,
-  ]);
+  const savedPlugins = loadMcpSettings({ configDir: dirs.configDir }).plugins;
+  assert.equal(savedPlugins.length, 1);
+  assert.equal(path.isAbsolute(savedPlugins[0] ?? ""), true);
+  assert.equal(
+    realpathSync(savedPlugins[0] ?? ""),
+    realpathSync(goodPluginPath),
+  );
 
   // plugin add rejects duplicate plugin id without claiming it needs plugin remove
   const dupIdErr: string[] = [];
@@ -456,7 +464,18 @@ function isExtendedContext(
 
 void test("/health fingerprint triggers graceful hub restart on stale plugin set while preserving on-disk state", async (t) => {
   const dirs = makeTempDirs("pair-mcp-upgrade-");
-  t.after(() => rmSync(dirs.rootDir, { recursive: true, force: true }));
+  const closers: Array<() => Promise<void>> = [];
+  t.after(async () => {
+    for (const close of closers.toReversed()) {
+      await close();
+    }
+    rmSync(dirs.rootDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
 
   const pluginV1: PairPlugin = {
     id: "upgrade-plug",
@@ -504,9 +523,7 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
     loadSettingsPlugins: false,
   });
   const boundA = await hubA.listen();
-  t.after(async () => {
-    await hubA.close();
-  });
+  closers.push(() => hubA.close());
 
   // Persist an artifact on Hub A before live upgrade
   hubA.store.createArtifact({
@@ -552,9 +569,7 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
     loadSettingsPlugins: false,
     transport: transportV2,
   });
-  t.after(async () => {
-    await upgraded.close();
-  });
+  closers.push(() => upgraded.close());
 
   assert.equal(upgraded.attached, false);
   assert.equal(upgraded.restarted, true);

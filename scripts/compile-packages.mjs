@@ -20,10 +20,22 @@ const PACKAGES = [
   },
   { dir: "wake", entries: ["src/index.ts"] },
   { dir: "overlay", entries: ["src/index.ts"], preserveDist: true },
-  { dir: "ui", entries: ["src/index.ts", "src/vendor.ts"], preserveDist: true },
+  {
+    dir: "ui",
+    entries: ["src/index.ts", "src/radix.ts", "src/vendor.ts"],
+    preserveDist: true,
+  },
   { dir: "server", entries: ["src/index.ts"] },
-  { dir: "mcp", entries: ["src/index.ts", "src/cli.ts"], bin: "dist/cli.js" },
-  { dir: "pair", entries: ["src/index.ts", "src/cli.ts"], bin: "dist/cli.js" },
+  {
+    dir: "mcp",
+    entries: ["src/index.ts", "src/cli.ts"],
+    bins: ["dist/cli.js"],
+  },
+  {
+    dir: "pair",
+    entries: ["src/index.ts", "src/cli.ts", "src/mcp-cli.ts"],
+    bins: ["dist/cli.js", "dist/mcp-cli.js"],
+  },
 ];
 
 const PATH_MAP = {
@@ -43,6 +55,7 @@ const PATH_MAP = {
   "@ryansaxe/pair-wake": ["./packages/wake/src/index.ts"],
   "@ryansaxe/pair-overlay": ["./packages/overlay/src/index.ts"],
   "@ryansaxe/pair-ui": ["./packages/ui/src/index.ts"],
+  "@ryansaxe/pair-ui/radix": ["./packages/ui/src/radix.ts"],
   "@ryansaxe/pair-ui/vendor": ["./packages/ui/src/vendor.ts"],
   "@ryansaxe/pair-server": ["./packages/server/src/index.ts"],
   "@ryansaxe/pair-mcp": ["./packages/mcp/src/index.ts"],
@@ -122,8 +135,8 @@ export async function compileWorkspacePackages(rootDir) {
         `Failed compiling packages/${pkg.dir}:\n${formatDiagnostics(diagnostics)}`,
       );
     }
-    if (pkg.bin) {
-      await chmod(path.join(pkgDir, pkg.bin), 0o755);
+    for (const bin of pkg.bins ?? []) {
+      await chmod(path.join(pkgDir, bin), 0o755);
     }
   }
   return emittedFiles;

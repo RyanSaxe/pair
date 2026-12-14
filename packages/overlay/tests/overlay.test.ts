@@ -28,7 +28,6 @@ import {
 } from "../src/state/surface.ts";
 import {
   collectNamespaces,
-  countBellUnread,
   createDockActionRegistry,
   cycleUnreadNotification,
   DEFAULT_DESKTOP_PLACE,
@@ -38,7 +37,6 @@ import {
   formatAnswersCount,
   formatNotesCount,
   formatThreadsCount,
-  groupThreadsByStatus,
   isIgnoredElement,
   isOriginRelativeHref,
   OVERLAY_HOST_ID,
@@ -184,7 +182,7 @@ void test("readOverlayDistFile rejects path traversal and reads built overlay bu
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
 });
 
-void test("partitionNotifications and countBellUnread split Here/Elsewhere and respect Focus mute", () => {
+void test("partitionNotifications splits Here and Elsewhere notifications", () => {
   const items: NotificationItem[] = [
     makeNotification({ id: "n-1", targetId: "target-a", unread: true }),
     makeNotification({ id: "n-2", targetId: "target-a", unread: false }),
@@ -194,31 +192,6 @@ void test("partitionNotifications and countBellUnread split Here/Elsewhere and r
   const split = partitionNotifications(items, "target-a");
   assert.equal(split.here.length, 2);
   assert.equal(split.elsewhere.length, 1);
-
-  assert.equal(
-    countBellUnread({
-      notifications: items,
-      currentTargetId: "target-a",
-      focusMute: false,
-    }),
-    2,
-  );
-  assert.equal(
-    countBellUnread({
-      notifications: items,
-      currentTargetId: "target-a",
-      focusMute: true,
-    }),
-    1,
-  );
-  assert.equal(
-    countBellUnread({
-      notifications: [],
-      unreadThreadIds: new Set(["t-1", "t-2"]),
-      currentTargetId: "target-a",
-    }),
-    2,
-  );
 });
 
 void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mute filtering", () => {
@@ -270,125 +243,6 @@ void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mut
     })?.id,
     "n-here-1",
   );
-});
-
-void test("groupThreadsByStatus partitions into Unread, Replying, Waiting, and Resolved", () => {
-  const unreadThread = makeThread("t-unread", {
-    unread: true,
-    messages: [
-      {
-        id: "m1",
-        author: "reviewer",
-        markdown: "Can you check this?",
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-      },
-      {
-        id: "m2",
-        author: "agent",
-        markdown: "Checked and fixed.",
-        attachments: [],
-        createdAt: "2026-12-09T20:01:00.000Z",
-      },
-    ],
-  });
-  const replyingThread = makeThread("t-replying", {
-    acknowledgedMessageId: "msg-t-replying",
-  });
-  const waitingThread = makeThread("t-waiting", {
-    messages: [
-      {
-        id: "m-att",
-        author: "reviewer",
-        markdown: "",
-        attachments: [
-          {
-            id: "att-1",
-            kind: "file",
-            mimeType: "application/pdf",
-            fileName: "spec.pdf",
-            filePath: "/api/uploads/t/att-1",
-            width: 0,
-            height: 0,
-          },
-        ],
-        createdAt: "2026-12-09T20:00:00.000Z",
-      },
-    ],
-  });
-  const resolvedThread = makeThread("t-resolved", { resolved: true });
-  const agreedThread = makeThread("t-agreed", {
-    agreedAt: "2026-12-09T20:05:00.000Z",
-    agreedMessageId: "m-ok",
-  });
-  const repliedReadThread = makeThread("t-replied", {
-    unread: false,
-    messages: [
-      {
-        id: "m-r1",
-        author: "reviewer",
-        markdown: "Is this fast?",
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-      },
-      {
-        id: "m-r2",
-        author: "agent",
-        markdown: "Yes, O(n) single pass.",
-        attachments: [],
-        createdAt: "2026-12-09T20:02:00.000Z",
-      },
-    ],
-  });
-  const pureAckThread = makeThread("t-pure-ack", {
-    unread: false,
-    messages: [
-      {
-        id: "m-a1",
-        author: "reviewer",
-        markdown: "Please look",
-        attachments: [],
-        createdAt: "2026-12-09T20:00:00.000Z",
-      },
-      {
-        id: "m-a2",
-        author: "agent",
-        markdown: "",
-        attachments: [],
-        createdAt: "2026-12-09T20:01:00.000Z",
-      },
-    ],
-  });
-
-  const groups = groupThreadsByStatus(
-    [
-      unreadThread,
-      replyingThread,
-      waitingThread,
-      repliedReadThread,
-      pureAckThread,
-      resolvedThread,
-      agreedThread,
-    ],
-    new Set(["t-unread"]),
-  );
-  assert.deepEqual(
-    groups.unread.map((t) => t.id),
-    ["t-unread"],
-  );
-  assert.deepEqual(groups.replying.map((t) => t.id).toSorted(), [
-    "t-pure-ack",
-    "t-replying",
-  ]);
-  assert.deepEqual(
-    groups.waiting.map((t) => t.id),
-    ["t-waiting"],
-  );
-  assert.deepEqual(
-    groups.replied.map((t) => t.id),
-    ["t-replied"],
-  );
-  assert.equal(groups.resolved.length, 2);
 });
 
 void test("parseSnippetHighlights strips FTS brackets into highlight segments and collectNamespaces keeps active filter visible", () => {

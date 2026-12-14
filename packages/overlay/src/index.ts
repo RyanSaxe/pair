@@ -47,10 +47,8 @@ export {
   partitionByPriority,
 } from "./state/dockPriority.ts";
 export {
-  countBellUnread,
   countUnifiedInboxItems,
   cycleUnreadNotification,
-  groupThreadsByStatus,
   isOriginRelativeHref,
   notificationMatchesThread,
   partitionNotifications,

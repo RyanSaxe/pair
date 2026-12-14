@@ -184,7 +184,7 @@ async function resolveImport(
     return {
       errors: [
         {
-          text: `Package "${args.path}" is not bundled or installed locally, and CDN fallback is disabled (cdn: "off" or PAIR_MCP_CDN=off). Bundled packages: ${BUNDLED_SUMMARY}.`,
+          text: `Package "${args.path}" is not bundled or installed locally, and CDN fallback is disabled (cdn: "off" in config.json). Bundled packages: ${BUNDLED_SUMMARY}.`,
         },
       ],
     };

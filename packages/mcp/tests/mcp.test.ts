@@ -14,12 +14,11 @@ import { buildFeedbackState, createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
-  SKILL_COMPONENTS_URI,
+  COMPONENTS_RESOURCE_URI,
   createPairMcpServer,
   createToolHandlers,
   startPairMcpCli,
 } from "../src/index.ts";
-import type { PairMcpExtension } from "../src/index.ts";
 
 interface TestHubEnv {
   readonly rootDir: string;
@@ -444,107 +443,6 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
   );
 });
 
-void test("createPairMcpServer supports custom PairMcpExtension hooks (sync and async) and rejects duplicate IDs", async (t) => {
-  const env = await startTestHub(t);
-  let capturedBaseUrl = "";
-
-  const syncExt: PairMcpExtension = {
-    id: "sync-ext",
-    register(ctx) {
-      capturedBaseUrl = ctx.baseUrl;
-      ctx.mcpServer.registerTool(
-        "custom_ping",
-        {
-          title: "Custom Ping",
-          description: "Extension ping tool",
-          inputSchema: { message: z.string() },
-        },
-        (args) => ({
-          content: [
-            {
-              type: "text",
-              text: JSON.stringify({
-                pong: args.message,
-                baseUrl: ctx.baseUrl,
-                artifactCount: ctx.hub.store.listArtifacts().length,
-              }),
-            },
-          ],
-        }),
-      );
-    },
-  };
-
-  const asyncExt: PairMcpExtension = {
-    id: "async-ext",
-    async register(ctx) {
-      await delay(10);
-      ctx.mcpServer.registerTool(
-        "custom_async_status",
-        {
-          title: "Custom Async Status",
-          description: "Async extension tool",
-          inputSchema: {},
-        },
-        () => ({
-          content: [{ type: "text", text: JSON.stringify({ ready: true }) }],
-        }),
-      );
-    },
-  };
-
-  assert.throws(
-    () =>
-      createPairMcpServer({
-        hub: env.hub,
-        extensions: [syncExt, { id: "sync-ext", register: () => undefined }],
-      }),
-    /already registered/i,
-  );
-
-  const mcpServer = createPairMcpServer({
-    hub: env.hub,
-    extensions: [syncExt, asyncExt],
-  });
-  const client = new Client({ name: "mcp-ext-client", version: "1.0.0" });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-
-  await mcpServer.connect(serverTransport);
-  await client.connect(clientTransport);
-  t.after(async () => {
-    await client.close();
-    await mcpServer.close();
-  });
-
-  assert.equal(capturedBaseUrl, env.url);
-  const toolsList = await client.listTools();
-  const names = new Set(toolsList.tools.map((tool) => tool.name));
-  assert.ok(names.has("custom_ping"));
-  assert.ok(names.has("custom_async_status"));
-  assert.equal(names.has("get_plan"), false);
-
-  const pingRes = await client.callTool({
-    name: "custom_ping",
-    arguments: { message: "hello" },
-  });
-  assert.equal(pingRes.isError, undefined);
-  assert.ok(Array.isArray(pingRes.content));
-  const firstPing = pingRes.content[0];
-  assert.ok(firstPing && firstPing.type === "text");
-  assert.deepEqual(JSON.parse(firstPing.text), {
-    pong: "hello",
-    baseUrl: env.url,
-    artifactCount: 0,
-  });
-
-  const asyncRes = await client.callTool({
-    name: "custom_async_status",
-    arguments: {},
-  });
-  assert.equal(asyncRes.isError, undefined);
-});
-
 void test("createPairMcpServer registers core tools and SEP-2640 skill resources cleanly with @modelcontextprotocol/sdk", async (t) => {
   const env = await startTestHub(t);
   const mcpServer = createPairMcpServer({ hub: env.hub });
@@ -599,10 +497,10 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
 
   const resourcesList = await client.listResources();
   const resourceUris = resourcesList.resources.map((res) => res.uri).toSorted();
-  assert.deepEqual(resourceUris, [SKILL_COMPONENTS_URI]);
+  assert.deepEqual(resourceUris, [COMPONENTS_RESOURCE_URI]);
 
   const componentsRead = await client.readResource({
-    uri: SKILL_COMPONENTS_URI,
+    uri: COMPONENTS_RESOURCE_URI,
   });
   const firstCompBlock = componentsRead.contents[0];
   assert.ok(firstCompBlock && "text" in firstCompBlock);

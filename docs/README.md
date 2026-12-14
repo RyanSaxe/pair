@@ -31,8 +31,8 @@
 ## Reference and troubleshooting
 
 - [MCP tools and `@/ui` reference](reference/mcp.md): the 15 MCP tools,
-  `pair://skills/pair-mcp/references/components.md`, offline Tailwind v4 JIT
-  utilities, and built-in `@/ui` and `@/ui/radix` components.
+  `pair://references/components.md`, offline Tailwind v4 JIT utilities, and
+  built-in `@/ui` and `@/ui/radix` components.
 - [CLI and configuration reference](reference/commands.md): `pair-mcp` plugin
   commands, the five OS-level `pair` commands, environment variables,
   `config.json`, and `settings.json`.

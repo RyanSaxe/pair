@@ -46,14 +46,6 @@ export function readStoredFocusMuted(): boolean {
   }
 }
 
-export function writeStoredFocusMuted(muted: boolean): void {
-  try {
-    window.localStorage.setItem("pair-mcp:focus-mute", muted ? "1" : "0");
-  } catch {
-    // Ignore restricted storage frames
-  }
-}
-
 export function resolveInitialOverlaySurface(): OverlaySurface {
   const { openInbox, threadId } = parseInboxLocationParams(
     window.location.search,

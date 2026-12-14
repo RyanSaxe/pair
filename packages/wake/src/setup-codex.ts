@@ -4,7 +4,7 @@ import path from "node:path";
 import { getErrorCode } from "./process.ts";
 
 export const DEFAULT_PAIR_CODEX_RULE =
-  'prefix_rule(pattern=["pair"], decision="allow", justification="pair: the command talks to its local hub and writes the session under the state directory")';
+  'prefix_rule(pattern=["pair"], decision="allow", justification="pair: registers agents, lists running agents, sends multi-agent messages, and spawns agent CLIs")';
 
 export interface InstallCodexRulesOptions {
   readonly codexHome?: string;

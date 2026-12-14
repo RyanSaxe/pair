@@ -43,12 +43,7 @@ export type {
   StateDirOptions,
 } from "./registry.ts";
 
-export {
-  listenSocket,
-  sendSocketLine,
-  sendSocketLines,
-  sendSocketRequest,
-} from "./socket.ts";
+export { listenSocket, sendSocketLines, sendSocketRequest } from "./socket.ts";
 export type {
   SocketDeliverHandler,
   SocketListener,

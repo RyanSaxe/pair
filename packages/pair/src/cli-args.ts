@@ -1,14 +1,4 @@
-const BOOLEAN_FLAGS = new Set([
-  "json",
-  "check",
-  "ack",
-  "plan-first",
-  "help",
-  "offline",
-  "replace",
-  "all",
-  "hook",
-]);
+const BOOLEAN_FLAGS = new Set(["json", "check", "ack", "help", "hook"]);
 
 export interface PairCliIo {
   readonly stdout?: (line: string) => void;
@@ -16,7 +6,6 @@ export interface PairCliIo {
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly stdinText?: string;
-  readonly fetchImpl?: typeof fetch;
   readonly isPidAlive?: (pid: number) => boolean;
 }
 
@@ -26,7 +15,6 @@ export interface ResolvedCliIo {
   readonly env: NodeJS.ProcessEnv;
   readonly cwd: string;
   readonly stdinText?: string;
-  readonly fetchImpl: typeof fetch;
   readonly isPidAlive?: (pid: number) => boolean;
 }
 
@@ -34,7 +22,6 @@ export interface ParsedCliArgs {
   readonly positionals: readonly string[];
   readonly flags: ReadonlyMap<string, string>;
   readonly booleans: ReadonlySet<string>;
-  readonly multi: ReadonlyMap<string, readonly string[]>;
   readonly passthrough: readonly string[];
 }
 
@@ -53,22 +40,8 @@ export function resolveCliIo(io: PairCliIo = {}): ResolvedCliIo {
     env: io.env ?? process.env,
     cwd: io.cwd ?? process.cwd(),
     stdinText: io.stdinText,
-    fetchImpl: io.fetchImpl ?? globalThis.fetch,
     isPidAlive: io.isPidAlive,
   };
-}
-
-function appendMultiFlag(
-  multi: Map<string, string[]>,
-  key: string,
-  value: string,
-): void {
-  const list = multi.get(key);
-  if (list) {
-    list.push(value);
-  } else {
-    multi.set(key, [value]);
-  }
 }
 
 function parseLongFlag(options: {
@@ -76,15 +49,13 @@ function parseLongFlag(options: {
   readonly next: string | undefined;
   readonly flags: Map<string, string>;
   readonly booleans: Set<string>;
-  readonly multi: Map<string, string[]>;
 }): boolean {
-  const { token, next, flags, booleans, multi } = options;
+  const { token, next, flags, booleans } = options;
   const eq = token.indexOf("=");
   if (eq > 2) {
     const key = token.slice(2, eq);
     const val = token.slice(eq + 1);
     flags.set(key, val);
-    appendMultiFlag(multi, key, val);
     return false;
   }
   const key = token.slice(2);
@@ -94,7 +65,6 @@ function parseLongFlag(options: {
   }
   if (next !== undefined && !next.startsWith("--") && next !== "-h") {
     flags.set(key, next);
-    appendMultiFlag(multi, key, next);
     return true;
   }
   booleans.add(key);
@@ -105,7 +75,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   const positionals: string[] = [];
   const flags = new Map<string, string>();
   const booleans = new Set<string>();
-  const multi = new Map<string, string[]>();
   const passthrough: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -125,7 +94,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         next: argv[i + 1],
         flags,
         booleans,
-        multi,
       });
       if (consumedNext) i += 1;
       continue;
@@ -133,5 +101,5 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     positionals.push(token);
   }
 
-  return { positionals, flags, booleans, multi, passthrough };
+  return { positionals, flags, booleans, passthrough };
 }

@@ -83,15 +83,11 @@ export type {
 } from "./tool-schemas.ts";
 
 export {
+  COMPONENTS_RESOURCE_URI,
   PAIR_MCP_INSTRUCTIONS,
-  SKILL_COMPONENTS_URI,
   createPairMcpServer,
 } from "./server.ts";
-export type {
-  CreatePairMcpServerOptions,
-  PairMcpExtension,
-  PairMcpExtensionContext,
-} from "./server.ts";
+export type { CreatePairMcpServerOptions } from "./server.ts";
 
 export {
   formatPairMcpHelp,

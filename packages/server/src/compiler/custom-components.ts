@@ -1,7 +1,7 @@
 /**
- * Discovery, metadata extraction, cache fingerprinting, and MCP instruction
- * formatting for user-provided custom TSX components under
- * `~/.config/pair-mcp/components/` (or `componentsDir` in `config.json`).
+ * Discovery, metadata extraction, and cache fingerprinting for user-provided
+ * custom TSX components under `$PAIR_CONFIG_DIR/components/` (or
+ * `componentsDir` in `config.json`).
  */
 import { createHash } from "node:crypto";
 import type { Dirent } from "node:fs";
@@ -286,27 +286,4 @@ export async function fingerprintCustomComponentsDir(
   hash.update("|");
   hash.update(stats.join("|"));
   return hash.digest("hex").slice(0, 16);
-}
-
-export function formatCustomComponentsInstructions(
-  components: readonly CustomComponentEntry[],
-): string | undefined {
-  if (components.length === 0) return undefined;
-  const lines: string[] = [
-    "## Custom user components (`@/components/<name>`)",
-    "",
-    'The user configured custom TSX components that compile offline in `format: "tsx"` artifacts (with sibling CSS injected automatically):',
-    "",
-  ];
-  for (const item of components) {
-    const exportList =
-      item.exports.length > 0
-        ? ` (exports: ${item.exports.map((name) => `\`${name}\``).join(", ")})`
-        : "";
-    const parts: string[] = [`- \`${item.importPath}\`${exportList}`];
-    if (item.summary) parts.push(`: ${item.summary}`);
-    if (item.propsSignature) parts.push(` Props: \`${item.propsSignature}\``);
-    lines.push(parts.join(""));
-  }
-  return lines.join("\n");
 }

@@ -43,7 +43,9 @@ function resolveImportTarget(specifier: string, baseDir?: string): string {
   if (
     path.isAbsolute(specifier) ||
     specifier.startsWith("./") ||
-    specifier.startsWith("../")
+    specifier.startsWith("../") ||
+    specifier.startsWith(".\\") ||
+    specifier.startsWith("..\\")
   ) {
     const resolved = path.isAbsolute(specifier)
       ? specifier

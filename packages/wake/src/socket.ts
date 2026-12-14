@@ -230,11 +230,3 @@ export function sendSocketLines(
     client.end(`${lines.join("\n")}\n`);
   });
 }
-
-export function sendSocketLine(
-  socketPath: string,
-  payload: unknown,
-  options?: SocketSendOptions,
-): Promise<SocketSendResult> {
-  return sendSocketLines(socketPath, [JSON.stringify(payload)], options);
-}

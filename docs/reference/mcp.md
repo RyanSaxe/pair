@@ -58,8 +58,8 @@ conversation with `read_thread` and `reply_thread`.
 
 ## Reference resource
 
-- `pair://skills/pair-mcp/references/components.md`: API reference for `@/ui`
-  components, Radix primitives, bridge hooks, and theme tokens.
+- `pair://references/components.md`: API reference for `@/ui` components, Radix
+  primitives, bridge hooks, and theme tokens.
 
 ## Hub plugin delegation
 

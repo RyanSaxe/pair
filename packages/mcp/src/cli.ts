@@ -26,7 +26,6 @@ import type {
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { createPairMcpServer } from "./server.ts";
-import type { PairMcpExtension } from "./server.ts";
 
 const HealthResponseSchema = z.object({
   ok: z.literal(true),
@@ -43,7 +42,6 @@ export interface StartPairMcpCliOptions {
   readonly stateDir?: string;
   readonly configDir?: string;
   readonly referencesDir?: string;
-  readonly extensions?: readonly PairMcpExtension[];
   readonly plugins?: readonly PairPlugin[];
   readonly defaultPlugins?: readonly PairPlugin[];
   readonly defaultPluginFactories?: readonly PairPluginFactory[];
@@ -319,7 +317,6 @@ export async function startPairMcpCli(
     hub,
     baseUrl,
     referencesDir: options.referencesDir,
-    extensions: options.extensions,
     env,
   });
 

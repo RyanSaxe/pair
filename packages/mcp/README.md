@@ -1,15 +1,16 @@
 # @ryansaxe/pair-mcp
 
-Standalone MCP stdio server (`pair-mcp`) and bundled agent skill resources for
-publishing interactive browser artifacts, asking the reviewer questions, and
-proxying live local apps.
+Standalone MCP stdio server (`pair-mcp`) and bundled component reference
+resource for publishing interactive browser artifacts, managing multi-page
+collections, asking the reviewer questions, and proxying live local apps.
 
 ## Core tools
 
-The server registers 13 core tools:
+The server registers 15 core tools:
 
-- **Artifacts and proxies:** `create_artifact`, `read_artifact`,
-  `update_artifact`, `attach_url`, `list_artifacts`
+- **Artifacts, collections, and proxies:** `create_artifact`, `read_artifact`,
+  `update_artifact`, `create_collection`, `update_collection`, `attach_url`,
+  `list_artifacts`
 - **Feedback, threads, and questions:** `read_feedback`, `reply_feedback`,
   `read_thread`, `reply_thread`, `ask_user`
 - **Status and discovery:** `set_status`, `search_all`, `list_collections`
@@ -27,10 +28,10 @@ inbox notification, and returns
 the reviewer replies, the hub wakes the agent holding the thread's lease, and
 the agent continues with `read_thread` and `reply_thread`.
 
-## Skill resources
+## Reference resource
 
-- `pair://skills/pair-mcp/SKILL.md`
-- `pair://skills/pair-mcp/references/components.md`
+- `pair://references/components.md`: API reference for `@/ui` components, Radix
+  primitives, bridge hooks, and theme tokens.
 
 See [docs/reference/mcp.md](../../docs/reference/mcp.md) for parameter tables
 and `@/ui` component details.

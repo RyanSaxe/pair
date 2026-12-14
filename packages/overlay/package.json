@@ -19,8 +19,7 @@
   },
   "dependencies": {
     "@ryansaxe/pair-protocol": "*",
-    "react": "^19.1.0",
-    "zod": "^3.25.0"
+    "react": "^19.1.0"
   },
   "publishConfig": {
     "access": "public"

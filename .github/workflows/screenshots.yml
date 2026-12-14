@@ -12,8 +12,10 @@ on:
     paths:
       - packages/overlay/**
       - packages/ui/**
+      - packages/pair/src/cards/**
       - packages/pair/src/shell*.ts
       - scripts/screenshots.mjs
+      - scripts/screenshots-fixtures.mjs
       - .github/workflows/screenshots.yml
 
 jobs:

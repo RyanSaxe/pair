@@ -45,7 +45,7 @@ Transition phases with `update_collection` passing `metadata: { phase }`.
 3. For TSX pages, import built-in components from `"@/ui"` (`Page`, `Section`,
    `Card`, `Callout`, `Decision`, `Checklist`, `CodeView`, `Formula`, `Chart`,
    `Diagram`, `Plot`, `Tabs`, `Sources`, `Steps`) and read the MCP resource
-   `pair://skills/pair-mcp/references/components.md` for exact props.
+   `pair://references/components.md` for exact props.
 4. Call `set_status` with `targetId: collectionId` during multi-step work and
    set `state: "done"` when the round is ready.
 5. Write plain, direct sentences in pages, Agreed items, and replies. Do not use

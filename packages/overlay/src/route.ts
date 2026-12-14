@@ -1,12 +1,9 @@
 /**
  * Multi-route pathname normalization, anchor route tagging, route-based
- * pin/highlight matching, cross-route navigation URLs + sessionStorage
- * pending-open handoff, and CommandSheet route-badge visibility helpers.
+ * pin/highlight matching, and cross-route navigation URLs with sessionStorage
+ * pending-open handoff.
  */
-import type {
-  Anchor,
-  FeedbackState,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 
 function stripArtifactPrefix(path: string, artifactId?: string): string {
   if (artifactId) {
@@ -121,23 +118,6 @@ export function groupItemsByRoute<T>(
     else groups.set(route, [item]);
   }
   return Array.from(groups, ([route, grouped]) => ({ route, items: grouped }));
-}
-
-export function shouldShowRouteBadges(feedback: FeedbackState): boolean {
-  const routes = new Set<string>();
-  for (const note of feedback.notes) {
-    if (note.anchor.route) routes.add(normalizeRoutePath(note.anchor.route));
-  }
-  for (const thread of feedback.threads) {
-    if (thread.anchor.route) {
-      routes.add(normalizeRoutePath(thread.anchor.route));
-    }
-  }
-  if (routes.size > 1) return true;
-  for (const route of routes) {
-    if (route !== "/") return true;
-  }
-  return false;
 }
 
 export interface PendingOpenItem {

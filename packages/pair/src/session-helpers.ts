@@ -33,10 +33,6 @@ function stripNonMarkup(html: string): string {
     .replace(/<!--[\s\S]*?-->/g, " ");
 }
 
-export function stripHtmlTags(raw: string): string {
-  return extractIndexableText(raw, "html");
-}
-
 const ANONYMOUS_DECISION = Symbol("anonymous-decision");
 
 function classifyDecisionTag(

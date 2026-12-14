@@ -1,8 +1,7 @@
 /**
- * Pure Bell inbox helpers: Here/Elsewhere notification partitioning, unread
- * counting (strictly excluding outgoing drafts), U/Shift+U unread cycling with
- * Focus mute filtering, 4-bucket thread grouping (Unread / Replying / Waiting /
- * Resolved), and safe notification payload parsing.
+ * Pure Bell inbox helpers: Here/Elsewhere notification partitioning, unified
+ * unread counting, U/Shift+U unread cycling with Focus mute filtering,
+ * substantive-reply detection, and safe notification payload parsing.
  */
 import type {
   NotificationCategory,
@@ -22,14 +21,6 @@ export interface CycleNotificationOptions {
   readonly direction: "next" | "prev";
   readonly currentTargetId?: string;
   readonly focusMute?: boolean;
-}
-
-export interface GroupedThreads {
-  readonly unread: Thread[];
-  readonly replying: Thread[];
-  readonly waiting: Thread[];
-  readonly replied: Thread[];
-  readonly resolved: Thread[];
 }
 
 export function resolveHubBase(
@@ -126,31 +117,6 @@ export function countUnifiedInboxItems(options: {
   return count;
 }
 
-export function countBellUnread(options: {
-  readonly notifications: readonly NotificationItem[];
-  readonly unreadThreadIds?: ReadonlySet<string>;
-  readonly hasUnreadSubmissionReply?: boolean;
-  readonly currentTargetId?: string;
-  readonly focusMute?: boolean;
-}): number {
-  const active = options.notifications.filter((item) =>
-    isIncludedNotification(item, options.currentTargetId, options.focusMute),
-  );
-  let count = active.length;
-  if (options.unreadThreadIds && options.unreadThreadIds.size > 0) {
-    for (const threadId of options.unreadThreadIds) {
-      const covered = active.some(
-        (n) => n.id === threadId || notifHrefMatchesThreadId(n.href, threadId),
-      );
-      if (!covered) count += 1;
-    }
-  }
-  if (options.hasUnreadSubmissionReply && active.length === 0) {
-    count += 1;
-  }
-  return count;
-}
-
 function pickEdgeItem(
   items: readonly NotificationItem[],
   direction: "next" | "prev",
@@ -194,71 +160,6 @@ export function hasSubstantiveContent(
   return [msg.attachments, msg.sources, msg.steps].some(
     (list) => Array.isArray(list) && list.length > 0,
   );
-}
-
-function isThreadAcknowledged(thread: Thread): boolean {
-  const last = thread.messages.at(-1);
-  if (last?.author === "agent" && !hasSubstantiveContent(last)) return true;
-  if (last?.author !== "reviewer") return false;
-  return (
-    Boolean(thread.acknowledgedAt) || thread.acknowledgedMessageId === last.id
-  );
-}
-
-function isThreadUnread(
-  thread: Thread,
-  unreadThreadIds: ReadonlySet<string>,
-): boolean {
-  if (unreadThreadIds.has(thread.id)) return true;
-  const last = thread.messages.at(-1);
-  return (
-    thread.unread && last?.author === "agent" && hasSubstantiveContent(last)
-  );
-}
-
-function classifyThreadBucket(
-  thread: Thread,
-  unreadThreadIds: ReadonlySet<string>,
-  activeStatusTargetId?: string,
-): keyof GroupedThreads {
-  if (thread.resolved || thread.agreedAt || thread.agreedMessageId) {
-    return "resolved";
-  }
-  if (isThreadUnread(thread, unreadThreadIds)) return "unread";
-  const last = thread.messages.at(-1);
-  if (last?.author === "agent") {
-    return hasSubstantiveContent(last) ? "replied" : "replying";
-  }
-  if (isThreadAcknowledged(thread) || activeStatusTargetId === thread.id) {
-    return "replying";
-  }
-  return "waiting";
-}
-
-export function groupThreadsByStatus(
-  threads: readonly Thread[],
-  unreadThreadIds: ReadonlySet<string>,
-  activeStatusTargetId?: string,
-): GroupedThreads {
-  const grouped: Record<keyof GroupedThreads, Thread[]> = {
-    unread: [],
-    replying: [],
-    waiting: [],
-    replied: [],
-    resolved: [],
-  };
-  const sorted = threads.toSorted((a, b) =>
-    b.updatedAt.localeCompare(a.updatedAt),
-  );
-  for (const thread of sorted) {
-    const bucket = classifyThreadBucket(
-      thread,
-      unreadThreadIds,
-      activeStatusTargetId,
-    );
-    grouped[bucket].push(thread);
-  }
-  return grouped;
 }
 
 const VALID_CATEGORIES = new Set<NotificationCategory>([

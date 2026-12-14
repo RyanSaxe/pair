@@ -13,9 +13,9 @@ import type {
   ThemeRegistrationRaw,
 } from "shiki";
 import { z } from "zod";
+import { resolveConfigDir } from "../config.ts";
 import {
   readUserConfig,
-  resolveConfigDir,
   resolveConfigFilePath,
   type UserConfig,
 } from "./settings.ts";
