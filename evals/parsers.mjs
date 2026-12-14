@@ -17,9 +17,77 @@ function previewText(value, maxLen = 300) {
   }
 }
 
-function optionalStringPreview(value) {
+function optionalFullText(value) {
   if (value === undefined || value === null) return undefined;
-  return typeof value === "string" ? value : previewText(value);
+  if (typeof value === "string") return value;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function extractFullResultText(value) {
+  if (typeof value === "string") return value;
+  if (value === undefined || value === null) return "";
+  if (isObject(value) && Array.isArray(value.content)) {
+    return extractBlockContentText(value.content);
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function extractGuidanceFromField(value, depth) {
+  if (typeof value === "string") return extractGuidanceText(value);
+  if (isObject(value)) return extractGuidanceFromObject(value, depth + 1);
+  return null;
+}
+
+function extractGuidanceFromObject(parsed, depth = 0) {
+  if (!isObject(parsed) || depth > 2) return null;
+  if (typeof parsed.guidance === "string" && parsed.guidance.trim()) {
+    return parsed.guidance.trim();
+  }
+  if (Array.isArray(parsed.content)) {
+    return extractGuidanceText(extractBlockContentText(parsed.content));
+  }
+  for (const key of ["result", "output", "text"]) {
+    const found = extractGuidanceFromField(parsed[key], depth);
+    if (found) return found;
+  }
+  return null;
+}
+
+const GUIDANCE_FIELD_RE = /"guidance"\s*:\s*"((?:[^"\\]|\\.)+)"/;
+
+function parseJsonGuidance(rawText) {
+  const trimmed = rawText.trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null;
+  try {
+    return extractGuidanceFromObject(JSON.parse(trimmed));
+  } catch {
+    return null;
+  }
+}
+
+function decodeRegexGuidance(rawMatch) {
+  try {
+    const decoded = JSON.parse(`"${rawMatch}"`);
+    return typeof decoded === "string" ? decoded.trim() || null : null;
+  } catch {
+    return rawMatch.trim() || null;
+  }
+}
+
+export function extractGuidanceText(rawText) {
+  if (typeof rawText !== "string" || !rawText.includes("guidance")) return null;
+  const fromJson = parseJsonGuidance(rawText);
+  if (fromJson) return fromJson;
+  const match = GUIDANCE_FIELD_RE.exec(rawText);
+  return match ? decodeRegexGuidance(match[1]) : null;
 }
 
 function normalizeMcpToolName(rawName) {
@@ -93,12 +161,15 @@ function recordClaudeToolResult(block, state) {
   if (!existing) return;
   const isError = Boolean(block.is_error);
   const contentText = extractBlockContentText(block.content);
+  const guidance = extractGuidanceText(contentText);
   if (isError) {
     state.errors.push(`${existing.tool}: ${contentText.slice(0, 240)}`);
   }
   state.traceById.set(block.tool_use_id, {
     ...existing,
     isError,
+    hasGuidance: Boolean(guidance),
+    ...(guidance ? { guidancePreview: guidance.slice(0, 200) } : {}),
     ...(isError ? { errorText: contentText.slice(0, 400) } : {}),
     resultPreview: contentText.slice(0, 300),
   });
@@ -167,27 +238,32 @@ export function parseClaudeEvents(events) {
   };
 }
 
+function isCodexItemError(item) {
+  const hasResultErr = isObject(item.result) && Boolean(item.result.isError);
+  return Boolean(item.error) || item.status === "failed" || hasResultErr;
+}
+
 function recordCodexMcpCall(item, state) {
   const server = String(item.server ?? "");
   const tool = String(item.tool ?? "");
-  const hasResultErr = isObject(item.result) && Boolean(item.result.isError);
-  const isError =
-    Boolean(item.error) || item.status === "failed" || hasResultErr;
+  const isError = isCodexItemError(item);
   if (server.includes("pair")) state.mcpConnected = true;
-  const resultText = item.error
-    ? previewText(item.error)
-    : previewText(item.result);
-  if (isError) state.errors.push(`${tool}: ${resultText.slice(0, 240)}`);
-  state.toolTrace.push({
+  const fullText = extractFullResultText(item.error ?? item.result);
+  const guidance = extractGuidanceText(fullText);
+  if (isError) state.errors.push(`${tool}: ${fullText.slice(0, 240)}`);
+  const entry = {
     index: state.toolTrace.length + 1,
     tool,
     mcpServer: server,
     rawToolName: `${server}:${tool}`,
     arguments: item.arguments,
     isError,
-    ...(isError ? { errorText: resultText.slice(0, 400) } : {}),
-    resultPreview: resultText.slice(0, 300),
-  });
+    hasGuidance: Boolean(guidance),
+    resultPreview: fullText.slice(0, 300),
+  };
+  if (guidance) entry.guidancePreview = guidance.slice(0, 200);
+  if (isError) entry.errorText = fullText.slice(0, 400);
+  state.toolTrace.push(entry);
 }
 
 function collectCodexItem(item, state) {
@@ -257,7 +333,7 @@ function resolveAgyToolMeta(toolInfo, rawName) {
 function isAgyStepError(statusText, errorStr, outputStr) {
   if (statusText === "ERROR" || statusText === "FAILED") return true;
   if (errorStr) return true;
-  return Boolean(outputStr && outputStr.includes('"isError": true'));
+  return Boolean(outputStr && /"isError"\s*:\s*true/.test(outputStr));
 }
 
 function pickTextSlice(primary, fallback, maxLen) {
@@ -272,38 +348,56 @@ function assignOptional(target, key, value) {
 function buildAgyStepEntry(options) {
   const { prev, orderLen, meta, rawName, isError, errorStr, outputStr } =
     options;
+  const prior = prev ?? {};
+  const guidance = extractGuidanceText(outputStr);
   const entry = {
-    index: prev ? prev.index : orderLen,
+    index: prior.index ?? orderLen,
     tool: meta.tool,
     rawToolName: rawName,
-    arguments: meta.args ?? prev?.arguments,
-    isError: isError || Boolean(prev?.isError),
+    arguments: meta.args ?? prior.arguments,
+    isError: isError || Boolean(prior.isError),
+    hasGuidance: Boolean(guidance || prior.hasGuidance),
   };
   assignOptional(entry, "mcpServer", meta.mcpServer);
   assignOptional(
     entry,
+    "guidancePreview",
+    pickTextSlice(guidance, prior.guidancePreview, 200),
+  );
+  assignOptional(
+    entry,
     "errorText",
-    pickTextSlice(errorStr, prev?.errorText, 400),
+    pickTextSlice(errorStr, prior.errorText, 400),
   );
   assignOptional(
     entry,
     "resultPreview",
-    pickTextSlice(outputStr, prev?.resultPreview, 300),
+    pickTextSlice(outputStr, prior.resultPreview, 300),
   );
   return entry;
 }
 
+function resolveAgyStepId(su, fallbackIndex) {
+  return String(su.step_id ?? su.step_index ?? su.index ?? fallbackIndex);
+}
+
+function extractAgyStepPayload(su, toolInfo) {
+  const errorStr = optionalFullText(su.error ?? toolInfo.error);
+  const outputStr = optionalFullText(
+    su.output ?? toolInfo.output ?? su.result ?? toolInfo.result,
+  );
+  const isError = isAgyStepError(String(su.state ?? ""), errorStr, outputStr);
+  return { errorStr, outputStr, isError };
+}
+
 function collectAgyToolStep(su, state) {
-  const stepId = String(su.step_id ?? su.index ?? state.stepOrder.length);
+  const stepId = resolveAgyStepId(su, state.stepOrder.length);
   const toolInfo = isObject(su.tool_info) ? su.tool_info : {};
   const rawName = String(toolInfo.name ?? su.tool_name ?? "unknown");
   const meta = resolveAgyToolMeta(toolInfo, rawName);
   if (meta.mcpServer?.includes("pair")) state.mcpConnected = true;
 
-  const errorStr = optionalStringPreview(su.error);
-  const outputStr = optionalStringPreview(su.output);
-  const isError = isAgyStepError(String(su.state ?? ""), errorStr, outputStr);
-
+  const { errorStr, outputStr, isError } = extractAgyStepPayload(su, toolInfo);
   if (!state.stepMap.has(stepId)) state.stepOrder.push(stepId);
   const entry = buildAgyStepEntry({
     prev: state.stepMap.get(stepId),
@@ -350,22 +444,43 @@ function handleAgyEvent(ev, state) {
   }
 }
 
+function isSameAgyCall(prev, entry) {
+  return (
+    Boolean(prev) &&
+    prev.tool === entry.tool &&
+    prev.rawToolName === entry.rawToolName &&
+    JSON.stringify(prev.arguments) === JSON.stringify(entry.arguments)
+  );
+}
+
+function mergeAgyStepEntries(prev, entry) {
+  const merged = {
+    ...prev,
+    ...entry,
+    index: prev.index,
+    isError: prev.isError || entry.isError,
+    hasGuidance: Boolean(prev.hasGuidance || entry.hasGuidance),
+  };
+  assignOptional(
+    merged,
+    "guidancePreview",
+    entry.guidancePreview ?? prev.guidancePreview,
+  );
+  assignOptional(merged, "errorText", entry.errorText ?? prev.errorText);
+  assignOptional(
+    merged,
+    "resultPreview",
+    entry.resultPreview ?? prev.resultPreview,
+  );
+  return merged;
+}
+
 function collapseConsecutiveAgyDuplicates(entries) {
   const out = [];
   for (const entry of entries) {
     const prev = out[out.length - 1];
-    const sameCall =
-      prev &&
-      prev.tool === entry.tool &&
-      prev.rawToolName === entry.rawToolName &&
-      JSON.stringify(prev.arguments) === JSON.stringify(entry.arguments);
-    if (sameCall) {
-      out[out.length - 1] = {
-        ...prev,
-        ...entry,
-        index: prev.index,
-        isError: prev.isError || entry.isError,
-      };
+    if (isSameAgyCall(prev, entry)) {
+      out[out.length - 1] = mergeAgyStepEntries(prev, entry);
     } else {
       out.push({ ...entry, index: out.length + 1 });
     }
@@ -467,6 +582,8 @@ export function countProseIssues(texts) {
 const RETRY_TOOLS = new Set([
   "create_artifact",
   "update_artifact",
+  "create_collection",
+  "update_collection",
   "shell",
   "Bash",
   "run_command",
@@ -483,4 +600,29 @@ export function countCompileRetries(turns) {
     }
   }
   return retries;
+}
+
+const REMOVED_PAIR_CLI_RE =
+  /\bpair\s+(guide|start|build|publish|read|agreed|progress|propose|plan|phase|reply|pause|close|status|diff)\b/i;
+
+function extractShellCommandText(entry) {
+  const args = entry?.arguments;
+  if (!isObject(args)) return "";
+  if (typeof args.command === "string") return args.command;
+  if (typeof args.CommandLine === "string") return args.CommandLine;
+  return "";
+}
+
+export function findRemovedPairCliCalls(turns) {
+  const matched = [];
+  for (const turn of turns) {
+    if (!turn) continue;
+    for (const entry of turn.toolTrace) {
+      const cmd = extractShellCommandText(entry);
+      if (cmd && REMOVED_PAIR_CLI_RE.test(cmd)) {
+        matched.push(cmd.slice(0, 200));
+      }
+    }
+  }
+  return matched;
 }

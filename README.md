@@ -10,14 +10,14 @@
 In pair programming, one person drives and the other navigates. Agents write
 most of the code now, so `pair` helps you navigate from your browser.
 
-With `pair-mcp`, your agent publishes pages with diagrams, charts, diffs, and
-choices, or opens your running local app for review without changing its code.
-You review from your desktop or phone, leave notes and choices, and send your
-feedback to your agent.
+With `@ryansaxe/pair-mcp`, your agent publishes interactive HTML or TSX pages
+with diagrams, charts, diffs, and choices, or proxies your running local app for
+review without changing its code. You review from your desktop or phone, leave
+notes, pick between options, and send your feedback to your agent.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-mcp-dark.png">
-  <img alt="A checkout retry review published by an agent on desktop and phone. The desktop view shows metrics, a flowchart, a latency chart, a tabbed code diff, a chosen backoff option, and a live status drawer. The phone view shows the same page with an open thread where the agent answered a question." src="assets/pair-mcp-light.png">
+  <img alt="A pair-mcp page titled TSX compiler & overlay pipeline on desktop and phone. The desktop view shows metric tiles, a pipeline flowchart, a vendor chunk size chart, a tabbed code diff, a chosen Tailwind v4 strategy option, and a live status drawer. The phone view shows the same page with an open thread where the agent answered a question about Shadow DOM CSS isolation." src="assets/pair-mcp-light.png">
 </picture>
 
 ## Get started
@@ -25,18 +25,29 @@ feedback to your agent.
 `pair-mcp` and `pair` need Node 22.23.5 or newer in 22, 24.22.3 or newer in 24,
 or 26.13.1 or newer.
 
+`@ryansaxe/pair-mcp` runs as a standalone MCP server with no separate skill to
+install. Add it to your agent client with one command:
+
+Claude Code:
+
 ```sh
-npm install -g @ryansaxe/pair-mcp         # the MCP server and local hub
-npx skills add RyanSaxe/pair -g -s pair-mcp
+claude mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
 ```
 
-Add `pair-mcp` to your agent's MCP configuration:
+Codex:
+
+```sh
+codex mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
+```
+
+Other MCP clients (Cursor, Claude Desktop, OpenCode, Antigravity, and others):
 
 ```json
 {
   "mcpServers": {
     "pair": {
-      "command": "pair-mcp"
+      "command": "npx",
+      "args": ["-y", "@ryansaxe/pair-mcp@latest"]
     }
   }
 }
@@ -48,40 +59,48 @@ Then ask your agent for a page:
 - "compare two ways to cache these queries so I can pick one"
 - "open `http://localhost:3000` in pair so I can mark up the checkout layout"
 
-Your agent publishes the page and opens it in your browser.
-[Install](docs/getting-started/install.md) also covers running from a local
-checkout and startup hooks.
+Your agent publishes the page and returns a local URL to open in your browser.
+[Install](docs/getting-started/install.md) also covers global installs, hub
+plugins, running from a local checkout, and startup hooks.
 
-## The primitives
+## In the browser
 
 Highlight any word or line to leave a note, sketch over a layout or chart, or
 pick between options. When you press **Send**, the local hub saves your feedback
-and wakes your agent. Start a thread when you want an answer right away. Your
-agent replies in place while it keeps working.
+and wakes your agent. Start a thread when you want an answer right away, or
+answer questions your agent sends through `ask_user`. Your agent replies in
+place while it keeps working.
 
-A status pill in the corner shows what your agent is doing and expands when
-multiple tasks run at once. Press <kbd>⌘K</kbd> to answer questions your agent
-is waiting on or search across every page and thread. One local hub serves
-everything on your machine.
+The hub compiles TSX artifacts offline with built-in `@/ui` components, Radix
+primitives, charts, diagrams, formulas, diffs, and a pure-JS Tailwind v4 JIT
+compiler. A status pill in the corner shows what your agent is doing and expands
+when multiple tasks run at once. Press <kbd>⌘K</kbd> to answer pending questions
+or search across every page and thread. One local hub serves everything on your
+machine.
 
-## The `pair` app
+## The `/pair` workflow
 
 For larger tasks you want to plan before your agent edits your project, install
-`@ryansaxe/pair`. It includes `pair-mcp` and adds structured rounds on top of
-the same pages, notes, threads, and inbox.
+`@ryansaxe/pair`. It adds a hub plugin and a `/pair` skill that runs only when
+you invoke it, built on the same `pair-mcp` tools, notes, threads, and inbox.
 
 ```sh
-npm install -g @ryansaxe/pair             # the pair app, with pair-mcp included
-npx skills add RyanSaxe/pair -g           # the pair and pair-mcp skills
+npm install -g @ryansaxe/pair
+npx skills add RyanSaxe/pair -g
 ```
 
-Invoke the `pair` skill with a task:
+Point your MCP client at the global `pair-mcp` command (for example,
+`claude mcp add pair -- pair-mcp` or `"command": "pair-mcp"`), which preloads
+the `pair` plugin automatically. To load a local or co-installed plugin into an
+existing `pair-mcp` setup, run `pair-mcp plugin add <package-or-path>`.
 
-- "plan retrying a charge when the payment gateway times out"
+Invoke `/pair` with a task:
 
-Each round starts on **Agreed** with the decisions you have settled so far. Your
-agent records suggested work as proposals on **Work**, and edits your project
-only after you approve a proposal.
+- "/pair plan retrying a charge when the payment gateway times out"
+
+Your agent drives every round through `pair-mcp` tools. Each round starts on
+**Agreed** with the decisions you have settled so far. Your agent edits your
+project once you approve the plan or start a follow-up proposal on **Work**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/pair-dark.png">
@@ -90,16 +109,16 @@ only after you approve a proposal.
 
 ## Documentation
 
-- [Install](docs/getting-started/install.md): npm packages, MCP config, local
-  checkout, and startup hooks.
-- [Standalone pages and MCP](docs/concepts/artifacts-and-mcp.md): HTML and TSX
-  pages, live local app review, and agent status.
-- [Sessions and rounds](docs/concepts/sessions-and-rounds.md): rounds, Agreed,
-  plans, and Work proposals.
+- [Install](docs/getting-started/install.md): MCP client commands,
+  `@ryansaxe/pair`, hub plugins, local checkouts, and startup hooks.
+- [Standalone artifacts and MCP](docs/concepts/artifacts-and-mcp.md): HTML and
+  TSX artifacts, Tailwind v4 styling, `attach_url`, `ask_user`, and live status.
+- [Sessions and rounds](docs/concepts/sessions-and-rounds.md): phases, Agreed,
+  plans, Work proposals, and transition reminders.
 - [Search and inbox](docs/guides/search.md): answer agent questions and search
   across pages and threads.
-- [Advanced setup](docs/guides/advanced-setup.md): themes, phone access, wake
-  providers, and multi-agent messaging.
+- [Advanced setup](docs/guides/advanced-setup.md): themes, phone access,
+  plugins, custom moments, wake providers, and multi-agent messaging.
 - [Upgrading from 0.6](docs/guides/migration.md): moving existing installs and
   sessions to v1.
 - Reference: [MCP tools and components](docs/reference/mcp.md),

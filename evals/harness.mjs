@@ -19,17 +19,28 @@ import { parseHarnessEvents } from "./parsers.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..");
 const PAIR_CLI_DIST = path.join(REPO_ROOT, "packages/pair/dist/cli.js");
-const MCP_CLI_DIST = path.join(REPO_ROOT, "packages/mcp/dist/cli.js");
+const MCP_CLI_DIST = path.join(REPO_ROOT, "packages/pair/dist/mcp-cli.js");
 
-const serverMod = await import(
-  pathToFileURL(path.join(REPO_ROOT, "packages/server/dist/index.js")).href
-);
-const pairMod = await import(
-  pathToFileURL(path.join(REPO_ROOT, "packages/pair/dist/index.js")).href
-);
+let distModulesPromise = null;
 
-const { createPairServer } = serverMod;
-const { createPairPlugin, PairSessionStore } = pairMod;
+function loadDistModules() {
+  if (!distModulesPromise) {
+    distModulesPromise = Promise.all([
+      import(
+        pathToFileURL(path.join(REPO_ROOT, "packages/server/dist/index.js"))
+          .href
+      ),
+      import(
+        pathToFileURL(path.join(REPO_ROOT, "packages/pair/dist/index.js")).href
+      ),
+    ]).then(([serverMod, pairMod]) => ({
+      createPairServer: serverMod.createPairServer,
+      createPairPlugin: pairMod.createPairPlugin,
+      PairSessionStore: pairMod.PairSessionStore,
+    }));
+  }
+  return distModulesPromise;
+}
 
 function cleanGitEnv() {
   const out = {};
@@ -79,11 +90,6 @@ function installWorkspaceSkills(workDir) {
   ];
   for (const base of targets) {
     mkdirSync(base, { recursive: true });
-    cpSync(
-      path.join(REPO_ROOT, "skills/pair-mcp"),
-      path.join(base, "pair-mcp"),
-      { recursive: true },
-    );
     cpSync(path.join(REPO_ROOT, "skills/pair"), path.join(base, "pair"), {
       recursive: true,
     });
@@ -231,6 +237,8 @@ function spawnTurnProcess(options) {
 
 export async function createEvalSandbox(options) {
   const { cli, taskId, timeoutMs = 120_000, keepTmp = false } = options;
+  const { createPairServer, createPairPlugin, PairSessionStore } =
+    await loadDistModules();
   const rootDir = mkdtempSync(
     path.join(os.tmpdir(), `pair-eval-${taskId}-${cli}-`),
   );
@@ -244,18 +252,37 @@ export async function createEvalSandbox(options) {
   mkdirSync(configDir, { recursive: true });
   mkdirSync(workDir, { recursive: true });
 
+  const baseEnv = cleanGitEnv();
+  const hubEnv = {
+    ...baseEnv,
+    XDG_STATE_HOME: stateHome,
+    XDG_CONFIG_HOME: configHome,
+    PAIR_STATE_DIR: stateDir,
+    PAIR_CONFIG_DIR: configDir,
+    PAIR_WAKE: "off",
+  };
+
   const sessionStore = new PairSessionStore({ stateDir });
-  const pairPlugin = createPairPlugin({ sessions: sessionStore, configDir });
+  const pairPlugin = createPairPlugin({
+    sessions: sessionStore,
+    configDir,
+    env: hubEnv,
+  });
   const hub = createPairServer({
     port: 0,
     host: "127.0.0.1",
     stateDir,
     configDir,
+    env: hubEnv,
     heartbeatMs: 0,
     plugins: [pairPlugin],
+    loadSettingsPlugins: false,
   });
   const bound = await hub.listen();
-  pairPlugin.attachServer(hub);
+  if (bound.port === 4747) {
+    await hub.close();
+    throw new Error("Eval hub unexpectedly bound reserved port 4747.");
+  }
 
   const isolatedEnv = {
     PAIR_HUB_PORT: String(bound.port),
@@ -294,7 +321,6 @@ export async function createEvalSandbox(options) {
     configureAgyWorkspace(workDir, isolatedEnv, taskId);
   }
 
-  const baseEnv = cleanGitEnv();
   const childEnv = {
     ...baseEnv,
     ...isolatedEnv,

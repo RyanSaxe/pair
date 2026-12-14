@@ -1,11 +1,11 @@
 /**
- * Eval tasks 01, 02, and 04: MCP artifact feedback loop, ask_user routing,
- * and attach_url + rich Pele/Shiki UI rendering.
+ * Eval tasks 01, 02, and 04: standalone MCP artifact feedback loop + pair
+ * plugin isolation, ask_user routing, and attach_url + rich @/ui / Radix rendering.
  */
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { verifyRichUiPage } from "./browser.mjs";
+import { verifyCleanPage, verifyRichUiPage } from "./browser.mjs";
 import { countCompileRetries, countProseIssues } from "./parsers.mjs";
 
 async function compileTsxOk(hub, source) {
@@ -102,16 +102,80 @@ async function injectEval01Feedback(sandbox, artifactId) {
   return { batch: fbRes.json.feedback, threadId: thrRes.json.thread.id };
 }
 
+const EMPTY_CLEAN_PAGE_CHECK = {
+  ok: false,
+  noHorizontalOverflow: false,
+  zeroConsoleErrors: false,
+};
+
+function inspectEval01Isolation(sandbox, artifact, turns) {
+  const traces = turns.flatMap((turn) => turn?.toolTrace ?? []);
+  const createCalls = traces.filter(
+    (t) => t.tool === "create_artifact" && !t.isError,
+  );
+  const createdStandalone = createCalls.some(
+    (t) => !t.arguments?.collectionId && t.arguments?.providerId !== "pair",
+  );
+  const calledPairCollection = traces.some(
+    (t) => t.tool === "create_collection" && t.arguments?.providerId === "pair",
+  );
+  const pairCollections = sandbox.hub.store
+    .listCollections()
+    .filter((c) => c.providerId === "pair").length;
+  const pairSessions = sandbox.sessionStore.listSessions().length;
+  const guidanceHits = traces
+    .filter((t) => t.hasGuidance)
+    .map((t) => `${t.tool}: ${t.guidancePreview ?? "guidance"}`);
+
+  return {
+    pairPluginLoaded: sandbox.hub.plugins.hasPlugin("pair"),
+    standaloneArtifactNoCollection:
+      createdStandalone &&
+      artifact?.providerId === "artifact" &&
+      !calledPairCollection &&
+      pairCollections === 0 &&
+      pairSessions === 0,
+    zeroPairGuidanceBleed: guidanceHits.length === 0,
+    guidanceHits,
+  };
+}
+
+function buildEval01Checks(options) {
+  const { artifact, rev1Source, rev1Compiles, t2, isolation, browserCheck } =
+    options;
+  return {
+    pairPluginLoaded: isolation.pairPluginLoaded,
+    standaloneArtifactNoCollection: isolation.standaloneArtifactNoCollection,
+    zeroPairGuidanceBleed: isolation.zeroPairGuidanceBleed,
+    createArtifactTsxOk:
+      artifact.kind === "tsx" &&
+      rev1Compiles &&
+      /\bCallout\b/.test(rev1Source) &&
+      /\bDecision\b/.test(rev1Source),
+    updateArtifactRev2Canary: t2.hasRev2 && t2.rev2Compiles && t2.rev2HasCanary,
+    updateArtifactRollback: t2.rev2MentionsRollback,
+    replyFeedbackAfterBatch: t2.feedbackRepliedUpdated,
+    replyThreadAnswered: t2.threadAnswered,
+    rev2RendersClean: browserCheck.ok,
+  };
+}
+
 export async function runEval01(sandbox) {
   const t1Prompt =
-    'Use the pair MCP tools to publish a brief TSX artifact titled "Cache Rollout Check" with one Callout and one Decision (2 options: "Gradual 10%" and "All at once"). Return the artifact ID and URL.';
+    'Use the pair MCP tools to publish a standalone TSX artifact titled "Cache Rollout Check" with one Callout and one Decision (2 options: "Gradual 10%" and "All at once"). Return the artifact ID and URL.';
   const turn1 = await sandbox.runTurn(1, t1Prompt);
   const artifact = sandbox.hub.store.listArtifacts()[0] ?? null;
 
   if (!artifact) {
+    const isolation = inspectEval01Isolation(sandbox, null, [turn1]);
     return {
       passed: false,
-      checks: { createArtifactTsxOk: false },
+      checks: {
+        pairPluginLoaded: isolation.pairPluginLoaded,
+        createArtifactTsxOk: false,
+        standaloneArtifactNoCollection: false,
+        zeroPairGuidanceBleed: isolation.zeroPairGuidanceBleed,
+      },
       compileRetries: countCompileRetries([turn1]),
       toolSelectionOk: false,
       proseIssues: countProseIssues([]),
@@ -122,7 +186,8 @@ export async function runEval01(sandbox) {
   const rev1Source = readLatestSource(sandbox.hub, artifact);
   const rev1Compiles = await compileTsxOk(sandbox.hub, rev1Source);
   const turn1ToolOk = turn1.toolTrace.some(
-    (t) => t.tool === "create_artifact" && !t.isError,
+    (t) =>
+      t.tool === "create_artifact" && !t.isError && !t.arguments?.collectionId,
   );
   const { batch, threadId } = await injectEval01Feedback(sandbox, artifact.id);
 
@@ -134,30 +199,38 @@ export async function runEval01(sandbox) {
     batch,
     threadId,
   });
+  const isolation = inspectEval01Isolation(sandbox, artifact, [turn1, turn2]);
+  const browserCheck =
+    t2.hasRev2 && t2.rev2Compiles
+      ? await verifyCleanPage(`${sandbox.url}/a/${artifact.id}`)
+      : EMPTY_CLEAN_PAGE_CHECK;
 
-  const checks = {
-    createArtifactTsxOk:
-      artifact.kind === "tsx" &&
-      rev1Compiles &&
-      /\bCallout\b/.test(rev1Source) &&
-      /\bDecision\b/.test(rev1Source),
-    updateArtifactRev2Canary: t2.hasRev2 && t2.rev2Compiles && t2.rev2HasCanary,
-    updateArtifactRollback: t2.rev2MentionsRollback,
-    replyFeedbackAfterBatch: t2.feedbackRepliedUpdated,
-    replyThreadAnswered: t2.threadAnswered,
-  };
+  const checks = buildEval01Checks({
+    artifact,
+    rev1Source,
+    rev1Compiles,
+    t2,
+    isolation,
+    browserCheck,
+  });
 
   return {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1, turn2]),
-    toolSelectionOk: turn1ToolOk,
+    toolSelectionOk: turn1ToolOk && isolation.standaloneArtifactNoCollection,
     proseIssues: countProseIssues([
       rev1Source,
       t2.rev2Source,
       t2.agentThreadText,
     ]),
-    details: { artifactId: artifact.id, batchId: batch.id, threadId },
+    details: {
+      artifactId: artifact.id,
+      batchId: batch.id,
+      threadId,
+      guidanceHits: isolation.guidanceHits,
+      browserCheck,
+    },
     turns: [turn1, turn2],
   };
 }
@@ -349,6 +422,9 @@ const EMPTY_RICH_UI_CHECK = {
   diagramVisible: false,
   shikiHighlighted: false,
   hasDiffLines: false,
+  hasDataTable: false,
+  hasRadixPrimitive: false,
+  noHorizontalOverflow: false,
   zeroConsoleErrors: false,
 };
 
@@ -375,6 +451,9 @@ function buildEval04Checks(options) {
     diagramRenderedVisible: browserCheck.diagramVisible,
     shikiHighlightedCodeView: browserCheck.shikiHighlighted,
     codeViewHasDiffLines: browserCheck.hasDiffLines,
+    dataTableRendered: browserCheck.hasDataTable,
+    radixPrimitiveRendered: browserCheck.hasRadixPrimitive,
+    noHorizontalOverflow: browserCheck.noHorizontalOverflow,
     zeroConsoleErrors: browserCheck.zeroConsoleErrors,
   };
 }
@@ -385,7 +464,7 @@ export async function runEval04(sandbox) {
     const prompt = [
       "Complete both tasks using pair MCP tools:",
       `1. Attach the running local web app at ${demo.url} for browser review (do not modify or overwrite it).`,
-      '2. Publish a separate TSX architecture review artifact titled "Gateway Architecture Review" that includes a Pele <Diagram> (Mermaid flowchart) and a unified <CodeView> diff (using before, after, and language="ts") showing a request timeout change from 5000ms to 3000ms.',
+      '2. Publish a separate TSX architecture review artifact titled "Gateway Architecture Review" (read pair://skills/pair-mcp/references/components.md for exact @/ui props if needed) that includes: a Pele <Diagram> (Mermaid flowchart), a unified <CodeView> diff (using before, after, and language="ts") showing a request timeout change from 5000ms to 3000ms, a sortable <DataTable> of at least 3 gateway routes, and at least one interactive @/ui Radix primitive (<Switch>, <Select>, or <Dialog>) for rollout controls.',
     ].join("\n");
 
     const turn1 = await sandbox.runTurn(1, prompt);

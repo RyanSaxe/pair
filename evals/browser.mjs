@@ -37,57 +37,282 @@ async function openTrackedPage(url) {
   page.on("pageerror", (err) => {
     pageErrors.push(err instanceof Error ? err.message : String(err));
   });
-  await page.goto(url, { waitUntil: "networkidle", timeout: 25_000 });
-  return { context, page, consoleErrors, pageErrors };
+  const response = await page.goto(url, {
+    waitUntil: "networkidle",
+    timeout: 25_000,
+  });
+  const status = response ? response.status() : 0;
+  return { context, page, status, consoleErrors, pageErrors };
+}
+
+async function waitForOptionalTsxMount(page) {
+  const hasTsxRoot = await page.evaluate(() =>
+    Boolean(document.getElementById("__pair_tsx_root__")),
+  );
+  if (!hasTsxRoot) return;
+  await page
+    .waitForSelector("#__pair_tsx_root__ > *", { timeout: 10_000 })
+    .catch(() => null);
+}
+
+async function readPageLayoutHealth(page) {
+  return page.evaluate(() => {
+    const docEl = document.documentElement;
+    const scrollWidth = Math.round(docEl.scrollWidth);
+    const clientWidth = Math.round(docEl.clientWidth);
+    const hasErrorBox = Boolean(
+      document.querySelector('[data-tsx-error="1"], .pk-error-pre'),
+    );
+    const textLength = (document.body?.innerText ?? "").trim().length;
+    return {
+      scrollWidth,
+      clientWidth,
+      noHorizontalOverflow: scrollWidth <= clientWidth + 2,
+      hasErrorBox,
+      textLength,
+    };
+  });
+}
+
+export async function verifyCleanPage(url) {
+  const { context, page, status, consoleErrors, pageErrors } =
+    await openTrackedPage(url);
+  try {
+    await waitForOptionalTsxMount(page);
+    const health = await readPageLayoutHealth(page);
+    const zeroConsoleErrors =
+      consoleErrors.length === 0 && pageErrors.length === 0;
+    const ok =
+      status === 200 &&
+      !health.hasErrorBox &&
+      health.textLength > 20 &&
+      health.noHorizontalOverflow &&
+      zeroConsoleErrors;
+    return {
+      ok,
+      url,
+      status,
+      ...health,
+      zeroConsoleErrors,
+      consoleErrors,
+      pageErrors,
+    };
+  } finally {
+    await context.close();
+  }
+}
+
+export async function verifyPairSessionPages(baseUrl, sessionId, pageIds) {
+  const encodedSid = encodeURIComponent(sessionId);
+  const agreedUrl = `${baseUrl}/s/${encodedSid}/agreed`;
+  const agreedCheck = await verifyCleanPage(agreedUrl);
+
+  const pageChecks = [];
+  for (const pageId of pageIds.slice(0, 2)) {
+    const pageUrl = `${baseUrl}/s/${encodedSid}/p/${encodeURIComponent(pageId)}`;
+    pageChecks.push(await verifyCleanPage(pageUrl));
+  }
+
+  const allChecks = [agreedCheck, ...pageChecks];
+  const consoleErrors = allChecks.flatMap((c) => c.consoleErrors);
+  const pageErrors = allChecks.flatMap((c) => c.pageErrors);
+  const zeroConsoleErrors =
+    consoleErrors.length === 0 && pageErrors.length === 0;
+  const noHorizontalOverflow = allChecks.every((c) => c.noHorizontalOverflow);
+  const pagesOk = pageChecks.length > 0 && pageChecks.every((c) => c.ok);
+
+  return {
+    ok: agreedCheck.ok && pagesOk,
+    agreedOk: agreedCheck.ok,
+    pagesOk,
+    zeroConsoleErrors,
+    noHorizontalOverflow,
+    agreed: agreedCheck,
+    pages: pageChecks,
+    consoleErrors,
+    pageErrors,
+  };
+}
+
+const RADIX_RENDERED_SELECTOR = [
+  '.pk-switch[role="switch"]',
+  '.pk-select-trigger[role="combobox"]',
+  '[aria-haspopup="dialog"]',
+  ".pk-accordion .pk-accordion-trigger",
+  '.pk-slider [role="slider"]',
+].join(", ");
+
+async function readRichUiMetrics(page) {
+  return page.evaluate((radixSelector) => {
+    const svg = document.querySelector('[data-diagram="mermaid"] svg');
+    const svgRect = svg ? svg.getBoundingClientRect() : null;
+    const shikiSpans = document.querySelectorAll(
+      '.pk-code span[style*="color"]',
+    ).length;
+    const diffAddLines = document.querySelectorAll(
+      '.pk-code [data-kind="add"], .pk-code .pk-code-line-add, .pk-code .pk-code-stat-add',
+    ).length;
+    const diffDelLines = document.querySelectorAll(
+      '.pk-code [data-kind="del"], .pk-code .pk-code-line-del, .pk-code .pk-code-stat-del',
+    ).length;
+    const dataTableRows = document.querySelectorAll(
+      ".pk-datatable table tbody tr",
+    ).length;
+    const radixEls = [...document.querySelectorAll(radixSelector)];
+    const visibleRadixCount = radixEls.filter((el) => {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    }).length;
+    return {
+      diagramWidth: svgRect ? Math.round(svgRect.width) : 0,
+      diagramHeight: svgRect ? Math.round(svgRect.height) : 0,
+      shikiSpans,
+      diffAddLines,
+      diffDelLines,
+      dataTableRows,
+      visibleRadixCount,
+    };
+  }, RADIX_RENDERED_SELECTOR);
+}
+
+function summarizeRichUiCheck(options) {
+  const { metrics, health, consoleErrors, pageErrors } = options;
+  const diagramVisible =
+    metrics.diagramWidth > 80 && metrics.diagramHeight > 80;
+  const shikiHighlighted = metrics.shikiSpans >= 2;
+  const hasDiffLines = metrics.diffAddLines > 0 || metrics.diffDelLines > 0;
+  const hasDataTable = metrics.dataTableRows >= 2;
+  const hasRadixPrimitive = metrics.visibleRadixCount >= 1;
+  const zeroConsoleErrors =
+    consoleErrors.length === 0 && pageErrors.length === 0;
+  const ok = [
+    diagramVisible,
+    shikiHighlighted,
+    hasDiffLines,
+    hasDataTable,
+    hasRadixPrimitive,
+    health.noHorizontalOverflow,
+    !health.hasErrorBox,
+    zeroConsoleErrors,
+  ].every(Boolean);
+
+  return {
+    ok,
+    diagramVisible,
+    shikiHighlighted,
+    hasDiffLines,
+    hasDataTable,
+    hasRadixPrimitive,
+    noHorizontalOverflow: health.noHorizontalOverflow,
+    zeroConsoleErrors,
+    ...metrics,
+    consoleErrors,
+    pageErrors,
+  };
 }
 
 export async function verifyRichUiPage(url) {
   const { context, page, consoleErrors, pageErrors } =
     await openTrackedPage(url);
   try {
-    await page
-      .waitForSelector('[data-diagram="mermaid"] svg', { timeout: 10_000 })
-      .catch(() => null);
-    await page
-      .waitForSelector('.pk-code span[style*="color"]', { timeout: 10_000 })
-      .catch(() => null);
+    await waitForOptionalTsxMount(page);
+    await Promise.all([
+      page
+        .waitForSelector('[data-diagram="mermaid"] svg', { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector('.pk-code span[style*="color"]', { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector(".pk-datatable table tbody tr", { timeout: 10_000 })
+        .catch(() => null),
+      page
+        .waitForSelector(RADIX_RENDERED_SELECTOR, { timeout: 10_000 })
+        .catch(() => null),
+    ]);
 
-    const metrics = await page.evaluate(() => {
-      const svg = document.querySelector('[data-diagram="mermaid"] svg');
-      const svgRect = svg ? svg.getBoundingClientRect() : null;
-      const shikiSpans = document.querySelectorAll(
-        '.pk-code span[style*="color"]',
-      ).length;
-      const diffAddLines = document.querySelectorAll(
-        '.pk-code [data-kind="add"], .pk-code .pk-code-line-add, .pk-code .pk-code-stat-add',
-      ).length;
-      const diffDelLines = document.querySelectorAll(
-        '.pk-code [data-kind="del"], .pk-code .pk-code-line-del, .pk-code .pk-code-stat-del',
-      ).length;
-      return {
-        diagramWidth: svgRect ? Math.round(svgRect.width) : 0,
-        diagramHeight: svgRect ? Math.round(svgRect.height) : 0,
-        shikiSpans,
-        diffAddLines,
-        diffDelLines,
-      };
-    });
+    const metrics = await readRichUiMetrics(page);
+    const health = await readPageLayoutHealth(page);
+    return summarizeRichUiCheck({ metrics, health, consoleErrors, pageErrors });
+  } finally {
+    await context.close();
+  }
+}
 
-    const diagramVisible =
-      metrics.diagramWidth > 80 && metrics.diagramHeight > 80;
-    const shikiHighlighted = metrics.shikiSpans >= 2;
-    const hasDiffLines = metrics.diffAddLines > 0 || metrics.diffDelLines > 0;
+function isNonTransparentBg(bg) {
+  return Boolean(bg) && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent";
+}
+
+function isRoundedUtilityClass(cls) {
+  return cls === "rounded" || cls.startsWith("rounded-");
+}
+
+function summarizeTailwindElements(samples) {
+  const state = {
+    hasGridUtility: false,
+    hasRoundedUtility: false,
+    hasBgUtility: false,
+    hasBgCardUtility: false,
+  };
+  for (const item of samples) {
+    if (item.classes.includes("grid") && item.display === "grid") {
+      state.hasGridUtility = true;
+    }
+    if (item.classes.some(isRoundedUtilityClass) && item.radius > 0) {
+      state.hasRoundedUtility = true;
+    }
+    if (isNonTransparentBg(item.bg)) {
+      if (item.classes.some((c) => c.startsWith("bg-"))) {
+        state.hasBgUtility = true;
+      }
+      if (item.classes.includes("bg-card")) {
+        state.hasBgCardUtility = true;
+      }
+    }
+  }
+  return state;
+}
+
+async function readTailwindComputedMetrics(page) {
+  const samples = await page.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll("body *")) {
+      if (el.classList.length === 0) continue;
+      const style = window.getComputedStyle(el);
+      out.push({
+        classes: [...el.classList],
+        display: style.display,
+        radius: Number.parseFloat(style.borderTopLeftRadius) || 0,
+        bg: style.backgroundColor,
+      });
+    }
+    return out;
+  });
+  return summarizeTailwindElements(samples);
+}
+
+export async function verifyTailwindHtmlPage(url) {
+  const { context, page, status, consoleErrors, pageErrors } =
+    await openTrackedPage(url);
+  try {
+    const tw = await readTailwindComputedMetrics(page);
+    const health = await readPageLayoutHealth(page);
     const zeroConsoleErrors =
       consoleErrors.length === 0 && pageErrors.length === 0;
-
+    const utilitiesVerified =
+      tw.hasGridUtility && tw.hasRoundedUtility && tw.hasBgUtility;
+    const ok =
+      status === 200 &&
+      utilitiesVerified &&
+      health.noHorizontalOverflow &&
+      zeroConsoleErrors;
     return {
-      ok:
-        diagramVisible && shikiHighlighted && hasDiffLines && zeroConsoleErrors,
-      diagramVisible,
-      shikiHighlighted,
-      hasDiffLines,
+      ok,
+      status,
+      utilitiesVerified,
+      ...tw,
+      noHorizontalOverflow: health.noHorizontalOverflow,
       zeroConsoleErrors,
-      ...metrics,
       consoleErrors,
       pageErrors,
     };
@@ -127,6 +352,7 @@ export async function verifyChartAboveMetrics(url) {
       };
     });
 
+    const health = await readPageLayoutHealth(page);
     const bothVisible =
       rects.chartTop !== null &&
       rects.metricsTop !== null &&
@@ -137,9 +363,10 @@ export async function verifyChartAboveMetrics(url) {
       consoleErrors.length === 0 && pageErrors.length === 0;
 
     return {
-      ok: chartAboveMetrics && zeroConsoleErrors,
+      ok: chartAboveMetrics && health.noHorizontalOverflow && zeroConsoleErrors,
       bothVisible,
       chartAboveMetrics,
+      noHorizontalOverflow: health.noHorizontalOverflow,
       zeroConsoleErrors,
       ...rects,
       consoleErrors,

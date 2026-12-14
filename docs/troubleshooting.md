@@ -1,21 +1,40 @@
 # Troubleshooting
 
-## Check your setup first
-
-Run `pair check` to inspect the hub port (`free` or `in-use`), state and config
-directories, `PAIR_WAKE` mode, and Codex rule status.
-
 ## Port 4747 is already in use
 
-If another process or an older `pair 0.6` hub occupies port `4747`, run your hub
-and commands with an explicit `PAIR_HUB_PORT` or `PAIR_HUB_URL`:
+When `pair-mcp` starts, it probes `/health` on `PAIR_HUB_PORT` (default `4747`).
+If a compatible pair hub is running, `pair-mcp` attaches to it. If a running
+pair hub has a stale fingerprint (for example after an upgrade or plugin
+change), `pair-mcp` shuts down the old hub and starts a new one automatically.
 
-```sh
-PAIR_HUB_PORT=4888 pair hub
-PAIR_HUB_URL=http://127.0.0.1:4888 pair start --title "Scratch"
+If a non-pair process or an older `pair 0.6` hub occupies port `4747`, set
+`PAIR_HUB_PORT` or `PAIR_HUB_URL` in your MCP client's `env` block:
+
+```json
+{
+  "mcpServers": {
+    "pair": {
+      "command": "npx",
+      "args": ["-y", "@ryansaxe/pair-mcp@latest"],
+      "env": {
+        "PAIR_HUB_PORT": "4888"
+      }
+    }
+  }
+}
 ```
 
-Both `pair` and `pair-mcp` honor `PAIR_HUB_URL` and `PAIR_HUB_PORT`.
+## Hub fails to start after adding a plugin
+
+The hub fails fast if any plugin in `~/.config/pair-mcp/settings.json` fails to
+load or initialize. Inspect and remove the broken entry with:
+
+```sh
+pair-mcp plugin list
+pair-mcp plugin remove <specifier>
+```
+
+Then reconnect your MCP client so `pair-mcp` boots a clean hub.
 
 ## Agent does not wake when you press Send
 
@@ -35,7 +54,7 @@ hosts.
 
 ## Search results look stale or incomplete
 
-The SQLite FTS5 index at `$PAIR_STATE_DIR/index.sqlite` is purely a rebuildable
-cache. Stop the hub, delete `index.sqlite`, and start the hub again to rebuild
-the index cleanly from disk without losing any sessions, artifacts, notes, or
-threads.
+The SQLite FTS5 index at `$PAIR_STATE_DIR/index.sqlite` is a rebuildable cache.
+Stop the running hub, delete `index.sqlite`, and reconnect your MCP client so
+`pair-mcp` restarts the hub and rebuilds the index from disk without losing any
+sessions, artifacts, notes, or threads.

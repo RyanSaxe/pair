@@ -1,21 +1,47 @@
 # Standalone artifacts and MCP
 
-`@ryansaxe/pair-mcp` lets any MCP-capable agent publish standalone interactive
-HTML or React TSX artifacts and proxy live local web applications without a
-multi-round session wrapper.
+`@ryansaxe/pair-mcp` lets any MCP-capable agent publish standalone HTML or React
+TSX artifacts, group pages into collections, ask lightweight questions, and
+proxy live local web applications without a session wrapper.
 
 ## Standalone HTML and TSX artifacts
 
-- Call `create_artifact` with `kind: "html"` or `kind: "tsx"` (plus optional
-  `namespace` and `data` JSON exposed at `/a/<id>/data.json`).
-- TSX artifacts can import opt-in components from `"@/ui"` (compiled by the hub
-  with `esbuild` and backed by bundled offline ESM vendor files, with zero CDN
-  dependency at render time).
-- Always call `read_artifact` before `update_artifact` so revisions preserve
-  existing source, imports, and `data.json`.
+- Call `create_artifact` with `kind: "html"` or `kind: "tsx"`, plus optional
+  `namespace` and `data` JSON exposed at `/a/<id>/data.json`.
+- Pass `collectionId` and `pageId` (plus optional `round` and `status`) on
+  `create_artifact` or `update_artifact` to publish or revise a page inside a
+  collection created with `create_collection`.
+- Call `read_artifact` before `update_artifact` so revisions preserve existing
+  source, imports, and `data.json`.
 - Close pending feedback batches with `reply_feedback`, setting
-  `outcome: "updated"` after publishing a newer revision, or `answered` /
-  `acknowledged` when no revision is needed.
+  `outcome: "updated"` after publishing a newer revision, or `"answered"` or
+  `"acknowledged"` when no revision is needed.
+
+## Built-in Tailwind v4 styling and `@/ui` kit
+
+The hub includes an offline pure-JS Tailwind v4 JIT compiler with no CDN
+dependency and no native binaries. It compiles utility classes used in HTML
+fragments, full HTML documents, and TSX artifacts. Semantic theme utilities such
+as `bg-background`, `bg-card`, `text-foreground`, `border-border`, `bg-primary`,
+and `dark:*` inherit the active pair theme preset. Full HTML documents keep zero
+CSS reset (no Preflight) so existing page styles stay intact.
+
+TSX artifacts can also import built-in components from `"@/ui"` (with
+`className` and `style` passthrough on every component), including `Button`,
+`Input`, `Textarea`, `Table`, `DataTable`, `Progress`, `Separator`, `Alert`, and
+seven accessible Radix UI primitives (`Dialog`, `Popover`, `Tooltip`, `Select`,
+`Accordion`, `Switch`, `Slider`, also available synchronously at
+`"@/ui/radix"`). Charts (`Chart`), diagrams (`Diagram`), plots (`Plot`), math
+formulas (`Formula`), code diffs (`CodeView`), and `lucide-react` icons are all
+bundled offline. See [MCP tools and `@/ui` reference](../reference/mcp.md) for
+the full list.
+
+## Lightweight questions (`ask_user`)
+
+When an agent only needs a quick answer rather than a full page, it calls
+`ask_user`. The hub opens a lightweight question thread with zero page chrome,
+optional quick-pick options, and inbox notification. When you reply, the hub
+wakes the agent, which continues with `read_thread` and `reply_thread`.
 
 ## Reviewing live local apps (`attach_url`)
 

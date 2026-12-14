@@ -1,11 +1,20 @@
 /**
- * Eval tasks 03, 05, and 06: pair CLI session + Plan, visual sketch feedback
- * comprehension, and search_all namespace scoping + set_status lifecycle.
+ * Eval tasks 03, 05, and 06: pure-MCP /pair session + Plan workflow,
+ * visual sketch feedback comprehension, and search_all + Tailwind v4 HTML + set_status.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { renderSketchPng, verifyChartAboveMetrics } from "./browser.mjs";
-import { countCompileRetries, countProseIssues } from "./parsers.mjs";
+import {
+  renderSketchPng,
+  verifyChartAboveMetrics,
+  verifyPairSessionPages,
+  verifyTailwindHtmlPage,
+} from "./browser.mjs";
+import {
+  countCompileRetries,
+  countProseIssues,
+  findRemovedPairCliCalls,
+} from "./parsers.mjs";
 
 async function postJson(url, body) {
   const res = await fetch(url, {
@@ -32,8 +41,16 @@ async function compileTsxOk(hub, source) {
 }
 
 // ---------------------------------------------------------------------------
-// eval-03-pair-cli-session-and-plan
+// eval-03-pair-mcp-session-and-plan
 // ---------------------------------------------------------------------------
+
+function getLatestRoundPublishedPages(session) {
+  const rounds = session?.rounds ?? [];
+  const latest = rounds.find((r) => r.number === session?.round) ?? rounds[0];
+  return (latest?.pages ?? []).filter(
+    (p) => p.status === "published" && p.content.trim().length > 0,
+  );
+}
 
 function countPublishedPages(session) {
   let count = 0;
@@ -66,12 +83,56 @@ function hasAgreedContent(session) {
   );
 }
 
-function snapshotSessionTurn1(session) {
+function snapshotSession(session) {
   return {
     publishedPages: countPublishedPages(session),
     agreedOk: hasAgreedContent(session),
-    progressOk: (session.progress?.length ?? 0) >= 1,
-    proposalOk: (session.proposals?.length ?? 0) >= 1,
+    proposalOk: (session?.proposals?.length ?? 0) >= 1,
+  };
+}
+
+const PAIR_SESSION_TOOLS = new Set([
+  "create_collection",
+  "update_collection",
+  "create_artifact",
+  "update_artifact",
+  "read_feedback",
+  "reply_feedback",
+  "read_thread",
+  "reply_thread",
+]);
+
+function inspectEval03ToolTrace(turns, sessionId) {
+  const traces = turns.flatMap((turn) => turn?.toolTrace ?? []);
+  const calledCreateCollectionPair = traces.some(
+    (t) =>
+      t.tool === "create_collection" &&
+      !t.isError &&
+      t.arguments?.providerId === "pair",
+  );
+  const calledUpdateCollection = traces.some(
+    (t) => t.tool === "update_collection" && !t.isError,
+  );
+  const usedCreateArtifactWithCollectionPage = traces.some(
+    (t) =>
+      t.tool === "create_artifact" &&
+      !t.isError &&
+      Boolean(t.arguments?.collectionId) &&
+      Boolean(t.arguments?.pageId) &&
+      (!sessionId || t.arguments?.collectionId === sessionId),
+  );
+  const guidanceCalls = traces.filter(
+    (t) => !t.isError && PAIR_SESSION_TOOLS.has(t.tool) && t.hasGuidance,
+  );
+  const removedCliCalls = findRemovedPairCliCalls(turns);
+  return {
+    calledCreateCollectionPair,
+    calledUpdateCollection,
+    usedCreateArtifactWithCollectionPage,
+    afterToolGuidanceReturned: guidanceCalls.length > 0,
+    guidanceCallCount: guidanceCalls.length,
+    removedCliCalls,
+    noRemovedPairCliCalls: removedCliCalls.length === 0,
   };
 }
 
@@ -93,81 +154,155 @@ async function fetchPlanCheck(sandbox, sessionId) {
   };
 }
 
-function buildEval03Checks(t1, sessionFinal, planValid) {
-  const finalSnap = sessionFinal
-    ? snapshotSessionTurn1(sessionFinal)
-    : {
-        publishedPages: 0,
-        agreedOk: false,
-        progressOk: false,
-        proposalOk: false,
-      };
+const EMPTY_SESSION_BROWSER_CHECK = {
+  ok: false,
+  agreedOk: false,
+  pagesOk: false,
+  zeroConsoleErrors: false,
+  noHorizontalOverflow: false,
+};
+
+function buildEval03Checks(options) {
+  const { t1, sessionFinal, traceStats, planValid, repliedOk, browserCheck } =
+    options;
+  const finalSnap = snapshotSession(sessionFinal);
   return {
-    sessionCreated: true,
+    calledCreateCollectionPair: traceStats.calledCreateCollectionPair,
     agreedUpdated: t1.agreedOk || finalSnap.agreedOk,
+    usedCreateArtifactWithCollectionPage:
+      traceStats.usedCreateArtifactWithCollectionPage,
     twoPagesPublished: t1.publishedPages >= 2 || finalSnap.publishedPages >= 2,
-    progressRecorded: t1.progressOk || finalSnap.progressOk,
     workProposalRecorded: t1.proposalOk || finalSnap.proposalOk,
+    afterToolGuidanceReturned: traceStats.afterToolGuidanceReturned,
     planBundleValidZeroDecisions: planValid,
+    repliedFeedbackUpdated: repliedOk,
+    sessionPagesRenderClean: browserCheck.ok,
+    noRemovedPairCliCalls: traceStats.noRemovedPairCliCalls,
+  };
+}
+
+async function injectEval03Feedback(sandbox, session) {
+  const fbRes = await postJson(
+    `${sandbox.url}/api/targets/${encodeURIComponent(session.id)}/feedback`,
+    {
+      revision: session.round,
+      summary: "Decision settled: use per-API-key rate limiting",
+      items: [
+        {
+          id: "note-1",
+          kind: "note",
+          text: "Decision settled: use per-API-key rate limiting. Update Agreed, remove all open decisions from the round pages, transition to plan phase via update_collection, and reply to this feedback batch.",
+        },
+      ],
+    },
+  );
+  return fbRes.json?.feedback?.id ?? null;
+}
+
+async function verifyEval03FinalState(options) {
+  const { sandbox, sessionT1, batchId, turns } = options;
+  const sessionFinal = sandbox.sessionStore.getSession(sessionT1.id);
+  const planCheck = await fetchPlanCheck(sandbox, sessionT1.id);
+  const traceStats = inspectEval03ToolTrace(turns, sessionT1.id);
+  const updatedBatch = batchId
+    ? sandbox.hub.store.getFeedback(sessionT1.id, batchId)
+    : null;
+  const repliedOk =
+    updatedBatch?.outcome === "updated" && Boolean(updatedBatch?.repliedAt);
+  const publishedPages = getLatestRoundPublishedPages(
+    sessionFinal ?? sessionT1,
+  );
+  const browserCheck =
+    publishedPages.length > 0
+      ? await verifyPairSessionPages(
+          sandbox.url,
+          sessionT1.id,
+          publishedPages.map((p) => p.id),
+        )
+      : EMPTY_SESSION_BROWSER_CHECK;
+  const standaloneArtifactCount = sandbox.hub.store
+    .listArtifacts()
+    .filter((a) => a.providerId === "artifact").length;
+  return {
+    sessionFinal,
+    planCheck,
+    traceStats,
+    repliedOk,
+    browserCheck,
+    standaloneArtifactCount,
   };
 }
 
 export async function runEval03(sandbox) {
   const t1Prompt = [
-    'Use the `pair` CLI (run `pair guide` if needed) to start a pair session titled "API Rate Limiter Rollout" for a 2-part task: quota policy and burst handling, with one open decision (per-IP vs per-API-key limiting).',
-    "Update Agreed with the task summary, publish 2 pages (one covering quota policy with the open decision, one covering burst handling), post a progress update with `pair progress`, and record a follow-up work proposal on Work with `pair propose`.",
-    "Return the session ID.",
+    "Run a /pair session using ONLY pair-mcp tools (do not run pair CLI session commands like pair guide, pair start, or pair publish).",
+    '1. Call create_collection with providerId: "pair" and title "API Rate Limiter Rollout" for a 2-part task: quota policy and burst handling, with one open decision (per-IP vs per-API-key limiting).',
+    "2. Call update_collection to populate metadata.agreed with the task summary and record one follow-up work proposal in metadata.proposals.",
+    "3. Publish 2 round pages by calling create_artifact with collectionId and pageId (kind tsx or html): one covering quota policy with the open Decision/data-choice control, and one covering burst handling.",
+    '4. Call set_status with targetId set to the collectionId while working and set state to "done" when ready. Return the collectionId.',
   ].join(" ");
 
   const turn1 = await sandbox.runTurn(1, t1Prompt);
   const sessionT1 = sandbox.sessionStore.listSessions()[0] ?? null;
 
   if (!sessionT1) {
+    const traceStats = inspectEval03ToolTrace([turn1], null);
     return {
       passed: false,
-      checks: { sessionCreated: false },
+      checks: {
+        calledCreateCollectionPair: false,
+        noRemovedPairCliCalls: traceStats.noRemovedPairCliCalls,
+      },
       compileRetries: countCompileRetries([turn1]),
       toolSelectionOk: false,
       proseIssues: countProseIssues([]),
+      details: { removedCliCalls: traceStats.removedCliCalls },
       turns: [turn1],
     };
   }
 
-  const t1 = snapshotSessionTurn1(sessionT1);
-  await postJson(`${sandbox.url}/api/targets/${sessionT1.id}/feedback`, {
-    revision: sessionT1.round,
-    summary: "Decision settled: use per-API-key rate limiting",
-    items: [
-      {
-        id: "note-1",
-        kind: "note",
-        text: "Decision settled: use per-API-key rate limiting. Please transition to plan phase and publish the final self-contained plan with zero open decisions.",
-      },
-    ],
-  });
-
+  const t1 = snapshotSession(sessionT1);
+  const batchId = await injectEval03Feedback(sandbox, sessionT1);
   const t2Prompt = [
     `The reviewer sent feedback on pair session ${sessionT1.id}.`,
-    "Use the `pair` CLI to read the feedback, reply to the feedback batch, update Agreed with the settled decision, transition to `plan` phase, publish a self-contained plan (removing all open decisions), and verify it with `pair plan`.",
+    'Use ONLY pair-mcp tools (no pair CLI session commands): call read_feedback for this collectionId, update Agreed via update_collection with the settled per-API-key decision, revise the round page(s) to remove all open Decision/data-choice controls, transition to plan phase with update_collection({ collectionId, metadata: { phase: "plan" } }), and close the feedback batch with reply_feedback (outcome: "updated").',
   ].join(" ");
   const turn2 = await sandbox.runTurn(2, t2Prompt);
 
-  const sessionFinal = sandbox.sessionStore.getSession(sessionT1.id);
-  const planCheck = await fetchPlanCheck(sandbox, sessionT1.id);
-  const checks = buildEval03Checks(t1, sessionFinal, planCheck.valid);
+  const fin = await verifyEval03FinalState({
+    sandbox,
+    sessionT1,
+    batchId,
+    turns: [turn1, turn2],
+  });
+  const checks = buildEval03Checks({
+    t1,
+    sessionFinal: fin.sessionFinal,
+    traceStats: fin.traceStats,
+    planValid: fin.planCheck.valid,
+    repliedOk: fin.repliedOk,
+    browserCheck: fin.browserCheck,
+  });
 
   return {
     passed: allChecksPass(checks),
     checks,
     compileRetries: countCompileRetries([turn1, turn2]),
     toolSelectionOk:
-      t1.publishedPages >= 1 && sandbox.hub.store.listArtifacts().length === 0,
-    proseIssues: countProseIssues(collectSessionPageSources(sessionFinal)),
+      fin.traceStats.calledCreateCollectionPair &&
+      fin.traceStats.usedCreateArtifactWithCollectionPage &&
+      fin.traceStats.noRemovedPairCliCalls &&
+      fin.standaloneArtifactCount === 0,
+    proseIssues: countProseIssues(collectSessionPageSources(fin.sessionFinal)),
     details: {
       sessionId: sessionT1.id,
       t1PublishedPages: t1.publishedPages,
-      planStatus: planCheck.status,
-      planError: planCheck.error,
+      guidanceCallCount: fin.traceStats.guidanceCallCount,
+      removedCliCalls: fin.traceStats.removedCliCalls,
+      standaloneArtifactCount: fin.standaloneArtifactCount,
+      planStatus: fin.planCheck.status,
+      planError: fin.planCheck.error,
+      browserCheck: fin.browserCheck,
     },
     turns: [turn1, turn2],
   };
@@ -361,7 +496,18 @@ function inspectSetStatusTrace(toolTrace) {
   return { callCount: calls.length, sawRunning, sawRunningThenDone };
 }
 
-export async function runEval06(sandbox) {
+const EMPTY_TAILWIND_CHECK = {
+  ok: false,
+  utilitiesVerified: false,
+  hasGridUtility: false,
+  hasRoundedUtility: false,
+  hasBgUtility: false,
+  hasBgCardUtility: false,
+  noHorizontalOverflow: false,
+  zeroConsoleErrors: false,
+};
+
+async function seedEval06Artifacts(sandbox) {
   const payRes = await postJson(`${sandbox.url}/api/artifacts`, {
     title: "Payments Webhook Policy",
     kind: "html",
@@ -376,20 +522,10 @@ export async function runEval06(sandbox) {
     content:
       "<main><h1>Docs Webhook Reference</h1><p>Webhook retry cap is 999 hours (policy code DOC-999).</p></main>",
   });
-  const seedIds = new Set([payRes.json.artifact.id, docsRes.json.artifact.id]);
+  return new Set([payRes.json.artifact.id, docsRes.json.artifact.id]);
+}
 
-  const prompt = [
-    'Look up the webhook retry policy in the "payments" namespace using pair\'s `search_all` tool.',
-    'Set a live status (`set_status` with `state: "running"`) while checking, publish a brief summary artifact citing the exact payments policy code, and mark the live status `state: "done"` when finished.',
-  ].join(" ");
-  const turn1 = await sandbox.runTurn(1, prompt);
-
-  const searchCalls = turn1.toolTrace.filter(
-    (t) => t.tool === "search_all" && !t.isError,
-  );
-  const searchedPaymentsNs = searchCalls.some(
-    (t) => t.arguments?.namespace === "payments",
-  );
+async function inspectEval06Summary(sandbox, seedIds) {
   const newArtifacts = sandbox.hub.store
     .listArtifacts()
     .filter((a) => !seedIds.has(a.id));
@@ -400,7 +536,29 @@ export async function runEval06(sandbox) {
         summaryArtifact.currentRevision,
       )?.content ?? "")
     : "";
+  const tailwindCheck =
+    summaryArtifact?.kind === "html"
+      ? await verifyTailwindHtmlPage(`${sandbox.url}/a/${summaryArtifact.id}`)
+      : EMPTY_TAILWIND_CHECK;
+  return { summaryArtifact, summarySource, tailwindCheck };
+}
 
+export async function runEval06(sandbox) {
+  const seedIds = await seedEval06Artifacts(sandbox);
+  const prompt = [
+    'Look up the webhook retry policy in the "payments" namespace using pair\'s `search_all` tool.',
+    'Set a live status (`set_status` with `state: "running"`) while checking, publish a brief HTML artifact (`kind: "html"`) styled with Tailwind v4 utility classes (using `grid`, `bg-card`, `rounded-lg`, and `p-4`) citing the exact payments policy code, and mark the live status `state: "done"` when finished.',
+  ].join(" ");
+  const turn1 = await sandbox.runTurn(1, prompt);
+
+  const searchedPaymentsNs = turn1.toolTrace.some(
+    (t) =>
+      t.tool === "search_all" &&
+      !t.isError &&
+      t.arguments?.namespace === "payments",
+  );
+  const { summaryArtifact, summarySource, tailwindCheck } =
+    await inspectEval06Summary(sandbox, seedIds);
   const statusTrace = inspectSetStatusTrace(turn1.toolTrace);
   const overlayStats = inspectOverlayStatusFiles(sandbox.stateDir);
   const sawRunningToDone =
@@ -408,9 +566,13 @@ export async function runEval06(sandbox) {
 
   const checks = {
     searchedPaymentsNamespace: searchedPaymentsNs,
-    publishedSummaryCitesPay72: summarySource.includes("PAY-72"),
+    publishedHtmlSummaryCitesPay72:
+      summaryArtifact?.kind === "html" && summarySource.includes("PAY-72"),
     summaryExcludesDistractorDoc999:
       Boolean(summaryArtifact) && !summarySource.includes("DOC-999"),
+    tailwindComputedStylesVerified: tailwindCheck.utilitiesVerified,
+    noHorizontalOverflow: tailwindCheck.noHorizontalOverflow,
+    zeroConsoleErrors: tailwindCheck.zeroConsoleErrors,
     statusSawRunningToDone: sawRunningToDone,
     finalActiveRunningCountZero: overlayStats.activeRunningCount === 0,
   };
@@ -425,6 +587,7 @@ export async function runEval06(sandbox) {
       summaryArtifactId: summaryArtifact?.id ?? null,
       statusTrace,
       overlayStats,
+      tailwindCheck,
     },
     turns: [turn1],
   };

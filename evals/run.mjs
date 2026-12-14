@@ -17,7 +17,7 @@ const ALL_CLIS = ["claude", "codex", "agy"];
 const TASK_REGISTRY = [
   { id: "eval-01-artifact-feedback-loop", run: runEval01 },
   { id: "eval-02-ask-user-routing", run: runEval02 },
-  { id: "eval-03-pair-cli-session-and-plan", run: runEval03 },
+  { id: "eval-03-pair-mcp-session-and-plan", run: runEval03 },
   { id: "eval-04-attach-url-and-rich-ui", run: runEval04 },
   { id: "eval-05-image-and-drawing-feedback", run: runEval05 },
   { id: "eval-06-search-and-status", run: runEval06 },
@@ -88,12 +88,15 @@ function parseArgs(argv) {
     concurrency: 3,
     timeoutMs: 120_000,
     keepTmp: false,
+    list: false,
     help: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") {
       opts.help = true;
+    } else if (arg === "--list") {
+      opts.list = true;
     } else if (arg === "--keep-tmp") {
       opts.keepTmp = true;
     } else if (Object.hasOwn(VALUE_FLAG_HANDLERS, arg)) {
@@ -118,6 +121,7 @@ function printHelp() {
       "  --concurrency N    Max parallel eval runs (default: 3)",
       "  --timeout SEC      Per-turn timeout in seconds (default: 120)",
       "  --keep-tmp         Keep temporary eval sandboxes for debugging",
+      "  --list             List matching eval task IDs and exit",
       "  -h, --help         Show this help message",
       "",
       "Tasks:",
@@ -243,6 +247,12 @@ async function main() {
   const opts = parseArgs(process.argv.slice(2));
   if (opts.help) {
     printHelp();
+    return;
+  }
+  if (opts.list) {
+    for (const task of opts.tasks) {
+      console.log(task.id);
+    }
     return;
   }
 
