@@ -586,6 +586,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const handleOverlayEscape = (): boolean => {
+    // Let the picker’s own Escape listener dismiss it before the surrounding surface.
+    if (props.hostElement.shadowRoot?.querySelector(".reaction-picker")) {
+      return false;
+    }
     if (pickMode) {
       setPickMode(false);
       return true;

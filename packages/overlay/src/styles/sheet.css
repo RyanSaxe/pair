@@ -214,8 +214,7 @@
   color: var(--accent);
 }
 
-.cw-menu,
-.cw-overflow-menu {
+.cw-menu {
   position: absolute;
   z-index: 5;
   min-width: 180px;
@@ -233,12 +232,6 @@
   top: 34px;
   left: var(--tok-x, 0px);
   z-index: 20;
-}
-
-.cw-overflow-menu {
-  top: calc(100% + 4px);
-  right: 0;
-  min-width: 168px;
 }
 
 .cw-opt {
@@ -278,13 +271,37 @@
   color: var(--fg-3);
 }
 
-.cw-opt-danger {
+.cw-resolved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font: 500 12px/16px var(--sans);
+  color: var(--ok);
+}
+.cw-open .cw-delete {
   color: var(--red);
 }
-
-.cw-opt-danger .ic,
-.cw-opt-danger .ic svg {
-  color: var(--red);
+.cw-open .cw-resolve {
+  margin-left: 4px;
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+.cw-versions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--fg-3);
+  font: 400 12px/18px var(--sans);
+  margin-top: 18px;
+}
+.cw-versions a {
+  color: var(--fg-2);
+  text-underline-offset: 3px;
+}
+.cw-versions a:hover {
+  color: var(--accent);
 }
 
 /* Left list (2-line Linear scannable rows) */
@@ -572,7 +589,7 @@
 .cw-thread {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 4px;
 }
 
 .cw-msg {
@@ -589,16 +606,16 @@
   line-height: 1.5;
 }
 
-.cw-msg.is-you {
-  justify-items: end;
+.cw-thread .cw-msg {
+  padding: 10px 12px;
+  margin: 0 -12px;
+  border-radius: 8px;
 }
-
-.cw-msg.is-you .cw-msg-body {
-  max-width: 86%;
-  min-width: 0;
-  padding: 7px 11px;
-  border-radius: 14px 14px 4px 14px;
-  background: var(--wash-2);
+.cw-msg.is-you {
+  background: var(--wash);
+}
+.cw-quote + .cw-thread {
+  padding-top: 8px;
 }
 
 .cw-msg.is-you .cw-prose code {
@@ -629,20 +646,10 @@
   flex: none;
 }
 
-.cw-msg-who time,
-.cw-msg-foot time {
+.cw-msg-who time {
   font-weight: 400;
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
-}
-
-.cw-msg-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  font: 400 11px/15px var(--sans);
-  color: var(--fg-3);
 }
 
 .cw-msg[data-pending] {

@@ -506,7 +506,7 @@ void test("createDelayedSendQueue replaces pending option picks on the same thre
   queue.dispose();
 });
 
-void test("parseEnrichedThread, optimistic agree, revision parsing, notification labels, snippet cleanup, and unread cycling work cleanly", () => {
+void test("parseEnrichedThread, legacy agreement on reopen, revision parsing, notification labels, snippet cleanup, and unread cycling work cleanly", () => {
   const ts = "2026-12-12T10:00:00Z";
   const parsed = parseEnrichedThread({
     id: "th-1",
@@ -531,6 +531,7 @@ void test("parseEnrichedThread, optimistic agree, revision parsing, notification
         text: "",
         html: "<strong>Retry approved</strong>",
         agreed: true,
+        reactions: ["👀"],
         createdAt: "2026-12-12T10:01:00Z",
       },
     ],
@@ -542,16 +543,10 @@ void test("parseEnrichedThread, optimistic agree, revision parsing, notification
   assert.equal(parsed.messages[0]?.ack, true);
   assert.equal(parsed.messages[1]?.html, "<strong>Retry approved</strong>");
 
-  const unagreed = applyOptimisticRemotePatch(parsed, {
-    agreedMessageId: null,
-  });
-  assert.equal(unagreed.agreedMessageId, undefined);
-  assert.equal(unagreed.state, "waiting");
-  const reagreed = applyOptimisticRemotePatch(unagreed, {
-    agreedMessageId: "m-html",
-  });
-  assert.equal(reagreed.agreedMessageId, "m-html");
-  assert.equal(reagreed.state, "resolved");
+  const reopened = applyOptimisticRemotePatch(parsed, { resolved: false });
+  assert.equal(reopened.state, "waiting");
+  assert.equal(reopened.agreedMessageId, "m-html");
+  assert.deepEqual(reopened.messages[1]?.reactions, ["👀"]);
 
   assert.equal(
     resolveHubHitRevision(

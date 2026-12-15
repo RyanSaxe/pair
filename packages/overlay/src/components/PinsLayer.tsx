@@ -130,6 +130,7 @@ function collectPinItems(
     });
   }
   for (const thread of threads) {
+    if (thread.resolved) continue;
     if (!isPinnableAnchor(thread.anchor, opts.currentRoute, opts.artifactId)) {
       continue;
     }
@@ -138,7 +139,7 @@ function collectPinItems(
       id: thread.id,
       number: numbers.get(thread.id) ?? 1,
       anchor: thread.anchor,
-      variant: thread.resolved ? "done" : "ask",
+      variant: "ask",
     });
   }
   return items;

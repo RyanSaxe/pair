@@ -647,6 +647,30 @@ export class PairStore {
     return updated;
   }
 
+  toggleReaction(
+    targetId: string,
+    threadId: string,
+    input: { messageId: string; emoji: string },
+  ): Thread | null {
+    const thread = this.getThread(targetId, threadId);
+    const message = thread?.messages.find((m) => m.id === input.messageId);
+    if (!thread || !message) return null;
+    const reactions = new Set(message.reactions);
+    if (!reactions.delete(input.emoji)) reactions.add(input.emoji);
+    message.reactions = [...reactions];
+    if (
+      thread.state === "unread" &&
+      message === thread.messages.at(-1) &&
+      message.author === "agent"
+    ) {
+      thread.state = "waiting";
+    }
+    thread.updatedAt = nowIso();
+    const updated = ThreadSchema.parse(thread);
+    writeJsonAtomic(this.threadPath(targetId, threadId), updated);
+    return updated;
+  }
+
   agreeThread(
     targetId: string,
     threadId: string,
@@ -752,6 +776,7 @@ export class PairStore {
       ...(input.intent === undefined ? {} : { intent: input.intent }),
       ...(input.summary === undefined ? {} : { summary: input.summary }),
       everythingElseLooksGood: input.everythingElseLooksGood,
+      threads: input.threads,
       items: input.items,
       attachments: input.attachments,
       createdAt: nowIso(),

@@ -85,6 +85,8 @@ export const ThreadStateSchema = z.enum([
 ]);
 export type ThreadState = z.infer<typeof ThreadStateSchema>;
 
+export const ReactionSchema = z.string().regex(/^\p{RGI_Emoji}$/v);
+
 export const ThreadMessageSchema = z.object({
   id: z.string().min(1),
   author: z.enum(["reviewer", "agent"]),
@@ -92,6 +94,10 @@ export const ThreadMessageSchema = z.object({
   html: z.string().optional(),
   tsx: z.string().optional(),
   ack: z.boolean().optional(),
+  reactions: z
+    .array(ReactionSchema)
+    .refine((values) => new Set(values).size === values.length)
+    .optional(),
   agreed: z.boolean().optional(),
   selectedOptionId: z.string().min(1).optional(),
   attachments: z.array(AttachmentSchema).optional(),
@@ -135,6 +141,7 @@ export const FeedbackBatchSchema = z.object({
   intent: z.string().min(1).optional(),
   summary: z.string().optional(),
   everythingElseLooksGood: z.boolean().default(false),
+  threads: z.array(ThreadSchema.pick({ id: true, messages: true })).optional(),
   items: z.array(FeedbackItemSchema),
   attachments: z.array(AttachmentSchema).default([]),
   createdAt: z.string().datetime(),

@@ -29,11 +29,13 @@ function forwardThreadUpdatedEvent(options: {
     type: "feedback",
     feedback: buildFeedbackState(ctx.store, targetId),
   });
+  if (extractRecordField(payload, "metadataOnly") === true) return;
   const thread = extractRecordField(payload, "thread");
   const threadId = extractRecordField(thread, "id");
   if (typeof threadId !== "string") return;
   const storedThread = ctx.store.getThread(targetId, threadId);
-  const messages = storedThread?.messages ?? [];
+  if (!storedThread) return;
+  const { messages } = storedThread;
   const latest = messages.at(-1);
   if (latest?.author !== "agent") return;
   if (!messages.slice(0, -1).some((m) => m.author === "reviewer")) return;

@@ -377,6 +377,7 @@ export function protocolMessageToOverlay(
     id: msg.id,
     author: msg.author,
     markdown: msg.text ?? "",
+    reactions: msg.reactions,
     ...(msg.html ? { html: msg.html } : {}),
     ...(msg.tsx ? { tsx: msg.tsx } : {}),
     ...(msg.selectedOptionId ? { selectedOptionId: msg.selectedOptionId } : {}),

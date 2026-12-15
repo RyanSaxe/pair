@@ -430,7 +430,10 @@ export function includeInitialThread(options: {
   const { visibleItems, allItems, effectiveView, initialThreadId } = options;
   if (!initialThreadId || effectiveView !== "inbox") return visibleItems;
   const initial = allItems.find(
-    (item) => item.kind === "thread" && item.threadId === initialThreadId,
+    (item) =>
+      item.kind === "thread" &&
+      !item.resolved &&
+      item.threadId === initialThreadId,
   );
   if (!initial || visibleItems.some((item) => item.key === initial.key)) {
     return visibleItems;

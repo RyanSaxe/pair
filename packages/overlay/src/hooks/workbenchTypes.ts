@@ -34,6 +34,7 @@ export interface WorkbenchMessage {
   readonly tsx?: string;
   readonly ack?: boolean;
   readonly agreed?: boolean;
+  readonly reactions?: string[];
   readonly selectedOptionId?: string;
   readonly attachments: readonly Attachment[];
   readonly createdAt: string;
@@ -92,6 +93,7 @@ export interface WorkbenchThreadItem {
 }
 
 export interface WorkbenchNotificationItem {
+  readonly isPinned?: boolean;
   readonly kind: "notification";
   readonly typeLabel: "Proposal" | "Round" | "Update";
   readonly key: string;
@@ -103,6 +105,7 @@ export interface WorkbenchNotificationItem {
 }
 
 export interface WorkbenchNoteItem {
+  readonly isPinned?: boolean;
   readonly kind: "note";
   readonly typeLabel: "Note";
   readonly key: string;
@@ -281,6 +284,9 @@ function parseMessage(raw: unknown): WorkbenchMessage | null {
     html: optStr(rec, "html"),
     tsx: optStr(rec, "tsx"),
     ...(rec.ack === true ? { ack: true } : {}),
+    reactions: parseList(rec.reactions, (value) =>
+      typeof value === "string" ? value : null,
+    ),
     ...(rec.agreed === true ? { agreed: true } : {}),
     selectedOptionId: optStr(rec, "selectedOptionId"),
     attachments: parseList(rec.attachments, parseAttachment),
@@ -437,12 +443,13 @@ export function formatCompactAge(iso: string): string {
 }
 
 export function isWorkbenchItemPinned(item: WorkbenchItem): boolean {
-  return (item.kind === "thread" || item.kind === "page") && item.isPinned;
+  return Boolean(item.isPinned);
 }
 
 export function getWorkbenchItemPinDocId(item: WorkbenchItem): string | null {
-  if (item.kind === "thread" || item.kind === "page") return item.pinDocId;
-  return null;
+  return item.kind === "thread" || item.kind === "page"
+    ? item.pinDocId
+    : item.key;
 }
 
 function normalizeForCompare(text: string): string {
@@ -541,26 +548,16 @@ export function applyOptimisticRemotePatch(
   existing: RemoteEnrichedThread,
   input: {
     unread?: boolean;
-    agreedMessageId?: string | null;
     resolved?: boolean;
   },
 ): RemoteEnrichedThread {
   let nextState = existing.state;
-  let agreedMessageId = existing.agreedMessageId;
-  let messages = existing.messages;
-  if (input.agreedMessageId !== undefined) {
-    agreedMessageId = input.agreedMessageId ?? undefined;
-    nextState = input.agreedMessageId ? "resolved" : "waiting";
-    messages = existing.messages.map((msg) => ({
-      ...msg,
-      agreed: input.agreedMessageId === msg.id ? true : undefined,
-    }));
-  } else if (input.resolved !== undefined) {
+  if (input.resolved !== undefined) {
     nextState = input.resolved ? "resolved" : "waiting";
   } else if (input.unread === false && existing.state === "unread") {
     nextState = "waiting";
   }
-  return { ...existing, state: nextState, agreedMessageId, messages };
+  return { ...existing, state: nextState };
 }
 
 export function resolveNotificationTypeLabel(

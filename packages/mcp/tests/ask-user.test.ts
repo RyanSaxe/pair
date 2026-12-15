@@ -304,6 +304,28 @@ void test("ask_user -> reviewer reply with selectedOptionId wakes thread.lease o
     })
     .parse(JSON.parse(askBlock.text));
 
+  const { targetId, threadId } = askPayload;
+  const question = env.hub.store.getThread(targetId, threadId)?.messages[0];
+  assert.ok(question);
+  const reaction = await fetch(
+    env.url + "/__pair/api/" + targetId + "/threads/" + threadId,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        toggleReaction: { messageId: question.id, emoji: "👀" },
+      }),
+    },
+  );
+  assert.equal(reaction.status, 200);
+  assert.deepEqual(receivedWakes, []);
+  assert.equal(
+    env.hub.indexDb
+      .listNotifications({ unreadOnly: true })
+      .items.some((n) => n.targetId === targetId),
+    false,
+  );
+
   // Reviewer replies via POST /__pair/api/threads/:targetId/:threadId/reply with selectedOptionId
   const replyRes = await fetch(
     `${env.url}/__pair/api/threads/${encodeURIComponent(askPayload.targetId)}/${encodeURIComponent(askPayload.threadId)}/reply`,

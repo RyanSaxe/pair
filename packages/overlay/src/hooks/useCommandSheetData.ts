@@ -14,7 +14,6 @@ import { resolveArtifactsIndexUrl } from "../transport.ts";
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
   artifactsLoaded: boolean;
-  snapshots: SnapshotSummary[];
 }
 
 function toRecord(value: unknown): Record<string, unknown> | null {
@@ -93,12 +92,10 @@ export function useCommandSheetData(
 ): CommandSheetRemoteData {
   const [artifacts, setArtifacts] = useState<ArtifactIndexEntry[]>([]);
   const [artifactsLoaded, setArtifactsLoaded] = useState(false);
-  const [snapshots, setSnapshots] = useState<SnapshotSummary[]>([]);
 
   useEffect(() => {
     let active = true;
-    const artifactsUrl = resolveArtifactsIndexUrl(apiBase);
-    const snapshotsUrl = `${apiBase}/snapshots?rev=${revision}`;
+    const artifactsUrl = resolveArtifactsIndexUrl(apiBase) + "?rev=" + revision;
 
     void fetchJsonArray(artifactsUrl).then((list) => {
       if (!active) return;
@@ -111,20 +108,37 @@ export function useCommandSheetData(
       setArtifactsLoaded(true);
     });
 
-    void fetchJsonArray(snapshotsUrl).then((list) => {
-      if (!active || !list) return;
-      const parsed = list
-        .map(parseSnapshotSummary)
-        .filter((item): item is SnapshotSummary => item !== null);
-      setSnapshots(parsed);
-    });
+    return (): void => {
+      active = false;
+    };
+  }, [apiBase, revision]);
+  return { artifacts, artifactsLoaded };
+}
 
+export function usePageVersions(
+  apiBase: string,
+  revision: number | null,
+): number[] {
+  const [versions, setVersions] = useState<number[]>([]);
+  useEffect(() => {
+    let active = true;
+    void fetchJsonArray(apiBase + "/snapshots").then((list) => {
+      if (!active || !list) return;
+      const revisions = list
+        .map(parseSnapshotSummary)
+        .filter((item): item is SnapshotSummary => item !== null)
+        .map((item) => item.revision);
+      const current = revision ?? Math.max(...revisions);
+      setVersions(
+        revisions.filter((n) => n < current).toSorted((a, b) => b - a),
+      );
+    });
     return (): void => {
       active = false;
     };
   }, [apiBase, revision]);
 
-  return { artifacts, artifactsLoaded, snapshots };
+  return versions;
 }
 
 export function useMenuDismiss(

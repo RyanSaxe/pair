@@ -6,6 +6,7 @@ import {
   AttachmentSchema,
   CollectionPageSchema,
   CollectionSchema,
+  FeedbackBatchSchema,
   FeedbackItemSchema,
   NamespaceSchema,
   ThreadMessageSchema,
@@ -138,6 +139,7 @@ export const CreateFeedbackInputSchema = z
     intent: z.string().min(1).optional(),
     summary: z.string().optional(),
     everythingElseLooksGood: z.boolean().default(false),
+    threads: FeedbackBatchSchema.shape.threads,
     items: z.array(FeedbackItemSchema).default([]),
     attachments: z.array(AttachmentSchema).default([]),
   })

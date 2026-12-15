@@ -52,7 +52,7 @@ export type OverlayAction =
       includeInReview?: boolean;
       resolved?: boolean;
       unread?: boolean;
-      agreedMessageId?: string | null;
+      toggleReaction?: { messageId: string; emoji: string };
       pinOffset?: PinOffset;
     }
   | { type: "delete_thread"; threadId: string }

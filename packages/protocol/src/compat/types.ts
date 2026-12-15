@@ -120,6 +120,7 @@ export interface ThreadOption {
 }
 
 export interface ThreadMessage {
+  reactions?: string[];
   id: string;
   author: "reviewer" | "agent";
   markdown: string;

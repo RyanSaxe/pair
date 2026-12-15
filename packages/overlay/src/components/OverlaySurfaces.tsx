@@ -240,12 +240,10 @@ function renderPopover(
           ? (): void => sync.resolveThread(thread.id, !thread.resolved)
           : undefined
       }
-      onToggleAgree={
+      onReaction={
         thread
-          ? (msgId): void => {
-              const next = thread.agreedMessageId === msgId ? null : msgId;
-              sync.agreeThread(thread.id, next);
-            }
+          ? (messageId, emoji) =>
+              sync.toggleReaction(thread.id, messageId, emoji)
           : undefined
       }
       onToggleIncludeInReview={
@@ -342,9 +340,21 @@ function renderSheet(
         ui.setSheetError(null);
         ctx.onOpenFeedbackItem("thread", id);
       }}
+      undoDelete={
+        sync.undoDelete
+          ? {
+              noteNumber: sync.undoDelete.noteNumber,
+              undo: () => {
+                if (sync.undoDelete) {
+                  sync.cancelPendingDelete(sync.undoDelete.noteId);
+                }
+              },
+            }
+          : undefined
+      }
       onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
       onResolveThread={sync.resolveThread}
-      onAgreeThread={sync.agreeThread}
+      onReaction={sync.toggleReaction}
       onMarkThreadRead={(threadId) => {
         sync.markThreadSeen(threadId);
         void env.transport

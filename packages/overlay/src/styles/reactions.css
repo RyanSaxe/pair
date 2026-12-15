@@ -1,0 +1,60 @@
+.msg-ack,
+.who,
+.cw-msg-who {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.msg-reactions,
+.reaction-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+}
+.msg-reactions {
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.msg-reactions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 24px;
+  border-radius: 7px;
+  font-size: 15px;
+  color: var(--fg-3);
+}
+.reaction-chip,
+.reaction-picker [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.reaction-picker {
+  padding: 3px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  scroll-margin: 6px;
+}
+.msg-reactions button:hover,
+.msg-reactions button:focus-visible {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.msg, .cw-msg, .msg-ack):not(:hover, :focus-within)
+    .reaction-trigger[aria-expanded="false"] {
+    opacity: 0;
+  }
+}
+@media (pointer: coarse), (hover: none) {
+  .msg-reactions button {
+    min-width: 36px;
+    min-height: 36px;
+    font-size: 17px;
+  }
+  .cw-open .btn {
+    min-height: 36px;
+  }
+}

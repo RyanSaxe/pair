@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { Attachment as ProtocolAttachment } from "@ryansaxe/pair-protocol";
+import {
+  ReactionSchema,
+  type Attachment as ProtocolAttachment,
+} from "@ryansaxe/pair-protocol";
 import type {
   Attachment as OverlayAttachment,
   Note as OverlayNote,
@@ -76,6 +79,9 @@ const UpdateOverlayThreadBodySchema = z.object({
   includeInReview: z.boolean().optional(),
   resolved: z.boolean().optional(),
   unread: z.boolean().optional(),
+  toggleReaction: z
+    .object({ messageId: z.string().min(1), emoji: ReactionSchema })
+    .optional(),
   agreedMessageId: z.string().nullable().optional(),
   pinOffset: PinOffsetSchema.optional(),
 });
@@ -422,6 +428,24 @@ function buildAgreedExtraPatch(
   };
 }
 
+function applyReaction(
+  ctx: ServerRouteContext,
+  targetId: string,
+  options: {
+    threadId: string;
+    toggleReaction: { messageId: string; emoji: string };
+  },
+): boolean {
+  const { threadId, toggleReaction } = options;
+  const updated = ctx.store.toggleReaction(targetId, threadId, toggleReaction);
+  if (!updated) return false;
+  const last = updated.messages.at(-1);
+  if (last?.author === "agent" && last.id === toggleReaction.messageId) {
+    markThreadNotificationsRead(ctx, targetId, threadId);
+  }
+  return true;
+}
+
 async function handleUpdateOverlayThread(
   ctx: ServerRouteContext,
   targetId: string,
@@ -430,8 +454,17 @@ async function handleUpdateOverlayThread(
   const input = UpdateOverlayThreadBodySchema.parse(
     await readJsonBody(ctx.req),
   );
-  const exists = applyThreadStatePatch({ ctx, targetId, threadId, input });
-  if (!exists) {
+  if (input.toggleReaction) {
+    if (
+      !applyReaction(ctx, targetId, {
+        threadId,
+        toggleReaction: input.toggleReaction,
+      })
+    ) {
+      sendError(ctx.res, 404, "Thread message not found.");
+      return;
+    }
+  } else if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
@@ -458,7 +491,7 @@ async function handleUpdateOverlayThread(
   });
   const thread = ctx.store.getThread(targetId, threadId);
   const feedback = buildFeedbackState(ctx.store, targetId);
-  ctx.sse.broadcast("thread:updated", { targetId, thread });
+  ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
   sendJson(ctx.res, 200, {
     thread: feedback.threads.find((t) => t.id === threadId),
     enrichedThread: thread ? enrichThread(ctx.store, thread) : undefined,
@@ -645,13 +678,20 @@ async function handleCreateSubmission(
     ? pendingNotes.filter((n) => input.noteIds?.includes(n.id))
     : pendingNotes;
   const noteIds = chosenNotes.map((n) => n.id);
+  const threads = ctx.store.listThreads(targetId);
   const threadIds =
     input.threadIds ??
-    ctx.store
-      .listThreads(targetId)
+    threads
       .filter((t) => sidecar.threadExtras[t.id]?.includeInReview ?? true)
       .map((t) => t.id);
 
+  const reactedThreads = threads
+    .filter((t) => threadIds.includes(t.id))
+    .map(({ id, messages }) => ({
+      id,
+      messages: messages.filter((m) => m.reactions?.length),
+    }))
+    .filter((t) => t.messages.length > 0);
   const items = buildSubmissionFeedbackItems({
     notes: chosenNotes,
     inputs: sidecar.inputs,
@@ -663,6 +703,7 @@ async function handleCreateSubmission(
     revision: resolveRevisionNumber(ctx, targetId),
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
+    ...(reactedThreads.length ? { threads: reactedThreads } : {}),
     items,
     attachments,
   });

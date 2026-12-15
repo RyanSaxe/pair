@@ -441,33 +441,6 @@
   font-weight: 600;
 }
 
-.msg-agree {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--fg-3);
-  transition:
-    background 0.14s,
-    color 0.14s;
-}
-
-.msg-agree:hover {
-  background: var(--wash-2);
-  color: var(--fg);
-}
-
-.msg-agree.active {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  font-weight: 600;
-}
-
 .working {
   font-size: 12.5px;
   background: linear-gradient(
@@ -812,7 +785,7 @@
   color: var(--fg-3);
 }
 
-.msg-ack svg {
+.msg-ack > svg {
   color: var(--ok);
   flex: none;
 }
@@ -912,10 +885,6 @@
   .strip .icon-btn {
     width: 36px;
     height: 36px;
-  }
-  .msg-agree {
-    min-height: 32px;
-    padding: 0 9px;
   }
   .inline-warn-btn {
     height: 32px;

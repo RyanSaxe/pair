@@ -24,6 +24,7 @@ import {
 import { ensureHighlightStyles } from "./highlights.ts";
 import dockCss from "./styles/dock.css";
 import inboxCss from "./styles/inbox.css";
+import reactionsCss from "./styles/reactions.css";
 import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
 import sendSheetCss from "./styles/send-sheet.css";
@@ -450,6 +451,7 @@ function mountOverlay(): void {
     dockCss,
     statusPillCss,
     panelsCss,
+    reactionsCss,
     richCss,
     sheetCss,
     sheetResponsiveCss,

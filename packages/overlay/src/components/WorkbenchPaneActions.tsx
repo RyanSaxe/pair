@@ -1,21 +1,7 @@
-/**
- * Top-right contextual action (`Open ↗`), quiet `···` overflow menu
- * (Resolve/Reopen, Locate, Pin/Unpin, Revisions, Delete), and highlighted
- * snippet renderer for the Split Command Workbench reading pane.
- */
-import type { KeyboardEvent, ReactElement, RefObject } from "react";
-import { useEffect, useRef } from "react";
-import {
-  ArrowUpRight,
-  Check,
-  History,
-  MoreHorizontal,
-  Pin,
-  RotateCcw,
-  Trash2,
-} from "lucide-react";
-import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
-import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import type { ReactElement } from "react";
+import { ArrowUpRight, Check, Pin, RotateCcw, Trash2 } from "lucide-react";
+import { usePageVersions } from "../hooks/useCommandSheetData.ts";
+import { resolveTargetApiBase } from "../transport.ts";
 import {
   getWorkbenchItemPinDocId,
   isWorkbenchItemPinned,
@@ -28,20 +14,9 @@ import { parseSnippetHighlights } from "../state/search.ts";
 
 export interface PaneActionsProps {
   readonly item: WorkbenchItem;
-  readonly artifactId: string;
-  readonly revision: number;
-  readonly hasPrevious: boolean;
-  readonly revisionHrefTemplate?: string;
-  readonly hideRevisionFooter?: boolean;
-  readonly snapshots: readonly SnapshotSummary[];
-  readonly menuOpen: boolean;
-  readonly onToggleMenu: () => void;
-  readonly onCloseMenu: () => void;
   readonly onOpenItem: (item: WorkbenchItem) => void;
-  readonly onLocateLocal: (kind: "note" | "thread", id: string) => void;
-  readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onResolveThread: (item: WorkbenchThreadItem) => void;
   readonly onDeleteNote?: (noteId: string) => void;
-  readonly onMarkNotificationRead: (id: string) => void;
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
 }
 
@@ -73,122 +48,48 @@ export function HighlightedProse(props: {
   );
 }
 
-function collectOlderRevisions(
-  snapshots: readonly SnapshotSummary[],
-  revision: number,
-  hasPrevious: boolean,
-): SnapshotSummary[] {
-  const older = snapshots
-    .filter((snap) => snap.revision !== revision)
-    .toSorted((a, b) => b.revision - a.revision);
-  if (older.length > 0) return older;
-  if (hasPrevious && revision > 1) {
-    return [
-      {
-        revision: revision - 1,
-        format: "html",
-        updatedAt: "",
-        title: `Rev ${revision - 1}`,
-      },
-    ];
-  }
-  return [];
-}
-
-function ThreadOverflowItems(props: {
-  readonly item: WorkbenchThreadItem;
-  readonly onCloseMenu: () => void;
-  readonly onToggleResolve: () => void;
-}): ReactElement | null {
-  const { item } = props;
-  if (!item.isLocal) return null;
-  return (
-    <button
-      type="button"
-      role="menuitem"
-      className="cw-opt"
-      onClick={() => {
-        props.onToggleResolve();
-        props.onCloseMenu();
-      }}
-    >
-      <span className="ic" aria-hidden="true">
-        {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
-      </span>
-      <span>{item.resolved ? "Reopen" : "Resolve"}</span>
-    </button>
-  );
-}
-
-function collectPageOlderRevisions(props: {
+export function PageVersions(props: {
   readonly item: WorkbenchPageItem;
-  readonly revision: number;
-  readonly hasPrevious: boolean;
-  readonly hideRevisionFooter?: boolean;
-  readonly snapshots: readonly SnapshotSummary[];
-}): SnapshotSummary[] {
-  if (!props.item.isCurrent || props.hideRevisionFooter) return [];
-  return collectOlderRevisions(
-    props.snapshots,
-    props.revision,
-    props.hasPrevious,
-  );
-}
-
-function PageOverflowItems(props: {
-  readonly item: WorkbenchPageItem;
-  readonly artifactId: string;
+  readonly apiBase: string;
   readonly revision: number;
   readonly hasPrevious: boolean;
   readonly revisionHrefTemplate?: string;
-  readonly hideRevisionFooter?: boolean;
-  readonly snapshots: readonly SnapshotSummary[];
-  readonly onCloseMenu: () => void;
 }): ReactElement | null {
-  const olderRevs = collectPageOlderRevisions(props);
+  const { item } = props;
+  const apiBase = item.isCurrent
+    ? props.apiBase
+    : resolveTargetApiBase(props.apiBase, item.targetId);
+  const versions = usePageVersions(
+    apiBase,
+    item.isCurrent ? props.revision : item.revision,
+  );
+  const olderRevs =
+    versions.length === 0 &&
+    item.isCurrent &&
+    props.hasPrevious &&
+    props.revision > 1
+      ? [props.revision - 1]
+      : versions;
   if (olderRevs.length === 0) return null;
   return (
-    <>
-      {olderRevs.map((snap) => (
+    <div className="cw-versions">
+      <span>Versions</span>
+      {olderRevs.map((revision) => (
         <a
-          key={snap.revision}
-          role="menuitem"
-          className="cw-opt cw-opt-link"
+          key={revision}
           href={buildRevisionHref(
-            props.artifactId,
-            snap.revision,
-            props.revisionHrefTemplate,
+            item.targetId,
+            revision,
+            item.isCurrent ? props.revisionHrefTemplate : undefined,
           )}
           target="_blank"
           rel="noreferrer"
-          onClick={props.onCloseMenu}
         >
-          <span className="ic" aria-hidden="true">
-            <History size={13} />
-          </span>
-          <span>Rev {snap.revision}</span>
+          v{revision}
         </a>
       ))}
-    </>
+    </div>
   );
-}
-
-function hasOverflowActions(props: PaneActionsProps): boolean {
-  const { item } = props;
-  if (item.kind === "thread") return item.isLocal;
-  if (item.kind === "page") {
-    return (
-      collectPageOlderRevisions({
-        item,
-        revision: props.revision,
-        hasPrevious: props.hasPrevious,
-        hideRevisionFooter: props.hideRevisionFooter,
-        snapshots: props.snapshots,
-      }).length > 0
-    );
-  }
-  if (item.kind === "note") return Boolean(props.onDeleteNote);
-  return item.unread;
 }
 
 function showOpenButton(item: WorkbenchItem): boolean {
@@ -199,132 +100,13 @@ function showOpenButton(item: WorkbenchItem): boolean {
 }
 
 function openButtonLabel(item: WorkbenchItem): string {
-  if (item.kind === "thread" && item.canLocateOnPage) return "Locate";
+  if (
+    item.kind === "note" ||
+    (item.kind === "thread" && item.canLocateOnPage)
+  ) {
+    return "Locate";
+  }
   return "Open";
-}
-
-function collectMenuItems(menuEl: HTMLElement | null): HTMLElement[] {
-  if (!menuEl) return [];
-  return Array.from(menuEl.querySelectorAll('[role="menuitem"]')).filter(
-    (el): el is HTMLElement => el instanceof HTMLElement,
-  );
-}
-
-function activeElementForNode(el: HTMLElement): Element | null {
-  const root = el.getRootNode();
-  return root instanceof ShadowRoot
-    ? root.activeElement
-    : document.activeElement;
-}
-
-function nextMenuIndex(key: string, curIdx: number, len: number): number {
-  if (key === "ArrowDown") return curIdx < 0 ? 0 : (curIdx + 1) % len;
-  if (key === "ArrowUp") return curIdx <= 0 ? len - 1 : curIdx - 1;
-  if (key === "Home") return 0;
-  if (key === "End") return len - 1;
-  return -1;
-}
-
-function handleOverflowMenuKeyDown(
-  event: KeyboardEvent<HTMLDivElement>,
-  menuEl: HTMLElement | null,
-  onEscapeClose: () => void,
-): void {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    event.stopPropagation();
-    onEscapeClose();
-    return;
-  }
-  const items = collectMenuItems(menuEl);
-  if (items.length === 0) return;
-  const activeEl = activeElementForNode(event.currentTarget);
-  const curIdx = items.findIndex((el) => el === activeEl);
-  const nextIdx = nextMenuIndex(event.key, curIdx, items.length);
-  if (nextIdx >= 0) {
-    event.preventDefault();
-    event.stopPropagation();
-    items[nextIdx]?.focus({ preventScroll: true });
-  }
-}
-
-function OverflowMenuBody(
-  props: PaneActionsProps & {
-    readonly menuRef: RefObject<HTMLDivElement | null>;
-    readonly onEscapeClose: () => void;
-  },
-): ReactElement {
-  const { item } = props;
-  return (
-    <div
-      ref={props.menuRef}
-      className="cw-overflow-menu"
-      role="menu"
-      tabIndex={-1}
-      aria-label="Item actions"
-      onKeyDown={(ev) =>
-        handleOverflowMenuKeyDown(
-          ev,
-          props.menuRef.current,
-          props.onEscapeClose,
-        )
-      }
-    >
-      {item.kind === "thread" && (
-        <ThreadOverflowItems
-          item={item}
-          onCloseMenu={props.onCloseMenu}
-          onToggleResolve={() =>
-            props.onResolveThread(item.threadId, !item.resolved)
-          }
-        />
-      )}
-      {item.kind === "page" && (
-        <PageOverflowItems
-          item={item}
-          artifactId={props.artifactId}
-          revision={props.revision}
-          hasPrevious={props.hasPrevious}
-          revisionHrefTemplate={props.revisionHrefTemplate}
-          hideRevisionFooter={props.hideRevisionFooter}
-          snapshots={props.snapshots}
-          onCloseMenu={props.onCloseMenu}
-        />
-      )}
-      {item.kind === "note" && props.onDeleteNote && (
-        <button
-          type="button"
-          role="menuitem"
-          className="cw-opt cw-opt-danger"
-          onClick={() => {
-            props.onDeleteNote?.(item.note.id);
-            props.onCloseMenu();
-          }}
-        >
-          <span className="ic" aria-hidden="true">
-            <Trash2 size={13} />
-          </span>
-          <span>Delete note</span>
-        </button>
-      )}
-      {item.kind === "notification" && item.unread && (
-        <button
-          type="button"
-          role="menuitem"
-          className="cw-opt"
-          onClick={() => {
-            props.onMarkNotificationRead(item.notification.id);
-            props.onCloseMenu();
-          }}
-        >
-          <span className="ic" aria-hidden="true">
-            <Check size={13} />
-          </span>
-          <span>Mark read</span>
-        </button>
-      )}
-    </div>
-  );
 }
 
 function PinActionButton(props: {
@@ -351,49 +133,12 @@ function PinActionButton(props: {
 export function WorkbenchPaneActions(
   props: PaneActionsProps,
 ): ReactElement | null {
-  const wrapRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  const closeAndRestoreFocus = (): void => {
-    props.onCloseMenu();
-    queueMicrotask(() => {
-      triggerRef.current?.focus({ preventScroll: true });
-    });
-  };
-
-  useMenuDismiss(props.menuOpen, wrapRef, (viaKeyboard) => {
-    if (viaKeyboard) {
-      closeAndRestoreFocus();
-    } else {
-      props.onCloseMenu();
-    }
-  });
-
-  useEffect(() => {
-    if (!props.menuOpen) return;
-    const first = collectMenuItems(menuRef.current)[0];
-    first?.focus({ preventScroll: true });
-  }, [props.menuOpen]);
-
+  const { item } = props;
   const canOpen = showOpenButton(props.item);
   const pinDocId = getWorkbenchItemPinDocId(props.item);
   const isPinned = isWorkbenchItemPinned(props.item);
-  const hasMenu = hasOverflowActions(props);
-  if (!canOpen && !pinDocId && !hasMenu) return null;
-
   return (
-    <div ref={wrapRef} className="cw-open">
-      {canOpen && (
-        <button
-          type="button"
-          className="btn"
-          onClick={() => props.onOpenItem(props.item)}
-        >
-          <span>{openButtonLabel(props.item)}</span>
-          <ArrowUpRight size={13} aria-hidden="true" />
-        </button>
-      )}
+    <div className="cw-open">
       {pinDocId && (
         <PinActionButton
           pinDocId={pinDocId}
@@ -401,25 +146,35 @@ export function WorkbenchPaneActions(
           onTogglePin={props.onTogglePin}
         />
       )}
-      {hasMenu && (
+      {canOpen && (
         <button
-          ref={triggerRef}
           type="button"
-          className="icon-btn"
-          aria-label="More actions"
-          aria-haspopup="menu"
-          aria-expanded={props.menuOpen}
-          onClick={props.onToggleMenu}
+          className="btn"
+          onClick={() => props.onOpenItem(item)}
         >
-          <MoreHorizontal size={15} />
+          <span>{openButtonLabel(item)}</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
         </button>
       )}
-      {props.menuOpen && hasMenu && (
-        <OverflowMenuBody
-          {...props}
-          menuRef={menuRef}
-          onEscapeClose={closeAndRestoreFocus}
-        />
+      {item.kind === "thread" && (
+        <button
+          type="button"
+          className="btn cw-resolve"
+          onClick={() => props.onResolveThread(item)}
+        >
+          {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
+          {item.resolved ? "Reopen" : "Resolve"}
+        </button>
+      )}
+      {item.kind === "note" && props.onDeleteNote && (
+        <button
+          type="button"
+          className="btn cw-delete"
+          onClick={() => props.onDeleteNote?.(item.note.id)}
+        >
+          <Trash2 size={13} />
+          Delete
+        </button>
       )}
     </div>
   );

@@ -88,6 +88,7 @@ async function setupMobileAndNavHub(): Promise<{
   hubUrl: string;
   sessionId: string;
   pageTwoThreadId: string;
+  tools: ReturnType<typeof createToolHandlers>;
   close: () => Promise<void>;
 }> {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-ios-nav-"));
@@ -180,6 +181,7 @@ async function setupMobileAndNavHub(): Promise<{
     dir,
     hubUrl: hub.url,
     sessionId,
+    tools,
     pageTwoThreadId: createdThread.thread.id,
     close: async () => {
       await hub.close();
@@ -685,7 +687,7 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
   assert.deepEqual(pageErrors, []);
 });
 
-void test("Chrome for Testing: QA regressions (Bell===Inbox, option description, overflow menu Escape, Pick mode C -> G cancel, U cycling)", async (t) => {
+void test("Chrome for Testing: QA regressions (Bell===Inbox, option description, reading pane actions, Pick mode C -> G cancel, U cycling)", async (t) => {
   const env = await setupMobileAndNavHub();
   t.after(async () => {
     await env.close();
@@ -758,92 +760,34 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     "Matches Stripe retry window with minimal storage",
   );
 
-  // 2. Remote Ask hides redundant `...` menu (Pin is already a direct button) and shows thumbs-up;
-  // selecting a local thread shows `...` menu (Resolve), focuses first menuitem, and Escape closes ONLY the menu.
-  const askMorePresent = await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return {
-      more: Boolean(sr?.querySelector('[aria-label="More actions"]')),
-      pin: Boolean(sr?.querySelector('.cw-open [aria-label="Pin"]')),
-      agree: Boolean(
-        sr?.querySelector('.cw-pane [aria-label="Agree with reply"]'),
-      ),
-    };
-  });
-  assert.equal(askMorePresent.more, false);
-  assert.equal(askMorePresent.pin, true);
-  // Multiple-choice Ask questions with options omit the floating thumbs-up button (U03)
-  assert.equal(askMorePresent.agree, false);
-
-  await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const allBtn = Array.from(sr?.querySelectorAll(".cw-seg-btn") ?? []).find(
-      (b) => b.textContent?.trim() === "All",
-    );
-    if (allBtn instanceof HTMLElement) allBtn.click();
-  });
-  await page.waitForFunction(
-    () =>
-      Array.from(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelectorAll(".cw-row") ?? [],
-      ).some((r) => r.textContent?.includes("Confirm spacing on target card")),
-    undefined,
-    { timeout: 5_000 },
+  page.setDefaultTimeout(5000);
+  const pane = page.getByLabel("Reading pane", { exact: true });
+  const header = pane.locator(".cw-pane-bar");
+  await header.getByRole("button", { name: "Pin", exact: true }).waitFor();
+  assert.equal(
+    await header.getByRole("button", { name: "More actions" }).count(),
+    0,
   );
-  await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const rows = Array.from(sr?.querySelectorAll(".cw-row") ?? []);
-    const localRow = rows.find((r) =>
-      r.textContent?.includes("Confirm spacing on target card"),
-    );
-    if (localRow instanceof HTMLElement) localRow.click();
-  });
-  await page.waitForFunction(
-    () =>
-      Boolean(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector('[aria-label="More actions"]'),
-      ),
-    undefined,
-    { timeout: 5_000 },
-  );
-  await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const more = sr?.querySelector('[aria-label="More actions"]');
-    if (more instanceof HTMLElement) more.click();
-  });
-  await page.waitForFunction(
-    () =>
-      Boolean(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector(".cw-overflow-menu"),
-      ),
-    undefined,
-    { timeout: 5_000 },
-  );
-  const firstFocusedRole = await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return sr?.activeElement?.getAttribute("role") ?? "";
-  });
-  assert.equal(firstFocusedRole, "menuitem");
-
+  await header.getByRole("button", { name: "Resolve" }).waitFor();
+  await pane.getByRole("button", { name: "Add reaction" }).click();
+  await pane.getByRole("button", { name: "👍" }).waitFor();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(100);
-  const afterMenuEsc = await page.evaluate(() => {
-    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return {
-      menuOpen: Boolean(sr?.querySelector(".cw-overflow-menu")),
-      sheetOpen: Boolean(sr?.querySelector(".sheet.cw")),
-      activeLabel: sr?.activeElement?.getAttribute("aria-label") ?? "",
-    };
-  });
-  assert.equal(afterMenuEsc.menuOpen, false);
-  assert.equal(afterMenuEsc.sheetOpen, true);
-  assert.equal(afterMenuEsc.activeLabel, "More actions");
+  await pane.getByRole("button", { name: "👍" }).waitFor({ state: "hidden" });
+  await pane.getByRole("button", { name: "Add reaction" }).click();
+  await pane.getByRole("button", { name: "👍" }).click();
+  await pane.getByRole("button", { name: "Remove 👍 reaction" }).waitFor();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page
+    .locator(".cw-row")
+    .filter({ hasText: "Confirm spacing on target card" })
+    .click();
+  await header.getByRole("button", { name: "Locate" }).waitFor();
+  assert.equal(await header.locator('[aria-haspopup="menu"]').count(), 0);
+  await header.getByRole("button", { name: "Resolve" }).click();
+  await header.getByRole("button", { name: "Reopen" }).waitFor();
+  assert.equal(await pane.locator("textarea").count(), 0);
+  await header.getByRole("button", { name: "Reopen" }).click();
+  await pane.locator("textarea").waitFor();
 
   // 2c. Filter dropdowns dismiss on empty filter-bar click and Escape without closing the modal
   await page.evaluate(() => {
@@ -969,4 +913,74 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     return sr?.activeElement?.tagName.toLowerCase() ?? "";
   });
   assert.notEqual(activeTagAfterU, "textarea");
+});
+
+void test("Search and inline reactions keep the reply editable, and deleting a note offers Undo", async (t) => {
+  const env = await setupMobileAndNavHub();
+  t.after(env.close);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(5000);
+  const base = env.hubUrl + "/__pair/api/artifacts/" + env.sessionId;
+  const note = await fetch(base + "/notes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.hubUrl },
+    body: JSON.stringify({
+      anchor: { kind: "page" },
+      text: "Check baseline grid",
+    }),
+  });
+  assert.equal(note.status, 201);
+  await page.goto(env.hubUrl + "/s/" + env.sessionId + "/p/page-two");
+  await page.locator('[data-act="bell"]').click();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  const row = page
+    .locator(".cw-row")
+    .filter({ hasText: "Check baseline grid" });
+  await row.click();
+  const pane = page.locator(".cw-pane");
+  await pane.getByRole("button", { name: "Delete", exact: true }).click();
+  await row.waitFor({ state: "hidden" });
+  await pane.getByRole("button", { name: "Undo" }).click();
+  await row.waitFor();
+  await page
+    .locator(".cw-row")
+    .filter({ hasText: "Confirm spacing on target card" })
+    .click();
+  await pane.locator("textarea").fill("draft");
+  for (const emoji of ["👍", "👀"]) {
+    await pane.getByRole("button", { name: "Add reaction" }).click();
+    await pane.getByRole("button", { name: emoji, exact: true }).click();
+    await pane
+      .getByRole("button", { name: "Remove " + emoji + " reaction" })
+      .waitFor();
+  }
+  assert.equal(await pane.locator("textarea").inputValue(), "draft");
+  await pane.getByRole("button", { name: "Locate" }).click();
+  const inline = page.locator(".thread");
+  await inline.getByRole("button", { name: "Remove 👍 reaction" }).click();
+  await inline
+    .getByRole("button", { name: "Remove 👍 reaction" })
+    .waitFor({ state: "hidden" });
+  await inline.getByRole("button", { name: "Remove 👀 reaction" }).waitFor();
+  await inline.getByRole("button", { name: "Add reaction" }).click();
+  await inline.getByRole("button", { name: "👍", exact: true }).click();
+  await inline.getByRole("button", { name: "Remove 👍 reaction" }).waitFor();
+  assert.ok(await page.locator(".popover textarea").isEditable());
+  await page
+    .locator(".popover")
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await page.locator('[data-act="send"]').click();
+  const submission = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/submissions") && response.status() === 201,
+  );
+  await page.locator(".send-submit-btn").click();
+  await submission;
+  const feedback = await env.tools.read_feedback({ targetId: env.sessionId });
+  const thread = feedback.batches[0]?.threads?.[0];
+  assert.equal(thread?.id, env.pageTwoThreadId);
+  assert.deepEqual(thread.messages[0]?.reactions, ["👀", "👍"]);
 });

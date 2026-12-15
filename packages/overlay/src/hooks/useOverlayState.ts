@@ -116,7 +116,7 @@ export interface OverlaySyncState {
   deleteNote: (noteId: string) => void;
   cancelPendingDelete: (noteId: string) => void;
   resolveThread: (threadId: string, resolved: boolean) => void;
-  agreeThread: (threadId: string, messageId: string | null) => void;
+  toggleReaction: (threadId: string, messageId: string, emoji: string) => void;
   toggleThreadInclude: (threadId: string, includeInReview: boolean) => void;
   movePin: (kind: "note" | "thread", id: string, pinOffset: PinOffset) => void;
   reportError: (message: string) => void;
@@ -872,27 +872,20 @@ export function useOverlaySync(options: {
           reportError("Could not update thread. Check connection.");
         });
     },
-    agreeThread: (threadId: string, messageId: string | null): void => {
-      const now = new Date().toISOString();
-      setFeedback((prev) => ({
-        ...prev,
-        threads: prev.threads.map((t) =>
-          t.id === threadId
-            ? {
-                ...t,
-                agreedMessageId: messageId ?? undefined,
-                agreedAt: messageId ? now : undefined,
-                unread: false,
-                updatedAt: now,
-              }
-            : t,
-        ),
-      }));
+    toggleReaction: (
+      threadId: string,
+      messageId: string,
+      emoji: string,
+    ): void => {
       void transport
-        .send({ type: "update_thread", threadId, agreedMessageId: messageId })
-        .catch(() => {
-          reportError("Could not update thread. Check connection.");
-        });
+        .send({
+          type: "update_thread",
+          threadId,
+          toggleReaction: { messageId, emoji },
+        })
+        .catch(() =>
+          reportError("Could not update reaction. Check connection."),
+        );
     },
     toggleThreadInclude: (threadId: string, includeInReview: boolean): void => {
       setFeedback((prev) => ({

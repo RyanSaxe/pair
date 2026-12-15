@@ -86,7 +86,7 @@ export interface PopoverProps {
   onDelete: () => void;
   onPickOption?: (option: ThreadOption) => void;
   onToggleResolve?: () => void;
-  onToggleAgree?: (messageId: string) => void;
+  onReaction?: (messageId: string, emoji: string) => void;
   onToggleIncludeInReview?: () => void;
   onUploadImage: (file: File) => void;
   onPreviewAttachment: (att: Attachment, editable: boolean) => void;
@@ -395,12 +395,11 @@ function PopoverBodyContent(props: {
         messages={thread.messages}
         options={thread.resolved ? undefined : thread.options}
         acknowledgedMessageId={thread.acknowledgedMessageId}
-        agreedMessageId={thread.agreedMessageId}
         statusText={p.statusText}
         apiBase={p.apiBase}
         theme={p.theme}
         onPickOption={p.onPickOption}
-        onToggleAgree={p.onToggleAgree}
+        onReaction={p.onReaction}
         onPreviewAttachment={(att) => p.onPreviewAttachment(att, false)}
         onRetryWake={p.onRetryWake}
       />

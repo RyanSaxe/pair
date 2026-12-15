@@ -1,3 +1,4 @@
+import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
 /**
  * Scrollable conversation log for Ask thread popovers and Command Sheet
  * accordions, rendering markdown, strictly sanitized rich HTML (tables,
@@ -6,7 +7,7 @@
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, FileText, Sparkles, ThumbsUp } from "lucide-react";
+import { Check, FileText, Sparkles } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -35,12 +36,11 @@ export interface ThreadMessagesProps {
   messages: ThreadMessage[];
   options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
-  agreedMessageId?: string;
   statusText?: string;
   apiBase: string;
   theme?: "light" | "dark";
   onPickOption?: (option: ThreadOption) => void;
-  onToggleAgree?: (messageId: string) => void;
+  onReaction?: (messageId: string, emoji: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: (
     req: WakeRetryRequest,
@@ -324,53 +324,14 @@ function MessageBodyContent(props: {
   );
 }
 
-function AgreeButton(props: {
-  agreed: boolean;
-  onClick: () => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      className={props.agreed ? "msg-agree active" : "msg-agree"}
-      aria-pressed={props.agreed}
-      aria-label={props.agreed ? "Remove agreement" : "Agree with reply"}
-      title={props.agreed ? "Agreed (click to undo)" : "Agree (quiet)"}
-      onClick={props.onClick}
-    >
-      <ThumbsUp size={12} />
-      {props.agreed && <span>Agreed</span>}
-    </button>
-  );
-}
-
-function AgentMessageHeader(props: {
-  readonly createdAt: string;
-  readonly agreed: boolean;
-  readonly canAgree: boolean;
-  readonly onToggleAgree?: () => void;
-}): ReactElement {
-  return (
-    <div className="who">
-      <Sparkles size={13} />
-      <b>Agent</b>
-      <MessageTimestamp createdAt={props.createdAt} />
-      {props.canAgree && props.onToggleAgree && (
-        <AgreeButton agreed={props.agreed} onClick={props.onToggleAgree} />
-      )}
-    </div>
-  );
-}
-
 function ThreadMessageItem(props: {
   threadId: string;
   msg: ThreadMessage;
   acknowledged: boolean;
-  agreed: boolean;
-  canAgree: boolean;
   showDeliveryWarning: boolean;
   apiBase: string;
   theme: "light" | "dark";
-  onToggleAgree?: (messageId: string) => void;
+  onReaction?: (messageId: string, emoji: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: (
     req: WakeRetryRequest,
@@ -385,18 +346,18 @@ function ThreadMessageItem(props: {
     .filter((el): el is ReactElement => el !== null);
   return (
     <div className={msg.author === "reviewer" ? "msg you" : "msg agent"}>
-      {msg.author === "agent" && (
-        <AgentMessageHeader
-          createdAt={msg.createdAt}
-          agreed={props.agreed}
-          canAgree={props.canAgree}
-          onToggleAgree={
-            props.onToggleAgree
-              ? () => props.onToggleAgree?.(msg.id)
-              : undefined
-          }
-        />
-      )}
+      <div className="who">
+        {msg.author === "agent" && (
+          <>
+            <Sparkles size={13} />
+            <b>Agent</b>
+            <MessageTimestamp createdAt={msg.createdAt} />
+          </>
+        )}
+        {props.onReaction && (
+          <MessageReactions message={msg} onReaction={props.onReaction} />
+        )}
+      </div>
       <MessageBodyContent
         msg={msg}
         threadId={props.threadId}
@@ -451,20 +412,6 @@ function ThreadMessageItem(props: {
 
 function isPureAckMessage(msg: ThreadMessage): boolean {
   return msg.author === "agent" && !hasSubstantiveContent(msg);
-}
-
-function renderPureAckNode(
-  msg: ThreadMessage,
-  isLast: boolean,
-  hasVisibleStatus: boolean,
-): ReactElement | null {
-  if (!isLast || hasVisibleStatus) return null;
-  return (
-    <output key={msg.id} className="msg-ack">
-      <Check size={12} aria-hidden="true" />
-      <span>Acknowledged</span>
-    </output>
-  );
 }
 
 function findAnsweredOptionId(
@@ -538,29 +485,31 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       {props.messages.map((msg, idx) => {
         const isLast = idx === lastIndex;
         if (isPureAckMessage(msg)) {
-          return renderPureAckNode(msg, isLast, Boolean(visibleStatusText));
+          return (
+            <Acknowledgment
+              key={msg.id}
+              message={msg}
+              onReaction={props.onReaction}
+            />
+          );
         }
         const isLastReviewer = isLast && msg.author === "reviewer";
-        const isLastAgent = isLast && msg.author === "agent";
         const acknowledged =
           isLastReviewer &&
           props.acknowledgedMessageId === msg.id &&
           !visibleStatusText;
-        const agreed = props.agreedMessageId === msg.id;
         return (
           <ThreadMessageItem
             key={msg.id}
             threadId={props.threadId}
             msg={msg}
             acknowledged={acknowledged}
-            agreed={agreed}
-            canAgree={isLastAgent || agreed}
             showDeliveryWarning={
               isLastReviewer && !acknowledged && !visibleStatusText
             }
             apiBase={props.apiBase}
             theme={props.theme ?? "light"}
-            onToggleAgree={props.onToggleAgree}
+            onReaction={props.onReaction}
             onPreviewAttachment={props.onPreviewAttachment}
             onRetryWake={props.onRetryWake}
           />

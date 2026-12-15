@@ -892,3 +892,69 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
   assert.equal(afterThreadReply.status.state, "done");
   assert.equal(afterThreadReply.status.text, "Replied to thread");
 });
+
+void test("Send snapshots quiet reactions on included messages for read_feedback", async (t) => {
+  const { hub, url } = await startTestHub(t);
+  const handlers = createToolHandlers({ hub });
+  const targetId = "reactions";
+  await handlers.create_artifact({
+    id: targetId,
+    title: "Review",
+    kind: "html",
+    content: "<p>Review</p>",
+  });
+  const thread = hub.store.createThread(targetId, {
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Ready?",
+  });
+  const first = thread.messages[0];
+  assert.ok(first);
+  hub.store.addThreadMessage(targetId, thread.id, {
+    id: "reply",
+    author: "agent",
+    text: "Yes",
+  });
+  const base = url + "/__pair/api/" + targetId;
+  const headers = { Origin: url, "Content-Type": "application/json" };
+  const react = async (messageId: string, emoji: string) =>
+    fetch(base + "/threads/" + thread.id, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ toggleReaction: { messageId, emoji } }),
+    });
+  assert.equal((await react("missing", "👍")).status, 404);
+  assert.equal((await react("reply", "invalid")).status, 400);
+  assert.equal((await react(first.id, "🎉")).status, 200);
+  assert.equal(hub.store.getThread(targetId, thread.id)?.state, "unread");
+  for (const emoji of ["👍", "👀"]) {
+    assert.equal((await react("reply", emoji)).status, 200);
+  }
+  const stored = buildFeedbackState(hub.store, targetId).threads[0];
+  assert.ok(stored);
+  assert.equal(stored.resolved, false);
+  assert.equal(stored.unread, false);
+  assert.deepEqual(stored.messages[1]?.reactions, ["👍", "👀"]);
+  assert.equal(hub.store.listFeedback(targetId).length, 0);
+  const sent = await fetch(base + "/submissions", {
+    method: "POST",
+    headers,
+    body: "{}",
+  });
+  assert.equal(sent.status, 201);
+  assert.equal((await react("reply", "👍")).status, 200);
+  assert.deepEqual(
+    hub.store.getThread(targetId, thread.id)?.messages[1]?.reactions,
+    ["👀"],
+  );
+  const feedback = await handlers.read_feedback({ targetId });
+  const snapshot = feedback.batches[0]?.threads?.[0];
+  assert.equal(snapshot?.id, thread.id);
+  assert.deepEqual(
+    snapshot.messages.map((m) => [m.id, m.reactions]),
+    [
+      [first.id, ["🎉"]],
+      ["reply", ["👍", "👀"]],
+    ],
+  );
+});

@@ -49,7 +49,6 @@ import {
 import { isCoarsePointer } from "../viewport.ts";
 import {
   addKeyToSet,
-  flushThenRun,
   focusElementInsidePane,
   handleWorkbenchDialogKeyDown,
   hasNavigableTarget,
@@ -104,9 +103,14 @@ export interface CommandSheetProps {
   readonly onClose: () => void;
   readonly onSelectNote: (noteId: string) => void;
   readonly onSelectThread: (threadId: string) => void;
+  readonly undoDelete?: { noteNumber: number; undo: () => void };
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
-  readonly onAgreeThread?: (threadId: string, messageId: string | null) => void;
+  readonly onReaction: (
+    threadId: string,
+    messageId: string,
+    emoji: string,
+  ) => void;
   readonly onMarkThreadRead: (threadId: string) => void;
   readonly onReplyThread: (
     threadId: string,
@@ -243,7 +247,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [mobileView, setMobileView] = useState<"list" | "detail">(() =>
     resolveInitialMobileView(props.initialThreadId),
   );
-  const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
   const [openFilterMenu, setOpenFilterMenu] = useState<OpenFilterMenu>(null);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
 
@@ -461,21 +464,21 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [data, props],
   );
 
-  const handleAgreeThread = useCallback(
-    (item: WorkbenchThreadItem, messageId: string | null): void => {
-      setStickyKeys((prev) => addKeyToSet(prev, item.key));
-      if (item.isLocal && props.onAgreeThread) {
-        props.onAgreeThread(item.threadId, messageId);
-        return;
-      }
+  const handleReaction = (
+    item: WorkbenchThreadItem,
+    messageId: string,
+    emoji: string,
+  ): void => {
+    if (item.unread) setStickyKeys((prev) => addKeyToSet(prev, item.key));
+    if (item.isLocal) props.onReaction(item.threadId, messageId, emoji);
+    else {
       void data.patchCrossTargetThread({
         targetId: item.targetId,
         threadId: item.threadId,
-        agreedMessageId: messageId,
+        toggleReaction: { messageId, emoji },
       });
-    },
-    [data, props],
-  );
+    }
+  };
 
   const activateItem = useCallback(
     (item: WorkbenchItem | null): void => {
@@ -518,7 +521,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         searchRef.current,
       );
       setSelectedKey(next.key);
-      setOverflowMenuOpen(false);
       setOpenFilterMenu(null);
       markItemRead(next);
       if (!keepFocus) focusSearchHome();
@@ -547,7 +549,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         filters.clearFilters();
       }
       setSelectedKey(next.key);
-      setOverflowMenuOpen(false);
       setOpenFilterMenu(null);
       markItemRead(next);
     },
@@ -588,13 +589,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       focusSelectorLater(dialogRef.current, `[data-filter-menu="${closing}"]`);
       return true;
     }
-    if (overflowMenuOpen) {
-      setOverflowMenuOpen(false);
-      focusSelectorLater(paneRef.current, '[aria-label="More actions"]');
-      return true;
-    }
     return false;
-  }, [menuOpen, openFilterMenu, overflowMenuOpen]);
+  }, [menuOpen, openFilterMenu]);
 
   const handleEscape = useCallback((): boolean => {
     if (dismissOpenMenu()) return true;
@@ -786,7 +782,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onSelectItem={(item, fromPointer) => {
             const alreadySelected = selectedKey === item.key;
             setSelectedKey(item.key);
-            setOverflowMenuOpen(false);
             setOpenFilterMenu(null);
             draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
@@ -812,15 +807,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           uploadError={draftCtrl.uploadError}
           pendingForItem={pendingForSelected}
           activeToast={delayed.activeToast}
-          overflowMenuOpen={overflowMenuOpen}
-          artifactId={props.artifactId}
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           revisionHrefTemplate={props.revisionHrefTemplate}
           hideRevisionFooter={props.hideRevisionFooter}
-          snapshots={data.snapshots}
-          onToggleOverflow={() => setOverflowMenuOpen((prev) => !prev)}
-          onCloseOverflow={() => setOverflowMenuOpen(false)}
           onDraftChange={draftCtrl.setDraftForSelected}
           onUploadFiles={draftCtrl.uploadFiles}
           onRemoveAttachment={draftCtrl.removeAttachment}
@@ -857,21 +847,20 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             void delayed.queue.retry(id);
           }}
           onOpenItem={handleOpenItem}
-          onLocateLocal={(kind, id) => {
-            if (kind === "note") {
-              void delayed.queue.flushAll();
-              props.onSelectNote(id);
+          onResolveThread={(item) => {
+            if (item.isLocal) {
+              props.onResolveThread(item.threadId, !item.resolved);
             } else {
-              flushThenRun(
-                () => delayed.queue.flushAll(),
-                () => props.onSelectThread(id),
-              );
+              void data.patchCrossTargetThread({
+                targetId: item.targetId,
+                threadId: item.threadId,
+                resolved: !item.resolved,
+              });
             }
           }}
-          onResolveThread={props.onResolveThread}
-          onAgreeThread={handleAgreeThread}
+          onReaction={handleReaction}
+          undoDelete={props.undoDelete}
           onDeleteNote={props.onDeleteNote}
-          onMarkNotificationRead={props.onMarkNotificationRead}
           onTogglePin={data.togglePinByDocId}
         />
         <ResizeHandles control={resize.handles} />

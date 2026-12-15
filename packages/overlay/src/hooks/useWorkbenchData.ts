@@ -10,7 +10,6 @@ import type {
   ArtifactIndexEntry,
   Attachment,
   FeedbackState,
-  SnapshotSummary,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { findNoteOutcome } from "../actions.ts";
@@ -86,7 +85,6 @@ export interface WorkbenchDataState {
   readonly allItems: readonly WorkbenchItem[];
   readonly inboxCount: number;
   readonly knownNamespaces: readonly string[];
-  readonly snapshots: readonly SnapshotSummary[];
   readonly effectiveView: WorkbenchView;
   readonly sendCrossTargetReply: (input: {
     targetId: string;
@@ -99,7 +97,7 @@ export interface WorkbenchDataState {
     targetId: string;
     threadId: string;
     unread?: boolean;
-    agreedMessageId?: string | null;
+    toggleReaction?: { messageId: string; emoji: string };
     resolved?: boolean;
   }) => Promise<boolean>;
   readonly togglePin: (hit: SearchHit) => void;
@@ -132,6 +130,7 @@ function toWorkbenchMessages(messages: Thread["messages"]): WorkbenchMessage[] {
     id: msg.id,
     author: msg.author,
     text: msg.markdown,
+    reactions: msg.reactions,
     html: msg.html,
     tsx: msg.tsx,
     selectedOptionId: msg.selectedOptionId,
@@ -394,6 +393,7 @@ function buildThreadItems(options: {
 function buildNotificationItems(
   notifications: readonly NotificationItem[],
   threads: readonly WorkbenchThreadItem[],
+  pinned: ReadonlySet<string>,
 ): WorkbenchNotificationItem[] {
   const threadIds = new Set(threads.map((t) => t.threadId));
   const out: WorkbenchNotificationItem[] = [];
@@ -403,6 +403,7 @@ function buildNotificationItems(
       kind: "notification",
       typeLabel: resolveNotificationTypeLabel(notif),
       key: `notif:${notif.id}`,
+      isPinned: pinned.has(`notif:${notif.id}`),
       notification: notif,
       title: notif.title,
       namespace: notif.namespace,
@@ -416,6 +417,7 @@ function buildNotificationItems(
 function buildNoteItems(
   feedback: FeedbackState,
   defaultNamespace: string,
+  pinned: ReadonlySet<string>,
 ): WorkbenchNoteItem[] {
   return feedback.notes.map((note) => {
     const anchorLabel = formatAnchorLabel(note.anchor);
@@ -424,6 +426,7 @@ function buildNoteItems(
       kind: "note",
       typeLabel: "Note",
       key: `note:${note.id}`,
+      isPinned: pinned.has(`note:${note.id}`),
       note,
       outcome: note.submittedIn
         ? findNoteOutcome(note.id, feedback.submissions)
@@ -550,9 +553,10 @@ function isInboxItem(
   item: WorkbenchItem,
   stickyKeys: ReadonlySet<string>,
 ): boolean {
+  if (item.kind === "thread" && item.resolved) return false;
   if (stickyKeys.has(item.key)) return true;
   if (item.kind === "thread") {
-    return !item.resolved && item.unread;
+    return item.unread;
   }
   if (item.kind === "notification") return item.unread;
   return false;
@@ -582,13 +586,13 @@ function collectKnownNamespaces(input: {
 
 function buildThreadPatchPayload(input: {
   unread?: boolean;
-  agreedMessageId?: string | null;
+  toggleReaction?: { messageId: string; emoji: string };
   resolved?: boolean;
 }): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   if (input.unread !== undefined) payload.unread = input.unread;
-  if (input.agreedMessageId !== undefined) {
-    payload.agreedMessageId = input.agreedMessageId;
+  if (input.toggleReaction !== undefined) {
+    payload.toggleReaction = input.toggleReaction;
   }
   if (input.resolved !== undefined) payload.resolved = input.resolved;
   return payload;
@@ -761,7 +765,7 @@ export function useWorkbenchData(
       targetId: string;
       threadId: string;
       unread?: boolean;
-      agreedMessageId?: string | null;
+      toggleReaction?: { messageId: string; emoji: string };
       resolved?: boolean;
     }): Promise<boolean> => {
       const existing = remoteThreadsRef.current.find(
@@ -815,8 +819,16 @@ export function useWorkbenchData(
 
   const rawItems = useMemo(() => {
     const threadKeys = new Set(threadItems.map((t) => t.key));
-    const notifItems = buildNotificationItems(notifications, threadItems);
-    const noteItems = buildNoteItems(feedback, defaultNamespace);
+    const notifItems = buildNotificationItems(
+      notifications,
+      threadItems,
+      hubSearch.pinnedDocIds,
+    );
+    const noteItems = buildNoteItems(
+      feedback,
+      defaultNamespace,
+      hubSearch.pinnedDocIds,
+    );
     const pageItems = buildPageItems({
       hubAvailable: hubSearch.available,
       hubHits: hubSearch.hits,
@@ -928,7 +940,6 @@ export function useWorkbenchData(
     allItems,
     inboxCount,
     knownNamespaces,
-    snapshots: remote.snapshots,
     effectiveView,
     sendCrossTargetReply,
     patchCrossTargetThread,
