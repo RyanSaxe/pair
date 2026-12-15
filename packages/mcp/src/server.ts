@@ -31,6 +31,7 @@ export const PAIR_MCP_INSTRUCTIONS = [
   "Use pair-mcp whenever rendering any visual, diagram, chart, report, diff, mockup, page, or local web app for the user in the browser, unless the user asked for a static file to share elsewhere.",
   "Use create_artifact and update_artifact for single pages or visuals, attach_url for live local dev servers, and create_collection and update_collection for multi-page workspaces.",
   'Offline Tailwind v4 utility classes work in both HTML and TSX artifacts. For TSX artifacts or pages, import built-in UI components from "@/ui" (for example: Page, Card, Callout, Decision, DataTable, Dialog, CodeView, Formula) and read pair://references/components.md for exact component props before writing TSX. Callout tone must be accent, ok, warn, or danger.',
+  "Write plain, direct sentences, and cut decoration that repeats nearby text, such as a row of Badge pills above a heading. Show visual choices as rendered options, screenshots, or working prototypes, never as walls of text or placeholder boxes. Label sample data as sample data, and never present invented results or progress as real.",
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
   "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact or update_collection, and close batches with reply_feedback.",

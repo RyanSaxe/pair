@@ -49,7 +49,9 @@ with `metadata: { phase }`:
 After each session tool call on a `providerId: "pair"` target, the `pair`
 plugin's `afterTool` hook returns a short `guidance` reminder for the next
 transition (such as updating Agreed before drafting the next round, or running
-the build-review checklist). If you place custom markdown files in
+the build-review checklist). `read_feedback` also returns a reminder for the
+choice you sent, such as asking for a plan, approving the build, or starting a
+proposal. If you place custom markdown files in
 `~/.config/pair/moments/<name>.md`, the hook appends them to that reminder.
 Standalone artifacts and non-`pair` collections do not receive `pair` reminders.
 

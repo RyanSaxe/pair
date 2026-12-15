@@ -198,7 +198,7 @@ export default function RetrySummary() {
   const [showRaw, setShowRaw] = useState(false);
 
   return (
-    <Page title="Retry latency" badge="Draft">
+    <Page title="Retry latency">
       <MetricGrid>
         <Metric label="p95 latency" value={`${p95Ms} ms`} />
         <Metric label="Retry rate" value={retryRate} />
@@ -227,3 +227,41 @@ export default function RetrySummary() {
   its own when opened from `/a/<id>/rev/<n>`.
 - Validate TSX and HTML before publishing. Invalid TSX or HTML with unclosed
   `<script>` or `<style>` tags is rejected immediately with a diagnostic.
+- Compare every prop name and value with this reference before publishing. The
+  compiler rejects unknown `"@/ui"` imports, and does not check props. Pass
+  Mermaid text to `Diagram` in `source`, not as children.
+- Open a page that has a diagram, a chart, or custom script in a browser before
+  you share it. Publishing does not check Mermaid syntax or runtime errors.
+
+### Writing
+
+- Put what matters most first, and write only what the reader needs in order to
+  understand or decide something.
+- Write in the active voice and name who acts. Keep a sentence to one idea and
+  about twenty words. Do not use em dashes or prose semicolons.
+- Use real names, numbers, and reasons. Delete a sentence that would still make
+  sense with the project's names and numbers removed.
+- Do not write a thing as if it thinks or wants. Write "the deploy fails unless
+  the migration runs first", not "the schema wants a migration".
+- Say each thing once. Do not restate a heading, describe the page, or announce
+  a table or figure that follows.
+
+### Visual craft
+
+- Give the page one title and no row of `Badge` pills above it. Use `Badge` only
+  beside the item it describes, for a real state or value. Leave `badge` off
+  `Page` when it would name a version, a topic, or the page itself.
+- Use a figure where a figure is clearer than prose: `Diagram` for a flow or
+  structure, `Chart` or `Plot` for numbers, `CodeView` for code and diffs, and a
+  table for rows the reader compares.
+- Show options that differ visually as rendered figures, screenshots, or working
+  prototypes, with the same content and size in each. Do not describe them only
+  in prose, and do not use gray boxes or placeholder text in place of an
+  interface.
+- Use `Card` for an object with its own content, and `Callout` for the one thing
+  the reader must not miss. Do not wrap every paragraph.
+- Label sample data and prototypes as such. Never present invented metrics, test
+  results, or running tasks as real.
+- Put one to three words in a diagram node and the sentence in `caption`. Do not
+  set fixed colors in Mermaid `classDef`.
+- Check the page at 375px and at desktop width, in light and dark.

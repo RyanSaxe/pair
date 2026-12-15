@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -27,6 +29,21 @@ function parseToolJson(
   const firstText = blocks.find((b) => b.type === "text")?.text;
   assert.ok(firstText, "Expected JSON text content block");
   return z.record(z.unknown()).parse(JSON.parse(firstText));
+}
+
+function listFiles(dir: string): string[] {
+  return readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .toSorted();
+}
+
+function assertNamedGuidesExist(guidance: unknown): void {
+  const named = String(guidance).match(/\/[^\s,]+\.md/g) ?? [];
+  assert.ok(named.length > 0, "Expected guidance to name a guide file");
+  for (const filePath of named) {
+    assert.ok(existsSync(filePath), `Missing guide: ${filePath}`);
+  }
 }
 
 void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(collectionId), update_collection(agreed/proposals/plan/build), and afterTool + moments", async (t) => {
@@ -102,6 +119,7 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
   assert.equal(created.href, "/s/rearch-ses/agreed");
   assert.equal(typeof created.guidance, "string");
   assert.match(String(created.guidance), /update_collection/);
+  assertNamedGuidesExist(created.guidance);
 
   const agreedRes = await fetch(`${bound.url}/s/rearch-ses/agreed`);
   assert.equal(agreedRes.status, 200);
@@ -171,6 +189,37 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
     String(fbRead.guidance),
     /CUSTOM MOMENT: Always verify phone layout at 375px\./,
   );
+  assert.doesNotMatch(String(fbRead.guidance), /approved the build/);
+
+  // Each send intent adds its own next step, until its batch is closed
+  const sendIntent = async (intent: string): Promise<string> => {
+    const batch = server.store.createFeedback("rearch-ses", {
+      revision: 1,
+      intent,
+      items: [],
+    });
+    assert.ok(batch);
+    const read = parseToolJson(
+      await client.callTool({
+        name: "read_feedback",
+        arguments: { targetId: "rearch-ses" },
+      }),
+    );
+    await client.callTool({
+      name: "reply_feedback",
+      arguments: {
+        targetId: "rearch-ses",
+        batchId: batch.id,
+        outcome: "acknowledged",
+      },
+    });
+    return String(read.guidance);
+  };
+  assert.match(await sendIntent("write-plan"), /Do not build yet/);
+  const buildGuidance = await sendIntent("build");
+  assert.match(buildGuidance, /approved the build/);
+  assert.doesNotMatch(buildGuidance, /Do not build yet/);
+  assert.match(await sendIntent("decline-proposal"), /Drop that work/);
 
   // 5. read_thread injects answer concisely + metadata.proposals reminder
   const thread = server.store.createThread("rearch-ses", {
@@ -186,6 +235,7 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
     }),
   );
   assert.match(String(thRead.guidance), /metadata\.proposals/);
+  assertNamedGuidesExist(thRead.guidance);
 
   // 6. Unknown keys on metadata.agreed fail loudly instead of silently dropping
   const badAgreed = await client.callTool({
@@ -228,6 +278,7 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
     }),
   );
   assert.match(String(agreedUp.guidance), /set_status/);
+  assertNamedGuidesExist(agreedUp.guidance);
   const workHtml = await (await fetch(`${bound.url}/s/rearch-ses/work`)).text();
   assert.match(workHtml, /Add plugin CLI subcommands/);
 
@@ -300,31 +351,31 @@ void test("skills/pair and packages/pair/skills/pair stay synced with explicit-o
     path.dirname(fileURLToPath(import.meta.url)),
     "../../..",
   );
-  const rootSkill = readFileSync(
-    path.join(repoRoot, "skills/pair/SKILL.md"),
-    "utf8",
-  );
-  const pkgSkill = readFileSync(
-    path.join(repoRoot, "packages/pair/skills/pair/SKILL.md"),
-    "utf8",
-  );
-  assert.equal(rootSkill, pkgSkill);
+  const rootDir = path.join(repoRoot, "skills/pair");
+  const pkgDir = path.join(repoRoot, "packages/pair/skills/pair");
+  const files = listFiles(rootDir);
+  assert.deepEqual(files, listFiles(pkgDir));
+  for (const file of files) {
+    const text = readFileSync(path.join(rootDir, file), "utf8");
+    assert.equal(text, readFileSync(path.join(pkgDir, file), "utf8"), file);
+    if (!file.endsWith(".md")) continue;
+    const prose = text.replace(/^```[\s\S]*?^```$/gm, "");
+    assert.doesNotMatch(prose, /[\u2014;]/, file);
+    assert.doesNotMatch(text, /pair (?:guide|start|publish|propose)\b/, file);
+  }
+
+  const rootSkill = readFileSync(path.join(rootDir, "SKILL.md"), "utf8");
+  for (const [, named] of rootSkill.matchAll(/`([a-z-]+\.md)`/g)) {
+    assert.ok(files.includes(String(named)), `Missing guide: ${named}`);
+  }
   assert.match(rootSkill, /disable-model-invocation:\s*true/);
   assert.match(rootSkill, /create_collection/);
   assert.match(rootSkill, /providerId:\s*"pair"/);
-  assert.doesNotMatch(rootSkill, /pair guide|pair start|pair publish/);
-  assert.equal(rootSkill.includes("\u2014"), false);
-  assert.equal(rootSkill.includes(";"), false);
 
   const rootOpenAi = readFileSync(
-    path.join(repoRoot, "skills/pair/agents/openai.yaml"),
+    path.join(rootDir, "agents/openai.yaml"),
     "utf8",
   );
-  const pkgOpenAi = readFileSync(
-    path.join(repoRoot, "packages/pair/skills/pair/agents/openai.yaml"),
-    "utf8",
-  );
-  assert.equal(rootOpenAi, pkgOpenAi);
   assert.match(rootOpenAi, /allow_implicit_invocation:\s*false/);
 });
 
@@ -455,6 +506,7 @@ void test("B02 + B03 + B05 + B06 + B10 + B11 + B13 + B16: pair plugin end-to-end
     }),
   );
   assert.equal(fbRes.pendingCount, 1);
+  assert.match(String(fbRes.guidance), /started a proposal/);
 
   // B06: partial proposal resend preserves reviewer state, steps, recommend, planItFirst
   await client.callTool({

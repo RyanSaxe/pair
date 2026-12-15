@@ -19,7 +19,7 @@ is or does.
 
 | Text | Files | Reader |
 | --- | --- | --- |
-| The installed skill | `skills/pair/SKILL.md`, `packages/pair/skills/pair/SKILL.md` | The agent running a pair session |
+| The installed skill | `SKILL.md` and the guides beside it, in `skills/pair/` and `packages/pair/skills/pair/` | The agent running a pair session |
 | Component reference | `packages/mcp/references/components.md` | The agent authoring HTML or TSX pages |
 | Prompts and errors | `PAIR_MCP_INSTRUCTIONS` in `packages/mcp/src/server.ts`, plugin `afterTool` guidance in `packages/pair/src/plugin-guidance.ts`, wake lines, CLI help in `packages/pair/src/cli.ts` and `packages/mcp/src/cli.ts`, and errors across `packages/` | The agent in the middle of its task |
 | READMEs and docs | `README.md`, `packages/*/README.md`, `docs/` | A person installing, using, or changing pair |
