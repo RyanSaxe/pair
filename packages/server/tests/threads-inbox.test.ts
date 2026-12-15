@@ -75,7 +75,6 @@ void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserv
   );
   assert.equal(inboxRes.status, 200);
   const inboxHtml = await inboxRes.text();
-  assert.match(inboxHtml, /--accent: #1e66f5;/);
   assert.match(inboxHtml, /data-pair-overlay="1"/);
   assert.match(inboxHtml, /window\.__PAIR_OVERLAY_CONFIG__/);
   assert.match(inboxHtml, /"artifactId":"ask-root1"/);

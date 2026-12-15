@@ -13,30 +13,9 @@ import {
   type SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import {
-  CORE_DOCK_VISIBLE_ICONS,
-  DOCK_ICON_PRIORITIES,
-  HIGH_PRIORITY_HOST_THRESHOLD,
-  MAX_DOCK_VISIBLE_ICONS,
-  computeDockVisibleLimit,
   computeOverflowMenuPosition,
-  formatActionTip,
   formatShortcutBadge,
-  partitionByPriority,
-  type PriorityItem,
 } from "../state/dockPriority.ts";
-
-export {
-  CORE_DOCK_VISIBLE_ICONS,
-  DOCK_ICON_PRIORITIES,
-  HIGH_PRIORITY_HOST_THRESHOLD,
-  MAX_DOCK_VISIBLE_ICONS,
-  computeDockVisibleLimit,
-  computeOverflowMenuPosition,
-  formatActionTip,
-  formatShortcutBadge,
-  partitionByPriority,
-  type PriorityItem,
-};
 
 export interface DockOverflowItem {
   readonly id: string;
@@ -49,6 +28,7 @@ export interface DockOverflowItem {
   readonly className: string;
   readonly active?: boolean;
   readonly ariaPressed?: boolean;
+  readonly ariaExpanded?: boolean;
   readonly shortcut?: string;
   readonly badge?: string;
   readonly icon: ReactElement;

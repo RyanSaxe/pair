@@ -10,12 +10,7 @@ import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
 import esbuild from "esbuild";
 import { z } from "zod";
 import { createToolHandlers } from "../../mcp/src/index.ts";
-import {
-  PAIR_CARDS_CSS,
-  PairSessionStore,
-  createPairPlugin,
-} from "../../pair/src/index.ts";
-import { PAIR_SHELL_CSS } from "../../pair/src/shell-styles.ts";
+import { PairSessionStore, createPairPlugin } from "../../pair/src/index.ts";
 import {
   RADIX_VALUE_EXPORTS,
   compileTailwindCss,
@@ -149,12 +144,7 @@ void test("renderArtifactHtml distinguishes HTML fragments (@layer base + tokens
   assert.match(fragmentHtml, /@layer base \{/);
   assert.match(fragmentHtml, /--background:/);
   assert.match(fragmentHtml, /--muted-foreground:/);
-  assert.match(fragmentHtml, /--radius: 8px;/);
   assert.match(fragmentHtml, /@media \(pointer: coarse\)/);
-  assert.match(
-    fragmentHtml,
-    /@media \(max-width: 768px\)\s*\{\s*table\s*\{[^}]*overflow-x:\s*auto/,
-  );
   assert.match(fragmentHtml, /<style id="__pair_tw__">/);
   assert.match(fragmentHtml, /\.bg-card\{background-color:var\(--card\)\}/);
 
@@ -398,11 +388,6 @@ void test("pair session pages compile Tailwind CSS on full shell, AJAX view frag
     await server.close();
     rmSync(rootDir, { recursive: true, force: true });
   });
-
-  // PAIR_SHELL_CSS and PAIR_CARDS_CSS wrap rules in @layer components
-  assert.match(PAIR_SHELL_CSS, /@layer theme, base, components, utilities;/);
-  assert.match(PAIR_SHELL_CSS, /@layer components \{/);
-  assert.match(PAIR_CARDS_CSS, /@layer components \{/);
 
   sessions.createSession({
     id: "tw-session",

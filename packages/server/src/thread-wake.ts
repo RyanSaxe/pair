@@ -4,7 +4,12 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
-import { AgentCliSchema, findAgent, wakeAgent } from "@ryansaxe/pair-wake";
+import {
+  AgentCliSchema,
+  detectCurrentAgent,
+  findAgent,
+  wakeAgent,
+} from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
 import type { PairIndexDb } from "./index-db.ts";
 import type { PairStore } from "./storage.ts";
@@ -158,6 +163,47 @@ export function wakeResultToDeliveryReceipt(
   };
 }
 
+function matchCurrentEnvIdentity(
+  lease: AgentLease,
+  env: NodeJS.ProcessEnv,
+): AgentIdentity | null {
+  const detected = detectCurrentAgent(env);
+  if (!detected || detected.cli !== lease.cli) return null;
+  const prefixed = `${detected.cli}:${detected.id}`;
+  if (lease.holderId === detected.id || lease.holderId === prefixed) {
+    return detected;
+  }
+  return null;
+}
+
+async function resolveWakeTarget(
+  lease: AgentLease,
+  wakeOpts: {
+    readonly stateDir: string;
+    readonly configDir: string;
+    readonly env: NodeJS.ProcessEnv;
+  },
+): Promise<AgentIdentity | NonNullable<Awaited<ReturnType<typeof findAgent>>>> {
+  try {
+    const direct = await findAgent(lease.holderId, wakeOpts);
+    if (direct) return direct;
+    const prefix = `${lease.cli}:`;
+    if (lease.holderId.startsWith(prefix)) {
+      const bare = await findAgent(
+        lease.holderId.slice(prefix.length),
+        wakeOpts,
+      );
+      if (bare) return bare;
+    }
+  } catch {
+    // Fall through to env or bare lease fallback.
+  }
+  return (
+    matchCurrentEnvIdentity(lease, wakeOpts.env) ??
+    leaseToFallbackIdentity(lease)
+  );
+}
+
 export async function wakeTargetWithMessage(
   ctx: TargetWakeContext,
   options: {
@@ -177,13 +223,7 @@ export async function wakeTargetWithMessage(
     configDir: ctx.configDir,
     env: ctx.env,
   };
-  let target: AgentIdentity | Awaited<ReturnType<typeof findAgent>> = null;
-  try {
-    target = await findAgent(lease.holderId, wakeOpts);
-  } catch {
-    target = null;
-  }
-  const resolvedTarget = target ?? leaseToFallbackIdentity(lease);
+  const resolvedTarget = await resolveWakeTarget(lease, wakeOpts);
   try {
     const result = await wakeAgent(resolvedTarget, options.message, wakeOpts);
     return { result, hasLease: true };

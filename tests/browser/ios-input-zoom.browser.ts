@@ -797,7 +797,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     .locator(".cw-row")
     .filter({ hasText: "Confirm spacing on target card" })
     .click();
-  await header.getByRole("button", { name: "Locate" }).waitFor();
+  await header.getByRole("button", { name: "Open" }).waitFor();
   assert.equal(await header.locator('[aria-haspopup="menu"]').count(), 0);
   await header.getByRole("button", { name: "Resolve" }).click();
   await header.getByRole("button", { name: "Reopen" }).waitFor();
@@ -971,7 +971,7 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
     await pane.getByLabel(`Remove ${emoji} reaction`).waitFor();
   }
   assert.equal(await pane.locator("textarea").inputValue(), "draft");
-  await pane.getByRole("button", { name: "Locate" }).click();
+  await pane.getByRole("button", { name: "Open" }).click();
   const inline = page.locator(".thread");
   const thumbsUp = inline.getByRole("button", { name: "Remove 👍 reaction" });
   await thumbsUp.click();

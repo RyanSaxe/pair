@@ -12,13 +12,6 @@ import { useState } from "react";
 import { useTabReveal } from "../hooks/useTabReveal.ts";
 import { cx } from "./classNames.ts";
 
-export {
-  Button,
-  type ButtonProps,
-  type ButtonSize,
-  type ButtonVariant,
-} from "./FormAndData.tsx";
-
 export interface PageProps {
   title: string;
   subtitle?: string;

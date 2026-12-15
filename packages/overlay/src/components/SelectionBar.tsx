@@ -19,16 +19,6 @@ function preventNonTouchPointerDown(
   if (event.pointerType !== "touch") event.preventDefault();
 }
 
-export {
-  computeSelectionBarPosition,
-  DESKTOP_SELECTION_ABOVE_OFFSET_PX,
-  MOBILE_SELECTION_BELOW_GAP_PX,
-  SELECTION_BAR_HEIGHT_PX,
-  type SelectionBarLayoutInput,
-  type SelectionBarPosition,
-  type SelectionBarRect,
-} from "../selectionLayout.ts";
-
 export interface SelectionBarProps {
   rect: SelectionBarRect;
   readOnlyNotes?: boolean;

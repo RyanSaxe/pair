@@ -154,6 +154,7 @@ export const RevisionSchema = z.object({
   number: z.number().int().positive(),
   kind: ArtifactKindSchema,
   summary: z.string().optional(),
+  round: z.number().int().positive().optional(),
   contentPath: z.string().min(1),
   dataPath: z.string().min(1).optional(),
   createdAt: z.string().datetime(),

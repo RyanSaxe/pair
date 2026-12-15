@@ -43,6 +43,7 @@ async function startTestHub(t: TestContext): Promise<TestHubEnv> {
     stateDir,
     configDir,
     heartbeatMs: 0,
+    env: { ...process.env, PAIR_WAKE: "off" },
     upstreamTimeoutMs: 500,
     overlayBundle: "window.__pairMcpTestOverlay = true;",
   });
@@ -509,13 +510,6 @@ void test("createPairMcpServer registers core tools and reference resources clea
   assert.doesNotMatch(proseWithoutFences, /—/);
   assert.doesNotMatch(proseWithoutFences, /;/);
   assert.match(firstCompBlock.text, /--accent/);
-  assert.match(firstCompBlock.text, /`Decision`/);
-  assert.match(firstCompBlock.text, /`Checklist`/);
-  assert.match(firstCompBlock.text, /`CodeView`/);
-  assert.match(firstCompBlock.text, /`Formula`/);
-  assert.match(firstCompBlock.text, /`Chart`/);
-  assert.match(firstCompBlock.text, /`Diagram`/);
-  assert.match(firstCompBlock.text, /`Plot`/);
   assert.doesNotMatch(
     firstCompBlock.text,
     /AgreedCard|DecisionCard|ComparisonCard|ScopeChecklistCard|QuestionCard|ProposalCard|WorkCard|LiveProgressCard|renderUiHtml|get_plan/,

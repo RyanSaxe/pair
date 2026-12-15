@@ -621,19 +621,6 @@ void test("evaluateEdgeCandidate detects fixed, sticky, and viewport-locked grid
     }),
     0,
   );
-
-  // Left fixed icon rail spanning >= 60% of viewport height -> 64px
-  assert.equal(
-    evaluateEdgeCandidate({
-      edge: "left",
-      rect: { top: 0, right: 64, bottom: 900, left: 0, width: 64, height: 900 },
-      viewport: desktop,
-      position: "fixed",
-      display: "flex",
-      visibility: "visible",
-    }),
-    64,
-  );
 });
 
 void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot for high-priority host actions, and moves lower-frequency tools to More", () => {
@@ -655,11 +642,6 @@ void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot
     },
     { id: "bell", slot: "core" as const, priority: DOCK_ICON_PRIORITIES.bell },
     {
-      id: "search",
-      slot: "core" as const,
-      priority: DOCK_ICON_PRIORITIES.search,
-    },
-    {
       id: "settings",
       slot: "core" as const,
       priority: DOCK_ICON_PRIORITIES.settings,
@@ -669,11 +651,11 @@ void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot
   const standalone = partitionByPriority(coreIcons);
   assert.deepEqual(
     standalone.visible.map((i) => i.id),
-    ["comment", "bell", "search"],
+    ["comment", "general", "bell"],
   );
   assert.deepEqual(
     standalone.overflow.map((i) => i.id),
-    ["general", "settings", "capture"],
+    ["settings", "capture"],
   );
 
   const withHost = [
@@ -684,11 +666,11 @@ void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot
   const hosted = partitionByPriority(withHost);
   assert.deepEqual(
     hosted.visible.map((i) => i.id),
-    ["toggle", "comment", "bell", "search"],
+    ["toggle", "comment", "general", "bell"],
   );
   assert.deepEqual(
     hosted.overflow.map((i) => i.id),
-    ["general", "settings", "capture"],
+    ["settings", "capture"],
   );
 
   const twoHighHost = [
@@ -704,7 +686,7 @@ void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot
   assert.equal(computeDockVisibleLimit(lowHost), CORE_DOCK_VISIBLE_ICONS);
   assert.deepEqual(
     partitionByPriority(lowHost).overflow.map((i) => i.id),
-    ["general", "low", "settings", "capture"],
+    ["low", "settings", "capture"],
   );
 });
 

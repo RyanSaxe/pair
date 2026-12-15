@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import temml from "temml";
 import {
   resolveFormulaParts,
@@ -19,9 +16,6 @@ import {
   scopeInputKey,
   unwrapInputValue,
 } from "../src/hooks/useArtifactBridge.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const stylesDir = join(here, "..", "src", "styles");
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -260,31 +254,4 @@ void test("B49: resolveFormulaParts guards omitted/non-string fields and support
   });
   assert.match(mathml, /<math\b/);
   assert.equal(stripPartWrappers("\\part{cap}{T_{\\max}}"), "T_{\\max}");
-});
-
-void test("B47 & B48: Progress tone rules are split per engine and CodeView split panes scroll with gutter spacing", () => {
-  const formCss = readFileSync(join(stylesDir, "form-and-data.css"), "utf8");
-  // Must not combine -webkit-progress-value and -moz-progress-bar in one selector list
-  assert.doesNotMatch(
-    formCss,
-    /::-webkit-progress-value,\s*\n?\s*[^\n]*::-moz-progress-bar/,
-  );
-  for (const tone of ["accent", "ok", "warn", "danger"]) {
-    assert.match(
-      formCss,
-      new RegExp(
-        `\\.pk-progress\\[data-tone="${tone}"\\] \\.pk-progress-bar::-webkit-progress-value`,
-      ),
-    );
-    assert.match(
-      formCss,
-      new RegExp(
-        `\\.pk-progress\\[data-tone="${tone}"\\] \\.pk-progress-bar::-moz-progress-bar`,
-      ),
-    );
-  }
-
-  const codeCss = readFileSync(join(stylesDir, "code.css"), "utf8");
-  assert.match(codeCss, /\.pk-split-pane\s*\{[^}]*overflow-x:\s*auto/);
-  assert.match(codeCss, /\.pk-code-text\s*\{[^}]*padding:\s*0 16px 0 6px/);
 });

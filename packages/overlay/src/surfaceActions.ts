@@ -475,6 +475,36 @@ export function jumpOnCurrentPage(
   if (target.kind === "element") jumpToHashElement(target.id);
 }
 
+function handleModeStatusAction(
+  action: Extract<
+    StatusPillAction,
+    {
+      kind: "cancel_pick" | "cancel_capture" | "compare_done" | "navigate_href";
+    }
+  >,
+  ctx: {
+    onCancelPick?: () => void;
+    onCancelCapture?: () => void;
+    onCompareDone?: () => void;
+  },
+): void {
+  if (action.kind === "cancel_pick") {
+    ctx.onCancelPick?.();
+    return;
+  }
+  if (action.kind === "cancel_capture") {
+    ctx.onCancelCapture?.();
+    return;
+  }
+  if (action.kind === "compare_done") {
+    ctx.onCompareDone?.();
+    return;
+  }
+  if (isOriginRelativeHref(action.href)) {
+    window.location.assign(action.href);
+  }
+}
+
 export function handleStatusPillAction(
   action: StatusPillAction,
   ctx: {
@@ -483,6 +513,7 @@ export function handleStatusPillAction(
     openSeqRef: { current: number };
     onCancelPick?: () => void;
     onCancelCapture?: () => void;
+    onCompareDone?: () => void;
   },
 ): void {
   const { env, sync, openSeqRef } = ctx;
@@ -506,10 +537,10 @@ export function handleStatusPillAction(
       sync.cancelPendingDelete(action.noteId);
       return;
     case "cancel_pick":
-      ctx.onCancelPick?.();
-      return;
     case "cancel_capture":
-      ctx.onCancelCapture?.();
+    case "compare_done":
+    case "navigate_href":
+      handleModeStatusAction(action, ctx);
       return;
     default: {
       const exhaustive: never = action;

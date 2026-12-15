@@ -93,6 +93,7 @@ export const UpdateCollectionToolShape = {
   title: z.string().min(1).optional(),
   round: z.number().int().positive().optional(),
   pages: z.array(CollectionPageInputSchema).optional(),
+  replacePages: z.boolean().optional(),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().optional(),
 };

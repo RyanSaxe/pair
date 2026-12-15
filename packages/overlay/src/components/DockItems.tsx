@@ -1,0 +1,204 @@
+import type { ReactElement } from "react";
+import {
+  Bell,
+  Camera,
+  Home,
+  Layers,
+  Menu,
+  MousePointerClick,
+  PanelLeft,
+  Plus,
+  Settings,
+} from "lucide-react";
+import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { formatSendBadgeCount } from "../actions.ts";
+import {
+  DOCK_ICON_PRIORITIES,
+  formatActionTip,
+} from "../state/dockPriority.ts";
+import type { DockOverflowItem } from "./DockOverflow.tsx";
+
+export interface DockIconItemsInput {
+  readonly dockActions?: readonly DockActionConfig[];
+  readonly bellUnreadCount: number;
+  readonly commentMode: boolean;
+  readonly captureMode?: boolean;
+  readonly showOutline?: boolean;
+  readonly outlineOpen?: boolean;
+  readonly settingsOpen?: boolean;
+  readonly readOnlyNotes?: boolean;
+  readonly onTriggerDockAction?: (action: DockActionConfig) => void;
+  readonly onToggleComment: () => void;
+  readonly onToggleCapture?: () => void;
+  readonly onToggleOutline?: () => void;
+  readonly onOpenGeneral: () => void;
+  readonly onOpenBell: () => void;
+  readonly onOpenSettings: () => void;
+}
+
+function DockActionIcon(props: { action: DockActionConfig }): ReactElement {
+  const { icon, svgPath } = props.action;
+  if (icon === "sidebar") return <PanelLeft size={16} />;
+  if (icon === "menu") return <Menu size={16} />;
+  if (icon === "home") return <Home size={16} />;
+  if (icon === "layers") return <Layers size={16} />;
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true">
+      <path d={svgPath ?? "M4 6h16M4 12h16M4 18h16"} />
+    </svg>
+  );
+}
+
+function buildHostIconItem(
+  action: DockActionConfig,
+  slot: "start" | "end",
+  onTrigger?: (action: DockActionConfig) => void,
+): DockOverflowItem {
+  return {
+    id: `action:${action.id}`,
+    slot,
+    priority: action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction,
+    label: action.label,
+    tip: formatActionTip(action.label, action.shortcut),
+    ariaLabel: action.label,
+    dataAct: `action:${action.id}`,
+    className: action.active
+      ? "pill dock-action-btn on"
+      : "pill dock-action-btn",
+    active: action.active === true,
+    ariaPressed: action.active === true,
+    shortcut: action.shortcut,
+    icon: <DockActionIcon action={action} />,
+    onClick: () => onTrigger?.(action),
+  };
+}
+
+function OutlineTreeIcon(): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true">
+      <path d="M21 12h-8" />
+      <path d="M21 6H8" />
+      <path d="M21 18h-8" />
+      <path d="M3 6v4c0 1.1.9 2 2 2h3" />
+      <path d="M3 10v6c0 1.1.9 2 2 2h3" />
+    </svg>
+  );
+}
+
+function buildOutlineIconItem(
+  props: DockIconItemsInput,
+): DockOverflowItem | null {
+  if (!props.showOutline || !props.onToggleOutline) return null;
+  const open = props.outlineOpen === true;
+  return {
+    id: "outline",
+    slot: "start",
+    priority: DOCK_ICON_PRIORITIES.outline,
+    label: "Pages and history",
+    tip: "Pages and history · O",
+    ariaLabel: "Pages and history",
+    dataAct: "outline",
+    className: open ? "pill outline-btn on" : "pill outline-btn",
+    active: open,
+    ariaExpanded: open,
+    shortcut: "O",
+    icon: <OutlineTreeIcon />,
+    onClick: props.onToggleOutline,
+  };
+}
+
+export function buildDockIconItems(
+  props: DockIconItemsInput,
+): DockOverflowItem[] {
+  const actions = props.dockActions ?? [];
+  const startItems = actions
+    .filter((a) => a.position !== "end")
+    .map((a) => buildHostIconItem(a, "start", props.onTriggerDockAction));
+  const outlineItem = buildOutlineIconItem(props);
+  if (outlineItem) startItems.push(outlineItem);
+  const endItems = actions
+    .filter((a) => a.position === "end")
+    .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
+  const bellLabel =
+    props.bellUnreadCount > 0
+      ? `Inbox & search (${props.bellUnreadCount} unread)`
+      : "Inbox & search";
+  const generalLabel = props.readOnlyNotes ? "Ask about page" : "General note";
+  const coreItems: DockOverflowItem[] = [
+    {
+      id: "comment",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.comment,
+      label: "Pick element",
+      tip: "Pick element · C (or ⌥+Click)",
+      ariaLabel: "Pick element to comment",
+      dataAct: "comment",
+      className: props.commentMode ? "pill comment-btn on" : "pill comment-btn",
+      active: props.commentMode,
+      ariaPressed: props.commentMode,
+      shortcut: "C",
+      icon: <MousePointerClick size={16} />,
+      onClick: props.onToggleComment,
+    },
+    {
+      id: "capture",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.capture,
+      label: "Screenshot",
+      tip: "Screenshot · S",
+      ariaLabel: "Capture screenshot",
+      dataAct: "capture",
+      className: props.captureMode ? "pill capture-btn on" : "pill capture-btn",
+      active: props.captureMode === true,
+      ariaPressed: props.captureMode === true,
+      shortcut: "S",
+      icon: <Camera size={16} />,
+      onClick: () => props.onToggleCapture?.(),
+    },
+    {
+      id: "general",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.general,
+      label: generalLabel,
+      tip: `${generalLabel} · G`,
+      ariaLabel: `${generalLabel} · G`,
+      dataAct: "general",
+      className: "pill general-btn",
+      shortcut: "G",
+      icon: <Plus size={16} />,
+      onClick: props.onOpenGeneral,
+    },
+    {
+      id: "bell",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.bell,
+      label: "Inbox & search",
+      tip: "Inbox & search · ⌘K",
+      ariaLabel: bellLabel,
+      dataAct: "bell",
+      className: "pill bell-btn",
+      shortcut: "⌘K",
+      badge: formatSendBadgeCount(props.bellUnreadCount),
+      icon: <Bell size={16} />,
+      onClick: props.onOpenBell,
+    },
+    {
+      id: "settings",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.settings,
+      label: "Settings",
+      tip: "Settings · ,",
+      ariaLabel: "Settings",
+      dataAct: "settings",
+      className: props.settingsOpen
+        ? "pill settings-btn on"
+        : "pill settings-btn",
+      active: props.settingsOpen === true,
+      ariaPressed: props.settingsOpen === true,
+      shortcut: ",",
+      icon: <Settings size={16} />,
+      onClick: props.onOpenSettings,
+    },
+  ];
+  return [...startItems, ...coreItems, ...endItems];
+}

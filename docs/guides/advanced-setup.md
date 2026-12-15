@@ -70,13 +70,18 @@ transition, add a markdown file under `$PAIR_CONFIG_DIR/moments/<name>.md`
 (default `~/.config/pair/moments/`):
 
 - `start.md`: after `create_collection`
-- `read-feedback.md`: after `read_feedback` with pending batches
 - `agreed.md`: after updating `metadata.agreed`
-- `read-thread.md`: after `read_thread`
 - `publish.md`: after publishing or updating a page
-- `plan.md`: after transitioning to `plan` phase
-- `build-review.md`: after transitioning to `build` phase
+- `read-feedback.md`: after `read_feedback` with pending batches
+- `read-plan.md`, `read-build.md`, `read-iterate.md`: when pending feedback
+  requests a plan, build approval, or returning to iteration
+- `read-start-proposal.md`, `read-decline-proposal.md`: when pending feedback
+  starts or declines a proposal
+- `read-thread.md`: after `read_thread`
 - `reply.md`: after `reply_feedback` or `reply_thread`
+- `proposals.md`: after updating `metadata.proposals`
+- `plan.md`, `build-review.md`, `iterate.md`: after transitioning to the `plan`,
+  `build`, or `iterate` phase
 
 ## Pluggable wake provider (`wake.provider`)
 

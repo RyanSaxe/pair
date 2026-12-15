@@ -20,6 +20,7 @@ import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
+import { CompareLayer } from "./components/CompareLayer.tsx";
 import { Dock } from "./components/Dock.tsx";
 import {
   OverlayInteractionBoxes,
@@ -47,15 +48,18 @@ import {
   useSendFileUploads,
 } from "./hooks/useHostOverlayBridge.ts";
 import { useNotifications } from "./hooks/useNotifications.ts";
-import {
-  useOverlaySync,
-  type OverlaySyncState,
-} from "./hooks/useOverlayState.ts";
+import { useOverlaySync } from "./hooks/useOverlayState.ts";
 import { useHashTarget } from "./hooks/useHashTarget.ts";
+import { useInlineCompare } from "./hooks/useInlineCompare.ts";
 import { usePendingOpen } from "./hooks/usePendingOpen.ts";
 import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
+import {
+  deriveOverlayPresentation,
+  MODAL_BLOCKED_SURFACES,
+  shouldShowOutlineTrigger,
+} from "./overlayPresentation.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
 import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
 import {
@@ -67,13 +71,13 @@ import {
 import { OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
 import {
   IDLE_SURFACE,
+  OUTLINE_SURFACE,
   overlayReducer,
   selectSurfaceFlags,
   SEND_SURFACE,
   SETTINGS_SURFACE,
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
-  type PopoverSurface,
 } from "./state/surface.ts";
 import { pickNextPriorityThread } from "./state/threadCycle.ts";
 import {
@@ -94,11 +98,6 @@ import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
 
-const STAGE_LOAD_ERROR =
-  "Could not load drawing tool — reload the page to retry";
-const LIGHTBOX_LOAD_ERROR =
-  "Could not load image preview — reload the page to retry";
-
 export interface OverlayAppProps {
   config: OverlayConfig;
   transport: OverlayTransport;
@@ -114,123 +113,12 @@ function isStageTextInputFocused(hostElement: HTMLElement): boolean {
   );
 }
 
-function shouldHideDockPill(surface: OverlaySurface): boolean {
-  if (surface.kind === "send") return true;
-  return (
-    surface.kind === "popover" && !surface.minimized && isCompactViewport()
-  );
-}
-
-const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
-  "send",
-  "sheet",
-  "settings",
-]);
-
-function resolveLiveStatusText(
-  pillText: string | undefined,
-  pickMode: boolean,
-  captureMode: boolean,
-): string {
-  if (pillText) return pillText;
-  if (captureMode) return "Screenshot capture mode active";
-  return pickMode ? "Pick element to comment" : "";
-}
-
-const PICK_STATUS_PILL: OverlaySyncState["statusPill"] = {
-  tone: "accent",
-  text: "Tap anything to comment",
-  actionLabel: "Cancel",
-  action: { kind: "cancel_pick" },
-};
-
-const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
-  tone: "accent",
-  text: "Drag to capture region",
-  actionLabel: "Cancel",
-  action: { kind: "cancel_capture" },
-};
-
-const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
-  "stage",
-  "lightbox",
-  "sheet",
-  "settings",
-]);
-
-function deriveInteractionFlags(input: {
-  surface: OverlaySurface;
-  flags: ReturnType<typeof selectSurfaceFlags>;
-  pickMode: boolean;
-  captureMode: boolean;
-}): {
-  activeMinimized: PopoverSurface | undefined;
-  commentActive: boolean;
-  allowShiftCapture: boolean;
-  selectionDisabled: boolean;
-  allowSelectionBar: boolean;
-} {
-  const { surface, flags, pickMode, captureMode } = input;
-  const activeMinimized =
-    surface.kind === "popover" && surface.minimized ? surface : undefined;
-  const canComment = surface.kind === "idle" || activeMinimized !== undefined;
-  const shieldActive = pickMode || captureMode;
-  return {
-    activeMinimized,
-    commentActive: canComment,
-    allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
-    selectionDisabled: flags.selectionDisabled || shieldActive,
-    allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
-  };
-}
-
-function resolveDockStatusPill(
-  pill: OverlaySyncState["statusPill"],
-  pickMode: boolean,
-  captureMode: boolean,
-): OverlaySyncState["statusPill"] {
-  if (captureMode) return CAPTURE_STATUS_PILL;
-  if (pickMode) return PICK_STATUS_PILL;
-  return pill;
-}
-
-function deriveOverlayPresentation(input: {
-  surface: OverlaySurface;
-  sync: OverlaySyncState;
-  flags: ReturnType<typeof selectSurfaceFlags>;
-  pickMode: boolean;
-  captureMode: boolean;
-  suppressStatusPill: boolean;
-}): {
-  dockStatusPill: OverlaySyncState["statusPill"];
-  hideDockPill: boolean;
-  hideDockTooltips: boolean;
-  dockHasStatusPill: boolean;
-  activeMinimized: PopoverSurface | undefined;
-  commentActive: boolean;
-  allowShiftCapture: boolean;
-  selectionDisabled: boolean;
-  allowSelectionBar: boolean;
-  liveStatusText: string;
-  chunkErrMsg: string;
-} {
-  const { surface, sync, flags, pickMode, captureMode, suppressStatusPill } =
-    input;
-  const pill = sync.statusPill;
-  const dockStatusPill = resolveDockStatusPill(pill, pickMode, captureMode);
-  const hideDockPill =
-    shouldHideDockPill(surface) ||
-    (suppressStatusPill && !pill?.bypassSuppress);
-  return {
-    ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
-    dockStatusPill,
-    hideDockPill,
-    hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
-    dockHasStatusPill: !hideDockPill && dockStatusPill !== null,
-    liveStatusText: resolveLiveStatusText(pill?.text, pickMode, captureMode),
-    chunkErrMsg:
-      surface.kind === "lightbox" ? LIGHTBOX_LOAD_ERROR : STAGE_LOAD_ERROR,
-  };
+function isEscapeBlockedByNestedControl(
+  hostElement: HTMLElement,
+  surface: OverlaySurface,
+): boolean {
+  if (hostElement.shadowRoot?.querySelector(".reaction-picker")) return true;
+  return surface.kind === "stage" && isStageTextInputFocused(hostElement);
 }
 
 function computeSelectionDockTop(
@@ -344,6 +232,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     artifactId: props.config.artifactId,
     transport: props.transport,
   });
+  const compare = useInlineCompare({
+    hostElement: props.hostElement,
+    outline: props.config.outline,
+    ignoreSelectors: props.config.ignoreSelectors,
+  });
+  const showOutlineTrigger = shouldShowOutlineTrigger(props.config);
 
   const routeCtx = { currentRoute, isProxy: sync.isProxy };
   const env: StageEnv = {
@@ -378,7 +272,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync);
-    } else if (surface.kind === "send") {
+    } else if (surface.kind === "send" || surface.kind === "outline") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
     setPickMode((prev) => !prev);
@@ -392,10 +286,29 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync);
-    } else if (surface.kind === "send") {
+    } else if (surface.kind === "send" || surface.kind === "outline") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
     setCaptureMode((prev) => !prev);
+  };
+
+  const toggleOutline = (): void => {
+    if (
+      !showOutlineTrigger ||
+      surface.kind === "stage" ||
+      surface.kind === "lightbox"
+    ) {
+      return;
+    }
+    clearShieldModes();
+    setSheetError(null);
+    if (surface.kind === "popover" && !surface.minimized) {
+      closePopoverDraft(surface, env, sync);
+    }
+    dispatch({
+      type: "set_surface",
+      next: surface.kind === "outline" ? IDLE_SURFACE : OUTLINE_SURFACE,
+    });
   };
 
   const toggleSheet = (): void => {
@@ -528,6 +441,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     pickMode,
     captureMode,
     suppressStatusPill,
+    compare,
+    outline: props.config.outline,
   });
 
   const openGeneralComposer = (): void => {
@@ -586,23 +501,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const handleOverlayEscape = (): boolean => {
-    // Let the picker’s own Escape listener dismiss it before the surrounding surface.
-    if (props.hostElement.shadowRoot?.querySelector(".reaction-picker")) {
+    // Let the picker’s or stage input’s own Escape listener run first.
+    if (isEscapeBlockedByNestedControl(props.hostElement, surface)) {
       return false;
     }
-    if (pickMode) {
-      setPickMode(false);
+    if (pickMode || captureMode) {
+      clearShieldModes();
       return true;
-    }
-    if (captureMode) {
-      setCaptureMode(false);
-      return true;
-    }
-    if (
-      surface.kind === "stage" &&
-      isStageTextInputFocused(props.hostElement)
-    ) {
-      return false;
     }
     if (surface.kind === "sheet" && sheetEscapeRef.current) {
       return sheetEscapeRef.current();
@@ -610,7 +515,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setPopoverError(null);
     setSheetError(null);
     if (popoverSubmittingRef.current) return false;
-    return handleEscapeAction(surface, env, sync);
+    if (handleEscapeAction(surface, env, sync)) return true;
+    if (compare.active) {
+      compare.exitCompare();
+      return true;
+    }
+    return false;
   };
 
   const escapeRef = useRef(handleOverlayEscape);
@@ -639,6 +549,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       togglePickMode();
     },
     onToggleCapture: toggleCaptureMode,
+    onToggleOutline: showOutlineTrigger ? toggleOutline : undefined,
     onToggleBell: toggleBell,
     onToggleSettings: toggleSettings,
     onToggleSheet: toggleSheet,
@@ -653,6 +564,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       openGeneralComposer();
     },
+    compareActive: compare.active,
+    onCompareStep: compare.stepChange,
     onCycleThread: (delta) => {
       if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
       const next = pickNextPriorityThread({
@@ -675,7 +588,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const dismissOpenPopover = (): void => {
-    if (surface.kind === "send") {
+    if (surface.kind === "send" || surface.kind === "outline") {
       setSheetError(null);
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
       return;
@@ -828,6 +741,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         dragRect={comment.dragRect}
         shieldHandlers={comment.shieldHandlers}
       />
+      <CompareLayer
+        active={compare.active}
+        loading={compare.loading}
+        baseLabel={compare.baseLabel}
+        changes={compare.changes}
+        activeIndex={compare.activeIndex}
+        onSelectChange={compare.selectChange}
+      />
       <PinsLayer
         notes={sync.feedback.notes}
         threads={sync.feedback.threads}
@@ -876,6 +797,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
             readOnlyNotes,
+            outline: props.config.outline,
             env,
             sync,
             ui,
@@ -913,6 +835,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                   : sync.feedback.threads.find((t) => t.id === id)?.anchor;
               pulseAnchorElement(anchor);
             },
+            onStartCompare: (baseHref, baseLabel) => {
+              compare.startCompare({ baseHref, baseLabel });
+            },
           })}
         </Suspense>
       </ChunkErrorBoundary>
@@ -924,6 +849,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           bellUnreadCount={bellUnreadCount}
           commentMode={pickMode}
           captureMode={captureMode}
+          showOutline={showOutlineTrigger}
+          outlineOpen={surface.kind === "outline"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideStatusPill={pres.hideDockPill}
@@ -940,6 +867,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onTriggerDockAction={dockActions.trigger}
           onToggleComment={togglePickMode}
           onToggleCapture={toggleCaptureMode}
+          onToggleOutline={toggleOutline}
           onOpenGeneral={openGeneralComposer}
           onOpenBell={() => {
             if (surface.kind === "stage" || surface.kind === "lightbox") return;
@@ -972,6 +900,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               openSeqRef,
               onCancelPick: () => setPickMode(false),
               onCancelCapture: () => setCaptureMode(false),
+              onCompareDone: compare.exitCompare,
             })
           }
           onDismissWake={sync.dismissWake}

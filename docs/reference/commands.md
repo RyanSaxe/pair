@@ -108,5 +108,7 @@ stdin and stdout (`protocolVersion: 1`). Returning exit code `64` or
 When the `pair` plugin handles a session tool call, its `afterTool` hook checks
 `$PAIR_CONFIG_DIR/moments/<name>.md` (default `~/.config/pair/moments/`). If a
 matching file exists, the hook appends its contents to the inline `guidance`
-returned to the agent. Supported moment names are `start`, `read-feedback`,
-`agreed`, `read-thread`, `build-review`, `plan`, `publish`, and `reply`.
+returned to the agent. Supported moment names are `start`, `agreed`, `publish`,
+`read-feedback`, `read-plan`, `read-build`, `read-iterate`,
+`read-start-proposal`, `read-decline-proposal`, `read-thread`, `reply`,
+`proposals`, `build-review`, `plan`, and `iterate`.

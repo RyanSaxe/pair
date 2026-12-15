@@ -29,10 +29,10 @@ import {
   handleGenericCollectionFallback,
   handleLifecycleRoutes,
 } from "./routes-lifecycle.ts";
+import { handleArtifactViewRoutes } from "./routes-artifact-views.ts";
 import { handleOverlayBridgeRoutes } from "./routes-overlay.ts";
 import {
   handleArtifactApiRoutes,
-  handleArtifactViewRoutes,
   handleDiscoveryRoutes,
   handleSystemRoutes,
 } from "./routes-system.ts";
@@ -204,7 +204,7 @@ async function routeRequest(ctx: ServerRouteContext): Promise<void> {
     pathname: ctx.pathname,
     method: ctx.method,
   });
-  if (handledByPlugin || handleGenericCollectionFallback(ctx)) return;
+  if (handledByPlugin || (await handleGenericCollectionFallback(ctx))) return;
   sendError(ctx.res, 404, "Not found.");
 }
 

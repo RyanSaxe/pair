@@ -136,6 +136,7 @@ function extractOverlayConfig(html: string): Record<string, unknown> {
 function assertQuietRailOverlayConfig(
   overlayConfig: Record<string, unknown>,
 ): void {
+  assert.equal(overlayConfig.hostOwnsNavigation, true);
   const dockActions = z
     .array(
       z.object({
@@ -145,6 +146,7 @@ function assertQuietRailOverlayConfig(
         eventName: z.string(),
         shortcut: z.string(),
         priority: z.number(),
+        active: z.boolean().optional(),
       }),
     )
     .parse(overlayConfig.dockActions);
@@ -156,6 +158,7 @@ function assertQuietRailOverlayConfig(
     shortcut: "\\",
     priority: 90,
   });
+  assert.equal(dockActions[0]?.active, undefined);
 
   const settingsSections = z
     .array(
@@ -774,4 +777,174 @@ void test("pair CLI exposes only the 5 OS/terminal commands with zero side effec
   const checkRun = createMemoryCliIo({ env, cwd: tempRoot });
   assert.equal(await runPairCli(["setup-codex", "--check"], checkRun.io), 0);
   assert.match(checkRun.stdout.join("\n"), /installed:/);
+});
+
+void test("Concept A Outline rail: hostOwnsNavigation, clean round labels without iterate leak, and plain v1 vs expandable v2 rows", async (t) => {
+  const harness = await startPairHarness(t);
+
+  await harness.tools.create_collection({
+    id: "outline-ses",
+    title: "Rate limits RFC",
+    providerId: "pair",
+    lease: makeActiveLease("Codex"),
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "proposal",
+        title: "Proposal",
+        status: "published",
+        content: "<h1>Proposal v1</h1><p>Fixed window.</p>",
+      },
+    ],
+  });
+
+  await harness.tools.update_collection({
+    collectionId: "outline-ses",
+    round: 2,
+    metadata: { phase: "iterate" },
+    pages: [
+      {
+        id: "proposal",
+        title: "Proposal",
+        status: "published",
+        content: "<h1>Proposal v2</h1><p>GCRA algorithm.</p>",
+      },
+      {
+        id: "benchmarks",
+        title: "Benchmarks",
+        status: "published",
+        content: "<h1>Benchmarks</h1><p>p99 1.9 ms.</p>",
+      },
+    ],
+  });
+
+  // Latest round viewing multi-version page ("proposal")
+  const latestHtml = await (
+    await fetch(`${harness.url}/s/outline-ses/p/proposal`)
+  ).text();
+  const latestConfig = extractOverlayConfig(latestHtml);
+  assertQuietRailOverlayConfig(latestConfig);
+
+  const latestRail = extractRailMarkup(latestHtml);
+  // Zero raw "iterate" phase leak in rail chrome or round popover
+  assert.equal(latestRail.includes("iterate"), false);
+  assert.match(
+    latestRail,
+    /<small class="pair-round-meta" id="pairRoundMeta">Latest<\/small>/,
+  );
+  assert.match(
+    latestRail,
+    /Round 1[\s\S]*?<span class="pair-s">1 page<\/span>/,
+  );
+
+  // Single-version page ("benchmarks") renders plain title row: zero v1 tag, zero chevron
+  assert.match(
+    latestRail,
+    /<a class="pair-nav-item" href="\/s\/outline-ses\/p\/benchmarks" data-page-id="benchmarks"><span>Benchmarks<\/span>/,
+  );
+  assert.equal(latestRail.includes('data-nav-ver="benchmarks"'), false);
+  assert.equal(latestRail.includes('data-nav-vers="benchmarks"'), false);
+
+  // Multi-version page ("proposal") renders expandable v2 toggle + inline timeline + Compare
+  assert.match(latestRail, /class="pair-nav-row is-current"/);
+  assert.match(
+    latestRail,
+    /<button type="button" class="pair-nav-ver" data-nav-ver="proposal" aria-expanded="true"[^>]*><span>v2<\/span>/,
+  );
+  assert.match(
+    latestRail,
+    /<ol class="pair-nav-vers" id="pair-nav-vers-0" data-nav-vers="proposal">/,
+  );
+  assert.match(latestRail, /<b>v2<\/b> · Round 2, latest/);
+  assert.match(latestRail, /<b>v1<\/b> · Round 1/);
+  assert.match(
+    latestRail,
+    /<button type="button" class="pair-nav-cmp" data-compare-target="\/s\/outline-ses\/p\/proposal" data-compare-href="\/s\/outline-ses\/r\/1\/p\/proposal" data-compare-label="v1"[^>]*>Compare<\/button>/,
+  );
+  // Only non-latest version gets Compare button
+  assert.equal(
+    latestRail.includes('data-compare-label="v2"'),
+    false,
+    "Latest version must not render a Compare button",
+  );
+
+  // Latest round viewing single-version page ("benchmarks"): proposal timeline starts collapsed
+  const benchHtml = await (
+    await fetch(`${harness.url}/s/outline-ses/p/benchmarks`)
+  ).text();
+  const benchRail = extractRailMarkup(benchHtml);
+  assert.match(benchRail, /data-nav-ver="proposal" aria-expanded="false"/);
+  assert.match(
+    benchRail,
+    /<ol class="pair-nav-vers" id="pair-nav-vers-0" data-nav-vers="proposal" hidden>/,
+  );
+  assert.equal(benchRail.includes('data-nav-ver="benchmarks"'), false);
+
+  // Past round snapshot: empty round meta is hidden (no "iterate" leak), v1 marked is-past
+  const r1Html = await (
+    await fetch(`${harness.url}/s/outline-ses/r/1/p/proposal`)
+  ).text();
+  const r1Rail = extractRailMarkup(r1Html);
+  assert.equal(r1Rail.includes("iterate"), false);
+  assert.match(
+    r1Rail,
+    /<small class="pair-round-meta" id="pairRoundMeta" hidden><\/small>/,
+  );
+  assert.match(
+    r1Rail,
+    /<button type="button" class="pair-nav-ver is-past" data-nav-ver="proposal" aria-expanded="true"[^>]*><span>v1<\/span>/,
+  );
+
+  // SPA view fragments emit clean roundLabel ("Latest" on latest, "" on past)
+  const FragRoundSchema = z.object({
+    round: z.number(),
+    latestRound: z.number(),
+    roundLabel: z.string(),
+    navHtml: z.string(),
+  });
+  const latestFrag = FragRoundSchema.parse(
+    await (
+      await fetch(
+        `${harness.url}/api/pair/sessions/outline-ses/view?view=page&page=proposal`,
+      )
+    ).json(),
+  );
+  assert.equal(latestFrag.roundLabel, "Latest");
+  assert.equal(latestFrag.navHtml.includes('data-nav-ver="benchmarks"'), false);
+  assert.match(latestFrag.navHtml, /data-nav-ver="proposal"/);
+
+  const pastFrag = FragRoundSchema.parse(
+    await (
+      await fetch(
+        `${harness.url}/api/pair/sessions/outline-ses/view?view=page&page=proposal&round=1`,
+      )
+    ).json(),
+  );
+  assert.equal(pastFrag.roundLabel, "");
+  assert.equal(pastFrag.roundLabel.includes("iterate"), false);
+
+  // Explicit custom round label is preserved in round chrome, popover, and version timeline
+  harness.sessions.createRound("outline-ses", {
+    number: 3,
+    label: "Final polish",
+    pages: [
+      {
+        id: "proposal",
+        title: "Proposal",
+        status: "published",
+        content: "<h1>Proposal v3</h1><p>Final polish.</p>",
+      },
+    ],
+  });
+  const r3Html = await (
+    await fetch(`${harness.url}/s/outline-ses/p/proposal`)
+  ).text();
+  const r3Rail = extractRailMarkup(r3Html);
+  assert.equal(r3Rail.includes("iterate"), false);
+  assert.match(
+    r3Rail,
+    /<small class="pair-round-meta" id="pairRoundMeta">Final polish<\/small>/,
+  );
+  assert.match(r3Rail, /<span class="pair-nav-ver-sub">Final polish<\/span>/);
+  assert.match(r3Rail, /<b>v3<\/b> · Round 3, latest/);
 });

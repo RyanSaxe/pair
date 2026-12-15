@@ -62,8 +62,6 @@ import { Composer } from "./Composer.tsx";
 import { ResizeHandles } from "./ResizeHandles.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
-export type { PopoverTarget };
-
 export interface PopoverProps {
   target: PopoverTarget;
   draft: PopoverDraft;

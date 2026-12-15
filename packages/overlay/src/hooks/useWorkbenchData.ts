@@ -48,7 +48,6 @@ import {
   type WorkbenchNoteItem,
   type WorkbenchNotificationItem,
   type WorkbenchPageItem,
-  type WorkbenchSortMode,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "./workbenchTypes.ts";
@@ -562,7 +561,7 @@ function isInboxItem(
   return false;
 }
 
-export { sortWorkbenchItems, type WorkbenchSortMode };
+export { sortWorkbenchItems };
 
 function collectKnownNamespaces(input: {
   defaultNamespace: string;

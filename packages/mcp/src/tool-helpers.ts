@@ -23,7 +23,7 @@ import {
   resolveThreadMeta,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
-import { detectCurrentAgent } from "@ryansaxe/pair-wake";
+import { detectCurrentAgent, registerAgent } from "@ryansaxe/pair-wake";
 import type { AgentIdentity } from "@ryansaxe/pair-wake";
 import type {
   CreateToolHandlersOptions,
@@ -100,6 +100,7 @@ export function buildArtifactUrls(
 export interface LeaseSessionManager {
   readonly detectedIdentity: AgentIdentity | null;
   resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
+  ensureRegistered(branch?: string): Promise<void>;
   trackOwned(targetId: string, lease: AgentLease | null): void;
   refreshAll(): void;
   releaseAll(): void;
@@ -150,15 +151,20 @@ function releaseSingleTargetLease(
   });
 }
 
+const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
+
 export function createLeaseSessionManager(
   options: CreateToolHandlersOptions,
 ): LeaseSessionManager {
   const { hub } = options;
-  const detected = detectCurrentAgent(options.env ?? process.env);
+  const env = options.env ?? process.env;
+  const detected = detectCurrentAgent(env);
   const holderId = canonicalHolderId(detected);
   const cli = detected?.cli ?? "mcp";
   const startedAt = new Date().toISOString();
   const ownedTargetIds = new Set<string>();
+  let registerPromise: Promise<void> | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
   const buildLease = (): AgentLease => ({
     holderId,
@@ -168,33 +174,60 @@ export function createLeaseSessionManager(
     expiresAt: new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString(),
   });
 
+  const refreshAll = (): void => {
+    if (ownedTargetIds.size === 0) return;
+    const nextLease = buildLease();
+    for (const targetId of ownedTargetIds) {
+      const artifact = hub.store.getArtifact(targetId);
+      if (artifact?.lease?.holderId === holderId) {
+        hub.store.updateArtifact(targetId, { lease: nextLease });
+        continue;
+      }
+      const collection = hub.store.getCollection(targetId);
+      if (collection?.lease?.holderId === holderId) {
+        hub.store.updateCollection(targetId, { lease: nextLease });
+      }
+    }
+  };
+
+  const ensureHeartbeat = (): void => {
+    if (heartbeatTimer !== null) return;
+    heartbeatTimer = setInterval(refreshAll, LEASE_HEARTBEAT_INTERVAL_MS);
+    heartbeatTimer.unref();
+  };
+
   return {
     detectedIdentity: detected,
     resolveForCreate(explicit): AgentLease | null {
       if (explicit !== undefined) return explicit;
       return buildLease();
     },
+    ensureRegistered(branch?: string): Promise<void> {
+      if (!detected) return Promise.resolve();
+      registerPromise ??= registerAgent({
+        identity: detected,
+        stateDir: hub.store.stateDir,
+        env,
+        branch: branch ?? null,
+      })
+        .then(() => undefined)
+        .catch(() => {
+          registerPromise = null;
+        });
+      return registerPromise;
+    },
     trackOwned(targetId, lease): void {
       if (lease?.holderId === holderId) {
         ownedTargetIds.add(targetId);
+        ensureHeartbeat();
       }
     },
-    refreshAll(): void {
-      if (ownedTargetIds.size === 0) return;
-      const nextLease = buildLease();
-      for (const targetId of ownedTargetIds) {
-        const artifact = hub.store.getArtifact(targetId);
-        if (artifact?.lease?.holderId === holderId) {
-          hub.store.updateArtifact(targetId, { lease: nextLease });
-          continue;
-        }
-        const collection = hub.store.getCollection(targetId);
-        if (collection?.lease?.holderId === holderId) {
-          hub.store.updateCollection(targetId, { lease: nextLease });
-        }
-      }
-    },
+    refreshAll,
     releaseAll(): void {
+      if (heartbeatTimer !== null) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       for (const targetId of ownedTargetIds) {
         releaseSingleTargetLease(hub, targetId, holderId);
       }

@@ -7,7 +7,14 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Copy, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  X,
+} from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
@@ -143,6 +150,7 @@ function hasAnyPillAction(
   return Boolean(
     pill.copyText ||
     pill.retryTarget ||
+    pill.compareNav ||
     (pill.actionLabel && pill.action) ||
     (pill.secondaryLabel && pill.secondaryAction) ||
     opts.extraCount > 0 ||
@@ -167,6 +175,32 @@ function DismissPillButton(props: {
     >
       <X size={12} />
     </button>
+  );
+}
+
+function CompareNavButtons(props: {
+  nav: StatusPillModel["compareNav"];
+}): ReactElement | null {
+  if (!props.nav) return null;
+  return (
+    <>
+      <button
+        type="button"
+        className="st-cmp-btn"
+        aria-label="Previous change"
+        onClick={props.nav.onPrev}
+      >
+        <ChevronLeft size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        className="st-cmp-btn"
+        aria-label="Next change"
+        onClick={props.nav.onNext}
+      >
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+    </>
   );
 }
 
@@ -202,6 +236,7 @@ function StatusPillActions(props: {
           onRetryWake={props.onRetryWake}
         />
       )}
+      <CompareNavButtons nav={pill.compareNav} />
       <PrimaryActionButton pill={pill} onStatusAction={props.onStatusAction} />
       <SecondaryActionButton
         pill={pill}

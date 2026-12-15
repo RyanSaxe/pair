@@ -524,13 +524,34 @@ function isPopupTypeaheadActive(
   return hasVisibleOpenPopup(hostElement);
 }
 
+function dispatchCompareCycleKey(
+  event: KeyboardEvent,
+  handlers: {
+    compareActive?: boolean;
+    onCompareStep?: (delta: 1 | -1) => void;
+  },
+): boolean {
+  if (!handlers.compareActive || !handlers.onCompareStep || event.shiftKey) {
+    return false;
+  }
+  const lower = event.key.toLowerCase();
+  if (lower !== "n" && lower !== "p") return false;
+  event.preventDefault();
+  event.stopPropagation();
+  handlers.onCompareStep(lower === "n" ? 1 : -1);
+  return true;
+}
+
 function dispatchCycleKey(
   event: KeyboardEvent,
   handlers: {
+    compareActive?: boolean;
+    onCompareStep?: (delta: 1 | -1) => void;
     onCycleThread?: (delta: 1 | -1) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
   },
 ): boolean {
+  if (dispatchCompareCycleKey(event, handlers)) return true;
   const lower = event.key.toLowerCase();
   const fn = lower === "u" ? handlers.onCycleUnread : handlers.onCycleThread;
   if ((lower !== "n" && lower !== "u") || !fn) return false;
@@ -541,12 +562,50 @@ function dispatchCycleKey(
 }
 
 const OPEN_OVERLAY_SURFACE_SELECTOR =
+  ".popover, .send-popover, .outline-popover, .sheet, .settings-modal";
+const NON_OUTLINE_SURFACE_SELECTOR =
   ".popover, .send-popover, .sheet, .settings-modal";
 
 function hasOpenOverlaySurface(hostElement?: HTMLElement): boolean {
   return Boolean(
     hostElement?.shadowRoot?.querySelector(OPEN_OVERLAY_SURFACE_SELECTOR),
   );
+}
+
+function hasNonOutlineOverlaySurface(hostElement?: HTMLElement): boolean {
+  return Boolean(
+    hostElement?.shadowRoot?.querySelector(NON_OUTLINE_SURFACE_SELECTOR),
+  );
+}
+
+function dispatchOutlineHotkey(
+  event: KeyboardEvent,
+  handlers: {
+    hostElement?: HTMLElement;
+    onToggleOutline?: () => void;
+  },
+): boolean {
+  if (
+    !handlers.onToggleOutline ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== "o"
+  ) {
+    return false;
+  }
+  if (hasNonOutlineOverlaySurface(handlers.hostElement)) return false;
+  if (
+    isEditableEventTarget(event) ||
+    isPopupTypeaheadActive(event, handlers.hostElement)
+  ) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  handlers.onToggleOutline();
+  return true;
 }
 
 function shouldIgnoreSingleKey(
@@ -567,16 +626,20 @@ function dispatchSingleKey(
     toggleFolded: () => void;
     onToggleComment: () => void;
     onToggleCapture?: () => void;
+    onToggleOutline?: () => void;
     onToggleBell?: () => void;
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onOpenGeneral?: () => void;
+    compareActive?: boolean;
+    onCompareStep?: (delta: 1 | -1) => void;
     onCycleThread?: (delta: 1 | -1) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
     dockActions?: readonly DockActionConfig[];
     onTriggerDockAction?: (action: DockActionConfig) => void;
   },
 ): void {
+  if (dispatchOutlineHotkey(event, handlers)) return;
   if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
   if (dispatchCycleKey(event, handlers)) return;
   if (!event.shiftKey) {
@@ -613,11 +676,14 @@ export function useDockAndHotkeys(options: {
   onEscape: () => boolean;
   onToggleComment: () => void;
   onToggleCapture?: () => void;
+  onToggleOutline?: () => void;
   onToggleBell?: () => void;
   onToggleSettings?: () => void;
   onToggleSheet?: () => void;
   onSendHotkey: () => void;
   onOpenGeneral?: () => void;
+  compareActive?: boolean;
+  onCompareStep?: (delta: 1 | -1) => void;
   onCycleThread?: (delta: 1 | -1) => void;
   onCycleUnread?: (delta: 1 | -1) => void;
 }): {
@@ -634,11 +700,14 @@ export function useDockAndHotkeys(options: {
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleOutline,
     onToggleBell,
     onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
+    compareActive,
+    onCompareStep,
     onCycleThread,
     onCycleUnread,
   } = options;
@@ -655,11 +724,14 @@ export function useDockAndHotkeys(options: {
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleOutline,
     onToggleBell,
     onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
+    compareActive,
+    onCompareStep,
     onCycleThread,
     onCycleUnread,
   });
@@ -676,11 +748,14 @@ export function useDockAndHotkeys(options: {
       onEscape,
       onToggleComment,
       onToggleCapture,
+      onToggleOutline,
       onToggleBell,
       onToggleSettings,
       onToggleSheet,
       onSendHotkey,
       onOpenGeneral,
+      compareActive,
+      onCompareStep,
       onCycleThread,
       onCycleUnread,
     };
@@ -694,11 +769,14 @@ export function useDockAndHotkeys(options: {
     onEscape,
     onToggleComment,
     onToggleCapture,
+    onToggleOutline,
     onToggleBell,
     onToggleSettings,
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
+    compareActive,
+    onCompareStep,
     onCycleThread,
     onCycleUnread,
   ]);
@@ -749,10 +827,13 @@ export function useDockAndHotkeys(options: {
         toggleFolded,
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
+        onToggleOutline: cur.onToggleOutline,
         onToggleBell: cur.onToggleBell,
         onToggleSheet: cur.onToggleSheet,
         onToggleSettings: cur.onToggleSettings,
         onOpenGeneral: cur.onOpenGeneral,
+        compareActive: cur.compareActive,
+        onCompareStep: cur.onCompareStep,
         onCycleThread: cur.onCycleThread,
         onCycleUnread: cur.onCycleUnread,
         dockActions: cur.dockActions,

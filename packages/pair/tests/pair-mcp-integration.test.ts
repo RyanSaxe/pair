@@ -39,7 +39,7 @@ function listFiles(dir: string): string[] {
 }
 
 function assertNamedGuidesExist(guidance: unknown): void {
-  const named = String(guidance).match(/\/[^\s,]+\.md/g) ?? [];
+  const named = String(guidance).match(/(?:[A-Za-z]:\\|\/)[^\s,]+\.md/g) ?? [];
   assert.ok(named.length > 0, "Expected guidance to name a guide file");
   for (const filePath of named) {
     assert.ok(existsSync(filePath), `Missing guide: ${filePath}`);

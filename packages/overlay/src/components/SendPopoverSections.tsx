@@ -27,13 +27,6 @@ import {
 import { resolveRouteDisplayTitle } from "../state/syncHelpers.ts";
 import { attachmentUrl } from "../transport.ts";
 
-export {
-  formatAnswersCount,
-  formatInputEntry,
-  formatNotesCount,
-  formatThreadsCount,
-};
-
 function readNavLinkLabel(link: Element): string {
   const spanText = link.querySelector("span")?.textContent;
   return (spanText ?? link.textContent ?? "").trim();

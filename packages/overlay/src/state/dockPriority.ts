@@ -12,8 +12,8 @@ export const HIGH_PRIORITY_HOST_THRESHOLD = 80;
 
 export const DOCK_ICON_PRIORITIES = {
   comment: 100,
+  outline: 95,
   bell: 80,
-  search: 70,
   general: 60,
   settings: 45,
   capture: 40,

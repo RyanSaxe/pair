@@ -74,3 +74,8 @@ overlay or dropping the live SSE stream.
   what it delivers, its steps, an optional **Plan first** toggle, and a split
   **Start** button to run the work in the current session, in a linked
   sub-session, or in a new agent.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/work-dark.png">
+  <img alt="The Work view inside a pair session, showing follow-up proposals with steps, a Plan first toggle, and a split Start button." src="../../assets/work-light.png">
+</picture>

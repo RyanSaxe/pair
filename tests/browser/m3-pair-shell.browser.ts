@@ -198,8 +198,6 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     return {
       hasRail: Boolean(rail),
       railIgnored: rail?.getAttribute("data-pair-ignore") === "1",
-      hasThemePicker: Boolean(document.querySelector(".pair-theme-row")),
-      hasMobileReopen: Boolean(document.querySelector(".pair-reopen")),
       hasDockSidebarBtn: Boolean(
         shadow?.querySelector('[data-act="action:pair-sidebar"]'),
       ),
@@ -208,8 +206,6 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   });
   assert.equal(shellCheck.hasRail, true);
   assert.equal(shellCheck.railIgnored, true);
-  assert.equal(shellCheck.hasThemePicker, false);
-  assert.equal(shellCheck.hasMobileReopen, false);
   assert.equal(shellCheck.hasDockSidebarBtn, true);
   assert.equal(shellCheck.overflow, false);
   await maybeShot(page, "m3-quiet-agreed-light.png");

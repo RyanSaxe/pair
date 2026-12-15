@@ -166,6 +166,7 @@ function buildCreateArtifactHandler(
       });
     }
     const lease = leases.resolveForCreate(input.lease);
+    await leases.ensureRegistered();
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,
@@ -378,6 +379,7 @@ function buildAttachUrlHandler(
       upstreamTimeoutMs,
     );
     const lease = leases.resolveForCreate(input.lease);
+    await leases.ensureRegistered();
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,

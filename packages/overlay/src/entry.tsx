@@ -10,6 +10,9 @@ import { createRoot } from "react-dom/client";
 import type {
   DockActionConfig,
   OverlayConfig,
+  OverlayOutlineConfig,
+  OverlayOutlinePage,
+  OverlayRevisionEntry,
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
@@ -24,6 +27,7 @@ import {
 import { ensureHighlightStyles } from "./highlights.ts";
 import dockCss from "./styles/dock.css";
 import inboxCss from "./styles/inbox.css";
+import outlineCss from "./styles/outline.css";
 import reactionsCss from "./styles/reactions.css";
 import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
@@ -137,6 +141,104 @@ function optionalStringProp(
   return stringProp(obj, key) ?? undefined;
 }
 
+function asRecord(raw: unknown): Record<string, unknown> | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  return { ...raw };
+}
+
+function positiveIntProp(
+  obj: Record<string, unknown>,
+  key: string,
+): number | null {
+  const val = obj[key];
+  return typeof val === "number" && Number.isSafeInteger(val) && val > 0
+    ? val
+    : null;
+}
+
+function parseRevisionEntry(raw: unknown): OverlayRevisionEntry | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const revision = positiveIntProp(rec, "revision");
+  const createdAt = stringProp(rec, "createdAt");
+  const href = stringProp(rec, "href");
+  if (revision === null || createdAt === null || !href) return null;
+  const entry: OverlayRevisionEntry = { revision, createdAt, href };
+  const summary = optionalStringProp(rec, "summary");
+  if (summary) entry.summary = summary;
+  const round = positiveIntProp(rec, "round");
+  if (round !== null) entry.round = round;
+  if (rec.current === true) entry.current = true;
+  return entry;
+}
+
+function parseOutlinePage(raw: unknown): OverlayOutlinePage | null {
+  const rec = asRecord(raw);
+  if (!rec) return null;
+  const id = stringProp(rec, "id");
+  const title = stringProp(rec, "title");
+  const href = stringProp(rec, "href");
+  if (!id || title === null || !href) return null;
+  const latestRevision = positiveIntProp(rec, "latestRevision");
+  const currentRevision = positiveIntProp(rec, "currentRevision");
+  if (latestRevision === null || currentRevision === null) return null;
+  const rawRevs = Array.isArray(rec.revisions) ? rec.revisions : [];
+  const revisions = rawRevs
+    .map(parseRevisionEntry)
+    .filter((item): item is OverlayRevisionEntry => item !== null);
+  const page: OverlayOutlinePage = {
+    id,
+    title,
+    href,
+    latestRevision,
+    currentRevision,
+    revisions,
+  };
+  if (rec.current === true) page.current = true;
+  return page;
+}
+
+function parseOutlineKind(raw: unknown): "artifact" | "collection" | null {
+  return raw === "artifact" || raw === "collection" ? raw : null;
+}
+
+function parseOutlineConfig(raw: unknown): OverlayOutlineConfig | undefined {
+  const rec = asRecord(raw);
+  if (!rec) return undefined;
+  const kind = parseOutlineKind(rec.kind);
+  const id = stringProp(rec, "id");
+  const title = stringProp(rec, "title");
+  const latestHref = stringProp(rec, "latestHref");
+  if (!kind || !id || title === null || !latestHref) return undefined;
+  const currentRevision = positiveIntProp(rec, "currentRevision");
+  const latestRevision = positiveIntProp(rec, "latestRevision");
+  if (currentRevision === null || latestRevision === null) return undefined;
+  const rawPages = Array.isArray(rec.pages) ? rec.pages : [];
+  const pages = rawPages
+    .map(parseOutlinePage)
+    .filter((item): item is OverlayOutlinePage => item !== null);
+  if (pages.length === 0) return undefined;
+  return {
+    kind,
+    id,
+    title,
+    currentRevision,
+    latestRevision,
+    latestHref,
+    pages,
+  };
+}
+
+function optionalBoolProp(
+  obj: Record<string, unknown>,
+  key: string,
+): boolean | undefined {
+  const value = obj[key];
+  return typeof value === "boolean" ? value : undefined;
+}
+
 function parseOverlayConfig(raw: string): OverlayConfig | null {
   const record = parseJsonRecord(raw);
   if (!record) return null;
@@ -163,18 +265,11 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     revisionLabel: optionalStringProp(record, "revisionLabel"),
     hubBase: optionalStringProp(record, "hubBase"),
     revisionHrefTemplate: optionalStringProp(record, "revisionHrefTemplate"),
-    hideRevisionFooter:
-      typeof record.hideRevisionFooter === "boolean"
-        ? record.hideRevisionFooter
-        : undefined,
-    readOnlyNotes:
-      typeof record.readOnlyNotes === "boolean"
-        ? record.readOnlyNotes
-        : undefined,
-    suppressStatusPill:
-      typeof record.suppressStatusPill === "boolean"
-        ? record.suppressStatusPill
-        : undefined,
+    hideRevisionFooter: optionalBoolProp(record, "hideRevisionFooter"),
+    readOnlyNotes: optionalBoolProp(record, "readOnlyNotes"),
+    suppressStatusPill: optionalBoolProp(record, "suppressStatusPill"),
+    hostOwnsNavigation: optionalBoolProp(record, "hostOwnsNavigation"),
+    outline: parseOutlineConfig(record.outline),
   };
 }
 
@@ -457,6 +552,7 @@ function mountOverlay(): void {
     sheetResponsiveCss,
     sheetFiltersCss,
     sendSheetCss,
+    outlineCss,
     settingsCss,
     surfaceResizeCss,
     inboxCss,

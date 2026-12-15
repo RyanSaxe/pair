@@ -78,9 +78,9 @@ these interaction rules:
   generic `OverlayConfig` flag (`hostOwnsNavigation: true`) and supply one fixed
   `dockActions` button instead.
 - **No junk-drawer overflow menus:** Put primary actions directly in the header
-  or bar where they belong (such as `Pin`, `Locate`, `Resolve`, and `Delete`
-  with Undo). Do not hide unrelated or artifact-level actions behind a `···`
-  menu on a message or item pane.
+  or bar where they belong (such as `Pin`, `Open`, `Resolve`, and `Delete` with
+  Undo). Do not hide unrelated or artifact-level actions behind a `···` menu on
+  a message or item pane.
 - **Keep reactions and thread state separate:** Reacting to a message with an
   emoji stays quiet (no agent wake), leaves the thread open and the reply box
   editable, and passes through in the review payload on Send. Resolving a thread

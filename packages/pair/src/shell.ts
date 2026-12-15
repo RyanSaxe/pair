@@ -24,6 +24,11 @@ import type {
 } from "./session-types.ts";
 import { buildShellClientScript } from "./shell-client.ts";
 import type { RoundProgressSummary } from "./shell-client.ts";
+import {
+  formatRoundMeta,
+  formatRoundPopoverMeta,
+  renderOutlineNavList,
+} from "./shell-nav.ts";
 import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 import {
   EXPORT_DOC_CSS,
@@ -231,7 +236,7 @@ function renderRoundPopover(session: PairSession, activeRound: number): string {
   const rows = ordered
     .map((r) => {
       const href = resolveRoundHref(session, r);
-      const meta = r.label ?? r.phase;
+      const meta = formatRoundPopoverMeta(session, r);
       const chkHidden = r.number === activeRound ? "" : " hidden";
       const chk = `<span class="pair-ic chk" aria-hidden="true"${chkHidden}><svg viewBox="0 0 24 24">${ICONS.check}</svg></span>`;
       return `<a class="pair-pop-row" data-round="${r.number}" href="${href}"><span class="pair-grow"><div class="pair-t">Round ${r.number}</div></span><span class="pair-s">${escapeHtml(meta)}</span>${chk}</a>`;
@@ -291,60 +296,25 @@ function computeRoundProgressSummary(
   };
 }
 
-function renderNavPageIndicator(options: {
-  readonly page: PairPage;
-  readonly active: boolean;
-  readonly isLatest: boolean;
-}): string {
-  const { page, active, isLatest } = options;
-  if (page.status === "started") {
-    return '<span class="pk-pulse" title="Building page"></span>';
-  }
-  if (page.status === "published" && page.updated && !active && isLatest) {
-    return `<span class="pair-new-tag" data-new-badge="${escapeHtml(page.id)}">new</span>`;
-  }
-  return "";
-}
-
 function renderNavList(options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
   readonly isLive: boolean;
 }): string {
-  const { session, round, view, isLive } = options;
-  const isLatest = round.number === session.round;
-  const sid = encodeURIComponent(session.id);
-
-  const agreedCurrent = view.kind === "agreed" ? ' aria-current="page"' : "";
-  const agreedLink = `<a class="pair-nav-item" href="/s/${sid}/agreed"${agreedCurrent}><span>Agreed</span></a>`;
-
-  const pageLinks = round.pages
-    .map((page) => {
-      const active = view.kind === "page" && view.page.id === page.id;
-      const href = isLatest
-        ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
-        : `/s/${sid}/r/${round.number}/p/${encodeURIComponent(page.id)}`;
-      const currentAttr = active ? ' aria-current="page"' : "";
-      const itemCls =
-        page.status === "pending"
-          ? "pair-nav-item is-pending"
-          : "pair-nav-item";
-      const indicator = renderNavPageIndicator({ page, active, isLatest });
-      return `<a class="${itemCls}" href="${href}" data-page-id="${escapeHtml(page.id)}"${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>`;
-    })
-    .join("");
-
-  const workCurrent = view.kind === "work" ? ' aria-current="page"' : "";
-  const workRunning =
-    (isLive && hasActiveProposalWork(session)) ||
-    hasActiveRoundBuild(session, round);
-  const workPulse = workRunning
-    ? '<span class="pk-pulse" title="Work is running"></span>'
-    : "";
-  const workLink = `<div class="pair-nav-sep"></div><a class="pair-nav-item" href="/s/${sid}/work"${workCurrent}><span>Work</span>${workPulse}</a>`;
-
-  return `${agreedLink}${pageLinks}${workLink}`;
+  return renderOutlineNavList({
+    session: options.session,
+    round: options.round,
+    activeView: options.view,
+    isLive: options.isLive,
+    deps: {
+      escapeHtml,
+      renderDownIcon: () => renderIcon("down"),
+      hasActiveWork: (session, round, isLive) =>
+        (isLive && hasActiveProposalWork(session)) ||
+        hasActiveRoundBuild(session, round),
+    },
+  });
 }
 
 function renderProposalCardMarkup(proposal: PairProposal): string {
@@ -548,6 +518,7 @@ function buildOverlayConfig(options: {
     revision: round.number,
     hasPrevious: round.number > 1,
     hideRevisionFooter: true,
+    hostOwnsNavigation: true,
     readOnlyNotes: round.number !== session.round,
     suppressStatusPill: view.kind === "work",
     ignoreSelectors: ["[data-pair-ignore]"],
@@ -557,7 +528,6 @@ function buildOverlayConfig(options: {
         label: "Toggle sidebar",
         icon: "sidebar",
         position: "start",
-        active: true,
         eventName: "pair:toggle-sidebar",
         shortcut: "\\",
         priority: 90,
@@ -743,7 +713,7 @@ export function renderPairViewFragment(
     route: resolveViewRoute(session, round, view),
     round: round.number,
     latestRound: session.round,
-    roundLabel: round.label ?? round.phase,
+    roundLabel: formatRoundMeta(session, round),
     view: view.kind,
     pageId: view.kind === "page" ? view.page.id : null,
     data: view.kind === "page" ? readPageData(view.page) : {},
@@ -889,7 +859,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const { session, allSessions, round, view } = options;
   const liveness = sessionLiveness(session);
   const isLive = liveness === "live";
-  const roundLabel = round.label ?? round.phase;
+  const roundLabel = formatRoundMeta(session, round);
   const { isSnapshot, readonlyAttr, snapshotInputsTag, pageIdAttr } =
     buildShellSnapshotAttrs({
       round,
@@ -966,7 +936,7 @@ ${importMapTag}
       </div>
       <div class="pair-round-wrap">
         <button type="button" class="pair-round-btn${isSnapshot ? " is-snapshot" : ""}" id="pairRoundBtn" data-open="round" aria-haspopup="true">
-          <span class="pair-round-text"><span id="pairRoundNum">Round ${round.number}</span><small id="pairRoundMeta">${escapeHtml(roundLabel)}</small></span>
+          <span class="pair-round-text"><span id="pairRoundNum">Round ${round.number}</span><small class="pair-round-meta" id="pairRoundMeta"${roundLabel ? "" : " hidden"}>${escapeHtml(roundLabel)}</small></span>
           <span class="pair-snapshot-badge" id="pairSnapshotBadge"${isSnapshot ? "" : " hidden"}>Snapshot</span>
           ${renderIcon("down")}
         </button>

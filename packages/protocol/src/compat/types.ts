@@ -366,6 +366,35 @@ export interface SendIntentOption {
   isDefault?: boolean;
 }
 
+export interface OverlayRevisionEntry {
+  revision: number;
+  summary?: string;
+  round?: number;
+  createdAt: string;
+  href: string;
+  current?: boolean;
+}
+
+export interface OverlayOutlinePage {
+  id: string;
+  title: string;
+  href: string;
+  current?: boolean;
+  latestRevision: number;
+  currentRevision: number;
+  revisions: readonly OverlayRevisionEntry[];
+}
+
+export interface OverlayOutlineConfig {
+  kind: "artifact" | "collection";
+  id: string;
+  title: string;
+  currentRevision: number;
+  latestRevision: number;
+  latestHref: string;
+  pages: readonly OverlayOutlinePage[];
+}
+
 export interface OverlayConfig {
   artifactId: string;
   title: string;
@@ -389,4 +418,6 @@ export interface OverlayConfig {
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
   suppressStatusPill?: boolean;
+  hostOwnsNavigation?: boolean;
+  outline?: OverlayOutlineConfig;
 }

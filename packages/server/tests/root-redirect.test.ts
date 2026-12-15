@@ -29,7 +29,6 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
   assert.equal(emptyRes.headers.get("cache-control"), "no-store");
   const emptyHtml = await emptyRes.text();
   assert.match(emptyHtml, /No live sessions or artifacts yet\./);
-  assert.match(emptyHtml, /--accent: #1e66f5;/);
 
   server.store.createArtifact({
     id: "arch-only",

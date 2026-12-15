@@ -740,3 +740,155 @@ void test("B12 + B15 + B16: collection reply_feedback rejects lease-only renewal
     /Unbound UI component.*Callout/i,
   );
 });
+
+void test("Concept A Outline contract: /s/:id redirects to first page, partial updates keep unchanged pages with round revisions, and ?rev=N sets readOnlyNotes", async (t) => {
+  const dirs = makeTempDirs("pair-mcp-outline-");
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: dirs.stateDir,
+    configDir: dirs.configDir,
+    heartbeatMs: 0,
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+    loadSettingsPlugins: false,
+  });
+  const bound = await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dirs.rootDir, { recursive: true, force: true });
+  });
+  const url = bound.url;
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: url,
+    openBrowserUrl: () => {},
+  });
+
+  await handlers.create_collection({
+    id: "rate-rfc",
+    title: "Rate limits RFC",
+    round: 1,
+    pages: [
+      { id: "proposal", title: "Proposal", content: "<h1>Proposal v1</h1>" },
+      {
+        id: "benchmarks",
+        title: "Benchmarks",
+        content: "<h1>Benchmarks v1</h1>",
+      },
+    ],
+  });
+
+  // Partial update on round 2 updates only Proposal and preserves Benchmarks unchanged
+  await handlers.update_collection({
+    collectionId: "rate-rfc",
+    round: 2,
+    pages: [
+      {
+        id: "proposal",
+        title: "Proposal",
+        summary: "Switched to GCRA",
+        content: "<h1>Proposal v2</h1>",
+      },
+    ],
+  });
+
+  const stored = hub.store.getCollection("rate-rfc");
+  assert.deepEqual(
+    stored?.pages.map((p) => p.id),
+    ["proposal", "benchmarks"],
+  );
+  const proposalArt = hub.store.getArtifact("rate-rfc--proposal");
+  assert.equal(proposalArt?.currentRevision, 2);
+  assert.equal(proposalArt?.revisions[1]?.round, 2);
+  assert.equal(proposalArt?.revisions[1]?.summary, "Switched to GCRA");
+
+  // /s/:id redirects directly to first page (no standalone index page)
+  const redirectRes = await fetch(`${url}/s/rate-rfc`, { redirect: "manual" });
+  assert.equal(redirectRes.status, 302);
+  assert.equal(redirectRes.headers.get("location"), "/s/rate-rfc/p/proposal");
+
+  // Latest page carries full outline with v2 on proposal and v1-only on benchmarks
+  const latestRes = await fetch(`${url}/s/rate-rfc/p/proposal`);
+  assert.equal(latestRes.status, 200);
+  const latestHtml = await latestRes.text();
+  assert.match(latestHtml, /Proposal v2/);
+  assert.match(latestHtml, /"outline":\{/);
+  assert.match(latestHtml, /"latestRevision":2/);
+  assert.match(latestHtml, /"Benchmarks"/);
+  assert.doesNotMatch(latestHtml, /"readOnlyNotes":true/);
+
+  // Past revision via ?rev=1 renders v1 and marks readOnlyNotes: true
+  const pastRes = await fetch(`${url}/s/rate-rfc/p/proposal?rev=1`);
+  assert.equal(pastRes.status, 200);
+  const pastHtml = await pastRes.text();
+  assert.match(pastHtml, /Proposal v1/);
+  assert.match(pastHtml, /"readOnlyNotes":true/);
+
+  // Explicit replacePages: true replaces the page list cleanly
+  await handlers.update_collection({
+    collectionId: "rate-rfc",
+    round: 3,
+    replacePages: true,
+    pages: [
+      { id: "proposal", title: "Proposal", content: "<h1>Proposal v3</h1>" },
+    ],
+  });
+  assert.deepEqual(
+    hub.store.getCollection("rate-rfc")?.pages.map((p) => p.id),
+    ["proposal"],
+  );
+});
+
+void test("create_artifact and create_collection auto-register detected wake identity for Antigravity", async (t) => {
+  const dirs = makeTempDirs("pair-mcp-wake-reg-");
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PAIR_STATE_DIR: dirs.stateDir,
+    ANTIGRAVITY_CONVERSATION_ID: "conv-wake-reg-123",
+    ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:45123",
+    ANTIGRAVITY_CSRF_TOKEN: "csrf-secret-xyz",
+    ANTIGRAVITY_AGENTAPI_EXE: "/usr/local/bin/agy-fake",
+  };
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: dirs.stateDir,
+    configDir: dirs.configDir,
+    heartbeatMs: 0,
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+    loadSettingsPlugins: false,
+    env,
+  });
+  const bound = await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dirs.rootDir, { recursive: true, force: true });
+  });
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env,
+  });
+
+  await handlers.create_artifact({
+    id: "wake-art",
+    title: "Wake Test Artifact",
+    kind: "html",
+    content: "<p>Hello</p>",
+  });
+
+  const { findAgent } = await import("@ryansaxe/pair-wake");
+  const artifact = hub.store.getArtifact("wake-art");
+  assert.ok(artifact?.lease?.holderId);
+  const registered = await findAgent(artifact.lease.holderId, {
+    stateDir: dirs.stateDir,
+    env,
+  });
+  assert.ok(registered, "Expected create_artifact to register wake identity");
+  assert.equal(registered.identity.cli, "antigravity");
+  assert.equal(registered.identity.conversationId, "conv-wake-reg-123");
+  assert.equal(registered.identity.address, "127.0.0.1:45123");
+  assert.equal(registered.identity.token, "csrf-secret-xyz");
+  assert.equal(registered.identity.agentapi, "/usr/local/bin/agy-fake");
+});

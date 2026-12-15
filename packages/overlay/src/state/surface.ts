@@ -86,6 +86,7 @@ export type OverlaySurface =
       returnToMinimized?: PopoverSurface;
     }
   | { kind: "send"; returnToMinimized?: PopoverSurface }
+  | { kind: "outline"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | StageSurface
   | LightboxSurface;
@@ -130,6 +131,7 @@ export type EscapeAction =
   | { kind: "cancel_stage" }
   | { kind: "close_sheet" }
   | { kind: "close_send" }
+  | { kind: "close_outline" }
   | { kind: "close_settings" }
   | { kind: "close_popover"; popover: PopoverSurface };
 
@@ -144,6 +146,7 @@ export const UPDATES_SHEET_SURFACE: OverlaySurface = {
   initialTab: "updates",
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
+export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 
 const BASE_FLAGS: SurfaceFlags = {
@@ -353,6 +356,7 @@ function closeLightbox(surface: OverlaySurface): OverlaySurface {
 function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
   if (
     surface.kind === "send" ||
+    surface.kind === "outline" ||
     surface.kind === "sheet" ||
     surface.kind === "settings"
   ) {
@@ -375,6 +379,7 @@ function attachReturnToMinimized(
   if (!minimized) return next;
   if (
     next.kind === "send" ||
+    next.kind === "outline" ||
     next.kind === "sheet" ||
     next.kind === "settings" ||
     next.kind === "popover"
@@ -452,6 +457,7 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
         ...selectionIds(surface.selection),
       };
     case "send":
+    case "outline":
       return {
         ...BASE_FLAGS,
         selectionDisabled: true,
@@ -487,6 +493,8 @@ export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
       return { kind: "close_sheet" };
     case "send":
       return { kind: "close_send" };
+    case "outline":
+      return { kind: "close_outline" };
     case "settings":
       return { kind: "close_settings" };
     case "stage":

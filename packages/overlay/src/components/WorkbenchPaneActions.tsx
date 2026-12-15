@@ -99,13 +99,7 @@ function showOpenButton(item: WorkbenchItem): boolean {
   return true;
 }
 
-function openButtonLabel(item: WorkbenchItem): string {
-  if (
-    item.kind === "note" ||
-    (item.kind === "thread" && item.canLocateOnPage)
-  ) {
-    return "Locate";
-  }
+function openButtonLabel(): string {
   return "Open";
 }
 
@@ -152,7 +146,7 @@ export function WorkbenchPaneActions(
           className="btn"
           onClick={() => props.onOpenItem(item)}
         >
-          <span>{openButtonLabel(item)}</span>
+          <span>{openButtonLabel()}</span>
           <ArrowUpRight size={13} aria-hidden="true" />
         </button>
       )}

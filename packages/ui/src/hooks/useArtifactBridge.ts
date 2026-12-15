@@ -13,8 +13,6 @@ import {
 } from "@ryansaxe/pair-protocol/page-theme";
 import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 
-export { detectDocumentTheme };
-
 export type FeedbackInputKind = "decision" | "checklist" | "text";
 
 export interface FeedbackInputMeta {

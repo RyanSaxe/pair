@@ -75,56 +75,39 @@ function upsertSingleGenericPage(options: {
   readonly collectionId: string;
   readonly providerId: string;
   readonly namespace?: string;
+  readonly round?: number;
   readonly lease: AgentLease | null;
   readonly prev?: CollectionPage;
   readonly page: PluginCollectionPageInput;
 }): CollectionPage {
-  const { hub, collectionId, providerId, namespace, lease, prev, page } =
+  const { hub, collectionId, providerId, namespace, round, lease, prev, page } =
     options;
-  const kind = page.kind === "tsx" ? "tsx" : "html";
+  const kind: "html" | "tsx" = page.kind === "tsx" ? "tsx" : "html";
   const content = page.content ?? "";
-  let artifact: Artifact | null = null;
-  if (prev && hub.store.getArtifact(prev.artifactId)) {
-    artifact = hub.store.addRevision(prev.artifactId, {
-      title: page.title,
-      kind,
-      content,
-      data: page.data,
-      summary: page.summary,
+  const revPayload = {
+    title: page.title,
+    kind,
+    content,
+    data: page.data,
+    summary: page.summary,
+    ...(round === undefined ? {} : { round }),
+  };
+  const candidateId = prev?.artifactId ?? `${collectionId}--${page.id}`;
+  const artifact =
+    hub.store.addRevision(candidateId, revPayload) ??
+    hub.store.createArtifact({
+      id: candidateId,
+      ...revPayload,
+      providerId,
+      namespace,
+      lease,
     });
-  }
-  if (!artifact) {
-    const candidateId = `${collectionId}--${page.id}`;
-    const existingCandidate = hub.store.getArtifact(candidateId);
-    if (existingCandidate) {
-      artifact = hub.store.addRevision(existingCandidate.id, {
-        title: page.title,
-        kind,
-        content,
-        data: page.data,
-        summary: page.summary,
-      });
-    }
-    if (!artifact) {
-      artifact = hub.store.createArtifact({
-        id: candidateId,
-        title: page.title,
-        kind,
-        content,
-        data: page.data,
-        summary: page.summary,
-        providerId,
-        namespace,
-        lease,
-      });
-    }
-  }
   hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
   return {
     id: page.id,
     title: page.title,
     artifactId: artifact.id,
-    href: `/a/${encodeURIComponent(artifact.id)}`,
+    href: `/s/${encodeURIComponent(collectionId)}/p/${encodeURIComponent(page.id)}`,
     status: page.status ?? "published",
     ...(page.progressNote ? { progressNote: page.progressNote } : {}),
   };
@@ -135,24 +118,41 @@ function createBackingPagesForGenericCollection(options: {
   readonly collectionId: string;
   readonly providerId: string;
   readonly namespace?: string;
+  readonly round?: number;
   readonly lease: AgentLease | null;
   readonly existingPages?: readonly CollectionPage[];
+  readonly replacePages?: boolean;
   readonly pages: readonly PluginCollectionPageInput[];
 }): CollectionPage[] {
-  const existingById = new Map(
-    (options.existingPages ?? []).map((page) => [page.id, page]),
-  );
-  return options.pages.map((page) =>
-    upsertSingleGenericPage({
+  const existingPages = options.existingPages ?? [];
+  const existingById = new Map(existingPages.map((page) => [page.id, page]));
+  const updatedById = new Map<string, CollectionPage>();
+  const orderedUpserts: CollectionPage[] = [];
+  const addedOrder: CollectionPage[] = [];
+  for (const page of options.pages) {
+    const next = upsertSingleGenericPage({
       hub: options.hub,
       collectionId: options.collectionId,
       providerId: options.providerId,
       namespace: options.namespace,
+      round: options.round,
       lease: options.lease,
       prev: existingById.get(page.id),
       page,
-    }),
-  );
+    });
+    updatedById.set(page.id, next);
+    orderedUpserts.push(next);
+    if (!existingById.has(page.id)) {
+      addedOrder.push(next);
+    }
+  }
+  if (options.replacePages === true || existingPages.length === 0) {
+    return orderedUpserts;
+  }
+  return [
+    ...existingPages.map((prev) => updatedById.get(prev.id) ?? prev),
+    ...addedOrder,
+  ];
 }
 
 function expandPluginExtras(
@@ -216,6 +216,7 @@ async function createCollectionViaPluginOrStore(options: {
     collectionId,
     providerId: input.providerId,
     namespace: input.namespace,
+    round: input.round,
     lease,
     pages: input.pages,
   });
@@ -244,6 +245,7 @@ export function buildCreateCollectionHandler(
     await validateTsxPages(hub, input.pages);
 
     const lease = leases.resolveForCreate(input.lease);
+    await leases.ensureRegistered();
     const { collection, pluginResult } = await createCollectionViaPluginOrStore(
       {
         hub,
@@ -321,14 +323,17 @@ function updateGenericCollectionInStore(options: {
   readonly input: z.output<typeof UpdateCollectionToolInputSchema>;
 }): Collection {
   const { hub, existing, input } = options;
+  const targetRound = input.round ?? existing.round;
   const nextPages = input.pages
     ? createBackingPagesForGenericCollection({
         hub,
         collectionId: existing.id,
         providerId: existing.providerId,
         namespace: existing.namespace,
+        round: targetRound,
         lease: existing.lease,
         existingPages: existing.pages,
+        replacePages: input.replacePages,
         pages: input.pages,
       })
     : undefined;
@@ -472,12 +477,12 @@ function upsertGenericCollectionPage(
   options: UpsertCollectionArtifactOptions,
 ): { readonly href: string } {
   const { hub, collection, pageId, artifact } = options;
-  const artHref = `/a/${encodeURIComponent(artifact.id)}`;
+  const pageHref = `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(pageId)}`;
   const entry: CollectionPage = {
     id: pageId,
     title: options.title,
     artifactId: artifact.id,
-    href: artHref,
+    href: pageHref,
     status: options.status ?? "published",
   };
   const existingIdx = collection.pages.findIndex((p) => p.id === pageId);
@@ -498,7 +503,7 @@ function upsertGenericCollectionPage(
       collection: updated,
     });
   }
-  return { href: artHref };
+  return { href: pageHref };
 }
 
 export async function syncArtifactToCollection(

@@ -8,6 +8,7 @@ import { lazy } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
+  OverlayOutlineConfig,
   SendIntentOption,
   SettingsSectionConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -40,6 +41,7 @@ import {
 } from "../state/surface.ts";
 import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
+import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
 import { SettingsModal } from "./SettingsModal.tsx";
@@ -84,6 +86,7 @@ export interface SurfaceRenderContext {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  outline?: OverlayOutlineConfig;
   env: StageEnv;
   sync: OverlaySyncState;
   ui: SubmitUiState;
@@ -103,6 +106,7 @@ export interface SurfaceRenderContext {
   onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
   onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
+  onStartCompare: (baseHref: string, baseLabel: string) => void;
 }
 
 function openLightboxSurface(
@@ -556,6 +560,21 @@ function renderLightbox(
   );
 }
 
+function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
+  if (!ctx.outline) return null;
+  return (
+    <OutlinePopover
+      outline={ctx.outline}
+      dockPlace={ctx.dockLayout.place}
+      dockFolded={ctx.dockLayout.folded}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+      onStartCompare={ctx.onStartCompare}
+    />
+  );
+}
+
 function renderSettings(ctx: SurfaceRenderContext): ReactElement {
   return (
     <SettingsModal
@@ -621,6 +640,8 @@ export function renderOverlaySurface(
       return renderPopover(surface, ctx);
     case "send":
       return renderSendPopover(ctx);
+    case "outline":
+      return renderOutlinePopover(ctx);
     case "sheet":
       return renderSheet(surface, ctx);
     case "settings":

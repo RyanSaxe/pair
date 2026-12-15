@@ -1,5 +1,6 @@
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
 import {
+  SHELL_CLIENT_KEYS_SCRIPT,
   SHELL_CLIENT_LIVE_SCRIPT,
   SHELL_CLIENT_WORK_SCRIPT,
 } from "./shell-client-work.ts";
@@ -168,19 +169,6 @@ export function buildShellClientScript(
     );
   }
 
-  function syncDockSidebarActive(active) {
-    const api = window.__PAIR_OVERLAY_API__;
-    if (api && typeof api.setDockActionActive === "function") {
-      api.setDockActionActive("pair-sidebar", active);
-      return;
-    }
-    window.dispatchEvent(
-      new CustomEvent("pair-overlay:set-dock-action", {
-        detail: { id: "pair-sidebar", active },
-      }),
-    );
-  }
-
   function readStoredSidebarClosed() {
     try {
       return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === "closed";
@@ -238,7 +226,6 @@ export function buildShellClientScript(
     }
     app.classList.toggle("collapsed", collapsed);
     closeAllPops();
-    syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
     syncCollapsedRailProgress(collapsed);
   }
@@ -248,7 +235,6 @@ export function buildShellClientScript(
 
   document.addEventListener("DOMContentLoaded", () => {
     const collapsed = isRailCollapsed();
-    syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
     syncCollapsedRailProgress(collapsed);
   });
@@ -271,7 +257,6 @@ export function buildShellClientScript(
     }
     const collapsed = isRailCollapsed();
     app.classList.toggle("collapsed", collapsed);
-    syncDockSidebarActive(!collapsed);
     syncDockHiddenForRail(collapsed);
     syncCollapsedRailProgress(collapsed);
   });
@@ -523,6 +508,7 @@ export function buildShellClientScript(
     if (roundNumEl) roundNumEl.textContent = "Round " + data.round;
     if (roundMetaEl && typeof data.roundLabel === "string") {
       roundMetaEl.textContent = data.roundLabel;
+      roundMetaEl.hidden = data.roundLabel.trim().length === 0;
     }
     if (roundBtn) roundBtn.classList.toggle("is-snapshot", isSnapshot);
     if (snapshotBadgeEl) snapshotBadgeEl.hidden = !isSnapshot;
@@ -538,9 +524,15 @@ export function buildShellClientScript(
       navEl.innerHTML = data.navHtml;
     }
     for (const item of navEl.querySelectorAll(".pair-nav-item")) {
-      const itemPath = new URL(item.getAttribute("href") || "", window.location.origin).pathname;
-      if (itemPath === data.route) item.setAttribute("aria-current", "page");
+      const itemPath = new URL(
+        item.getAttribute("href") || "",
+        window.location.origin,
+      ).pathname;
+      const isCurrent = itemPath === data.route;
+      if (isCurrent) item.setAttribute("aria-current", "page");
       else item.removeAttribute("aria-current");
+      const row = item.closest(".pair-nav-row");
+      if (row) row.classList.toggle("is-current", isCurrent);
     }
     syncNavNewBadges();
   }
@@ -655,7 +647,8 @@ export function buildShellClientScript(
     if (
       opts.pushState &&
       (window.location.pathname !== data.route ||
-        window.location.hash !== destHash)
+        window.location.hash !== destHash ||
+        window.location.search !== "")
     ) {
       displayedEntry = (window.history.state?.pairEntry ?? 0) + 1;
       window.history.pushState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
@@ -818,12 +811,74 @@ export function buildShellClientScript(
     handleProposalChange(evt.target);
   });
 
+  function toggleNavVersionList(verBtn) {
+    if (!navEl) return;
+    const controlsId = verBtn.getAttribute("aria-controls") || "";
+    const group = verBtn.closest(".pair-nav-group");
+    const list =
+      (controlsId ? document.getElementById(controlsId) : null) ||
+      (group ? group.querySelector(".pair-nav-vers") : null);
+    if (!list) return;
+    const nextExpanded = verBtn.getAttribute("aria-expanded") !== "true";
+    for (const btn of navEl.querySelectorAll(".pair-nav-ver")) {
+      btn.setAttribute("aria-expanded", "false");
+    }
+    for (const ol of navEl.querySelectorAll(".pair-nav-vers")) {
+      ol.hidden = true;
+    }
+    if (nextExpanded) {
+      verBtn.setAttribute("aria-expanded", "true");
+      list.hidden = false;
+    }
+  }
+
+  function handleNavCompareClick(cmpBtn) {
+    const targetHref = cmpBtn.getAttribute("data-compare-target") || "";
+    const baseHref = cmpBtn.getAttribute("data-compare-href") || "";
+    const baseLabel = cmpBtn.getAttribute("data-compare-label") || "";
+    if (!targetHref || !baseHref) return;
+    const targetUrl = new URL(targetHref, window.location.origin);
+    closeAllPops();
+    if (
+      targetUrl.origin === window.location.origin &&
+      targetUrl.pathname === window.location.pathname
+    ) {
+      if (isMobileViewport() && !isRailCollapsed()) {
+        setRailCollapsed(true, false);
+      }
+      window.dispatchEvent(
+        new CustomEvent("pair:compare", {
+          detail: { baseHref, baseLabel },
+        }),
+      );
+      return;
+    }
+    targetUrl.searchParams.set("compare_href", baseHref);
+    if (baseLabel) targetUrl.searchParams.set("compare_label", baseLabel);
+    window.location.assign(targetUrl.pathname + targetUrl.search);
+  }
+
   document.addEventListener("click", (evt) => {
     const target = evt.target instanceof Element ? evt.target : null;
     if (!target) return;
 
+    const verBtn = target.closest(".pair-nav-ver");
+    if (verBtn instanceof HTMLButtonElement) {
+      evt.preventDefault();
+      closeAllPops();
+      toggleNavVersionList(verBtn);
+      return;
+    }
+
+    const cmpBtn = target.closest(".pair-nav-cmp");
+    if (cmpBtn instanceof HTMLButtonElement) {
+      evt.preventDefault();
+      handleNavCompareClick(cmpBtn);
+      return;
+    }
+
     const navLink = target.closest(
-      ".pair-nav-item, #pairRoundPop a, a.pair-prog-link, a.pg-arrow",
+      ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, a.pair-prog-link, a.pg-arrow",
     );
     if (
       navLink instanceof HTMLAnchorElement &&
@@ -885,72 +940,7 @@ export function buildShellClientScript(
     }
   });
 
-  function isEditableElement(el) {
-    if (!(el instanceof Element)) return false;
-    const tag = el.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (el instanceof HTMLElement && el.isContentEditable) return true;
-    return Boolean(
-      el.closest(
-        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-      ),
-    );
-  }
-
-  function hasOpenDialog() {
-    const selector =
-      'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
-    if (document.querySelector(selector)) return true;
-    const overlayHost = document.getElementById("__pair_overlay_host__");
-    if (overlayHost && overlayHost.shadowRoot) {
-      if (overlayHost.shadowRoot.querySelector(selector)) return true;
-    }
-    return false;
-  }
-
-  function shouldIgnorePageNavKey(evt) {
-    if (evt.defaultPrevented || evt.isComposing) return true;
-    if (evt.metaKey || evt.ctrlKey || evt.altKey) return true;
-    if (openPop !== null || hasOpenProposalMenu()) return true;
-    const path = typeof evt.composedPath === "function" ? evt.composedPath() : [];
-    for (const node of path) {
-      if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
-        return true;
-      }
-      if (node instanceof Element && node.shadowRoot) return true;
-      if (isEditableElement(node)) return true;
-    }
-    const active = document.activeElement;
-    if (active instanceof Element) {
-      if (active.shadowRoot) return true;
-      if (isEditableElement(active)) return true;
-    }
-    return hasOpenDialog();
-  }
-
-  function navigatePageStrip(direction, evt) {
-    const link = document.querySelector(
-      '.pair-doc a.pg-arrow[data-pg-nav="' + direction + '"]',
-    );
-    if (!(link instanceof HTMLAnchorElement)) return;
-    const dest = new URL(link.href, window.location.origin);
-    if (dest.origin !== window.location.origin) return;
-    const parsed = parseSameSessionRoute(dest.pathname);
-    if (!parsed) return;
-    evt.preventDefault();
-    closeAllPops();
-    void navigateInPlace(dest.pathname, parsed);
-  }
-
-  document.addEventListener("keydown", (evt) => {
-    if (evt.key === "Escape") {
-      closeAllPops();
-      return;
-    }
-    if (evt.key !== "[" && evt.key !== "]") return;
-    if (shouldIgnorePageNavKey(evt)) return;
-    navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
-  });
+  ${SHELL_CLIENT_KEYS_SCRIPT}
 
   ${SHELL_CLIENT_LIVE_SCRIPT}
 })();
