@@ -59,7 +59,52 @@ Each workspace package lives under `packages/` with its unit tests in
   `packages/pair/skills/pair/`, and `packages/mcp/references/components.md`
   gives only actionable instructions and accurate API facts for the agent. Omit
   frame display details and reviewer motives. Name MCP resources by URI (for
-  example, `pair://references/components.md`), not by relative Markdown link.
+  example, `pair://references/components.md`) or by tool name
+  (`get_component_reference`), not by relative Markdown link.
+
+## UI and UX invariants
+
+Every change to `packages/overlay`, `packages/ui`, or `packages/pair` keeps
+these interaction rules:
+
+- **Zero layout shift from popovers and pickers:** Opening a menu, popover,
+  emoji picker, or dropdown floats it over the layout (with fixed or anchored
+  positioning clamped inside the viewport). Never insert a picker or panel
+  in-flow where it pushes surrounding text, buttons, or triggers out of place.
+- **Stable dock muscle memory:** Keep every dock button in a fixed slot with a
+  steady icon. Never add, remove, or morph dock buttons when toggling a sidebar,
+  switching pages, or viewing an older revision. Host plugins that render their
+  own navigation suppress the overlay's built-in navigation control through a
+  generic `OverlayConfig` flag (`hostOwnsNavigation: true`) and supply one fixed
+  `dockActions` button instead.
+- **No junk-drawer overflow menus:** Put primary actions directly in the header
+  or bar where they belong (such as `Pin`, `Locate`, `Resolve`, and `Delete`
+  with Undo). Do not hide unrelated or artifact-level actions behind a `···`
+  menu on a message or item pane.
+- **Keep reactions and thread state separate:** Reacting to a message with an
+  emoji stays quiet (no agent wake), leaves the thread open and the reply box
+  editable, and passes through in the review payload on Send. Resolving a thread
+  is an explicit, separate action for clearing pins and Inbox clutter.
+- **Full-width reading panes and resizable surfaces:** Do not cap reading panes,
+  thread messages, or code diffs with narrow left-aligned `max-width` wrappers
+  that leave dead space on the right. Keep desktop overlay panels edge- and
+  corner-resizable with saved per-surface sizes and double-click reset, disabled
+  on coarse pointers and viewports at or below `640px`.
+- **Spotlight keyboard flow and sticky list order:** In Search and Inbox, keep
+  the search input as focus home base when clicking tabs or filters, navigate
+  rows with `ArrowDown`/`ArrowUp` and `Ctrl+J`/`Ctrl+K`, move into the reading
+  pane with `Tab`/`Ctrl+L`, step back with `Escape`/`Shift+Tab`/`Ctrl+H`, and
+  never teleport a row out from under the cursor when it transitions from unread
+  to read.
+- **Page-goes-first and touch ergonomics:** Let host page clicks run first and
+  ignore no-op DOM mutations (`attributeOldValue: true`) when detecting whether
+  the page reacted. Keep every touch input at or above `16px` (`prek`
+  `no-ios-input-zoom`) and verify every UI change visually in Chrome for Testing
+  and `390px` Playwright WebKit before calling it done.
+- **Anti-slop page craft:** Never stack decorative `<Badge>` pill strips above
+  page headings, never present UI or UX choices as walls of prose or fake stubs
+  (show real screenshots or clickable prototypes instead), and never leak raw
+  internal strings such as `iterate` into user-facing chrome.
 
 ## Checks
 
