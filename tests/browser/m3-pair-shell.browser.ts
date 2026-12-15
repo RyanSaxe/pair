@@ -345,7 +345,8 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
         document.body.textContent?.includes("No alignments recorded yet.") ??
         false,
       hasOfflinePill:
-        pillText.includes("No live agent") && pillText.includes("Copy handoff"),
+        pillText.includes("No live agent") &&
+        pillText.includes("Copy for agent"),
     };
   });
   assert.equal(offlineCheck.emptyText, true);

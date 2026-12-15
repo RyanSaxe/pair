@@ -216,12 +216,35 @@ export interface TableProps extends TableHTMLAttributes<HTMLTableElement> {
 
 export function Table(props: TableProps): ReactElement {
   const { caption, wrapperClassName, className, children, ...rest } = props;
+  const captionId = useId();
+  if (!caption) {
+    return (
+      <div className={cx("pk-table-wrap", wrapperClassName)}>
+        <table {...rest} className={cx("pk-table", className)}>
+          {children}
+        </table>
+      </div>
+    );
+  }
+  const existingDescribedBy = rest["aria-describedby"];
+  const describedBy = existingDescribedBy
+    ? `${existingDescribedBy} ${captionId}`
+    : captionId;
   return (
-    <div className={cx("pk-table-wrap", wrapperClassName)}>
-      <table {...rest} className={cx("pk-table", className)}>
-        {caption && <caption>{caption}</caption>}
-        {children}
-      </table>
+    <div className="pk-table-block">
+      <div id={captionId} className="pk-dt-caption">
+        {caption}
+      </div>
+      <div className={cx("pk-table-wrap", wrapperClassName)}>
+        <table
+          {...rest}
+          className={cx("pk-table", className)}
+          aria-label={rest["aria-label"] ?? caption}
+          aria-describedby={describedBy}
+        >
+          {children}
+        </table>
+      </div>
     </div>
   );
 }
@@ -348,6 +371,7 @@ export function DataTable<Row extends object>(
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<SortState | null>(null);
+  const captionId = useId();
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -374,6 +398,11 @@ export function DataTable<Row extends object>(
 
   return (
     <div className={cx("pk-datatable", className)} style={style}>
+      {caption && (
+        <div id={captionId} className="pk-dt-caption">
+          {caption}
+        </div>
+      )}
       {searchable && (
         <div className="pk-table-toolbar">
           <input
@@ -389,7 +418,10 @@ export function DataTable<Row extends object>(
           </span>
         </div>
       )}
-      <Table caption={caption}>
+      <Table
+        aria-label={caption}
+        aria-describedby={caption ? captionId : undefined}
+      >
         <thead>
           <tr>
             {columns.map((col) => {

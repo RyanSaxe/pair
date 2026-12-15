@@ -42,7 +42,8 @@ const REPLY_BASE_STYLE = `
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
     font-size: 13px;
     line-height: 1.5;
-    overflow-x: hidden;
+    overflow: hidden;
+    touch-action: pan-y;
     -webkit-font-smoothing: antialiased;
   }
   #__pair_reply_root__ {
@@ -51,6 +52,7 @@ const REPLY_BASE_STYLE = `
     gap: 8px;
     min-width: 0;
     width: 100%;
+    touch-action: pan-y;
   }
   #__pair_reply_root__ .pk-page {
     max-width: none;
@@ -71,20 +73,44 @@ const REPLY_BASE_STYLE = `
     border: 1px solid var(--border);
     font: 12px/1.45 ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
   }
   #__pair_reply_root__ pre code {
     padding: 0;
     background: none;
   }
+  #__pair_reply_root__ .pair-reply-table-wrap,
+  #__pair_reply_root__ .pk-table-wrap {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
   #__pair_reply_root__ table {
+    display: block;
     width: max-content;
     min-width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x pan-y;
     border-collapse: collapse;
     font-size: 12px;
     line-height: 1.4;
     border: 1px solid var(--border);
     border-radius: 10px;
-    overflow: hidden;
+  }
+  #__pair_reply_root__ .pair-reply-table-wrap > table,
+  #__pair_reply_root__ .pk-table-wrap > table {
+    display: table;
+    max-width: none;
+    overflow-x: visible;
+    border: 0;
+    border-radius: 0;
   }
   #__pair_reply_root__ th, #__pair_reply_root__ td {
     padding: 7px 10px;
@@ -128,13 +154,32 @@ const REPLY_BASE_STYLE = `
   }
 `;
 
-function buildResizeAndThemeScript(frameId: string): string {
+function buildResizeAndThemeScript(
+  frameId: string,
+  wrapTables = false,
+): string {
   const safeFrameId = safeJsonForScript(frameId);
+  const wrapHelper = wrapTables
+    ? `
+    function wrapLooseTables() {
+      if (!root) return;
+      const tables = root.querySelectorAll("table");
+      for (const tbl of tables) {
+        if (tbl.closest(".pair-reply-table-wrap, .pk-table-wrap")) continue;
+        if (tbl.parentElement && tbl.parentElement.closest("table")) continue;
+        const wrap = document.createElement("div");
+        wrap.className = "pair-reply-table-wrap";
+        tbl.parentNode.insertBefore(wrap, tbl);
+        wrap.appendChild(tbl);
+      }
+    }
+    wrapLooseTables();`
+    : "";
   return `<script>
   (function () {
     const frameId = ${safeFrameId};
     const root = document.getElementById("__pair_reply_root__") || document.body;
-    let lastHeight = 0;
+    let lastHeight = 0;${wrapHelper}
 
     function reportHeight(force) {
       if (!root) return;
@@ -194,7 +239,7 @@ export function buildHtmlReplyShellHtml(options: {
   userKitCss?: string;
 }): string {
   const trimmed = options.html.trim();
-  const resizeScript = buildResizeAndThemeScript(options.frameId);
+  const resizeScript = buildResizeAndThemeScript(options.frameId, true);
   if (/^<!doctype\s|^<html[\s>]/i.test(trimmed)) {
     const withTheme = trimmed.replace(/<html(\s[^>]*)?>/i, (tag) =>
       tag.includes("data-theme=")

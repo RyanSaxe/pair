@@ -811,7 +811,7 @@ export function Dock(props: DockProps): ReactElement {
         data-busy-tone={resolveBusyTone(props.statusPill)}
         data-popup-overlap={hostFx.overlapAttr}
         role="toolbar"
-        aria-label="Artifact feedback dock"
+        aria-label="Review toolbar"
         onPointerDown={drag.onPointerDown}
         onClickCapture={drag.onClickCapture}
       >

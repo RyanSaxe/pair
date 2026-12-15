@@ -166,8 +166,8 @@ function MessageDeliveryFooter(props: {
   }
   const label =
     receipt.state === "wake_unavailable"
-      ? "Saved locally · Wake unavailable"
-      : "Saved locally · Wake failed";
+      ? "Saved · Agent not connected"
+      : "Saved · Couldn't reach agent";
 
   return (
     <div className="msg-delivery-warn">
@@ -213,13 +213,22 @@ function isWakeDeliveryFailed(msg: ThreadMessage | undefined): boolean {
   return state === "wake_failed" || state === "wake_unavailable";
 }
 
+const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
+  "Sent to agent",
+  "Woke agent",
+  "Waiting for agent…",
+]);
+
 function resolveVisibleStatusText(
   messages: readonly ThreadMessage[],
   statusText?: string,
 ): string | undefined {
   if (!statusText) return undefined;
   const lastMsg = messages.at(-1);
-  if (lastMsg?.author === "agent" && statusText === "Woke agent") {
+  if (
+    lastMsg?.author === "agent" &&
+    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
+  ) {
     return undefined;
   }
   if (isWakeDeliveryFailed(lastMsg) && statusText === "Waiting for agent…") {
@@ -492,13 +501,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       {props.messages.map((msg, idx) => {
         const isLast = idx === lastIndex;
         if (isPureAckMessage(msg)) {
-          return (
-            <Acknowledgment
-              key={msg.id}
-              message={msg}
-              onReaction={props.onReaction}
-            />
-          );
+          return <Acknowledgment key={msg.id} message={msg} />;
         }
         const isLastReviewer = isLast && msg.author === "reviewer";
         const acknowledged =

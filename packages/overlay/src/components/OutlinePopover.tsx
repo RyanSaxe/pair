@@ -19,9 +19,11 @@ import {
   type DockPlace,
 } from "../hooks/useDockPosition.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { buildCompareQueryHref, isSameOriginHref } from "../inlineCompare.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface OutlinePopoverProps {
   readonly outline: OverlayOutlineConfig;
@@ -248,16 +250,24 @@ function initialExpandedPageId(outline: OverlayOutlineConfig): string | null {
 
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const { outline, dockPlace, dockFolded, onClose, onStartCompare } = props;
-  useViewportTick(true, { trackPageScroll: false });
+  useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [expandedPageId, setExpandedPageId] = useState<string | null>(() =>
     initialExpandedPageId(outline),
   );
+  const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
+  const safe = readSafeInsets();
+  const sheetResize = useSheetResize({
+    key: "outline",
+    edge: "top",
+    bottomPad: 8 + safe.bottom,
+    onCollapse: onClose,
+  });
   useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
     focusContainer: !isCoarsePointer(),
     restoreSelector: '[data-act="outline"]',
-    lockScroll: false,
+    lockScroll: isPhone,
   });
 
   const handleCompare = (
@@ -278,10 +288,12 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
     }
   };
 
-  const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
-  const dialogStyle = isPhone
+  const baseStyle = isPhone
     ? undefined
     : desktopOutlinePosition(dockPlace, dockFolded);
+  const dialogStyle = sheetResize.style
+    ? { ...baseStyle, ...sheetResize.style }
+    : baseStyle;
   const soloPage = outline.pages[0];
 
   return (
@@ -291,10 +303,12 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         ref={dialogRef}
         open
         className="outline-popover"
+        data-resizing={sheetResize.dragging ? "true" : undefined}
         aria-label="Pages and history"
         style={dialogStyle}
         tabIndex={-1}
       >
+        <SheetGrabber control={sheetResize.grabber} />
         <div className="outline-hd">{outline.title}</div>
         {outline.kind === "artifact" && soloPage ? (
           <RevisionTimeline

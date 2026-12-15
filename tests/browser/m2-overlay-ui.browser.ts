@@ -315,7 +315,7 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
         ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
   );
   assert.match(scrolledText, /Check anchor visibility/);
-  assert.doesNotMatch(scrolledText, /Target currently hidden on page/);
+  assert.doesNotMatch(scrolledText, /Referenced item is currently hidden/);
 
   await page.evaluate(() => {
     const el = document.getElementById("demo-anchored-block");
@@ -329,6 +329,6 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
         .getElementById("__pair_overlay_host__")
         ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
   );
-  assert.match(hiddenText, /Target currently hidden on page/);
+  assert.match(hiddenText, /Referenced item is currently hidden/);
   assert.deepEqual(errors, []);
 });

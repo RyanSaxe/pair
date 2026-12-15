@@ -4,7 +4,7 @@
  * `html` with CSS, SVG, or interactive widgets).
  */
 import type { ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useReplyFrame } from "../hooks/useReplyFrame.ts";
 import { resolveReplyBase } from "../transport.ts";
 
@@ -14,6 +14,7 @@ export interface ReplyFrameProps {
   messageId: string;
   kind: "html" | "tsx";
   theme: "light" | "dark";
+  onHeightChange?: (height: number) => void;
 }
 
 function buildReplyUrl(props: ReplyFrameProps, frameId: string): string {
@@ -29,11 +30,20 @@ function buildReplyUrl(props: ReplyFrameProps, frameId: string): string {
 
 export function ReplyFrame(props: ReplyFrameProps): ReactElement {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const onHeightChangeRef = useRef(props.onHeightChange);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
   const { height, measured } = useReplyFrame(iframeRef, frameId, props.theme);
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyUrl({ ...props, theme: initialTheme }, frameId);
   const sandbox = "allow-scripts allow-popups";
+
+  useEffect(() => {
+    onHeightChangeRef.current = props.onHeightChange;
+  }, [props.onHeightChange]);
+
+  useEffect(() => {
+    if (measured) onHeightChangeRef.current?.(height);
+  }, [height, measured]);
 
   return (
     <iframe
@@ -43,10 +53,11 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
       data-measured={measured ? "true" : "false"}
       src={src}
       sandbox={sandbox}
+      scrolling="no"
       title={
         props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply"
       }
-      style={{ height: `${height}px` }}
+      style={{ height: `${height}px`, touchAction: "pan-y" }}
       onLoad={() => {
         const win = iframeRef.current?.contentWindow;
         if (!win) return;

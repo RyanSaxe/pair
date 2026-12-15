@@ -805,6 +805,8 @@ button.pair-pop-row:hover {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
 }
 .pair-doc {
   width: 100%;
@@ -876,6 +878,11 @@ button.pair-pop-row:hover {
 :where(.pair-doc img, .pair-doc video) {
   max-width: 100%;
   height: auto;
+}
+:where(.pair-doc pre) {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Quiet inline Previous and Next page strip (Option C) */

@@ -293,7 +293,7 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
     await (await fetch(`${env.url}/__pair/api/live-owned/feedback`)).json(),
   );
   assert.equal(liveState.status?.state, "running");
-  assert.equal(liveState.status?.text, "Woke agent");
+  assert.equal(liveState.status?.text, "Sent to agent");
   assert.equal(liveState.runs?.main?.state, "running");
 
   const threadRes = await fetch(`${env.url}/__pair/api/live-owned/threads`, {

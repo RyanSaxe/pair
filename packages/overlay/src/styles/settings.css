@@ -121,6 +121,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   padding: 16px 20px 20px;
   display: flex;
   flex-direction: column;

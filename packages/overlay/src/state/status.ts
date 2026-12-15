@@ -381,8 +381,8 @@ function formatDeliveryFailurePill(target: PendingTarget): StatusPillModel {
   const receipt = target.receipt;
   const text =
     receipt?.state === "wake_unavailable"
-      ? "Saved locally · Wake unavailable"
-      : "Saved locally · Wake failed";
+      ? "Saved · Agent not connected"
+      : "Saved · Couldn't reach agent";
   return {
     tone: "warn",
     text,
@@ -515,7 +515,14 @@ function resolveRevisionReadyNumber(input: StatusPillInput): number | null {
   ) {
     return input.revision;
   }
-  return input.banner?.kind === "revision_ready" ? input.banner.revision : null;
+  if (input.banner?.kind !== "revision_ready") return null;
+  if (
+    input.loadedRevision !== undefined &&
+    input.banner.revision <= input.loadedRevision
+  ) {
+    return null;
+  }
+  return input.banner.revision;
 }
 
 function selectRevisionReadyState(
@@ -672,7 +679,7 @@ function selectOfflineState(input: StatusPillInput): StatusPillModel | null {
     text,
     shortText: "No live agent",
     copyText: input.handoffText || undefined,
-    copyLabel: "Copy handoff",
+    copyLabel: "Copy for agent",
     copyFallback: true,
     drawerEnabled: true,
     drawerOfflineHandoff: true,

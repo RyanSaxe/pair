@@ -201,6 +201,10 @@ function syncProgressForPublishedPages(
   );
 }
 
+function formatCount(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function buildNotificationRecord(options: {
   readonly title: string;
   readonly summary: string;
@@ -437,7 +441,7 @@ export class PairSessionStore {
     };
     const notif = buildNotificationRecord({
       title: `${session.title}: Agreed updated`,
-      summary: `${agreed.items.length} alignment item(s) recorded.`,
+      summary: `${formatCount(agreed.items.length, "alignment item", "alignment items")} recorded.`,
       category: "round",
       href: `/s/${session.id}/agreed`,
       fallbackHref: `/s/${session.id}/agreed`,
@@ -511,7 +515,7 @@ export class PairSessionStore {
       : `/s/${session.id}/agreed`;
     const notif = buildNotificationRecord({
       title: `${session.title}: Round ${nextNum}`,
-      summary: `${pages.length} page(s) published in ${nextPhase} phase.`,
+      summary: `${formatCount(pages.length, "page", "pages")} published.`,
       category: "round",
       href: firstHref,
       fallbackHref: `/s/${session.id}/agreed`,

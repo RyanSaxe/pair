@@ -169,6 +169,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [suppressStatusPill, setSuppressStatusPill] = useState(
     () => props.config.suppressStatusPill === true,
   );
+  const [loadedRevision, setLoadedRevision] = useState(
+    () => props.config.revision,
+  );
   useEffect(() => {
     const onRouteChange = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
@@ -184,6 +187,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       const nextSuppress: unknown = Reflect.get(detail, "suppressStatusPill");
       if (typeof nextSuppress === "boolean") {
         setSuppressStatusPill(nextSuppress);
+      }
+      const nextRound: unknown = Reflect.get(detail, "round");
+      if (typeof nextRound === "number" && Number.isFinite(nextRound)) {
+        setLoadedRevision(nextRound);
       }
     };
     window.addEventListener("pair-overlay:route-changed", onRouteChange);
@@ -219,6 +226,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     openThreadId: flags.openThreadId,
     sheetOpen: surface.kind === "sheet",
     readOnlyNotes,
+    loadedRevision,
     hostStatus: dockActions.hostStatus,
     onAnnotate,
   });

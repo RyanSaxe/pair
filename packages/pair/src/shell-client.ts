@@ -1,5 +1,6 @@
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
 import {
+  SHELL_CLIENT_CHROME_SCRIPT,
   SHELL_CLIENT_KEYS_SCRIPT,
   SHELL_CLIENT_LIVE_SCRIPT,
   SHELL_CLIENT_WORK_SCRIPT,
@@ -156,15 +157,21 @@ export function buildShellClientScript(
   }
 
   function syncDockHiddenForRail(collapsed) {
-    const hidden = isMobileViewport() && !collapsed;
+    const isOpen = isMobileViewport() && !collapsed;
+    document.documentElement.toggleAttribute("data-pair-sidebar-open", isOpen);
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:sidebar-toggled", {
+        detail: { open: isOpen },
+      }),
+    );
     const api = window.__PAIR_OVERLAY_API__;
     if (api && typeof api.setDockHidden === "function") {
-      api.setDockHidden(hidden);
+      api.setDockHidden(isOpen);
       return;
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:set-dock-hidden", {
-        detail: { hidden },
+        detail: { hidden: isOpen },
       }),
     );
   }
@@ -475,6 +482,8 @@ export function buildShellClientScript(
 
   ${SHELL_CLIENT_WORK_SCRIPT}
 
+  ${SHELL_CLIENT_CHROME_SCRIPT}
+
   function syncReadonlyState(isSnapshot) {
     const mainEl = document.querySelector(".pair-main");
     if (isSnapshot) {
@@ -516,6 +525,7 @@ export function buildShellClientScript(
     if (roundPop && typeof data.roundPopHtml === "string") {
       roundPop.innerHTML = data.roundPopHtml;
     }
+    syncPastRoundBanner(isSnapshot, data.round, data.latestRound);
   }
 
   function syncNavChrome(data) {
@@ -547,6 +557,12 @@ export function buildShellClientScript(
     markPageSeen(initialRoute.page, BOOT.latestRound);
   }
   syncNavNewBadges();
+  ensureMobileRailCloseButton();
+  syncPastRoundBanner(
+    BOOT.round !== BOOT.latestRound,
+    BOOT.round,
+    BOOT.latestRound,
+  );
 
   function syncTailwindCss(css) {
     let el = document.getElementById("__pair_tw__");
@@ -908,7 +924,24 @@ export function buildShellClientScript(
       return;
     }
 
-    if (target.closest(".pair-scrim") && app) {
+    const backLatestBtn = target.closest("[data-pair-back-latest]");
+    if (backLatestBtn instanceof HTMLButtonElement) {
+      evt.preventDefault();
+      closeAllPops();
+      const latestHref = resolveLatestRoundHref();
+      const parsedLatest = parseSameSessionRoute(latestHref);
+      if (parsedLatest) {
+        void navigateInPlace(latestHref, parsedLatest);
+      } else {
+        window.location.assign(latestHref);
+      }
+      return;
+    }
+
+    if (
+      (target.closest(".pair-scrim") || target.closest(".pair-rail-close")) &&
+      app
+    ) {
       setRailCollapsed(true, false);
       return;
     }

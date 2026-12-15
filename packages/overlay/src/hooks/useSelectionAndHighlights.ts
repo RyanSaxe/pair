@@ -7,6 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
+import { findScrollContainer } from "../actions.ts";
 import {
   captureTextAnchor,
   clipRectToAncestors,
@@ -120,23 +121,54 @@ function readCurrentSelection(
   };
 }
 
-function didTouchScroll(
-  start: { pointerType: string; scrollY: number } | null,
-): boolean {
-  return (
-    start?.pointerType === "touch" &&
-    Math.abs(window.scrollY - start.scrollY) >= 4
-  );
+interface PointerDownState {
+  x: number;
+  y: number;
+  scrollY: number;
+  scrollContainer: HTMLElement | null;
+  containerScrollTop: number;
+  scrolled: boolean;
+  pointerType: string;
+  wasDismissEnabled: boolean;
+}
+
+function didPointerScroll(start: PointerDownState | null): boolean {
+  if (!start) return false;
+  if (start.scrolled) return true;
+  if (Math.abs(window.scrollY - start.scrollY) >= 4) return true;
+  if (
+    start.scrollContainer &&
+    Math.abs(start.scrollContainer.scrollTop - start.containerScrollTop) >= 4
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function createPointerDownState(
+  event: PointerEvent,
+  wasDismissEnabled: boolean,
+): PointerDownState {
+  const targetEl = event.target instanceof Element ? event.target : null;
+  const scrollContainer = findScrollContainer(targetEl);
+  return {
+    x: event.clientX,
+    y: event.clientY,
+    scrollY: window.scrollY,
+    scrollContainer,
+    containerScrollTop: scrollContainer?.scrollTop ?? 0,
+    scrolled: false,
+    pointerType: event.pointerType,
+    wasDismissEnabled,
+  };
+}
+
+function didTouchScroll(start: PointerDownState | null): boolean {
+  return start?.pointerType === "touch" && didPointerScroll(start);
 }
 
 function isStationaryOutsideDismiss(
-  start: {
-    x: number;
-    y: number;
-    scrollY: number;
-    pointerType: string;
-    wasDismissEnabled: boolean;
-  } | null,
+  start: PointerDownState | null,
   cx: number,
   cy: number,
 ): boolean {
@@ -148,10 +180,7 @@ function isStationaryOutsideDismiss(
   ) {
     return false;
   }
-  return (
-    Math.hypot(cx - start.x, cy - start.y) < 8 &&
-    Math.abs(window.scrollY - start.scrollY) < 4
-  );
+  return Math.hypot(cx - start.x, cy - start.y) < 8 && !didPointerScroll(start);
 }
 
 export function useSelectionAndHighlights(options: {
@@ -193,13 +222,7 @@ export function useSelectionAndHighlights(options: {
   const timerRef = useRef<number | null>(null);
   const selTimerRef = useRef<number | null>(null);
   const hostPointerDownAtRef = useRef(0);
-  const downRef = useRef<{
-    x: number;
-    y: number;
-    scrollY: number;
-    pointerType: string;
-    wasDismissEnabled: boolean;
-  } | null>(null);
+  const downRef = useRef<PointerDownState | null>(null);
   const stateRef = useRef({
     disabled,
     captureEnabled,
@@ -356,20 +379,19 @@ export function useSelectionAndHighlights(options: {
         downRef.current = null;
         return;
       }
-      downRef.current = {
-        x: event.clientX,
-        y: event.clientY,
-        scrollY: window.scrollY,
-        pointerType: event.pointerType,
-        wasDismissEnabled: stateRef.current.dismissOutsideEnabled,
-      };
+      downRef.current = createPointerDownState(
+        event,
+        stateRef.current.dismissOutsideEnabled,
+      );
     };
 
     const onPointerCancel = (): void => {
       downRef.current = null;
     };
 
-    const onTouchScroll = (): void => {
+    const onTouchScroll = (event: Event): void => {
+      if (event.composedPath().includes(hostElement)) return;
+      if (downRef.current) downRef.current.scrolled = true;
       if (!isCoarsePointer()) return;
       if (!hasNonEmptySelection()) {
         clearPendingSelection();
@@ -429,7 +451,10 @@ export function useSelectionAndHighlights(options: {
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("pointerup", onPointerUp, true);
     document.addEventListener("pointercancel", onPointerCancel, true);
-    window.addEventListener("scroll", onTouchScroll, { passive: true });
+    document.addEventListener("scroll", onTouchScroll, {
+      capture: true,
+      passive: true,
+    });
     return (): void => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       if (selTimerRef.current !== null) {
@@ -439,7 +464,7 @@ export function useSelectionAndHighlights(options: {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("pointerup", onPointerUp, true);
       document.removeEventListener("pointercancel", onPointerCancel, true);
-      window.removeEventListener("scroll", onTouchScroll);
+      document.removeEventListener("scroll", onTouchScroll, true);
     };
   }, [hostElement]);
 

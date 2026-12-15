@@ -120,7 +120,7 @@ export function buildTsxShellHtml(options: {
       box.dataset.tone = "danger";
       const heading = document.createElement("div");
       heading.className = "pk-callout-title";
-      heading.textContent = "Artifact runtime error";
+      heading.textContent = "Page runtime error";
       const pre = document.createElement("pre");
       pre.className = "pk-error-pre";
       pre.textContent = msg;
@@ -148,7 +148,7 @@ export function buildTsxShellHtml(options: {
             createElement(
               "section",
               { className: "pk-callout", "data-tone": "danger" },
-              createElement("div", { className: "pk-callout-title" }, "Artifact runtime error"),
+              createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
               createElement("pre", { className: "pk-error-pre" }, msg),
             ),
           );

@@ -14,6 +14,7 @@ import type {
   ArtifactMeta,
   ArtifactSnapshot,
   Attachment as OverlayAttachment,
+  DeliveryReceipt,
   FeedbackState,
   LiveRun,
   LiveRunStep,
@@ -131,6 +132,7 @@ const ThreadExtraSchema = z.object({
   acknowledgedMessageId: z.string().optional(),
   agreedAt: z.string().optional(),
   agreedMessageId: z.string().optional(),
+  messageDeliveries: z.record(DeliveryReceiptSchema).optional(),
 });
 export type ThreadExtra = z.infer<typeof ThreadExtraSchema>;
 
@@ -372,6 +374,7 @@ export function protocolAttachmentToOverlay(
 export function protocolMessageToOverlay(
   msg: ProtocolThreadMessage,
   assetMeta: Readonly<Record<string, AssetMeta>>,
+  delivery?: DeliveryReceipt,
 ): OverlayThreadMessage {
   return {
     id: msg.id,
@@ -381,6 +384,7 @@ export function protocolMessageToOverlay(
     ...(msg.html ? { html: msg.html } : {}),
     ...(msg.tsx ? { tsx: msg.tsx } : {}),
     ...(msg.selectedOptionId ? { selectedOptionId: msg.selectedOptionId } : {}),
+    ...(delivery ? { delivery } : {}),
     attachments: (msg.attachments ?? []).map((att) =>
       protocolAttachmentToOverlay(att, assetMeta[att.id]),
     ),
@@ -478,7 +482,11 @@ export function protocolThreadToOverlay(
     ...(thread.title ? { title: thread.title } : {}),
     ...(thread.options ? { options: thread.options } : {}),
     messages: thread.messages.map((m) =>
-      protocolMessageToOverlay(m, sidecar.assetMeta),
+      protocolMessageToOverlay(
+        m,
+        sidecar.assetMeta,
+        extra?.messageDeliveries?.[m.id],
+      ),
     ),
     includeInReview: extra?.includeInReview ?? true,
     resolved: thread.state === "resolved",
@@ -893,6 +901,7 @@ function persistAndBroadcastStatus(options: {
   const { status: _prevStatus, runs: _prevRuns, ...rest } = sidecar;
   writeOverlaySidecar(deps.store, targetId, {
     ...rest,
+    lastEventId: sidecar.lastEventId + 1,
     ...(status ? { status } : {}),
     ...(Object.keys(runs).length > 0 ? { runs } : {}),
   });

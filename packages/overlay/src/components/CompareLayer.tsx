@@ -5,7 +5,7 @@
  * DOM mutation.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useElementSize } from "../hooks/useElementSize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import type { CompareChange, WasRun } from "../inlineCompare.ts";
@@ -108,8 +108,42 @@ function CompareWasCard(props: {
   );
 }
 
+function isHostSidebarOpen(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-pair-sidebar-open")
+  );
+}
+
+function useHostSidebarOpen(active: boolean): boolean {
+  const [open, setOpen] = useState(isHostSidebarOpen);
+
+  useEffect(() => {
+    if (!active) return undefined;
+    const sync = (): void => setOpen(isHostSidebarOpen());
+    sync();
+    window.addEventListener("pair-overlay:sidebar-toggled", sync);
+    const observer =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(sync);
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-pair-sidebar-open"],
+    });
+    return (): void => {
+      window.removeEventListener("pair-overlay:sidebar-toggled", sync);
+      observer?.disconnect();
+    };
+  }, [active]);
+
+  return active && open;
+}
+
 export function CompareLayer(props: CompareLayerProps): ReactElement | null {
-  const show = props.active && !props.loading && props.changes.length > 0;
+  const sidebarOpen = useHostSidebarOpen(props.active);
+  const show =
+    props.active && !props.loading && props.changes.length > 0 && !sidebarOpen;
   useViewportTick(show, { trackPageScroll: true });
   if (!show) return null;
 

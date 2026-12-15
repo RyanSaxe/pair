@@ -172,7 +172,7 @@ function DrawerHandoffFooter(props: {
         ) : (
           <Copy size={12} aria-hidden="true" />
         )}
-        <span>{copied ? "Copied" : "Copy handoff"}</span>
+        <span>{copied ? "Copied" : "Copy for agent"}</span>
       </button>
     </div>
   );

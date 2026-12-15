@@ -15,6 +15,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import { findScrollContainer } from "../actions.ts";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
 import { ensureWindowGuard } from "../windowGuard.ts";
 import {
@@ -66,11 +67,44 @@ interface TapSession {
   x: number;
   y: number;
   scrollY: number;
+  scrollContainer: HTMLElement | null;
+  containerScrollTop: number;
+  scrolled: boolean;
   hadSelection: boolean;
   startTarget: Element;
   reacted: boolean;
   clickHandled: boolean;
   activeEvent: string | null;
+}
+
+function createTapSession(event: PointerEvent, hit: Element): TapSession {
+  const scrollContainer = findScrollContainer(hit);
+  return {
+    x: event.clientX,
+    y: event.clientY,
+    scrollY: window.scrollY,
+    scrollContainer,
+    containerScrollTop: scrollContainer?.scrollTop ?? 0,
+    scrolled: false,
+    hadSelection: hasActiveTextSelection(),
+    startTarget: hit,
+    reacted: false,
+    clickHandled: false,
+    activeEvent: "pointerdown",
+  };
+}
+
+function didTapSessionScroll(session: TapSession): boolean {
+  if (session.scrolled) return true;
+  if (Math.abs(window.scrollY - session.scrollY) >= 4) return true;
+  if (
+    session.scrollContainer &&
+    Math.abs(session.scrollContainer.scrollTop - session.containerScrollTop) >=
+      4
+  ) {
+    return true;
+  }
+  return false;
 }
 
 interface ShiftDragState {
@@ -106,12 +140,16 @@ function buildElementAnchor(target: Element): {
 } {
   const raw = target.getBoundingClientRect();
   const r = clipRectToAncestors(target, raw) ?? raw;
+  const scrollContainer = findScrollContainer(target.parentElement);
   return {
     anchor: {
       kind: "element",
       selector: computeStableSelector(target),
       label: labelForElement(target),
-      scrollY: Math.max(0, Math.round(window.scrollY)),
+      scrollY: Math.max(
+        0,
+        Math.round(scrollContainer?.scrollTop ?? window.scrollY),
+      ),
     },
     rect: { left: r.left, top: r.top, width: r.width, height: r.height },
     captureCrop: isEphemeralPopupElement(target),
@@ -360,7 +398,7 @@ export function useCommentMode(options: {
       const cur = stateRef.current;
       if (!cur.enabled || cur.pickMode || cur.captureMode) return true;
       if (session.hadSelection || detail >= 2) return true;
-      if (Math.abs(window.scrollY - session.scrollY) >= 4) return true;
+      if (didTapSessionScroll(session)) return true;
       return (
         hasActiveTextSelection() ||
         Boolean(cur.hasHighlightAt?.(point.x, point.y))
@@ -457,16 +495,7 @@ export function useCommentMode(options: {
         tapSessionRef.current = null;
         return;
       }
-      tapSessionRef.current = {
-        x: event.clientX,
-        y: event.clientY,
-        scrollY: window.scrollY,
-        hadSelection: hasActiveTextSelection(),
-        startTarget: hit,
-        reacted: false,
-        clickHandled: false,
-        activeEvent: "pointerdown",
-      };
+      tapSessionRef.current = createTapSession(event, hit);
     };
 
     const onCaptureEvent = (event: Event): void => {
@@ -499,7 +528,7 @@ export function useCommentMode(options: {
         event.clientX - session.x,
         event.clientY - session.y,
       );
-      if (dist >= 6 || Math.abs(window.scrollY - session.scrollY) >= 4) {
+      if (dist >= 6 || didTapSessionScroll(session)) {
         tapSessionRef.current = null;
         return;
       }
@@ -635,6 +664,13 @@ export function useCommentMode(options: {
       clearHover();
     };
 
+    const onDocumentScroll = (event: Event): void => {
+      clearHover();
+      if (event.composedPath().includes(hostElement)) return;
+      const session = tapSessionRef.current;
+      if (session) session.scrolled = true;
+    };
+
     for (const type of WATCHED_TAP_EVENTS) {
       window.addEventListener(type, onCaptureEvent, true);
       window.addEventListener(type, onBubbleEvent, false);
@@ -647,7 +683,7 @@ export function useCommentMode(options: {
     window.addEventListener("keydown", onKeyModifier, true);
     window.addEventListener("keyup", onKeyModifier, true);
     window.addEventListener("blur", clearHover);
-    window.addEventListener("scroll", clearHover, {
+    document.addEventListener("scroll", onDocumentScroll, {
       capture: true,
       passive: true,
     });
@@ -674,7 +710,7 @@ export function useCommentMode(options: {
       window.removeEventListener("keydown", onKeyModifier, true);
       window.removeEventListener("keyup", onKeyModifier, true);
       window.removeEventListener("blur", clearHover);
-      window.removeEventListener("scroll", clearHover, true);
+      document.removeEventListener("scroll", onDocumentScroll, true);
     };
   }, [passiveActive, allowShiftCapture, hostElement, setHoverRect]);
 

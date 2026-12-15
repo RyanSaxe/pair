@@ -40,6 +40,8 @@ import {
   formatSubmissionWakeMessage,
   handleReviewerThreadReplyEffects,
   markThreadNotificationsRead,
+  persistSubmissionDelivery,
+  persistThreadMessageDelivery,
   resolveReplyText,
   wakeResultToDeliveryReceipt,
   wakeTargetWithMessage,
@@ -171,7 +173,7 @@ function recordWakeMilestoneIfLive(
   if (options?.woke === false) return;
   if (ctx.store.getTargetLiveness(targetId) !== "live") return;
   updateTargetStatus(ctx, targetId, {
-    text: "Woke agent",
+    text: "Sent to agent",
     state: "running",
     runId: "main",
     ...(options?.threadId ? { threadId: options.threadId } : {}),
@@ -277,6 +279,13 @@ async function handleCreateOverlayThread(
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
   });
+  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    thread,
+    message: formatNewThreadWakeMessage({ targetId, thread, text }),
+  });
+  const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
+  const firstMsgId = thread.messages.at(-1)?.id;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   writeOverlaySidecar(ctx.store, targetId, {
     ...sidecar,
@@ -288,13 +297,11 @@ async function handleCreateOverlayThread(
         seq: sidecar.nextSeq,
         includeInReview: input.includeInReview,
         anchor: input.anchor,
+        ...(firstMsgId
+          ? { messageDeliveries: { [firstMsgId]: delivery } }
+          : {}),
       },
     },
-  });
-  const { result: wakeResult } = await wakeTargetWithMessage(ctx, {
-    targetId,
-    thread,
-    message: formatNewThreadWakeMessage({ targetId, thread, text }),
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,
@@ -339,16 +346,17 @@ async function handleAddOverlayThreadMessage(options: {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-  });
-  const wakeResult = await handleReviewerThreadReplyEffects(ctx, {
-    targetId,
+  const { result: wakeResult, hasLease } =
+    await handleReviewerThreadReplyEffects(ctx, {
+      targetId,
+      thread: updated,
+      text,
+      selectedOptionId: input.selectedOptionId,
+    });
+  persistThreadMessageDelivery(ctx.store, targetId, {
+    threadId,
     thread: updated,
-    text,
-    selectedOptionId: input.selectedOptionId,
+    receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,
@@ -794,17 +802,17 @@ async function handleWakeRetry(
   });
   const receipt = wakeResultToDeliveryReceipt(wakeResult, hasLease);
   if (retry.submissionId) {
-    const sidecar = readOverlaySidecar(ctx.store, targetId);
-    const prev = sidecar.submissionExtras[retry.submissionId];
-    if (prev) {
-      writeOverlaySidecar(ctx.store, targetId, {
-        ...sidecar,
-        submissionExtras: {
-          ...sidecar.submissionExtras,
-          [retry.submissionId]: { ...prev, delivery: receipt },
-        },
-      });
-    }
+    persistSubmissionDelivery(ctx.store, targetId, {
+      submissionId: retry.submissionId,
+      receipt,
+    });
+  } else if (body.targetKind === "thread" && body.targetId) {
+    persistThreadMessageDelivery(ctx.store, targetId, {
+      threadId: body.targetId,
+      thread: retry.thread,
+      messageId: body.messageId,
+      receipt,
+    });
   }
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,

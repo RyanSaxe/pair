@@ -12,6 +12,7 @@ import {
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
 import type { PairIndexDb } from "./index-db.ts";
+import { readOverlaySidecar, writeOverlaySidecar } from "./overlay-store.ts";
 import type { PairStore } from "./storage.ts";
 import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
 
@@ -134,14 +135,14 @@ export function wakeResultToDeliveryReceipt(
   if (!hasLease) {
     return {
       state: "wake_unavailable",
-      reason: "No active agent lease configured.",
+      reason: "No active agent connected.",
       updatedAt,
     };
   }
   if (!result) {
     return {
       state: "wake_failed",
-      reason: "Wake delivery failed.",
+      reason: "Couldn't reach the agent.",
       updatedAt,
     };
   }
@@ -152,13 +153,13 @@ export function wakeResultToDeliveryReceipt(
   if (result.mode === "unavailable") {
     return {
       state: "wake_unavailable",
-      reason: result.reason ?? "Wake adapter unavailable.",
+      reason: result.reason ?? "Agent notifications are unavailable.",
       ...base,
     };
   }
   return {
     state: "wake_failed",
-    reason: result.reason ?? "Wake delivery failed.",
+    reason: result.reason ?? "Couldn't reach the agent.",
     ...base,
   };
 }
@@ -249,6 +250,72 @@ export async function wakeTargetAgent(
   return result;
 }
 
+export function findThreadDeliveryMessageId(
+  thread: Thread | null | undefined,
+  requestedId?: string,
+): string | undefined {
+  if (requestedId) return requestedId;
+  if (!thread) return undefined;
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const msg = thread.messages[i];
+    if (msg?.author === "reviewer") return msg.id;
+  }
+  return thread.messages.at(-1)?.id;
+}
+
+export function persistThreadMessageDelivery(
+  store: PairStore,
+  targetId: string,
+  options: {
+    readonly threadId: string;
+    readonly thread?: Thread | null;
+    readonly messageId?: string;
+    readonly receipt: DeliveryReceipt;
+  },
+): void {
+  const messageId = findThreadDeliveryMessageId(
+    options.thread,
+    options.messageId,
+  );
+  const sidecar = readOverlaySidecar(store, targetId);
+  const prevExtra = sidecar.threadExtras[options.threadId] ?? {};
+  const nextExtras = messageId
+    ? {
+        ...sidecar.threadExtras,
+        [options.threadId]: {
+          ...prevExtra,
+          messageDeliveries: {
+            ...prevExtra.messageDeliveries,
+            [messageId]: options.receipt,
+          },
+        },
+      }
+    : sidecar.threadExtras;
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    threadExtras: nextExtras,
+  });
+}
+
+export function persistSubmissionDelivery(
+  store: PairStore,
+  targetId: string,
+  options: { readonly submissionId: string; readonly receipt: DeliveryReceipt },
+): void {
+  const sidecar = readOverlaySidecar(store, targetId);
+  const prev = sidecar.submissionExtras[options.submissionId];
+  if (!prev) return;
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    submissionExtras: {
+      ...sidecar.submissionExtras,
+      [options.submissionId]: { ...prev, delivery: options.receipt },
+    },
+  });
+}
+
 export async function handleReviewerThreadReplyEffects(
   ctx: ThreadWakeContext,
   options: {
@@ -257,12 +324,16 @@ export async function handleReviewerThreadReplyEffects(
     readonly text: string;
     readonly selectedOptionId?: string;
   },
-): Promise<WakeResult | null> {
+): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
   if (shouldIndexThread(options.thread)) {
     ctx.indexDb.upsertDocument(
       buildThreadSearchDocument(ctx.store, options.thread),
     );
   }
   markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
-  return wakeTargetAgent(ctx, options);
+  return wakeTargetWithMessage(ctx, {
+    targetId: options.targetId,
+    thread: options.thread,
+    message: formatThreadReplyWakeMessage(options),
+  });
 }

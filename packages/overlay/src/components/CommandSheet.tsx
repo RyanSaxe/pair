@@ -232,6 +232,20 @@ function isSearchOrRowFocused(
   );
 }
 
+function resolveVisibleToast(
+  activeToast: DelayedSendEntry | null,
+  selected: WorkbenchItem | null,
+): DelayedSendEntry | null {
+  if (!activeToast || selected?.kind !== "thread") return null;
+  if (
+    activeToast.targetId === selected.targetId &&
+    activeToast.threadId === selected.threadId
+  ) {
+    return activeToast;
+  }
+  return null;
+}
+
 export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [view, setView] = useState<WorkbenchView>(() =>
     resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
@@ -522,10 +536,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       );
       setSelectedKey(next.key);
       setOpenFilterMenu(null);
+      void delayed.queue.flushAll();
       markItemRead(next);
       if (!keepFocus) focusSearchHome();
     },
-    [visibleItems, selected, markItemRead, focusSearchHome],
+    [visibleItems, selected, delayed.queue, markItemRead, focusSearchHome],
   );
 
   const cycleUnreadInWorkbench = useCallback(
@@ -550,9 +565,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       }
       setSelectedKey(next.key);
       setOpenFilterMenu(null);
+      void delayed.queue.flushAll();
       markItemRead(next);
     },
-    [visibleItems, data.allItems, selected, filters, markItemRead],
+    [
+      visibleItems,
+      data.allItems,
+      selected,
+      filters,
+      delayed.queue,
+      markItemRead,
+    ],
   );
 
   const cycleUnreadRef = useRef(cycleUnreadInWorkbench);
@@ -595,6 +618,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const handleEscape = useCallback((): boolean => {
     if (dismissOpenMenu()) return true;
     if (isPhoneViewport() && mobileView === "detail") {
+      void delayed.queue.flushAll();
       setMobileView("list");
       return true;
     }
@@ -613,7 +637,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     }
     handleClose();
     return true;
-  }, [dismissOpenMenu, mobileView, query, filters, handleClose]);
+  }, [dismissOpenMenu, mobileView, query, filters, delayed.queue, handleClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -637,11 +661,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     data.effectiveView === "inbox" ? "updates" : "all";
 
   const handleChangeView = (next: WorkbenchView): void => {
+    void delayed.queue.flushAll();
     setView(next);
     setOpenFilterMenu(null);
     if (isSearching) setSearchScopeOverride(next);
     focusSearchHome();
   };
+
+  const visibleToast = resolveVisibleToast(delayed.activeToast, selected);
 
   let backLabel = "Inbox";
   if (isSearching) backLabel = "Results";
@@ -735,7 +762,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onMoveList={moveList}
           onEnterPane={enterRightPane}
           onActivateSelected={() => activateItem(selected)}
-          onBack={() => setMobileView("list")}
+          onBack={() => {
+            void delayed.queue.flushAll();
+            setMobileView("list");
+          }}
           onClose={handleClose}
         />
 
@@ -781,6 +811,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onChangeView={handleChangeView}
           onSelectItem={(item, fromPointer) => {
             const alreadySelected = selectedKey === item.key;
+            if (!alreadySelected) void delayed.queue.flushAll();
             setSelectedKey(item.key);
             setOpenFilterMenu(null);
             draftCtrl.clearUploadError();
@@ -806,7 +837,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           uploading={draftCtrl.uploading}
           uploadError={draftCtrl.uploadError}
           pendingForItem={pendingForSelected}
-          activeToast={delayed.activeToast}
+          activeToast={visibleToast}
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           revisionHrefTemplate={props.revisionHrefTemplate}

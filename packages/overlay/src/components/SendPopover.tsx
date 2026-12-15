@@ -5,7 +5,12 @@
  * host-supplied sendIntents radio options when configured, provides an optional
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
-import type { ChangeEvent, ReactElement, RefObject } from "react";
+import type {
+  ChangeEvent,
+  CSSProperties,
+  ReactElement,
+  RefObject,
+} from "react";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, FileText, Paperclip, Plus, X } from "lucide-react";
 import type {
@@ -21,8 +26,12 @@ import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
+import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
-import { sendPopoverStyle } from "../popoverLayout.ts";
+import {
+  resolveCompactSendBottomPad,
+  sendPopoverStyle,
+} from "../popoverLayout.ts";
 import {
   UNDO_DELETE_DURATION_MS,
   latestWakeFailure,
@@ -33,6 +42,7 @@ import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { ResizeHandles } from "./ResizeHandles.tsx";
 import { SendQueueSections } from "./SendPopoverSections.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
@@ -128,8 +138,8 @@ function WakeOfflineNotice(props: {
       <span className="status-dot is-warn" aria-hidden="true" />
       <span className="send-wake-text">
         {failure.receipt.state === "wake_unavailable"
-          ? "Wake unavailable"
-          : "Last wake failed"}
+          ? "Agent not connected"
+          : "Couldn't reach agent"}
       </span>
       <span className="send-wake-actions">
         {failure.receipt.fallbackPrompt && (
@@ -252,7 +262,7 @@ function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
       ) : (
         <Copy size={13} aria-hidden="true" />
       )}
-      <span>{copied ? "Copied" : "Copy handoff"}</span>
+      <span>{copied ? "Copied" : "Copy for agent"}</span>
     </button>
   );
 }
@@ -580,11 +590,46 @@ function useSendKeyboardInset(
   }, [dialogRef]);
 }
 
+function buildSendDialogLayout(
+  props: SendPopoverProps,
+  resize: ReturnType<typeof useResizableSurface>,
+  sheetResize: ReturnType<typeof useSheetResize>,
+): { style: CSSProperties; resizing: "true" | undefined } {
+  return {
+    style: {
+      ...sendPopoverStyle({
+        dockPlace: props.dockPlace,
+        dockFolded: props.dockFolded,
+        size: resize.size,
+        sheetExpanded:
+          sheetResize.detent === "expanded" || sheetResize.dragging,
+      }),
+      ...sheetResize.style,
+      translate: resize.translate,
+    },
+    resizing: resize.resizing || sheetResize.dragging ? "true" : undefined,
+  };
+}
+
+function hasSendQueueItems(
+  notes: readonly unknown[],
+  threads: readonly unknown[],
+  filledInputs: readonly unknown[],
+): boolean {
+  return notes.length > 0 || threads.length > 0 || filledInputs.length > 0;
+}
+
 export function SendPopover(props: SendPopoverProps): ReactElement {
   useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useSendKeyboardInset(dialogRef);
   const resize = useResizableSurface("send");
+  const sheetResize = useSheetResize({
+    key: "send",
+    edge: "top",
+    bottomPad: resolveCompactSendBottomPad(props.dockFolded),
+    onCollapse: props.onClose,
+  });
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
@@ -622,31 +667,25 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     return (): void => {
       submitHandlerRef.current = null;
     };
-  }, [submitHandlerRef]);
+  }, [submitHandlerRef, submitRef]);
 
   const hasOtherPayload =
     props.attachments.length > 0 ||
     props.summary.trim().length > 0 ||
     Boolean(effectiveIntent);
 
-  const hasListItems =
-    notes.length > 0 || threads.length > 0 || filledInputs.length > 0;
+  const hasListItems = hasSendQueueItems(notes, threads, filledInputs);
   const showQueueBody = hasListItems || !hasOtherPayload;
+  const dialogLayout = buildSendDialogLayout(props, resize, sheetResize);
 
   return (
     <dialog
       ref={dialogRef}
       open
       className="send-popover"
+      data-resizing={dialogLayout.resizing}
       aria-label="Send feedback"
-      style={{
-        ...sendPopoverStyle({
-          dockPlace: props.dockPlace,
-          dockFolded: props.dockFolded,
-          size: resize.size,
-        }),
-        translate: resize.translate,
-      }}
+      style={dialogLayout.style}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (
@@ -660,6 +699,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         }
       }}
     >
+      <SheetGrabber control={sheetResize.grabber} />
       <div className="send-hd">
         <span className="send-title">
           {isOffline ? "Feedback drafts" : "Send to agent"}

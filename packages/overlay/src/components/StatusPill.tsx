@@ -360,7 +360,7 @@ function CopyFallbackDialog(props: {
     <dialog
       open
       className="copy-fallback-box ink"
-      aria-label="Manual copy handoff"
+      aria-label="Copy message for agent"
     >
       <div className="copy-fallback-hd">
         <span>Clipboard blocked · press ⌘C / Ctrl+C to copy</span>

@@ -486,7 +486,7 @@ async function wakeSessionForProposal(options: {
     pairStore.getTargetLiveness(session.id) === "live"
   ) {
     updateTargetStatus({ store: pairStore, sse: state.sse }, session.id, {
-      text: "Woke agent",
+      text: "Sent to agent",
       state: "running",
       runId: "main",
     });

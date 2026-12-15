@@ -306,7 +306,7 @@ void test("Option C runs grouping and calm status pill states (working, multi-ag
   assert.equal(offlinePill.shortText, "No live agent");
   assert.equal(offlinePill.drawerEnabled, true);
   assert.equal(offlinePill.drawerOfflineHandoff, true);
-  assert.equal(offlinePill.copyLabel, "Copy handoff");
+  assert.equal(offlinePill.copyLabel, "Copy for agent");
 });
 
 void test("Send count strictly totals unsent notes + changed answers + attached files (never thread replies), capped at 99+", () => {

@@ -525,7 +525,7 @@ function useThemeConfigSync(options: {
       .catch(() => {
         if (seq !== reqSeqRef.current) return;
         setThemeState(lastConfirmedRef.current);
-        setError("Could not save appearance settings. Check hub connection.");
+        setError("Could not save appearance settings. Check connection.");
       })
       .finally(() => {
         if (seq === reqSeqRef.current) setSaving(false);

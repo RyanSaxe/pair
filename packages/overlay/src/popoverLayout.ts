@@ -40,6 +40,7 @@ export interface PopoverPlacement {
   currentRoute?: string;
   wide?: boolean;
   size?: SurfaceSize;
+  sheetExpanded?: boolean;
 }
 
 export interface MinimizedChipLayoutOptions {
@@ -430,18 +431,38 @@ export function initialMobilePlaceAtTop(target: PopoverTarget): boolean {
   return rawRect.top + rawRect.height / 2 > vp.top + vp.height * 0.55;
 }
 
+function bottomDockClearance(
+  dockFolded: boolean | undefined,
+  isShortLandscape: boolean,
+): number {
+  if (isShortLandscape) return dockFolded ? 50 : 54;
+  return dockFolded ? 70 : 78;
+}
+
 function mobileBottomPad(
   placement: PopoverPlacement,
   anchorHidden: boolean,
   safe: SafeInsets,
 ): number {
-  if (anchorHidden) return HIDDEN_SAFE_BOTTOM + safe.bottom;
+  const isShortLandscape = readVisualBox().height <= 460 && isCompactViewport();
+  if (isShortLandscape && placement.sheetExpanded) return 12 + safe.bottom;
+  if (anchorHidden) {
+    return (isShortLandscape ? 54 : HIDDEN_SAFE_BOTTOM) + safe.bottom;
+  }
   const dockPlace = placement.dockPlace ?? "mr";
   if (dockSide(dockPlace) === "bottom") {
-    return (placement.dockFolded ? 70 : 78) + safe.bottom;
+    return (
+      bottomDockClearance(placement.dockFolded, isShortLandscape) + safe.bottom
+    );
   }
-  if (placement.hasStatusPill) return 58 + safe.bottom;
-  return 18 + safe.bottom;
+  return (placement.hasStatusPill ? 58 : 18) + safe.bottom;
+}
+
+export function resolveMobilePopoverBottomPad(
+  placement: PopoverPlacement,
+  anchorHidden: boolean,
+): number {
+  return mobileBottomPad(placement, anchorHidden, readSafeInsets());
 }
 
 function mobilePopoverStyle(
@@ -642,6 +663,7 @@ export interface LockedLayoutInput {
   hasStatusPill?: boolean;
   currentRoute?: string;
   size?: SurfaceSize;
+  sheetExpanded?: boolean;
 }
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
@@ -686,6 +708,7 @@ export function resolveLockedPopoverLayout(
         currentRoute: input.currentRoute,
         wide: input.wide,
         size: input.size,
+        sheetExpanded: input.sheetExpanded,
       }),
       nextLocked: prev,
     };
@@ -788,11 +811,13 @@ function compactSendPopoverStyle(options: {
   dockFolded: boolean;
   safe: SafeInsets;
   edge: number;
+  sheetExpanded?: boolean;
 }): CSSProperties {
   const vp = readVisualBox();
   const isShortLandscape = vp.height <= 460 && vp.width > 500;
   let dockClear = 64;
-  if (options.dockFolded) dockClear = 56;
+  if (isShortLandscape && options.sheetExpanded) dockClear = 0;
+  else if (options.dockFolded) dockClear = 56;
   else if (isShortLandscape) dockClear = 54;
   const kbOffset = Math.max(
     0,
@@ -830,10 +855,22 @@ function compactSendPopoverStyle(options: {
   };
 }
 
+export function resolveCompactSendBottomPad(dockFolded: boolean): number {
+  const safe = readSafeInsets();
+  const edge = dockEdgeMargin(window.innerWidth);
+  const vp = readVisualBox();
+  const isShortLandscape = vp.height <= 460 && vp.width > 500;
+  let dockClear = 64;
+  if (dockFolded) dockClear = 56;
+  else if (isShortLandscape) dockClear = 54;
+  return edge + safe.bottom + dockClear;
+}
+
 export function sendPopoverStyle(options: {
   dockPlace: DockPlace;
   dockFolded: boolean;
   size?: SurfaceSize;
+  sheetExpanded?: boolean;
 }): CSSProperties {
   const safe = readSafeInsets();
   const edge = dockEdgeMargin(window.innerWidth);
@@ -843,6 +880,7 @@ export function sendPopoverStyle(options: {
         dockFolded: options.dockFolded,
         safe,
         edge,
+        sheetExpanded: options.sheetExpanded,
       }),
       options.size,
     );

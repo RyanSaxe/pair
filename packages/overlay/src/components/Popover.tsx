@@ -43,6 +43,10 @@ import {
   useResizableSurface,
   type ResizableSurface,
 } from "../hooks/useResizableSurface.ts";
+import {
+  useSheetResize,
+  type SheetResizeState,
+} from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
@@ -51,6 +55,7 @@ import {
   minimizedChipStyle,
   popoverMeta,
   resolveLockedPopoverLayout,
+  resolveMobilePopoverBottomPad,
   resolveTargetLineRects,
   type LockedDesktopLayout,
   type PopoverMeta,
@@ -60,6 +65,7 @@ import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCompactViewport } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
 import { ResizeHandles } from "./ResizeHandles.tsx";
+import { SheetGrabber } from "./SheetGrabber.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
 export interface PopoverProps {
@@ -77,6 +83,7 @@ export interface PopoverProps {
   errorMessage?: string | null;
   submitting?: boolean;
   readOnlyNotes?: boolean;
+  isLive?: boolean;
   autoFocusComposer?: boolean;
   onEdit: (edit: PopoverEdit) => void;
   onSubmit: () => void;
@@ -291,8 +298,27 @@ function SubmittedNoteView(props: {
   );
 }
 
+function hasLastReviewerDeliveryBanner(thread: Thread | null): boolean {
+  const last = thread?.messages.at(-1);
+  if (last?.author !== "reviewer") return false;
+  const state = last.delivery?.state;
+  return state === "wake_failed" || state === "wake_unavailable";
+}
+
+function shouldShowOfflineAskNotice(
+  p: PopoverProps,
+  meta: PopoverMeta,
+  thread: Thread | null,
+): boolean {
+  if (p.isLive !== false) return false;
+  if (p.target.kind === "new") return meta.mode === "ask";
+  if (!thread || hasLastReviewerDeliveryBanner(thread)) return false;
+  return thread.messages.at(-1)?.author === "reviewer" || !thread.resolved;
+}
+
 function PopoverNotices(props: {
   anchorHidden: boolean;
+  offlineAskNotice: boolean;
   errorMessage?: string | null;
   submitting?: boolean;
   onRetry: () => void;
@@ -302,8 +328,14 @@ function PopoverNotices(props: {
       {props.anchorHidden && (
         <div className="pop-hidden-chip">
           <EyeOff size={12} aria-hidden="true" />
-          <span>Target currently hidden on page</span>
+          <span>Referenced item is currently hidden</span>
         </div>
+      )}
+      {props.offlineAskNotice && (
+        <output className="pop-offline-note" aria-live="polite">
+          <span className="status-dot" aria-hidden="true" />
+          <span>No agent connected · Your question will be saved locally</span>
+        </output>
       )}
       {props.errorMessage && (
         <div className="inline-error" role="alert">
@@ -496,17 +528,45 @@ function shouldRestoreExternalFocus(): boolean {
   );
 }
 
+function shouldFillComposer(
+  thread: Thread | null,
+  resize: ResizableSurface,
+  sheetResize: SheetResizeState,
+): boolean {
+  if (thread) return false;
+  return resize.size?.height !== undefined || sheetResize.hasExplicitHeight;
+}
+
+function resolveDialogAttrs(opts: {
+  mode: "note" | "ask";
+  hasThread: boolean;
+  wide: boolean;
+  anchoredDoc: boolean;
+  resizing: boolean;
+}): Record<string, string | undefined> {
+  return {
+    "data-mode": opts.mode,
+    "data-has-thread": opts.hasThread ? "true" : undefined,
+    "data-wide": opts.wide ? "true" : undefined,
+    "data-anchored": opts.anchoredDoc ? "doc" : undefined,
+    "data-resizing": opts.resizing ? "true" : undefined,
+    "aria-label": opts.mode === "ask" ? "Ask popover" : "Note popover",
+  };
+}
+
 function ExpandedPopover(props: {
   p: PopoverProps;
   meta: PopoverMeta;
   anchorText: string;
   anchorHidden: boolean;
   wide: boolean;
+  placeAtTop: boolean;
   style: CSSProperties;
   resize: ResizableSurface;
+  sheetResize: SheetResizeState;
   prevExternalFocus: HTMLElement | null;
 }): ReactElement {
-  const { p, meta, wide, style, resize, prevExternalFocus } = props;
+  const { p, meta, wide, placeAtTop, style, resize, sheetResize } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
@@ -518,16 +578,23 @@ function ExpandedPopover(props: {
     dialogRef.current?.focus({ preventScroll: true });
   }, [suppressComposerFocus]);
   useEffect(() => {
+    const prevFocus = props.prevExternalFocus;
     return (): void => {
-      if (
-        prevExternalFocus &&
-        prevExternalFocus.isConnected &&
-        shouldRestoreExternalFocus()
-      ) {
-        prevExternalFocus.focus({ preventScroll: true });
+      if (prevFocus && prevFocus.isConnected && shouldRestoreExternalFocus()) {
+        prevFocus.focus({ preventScroll: true });
       }
     };
-  }, [prevExternalFocus]);
+  }, [props.prevExternalFocus]);
+
+  const offlineAskNotice = shouldShowOfflineAskNotice(p, meta, thread);
+  const fillComposer = shouldFillComposer(thread, resize, sheetResize);
+  const dialogAttrs = resolveDialogAttrs({
+    mode: meta.mode,
+    hasThread: Boolean(thread),
+    wide,
+    anchoredDoc: style.position === "absolute",
+    resizing: resize.resizing || sheetResize.dragging,
+  });
 
   return (
     <dialog
@@ -535,14 +602,10 @@ function ExpandedPopover(props: {
       open
       tabIndex={-1}
       className="popover"
-      data-mode={meta.mode}
-      data-has-thread={thread ? "true" : undefined}
-      data-wide={wide ? "true" : undefined}
-      data-anchored={style.position === "absolute" ? "doc" : undefined}
-      data-resizing={resize.resizing ? "true" : undefined}
-      aria-label={meta.mode === "ask" ? "Ask popover" : "Note popover"}
-      style={{ ...style, translate: resize.translate }}
+      {...dialogAttrs}
+      style={{ ...style, ...sheetResize.style, translate: resize.translate }}
     >
+      {!placeAtTop && <SheetGrabber control={sheetResize.grabber} />}
       <PopoverWhisperHeader
         target={p.target}
         mode={meta.mode}
@@ -556,6 +619,7 @@ function ExpandedPopover(props: {
       <PopoverBodyContent p={p} thread={thread} submittedNote={submittedNote} />
       <PopoverNotices
         anchorHidden={props.anchorHidden}
+        offlineAskNotice={offlineAskNotice}
         errorMessage={p.errorMessage}
         submitting={p.submitting}
         onRetry={p.onSubmit}
@@ -565,9 +629,10 @@ function ExpandedPopover(props: {
           p={p}
           meta={meta}
           thread={thread}
-          fill={!thread && resize.size?.height !== undefined}
+          fill={fillComposer}
         />
       )}
+      {placeAtTop && <SheetGrabber control={sheetResize.grabber} />}
       <ResizeHandles control={resize.handles} />
     </dialog>
   );
@@ -629,9 +694,24 @@ export function Popover(props: PopoverProps): ReactElement {
   const wide = threadNeedsWideWidth(
     props.target.kind === "thread" ? props.target.thread : null,
   );
-  const resize = useResizableSurface(
-    props.target.kind === "thread" ? "thread" : "popover",
+  const surfaceKey = props.target.kind === "thread" ? "thread" : "popover";
+  const resize = useResizableSurface(surfaceKey);
+  const anchorHidden = isTargetAnchorHidden(props.target, props.currentRoute);
+  const mobileBottomPad = resolveMobilePopoverBottomPad(
+    {
+      mobilePlaceAtTop: placeAtTop,
+      dockPlace: props.dockPlace,
+      dockFolded: props.dockFolded,
+      hasStatusPill: props.hasStatusPill,
+    },
+    anchorHidden,
   );
+  const sheetResize = useSheetResize({
+    key: surfaceKey,
+    edge: placeAtTop ? "bottom" : "top",
+    bottomPad: mobileBottomPad,
+    onCollapse: () => props.onEdit({ kind: "set_minimized", minimized: true }),
+  });
   const layoutInput = {
     target: props.target,
     idKey,
@@ -643,6 +723,7 @@ export function Popover(props: PopoverProps): ReactElement {
     hasStatusPill: props.hasStatusPill,
     currentRoute: props.currentRoute,
     size: resize.size,
+    sheetExpanded: sheetResize.detent === "expanded" || sheetResize.dragging,
   };
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
@@ -653,7 +734,6 @@ export function Popover(props: PopoverProps): ReactElement {
   );
   if (nextLocked !== lockedLayout) setLockedLayout(nextLocked);
   const meta = popoverMeta(props.target);
-  const anchorHidden = isTargetAnchorHidden(props.target, props.currentRoute);
   const anchorText = formatAnchorLabel(meta.anchor, true);
   const trimmedDraft = props.draft.text.trim();
   const handleExpand = (): void => {
@@ -689,8 +769,10 @@ export function Popover(props: PopoverProps): ReactElement {
           anchorText={anchorText}
           anchorHidden={anchorHidden}
           wide={wide}
+          placeAtTop={placeAtTop}
           style={expandedStyle}
           resize={resize}
+          sheetResize={sheetResize}
           prevExternalFocus={prevExternalFocus}
         />
       )}

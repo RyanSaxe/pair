@@ -166,6 +166,10 @@ function uploadAndAttachFile(file: File, ctx: SurfaceRenderContext): void {
   });
 }
 
+function isLiveSession(liveness: SendSurfaceState["liveness"]): boolean {
+  return liveness !== "offline" && liveness !== "archived";
+}
+
 function renderPopover(
   popover: PopoverSurface,
   ctx: SurfaceRenderContext,
@@ -192,9 +196,14 @@ function renderPopover(
       apiBase={env.apiBase}
       theme={env.theme}
       autoFocusComposer={popover.autoFocusComposer}
-      statusText={actions.activeThreadStatus(target, sync.feedback.status)}
+      statusText={actions.activeThreadStatus(
+        target,
+        sync.feedback.status,
+        env.artifactId,
+      )}
       errorMessage={ui.popoverError}
       readOnlyNotes={ctx.readOnlyNotes}
+      isLive={isLiveSession(ctx.sendState.liveness)}
       submitting={
         ui.popoverSubmitting ||
         (thread !== null && thread.id.startsWith(OPTIMISTIC_ID_PREFIX))

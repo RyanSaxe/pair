@@ -159,6 +159,32 @@ function computeCalmWakeupMs(
   return null;
 }
 
+function filterStaleRevisionBanner(
+  banner: RawBanner | null,
+  loadedRevision: number,
+): RawBanner | null {
+  if (banner?.kind === "revision_ready" && banner.revision <= loadedRevision) {
+    return null;
+  }
+  return banner;
+}
+
+function resolveOfflineHandoffText(
+  config: OverlayConfig,
+  feedback: FeedbackState,
+  summary: string,
+): string | undefined {
+  if (config.liveness !== "offline" && config.liveness !== "archived") {
+    return undefined;
+  }
+  return buildOfflineHandoffText({
+    title: config.title,
+    handoffPrompt: config.handoffPrompt,
+    feedback,
+    summary,
+  });
+}
+
 function useCalmStatusClock(feedback: FeedbackState): number {
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   useEffect(() => {
@@ -181,6 +207,7 @@ export function useOverlaySync(options: {
   openThreadId: string | null;
   sheetOpen?: boolean;
   readOnlyNotes?: boolean;
+  loadedRevision?: number;
   hostStatus?: HostStatusMessage | null;
   onAnnotate: (selector: string, label: string) => void;
 }): OverlaySyncState {
@@ -190,6 +217,7 @@ export function useOverlaySync(options: {
     openThreadId,
     sheetOpen = false,
     readOnlyNotes = config.readOnlyNotes === true,
+    loadedRevision = config.revision,
     hostStatus = null,
     onAnnotate,
   } = options;
@@ -236,9 +264,11 @@ export function useOverlaySync(options: {
   const { getState: getOptimisticState } = optimistic;
 
   const feedbackRef = useRef<FeedbackState>(feedback);
+  const hydratedRef = useRef<boolean>(false);
   const inputsRef = useRef<Record<string, unknown>>({});
   const inputMetaRef = useRef<Map<string, InputDescriptor>>(new Map());
   const revisionRef = useRef<number>(config.revision);
+  const loadedRevisionRef = useRef<number>(loadedRevision);
   const openThreadRef = useRef<string | null>(openThreadId);
   const sheetOpenRef = useRef<boolean>(sheetOpen);
   const sendingRef = useRef<boolean>(false);
@@ -326,7 +356,8 @@ export function useOverlaySync(options: {
     openThreadRef.current = openThreadId;
     sheetOpenRef.current = sheetOpen;
     revisionRef.current = revision;
-  }, [feedback, openThreadId, sheetOpen, revision]);
+    loadedRevisionRef.current = loadedRevision;
+  }, [feedback, openThreadId, sheetOpen, revision, loadedRevision]);
 
   useEffect(() => {
     inputsRef.current = feedback.inputs;
@@ -371,6 +402,7 @@ export function useOverlaySync(options: {
       );
       reconcileOptimisticAliases(prev, sanitized, getOptimisticState());
       feedbackRef.current = sanitized;
+      hydratedRef.current = true;
       setFeedback(sanitized);
       setHydrated(true);
       if (openThreadRef.current) {
@@ -508,17 +540,38 @@ export function useOverlaySync(options: {
       );
     };
 
+    const handleSnapshot = (
+      snapshot: Extract<ServerEvent, { type: "snapshot" }>["snapshot"],
+    ): void => {
+      const wasHydrated = hydratedRef.current;
+      seedSeenAgentReplyIds(
+        seenReplyMsgIdsRef.current,
+        snapshot.feedback.threads,
+      );
+      applyIncomingFeedback(snapshot.feedback, false);
+      setRevision(snapshot.meta.revision);
+      setHasPrevious(snapshot.meta.hasPrevious);
+      setIsProxy(snapshot.meta.format === "proxy");
+      if (wasHydrated) setInboxSeq((n) => n + 1);
+    };
+
+    const handleUpdated = (
+      event: Extract<ServerEvent, { type: "updated" }>,
+    ): void => {
+      clearTimer(replyTimerRef);
+      setRevision(event.revision);
+      setHasPrevious(event.hasPrevious);
+      if (event.revision > loadedRevisionRef.current) {
+        setUndoDelete(null);
+        setFeedback((prev) => ({ ...prev, status: undefined }));
+        setBanner({ kind: "revision_ready", revision: event.revision });
+      }
+    };
+
     const handleEvent = (event: ServerEvent): void => {
       switch (event.type) {
         case "snapshot":
-          seedSeenAgentReplyIds(
-            seenReplyMsgIdsRef.current,
-            event.snapshot.feedback.threads,
-          );
-          applyIncomingFeedback(event.snapshot.feedback, false);
-          setRevision(event.snapshot.meta.revision);
-          setHasPrevious(event.snapshot.meta.hasPrevious);
-          setIsProxy(event.snapshot.meta.format === "proxy");
+          handleSnapshot(event.snapshot);
           return;
         case "feedback":
           applyIncomingFeedback(event.feedback, true);
@@ -531,14 +584,7 @@ export function useOverlaySync(options: {
           }));
           return;
         case "updated":
-          clearTimer(replyTimerRef);
-          setRevision(event.revision);
-          setHasPrevious(event.hasPrevious);
-          if (event.revision > config.revision) {
-            setUndoDelete(null);
-            setFeedback((prev) => ({ ...prev, status: undefined }));
-            setBanner({ kind: "revision_ready", revision: event.revision });
-          }
+          handleUpdated(event);
           return;
         case "thread_reply":
           handleThreadReply(event.threadId, event.message);
@@ -569,6 +615,7 @@ export function useOverlaySync(options: {
     const unsubscribe = transport.subscribe(handleEvent, {
       onConnectionChange: setConnectionState,
       onReconnect: () => {
+        if (!disposed) setInboxSeq((n) => n + 1);
         void resyncFeedback(transport, openThreadRef, (sanitized) => {
           if (!disposed) applyIncomingFeedback(sanitized, false);
         });
@@ -581,7 +628,6 @@ export function useOverlaySync(options: {
     };
   }, [
     transport,
-    config.revision,
     config.title,
     onAnnotate,
     applyIncomingFeedback,
@@ -753,7 +799,7 @@ export function useOverlaySync(options: {
       setFeedback((prev) => applyDeliveryEvent(prev, req, receipt));
       return receipt;
     } catch {
-      reportError("Could not retry wake. Check connection.");
+      reportError("Couldn't reach agent. Check connection.");
       return undefined;
     }
   };
@@ -790,28 +836,24 @@ export function useOverlaySync(options: {
     );
   };
 
-  const handoffText =
-    config.liveness === "offline" || config.liveness === "archived"
-      ? buildOfflineHandoffText({
-          title: config.title,
-          handoffPrompt: config.handoffPrompt,
-          feedback: visibleFeedback,
-          summary,
-        })
-      : undefined;
-
+  const handoffText = resolveOfflineHandoffText(
+    config,
+    visibleFeedback,
+    summary,
+  );
   const calmNowMs = useCalmStatusClock(visibleFeedback);
+  const effectiveBanner = filterStaleRevisionBanner(banner, loadedRevision);
 
   const statusPill = selectStatusPill({
     connectionState,
     sending: showSendingPill,
     feedback: visibleFeedback,
     revision,
-    loadedRevision: config.revision,
+    loadedRevision,
     openThreadId,
     seenThreadReplyKeys: seenReplies.threads,
     errorMessage: actionError,
-    banner: resolveStatusBanner(banner, visibleFeedback),
+    banner: resolveStatusBanner(effectiveBanner, visibleFeedback),
     undoDelete,
     dismissedStates,
     liveness: config.liveness,
@@ -827,7 +869,7 @@ export function useOverlaySync(options: {
     connectionState,
     sending,
     revision,
-    loadedRevision: config.revision,
+    loadedRevision,
     hasPrevious,
     isProxy,
     statusPill,

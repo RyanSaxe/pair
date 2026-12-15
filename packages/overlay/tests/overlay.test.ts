@@ -572,7 +572,7 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   const second = stacked.extraStates?.[0];
   assert.ok(second);
   assert.equal(second.text, "No live agent · notes stay as drafts");
-  assert.equal(second.copyLabel, "Copy handoff");
+  assert.equal(second.copyLabel, "Copy for agent");
   assert.equal(second.copyFallback, true);
 
   const dismissed = new Set<string>([stacked.dismissKey]);

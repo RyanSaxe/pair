@@ -63,16 +63,27 @@ function canConsumeWheelInContainer(
   const path = event.composedPath();
   if (!path.includes(container)) return false;
   for (const node of path) {
-    if (node === container) break;
-    if (!(node instanceof HTMLElement)) continue;
     if (
-      (event.deltaY !== 0 && canElementScrollY(node, event.deltaY)) ||
-      (event.deltaX !== 0 && canElementScrollX(node, event.deltaX))
+      node instanceof HTMLElement &&
+      ((event.deltaY !== 0 && canElementScrollY(node, event.deltaY)) ||
+        (event.deltaX !== 0 && canElementScrollX(node, event.deltaX)))
     ) {
       return true;
     }
+    if (node === container) break;
   }
   return false;
+}
+
+function isElementTouchScrollable(node: HTMLElement): boolean {
+  const cs = window.getComputedStyle(node);
+  const scrollY =
+    node.scrollHeight > node.clientHeight + 1 &&
+    SCROLLABLE_OVERFLOW.has(cs.overflowY);
+  const scrollX =
+    node.scrollWidth > node.clientWidth + 1 &&
+    SCROLLABLE_OVERFLOW.has(cs.overflowX);
+  return scrollY || scrollX;
 }
 
 function hasScrollableTouchAncestor(
@@ -82,16 +93,10 @@ function hasScrollableTouchAncestor(
   const path = event.composedPath();
   if (!path.includes(container)) return false;
   for (const node of path) {
+    if (node instanceof HTMLElement && isElementTouchScrollable(node)) {
+      return true;
+    }
     if (node === container) break;
-    if (!(node instanceof HTMLElement)) continue;
-    const cs = window.getComputedStyle(node);
-    const scrollY =
-      node.scrollHeight > node.clientHeight + 1 &&
-      SCROLLABLE_OVERFLOW.has(cs.overflowY);
-    const scrollX =
-      node.scrollWidth > node.clientWidth + 1 &&
-      SCROLLABLE_OVERFLOW.has(cs.overflowX);
-    if (scrollY || scrollX) return true;
   }
   return false;
 }

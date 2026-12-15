@@ -19,7 +19,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveAnchorGeometry } from "./anchors.ts";
-import type { BoxRect } from "./hooks/useCommentMode.ts";
+import type { BoxRect } from "./hooks/commentTargeting.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";
 import { collectTopStickyBars, stickyBottomForElement } from "./sticky.ts";
 import type { OverlayTransport } from "./transport.ts";
@@ -42,10 +42,65 @@ function syncTopLayerScrollVars(): void {
   }
 }
 
+const SCROLLABLE_Y_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
+
+export function findScrollContainer(el: Element | null): HTMLElement | null {
+  let cur: Element | null = el;
+  while (cur) {
+    if (
+      cur === document.body ||
+      cur === document.documentElement ||
+      cur === document.scrollingElement
+    ) {
+      return null;
+    }
+    if (cur instanceof HTMLElement && cur.scrollHeight > cur.clientHeight + 1) {
+      if (SCROLLABLE_Y_OVERFLOW.has(window.getComputedStyle(cur).overflowY)) {
+        return cur;
+      }
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function findFallbackScrollContainer(): HTMLElement | null {
+  const docEl = document.scrollingElement;
+  if (docEl && docEl.scrollHeight > docEl.clientHeight + 1) return null;
+  const pairScroll = document.querySelector(".pair-scroll");
+  if (
+    pairScroll instanceof HTMLElement &&
+    pairScroll.scrollHeight > pairScroll.clientHeight + 1
+  ) {
+    return pairScroll;
+  }
+  return null;
+}
+
+function scrollRectInContainer(container: HTMLElement, rect: DOMRect): void {
+  const cRect = container.getBoundingClientRect();
+  const relTop = rect.top - cRect.top;
+  const safeTop = 16;
+  const bottomClipped =
+    rect.height < cRect.height * 0.6 &&
+    relTop + rect.height > cRect.height - 64;
+  if (relTop < safeTop || relTop > cRect.height - 120 || bottomClipped) {
+    const desiredTop = Math.max(safeTop, Math.round(cRect.height * 0.32));
+    const top = Math.max(0, container.scrollTop + relTop - desiredTop);
+    container.scrollTo({ top, behavior: "instant" });
+    syncTopLayerScrollVars();
+  }
+}
+
 function scrollAnchorGeometry(anchor: Anchor): boolean {
   const geom = resolveAnchorGeometry(anchor);
   if (!geom) return false;
   const { el, rect } = geom;
+  const container = findScrollContainer(el?.parentElement ?? null);
+  if (container) {
+    scrollRectInContainer(container, rect);
+    return true;
+  }
   const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
   const safeTop = Math.max(16, stickyBottom + 16);
   const bottomClipped =
@@ -67,7 +122,13 @@ function scrollAnchorGeometry(anchor: Anchor): boolean {
 export function scrollAnchorIfOffscreen(anchor: Anchor): void {
   if (scrollAnchorGeometry(anchor)) return;
   if (anchor.kind === "page" || typeof anchor.scrollY !== "number") return;
-  window.scrollTo({ top: Math.max(0, anchor.scrollY), behavior: "instant" });
+  const targetTop = Math.max(0, anchor.scrollY);
+  const fallback = findFallbackScrollContainer();
+  if (fallback) {
+    fallback.scrollTo({ top: targetTop, behavior: "instant" });
+  } else {
+    window.scrollTo({ top: targetTop, behavior: "instant" });
+  }
   syncTopLayerScrollVars();
   // Give virtualized/recycled lists a moment to mount the row at scrollY, then refine.
   window.requestAnimationFrame(() => {
@@ -135,6 +196,19 @@ export function resolvePopoverTarget(
     : null;
 }
 
+function matchesArtifactRunningStatus(
+  thread: Thread,
+  status: { targetId: string; state?: "running" | "done" | "error" },
+  artifactId: string | undefined,
+): boolean {
+  return (
+    artifactId !== undefined &&
+    status.state === "running" &&
+    status.targetId === artifactId &&
+    thread.messages.at(-1)?.author === "reviewer"
+  );
+}
+
 export function activeThreadStatus(
   target: PopoverTarget | null,
   status?: {
@@ -142,12 +216,20 @@ export function activeThreadStatus(
     text: string;
     state?: "running" | "done" | "error";
   },
+  artifactId?: string,
 ): string | undefined {
-  if (target?.kind !== "thread" || !status) return undefined;
-  if (status.state !== undefined && status.state !== "running") {
+  if (target?.kind !== "thread") return undefined;
+  if (target.thread.id.startsWith("opt-")) return "Sending…";
+  if (!status || (status.state !== undefined && status.state !== "running")) {
     return undefined;
   }
-  return status.targetId === target.thread.id ? status.text : undefined;
+  if (
+    status.targetId === target.thread.id ||
+    matchesArtifactRunningStatus(target.thread, status, artifactId)
+  ) {
+    return status.text;
+  }
+  return undefined;
 }
 
 const INPUT_ENVELOPE_KEYS = new Set([

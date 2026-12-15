@@ -131,6 +131,8 @@ const VALID_DELIVERY_STATES = new Set([
 ]);
 
 const OFFLINE_ERROR_THRESHOLD = 3;
+const RECONNECT_BACKOFF_MS = [1000, 2000, 5000] as const;
+const RESUME_RECONNECT_DEBOUNCE_MS = 800;
 
 function isServerEvent(value: unknown): value is ServerEvent {
   if (typeof value !== "object" || value === null || !("type" in value)) {
@@ -248,14 +250,31 @@ function actionToHttp(apiBase: string, action: OverlayAction): HttpSpec {
   return { path, method: route.method, body: buildActionBody(action) };
 }
 
+function parseSseEvent(msg: Event): ServerEvent | null {
+  if (!(msg instanceof MessageEvent) || typeof msg.data !== "string") {
+    return null;
+  }
+  try {
+    const parsed: unknown = JSON.parse(msg.data);
+    return isServerEvent(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function subscribeSse(
   apiBase: string,
   listener: (event: ServerEvent) => void,
   options?: SubscribeOptions,
 ): () => void {
-  const source = new EventSource(`${apiBase}/events`);
   let state: ConnectionState = navigator.onLine ? "connecting" : "offline";
   let consecutiveErrors = 0;
+  let backoffIndex = 0;
+  let closed = false;
+  let source: EventSource | null = null;
+  let detachCurrent: (() => void) | null = null;
+  let reconnectTimer: number | null = null;
+  let lastResumeReconnectAt = 0;
 
   const setState = (next: ConnectionState): void => {
     if (state === next) return;
@@ -264,35 +283,84 @@ function subscribeSse(
   };
   options?.onConnectionChange?.(state);
 
-  const onMessage = (msg: Event): void => {
-    if (!(msg instanceof MessageEvent) || typeof msg.data !== "string") {
-      return;
+  const clearReconnectTimer = (): void => {
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
-    if (state !== "connected") {
+  };
+
+  const closeCurrentSource = (): void => {
+    detachCurrent?.();
+    detachCurrent = null;
+    source = null;
+  };
+
+  const scheduleReconnect = (): void => {
+    if (closed || reconnectTimer !== null) return;
+    const idx = Math.min(backoffIndex, RECONNECT_BACKOFF_MS.length - 1);
+    const delay = RECONNECT_BACKOFF_MS[idx] ?? 5000;
+    backoffIndex += 1;
+    reconnectTimer = window.setTimeout(() => {
+      reconnectTimer = null;
+      if (!closed) connectSource();
+    }, delay);
+  };
+
+  const connectSource = (): void => {
+    if (closed) return;
+    clearReconnectTimer();
+    closeCurrentSource();
+    const next = new EventSource(`${apiBase}/events`);
+    source = next;
+
+    const onMessage = (msg: Event): void => {
+      if (closed || source !== next) return;
+      const parsed = parseSseEvent(msg);
+      if (state !== "connected") {
+        consecutiveErrors = 0;
+        backoffIndex = 0;
+        setState("connected");
+      }
+      if (parsed) listener(parsed);
+    };
+    const onOpen = (): void => {
+      if (closed || source !== next) return;
+      clearReconnectTimer();
+      backoffIndex = 0;
+      const recovering = state === "reconnecting" || state === "offline";
       consecutiveErrors = 0;
       setState("connected");
-    }
-    try {
-      const parsed: unknown = JSON.parse(msg.data);
-      if (isServerEvent(parsed)) listener(parsed);
-    } catch {
-      // Ignore malformed SSE lines
+      if (recovering) options?.onReconnect?.();
+    };
+    const onError = (): void => {
+      if (closed || source !== next) return;
+      consecutiveErrors += 1;
+      const offline =
+        !navigator.onLine || consecutiveErrors >= OFFLINE_ERROR_THRESHOLD;
+      setState(offline ? "offline" : "reconnecting");
+      if (next.readyState === EventSource.CLOSED) scheduleReconnect();
+    };
+
+    next.addEventListener("message", onMessage);
+    next.addEventListener("open", onOpen);
+    next.addEventListener("error", onError);
+    detachCurrent = (): void => {
+      next.removeEventListener("message", onMessage);
+      next.removeEventListener("open", onOpen);
+      next.removeEventListener("error", onError);
+      next.close();
+    };
+  };
+
+  const ensureLiveSource = (): void => {
+    if (!source || source.readyState === EventSource.CLOSED) {
+      backoffIndex = 0;
+      if (state === "offline") setState("reconnecting");
+      connectSource();
     }
   };
-  const onOpen = (): void => {
-    const recovering = state === "reconnecting" || state === "offline";
-    consecutiveErrors = 0;
-    setState("connected");
-    if (recovering) options?.onReconnect?.();
-  };
-  const onError = (): void => {
-    consecutiveErrors += 1;
-    if (!navigator.onLine || consecutiveErrors >= OFFLINE_ERROR_THRESHOLD) {
-      setState("offline");
-      return;
-    }
-    setState("reconnecting");
-  };
+
   const onNetworkChange = (ev: Event): void => {
     if (ev.type === "offline") {
       consecutiveErrors = OFFLINE_ERROR_THRESHOLD;
@@ -300,27 +368,42 @@ function subscribeSse(
       return;
     }
     consecutiveErrors = 0;
-    if (source.readyState === EventSource.OPEN) {
+    if (source?.readyState === EventSource.OPEN) {
       const recovering = state !== "connected";
       setState("connected");
       if (recovering) options?.onReconnect?.();
       return;
     }
     if (state === "offline") setState("reconnecting");
+    ensureLiveSource();
   };
 
-  source.addEventListener("message", onMessage);
-  source.addEventListener("open", onOpen);
-  source.addEventListener("error", onError);
+  const handleResume = (): void => {
+    if (closed) return;
+    ensureLiveSource();
+    const now = Date.now();
+    if (now - lastResumeReconnectAt < RESUME_RECONNECT_DEBOUNCE_MS) return;
+    lastResumeReconnectAt = now;
+    options?.onReconnect?.();
+  };
+
+  const onVisibilityChange = (): void => {
+    if (document.visibilityState === "visible") handleResume();
+  };
+
+  connectSource();
   window.addEventListener("offline", onNetworkChange);
   window.addEventListener("online", onNetworkChange);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("pageshow", handleResume);
   return (): void => {
-    source.removeEventListener("message", onMessage);
-    source.removeEventListener("open", onOpen);
-    source.removeEventListener("error", onError);
+    closed = true;
+    clearReconnectTimer();
+    closeCurrentSource();
     window.removeEventListener("offline", onNetworkChange);
     window.removeEventListener("online", onNetworkChange);
-    source.close();
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    window.removeEventListener("pageshow", handleResume);
   };
 }
 

@@ -5,8 +5,16 @@
 .settings-modal,
 .sheet.cw {
   --rz-radius: 16px;
-  /* Lets handles straddle the border and menus extend past a small surface */
-  overflow: visible;
+}
+
+@media (min-width: 641px) and (pointer: fine) {
+  .popover,
+  .send-popover,
+  .settings-modal,
+  .sheet.cw {
+    /* Lets handles straddle the border and menus extend past a small surface */
+    overflow: visible;
+  }
 }
 
 .sheet.cw {
@@ -17,8 +25,115 @@
   --rz-radius: 18px;
 }
 
-.popover[data-resizing] {
+.popover[data-resizing],
+.send-popover[data-resizing],
+.outline-popover[data-resizing] {
   transition: none;
+}
+
+/* Native iOS bottom-sheet drag grabber */
+.sheet-grabber {
+  flex: none;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sheet-grabber-bar {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-2);
+  transition:
+    background 0.14s var(--ease),
+    width 0.14s var(--ease);
+}
+
+.sheet-grabber[data-dragging="true"] .sheet-grabber-bar {
+  width: 44px;
+  background: var(--fg-3);
+}
+
+.popover:has(> .sheet-grabber[data-edge="top"]) {
+  padding-top: 0;
+}
+
+.popover:has(> .sheet-grabber[data-edge="bottom"]) {
+  padding-bottom: 0;
+}
+
+.sheet-grabber + .send-hd,
+.sheet-grabber + .outline-hd {
+  padding-top: 2px;
+}
+
+.outline-popover:has(> .sheet-grabber) {
+  padding-top: 0;
+}
+
+@media (max-height: 460px) and (pointer: coarse),
+  (max-height: 460px) and (max-width: 720px) {
+  .sheet-grabber {
+    height: 32px;
+    min-height: 32px;
+  }
+
+  .popover {
+    padding: 6px 8px;
+  }
+
+  .popover:has(> .sheet-grabber[data-edge="top"]) {
+    padding-top: 0;
+  }
+
+  .popover:has(> .sheet-grabber[data-edge="bottom"]) {
+    padding-bottom: 0;
+  }
+
+  .pop-whisper-hd .icon-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .thread {
+    margin-top: 6px;
+    padding-top: 8px;
+    gap: 8px;
+  }
+
+  .composer {
+    margin-top: 6px;
+  }
+
+  .composer textarea {
+    min-height: 34px;
+    max-height: 72px;
+    padding: 6px 4px 6px 10px;
+  }
+
+  .strip {
+    padding-top: 2px;
+    min-height: 30px;
+  }
+
+  .strip .icon-btn,
+  .enter {
+    width: 32px;
+    height: 32px;
+  }
 }
 
 .rz {

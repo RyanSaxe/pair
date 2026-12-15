@@ -387,6 +387,9 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     if (typeof EventSource !== "function") return;
     let source = null;
     let refreshTimer = null;
+    let resumeTimer = null;
+    let hasConnectedOnce = false;
+    let disconnected = false;
 
     async function refreshFromSse() {
       if (pendingNavigation) {
@@ -513,31 +516,153 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       }, 120);
     }
 
-    try {
-      source = new EventSource("/api/events");
-      source.addEventListener("collection:updated", (evt) => {
-        if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
-          return;
-        }
+    function scheduleResumeRefresh() {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => {
+        resumeTimer = null;
+        scheduleRefresh();
+      }, 800);
+    }
+
+    function connectEventSource() {
+      if (source) {
         try {
-          const payload = JSON.parse(evt.data);
-          if (!payload || typeof payload !== "object") return;
-          const targetId =
-            payload.sessionId ||
-            payload.collectionId ||
-            (payload.collection && payload.collection.id);
-          if (targetId !== BOOT.sessionId) return;
-          scheduleRefresh();
+          source.close();
         } catch {}
-      });
-      window.addEventListener("beforeunload", () => {
-        if (refreshTimer) clearTimeout(refreshTimer);
-        if (source) source.close();
-      });
-    } catch {}
+        source = null;
+      }
+      try {
+        const nextSource = new EventSource("/api/events");
+        source = nextSource;
+        nextSource.addEventListener("open", () => {
+          if (nextSource !== source) return;
+          if (hasConnectedOnce && disconnected) {
+            disconnected = false;
+            scheduleRefresh();
+          } else {
+            hasConnectedOnce = true;
+            disconnected = false;
+          }
+        });
+        nextSource.addEventListener("error", () => {
+          if (nextSource !== source) return;
+          if (hasConnectedOnce) disconnected = true;
+        });
+        nextSource.addEventListener("collection:updated", (evt) => {
+          if (nextSource !== source) return;
+          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
+            return;
+          }
+          try {
+            const payload = JSON.parse(evt.data);
+            if (!payload || typeof payload !== "object") return;
+            const targetId =
+              payload.sessionId ||
+              payload.collectionId ||
+              (payload.collection && payload.collection.id);
+            if (targetId !== BOOT.sessionId) return;
+            scheduleRefresh();
+          } catch {}
+        });
+      } catch {}
+    }
+
+    function handleResume() {
+      if (!source || source.readyState === EventSource.CLOSED) {
+        disconnected = hasConnectedOnce;
+        connectEventSource();
+      }
+      scheduleResumeRefresh();
+    }
+
+    connectEventSource();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        handleResume();
+      }
+    });
+    window.addEventListener("pageshow", () => {
+      handleResume();
+    });
+    window.addEventListener("beforeunload", () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (resumeTimer) clearTimeout(resumeTimer);
+      if (source) source.close();
+    });
   }
 
   installLiveSessionEvents();
+`.trim();
+
+export const SHELL_CLIENT_CHROME_SCRIPT = `
+  function ensureMobileRailCloseButton() {
+    const railTop = document.querySelector(".pair-rail-top");
+    if (!railTop || document.getElementById("pairRailClose")) return;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.id = "pairRailClose";
+    closeBtn.className = "pair-rail-close";
+    closeBtn.setAttribute("aria-label", "Close sidebar");
+    closeBtn.innerHTML =
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    const sessionPop = document.getElementById("pairSessionPop");
+    if (sessionPop && sessionPop.parentElement === railTop) {
+      railTop.insertBefore(closeBtn, sessionPop);
+    } else {
+      railTop.appendChild(closeBtn);
+    }
+  }
+
+  function resolveLatestRoundHref() {
+    const sid = encodeURIComponent(BOOT.sessionId);
+    const agreedHref = "/s/" + sid + "/agreed";
+    const parsed = parseSameSessionRoute(window.location.pathname);
+    if (parsed && parsed.view === "page" && parsed.page && navEl) {
+      const samePageLatest =
+        "/s/" + sid + "/p/" + encodeURIComponent(parsed.page);
+      for (const link of navEl.querySelectorAll(".pair-nav-ver-link")) {
+        if (link.getAttribute("href") === samePageLatest) {
+          return samePageLatest;
+        }
+      }
+    }
+    return agreedHref;
+  }
+
+  function syncPastRoundBanner(isSnapshot, roundNum, latestRoundNum) {
+    const docEl = document.querySelector(".pair-doc");
+    if (!docEl) return;
+    let banner = document.getElementById("pairPastRoundBanner");
+    if (!isSnapshot || roundNum === latestRoundNum) {
+      if (banner) banner.remove();
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "pairPastRoundBanner";
+      banner.className = "pair-past-round-banner";
+      banner.setAttribute("data-pair-ignore", "1");
+      banner.setAttribute("role", "status");
+      const textEl = document.createElement("span");
+      textEl.className = "pair-past-round-text";
+      const btnEl = document.createElement("button");
+      btnEl.type = "button";
+      btnEl.className = "pair-past-round-btn";
+      btnEl.setAttribute("data-pair-back-latest", "1");
+      banner.append(textEl, btnEl);
+    }
+    const textEl = banner.querySelector(".pair-past-round-text");
+    const btnEl = banner.querySelector(".pair-past-round-btn");
+    if (textEl) {
+      textEl.textContent = "Viewing Round " + roundNum + " · Read only";
+    }
+    if (btnEl) {
+      btnEl.textContent = "Back to Round " + latestRoundNum;
+    }
+    if (docEl.firstElementChild !== banner) {
+      docEl.prepend(banner);
+    }
+  }
 `.trim();
 
 export const SHELL_CLIENT_KEYS_SCRIPT = `

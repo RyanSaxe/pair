@@ -506,14 +506,14 @@ function buildReplyFeedbackHandler(
       );
     }
     const replySummary = input.summary ?? input.text;
-    hub.sse.broadcast("feedback:created", {
-      targetId: input.targetId,
-      feedback: updated,
-    });
     updateTargetStatus(hub, input.targetId, {
       text: "Replied to feedback",
       state: "done",
       runId: "main",
+    });
+    hub.sse.broadcast("feedback:created", {
+      targetId: input.targetId,
+      feedback: updated,
     });
     saveAgentReplyNotification({
       hub,
@@ -649,14 +649,14 @@ function buildReplyThreadHandler(
     if (!message) {
       throw new Error(`Thread "${input.threadId}" has no messages.`);
     }
-    hub.sse.broadcast("thread:updated", {
-      targetId: input.targetId,
-      thread: updated,
-    });
     if (shouldIndexThread(updated)) {
       hub.indexDb.upsertDocument(buildThreadSearchDocument(hub.store, updated));
     }
     recordThreadReplyStatus({ hub, input, updated });
+    hub.sse.broadcast("thread:updated", {
+      targetId: input.targetId,
+      thread: updated,
+    });
     const baseResult = { targetId: input.targetId, thread: updated, message };
     const guidance = await runPluginAfterTool({
       hub,
