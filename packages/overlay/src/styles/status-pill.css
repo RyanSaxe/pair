@@ -710,21 +710,21 @@
   );
   animation:
     pop-in 0.14s var(--ease),
-    seltool-cue-arrive 1150ms cubic-bezier(0.16, 1, 0.3, 1);
+    seltool-cue-arrive 1400ms ease-out;
 }
 
 @keyframes seltool-cue-arrive {
   0%,
-  15% {
+  20% {
     box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--accent) 62%, transparent),
-      0 0 0 6px color-mix(in srgb, var(--accent) 16%, transparent),
+      0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent),
+      0 0 16px 3px color-mix(in srgb, var(--accent) 28%, transparent),
       var(--shadow-ink);
   }
   100% {
     box-shadow:
       0 0 0 1.5px transparent,
-      0 0 0 6px transparent,
+      0 0 16px 3px transparent,
       var(--shadow-ink);
   }
 }

@@ -23,7 +23,7 @@
   transition: width 0.16s var(--ease);
   animation:
     pop-rise 170ms var(--ease),
-    pop-cue-arrive 1150ms cubic-bezier(0.16, 1, 0.3, 1);
+    pop-cue-arrive 1400ms ease-out;
 }
 
 .popover[data-mode="note"] {
@@ -44,16 +44,16 @@
 
 @keyframes pop-cue-arrive {
   0%,
-  15% {
+  20% {
     box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--pop-cue) 62%, transparent),
-      0 0 0 6px color-mix(in srgb, var(--pop-cue) 16%, transparent),
+      0 0 0 1.5px color-mix(in srgb, var(--pop-cue) 72%, transparent),
+      0 0 18px 4px color-mix(in srgb, var(--pop-cue) 28%, transparent),
       var(--shadow-pop);
   }
   100% {
     box-shadow:
       0 0 0 1px var(--pop-ring),
-      0 0 0 6px transparent,
+      0 0 18px 4px transparent,
       var(--shadow-pop);
   }
 }
