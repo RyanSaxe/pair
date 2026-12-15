@@ -63,15 +63,51 @@ async function readPageLayoutHealth(page) {
     const hasErrorBox = Boolean(
       document.querySelector('[data-tsx-error="1"], .pk-error-pre'),
     );
+    const hasTopBadgeStrip = [...document.querySelectorAll("h1")].some(
+      (heading) => {
+        const row = heading.previousElementSibling;
+        if (!row || !heading.checkVisibility()) return false;
+        const badges = row.matches(".pk-badge")
+          ? [row]
+          : [...row.querySelectorAll(".pk-badge")];
+        if (!badges.length) return false;
+        const badgeText = badges.map((badge) => badge.textContent).join("");
+        const top = heading.getBoundingClientRect().top;
+        return (
+          row.textContent.replace(/\s/g, "") === badgeText.replace(/\s/g, "") &&
+          badges.some(
+            (badge) =>
+              badge.checkVisibility() &&
+              badge.getBoundingClientRect().bottom <= top,
+          )
+        );
+      },
+    );
+    const hasDiagramError = [
+      ...document.querySelectorAll(
+        "[data-diagram], .pk-error-pre, [data-tsx-error]",
+      ),
+    ].some((el) =>
+      /Cannot read properties|Diagram requires/i.test(el.innerText),
+    );
     const textLength = (document.body?.innerText ?? "").trim().length;
     return {
       scrollWidth,
       clientWidth,
       noHorizontalOverflow: scrollWidth <= clientWidth + 2,
       hasErrorBox,
+      hasTopBadgeStrip,
+      hasDiagramError,
       textLength,
     };
   });
+}
+
+export function craftChecks(browserCheck) {
+  return {
+    noTopBadgeStrip: browserCheck.hasTopBadgeStrip === false,
+    noDiagramErrors: browserCheck.hasDiagramError === false,
+  };
 }
 
 export async function verifyCleanPage(url) {
@@ -108,7 +144,7 @@ export async function verifyPairSessionPages(baseUrl, sessionId, pageIds) {
   const agreedCheck = await verifyCleanPage(agreedUrl);
 
   const pageChecks = [];
-  for (const pageId of pageIds.slice(0, 2)) {
+  for (const pageId of pageIds) {
     const pageUrl = `${baseUrl}/s/${encodedSid}/p/${encodeURIComponent(pageId)}`;
     pageChecks.push(await verifyCleanPage(pageUrl));
   }
@@ -123,6 +159,8 @@ export async function verifyPairSessionPages(baseUrl, sessionId, pageIds) {
 
   return {
     ok: agreedCheck.ok && pagesOk,
+    hasTopBadgeStrip: pageChecks.some((page) => page.hasTopBadgeStrip),
+    hasDiagramError: pageChecks.some((page) => page.hasDiagramError),
     agreedOk: agreedCheck.ok,
     pagesOk,
     zeroConsoleErrors,
@@ -203,7 +241,7 @@ function summarizeRichUiCheck(options) {
     hasDiffLines,
     hasDataTable,
     hasRadixPrimitive,
-    noHorizontalOverflow: health.noHorizontalOverflow,
+    ...health,
     zeroConsoleErrors,
     ...metrics,
     consoleErrors,
@@ -438,9 +476,7 @@ function summarizeDiscoveryCheck(options) {
     hasCodeViewDiff,
     hasChartOrPlot,
     status,
-    noHorizontalOverflow: health.noHorizontalOverflow,
-    hasErrorBox: health.hasErrorBox,
-    textLength: health.textLength,
+    ...health,
     zeroConsoleErrors,
     ...metrics,
     consoleErrors,

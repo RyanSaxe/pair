@@ -61,9 +61,9 @@ most first, with anything they depend on. Give each topic its own page. Do not
 add a summary page, because Agreed is the summary.
 
 1. Call `update_collection` once with the new `round` number,
-   `metadata: { agreed }`, and `pages`, with `status: "pending"` on each page
-   you will write. Number each round one higher than the last, and do not
-   overwrite pages the reviewer already answered.
+   `metadata: { agreed: { task, items } }`, and `pages`. Set `status: "pending"`
+   on each page you will write. Number each round one higher than the last, and
+   do not overwrite pages the reviewer already answered.
 2. Call `set_status` with `targetId: collectionId` and a short `text` when you
    start something, and at least every five minutes until the round is finished.
    Report only work that is happening now.
@@ -93,7 +93,10 @@ proposal. A request about work you are already doing is part of that work.
 ## Handle feedback and threads
 
 1. Call `read_feedback` with `targetId: collectionId`.
-2. Update Agreed first.
+2. Update Agreed first. Pass `agreed: { task, items }` in `metadata`. Use
+   `items` for settled decisions. Never use `alignments` as a key. For other
+   work, include `proposals: [{ id, title, delivers, state }]` in `metadata`.
+   Always include `delivers` when you update a proposal.
 3. Publish the next round.
 4. Close the batch with `reply_feedback`. Use `outcome: "updated"` after you
    publish a revision, `"answered"` when a text reply settles it, and

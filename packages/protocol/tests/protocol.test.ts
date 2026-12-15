@@ -5,6 +5,7 @@ import {
   FeedbackBatchSchema,
   NotificationItemSchema,
   OriginRelativeHrefSchema,
+  ReactionSchema,
   SearchDocumentSchema,
   THEME_PRESETS,
   deriveLiveness,
@@ -148,4 +149,13 @@ void test("NotificationItem and SearchDocument enforce origin-relative URLs and 
     updatedAt: "2026-12-09T12:00:00.000Z",
   });
   assert.equal(doc.tier, "live");
+});
+
+void test("reactions accept one Unicode emoji including joined sequences", () => {
+  for (const emoji of ["🚀", "👩🏽‍💻", "🇯🇵", "1️⃣", "❤️"]) {
+    assert.equal(ReactionSchema.parse(emoji), emoji);
+  }
+  for (const invalid of ["", "ship", "🚀🔥", " 🚀", "🚀\n"]) {
+    assert.equal(ReactionSchema.safeParse(invalid).success, false);
+  }
 });

@@ -8,7 +8,7 @@ Start a round with one call that updates Agreed and lists the pages:
 update_collection({
   collectionId,
   round: 2,
-  metadata: { agreed: { items } },
+  metadata: { agreed: { task, items } },
   pages: [
     { id: "retry-policy", title: "Retry policy", kind: "tsx", status: "pending" },
     { id: "retry-metrics", title: "Retry metrics", kind: "tsx", status: "pending" },
@@ -42,6 +42,11 @@ create_artifact({
   answer, publish the change in the next round.
 
 ## Write the source
+
+Before writing TSX, call `get_component_reference` for exact `@/ui` props. Pass
+`component: "Diagram"` for one entry or omit `component` for the full reference
+at `pair://references/components.md`. Check each prop name and value yourself.
+The compiler checks imports but does not check props.
 
 Use `kind: "tsx"` for a page with decisions, code, diagrams, or charts. Use
 `kind: "html"` for plain content or a self-contained prototype.
@@ -86,9 +91,6 @@ export default function RetryPolicy() {
 }
 ```
 
-- Read `pair://references/components.md` for exact props before you use a
-  component. The compiler rejects an unknown `"@/ui"` import, and does not check
-  props. Compare every prop name and value with the reference yourself.
 - Import every component you use, and only those.
 - Export one default component.
 - Give the page one title, with `Page` or one `h1`. Put what matters most

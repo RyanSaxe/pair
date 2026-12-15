@@ -769,13 +769,29 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     0,
   );
   await header.getByRole("button", { name: "Resolve" }).waitFor();
-  await pane.getByRole("button", { name: "Add reaction" }).click();
-  await pane.getByRole("button", { name: "👍" }).waitFor();
+  const trigger = pane.getByRole("button", { name: "Add reaction" });
+  const search = pane.getByPlaceholder("Search emoji...");
+  assert.equal(await search.count(), 0);
+  await trigger.click();
+  await search.focus();
   await page.keyboard.press("Escape");
-  await pane.getByRole("button", { name: "👍" }).waitFor({ state: "hidden" });
-  await pane.getByRole("button", { name: "Add reaction" }).click();
-  await pane.getByRole("button", { name: "👍" }).click();
-  await pane.getByRole("button", { name: "Remove 👍 reaction" }).waitFor();
+  await search.waitFor({ state: "hidden" });
+  await trigger.click();
+  await search.fill("rocket");
+  assert.equal(await pane.getByRole("button", { name: "🐛" }).count(), 0);
+  await pane.getByRole("button", { name: "🚀" }).click();
+  const chip = pane.getByRole("button", { name: "Remove 🚀 reaction" });
+  await chip.waitFor();
+  const saved = await page.evaluate(() =>
+    localStorage.getItem("pair-overlay:recent-emojis"),
+  );
+  assert.equal(JSON.parse(saved ?? "[]")[0], "🚀");
+  await trigger.click();
+  const recent = pane.getByLabel("Recent");
+  assert.equal(await recent.getByRole("button").first().textContent(), "🚀");
+  await recent.getByRole("button", { name: "🚀" }).click();
+  await chip.waitFor({ state: "hidden" });
+  await trigger.waitFor();
   await page.getByRole("button", { name: "All", exact: true }).click();
   await page
     .locator(".cw-row")
@@ -951,22 +967,19 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
   await pane.locator("textarea").fill("draft");
   for (const emoji of ["👍", "👀"]) {
     await pane.getByRole("button", { name: "Add reaction" }).click();
-    await pane.getByRole("button", { name: emoji, exact: true }).click();
-    await pane
-      .getByRole("button", { name: "Remove " + emoji + " reaction" })
-      .waitFor();
+    await pane.getByLabel("Recent").getByText(emoji).click();
+    await pane.getByLabel(`Remove ${emoji} reaction`).waitFor();
   }
   assert.equal(await pane.locator("textarea").inputValue(), "draft");
   await pane.getByRole("button", { name: "Locate" }).click();
   const inline = page.locator(".thread");
-  await inline.getByRole("button", { name: "Remove 👍 reaction" }).click();
-  await inline
-    .getByRole("button", { name: "Remove 👍 reaction" })
-    .waitFor({ state: "hidden" });
+  const thumbsUp = inline.getByRole("button", { name: "Remove 👍 reaction" });
+  await thumbsUp.click();
+  await thumbsUp.waitFor({ state: "hidden" });
   await inline.getByRole("button", { name: "Remove 👀 reaction" }).waitFor();
   await inline.getByRole("button", { name: "Add reaction" }).click();
-  await inline.getByRole("button", { name: "👍", exact: true }).click();
-  await inline.getByRole("button", { name: "Remove 👍 reaction" }).waitFor();
+  await inline.getByLabel("Recent").getByText("👍").click();
+  await thumbsUp.waitFor();
   assert.ok(await page.locator(".popover textarea").isEditable());
   await page
     .locator(".popover")

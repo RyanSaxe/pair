@@ -15,12 +15,17 @@ function guide(fileName: string): string {
   return path.join(SKILL_DIR, fileName);
 }
 
+const agreedShape =
+  "agreed: { task: { title, summary }, items: [{ id, title, detail }] }";
+const proposalShape = "proposals: [{ id, title, delivers, state }]";
+
 const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
   start: [
     "Round 1 begins now.",
     "- Share the session URL in one short line.",
     `- Read ${guide("SKILL.md")} and ${guide("agreements.md")} if you have not read them in this session.`,
-    '- Before you research, build, or write anything, call update_collection with metadata.agreed ({ task: { title, summary }, items }) and pages, with status: "pending" on each page you will write.',
+    `- Before you research, build, or write anything, call update_collection with metadata: { ${agreedShape} } and pages, with status: "pending" on each page you will write. Use items: [] until a decision is settled.`,
+    `- For follow-up work, include ${proposalShape} in metadata. Always pass delivers. Use state: "open" for new proposals.`,
     "- Call set_status whenever you start something, and at least every five minutes until the round is finished.",
   ].join("\n"),
   agreed: [
@@ -37,12 +42,13 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     '- If you published the last page, close the handled feedback batch with reply_feedback, call set_status with state: "done", say in the chat what changed, and end your turn.',
   ].join("\n"),
   "read-feedback": [
-    "Update Agreed first via update_collection with metadata.agreed, then publish the next round's pages.",
+    `Update Agreed first via update_collection with metadata: { ${agreedShape} }, then publish the next round's pages.`,
+    "- Pass an object for metadata.agreed. Use items for the list of settled decisions. Never use alignments as a key.",
     "- Open every attachment, and read each thread about a decision with read_thread.",
     "- Compare every note with the alignments on Agreed. Record only what the reviewer settled, with sourceLabel and their exact words in sourceQuote.",
     "- A decision with no chosen option and a question with no answer are still open. A recommendation without a comment is settled only when everythingElseLooksGood is true.",
     "- When the reviewer asks you to decide, take the option you recommended, and say in the alignment's detail that you chose it.",
-    "- When a note asks for other work, record a proposal for it unless one covers it.",
+    `- When a note asks for other work, include ${proposalShape} in metadata unless a proposal already covers it. Always pass delivers. Use state: "open" for new proposals.`,
     "- Write plain, direct sentences in pages, Agreed items, and replies without em dashes, prose semicolons, or filler openings.",
   ].join("\n"),
   "read-plan": [

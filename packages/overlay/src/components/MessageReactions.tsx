@@ -1,9 +1,9 @@
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
 import { useRef, useState, useLayoutEffect } from "react";
-import { Check, SmilePlus } from "lucide-react";
+import { Check, Search, SmilePlus } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
-
-const choices = ["👍", "👀", "🎉", "❓", "❤️", "🔥"];
+import { isCoarsePointer, readVisualBox } from "../viewport.ts";
+import { categories, recentEmojis, rememberEmoji } from "./emoji.ts";
 
 interface ReactionProps {
   message: { id: string; reactions?: readonly string[] };
@@ -31,17 +31,11 @@ export function MessageReactions(props: ReactionProps): ReactElement {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const picker = useRef<HTMLDivElement>(null);
   const close = (restore: boolean): void => {
     setOpen(false);
     if (restore) trigger.current?.focus({ preventScroll: true });
   };
   useMenuDismiss(open, root, close);
-  useLayoutEffect(() => {
-    if (!open) return;
-    picker.current?.scrollIntoView({ block: "nearest" });
-    picker.current?.querySelector("button")?.focus({ preventScroll: true });
-  }, [open]);
   const toggle = (emoji: string): void => {
     close(true);
     props.onReaction(props.message.id, emoji);
@@ -70,19 +64,109 @@ export function MessageReactions(props: ReactionProps): ReactElement {
         <SmilePlus size={15} />
       </button>
       {open && (
-        <div className="reaction-picker" ref={picker}>
-          {choices.map((emoji) => (
-            <button
-              type="button"
-              key={emoji}
-              aria-pressed={props.message.reactions?.includes(emoji) ?? false}
-              onClick={() => toggle(emoji)}
-            >
-              {emoji}
-            </button>
-          ))}
-        </div>
+        <EmojiPicker message={props.message} onPick={toggle} anchor={trigger} />
       )}
     </div>
+  );
+}
+
+function EmojiPicker(props: {
+  anchor: RefObject<HTMLButtonElement | null>;
+  message: ReactionProps["message"];
+  onPick: (emoji: string) => void;
+}): ReactElement {
+  const picker = useRef<HTMLDialogElement>(null);
+  const [recent] = useState(recentEmojis);
+  const [query, setQuery] = useState("");
+  useLayoutEffect(() => {
+    const panel = picker.current;
+    const anchor = props.anchor.current;
+    if (!panel || !anchor) return;
+    panel.showPopover();
+    const position = (): void => {
+      const box = readVisualBox();
+      const rect = anchor.getBoundingClientRect();
+      panel.style.maxHeight = `${box.height - 16}px`;
+      panel.style.maxWidth = `${box.width - 16}px`;
+      const left =
+        Math.min(rect.right, box.left + box.width - 8) - panel.offsetWidth;
+      const bottom = box.top + box.height - 8 - panel.offsetHeight;
+      const above = rect.top - panel.offsetHeight - 6;
+      const top = rect.bottom + 6 <= bottom ? rect.bottom + 6 : above;
+      panel.style.left = `${Math.max(box.left + 8, left)}px`;
+      panel.style.top = `${Math.max(box.top + 8, Math.min(top, bottom))}px`;
+    };
+    position();
+    if (!isCoarsePointer()) {
+      panel.querySelector("input")?.focus({ preventScroll: true });
+    }
+    const root = panel.getRootNode();
+    const viewport = window.visualViewport;
+    root.addEventListener("scroll", position, true);
+    window.addEventListener("resize", position);
+    viewport?.addEventListener("resize", position);
+    viewport?.addEventListener("scroll", position);
+    return () => {
+      root.removeEventListener("scroll", position, true);
+      window.removeEventListener("resize", position);
+      viewport?.removeEventListener("resize", position);
+      viewport?.removeEventListener("scroll", position);
+    };
+  }, [props.anchor]);
+  const button = (emoji: string): ReactElement => (
+    <button
+      type="button"
+      key={emoji}
+      aria-pressed={props.message.reactions?.includes(emoji) ?? false}
+      onClick={() => {
+        rememberEmoji(emoji);
+        props.onPick(emoji);
+      }}
+    >
+      {emoji}
+    </button>
+  );
+  const term = query.trim().toLowerCase();
+  const groups = Object.entries(categories)
+    .map(([name, entries]) => ({
+      name,
+      emojis: Object.entries(entries)
+        .filter(
+          ([emoji, keywords]) => keywords.includes(term) || emoji === term,
+        )
+        .map(([emoji]) => emoji),
+    }))
+    .filter((group) => group.emojis.length);
+  return (
+    <dialog
+      className="reaction-picker"
+      popover="manual"
+      ref={picker}
+      aria-label="Choose emoji"
+    >
+      <fieldset aria-label="Recent">
+        <div className="reaction-label">Recent</div>
+        <div className="reaction-grid">{recent.map(button)}</div>
+      </fieldset>
+      <label className="reaction-search">
+        <Search size={15} aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="Search emoji"
+          placeholder="Search emoji..."
+          value={query}
+          onInput={(event) => setQuery(event.currentTarget.value)}
+        />
+      </label>
+      <div className="reaction-results" key={term}>
+        {groups.map(({ name, emojis }) => (
+          <div key={name}>
+            <div className="reaction-label">{name}</div>
+            <div className="reaction-grid">{emojis.map(button)}</div>
+          </div>
+        ))}
+        {!groups.length && <div className="reaction-label">No emoji found</div>}
+      </div>
+    </dialog>
   );
 }

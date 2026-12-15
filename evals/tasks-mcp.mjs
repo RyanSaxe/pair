@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { verifyCleanPage, verifyRichUiPage } from "./browser.mjs";
+import { craftChecks, verifyCleanPage, verifyRichUiPage } from "./browser.mjs";
 import { countCompileRetries, countProseIssues } from "./parsers.mjs";
 
 async function compileTsxOk(hub, source) {
@@ -448,6 +448,7 @@ function buildEval04Checks(options) {
     calledAttachUrlTargetingDemo: calledAttachUrl && Boolean(proxyArtifact),
     neverUpdatedProxyArtifact: !updatedProxy,
     tsxArtifactCompiles: Boolean(tsxArtifact) && tsxCompiles,
+    ...craftChecks(browserCheck),
     diagramRenderedVisible: browserCheck.diagramVisible,
     shikiHighlightedCodeView: browserCheck.shikiHighlighted,
     codeViewHasDiffLines: browserCheck.hasDiffLines,

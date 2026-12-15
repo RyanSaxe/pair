@@ -2,7 +2,11 @@
 
 Agreed has the task as you understand it and the decisions the reviewer has
 settled. Each settled decision is an alignment. Update Agreed before you publish
-a round's pages:
+a round's pages.
+
+In `metadata`, pass `agreed: { task, items }`. Keep `agreed` an object. Put
+settled decisions in `items` and never use `alignments` as a key. Start with
+`items: []` when no decision is settled.
 
 ```js
 update_collection({

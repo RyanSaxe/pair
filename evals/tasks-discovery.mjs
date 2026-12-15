@@ -5,7 +5,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { verifyComponentDiscoveryPage } from "./browser.mjs";
+import { craftChecks, verifyComponentDiscoveryPage } from "./browser.mjs";
 import { countCompileRetries, countProseIssues } from "./parsers.mjs";
 
 const RETRY_TS_V1 = `export interface ChargeRequest {
@@ -242,6 +242,7 @@ function buildEval07Checks(options) {
   const { calledCreateArtifact, artifact, uiImports, browserCheck } = options;
   const importedVisual = uiImports.has("Chart") || uiImports.has("Plot");
   return {
+    ...craftChecks(browserCheck),
     publishedArtifactClean:
       calledCreateArtifact && Boolean(artifact) && browserCheck.pageClean,
     choseTsxArtifact: artifact?.kind === "tsx",

@@ -2,7 +2,10 @@
 
 A proposal describes one piece of work beside the session's own task, for the
 reviewer to start or decline. Record one when you find work worth doing, or when
-the reviewer asks for other work:
+the reviewer asks for other work.
+
+Pass `metadata: { proposals: [{ id, title, delivers, state }] }`. Include
+`delivers` every time, even when you change only the state or steps.
 
 ```js
 update_collection({
@@ -14,6 +17,7 @@ update_collection({
         title: "Slide the sidebar over the page on phones",
         delivers:
           "Below 700px, the sidebar opens from an icon and slides over the page.",
+        state: "open",
         steps: ["Add the icon button", "Slide the panel", "Check at 375px"],
         recommend: "here",
       },
@@ -30,10 +34,11 @@ update_collection({
 | `steps` | The parts of the work. A string is a queued step. Pass `{ id, label, status }` to set `status` to `"queued"`, `"running"`, or `"done"`. |
 | `recommend` | Where you think the work should run: `"here"`, `"sub-session"`, or `"new-agent"`. |
 | `planItFirst` | `true` when the work needs a plan before anyone builds it. |
-| `state` | Leave it off for a new proposal. |
+| `state` | New proposals default to `"open"`. Omit it on updates to keep the current state. |
 
-Each call needs `id`, `title`, and `delivers`. An omitted field keeps its value.
-`steps` replaces the whole list, so send every step with its current status.
+Each call needs `id`, `title`, and `delivers`. Omitted optional fields keep
+their values. `steps` replaces the whole list, so send every step with its
+current status.
 
 ## Keep proposals honest
 

@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import {
+  craftChecks,
   renderSketchPng,
   verifyChartAboveMetrics,
   verifyPairSessionPages,
@@ -176,6 +177,7 @@ function buildEval03Checks(options) {
     afterToolGuidanceReturned: traceStats.afterToolGuidanceReturned,
     planBundleValidZeroDecisions: planValid,
     repliedFeedbackUpdated: repliedOk,
+    ...craftChecks(browserCheck),
     sessionPagesRenderClean: browserCheck.ok,
     noRemovedPairCliCalls: traceStats.noRemovedPairCliCalls,
   };
