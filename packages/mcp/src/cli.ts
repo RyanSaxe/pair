@@ -200,7 +200,9 @@ function resolveCliHubEndpoint(
 }
 
 function formatHostForUrl(host: string): string {
-  return host.includes(":") ? `[${host}]` : host;
+  if (host === "0.0.0.0") return "127.0.0.1";
+  if (host === "::" || host === "[::]") return "[::1]";
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 }
 
 async function retryListenAfterShutdown(

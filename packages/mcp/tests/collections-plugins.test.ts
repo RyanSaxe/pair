@@ -851,7 +851,7 @@ void test("create_artifact and create_collection auto-register detected wake ide
   };
   const hub = createPairServer({
     port: 0,
-    host: "127.0.0.1",
+    host: "0.0.0.0",
     stateDir: dirs.stateDir,
     configDir: dirs.configDir,
     heartbeatMs: 0,
@@ -860,6 +860,7 @@ void test("create_artifact and create_collection auto-register detected wake ide
     env,
   });
   const bound = await hub.listen();
+  assert.match(bound.url, /^http:\/\/127\.0\.0\.1:\d+$/);
   t.after(async () => {
     await hub.close();
     rmSync(dirs.rootDir, { recursive: true, force: true });
@@ -891,4 +892,23 @@ void test("create_artifact and create_collection auto-register detected wake ide
   assert.equal(registered.identity.address, "127.0.0.1:45123");
   assert.equal(registered.identity.token, "csrf-secret-xyz");
   assert.equal(registered.identity.agentapi, "/usr/local/bin/agy-fake");
+
+  // Simulate an MCP server restart: expired lease with stale PID makes target
+  // offline, then a new session for the same detected agent reclaims it live.
+  hub.store.updateArtifact("wake-art", {
+    lease: {
+      ...artifact.lease,
+      pid: 9999999,
+      expiresAt: new Date(Date.now() - 60_000).toISOString(),
+    },
+  });
+  assert.equal(hub.store.getTargetLiveness("wake-art"), "offline");
+  createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env,
+  });
+  assert.equal(hub.store.getTargetLiveness("wake-art"), "live");
+  assert.equal(hub.store.getArtifact("wake-art")?.lease?.pid, process.pid);
 });

@@ -196,26 +196,47 @@ export function createLeaseSessionManager(
     heartbeatTimer.unref();
   };
 
+  const ensureRegistered = (branch?: string): Promise<void> => {
+    if (!detected) return Promise.resolve();
+    registerPromise ??= registerAgent({
+      identity: detected,
+      stateDir: hub.store.stateDir,
+      env,
+      branch: branch ?? null,
+    })
+      .then(() => undefined)
+      .catch(() => {
+        registerPromise = null;
+      });
+    return registerPromise;
+  };
+
+  const reclaimExistingOwned = (): void => {
+    if (!detected) return;
+    const candidates = [
+      ...hub.store.listArtifacts(),
+      ...hub.store.listCollections(),
+    ];
+    for (const target of candidates) {
+      if (!target.archived && target.lease?.holderId === holderId) {
+        ownedTargetIds.add(target.id);
+      }
+    }
+    if (ownedTargetIds.size > 0) {
+      refreshAll();
+      ensureHeartbeat();
+      void ensureRegistered();
+    }
+  };
+  reclaimExistingOwned();
+
   return {
     detectedIdentity: detected,
     resolveForCreate(explicit): AgentLease | null {
       if (explicit !== undefined) return explicit;
       return buildLease();
     },
-    ensureRegistered(branch?: string): Promise<void> {
-      if (!detected) return Promise.resolve();
-      registerPromise ??= registerAgent({
-        identity: detected,
-        stateDir: hub.store.stateDir,
-        env,
-        branch: branch ?? null,
-      })
-        .then(() => undefined)
-        .catch(() => {
-          registerPromise = null;
-        });
-      return registerPromise;
-    },
+    ensureRegistered,
     trackOwned(targetId, lease): void {
       if (lease?.holderId === holderId) {
         ownedTargetIds.add(targetId);
