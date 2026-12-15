@@ -410,13 +410,13 @@
   .pk-code-word-add {
     background: var(--pk-diff-add-word);
     color: inherit;
-    border-radius: 3px;
+    border-radius: 0;
   }
 
   .pk-code-word-del {
     background: var(--pk-diff-del-word);
     color: inherit;
-    border-radius: 3px;
+    border-radius: 0;
   }
 
   .pk-split-panes {

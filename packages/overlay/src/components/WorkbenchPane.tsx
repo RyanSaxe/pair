@@ -7,7 +7,7 @@
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { Check, Sparkles, ThumbsUp } from "lucide-react";
 import type {
   Attachment,
   SnapshotSummary,
@@ -69,6 +69,10 @@ export interface WorkbenchPaneProps {
   readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onLocateLocal: (kind: "note" | "thread", id: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onAgreeThread?: (
+    item: WorkbenchThreadItem,
+    messageId: string | null,
+  ) => void;
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onMarkNotificationRead: (id: string) => void;
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
@@ -99,13 +103,13 @@ function buildThreadMetaParts(
   item: WorkbenchThreadItem,
   scopedNamespace: string | null,
 ): string[] {
-  const firstAuthor = item.messages[0]?.author === "agent" ? "Agent" : "You";
-  const parts: string[] = [firstAuthor];
+  const parts: string[] = [];
   if (shouldIncludeTargetTitle(item, scopedNamespace)) {
     parts.push(item.targetTitle);
   }
-  const age = formatShortAge(item.updatedAt);
-  if (age) parts.push(age);
+  if (item.sourceLabel && !parts.includes(item.sourceLabel)) {
+    parts.push(item.sourceLabel);
+  }
   if (item.resolved) parts.push("Resolved");
   return parts;
 }
@@ -226,6 +230,25 @@ function MessageFooter(props: {
   );
 }
 
+function WorkbenchAgreeButton(props: {
+  readonly agreed: boolean;
+  readonly onClick: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className={props.agreed ? "msg-agree active" : "msg-agree"}
+      aria-pressed={props.agreed}
+      aria-label={props.agreed ? "Remove agreement" : "Agree with reply"}
+      title={props.agreed ? "Agreed (click to undo)" : "Agree (quiet)"}
+      onClick={props.onClick}
+    >
+      <ThumbsUp size={12} aria-hidden="true" />
+      {props.agreed && <span>Agreed</span>}
+    </button>
+  );
+}
+
 function MessageEntry(props: {
   readonly author: "reviewer" | "agent";
   readonly text: string;
@@ -234,6 +257,9 @@ function MessageEntry(props: {
   readonly createdAt: string;
   readonly pending?: boolean;
   readonly failed?: boolean;
+  readonly agreed?: boolean;
+  readonly canAgree?: boolean;
+  readonly onToggleAgree?: () => void;
   readonly onRetry?: () => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
@@ -249,6 +275,12 @@ function MessageEntry(props: {
           <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
           <b>Agent</b>
           {age && <time dateTime={props.createdAt}>{age}</time>}
+          {props.canAgree && props.onToggleAgree && (
+            <WorkbenchAgreeButton
+              agreed={Boolean(props.agreed)}
+              onClick={props.onToggleAgree}
+            />
+          )}
         </div>
       )}
       <div className="cw-msg-body">
@@ -274,12 +306,9 @@ function MessageEntry(props: {
 function ThreadMetaLine(props: {
   readonly item: WorkbenchThreadItem;
   readonly scopedNamespace: string | null;
-}): ReactElement {
-  const { item } = props;
-  const metaParts = buildThreadMetaParts(item, props.scopedNamespace);
-  if (item.sourceLabel && !metaParts.includes(item.sourceLabel)) {
-    metaParts.push(item.sourceLabel);
-  }
+}): ReactElement | null {
+  const metaParts = buildThreadMetaParts(props.item, props.scopedNamespace);
+  if (metaParts.length === 0) return null;
   return (
     <p className="cw-meta">
       <span>{metaParts.join(" · ")}</span>
@@ -311,25 +340,86 @@ function PaneMetaBar(props: {
   ) : null;
 }
 
+function findLastAgentMessageId(
+  messages: readonly WorkbenchMessage[],
+): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i];
+    if (msg?.author === "agent") return msg.id;
+  }
+  return null;
+}
+
+function canAgreeAgentMessage(
+  msg: WorkbenchMessage | undefined,
+  lastAgentId: string | null,
+  agreedMessageId: string | undefined,
+): boolean {
+  if (!msg || msg.author !== "agent") return false;
+  return msg.id === lastAgentId || agreedMessageId === msg.id;
+}
+
+function OpeningAskProse(props: {
+  readonly msg: WorkbenchMessage;
+  readonly targetApiBase: string;
+  readonly agreed: boolean;
+  readonly canAgree: boolean;
+  readonly onToggleAgree?: () => void;
+  readonly onPreviewAttachment: (att: Attachment) => void;
+}): ReactElement {
+  return (
+    <>
+      <EditorialProse text={props.msg.text} />
+      <WorkbenchMessageAttachments
+        attachments={props.msg.attachments}
+        targetApiBase={props.targetApiBase}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      {props.canAgree && props.onToggleAgree && (
+        <div className="cw-msg-who">
+          <WorkbenchAgreeButton
+            agreed={props.agreed}
+            onClick={props.onToggleAgree}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function isOpeningAskProse(
+  item: WorkbenchThreadItem,
+  firstMsg: WorkbenchMessage | undefined,
+): firstMsg is WorkbenchMessage {
+  return (
+    item.isAsk &&
+    firstMsg !== undefined &&
+    firstMsg.text.trim().length > 0 &&
+    firstMsg.text.trim() !== item.title.trim()
+  );
+}
+
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
   readonly pending: readonly DelayedSendEntry[];
   readonly onPickOption: (option: ThreadOption) => void;
+  readonly onAgreeMessage?: (messageId: string | null) => void;
   readonly onRetrySend: (entryId: string) => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
-  const { item } = props;
+  const { item, onAgreeMessage } = props;
   const firstMsg = item.messages[0];
-  const showOpeningAsProse =
-    item.isAsk &&
-    firstMsg !== undefined &&
-    firstMsg.text.trim().length > 0 &&
-    firstMsg.text.trim() !== item.title.trim();
-  const restMessages: readonly WorkbenchMessage[] = showOpeningAsProse
+  const openingMsg = isOpeningAskProse(item, firstMsg) ? firstMsg : null;
+  const restMessages: readonly WorkbenchMessage[] = openingMsg
     ? item.messages.slice(1)
     : item.messages;
   const answeredOptionId = findAnsweredOptionId(item, props.pending);
+  const lastAgentId = findLastAgentMessageId(item.messages);
+  const makeAgreeToggle = (msgId: string): (() => void) | undefined =>
+    onAgreeMessage
+      ? () => onAgreeMessage(item.agreedMessageId === msgId ? null : msgId)
+      : undefined;
 
   return (
     <article className="cw-doc">
@@ -337,15 +427,19 @@ function ThreadReadingDoc(props: {
       {item.anchorQuote && (
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
-      {showOpeningAsProse && firstMsg && (
-        <>
-          <EditorialProse text={firstMsg.text} />
-          <WorkbenchMessageAttachments
-            attachments={firstMsg.attachments}
-            targetApiBase={props.targetApiBase}
-            onPreviewAttachment={props.onPreviewAttachment}
-          />
-        </>
+      {openingMsg && (
+        <OpeningAskProse
+          msg={openingMsg}
+          targetApiBase={props.targetApiBase}
+          agreed={item.agreedMessageId === openingMsg.id}
+          canAgree={canAgreeAgentMessage(
+            openingMsg,
+            lastAgentId,
+            item.agreedMessageId,
+          )}
+          onToggleAgree={makeAgreeToggle(openingMsg.id)}
+          onPreviewAttachment={props.onPreviewAttachment}
+        />
       )}
       <QuickPickList
         options={item.options}
@@ -361,6 +455,13 @@ function ThreadReadingDoc(props: {
             attachments={msg.attachments}
             targetApiBase={props.targetApiBase}
             createdAt={msg.createdAt}
+            agreed={item.agreedMessageId === msg.id}
+            canAgree={canAgreeAgentMessage(
+              msg,
+              lastAgentId,
+              item.agreedMessageId,
+            )}
+            onToggleAgree={makeAgreeToggle(msg.id)}
             onPreviewAttachment={props.onPreviewAttachment}
           />
         ))}
@@ -465,6 +566,11 @@ function PaneReadingContent(
         targetApiBase={props.targetApiBase}
         pending={props.pendingForItem}
         onPickOption={props.onPickOption}
+        onAgreeMessage={
+          props.onAgreeThread
+            ? (msgId) => props.onAgreeThread?.(item, msgId)
+            : undefined
+        }
         onRetrySend={props.onRetrySend}
         onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
       />

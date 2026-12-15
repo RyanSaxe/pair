@@ -424,6 +424,7 @@ async function handleMarkNotificationRead(
   ctx.store.markNotificationRead(id);
   ctx.indexDb.markRead(id);
   await ctx.plugins.markProviderNotificationRead(id);
+  ctx.sse.broadcast("notification:read", { id });
   sendJson(ctx.res, 200, { ok: true, id });
 }
 

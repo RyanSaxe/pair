@@ -278,7 +278,17 @@ export function useCommentMode(options: {
   useEffect(() => {
     if (!passiveActive && !allowShiftCapture) return undefined;
 
+    const clearHover = (): void => {
+      clearTimerRef(hoverTimerRef);
+      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
+      pendingHoverRef.current = null;
+      setHoverRect(null);
+    };
+
     const observer = new MutationObserver((records) => {
+      if (pendingHoverRef.current && !pendingHoverRef.current.isConnected) {
+        clearHover();
+      }
       const session = tapSessionRef.current;
       if (!session || session.activeEvent === null) return;
       if (records.some((rec) => isMeaningfulMutation(rec, hostElement))) {
@@ -291,13 +301,6 @@ export function useCommentMode(options: {
       attributes: true,
       characterData: true,
     });
-
-    const clearHover = (): void => {
-      clearTimerRef(hoverTimerRef);
-      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
-      pendingHoverRef.current = null;
-      setHoverRect(null);
-    };
 
     const scheduleHover = (target: Element): void => {
       if (pendingHoverRef.current === target) return;
@@ -365,6 +368,7 @@ export function useCommentMode(options: {
       window.setTimeout(() => {
         if (session.activeEvent !== null) session.reacted = true;
         if (session.reacted) {
+          clearHover();
           markElementReacted(session.startTarget, reactedRef.current);
           return;
         }
@@ -414,6 +418,7 @@ export function useCommentMode(options: {
 
     const handleCapturePointerDown = (event: PointerEvent): void => {
       suppressAltClickUntilRef.current = 0;
+      clearHover();
       if (event.button !== 0 || isGuarded()) {
         tapSessionRef.current = null;
         return;
@@ -549,7 +554,13 @@ export function useCommentMode(options: {
         }
         return;
       }
-      if (!stateRef.current.enabled || !isHoverCapable(event.pointerType)) {
+      if (
+        !stateRef.current.enabled ||
+        !isHoverCapable(event.pointerType) ||
+        event.buttons !== 0 ||
+        tapSessionRef.current !== null
+      ) {
+        clearHover();
         return;
       }
       if (event.composedPath().includes(hostElement)) {

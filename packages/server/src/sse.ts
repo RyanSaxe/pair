@@ -6,6 +6,7 @@ export type SseEventName =
   | "thread:updated"
   | "feedback:created"
   | "notification:created"
+  | "notification:read"
   | "config:updated"
   | "progress:updated";
 

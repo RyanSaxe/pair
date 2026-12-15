@@ -37,6 +37,7 @@ import type { ServerRouteContext } from "./routes-system.ts";
 import { enrichThread, listEnrichedThreads } from "./thread-meta.ts";
 import {
   handleReviewerThreadReplyEffects,
+  markThreadNotificationsRead,
   resolveReplyText,
 } from "./thread-wake.ts";
 import { handleBinaryUpload, sanitizeFilename } from "./uploads.ts";
@@ -365,6 +366,7 @@ function applyThreadStatePatch(options: {
     ctx.store.agreeThread(targetId, threadId, {
       messageId: input.agreedMessageId,
     });
+    markThreadNotificationsRead(ctx, targetId, threadId);
     return true;
   }
   if (input.agreedMessageId === null) {
@@ -377,12 +379,26 @@ function applyThreadStatePatch(options: {
       threadId,
       input.resolved ? "resolved" : "waiting",
     );
+    if (input.resolved) markThreadNotificationsRead(ctx, targetId, threadId);
     return true;
   }
-  if (input.unread === false && current.state === "unread") {
-    ctx.store.updateThreadState(targetId, threadId, "waiting");
+  if (input.unread === false) {
+    if (current.state === "unread") {
+      ctx.store.updateThreadState(targetId, threadId, "waiting");
+    }
+    markThreadNotificationsRead(ctx, targetId, threadId);
   }
   return true;
+}
+
+function buildAgreedExtraPatch(
+  agreedMessageId: string | null | undefined,
+): Record<string, string | undefined> {
+  if (agreedMessageId === undefined) return {};
+  return {
+    agreedMessageId: agreedMessageId ?? undefined,
+    agreedAt: agreedMessageId ? new Date().toISOString() : undefined,
+  };
 }
 
 async function handleUpdateOverlayThread(
@@ -404,15 +420,6 @@ async function handleUpdateOverlayThread(
     input.pinOffset && prevExtra.anchor
       ? applyPinOffsetToAnchor(prevExtra.anchor, input.pinOffset)
       : prevExtra.anchor;
-  const agreedUpdate =
-    input.agreedMessageId === undefined
-      ? {}
-      : {
-          agreedMessageId: input.agreedMessageId ?? undefined,
-          agreedAt: input.agreedMessageId
-            ? new Date().toISOString()
-            : undefined,
-        };
   writeOverlaySidecar(ctx.store, targetId, {
     ...sidecar,
     lastEventId: sidecar.lastEventId + 1,
@@ -424,7 +431,7 @@ async function handleUpdateOverlayThread(
           ? {}
           : { includeInReview: input.includeInReview }),
         ...(nextAnchor ? { anchor: nextAnchor } : {}),
-        ...agreedUpdate,
+        ...buildAgreedExtraPatch(input.agreedMessageId),
       },
     },
   });
@@ -433,6 +440,7 @@ async function handleUpdateOverlayThread(
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   sendJson(ctx.res, 200, {
     thread: feedback.threads.find((t) => t.id === threadId),
+    enrichedThread: thread ? enrichThread(ctx.store, thread) : undefined,
     feedback,
   });
 }

@@ -5,7 +5,7 @@
  * `--raise` live reading & reply pane with bare numbered quick-picks,
  * image/file upload & Draw/Sketch stage, and 3.5s real delayed-send Undo.
  */
-import type { KeyboardEvent, ReactElement, RefObject } from "react";
+import type { ReactElement, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
@@ -26,13 +26,11 @@ import type {
   WorkbenchThreadItem,
   WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
-import { appendInboxThreadQuery, buildArtifactRouteUrl } from "../route.ts";
 import {
   createDelayedSendQueue,
   type DelayedSendEntry,
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
-import { isOriginRelativeHref } from "../state/notifications.ts";
 import type {
   SheetInitialTab,
   SheetPendingReplyDraft,
@@ -46,6 +44,20 @@ import {
   setNamespaceInQuery,
 } from "../state/workbenchFilters.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import {
+  addKeyToSet,
+  flushThenRun,
+  focusElementInsidePane,
+  handleWorkbenchDialogKeyDown,
+  includeInitialThread,
+  isParsedQueryActive,
+  isPhoneViewport,
+  openWorkbenchItemAction,
+  resolveInitialMobileView,
+  resolveInitialWorkbenchView,
+  resolveReplyToastLabel,
+  resolveSelectedWorkbenchItem,
+} from "./commandSheetHelpers.ts";
 import {
   useWorkbenchFilters,
   WorkbenchFilterBar,
@@ -86,6 +98,7 @@ export interface CommandSheetProps {
   readonly onSelectThread: (threadId: string) => void;
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onResolveThread: (threadId: string, resolved: boolean) => void;
+  readonly onAgreeThread?: (threadId: string, messageId: string | null) => void;
   readonly onMarkThreadRead: (threadId: string) => void;
   readonly onReplyThread: (
     threadId: string,
@@ -105,50 +118,6 @@ export interface CommandSheetProps {
 }
 
 const SCRIM_DISMISS_GUARD_MS = 250;
-const PHONE_BREAKPOINT_PX = 640;
-
-function isPhoneViewport(): boolean {
-  return (
-    typeof window !== "undefined" && window.innerWidth <= PHONE_BREAKPOINT_PX
-  );
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return (
-    target.tagName === "INPUT" ||
-    target.tagName === "TEXTAREA" ||
-    target.tagName === "SELECT" ||
-    target.isContentEditable
-  );
-}
-
-function focusElementInsidePane(
-  paneEl: HTMLElement | null,
-  composerEl: HTMLTextAreaElement | null,
-  selected: WorkbenchItem | null,
-): void {
-  if (!paneEl) return;
-  if (selected?.kind === "thread") {
-    if (selected.options.length > 0) {
-      const firstPick = paneEl.querySelector(".cw-pick");
-      if (firstPick instanceof HTMLElement) {
-        firstPick.focus({ preventScroll: true });
-        return;
-      }
-    }
-    if (composerEl) {
-      composerEl.focus({ preventScroll: true });
-      return;
-    }
-  }
-  const openBtn = paneEl.querySelector(".cw-open .btn");
-  if (openBtn instanceof HTMLElement) {
-    openBtn.focus({ preventScroll: true });
-    return;
-  }
-  paneEl.focus({ preventScroll: true });
-}
 
 function useKeyboardInsetVar(
   scrimRef: RefObject<HTMLDivElement | null>,
@@ -224,252 +193,6 @@ function useDelayedSendController(
     entries: snapshot.entries,
     activeToast: snapshot.activeToast,
   };
-}
-
-function navigateToHref(href: string): void {
-  window.location.assign(isOriginRelativeHref(href) ? href : "/");
-}
-
-function isUndoShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
-  return (
-    (ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key.toLowerCase() === "z"
-  );
-}
-
-function isOpenShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {
-  return (ev.metaKey || ev.ctrlKey) && ev.key === "Enter";
-}
-
-function pickOptionIndexForKey(ev: KeyboardEvent<HTMLDialogElement>): number {
-  if (ev.metaKey || ev.ctrlKey || ev.altKey || isPhoneViewport()) return -1;
-  if (!/^[1-9]$/.test(ev.key) || isEditableElement(ev.target)) return -1;
-  return Number(ev.key) - 1;
-}
-
-function handlePaneDigitPick(
-  ev: KeyboardEvent<HTMLDialogElement>,
-  ctx: {
-    paneEl: HTMLElement | null;
-    selected: WorkbenchItem | null;
-    draft: string;
-    onPick: (option: ThreadOption) => void;
-  },
-): boolean {
-  const idx = pickOptionIndexForKey(ev);
-  if (
-    idx < 0 ||
-    ctx.draft.trim().length > 0 ||
-    ctx.selected?.kind !== "thread"
-  ) {
-    return false;
-  }
-  const target = ev.target instanceof Node ? ev.target : null;
-  if (!target || !ctx.paneEl?.contains(target)) return false;
-  const opt = ctx.selected.options[idx];
-  if (!opt) return false;
-  ev.preventDefault();
-  ctx.onPick(opt);
-  return true;
-}
-
-function handleDialogShortcuts(
-  ev: KeyboardEvent<HTMLDialogElement>,
-  ctx: {
-    selected: WorkbenchItem | null;
-    hasActiveToast: boolean;
-    onUndo: () => void;
-    onOpenItem: (item: WorkbenchItem) => void;
-  },
-): boolean {
-  if (
-    isUndoShortcut(ev) &&
-    ctx.hasActiveToast &&
-    !isEditableElement(ev.target)
-  ) {
-    ev.preventDefault();
-    ctx.onUndo();
-    return true;
-  }
-  if (isOpenShortcut(ev) && ctx.selected && ctx.selected.kind !== "thread") {
-    ev.preventDefault();
-    ctx.onOpenItem(ctx.selected);
-    return true;
-  }
-  return false;
-}
-
-function handleWorkbenchDialogKeyDown(
-  ev: KeyboardEvent<HTMLDialogElement>,
-  ctx: {
-    paneEl: HTMLElement | null;
-    selected: WorkbenchItem | null;
-    draft: string;
-    hasActiveToast: boolean;
-    onUndo: () => void;
-    onOpenItem: (item: WorkbenchItem) => void;
-    onPickOption: (option: ThreadOption) => void;
-    onMoveList: (delta: number) => void;
-  },
-): void {
-  if (ev.nativeEvent.isComposing) return;
-  if (handleDialogShortcuts(ev, ctx)) return;
-  if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
-  const isArrow = ev.key === "ArrowDown" || ev.key === "ArrowUp";
-  if (isArrow && !isEditableElement(ev.target)) {
-    ev.preventDefault();
-    ctx.onMoveList(ev.key === "ArrowDown" ? 1 : -1);
-  }
-}
-
-function resolveSelectedWorkbenchItem(options: {
-  visibleItems: readonly WorkbenchItem[];
-  selectedKey: string | null;
-  initialThreadId?: string;
-}): WorkbenchItem | null {
-  const { visibleItems, selectedKey, initialThreadId } = options;
-  if (selectedKey) {
-    const exact = visibleItems.find((item) => item.key === selectedKey);
-    if (exact) return exact;
-  }
-  if (initialThreadId) {
-    const byInitial = visibleItems.find(
-      (item) => item.kind === "thread" && item.threadId === initialThreadId,
-    );
-    if (byInitial) return byInitial;
-  }
-  return visibleItems[0] ?? null;
-}
-
-function formatPickToastLabel(optionLabel: string): string {
-  const short =
-    optionLabel.length > 28
-      ? `${optionLabel.slice(0, 27).trimEnd()}…`
-      : optionLabel;
-  return `Answered “${short}”`;
-}
-
-function addKeyToSet(prev: Set<string>, key: string): Set<string> {
-  if (prev.has(key)) return prev;
-  const next = new Set(prev);
-  next.add(key);
-  return next;
-}
-
-function flushThenRun(flushAll: () => Promise<void>, fn: () => void): void {
-  void flushAll()
-    .catch(() => undefined)
-    .finally(fn);
-}
-
-function resolveCrossRouteThreadHref(item: WorkbenchThreadItem): string | null {
-  if (item.sourceHref) {
-    return item.isExternal
-      ? appendInboxThreadQuery(item.sourceHref, item.threadId)
-      : item.sourceHref;
-  }
-  if (item.isLocal && item.anchorRoute) {
-    return `${buildArtifactRouteUrl(item.targetId, item.anchorRoute)}#thread=${encodeURIComponent(item.threadId)}`;
-  }
-  return null;
-}
-
-function openWorkbenchThreadAction(
-  item: WorkbenchThreadItem,
-  onSelectThread: (threadId: string) => void,
-  flushAll: () => Promise<void>,
-): void {
-  if (item.isLocal && !item.isExternal && item.isOnCurrentRoute) {
-    void flushAll();
-    onSelectThread(item.threadId);
-    return;
-  }
-  const dest = resolveCrossRouteThreadHref(item);
-  if (dest) {
-    flushThenRun(flushAll, () => navigateToHref(dest));
-    return;
-  }
-  if (item.isLocal && !item.isExternal) {
-    void flushAll();
-    onSelectThread(item.threadId);
-  }
-}
-
-function openWorkbenchItemAction(
-  item: WorkbenchItem,
-  props: Pick<
-    CommandSheetProps,
-    "onSelectNote" | "onJumpNotification" | "onSelectThread"
-  >,
-  flushAll: () => Promise<void>,
-): void {
-  if (item.kind === "page") {
-    flushThenRun(flushAll, () => navigateToHref(item.href));
-    return;
-  }
-  if (item.kind === "note") {
-    void flushAll();
-    props.onSelectNote(item.note.id);
-    return;
-  }
-  if (item.kind === "notification") {
-    flushThenRun(flushAll, () => props.onJumpNotification(item.notification));
-    return;
-  }
-  openWorkbenchThreadAction(item, props.onSelectThread, flushAll);
-}
-
-function includeInitialThread(options: {
-  visibleItems: readonly WorkbenchItem[];
-  allItems: readonly WorkbenchItem[];
-  effectiveView: WorkbenchView;
-  initialThreadId?: string;
-}): readonly WorkbenchItem[] {
-  const { visibleItems, allItems, effectiveView, initialThreadId } = options;
-  if (!initialThreadId || effectiveView !== "inbox") return visibleItems;
-  const initial = allItems.find(
-    (item) => item.kind === "thread" && item.threadId === initialThreadId,
-  );
-  if (!initial || visibleItems.some((item) => item.key === initial.key)) {
-    return visibleItems;
-  }
-  return [initial, ...visibleItems];
-}
-
-function isParsedQueryActive(parsed: {
-  searchText: string;
-  activeNamespace: string | null;
-  unknownNamespace: string | null;
-}): boolean {
-  return (
-    parsed.searchText.length > 0 ||
-    parsed.activeNamespace !== null ||
-    parsed.unknownNamespace !== null
-  );
-}
-
-function resolveInitialWorkbenchView(
-  initialTab: SheetInitialTab | undefined,
-  initialThreadId: string | undefined,
-): WorkbenchView {
-  if (initialTab === "all") return "everything";
-  if (initialTab === "updates") return "inbox";
-  return initialThreadId ? "inbox" : "everything";
-}
-
-function resolveInitialMobileView(
-  initialThreadId: string | undefined,
-): "list" | "detail" {
-  return initialThreadId ? "detail" : "list";
-}
-
-function resolveReplyToastLabel(
-  selectedOption: ThreadOption | undefined,
-  text: string,
-  attachmentCount: number,
-): string {
-  if (selectedOption) return formatPickToastLabel(selectedOption.label);
-  if (text.trim().length > 0) return "Sent reply";
-  return attachmentCount === 1 ? "Sent attachment" : "Sent attachments";
 }
 
 export function CommandSheet(props: CommandSheetProps): ReactElement {
@@ -666,6 +389,44 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [delayed.queue, draftCtrl],
   );
 
+  const markItemRead = useCallback(
+    (item: WorkbenchItem): void => {
+      if (!item.unread) return;
+      setStickyKeys((prev) => addKeyToSet(prev, item.key));
+      if (item.kind === "notification") {
+        props.onMarkNotificationRead(item.notification.id);
+        return;
+      }
+      if (item.kind !== "thread") return;
+      if (item.isLocal) {
+        props.onMarkThreadRead(item.threadId);
+      } else {
+        void data.patchCrossTargetThread({
+          targetId: item.targetId,
+          threadId: item.threadId,
+          unread: false,
+        });
+      }
+    },
+    [data, props],
+  );
+
+  const handleAgreeThread = useCallback(
+    (item: WorkbenchThreadItem, messageId: string | null): void => {
+      setStickyKeys((prev) => addKeyToSet(prev, item.key));
+      if (item.isLocal && props.onAgreeThread) {
+        props.onAgreeThread(item.threadId, messageId);
+        return;
+      }
+      void data.patchCrossTargetThread({
+        targetId: item.targetId,
+        threadId: item.threadId,
+        agreedMessageId: messageId,
+      });
+    },
+    [data, props],
+  );
+
   const moveList = useCallback(
     (delta: number): void => {
       if (visibleItems.length === 0) return;
@@ -680,9 +441,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       if (next) {
         setSelectedKey(next.key);
         setOverflowMenuOpen(false);
+        markItemRead(next);
       }
     },
-    [visibleItems, selected],
+    [visibleItems, selected, markItemRead],
   );
 
   const handleEscape = useCallback((): boolean => {
@@ -890,9 +652,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             setOverflowMenuOpen(false);
             draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
-            if (item.kind === "thread" && item.isLocal && item.unread) {
-              props.onMarkThreadRead(item.threadId);
-            }
+            markItemRead(item);
           }}
         />
 
@@ -966,6 +726,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             }
           }}
           onResolveThread={props.onResolveThread}
+          onAgreeThread={handleAgreeThread}
           onDeleteNote={props.onDeleteNote}
           onMarkNotificationRead={props.onMarkNotificationRead}
           onTogglePin={data.togglePinByDocId}

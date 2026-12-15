@@ -160,6 +160,7 @@
   }
 
   .cw-reply textarea {
+    min-height: 38px;
     padding: 8px 0;
   }
 

@@ -61,12 +61,11 @@ function extractPastedImages(data: DataTransfer | null): File[] {
 
 function syncComposerHeight(
   el: HTMLTextAreaElement | null,
-  draft: string,
+  _draft: string,
 ): void {
   if (!el) return;
-  el.style.height = "auto";
-  const lineH = Math.max(27, draft.split("\n").length * 21 + 6);
-  el.style.height = `${Math.min(84, Math.max(el.scrollHeight, lineH))}px`;
+  el.style.height = "0px";
+  el.style.height = `${Math.min(96, el.scrollHeight)}px`;
 }
 
 export function WorkbenchMessageAttachments(props: {

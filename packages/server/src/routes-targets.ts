@@ -27,7 +27,10 @@ import {
   resolveThreadMeta,
   shouldIndexThread,
 } from "./thread-meta.ts";
-import { handleReviewerThreadReplyEffects } from "./thread-wake.ts";
+import {
+  handleReviewerThreadReplyEffects,
+  markThreadNotificationsRead,
+} from "./thread-wake.ts";
 import { handleBinaryUpload } from "./uploads.ts";
 
 async function handleLeaseHeartbeat(
@@ -229,6 +232,7 @@ async function handleAgreeThread(
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
+  markThreadNotificationsRead(ctx, targetId, threadId);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
   sendJson(ctx.res, 200, { thread });
 }

@@ -177,7 +177,10 @@ function forwardHubEventToOverlay(options: {
     }
     return;
   }
-  if (eventName === "notification:created") {
+  if (
+    eventName === "notification:created" ||
+    eventName === "notification:read"
+  ) {
     emitInboxChanged(payload, writeEvent);
     return;
   }

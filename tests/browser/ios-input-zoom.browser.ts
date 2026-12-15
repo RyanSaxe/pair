@@ -758,7 +758,57 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     "Matches Stripe retry window with minimal storage",
   );
 
-  // 2. Overflow `...` menu focuses first menuitem and Escape closes ONLY the menu (not Workbench)
+  // 2. Remote Ask hides redundant `...` menu (Pin is already a direct button) and shows thumbs-up;
+  // selecting a local thread shows `...` menu (Resolve), focuses first menuitem, and Escape closes ONLY the menu.
+  const askMorePresent = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return {
+      more: Boolean(sr?.querySelector('[aria-label="More actions"]')),
+      pin: Boolean(sr?.querySelector('.cw-open [aria-label="Pin"]')),
+      agree: Boolean(
+        sr?.querySelector('.cw-pane [aria-label="Agree with reply"]'),
+      ),
+    };
+  });
+  assert.equal(askMorePresent.more, false);
+  assert.equal(askMorePresent.pin, true);
+  assert.equal(askMorePresent.agree, true);
+
+  await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const allBtn = Array.from(sr?.querySelectorAll(".cw-seg-btn") ?? []).find(
+      (b) => b.textContent?.trim() === "All",
+    );
+    if (allBtn instanceof HTMLElement) allBtn.click();
+  });
+  await page.waitForFunction(
+    () =>
+      Array.from(
+        document
+          .getElementById("__pair_overlay_host__")
+          ?.shadowRoot?.querySelectorAll(".cw-row") ?? [],
+      ).some((r) => r.textContent?.includes("Confirm spacing on target card")),
+    undefined,
+    { timeout: 5_000 },
+  );
+  await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const rows = Array.from(sr?.querySelectorAll(".cw-row") ?? []);
+    const localRow = rows.find((r) =>
+      r.textContent?.includes("Confirm spacing on target card"),
+    );
+    if (localRow instanceof HTMLElement) localRow.click();
+  });
+  await page.waitForFunction(
+    () =>
+      Boolean(
+        document
+          .getElementById("__pair_overlay_host__")
+          ?.shadowRoot?.querySelector('[aria-label="More actions"]'),
+      ),
+    undefined,
+    { timeout: 5_000 },
+  );
   await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const more = sr?.querySelector('[aria-label="More actions"]');

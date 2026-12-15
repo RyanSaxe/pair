@@ -48,6 +48,27 @@ const PICK_SNAP_CONTROL_SELECTOR = [
   '[role="button"]',
 ].join(", ");
 
+const ARIA_WIDGET_ROLE_SELECTOR = [
+  '[role="button"]',
+  '[role="link"]',
+  '[role="switch"]',
+  '[role="slider"]',
+  '[role="tab"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="combobox"]',
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="spinbutton"]',
+  '[role="textbox"]',
+  '[role="searchbox"]',
+  '[role="treeitem"]',
+].join(", ");
+
 const EPHEMERAL_POPUP_SELECTOR = [
   '[role="listbox"]',
   '[role="menu"]',
@@ -375,11 +396,30 @@ function isElementInReactedSet(
   return false;
 }
 
+export function isAriaWidgetOrPopup(hit: Element): boolean {
+  if (
+    hit.closest(ARIA_WIDGET_ROLE_SELECTOR) !== null ||
+    hit.closest(EPHEMERAL_POPUP_SELECTOR) !== null
+  ) {
+    return true;
+  }
+  const oriented = hit.closest("[data-orientation]");
+  return (
+    oriented !== null && oriented.querySelector('[role="slider"]') !== null
+  );
+}
+
 export function pickHoverBlock(
   hit: Element,
   reacted: WeakSet<Element>,
 ): Element | null {
-  if (isNativeInteractive(hit) || reacted.has(hit)) return null;
+  if (
+    isNativeInteractive(hit) ||
+    isAriaWidgetOrPopup(hit) ||
+    reacted.has(hit)
+  ) {
+    return null;
+  }
   const block = resolveAnnotatableContent(hit);
   if (!block || isElementInReactedSet(hit, block, reacted)) return null;
   return block;

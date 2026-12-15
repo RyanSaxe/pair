@@ -98,60 +98,40 @@ function collectOlderRevisions(
 function ThreadOverflowItems(props: {
   readonly item: WorkbenchThreadItem;
   readonly onCloseMenu: () => void;
-  readonly onLocate: () => void;
   readonly onToggleResolve: () => void;
-  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
-}): ReactElement {
+}): ReactElement | null {
   const { item } = props;
+  if (!item.isLocal) return null;
   return (
-    <>
-      <button
-        type="button"
-        role="menuitem"
-        className="cw-opt"
-        onClick={() => {
-          props.onTogglePin(item.pinDocId, item.isPinned);
-          props.onCloseMenu();
-        }}
-      >
-        <span className="ic" aria-hidden="true">
-          <Pin size={13} />
-        </span>
-        <span>{item.isPinned ? "Unpin" : "Pin"}</span>
-      </button>
-      {item.isLocal && (
-        <button
-          type="button"
-          role="menuitem"
-          className="cw-opt"
-          onClick={() => {
-            props.onToggleResolve();
-            props.onCloseMenu();
-          }}
-        >
-          <span className="ic" aria-hidden="true">
-            {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
-          </span>
-          <span>{item.resolved ? "Reopen" : "Resolve"}</span>
-        </button>
-      )}
-      {item.isLocal && item.canLocateOnPage && (
-        <button
-          type="button"
-          role="menuitem"
-          className="cw-opt"
-          onClick={() => {
-            props.onCloseMenu();
-            props.onLocate();
-          }}
-        >
-          <span className="ic" aria-hidden="true">
-            <ArrowUpRight size={13} />
-          </span>
-          <span>Locate on page</span>
-        </button>
-      )}
-    </>
+    <button
+      type="button"
+      role="menuitem"
+      className="cw-opt"
+      onClick={() => {
+        props.onToggleResolve();
+        props.onCloseMenu();
+      }}
+    >
+      <span className="ic" aria-hidden="true">
+        {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
+      </span>
+      <span>{item.resolved ? "Reopen" : "Resolve"}</span>
+    </button>
+  );
+}
+
+function collectPageOlderRevisions(props: {
+  readonly item: WorkbenchPageItem;
+  readonly revision: number;
+  readonly hasPrevious: boolean;
+  readonly hideRevisionFooter?: boolean;
+  readonly snapshots: readonly SnapshotSummary[];
+}): SnapshotSummary[] {
+  if (!props.item.isCurrent || props.hideRevisionFooter) return [];
+  return collectOlderRevisions(
+    props.snapshots,
+    props.revision,
+    props.hasPrevious,
   );
 }
 
@@ -164,33 +144,11 @@ function PageOverflowItems(props: {
   readonly hideRevisionFooter?: boolean;
   readonly snapshots: readonly SnapshotSummary[];
   readonly onCloseMenu: () => void;
-  readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
-}): ReactElement {
-  const { item } = props;
-  const olderRevs =
-    item.isCurrent && !props.hideRevisionFooter
-      ? collectOlderRevisions(
-          props.snapshots,
-          props.revision,
-          props.hasPrevious,
-        )
-      : [];
+}): ReactElement | null {
+  const olderRevs = collectPageOlderRevisions(props);
+  if (olderRevs.length === 0) return null;
   return (
     <>
-      <button
-        type="button"
-        role="menuitem"
-        className="cw-opt"
-        onClick={() => {
-          props.onTogglePin(item.pinDocId, item.isPinned);
-          props.onCloseMenu();
-        }}
-      >
-        <span className="ic" aria-hidden="true">
-          <Pin size={13} />
-        </span>
-        <span>{item.isPinned ? "Unpin" : "Pin"}</span>
-      </button>
       {olderRevs.map((snap) => (
         <a
           key={snap.revision}
@@ -217,7 +175,18 @@ function PageOverflowItems(props: {
 
 function hasOverflowActions(props: PaneActionsProps): boolean {
   const { item } = props;
-  if (item.kind === "thread" || item.kind === "page") return true;
+  if (item.kind === "thread") return item.isLocal;
+  if (item.kind === "page") {
+    return (
+      collectPageOlderRevisions({
+        item,
+        revision: props.revision,
+        hasPrevious: props.hasPrevious,
+        hideRevisionFooter: props.hideRevisionFooter,
+        snapshots: props.snapshots,
+      }).length > 0
+    );
+  }
   if (item.kind === "note") return Boolean(props.onDeleteNote);
   return item.unread;
 }
@@ -305,11 +274,9 @@ function OverflowMenuBody(
         <ThreadOverflowItems
           item={item}
           onCloseMenu={props.onCloseMenu}
-          onLocate={() => props.onLocateLocal("thread", item.threadId)}
           onToggleResolve={() =>
             props.onResolveThread(item.threadId, !item.resolved)
           }
-          onTogglePin={props.onTogglePin}
         />
       )}
       {item.kind === "page" && (
@@ -322,7 +289,6 @@ function OverflowMenuBody(
           hideRevisionFooter={props.hideRevisionFooter}
           snapshots={props.snapshots}
           onCloseMenu={props.onCloseMenu}
-          onTogglePin={props.onTogglePin}
         />
       )}
       {item.kind === "note" && props.onDeleteNote && (

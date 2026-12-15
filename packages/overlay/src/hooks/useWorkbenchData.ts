@@ -29,6 +29,7 @@ import {
   parseWorkbenchQuery,
   type ParsedWorkbenchQuery,
 } from "../state/workbenchQuery.ts";
+import { resolveTargetApiBase } from "../transport.ts";
 import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
@@ -90,6 +91,13 @@ export interface WorkbenchDataState {
     selectedOptionId?: string;
     attachments?: readonly Attachment[];
   }) => Promise<CrossTargetReplyResult>;
+  readonly patchCrossTargetThread: (input: {
+    targetId: string;
+    threadId: string;
+    unread?: boolean;
+    agreedMessageId?: string | null;
+    resolved?: boolean;
+  }) => Promise<boolean>;
   readonly togglePin: (hit: SearchHit) => void;
   readonly togglePinByDocId: (docId: string, currentlyPinned: boolean) => void;
   readonly refreshThreads: () => void;
@@ -743,6 +751,45 @@ export function useWorkbenchData(
     [hubBase, applyUpsertThread, refreshThreads],
   );
 
+  const patchCrossTargetThread = useCallback(
+    async (input: {
+      targetId: string;
+      threadId: string;
+      unread?: boolean;
+      agreedMessageId?: string | null;
+      resolved?: boolean;
+    }): Promise<boolean> => {
+      const base = resolveTargetApiBase(apiBase, input.targetId);
+      const url = `${base}/threads/${encodeURIComponent(input.threadId)}`;
+      const payload: Record<string, unknown> = {};
+      if (input.unread !== undefined) payload.unread = input.unread;
+      if (input.agreedMessageId !== undefined) {
+        payload.agreedMessageId = input.agreedMessageId;
+      }
+      if (input.resolved !== undefined) payload.resolved = input.resolved;
+      try {
+        const res = await fetch(url, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) return false;
+        const body: unknown = await res.json();
+        const rawEnriched =
+          typeof body === "object" && body !== null
+            ? Reflect.get(body, "enrichedThread")
+            : null;
+        const parsed = parseEnrichedThread(rawEnriched);
+        if (parsed) applyUpsertThread(parsed);
+        refreshThreads();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [apiBase, applyUpsertThread, refreshThreads],
+  );
+
   const threadItems = useMemo(
     () =>
       buildThreadItems({
@@ -874,6 +921,7 @@ export function useWorkbenchData(
     snapshots: remote.snapshots,
     effectiveView,
     sendCrossTargetReply,
+    patchCrossTargetThread,
     togglePin: hubSearch.togglePin,
     togglePinByDocId: hubSearch.togglePinByDocId,
     refreshThreads,

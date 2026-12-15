@@ -337,6 +337,7 @@ function renderSheet(
       }}
       onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
       onResolveThread={sync.resolveThread}
+      onAgreeThread={sync.agreeThread}
       onMarkThreadRead={(threadId) => {
         sync.markThreadSeen(threadId);
         void env.transport
