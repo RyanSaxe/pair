@@ -378,6 +378,42 @@ export function summarizeLine(text: string, fallback: string): string {
   return line.length > 88 ? `${line.slice(0, 87).trimEnd()}…` : line;
 }
 
+export function formatMessageTimestamp(
+  iso: string,
+  now: Date = new Date(),
+): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const date = new Date(ms);
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const sameDay =
+    sameYear &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) {
+    return new Intl.DateTimeFormat(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    }).format(date);
+  }
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(date);
+}
+
+export function formatFullTimestamp(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(new Date(ms));
+}
+
 export function formatShortAge(iso: string): string {
   if (!iso) return "";
   const diffMs = Date.now() - Date.parse(iso);

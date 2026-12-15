@@ -556,17 +556,27 @@
 }
 
 .cw-quote {
-  margin: 0 0 16px;
-  padding-left: 12px;
+  margin: 0 0 12px;
+  padding-left: 11px;
   border-left: 2px solid var(--line-2);
   color: var(--fg-2);
-  font: 400 13px/20px var(--sans);
+  font: 400 12.5px/19px var(--sans);
+}
+
+.cw-quote + .cw-thread,
+.cw-quote + .cw-ask-lead {
+  padding-top: 12px;
+  border-top: 1px solid var(--cw-line);
+}
+
+.cw-ask-lead {
+  margin-bottom: 12px;
 }
 
 .cw-thread {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .cw-msg {
@@ -574,6 +584,13 @@
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   gap: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.cw-msg .cw-prose {
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 .cw-msg.is-you {
@@ -583,7 +600,7 @@
 .cw-msg.is-you .cw-msg-body {
   max-width: 86%;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 7px 11px;
   border-radius: 14px 14px 4px 14px;
   background: var(--wash-2);
 }
@@ -620,9 +637,14 @@
 .cw-msg-foot time {
   font-weight: 400;
   color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
 }
 
 .cw-msg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   font: 400 11px/15px var(--sans);
   color: var(--fg-3);
 }

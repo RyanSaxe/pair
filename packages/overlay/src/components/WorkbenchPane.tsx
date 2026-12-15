@@ -20,6 +20,8 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   cleanPagePreviewSnippet,
+  formatFullTimestamp,
+  formatMessageTimestamp,
   formatShortAge,
   type WorkbenchItem,
   type WorkbenchMessage,
@@ -214,14 +216,23 @@ function QuickPickList(props: {
 
 function MessageFooter(props: {
   readonly createdAt: string;
-  readonly age: string;
+  readonly timeLabel: string;
+  readonly fullTime: string;
   readonly failed?: boolean;
   readonly onRetry?: () => void;
 }): ReactElement | null {
-  if (!props.age && !props.failed) return null;
+  if (!props.timeLabel && !props.failed) return null;
   return (
     <div className="cw-msg-foot">
-      {props.age && <time dateTime={props.createdAt}>{props.age}</time>}
+      {props.timeLabel && (
+        <time
+          className="msg-time"
+          dateTime={props.createdAt}
+          title={props.fullTime || undefined}
+        >
+          {props.timeLabel}
+        </time>
+      )}
       {props.failed && props.onRetry && (
         <span className="cw-msg-err">
           {" · Not delivered · "}
@@ -314,7 +325,8 @@ function MessageEntry(props: {
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const isAgent = props.author === "agent";
-  const age = formatShortAge(props.createdAt);
+  const timeLabel = formatMessageTimestamp(props.createdAt);
+  const fullTime = timeLabel ? formatFullTimestamp(props.createdAt) : "";
   return (
     <div
       className={isAgent ? "cw-msg is-agent" : "cw-msg is-you"}
@@ -322,9 +334,17 @@ function MessageEntry(props: {
     >
       {isAgent && (
         <div className="cw-msg-who">
-          <Sparkles size={12} className="cw-agent-ic" aria-hidden="true" />
+          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
           <b>Agent</b>
-          {age && <time dateTime={props.createdAt}>{age}</time>}
+          {timeLabel && (
+            <time
+              className="msg-time"
+              dateTime={props.createdAt}
+              title={fullTime || undefined}
+            >
+              {timeLabel}
+            </time>
+          )}
           {props.canAgree && props.onToggleAgree && (
             <WorkbenchAgreeButton
               agreed={Boolean(props.agreed)}
@@ -352,7 +372,8 @@ function MessageEntry(props: {
       {!isAgent && (
         <MessageFooter
           createdAt={props.createdAt}
-          age={age}
+          timeLabel={timeLabel}
+          fullTime={fullTime}
           failed={props.failed}
           onRetry={props.onRetry}
         />
@@ -443,31 +464,46 @@ function OpeningAskProse(props: {
   readonly onToggleAgree?: () => void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
+  const timeLabel = formatMessageTimestamp(props.msg.createdAt);
+  const fullTime = timeLabel ? formatFullTimestamp(props.msg.createdAt) : "";
   return (
-    <>
-      <EditorialProse text={props.msg.text} />
-      <MessageRichFrames
-        targetApiBase={props.targetApiBase}
-        threadId={props.threadId}
-        messageId={props.msg.id}
-        html={props.msg.html}
-        tsx={props.msg.tsx}
-        theme={props.theme}
-      />
-      <WorkbenchMessageAttachments
-        attachments={props.msg.attachments}
-        targetApiBase={props.targetApiBase}
-        onPreviewAttachment={props.onPreviewAttachment}
-      />
-      {props.canAgree && props.onToggleAgree && (
-        <div className="cw-msg-who">
+    <div className="cw-msg is-agent cw-ask-lead">
+      <div className="cw-msg-who">
+        <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+        <b>Agent</b>
+        {timeLabel && (
+          <time
+            className="msg-time"
+            dateTime={props.msg.createdAt}
+            title={fullTime || undefined}
+          >
+            {timeLabel}
+          </time>
+        )}
+        {props.canAgree && props.onToggleAgree && (
           <WorkbenchAgreeButton
             agreed={props.agreed}
             onClick={props.onToggleAgree}
           />
-        </div>
-      )}
-    </>
+        )}
+      </div>
+      <div className="cw-msg-body">
+        <EditorialProse text={props.msg.text} />
+        <MessageRichFrames
+          targetApiBase={props.targetApiBase}
+          threadId={props.threadId}
+          messageId={props.msg.id}
+          html={props.msg.html}
+          tsx={props.msg.tsx}
+          theme={props.theme}
+        />
+        <WorkbenchMessageAttachments
+          attachments={props.msg.attachments}
+          targetApiBase={props.targetApiBase}
+          onPreviewAttachment={props.onPreviewAttachment}
+        />
+      </div>
+    </div>
   );
 }
 

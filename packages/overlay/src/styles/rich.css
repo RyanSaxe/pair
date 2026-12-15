@@ -119,3 +119,21 @@
   overflow: hidden;
   border-radius: 10px;
 }
+
+.msg-time {
+  font-size: 11px;
+  line-height: 15px;
+  font-weight: 400;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.msg-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--fg-3);
+}

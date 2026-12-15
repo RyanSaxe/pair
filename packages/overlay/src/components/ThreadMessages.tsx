@@ -18,6 +18,10 @@ import type {
 import { copyTextSafely } from "../clipboard.ts";
 import { useAutoScrollToBottom } from "../hooks/useAutoScroll.ts";
 import {
+  formatFullTimestamp,
+  formatMessageTimestamp,
+} from "../hooks/workbenchTypes.ts";
+import {
   isSafeHttpUrl,
   renderBlockMarkdown,
   renderInlineMarkdown,
@@ -217,6 +221,42 @@ function resolveVisibleStatusText(
   return statusText;
 }
 
+function MessageTimestamp(props: {
+  readonly createdAt: string;
+}): ReactElement | null {
+  const label = formatMessageTimestamp(props.createdAt);
+  if (!label) return null;
+  const full = formatFullTimestamp(props.createdAt);
+  return (
+    <time
+      className="msg-time"
+      dateTime={props.createdAt}
+      title={full || undefined}
+    >
+      {label}
+    </time>
+  );
+}
+
+function MessageFooterMeta(props: {
+  readonly showTime: boolean;
+  readonly createdAt: string;
+  readonly acknowledged: boolean;
+}): ReactElement | null {
+  if (!props.showTime && !props.acknowledged) return null;
+  return (
+    <div className="msg-foot">
+      {props.showTime && <MessageTimestamp createdAt={props.createdAt} />}
+      {props.acknowledged && (
+        <output className="msg-ack">
+          <Check size={12} aria-hidden="true" />
+          <span>Acknowledged</span>
+        </output>
+      )}
+    </div>
+  );
+}
+
 function MessageFooter(props: {
   threadId: string;
   msg: ThreadMessage;
@@ -226,22 +266,27 @@ function MessageFooter(props: {
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
-  if (props.acknowledged) {
-    return (
-      <output className="msg-ack">
-        <Check size={12} aria-hidden="true" />
-        <span>Acknowledged</span>
-      </output>
-    );
-  }
-  if (!props.showDeliveryWarning || !props.msg.delivery) return null;
+  const showTime =
+    props.msg.author === "reviewer" &&
+    formatMessageTimestamp(props.msg.createdAt).length > 0;
+  const delivery = props.showDeliveryWarning ? props.msg.delivery : undefined;
+  if (!showTime && !props.acknowledged && !delivery) return null;
   return (
-    <MessageDeliveryFooter
-      threadId={props.threadId}
-      messageId={props.msg.id}
-      receipt={props.msg.delivery}
-      onRetryWake={props.onRetryWake}
-    />
+    <>
+      <MessageFooterMeta
+        showTime={showTime}
+        createdAt={props.msg.createdAt}
+        acknowledged={props.acknowledged}
+      />
+      {delivery && (
+        <MessageDeliveryFooter
+          threadId={props.threadId}
+          messageId={props.msg.id}
+          receipt={delivery}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+    </>
   );
 }
 
@@ -298,6 +343,24 @@ function AgreeButton(props: {
   );
 }
 
+function AgentMessageHeader(props: {
+  readonly createdAt: string;
+  readonly agreed: boolean;
+  readonly canAgree: boolean;
+  readonly onToggleAgree?: () => void;
+}): ReactElement {
+  return (
+    <div className="who">
+      <Sparkles size={13} />
+      <b>Agent</b>
+      <MessageTimestamp createdAt={props.createdAt} />
+      {props.canAgree && props.onToggleAgree && (
+        <AgreeButton agreed={props.agreed} onClick={props.onToggleAgree} />
+      )}
+    </div>
+  );
+}
+
 function ThreadMessageItem(props: {
   threadId: string;
   msg: ThreadMessage;
@@ -323,16 +386,16 @@ function ThreadMessageItem(props: {
   return (
     <div className={msg.author === "reviewer" ? "msg you" : "msg agent"}>
       {msg.author === "agent" && (
-        <div className="who">
-          <Sparkles size={13} />
-          <b>Agent</b>
-          {props.canAgree && props.onToggleAgree && (
-            <AgreeButton
-              agreed={props.agreed}
-              onClick={() => props.onToggleAgree?.(msg.id)}
-            />
-          )}
-        </div>
+        <AgentMessageHeader
+          createdAt={msg.createdAt}
+          agreed={props.agreed}
+          canAgree={props.canAgree}
+          onToggleAgree={
+            props.onToggleAgree
+              ? () => props.onToggleAgree?.(msg.id)
+              : undefined
+          }
+        />
       )}
       <MessageBodyContent
         msg={msg}
