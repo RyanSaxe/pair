@@ -26,7 +26,6 @@ import {
   findLatestRound,
   handlePairApiRoute,
   handleRouteError,
-  loadSessionOr404,
   renderPlanSnapshotHtml,
   sendJson,
 } from "./plugin-api.ts";
@@ -110,7 +109,7 @@ function sendJs(res: ServerResponse, statusCode: number, code: string): void {
   res.writeHead(statusCode, {
     "Content-Type": "application/javascript; charset=utf-8",
     "Content-Length": buf.length,
-    "Cache-Control": "no-cache",
+    "Cache-Control": "no-store",
   });
   res.end(buf);
 }
@@ -174,10 +173,10 @@ async function resolveTsxRenderProps(options: {
 }> {
   const { state, session, round, page } = options;
   if (page.kind !== "tsx" || page.status !== "published") return {};
-  const cacheKey = `pair:${session.id}:r${round.number}:${page.id}`;
+  const hash = fingerprintSource(page.content);
+  const cacheKey = `pair:${session.id}:r${round.number}:${page.id}:${hash}`;
   try {
     await state.tsxCompiler.compile(page.content, cacheKey);
-    const hash = fingerprintSource(page.content);
     const sid = encodeURIComponent(session.id);
     const pid = encodeURIComponent(page.id);
     const isLatest = round.number === session.round;
@@ -273,7 +272,8 @@ async function serveTsxModuleOr404(options: {
     sendJson(options.res, 404, { error: "TSX module not found." });
     return true;
   }
-  const cacheKey = `pair:${options.sessionId}:r${options.round.number}:${page.id}`;
+  const hash = fingerprintSource(page.content);
+  const cacheKey = `pair:${options.sessionId}:r${options.round.number}:${page.id}:${hash}`;
   try {
     const code = await options.state.tsxCompiler.compileModule(
       page.content,
@@ -295,13 +295,22 @@ const BROWSER_ROUND_MODULE_RE =
 const BROWSER_PAGE_RE = /^\/s\/([^/]+)\/p\/([^/]+)$/;
 const BROWSER_ROUND_PAGE_RE = /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)$/;
 
+function findSessionForBrowserRoute(
+  state: PluginState,
+  rawId: string,
+): PairSession | null {
+  const sessionId = decodeSegment(rawId);
+  if (!sessionId) return null;
+  return state.sessions.getSession(sessionId);
+}
+
 async function handleBrowserBaseMatch(
   state: PluginState,
   ctx: PluginRouteContext,
   match: RegExpExecArray,
 ): Promise<boolean> {
-  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return true;
+  const session = findSessionForBrowserRoute(state, match[1] ?? "");
+  if (!session) return false;
   const latestRound = findLatestRound(session);
   if (!latestRound) {
     sendJson(ctx.res, 404, { error: "Session has no rounds." });
@@ -324,8 +333,8 @@ async function handleBrowserPlanMatch(
   ctx: PluginRouteContext,
   match: RegExpExecArray,
 ): Promise<boolean> {
-  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return true;
+  const session = findSessionForBrowserRoute(state, match[1] ?? "");
+  if (!session) return false;
   const plan = state.sessions.buildPlanBundle(session.id);
   const wantsJson =
     ctx.url.searchParams.get("format") === "json" ||
@@ -356,8 +365,8 @@ async function handleBrowserModuleRoute(
 ): Promise<boolean> {
   const latestMod = BROWSER_PAGE_MODULE_RE.exec(ctx.pathname);
   if (latestMod) {
-    const session = loadSessionOr404(state, ctx.res, latestMod[1] ?? "");
-    if (!session) return true;
+    const session = findSessionForBrowserRoute(state, latestMod[1] ?? "");
+    if (!session) return false;
     return serveTsxModuleOr404({
       state,
       res: ctx.res,
@@ -369,8 +378,8 @@ async function handleBrowserModuleRoute(
 
   const roundMod = BROWSER_ROUND_MODULE_RE.exec(ctx.pathname);
   if (roundMod) {
-    const session = loadSessionOr404(state, ctx.res, roundMod[1] ?? "");
-    if (!session) return true;
+    const session = findSessionForBrowserRoute(state, roundMod[1] ?? "");
+    if (!session) return false;
     const roundNum = Number(roundMod[2]);
     return serveTsxModuleOr404({
       state,
@@ -388,8 +397,8 @@ function handleBrowserPageMatch(
   ctx: PluginRouteContext,
   match: RegExpExecArray,
 ): Promise<boolean> {
-  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return Promise.resolve(true);
+  const session = findSessionForBrowserRoute(state, match[1] ?? "");
+  if (!session) return Promise.resolve(false);
   return renderSessionPageOr404({
     state,
     res: ctx.res,
@@ -404,8 +413,8 @@ function handleBrowserRoundMatch(
   ctx: PluginRouteContext,
   match: RegExpExecArray,
 ): Promise<boolean> {
-  const session = loadSessionOr404(state, ctx.res, match[1] ?? "");
-  if (!session) return Promise.resolve(true);
+  const session = findSessionForBrowserRoute(state, match[1] ?? "");
+  if (!session) return Promise.resolve(false);
   const roundNum = Number(match[2]);
   return renderSessionPageOr404({
     state,

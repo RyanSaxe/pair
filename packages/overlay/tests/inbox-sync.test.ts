@@ -96,6 +96,7 @@ void test("unified inbox count deduplicates thread notifications, drops answered
         targetTitle: "Ask",
         href: "/?inbox=1&thread=th-ask-1",
         anchorType: "external",
+        revision: 1,
         options: [{ id: "a", label: "Yes" }],
         state: "unread",
         createdAt: ts,
@@ -117,6 +118,7 @@ void test("unified inbox count deduplicates thread notifications, drops answered
         targetTitle: "Pair",
         href: "/s/pair-1/p/overview#thread=th-local-1",
         anchorType: "text",
+        revision: 1,
         options: [],
         state: "unread",
         createdAt: ts,
@@ -206,6 +208,7 @@ void test("unified inbox count deduplicates thread notifications, drops answered
     resolved: false,
     isPinned: false,
     pinDocId: "thread:ask-1:th-ask-answered",
+    revision: 1,
     updatedAt: ts,
   };
   assert.equal(isNeedsAnswerItem(answeredAsk), false);
@@ -629,6 +632,7 @@ void test("parseEnrichedThread, optimistic agree, revision parsing, notification
     resolved: false,
     isPinned: false,
     pinDocId: `thread:ask:${id}`,
+    revision: 1,
     updatedAt: ts,
   });
   const u1 = makeAsk("t1", true);

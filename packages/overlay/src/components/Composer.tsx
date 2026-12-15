@@ -227,6 +227,7 @@ export function Composer(props: ComposerProps): ReactElement {
     const file = event.target.files?.[0];
     if (file && props.onUploadImage) props.onUploadImage(file);
     event.target.value = "";
+    textareaRef.current?.focus({ preventScroll: true });
   };
 
   const tools = (

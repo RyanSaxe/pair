@@ -347,6 +347,41 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
 `.trim();
 
 export const SHELL_CLIENT_LIVE_SCRIPT = `
+  function findDirectPageStrip(container, isEnd) {
+    for (const child of container.children) {
+      if (
+        child.tagName === "NAV" &&
+        child.classList.contains("pg-strip") &&
+        child.classList.contains("end") === isEnd
+      ) {
+        return child;
+      }
+    }
+    return null;
+  }
+
+  function syncPageStrips(docEl, nextHtml) {
+    if (!docEl || typeof nextHtml !== "string") return;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = nextHtml;
+    const nextTop = findDirectPageStrip(tpl.content, false);
+    const nextBottom = findDirectPageStrip(tpl.content, true);
+    const curTop = findDirectPageStrip(docEl, false);
+    const curBottom = findDirectPageStrip(docEl, true);
+    if (nextTop) {
+      if (curTop) curTop.replaceWith(nextTop);
+      else docEl.prepend(nextTop);
+    } else if (curTop) {
+      curTop.remove();
+    }
+    if (nextBottom) {
+      if (curBottom) curBottom.replaceWith(nextBottom);
+      else docEl.append(nextBottom);
+    } else if (curBottom) {
+      curBottom.remove();
+    }
+  }
+
   /* Live SSE updates for rounds, Agreed, Work, and page mutations */
   function installLiveSessionEvents() {
     if (typeof EventSource !== "function") return;
@@ -447,6 +482,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       );
 
       if (sameTsx || sameHtml || (typingInDoc && data.round === BOOT.round)) {
+        syncPageStrips(docEl, data.html);
         syncRoundChrome(data);
         syncNavChrome(data);
         roundProgress = data.roundProgress || null;

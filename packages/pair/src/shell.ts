@@ -27,7 +27,6 @@ import type { RoundProgressSummary } from "./shell-client.ts";
 import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 import {
   EXPORT_DOC_CSS,
-  buildOfflineExportImportMap,
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
@@ -498,6 +497,14 @@ function readRoundSnapshotInputs(
   return isPlainRecord(explicit) ? { ...explicit } : {};
 }
 
+function scopeFragmentBodyStyles(html: string): string {
+  return html.replace(
+    /(<style\b[^>]*>)([\s\S]*?<\/style>)/gi,
+    (_match, open: string, rest: string) =>
+      `${open}${rest.replace(/(?<![.#a-zA-Z0-9_-])body(?![a-zA-Z0-9_-])/gi, ".pair-doc")}`,
+  );
+}
+
 function renderPageView(options: {
   readonly page: PairPage;
   readonly tsxModuleUrl?: string;
@@ -521,7 +528,7 @@ function renderPageView(options: {
           });
     }
   }
-  return page.content;
+  return scopeFragmentBodyStyles(page.content);
 }
 
 function buildOverlayConfig(options: {
@@ -795,8 +802,6 @@ export function renderPairRoundExportHtml(
   const kitStyle = kitCss
     ? `\n<style id="__pair_kit__">${escapeInlineStyleCss(kitCss)}</style>`
     : "";
-  const offlineImportMap = hasTsxPages ? buildOfflineExportImportMap() : null;
-  const importMapTag = offlineImportMap ? `\n${offlineImportMap}` : "";
   const snapshotScript = hasTsxPages
     ? `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(snapshotInputs)}</script>`
     : "";
@@ -830,7 +835,7 @@ export function renderPairRoundExportHtml(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(session.title)} · Round ${round.number}</title>${importMapTag}
+<title>${escapeHtml(session.title)} · Round ${round.number}</title>
 ${themeStyle}${kitStyle}
 ${exportStyle}${twStyle}
 </head>

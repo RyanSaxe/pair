@@ -41,14 +41,20 @@ export function isItemInLocalScope(
   return item.notification.targetId === artifactId;
 }
 
+function itemRevision(item: WorkbenchItem): number | null {
+  if (item.kind === "page" || item.kind === "thread") {
+    return item.revision;
+  }
+  return null;
+}
+
 export function collectAvailableRevisions(
   items: readonly WorkbenchItem[],
 ): number[] {
   const revs = new Set<number>();
   for (const item of items) {
-    if (item.kind === "page" && item.revision !== null) {
-      revs.add(item.revision);
-    }
+    const rev = itemRevision(item);
+    if (rev !== null) revs.add(rev);
   }
   return Array.from(revs).toSorted((a, b) => b - a);
 }
@@ -63,7 +69,7 @@ export function filterItemsByScopeAndRevision(
       return false;
     }
     if (filter.revisionFilter !== null) {
-      if (item.kind !== "page" || item.revision !== filter.revisionFilter) {
+      if (itemRevision(item) !== filter.revisionFilter) {
         return false;
       }
     }

@@ -10,6 +10,7 @@ import type {
   Anchor,
   Attachment,
   FeedbackState,
+  InputDescriptor,
   Note,
   NoteOutcome,
   PinOffset,
@@ -149,7 +150,129 @@ export function activeThreadStatus(
   return status.targetId === target.thread.id ? status.text : undefined;
 }
 
-export function isFilledInputValue(value: unknown): boolean {
+const INPUT_ENVELOPE_KEYS = new Set([
+  "value",
+  "label",
+  "valueLabel",
+  "kind",
+  "pageId",
+]);
+
+export interface ParsedInputEnvelope {
+  readonly value: unknown;
+  readonly label?: string;
+  readonly valueLabel?: string;
+  readonly kind?: string;
+  readonly pageId?: string;
+}
+
+function optTrimmedString(obj: object, key: string): string | undefined {
+  const val: unknown = Reflect.get(obj, key);
+  return typeof val === "string" && val.trim().length > 0
+    ? val.trim()
+    : undefined;
+}
+
+export function parseInputEnvelope(raw: unknown): ParsedInputEnvelope | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  if (!("value" in raw)) return null;
+  const keys = Object.keys(raw);
+  if (!keys.every((k) => INPUT_ENVELOPE_KEYS.has(k))) return null;
+  return {
+    value: Reflect.get(raw, "value"),
+    label: optTrimmedString(raw, "label"),
+    valueLabel: optTrimmedString(raw, "valueLabel"),
+    kind: optTrimmedString(raw, "kind"),
+    pageId: optTrimmedString(raw, "pageId"),
+  };
+}
+
+export function unwrapInputValue(raw: unknown): unknown {
+  const envelope = parseInputEnvelope(raw);
+  return envelope ? envelope.value : raw;
+}
+
+export function cleanInputKey(key: string): string {
+  const sep = key.indexOf("::");
+  if (sep < 0) return key;
+  const cleaned = key.slice(sep + 2).trim();
+  return cleaned || key;
+}
+
+function readObjectDisplayLabel(obj: object): string | null {
+  for (const field of ["valueLabel", "label", "title", "name"]) {
+    const val: unknown = Reflect.get(obj, field);
+    if (typeof val === "string" && val.trim().length > 0) return val.trim();
+  }
+  return null;
+}
+
+function formatObjectInputValue(
+  value: object,
+  options?: Readonly<Record<string, string>>,
+): string {
+  const nested = parseInputEnvelope(value);
+  if (nested) {
+    return nested.valueLabel ?? formatInputValue(nested.value, options);
+  }
+  const direct = readObjectDisplayLabel(value);
+  if (direct) return direct;
+  return Object.entries(value)
+    .map(([k, v]) => {
+      const formatted = formatInputValue(v, options);
+      return formatted ? `${k}: ${formatted}` : "";
+    })
+    .filter((part) => part.length > 0)
+    .join(" · ");
+}
+
+export function formatInputValue(
+  value: unknown,
+  options?: Readonly<Record<string, string>>,
+): string {
+  if (typeof value === "string") return options?.[value] ?? value;
+  if (typeof value === "number") return String(value);
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) {
+    return value
+      .map((item) => formatInputValue(item, options))
+      .filter((item) => item.length > 0)
+      .join(" · ");
+  }
+  if (typeof value === "object" && value !== null) {
+    return formatObjectInputValue(value, options);
+  }
+  return "";
+}
+
+function resolveInputLabel(
+  key: string,
+  envelopeLabel: string | undefined,
+  meta?: InputDescriptor,
+): string {
+  if (envelopeLabel) return envelopeLabel;
+  return meta?.label || cleanInputKey(key);
+}
+
+export function formatInputEntry(
+  key: string,
+  rawValue: unknown,
+  meta?: InputDescriptor,
+): { label: string; display: string } {
+  const envelope = parseInputEnvelope(rawValue);
+  const label = resolveInputLabel(key, envelope?.label, meta);
+  if (envelope?.valueLabel) {
+    return { label, display: envelope.valueLabel };
+  }
+  const value = envelope ? envelope.value : rawValue;
+  const formatted = formatInputValue(value, meta?.options);
+  return { label, display: formatted || (meta?.emptyText ?? "None selected") };
+}
+
+export function isFilledInputValue(raw: unknown): boolean {
+  const value = unwrapInputValue(raw);
   if (value === null || value === undefined || value === false) return false;
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) return value.length > 0;
@@ -163,7 +286,10 @@ export function listChangedFilledInputs(
   const changed: Array<[string, unknown]> = [];
   for (const [key, value] of Object.entries(feedback.inputs)) {
     if (!isFilledInputValue(value)) continue;
-    if (stableJson(value) !== stableJson(prevInputs[key])) {
+    if (
+      stableJson(unwrapInputValue(value)) !==
+      stableJson(unwrapInputValue(prevInputs[key]))
+    ) {
       changed.push([key, value]);
     }
   }

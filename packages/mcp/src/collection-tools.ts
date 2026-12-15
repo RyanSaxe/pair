@@ -95,20 +95,29 @@ function upsertSingleGenericPage(options: {
   }
   if (!artifact) {
     const candidateId = `${collectionId}--${page.id}`;
-    const artId = hub.store.getArtifact(candidateId)
-      ? `${candidateId}-${randomUUID().slice(0, 6)}`
-      : candidateId;
-    artifact = hub.store.createArtifact({
-      id: artId,
-      title: page.title,
-      kind,
-      content,
-      data: page.data,
-      summary: page.summary,
-      providerId,
-      namespace,
-      lease,
-    });
+    const existingCandidate = hub.store.getArtifact(candidateId);
+    if (existingCandidate) {
+      artifact = hub.store.addRevision(existingCandidate.id, {
+        title: page.title,
+        kind,
+        content,
+        data: page.data,
+        summary: page.summary,
+      });
+    }
+    if (!artifact) {
+      artifact = hub.store.createArtifact({
+        id: candidateId,
+        title: page.title,
+        kind,
+        content,
+        data: page.data,
+        summary: page.summary,
+        providerId,
+        namespace,
+        lease,
+      });
+    }
   }
   hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
   return {
@@ -152,10 +161,21 @@ function expandPluginExtras(
 ): Record<string, unknown> {
   if (!extra) return {};
   const out: Record<string, unknown> = { ...extra };
-  const rawPlanUrl = out.planUrl;
-  if (typeof rawPlanUrl === "string" && rawPlanUrl.startsWith("/")) {
-    out.planHref = rawPlanUrl;
-    out.planUrl = `${resolveBaseUrl(options)}${rawPlanUrl}`;
+  let baseUrl: string | undefined;
+  for (const [key, value] of Object.entries(extra)) {
+    if (
+      key.length > 3 &&
+      key.endsWith("Url") &&
+      typeof value === "string" &&
+      value.startsWith("/")
+    ) {
+      baseUrl ??= resolveBaseUrl(options);
+      const hrefKey = `${key.slice(0, -3)}Href`;
+      if (!(hrefKey in out)) {
+        out[hrefKey] = value;
+      }
+      out[key] = `${baseUrl}${value}`;
+    }
   }
   return out;
 }
@@ -560,9 +580,9 @@ function upsertBackingPageArtifact(options: {
 }): Artifact {
   const { hub, leases, collectionId, pageId, input } = options;
   const lease = leases.resolveForCreate(input.lease);
-  const existing = options.existingArtifactId
-    ? hub.store.getArtifact(options.existingArtifactId)
-    : null;
+  const candidateId = `${collectionId}--${pageId}`;
+  const targetId = options.existingArtifactId ?? input.id ?? candidateId;
+  const existing = hub.store.getArtifact(targetId);
   if (existing) {
     const rev = hub.store.addRevision(existing.id, {
       title: input.title,
@@ -574,13 +594,11 @@ function upsertBackingPageArtifact(options: {
     if (!rev) {
       throw new Error(`Failed to update artifact "${existing.id}".`);
     }
+    leases.trackOwned(rev.id, lease);
     return rev;
   }
-  const candidateId = `${collectionId}--${pageId}`;
-  const id =
-    input.id ?? (hub.store.getArtifact(candidateId) ? undefined : candidateId);
   const created = hub.store.createArtifact({
-    id,
+    id: targetId,
     title: input.title,
     kind: input.kind,
     content: input.content,

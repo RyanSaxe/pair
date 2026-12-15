@@ -122,6 +122,7 @@ const EXCLUDED_CHROME_SELECTOR =
 const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
 const PICK_MEDIA_SELECTOR = "canvas, img, video";
 const PICK_CELL_SELECTOR = "td, th";
+const PICK_BADGE_SELECTOR = ".pk-badge, [data-badge]";
 const SCROLLABLE_Y_VALUES = new Set(["auto", "scroll"]);
 const REACT_INTERACTIVE_PROPS = [
   "onClick",
@@ -651,6 +652,22 @@ function resolveScrollItemPick(deepest: Element): Element | null {
   return climbInlineInside(deepest, scrollBox);
 }
 
+function resolveBadgePick(
+  deepest: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): Element | null {
+  const badge = deepest.closest(PICK_BADGE_SELECTOR);
+  if (
+    badge &&
+    !isPageShellElement(badge) &&
+    isPickableCandidate(badge, hostElement, ignoreSelectors)
+  ) {
+    return badge;
+  }
+  return null;
+}
+
 function resolvePickFromDeepest(
   deepest: Element,
   hostElement: HTMLElement,
@@ -664,6 +681,7 @@ function resolvePickFromDeepest(
     return snappedControl;
   }
   const direct =
+    resolveBadgePick(deepest, hostElement, ignoreSelectors) ??
     resolveMediaOrCellPick(deepest, hostElement, ignoreSelectors) ??
     findInteractivePickTarget(deepest, hostElement, ignoreSelectors) ??
     resolveScrollItemPick(deepest);

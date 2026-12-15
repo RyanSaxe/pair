@@ -15,6 +15,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { getDeferredPinOffset } from "../actions.ts";
 import { resolveAnchorGeometry } from "../anchors.ts";
+import { OVERLAY_HOST_ID } from "../chromeIgnore.ts";
 import { syncActiveElementTarget } from "../highlights.ts";
 import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
@@ -42,6 +43,7 @@ export interface PinsLayerProps {
   activeId: string | null;
   currentRoute?: string;
   artifactId?: string;
+  safeBottom?: number;
   keyForId?: (id: string) => string;
   hidden: boolean;
   onSelect: (itemType: "note" | "thread", id: string) => void;
@@ -156,15 +158,38 @@ interface PinViewport {
   scrollY: number;
   docWidth: number;
   viewWidth: number;
+  viewHeight: number;
+  safeBottom: number;
   stickyBars: StickyBar[];
 }
 
-function readPinViewport(checkSticky = true): PinViewport {
+const MOBILE_CODE_PIN_BREAKPOINT_PX = 640;
+const PIN_COLLISION_THRESHOLD_PX = 10;
+const PIN_COLLISION_STEP_PX = 24;
+
+function readSafeBottomInset(propSafeBottom?: number): number {
+  let cssBarBottom = 0;
+  if (typeof document !== "undefined" && typeof window !== "undefined") {
+    const host = document.getElementById(OVERLAY_HOST_ID);
+    if (host) {
+      const raw = window
+        .getComputedStyle(host)
+        .getPropertyValue("--pair-bar-b");
+      const parsed = Number.parseFloat(raw);
+      if (Number.isFinite(parsed) && parsed > 0) cssBarBottom = parsed;
+    }
+  }
+  return Math.max(propSafeBottom ?? 0, cssBarBottom);
+}
+
+function readPinViewport(checkSticky = true, safeBottom?: number): PinViewport {
   return {
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     docWidth: Math.max(window.innerWidth, document.documentElement.scrollWidth),
     viewWidth: window.innerWidth,
+    viewHeight: window.innerHeight,
+    safeBottom: checkSticky ? readSafeBottomInset(safeBottom) : 0,
     stickyBars: checkSticky ? collectTopStickyBars() : [],
   };
 }
@@ -180,22 +205,28 @@ function isGutterClipped(rect: DOMRect): boolean {
   return rect.width < 24 || rect.height < 8;
 }
 
-function computeCodeLineAnchor(
-  rect: DOMRect,
-  rawRect: DOMRect,
+export function computeCodeLineAnchor(
+  rect: Pick<DOMRect, "left" | "right" | "width" | "height">,
+  rawRect: Pick<DOMRect, "left">,
+  viewWidth = typeof window === "undefined" ? 1280 : window.innerWidth,
 ): {
   x: number;
   yOffset: number;
 } {
+  const yOffset = Math.min(10, Math.max(8, Math.round(rect.height / 2)));
+  if (viewWidth <= MOBILE_CODE_PIN_BREAKPOINT_PX) {
+    const rightEdge = Math.min(rect.right, viewWidth) - 14;
+    return { x: Math.max(14, rightEdge), yOffset };
+  }
   const leftEdge = Math.max(rect.left, rawRect.left);
   const desired = leftEdge + 15;
   return {
     x: rect.width >= 28 ? Math.min(rect.right - 13, desired) : desired,
-    yOffset: Math.min(10, Math.max(8, Math.round(rect.height / 2))),
+    yOffset,
   };
 }
 
-interface PinBase {
+export interface PinBase {
   left: number;
   top: number;
   fixed: boolean;
@@ -211,6 +242,24 @@ function isHiddenBehindSticky(
   return stickyBottom > 0 && rect.top < stickyBottom;
 }
 
+function isHiddenBehindBottomBar(
+  anchorViewportY: number,
+  viewport: PinViewport,
+): boolean {
+  if (viewport.safeBottom <= 0) return false;
+  return anchorViewportY > viewport.viewHeight - viewport.safeBottom;
+}
+
+function isHiddenBehindEdgeBar(
+  target: { el: Element | null; rect: DOMRect; anchorViewportY: number },
+  viewport: PinViewport,
+): boolean {
+  return (
+    isHiddenBehindSticky(target.el, target.rect, viewport) ||
+    isHiddenBehindBottomBar(target.anchorViewportY, viewport)
+  );
+}
+
 function computePinBase(
   item: PinItem,
   isDragging: boolean,
@@ -223,18 +272,23 @@ function computePinBase(
   if (isCodeLine && !isDragging && isGutterClipped(rect)) {
     return null;
   }
+  const anchor = isCodeLine
+    ? computeCodeLineAnchor(rect, rawRect, viewport.viewWidth)
+    : { x: rect.left + rect.width - 8, yOffset: 8 };
+  const anchorViewportY = rect.top + anchor.yOffset;
   const inSticky = findStickyOrFixedAncestor(el) !== null;
-  if (!inSticky && !isDragging && isHiddenBehindSticky(el, rect, viewport)) {
+  if (
+    !inSticky &&
+    !isDragging &&
+    isHiddenBehindEdgeBar({ el, rect, anchorViewportY }, viewport)
+  ) {
     return null;
   }
-  const anchor = isCodeLine
-    ? computeCodeLineAnchor(rect, rawRect)
-    : { x: rect.left + rect.width - 8, yOffset: 8 };
   return inSticky
-    ? { left: anchor.x, top: rect.top + anchor.yOffset, fixed: true }
+    ? { left: anchor.x, top: anchorViewportY, fixed: true }
     : {
         left: anchor.x + viewport.scrollX,
-        top: rect.top + viewport.scrollY + anchor.yOffset,
+        top: anchorViewportY + viewport.scrollY,
         fixed: false,
       };
 }
@@ -359,6 +413,41 @@ function PinButtonList(props: {
   );
 }
 
+function hasPinCollision(
+  candidate: { left: number; top: number },
+  placed: readonly { left: number; top: number }[],
+): boolean {
+  return placed.some(
+    (other) =>
+      Math.hypot(other.left - candidate.left, other.top - candidate.top) <
+      PIN_COLLISION_THRESHOLD_PX,
+  );
+}
+
+export function resolveNonOverlappingPinPosition(
+  pos: PinBase,
+  placed: readonly { left: number; top: number }[],
+  viewport: Pick<PinViewport, "viewWidth" | "docWidth">,
+): PinBase {
+  if (!hasPinCollision(pos, placed)) return pos;
+  const limitW = pos.fixed ? viewport.viewWidth : viewport.docWidth;
+  const maxLeft = Math.max(14, limitW - 14);
+  let left = pos.left;
+  let top = pos.top;
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    if (left - PIN_COLLISION_STEP_PX >= 14) {
+      left -= PIN_COLLISION_STEP_PX;
+    } else {
+      left = Math.min(maxLeft, Math.max(14, pos.left));
+      top += PIN_COLLISION_STEP_PX;
+    }
+    if (!hasPinCollision({ left, top }, placed)) {
+      return { left, top, fixed: pos.fixed };
+    }
+  }
+  return { left, top, fixed: pos.fixed };
+}
+
 function partitionPositionedPins(
   items: readonly PinItem[],
   dragging: { id: string; dx: number; dy: number } | null,
@@ -366,9 +455,17 @@ function partitionPositionedPins(
 ): { docPins: PositionedPin[]; fixedPins: PositionedPin[] } {
   const docPins: PositionedPin[] = [];
   const fixedPins: PositionedPin[] = [];
+  const placedDoc: Array<{ left: number; top: number }> = [];
+  const placedFixed: Array<{ left: number; top: number }> = [];
   for (const item of items) {
-    const pos = computePinCoords(item, dragging, viewport);
-    if (!pos) continue;
+    const rawPos = computePinCoords(item, dragging, viewport);
+    if (!rawPos) continue;
+    const isDragging = dragging?.id === item.id;
+    const placed = rawPos.fixed ? placedFixed : placedDoc;
+    const pos = isDragging
+      ? rawPos
+      : resolveNonOverlappingPinPosition(rawPos, placed, viewport);
+    placed.push({ left: pos.left, top: pos.top });
     if (pos.fixed) fixedPins.push({ item, pos });
     else docPins.push({ item, pos });
   }
@@ -391,11 +488,12 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
       trackPageScroll: false,
     },
   );
-  useStickyPinSync(
-    !props.hidden && items.length > 0,
-    props.notes,
-    props.threads,
-  );
+  useStickyPinSync({
+    enabled: !props.hidden && items.length > 0,
+    notes: props.notes,
+    threads: props.threads,
+    safeBottom: props.safeBottom,
+  });
   const [dragging, setDragging] = useState<{
     id: string;
     dx: number;
@@ -479,7 +577,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     window.addEventListener("pointercancel", handleCancel, true);
   };
 
-  const viewport = readPinViewport();
+  const viewport = readPinViewport(true, props.safeBottom);
   const { docPins, fixedPins } = partitionPositionedPins(
     items,
     dragging,

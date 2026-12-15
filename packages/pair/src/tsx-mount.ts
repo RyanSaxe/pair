@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import path from "node:path";
 import { VENDOR_IMPORT_ENTRIES } from "@ryansaxe/pair-server";
 
 export interface TsxMountOptions {
@@ -13,12 +15,12 @@ export interface RenderTsxExportOptions {
   readonly data?: unknown;
 }
 
-type TransformTsxFn = (source: string) => string;
+type BundleTsxFn = (source: string) => string;
 type ReadVendorFileFn = (relPath: string) => Buffer | null;
 
-let cachedTransformTsx: TransformTsxFn | null | undefined;
+let cachedBundleTsx: BundleTsxFn | null | undefined;
 let cachedExportKitCss: string | null | undefined;
-let cachedOfflineImportMap: string | null | undefined;
+let cachedVendorDistDir: string | null | undefined;
 
 function escapeHtml(value: string): string {
   return value
@@ -31,6 +33,10 @@ function escapeHtml(value: string): string {
 
 function safeJsonForScript(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
+
+function safeInlineScript(code: string): string {
+  return code.replaceAll(/<\/(script)/gi, "<\\/$1");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -54,6 +60,24 @@ function loadServerRequire(): NodeRequire | null {
     return createRequire(serverEntry);
   } catch {
     return null;
+  }
+}
+
+function resolveVendorDistDir(): string | null {
+  if (cachedVendorDistDir !== undefined) return cachedVendorDistDir;
+  try {
+    const serverReq = loadServerRequire();
+    if (!serverReq) return (cachedVendorDistDir = null);
+    const vendorEntry = serverReq.resolve("@ryansaxe/pair-ui/vendor");
+    const candidates = [
+      path.join(path.dirname(vendorEntry), "vendor"),
+      path.resolve(path.dirname(vendorEntry), "..", "dist", "vendor"),
+    ];
+    cachedVendorDistDir =
+      candidates.find((dir) => existsSync(path.join(dir, "react.js"))) ?? null;
+    return cachedVendorDistDir;
+  } catch {
+    return (cachedVendorDistDir = null);
   }
 }
 
@@ -81,61 +105,78 @@ export function readExportKitCss(): string | null {
   return cachedExportKitCss;
 }
 
-export function buildOfflineExportImportMap(): string | null {
-  if (cachedOfflineImportMap !== undefined) return cachedOfflineImportMap;
-  const readVendor = loadReadVendorFile();
-  if (!readVendor) {
-    cachedOfflineImportMap = null;
-    return null;
-  }
-  const fileDataUris = new Map<string, string>();
-  const imports: Record<string, string> = {};
+function buildVendorAliasMap(vendorDir: string): Record<string, string> {
+  const alias: Record<string, string> = {};
   for (const [specifier, fileName] of VENDOR_IMPORT_ENTRIES) {
-    let uri = fileDataUris.get(fileName);
-    if (!uri) {
-      const buf = readVendor(fileName);
-      if (!buf) {
-        cachedOfflineImportMap = null;
-        return null;
-      }
-      uri = `data:text/javascript;base64,${buf.toString("base64")}`;
-      fileDataUris.set(fileName, uri);
-    }
-    imports[specifier] = uri;
+    alias[specifier] = path.join(vendorDir, fileName);
   }
-  cachedOfflineImportMap = `<script type="importmap">${safeJsonForScript({ imports })}</script>`;
-  return cachedOfflineImportMap;
+  return alias;
 }
 
-function getTransformTsx(): TransformTsxFn | null {
-  if (cachedTransformTsx !== undefined) return cachedTransformTsx;
+function extractBundledText(raw: unknown): string {
+  if (!isRecord(raw)) {
+    throw new Error("Invalid esbuild bundle output.");
+  }
+  const files: unknown = Reflect.get(raw, "outputFiles");
+  if (!Array.isArray(files) || files.length === 0) {
+    throw new Error("esbuild produced no output files.");
+  }
+  const first: unknown = files[0];
+  if (!isRecord(first) || typeof Reflect.get(first, "text") !== "string") {
+    throw new Error("Invalid esbuild output file.");
+  }
+  return String(Reflect.get(first, "text"));
+}
+
+function getBundleTsx(): BundleTsxFn | null {
+  if (cachedBundleTsx !== undefined) return cachedBundleTsx;
   try {
     const serverReq = loadServerRequire();
-    if (!serverReq) {
-      cachedTransformTsx = null;
+    const vendorDir = resolveVendorDistDir();
+    if (!serverReq || !vendorDir) {
+      cachedBundleTsx = null;
       return null;
     }
     const esbuildMod: unknown = serverReq("esbuild");
-    const transformSync = getCallable(esbuildMod, "transformSync");
-    if (!transformSync) {
-      cachedTransformTsx = null;
+    const buildSync = getCallable(esbuildMod, "buildSync");
+    if (!buildSync) {
+      cachedBundleTsx = null;
       return null;
     }
-    cachedTransformTsx = (source: string): string => {
-      const raw = transformSync(source, {
-        loader: "tsx",
-        format: "esm",
+    const alias = buildVendorAliasMap(vendorDir);
+    cachedBundleTsx = (source: string): string => {
+      const entrySource = [
+        source,
+        "",
+        'export { createElement as __pairCreateElement } from "react";',
+        'export { createRoot as __pairCreateRoot } from "react-dom/client";',
+      ].join("\n");
+      const raw = buildSync({
+        stdin: {
+          contents: entrySource,
+          loader: "tsx",
+          resolveDir: vendorDir,
+          sourcefile: "page.tsx",
+        },
+        bundle: true,
+        write: false,
+        format: "iife",
+        globalName: "__pairExportMod",
+        platform: "browser",
         jsx: "automatic",
         target: "es2022",
+        minify: true,
+        logLevel: "silent",
+        define: {
+          "process.env.NODE_ENV": '"production"',
+        },
+        alias,
       });
-      if (!isRecord(raw) || typeof Reflect.get(raw, "code") !== "string") {
-        throw new Error("Invalid esbuild transform output.");
-      }
-      return String(Reflect.get(raw, "code"));
+      return extractBundledText(raw);
     };
-    return cachedTransformTsx;
+    return cachedBundleTsx;
   } catch {
-    cachedTransformTsx = null;
+    cachedBundleTsx = null;
     return null;
   }
 }
@@ -150,13 +191,12 @@ function buildExportFallbackMarkup(title: string, reason: string): string {
 export function renderTsxPageForOfflineExport(
   options: RenderTsxExportOptions,
 ): string {
-  const transformTsx = getTransformTsx();
-  if (!transformTsx) {
+  const bundleTsx = getBundleTsx();
+  if (!bundleTsx) {
     return buildExportFallbackMarkup(options.title, "TSX compiler unavailable");
   }
   try {
-    const compiledEsm = transformTsx(options.source);
-    const moduleUri = `data:text/javascript;base64,${Buffer.from(compiledEsm, "utf8").toString("base64")}`;
+    const bundledIife = safeInlineScript(bundleTsx(options.source));
     const safeId = options.pageId.replaceAll(/[^a-zA-Z0-9_-]/g, "_");
     const rootId = `pair-export-tsx-${safeId}`;
     const dataId = `pair-export-data-${safeId}`;
@@ -165,18 +205,26 @@ export function renderTsxPageForOfflineExport(
     );
     return `<div id="${escapeHtml(rootId)}" class="pair-export-tsx-root" data-pair-page-id="${escapeHtml(options.pageId)}" data-pair-readonly="1"></div>
 <script id="${escapeHtml(dataId)}" type="application/json">${dataJson}</script>
-<script type="module">
-  import { createElement } from "react";
-  import { createRoot } from "react-dom/client";
-  import * as Mod from ${safeJsonForScript(moduleUri)};
-  const rootEl = document.getElementById(${safeJsonForScript(rootId)});
-  const dataEl = document.getElementById(${safeJsonForScript(dataId)});
-  const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
-  const View = Mod.default || Mod.Artifact || Mod.App;
-  if (rootEl && typeof View === "function") {
-    createRoot(rootEl).render(createElement(View, { data }));
+<script>(function(){
+${bundledIife}
+const __rootEl = document.getElementById(${safeJsonForScript(rootId)});
+const __dataEl = document.getElementById(${safeJsonForScript(dataId)});
+try {
+  const __data = __dataEl && __dataEl.textContent ? JSON.parse(__dataEl.textContent) : {};
+  const __mod = typeof __pairExportMod === "object" && __pairExportMod ? __pairExportMod : {};
+  const __View = __mod.default || __mod.Artifact || __mod.App;
+  if (__rootEl && typeof __View === "function" && typeof __mod.__pairCreateRoot === "function" && typeof __mod.__pairCreateElement === "function") {
+    __mod.__pairCreateRoot(__rootEl).render(__mod.__pairCreateElement(__View, { data: __data }));
   }
-</script>`;
+} catch (err) {
+  if (__rootEl) {
+    const pre = document.createElement("pre");
+    pre.className = "pk-error-pre";
+    pre.textContent = err instanceof Error ? err.message : String(err);
+    __rootEl.replaceChildren(pre);
+  }
+}
+})();</script>`;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return buildExportFallbackMarkup(options.title, msg);

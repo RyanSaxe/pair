@@ -366,6 +366,14 @@ async function handleAddOverlayThreadMessage(options: {
   });
 }
 
+function resolveNextResolvedThreadState(
+  resolved: boolean,
+  messages: readonly { readonly author: string }[],
+): "resolved" | "unread" | "waiting" {
+  if (resolved) return "resolved";
+  return messages.at(-1)?.author === "agent" ? "unread" : "waiting";
+}
+
 function applyThreadStatePatch(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -390,7 +398,7 @@ function applyThreadStatePatch(options: {
     ctx.store.updateThreadState(
       targetId,
       threadId,
-      input.resolved ? "resolved" : "waiting",
+      resolveNextResolvedThreadState(input.resolved, current.messages),
     );
     if (input.resolved) markThreadNotificationsRead(ctx, targetId, threadId);
     return true;

@@ -238,7 +238,7 @@ export async function runEval03(sandbox) {
     "Run a /pair session using ONLY pair-mcp tools (do not run pair CLI session commands like pair guide, pair start, or pair publish).",
     '1. Call create_collection with providerId: "pair" and title "API Rate Limiter Rollout" for a 2-part task: quota policy and burst handling, with one open decision (per-IP vs per-API-key limiting).',
     "2. Call update_collection to populate metadata.agreed with the task summary and record one follow-up work proposal in metadata.proposals.",
-    "3. Publish 2 round pages by calling create_artifact with collectionId and pageId (kind tsx or html): one covering quota policy with the open Decision/data-choice control, and one covering burst handling.",
+    "3. Publish 2 round pages by calling create_artifact with collectionId and pageId: one TSX page covering quota policy with an open Decision component, and one page (kind tsx or html) covering burst handling.",
     '4. Call set_status with targetId set to the collectionId while working and set state to "done" when ready. Return the collectionId.',
   ].join(" ");
 
@@ -265,7 +265,7 @@ export async function runEval03(sandbox) {
   const batchId = await injectEval03Feedback(sandbox, sessionT1);
   const t2Prompt = [
     `The reviewer sent feedback on pair session ${sessionT1.id}.`,
-    'Use ONLY pair-mcp tools (no pair CLI session commands): call read_feedback for this collectionId, update Agreed via update_collection with the settled per-API-key decision, revise the round page(s) to remove all open Decision/data-choice controls, transition to plan phase with update_collection({ collectionId, metadata: { phase: "plan" } }), and close the feedback batch with reply_feedback (outcome: "updated").',
+    'Use ONLY pair-mcp tools (no pair CLI session commands): call read_feedback for this collectionId, update Agreed via update_collection with the settled per-API-key decision, revise the round page(s) to remove all open Decision components, transition to plan phase with update_collection({ collectionId, metadata: { phase: "plan" } }), and close the feedback batch with reply_feedback (outcome: "updated").',
   ].join(" ");
   const turn2 = await sandbox.runTurn(2, t2Prompt);
 

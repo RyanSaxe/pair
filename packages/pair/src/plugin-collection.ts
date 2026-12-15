@@ -203,7 +203,7 @@ function assertCandidatePagesValidForPlan(options: {
   }
   if (openDecisionCount > 0) {
     throw new PlanSnapshotError({
-      message: `Cannot enter "plan" phase: ${openDecisionCount} open decision control(s) remain in Round ${roundNum}. Remove all open Decision or data-choice controls before entering plan phase.`,
+      message: `Cannot enter "plan" phase: ${openDecisionCount} open decision control(s) remain in Round ${roundNum}. Remove all open Decision controls before entering plan phase.`,
       statusCode: 409,
       openDecisionCount,
       phase: currentPhase,

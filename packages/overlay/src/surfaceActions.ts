@@ -5,7 +5,11 @@
  */
 import type { Dispatch } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
-import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  Anchor,
+  Attachment,
+  Note,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
@@ -225,6 +229,14 @@ export function openItemSurface(
   mountItemPopover({ kind, id, env, autoFocusComposer });
 }
 
+function attachmentsDiffer(
+  a: readonly Attachment[],
+  b: readonly Attachment[],
+): boolean {
+  if (a.length !== b.length) return true;
+  return a.some((att, idx) => att.id !== b[idx]?.id);
+}
+
 function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
   if (popover.selection.kind !== "new" || env.readOnlyNotes) return;
   const text = popover.draft.text.trim();
@@ -240,11 +252,61 @@ function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
     .catch(() => undefined);
 }
 
+function findEditableDraftNote(
+  popover: PopoverSurface,
+  env: StageEnv,
+): Note | null {
+  if (popover.selection.kind !== "note" || env.readOnlyNotes) return null;
+  const noteId = popover.selection.noteId;
+  const note = env.feedback.notes.find((item) => item.id === noteId);
+  return note && note.draft && !note.submittedIn ? note : null;
+}
+
+function saveReopenedDraftSilently(
+  popover: PopoverSurface,
+  env: StageEnv,
+  sync?: OverlaySyncState,
+): void {
+  const note = findEditableDraftNote(popover, env);
+  if (!note) return;
+  const text = popover.draft.text.trim();
+  const attachments = popover.draft.attachments;
+  if (text.length === 0 && attachments.length === 0) return;
+  if (
+    text === note.text.trim() &&
+    !attachmentsDiffer(attachments, note.attachments)
+  ) {
+    return;
+  }
+  sync?.optimistic.patchNote(note.id, { text, attachments, draft: true });
+  void env.transport
+    .send({
+      type: "update_note",
+      noteId: note.id,
+      text,
+      draft: true,
+      attachments,
+    })
+    .then(() => {
+      sync?.optimistic.patchNote(note.id, null, {
+        ...note,
+        text,
+        attachments,
+        draft: true,
+      });
+    })
+    .catch(() => {
+      sync?.optimistic.patchNote(note.id, null);
+    });
+}
+
 export function closePopoverDraft(
   popover: PopoverSurface,
   env: StageEnv,
+  sync?: OverlaySyncState,
 ): void {
   saveNewDraftSilently(popover, env);
+  saveReopenedDraftSilently(popover, env, sync);
   env.dispatch({
     type: "set_surface",
     next: popover.returnToMinimized ?? IDLE_SURFACE,
@@ -268,7 +330,7 @@ export function handleEscapeAction(
       ops.attachStageAndUpload(esc.stage, esc.stage.scene, env);
     });
   } else if (esc.kind === "close_popover") {
-    closePopoverDraft(esc.popover, env);
+    closePopoverDraft(esc.popover, env, sync);
   } else {
     env.dispatch({ type: "dismiss_escape" });
   }

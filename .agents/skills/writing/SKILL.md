@@ -82,7 +82,7 @@ Use one name for one thing, in one file and across skills, prompts, and docs.
 | session | A pair plugin collection (`providerId: "pair"`) organized into rounds, Agreed, Work proposals, and validated Plan snapshots. |
 | round | The pages published together in a pair session, answered by the reviewer with feedback or threads. |
 | Agreed | The session view showing the settled task and alignments. |
-| decision | An open choice on a page (`Decision` component or `data-choice` control) that the reviewer settles. |
+| decision | An open choice on a TSX page (`Decision` component) that the reviewer settles. |
 | alignment | A settled decision recorded in Agreed. |
 | overlay | The Preact Shadow DOM annotation dock, popovers, Bell inbox, Command Sheet, and drawing stage from `@ryansaxe/pair-overlay`. |
 | reviewer | The person who reads pages in the browser and sends feedback or thread replies. |

@@ -30,7 +30,11 @@ export interface OptimisticFeedbackController {
   getState: () => OptimisticFeedbackState;
   addNote: (note: Note) => void;
   resolveNote: (tempId: string, saved?: Note) => void;
-  patchNote: (noteId: string, patch: OptimisticNotePatch | null) => void;
+  patchNote: (
+    noteId: string,
+    patch: OptimisticNotePatch | null,
+    saved?: Note,
+  ) => void;
   addThread: (thread: Thread) => void;
   resolveThread: (tempId: string, saved?: Thread) => void;
   addThreadMessage: (threadId: string, msg: ThreadMessage) => void;
@@ -74,7 +78,14 @@ export function useOptimisticFeedback(
   const patchNote = (
     noteId: string,
     patch: OptimisticNotePatch | null,
+    saved?: Note,
   ): void => {
+    if (saved) {
+      setFeedback((prev) => ({
+        ...prev,
+        notes: prev.notes.map((n) => (n.id === saved.id ? saved : n)),
+      }));
+    }
     updateState((prev) => {
       const nextPatches = new Map(prev.notePatches);
       if (patch) nextPatches.set(noteId, patch);

@@ -21,11 +21,13 @@ import {
   sortWorkbenchItems,
 } from "../src/index.ts";
 import { createBlankScene } from "../src/drawing/scene.ts";
-import type {
-  WorkbenchItem,
-  WorkbenchNotificationItem,
-  WorkbenchPageItem,
-  WorkbenchThreadItem,
+import {
+  parseEnrichedThread,
+  summarizeLine,
+  type WorkbenchItem,
+  type WorkbenchNotificationItem,
+  type WorkbenchPageItem,
+  type WorkbenchThreadItem,
 } from "../src/hooks/workbenchTypes.ts";
 import type {
   DelayedSendEntry,
@@ -406,6 +408,7 @@ function makeThreadItem(
     unread: false,
     resolved: false,
     isPinned: false,
+    revision: null,
     updatedAt: "2026-12-12T10:00:00Z",
     ...overrides,
   };
@@ -842,6 +845,7 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
     title: "Local thread",
     isLocal: true,
     isAsk: false,
+    revision: 2,
   });
   const remoteAsk = makeThreadItem({
     targetId: "doc-2",
@@ -849,6 +853,7 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
     title: "Remote question",
     isLocal: false,
     isAsk: true,
+    revision: 1,
   });
   const pageRev2: WorkbenchPageItem = {
     ...makePageItem({ docId: "p-2", title: "Latest page" }),
@@ -914,7 +919,7 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
     [localThread.key, proposal.key],
   );
 
-  // Revision filter matches pages at the selected revision
+  // Revision filter retains both threads and pages belonging to the selected revision
   const rev1Only = filterWorkbenchItems(
     all,
     { localOnly: false, selectedKinds: [], revisionFilter: 1 },
@@ -922,7 +927,16 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
   );
   assert.deepEqual(
     rev1Only.map((item) => item.key),
-    [pageRev1.key],
+    [remoteAsk.key, pageRev1.key],
+  );
+  const rev2Only = filterWorkbenchItems(
+    all,
+    { localOnly: false, selectedKinds: [], revisionFilter: 2 },
+    "doc-1",
+  );
+  assert.deepEqual(
+    rev2Only.map((item) => item.key),
+    [localThread.key, pageRev2.key],
   );
 
   // Scope dropdown <-> in:<ns> search syntax stays cleanly in sync
@@ -939,4 +953,22 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
   assert.equal(hasNamespaceToken("in:payments"), true);
   assert.equal(hasNamespaceToken("auth in:payments"), true);
   assert.equal(hasNamespaceToken("login"), false);
+
+  // parseEnrichedThread preserves revision and summarizeLine strips inline Markdown cleanly
+  const parsedRev = parseEnrichedThread({
+    id: "th-r2",
+    targetId: "doc-1",
+    revision: 2,
+    href: "/a/doc-1#thread=th-r2",
+    state: "unread",
+    messages: [],
+  });
+  assert.equal(parsedRev?.revision, 2);
+  assert.equal(
+    summarizeLine(
+      "Use **Expo** with *React Native*, __strict__ types, `eas_build`, and [docs](https://expo.dev) [hit]",
+      "fallback",
+    ),
+    "Use Expo with React Native, strict types, eas_build, and docs [hit]",
+  );
 });

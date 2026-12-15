@@ -9,6 +9,7 @@ import type {
   Note,
   Thread,
   ThreadMessage,
+  ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { extractCreatedId, type PopoverTarget } from "./actions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
@@ -258,4 +259,51 @@ export function submitPopoverSurface(
     return;
   }
   submitOptimisticThreadReply(target.thread, draft, ctx);
+}
+
+export function submitPopoverThreadOption(
+  thread: Thread,
+  option: ThreadOption,
+  ctx: PopoverSubmitContext,
+): void {
+  if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return;
+  if (ctx.ui.popoverSubmittingRef.current) return;
+  ctx.ui.popoverSubmittingRef.current = true;
+  queueMicrotask(() => {
+    ctx.ui.popoverSubmittingRef.current = false;
+  });
+  ctx.ui.setPopoverError(null);
+  const now = new Date().toISOString();
+  const tempMsgId = nextOptimisticId("msg");
+  const optimisticMsg: ThreadMessage = {
+    id: tempMsgId,
+    author: "reviewer",
+    markdown: option.label,
+    selectedOptionId: option.id,
+    attachments: [],
+    delivery: { state: "waking", updatedAt: now },
+    createdAt: now,
+  };
+  ctx.sync.optimistic.addThreadMessage(thread.id, optimisticMsg);
+
+  void ctx.env.transport
+    .send({
+      type: "add_thread_message",
+      threadId: thread.id,
+      markdown: option.label,
+      selectedOptionId: option.id,
+      attachments: [],
+    })
+    .then((res) => {
+      const savedId = extractCreatedId(res, "message");
+      ctx.sync.optimistic.resolveThreadMessage(
+        thread.id,
+        tempMsgId,
+        savedId ? { ...optimisticMsg, id: savedId } : undefined,
+      );
+    })
+    .catch(() => {
+      ctx.sync.optimistic.resolveThreadMessage(thread.id, tempMsgId);
+      ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
+    });
 }

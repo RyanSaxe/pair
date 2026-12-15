@@ -24,6 +24,7 @@ import type { OverlaySyncState } from "../hooks/useOverlayState.ts";
 import {
   SAVE_ERROR_TEXT,
   submitPopoverSurface,
+  submitPopoverThreadOption,
   type SubmitUiState,
 } from "../popoverSubmit.ts";
 import { OPTIMISTIC_ID_PREFIX } from "../state/optimistic.ts";
@@ -228,6 +229,12 @@ function renderPopover(
           next: popover.returnToMinimized ?? IDLE_SURFACE,
         });
       }}
+      onPickOption={
+        thread && !thread.resolved
+          ? (option): void =>
+              submitPopoverThreadOption(thread, option, { env, sync, ui })
+          : undefined
+      }
       onToggleResolve={
         thread
           ? (): void => sync.resolveThread(thread.id, !thread.resolved)

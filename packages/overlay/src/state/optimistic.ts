@@ -15,6 +15,7 @@ import type {
 export interface OptimisticNotePatch {
   text: string;
   attachments: Attachment[];
+  draft?: boolean;
 }
 
 export interface OptimisticFeedbackState {
@@ -52,7 +53,7 @@ function mergeNotesWithOptimistic(
       ...note,
       text: patch.text,
       attachments: patch.attachments,
-      draft: false,
+      draft: patch.draft ?? false,
     };
   });
   if (opt.notes.length === 0) return patched;

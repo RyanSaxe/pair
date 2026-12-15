@@ -377,7 +377,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setCaptureMode(false);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
-      closePopoverDraft(surface, env);
+      closePopoverDraft(surface, env, sync);
     } else if (surface.kind === "send") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
@@ -391,7 +391,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setPickMode(false);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
-      closePopoverDraft(surface, env);
+      closePopoverDraft(surface, env, sync);
     } else if (surface.kind === "send") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
@@ -444,7 +444,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     clearShieldModes();
     setSheetError(null);
     if (surface.kind === "popover" && !surface.minimized) {
-      closePopoverDraft(surface, env);
+      closePopoverDraft(surface, env, sync);
     }
     dispatch({
       type: "set_surface",
@@ -682,7 +682,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       !popoverSubmittingRef.current
     ) {
       setPopoverError(null);
-      closePopoverDraft(surface, env);
+      closePopoverDraft(surface, env, sync);
     }
   };
 
@@ -753,7 +753,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onPickRegion: (info) => {
       setCaptureMode(false);
       if (surface.kind === "popover" && !surface.minimized) {
-        closePopoverDraft(surface, env);
+        closePopoverDraft(surface, env, sync);
       }
       runStageOps(sync.reportError, (ops) => {
         ops.launchRegionStage(
@@ -795,7 +795,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (!visibleSel) return;
     setPopoverError(null);
     if (surface.kind === "popover" && !surface.minimized) {
-      closePopoverDraft(surface, env);
+      closePopoverDraft(surface, env, sync);
     }
     sel.clearSelection();
     window.getSelection()?.removeAllRanges();
@@ -830,6 +830,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         activeId={flags.activeId}
         currentRoute={currentRoute}
         artifactId={props.config.artifactId}
+        safeBottom={safeRect.bottom}
         keyForId={actions.stableItemKey}
         hidden={flags.pinsHidden}
         onSelect={(kind, id) => {
@@ -899,7 +900,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             },
             onJumpNotification: jumpToNotification,
             onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
-            onClosePopover: (pop) => closePopoverDraft(pop, env),
+            onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
             onOpenFeedbackItem: (kind, id) => {
               openFeedbackItem(kind, id, { env, sync, openSeqRef });
               const anchor =

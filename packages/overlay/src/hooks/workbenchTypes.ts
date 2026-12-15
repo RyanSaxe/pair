@@ -55,6 +55,7 @@ export interface RemoteEnrichedThread {
   readonly anchorBranch?: string;
   readonly anchorHref?: string;
   readonly agreedMessageId?: string;
+  readonly revision: number | null;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
   readonly createdAt: string;
@@ -85,6 +86,7 @@ export interface WorkbenchThreadItem {
   readonly resolved: boolean;
   readonly isPinned: boolean;
   readonly pinDocId: string;
+  readonly revision: number | null;
   readonly agreedMessageId?: string;
   readonly updatedAt: string;
 }
@@ -295,6 +297,21 @@ function findAgreedMessageId(
   return messages.toReversed().find((msg) => msg.agreed)?.id;
 }
 
+export function readOptionalRevision(obj: object | undefined): number | null {
+  if (!obj) return null;
+  const val: unknown = Reflect.get(obj, "revision");
+  return typeof val === "number" && Number.isInteger(val) && val > 0
+    ? val
+    : null;
+}
+
+function resolveEnrichedRevision(
+  rec: Record<string, unknown>,
+  rawHref: string,
+): number | null {
+  return readOptionalRevision(rec) ?? parseRevisionFromHref(rawHref);
+}
+
 export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
   const rec = toRecord(raw);
   if (!rec) return null;
@@ -314,6 +331,7 @@ export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     state: parseThreadState(rec.state),
     ...parseAnchorFields(rec.anchor),
     agreedMessageId: findAgreedMessageId(rec, messages),
+    revision: resolveEnrichedRevision(rec, rawHref),
     options: parseList(rec.options, parseOption),
     messages,
     createdAt: str(rec, "createdAt") ?? now,
@@ -332,8 +350,22 @@ export function parseEnrichedThreadsPayload(
     .filter((item): item is RemoteEnrichedThread => item !== null);
 }
 
-function stripRawBackticks(text: string): string {
-  return text.replaceAll(/`+([^`\n]*)`+/g, "$1");
+function stripInlineMarkdown(text: string): string {
+  return text
+    .replaceAll(/`+([^`\n]*)`+/g, "$1")
+    .replaceAll(/!?\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    .replaceAll(/\*\*\*([^\s\n](?:[^\n]*?[^\s\n])?)\*\*\*/g, "$1")
+    .replaceAll(/\*\*([^\s\n](?:[^\n]*?[^\s\n])?)\*\*/g, "$1")
+    .replaceAll(
+      /(^|[^\w])__([^\s_\n](?:[^_\n]*[^\s_\n])?)__(?=$|[^\w])/g,
+      "$1$2",
+    )
+    .replaceAll(/~~([^\s~\n](?:[^~\n]*[^\s~\n])?)~~/g, "$1")
+    .replaceAll(/\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*/g, "$1")
+    .replaceAll(
+      /(^|[^\w])_([^\s_\n](?:[^_\n]*[^\s_\n])?)_(?=$|[^\w])/g,
+      "$1$2",
+    );
 }
 
 export function summarizeLine(text: string, fallback: string): string {
@@ -342,7 +374,7 @@ export function summarizeLine(text: string, fallback: string): string {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .find((s) => s.length > 0) ?? fallback;
-  const line = stripRawBackticks(rawLine).trim() || fallback;
+  const line = stripInlineMarkdown(rawLine).trim() || fallback;
   return line.length > 88 ? `${line.slice(0, 87).trimEnd()}…` : line;
 }
 
@@ -453,7 +485,7 @@ function parseRevisionFromText(text: string | undefined): number | null {
   return Number.isFinite(num) && num > 0 ? num : null;
 }
 
-function parseRevisionFromHref(href: string): number | null {
+export function parseRevisionFromHref(href: string): number | null {
   const match = /(?:\/rev\/|\/r\/)(\d+)(?:\/|$|\?|#)/.exec(href);
   if (!match?.[1]) return null;
   const num = Number.parseInt(match[1], 10);

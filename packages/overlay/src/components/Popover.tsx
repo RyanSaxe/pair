@@ -26,6 +26,7 @@ import type {
   NoteOutcome,
   Submission,
   Thread,
+  ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   findNoteOutcome,
@@ -78,6 +79,7 @@ export interface PopoverProps {
   onSubmit: () => void;
   onClose: () => void;
   onDelete: () => void;
+  onPickOption?: (option: ThreadOption) => void;
   onToggleResolve?: () => void;
   onToggleAgree?: (messageId: string) => void;
   onToggleIncludeInReview?: () => void;
@@ -386,11 +388,13 @@ function PopoverBodyContent(props: {
       <ThreadMessages
         threadId={thread.id}
         messages={thread.messages}
+        options={thread.resolved ? undefined : thread.options}
         acknowledgedMessageId={thread.acknowledgedMessageId}
         agreedMessageId={thread.agreedMessageId}
         statusText={p.statusText}
         apiBase={p.apiBase}
         theme={p.theme}
+        onPickOption={p.onPickOption}
         onToggleAgree={p.onToggleAgree}
         onPreviewAttachment={(att) => p.onPreviewAttachment(att, false)}
         onRetryWake={p.onRetryWake}

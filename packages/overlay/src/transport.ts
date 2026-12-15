@@ -44,6 +44,7 @@ export type OverlayAction =
       threadId: string;
       markdown: string;
       attachments: Attachment[];
+      selectedOptionId?: string;
     }
   | {
       type: "update_thread";

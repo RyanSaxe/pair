@@ -38,6 +38,8 @@ import {
   isWorkbenchItemPinned,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
+  parseRevisionFromHref,
+  readOptionalRevision,
   resolveHubHitRevision,
   resolveNotificationTypeLabel,
   resolveThreadTypeLabel,
@@ -242,6 +244,10 @@ function remoteThreadToItem(
     resolved: flags.resolved,
     isPinned: ctx.pinnedDocIds.has(pinDocId),
     pinDocId,
+    revision:
+      readOptionalRevision(localThread) ??
+      remote.revision ??
+      (anchorRoute ? parseRevisionFromHref(anchorRoute) : null),
     agreedMessageId: localThread?.agreedMessageId ?? remote.agreedMessageId,
     updatedAt: remote.updatedAt,
   };
@@ -279,6 +285,7 @@ function localThreadToItem(
     artifactTitle: string;
     currentRoute: string;
     namespace: string;
+    revision: number;
     unreadThreadIds: ReadonlySet<string>;
     pinnedDocIds: ReadonlySet<string>;
   },
@@ -327,6 +334,10 @@ function localThreadToItem(
     resolved: thread.resolved,
     isPinned: ctx.pinnedDocIds.has(pinDocId),
     pinDocId,
+    revision:
+      readOptionalRevision(thread) ??
+      (source.anchorRoute ? parseRevisionFromHref(source.anchorRoute) : null) ??
+      ctx.revision,
     agreedMessageId: thread.agreedMessageId,
     updatedAt: thread.updatedAt,
   };
@@ -339,6 +350,7 @@ function buildThreadItems(options: {
   artifactTitle: string;
   currentRoute: string;
   defaultNamespace: string;
+  revision: number;
   unreadThreadIds: ReadonlySet<string>;
   pinnedDocIds: ReadonlySet<string>;
 }): WorkbenchThreadItem[] {
@@ -370,6 +382,7 @@ function buildThreadItems(options: {
         artifactTitle: options.artifactTitle,
         currentRoute: options.currentRoute,
         namespace: options.defaultNamespace,
+        revision: options.revision,
         unreadThreadIds: options.unreadThreadIds,
         pinnedDocIds: options.pinnedDocIds,
       }),
@@ -840,6 +853,7 @@ export function useWorkbenchData(
         artifactTitle,
         currentRoute,
         defaultNamespace,
+        revision,
         unreadThreadIds,
         pinnedDocIds: hubSearch.pinnedDocIds,
       }),
@@ -850,6 +864,7 @@ export function useWorkbenchData(
       artifactTitle,
       currentRoute,
       defaultNamespace,
+      revision,
       unreadThreadIds,
       hubSearch.pinnedDocIds,
     ],

@@ -525,11 +525,21 @@ function dispatchCycleKey(
   return true;
 }
 
+const OPEN_OVERLAY_SURFACE_SELECTOR =
+  ".popover, .send-popover, .sheet, .settings-modal";
+
+function hasOpenOverlaySurface(hostElement?: HTMLElement): boolean {
+  return Boolean(
+    hostElement?.shadowRoot?.querySelector(OPEN_OVERLAY_SURFACE_SELECTOR),
+  );
+}
+
 function shouldIgnoreSingleKey(
   event: KeyboardEvent,
   hostElement?: HTMLElement,
 ): boolean {
   if (event.metaKey || event.ctrlKey || event.altKey) return true;
+  if (hasOpenOverlaySurface(hostElement)) return true;
   return (
     isEditableEventTarget(event) || isPopupTypeaheadActive(event, hostElement)
   );

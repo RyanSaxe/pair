@@ -344,17 +344,18 @@ export class TsxCompiler {
     return { cdn: this.pickCdn(config.cdn), componentsDir };
   }
 
-  async compile(source: string, cacheKey?: string): Promise<CompiledTsxModule> {
+  async compile(
+    source: string,
+    _cacheKey?: string,
+  ): Promise<CompiledTsxModule> {
     const { cdn, componentsDir } = await this.resolveEffectiveSettings();
     const customStamp =
       componentsDir && source.includes(CUSTOM_COMPONENT_PREFIX)
         ? `:${await fingerprintCustomComponentsDir(componentsDir)}`
         : "";
     const contentKey = `${cdn}${customStamp}:src:${createHash("sha256").update(source).digest("hex")}`;
-    const key = cacheKey ? `${cdn}${customStamp}:${cacheKey}` : contentKey;
-    const cached = this.cache.get(key) ?? this.cache.get(contentKey);
+    const cached = this.cache.get(contentKey);
     if (cached !== undefined) {
-      if (key !== contentKey) this.cache.set(key, cached);
       return cached;
     }
 
@@ -363,7 +364,6 @@ export class TsxCompiler {
       pending = bundleTsx(source, { cwd: this.cwd, cdn, componentsDir })
         .then((compiled) => {
           this.cache.set(contentKey, compiled);
-          if (key !== contentKey) this.cache.set(key, compiled);
           return compiled;
         })
         .finally(() => {

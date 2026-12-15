@@ -433,10 +433,10 @@ class TsxTextScanner {
 
 function extractHtmlText(raw: string): string {
   const stripped = raw
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
-    .replace(/<[^>]+>/g, " ");
+    .replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, " ");
   return normalizeWhitespace(decodeBasicEntities(stripped));
 }
 

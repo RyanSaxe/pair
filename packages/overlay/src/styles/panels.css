@@ -489,6 +489,27 @@
   }
 }
 
+.pop-picks {
+  --cw-line: var(--line);
+  --cw-sel: var(--wash);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pop-picks .cw-pick {
+  background: var(--page);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.pop-picks[data-answered]
+  .cw-pick:not([data-checked]):not([aria-pressed="true"]):not(
+    [aria-checked="true"]
+  ) {
+  color: var(--fg-3);
+}
+
 /* Claude-style hairline composer */
 .composer-wrap {
   display: flex;

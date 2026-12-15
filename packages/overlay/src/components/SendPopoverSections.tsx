@@ -12,6 +12,7 @@ import type {
   FeedbackState,
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { cleanInputKey, formatInputEntry } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import {
   countDistinctItemRoutes,
@@ -26,31 +27,12 @@ import {
 import { resolveRouteDisplayTitle } from "../state/syncHelpers.ts";
 import { attachmentUrl } from "../transport.ts";
 
-export { formatAnswersCount, formatNotesCount, formatThreadsCount };
-
-function formatInputValue(
-  value: unknown,
-  options?: Readonly<Record<string, string>>,
-): string {
-  return typeof value === "string"
-    ? (options?.[value] ?? value)
-    : JSON.stringify(value);
-}
-
-function formatInputEntry(
-  key: string,
-  value: unknown,
-  meta?: InputDescriptor,
-): { label: string; display: string } {
-  const label = meta?.label || key;
-  if (Array.isArray(value)) {
-    const joined = value
-      .map((item) => formatInputValue(item, meta?.options))
-      .join(" · ");
-    return { label, display: joined || (meta?.emptyText ?? "None selected") };
-  }
-  return { label, display: formatInputValue(value, meta?.options) };
-}
+export {
+  formatAnswersCount,
+  formatInputEntry,
+  formatNotesCount,
+  formatThreadsCount,
+};
 
 function readNavLinkLabel(link: Element): string {
   const spanText = link.querySelector("span")?.textContent;
@@ -404,11 +386,10 @@ export function SendQueueSections(props: {
         >
           <div className="send-list">
             {props.filledInputs.map(([key, value]) => {
-              const entry = formatInputEntry(
-                key,
-                value,
-                props.inputMeta.get(key),
-              );
+              const meta =
+                props.inputMeta.get(key) ??
+                props.inputMeta.get(cleanInputKey(key));
+              const entry = formatInputEntry(key, value, meta);
               return (
                 <div key={key} className="send-input-row">
                   <span className="send-input-label">{entry.label}</span>

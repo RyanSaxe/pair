@@ -13,6 +13,7 @@ import type {
   SourceRef,
   StepRef,
   ThreadMessage,
+  ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import { useAutoScrollToBottom } from "../hooks/useAutoScroll.ts";
@@ -28,11 +29,13 @@ import { ReplyFrame } from "./ReplyFrame.tsx";
 export interface ThreadMessagesProps {
   threadId: string;
   messages: ThreadMessage[];
+  options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
   agreedMessageId?: string;
   statusText?: string;
   apiBase: string;
   theme?: "light" | "dark";
+  onPickOption?: (option: ThreadOption) => void;
   onToggleAgree?: (messageId: string) => void;
   onPreviewAttachment: (att: Attachment) => void;
   onRetryWake?: (
@@ -401,12 +404,69 @@ function renderPureAckNode(
   );
 }
 
+function findAnsweredOptionId(
+  messages: readonly ThreadMessage[],
+): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const picked = messages[i]?.selectedOptionId;
+    if (picked) return picked;
+  }
+  return null;
+}
+
+function PopoverQuickPicks(props: {
+  readonly options: readonly ThreadOption[];
+  readonly answeredOptionId: string | null;
+  readonly onPick: (option: ThreadOption) => void;
+}): ReactElement {
+  return (
+    <div
+      className="pop-picks"
+      role="radiogroup"
+      aria-label="Options"
+      data-answered={props.answeredOptionId ? "" : undefined}
+    >
+      {props.options.map((opt, idx) => {
+        const checked = props.answeredOptionId === opt.id;
+        const desc = opt.description?.trim();
+        return (
+          <button
+            key={opt.id}
+            type="button"
+            aria-pressed={checked}
+            data-checked={checked ? "" : undefined}
+            className="cw-pick"
+            onClick={() => props.onPick(opt)}
+          >
+            <span className="cw-pick-n">{idx + 1}</span>
+            <span className="cw-pick-body">
+              <span className="cw-pick-label">{opt.label}</span>
+              {desc && <span className="cw-pick-desc">{desc}</span>}
+            </span>
+            <span className="ic" aria-hidden="true">
+              <Check size={14} />
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const lastIndex = props.messages.length - 1;
   const visibleStatusText = resolveVisibleStatusText(
     props.messages,
     props.statusText,
   );
+  const quickPicks =
+    props.options && props.options.length > 0 && props.onPickOption ? (
+      <PopoverQuickPicks
+        options={props.options}
+        answeredOptionId={findAnsweredOptionId(props.messages)}
+        onPick={props.onPickOption}
+      />
+    ) : null;
   const scrollRef = useAutoScrollToBottom(
     `${props.messages.length}:${props.acknowledgedMessageId ?? ""}:${visibleStatusText ?? ""}`,
   );
@@ -443,6 +503,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           />
         );
       })}
+      {quickPicks}
       {visibleStatusText && (
         <div className="msg agent">
           <div className="who">

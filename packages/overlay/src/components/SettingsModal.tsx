@@ -27,6 +27,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { isCoarsePointer } from "../viewport.ts";
 import {
   getDesktopNotifPermission,
   readDesktopNotifEnabled,
@@ -542,6 +543,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [activeTab, setActiveTab] = useState<string>("appearance");
   const openedAtRef = useModalFocus(dialogRef, {
+    autoFocus: !isCoarsePointer(),
     restoreSelector: '[data-act="settings"], [data-act="more"]',
   });
   const themeSync = useThemeConfigSync({

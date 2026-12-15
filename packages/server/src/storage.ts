@@ -694,8 +694,11 @@ export class PairStore {
       const { agreed: _agreed, ...rest } = msg;
       return rest;
     });
+    const lastMessage = existing.messages.at(-1);
+    const reopenState: ThreadState =
+      lastMessage?.author === "agent" ? "unread" : "waiting";
     const nextState: ThreadState =
-      existing.state === "resolved" ? "waiting" : existing.state;
+      existing.state === "resolved" ? reopenState : existing.state;
     const updated = ThreadSchema.parse({
       ...existing,
       state: nextState,

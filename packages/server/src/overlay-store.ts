@@ -513,11 +513,13 @@ function buildReplyCard(
   };
 }
 
-function batchToSubmission(
-  store: PairStore,
-  batch: FeedbackBatch,
-  sidecar: OverlaySidecar,
-): OverlaySubmission {
+function batchToSubmission(options: {
+  readonly store: PairStore;
+  readonly batch: FeedbackBatch;
+  readonly sidecar: OverlaySidecar;
+  readonly fallbackInputs: Readonly<Record<string, unknown>>;
+}): OverlaySubmission {
+  const { store, batch, sidecar, fallbackInputs } = options;
   const extra = sidecar.submissionExtras[batch.id];
   const reply = buildReplyCard(store, batch);
   const submission: OverlaySubmission = {
@@ -527,7 +529,7 @@ function batchToSubmission(
     intent: batch.intent,
     noteIds: extra ? extra.noteIds : [],
     threadIds: extra ? extra.threadIds : [],
-    inputs: extra ? extra.inputs : {},
+    inputs: extra ? extra.inputs : { ...fallbackInputs },
     attachments: batch.attachments.map((att) =>
       protocolAttachmentToOverlay(att, sidecar.assetMeta[att.id]),
     ),
@@ -548,9 +550,20 @@ export function buildFeedbackState(
   const threads = store
     .listThreads(targetId)
     .map((thread) => protocolThreadToOverlay(thread, sidecar, isCollection));
-  const submissions = store
-    .listFeedback(targetId)
-    .map((batch) => batchToSubmission(store, batch, sidecar));
+  let lastSubmittedInputs: Record<string, unknown> = {};
+  const submissions = store.listFeedback(targetId).map((batch) => {
+    const extra = sidecar.submissionExtras[batch.id];
+    const sub = batchToSubmission({
+      store,
+      batch,
+      sidecar,
+      fallbackInputs: lastSubmittedInputs,
+    });
+    if (extra) {
+      lastSubmittedInputs = extra.inputs;
+    }
+    return sub;
+  });
   return {
     artifactId: targetId,
     lastEventId: sidecar.lastEventId,

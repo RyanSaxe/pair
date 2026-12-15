@@ -200,7 +200,7 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
   await page.waitForTimeout(250);
   await maybeShot(page, "m2-tsx-desktop-light.png");
 
-  // Open Bell modal and verify Here notification
+  // Open Workbench and verify unread notification
   await page.evaluate(() => {
     const btn = document
       .getElementById("__pair_overlay_host__")

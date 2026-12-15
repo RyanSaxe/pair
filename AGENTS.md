@@ -10,9 +10,9 @@ Each workspace package lives under `packages/` with its unit tests in
 `packages/<name>/tests/`. Integration and browser tests live under `tests/`.
 
 - `packages/protocol` (`@ryansaxe/pair-protocol`): shared domain schemas
-  (`Artifact`, `Collection`, `Round`, `Session`, `Thread`, `NotificationItem`,
-  `SearchDocument`), plugin contracts, and theme tokens (Catppuccin default plus
-  four presets in `themes.ts`).
+  (`Artifact`, `Revision`, `Collection`, `CollectionPage`, `Thread`,
+  `FeedbackBatch`, `NotificationItem`, `SearchDocument`), plugin contracts, and
+  theme tokens (Catppuccin default plus four presets in `themes.ts`).
 - `packages/wake` (`@ryansaxe/pair-wake`): agent CLI wake adapters, pluggable
   `wake.provider` protocol v1 runner, session registration (`register`,
   `setup-codex`), and standalone multi-agent terminal commands (`spawn`,

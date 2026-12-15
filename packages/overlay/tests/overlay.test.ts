@@ -8,6 +8,9 @@ import type {
 import {
   activeThreadStatus,
   countSendItems,
+  formatInputEntry,
+  isFilledInputValue,
+  listChangedFilledInputs,
   partitionReviewQueue,
 } from "../src/actions.ts";
 import {
@@ -36,6 +39,8 @@ import {
   SETTINGS_SURFACE,
   type PopoverSurface,
 } from "../src/state/surface.ts";
+import { closePopoverDraft } from "../src/surfaceActions.ts";
+import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 import {
   collectNamespaces,
   createDockActionRegistry,
@@ -788,4 +793,162 @@ void test("mr and ml side rails fold with 0px vertical jump across default, cust
     );
     assert.equal(lowFolded.y, lowExpanded.y);
   });
+});
+
+void test("structured input envelopes unwrap cleanly for Send display, filled checks, and diff counting", () => {
+  assert.deepEqual(
+    formatInputEntry("overview::mobile-stack", {
+      value: "expo",
+      label: "Mobile stack",
+      valueLabel: "Expo (Managed)",
+      kind: "decision",
+      pageId: "overview",
+    }),
+    { label: "Mobile stack", display: "Expo (Managed)" },
+  );
+
+  assert.deepEqual(
+    formatInputEntry(
+      "overview::checks",
+      { value: ["a", "b"], kind: "checklist", pageId: "overview" },
+      { label: "Checks", options: { a: "Tests", b: "Lint" } },
+    ),
+    { label: "Checks", display: "Tests · Lint" },
+  );
+
+  assert.deepEqual(
+    formatInputEntry("overview::notes", { value: "Ship Friday", kind: "text" }),
+    { label: "notes", display: "Ship Friday" },
+  );
+
+  assert.equal(
+    isFilledInputValue({ value: "", label: "Notes", kind: "text" }),
+    false,
+  );
+  assert.equal(
+    isFilledInputValue({ value: [], label: "Checks", kind: "checklist" }),
+    false,
+  );
+  assert.equal(
+    isFilledInputValue({ value: "expo", label: "Stack", kind: "decision" }),
+    true,
+  );
+
+  const feedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 2,
+    notes: [],
+    threads: [],
+    submissions: [
+      {
+        id: "sub-1",
+        eventId: "ev-1",
+        summary: "",
+        noteIds: [],
+        threadIds: [],
+        inputs: {
+          "overview::stack": {
+            value: "expo",
+            label: "Stack",
+            kind: "decision",
+          },
+        },
+        createdAt: "2026-12-15T10:00:00Z",
+      },
+    ],
+    inputs: {
+      "overview::stack": {
+        value: "expo",
+        label: "Stack",
+        valueLabel: "Expo",
+        kind: "decision",
+      },
+      "overview::checks": {
+        value: ["tests"],
+        label: "Checks",
+        valueLabel: "Tests",
+        kind: "checklist",
+      },
+      "overview::empty": { value: [], label: "Empty", kind: "checklist" },
+    },
+  };
+  assert.deepEqual(
+    listChangedFilledInputs(feedback).map(([k]) => k),
+    ["overview::checks"],
+  );
+  assert.equal(countSendItems(feedback), 1);
+});
+
+void test("closePopoverDraft persists edits to reopened draft notes without touching saved notes", () => {
+  const sent: OverlayAction[] = [];
+  const transport: OverlayTransport = {
+    send: async (action) => {
+      sent.push(action);
+      return {};
+    },
+    subscribe: () => () => undefined,
+    fetchFeedback: async () => feedback,
+    retryWake: async () => ({ state: "delivered", updatedAt: "" }),
+  };
+  const feedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [
+      {
+        id: "n-draft",
+        anchor: { kind: "page" },
+        text: "Initial draft",
+        draft: true,
+        attachments: [],
+        createdAt: "2026-12-15T10:00:00Z",
+        updatedAt: "2026-12-15T10:00:00Z",
+      },
+      {
+        id: "n-saved",
+        anchor: { kind: "page" },
+        text: "Saved note",
+        draft: false,
+        attachments: [],
+        createdAt: "2026-12-15T10:00:00Z",
+        updatedAt: "2026-12-15T10:00:00Z",
+      },
+    ],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+  const env = {
+    artifactId: "art-1",
+    apiBase: "/api/artifacts/art-1",
+    theme: "light" as const,
+    feedback,
+    transport,
+    dispatch: () => undefined,
+    readOnlyNotes: false,
+  };
+
+  const reopenedDraft: PopoverSurface = {
+    kind: "popover",
+    selection: { kind: "note", noteId: "n-draft" },
+    draft: { text: "Updated draft text", attachments: [] },
+    minimized: false,
+  };
+  closePopoverDraft(reopenedDraft, env);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], {
+    type: "update_note",
+    noteId: "n-draft",
+    text: "Updated draft text",
+    draft: true,
+    attachments: [],
+  });
+
+  const reopenedSaved: PopoverSurface = {
+    kind: "popover",
+    selection: { kind: "note", noteId: "n-saved" },
+    draft: { text: "Cancelled edit", attachments: [] },
+    minimized: false,
+  };
+  closePopoverDraft(reopenedSaved, env);
+  assert.equal(sent.length, 1);
 });
