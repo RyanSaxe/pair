@@ -53,6 +53,7 @@ import {
   handleWorkbenchDialogKeyDown,
   hasNavigableTarget,
   includeInitialThread,
+  isFocusInsideElement,
   isParsedQueryActive,
   isPhoneViewport,
   openWorkbenchItemAction,
@@ -198,6 +199,31 @@ function useDelayedSendController(
     entries: snapshot.entries,
     activeToast: snapshot.activeToast,
   };
+}
+
+function focusSelectorLater(
+  container: HTMLElement | null,
+  selector: string,
+): void {
+  queueMicrotask(() => {
+    const el = container?.querySelector(selector);
+    if (el instanceof HTMLElement) el.focus({ preventScroll: true });
+  });
+}
+
+function isSearchOrRowFocused(
+  dialog: HTMLDialogElement | null,
+  searchInput: HTMLInputElement | null,
+): boolean {
+  const rootNode = dialog?.getRootNode();
+  const activeEl =
+    rootNode instanceof ShadowRoot || rootNode instanceof Document
+      ? rootNode.activeElement
+      : null;
+  return (
+    activeEl === searchInput ||
+    (activeEl instanceof HTMLElement && activeEl.classList.contains("cw-row"))
+  );
 }
 
 export function CommandSheet(props: CommandSheetProps): ReactElement {
@@ -461,6 +487,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [handleOpenItem],
   );
 
+  const focusSearchHome = useCallback((): void => {
+    if (isCoarsePointer() || isPhoneViewport()) return;
+    queueMicrotask(() => {
+      searchRef.current?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  const enterRightPane = useCallback((): void => {
+    focusElementInsidePane(paneRef.current, composerRef.current, selected);
+  }, [selected]);
+
   const moveList = useCallback(
     (delta: number): void => {
       if (visibleItems.length === 0) return;
@@ -473,12 +510,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           : (curIdx + delta + visibleItems.length) % visibleItems.length;
       const next = visibleItems[nextIdx];
       if (!next) return;
+      const keepFocus = isSearchOrRowFocused(
+        dialogRef.current,
+        searchRef.current,
+      );
       setSelectedKey(next.key);
       setOverflowMenuOpen(false);
       setOpenFilterMenu(null);
       markItemRead(next);
+      if (!keepFocus) focusSearchHome();
     },
-    [visibleItems, selected, markItemRead],
+    [visibleItems, selected, markItemRead, focusSearchHome],
   );
 
   const cycleUnreadInWorkbench = useCallback(
@@ -532,7 +574,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     };
   }, []);
 
-  const handleEscape = useCallback((): boolean => {
+  const dismissOpenMenu = useCallback((): boolean => {
     if (menuOpen) {
       setCompletionDismissed(true);
       return true;
@@ -540,30 +582,25 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     if (openFilterMenu !== null) {
       const closing = openFilterMenu;
       setOpenFilterMenu(null);
-      queueMicrotask(() => {
-        const trigger = dialogRef.current?.querySelector(
-          `[data-filter-menu="${closing}"]`,
-        );
-        if (trigger instanceof HTMLElement) {
-          trigger.focus({ preventScroll: true });
-        }
-      });
+      focusSelectorLater(dialogRef.current, `[data-filter-menu="${closing}"]`);
       return true;
     }
     if (overflowMenuOpen) {
       setOverflowMenuOpen(false);
-      queueMicrotask(() => {
-        const trigger = paneRef.current?.querySelector(
-          '[aria-label="More actions"]',
-        );
-        if (trigger instanceof HTMLElement) {
-          trigger.focus({ preventScroll: true });
-        }
-      });
+      focusSelectorLater(paneRef.current, '[aria-label="More actions"]');
       return true;
     }
+    return false;
+  }, [menuOpen, openFilterMenu, overflowMenuOpen]);
+
+  const handleEscape = useCallback((): boolean => {
+    if (dismissOpenMenu()) return true;
     if (isPhoneViewport() && mobileView === "detail") {
       setMobileView("list");
+      return true;
+    }
+    if (!isPhoneViewport() && isFocusInsideElement(paneRef.current)) {
+      searchRef.current?.focus({ preventScroll: true });
       return true;
     }
     if (query.length > 0 || filters.hasActiveFilters) {
@@ -577,15 +614,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     }
     handleClose();
     return true;
-  }, [
-    menuOpen,
-    openFilterMenu,
-    overflowMenuOpen,
-    mobileView,
-    query,
-    filters,
-    handleClose,
-  ]);
+  }, [dismissOpenMenu, mobileView, query, filters, handleClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -612,6 +641,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     setView(next);
     setOpenFilterMenu(null);
     if (isSearching) setSearchScopeOverride(next);
+    focusSearchHome();
   };
 
   let backLabel = "Inbox";
@@ -657,6 +687,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             },
             onMoveList: moveList,
             onCycleUnread: cycleUnreadInWorkbench,
+            onEnterPane: enterRightPane,
+            onFocusSearch: focusSearchHome,
           })
         }
       >
@@ -701,13 +733,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onDismissMenu={() => setCompletionDismissed(true)}
           onChangeView={handleChangeView}
           onMoveList={moveList}
-          onEnterPane={() =>
-            focusElementInsidePane(
-              paneRef.current,
-              composerRef.current,
-              selected,
-            )
-          }
+          onEnterPane={enterRightPane}
           onActivateSelected={() => activateItem(selected)}
           onBack={() => setMobileView("list")}
           onClose={handleClose}
@@ -733,8 +759,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             setQuery(updated);
             setCaret(updated.length);
             setCompletionDismissed(true);
+            focusSearchHome();
           }}
-          onSelectRevision={filters.setRevisionFilter}
+          onSelectRevision={(rev) => {
+            filters.setRevisionFilter(rev);
+            focusSearchHome();
+          }}
           onToggleKind={filters.toggleKind}
         />
 

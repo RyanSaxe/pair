@@ -208,6 +208,66 @@ function handleDialogShortcuts(
   return false;
 }
 
+export function isEnterPaneKey(ev: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  if (ev.metaKey || ev.altKey || ev.shiftKey) return false;
+  return ev.ctrlKey && ev.key.toLowerCase() === "l";
+}
+
+function isReturnSearchKey(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  if (ev.metaKey || ev.altKey) return false;
+  if (ev.ctrlKey && !ev.shiftKey && ev.key.toLowerCase() === "h") return true;
+  return !ev.ctrlKey && ev.shiftKey && ev.key === "Tab";
+}
+
+export function isFocusInsideElement(container: HTMLElement | null): boolean {
+  if (!container) return false;
+  const root = container.getRootNode();
+  const active =
+    root instanceof ShadowRoot || root instanceof Document
+      ? root.activeElement
+      : null;
+  return active instanceof Node && container.contains(active);
+}
+
+function isInsidePane(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.closest(".cw-pane") !== null;
+}
+
+function handlePaneFocusKeys(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    onEnterPane?: () => void;
+    onFocusSearch?: () => void;
+  },
+): boolean {
+  if (ctx.onFocusSearch && isInsidePane(ev.target) && isReturnSearchKey(ev)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ctx.onFocusSearch();
+    return true;
+  }
+  if (
+    ctx.onEnterPane &&
+    !isInsidePane(ev.target) &&
+    (isEnterPaneKey(ev) ||
+      (ev.key === "ArrowRight" &&
+        ev.target instanceof HTMLElement &&
+        ev.target.closest(".cw-list") !== null))
+  ) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ctx.onEnterPane();
+    return true;
+  }
+  return false;
+}
+
 function handleDialogListKey(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
@@ -246,9 +306,12 @@ export function handleWorkbenchDialogKeyDown(
     onPickOption: (option: ThreadOption) => void;
     onMoveList: (delta: number) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
+    onEnterPane?: () => void;
+    onFocusSearch?: () => void;
   },
 ): void {
   if (ev.nativeEvent.isComposing || handleDialogShortcuts(ev, ctx)) return;
+  if (handlePaneFocusKeys(ev, ctx)) return;
   if (handleUnreadCycleKey(ev, ctx.onCycleUnread)) return;
   if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
   if (ctx.hasOpenFilterMenu) return;

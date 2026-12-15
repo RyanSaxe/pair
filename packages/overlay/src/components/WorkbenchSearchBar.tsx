@@ -13,7 +13,7 @@ import type {
   NamespaceCompletionState,
   ParsedWorkbenchQuery,
 } from "../state/workbenchQuery.ts";
-import { listMoveDeltaForKey } from "./commandSheetHelpers.ts";
+import { isEnterPaneKey, listMoveDeltaForKey } from "./commandSheetHelpers.ts";
 
 export interface WorkbenchSearchBarProps {
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -136,6 +136,7 @@ function handleNavigationKey(
     return;
   }
   if (
+    isEnterPaneKey(event) ||
     (event.key === "Tab" && !event.shiftKey) ||
     (event.key === "ArrowRight" && isCaretAtInputEnd(event.currentTarget))
   ) {
