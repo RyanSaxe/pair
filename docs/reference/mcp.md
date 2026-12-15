@@ -1,6 +1,6 @@
 # MCP tools and `@/ui` reference
 
-The `@ryansaxe/pair-mcp` server registers 15 generic MCP tools and one reference
+The `@ryansaxe/pair-mcp` server registers 16 generic MCP tools and one reference
 resource over MCP stdio. No tool is specific to `@ryansaxe/pair`. Plugins attach
 to generic collection and artifact calls by `providerId`.
 
@@ -23,6 +23,7 @@ to generic collection and artifact calls by `providerId`.
 | `reply_thread` | Post an agent reply on a thread with `text`, `html`, `tsx`, or an immediate `ack: true`. |
 | `set_status` | Post or clear a short live progress step for multi-step work or parallel runs (`runId`). |
 | `search_all` | Search indexed artifacts, collections, and threads via SQLite FTS5, optionally scoped by `namespace`. |
+| `get_component_reference` | Return the `@/ui` component list and the full component reference, or the props, examples, and craft rules of one entry when `component` is set. Names match in any case, and an unknown name returns an error that lists the valid names. |
 
 ## Asking the user with `ask_user`
 
@@ -59,7 +60,8 @@ conversation with `read_thread` and `reply_thread`.
 ## Reference resource
 
 - `pair://references/components.md`: API reference for `@/ui` components, Radix
-  primitives, bridge hooks, and theme tokens.
+  primitives, bridge hooks, and theme tokens. `get_component_reference` returns
+  the same text for an agent CLI that does not read MCP resources.
 
 ## Hub plugin delegation
 

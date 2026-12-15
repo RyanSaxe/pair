@@ -176,13 +176,133 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 ### Bridge hooks
 
 - `useArtifactData()`: Returns the current revision's `data` payload.
-- `useFeedbackState(key, initialValue, hydrate?)`: Persists custom interactive
-  input state into overlay feedback submissions.
+- `useFeedbackState(key, initialValue, options?)`: Returns `[value, setValue]`
+  and includes the value in the reviewer's next feedback batch. `options` takes
+  `label`, `formatValueLabel`, and `hydrate`, or pass the `hydrate` function
+  itself.
 - `useInputMeta(key, descriptor)`: Registers human-readable labels and option
   names for custom feedback keys.
 - `usePageTheme()`: Returns the active `"light"` or `"dark"` theme.
-- `annotateElement(element)`: Opens the overlay annotation composer anchored to
-  an element.
+- `annotateElement(selector, label?)`: Opens the overlay annotation composer
+  anchored to the element that matches `selector`, a CSS selector string such as
+  `"#latency-chart"`. Do not pass a DOM element or a ref. `label` names the
+  element in the composer and defaults to the selector.
+
+### Component examples
+
+Show a flow, then ask the choice it raises:
+
+```tsx
+<Diagram
+  source={`flowchart LR
+  A["Checkout API"] --> B["PaymentClient"]
+  B -->|"one retry"| C["Gateway"]`}
+  caption="PaymentClient retries once. Checkout API sees one slow call."
+/>
+<Decision
+  id="retry-delay"
+  label="How long should PaymentClient wait before the retry?"
+  options={[
+    {
+      value: "fixed-200ms",
+      label: "Fixed 200 ms",
+      description: "Recommended. The gateway's median restart takes 120 ms.",
+    },
+    {
+      value: "jitter",
+      label: "100 to 400 ms, random",
+      description: "Spreads retries, and adds up to 200 ms per order.",
+    },
+  ]}
+/>
+```
+
+Show a change as a diff:
+
+```tsx
+<CodeView
+  file="src/payments/client.ts"
+  language="ts"
+  mode="unified"
+  startLine={41}
+  before={`const response = await gateway.charge(order);`}
+  after={`const response = await retryOnce(() => gateway.charge(order));`}
+/>
+```
+
+Define a `Chart` option and a `Plot` render function outside the component, or
+memoize them. A new `option` or `render` value draws the figure again:
+
+```tsx
+const LATENCY_OPTION = {
+  grid: { left: 48, right: 16, top: 32, bottom: 32 },
+  tooltip: { trigger: "axis" },
+  xAxis: { type: "category", data: ["Mon", "Tue", "Wed"] },
+  yAxis: { type: "value", name: "ms" },
+  series: [{ type: "bar", data: [212, 188, 140] }],
+};
+
+<Chart
+  option={LATENCY_OPTION}
+  height={240}
+  caption="p95 checkout latency by day. Sample data."
+/>;
+```
+
+Put a `Badge` in the row whose state it names:
+
+```tsx
+<DataTable
+  rowKey="route"
+  rows={[
+    { route: "POST /charge", p95: 140, state: "Within target" },
+    { route: "POST /refund", p95: 910, state: "Over target" },
+  ]}
+  columns={[
+    { key: "route", header: "Route" },
+    { key: "p95", header: "p95 (ms)", align: "right" },
+    {
+      key: "state",
+      header: "State",
+      render: (row) => (
+        <Badge tone={row.p95 > 500 ? "danger" : "ok"}>{row.state}</Badge>
+      ),
+    },
+  ]}
+/>
+```
+
+Link each symbol of an equation to its meaning:
+
+```tsx
+<Formula
+  tex={String.raw`\part{load}{L} = \part{rate}{\lambda} \times \part{time}{W}`}
+  parts={[
+    { id: "load", symbol: "L", label: "In flight", text: "Open requests" },
+    {
+      id: "rate",
+      symbol: String.raw`\lambda`,
+      label: "Arrival rate",
+      text: "Requests per second",
+    },
+    { id: "time", symbol: "W", label: "Latency", text: "Seconds per request" },
+  ]}
+/>
+```
+
+Ask for a prose answer with a `Textarea` bound through `useFeedbackState`:
+
+```tsx
+const [note, setNote] = useFeedbackState("pinned-accounts", "", {
+  label: "Which accounts must stay on the old client?",
+});
+
+<Textarea
+  label="Which accounts must stay on the old client?"
+  value={note}
+  onChange={(event) => setNote(event.target.value)}
+/>;
+```
 
 ### Minimal complete TSX artifact example
 
@@ -262,6 +382,6 @@ export default function RetrySummary() {
   the reader must not miss. Do not wrap every paragraph.
 - Label sample data and prototypes as such. Never present invented metrics, test
   results, or running tasks as real.
-- Put one to three words in a diagram node and the sentence in `caption`. Do not
-  set fixed colors in Mermaid `classDef`.
+- Put one to three words in a `Diagram` node and the sentence in `caption`. Do
+  not set fixed colors in Mermaid `classDef`.
 - Check the page at 375px and at desktop width, in light and dark.

@@ -187,6 +187,10 @@ export const SearchAllToolShape = {
 export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
 export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
 
+export const GetComponentReferenceToolShape = {
+  component: z.string().trim().min(1).optional(),
+};
+
 export const AskUserContextSchema = z.object({
   source: z.string().min(1),
   label: z.string().min(1),

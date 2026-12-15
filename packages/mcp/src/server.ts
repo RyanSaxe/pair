@@ -4,11 +4,13 @@ import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
+import { buildComponentReference } from "./component-reference.ts";
 import {
   AskUserToolShape,
   AttachUrlToolShape,
   CreateArtifactToolShape,
   CreateCollectionToolShape,
+  GetComponentReferenceToolShape,
   ListArtifactsToolShape,
   ListCollectionsToolShape,
   ReadArtifactToolShape,
@@ -30,7 +32,7 @@ export const COMPONENTS_RESOURCE_URI = "pair://references/components.md";
 export const PAIR_MCP_INSTRUCTIONS = [
   "Use pair-mcp whenever rendering any visual, diagram, chart, report, diff, mockup, page, or local web app for the user in the browser, unless the user asked for a static file to share elsewhere.",
   "Use create_artifact and update_artifact for single pages or visuals, attach_url for live local dev servers, and create_collection and update_collection for multi-page workspaces.",
-  'Offline Tailwind v4 utility classes work in both HTML and TSX artifacts. For TSX artifacts or pages, import built-in UI components from "@/ui" (for example: Page, Card, Callout, Decision, DataTable, Dialog, CodeView, Formula) and read pair://references/components.md for exact component props before writing TSX. Callout tone must be accent, ok, warn, or danger.',
+  'Offline Tailwind v4 utility classes work in both HTML and TSX artifacts. For TSX artifacts or pages, import built-in UI components from "@/ui" (for example: Page, Card, Callout, Decision, DataTable, Dialog, CodeView, Formula) and call get_component_reference for exact component props and examples before writing TSX. Pass component (for example: "Diagram") to read one entry. The full text is also the resource pair://references/components.md. Callout tone must be accent, ok, warn, or danger.',
   "Write plain, direct sentences, and cut decoration that repeats nearby text, such as a row of Badge pills above a heading. Show visual choices as rendered options, screenshots, or working prototypes, never as walls of text or placeholder boxes. Label sample data as sample data, and never present invented results or progress as real.",
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
@@ -112,7 +114,7 @@ function registerArtifactTools(
     {
       title: "Create Artifact",
       description:
-        'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Read pair://references/components.md for full component props.',
+        'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Call get_component_reference (or read pair://references/components.md) for exact props and examples before writing TSX.',
       inputSchema: CreateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.create_artifact(args)),
@@ -134,7 +136,7 @@ function registerArtifactTools(
     {
       title: "Update Artifact",
       description:
-        "Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source. Rejects attach_url proxy artifacts.",
+        'Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
       inputSchema: UpdateArtifactToolShape,
     },
     (args) => runJsonTool(() => handlers.update_artifact(args)),
@@ -290,11 +292,30 @@ function registerDiscoveryTools(
   );
 }
 
-function registerReferenceResources(
+function registerComponentReference(
   server: McpServer,
   referencesDir: string,
 ): void {
   const componentsPath = path.join(referencesDir, "components.md");
+
+  server.registerTool(
+    "get_component_reference",
+    {
+      title: "Get Component Reference",
+      description:
+        'Read exact props, examples, and craft rules for the built-in "@/ui" components and hooks. Call before writing TSX for create_artifact, update_artifact, or a collection page. Pass component (for example: "Diagram" or "Decision", in any case) for one entry, or omit it for the component list and the full reference, including theme tokens and Tailwind utilities.',
+      inputSchema: GetComponentReferenceToolShape,
+    },
+    ({ component }): CallToolResult => {
+      try {
+        const markdown = readFileSync(componentsPath, "utf8");
+        const text = buildComponentReference(markdown, component);
+        return { content: [{ type: "text", text }] };
+      } catch (error) {
+        return toErrorToolResult(error);
+      }
+    },
+  );
 
   server.registerResource(
     "pair-mcp-components",
@@ -342,7 +363,7 @@ export function createPairMcpServer(
   registerArtifactTools(server, handlers);
   registerFeedbackAndThreadTools(server, handlers);
   registerDiscoveryTools(server, handlers);
-  registerReferenceResources(
+  registerComponentReference(
     server,
     options.referencesDir ?? defaultReferencesDir(),
   );

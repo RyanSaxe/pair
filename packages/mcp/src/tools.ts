@@ -67,6 +67,7 @@ export {
   CreateArtifactToolShape,
   CreateCollectionToolInputSchema,
   CreateCollectionToolShape,
+  GetComponentReferenceToolShape,
   ListArtifactsToolInputSchema,
   ListArtifactsToolShape,
   ListCollectionsToolInputSchema,

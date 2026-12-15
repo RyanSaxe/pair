@@ -464,6 +464,7 @@ void test("createPairMcpServer registers core tools and reference resources clea
     "attach_url",
     "create_artifact",
     "create_collection",
+    "get_component_reference",
     "list_artifacts",
     "list_collections",
     "read_artifact",

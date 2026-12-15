@@ -213,6 +213,7 @@ function findResourceReadCalls(toolTrace) {
   for (const entry of toolTrace) {
     const argsText = JSON.stringify(entry.arguments ?? "");
     const mentionsComponents =
+      entry.tool === "get_component_reference" ||
       argsText.includes("components.md") ||
       argsText.includes("pair://references");
     if (mentionsComponents) {

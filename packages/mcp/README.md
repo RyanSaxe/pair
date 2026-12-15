@@ -6,7 +6,7 @@ collections, asking the reviewer questions, and proxying live local apps.
 
 ## Core tools
 
-The server registers 15 core tools:
+The server registers 16 core tools:
 
 - **Artifacts, collections, and proxies:** `create_artifact`, `read_artifact`,
   `update_artifact`, `create_collection`, `update_collection`, `attach_url`,
@@ -14,6 +14,7 @@ The server registers 15 core tools:
 - **Feedback, threads, and questions:** `read_feedback`, `reply_feedback`,
   `read_thread`, `reply_thread`, `ask_user`
 - **Status and discovery:** `set_status`, `search_all`, `list_collections`
+- **Component reference:** `get_component_reference`
 
 ## Asking the user with `ask_user`
 
@@ -31,7 +32,8 @@ the agent continues with `read_thread` and `reply_thread`.
 ## Reference resource
 
 - `pair://references/components.md`: API reference for `@/ui` components, Radix
-  primitives, bridge hooks, and theme tokens.
+  primitives, bridge hooks, and theme tokens. `get_component_reference` returns
+  the same text, or one component's entry when `component` is set.
 
 See [docs/reference/mcp.md](../../docs/reference/mcp.md) for parameter tables
 and `@/ui` component details.
