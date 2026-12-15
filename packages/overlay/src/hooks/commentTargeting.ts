@@ -247,22 +247,35 @@ export function hasActiveTextSelection(): boolean {
   return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
 }
 
+function isOverlayOwnedNode(node: Node, hostElement: HTMLElement): boolean {
+  if (node === hostElement || hostElement.contains(node)) return true;
+  return node instanceof Element && node.hasAttribute("data-pair-safe-probe");
+}
+
+function isMeaningfulAttributeMutation(rec: MutationRecord): boolean {
+  const attr = rec.attributeName;
+  if (!attr || attr.startsWith("data-pair-")) return false;
+  if (rec.target instanceof Element) {
+    return rec.target.getAttribute(attr) !== rec.oldValue;
+  }
+  return true;
+}
+
 export function isMeaningfulMutation(
   rec: MutationRecord,
   hostElement: HTMLElement,
 ): boolean {
-  if (rec.target === hostElement || hostElement.contains(rec.target)) {
-    return false;
-  }
-  if (rec.type === "attributes") {
-    return !rec.attributeName?.startsWith("data-pair-");
+  if (isOverlayOwnedNode(rec.target, hostElement)) return false;
+  if (rec.type === "attributes") return isMeaningfulAttributeMutation(rec);
+  if (rec.type === "characterData") {
+    return rec.target.textContent !== rec.oldValue;
   }
   if (rec.type === "childList") {
     const nodes = [
       ...Array.from(rec.addedNodes),
       ...Array.from(rec.removedNodes),
     ];
-    return nodes.some((n) => n !== hostElement && !hostElement.contains(n));
+    return nodes.some((n) => !isOverlayOwnedNode(n, hostElement));
   }
   return true;
 }

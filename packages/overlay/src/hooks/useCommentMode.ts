@@ -306,7 +306,9 @@ export function useCommentMode(options: {
       childList: true,
       subtree: true,
       attributes: true,
+      attributeOldValue: true,
       characterData: true,
+      characterDataOldValue: true,
     });
 
     const scheduleHover = (target: Element): void => {

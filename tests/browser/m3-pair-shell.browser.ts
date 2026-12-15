@@ -263,19 +263,29 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     false,
   );
   await page.locator(".pair-doc h1").click();
+  await page.waitForTimeout(80);
   const afterOutsideClick = await page.evaluate(() => {
     const pop = document.getElementById("pairSessionPop");
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    const composer = shadow?.querySelector(
-      ".popover, .composer, .note-composer, textarea[data-role='note']",
-    );
     return {
       popHidden: Boolean(pop?.hasAttribute("hidden")),
-      hasComposer: Boolean(composer),
+      hasComposer: Boolean(shadow?.querySelector("textarea")),
     };
   });
   assert.equal(afterOutsideClick.popHidden, true);
   assert.equal(afterOutsideClick.hasComposer, false);
+
+  // Once rail popovers are closed, everyday click-to-comment opens the composer
+  await page.locator(".pair-doc h1").click();
+  await page.waitForFunction(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return Boolean(shadow?.querySelector("textarea"));
+  });
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return !shadow?.querySelector("textarea");
+  });
 
   // Escape in capture phase closes Round dropdown
   await page.locator('[data-open="round"]').click();

@@ -199,7 +199,7 @@ export function buildShellClientScript(
   function closeRailPops() {
     openPop = null;
     for (const el of Object.values(popMap)) {
-      if (el) el.hidden = true;
+      if (el && !el.hidden) el.hidden = true;
     }
   }
 
@@ -212,7 +212,8 @@ export function buildShellClientScript(
     closeProposalMenus(false);
     openPop = openPop === key ? null : key;
     for (const [k, el] of Object.entries(popMap)) {
-      if (el) el.hidden = openPop !== k;
+      const nextHidden = openPop !== k;
+      if (el && el.hidden !== nextHidden) el.hidden = nextHidden;
     }
   }
 
