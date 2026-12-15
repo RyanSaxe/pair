@@ -586,9 +586,102 @@ export function isNeedsAnswerItem(item: WorkbenchItem): boolean {
   return item.messages.at(-1)?.author !== "reviewer";
 }
 
+export type WorkbenchSortMode = "default" | "inbox" | "search";
+
+function isStickyUnread(
+  item: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): boolean {
+  return item.unread || Boolean(stickyKeys?.has(item.key));
+}
+
+function defaultGroupRank(
+  item: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): number {
+  if (isWorkbenchItemPinned(item)) return 0;
+  if (isStickyUnread(item, stickyKeys)) return 1;
+  return 2;
+}
+
+function defaultSubRank(
+  item: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): number {
+  if (item.unread && isNeedsAnswerItem(item)) return 0;
+  if (isStickyUnread(item, stickyKeys)) return 1;
+  return 2;
+}
+
+function compareDefaultItems(
+  a: WorkbenchItem,
+  b: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): number {
+  const ga = defaultGroupRank(a, stickyKeys);
+  const gb = defaultGroupRank(b, stickyKeys);
+  if (ga !== gb) return ga - gb;
+  const sa = defaultSubRank(a, stickyKeys);
+  const sb = defaultSubRank(b, stickyKeys);
+  if (sa !== sb) return sa - sb;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function compareInboxItems(
+  a: WorkbenchItem,
+  b: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): number {
+  const askA = isNeedsAnswerItem(a) ? 0 : 1;
+  const askB = isNeedsAnswerItem(b) ? 0 : 1;
+  if (askA !== askB) return askA - askB;
+  const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
+  const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
+  if (pinA !== pinB) return pinA - pinB;
+  const unA = isStickyUnread(a, stickyKeys) ? 0 : 1;
+  const unB = isStickyUnread(b, stickyKeys) ? 0 : 1;
+  if (unA !== unB) return unA - unB;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
+
+function sortSearchItems(
+  items: readonly WorkbenchItem[],
+  stickyKeys?: ReadonlySet<string>,
+): WorkbenchItem[] {
+  const pinned: WorkbenchItem[] = [];
+  const unread: WorkbenchItem[] = [];
+  const read: WorkbenchItem[] = [];
+  for (const item of items) {
+    if (isWorkbenchItemPinned(item)) pinned.push(item);
+    else if (isStickyUnread(item, stickyKeys)) unread.push(item);
+    else read.push(item);
+  }
+  return [...pinned, ...unread, ...read];
+}
+
+export function sortWorkbenchItems(
+  items: readonly WorkbenchItem[],
+  options?: {
+    readonly mode?: WorkbenchSortMode;
+    readonly stickyKeys?: ReadonlySet<string>;
+  },
+): WorkbenchItem[] {
+  const mode = options?.mode ?? "default";
+  const stickyKeys = options?.stickyKeys;
+  if (mode === "search") return sortSearchItems(items, stickyKeys);
+  if (mode === "inbox") {
+    return items.toSorted((a, b) => compareInboxItems(a, b, stickyKeys));
+  }
+  return items.toSorted((a, b) => compareDefaultItems(a, b, stickyKeys));
+}
+
 export function groupWorkbenchListSections(
   items: readonly WorkbenchItem[],
-  options: { readonly view: WorkbenchView; readonly isSearching: boolean },
+  options: {
+    readonly view: WorkbenchView;
+    readonly isSearching: boolean;
+    readonly stickyKeys?: ReadonlySet<string>;
+  },
 ): WorkbenchListSection[] {
   if (items.length === 0) return [];
   if (options.isSearching) return [{ title: null, items }];
@@ -606,12 +699,14 @@ export function groupWorkbenchListSections(
     ];
   }
 
+  const isUnreadSlot = (item: WorkbenchItem): boolean =>
+    item.unread || Boolean(options.stickyKeys?.has(item.key));
   const pinned = items.filter(isWorkbenchItemPinned);
   const unread = items.filter(
-    (item) => !isWorkbenchItemPinned(item) && item.unread,
+    (item) => !isWorkbenchItemPinned(item) && isUnreadSlot(item),
   );
   const recent = items.filter(
-    (item) => !isWorkbenchItemPinned(item) && !item.unread,
+    (item) => !isWorkbenchItemPinned(item) && !isUnreadSlot(item),
   );
   const sections: WorkbenchListSection[] = [];
   if (pinned.length > 0) sections.push({ title: "Pinned", items: pinned });

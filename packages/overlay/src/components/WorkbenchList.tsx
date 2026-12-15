@@ -37,8 +37,10 @@ export interface WorkbenchListProps {
   readonly scopedNamespace: string | null;
   readonly unknownNamespace: string | null;
   readonly inboxCount: number;
+  readonly stickyKeys?: ReadonlySet<string>;
   readonly onChangeView: (next: WorkbenchView) => void;
   readonly onSelectItem: (item: WorkbenchItem, fromPointer: boolean) => void;
+  readonly onActivateItem?: (item: WorkbenchItem) => void;
 }
 
 function RowTypeIcon(props: { readonly item: WorkbenchItem }): ReactElement {
@@ -125,6 +127,7 @@ function WorkbenchRow(props: {
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly onSelect: (item: WorkbenchItem) => void;
+  readonly onActivate?: (item: WorkbenchItem) => void;
 }): ReactElement {
   const { item } = props;
   const pinned = isWorkbenchItemPinned(item);
@@ -144,6 +147,9 @@ function WorkbenchRow(props: {
       data-resolved={isResolved ? "" : undefined}
       title={item.title}
       onClick={() => props.onSelect(item)}
+      onDoubleClick={
+        props.onActivate ? () => props.onActivate?.(item) : undefined
+      }
     >
       <span className="cw-row-top">
         <span
@@ -177,11 +183,14 @@ function renderListItems(props: {
   readonly isSearching: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
+  readonly stickyKeys?: ReadonlySet<string>;
   readonly onSelectItem: (item: WorkbenchItem) => void;
+  readonly onActivateItem?: (item: WorkbenchItem) => void;
 }): ReactElement {
   const sections = groupWorkbenchListSections(props.items, {
     view: props.effectiveView,
     isSearching: props.isSearching,
+    stickyKeys: props.stickyKeys,
   });
 
   return (
@@ -197,6 +206,7 @@ function renderListItems(props: {
               searchText={props.searchText}
               scopedNamespace={props.scopedNamespace}
               onSelect={props.onSelectItem}
+              onActivate={props.onActivateItem}
             />
           ))}
         </Fragment>
@@ -212,8 +222,19 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
     const box = listRef.current;
     if (!box || !props.selectedKey) return;
     const active = box.querySelector('[aria-selected="true"]');
-    if (active instanceof HTMLElement) {
-      active.scrollIntoView({ block: "nearest" });
+    if (!(active instanceof HTMLElement)) return;
+    active.scrollIntoView({ block: "nearest" });
+    const root = box.getRootNode();
+    const focused =
+      root instanceof ShadowRoot || root instanceof Document
+        ? root.activeElement
+        : null;
+    if (
+      focused instanceof HTMLElement &&
+      focused !== active &&
+      box.contains(focused)
+    ) {
+      active.focus({ preventScroll: true });
     }
   }, [props.selectedKey]);
 
@@ -243,7 +264,9 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
             isSearching: props.isSearching,
             searchText: props.searchText,
             scopedNamespace: props.scopedNamespace,
+            stickyKeys: props.stickyKeys,
             onSelectItem: (item) => props.onSelectItem(item, true),
+            onActivateItem: props.onActivateItem,
           })}
         </div>
       ) : (

@@ -399,21 +399,35 @@ function findMatchingDockAction(
   return null;
 }
 
+function isWorkbenchSheetOpen(hostElement?: HTMLElement): boolean {
+  return Boolean(hostElement?.shadowRoot?.querySelector(".sheet.cw"));
+}
+
+function isSheetToggleShortcut(
+  event: KeyboardEvent,
+  sheetOpen: boolean,
+): boolean {
+  if (event.altKey || event.key.toLowerCase() !== "k") return false;
+  return !(sheetOpen && event.ctrlKey && !event.metaKey);
+}
+
 function resolveModifierHandler(
   event: KeyboardEvent,
   handlers: {
+    hostElement?: HTMLElement;
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onSendHotkey: () => void;
   },
 ): (() => void) | null {
-  if (!event.altKey && event.key.toLowerCase() === "k") {
+  const sheetOpen = isWorkbenchSheetOpen(handlers.hostElement);
+  if (isSheetToggleShortcut(event, sheetOpen)) {
     return handlers.onToggleSheet ?? null;
   }
   if (!event.altKey && !event.shiftKey && event.key === ",") {
     return handlers.onToggleSettings ?? null;
   }
-  if (event.key === "Enter" && !isEditableEventTarget(event)) {
+  if (event.key === "Enter" && !sheetOpen && !isEditableEventTarget(event)) {
     return handlers.onSendHotkey;
   }
   return null;
@@ -422,6 +436,7 @@ function resolveModifierHandler(
 function dispatchModifierKey(
   event: KeyboardEvent,
   handlers: {
+    hostElement?: HTMLElement;
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onSendHotkey: () => void;
@@ -721,6 +736,7 @@ export function useDockAndHotkeys(options: {
       const cur = stateRef.current;
       if (
         dispatchModifierKey(event, {
+          hostElement: cur.hostElement,
           onToggleSheet: cur.onToggleSheet,
           onToggleSettings: cur.onToggleSettings,
           onSendHotkey: cur.onSendHotkey,

@@ -4,7 +4,7 @@
  * `knownNamespaces`, `snapshots`, and dynamic `item.typeLabel` counts), with
  * optional host display labels (`scopeLabel`, `revisionLabel`).
  */
-import type { ReactElement } from "react";
+import type { ReactElement, RefObject } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
@@ -111,6 +111,8 @@ export function useWorkbenchFilters(options: {
   };
 }
 
+export type OpenFilterMenu = "scope" | "revision" | "kind" | null;
+
 export interface WorkbenchFilterBarProps {
   readonly scopeLabel?: string;
   readonly revisionLabel?: string;
@@ -123,7 +125,8 @@ export interface WorkbenchFilterBarProps {
   readonly kindCounts: readonly KindCountOption[];
   readonly totalScopedCount: number;
   readonly selectedKinds: readonly string[];
-  readonly dismissSeq?: number;
+  readonly openMenu: OpenFilterMenu;
+  readonly onOpenMenuChange: (next: OpenFilterMenu) => void;
   readonly onSelectScope: (next: {
     localOnly: boolean;
     namespace: string | null;
@@ -131,8 +134,6 @@ export interface WorkbenchFilterBarProps {
   readonly onSelectRevision: (rev: number | null) => void;
   readonly onToggleKind: (label: string | null) => void;
 }
-
-type OpenMenu = "scope" | "revision" | "kind" | null;
 
 function formatScopeButtonLabel(opts: {
   localOnly: boolean;
@@ -166,6 +167,7 @@ function formatKindsButtonLabel(selectedKinds: readonly string[]): string {
 
 function ScopeDropdown(props: {
   readonly open: boolean;
+  readonly anchorRef?: RefObject<HTMLDivElement | null>;
   readonly label: string;
   readonly isSet: boolean;
   readonly scopeWord: string;
@@ -179,10 +181,11 @@ function ScopeDropdown(props: {
   }) => void;
 }): ReactElement {
   return (
-    <div className="cw-fanchor">
+    <div ref={props.anchorRef} className="cw-fanchor">
       <button
         type="button"
         className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
+        data-filter-menu="scope"
         aria-expanded={props.open}
         aria-haspopup="menu"
         onClick={props.onToggle}
@@ -252,6 +255,7 @@ function ScopeDropdown(props: {
 
 function RevisionDropdown(props: {
   readonly open: boolean;
+  readonly anchorRef?: RefObject<HTMLDivElement | null>;
   readonly label: string;
   readonly isSet: boolean;
   readonly revWord: string;
@@ -263,10 +267,11 @@ function RevisionDropdown(props: {
 }): ReactElement {
   const cap = props.revWord.charAt(0).toUpperCase() + props.revWord.slice(1);
   return (
-    <div className="cw-fanchor">
+    <div ref={props.anchorRef} className="cw-fanchor">
       <button
         type="button"
         className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
+        data-filter-menu="revision"
         aria-expanded={props.open}
         aria-haspopup="menu"
         onClick={props.onToggle}
@@ -321,6 +326,7 @@ function RevisionDropdown(props: {
 
 function KindsDropdown(props: {
   readonly open: boolean;
+  readonly anchorRef?: RefObject<HTMLDivElement | null>;
   readonly label: string;
   readonly isSet: boolean;
   readonly kindCounts: readonly KindCountOption[];
@@ -331,10 +337,11 @@ function KindsDropdown(props: {
 }): ReactElement {
   const selectedSet = new Set(props.selectedKinds);
   return (
-    <div className="cw-fanchor">
+    <div ref={props.anchorRef} className="cw-fanchor">
       <button
         type="button"
         className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
+        data-filter-menu="kind"
         aria-expanded={props.open}
         aria-haspopup="menu"
         onClick={props.onToggle}
@@ -388,22 +395,12 @@ function KindsDropdown(props: {
 export function WorkbenchFilterBar(
   props: WorkbenchFilterBarProps,
 ): ReactElement {
-  const [menuState, setMenuState] = useState<{
-    menu: OpenMenu;
-    seq: number | undefined;
-  }>({ menu: null, seq: props.dismissSeq });
-  const openMenu = menuState.seq === props.dismissSeq ? menuState.menu : null;
-  const setOpenMenu = (
-    next: OpenMenu | ((prev: OpenMenu) => OpenMenu),
-  ): void => {
-    setMenuState((prev) => {
-      const current = prev.seq === props.dismissSeq ? prev.menu : null;
-      const resolved = typeof next === "function" ? next(current) : next;
-      return { menu: resolved, seq: props.dismissSeq };
-    });
-  };
-  const barRef = useRef<HTMLDivElement | null>(null);
-  useMenuDismiss(openMenu !== null, barRef, () => setOpenMenu(null));
+  const { openMenu, onOpenMenuChange } = props;
+  const activeAnchorRef = useRef<HTMLDivElement | null>(null);
+  const dismissMenu = useCallback((): void => {
+    onOpenMenuChange(null);
+  }, [onOpenMenuChange]);
+  useMenuDismiss(openMenu !== null, activeAnchorRef, dismissMenu);
 
   const scopeWord = props.scopeLabel?.trim() || "page";
   const revWord = props.revisionLabel?.trim() || "rev";
@@ -411,14 +408,10 @@ export function WorkbenchFilterBar(
   const scopeSet = props.localOnly || props.activeNamespace !== null;
 
   return (
-    <div
-      ref={barRef}
-      className="cw-filters"
-      role="toolbar"
-      aria-label="Filters"
-    >
+    <div className="cw-filters" role="toolbar" aria-label="Filters">
       <ScopeDropdown
         open={openMenu === "scope"}
+        anchorRef={openMenu === "scope" ? activeAnchorRef : undefined}
         label={formatScopeButtonLabel({
           localOnly: props.localOnly,
           activeNamespace: props.activeNamespace,
@@ -429,15 +422,16 @@ export function WorkbenchFilterBar(
         localOnly={props.localOnly}
         activeNamespace={props.activeNamespace}
         knownNamespaces={props.knownNamespaces}
-        onToggle={() => setOpenMenu((m) => (m === "scope" ? null : "scope"))}
+        onToggle={() => onOpenMenuChange(openMenu === "scope" ? null : "scope")}
         onSelect={(next) => {
           props.onSelectScope(next);
-          setOpenMenu(null);
+          onOpenMenuChange(null);
         }}
       />
       {showRevision && (
         <RevisionDropdown
           open={openMenu === "revision"}
+          anchorRef={openMenu === "revision" ? activeAnchorRef : undefined}
           label={formatRevisionButtonLabel(
             props.revisionFilter,
             props.currentRevision,
@@ -449,22 +443,23 @@ export function WorkbenchFilterBar(
           revisionFilter={props.revisionFilter}
           availableRevisions={props.availableRevisions}
           onToggle={() =>
-            setOpenMenu((m) => (m === "revision" ? null : "revision"))
+            onOpenMenuChange(openMenu === "revision" ? null : "revision")
           }
           onSelect={(rev) => {
             props.onSelectRevision(rev);
-            setOpenMenu(null);
+            onOpenMenuChange(null);
           }}
         />
       )}
       <KindsDropdown
         open={openMenu === "kind"}
+        anchorRef={openMenu === "kind" ? activeAnchorRef : undefined}
         label={formatKindsButtonLabel(props.selectedKinds)}
         isSet={props.selectedKinds.length > 0}
         kindCounts={props.kindCounts}
         totalScopedCount={props.totalScopedCount}
         selectedKinds={props.selectedKinds}
-        onToggle={() => setOpenMenu((m) => (m === "kind" ? null : "kind"))}
+        onToggle={() => onOpenMenuChange(openMenu === "kind" ? null : "kind")}
         onToggleKind={props.onToggleKind}
       />
     </div>

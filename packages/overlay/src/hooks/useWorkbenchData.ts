@@ -34,8 +34,6 @@ import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
   applyOptimisticRemotePatch,
-  isNeedsAnswerItem,
-  isWorkbenchItemPinned,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
   parseRevisionFromHref,
@@ -43,6 +41,7 @@ import {
   resolveHubHitRevision,
   resolveNotificationTypeLabel,
   resolveThreadTypeLabel,
+  sortWorkbenchItems,
   summarizeLine,
   type RemoteEnrichedThread,
   type WorkbenchItem,
@@ -50,6 +49,7 @@ import {
   type WorkbenchNoteItem,
   type WorkbenchNotificationItem,
   type WorkbenchPageItem,
+  type WorkbenchSortMode,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "./workbenchTypes.ts";
@@ -558,64 +558,7 @@ function isInboxItem(
   return false;
 }
 
-export type WorkbenchSortMode = "default" | "inbox" | "search";
-
-function defaultGroupRank(item: WorkbenchItem): number {
-  if (isWorkbenchItemPinned(item)) return 0;
-  if (item.unread) return 1;
-  return 2;
-}
-
-function defaultSubRank(item: WorkbenchItem): number {
-  if (item.unread && isNeedsAnswerItem(item)) return 0;
-  if (item.unread) return 1;
-  return 2;
-}
-
-function compareDefaultItems(a: WorkbenchItem, b: WorkbenchItem): number {
-  const ga = defaultGroupRank(a);
-  const gb = defaultGroupRank(b);
-  if (ga !== gb) return ga - gb;
-  const sa = defaultSubRank(a);
-  const sb = defaultSubRank(b);
-  if (sa !== sb) return sa - sb;
-  return b.updatedAt.localeCompare(a.updatedAt);
-}
-
-function compareInboxItems(a: WorkbenchItem, b: WorkbenchItem): number {
-  const askA = isNeedsAnswerItem(a) ? 0 : 1;
-  const askB = isNeedsAnswerItem(b) ? 0 : 1;
-  if (askA !== askB) return askA - askB;
-  const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
-  const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
-  if (pinA !== pinB) return pinA - pinB;
-  const unA = a.unread ? 0 : 1;
-  const unB = b.unread ? 0 : 1;
-  if (unA !== unB) return unA - unB;
-  return b.updatedAt.localeCompare(a.updatedAt);
-}
-
-function sortSearchItems(items: readonly WorkbenchItem[]): WorkbenchItem[] {
-  const pinned: WorkbenchItem[] = [];
-  const unread: WorkbenchItem[] = [];
-  const read: WorkbenchItem[] = [];
-  for (const item of items) {
-    if (isWorkbenchItemPinned(item)) pinned.push(item);
-    else if (item.unread) unread.push(item);
-    else read.push(item);
-  }
-  return [...pinned, ...unread, ...read];
-}
-
-export function sortWorkbenchItems(
-  items: readonly WorkbenchItem[],
-  options?: { readonly mode?: WorkbenchSortMode },
-): WorkbenchItem[] {
-  const mode = options?.mode ?? "default";
-  if (mode === "search") return sortSearchItems(items);
-  if (mode === "inbox") return items.toSorted(compareInboxItems);
-  return items.toSorted(compareDefaultItems);
-}
+export { sortWorkbenchItems, type WorkbenchSortMode };
 
 function collectKnownNamespaces(input: {
   defaultNamespace: string;
@@ -896,7 +839,10 @@ export function useWorkbenchData(
     artifactId,
   ]);
 
-  const allItems = useMemo(() => sortWorkbenchItems(rawItems), [rawItems]);
+  const allItems = useMemo(
+    () => sortWorkbenchItems(rawItems, { stickyKeys: stickyInboxKeys }),
+    [rawItems, stickyInboxKeys],
+  );
 
   const knownNamespaces = useMemo(
     () =>
@@ -954,9 +900,17 @@ export function useWorkbenchData(
         matchesNamespaceFilter(item, parsedQuery.activeNamespace) &&
         matchesTextNeedle(item, needle),
     );
-    if (isSearching) return sortWorkbenchItems(filtered, { mode: "search" });
+    if (isSearching) {
+      return sortWorkbenchItems(filtered, {
+        mode: "search",
+        stickyKeys: stickyInboxKeys,
+      });
+    }
     if (effectiveView === "inbox") {
-      return sortWorkbenchItems(filtered, { mode: "inbox" });
+      return sortWorkbenchItems(filtered, {
+        mode: "inbox",
+        stickyKeys: stickyInboxKeys,
+      });
     }
     return filtered;
   }, [

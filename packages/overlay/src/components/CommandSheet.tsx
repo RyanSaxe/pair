@@ -21,6 +21,7 @@ import {
   type SheetLightboxPayload,
 } from "../hooks/useWorkbenchDrafts.ts";
 import {
+  groupWorkbenchListSections,
   isNeedsAnswerItem,
   type RemoteEnrichedThread,
   type WorkbenchItem,
@@ -50,6 +51,7 @@ import {
   flushThenRun,
   focusElementInsidePane,
   handleWorkbenchDialogKeyDown,
+  hasNavigableTarget,
   includeInitialThread,
   isParsedQueryActive,
   isPhoneViewport,
@@ -63,6 +65,7 @@ import {
 import {
   useWorkbenchFilters,
   WorkbenchFilterBar,
+  type OpenFilterMenu,
 } from "./WorkbenchFilterBar.tsx";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
@@ -213,7 +216,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     resolveInitialMobileView(props.initialThreadId),
   );
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
-  const [filterDismissSeq, setFilterDismissSeq] = useState(0);
+  const [openFilterMenu, setOpenFilterMenu] = useState<OpenFilterMenu>(null);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
 
   const scrimRef = useRef<HTMLDivElement | null>(null);
@@ -269,7 +272,22 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     items: baseVisibleItems,
     artifactId: props.artifactId,
   });
-  const visibleItems = filters.filteredItems;
+  const isSearching = isParsedQueryActive(data.parsedQuery);
+  const visibleItems = useMemo(
+    () =>
+      groupWorkbenchListSections(filters.filteredItems, {
+        view: data.effectiveView,
+        isSearching: isSearching || filters.hasActiveFilters,
+        stickyKeys,
+      }).flatMap((section) => section.items),
+    [
+      filters.filteredItems,
+      data.effectiveView,
+      isSearching,
+      filters.hasActiveFilters,
+      stickyKeys,
+    ],
+  );
 
   const completion = useMemo(
     () =>
@@ -430,6 +448,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [data, props],
   );
 
+  const activateItem = useCallback(
+    (item: WorkbenchItem | null): void => {
+      if (!item) return;
+      if (hasNavigableTarget(item)) {
+        handleOpenItem(item);
+        return;
+      }
+      if (isPhoneViewport()) setMobileView("detail");
+      focusElementInsidePane(paneRef.current, composerRef.current, item);
+    },
+    [handleOpenItem],
+  );
+
   const moveList = useCallback(
     (delta: number): void => {
       if (visibleItems.length === 0) return;
@@ -441,12 +472,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           ? 0
           : (curIdx + delta + visibleItems.length) % visibleItems.length;
       const next = visibleItems[nextIdx];
-      if (next) {
-        setSelectedKey(next.key);
-        setOverflowMenuOpen(false);
-        setFilterDismissSeq((n) => n + 1);
-        markItemRead(next);
-      }
+      if (!next) return;
+      setSelectedKey(next.key);
+      setOverflowMenuOpen(false);
+      setOpenFilterMenu(null);
+      markItemRead(next);
     },
     [visibleItems, selected, markItemRead],
   );
@@ -473,7 +503,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       }
       setSelectedKey(next.key);
       setOverflowMenuOpen(false);
-      setFilterDismissSeq((n) => n + 1);
+      setOpenFilterMenu(null);
       markItemRead(next);
     },
     [visibleItems, data.allItems, selected, filters, markItemRead],
@@ -507,6 +537,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       setCompletionDismissed(true);
       return true;
     }
+    if (openFilterMenu !== null) {
+      const closing = openFilterMenu;
+      setOpenFilterMenu(null);
+      queueMicrotask(() => {
+        const trigger = dialogRef.current?.querySelector(
+          `[data-filter-menu="${closing}"]`,
+        );
+        if (trigger instanceof HTMLElement) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
+      return true;
+    }
     if (overflowMenuOpen) {
       setOverflowMenuOpen(false);
       queueMicrotask(() => {
@@ -534,7 +577,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     }
     handleClose();
     return true;
-  }, [menuOpen, overflowMenuOpen, mobileView, query, filters, handleClose]);
+  }, [
+    menuOpen,
+    openFilterMenu,
+    overflowMenuOpen,
+    mobileView,
+    query,
+    filters,
+    handleClose,
+  ]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -554,13 +605,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     );
   }, [delayed.entries, selected]);
 
-  const isSearching = isParsedQueryActive(data.parsedQuery);
   const currentSheetTab: SheetInitialTab =
     data.effectiveView === "inbox" ? "updates" : "all";
 
   const handleChangeView = (next: WorkbenchView): void => {
     setView(next);
-    setFilterDismissSeq((n) => n + 1);
+    setOpenFilterMenu(null);
     if (isSearching) setSearchScopeOverride(next);
   };
 
@@ -595,8 +645,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             selected,
             draft: draftCtrl.currentDraft,
             hasActiveToast: delayed.activeToast !== null,
+            hasOpenFilterMenu: openFilterMenu !== null,
             onUndo: () => handleUndo(),
-            onOpenItem: handleOpenItem,
+            onActivateSelected: () => activateItem(selected),
             onPickOption: (opt) => {
               if (selected?.kind === "thread") {
                 scheduleThreadSend(selected, opt.label, {
@@ -657,19 +708,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               selected,
             )
           }
-          onActivateSelected={() => {
-            if (!selected) return;
-            if (selected.kind === "thread") {
-              if (isPhoneViewport()) setMobileView("detail");
-              focusElementInsidePane(
-                paneRef.current,
-                composerRef.current,
-                selected,
-              );
-              return;
-            }
-            handleOpenItem(selected);
-          }}
+          onActivateSelected={() => activateItem(selected)}
           onBack={() => setMobileView("list")}
           onClose={handleClose}
         />
@@ -686,7 +725,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           kindCounts={filters.kindCounts}
           totalScopedCount={filters.totalScopedCount}
           selectedKinds={filters.selectedKinds}
-          dismissSeq={filterDismissSeq}
+          openMenu={openFilterMenu}
+          onOpenMenuChange={setOpenFilterMenu}
           onSelectScope={(next) => {
             filters.setLocalOnly(next.localOnly);
             const updated = setNamespaceInQuery(query, next.namespace);
@@ -707,15 +747,21 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           scopedNamespace={data.parsedQuery.activeNamespace}
           unknownNamespace={data.parsedQuery.unknownNamespace}
           inboxCount={data.inboxCount}
+          stickyKeys={stickyKeys}
           onChangeView={handleChangeView}
           onSelectItem={(item, fromPointer) => {
+            const alreadySelected = selectedKey === item.key;
             setSelectedKey(item.key);
             setOverflowMenuOpen(false);
-            setFilterDismissSeq((n) => n + 1);
+            setOpenFilterMenu(null);
             draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
             markItemRead(item);
+            if (fromPointer && !isPhoneViewport() && alreadySelected) {
+              activateItem(item);
+            }
           }}
+          onActivateItem={(item) => activateItem(item)}
         />
 
         <WorkbenchPane

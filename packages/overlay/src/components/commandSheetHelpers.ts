@@ -137,13 +137,57 @@ function handleUnreadCycleKey(
   return true;
 }
 
+const CTRL_MOVE_KEYS: Readonly<Record<string, -1 | 1>> = { j: 1, k: -1 };
+const ARROW_MOVE_KEYS: Readonly<Record<string, -1 | 1>> = {
+  ArrowDown: 1,
+  ArrowUp: -1,
+};
+
+export function listMoveDeltaForKey(ev: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}): -1 | 1 | 0 {
+  if (ev.metaKey || ev.altKey || ev.shiftKey) return 0;
+  if (ev.ctrlKey) return CTRL_MOVE_KEYS[ev.key.toLowerCase()] ?? 0;
+  return ARROW_MOVE_KEYS[ev.key] ?? 0;
+}
+
+export function hasNavigableTarget(item: WorkbenchItem): boolean {
+  if (item.kind !== "thread") return true;
+  if (item.isLocal && !item.isExternal) return true;
+  return Boolean(item.sourceHref);
+}
+
+function isInsideTextArea(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && target.tagName === "TEXTAREA";
+}
+
+function isEnterActivatableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === "DIALOG") return true;
+  return target.closest(".cw-list") !== null;
+}
+
+function isPlainEnterKey(ev: KeyboardEvent<HTMLDialogElement>): boolean {
+  return (
+    ev.key === "Enter" &&
+    !ev.shiftKey &&
+    !ev.altKey &&
+    !ev.metaKey &&
+    !ev.ctrlKey
+  );
+}
+
 function handleDialogShortcuts(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
     selected: WorkbenchItem | null;
     hasActiveToast: boolean;
     onUndo: () => void;
-    onOpenItem: (item: WorkbenchItem) => void;
+    onActivateSelected: () => void;
   },
 ): boolean {
   if (
@@ -155,12 +199,39 @@ function handleDialogShortcuts(
     ctx.onUndo();
     return true;
   }
-  if (isOpenShortcut(ev) && ctx.selected && ctx.selected.kind !== "thread") {
+  if (isOpenShortcut(ev) && ctx.selected && !isInsideTextArea(ev.target)) {
     ev.preventDefault();
-    ctx.onOpenItem(ctx.selected);
+    ev.stopPropagation();
+    ctx.onActivateSelected();
     return true;
   }
   return false;
+}
+
+function handleDialogListKey(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    selected: WorkbenchItem | null;
+    onMoveList: (delta: number) => void;
+    onActivateSelected: () => void;
+  },
+): void {
+  const moveDelta = listMoveDeltaForKey(ev);
+  if (moveDelta !== 0 && !isInsideTextArea(ev.target)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ctx.onMoveList(moveDelta);
+    return;
+  }
+  if (
+    isPlainEnterKey(ev) &&
+    ctx.selected &&
+    isEnterActivatableTarget(ev.target)
+  ) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ctx.onActivateSelected();
+  }
 }
 
 export function handleWorkbenchDialogKeyDown(
@@ -169,22 +240,19 @@ export function handleWorkbenchDialogKeyDown(
     selected: WorkbenchItem | null;
     draft: string;
     hasActiveToast: boolean;
+    hasOpenFilterMenu?: boolean;
     onUndo: () => void;
-    onOpenItem: (item: WorkbenchItem) => void;
+    onActivateSelected: () => void;
     onPickOption: (option: ThreadOption) => void;
     onMoveList: (delta: number) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
   },
 ): void {
-  if (ev.nativeEvent.isComposing) return;
-  if (handleDialogShortcuts(ev, ctx)) return;
+  if (ev.nativeEvent.isComposing || handleDialogShortcuts(ev, ctx)) return;
   if (handleUnreadCycleKey(ev, ctx.onCycleUnread)) return;
   if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
-  const isArrow = ev.key === "ArrowDown" || ev.key === "ArrowUp";
-  if (isArrow && !isEditableElement(ev.target)) {
-    ev.preventDefault();
-    ctx.onMoveList(ev.key === "ArrowDown" ? 1 : -1);
-  }
+  if (ctx.hasOpenFilterMenu) return;
+  handleDialogListKey(ev, ctx);
 }
 
 export function resolveSelectedWorkbenchItem(options: {

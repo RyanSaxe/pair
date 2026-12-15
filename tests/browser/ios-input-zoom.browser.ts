@@ -845,6 +845,81 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   assert.equal(afterMenuEsc.sheetOpen, true);
   assert.equal(afterMenuEsc.activeLabel, "More actions");
 
+  // 2c. Filter dropdowns dismiss on empty filter-bar click and Escape without closing the modal
+  await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const btn = sr?.querySelector('[data-filter-menu="scope"]');
+    if (btn instanceof HTMLElement) btn.click();
+  });
+  await page.waitForTimeout(80);
+  const filterBarRect = await page.evaluate(() => {
+    const bar = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector(".cw-filters");
+    if (!(bar instanceof HTMLElement)) return null;
+    const r = bar.getBoundingClientRect();
+    return { right: r.right, top: r.top, height: r.height };
+  });
+  assert.ok(filterBarRect);
+  await page.mouse.click(
+    filterBarRect.right - 16,
+    filterBarRect.top + filterBarRect.height / 2,
+  );
+  await page.waitForTimeout(80);
+  const afterFilterBarClick = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return {
+      filterMenuOpen: Boolean(sr?.querySelector(".cw-fmenu")),
+      sheetOpen: Boolean(sr?.querySelector(".sheet.cw")),
+    };
+  });
+  assert.deepEqual(afterFilterBarClick, {
+    filterMenuOpen: false,
+    sheetOpen: true,
+  });
+
+  await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const btn = sr?.querySelector('[data-filter-menu="kind"]');
+    if (btn instanceof HTMLElement) btn.click();
+  });
+  await page.waitForTimeout(80);
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(80);
+  const afterFilterEsc = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return {
+      filterMenuOpen: Boolean(sr?.querySelector(".cw-fmenu")),
+      sheetOpen: Boolean(sr?.querySelector(".sheet.cw")),
+    };
+  });
+  assert.deepEqual(afterFilterEsc, { filterMenuOpen: false, sheetOpen: true });
+
+  // 2d. Ctrl+J / Ctrl+K navigate without closing modal or teleporting rows, and Enter opens selected item
+  await page.evaluate(() => {
+    const input = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector(".cw-q input");
+    if (input instanceof HTMLElement) input.focus();
+  });
+  const readSelectedRowTitle = (): Promise<string> =>
+    page.evaluate(
+      () =>
+        document
+          .getElementById("__pair_overlay_host__")
+          ?.shadowRoot?.querySelector('.cw-row[aria-selected="true"] .cw-row-t')
+          ?.textContent ?? "",
+    );
+  const beforeCtrlJ = await readSelectedRowTitle();
+  await page.keyboard.press("Control+j");
+  await page.waitForTimeout(80);
+  const afterCtrlJ = await readSelectedRowTitle();
+  await page.keyboard.press("Control+k");
+  await page.waitForTimeout(80);
+  const afterCtrlK = await readSelectedRowTitle();
+  assert.notEqual(afterCtrlJ, beforeCtrlJ);
+  assert.equal(afterCtrlK, beforeCtrlJ);
+
   // Close Workbench via Escape
   await page.keyboard.press("Escape");
   await page.waitForTimeout(100);

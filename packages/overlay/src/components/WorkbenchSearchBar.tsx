@@ -13,6 +13,7 @@ import type {
   NamespaceCompletionState,
   ParsedWorkbenchQuery,
 } from "../state/workbenchQuery.ts";
+import { listMoveDeltaForKey } from "./commandSheetHelpers.ts";
 
 export interface WorkbenchSearchBarProps {
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -98,9 +99,10 @@ function handleMenuKeyDown(
     return true;
   }
   if (matches.length === 0) return false;
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  const delta = listMoveDeltaForKey(event);
+  if (delta !== 0) {
     event.preventDefault();
-    const delta = event.key === "ArrowDown" ? 1 : -1;
+    event.stopPropagation();
     ctx.setActiveIdx((activeIdx + delta + matches.length) % matches.length);
     return true;
   }
@@ -126,9 +128,11 @@ function handleNavigationKey(
   event: KeyboardEvent<HTMLInputElement>,
   props: WorkbenchSearchBarProps,
 ): void {
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  const moveDelta = listMoveDeltaForKey(event);
+  if (moveDelta !== 0) {
     event.preventDefault();
-    props.onMoveList(event.key === "ArrowDown" ? 1 : -1);
+    event.stopPropagation();
+    props.onMoveList(moveDelta);
     return;
   }
   if (
@@ -136,11 +140,13 @@ function handleNavigationKey(
     (event.key === "ArrowRight" && isCaretAtInputEnd(event.currentTarget))
   ) {
     event.preventDefault();
+    event.stopPropagation();
     props.onEnterPane();
     return;
   }
   if (event.key === "Enter") {
     event.preventDefault();
+    event.stopPropagation();
     props.onActivateSelected();
   }
 }
