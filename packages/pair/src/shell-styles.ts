@@ -873,6 +873,10 @@ button.pair-pop-row:hover {
 :where(.pair-doc :is(.pk-card, .pair-card, [class*="p-"], [class*="rounded"], section, article) > :is(h2, h3, h4):first-child) {
   margin-top: 0;
 }
+:where(.pair-doc img, .pair-doc video) {
+  max-width: 100%;
+  height: auto;
+}
 
 /* Quiet inline Previous and Next page strip (Option C) */
 .pg-strip {

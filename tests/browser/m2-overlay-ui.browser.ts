@@ -60,6 +60,17 @@ export default function Showcase() {
         />
       </Section>
 
+      <Section title="Wide Raw Media">
+        <p id="demo-anchored-block">Anchored paragraph above a wide image.</p>
+        <img
+          id="demo-wide-image"
+          alt="Wide inline test diagram"
+          width={1200}
+          height={120}
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1200' height='120'%3E%3Crect width='1200' height='120' fill='%234b5563'/%3E%3C/svg%3E"
+        />
+      </Section>
+
       <dialog id="demo-native-dialog">
         <h3>Native modal</h3>
         <p>Annotatable content inside showModal().</p>
@@ -122,6 +133,10 @@ async function setupLiveHub(): Promise<{
   );
   const artifactId = created.artifact.id;
 
+  hub.store.createThread(artifactId, {
+    anchor: { type: "element", selector: "#demo-anchored-block" },
+    text: "Check anchor visibility when scrolled off-screen",
+  });
   hub.store.saveNotification({
     id: "notif-here-1",
     providerId: "artifact",
@@ -278,5 +293,42 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
   }));
   assert.equal(ok.hasDock, true);
   assert.equal(ok.overflow, false);
+
+  // Open the element-anchored thread, scroll the anchor off-screen, and verify
+  // the hidden-anchor banner only shows when the anchor is actually hidden.
+  await page.evaluate(() => {
+    const el = document.getElementById("demo-anchored-block");
+    el?.scrollIntoView({ block: "center" });
+  });
+  await page.waitForTimeout(150);
+  await page
+    .locator('#__pair_overlay_host__ button[aria-label^="Pin "]')
+    .first()
+    .click();
+  await page.waitForTimeout(150);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.waitForTimeout(150);
+  const scrolledText = await page.evaluate(
+    () =>
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
+  );
+  assert.match(scrolledText, /Check anchor visibility/);
+  assert.doesNotMatch(scrolledText, /Target currently hidden on page/);
+
+  await page.evaluate(() => {
+    const el = document.getElementById("demo-anchored-block");
+    if (el instanceof HTMLElement) el.style.display = "none";
+    window.dispatchEvent(new Event("resize"));
+  });
+  await page.waitForTimeout(150);
+  const hiddenText = await page.evaluate(
+    () =>
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
+  );
+  assert.match(hiddenText, /Target currently hidden on page/);
   assert.deepEqual(errors, []);
 });

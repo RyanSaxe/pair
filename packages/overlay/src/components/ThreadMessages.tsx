@@ -207,17 +207,24 @@ function MessageDeliveryFooter(props: {
   );
 }
 
+function isWakeDeliveryFailed(msg: ThreadMessage | undefined): boolean {
+  if (msg?.author !== "reviewer") return false;
+  const state = msg.delivery?.state;
+  return state === "wake_failed" || state === "wake_unavailable";
+}
+
 function resolveVisibleStatusText(
   messages: readonly ThreadMessage[],
   statusText?: string,
 ): string | undefined {
   if (!statusText) return undefined;
   const lastMsg = messages.at(-1);
-  const lastWakeFailed =
-    lastMsg?.author === "reviewer" &&
-    (lastMsg.delivery?.state === "wake_failed" ||
-      lastMsg.delivery?.state === "wake_unavailable");
-  if (lastWakeFailed && statusText === "Waiting for agent…") return undefined;
+  if (lastMsg?.author === "agent" && statusText === "Woke agent") {
+    return undefined;
+  }
+  if (isWakeDeliveryFailed(lastMsg) && statusText === "Waiting for agent…") {
+    return undefined;
+  }
   return statusText;
 }
 

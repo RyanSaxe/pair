@@ -718,6 +718,14 @@ export function resolveAnchorElement(anchor: Anchor): Element | null {
   return resolveRawAnchor(anchor)?.el ?? null;
 }
 
+export function isAnchorVisibleInDom(anchor: Anchor): boolean {
+  const raw = resolveRawAnchor(anchor);
+  if (!raw || raw.rawRect.width < 1 || raw.rawRect.height < 1) {
+    return false;
+  }
+  return !raw.el || isElementVisible(raw.el);
+}
+
 export function resolveAnchorRect(anchor: Anchor): DOMRect | null {
   return resolveAnchorGeometry(anchor)?.rect ?? null;
 }

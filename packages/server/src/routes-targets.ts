@@ -196,6 +196,49 @@ async function handleCreateThread(
   sendJson(ctx.res, 201, { thread });
 }
 
+function handleAgentThreadReplyEffects(
+  ctx: ServerRouteContext,
+  options: {
+    readonly targetId: string;
+    readonly thread: ReturnType<
+      ServerRouteContext["store"]["addThreadMessage"]
+    >;
+    readonly input: ReturnType<typeof AddThreadMessageInputSchema.parse>;
+  },
+): void {
+  const { targetId, thread, input } = options;
+  if (!thread || input.author !== "agent") return;
+  const hasReplyBody = Boolean(input.text || input.html || input.tsx);
+  if (hasReplyBody) {
+    updateTargetStatus(ctx, targetId, {
+      text: "Replied to thread",
+      state: "done",
+      runId: "main",
+      threadId: thread.id,
+    });
+    const meta = resolveThreadMeta(ctx.store, thread);
+    createTargetNotification(ctx, {
+      targetId,
+      title: "Agent replied",
+      summary: input.text ?? "Agent responded on thread",
+      category: "reply",
+      href: meta.href,
+      fallbackHref: meta.fallbackHref,
+      namespace: meta.namespace,
+      providerId: meta.providerId,
+    });
+    return;
+  }
+  if (input.ack) {
+    updateTargetStatus(ctx, targetId, {
+      text: "Replying to thread",
+      state: "running",
+      runId: "main",
+      threadId: thread.id,
+    });
+  }
+}
+
 async function handleAddThreadMessage(
   ctx: ServerRouteContext,
   rawTargetId: string,
@@ -223,20 +266,7 @@ async function handleAddThreadMessage(
     ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));
   }
   ctx.sse.broadcast("thread:updated", { targetId, thread });
-  const hasReplyBody = Boolean(input.text || input.html || input.tsx);
-  if (input.author === "agent" && hasReplyBody) {
-    const meta = resolveThreadMeta(ctx.store, thread);
-    createTargetNotification(ctx, {
-      targetId,
-      title: "Agent replied",
-      summary: input.text ?? "Agent responded on thread",
-      category: "reply",
-      href: meta.href,
-      fallbackHref: meta.fallbackHref,
-      namespace: meta.namespace,
-      providerId: meta.providerId,
-    });
-  }
+  handleAgentThreadReplyEffects(ctx, { targetId, thread, input });
   sendJson(ctx.res, 200, { thread });
 }
 

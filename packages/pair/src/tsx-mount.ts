@@ -235,6 +235,7 @@ export const EXPORT_DOC_CSS = `
 @layer base {
 *, *::before, *::after { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
+img, video { max-width: 100%; height: auto; }
 body {
   font: 400 15px/1.65 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   background: var(--page);

@@ -11,6 +11,7 @@ import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PopoverTarget } from "./actions.ts";
 import {
   clipRectToAncestors,
+  isAnchorVisibleInDom,
   resolveAnchorElement,
   resolveAnchorRect,
   resolveTextAnchor,
@@ -344,6 +345,19 @@ export function resolveTargetRect(
   }
   const live = resolveAnchorRect(anchor);
   return isNonEmptyRect(live) ? live : null;
+}
+
+export function isTargetAnchorHidden(
+  target: PopoverTarget,
+  currentRoute?: string,
+): boolean {
+  if (target.kind === "new") return false;
+  const anchor = anchorOfTarget(target);
+  if (anchor.kind === "page") return false;
+  if (currentRoute !== undefined && !anchorMatchesRoute(anchor, currentRoute)) {
+    return true;
+  }
+  return !isAnchorVisibleInDom(anchor);
 }
 
 export function resolveTargetLineRects(target: PopoverTarget): BoxRect[] {

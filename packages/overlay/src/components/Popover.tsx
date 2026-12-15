@@ -47,11 +47,11 @@ import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
   initialMobilePlaceAtTop,
+  isTargetAnchorHidden,
   minimizedChipStyle,
   popoverMeta,
   resolveLockedPopoverLayout,
   resolveTargetLineRects,
-  resolveTargetRect,
   type LockedDesktopLayout,
   type PopoverMeta,
 } from "../popoverLayout.ts";
@@ -653,11 +653,7 @@ export function Popover(props: PopoverProps): ReactElement {
   );
   if (nextLocked !== lockedLayout) setLockedLayout(nextLocked);
   const meta = popoverMeta(props.target);
-  const anchorRect = resolveTargetRect(props.target, props.currentRoute);
-  const anchorHidden =
-    props.target.kind !== "new" &&
-    meta.anchor.kind !== "page" &&
-    anchorRect === null;
+  const anchorHidden = isTargetAnchorHidden(props.target, props.currentRoute);
   const anchorText = formatAnchorLabel(meta.anchor, true);
   const trimmedDraft = props.draft.text.trim();
   const handleExpand = (): void => {

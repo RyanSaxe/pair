@@ -223,6 +223,43 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
   assert.deepEqual(cleared.runs, {});
 });
 
+async function assertAgentThreadReplyClearsStatus(
+  url: string,
+  targetId: string,
+  threadId: string,
+): Promise<void> {
+  const ackRes = await fetch(
+    `${url}/api/targets/${targetId}/threads/${threadId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ author: "agent", ack: true }),
+    },
+  );
+  assert.equal(ackRes.status, 200);
+  const ackState = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${url}/__pair/api/${targetId}/feedback`)).json(),
+  );
+  assert.equal(ackState.status?.state, "running");
+  assert.equal(ackState.status?.text, "Replying to thread");
+
+  const replyRes = await fetch(
+    `${url}/api/targets/${targetId}/threads/${threadId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ author: "agent", text: "Here is the update." }),
+    },
+  );
+  assert.equal(replyRes.status, 200);
+  const repliedState = OverlayFeedbackStatusSchema.parse(
+    await (await fetch(`${url}/__pair/api/${targetId}/feedback`)).json(),
+  );
+  assert.equal(repliedState.status?.state, "done");
+  assert.equal(repliedState.status?.text, "Replied to thread");
+  assert.equal(repliedState.runs?.main?.state, "done");
+}
+
 void test("overlay submission, new thread, and /wake-retry wake agent and only report Woke agent when wake succeeds", async (t) => {
   const env = await startTestServer(t, { PAIR_WAKE: "off" });
   const futureExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
@@ -265,6 +302,14 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
     body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Need info" }),
   });
   assert.equal(threadRes.status, 201);
+  const createdThread = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await threadRes.json());
+  await assertAgentThreadReplyClearsStatus(
+    env.url,
+    "live-owned",
+    createdThread.thread.id,
+  );
 
   const retryRes = await fetch(`${env.url}/__pair/api/live-owned/wake-retry`, {
     method: "POST",
