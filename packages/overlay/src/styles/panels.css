@@ -18,12 +18,12 @@
   border-radius: 16px;
   background: var(--raise);
   box-shadow:
-    0 0 0 1px var(--pop-ring),
+    0 0 0 1px color-mix(in srgb, var(--pop-cue) 46%, var(--pop-ring)),
     var(--shadow-pop);
-  transition: width 0.16s var(--ease);
-  animation:
-    pop-rise 170ms var(--ease),
-    pop-cue-arrive 1400ms ease-out;
+  transition:
+    width 0.16s var(--ease),
+    box-shadow 0.16s var(--ease);
+  animation: pop-rise 170ms var(--ease);
 }
 
 .popover[data-mode="note"] {
@@ -39,22 +39,6 @@
     opacity: 0;
     scale: 0.97;
     translate: 0 6px;
-  }
-}
-
-@keyframes pop-cue-arrive {
-  0%,
-  20% {
-    box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--pop-cue) 72%, transparent),
-      0 0 18px 4px color-mix(in srgb, var(--pop-cue) 28%, transparent),
-      var(--shadow-pop);
-  }
-  100% {
-    box-shadow:
-      0 0 0 1px var(--pop-ring),
-      0 0 18px 4px transparent,
-      var(--shadow-pop);
   }
 }
 

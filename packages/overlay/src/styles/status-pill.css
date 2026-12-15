@@ -708,25 +708,10 @@
     var(--pair-scroll-y, 0px),
     0
   );
-  animation:
-    pop-in 0.14s var(--ease),
-    seltool-cue-arrive 1400ms ease-out;
-}
-
-@keyframes seltool-cue-arrive {
-  0%,
-  20% {
-    box-shadow:
-      0 0 0 1.5px color-mix(in srgb, var(--accent) 72%, transparent),
-      0 0 16px 3px color-mix(in srgb, var(--accent) 28%, transparent),
-      var(--shadow-ink);
-  }
-  100% {
-    box-shadow:
-      0 0 0 1.5px transparent,
-      0 0 16px 3px transparent,
-      var(--shadow-ink);
-  }
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: pop-in 0.14s var(--ease);
 }
 
 @keyframes pop-in {
