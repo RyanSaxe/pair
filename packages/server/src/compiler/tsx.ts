@@ -4,7 +4,7 @@
  * bundled /__pair/vendor/* packages external via the local import map, bundles
  * local workspace node_modules packages offline, optionally rewrites remaining
  * bare imports to esm.sh (or fails clearly when CDN is disabled), caches
- * compiled modules in a 32-entry LRU, and emits the artifact HTML shell.
+ * compiled modules in a 128-entry LRU, and emits the artifact HTML shell.
  */
 import { createHash } from "node:crypto";
 import { stat } from "node:fs/promises";
@@ -39,7 +39,7 @@ import {
 
 export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS };
 
-const TSX_CACHE_MAX = 32;
+const TSX_CACHE_MAX = 128;
 const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
 const BUNDLED_SUMMARY =
   "react, lucide-react, echarts, @observablehq/plot, pele, temml, @/ui, @/ui/radix, @pair-mcp/sdk, @/components/<name>";

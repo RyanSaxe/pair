@@ -20,6 +20,7 @@ import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
+import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
 import {
@@ -30,6 +31,7 @@ import {
 } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import { ResizeHandles } from "./ResizeHandles.tsx";
 import { SendQueueSections } from "./SendPopoverSections.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
@@ -312,11 +314,9 @@ function OptionalMessageField(props: {
   const [expanded, setExpanded] = useState(() => props.summary.length > 0);
   const summaryRef = useRef<HTMLTextAreaElement | null>(null);
   const showField = expanded || props.summary.length > 0;
-  useTextareaAutosize(
-    summaryRef,
-    props.summary,
-    showField && !isCoarsePointer(),
-  );
+  useTextareaAutosize(summaryRef, props.summary, {
+    autoFocus: showField && !isCoarsePointer(),
+  });
 
   if (!showField) {
     return (
@@ -584,6 +584,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useSendKeyboardInset(dialogRef);
+  const resize = useResizableSurface("send");
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
@@ -638,10 +639,14 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       open
       className="send-popover"
       aria-label="Send feedback"
-      style={sendPopoverStyle({
-        dockPlace: props.dockPlace,
-        dockFolded: props.dockFolded,
-      })}
+      style={{
+        ...sendPopoverStyle({
+          dockPlace: props.dockPlace,
+          dockFolded: props.dockFolded,
+          size: resize.size,
+        }),
+        translate: resize.translate,
+      }}
       tabIndex={-1}
       onKeyDown={(event) => {
         if (
@@ -717,6 +722,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         onUploadFiles={props.onUploadFiles}
         onSubmit={submit}
       />
+      <ResizeHandles control={resize.handles} />
     </dialog>
   );
 }

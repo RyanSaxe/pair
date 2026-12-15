@@ -39,6 +39,10 @@ import {
 import { formatAnchorLabel } from "../anchors.ts";
 import { syncActiveElementTarget } from "../highlights.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
+import {
+  useResizableSurface,
+  type ResizableSurface,
+} from "../hooks/useResizableSurface.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
@@ -55,6 +59,7 @@ import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCompactViewport } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
+import { ResizeHandles } from "./ResizeHandles.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
 export type { PopoverTarget };
@@ -419,6 +424,7 @@ function PopoverComposerSlot(props: {
   p: PopoverProps;
   meta: PopoverMeta;
   thread: Thread | null;
+  fill: boolean;
 }): ReactElement {
   const { p, meta, thread } = props;
   return (
@@ -430,6 +436,7 @@ function PopoverComposerSlot(props: {
       attachments={p.draft.attachments}
       apiBase={p.apiBase}
       focusOnOpen={p.autoFocusComposer !== false}
+      fill={props.fill}
       includeInReview={thread?.includeInReview}
       onModeChange={
         p.target.kind === "new" && !p.readOnlyNotes
@@ -499,9 +506,10 @@ function ExpandedPopover(props: {
   anchorHidden: boolean;
   wide: boolean;
   style: CSSProperties;
+  resize: ResizableSurface;
   prevExternalFocus: HTMLElement | null;
 }): ReactElement {
-  const { p, meta, wide, style, prevExternalFocus } = props;
+  const { p, meta, wide, style, resize, prevExternalFocus } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
@@ -534,8 +542,9 @@ function ExpandedPopover(props: {
       data-has-thread={thread ? "true" : undefined}
       data-wide={wide ? "true" : undefined}
       data-anchored={style.position === "absolute" ? "doc" : undefined}
+      data-resizing={resize.resizing ? "true" : undefined}
       aria-label={meta.mode === "ask" ? "Ask popover" : "Note popover"}
-      style={style}
+      style={{ ...style, translate: resize.translate }}
     >
       <PopoverWhisperHeader
         target={p.target}
@@ -554,7 +563,15 @@ function ExpandedPopover(props: {
         submitting={p.submitting}
         onRetry={p.onSubmit}
       />
-      {canCompose && <PopoverComposerSlot p={p} meta={meta} thread={thread} />}
+      {canCompose && (
+        <PopoverComposerSlot
+          p={p}
+          meta={meta}
+          thread={thread}
+          fill={!thread && resize.size?.height !== undefined}
+        />
+      )}
+      <ResizeHandles control={resize.handles} />
     </dialog>
   );
 }
@@ -615,6 +632,9 @@ export function Popover(props: PopoverProps): ReactElement {
   const wide = threadNeedsWideWidth(
     props.target.kind === "thread" ? props.target.thread : null,
   );
+  const resize = useResizableSurface(
+    props.target.kind === "thread" ? "thread" : "popover",
+  );
   const layoutInput = {
     target: props.target,
     idKey,
@@ -625,6 +645,7 @@ export function Popover(props: PopoverProps): ReactElement {
     dockFolded: props.dockFolded,
     hasStatusPill: props.hasStatusPill,
     currentRoute: props.currentRoute,
+    size: resize.size,
   };
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
@@ -676,6 +697,7 @@ export function Popover(props: PopoverProps): ReactElement {
           anchorHidden={anchorHidden}
           wide={wide}
           style={expandedStyle}
+          resize={resize}
           prevExternalFocus={prevExternalFocus}
         />
       )}

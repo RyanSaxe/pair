@@ -600,6 +600,20 @@ button.pair-pop-row:hover {
   position: relative;
   background: var(--card);
 }
+#pairApp.loading-view::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  z-index: 1000;
+  transform-origin: left;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #pairApp.loading-view::before { animation: pair-view-progress 3s ease-out forwards }
+  @keyframes pair-view-progress { from { transform: scaleX(.1) } to { transform: scaleX(.95) } }
+}
 .pair-scroll {
   position: absolute;
   inset: 0;

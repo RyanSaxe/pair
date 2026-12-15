@@ -1,15 +1,16 @@
 /**
  * Keeps the composer textarea focused on open (including on mobile WebKit)
  * and auto-sized to its content (36px single line up to 132px max) whenever
- * its value changes.
+ * its value changes, unless the composer fills a resized popover.
  */
 import { useEffect, type RefObject } from "react";
 
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
   value: string,
-  autoFocus: boolean,
+  options: { autoFocus: boolean; fill?: boolean },
 ): void {
+  const { autoFocus, fill } = options;
   useEffect(() => {
     const el = ref.current;
     if (!el || !autoFocus) return undefined;
@@ -39,7 +40,8 @@ export function useTextareaAutosize(
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
+    if (fill) return;
     const lines = value.split("\n").length;
     el.style.height = `${Math.min(132, Math.max(36, el.scrollHeight, lines * 20 + 16))}px`;
-  }, [ref, value]);
+  }, [ref, value, fill]);
 }

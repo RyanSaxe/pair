@@ -36,6 +36,7 @@ export interface ComposerProps {
   attachments: Attachment[];
   apiBase: string;
   focusOnOpen?: boolean;
+  fill?: boolean;
   includeInReview?: boolean;
   onModeChange?: (mode: "note" | "ask") => void;
   onChange: (value: string) => void;
@@ -178,7 +179,10 @@ export function Composer(props: ComposerProps): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [draggingOver, setDraggingOver] = useState(false);
-  useTextareaAutosize(textareaRef, props.value, props.focusOnOpen !== false);
+  useTextareaAutosize(textareaRef, props.value, {
+    autoFocus: props.focusOnOpen !== false,
+    fill: props.fill,
+  });
   const canSubmit =
     props.value.trim().length > 0 || props.attachments.length > 0;
 
@@ -268,6 +272,7 @@ export function Composer(props: ComposerProps): ReactElement {
     <div
       className="composer-wrap"
       data-mode={props.mode}
+      data-fill={props.fill ? "true" : undefined}
       onDragOver={(event) => {
         if (!props.onUploadImage) return;
         event.preventDefault();

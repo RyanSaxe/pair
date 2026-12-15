@@ -203,7 +203,8 @@ async function setupBrowserHub(t: TestContext): Promise<{
         title: "Page One",
         kind: "html",
         status: "published",
-        content: '<div id="spa-box-1" class="p-6">One</div>',
+        content:
+          '<div id="spa-box-1" style="height:3000px" class="p-6">One</div>',
       },
       {
         id: "p2",
@@ -211,6 +212,19 @@ async function setupBrowserHub(t: TestContext): Promise<{
         kind: "html",
         status: "published",
         content: '<div id="spa-box-2" class="p-10 bg-card">Two</div>',
+      },
+      {
+        id: "p3",
+        title: "Architecture",
+        kind: "tsx",
+        status: "published",
+        content: `import {Diagram} from "@/ui";
+        export default function Architecture(){
+          return <div style={{height:3000}}>
+            <Diagram source="flowchart LR; Browser --> Hub"/>
+            <Diagram chart="flowchart LR; Invalid --> Prop"/>
+          </div>
+        }`,
       },
     ],
   });
@@ -467,4 +481,85 @@ void test("Playwright WebKit (375px touch): TSX Radix + Tailwind Input >= 16px w
   assert.ok(metrics.tableSearchFontPx >= 16);
   assert.equal(metrics.cardPadding, "32px");
   assert.deepEqual(errors, []);
+});
+
+void test("WebKit phone keeps the previous page during rapid switches and restores both scroll positions", async (t) => {
+  const { url } = await setupBrowserHub(t);
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  page.setDefaultTimeout(5000);
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto(url + "/s/spa-tw/p/p1");
+  const pane = page.locator(".pair-scroll");
+  const goTo = (id: string) =>
+    page.locator(`.pair-nav-item[data-page-id="${id}"]`).tap();
+  const slow = Promise.withResolvers<void>();
+  const imports = Promise.withResolvers<void>();
+  await page.route("**/view?*page=p2*", async (route) => {
+    await slow.promise;
+    await route.continue();
+  });
+  await page.route("**/p/p3/module.js*", async (route) => {
+    await imports.promise;
+    await route.continue();
+  });
+  await pane.evaluate((el) => {
+    el.scrollTop = 620;
+  });
+  await page.locator('[data-act="action:pair-sidebar"]').tap();
+  const fetching = page.waitForRequest("**/view?*page=p2*");
+  await goTo("p2");
+  await fetching;
+  const importing = page.waitForRequest("**/p/p3/module.js*");
+  await goTo("p3");
+  await importing;
+  slow.resolve();
+  assert.ok(await page.locator("#spa-box-1").isVisible());
+  imports.resolve();
+  await page.locator("figure svg").first().waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 0);
+  await pane.evaluate((el) => {
+    el.scrollTop = 940;
+  });
+  await page.locator('[data-act="action:pair-sidebar"]').tap();
+  await goTo("p1");
+  await page.locator("#spa-box-1").waitFor();
+  await pane.evaluate((el) => {
+    el.scrollTop = 1280;
+  });
+  await page.goBack();
+  await page.locator("figure svg").first().waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 940);
+  await page.goBack();
+  await page.locator("#spa-box-1").waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 620);
+  await page.goForward();
+  await page.locator("figure svg").first().waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 940);
+  await page.goForward();
+  await page.locator("#spa-box-1").waitFor();
+  assert.equal(await pane.evaluate((el) => el.scrollTop), 1280);
+  assert.deepEqual(errors, []);
+});
+
+void test("Diagram renders Mermaid as SVG and explains a missing source on an untyped TSX page", async (t) => {
+  const { url } = await setupBrowserHub(t);
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(url + "/s/spa-tw/p/p3");
+  const figures = page.locator('figure[data-diagram="mermaid"]');
+  await figures.first().locator("svg").first().waitFor();
+  assert.match(await figures.first().innerText(), /Browser/);
+  await figures.last().locator("pre").waitFor();
+  assert.match(
+    await figures.last().innerText(),
+    /Diagram requires a non-empty source string/,
+  );
 });

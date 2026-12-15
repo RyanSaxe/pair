@@ -462,10 +462,6 @@
   color: var(--fg-3);
 }
 
-.cw-doc {
-  max-width: 60ch;
-}
-
 .cw-meta {
   margin: 0;
   min-width: 0;

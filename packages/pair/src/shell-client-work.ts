@@ -300,7 +300,7 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
       }
       const parsed =
         parseSameSessionRoute(window.location.pathname) || { view: "work" };
-      await navigateInPlace(window.location.pathname, parsed, false, true);
+      await navigateInPlace(window.location.pathname, parsed, "refresh");
       animateProposalSwap(propId, prevHeight);
     } catch {
       revertToggle();
@@ -389,6 +389,10 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     let refreshTimer = null;
 
     async function refreshFromSse() {
+      if (pendingNavigation) {
+        scheduleRefresh();
+        return;
+      }
       const seq = activeNavSeq;
       const parsed =
         parseSameSessionRoute(window.location.pathname) || { view: "agreed" };
@@ -424,7 +428,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
           if (!fallbackRes.ok || seq !== activeNavSeq) return;
           const fallbackData = await fallbackRes.json();
           if (seq !== activeNavSeq) return;
-          applyViewFragment(
+          await applyViewFragment(
             fallbackData,
             { view: "agreed" },
             {
@@ -491,7 +495,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
         return;
       }
 
-      applyViewFragment(data, parsed, {
+      await applyViewFragment(data, parsed, {
         navSeq: seq,
         href: window.location.pathname + window.location.hash,
         pushState: false,

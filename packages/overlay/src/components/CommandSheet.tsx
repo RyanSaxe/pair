@@ -15,6 +15,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
 import {
   useWorkbenchDrafts,
@@ -68,6 +69,7 @@ import {
   WorkbenchFilterBar,
   type OpenFilterMenu,
 } from "./WorkbenchFilterBar.tsx";
+import { ResizeHandles } from "./ResizeHandles.tsx";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
 import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
@@ -251,6 +253,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const paneRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const resize = useResizableSurface("sheet");
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer() && !props.initialThreadId,
     restoreSelector: '[data-act="bell"]',
@@ -670,6 +673,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         aria-modal="true"
         aria-label="Inbox and search"
         tabIndex={-1}
+        style={resize.size}
         onKeyDown={(ev) =>
           handleWorkbenchDialogKeyDown(ev, {
             selected,
@@ -870,6 +874,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onMarkNotificationRead={props.onMarkNotificationRead}
           onTogglePin={data.togglePinByDocId}
         />
+        <ResizeHandles control={resize.handles} />
       </dialog>
     </div>
   );

@@ -3,7 +3,7 @@
  * Resolves Tailwind's built-in theme and utilities stylesheets locally from
  * disk (cached in memory), maps pair semantic theme tokens via `@theme inline`,
  * supports both `[data-theme="dark"]` and system dark mode via `@custom-variant
- * dark`, and caches minified CSS in a 64-entry LRU keyed by candidate digest.
+ * dark`, and caches minified CSS in LRUs keyed by source and candidate digests.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -12,7 +12,8 @@ import path from "node:path";
 import { compile } from "tailwindcss";
 import { LruCache } from "./lru.ts";
 
-const TAILWIND_CACHE_MAX = 64;
+const TAILWIND_CACHE_MAX = 128;
+const sourceCssCache = new LruCache<string, string>(TAILWIND_CACHE_MAX);
 const MAX_CANDIDATE_LEN = 120;
 
 const requireFromHere = createRequire(import.meta.url);
@@ -165,7 +166,15 @@ function hasEmittedCssRules(css: string): boolean {
 }
 
 export async function compileTailwindCss(source: string): Promise<string> {
-  if (source.trim().length === 0) return "";
+  const digest = createHash("sha256").update(source).digest("hex");
+  const hit = sourceCssCache.get(digest);
+  if (hit !== undefined) return hit;
+  const css = await compileSourceCss(source);
+  sourceCssCache.set(digest, css);
+  return css;
+}
+
+async function compileSourceCss(source: string): Promise<string> {
   const candidates = extractTailwindCandidates(source);
   if (candidates.length === 0) return "";
 

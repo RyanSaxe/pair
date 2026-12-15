@@ -56,6 +56,11 @@ export function buildShellClientScript(
   let swallowNextOutsideClick = false;
   let swallowResetTimer = null;
   let activeNavSeq = 0;
+  let pendingNavigation = null;
+  // Repeated visits to one page have independent reading positions.
+  let displayedEntry = window.history.state?.pairEntry ?? 0;
+  const scrollPositions = new Map();
+  window.history.scrollRestoration = "manual";
   let roundProgress = BOOT.roundProgress || null;
   let roundProgressPushed = false;
   let currentTsxModuleUrl = BOOT.tsxModuleUrl || null;
@@ -372,15 +377,11 @@ export function buildShellClientScript(
     window.__PAIR_TSX_ROOT__ = null;
   }
 
-  async function mountTsxModule(opts) {
-    const { rootEl, moduleUrl, navSeq, pageData } = opts;
+  function mountTsxModule(opts) {
+    const { rootEl, modules, navSeq, pageData } = opts;
     try {
-      const [reactMod, domMod, pageMod] = await Promise.all([
-        import("react"),
-        import("react-dom/client"),
-        import(moduleUrl),
-      ]);
-      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
+      if (modules.error) throw modules.error;
+      const [reactMod, domMod, pageMod] = modules;
       const View = pageMod.default || pageMod.Artifact || pageMod.App;
       if (typeof View !== "function") {
         throw new Error("TSX page must export a default React component.");
@@ -390,6 +391,9 @@ export function buildShellClientScript(
         constructor(props) {
           super(props);
           this.state = { error: null };
+        }
+        componentDidMount() {
+          if (navSeq === activeNavSeq) opts.restoreScroll();
         }
         static getDerivedStateFromError(error) {
           return { error };
@@ -566,7 +570,14 @@ export function buildShellClientScript(
     el.textContent = css;
   }
 
-  function applyViewFragment(data, parsed, opts) {
+  async function applyViewFragment(data, parsed, opts) {
+    let modules;
+    if (data.tsxModuleUrl && !data.tsxCompileError) {
+      modules = await Promise.all([
+        import("react"), import("react-dom/client"), import(data.tsxModuleUrl),
+      ]).catch(error => ({ error }));
+    }
+    if (opts.navSeq !== activeNavSeq) return false;
     const docEl = document.querySelector(".pair-doc");
     if (!docEl) return false;
 
@@ -574,6 +585,15 @@ export function buildShellClientScript(
     const pageId = data.pageId || parsed.page || "";
     const pageData =
       data.data !== undefined && data.data !== null ? data.data : {};
+
+    const previousTop = scrollPaneEl?.scrollTop ?? 0;
+    scrollPositions.set(displayedEntry, previousTop);
+    if (opts.popstate) displayedEntry = window.history.state?.pairEntry ?? 0;
+    function restoreScroll() {
+      if (!scrollPaneEl || opts.href.includes("#")) return;
+      if (opts.preserveScroll) scrollPaneEl.scrollTop = previousTop;
+      else scrollPaneEl.scrollTop = opts.popstate ? scrollPositions.get(displayedEntry) ?? 0 : 0;
+    }
 
     unmountTsxRoot();
     syncReadonlyState(isSnapshot);
@@ -593,7 +613,7 @@ export function buildShellClientScript(
     else docEl.removeAttribute("data-pair-page-id");
 
     docEl.innerHTML = data.html;
-    if (data.tsxModuleUrl && !data.tsxCompileError) {
+    if (modules) {
       let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
       if (!tsxRoot) {
         tsxRoot = document.createElement("div");
@@ -602,9 +622,10 @@ export function buildShellClientScript(
         docEl.replaceChildren(tsxRoot);
       }
       if (pageId) tsxRoot.setAttribute("data-pair-page-id", pageId);
-      void mountTsxModule({
+      mountTsxModule({
         rootEl: tsxRoot,
-        moduleUrl: data.tsxModuleUrl,
+        modules,
+        restoreScroll,
         navSeq: opts.navSeq,
         pageData,
       });
@@ -636,19 +657,17 @@ export function buildShellClientScript(
       (window.location.pathname !== data.route ||
         window.location.hash !== destHash)
     ) {
-      window.history.pushState({ route: data.route }, "", targetUrl);
+      displayedEntry = (window.history.state?.pairEntry ?? 0) + 1;
+      window.history.pushState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
     } else if (
       opts.replaceState &&
       (window.location.pathname !== data.route ||
         window.location.hash !== destHash)
     ) {
-      window.history.replaceState({ route: data.route }, "", targetUrl);
+      window.history.replaceState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
     }
 
-    if (!opts.preserveScroll && !destHash) {
-      const scrollEl = document.querySelector(".pair-scroll");
-      if (scrollEl) scrollEl.scrollTop = 0;
-    }
+    if (!modules) restoreScroll();
 
     if (!opts.fromSse && isMobileViewport() && !isRailCollapsed()) {
       setRailCollapsed(true, false);
@@ -674,8 +693,16 @@ export function buildShellClientScript(
     return true;
   }
 
-  async function navigateInPlace(href, parsed, pushState, preserveScroll) {
+  async function navigateInPlace(href, parsed, mode = "push") {
+    const pushState = mode === "push";
     const navSeq = ++activeNavSeq;
+    pendingNavigation?.abort();
+    const controller = new AbortController();
+    pendingNavigation = controller;
+    app.classList.remove("loading-view");
+    const timer = setTimeout(() => {
+      if (navSeq === activeNavSeq) app.classList.add("loading-view");
+    }, 120);
     const params = new URLSearchParams();
     params.set("view", parsed.view);
     if (parsed.page) params.set("page", parsed.page);
@@ -686,37 +713,34 @@ export function buildShellClientScript(
       "/view?" +
       params.toString();
 
-    let data;
     try {
       const res = await fetch(apiUrl, {
         headers: { Accept: "application/json" },
         cache: "no-store",
+        signal: controller.signal,
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
-      data = await res.json();
+      const data = await res.json();
+      if (controller.signal.aborted) return false;
+      const applied = await applyViewFragment(data, parsed, {
+        navSeq, href, pushState,
+        preserveScroll: mode === "refresh",
+        popstate: mode === "popstate",
+      });
+      if (applied) return true;
     } catch {
-      if (navSeq !== activeNavSeq) return false;
-      if (pushState) window.location.assign(href);
-      else window.location.reload();
-      return false;
+      // Fall back to document navigation only for the current request.
+    } finally {
+      clearTimeout(timer);
+      if (pendingNavigation === controller) {
+        pendingNavigation = null;
+        app.classList.remove("loading-view");
+      }
     }
-
-    if (navSeq !== activeNavSeq) return false;
-    if (
-      !applyViewFragment(data, parsed, {
-        navSeq,
-        href,
-        pushState: Boolean(pushState),
-        replaceState: false,
-        preserveScroll: Boolean(preserveScroll),
-        fromSse: false,
-      })
-    ) {
-      if (pushState) window.location.assign(href);
-      else window.location.reload();
-      return false;
-    }
-    return true;
+    if (controller.signal.aborted) return false;
+    if (pushState) window.location.assign(href);
+    else window.location.reload();
+    return false;
   }
 
   window.addEventListener("popstate", () => {
@@ -725,7 +749,7 @@ export function buildShellClientScript(
       void navigateInPlace(
         window.location.pathname + window.location.hash,
         parsed,
-        false,
+        "popstate",
       );
       return;
     }
@@ -817,7 +841,7 @@ export function buildShellClientScript(
         if (parsed) {
           evt.preventDefault();
           closeAllPops();
-          void navigateInPlace(dest.pathname + dest.hash, parsed, true);
+          void navigateInPlace(dest.pathname + dest.hash, parsed);
           return;
         }
       }
@@ -857,7 +881,7 @@ export function buildShellClientScript(
   window.addEventListener("pair-overlay:feedback-sent", () => {
     const workPath = "/s/" + encodeURIComponent(BOOT.sessionId) + "/work";
     if (window.location.pathname !== workPath) {
-      void navigateInPlace(workPath, { view: "work" }, true);
+      void navigateInPlace(workPath, { view: "work" });
     }
   });
 
@@ -915,7 +939,7 @@ export function buildShellClientScript(
     if (!parsed) return;
     evt.preventDefault();
     closeAllPops();
-    void navigateInPlace(dest.pathname, parsed, true);
+    void navigateInPlace(dest.pathname, parsed);
   }
 
   document.addEventListener("keydown", (evt) => {

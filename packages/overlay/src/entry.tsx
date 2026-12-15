@@ -33,6 +33,7 @@ import sheetResponsiveCss from "./styles/sheet-responsive.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
+import surfaceResizeCss from "./styles/surface-resize.css";
 import tokensCss from "./styles/tokens.css";
 import { createHttpTransport } from "./transport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
@@ -455,6 +456,7 @@ function mountOverlay(): void {
     sheetFiltersCss,
     sendSheetCss,
     settingsCss,
+    surfaceResizeCss,
     inboxCss,
     stageCss,
   ];

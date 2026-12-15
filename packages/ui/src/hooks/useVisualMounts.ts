@@ -25,6 +25,10 @@ export function usePeleDiagram(
     let cancelled = false;
     let destroy: (() => void) | null = null;
     el.replaceChildren();
+    if (typeof source !== "string" || !source.trim()) {
+      renderMountError(el, "Diagram requires a non-empty source string.");
+      return undefined;
+    }
     void import("pele")
       .then(({ mount }) => {
         if (cancelled) return;

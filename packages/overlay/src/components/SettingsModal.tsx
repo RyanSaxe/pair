@@ -27,6 +27,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import {
   getDesktopNotifPermission,
@@ -37,6 +38,7 @@ import {
   writeNotifSoundEnabled,
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
+import { ResizeHandles } from "./ResizeHandles.tsx";
 
 const SCRIM_DISMISS_GUARD_MS = 250;
 const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
@@ -542,6 +544,7 @@ function useThemeConfigSync(options: {
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [activeTab, setActiveTab] = useState<string>("appearance");
+  const resize = useResizableSurface("settings");
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
     restoreSelector: '[data-act="settings"], [data-act="more"]',
@@ -576,6 +579,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
         className="settings-modal"
         aria-label="Settings"
         tabIndex={-1}
+        style={resize.size}
       >
         <div className="settings-hd">
           <span className="settings-title">Settings</span>
@@ -658,6 +662,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
             )}
           </div>
         </div>
+        <ResizeHandles control={resize.handles} />
       </dialog>
     </div>
   );
