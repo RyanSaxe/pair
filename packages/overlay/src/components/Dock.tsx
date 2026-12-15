@@ -16,8 +16,8 @@ import {
   Home,
   Layers,
   Menu,
-  MessageSquarePlus,
   MoreHorizontal,
+  MousePointerClick,
   PanelLeft,
   Plus,
   Settings,
@@ -366,15 +366,15 @@ function buildDockIconItems(props: DockProps): DockOverflowItem[] {
       id: "comment",
       slot: "core",
       priority: DOCK_ICON_PRIORITIES.comment,
-      label: "Comment",
-      tip: "Comment · C",
-      ariaLabel: "Comment mode",
+      label: "Pick element",
+      tip: "Pick element · C (or ⌥+Click)",
+      ariaLabel: "Pick element to comment",
       dataAct: "comment",
       className: props.commentMode ? "pill comment-btn on" : "pill comment-btn",
       active: props.commentMode,
       ariaPressed: props.commentMode,
       shortcut: "C",
-      icon: <MessageSquarePlus size={16} />,
+      icon: <MousePointerClick size={16} />,
       onClick: props.onToggleComment,
     },
     {
@@ -450,6 +450,7 @@ function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
       data-tip={item.tip}
       aria-label={item.ariaLabel}
       aria-pressed={item.ariaPressed}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={item.onClick}
     >
       <span className="ic">
@@ -500,6 +501,7 @@ function DockSendButton(props: {
       data-tip={readonly ? "Read-only snapshot" : "Send · ⌘↵"}
       aria-label="Send feedback"
       disabled={readonly}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={props.onOpenSend}
     >
       <span className="ic">
@@ -557,6 +559,7 @@ function DockDefaultButtons(
               data-tip="More actions"
               aria-label="More dock actions"
               aria-haspopup="menu"
+              onMouseDown={(event) => event.preventDefault()}
               aria-expanded={props.overflowOpen}
               onClick={props.onToggleOverflow}
             >

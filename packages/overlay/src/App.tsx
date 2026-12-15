@@ -6,7 +6,7 @@
  * intents & raw binary uploads), numbered draggable pins, hidden-tab anchor
  * auto-reveal, U/Shift+U unread cycling, and delegated surface rendering.
  */
-import type { CSSProperties, ReactElement } from "react";
+import type { ReactElement } from "react";
 import {
   Suspense,
   useCallback,
@@ -21,7 +21,10 @@ import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
-import { renderOverlaySurface } from "./components/OverlaySurfaces.tsx";
+import {
+  OverlayInteractionBoxes,
+  renderOverlaySurface,
+} from "./components/OverlaySurfaces.tsx";
 import { PinsLayer } from "./components/PinsLayer.tsx";
 import {
   isMobileOrCoarseViewport,
@@ -29,8 +32,7 @@ import {
 } from "./components/SelectionBar.tsx";
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
-import { ELEMENT_HIGHLIGHT_OUTSET } from "./hooks/commentTargeting.ts";
-import { useCommentMode, type BoxRect } from "./hooks/useCommentMode.ts";
+import { useCommentMode } from "./hooks/useCommentMode.ts";
 import {
   dockEdgeMargin,
   dockSide,
@@ -90,6 +92,7 @@ import {
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
+import { ensureWindowGuard } from "./windowGuard.ts";
 
 const STAGE_LOAD_ERROR =
   "Could not load drawing tool — reload the page to retry";
@@ -101,15 +104,6 @@ export interface OverlayAppProps {
   transport: OverlayTransport;
   hostElement: HTMLElement;
   dockActionRegistry?: DockActionRegistry;
-}
-
-function boxStyle(r: BoxRect, outset = 0): CSSProperties {
-  return {
-    left: `${r.left - outset}px`,
-    top: `${r.top - outset}px`,
-    width: `${r.width + outset * 2}px`,
-    height: `${r.height + outset * 2}px`,
-  };
 }
 
 function isStageTextInputFocused(hostElement: HTMLElement): boolean {
@@ -135,13 +129,20 @@ const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
 
 function resolveLiveStatusText(
   pillText: string | undefined,
-  commentEnabled: boolean,
+  pickMode: boolean,
   captureMode: boolean,
 ): string {
   if (pillText) return pillText;
   if (captureMode) return "Screenshot capture mode active";
-  return commentEnabled ? "Comment mode active" : "";
+  return pickMode ? "Pick element to comment" : "";
 }
+
+const PICK_STATUS_PILL: OverlaySyncState["statusPill"] = {
+  tone: "accent",
+  text: "Tap anything to comment",
+  actionLabel: "Cancel",
+  action: { kind: "cancel_pick" },
+};
 
 const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
   tone: "accent",
@@ -149,27 +150,6 @@ const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
   actionLabel: "Cancel",
   action: { kind: "cancel_capture" },
 };
-
-function readStoredCommentEnabled(artifactId: string): boolean {
-  try {
-    return (
-      window.sessionStorage.getItem(`pair-mcp:comment:${artifactId}`) !== "off"
-    );
-  } catch {
-    return true;
-  }
-}
-
-function writeStoredCommentEnabled(artifactId: string, enabled: boolean): void {
-  try {
-    window.sessionStorage.setItem(
-      `pair-mcp:comment:${artifactId}`,
-      enabled ? "on" : "off",
-    );
-  } catch {
-    // Ignore restricted storage frames
-  }
-}
 
 const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
@@ -181,7 +161,7 @@ const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
 function deriveInteractionFlags(input: {
   surface: OverlaySurface;
   flags: ReturnType<typeof selectSurfaceFlags>;
-  commentEnabled: boolean;
+  pickMode: boolean;
   captureMode: boolean;
 }): {
   activeMinimized: PopoverSurface | undefined;
@@ -191,27 +171,36 @@ function deriveInteractionFlags(input: {
   allowSelectionBar: boolean;
   hasOpenSurface: boolean;
 } {
-  const { surface, flags, commentEnabled, captureMode } = input;
+  const { surface, flags, pickMode, captureMode } = input;
   const activeMinimized =
     surface.kind === "popover" && surface.minimized ? surface : undefined;
   const canComment = surface.kind === "idle" || activeMinimized !== undefined;
+  const shieldActive = pickMode || captureMode;
   return {
     activeMinimized,
-    commentActive: commentEnabled && canComment,
-    allowShiftCapture:
-      commentEnabled && !MODAL_BLOCKED_SURFACES.has(surface.kind),
-    selectionDisabled: flags.selectionDisabled || captureMode,
-    allowSelectionBar:
-      flags.selectionBarAllowed && commentEnabled && !captureMode,
-    hasOpenSurface: surface.kind !== "idle" || captureMode,
+    commentActive: canComment,
+    allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
+    selectionDisabled: flags.selectionDisabled || shieldActive,
+    allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
+    hasOpenSurface: surface.kind !== "idle" || shieldActive,
   };
+}
+
+function resolveDockStatusPill(
+  pill: OverlaySyncState["statusPill"],
+  pickMode: boolean,
+  captureMode: boolean,
+): OverlaySyncState["statusPill"] {
+  if (captureMode) return CAPTURE_STATUS_PILL;
+  if (pickMode) return PICK_STATUS_PILL;
+  return pill;
 }
 
 function deriveOverlayPresentation(input: {
   surface: OverlaySurface;
   sync: OverlaySyncState;
   flags: ReturnType<typeof selectSurfaceFlags>;
-  commentEnabled: boolean;
+  pickMode: boolean;
   captureMode: boolean;
   suppressStatusPill: boolean;
 }): {
@@ -228,28 +217,18 @@ function deriveOverlayPresentation(input: {
   liveStatusText: string;
   chunkErrMsg: string;
 } {
-  const {
-    surface,
-    sync,
-    flags,
-    commentEnabled,
-    captureMode,
-    suppressStatusPill,
-  } = input;
+  const { surface, sync, flags, pickMode, captureMode, suppressStatusPill } =
+    input;
   const pill = sync.statusPill;
-  const dockStatusPill = captureMode ? CAPTURE_STATUS_PILL : pill;
+  const dockStatusPill = resolveDockStatusPill(pill, pickMode, captureMode);
   const hideDockPill = shouldHideDockPill(surface) || suppressStatusPill;
   return {
-    ...deriveInteractionFlags({ surface, flags, commentEnabled, captureMode }),
+    ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
     dockStatusPill,
     hideDockPill,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     dockHasStatusPill: !hideDockPill && dockStatusPill !== null,
-    liveStatusText: resolveLiveStatusText(
-      pill?.text,
-      commentEnabled,
-      captureMode,
-    ),
+    liveStatusText: resolveLiveStatusText(pill?.text, pickMode, captureMode),
     chunkErrMsg:
       surface.kind === "lightbox" ? LIGHTBOX_LOAD_ERROR : STAGE_LOAD_ERROR,
   };
@@ -266,29 +245,6 @@ function computeSelectionDockTop(
   return vh - dockEdgeMargin() - safeBottom - dockH;
 }
 
-function OverlayInteractionBoxes(props: {
-  captureMode: boolean;
-  hoverRect: BoxRect | null;
-  dragRect: BoxRect | null;
-}): ReactElement {
-  return (
-    <>
-      {props.captureMode && (
-        <div className="capture-backdrop" aria-hidden="true" />
-      )}
-      {props.hoverRect && (
-        <div
-          className="inspect-box"
-          style={boxStyle(props.hoverRect, ELEMENT_HIGHLIGHT_OUTSET)}
-        />
-      )}
-      {props.dragRect && (
-        <div className="capture-box" style={boxStyle(props.dragRect)} />
-      )}
-    </>
-  );
-}
-
 function nowTimestampMs(): number {
   return performance.now();
 }
@@ -300,9 +256,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     resolveInitialOverlaySurface,
   );
   const [focusMuted] = useState(readStoredFocusMuted);
-  const [commentEnabled, setCommentEnabled] = useState(() =>
-    readStoredCommentEnabled(props.config.artifactId),
-  );
+  const [pickMode, setPickMode] = useState(false);
   const [captureMode, setCaptureMode] = useState(false);
   const [popoverSubmitting, setPopoverSubmitting] = useState(false);
   const popoverSubmittingRef = useRef(false);
@@ -413,26 +367,30 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setSheetError,
   };
 
-  const toggleCommentMode = (): void => {
+  const clearShieldModes = (): void => {
+    setPickMode(false);
+    setCaptureMode(false);
+  };
+
+  const togglePickMode = (): void => {
+    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     setPopoverError(null);
+    setSheetError(null);
     setCaptureMode(false);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
       closePopoverDraft(surface, env);
+    } else if (surface.kind === "send") {
+      dispatch({ type: "set_surface", next: IDLE_SURFACE });
     }
-    const next = !commentEnabled;
-    setCommentEnabled(next);
-    writeStoredCommentEnabled(props.config.artifactId, next);
-    if (!next) {
-      const shadowActive = props.hostElement.shadowRoot?.activeElement;
-      if (shadowActive instanceof HTMLElement) shadowActive.blur();
-    }
+    setPickMode((prev) => !prev);
   };
 
   const toggleCaptureMode = (): void => {
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     setPopoverError(null);
     setSheetError(null);
+    setPickMode(false);
     if (popoverSubmittingRef.current) return;
     if (surface.kind === "popover") {
       closePopoverDraft(surface, env);
@@ -444,7 +402,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const toggleSheet = (): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
-    setCaptureMode(false);
+    clearShieldModes();
     if (surface.kind === "sheet" && surface.initialTab !== "updates") {
       setSheetError(null);
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -456,7 +414,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const toggleBell = (): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
-    setCaptureMode(false);
+    clearShieldModes();
     setSheetError(null);
     if (surface.kind === "sheet" && surface.initialTab === "updates") {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -469,7 +427,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const toggleSettings = (): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
-    setCaptureMode(false);
+    clearShieldModes();
     setSheetError(null);
     dispatch({
       type: "set_surface",
@@ -485,7 +443,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     ) {
       return;
     }
-    setCaptureMode(false);
+    clearShieldModes();
     setSheetError(null);
     dispatch({
       type: "set_surface",
@@ -550,13 +508,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     surface,
     sync,
     flags,
-    commentEnabled,
+    pickMode,
     captureMode,
     suppressStatusPill,
   });
 
   const openGeneralComposer = (): void => {
-    setCaptureMode(false);
+    clearShieldModes();
     setPopoverError(null);
     const route = currentNormalizedRoute(props.config.artifactId);
     openNewPopoverSurface(
@@ -577,7 +535,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     artifactId: props.config.artifactId,
     feedback: sync.feedback,
     onOpen: (kind, id) => {
-      setCaptureMode(false);
+      clearShieldModes();
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
     },
@@ -589,13 +547,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     feedback: sync.feedback,
     hydrated: sync.hydrated,
     onOpenItem: (kind, id, anchor) => {
-      setCaptureMode(false);
+      clearShieldModes();
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
       pulseAnchorElement(anchor);
     },
     onOpenWorkbenchThread: (threadId) => {
-      setCaptureMode(false);
+      clearShieldModes();
       setSheetError(null);
       notifications.refresh();
       sync.markSheetOpened();
@@ -610,38 +568,56 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     },
   });
 
+  const handleOverlayEscape = (): boolean => {
+    if (pickMode) {
+      setPickMode(false);
+      return true;
+    }
+    if (captureMode) {
+      setCaptureMode(false);
+      return true;
+    }
+    if (
+      surface.kind === "stage" &&
+      isStageTextInputFocused(props.hostElement)
+    ) {
+      return false;
+    }
+    if (surface.kind === "sheet" && sheetEscapeRef.current) {
+      return sheetEscapeRef.current();
+    }
+    setPopoverError(null);
+    setSheetError(null);
+    if (popoverSubmittingRef.current) return false;
+    return handleEscapeAction(surface, env, sync);
+  };
+
+  const escapeRef = useRef(handleOverlayEscape);
+  useEffect(() => {
+    escapeRef.current = handleOverlayEscape;
+  });
+  useEffect(() => {
+    const guard = ensureWindowGuard(props.hostElement.id);
+    guard.onEscape = (): boolean => escapeRef.current();
+    return (): void => {
+      guard.onEscape = null;
+    };
+  }, [props.hostElement.id, escapeRef]);
+
   const dock = useDockAndHotkeys({
     artifactId: props.config.artifactId,
     hostElement: props.hostElement,
-    hotkeysEnabled: commentEnabled,
+    hotkeysEnabled: true,
     hasOpenSurface: pres.hasOpenSurface,
     dockActions: dockActions.actions,
     onTriggerDockAction: (action) => {
       if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
       dockActions.trigger(action);
     },
-    onEscape: () => {
-      if (captureMode) {
-        setCaptureMode(false);
-        return true;
-      }
-      if (
-        surface.kind === "stage" &&
-        isStageTextInputFocused(props.hostElement)
-      ) {
-        return false;
-      }
-      if (surface.kind === "sheet" && sheetEscapeRef.current) {
-        return sheetEscapeRef.current();
-      }
-      setPopoverError(null);
-      setSheetError(null);
-      if (popoverSubmittingRef.current) return false;
-      return handleEscapeAction(surface, env, sync);
-    },
+    onEscape: handleOverlayEscape,
     onToggleComment: () => {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
-      toggleCommentMode();
+      togglePickMode();
     },
     onToggleCapture: toggleCaptureMode,
     onToggleBell: toggleBell,
@@ -667,7 +643,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         delta,
       });
       if (!next) return;
-      setCaptureMode(false);
+      clearShieldModes();
       setPopoverError(null);
       openFeedbackItem("thread", next.id, {
         env,
@@ -705,7 +681,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     artifactId: props.config.artifactId,
     dismissOutsideEnabled: flags.dismissOutsideEnabled,
     disabled: pres.selectionDisabled,
-    captureEnabled: commentEnabled,
+    captureEnabled: !pickMode && !captureMode,
     onHitItem: (kind, id) => {
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
@@ -732,14 +708,16 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const comment = useCommentMode({
     enabled: pres.commentActive,
+    pickMode,
     captureMode,
     allowShiftCapture: pres.allowShiftCapture,
     hostElement: props.hostElement,
     ignoreSelectors: props.config.ignoreSelectors,
     guardClickUntilRef: guardPageClickUntilRef,
     hasHighlightAt: sel.hasHighlightAt,
+    onExitPick: () => setPickMode(false),
     onExitCapture: () => setCaptureMode(false),
-    onPickElement: (anchor, rect) => {
+    onPickElement: (anchor, rect, meta) => {
       ignoreDismissUntilRef.current = nowTimestampMs() + 150;
       setPopoverError(null);
       openNewPopoverSurface(
@@ -751,6 +729,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         },
         dispatch,
       );
+      if (meta.captureCrop) {
+        runStageOps(sync.reportError, (ops) => {
+          ops.attachElementCrop(rect, env);
+        });
+      }
     },
     onPickRegion: (info) => {
       setCaptureMode(false);
@@ -820,9 +803,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         {pres.liveStatusText}
       </output>
       <OverlayInteractionBoxes
+        pickMode={pickMode}
         captureMode={captureMode}
         hoverRect={comment.hoverRect}
         dragRect={comment.dragRect}
+        shieldHandlers={comment.shieldHandlers}
       />
       <PinsLayer
         notes={sync.feedback.notes}
@@ -917,7 +902,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           folded={dock.folded}
           reviewCount={sendDraftCount}
           bellUnreadCount={bellUnreadCount}
-          commentMode={commentEnabled}
+          commentMode={pickMode}
           captureMode={captureMode}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
@@ -933,12 +918,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             guardPageClickUntilRef.current = performance.now() + ms;
           }}
           onTriggerDockAction={dockActions.trigger}
-          onToggleComment={toggleCommentMode}
+          onToggleComment={togglePickMode}
           onToggleCapture={toggleCaptureMode}
           onOpenGeneral={openGeneralComposer}
           onOpenBell={() => {
             if (surface.kind === "stage" || surface.kind === "lightbox") return;
-            setCaptureMode(false);
+            clearShieldModes();
             setSheetError(null);
             if (surface.kind === "sheet") {
               dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -965,6 +950,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               env,
               sync,
               openSeqRef,
+              onCancelPick: () => setPickMode(false),
               onCancelCapture: () => setCaptureMode(false),
             })
           }

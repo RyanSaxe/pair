@@ -210,6 +210,7 @@ export function DockOverflowMenu(props: {
             item.active ? "dock-overflow-item on" : "dock-overflow-item"
           }
           data-act={item.dataAct}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => {
             props.onClose();
             item.onClick();

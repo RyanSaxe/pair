@@ -1,46 +1,79 @@
 /**
- * Comment and universal region-capture interaction hook:
- * - Comment ON: interactive controls pass through on normal clicks (with
- *   pointer cursor) and can be pinned with Alt/Option+Click; selectable text
- *   shows an I-beam cursor and supports drag, double-click, and triple-click
- *   selection; non-text blocks show a calm opacity-only settled hover outline
- *   (no flying morphs) and pin on click.
- * - Universal region capture: triggered anywhere on the page (over text, code,
- *   UI, charts, or diagrams) via captureMode (dock button / S) or Shift+Drag.
+ * Page-goes-first everyday commenting + one-shot Pick element & Screenshot
+ * top-layer shields:
+ * - Default (no mode to toggle): every tap goes to the page first. We observe
+ *   capture->bubble MutationObserver.takeRecords(), defaultPrevented,
+ *   stopPropagation, gotpointercapture, and native HTML interactive tags, and
+ *   open the composer only when the page ignored the tap. Elements that react
+ *   are remembered in a WeakSet so desktop hover outlines stop showing on them.
+ * - One-shot Pick element (`pickMode`, or Option+Click on desktop): pair goes
+ *   first behind a top-layer shield so the page receives zero events; tapping
+ *   any control, disabled button, or open Radix option targets it cleanly.
+ * - Screenshot (`captureMode`, or Shift+Drag): region marquee on the same
+ *   top-layer shield without altering host page styles.
  */
+import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
+import { ensureWindowGuard } from "../windowGuard.ts";
 import {
   buildRegionAnchor,
-  COMMENT_MODE_CSS,
   hasActiveTextSelection,
+  isEphemeralPopupElement,
   isExcludedHostTarget,
-  isInteractiveControl,
+  isMeaningfulMutation,
+  isNativeInteractive,
   labelForElement,
   pickClickTarget,
   pickHoverBlock,
-  resolveClickTarget,
+  resolveTargetUnderPoint,
   type BoxRect,
 } from "./commentTargeting.ts";
 
 export type { BoxRect };
 
-const HOVER_DWELL_MS = 95;
-const STYLE_ELEMENT_ID = "__pair_comment_mode_style__";
+export interface PickElementMeta {
+  readonly captureCrop: boolean;
+}
 
-function ensureCommentStyleElement(): () => void {
-  let styleEl = document.getElementById(STYLE_ELEMENT_ID);
-  const created = styleEl === null;
-  if (!styleEl) {
-    styleEl = document.createElement("style");
-    styleEl.id = STYLE_ELEMENT_ID;
-    styleEl.textContent = COMMENT_MODE_CSS;
-    (document.head ?? document.documentElement).append(styleEl);
-  }
-  return (): void => {
-    if (created) styleEl.remove();
-  };
+export interface ShieldPointerHandlers {
+  readonly onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+  readonly onPointerCancel: () => void;
+}
+
+const HOVER_DWELL_MS = 95;
+const WEBKIT_CLICK_FALLBACK_MS = 45;
+const ALT_SUPPRESSED_EVENTS = new Set([
+  "click",
+  "pointerup",
+  "mouseup",
+  "mousedown",
+]);
+const WATCHED_TAP_EVENTS = [
+  "pointerdown",
+  "pointerup",
+  "mousedown",
+  "mouseup",
+  "click",
+] as const;
+
+interface TapSession {
+  x: number;
+  y: number;
+  scrollY: number;
+  hadSelection: boolean;
+  startTarget: Element;
+  reacted: boolean;
+  clickHandled: boolean;
+  activeEvent: string | null;
+}
+
+interface ShiftDragState {
+  x: number;
+  y: number;
 }
 
 function clearTimerRef(ref: { current: number | null }): void {
@@ -50,13 +83,8 @@ function clearTimerRef(ref: { current: number | null }): void {
   }
 }
 
-function setRootFlag(name: string, active: boolean): void {
-  if (active) document.documentElement.setAttribute(name, "true");
-  else document.documentElement.removeAttribute(name);
-}
-
-function isHoverCapable(event: PointerEvent): boolean {
-  if (event.pointerType === "touch") return false;
+function isHoverCapable(pointerType: string): boolean {
+  if (pointerType === "touch") return false;
   return !(
     typeof window.matchMedia === "function" &&
     window.matchMedia("(hover: none)").matches
@@ -69,82 +97,10 @@ function resolvePointerHit(event: PointerEvent): Element | null {
     : document.elementFromPoint(event.clientX, event.clientY);
 }
 
-interface PointerStart {
-  x: number;
-  y: number;
-  scrollY: number;
-  hadSelection: boolean;
-  allowRegionDrag: boolean;
-  labelPassThrough: boolean;
-  altKey: boolean;
-  overText: boolean;
-  clickDetail: number;
-  target: Element | null;
-}
-
-function isStationaryElementClick(
-  start: PointerStart,
-  event: PointerEvent,
-  dist: number,
-): boolean {
-  if (start.hadSelection || dist >= 6) return false;
-  if (Math.abs(window.scrollY - start.scrollY) >= 4) return false;
-  return start.clickDetail < 2 && event.detail < 2;
-}
-
-function createPointerStart(
-  event: PointerEvent,
-  hit: Element,
-  allowRegionDrag: boolean,
-): PointerStart | null {
-  if (allowRegionDrag) {
-    return {
-      x: event.clientX,
-      y: event.clientY,
-      scrollY: window.scrollY,
-      hadSelection: false,
-      allowRegionDrag: true,
-      labelPassThrough: false,
-      altKey: event.altKey,
-      overText: false,
-      clickDetail: event.detail,
-      target: null,
-    };
-  }
-  if (isInteractiveControl(hit) && !event.altKey) {
-    if (hit.closest("label") === null) return null;
-    return {
-      x: event.clientX,
-      y: event.clientY,
-      scrollY: window.scrollY,
-      hadSelection: hasActiveTextSelection(),
-      allowRegionDrag: false,
-      labelPassThrough: true,
-      altKey: false,
-      overText: true,
-      clickDetail: event.detail,
-      target: null,
-    };
-  }
-  const target = pickClickTarget(hit);
-  if (!target) return null;
-  return {
-    x: event.clientX,
-    y: event.clientY,
-    scrollY: window.scrollY,
-    hadSelection: hasActiveTextSelection(),
-    allowRegionDrag: false,
-    labelPassThrough: false,
-    altKey: event.altKey,
-    overText: false,
-    clickDetail: event.detail,
-    target,
-  };
-}
-
 function buildElementAnchor(target: Element): {
   anchor: Anchor;
   rect: BoxRect;
+  captureCrop: boolean;
 } {
   const raw = target.getBoundingClientRect();
   const r = clipRectToAncestors(target, raw) ?? raw;
@@ -156,7 +112,34 @@ function buildElementAnchor(target: Element): {
       scrollY: Math.max(0, Math.round(window.scrollY)),
     },
     rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+    captureCrop: isEphemeralPopupElement(target),
   };
+}
+
+function rectFromTarget(target: Element): BoxRect | null {
+  const clipped = clipRectToAncestors(target, target.getBoundingClientRect());
+  if (!clipped) return null;
+  return {
+    left: clipped.left,
+    top: clipped.top,
+    width: clipped.width,
+    height: clipped.height,
+  };
+}
+
+function markElementReacted(target: Element, reacted: WeakSet<Element>): void {
+  reacted.add(target);
+  const block = pickClickTarget(target);
+  if (block) reacted.add(block);
+}
+
+function hasMeaningfulMutation(
+  observer: MutationObserver,
+  hostElement: HTMLElement,
+): boolean {
+  return observer
+    .takeRecords()
+    .some((rec) => isMeaningfulMutation(rec, hostElement));
 }
 
 function useHoverRectState(
@@ -171,201 +154,520 @@ function useHoverRectState(
   return [canHover ? hoverRect : null, setHoverRect];
 }
 
+function computeDragBox(
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+): BoxRect {
+  return {
+    left: Math.min(start.x, end.x),
+    top: Math.min(start.y, end.y),
+    width: Math.max(24, Math.abs(end.x - start.x)),
+    height: Math.max(24, Math.abs(end.y - start.y)),
+  };
+}
+
 export function useCommentMode(options: {
   enabled: boolean;
+  pickMode: boolean;
   captureMode: boolean;
   allowShiftCapture?: boolean;
   hostElement: HTMLElement;
   ignoreSelectors?: readonly string[];
   guardClickUntilRef?: { current: number };
   hasHighlightAt?: (clientX: number, clientY: number) => boolean;
-  onPickElement: (anchor: Anchor, rect: BoxRect) => void;
+  onPickElement: (anchor: Anchor, rect: BoxRect, meta: PickElementMeta) => void;
   onPickRegion: (info: {
     anchor: Anchor;
     rect: BoxRect;
     mermaidSource?: string;
   }) => void;
+  onExitPick?: () => void;
   onExitCapture?: () => void;
 }): {
   hoverRect: BoxRect | null;
   dragRect: BoxRect | null;
+  shieldHandlers: ShieldPointerHandlers;
 } {
   const {
     enabled,
+    pickMode,
     captureMode,
-    allowShiftCapture = enabled,
+    allowShiftCapture = true,
     hostElement,
     ignoreSelectors,
     guardClickUntilRef,
     hasHighlightAt,
     onPickElement,
     onPickRegion,
+    onExitPick,
     onExitCapture,
   } = options;
-  const active = enabled || captureMode || allowShiftCapture;
-  const [hoverRect, setHoverRect] = useHoverRectState(enabled && !captureMode);
+  const shieldActive = pickMode || captureMode;
+  const passiveActive = enabled && !shieldActive;
+  const canHover = (enabled || pickMode) && !captureMode;
+  const [hoverRect, setHoverRect] = useHoverRectState(canHover);
   const [dragRect, setDragRect] = useState<BoxRect | null>(null);
-  const pendingTargetRef = useRef<Element | null>(null);
-  const cursorTargetRef = useRef<Element | null>(null);
+
+  const reactedRef = useRef<WeakSet<Element>>(new WeakSet());
+  const pendingHoverRef = useRef<Element | null>(null);
   const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
   const hoverTimerRef = useRef<number | null>(null);
-  const dragStartRef = useRef<PointerStart | null>(null);
-  const suppressClickUntilRef = useRef(0);
-  const tapTimerRef = useRef<number | null>(null);
-  const flagsRef = useRef({
+  const fallbackTimerRef = useRef<number | null>(null);
+  const tapSessionRef = useRef<TapSession | null>(null);
+  const shiftDragRef = useRef<ShiftDragState | null>(null);
+  const shieldStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressAltClickUntilRef = useRef(0);
+
+  const stateRef = useRef({
     enabled,
+    pickMode,
     captureMode,
     allowShiftCapture,
     ignoreSelectors,
-  });
-  const callbacksRef = useRef({
+    guardClickUntilRef,
+    hasHighlightAt,
     onPickElement,
     onPickRegion,
-    hasHighlightAt,
+    onExitPick,
     onExitCapture,
-    guardClickUntilRef,
   });
 
   useEffect(() => {
-    flagsRef.current = {
+    stateRef.current = {
       enabled,
+      pickMode,
       captureMode,
       allowShiftCapture,
       ignoreSelectors,
-    };
-    callbacksRef.current = {
+      guardClickUntilRef,
+      hasHighlightAt,
       onPickElement,
       onPickRegion,
-      hasHighlightAt,
+      onExitPick,
       onExitCapture,
-      guardClickUntilRef,
     };
-    setRootFlag("data-pair-comment-mode", enabled);
-    setRootFlag("data-pair-capture-mode", captureMode);
-    if (!enabled || captureMode) {
-      setRootFlag("data-pair-comment-alt", false);
+    const guard = ensureWindowGuard(hostElement.id);
+    guard.shieldActive = shieldActive;
+    if (shieldActive) {
+      tapSessionRef.current = null;
+      shiftDragRef.current = null;
+      clearTimerRef(fallbackTimerRef);
       clearTimerRef(hoverTimerRef);
-      pendingTargetRef.current = null;
-      cursorTargetRef.current?.removeAttribute("data-pair-comment-target");
-      cursorTargetRef.current = null;
+      pendingHoverRef.current = null;
     }
+    return (): void => {
+      guard.shieldActive = false;
+    };
   }, [
     enabled,
+    pickMode,
     captureMode,
+    shieldActive,
     allowShiftCapture,
+    hostElement.id,
     ignoreSelectors,
     guardClickUntilRef,
+    hasHighlightAt,
     onPickElement,
     onPickRegion,
-    hasHighlightAt,
+    onExitPick,
     onExitCapture,
   ]);
 
+  // Passive page-goes-first observer + desktop hover & Alt+Click + Shift+Drag
   useEffect(() => {
-    if (!active) {
-      pendingTargetRef.current = null;
-      cursorTargetRef.current?.removeAttribute("data-pair-comment-target");
-      cursorTargetRef.current = null;
-      lastPointerRef.current = null;
-      dragStartRef.current = null;
-      suppressClickUntilRef.current = 0;
-      clearTimerRef(hoverTimerRef);
-      clearTimerRef(tapTimerRef);
-      setRootFlag("data-pair-comment-mode", false);
-      setRootFlag("data-pair-capture-mode", false);
-      setRootFlag("data-pair-comment-alt", false);
-      return undefined;
-    }
+    if (!passiveActive && !allowShiftCapture) return undefined;
 
-    const detachStyle = ensureCommentStyleElement();
-    setRootFlag("data-pair-comment-mode", flagsRef.current.enabled);
-    setRootFlag("data-pair-capture-mode", flagsRef.current.captureMode);
-
-    const setCursorTarget = (next: Element | null): void => {
-      const prev = cursorTargetRef.current;
-      if (prev === next) return;
-      prev?.removeAttribute("data-pair-comment-target");
-      cursorTargetRef.current = next;
-      next?.setAttribute("data-pair-comment-target", "true");
-    };
+    const observer = new MutationObserver((records) => {
+      const session = tapSessionRef.current;
+      if (!session || session.activeEvent === null) return;
+      if (records.some((rec) => isMeaningfulMutation(rec, hostElement))) {
+        session.reacted = true;
+      }
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      characterData: true,
+    });
 
     const clearHover = (): void => {
       clearTimerRef(hoverTimerRef);
-      pendingTargetRef.current = null;
-      setCursorTarget(null);
+      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
+      pendingHoverRef.current = null;
       setHoverRect(null);
     };
 
-    const scheduleHoverRect = (target: Element): void => {
-      setCursorTarget(target);
-      if (pendingTargetRef.current === target) return;
+    const scheduleHover = (target: Element): void => {
+      if (pendingHoverRef.current === target) return;
       clearTimerRef(hoverTimerRef);
-      pendingTargetRef.current = target;
+      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
+      pendingHoverRef.current = target;
+      target.setAttribute("data-pair-comment-target", "true");
       setHoverRect(null);
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
-        if (
-          !flagsRef.current.enabled ||
-          flagsRef.current.captureMode ||
-          pendingTargetRef.current !== target ||
-          !target.isConnected
-        ) {
-          return;
-        }
-        const clipped = clipRectToAncestors(
-          target,
-          target.getBoundingClientRect(),
-        );
-        if (clipped) {
-          setHoverRect({
-            left: clipped.left,
-            top: clipped.top,
-            width: clipped.width,
-            height: clipped.height,
-          });
-        }
+        if (pendingHoverRef.current !== target || !target.isConnected) return;
+        setHoverRect(rectFromTarget(target));
       }, HOVER_DWELL_MS);
     };
 
-    const evaluateHoverPoint = (
-      x: number,
-      y: number,
-      altKey: boolean,
-    ): void => {
+    const evaluateHover = (x: number, y: number, altKey: boolean): void => {
+      const selectors = stateRef.current.ignoreSelectors;
+      if (altKey) {
+        const anyTarget = resolveTargetUnderPoint(
+          { x, y },
+          hostElement,
+          selectors,
+        );
+        if (anyTarget) scheduleHover(anyTarget);
+        else clearHover();
+        return;
+      }
       const hit = document.elementFromPoint(x, y);
-      if (
-        !hit ||
-        isExcludedHostTarget(hit, hostElement, flagsRef.current.ignoreSelectors)
-      ) {
+      if (!hit || isExcludedHostTarget(hit, hostElement, selectors)) {
         clearHover();
         return;
       }
-      setRootFlag("data-pair-comment-alt", altKey);
-      const target = pickHoverBlock(hit, altKey);
-      if (!target) {
-        clearHover();
-        return;
-      }
-      scheduleHoverRect(target);
+      const block = pickHoverBlock(hit, reactedRef.current);
+      if (block) scheduleHover(block);
+      else clearHover();
     };
 
-    const updateHoverState = (event: PointerEvent): void => {
+    const isGuarded = (): boolean => {
+      const guard = stateRef.current.guardClickUntilRef;
+      return Boolean(guard && performance.now() < guard.current);
+    };
+
+    const isTapBlockedByState = (
+      session: TapSession,
+      point: { x: number; y: number },
+      detail: number,
+    ): boolean => {
+      const cur = stateRef.current;
+      if (!cur.enabled || cur.pickMode || cur.captureMode) return true;
+      if (session.hadSelection || detail >= 2) return true;
+      if (Math.abs(window.scrollY - session.scrollY) >= 4) return true;
+      return (
+        hasActiveTextSelection() ||
+        Boolean(cur.hasHighlightAt?.(point.x, point.y))
+      );
+    };
+
+    const finalizeTap = (
+      session: TapSession,
+      point: { x: number; y: number },
+      detail: number,
+    ): void => {
+      if (tapSessionRef.current === session) tapSessionRef.current = null;
+      clearTimerRef(fallbackTimerRef);
+      window.setTimeout(() => {
+        if (session.activeEvent !== null) session.reacted = true;
+        if (session.reacted) {
+          markElementReacted(session.startTarget, reactedRef.current);
+          return;
+        }
+        if (isTapBlockedByState(session, point, detail)) return;
+        const selectors = stateRef.current.ignoreSelectors;
+        const target = session.startTarget.isConnected
+          ? pickClickTarget(session.startTarget)
+          : null;
+        if (!target || isExcludedHostTarget(target, hostElement, selectors)) {
+          return;
+        }
+        const picked = buildElementAnchor(target);
+        clearHover();
+        stateRef.current.onPickElement(picked.anchor, picked.rect, {
+          captureCrop: picked.captureCrop,
+        });
+      }, 0);
+    };
+
+    const handleAltPointerDown = (event: PointerEvent): boolean => {
+      if (!event.altKey || !stateRef.current.enabled) return false;
+      const target = resolveTargetUnderPoint(
+        { x: event.clientX, y: event.clientY },
+        hostElement,
+        stateRef.current.ignoreSelectors,
+      );
+      if (!target) return false;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      suppressAltClickUntilRef.current = performance.now() + 350;
+      clearHover();
+      const picked = buildElementAnchor(target);
+      stateRef.current.onPickElement(picked.anchor, picked.rect, {
+        captureCrop: picked.captureCrop,
+      });
+      return true;
+    };
+
+    const beginWatchedEvent = (session: TapSession, type: string): void => {
+      if (session.activeEvent !== null) {
+        session.reacted = true;
+        markElementReacted(session.startTarget, reactedRef.current);
+      }
+      session.activeEvent = type;
+    };
+
+    const handleCapturePointerDown = (event: PointerEvent): void => {
+      suppressAltClickUntilRef.current = 0;
+      if (event.button !== 0 || isGuarded()) {
+        tapSessionRef.current = null;
+        return;
+      }
+      if (stateRef.current.allowShiftCapture && event.shiftKey) {
+        event.preventDefault();
+        clearHover();
+        shiftDragRef.current = { x: event.clientX, y: event.clientY };
+        return;
+      }
+      if (handleAltPointerDown(event) || !stateRef.current.enabled) return;
+      observer.takeRecords();
+      const hit = resolvePointerHit(event);
+      if (
+        !hit ||
+        isExcludedHostTarget(hit, hostElement, stateRef.current.ignoreSelectors)
+      ) {
+        tapSessionRef.current = null;
+        return;
+      }
+      tapSessionRef.current = {
+        x: event.clientX,
+        y: event.clientY,
+        scrollY: window.scrollY,
+        hadSelection: hasActiveTextSelection(),
+        startTarget: hit,
+        reacted: isNativeInteractive(hit),
+        clickHandled: false,
+        activeEvent: "pointerdown",
+      };
+    };
+
+    const onCaptureEvent = (event: Event): void => {
+      if (event.composedPath().includes(hostElement)) return;
+      if (
+        ALT_SUPPRESSED_EVENTS.has(event.type) &&
+        performance.now() <= suppressAltClickUntilRef.current
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        if (event.type === "click") suppressAltClickUntilRef.current = 0;
+        return;
+      }
+      if (event.type === "pointerdown" && event instanceof PointerEvent) {
+        handleCapturePointerDown(event);
+        return;
+      }
+      const session = tapSessionRef.current;
+      if (!session) return;
+      observer.takeRecords();
+      beginWatchedEvent(session, event.type);
+    };
+
+    const handleBubblePointerUp = (
+      session: TapSession,
+      event: PointerEvent,
+    ): void => {
+      const dist = Math.hypot(
+        event.clientX - session.x,
+        event.clientY - session.y,
+      );
+      if (dist >= 6 || Math.abs(window.scrollY - session.scrollY) >= 4) {
+        tapSessionRef.current = null;
+        return;
+      }
+      const pt = { x: event.clientX, y: event.clientY };
+      const detail = event.detail;
+      clearTimerRef(fallbackTimerRef);
+      fallbackTimerRef.current = window.setTimeout(() => {
+        fallbackTimerRef.current = null;
+        if (!session.clickHandled && tapSessionRef.current === session) {
+          finalizeTap(session, pt, detail);
+        }
+      }, WEBKIT_CLICK_FALLBACK_MS);
+    };
+
+    const onBubbleEvent = (event: Event): void => {
+      if (event.composedPath().includes(hostElement)) return;
+      const session = tapSessionRef.current;
+      if (!session) return;
+      if (session.activeEvent === event.type) session.activeEvent = null;
+      if (
+        event.defaultPrevented ||
+        hasMeaningfulMutation(observer, hostElement)
+      ) {
+        session.reacted = true;
+      }
+      queueMicrotask(() => {
+        if (hasMeaningfulMutation(observer, hostElement)) {
+          session.reacted = true;
+          markElementReacted(session.startTarget, reactedRef.current);
+        }
+      });
+      if (event.type === "pointerup" && event instanceof PointerEvent) {
+        handleBubblePointerUp(session, event);
+      } else if (event.type === "click" && event instanceof MouseEvent) {
+        session.clickHandled = true;
+        finalizeTap(
+          session,
+          { x: event.clientX, y: event.clientY },
+          event.detail,
+        );
+      }
+    };
+
+    const onGotPointerCapture = (event: Event): void => {
+      if (event.composedPath().includes(hostElement)) return;
+      // WebKit/Safari fires implicit touch gotpointercapture on every tapped element.
+      if (
+        event instanceof PointerEvent &&
+        event.pointerType === "touch" &&
+        !(event.target instanceof HTMLCanvasElement)
+      ) {
+        return;
+      }
+      const session = tapSessionRef.current;
+      if (session) session.reacted = true;
+    };
+
+    const onPointerMove = (event: PointerEvent): void => {
+      const shiftStart = shiftDragRef.current;
+      if (shiftStart) {
+        const width = Math.abs(event.clientX - shiftStart.x);
+        const height = Math.abs(event.clientY - shiftStart.y);
+        if (width >= 8 || height >= 8) {
+          setDragRect({
+            left: Math.min(shiftStart.x, event.clientX),
+            top: Math.min(shiftStart.y, event.clientY),
+            width,
+            height,
+          });
+        }
+        return;
+      }
+      if (!stateRef.current.enabled || !isHoverCapable(event.pointerType)) {
+        return;
+      }
       if (event.composedPath().includes(hostElement)) {
         lastPointerRef.current = null;
         clearHover();
         return;
       }
       lastPointerRef.current = { x: event.clientX, y: event.clientY };
-      evaluateHoverPoint(event.clientX, event.clientY, event.altKey);
+      evaluateHover(event.clientX, event.clientY, event.altKey);
     };
 
-    const onPointerMove = (event: PointerEvent): void => {
-      const start = dragStartRef.current;
-      if (start) {
+    const onShiftPointerUp = (event: PointerEvent): void => {
+      const start = shiftDragRef.current;
+      if (!start) return;
+      shiftDragRef.current = null;
+      setDragRect(null);
+      const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (dist < 10) return;
+      const rect = computeDragBox(start, {
+        x: event.clientX,
+        y: event.clientY,
+      });
+      const region = buildRegionAnchor(
+        rect,
+        hostElement,
+        stateRef.current.ignoreSelectors,
+      );
+      stateRef.current.onPickRegion({
+        anchor: region.anchor,
+        rect,
+        mermaidSource: region.mermaidSource,
+      });
+    };
+
+    const onKeyModifier = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && shiftDragRef.current) {
+        shiftDragRef.current = null;
+        setDragRect(null);
+        return;
+      }
+      if (event.key === "Alt" && lastPointerRef.current) {
+        evaluateHover(
+          lastPointerRef.current.x,
+          lastPointerRef.current.y,
+          event.altKey,
+        );
+      }
+    };
+
+    const onCancel = (): void => {
+      tapSessionRef.current = null;
+      shiftDragRef.current = null;
+      setDragRect(null);
+      clearHover();
+    };
+
+    for (const type of WATCHED_TAP_EVENTS) {
+      window.addEventListener(type, onCaptureEvent, true);
+      window.addEventListener(type, onBubbleEvent, false);
+    }
+    window.addEventListener("gotpointercapture", onGotPointerCapture, true);
+    document.addEventListener("pointermove", onPointerMove, true);
+    document.addEventListener("pointerup", onShiftPointerUp, true);
+    document.addEventListener("pointercancel", onCancel, true);
+    document.addEventListener("pointerleave", clearHover);
+    window.addEventListener("keydown", onKeyModifier, true);
+    window.addEventListener("keyup", onKeyModifier, true);
+    window.addEventListener("blur", clearHover);
+    window.addEventListener("scroll", clearHover, {
+      capture: true,
+      passive: true,
+    });
+
+    return (): void => {
+      observer.disconnect();
+      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
+      pendingHoverRef.current = null;
+      clearTimerRef(hoverTimerRef);
+      clearTimerRef(fallbackTimerRef);
+      for (const type of WATCHED_TAP_EVENTS) {
+        window.removeEventListener(type, onCaptureEvent, true);
+        window.removeEventListener(type, onBubbleEvent, false);
+      }
+      window.removeEventListener(
+        "gotpointercapture",
+        onGotPointerCapture,
+        true,
+      );
+      document.removeEventListener("pointermove", onPointerMove, true);
+      document.removeEventListener("pointerup", onShiftPointerUp, true);
+      document.removeEventListener("pointercancel", onCancel, true);
+      document.removeEventListener("pointerleave", clearHover);
+      window.removeEventListener("keydown", onKeyModifier, true);
+      window.removeEventListener("keyup", onKeyModifier, true);
+      window.removeEventListener("blur", clearHover);
+      window.removeEventListener("scroll", clearHover, true);
+    };
+  }, [passiveActive, allowShiftCapture, hostElement, setHoverRect]);
+
+  const shieldHandlers: ShieldPointerHandlers = {
+    onPointerDown: (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      shieldStartRef.current = { x: event.clientX, y: event.clientY };
+      if (stateRef.current.captureMode) {
+        setHoverRect(null);
+        setDragRect(null);
+      }
+    },
+    onPointerMove: (event) => {
+      event.stopPropagation();
+      if (stateRef.current.captureMode) {
+        const start = shieldStartRef.current;
+        if (!start) return;
         const width = Math.abs(event.clientX - start.x);
         const height = Math.abs(event.clientY - start.y);
-        if (width >= 4 || height >= 4) clearHover();
-        if (start.allowRegionDrag && (width >= 8 || height >= 8)) {
+        if (width >= 6 || height >= 6) {
           setDragRect({
             left: Math.min(start.x, event.clientX),
             top: Math.min(start.y, event.clientY),
@@ -375,255 +677,70 @@ export function useCommentMode(options: {
         }
         return;
       }
-      if (!flagsRef.current.enabled || flagsRef.current.captureMode) {
-        clearHover();
+      if (!stateRef.current.pickMode || !isHoverCapable(event.pointerType)) {
         return;
       }
-      if (isHoverCapable(event)) updateHoverState(event);
-    };
-
-    const startRegionCapture = (
-      event: PointerEvent,
-      hit: Element | null,
-    ): void => {
-      if (hit && (hit === hostElement || hostElement.contains(hit))) {
-        return;
-      }
-      event.preventDefault();
-      clearHover();
-      dragStartRef.current = createPointerStart(
-        event,
-        hit ?? document.body,
-        true,
-      );
-    };
-
-    const isClickGuarded = (): boolean => {
-      const guard = callbacksRef.current.guardClickUntilRef;
-      return Boolean(guard && performance.now() < guard.current);
-    };
-
-    const shouldStartCapture = (event: PointerEvent): boolean =>
-      flagsRef.current.captureMode ||
-      (flagsRef.current.allowShiftCapture && event.shiftKey);
-
-    const onPointerDown = (event: PointerEvent): void => {
-      if (isClickGuarded()) {
-        clearHover();
-        return;
-      }
-      if (event.button !== 0) return;
-      if (event.composedPath().includes(hostElement)) return;
-      clearTimerRef(hoverTimerRef);
-      clearTimerRef(tapTimerRef);
-      const hit = resolvePointerHit(event);
-      if (shouldStartCapture(event)) {
-        startRegionCapture(event, hit);
-        return;
-      }
-      if (
-        !flagsRef.current.enabled ||
-        !hit ||
-        isExcludedHostTarget(hit, hostElement, flagsRef.current.ignoreSelectors)
-      ) {
-        clearHover();
-        return;
-      }
-      const nextStart = createPointerStart(event, hit, false);
-      dragStartRef.current = nextStart;
-      if (!nextStart) clearHover();
-    };
-
-    const finishRegionDrag = (
-      start: PointerStart,
-      event: PointerEvent,
-      dist: number,
-    ): void => {
-      setDragRect(null);
-      if (dist < 10) {
-        if (flagsRef.current.captureMode) {
-          suppressClickUntilRef.current = performance.now() + 250;
-        }
-        return;
-      }
-      const rect: BoxRect = {
-        left: Math.min(start.x, event.clientX),
-        top: Math.min(start.y, event.clientY),
-        width: Math.max(24, Math.abs(event.clientX - start.x)),
-        height: Math.max(24, Math.abs(event.clientY - start.y)),
-      };
-      suppressClickUntilRef.current = performance.now() + 250;
-      callbacksRef.current.onExitCapture?.();
-      const region = buildRegionAnchor(
-        rect,
+      const target = resolveTargetUnderPoint(
+        { x: event.clientX, y: event.clientY },
         hostElement,
-        flagsRef.current.ignoreSelectors,
+        stateRef.current.ignoreSelectors,
       );
-      callbacksRef.current.onPickRegion({
-        anchor: region.anchor,
-        rect,
-        mermaidSource: region.mermaidSource,
-      });
-    };
-
-    const handleLabelPassThroughUp = (
-      start: PointerStart,
-      event: PointerEvent,
-      dist: number,
-    ): void => {
-      const selected =
-        start.clickDetail >= 2 ||
-        event.detail >= 2 ||
-        (dist >= 6 && hasActiveTextSelection());
-      if (selected) suppressClickUntilRef.current = performance.now() + 250;
-    };
-
-    const onPointerUp = (event: PointerEvent): void => {
-      const start = dragStartRef.current;
-      dragStartRef.current = null;
-      if (isClickGuarded()) {
-        clearHover();
-        return;
-      }
-      if (!start) return;
-      const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-      if (start.allowRegionDrag) {
-        finishRegionDrag(start, event, dist);
-        return;
-      }
-      setDragRect(null);
-      if (start.labelPassThrough) {
-        clearHover();
-        handleLabelPassThroughUp(start, event, dist);
-        return;
-      }
-      if (!isStationaryElementClick(start, event, dist)) {
-        clearHover();
-        return;
-      }
-      suppressClickUntilRef.current = performance.now() + 250;
-      const cx = event.clientX;
-      const cy = event.clientY;
-      tapTimerRef.current = window.setTimeout(() => {
-        tapTimerRef.current = null;
-        if (
-          !flagsRef.current.enabled ||
-          hasActiveTextSelection() ||
-          callbacksRef.current.hasHighlightAt?.(cx, cy)
-        ) {
-          clearHover();
-          return;
-        }
-        const selectors = flagsRef.current.ignoreSelectors;
-        const target = start.target?.isConnected
-          ? start.target
-          : resolveClickTarget({ x: cx, y: cy }, hostElement, selectors);
-        if (!target || isExcludedHostTarget(target, hostElement, selectors)) {
-          clearHover();
-          return;
-        }
-        const picked = buildElementAnchor(target);
-        clearHover();
-        callbacksRef.current.onPickElement(picked.anchor, picked.rect);
-      }, 0);
-    };
-
-    const onTouchMove = (event: TouchEvent): void => {
-      if (!flagsRef.current.captureMode) return;
-      if (event.composedPath().includes(hostElement)) return;
-      event.preventDefault();
-    };
-
-    const onClickCapture = (event: MouseEvent): void => {
-      if (event.composedPath().includes(hostElement)) return;
-      if (performance.now() > suppressClickUntilRef.current) return;
+      setHoverRect(target ? rectFromTarget(target) : null);
+    },
+    onPointerUp: (event) => {
       event.preventDefault();
       event.stopPropagation();
-      event.stopImmediatePropagation();
-      const activeEl = document.activeElement;
-      if (
-        activeEl instanceof HTMLElement &&
-        activeEl !== document.body &&
-        !hostElement.contains(activeEl)
-      ) {
-        activeEl.blur();
-      }
-    };
-
-    const onKeyModifier = (event: KeyboardEvent): void => {
-      if (event.key === "Escape" && dragStartRef.current?.allowRegionDrag) {
-        dragStartRef.current = null;
+      const start = shieldStartRef.current;
+      shieldStartRef.current = null;
+      if (!start) return;
+      const dist = Math.hypot(event.clientX - start.x, event.clientY - start.y);
+      if (stateRef.current.captureMode) {
         setDragRect(null);
-        suppressClickUntilRef.current = performance.now() + 250;
-        callbacksRef.current.onExitCapture?.();
-        event.preventDefault();
-        event.stopPropagation();
+        if (dist < 10) return;
+        const rect = computeDragBox(start, {
+          x: event.clientX,
+          y: event.clientY,
+        });
+        stateRef.current.onExitCapture?.();
+        const region = buildRegionAnchor(
+          rect,
+          hostElement,
+          stateRef.current.ignoreSelectors,
+        );
+        stateRef.current.onPickRegion({
+          anchor: region.anchor,
+          rect,
+          mermaidSource: region.mermaidSource,
+        });
         return;
       }
-      if (flagsRef.current.enabled && !flagsRef.current.captureMode) {
-        setRootFlag("data-pair-comment-alt", event.altKey);
-        if (event.key === "Alt" && lastPointerRef.current) {
-          evaluateHoverPoint(
-            lastPointerRef.current.x,
-            lastPointerRef.current.y,
-            event.altKey,
-          );
-        }
+      if (!stateRef.current.pickMode || dist >= 16) return;
+      const target = resolveTargetUnderPoint(
+        { x: event.clientX, y: event.clientY },
+        hostElement,
+        stateRef.current.ignoreSelectors,
+      );
+      setHoverRect(null);
+      if (!target) {
+        stateRef.current.onExitPick?.();
+        return;
       }
-    };
-
-    const onBlur = (): void => {
-      setRootFlag("data-pair-comment-alt", false);
-      clearHover();
-    };
-
-    const onPointerCancel = (): void => {
-      dragStartRef.current = null;
+      const picked = buildElementAnchor(target);
+      stateRef.current.onExitPick?.();
+      stateRef.current.onPickElement(picked.anchor, picked.rect, {
+        captureCrop: picked.captureCrop,
+      });
+    },
+    onPointerCancel: () => {
+      shieldStartRef.current = null;
       setDragRect(null);
-      clearHover();
-    };
-
-    document.addEventListener("pointermove", onPointerMove, true);
-    document.addEventListener("pointerdown", onPointerDown, true);
-    document.addEventListener("pointerup", onPointerUp, true);
-    document.addEventListener("click", onClickCapture, true);
-    document.addEventListener("pointercancel", onPointerCancel, true);
-    document.addEventListener("pointerleave", clearHover);
-    document.addEventListener("touchstart", clearHover, { passive: true });
-    document.addEventListener("touchmove", onTouchMove, { passive: false });
-    window.addEventListener("keydown", onKeyModifier, true);
-    window.addEventListener("keyup", onKeyModifier, true);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("scroll", clearHover, {
-      capture: true,
-      passive: true,
-    });
-    return (): void => {
-      detachStyle();
-      setCursorTarget(null);
-      lastPointerRef.current = null;
-      clearTimerRef(hoverTimerRef);
-      clearTimerRef(tapTimerRef);
-      setRootFlag("data-pair-comment-mode", false);
-      setRootFlag("data-pair-capture-mode", false);
-      setRootFlag("data-pair-comment-alt", false);
-      document.removeEventListener("pointermove", onPointerMove, true);
-      document.removeEventListener("pointerdown", onPointerDown, true);
-      document.removeEventListener("pointerup", onPointerUp, true);
-      document.removeEventListener("click", onClickCapture, true);
-      document.removeEventListener("pointercancel", onPointerCancel, true);
-      document.removeEventListener("pointerleave", clearHover);
-      document.removeEventListener("touchstart", clearHover);
-      document.removeEventListener("touchmove", onTouchMove);
-      window.removeEventListener("keydown", onKeyModifier, true);
-      window.removeEventListener("keyup", onKeyModifier, true);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("scroll", clearHover, true);
-    };
-  }, [active, hostElement, setHoverRect]);
+      setHoverRect(null);
+    },
+  };
 
   return {
     hoverRect,
-    dragRect: active ? dragRect : null,
+    dragRect: captureMode || allowShiftCapture ? dragRect : null,
+    shieldHandlers,
   };
 }

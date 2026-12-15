@@ -3,7 +3,7 @@
  * compact anchored SendPopover, lazy DrawingStage, and lazy Lightbox from the
  * OverlaySurface state machine.
  */
-import type { Dispatch, ReactElement, RefObject } from "react";
+import type { CSSProperties, Dispatch, ReactElement, RefObject } from "react";
 import { lazy } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
@@ -13,6 +13,11 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "../actions.ts";
 import type { StageEnv } from "../drawing/stageSession.ts";
+import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
+import type {
+  BoxRect,
+  ShieldPointerHandlers,
+} from "../hooks/useCommentMode.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import type { NotificationsController } from "../hooks/useNotifications.ts";
 import type { OverlaySyncState } from "../hooks/useOverlayState.ts";
@@ -545,6 +550,45 @@ function renderSettings(ctx: SurfaceRenderContext): ReactElement {
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
     />
+  );
+}
+
+function boxStyle(r: BoxRect, outset = 0): CSSProperties {
+  return {
+    left: `${r.left - outset}px`,
+    top: `${r.top - outset}px`,
+    width: `${r.width + outset * 2}px`,
+    height: `${r.height + outset * 2}px`,
+  };
+}
+
+export function OverlayInteractionBoxes(props: {
+  pickMode: boolean;
+  captureMode: boolean;
+  hoverRect: BoxRect | null;
+  dragRect: BoxRect | null;
+  shieldHandlers: ShieldPointerHandlers;
+}): ReactElement {
+  return (
+    <>
+      {(props.pickMode || props.captureMode) && (
+        <div
+          className="pick-shield"
+          data-mode={props.captureMode ? "capture" : "pick"}
+          aria-hidden="true"
+          {...props.shieldHandlers}
+        />
+      )}
+      {props.hoverRect && (
+        <div
+          className="inspect-box"
+          style={boxStyle(props.hoverRect, ELEMENT_HIGHLIGHT_OUTSET)}
+        />
+      )}
+      {props.dragRect && (
+        <div className="capture-box" style={boxStyle(props.dragRect)} />
+      )}
+    </>
   );
 }
 

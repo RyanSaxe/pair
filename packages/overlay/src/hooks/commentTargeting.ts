@@ -1,6 +1,7 @@
 /**
- * DOM targeting, interactive control pass-through detection, text-glyph hit
- * testing, and dynamic Comment/Capture mode cursor stylesheets.
+ * DOM target sizing, HTML-spec native interactive check, point-based element
+ * resolution through `pointer-events: none` (for Pick element shield), and
+ * ephemeral popup context labeling.
  */
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { computeStableSelector } from "../anchors.ts";
@@ -13,7 +14,9 @@ export interface BoxRect {
   height: number;
 }
 
-const INTERACTIVE_CONTROL_SELECTOR = [
+export const ELEMENT_HIGHLIGHT_OUTSET = 6;
+
+const NATIVE_INTERACTIVE_SELECTOR = [
   "a[href]",
   "button",
   "input",
@@ -22,48 +25,35 @@ const INTERACTIVE_CONTROL_SELECTOR = [
   "summary",
   "label",
   "option",
-  '[role="tab"]',
-  '[role="button"]',
-  '[role="checkbox"]',
-  '[role="radio"]',
-  '[role="switch"]',
-  '[role="menuitem"]',
-  '[role="link"]',
-  '[role="slider"]',
-  '[role="option"]',
   '[contenteditable]:not([contenteditable="false"])',
 ].join(", ");
 
-const POINTER_CONTROL_SELECTOR = [
+const PICK_SNAP_CONTROL_SELECTOR = [
   "a[href]",
   "button",
-  "summary",
-  "label",
+  "input",
   "select",
-  'input[type="checkbox"]',
-  'input[type="radio"]',
-  'input[type="button"]',
-  'input[type="submit"]',
-  'input[type="reset"]',
-  'input[type="range"]',
+  "textarea",
+  "summary",
+  "option",
+  '[role="option"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="switch"]',
+  '[role="slider"]',
   '[role="tab"]',
-  '[role="button"]',
   '[role="checkbox"]',
   '[role="radio"]',
-  '[role="switch"]',
-  '[role="menuitem"]',
-  '[role="link"]',
-  '[role="slider"]',
-  '[role="option"]',
+  '[role="button"]',
 ].join(", ");
 
-const TEXT_INPUT_SELECTOR = [
-  'input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="range"]):not([type="color"]):not([type="file"])',
-  "textarea",
-  '[contenteditable]:not([contenteditable="false"])',
+const EPHEMERAL_POPUP_SELECTOR = [
+  '[role="listbox"]',
+  '[role="menu"]',
+  '[role="tooltip"]',
+  "[data-radix-popper-content-wrapper]",
 ].join(", ");
-
-export const ELEMENT_HIGHLIGHT_OUTSET = 6;
 
 const BLOCK_HOVER_SELECTOR = [
   "[data-diagram]",
@@ -93,26 +83,10 @@ const BLOCK_HOVER_SELECTOR = [
   "dd",
 ].join(", ");
 
-const CLICK_TARGET_SELECTOR = `${BLOCK_HOVER_SELECTOR}, ${INTERACTIVE_CONTROL_SELECTOR}`;
-
 const CONTAINER_TARGET_SELECTOR = "aside, section, article, form";
 
 const EMBEDDED_WIDGET_CHILD_SELECTOR =
   ":scope > pre, :scope > table, :scope > svg, :scope > img, :scope > canvas, :scope > figure";
-
-const EXCLUDED_CURSOR_DESCENDANTS =
-  ":not([data-pair-ignore]):not([data-pair-ignore] *)";
-
-const TEXT_CURSOR_SELECTOR =
-  "p, h1, h2, h3, h4, h5, h6, li, dt, dd, pre, code, blockquote, td, th, figcaption";
-
-export const COMMENT_MODE_CSS = [
-  `[data-pair-comment-mode="true"] [data-pair-comment-target="true"]${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"] [data-pair-comment-target="true"] *${EXCLUDED_CURSOR_DESCENDANTS} { cursor: pointer !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"]:is(${TEXT_CURSOR_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${TEXT_CURSOR_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} { cursor: text !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${POINTER_CONTROL_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS}, [data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${POINTER_CONTROL_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} * { cursor: pointer !important; }`,
-  `[data-pair-comment-mode="true"]:not([data-pair-comment-alt="true"]) [data-pair-comment-target="true"] :is(${TEXT_INPUT_SELECTOR})${EXCLUDED_CURSOR_DESCENDANTS} { cursor: text !important; }`,
-  `[data-pair-capture-mode="true"], [data-pair-capture-mode="true"] * { cursor: crosshair !important; user-select: none !important; -webkit-user-select: none !important; touch-action: none !important; }`,
-].join("\n");
 
 const PAGE_SHELL_SELECTOR = [
   "#__pair_tsx_root__",
@@ -125,42 +99,6 @@ const EXCLUDED_CHROME_SELECTOR =
   ".pk-code-add-btn, [data-pair-annotate-trigger], [data-pair-ignore]";
 
 const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
-
-function isPageShellElement(el: Element): boolean {
-  if (el === document.body || el === document.documentElement) return true;
-  if (el.matches(PAGE_SHELL_SELECTOR)) return true;
-  if (el.querySelector("main, .pk-page, [data-pair-canvas]") !== null) {
-    return true;
-  }
-  if (el.matches(BLOCK_HOVER_SELECTOR) || hasVisibleCardChrome(el)) {
-    return false;
-  }
-  const r = el.getBoundingClientRect();
-  return (
-    r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.8
-  );
-}
-
-export function isExcludedHostTarget(
-  hit: Element,
-  hostElement: HTMLElement,
-  ignoreSelectors?: readonly string[],
-): boolean {
-  if (hit === hostElement || hostElement.contains(hit)) return true;
-  if (isIgnoredElement(hit, ignoreSelectors)) return true;
-  if (isPageShellElement(hit)) return true;
-  return hit.closest(EXCLUDED_CHROME_SELECTOR) !== null;
-}
-
-export function isInteractiveControl(hit: Element): boolean {
-  if (hit instanceof HTMLElement && hit.isContentEditable) return true;
-  return hit.closest(INTERACTIVE_CONTROL_SELECTOR) !== null;
-}
-
-export function hasActiveTextSelection(): boolean {
-  const sel = window.getSelection();
-  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
-}
 
 function isNonTransparent(color: string): boolean {
   const normalized = color.trim().toLowerCase();
@@ -190,6 +128,66 @@ function hasVisibleCardChrome(el: Element): boolean {
   if (style.display === "inline") return false;
   const hasShadow = style.boxShadow !== "none" && style.boxShadow.length > 0;
   return hasCardBorder(style) || hasShadow;
+}
+
+function isPageShellElement(el: Element): boolean {
+  if (el === document.body || el === document.documentElement) return true;
+  if (el.matches(PAGE_SHELL_SELECTOR)) return true;
+  if (el.querySelector("main, .pk-page, [data-pair-canvas]") !== null) {
+    return true;
+  }
+  if (el.matches(BLOCK_HOVER_SELECTOR) || hasVisibleCardChrome(el)) {
+    return false;
+  }
+  const r = el.getBoundingClientRect();
+  return (
+    r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.8
+  );
+}
+
+export function isExcludedHostTarget(
+  hit: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): boolean {
+  if (hit === hostElement || hostElement.contains(hit)) return true;
+  if (isIgnoredElement(hit, ignoreSelectors)) return true;
+  if (isPageShellElement(hit)) return true;
+  return hit.closest(EXCLUDED_CHROME_SELECTOR) !== null;
+}
+
+export function isNativeInteractive(hit: Element): boolean {
+  if (hit instanceof HTMLElement && hit.isContentEditable) return true;
+  return hit.closest(NATIVE_INTERACTIVE_SELECTOR) !== null;
+}
+
+export function isEphemeralPopupElement(el: Element): boolean {
+  return el.closest(EPHEMERAL_POPUP_SELECTOR) !== null;
+}
+
+export function hasActiveTextSelection(): boolean {
+  const sel = window.getSelection();
+  return Boolean(sel && !sel.isCollapsed && sel.toString().trim().length > 0);
+}
+
+export function isMeaningfulMutation(
+  rec: MutationRecord,
+  hostElement: HTMLElement,
+): boolean {
+  if (rec.target === hostElement || hostElement.contains(rec.target)) {
+    return false;
+  }
+  if (rec.type === "attributes") {
+    return !rec.attributeName?.startsWith("data-pair-");
+  }
+  if (rec.type === "childList") {
+    const nodes = [
+      ...Array.from(rec.addedNodes),
+      ...Array.from(rec.removedNodes),
+    ];
+    return nodes.some((n) => n !== hostElement && !hostElement.contains(n));
+  }
+  return true;
 }
 
 function isSelfContainedVisualBlock(
@@ -276,7 +274,34 @@ function formControlLabel(el: Element): string | null {
   );
 }
 
+function findPopupTriggerLabel(popup: Element): string | null {
+  const id = popup.id;
+  const trigger = id
+    ? document.querySelector(`[aria-controls="${CSS.escape(id)}"]`)
+    : document.querySelector('[aria-expanded="true"]');
+  if (!trigger) return null;
+  return (
+    trigger.getAttribute("aria-label") ||
+    labelForControlId(trigger.id) ||
+    trigger.closest("label")?.textContent?.trim() ||
+    trigger.textContent?.trim() ||
+    null
+  );
+}
+
+function ephemeralPopupLabel(el: Element): string | null {
+  const popup = el.closest('[role="listbox"], [role="menu"]');
+  if (!popup) return null;
+  const raw = el instanceof HTMLElement ? el.innerText : (el.textContent ?? "");
+  const itemText = raw.trim().replaceAll(/\s+/g, " ");
+  if (!itemText) return null;
+  const triggerLabel = findPopupTriggerLabel(popup);
+  return triggerLabel ? `${itemText} (${triggerLabel})` : itemText;
+}
+
 export function labelForElement(el: Element): string {
+  const popup = ephemeralPopupLabel(el);
+  if (popup) return truncateLabel(popup);
   const custom = el.getAttribute("data-label") ?? el.getAttribute("aria-label");
   if (custom) return truncateLabel(custom);
   const controlLabel = formControlLabel(el);
@@ -319,14 +344,8 @@ function directContentTarget(
   );
 }
 
-function resolveAnnotatableContent(
-  hit: Element,
-  includeControls: boolean,
-): Element | null {
-  const selector = includeControls
-    ? CLICK_TARGET_SELECTOR
-    : BLOCK_HOVER_SELECTOR;
-  const specific = validTarget(hit.closest(selector));
+function resolveAnnotatableContent(hit: Element): Element | null {
+  const specific = validTarget(hit.closest(BLOCK_HOVER_SELECTOR));
   const container = hit.closest(CONTAINER_TARGET_SELECTOR);
   if (specific && (!container || container.contains(specific))) {
     return specific;
@@ -339,29 +358,115 @@ function resolveAnnotatableContent(
 }
 
 export function pickClickTarget(hit: Element): Element | null {
-  return resolveAnnotatableContent(hit, true);
+  return resolveAnnotatableContent(hit);
 }
 
-export function pickHoverBlock(hit: Element, altKey: boolean): Element | null {
-  if (altKey) {
-    const control = hit.closest(INTERACTIVE_CONTROL_SELECTOR);
-    if (control) return control;
-  } else if (isInteractiveControl(hit)) {
-    return null;
+function isElementInReactedSet(
+  hit: Element,
+  stopAt: Element,
+  reacted: WeakSet<Element>,
+): boolean {
+  let cursor: Element | null = hit;
+  while (cursor) {
+    if (reacted.has(cursor)) return true;
+    if (cursor === stopAt) break;
+    cursor = cursor.parentElement;
   }
-  return resolveAnnotatableContent(hit, false);
+  return false;
 }
 
-export function resolveClickTarget(
+export function pickHoverBlock(
+  hit: Element,
+  reacted: WeakSet<Element>,
+): Element | null {
+  if (isNativeInteractive(hit) || reacted.has(hit)) return null;
+  const block = resolveAnnotatableContent(hit);
+  if (!block || isElementInReactedSet(hit, block, reacted)) return null;
+  return block;
+}
+
+function rectContainsPoint(rect: DOMRect, x: number, y: number): boolean {
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    x >= rect.left &&
+    x <= rect.right &&
+    y >= rect.top &&
+    y <= rect.bottom
+  );
+}
+
+function isVisibleElement(el: Element): boolean {
+  const style = window.getComputedStyle(el);
+  return (
+    style.display !== "none" &&
+    style.visibility !== "hidden" &&
+    style.opacity !== "0"
+  );
+}
+
+function descendIntoChildAtPoint(
+  root: Element,
+  point: { x: number; y: number },
+  ignoreSelectors?: readonly string[],
+): Element {
+  let current = root;
+  for (let depth = 0; depth < 12; depth += 1) {
+    let matchedChild: Element | null = null;
+    const children = Array.from(current.children);
+    for (let i = children.length - 1; i >= 0; i -= 1) {
+      const child = children[i];
+      if (!child || isIgnoredElement(child, ignoreSelectors)) continue;
+      if (
+        rectContainsPoint(child.getBoundingClientRect(), point.x, point.y) &&
+        isVisibleElement(child)
+      ) {
+        matchedChild = child;
+        break;
+      }
+    }
+    if (!matchedChild) break;
+    current = matchedChild;
+  }
+  return current;
+}
+
+function isPickableCandidate(
+  el: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): boolean {
+  if (el === hostElement || hostElement.contains(el)) return false;
+  if (isIgnoredElement(el, ignoreSelectors)) return false;
+  return el.closest(EXCLUDED_CHROME_SELECTOR) === null;
+}
+
+export function resolveTargetUnderPoint(
   point: { x: number; y: number },
   hostElement: HTMLElement,
   ignoreSelectors?: readonly string[],
 ): Element | null {
-  const hit = document.elementFromPoint(point.x, point.y);
-  if (!hit || isExcludedHostTarget(hit, hostElement, ignoreSelectors)) {
-    return null;
+  const stack = document.elementsFromPoint(point.x, point.y);
+  const top =
+    stack.find(
+      (el) =>
+        el !== document.documentElement &&
+        el !== document.body &&
+        isPickableCandidate(el, hostElement, ignoreSelectors),
+    ) ?? document.body;
+  if (!top) return null;
+  const deepest = descendIntoChildAtPoint(top, point, ignoreSelectors);
+  if (!isPickableCandidate(deepest, hostElement, ignoreSelectors)) return null;
+  const snappedControl = deepest.closest(PICK_SNAP_CONTROL_SELECTOR);
+  if (
+    snappedControl &&
+    isPickableCandidate(snappedControl, hostElement, ignoreSelectors)
+  ) {
+    return snappedControl;
   }
-  return pickClickTarget(hit);
+  return isPageShellElement(deepest)
+    ? null
+    : (resolveAnnotatableContent(deepest) ?? deepest);
 }
 
 export function buildRegionAnchor(
@@ -370,7 +475,7 @@ export function buildRegionAnchor(
   ignoreSelectors?: readonly string[],
 ): { anchor: Anchor; mermaidSource?: string } {
   const centerEl =
-    resolveClickTarget(
+    resolveTargetUnderPoint(
       {
         x: dragRect.left + dragRect.width / 2,
         y: dragRect.top + dragRect.height / 2,

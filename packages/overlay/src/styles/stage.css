@@ -21,12 +21,19 @@
   }
 }
 
-.capture-backdrop {
+.pick-shield {
   position: fixed;
   inset: 0;
-  z-index: 2147482984;
-  pointer-events: none;
+  z-index: 2147482975;
+  pointer-events: auto;
   touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.pick-shield[data-mode="capture"] {
+  cursor: crosshair;
 }
 
 .capture-box {

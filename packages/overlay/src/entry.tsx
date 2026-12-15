@@ -35,6 +35,7 @@ import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
 import tokensCss from "./styles/tokens.css";
 import { createHttpTransport } from "./transport.ts";
+import { ensureWindowGuard } from "./windowGuard.ts";
 
 // Flush passive effects right after commit instead of waiting a full rAF+timer
 // frame, matching React 19 interactive listener/focus timing.
@@ -182,6 +183,11 @@ const ISOLATED_SHADOW_EVENTS = [
   "mousedown",
   "pointerdown",
   "click",
+  "touchstart",
+  "touchend",
+  "touchmove",
+  "wheel",
+  "focusin",
 ] as const;
 
 function isolateShadowEvents(shadow: ShadowRoot): void {
@@ -295,10 +301,17 @@ function promoteOverlayHost(host: HTMLElement): void {
       applyTopLayer();
       return;
     }
+    const prevFocus =
+      host.shadowRoot?.activeElement instanceof HTMLElement
+        ? host.shadowRoot.activeElement
+        : null;
     reparenting = true;
     try {
       parent.append(host);
       applyTopLayer();
+      if (prevFocus?.isConnected) {
+        prevFocus.focus({ preventScroll: true });
+      }
     } finally {
       reparenting = false;
     }
@@ -421,6 +434,7 @@ function mountOverlay(): void {
   host.id = OVERLAY_HOST_ID;
   host.setAttribute("popover", "manual");
   host.style.cssText = FALLBACK_HOST_STYLE;
+  ensureWindowGuard(OVERLAY_HOST_ID);
   document.documentElement.append(host);
   promoteOverlayHost(host);
   installProxyLinkInterceptor(config, host);

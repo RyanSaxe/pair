@@ -32,6 +32,7 @@ export type StatusPillAction =
   | { kind: "open_sheet" }
   | { kind: "reload_revision" }
   | { kind: "undo_delete"; noteId: string }
+  | { kind: "cancel_pick" }
   | { kind: "cancel_capture" }
   | { kind: "host_action"; onAction: () => void };
 

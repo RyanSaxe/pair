@@ -417,6 +417,40 @@ function uploadStageScene(
   return uploadDrawingScene(scene, env.theme, env.transport);
 }
 
+export function attachElementCrop(rect: BoxRect, env: StageEnv): void {
+  const pad = 12;
+  const left = Math.max(0, Math.round(rect.left - pad));
+  const top = Math.max(0, Math.round(rect.top - pad));
+  const width = Math.min(
+    Math.max(48, Math.round(rect.width + pad * 2)),
+    Math.max(48, window.innerWidth - left),
+  );
+  const height = Math.min(
+    Math.max(36, Math.round(rect.height + pad * 2)),
+    Math.max(36, window.innerHeight - top),
+  );
+  void captureRegionToDataUrl({ left, top, width, height })
+    .then(async (dataUrl) => {
+      if (!dataUrl?.startsWith("data:image/png;base64,")) return;
+      const dataBase64 = dataUrl.slice("data:image/png;base64,".length);
+      const res = await env.transport.send({
+        type: "upload_asset",
+        kind: "image",
+        mimeType: "image/png",
+        dataBase64,
+        width,
+        height,
+      });
+      if (isAttachment(res)) {
+        env.dispatch({
+          type: "popover_edit",
+          edit: { kind: "add_attachment", attachment: res },
+        });
+      }
+    })
+    .catch(() => undefined);
+}
+
 export function attachStageAndUpload(
   stage: StageSurface,
   scene: ExcalidrawScene,

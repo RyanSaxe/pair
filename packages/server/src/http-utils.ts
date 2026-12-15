@@ -31,6 +31,8 @@ export function escapeJsonForScript(value: unknown): string {
     .replace(/<\/(script)/gi, "<\\/$1");
 }
 
+export const OVERLAY_EARLY_GUARD_JS = `(function(){if(window.pairOverlayGuard)return;var g={hostId:"__pair_overlay_host__",shieldActive:false,onEscape:null};window.pairOverlayGuard=g;function h(){return document.getElementById(g.hostId);}function inH(e){var el=h();return Boolean(el&&(e.composedPath?e.composedPath().indexOf(el)!==-1:el.contains(e.target)));}window.addEventListener("focusout",function(e){var el=h();var n=e.relatedTarget;if(el&&(n===el||(n instanceof Node&&el.contains(n))))e.stopImmediatePropagation();},true);window.addEventListener("keydown",function(e){if(e.key==="Escape"&&g.onEscape&&g.onEscape()){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}},true);["pointerdown","pointerup","pointermove","mousedown","mouseup","click","touchstart","touchend","touchmove","contextmenu"].forEach(function(t){window.addEventListener(t,function(e){if(!g.shieldActive||inH(e))return;if(e.cancelable)e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},true);});})();`;
+
 export function buildOverlayInjectionHtml(
   config: OverlayConfig,
   options?: { readonly scriptUrl?: string },
@@ -45,7 +47,7 @@ export function buildOverlayInjectionHtml(
   });
   return [
     `<script id="__pair_config__" type="application/json">${configJson}</script>`,
-    `<script>window.__PAIR_OVERLAY_CONFIG__=JSON.parse(document.getElementById("__pair_config__").textContent);</script>`,
+    `<script>window.__PAIR_OVERLAY_CONFIG__=JSON.parse(document.getElementById("__pair_config__").textContent);${OVERLAY_EARLY_GUARD_JS}</script>`,
     scriptTag,
   ].join("\n");
 }

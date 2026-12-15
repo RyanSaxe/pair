@@ -432,6 +432,7 @@ export function handleStatusPillAction(
     env: StageEnv;
     sync: OverlaySyncState;
     openSeqRef: { current: number };
+    onCancelPick?: () => void;
     onCancelCapture?: () => void;
   },
 ): void {
@@ -454,6 +455,9 @@ export function handleStatusPillAction(
       return;
     case "undo_delete":
       sync.cancelPendingDelete(action.noteId);
+      return;
+    case "cancel_pick":
+      ctx.onCancelPick?.();
       return;
     case "cancel_capture":
       ctx.onCancelCapture?.();

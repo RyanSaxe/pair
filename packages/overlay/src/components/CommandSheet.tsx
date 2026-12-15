@@ -692,6 +692,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     }
     if (overflowMenuOpen) {
       setOverflowMenuOpen(false);
+      queueMicrotask(() => {
+        const trigger = paneRef.current?.querySelector(
+          '[aria-label="More actions"]',
+        );
+        if (trigger instanceof HTMLElement) {
+          trigger.focus({ preventScroll: true });
+        }
+      });
       return true;
     }
     if (isPhoneViewport() && mobileView === "detail") {

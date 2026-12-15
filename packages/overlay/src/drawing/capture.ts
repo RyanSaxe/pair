@@ -473,6 +473,8 @@ function normalizeFixedPosition(
   dest.style.top = `${rect.top + window.scrollY - ctx.bodyDocTop}px`;
   dest.style.right = "auto";
   dest.style.bottom = "auto";
+  dest.style.transform = "none";
+  dest.style.translate = "none";
 }
 
 function hasInnerElementScroll(
