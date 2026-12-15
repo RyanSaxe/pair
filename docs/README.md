@@ -20,11 +20,11 @@
 
 ## Guides
 
-- [Search and inbox](guides/search.md): Command Sheet (`⌘K`) full-text search,
-  namespace filters, and the Bell inbox.
+- [Search and inbox](guides/search.md): unified Inbox and search workbench (`⌘K`
+  and `B`), `in:<namespace>` queries, and Scope, Revision, and Kinds filters.
 - [Advanced setup](guides/advanced-setup.md): theme presets, phone access via
-  `PAIR_HOST`, hub plugins, custom moment files, pluggable `wake.provider`, and
-  multi-agent terminal messaging.
+  `PAIR_HUB_HOST` and `PAIR_HOST`, hub plugins, custom moment files, pluggable
+  `wake.provider`, and multi-agent terminal messaging.
 - [Migrating from pair 0.6 to 1.0](guides/migration.md): mapping old CLI
   commands to `pair-mcp` tools and running side by side with `0.6`.
 

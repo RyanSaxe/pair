@@ -169,14 +169,30 @@ function readPinViewport(checkSticky = true): PinViewport {
   };
 }
 
-function isCodeLineAnchor(anchor: Anchor): boolean {
+function isCodeLineAnchor(anchor: Anchor, el: Element | null): boolean {
   return (
-    anchor.kind === "element" && anchor.selector.includes("data-code-line")
+    (anchor.kind === "element" && anchor.selector.includes("data-code-line")) ||
+    Boolean(el?.matches("[data-code-line], .pk-code-line"))
   );
 }
 
-function isGutterClipped(rawRect: DOMRect, rect: DOMRect): boolean {
-  return rawRect.left + 20 < rect.left || rawRect.left > rect.right - 8;
+function isGutterClipped(rect: DOMRect): boolean {
+  return rect.width < 24 || rect.height < 8;
+}
+
+function computeCodeLineAnchor(
+  rect: DOMRect,
+  rawRect: DOMRect,
+): {
+  x: number;
+  yOffset: number;
+} {
+  const leftEdge = Math.max(rect.left, rawRect.left);
+  const desired = leftEdge + 15;
+  return {
+    x: rect.width >= 28 ? Math.min(rect.right - 13, desired) : desired,
+    yOffset: Math.min(10, Math.max(8, Math.round(rect.height / 2))),
+  };
 }
 
 interface PinBase {
@@ -203,20 +219,22 @@ function computePinBase(
   const geom = resolveAnchorGeometry(item.anchor);
   if (!geom) return null;
   const { el, rect, rawRect } = geom;
-  const isCodeLine = isCodeLineAnchor(item.anchor);
-  if (isCodeLine && !isDragging && isGutterClipped(rawRect, rect)) {
+  const isCodeLine = isCodeLineAnchor(item.anchor, el);
+  if (isCodeLine && !isDragging && isGutterClipped(rect)) {
     return null;
   }
   const inSticky = findStickyOrFixedAncestor(el) !== null;
   if (!inSticky && !isDragging && isHiddenBehindSticky(el, rect, viewport)) {
     return null;
   }
-  const anchorX = isCodeLine ? rawRect.left + 10 : rect.left + rect.width - 8;
+  const anchor = isCodeLine
+    ? computeCodeLineAnchor(rect, rawRect)
+    : { x: rect.left + rect.width - 8, yOffset: 8 };
   return inSticky
-    ? { left: anchorX, top: rect.top + 8, fixed: true }
+    ? { left: anchor.x, top: rect.top + anchor.yOffset, fixed: true }
     : {
-        left: anchorX + viewport.scrollX,
-        top: rect.top + viewport.scrollY + 8,
+        left: anchor.x + viewport.scrollX,
+        top: rect.top + viewport.scrollY + anchor.yOffset,
         fixed: false,
       };
 }

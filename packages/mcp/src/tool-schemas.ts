@@ -407,8 +407,17 @@ export interface ListArtifactsResult {
   readonly total: number;
 }
 
+export interface ListedCollectionPageSummary {
+  readonly id: string;
+  readonly artifactId: string;
+  readonly title: string;
+  readonly kind: Artifact["kind"];
+  readonly status: "pending" | "started" | "published";
+}
+
 export interface ListedCollectionSummary {
   readonly id: string;
+  readonly collectionId: string;
   readonly title: string;
   readonly namespace: string;
   readonly round: number;
@@ -418,6 +427,7 @@ export interface ListedCollectionSummary {
   readonly url: string;
   readonly phoneUrl?: string;
   readonly pageCount: number;
+  readonly pages: readonly ListedCollectionPageSummary[];
   readonly updatedAt: string;
 }
 

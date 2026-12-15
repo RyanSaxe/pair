@@ -82,7 +82,6 @@ function pickOptionIndexForKey(ev: KeyboardEvent<HTMLDialogElement>): number {
 function handlePaneDigitPick(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
-    paneEl: HTMLElement | null;
     selected: WorkbenchItem | null;
     draft: string;
     onPick: (option: ThreadOption) => void;
@@ -92,16 +91,49 @@ function handlePaneDigitPick(
   if (
     idx < 0 ||
     ctx.draft.trim().length > 0 ||
-    ctx.selected?.kind !== "thread"
+    ctx.selected?.kind !== "thread" ||
+    ctx.selected.resolved
   ) {
     return false;
   }
-  const target = ev.target instanceof Node ? ev.target : null;
-  if (!target || !ctx.paneEl?.contains(target)) return false;
   const opt = ctx.selected.options[idx];
   if (!opt) return false;
   ev.preventDefault();
   ctx.onPick(opt);
+  return true;
+}
+
+export function pickNextUnreadWorkbenchItem(
+  items: readonly WorkbenchItem[],
+  selectedKey: string | null,
+  delta: 1 | -1,
+): WorkbenchItem | null {
+  const len = items.length;
+  if (len === 0) return null;
+  const curIdx = selectedKey
+    ? items.findIndex((item) => item.key === selectedKey)
+    : -1;
+  let start = curIdx + delta;
+  if (curIdx < 0) start = delta > 0 ? 0 : len - 1;
+  for (let offset = 0; offset < len; offset += 1) {
+    const idx = (((start + offset * delta) % len) + len) % len;
+    const candidate = items[idx];
+    if (candidate?.unread) return candidate;
+  }
+  return null;
+}
+
+function handleUnreadCycleKey(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  onCycleUnread?: (delta: 1 | -1) => void,
+): boolean {
+  if (!onCycleUnread || ev.metaKey || ev.ctrlKey || ev.altKey) return false;
+  if (ev.key.toLowerCase() !== "u" || isEditableElement(ev.target)) {
+    return false;
+  }
+  ev.preventDefault();
+  ev.stopPropagation();
+  onCycleUnread(ev.shiftKey ? -1 : 1);
   return true;
 }
 
@@ -134,7 +166,6 @@ function handleDialogShortcuts(
 export function handleWorkbenchDialogKeyDown(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
-    paneEl: HTMLElement | null;
     selected: WorkbenchItem | null;
     draft: string;
     hasActiveToast: boolean;
@@ -142,10 +173,12 @@ export function handleWorkbenchDialogKeyDown(
     onOpenItem: (item: WorkbenchItem) => void;
     onPickOption: (option: ThreadOption) => void;
     onMoveList: (delta: number) => void;
+    onCycleUnread?: (delta: 1 | -1) => void;
   },
 ): void {
   if (ev.nativeEvent.isComposing) return;
   if (handleDialogShortcuts(ev, ctx)) return;
+  if (handleUnreadCycleKey(ev, ctx.onCycleUnread)) return;
   if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
   const isArrow = ev.key === "ArrowDown" || ev.key === "ArrowUp";
   if (isArrow && !isEditableElement(ev.target)) {

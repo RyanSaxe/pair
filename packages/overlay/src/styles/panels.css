@@ -350,9 +350,7 @@
   word-break: break-word;
 }
 
-.msg .body code,
-.sh-row .qtext code,
-.reply-card code {
+.msg .body code {
   font-family: var(--mono);
   font-size: 0.9em;
   padding: 1px 4px;
@@ -404,8 +402,7 @@
   max-width: 100%;
 }
 
-.msg .body .md-pre code,
-.reply-card .md-pre code {
+.msg .body .md-pre code {
   padding: 0;
   border-radius: 0;
   background: none;
@@ -416,17 +413,13 @@
   word-break: normal;
 }
 
-.msg .body a[href],
-.sh-row .qtext a[href],
-.reply-card a[href]:not(.btn):not(.source-chip) {
+.msg .body a[href] {
   color: var(--accent);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 
-.msg .body a[href]:hover,
-.sh-row .qtext a[href]:hover,
-.reply-card a[href]:not(.btn):not(.source-chip):hover {
+.msg .body a[href]:hover {
   opacity: 0.85;
 }
 
@@ -647,7 +640,8 @@
 .atts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   padding: 8px 8px 0;
 }
 
@@ -656,12 +650,14 @@
   width: 56px;
   height: 56px;
   border-radius: 6px;
+  flex: none;
 }
 
 .att img {
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   background: var(--card);
   border-radius: 6px;
   box-shadow: 0 0 0 1px var(--line-2);
@@ -670,6 +666,7 @@
 .sh-atts {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   margin-top: 6px;
 }
@@ -687,14 +684,14 @@
 .sh-att img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
   display: block;
 }
 
 .att .rm {
   position: absolute;
-  top: -6px;
-  right: -6px;
+  top: 3px;
+  right: 3px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -702,13 +699,13 @@
   place-items: center;
   background: var(--fg);
   color: var(--raise);
-  box-shadow: 0 0 0 2px var(--raise);
+  box-shadow: 0 0 0 1.5px var(--raise);
 }
 
 .att .ed {
   position: absolute;
-  right: -6px;
-  bottom: -6px;
+  right: 3px;
+  bottom: 3px;
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -716,7 +713,7 @@
   place-items: center;
   background: var(--fg);
   color: var(--raise);
-  box-shadow: 0 0 0 2px var(--raise);
+  box-shadow: 0 0 0 1.5px var(--raise);
 }
 
 .att-file-chip {
@@ -884,6 +881,9 @@
 }
 
 @media (pointer: coarse), (max-width: 720px) {
+  .popover:not([data-anchored="doc"]) {
+    margin-bottom: var(--pair-bar-b, 0px);
+  }
   .enter {
     width: 36px;
     height: 36px;
@@ -891,6 +891,10 @@
   .strip .icon-btn {
     width: 36px;
     height: 36px;
+  }
+  .msg-agree {
+    min-height: 32px;
+    padding: 0 9px;
   }
   .inline-warn-btn {
     height: 32px;
@@ -908,7 +912,9 @@
     min-width: 36px;
     min-height: 36px;
   }
-  .pop-hd .icon-btn {
+  .pop-whisper-hd .icon-btn {
+    width: 44px;
+    height: 44px;
     min-width: 44px;
     min-height: 44px;
   }

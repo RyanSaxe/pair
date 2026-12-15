@@ -685,7 +685,7 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
   assert.deepEqual(pageErrors, []);
 });
 
-void test("Chrome for Testing: QA regressions (Bell===Inbox, option description, overflow menu Escape, G with C off, U cycling)", async (t) => {
+void test("Chrome for Testing: QA regressions (Bell===Inbox, option description, overflow menu Escape, Pick mode C -> G cancel, U cycling)", async (t) => {
   const env = await setupMobileAndNavHub();
   t.after(async () => {
     await env.close();
@@ -772,7 +772,8 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   });
   assert.equal(askMorePresent.more, false);
   assert.equal(askMorePresent.pin, true);
-  assert.equal(askMorePresent.agree, true);
+  // Multiple-choice Ask questions with options omit the floating thumbs-up button (U03)
+  assert.equal(askMorePresent.agree, false);
 
   await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
@@ -848,26 +849,35 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   await page.keyboard.press("Escape");
   await page.waitForTimeout(100);
 
-  // 3. Turn Comment mode OFF (`C`) and press `G` -> General composer still opens!
+  // 3. Enter one-shot Pick mode (`C`) and press `G` -> Pick mode cancels cleanly and General composer opens
   await page.keyboard.press("c");
-  await page.waitForTimeout(80);
-  await page.keyboard.press("g");
   await page.waitForFunction(
     () =>
-      Boolean(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector(".popover"),
-      ),
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector('[data-act="comment"]')
+        ?.getAttribute("aria-pressed") === "true",
+    undefined,
+    { timeout: 5_000 },
+  );
+  await page.keyboard.press("g");
+  await page.waitForFunction(
+    () => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      return (
+        Boolean(sr?.querySelector(".popover")) &&
+        sr
+          ?.querySelector('[data-act="comment"]')
+          ?.getAttribute("aria-pressed") === "false"
+      );
+    },
     undefined,
     { timeout: 5_000 },
   );
   await page.keyboard.press("Escape");
   await page.waitForTimeout(100);
 
-  // 4. Turn Comment mode back ON (`C`) and press `U` -> Popover opens WITHOUT trapping focus in textarea
-  await page.keyboard.press("c");
-  await page.waitForTimeout(80);
+  // 4. Press `U` -> Unread thread popover opens WITHOUT trapping focus in textarea
   await page.keyboard.press("u");
   await page.waitForFunction(
     () =>

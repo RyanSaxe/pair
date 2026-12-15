@@ -1,5 +1,5 @@
-/* Comment mode hover outline, region marquee, draggable pins, expandable
- * drawing stage, and lightbox styles. */
+/* Element hover outline, Pick/Screenshot shield & region marquee, draggable
+ * pins, expandable drawing stage, and lightbox styles. */
 
 /* Calm opacity-only comment hover outline & region drag marquee */
 .inspect-box {
@@ -131,7 +131,8 @@
   transition: scale 0.15s var(--ease);
 }
 
-.ov-root[data-theme="light"] .pin {
+.ov-root[data-theme="light"] .pin:not(.ask):not(.done):not(.draft) {
+  background: color-mix(in srgb, var(--note) 60%, #1c1917);
   color: #ffffff;
 }
 
@@ -318,8 +319,7 @@
 }
 
 .stage-bar .sep,
-.stage-bar .stage-sep,
-.stage-bar .stage-div {
+.stage-bar .stage-sep {
   width: 1px;
   height: 16px;
   background: var(--line);
@@ -479,8 +479,7 @@
   }
 
   .stage-bar .sep,
-  .stage-bar .stage-sep,
-  .stage-bar .stage-div {
+  .stage-bar .stage-sep {
     display: none;
   }
 }
@@ -531,8 +530,7 @@
   }
 
   .stage-bar .sep,
-  .stage-bar .stage-sep,
-  .stage-bar .stage-div {
+  .stage-bar .stage-sep {
     display: none;
   }
 

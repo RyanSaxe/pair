@@ -585,3 +585,158 @@ void test("/health fingerprint triggers graceful hub restart on stale plugin set
   assert.equal(artRes.status, 200);
   assert.match(await artRes.text(), /Still here after restart/);
 });
+
+void test("B01 + B14: default XDG settings path matches between plugin add and startPairMcpCli, --version prints version, unknown args fail", async (t) => {
+  const dirs = makeTempDirs("pair-mcp-b01-b14-");
+  const closers: Array<() => Promise<void>> = [];
+  t.after(async () => {
+    for (const close of closers.toReversed()) await close();
+    rmSync(dirs.rootDir, { recursive: true, force: true });
+  });
+
+  const xdgConfig = path.join(dirs.rootDir, "xdg-config");
+  const pluginPath = path.join(dirs.rootDir, "xdg-plugin.mjs");
+  writeFileSync(
+    pluginPath,
+    `export function createPairAppPlugin() {
+      return { id: "xdg-plug", version: "1.0.0", register() {} };
+    }\n`,
+    "utf8",
+  );
+  const env: NodeJS.ProcessEnv = {
+    XDG_CONFIG_HOME: xdgConfig,
+    XDG_STATE_HOME: dirs.stateDir,
+    PAIR_HUB_PORT: "0",
+    PAIR_WAKE: "off",
+  };
+
+  // B14: --version and unknown arguments
+  const verOut: string[] = [];
+  assert.equal(
+    await runPairMcpCli(["--version"], {
+      env,
+      stdout: (l) => verOut.push(l),
+      stderr: () => undefined,
+    }),
+    0,
+  );
+  assert.match(verOut.join("\n"), /^\d+\.\d+\.\d+/);
+
+  const badErr: string[] = [];
+  assert.equal(
+    await runPairMcpCli(["bogus"], {
+      env,
+      stdout: () => undefined,
+      stderr: (l) => badErr.push(l),
+    }),
+    1,
+  );
+  assert.match(badErr.join("\n"), /Unknown command or option "bogus"/);
+
+  // B01: plugin add without configDir writes to XDG pair-mcp/settings.json, and startPairMcpCli loads it!
+  assert.equal(
+    await runPairMcpCli(["plugin", "add", pluginPath], {
+      env,
+      stdout: () => undefined,
+      stderr: () => undefined,
+    }),
+    0,
+  );
+  const [, serverTransport] = InMemoryTransport.createLinkedPair();
+  const started = await startPairMcpCli({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: dirs.stateDir,
+    env,
+    transport: serverTransport,
+  });
+  closers.push(() => started.close());
+  assert.equal(started.hub.plugins.hasPlugin("xdg-plug"), true);
+});
+
+void test("B12 + B15 + B16: collection reply_feedback rejects lease-only renewal, reply_thread validates TSX, list_collections includes collectionId and pages", async (t) => {
+  const dirs = makeTempDirs("pair-mcp-b12-b15-");
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: dirs.stateDir,
+    configDir: dirs.configDir,
+    env: { PAIR_WAKE: "off" },
+    heartbeatMs: 0,
+    loadSettingsPlugins: false,
+  });
+  const bound = await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dirs.rootDir, { recursive: true, force: true });
+  });
+
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    env: { PAIR_WAKE: "off" },
+  });
+  const col = await handlers.create_collection({
+    id: "rev-col",
+    title: "Review Collection",
+    pages: [{ id: "p1", title: "Page 1", content: "<p>v1</p>" }],
+  });
+
+  // B16: list_collections includes collectionId and pages
+  const listed = await handlers.list_collections({});
+  const entry = listed.collections.find((c) => c.id === col.id);
+  assert.ok(entry);
+  assert.equal(entry.collectionId, col.id);
+  assert.equal(entry.pages.length, 1);
+  assert.equal(entry.pages[0]?.id, "p1");
+
+  // B12: feedback batch followed only by read_feedback (lease renewal) must reject outcome: "updated"
+  await new Promise((r) => setTimeout(r, 15));
+  const batch = hub.store.createFeedback(col.id, {
+    revision: 1,
+    summary: "Needs update",
+    items: [{ id: "n1", kind: "note", text: "Fix heading" }],
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  await handlers.read_feedback({ targetId: col.id });
+  await assert.rejects(
+    () =>
+      handlers.reply_feedback({
+        targetId: col.id,
+        batchId: batch.id,
+        outcome: "updated",
+      }),
+    /Cannot reply with outcome "updated"/,
+  );
+
+  // After a real collection update, outcome: "updated" succeeds
+  await new Promise((r) => setTimeout(r, 15));
+  await handlers.update_collection({
+    collectionId: col.id,
+    round: 2,
+    pages: [{ id: "p1", title: "Page 1", content: "<p>v2</p>" }],
+  });
+  const replied = await handlers.reply_feedback({
+    targetId: col.id,
+    batchId: batch.id,
+    outcome: "updated",
+  });
+  assert.equal(replied.feedback.outcome, "updated");
+
+  // B15: reply_thread rejects unbound @/ui component <Callout>
+  const thread = hub.store.createThread(col.id, {
+    revision: 2,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Question?",
+  });
+  await assert.rejects(
+    () =>
+      handlers.reply_thread({
+        targetId: col.id,
+        threadId: thread.id,
+        tsx: `export default function Reply() { return <Callout title="Bad">Unbound</Callout>; }`,
+      }),
+    /Unbound UI component.*Callout/i,
+  );
+});

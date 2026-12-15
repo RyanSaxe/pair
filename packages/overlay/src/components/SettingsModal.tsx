@@ -1,8 +1,8 @@
 /**
- * Extensible fixed-height Core Settings modal: Appearance (System/Light/Dark
- * mode + all 5 real theme presets with live Shadow DOM and document CSS
- * updates), Notifications (real Notification API toggle + localStorage chime
- * toggle), and host-registered extension tabs via settingsSections.
+ * Extensible Core Settings modal: Appearance (System/Light/Dark mode + all 5
+ * real theme presets with live Shadow DOM and document CSS updates),
+ * Notifications (real Notification API toggle + localStorage chime toggle),
+ * and host-registered extension tabs via settingsSections.
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";

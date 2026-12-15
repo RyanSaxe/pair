@@ -20,8 +20,10 @@ import { ensureWindowGuard } from "../windowGuard.ts";
 import {
   buildRegionAnchor,
   hasActiveTextSelection,
+  isAriaWidgetOrPopup,
   isEphemeralPopupElement,
   isExcludedHostTarget,
+  isInteractiveCustomControl,
   isMeaningfulMutation,
   isNativeInteractive,
   labelForElement,
@@ -131,6 +133,11 @@ function markElementReacted(target: Element, reacted: WeakSet<Element>): void {
   reacted.add(target);
   const block = pickClickTarget(target);
   if (block) reacted.add(block);
+}
+
+function isStaticInteractiveHit(hit: Element): boolean {
+  if (isNativeInteractive(hit) || isAriaWidgetOrPopup(hit)) return true;
+  return isInteractiveCustomControl(hit, pickClickTarget(hit));
 }
 
 function hasMeaningfulMutation(
@@ -377,7 +384,11 @@ export function useCommentMode(options: {
         const target = session.startTarget.isConnected
           ? pickClickTarget(session.startTarget)
           : null;
-        if (!target || isExcludedHostTarget(target, hostElement, selectors)) {
+        if (
+          !target ||
+          isExcludedHostTarget(target, hostElement, selectors) ||
+          isInteractiveCustomControl(session.startTarget, target)
+        ) {
           return;
         }
         const picked = buildElementAnchor(target);
@@ -434,7 +445,12 @@ export function useCommentMode(options: {
       const hit = resolvePointerHit(event);
       if (
         !hit ||
-        isExcludedHostTarget(hit, hostElement, stateRef.current.ignoreSelectors)
+        isExcludedHostTarget(
+          hit,
+          hostElement,
+          stateRef.current.ignoreSelectors,
+        ) ||
+        isStaticInteractiveHit(hit)
       ) {
         tapSessionRef.current = null;
         return;
@@ -445,7 +461,7 @@ export function useCommentMode(options: {
         scrollY: window.scrollY,
         hadSelection: hasActiveTextSelection(),
         startTarget: hit,
-        reacted: isNativeInteractive(hit),
+        reacted: false,
         clickHandled: false,
         activeEvent: "pointerdown",
       };

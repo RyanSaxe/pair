@@ -183,11 +183,29 @@ export function loadMcpSettings(
   options: McpSettingsPathOptions = {},
 ): McpSettings {
   const filePath = resolveMcpSettingsPath(options);
-  const raw = readJsonIfExists(filePath);
+  let raw: unknown;
+  try {
+    raw = readJsonIfExists(filePath);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Failed to parse settings file "${filePath}": ${reason}`, {
+      cause: error,
+    });
+  }
   if (raw === null) {
     return McpSettingsSchema.parse({});
   }
-  return McpSettingsSchema.parse(raw);
+  const parsed = McpSettingsSchema.safeParse(raw);
+  if (!parsed.success) {
+    const first = parsed.error.issues[0];
+    const issue = first
+      ? `${first.path.join(".") || "root"}: ${first.message}`
+      : "schema validation failed";
+    throw new Error(`Invalid settings file "${filePath}": ${issue}`, {
+      cause: parsed.error,
+    });
+  }
+  return parsed.data;
 }
 
 export function saveMcpSettings(

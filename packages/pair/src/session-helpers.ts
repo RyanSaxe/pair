@@ -158,7 +158,7 @@ export function toCollectionPages(session: PairSession): CollectionPage[] {
     pages.push({
       id: page.id,
       title: page.title,
-      artifactId: page.artifactId ?? `${session.id}-${page.id}`,
+      artifactId: page.artifactId ?? `${session.id}--${page.id}`,
       href: `/s/${session.id}/p/${page.id}`,
       status: page.status,
       ...(page.progressNote ? { progressNote: page.progressNote } : {}),
@@ -321,6 +321,16 @@ function resolvePageStartedAt(
   return undefined;
 }
 
+function resolvePageData(
+  incoming: unknown,
+  content: string,
+  existing?: PairPage,
+): unknown {
+  if (incoming !== undefined) return incoming;
+  if (existing && content === existing.content) return existing.data;
+  return undefined;
+}
+
 export function buildPageFromInput(options: {
   readonly input: UpsertPageInput;
   readonly safeId: string;
@@ -336,12 +346,14 @@ export function buildPageFromInput(options: {
     parsed.progressNote,
     timestamp,
   );
+  const nextData = resolvePageData(parsed.data, parsed.content, existing);
   return PairPageSchema.parse({
     id: safeId,
     title: parsed.title,
     kind: parsed.kind,
     status: parsed.status,
     content: parsed.content,
+    ...(nextData === undefined ? {} : { data: nextData }),
     artifactId: parsed.artifactId ?? existing?.artifactId,
     progressNote: parsed.progressNote,
     startedAt,

@@ -327,3 +327,264 @@ void test("skills/pair and packages/pair/skills/pair stay synced with explicit-o
   assert.equal(rootOpenAi, pkgOpenAi);
   assert.match(rootOpenAi, /allow_implicit_invocation:\s*false/);
 });
+
+void test("B02 + B03 + B05 + B06 + B10 + B11 + B13 + B16: pair plugin end-to-end fixes", async (t) => {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-vr1-int-"));
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const env: NodeJS.ProcessEnv = { PAIR_WAKE: "off" };
+
+  const pairPlugin = createPairAppPlugin({ stateDir, configDir, env });
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    env,
+    heartbeatMs: 0,
+    plugins: [pairPlugin],
+    loadSettingsPlugins: false,
+  });
+  const bound = await hub.listen();
+  const mcpServer = createPairMcpServer({ hub, baseUrl: bound.url, env });
+  const client = new Client({ name: "vr1-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await mcpServer.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+    await hub.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  // B13: create_collection rejects plan phase when open decision exists
+  const badPlanCreate = await client.callTool({
+    name: "create_collection",
+    arguments: {
+      id: "bad-plan",
+      title: "Bad Plan",
+      providerId: "pair",
+      metadata: { phase: "plan" },
+      pages: [
+        {
+          id: "p1",
+          title: "Open",
+          content:
+            '<div data-choice-group="g"><button data-choice="a">A</button></div>',
+        },
+      ],
+    },
+  });
+  assert.equal(badPlanCreate.isError, true);
+  assert.equal(hub.store.getCollection("bad-plan"), null);
+
+  // B05 + B11 + B13: create_collection honors round, persists backing artifact and page.data
+  const created = parseToolJson(
+    await client.callTool({
+      name: "create_collection",
+      arguments: {
+        id: "vr1-ses",
+        title: "Verify R1 Session",
+        providerId: "pair",
+        round: 2,
+        pages: [
+          {
+            id: "arch",
+            title: "Architecture",
+            kind: "html",
+            content:
+              '<div data-choice-group="g"><button data-choice="a">A</button></div>',
+            data: { build: "b-481" },
+          },
+        ],
+        metadata: {
+          proposals: [
+            {
+              id: "w1",
+              title: "Metrics",
+              delivers: "Counters v1",
+              steps: ["Add counters", "Wire dashboard"],
+              recommend: "sub-session",
+              planItFirst: true,
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.equal(created.round, 2);
+
+  // B05 + B11: batched pair page is readable via read_artifact with data
+  const readArt = parseToolJson(
+    await client.callTool({
+      name: "read_artifact",
+      arguments: { artifactId: "vr1-ses--arch" },
+    }),
+  );
+  assert.equal(readArt.artifactId, "vr1-ses--arch");
+  assert.deepEqual(readArt.data, { build: "b-481" });
+
+  // B16: read_thread omits guidance when threads.length === 0
+  const emptyThreads = parseToolJson(
+    await client.callTool({
+      name: "read_thread",
+      arguments: { targetId: "vr1-ses" },
+    }),
+  );
+  assert.equal(emptyThreads.guidance, undefined);
+
+  // B02 + B03: proposal Start wakes agent, creates pending feedback, and shows in list_collections
+  const startRes = await fetch(
+    `${bound.url}/api/pair/sessions/vr1-ses/proposals/w1/action`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: bound.url },
+      body: JSON.stringify({ action: "here" }),
+    },
+  );
+  assert.equal(startRes.status, 200);
+  const hubLog = readFileSync(path.join(stateDir, "hub", "hub.log"), "utf8");
+  assert.match(hubLog, /Metrics/);
+
+  const fbRes = parseToolJson(
+    await client.callTool({
+      name: "read_feedback",
+      arguments: { targetId: "vr1-ses" },
+    }),
+  );
+  assert.equal(fbRes.pendingCount, 1);
+
+  // B06: partial proposal resend preserves reviewer state, steps, recommend, planItFirst
+  await client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "vr1-ses",
+      metadata: {
+        proposals: [{ id: "w1", title: "Metrics", delivers: "Counters v2" }],
+      },
+    },
+  });
+  const listed = parseToolJson(
+    await client.callTool({ name: "list_collections", arguments: {} }),
+  );
+  const colSummary = z
+    .object({
+      collections: z.array(
+        z.object({
+          id: z.string(),
+          collectionId: z.string(),
+          metadata: z.object({
+            proposals: z.array(
+              z.object({
+                id: z.string(),
+                delivers: z.string(),
+                state: z.string(),
+                recommend: z.string(),
+                planItFirst: z.boolean(),
+                steps: z.array(z.object({ status: z.string() })),
+              }),
+            ),
+          }),
+        }),
+      ),
+    })
+    .parse(listed)
+    .collections.find((c) => c.id === "vr1-ses");
+  assert.ok(colSummary);
+  assert.equal(colSummary.collectionId, "vr1-ses");
+  const prop = colSummary.metadata.proposals[0];
+  assert.ok(prop);
+  assert.equal(prop.delivers, "Counters v2");
+  assert.equal(prop.state, "here");
+  assert.equal(prop.recommend, "sub-session");
+  assert.equal(prop.planItFirst, true);
+  assert.equal(prop.steps[0]?.status, "running");
+
+  // B13: rejected update_collection leaves title, Agreed, round unchanged
+  const badPlanUp = await client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "vr1-ses",
+      title: "Leaked Title",
+      round: 3,
+      metadata: {
+        phase: "plan",
+        agreed: { items: [{ title: "Leaked Agreed" }] },
+      },
+      pages: [
+        {
+          id: "arch",
+          title: "Architecture",
+          content:
+            '<div data-choice-group="g"><button data-choice="a">A</button></div>',
+        },
+      ],
+    },
+  });
+  assert.equal(badPlanUp.isError, true);
+  const unchanged = hub.store.getCollection("vr1-ses");
+  assert.equal(unchanged?.title, "Verify R1 Session");
+  assert.equal(unchanged?.round, 2);
+
+  // B10: search_all has no duplicate artifact:<id>--<pageId> and updates round on advance
+  await client.callTool({
+    name: "update_collection",
+    arguments: {
+      collectionId: "vr1-ses",
+      round: 3,
+      pages: [{ id: "arch", title: "Architecture", content: "<p>Settled</p>" }],
+      metadata: { phase: "plan" },
+    },
+  });
+  const searchRes = parseToolJson(
+    await client.callTool({
+      name: "search_all",
+      arguments: { text: "Architecture" },
+    }),
+  );
+  const hitIds = new Set(
+    z
+      .object({
+        hits: z.array(z.object({ document: z.object({ id: z.string() }) })),
+      })
+      .parse(searchRes)
+      .hits.map((h) => h.document.id),
+  );
+  assert.equal(hitIds.has("artifact:vr1-ses--arch"), false);
+  assert.equal(hitIds.has("pair:vr1-ses:page:arch"), true);
+  const colSearch = parseToolJson(
+    await client.callTool({
+      name: "search_all",
+      arguments: { text: "Verify R1 Session" },
+    }),
+  );
+  const colDoc = z
+    .object({
+      hits: z.array(
+        z.object({
+          document: z.object({
+            id: z.string(),
+            subtitle: z.string().optional(),
+          }),
+        }),
+      ),
+    })
+    .parse(colSearch)
+    .hits.find((h) => h.document.id === "collection:vr1-ses");
+  assert.equal(colDoc?.document.subtitle, "round 3");
+
+  // B13: adding a page with open decision to a plan-phase session is rejected
+  const openIntoPlan = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      collectionId: "vr1-ses",
+      pageId: "extra",
+      title: "Extra",
+      content:
+        '<div data-choice-group="x"><button data-choice="y">Y</button></div>',
+    },
+  });
+  assert.equal(openIntoPlan.isError, true);
+});

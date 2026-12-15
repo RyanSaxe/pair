@@ -422,3 +422,59 @@ void test("diff helpers compute line diffs with inline word emphasis and align s
   const trimmedRows = computeLineDiff("const x = 1;\n", "const x = 2;\n");
   assert.equal(trimmedRows.length, 2);
 });
+
+void test("B47 & U07: Progress, Slider, and Badge forward accessible names and standard HTML attributes", () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      "div",
+      null,
+      createElement(
+        ui.Badge,
+        {
+          id: "tsx-pe-badge",
+          title: "Read-only status",
+          "aria-label": "Status badge",
+          tone: "ok",
+          style: { pointerEvents: "none" },
+        },
+        "Active",
+      ),
+      createElement(ui.Progress, {
+        value: 63,
+        max: 100,
+        tone: "warn",
+        "aria-label": "Cache utilization",
+        "aria-valuetext": "63 of 100 entries",
+      }),
+      createElement(ui.Progress, {
+        value: 80,
+        label: "Upload progress",
+        tone: "danger",
+      }),
+      createElement(uiRadix.Slider, {
+        label: "Cache capacity",
+        defaultValue: [64],
+        min: 16,
+        max: 128,
+        "aria-valuetext": "64 entries",
+      }),
+    ),
+  );
+
+  assert.match(
+    html,
+    /<span id="tsx-pe-badge" title="Read-only status" aria-label="Status badge" style="pointer-events:none" class="pk-badge" data-tone="ok">Active<\/span>/,
+  );
+  assert.match(
+    html,
+    /<progress class="pk-progress-bar" value="63" max="100" aria-label="Cache utilization" aria-valuetext="63 of 100 entries"><\/progress>/,
+  );
+  assert.match(
+    html,
+    /<progress class="pk-progress-bar" value="80" max="100" aria-label="Upload progress"><\/progress>/,
+  );
+  assert.match(
+    html,
+    /role="slider"[^>]*aria-label="Cache capacity"[^>]*aria-valuetext="64 entries"/,
+  );
+});

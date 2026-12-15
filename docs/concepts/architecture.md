@@ -38,8 +38,9 @@ terminal managers.
   sidecars, and plugin state live under `$PAIR_STATE_DIR` (default
   `~/.local/state/pair`).
 - **Rebuildable search index:** `node:sqlite` with FTS5 indexes every artifact,
-  collection page, and thread in `index.sqlite`. Deleting `index.sqlite` causes
-  the hub to rebuild the index from disk on next start with no data loss.
+  collection page, and thread in `cache/index.sqlite`. Deleting
+  `cache/index.sqlite` causes the hub to rebuild the index from disk on next
+  start with no data loss.
 - **Offline TSX and Tailwind v4 compilation:** Pages authored in TSX compile at
   publish time via `esbuild`, and an offline pure-JS Tailwind v4 JIT compiler
   generates utility CSS for HTML fragments, full HTML documents, and TSX

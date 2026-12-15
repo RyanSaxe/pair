@@ -120,6 +120,61 @@ const EXCLUDED_CHROME_SELECTOR =
   ".pk-code-add-btn, [data-pair-annotate-trigger], [data-pair-ignore]";
 
 const MEDIA_TARGET_SELECTOR = "img, svg, canvas, video";
+const PICK_MEDIA_SELECTOR = "canvas, img, video";
+const PICK_CELL_SELECTOR = "td, th";
+const SCROLLABLE_Y_VALUES = new Set(["auto", "scroll"]);
+const REACT_INTERACTIVE_PROPS = [
+  "onClick",
+  "onPointerDown",
+  "onPointerUp",
+  "onMouseDown",
+] as const;
+
+function hasReactClickHandler(el: Element): boolean {
+  for (const key of Object.keys(el)) {
+    if (!key.startsWith("__reactProps$")) continue;
+    const props: unknown = Reflect.get(el, key);
+    if (typeof props !== "object" || props === null) continue;
+    for (const propName of REACT_INTERACTIVE_PROPS) {
+      if (typeof Reflect.get(props, propName) === "function") return true;
+    }
+  }
+  return false;
+}
+
+function isPointerCursor(el: Element): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
+    return false;
+  }
+  return window.getComputedStyle(el).cursor === "pointer";
+}
+
+function isCustomInteractiveElement(el: Element): boolean {
+  if (el.hasAttribute("onclick")) return true;
+  if (el instanceof HTMLElement && el.onclick !== null) return true;
+  if (el.matches('[tabindex]:not([tabindex="-1"])')) return true;
+  return isPointerCursor(el) || hasReactClickHandler(el);
+}
+
+export function isInteractiveCustomControl(
+  hit: Element,
+  stopAt: Element | null = null,
+): boolean {
+  let cursor: Element | null = hit;
+  while (
+    cursor &&
+    cursor !== document.body &&
+    cursor !== document.documentElement
+  ) {
+    if (isCustomInteractiveElement(cursor)) return true;
+    if (cursor === stopAt) break;
+    cursor = cursor.parentElement;
+  }
+  return false;
+}
 
 function isNonTransparent(color: string): boolean {
   const normalized = color.trim().toLowerCase();
@@ -422,6 +477,7 @@ export function pickHoverBlock(
   }
   const block = resolveAnnotatableContent(hit);
   if (!block || isElementInReactedSet(hit, block, reacted)) return null;
+  if (isInteractiveCustomControl(hit, block)) return null;
   return block;
 }
 
@@ -481,6 +537,142 @@ function isPickableCandidate(
   return el.closest(EXCLUDED_CHROME_SELECTOR) === null;
 }
 
+function isInlineDisplay(el: Element): boolean {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
+    return false;
+  }
+  return window.getComputedStyle(el).display === "inline";
+}
+
+function findNestedScrollContainer(el: Element): Element | null {
+  if (
+    typeof window === "undefined" ||
+    typeof window.getComputedStyle !== "function"
+  ) {
+    return null;
+  }
+  let cur = el.parentElement;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    if (isPageShellElement(cur)) return null;
+    if (SCROLLABLE_Y_VALUES.has(window.getComputedStyle(cur).overflowY)) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function climbInlineInside(el: Element, boundary: Element): Element {
+  let cur = el;
+  while (
+    isInlineDisplay(cur) &&
+    cur.parentElement &&
+    cur.parentElement !== boundary &&
+    cur.parentElement !== document.body &&
+    cur.parentElement !== document.documentElement
+  ) {
+    cur = cur.parentElement;
+  }
+  return cur;
+}
+
+function isWalkableInsidePage(el: Element | null): el is Element {
+  return (
+    el !== null &&
+    el !== document.body &&
+    el !== document.documentElement &&
+    !isPageShellElement(el)
+  );
+}
+
+function isBlockBoundary(el: Element): boolean {
+  return (
+    el.matches(BLOCK_HOVER_SELECTOR) || el.matches(CONTAINER_TARGET_SELECTOR)
+  );
+}
+
+function findInteractivePickTarget(
+  deepest: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): Element | null {
+  let cur: Element | null = deepest;
+  let found: Element | null = null;
+  while (isWalkableInsidePage(cur)) {
+    const interactive =
+      isPickableCandidate(cur, hostElement, ignoreSelectors) &&
+      isCustomInteractiveElement(cur);
+    if (interactive) {
+      found = cur;
+      if (!isInlineDisplay(cur)) return cur;
+    } else if (found) {
+      return found;
+    }
+    if (isBlockBoundary(cur)) break;
+    cur = cur.parentElement;
+  }
+  return found;
+}
+
+function resolveMediaOrCellPick(
+  deepest: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): Element | null {
+  const media = deepest.closest(PICK_MEDIA_SELECTOR) ?? deepest.closest("svg");
+  if (
+    media &&
+    !isPageShellElement(media) &&
+    isPickableCandidate(media, hostElement, ignoreSelectors)
+  ) {
+    return media;
+  }
+  const cell = deepest.closest(PICK_CELL_SELECTOR);
+  if (
+    cell &&
+    !isPageShellElement(cell) &&
+    isPickableCandidate(cell, hostElement, ignoreSelectors)
+  ) {
+    return cell;
+  }
+  return null;
+}
+
+function resolveScrollItemPick(deepest: Element): Element | null {
+  const scrollBox = findNestedScrollContainer(deepest);
+  if (!scrollBox) return null;
+  const resolved = resolveAnnotatableContent(deepest);
+  if (resolved && resolved !== scrollBox && scrollBox.contains(resolved)) {
+    return resolved;
+  }
+  return climbInlineInside(deepest, scrollBox);
+}
+
+function resolvePickFromDeepest(
+  deepest: Element,
+  hostElement: HTMLElement,
+  ignoreSelectors?: readonly string[],
+): Element | null {
+  const snappedControl = deepest.closest(PICK_SNAP_CONTROL_SELECTOR);
+  if (
+    snappedControl &&
+    isPickableCandidate(snappedControl, hostElement, ignoreSelectors)
+  ) {
+    return snappedControl;
+  }
+  const direct =
+    resolveMediaOrCellPick(deepest, hostElement, ignoreSelectors) ??
+    findInteractivePickTarget(deepest, hostElement, ignoreSelectors) ??
+    resolveScrollItemPick(deepest);
+  if (direct) return direct;
+  return isPageShellElement(deepest)
+    ? null
+    : (resolveAnnotatableContent(deepest) ?? deepest);
+}
+
 export function resolveTargetUnderPoint(
   point: { x: number; y: number },
   hostElement: HTMLElement,
@@ -497,16 +689,7 @@ export function resolveTargetUnderPoint(
   if (!top) return null;
   const deepest = descendIntoChildAtPoint(top, point, ignoreSelectors);
   if (!isPickableCandidate(deepest, hostElement, ignoreSelectors)) return null;
-  const snappedControl = deepest.closest(PICK_SNAP_CONTROL_SELECTOR);
-  if (
-    snappedControl &&
-    isPickableCandidate(snappedControl, hostElement, ignoreSelectors)
-  ) {
-    return snappedControl;
-  }
-  return isPageShellElement(deepest)
-    ? null
-    : (resolveAnnotatableContent(deepest) ?? deepest);
+  return resolvePickFromDeepest(deepest, hostElement, ignoreSelectors);
 }
 
 export function buildRegionAnchor(

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -13,11 +13,33 @@ import {
   sendMessageToAgent,
   spawnAgent,
 } from "@ryansaxe/pair-wake";
-import type { AgentIdentity } from "@ryansaxe/pair-wake";
+import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
 import { parseCliArgs, resolveCliIo } from "./cli-args.ts";
 import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-args.ts";
 
 export type { PairCliIo };
+
+let cachedCliVersion: string | null = null;
+
+function getPairCliVersion(): string {
+  if (cachedCliVersion !== null) return cachedCliVersion;
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const pkgPath = path.resolve(here, "..", "package.json");
+    const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (typeof parsed === "object" && parsed !== null) {
+      const version = Reflect.get(parsed, "version");
+      if (typeof version === "string" && version.trim().length > 0) {
+        cachedCliVersion = version.trim();
+        return cachedCliVersion;
+      }
+    }
+  } catch {
+    // Fall back if package.json is unavailable.
+  }
+  cachedCliVersion = "0.0.0-v1";
+  return cachedCliVersion;
+}
 
 const HELP_TEXT = [
   "Usage: pair <command> [options]",
@@ -28,6 +50,10 @@ const HELP_TEXT = [
   "  message --to NAME --text ... Send a message to another registered agent",
   "  spawn CLI [--prompt ...]     Start another agent CLI",
   "  setup-codex [--check]        Install or inspect Codex exec rules",
+  "",
+  "Options:",
+  "  -h, --help                   Show this help message and exit",
+  "  -v, --version                Show version and exit",
   "",
   'Browser sessions run through the "pair-mcp" MCP server.',
   'Run "pair <command> --help" for command options.',
@@ -53,6 +79,8 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "Usage: pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]",
     "",
     "Launch another agent CLI in a directory and register it for messaging.",
+    "",
+    "Supported CLIs: claude, codex, copilot, pi, opencode, agy.",
   ].join("\n"),
   "setup-codex": [
     "Usage: pair setup-codex [--check]",
@@ -110,6 +138,17 @@ function defaultLocalAgentId(explicitPid: number | undefined): string {
   return `local-${pid}`;
 }
 
+function pickDetectedIdentity(
+  detected: AgentIdentity | null,
+  explicitCli: string | undefined,
+  explicitId: string | undefined,
+): AgentIdentity | null {
+  if (!detected) return null;
+  if (explicitCli !== undefined && explicitCli !== detected.cli) return null;
+  if (explicitId !== undefined && explicitId !== detected.id) return null;
+  return detected;
+}
+
 function resolveRegisterIdentity(options: {
   readonly args: ParsedCliArgs;
   readonly io: ResolvedCliIo;
@@ -118,14 +157,14 @@ function resolveRegisterIdentity(options: {
 }): AgentIdentity {
   const { args, io, directory, explicitPid } = options;
   const detected = detectCurrentAgent(io.env, { cwd: directory });
-  const cli = AgentCliSchema.parse(
-    args.flags.get("cli") ?? detected?.cli ?? "generic",
-  );
-  const id =
-    args.flags.get("id") ?? detected?.id ?? defaultLocalAgentId(explicitPid);
-  const pid = explicitPid ?? detected?.pid;
+  const explicitCli = args.flags.get("cli");
+  const explicitId = args.flags.get("id");
+  const base = pickDetectedIdentity(detected, explicitCli, explicitId);
+  const cli = AgentCliSchema.parse(explicitCli ?? base?.cli ?? "generic");
+  const id = explicitId ?? base?.id ?? defaultLocalAgentId(explicitPid);
+  const pid = explicitPid ?? base?.pid;
   return AgentIdentitySchema.parse({
-    ...detected,
+    ...base,
     cli,
     id,
     ...(pid === undefined ? {} : { pid }),
@@ -211,13 +250,19 @@ async function runRegisterCommand(
   }
 }
 
+function redactAgentForJson(entry: RegisteredAgent): RegisteredAgent {
+  if (entry.identity.token === undefined) return entry;
+  const { token: _redacted, ...safeIdentity } = entry.identity;
+  return { ...entry, identity: safeIdentity };
+}
+
 async function runAgentsCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
   const entries = await listAgents({ env: io.env, isPidAlive: io.isPidAlive });
   if (args.booleans.has("json")) {
-    io.out(JSON.stringify(entries, null, 2));
+    io.out(JSON.stringify(entries.map(redactAgentForJson), null, 2));
     return 0;
   }
   if (entries.length === 0) {
@@ -316,22 +361,25 @@ const COMMAND_MAP: Readonly<Record<string, CommandHandler>> = {
   "setup-codex": runSetupCodexCommand,
 };
 
+const TOP_LEVEL_HELP = new Set(["--help", "-h"]);
+const TOP_LEVEL_VERSION = new Set(["--version", "-v"]);
+
 function resolveHelpCommand(
   command: string | undefined,
   rest: readonly string[],
   io: ResolvedCliIo,
 ): number | null {
-  if (!command || command === "--help" || command === "-h") {
+  if (!command || TOP_LEVEL_HELP.has(command)) {
     io.out(HELP_TEXT);
+    return 0;
+  }
+  if (TOP_LEVEL_VERSION.has(command)) {
+    io.out(getPairCliVersion());
     return 0;
   }
   if (command === "help") {
     const sub = rest[0];
-    if (sub && COMMAND_HELP[sub]) {
-      io.out(COMMAND_HELP[sub]);
-      return 0;
-    }
-    io.out(HELP_TEXT);
+    io.out((sub && COMMAND_HELP[sub]) || HELP_TEXT);
     return 0;
   }
   if (hasHelpFlagBeforePassthrough(rest) && COMMAND_HELP[command]) {
@@ -359,7 +407,8 @@ export async function runPairCli(
   }
 
   try {
-    const parsed = parseCliArgs(rest);
+    const allowed = command ? COMMAND_ALLOWED_FLAGS[command] : undefined;
+    const parsed = parseCliArgs(rest, allowed);
     const unknownFlag = command ? findUnknownFlag(command, parsed) : null;
     if (unknownFlag) {
       resolvedIo.err(

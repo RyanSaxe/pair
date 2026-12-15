@@ -352,17 +352,50 @@
     border-radius: 999px;
   }
 
-  .pk-progress[data-tone="ok"] .pk-progress-bar::-webkit-progress-value,
+  .pk-progress[data-tone="accent"] .pk-progress-bar {
+    color: var(--pk-accent);
+  }
+
+  .pk-progress[data-tone="accent"] .pk-progress-bar::-webkit-progress-value {
+    background: var(--pk-accent);
+  }
+
+  .pk-progress[data-tone="accent"] .pk-progress-bar::-moz-progress-bar {
+    background: var(--pk-accent);
+  }
+
+  .pk-progress[data-tone="ok"] .pk-progress-bar {
+    color: var(--pk-ok);
+  }
+
+  .pk-progress[data-tone="ok"] .pk-progress-bar::-webkit-progress-value {
+    background: var(--pk-ok);
+  }
+
   .pk-progress[data-tone="ok"] .pk-progress-bar::-moz-progress-bar {
     background: var(--pk-ok);
   }
 
-  .pk-progress[data-tone="warn"] .pk-progress-bar::-webkit-progress-value,
+  .pk-progress[data-tone="warn"] .pk-progress-bar {
+    color: var(--pk-warn);
+  }
+
+  .pk-progress[data-tone="warn"] .pk-progress-bar::-webkit-progress-value {
+    background: var(--pk-warn);
+  }
+
   .pk-progress[data-tone="warn"] .pk-progress-bar::-moz-progress-bar {
     background: var(--pk-warn);
   }
 
-  .pk-progress[data-tone="danger"] .pk-progress-bar::-webkit-progress-value,
+  .pk-progress[data-tone="danger"] .pk-progress-bar {
+    color: var(--pk-danger);
+  }
+
+  .pk-progress[data-tone="danger"] .pk-progress-bar::-webkit-progress-value {
+    background: var(--pk-danger);
+  }
+
   .pk-progress[data-tone="danger"] .pk-progress-bar::-moz-progress-bar {
     background: var(--pk-danger);
   }
@@ -438,8 +471,11 @@
   @media (prefers-reduced-motion: reduce) {
     .pk-btn,
     .pk-input,
-    .pk-textarea,
-    .pk-progress-fill {
+    .pk-textarea {
+      transition: none;
+    }
+
+    .pk-progress-bar::-webkit-progress-value {
       transition: none;
     }
   }

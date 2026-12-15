@@ -466,6 +466,28 @@ function resolveExpandedParts(
   };
 }
 
+function captureExternalFocus(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !active.isConnected) return null;
+  if (active === document.body || active === document.documentElement) {
+    return null;
+  }
+  if (active.id === "__pair_overlay_host__") return null;
+  return active;
+}
+
+function shouldRestoreExternalFocus(): boolean {
+  if (typeof document === "undefined") return false;
+  const cur = document.activeElement;
+  return (
+    cur === null ||
+    cur === document.body ||
+    cur === document.documentElement ||
+    cur.id === "__pair_overlay_host__"
+  );
+}
+
 function ExpandedPopover(props: {
   p: PopoverProps;
   meta: PopoverMeta;
@@ -473,8 +495,9 @@ function ExpandedPopover(props: {
   anchorHidden: boolean;
   wide: boolean;
   style: CSSProperties;
+  prevExternalFocus: HTMLElement | null;
 }): ReactElement {
-  const { p, meta, wide, style } = props;
+  const { p, meta, wide, style, prevExternalFocus } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
@@ -485,6 +508,17 @@ function ExpandedPopover(props: {
     if (!suppressComposerFocus) return;
     dialogRef.current?.focus({ preventScroll: true });
   }, [suppressComposerFocus]);
+  useEffect(() => {
+    return (): void => {
+      if (
+        prevExternalFocus &&
+        prevExternalFocus.isConnected &&
+        shouldRestoreExternalFocus()
+      ) {
+        prevExternalFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [prevExternalFocus]);
 
   return (
     <dialog
@@ -569,6 +603,9 @@ export function Popover(props: PopoverProps): ReactElement {
     trackPageScroll: false,
     trackVisualViewport: compact,
   });
+  const [prevExternalFocus] = useState<HTMLElement | null>(
+    captureExternalFocus,
+  );
   const [placeAtTop] = useState(() => initialMobilePlaceAtTop(props.target));
   const idKey = targetIdentity(props.target);
   const wide = threadNeedsWideWidth(
@@ -635,6 +672,7 @@ export function Popover(props: PopoverProps): ReactElement {
           anchorHidden={anchorHidden}
           wide={wide}
           style={expandedStyle}
+          prevExternalFocus={prevExternalFocus}
         />
       )}
     </>

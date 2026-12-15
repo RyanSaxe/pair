@@ -254,7 +254,11 @@ function buildUpdateArtifactHandler(
     if (!updated) {
       throw new Error(`Artifact "${existing.id}" not found.`);
     }
-    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
+    if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
+      hub.indexDb.upsertDocument(
+        hub.store.buildArtifactSearchDocument(updated),
+      );
+    }
     const liveness = deriveLiveness({
       archived: updated.archived,
       lease: updated.lease,
@@ -619,6 +623,12 @@ function buildReplyThreadHandler(
         "reply_thread requires at least one of ack: true, text, html, or tsx.",
       );
     }
+    if (input.tsx !== undefined) {
+      await hub.tsxCompiler.compile(input.tsx);
+    }
+    if (input.html !== undefined) {
+      validateHtmlContent(input.html);
+    }
     const updated = hub.store.addThreadMessage(input.targetId, input.threadId, {
       author: "agent",
       ack: input.ack,
@@ -727,8 +737,16 @@ function buildListCollectionsHandler(
         lease: collection.lease,
       });
       const urls = buildTargetUrls(options, `/s/${collection.id}`);
+      const pages = collection.pages.map((page) => ({
+        id: page.id,
+        artifactId: page.artifactId,
+        title: page.title,
+        kind: hub.store.getArtifact(page.artifactId)?.kind ?? "html",
+        status: page.status,
+      }));
       collections.push({
         id: collection.id,
+        collectionId: collection.id,
         title: collection.title,
         namespace,
         round: collection.round,
@@ -740,6 +758,7 @@ function buildListCollectionsHandler(
         url: urls.url,
         ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
         pageCount: collection.pages.length,
+        pages,
         updatedAt: collection.updatedAt,
       });
     }

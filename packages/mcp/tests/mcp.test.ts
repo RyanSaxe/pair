@@ -443,7 +443,7 @@ void test("list_artifacts groups by derived liveness and search_all scopes by na
   );
 });
 
-void test("createPairMcpServer registers core tools and SEP-2640 skill resources cleanly with @modelcontextprotocol/sdk", async (t) => {
+void test("createPairMcpServer registers core tools and reference resources cleanly with @modelcontextprotocol/sdk", async (t) => {
   const env = await startTestHub(t);
   const mcpServer = createPairMcpServer({ hub: env.hub });
   const client = new Client({ name: "mcp-test-client", version: "1.0.0" });
@@ -504,8 +504,9 @@ void test("createPairMcpServer registers core tools and SEP-2640 skill resources
   });
   const firstCompBlock = componentsRead.contents[0];
   assert.ok(firstCompBlock && "text" in firstCompBlock);
-  assert.doesNotMatch(firstCompBlock.text, /—/);
-  assert.doesNotMatch(firstCompBlock.text, /;/);
+  const proseWithoutFences = firstCompBlock.text.replace(/```[\s\S]*?```/g, "");
+  assert.doesNotMatch(proseWithoutFences, /—/);
+  assert.doesNotMatch(proseWithoutFences, /;/);
   assert.match(firstCompBlock.text, /--accent/);
   assert.match(firstCompBlock.text, /`Decision`/);
   assert.match(firstCompBlock.text, /`Checklist`/);

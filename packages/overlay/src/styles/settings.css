@@ -1,4 +1,4 @@
-/* Extensible Settings modal (fixed-height zero-jump tab rail) and
+/* Extensible Settings modal (adaptive-height tab rail) and
  * narrow-screen dock overflow popover menu. */
 
 .settings-scrim {
@@ -21,9 +21,10 @@
   padding: 0;
   color: var(--fg);
   width: min(620px, calc(100vw - 24px));
-  height: min(520px, calc(100dvh - 88px));
+  height: auto;
+  min-height: min(360px, calc(100dvh - 32px));
   max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 88px);
+  max-height: calc(100dvh - 32px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -500,4 +501,10 @@
   background: var(--wash-2);
   color: var(--fg-3);
   font: 500 11px/1.2 var(--mono);
+}
+
+@media (pointer: coarse) {
+  .dock-overflow-kbd {
+    display: none;
+  }
 }

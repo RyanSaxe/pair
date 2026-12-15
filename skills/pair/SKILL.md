@@ -23,12 +23,11 @@ Every session runs in one of three phases: `iterate`, `plan`, or `build`.
 Transition phases with `update_collection` passing `metadata: { phase }`.
 
 - In `iterate`, explore options and ask clear decisions. Put each open choice in
-  a TSX `Decision` component or an HTML `data-choice` control.
+  a TSX `Decision` component.
 - In `plan`, publish a complete, self-contained plan snapshot. Remove every
-  `Decision`, `data-choice`, `data-choice-group`, and `class="decision"` control
-  before calling `update_collection` with `metadata: { phase: "plan" }`. That
-  call verifies zero open decisions and returns `planBundle`, `handoffPrompt`,
-  and `planUrl`.
+  `Decision` control before calling `update_collection` with
+  `metadata: { phase: "plan" }`. That call verifies zero open decisions and
+  returns `planBundle`, `handoffPrompt`, and `planUrl`.
 - In `build`, implement the settled plan and publish review pages showing the
   behavior change, critical diffs with `CodeView`, verified command output or
   test counts, and trade-offs.
@@ -38,10 +37,16 @@ Transition phases with `update_collection` passing `metadata: { phase }`.
 1. Update Agreed first with `update_collection` passing `metadata: { agreed }`
    whenever choices settle or scope changes. Use `task`
    (`{ title, summary?, eyebrow? }`) and `items` (`[{ id?, title, detail? }]`).
+   Passing `items` replaces the full list by default. Pass `replace: false`
+   inside `agreed` (`metadata: { agreed: { items: [...], replace: false } }`) to
+   append items without dropping settled ones.
 2. Publish or revise each round page with `create_artifact` passing
    `collectionId`, `pageId`, `title`, `kind` (`"html"` or `"tsx"`), and
    `content` (or batch pages in `update_collection` with `round` and `pages`).
-   Update an existing page by calling `read_artifact` then `update_artifact`.
+   Collection pages use the artifact ID `<collectionId>--<pageId>`. Update an
+   existing page by calling `read_artifact` with
+   `artifactId: "<collectionId>--<pageId>"` and then `update_artifact` with
+   `id: "<collectionId>--<pageId>"`.
 3. For TSX pages, import built-in components from `"@/ui"` (`Page`, `Section`,
    `Card`, `Callout`, `Decision`, `Checklist`, `CodeView`, `Formula`, `Chart`,
    `Diagram`, `Plot`, `Tabs`, `Sources`, `Steps`) and read the MCP resource

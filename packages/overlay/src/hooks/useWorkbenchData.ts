@@ -4,7 +4,7 @@
  * standalone notifications, and `${hubBase}/api/search` (or local artifact
  * index) into one clean, scope-aware list.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactIndexEntry,
@@ -33,10 +33,12 @@ import { resolveTargetApiBase } from "../transport.ts";
 import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
+  applyOptimisticRemotePatch,
   isNeedsAnswerItem,
   isWorkbenchItemPinned,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
+  resolveHubHitRevision,
   resolveNotificationTypeLabel,
   resolveThreadTypeLabel,
   summarizeLine,
@@ -129,6 +131,7 @@ function toWorkbenchMessages(messages: Thread["messages"]): WorkbenchMessage[] {
     author: msg.author,
     text: msg.markdown,
     html: msg.html,
+    tsx: msg.tsx,
     selectedOptionId: msg.selectedOptionId,
     attachments: msg.attachments,
     createdAt: msg.createdAt,
@@ -239,7 +242,7 @@ function remoteThreadToItem(
     resolved: flags.resolved,
     isPinned: ctx.pinnedDocIds.has(pinDocId),
     pinDocId,
-    agreedMessageId: localThread?.agreedMessageId,
+    agreedMessageId: localThread?.agreedMessageId ?? remote.agreedMessageId,
     updatedAt: remote.updatedAt,
   };
 }
@@ -434,6 +437,12 @@ function buildPageItems(options: {
   pinnedDocIds: ReadonlySet<string>;
 }): WorkbenchPageItem[] {
   if (options.hubAvailable) {
+    const artifactRevById = new Map(
+      options.remoteArtifacts.map((entry) => [
+        entry.artifactId,
+        entry.revision,
+      ]),
+    );
     const pages: WorkbenchPageItem[] = [];
     for (const hit of options.hubHits) {
       const { document: doc } = hit;
@@ -455,7 +464,7 @@ function buildPageItems(options: {
         href: safeHref,
         isCurrent: doc.targetId === options.artifactId,
         isPinned: doc.tier === "pinned" || options.pinnedDocIds.has(doc.id),
-        revision: null,
+        revision: resolveHubHitRevision(doc, artifactRevById),
         hubHit: hit,
         unread: false,
         updatedAt: doc.updatedAt,
@@ -615,6 +624,42 @@ function collectKnownNamespaces(input: {
   return Array.from(set).toSorted((a, b) => a.localeCompare(b));
 }
 
+function buildThreadPatchPayload(input: {
+  unread?: boolean;
+  agreedMessageId?: string | null;
+  resolved?: boolean;
+}): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (input.unread !== undefined) payload.unread = input.unread;
+  if (input.agreedMessageId !== undefined) {
+    payload.agreedMessageId = input.agreedMessageId;
+  }
+  if (input.resolved !== undefined) payload.resolved = input.resolved;
+  return payload;
+}
+
+async function sendThreadPatchRequest(
+  url: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; thread: RemoteEnrichedThread | null }> {
+  try {
+    const res = await fetch(url, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) return { ok: false, thread: null };
+    const body: unknown = await res.json();
+    const raw =
+      typeof body === "object" && body !== null
+        ? Reflect.get(body, "enrichedThread")
+        : null;
+    return { ok: true, thread: parseEnrichedThread(raw) };
+  } catch {
+    return { ok: false, thread: null };
+  }
+}
+
 export function useWorkbenchData(
   options: UseWorkbenchDataOptions,
 ): WorkbenchDataState {
@@ -646,6 +691,10 @@ export function useWorkbenchData(
   const remoteThreads = useSharedThreads
     ? sharedRemoteThreads
     : localRemoteThreads;
+  const remoteThreadsRef = useRef(remoteThreads);
+  useEffect(() => {
+    remoteThreadsRef.current = remoteThreads;
+  }, [remoteThreads]);
 
   const refreshThreads = useCallback((): void => {
     if (onRefreshRemoteThreads) {
@@ -759,33 +808,25 @@ export function useWorkbenchData(
       agreedMessageId?: string | null;
       resolved?: boolean;
     }): Promise<boolean> => {
+      const existing = remoteThreadsRef.current.find(
+        (t) => t.id === input.threadId && t.targetId === input.targetId,
+      );
+      if (existing) {
+        applyUpsertThread(applyOptimisticRemotePatch(existing, input));
+      }
       const base = resolveTargetApiBase(apiBase, input.targetId);
       const url = `${base}/threads/${encodeURIComponent(input.threadId)}`;
-      const payload: Record<string, unknown> = {};
-      if (input.unread !== undefined) payload.unread = input.unread;
-      if (input.agreedMessageId !== undefined) {
-        payload.agreedMessageId = input.agreedMessageId;
-      }
-      if (input.resolved !== undefined) payload.resolved = input.resolved;
-      try {
-        const res = await fetch(url, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) return false;
-        const body: unknown = await res.json();
-        const rawEnriched =
-          typeof body === "object" && body !== null
-            ? Reflect.get(body, "enrichedThread")
-            : null;
-        const parsed = parseEnrichedThread(rawEnriched);
-        if (parsed) applyUpsertThread(parsed);
-        refreshThreads();
-        return true;
-      } catch {
+      const result = await sendThreadPatchRequest(
+        url,
+        buildThreadPatchPayload(input),
+      );
+      if (!result.ok) {
+        if (existing) applyUpsertThread(existing);
         return false;
       }
+      if (result.thread) applyUpsertThread(result.thread);
+      refreshThreads();
+      return true;
     },
     [apiBase, applyUpsertThread, refreshThreads],
   );

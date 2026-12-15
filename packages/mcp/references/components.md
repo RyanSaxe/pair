@@ -160,7 +160,12 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
   `"unified"`, `"split"`) and optional `startLine`.
 - `Formula`: Offline LaTeX-to-MathML renderer backed by Temml. Takes `tex`
   (required), optional `inline`, optional `caption`, optional `copy`, and
-  optional `parts` for color-linked equation explanations.
+  optional `parts` for color-linked equation explanations (up to 6 items of
+  `{ id, symbol, label, text, tone? }`, where `id` matches `/^[\w-]+$/` and
+  links to `\part{id}{...}` wrappers inside `tex`, `symbol` is the TeX snippet
+  shown on the legend chip, `label` is the bold heading, `text` is the
+  explanation, and `tone` is `"blue"`, `"amber"`, `"green"`, `"rose"`,
+  `"violet"`, or `"teal"`).
 - `Chart`: ECharts SVG chart taking `option`, optional `height`, and optional
   `caption`.
 - `Diagram`: Mermaid diagram rendered locally via Pele. Takes `source` and
@@ -178,6 +183,40 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 - `usePageTheme()`: Returns the active `"light"` or `"dark"` theme.
 - `annotateElement(element)`: Opens the overlay annotation composer anchored to
   an element.
+
+### Minimal complete TSX artifact example
+
+```tsx
+import { useState } from "react";
+import { Card, Metric, MetricGrid, Page, Switch, useArtifactData } from "@/ui";
+
+export default function RetrySummary() {
+  const data = useArtifactData();
+  const p95Ms = typeof data.p95Ms === "number" ? data.p95Ms : 140;
+  const retryRate =
+    typeof data.retryRate === "string" ? data.retryRate : "2.4%";
+  const [showRaw, setShowRaw] = useState(false);
+
+  return (
+    <Page title="Retry latency" badge="Draft">
+      <MetricGrid>
+        <Metric label="p95 latency" value={`${p95Ms} ms`} />
+        <Metric label="Retry rate" value={retryRate} />
+      </MetricGrid>
+      <Card title="Payload details" className="mt-4">
+        <Switch
+          label="Show raw revision data"
+          checked={showRaw}
+          onCheckedChange={setShowRaw}
+        />
+        {showRaw && (
+          <pre className="mt-3 text-xs">{JSON.stringify(data, null, 2)}</pre>
+        )}
+      </Card>
+    </Page>
+  );
+}
+```
 
 ## Authoring guidelines
 

@@ -141,6 +141,22 @@
     font-weight: 500;
   }
 
+  .pk-decision[data-readonly="true"] .pk-decision-opt,
+  .pk-decision[data-readonly="true"] .pk-check-item,
+  .pk-decision[data-readonly="true"] input[type="radio"],
+  .pk-decision[data-readonly="true"] input[type="checkbox"] {
+    cursor: default;
+  }
+
+  .pk-decision[data-readonly="true"] .pk-decision-opt:hover {
+    border-color: var(--pk-border);
+  }
+
+  .pk-decision[data-readonly="true"]
+    .pk-decision-opt[data-selected="true"]:hover {
+    border-color: var(--pk-accent);
+  }
+
   /* Sources & Steps */
   .pk-fold {
     border: 1px solid var(--pk-border);

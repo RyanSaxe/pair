@@ -35,11 +35,10 @@ Every session runs in one of three phases controlled through `update_collection`
 with `metadata: { phase }`:
 
 - **`iterate`:** Explore options, compare designs, and settle open questions
-  with TSX `Decision` cards or HTML `data-choice` controls.
+  with TSX `Decision` cards.
 - **`plan`:** Publish a complete, self-contained plan snapshot with zero open
-  decisions. Remove every `Decision`, `data-choice`, `data-choice-group`, and
-  `class="decision"` control before calling `update_collection` with
-  `metadata: { phase: "plan" }`. That call verifies zero open decisions and
+  decisions. Remove every `Decision` control before calling `update_collection`
+  with `metadata: { phase: "plan" }`. That call verifies zero open decisions and
   returns `planBundle`, `handoffPrompt`, and `planUrl`.
 - **`build`:** Implement approved work and publish review pages showing the
   behavior change, critical diffs with `CodeView`, verified command output or

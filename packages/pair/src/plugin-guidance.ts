@@ -73,6 +73,12 @@ function selectMomentName(event: PluginAfterToolEvent): string | null {
       ? null
       : "read-feedback";
   }
+  if (event.tool === "read_thread") {
+    const threads = Reflect.get(event.result, "threads");
+    return Array.isArray(threads) && threads.length === 0
+      ? null
+      : "read-thread";
+  }
   if (event.tool === "update_collection") {
     return resolveUpdateCollectionMoment(event.input);
   }

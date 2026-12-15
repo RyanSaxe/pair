@@ -40,7 +40,7 @@ Then reconnect your MCP client so `pair-mcp` boots a clean hub.
 
 1. Verify `PAIR_WAKE` is not set to `off`. When `PAIR_WAKE=off`, the hub saves
    all submissions and logs what it would have sent to
-   `$PAIR_STATE_DIR/hub.log`.
+   `$PAIR_STATE_DIR/hub/hub.log`.
 2. Run `pair agents` to verify the holding agent session is registered and its
    PID is still alive.
 3. If the agent session closed, the overlay shows a **Copy handoff** button so
@@ -54,7 +54,7 @@ hosts.
 
 ## Search results look stale or incomplete
 
-The SQLite FTS5 index at `$PAIR_STATE_DIR/index.sqlite` is a rebuildable cache.
-Stop the running hub, delete `index.sqlite`, and reconnect your MCP client so
-`pair-mcp` restarts the hub and rebuilds the index from disk without losing any
-sessions, artifacts, notes, or threads.
+The SQLite FTS5 index at `$PAIR_STATE_DIR/cache/index.sqlite` is a rebuildable
+cache. Stop the running hub, delete `$PAIR_STATE_DIR/cache/index.sqlite`, and
+reconnect your MCP client so `pair-mcp` restarts the hub and rebuilds the index
+from disk without losing any sessions, artifacts, notes, or threads.

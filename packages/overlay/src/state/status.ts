@@ -37,6 +37,7 @@ export type StatusPillAction =
   | { kind: "host_action"; onAction: () => void };
 
 export const UNDO_DELETE_DURATION_MS = 3500;
+export const SENT_TOAST_DURATION_MS = 3000;
 
 export interface StatusPillModel {
   tone: StatusPillTone;
@@ -61,6 +62,7 @@ export interface StatusPillModel {
   secondaryAction?: StatusPillAction;
   dismissKey?: string;
   persistent?: boolean;
+  bypassSuppress?: boolean;
   drainDurationMs?: number;
   extraStates?: readonly StatusPillModel[];
 }
@@ -68,7 +70,8 @@ export interface StatusPillModel {
 export type StatusBanner =
   | { kind: "thread_reply"; threadId: string; threadNumber: number }
   | { kind: "revision_ready"; revision: number }
-  | { kind: "submission_reply"; summary: string };
+  | { kind: "submission_reply"; summary: string }
+  | { kind: "feedback_sent" };
 
 export interface UndoDeleteToast {
   noteId: string;
@@ -554,7 +557,13 @@ function selectTransientBannerPill(
   banner: StatusBanner | null | undefined,
   unread: UnreadReplySummary | null,
 ): StatusPillModel | null {
-  if (!banner || banner.kind === "revision_ready") return null;
+  if (
+    !banner ||
+    banner.kind === "revision_ready" ||
+    banner.kind === "feedback_sent"
+  ) {
+    return null;
+  }
   if (banner.kind === "thread_reply") {
     const countSuffix =
       unread && unread.count > 1 ? ` (${unread.count} unread)` : "";
@@ -731,6 +740,19 @@ function selectAfterLiveStatus(
   return selectWaitingPill(pendingTargets) ?? combinePersistentStates(passive);
 }
 
+function selectFeedbackSentPill(
+  banner: StatusBanner | null | undefined,
+): StatusPillModel | null {
+  if (banner?.kind !== "feedback_sent") return null;
+  return {
+    tone: "ok",
+    text: "Sent to agent",
+    shortText: "Sent",
+    bypassSuppress: true,
+    drainDurationMs: SENT_TOAST_DURATION_MS,
+  };
+}
+
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
@@ -744,6 +766,8 @@ export function selectStatusPill(
   }
   const undoPill = selectUndoDeletePill(input.undoDelete);
   if (undoPill) return undoPill;
+  const sentPill = selectFeedbackSentPill(input.banner);
+  if (sentPill) return sentPill;
 
   const unread = listUnreadReplies(input);
   const pendingTargets = collectPendingTargets(input.feedback);

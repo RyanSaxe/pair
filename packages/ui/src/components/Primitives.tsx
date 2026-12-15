@@ -2,7 +2,12 @@
  * Lightweight, theme-inheriting layout and content primitives for @/ui:
  * Page, Section, Card, Badge, Callout, Metric, MetricGrid, and Tabs.
  */
-import type { CSSProperties, ReactElement, ReactNode } from "react";
+import type {
+  CSSProperties,
+  HTMLAttributes,
+  ReactElement,
+  ReactNode,
+} from "react";
 import { useState } from "react";
 import { useTabReveal } from "../hooks/useTabReveal.ts";
 import { cx } from "./classNames.ts";
@@ -80,21 +85,15 @@ export function Card(props: CardProps): ReactElement {
   );
 }
 
-export interface BadgeProps {
+export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   tone?: "default" | "accent" | "ok" | "warn" | "danger";
-  children?: ReactNode;
-  className?: string;
-  style?: CSSProperties;
 }
 
 export function Badge(props: BadgeProps): ReactElement {
+  const { tone = "default", className, children, ...rest } = props;
   return (
-    <span
-      className={cx("pk-badge", props.className)}
-      data-tone={props.tone ?? "default"}
-      style={props.style}
-    >
-      {props.children}
+    <span {...rest} className={cx("pk-badge", className)} data-tone={tone}>
+      {children}
     </span>
   );
 }

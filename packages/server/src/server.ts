@@ -314,6 +314,7 @@ export function createPairServer(
     tsxCompiler,
     stateDir,
     configDir,
+    env,
     getConfig: () => currentConfig,
   });
 

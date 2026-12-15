@@ -1,6 +1,5 @@
 /**
- * Pure Bell inbox helpers: Here/Elsewhere notification partitioning, unified
- * unread counting, U/Shift+U unread cycling with Focus mute filtering,
+ * Pure Bell inbox helpers: unified unread counting, U/Shift+U unread cycling,
  * substantive-reply detection, and safe notification payload parsing.
  */
 import type {
@@ -12,15 +11,8 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 
-export interface PartitionedNotifications {
-  readonly here: NotificationItem[];
-  readonly elsewhere: NotificationItem[];
-}
-
 export interface CycleNotificationOptions {
   readonly direction: "next" | "prev";
-  readonly currentTargetId?: string;
-  readonly focusMute?: boolean;
 }
 
 export function resolveHubBase(
@@ -39,34 +31,6 @@ export function resolveHubBase(
 
 export function isOriginRelativeHref(href: string): boolean {
   return href.startsWith("/") && !href.startsWith("//");
-}
-
-export function partitionNotifications(
-  items: readonly NotificationItem[],
-  currentTargetId: string,
-): PartitionedNotifications {
-  const here: NotificationItem[] = [];
-  const elsewhere: NotificationItem[] = [];
-  for (const item of items) {
-    if (item.targetId === currentTargetId) {
-      here.push(item);
-    } else {
-      elsewhere.push(item);
-    }
-  }
-  return { here, elsewhere };
-}
-
-function isIncludedNotification(
-  item: NotificationItem,
-  currentTargetId?: string,
-  focusMute?: boolean,
-): boolean {
-  if (!item.unread) return false;
-  if (focusMute && currentTargetId) {
-    return item.targetId === currentTargetId;
-  }
-  return true;
 }
 
 export interface UnifiedInboxThreadInput {
@@ -133,9 +97,7 @@ export function cycleUnreadNotification(
     typeof directionOrOptions === "string"
       ? { direction: directionOrOptions }
       : directionOrOptions;
-  const unread = notifications.filter((item) =>
-    isIncludedNotification(item, opts.currentTargetId, opts.focusMute),
-  );
+  const unread = notifications.filter((item) => item.unread);
   if (unread.length === 0) return null;
   const idx = currentId
     ? unread.findIndex((item) => item.id === currentId)

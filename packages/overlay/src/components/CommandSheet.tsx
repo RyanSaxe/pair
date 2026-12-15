@@ -1,7 +1,7 @@
 /**
  * Linear-grade Split Command Workbench (`.sheet.cw`): 48px borderless header
  * with inline `in:<ns>` query syntax, integrated `[Inbox N | All]` scope
- * control, Focus mute toggle, 2-line semantic list with real Pinning,
+ * control, 2-line semantic list with real Pinning,
  * `--raise` live reading & reply pane with bare numbered quick-picks,
  * image/file upload & Draw/Sketch stage, and 3.5s real delayed-send Undo.
  */
@@ -20,11 +20,12 @@ import {
   useWorkbenchDrafts,
   type SheetLightboxPayload,
 } from "../hooks/useWorkbenchDrafts.ts";
-import type {
-  RemoteEnrichedThread,
-  WorkbenchItem,
-  WorkbenchThreadItem,
-  WorkbenchView,
+import {
+  isNeedsAnswerItem,
+  type RemoteEnrichedThread,
+  type WorkbenchItem,
+  type WorkbenchThreadItem,
+  type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import {
   createDelayedSendQueue,
@@ -53,6 +54,7 @@ import {
   isParsedQueryActive,
   isPhoneViewport,
   openWorkbenchItemAction,
+  pickNextUnreadWorkbenchItem,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
   resolveReplyToastLabel,
@@ -211,6 +213,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     resolveInitialMobileView(props.initialThreadId),
   );
   const [overflowMenuOpen, setOverflowMenuOpen] = useState(false);
+  const [filterDismissSeq, setFilterDismissSeq] = useState(0);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
 
   const scrimRef = useRef<HTMLDivElement | null>(null);
@@ -391,7 +394,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const markItemRead = useCallback(
     (item: WorkbenchItem): void => {
-      if (!item.unread) return;
+      if (!item.unread || isNeedsAnswerItem(item)) return;
       setStickyKeys((prev) => addKeyToSet(prev, item.key));
       if (item.kind === "notification") {
         props.onMarkNotificationRead(item.notification.id);
@@ -441,11 +444,63 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       if (next) {
         setSelectedKey(next.key);
         setOverflowMenuOpen(false);
+        setFilterDismissSeq((n) => n + 1);
         markItemRead(next);
       }
     },
     [visibleItems, selected, markItemRead],
   );
+
+  const cycleUnreadInWorkbench = useCallback(
+    (delta: 1 | -1): void => {
+      const inVisible = pickNextUnreadWorkbenchItem(
+        visibleItems,
+        selected?.key ?? null,
+        delta,
+      );
+      const next =
+        inVisible ??
+        pickNextUnreadWorkbenchItem(
+          data.allItems,
+          selected?.key ?? null,
+          delta,
+        );
+      if (!next) return;
+      if (!inVisible) {
+        setView("inbox");
+        setSearchScopeOverride(null);
+        filters.clearFilters();
+      }
+      setSelectedKey(next.key);
+      setOverflowMenuOpen(false);
+      setFilterDismissSeq((n) => n + 1);
+      markItemRead(next);
+    },
+    [visibleItems, data.allItems, selected, filters, markItemRead],
+  );
+
+  const cycleUnreadRef = useRef(cycleUnreadInWorkbench);
+  useEffect(() => {
+    cycleUnreadRef.current = cycleUnreadInWorkbench;
+  });
+  useEffect(() => {
+    const onCycle = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      const rawDelta =
+        typeof detail === "object" && detail !== null
+          ? Reflect.get(detail, "delta")
+          : 1;
+      cycleUnreadRef.current(rawDelta === -1 ? -1 : 1);
+    };
+    window.addEventListener("pair-overlay:workbench-cycle-unread", onCycle);
+    return (): void => {
+      window.removeEventListener(
+        "pair-overlay:workbench-cycle-unread",
+        onCycle,
+      );
+    };
+  }, []);
 
   const handleEscape = useCallback((): boolean => {
     if (menuOpen) {
@@ -505,8 +560,13 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const handleChangeView = (next: WorkbenchView): void => {
     setView(next);
+    setFilterDismissSeq((n) => n + 1);
     if (isSearching) setSearchScopeOverride(next);
   };
+
+  let backLabel = "Inbox";
+  if (isSearching) backLabel = "Results";
+  else if (data.effectiveView === "everything") backLabel = "All";
 
   return (
     <div
@@ -532,7 +592,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         tabIndex={-1}
         onKeyDown={(ev) =>
           handleWorkbenchDialogKeyDown(ev, {
-            paneEl: paneRef.current,
             selected,
             draft: draftCtrl.currentDraft,
             hasActiveToast: delayed.activeToast !== null,
@@ -546,6 +605,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               }
             },
             onMoveList: moveList,
+            onCycleUnread: cycleUnreadInWorkbench,
           })
         }
       >
@@ -557,7 +617,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           menuOpen={menuOpen}
           effectiveView={data.effectiveView}
           inboxCount={data.inboxCount}
-          backLabel={isSearching ? "Results" : "Inbox"}
+          backLabel={backLabel}
           onQueryChange={(next, nextCaret) => {
             if (query.trim().length === 0 || next.trim().length === 0) {
               setSearchScopeOverride(null);
@@ -626,6 +686,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           kindCounts={filters.kindCounts}
           totalScopedCount={filters.totalScopedCount}
           selectedKinds={filters.selectedKinds}
+          dismissSeq={filterDismissSeq}
           onSelectScope={(next) => {
             filters.setLocalOnly(next.localOnly);
             const updated = setNamespaceInQuery(query, next.namespace);
@@ -650,6 +711,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           onSelectItem={(item, fromPointer) => {
             setSelectedKey(item.key);
             setOverflowMenuOpen(false);
+            setFilterDismissSeq((n) => n + 1);
             draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
             markItemRead(item);
@@ -661,6 +723,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           composerRef={composerRef}
           apiBase={props.apiBase}
           item={selected}
+          hasVisibleItems={visibleItems.length > 0}
           scopedNamespace={data.parsedQuery.activeNamespace}
           searchText={data.parsedQuery.searchText}
           draft={draftCtrl.currentDraft}

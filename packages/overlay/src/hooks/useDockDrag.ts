@@ -31,6 +31,7 @@ interface DragState {
   compact: boolean;
   safe: SafeInsets;
   moved: boolean;
+  captured: boolean;
 }
 
 export interface DockDragController {
@@ -72,6 +73,19 @@ function clampDragPosition(
     x: Math.max(minX, Math.min(maxX, drag.origX + dx)),
     y: Math.max(minY, Math.min(maxY, drag.origY + dy)),
   };
+}
+
+function tryCaptureDockPointer(
+  el: HTMLDivElement | null,
+  pointerId: number,
+): boolean {
+  if (!el) return false;
+  try {
+    el.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function applyDockDragMove(
@@ -142,6 +156,13 @@ export function useDockDrag(options: {
     (commit: boolean): void => {
       const drag = dragRef.current;
       dragRef.current = null;
+      if (drag?.captured && dockRef.current) {
+        try {
+          dockRef.current.releasePointerCapture(drag.pointerId);
+        } catch {
+          // Capture may already be released by the browser
+        }
+      }
       const target = ghostRef.current;
       ghostRef.current = null;
       setDragging(false);
@@ -161,7 +182,7 @@ export function useDockDrag(options: {
         if (commit && target) onPlaceChange(target);
       }
     },
-    [clearSettleTimer, onPlaceChange],
+    [clearSettleTimer, dockRef, onPlaceChange],
   );
 
   // Keep initial mount instant across first layout measurement so the dock
@@ -197,6 +218,7 @@ export function useDockDrag(options: {
       if (!drag.moved && Math.hypot(dx, dy) < threshold) return;
       if (!drag.moved) {
         drag.moved = true;
+        drag.captured = tryCaptureDockPointer(dockRef.current, event.pointerId);
         clearSettleTimer();
         setSettling(false);
         setDragging(true);
@@ -224,14 +246,22 @@ export function useDockDrag(options: {
       if (dragRef.current) resetDrag(false);
     };
 
+    const onDragStart = (event: DragEvent): void => {
+      if (!dragRef.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+
     window.addEventListener("pointermove", onMove, { passive: true });
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("dragstart", onDragStart, true);
     window.addEventListener("blur", onCancel);
     return (): void => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onCancel);
+      window.removeEventListener("dragstart", onDragStart, true);
       window.removeEventListener("blur", onCancel);
     };
   }, [clearSettleTimer, dockRef, resetDrag]);
@@ -258,6 +288,7 @@ export function useDockDrag(options: {
         compact,
         safe,
         moved: false,
+        captured: false,
       };
       ghostRef.current = place;
     },

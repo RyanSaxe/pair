@@ -1,8 +1,9 @@
 /**
  * Browser hooks connecting TSX artifacts and @/ui review blocks to
  * window.__artifact inputs (with runtime-kind default hydration via
- * defaultHydrate), structured input descriptors, embedded artifact JSON data,
- * and active page theme.
+ * defaultHydrate, page-scoped keys, structured metadata envelopes, read-only
+ * snapshot freezing, and serialized in-flight reconciliation), embedded
+ * artifact JSON data, and active page theme.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -14,11 +15,230 @@ import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
 
 export { detectDocumentTheme };
 
+export type FeedbackInputKind = "decision" | "checklist" | "text";
+
+export interface FeedbackInputMeta {
+  label?: string;
+  valueLabel?: string;
+  kind?: FeedbackInputKind;
+  pageId?: string;
+}
+
+export interface PersistedInputEnvelope<T = unknown> {
+  value: T;
+  label?: string;
+  valueLabel?: string;
+  kind?: FeedbackInputKind;
+  pageId?: string;
+}
+
+export interface UseFeedbackStateOptions<T> {
+  hydrate?: (raw: unknown) => T | undefined;
+  label?: string;
+  kind?: FeedbackInputKind;
+  pageId?: string;
+  formatValueLabel?: (value: T) => string;
+}
+
 export interface ArtifactBridgeGlobal {
   setInput(key: string, value: unknown, meta?: InputDescriptor): Promise<void>;
   getInput(key: string): unknown;
   annotate(selector: string, label?: string): void;
   registerInput?: (key: string, meta: InputDescriptor) => void;
+}
+
+const ENVELOPE_KEYS = new Set([
+  "value",
+  "label",
+  "valueLabel",
+  "kind",
+  "pageId",
+]);
+
+const SETTLE_WINDOW_MS = 2000;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function readPageId(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const fromRoot = document
+    .getElementById("__pair_tsx_root__")
+    ?.getAttribute("data-pair-page-id")
+    ?.trim();
+  if (fromRoot) return fromRoot;
+  const fromBody = document.body?.getAttribute("data-pair-page-id")?.trim();
+  return fromBody || undefined;
+}
+
+export function scopeInputKey(id: string, pageId?: string): string {
+  const effectivePageId = pageId ?? readPageId();
+  if (!effectivePageId) return id;
+  if (id.startsWith(`${effectivePageId}::`)) return id;
+  return `${effectivePageId}::${id}`;
+}
+
+export function isReadOnlyDocument(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.documentElement?.getAttribute("data-pair-readonly") === "1") {
+    return true;
+  }
+  return Boolean(document.querySelector('[data-pair-readonly="1"]'));
+}
+
+export function readSnapshotInputs(): Record<string, unknown> | null {
+  if (typeof document === "undefined") return null;
+  const el = document.getElementById("__pair_snapshot_inputs__");
+  if (!el?.textContent) return null;
+  try {
+    const parsed: unknown = JSON.parse(el.textContent);
+    return isPlainObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function unwrapInputValue(raw: unknown): unknown {
+  if (!isPlainObject(raw) || !("value" in raw)) return raw;
+  const keys = Object.keys(raw);
+  if (keys.every((k) => ENVELOPE_KEYS.has(k))) {
+    return raw.value;
+  }
+  return raw;
+}
+
+function compactEnvelopeFields(
+  meta: FeedbackInputMeta | undefined,
+  defaultKind: FeedbackInputKind | undefined,
+): Omit<PersistedInputEnvelope, "value"> {
+  const fields: Omit<PersistedInputEnvelope, "value"> = {};
+  const kind = meta?.kind ?? defaultKind;
+  if (meta?.label !== undefined) fields.label = meta.label;
+  if (meta?.valueLabel !== undefined) fields.valueLabel = meta.valueLabel;
+  if (kind !== undefined) fields.kind = kind;
+  if (meta?.pageId !== undefined) fields.pageId = meta.pageId;
+  return fields;
+}
+
+export function buildPersistedInput(
+  value: unknown,
+  meta?: FeedbackInputMeta,
+): unknown {
+  const defaultKind: FeedbackInputKind | undefined =
+    typeof value === "string" ? "text" : undefined;
+  const fields = compactEnvelopeFields(meta, defaultKind);
+  if (Object.keys(fields).length === 0) return value;
+  return { value, ...fields };
+}
+
+function serializeValueKey(value: unknown): string {
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  return Object.is(a, b) || serializeValueKey(a) === serializeValueKey(b);
+}
+
+export interface InputSyncController<T> {
+  write: (
+    next: T,
+    payload: unknown,
+    send: (payload: unknown) => Promise<void>,
+  ) => void;
+  shouldApplyRemote: (incoming: T) => boolean;
+  dispose: () => void;
+}
+
+export function createInputSyncController<T>(
+  initialValue: T,
+  settleMs = SETTLE_WINDOW_MS,
+): InputSyncController<T> {
+  let inFlight = false;
+  let dirty = false;
+  let currentKey = serializeValueKey(initialValue);
+  let pendingPayload: unknown = undefined;
+  let pendingSend: ((payload: unknown) => Promise<void>) | null = null;
+  let pendingEchoKey: string | null = null;
+  const staleKeys = new Set<string>();
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearSettleTimer = (): void => {
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+  };
+
+  const scheduleSettle = (): void => {
+    clearSettleTimer();
+    settleTimer = setTimeout(() => {
+      settleTimer = null;
+      pendingEchoKey = null;
+      staleKeys.clear();
+    }, settleMs);
+  };
+
+  const flush = (): void => {
+    if (inFlight || !dirty || !pendingSend) return;
+    inFlight = true;
+    dirty = false;
+    const payload = pendingPayload;
+    const send = pendingSend;
+    void Promise.resolve()
+      .then(() => send(payload))
+      .catch(() => undefined)
+      .finally(() => {
+        inFlight = false;
+        if (dirty) {
+          flush();
+        } else {
+          scheduleSettle();
+        }
+      });
+  };
+
+  return {
+    write(next, payload, send): void {
+      clearSettleTimer();
+      staleKeys.add(currentKey);
+      const nextKey = serializeValueKey(next);
+      currentKey = nextKey;
+      staleKeys.delete(nextKey);
+      pendingEchoKey = nextKey;
+      pendingPayload = payload;
+      pendingSend = send;
+      dirty = true;
+      flush();
+    },
+    shouldApplyRemote(incoming): boolean {
+      if (inFlight || dirty) return false;
+      const incomingKey = serializeValueKey(incoming);
+      if (pendingEchoKey !== null) {
+        if (incomingKey === pendingEchoKey) {
+          pendingEchoKey = null;
+          staleKeys.clear();
+          clearSettleTimer();
+          currentKey = incomingKey;
+          return true;
+        }
+        if (staleKeys.has(incomingKey)) return false;
+      }
+      currentKey = incomingKey;
+      return true;
+    },
+    dispose(): void {
+      clearSettleTimer();
+    },
+  };
 }
 
 function wrapRegisterInput(
@@ -71,6 +291,7 @@ export function annotateElement(selector: string, label?: string): void {
 }
 
 const syncedInputMeta = new Map<string, string>();
+const registeredInputLabels = new Map<string, string>();
 let pendingInputMeta: Record<string, InputDescriptor> | null = null;
 
 function readConfigApiBase(): string | null {
@@ -88,6 +309,7 @@ function readConfigApiBase(): string | null {
 }
 
 function queueInputMetaSync(key: string, meta: InputDescriptor): void {
+  if (isReadOnlyDocument()) return;
   const apiBase = readConfigApiBase();
   if (!apiBase || typeof fetch !== "function") return;
   const fingerprint = JSON.stringify(meta);
@@ -112,25 +334,20 @@ function queueInputMetaSync(key: string, meta: InputDescriptor): void {
 }
 
 export function useInputMeta(key: string, meta: InputDescriptor): void {
+  const scopedKey = scopeInputKey(key);
   useEffect(() => {
+    if (meta.label) registeredInputLabels.set(scopedKey, meta.label);
+    if (isReadOnlyDocument()) return undefined;
     const register = (): void => {
-      getBridge()?.registerInput?.(key, meta);
+      getBridge()?.registerInput?.(scopedKey, meta);
     };
     register();
-    queueInputMetaSync(key, meta);
+    queueInputMetaSync(scopedKey, meta);
     window.addEventListener("__pair_inputs__", register);
     return (): void => {
       window.removeEventListener("__pair_inputs__", register);
     };
-  }, [key, meta]);
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto: unknown = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  }, [scopedKey, meta]);
 }
 
 function matchesPrimitiveKind(raw: unknown, initialValue: unknown): boolean {
@@ -156,40 +373,130 @@ function defaultHydrate<T>(raw: unknown, initialValue: T): T | undefined {
   return raw;
 }
 
+function normalizeOptions<T>(
+  optionsOrHydrate?:
+    | ((raw: unknown) => T | undefined)
+    | UseFeedbackStateOptions<T>,
+): UseFeedbackStateOptions<T> {
+  if (typeof optionsOrHydrate === "function") {
+    return { hydrate: optionsOrHydrate };
+  }
+  return optionsOrHydrate ?? {};
+}
+
+function readInitialRawInput(
+  rawKey: string,
+  scopedKey: string,
+  readOnly: boolean,
+): unknown {
+  if (readOnly) {
+    const snapshot = readSnapshotInputs();
+    if (snapshot !== null) {
+      if (Object.hasOwn(snapshot, scopedKey)) return snapshot[scopedKey];
+      if (scopedKey !== rawKey && Object.hasOwn(snapshot, rawKey)) {
+        return snapshot[rawKey];
+      }
+      return undefined;
+    }
+  }
+  return getBridge()?.getInput(scopedKey);
+}
+
+function hydrateInput<T>(
+  raw: unknown,
+  initialValue: T,
+  hydrate?: (raw: unknown) => T | undefined,
+): T | undefined {
+  const unwrapped = unwrapInputValue(raw);
+  return hydrate ? hydrate(unwrapped) : defaultHydrate(unwrapped, initialValue);
+}
+
+function resolveWriteMeta<T>(
+  next: T,
+  scopedKey: string,
+  opts: {
+    pageId?: string;
+    hookOptions: UseFeedbackStateOptions<T>;
+    callMeta?: FeedbackInputMeta;
+  },
+): FeedbackInputMeta {
+  const call = opts.callMeta ?? {};
+  const hook = opts.hookOptions;
+  return {
+    label: call.label ?? hook.label ?? registeredInputLabels.get(scopedKey),
+    valueLabel: call.valueLabel ?? hook.formatValueLabel?.(next),
+    kind: call.kind ?? hook.kind,
+    pageId: call.pageId ?? opts.pageId,
+  };
+}
+
 export function useFeedbackState<T>(
   key: string,
   initialValue: T,
-  hydrate?: (raw: unknown) => T | undefined,
-): [T, (next: T) => void] {
+  optionsOrHydrate?:
+    | ((raw: unknown) => T | undefined)
+    | UseFeedbackStateOptions<T>,
+): [T, (next: T, meta?: FeedbackInputMeta) => void] {
+  const hookOptions = normalizeOptions(optionsOrHydrate);
+  const pageId = hookOptions.pageId ?? readPageId();
+  const scopedKey = scopeInputKey(key, pageId);
+  const readOnly = isReadOnlyDocument();
   const initialRef = useRef(initialValue);
+  const optionsRef = useRef(hookOptions);
 
   const [value, setValue] = useState<T>(() => {
-    const raw = getBridge()?.getInput(key);
-    const hydrated = hydrate ? hydrate(raw) : defaultHydrate(raw, initialValue);
+    const raw = readInitialRawInput(key, scopedKey, readOnly);
+    const hydrated = hydrateInput(raw, initialValue, hookOptions.hydrate);
     return hydrated === undefined ? initialValue : hydrated;
   });
 
+  const [controller] = useState<InputSyncController<T>>(() =>
+    createInputSyncController(value),
+  );
+
   useEffect(() => {
+    optionsRef.current = hookOptions;
+  });
+
+  useEffect(() => {
+    if (readOnly && readSnapshotInputs() !== null) {
+      return (): void => {
+        controller.dispose();
+      };
+    }
     const onInputs = (): void => {
-      const raw = getBridge()?.getInput(key);
-      const hydrated = hydrate
-        ? hydrate(raw)
-        : defaultHydrate(raw, initialRef.current);
+      const raw = getBridge()?.getInput(scopedKey);
+      const hydrated = hydrateInput(
+        raw,
+        initialRef.current,
+        optionsRef.current.hydrate,
+      );
       if (hydrated === undefined) return;
-      setValue((prev) => (Object.is(prev, hydrated) ? prev : hydrated));
+      if (!controller.shouldApplyRemote(hydrated)) return;
+      setValue((prev) => (valuesEqual(prev, hydrated) ? prev : hydrated));
     };
     window.addEventListener("__pair_inputs__", onInputs);
     return (): void => {
       window.removeEventListener("__pair_inputs__", onInputs);
+      controller.dispose();
     };
-  }, [key, hydrate]);
+  }, [scopedKey, readOnly, controller]);
 
   const update = useCallback(
-    (next: T): void => {
+    (next: T, callMeta?: FeedbackInputMeta): void => {
+      if (isReadOnlyDocument()) return;
       setValue(next);
-      void getBridge()?.setInput(key, next);
+      const bridge = getBridge();
+      if (!bridge) return;
+      const writeMeta = resolveWriteMeta(next, scopedKey, {
+        pageId,
+        hookOptions: optionsRef.current,
+        callMeta,
+      });
+      const payload = buildPersistedInput(next, writeMeta);
+      controller.write(next, payload, (p) => bridge.setInput(scopedKey, p));
     },
-    [key],
+    [scopedKey, pageId, controller],
   );
 
   return [value, update];

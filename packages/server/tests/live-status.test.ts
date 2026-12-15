@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +24,10 @@ const OverlayFeedbackStatusSchema = z.object({
   runs: z.record(LiveRunSchema).optional(),
 });
 
-async function startTestServer(t: TestContext): Promise<{
+async function startTestServer(
+  t: TestContext,
+  envOverrides?: NodeJS.ProcessEnv,
+): Promise<{
   readonly root: string;
   readonly stateDir: string;
   readonly configDir: string;
@@ -39,6 +42,7 @@ async function startTestServer(t: TestContext): Promise<{
     host: "127.0.0.1",
     stateDir,
     configDir,
+    env: envOverrides,
     heartbeatMs: 0,
     overlayBundle: "window.__pairTestOverlay = true;",
   });
@@ -219,8 +223,8 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
   assert.deepEqual(cleared.runs, {});
 });
 
-void test("overlay submission and thread emit Woke agent milestone only when target has a live lease", async (t) => {
-  const env = await startTestServer(t);
+void test("overlay submission, new thread, and /wake-retry wake agent and only report Woke agent when wake succeeds", async (t) => {
+  const env = await startTestServer(t, { PAIR_WAKE: "off" });
   const futureExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
 
   env.server.store.createArtifact({
@@ -255,6 +259,31 @@ void test("overlay submission and thread emit Woke agent milestone only when tar
   assert.equal(liveState.status?.text, "Woke agent");
   assert.equal(liveState.runs?.main?.state, "running");
 
+  const threadRes = await fetch(`${env.url}/__pair/api/live-owned/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Need info" }),
+  });
+  assert.equal(threadRes.status, 201);
+
+  const retryRes = await fetch(`${env.url}/__pair/api/live-owned/wake-retry`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ targetKind: "submission" }),
+  });
+  assert.equal(retryRes.status, 200);
+  const retryBody = z
+    .object({ receipt: z.object({ state: z.string() }) })
+    .parse(await retryRes.json());
+  assert.equal(retryBody.receipt.state, "delivered");
+
+  const hubLog = readFileSync(
+    path.join(env.stateDir, "hub", "hub.log"),
+    "utf8",
+  );
+  assert.match(hubLog, /Check layout/);
+  assert.match(hubLog, /Need info/);
+
   const offlineSub = await fetch(
     `${env.url}/__pair/api/offline-owned/submissions`,
     {
@@ -268,4 +297,47 @@ void test("overlay submission and thread emit Woke agent milestone only when tar
     await (await fetch(`${env.url}/__pair/api/offline-owned/feedback`)).json(),
   );
   assert.equal(offlineState.status, undefined);
+
+  const offlineRetry = await fetch(
+    `${env.url}/__pair/api/offline-owned/wake-retry`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ targetKind: "submission" }),
+    },
+  );
+  const offlineRetryBody = z
+    .object({ receipt: z.object({ state: z.string() }) })
+    .parse(await offlineRetry.json());
+  assert.equal(offlineRetryBody.receipt.state, "wake_unavailable");
+
+  // When wake fails/unavailable on a live target, status must NOT claim "Woke agent"
+  const unavailEnv = await startTestServer(t, {});
+  unavailEnv.server.store.createArtifact({
+    id: "generic-live",
+    title: "Generic Live",
+    kind: "html",
+    content: "<p>Generic</p>",
+    lease: {
+      holderId: "generic-1",
+      cli: "generic",
+      startedAt: new Date().toISOString(),
+      expiresAt: futureExpiry,
+    },
+  });
+  const unavailSub = await fetch(
+    `${unavailEnv.url}/__pair/api/generic-live/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: unavailEnv.url },
+      body: JSON.stringify({ summary: "Cannot wake generic" }),
+    },
+  );
+  assert.equal(unavailSub.status, 201);
+  const unavailState = OverlayFeedbackStatusSchema.parse(
+    await (
+      await fetch(`${unavailEnv.url}/__pair/api/generic-live/feedback`)
+    ).json(),
+  );
+  assert.equal(unavailState.status, undefined);
 });

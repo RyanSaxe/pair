@@ -82,7 +82,10 @@ machine.
 
 For larger tasks you want to plan before your agent edits your project, install
 `@ryansaxe/pair`. It adds a hub plugin and a `/pair` skill that runs only when
-you invoke it, built on the same `pair-mcp` tools, notes, threads, and inbox.
+you invoke it, built on the same `pair-mcp` tools, notes, threads, and inbox. If
+you previously installed `@ryansaxe/pair-mcp` globally, remove it first with
+`npm uninstall -g @ryansaxe/pair-mcp` so both packages do not collide on the
+global `pair-mcp` binary.
 
 ```sh
 npm install -g @ryansaxe/pair

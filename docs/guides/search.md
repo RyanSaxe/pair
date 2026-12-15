@@ -1,32 +1,39 @@
 # Search and inbox
 
 `pair` indexes every session page, Agreed summary, Work proposal, standalone
-artifact, note, and thread in a local SQLite FTS5 index (`index.sqlite`).
+artifact, note, and thread in a local SQLite FTS5 index (`cache/index.sqlite`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/search-dark.png">
   <img alt="The Command Sheet search modal querying retry across billing and infra namespaces, showing highlighted full-text snippets for threads, pages, Work, and Agreed." src="../assets/search-light.png">
 </picture>
 
-## Command Sheet (`⌘K`)
+## Command Workbench (`⌘K` and `B`)
 
-Press <kbd>⌘K</kbd> (or <kbd>Ctrl+K</kbd>) or select the search icon on the
-floating dock to open the Command Sheet:
+The floating dock has one unified Bell button (**Inbox & search · ⌘K**) that
+opens the Split Command Workbench. There is no separate search button on the
+dock. Selecting the Bell button opens **Inbox** when unread items exist, or
+**All** when Inbox is clear. You can also press <kbd>⌘K</kbd> (or
+<kbd>Ctrl+K</kbd>) or <kbd>/</kbd> to search, or press <kbd>B</kbd> to open
+**Inbox** directly.
 
-- Filter across **All**, **Updates**, **Threads**, **Notes**, and **Pages**, or
-  narrow results to a flat **namespace** pill (such as `billing` or `infra`).
-- Use the arrow keys and <kbd>Enter</kbd> to jump straight to any matching
-  artifact, session page, or inline thread.
-- Pin frequently referenced pages so they stay at the top of search results.
+- Switch views with the **Inbox** and **All** toggle in the header (or the strip
+  above the list on narrow viewports).
+- Type a full-text query or filter by namespace inline with `in:<namespace>`
+  (such as `in:billing` or `in:infra`) using the autocomplete menu.
+- Narrow results with the **Scope**, **Revision**, and **Kinds** filter
+  dropdowns. **Scope** switches between all scopes, the current page or session,
+  and known namespaces. **Revision** appears when multiple revisions or rounds
+  exist. **Kinds** filters by item type.
+- In **Inbox**, items group under **Needs answer** and **Unread**. In **All**,
+  items group under **Pinned**, **Unread**, and **Recent**.
+- Use the arrow keys and <kbd>Enter</kbd> to move through results and read
+  threads, reply inline, or answer `ask_user` questions in the detail pane.
+- Pin frequently referenced pages or threads so they stay under **Pinned**.
 
-## Bell inbox (`B`)
+## Unread badges and quick cycling (`U`)
 
-Select the Bell icon on the floating dock (or press <kbd>B</kbd>) to review
-unread notifications and agent thread replies:
-
-- Unread count badges appear on the Bell icon shoulder and inside the folded
+- Unread count badges appear on the Bell button shoulder and inside the folded
   dock circle (outgoing draft feedback counts appear separately on **Send**).
-- Notifications split into **Here** (current session or artifact) and
-  **Elsewhere** (other live targets on the same hub).
 - Press <kbd>U</kbd> and <kbd>Shift+U</kbd> to cycle through unread
-  notifications quickly.
+  notifications and replies without opening the workbench.

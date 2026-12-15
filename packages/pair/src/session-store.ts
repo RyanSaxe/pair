@@ -58,6 +58,7 @@ import {
   ProposalActionInputSchema,
   UpdatePhaseInputSchema,
   UpsertPageInputSchema,
+  UpsertProposalInputSchema,
 } from "./session-types.ts";
 import type {
   CreateAgreedInput,
@@ -74,6 +75,7 @@ import type {
   ProposalActionInput,
   UpdatePhaseInput,
   UpsertPageInput,
+  UpsertProposalInput,
 } from "./session-types.ts";
 
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
@@ -279,35 +281,61 @@ export class PairSessionStore {
     return session;
   }
 
+  private buildSyncedCollectionMetadata(
+    session: PairSession,
+  ): Record<string, unknown> {
+    return {
+      phase: session.phase,
+      agreedCount: session.agreed.items.length,
+      proposals: session.proposals.map((p) => ({
+        id: p.id,
+        title: p.title,
+        delivers: p.delivers,
+        state: p.state,
+        recommend: p.recommend,
+        planItFirst: p.planItFirst,
+        steps: p.steps,
+      })),
+    };
+  }
+
   syncSessionToServer(session: PairSession): void {
+    let syncedCollection = null;
     if (this.pairStore) {
       const pages = toCollectionPages(session);
+      const metadata = this.buildSyncedCollectionMetadata(session);
       const existing = this.pairStore.getCollection(session.id);
-      if (existing) {
-        this.pairStore.updateCollection(session.id, {
-          title: session.title,
-          namespace: session.namespace,
-          round: session.round,
-          metadata: { phase: session.phase },
-          archived: session.archived,
-          lease: session.lease,
-          pages,
-        });
-      } else {
-        this.pairStore.createCollection({
-          id: session.id,
-          title: session.title,
-          providerId: "pair",
-          namespace: session.namespace,
-          round: session.round,
-          metadata: { phase: session.phase },
-          archived: session.archived,
-          lease: session.lease,
-          pages,
-        });
-      }
+      syncedCollection = existing
+        ? this.pairStore.updateCollection(session.id, {
+            title: session.title,
+            namespace: session.namespace,
+            round: session.round,
+            metadata,
+            archived: session.archived,
+            lease: session.lease,
+            pages,
+          })
+        : this.pairStore.createCollection({
+            id: session.id,
+            title: session.title,
+            providerId: "pair",
+            namespace: session.namespace,
+            round: session.round,
+            metadata,
+            archived: session.archived,
+            lease: session.lease,
+            pages,
+          });
     }
     if (this.indexDb) {
+      if (syncedCollection && this.pairStore) {
+        this.indexDb.upsertDocument(
+          this.pairStore.buildCollectionSearchDocument(syncedCollection),
+        );
+        for (const page of syncedCollection.pages) {
+          this.indexDb.deleteDocument(`artifact:${page.artifactId}`);
+        }
+      }
       for (const doc of this.buildSessionSearchDocuments(session)) {
         this.indexDb.upsertDocument(doc);
       }
@@ -360,8 +388,9 @@ export class PairSessionStore {
     const timestamp = nowIso();
     const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
     const timings = buildRoundTimestamps(pages, timestamp);
+    const initialRound = input.round;
     const round: PairRound = PairRoundSchema.parse({
-      number: 1,
+      number: initialRound,
       phase: input.phase,
       label: "Latest",
       pages,
@@ -379,7 +408,7 @@ export class PairSessionStore {
       id,
       title: input.title,
       namespace: input.namespace,
-      round: 1,
+      round: initialRound,
       phase: input.phase,
       archived: input.archived,
       lease: input.lease,
@@ -427,13 +456,23 @@ export class PairSessionStore {
   ): PairSession {
     const session = this.getSession(sessionId);
     if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    return this.saveSession({
+    const leaseOnly =
+      patch.lease !== undefined &&
+      patch.title === undefined &&
+      patch.archived === undefined;
+    const next = PairSessionSchema.parse({
       ...session,
       ...(patch.title === undefined ? {} : { title: patch.title }),
       ...(patch.archived === undefined ? {} : { archived: patch.archived }),
       ...(patch.lease === undefined ? {} : { lease: patch.lease }),
-      updatedAt: nowIso(),
+      updatedAt: leaseOnly ? session.updatedAt : nowIso(),
     });
+    if (leaseOnly) {
+      writeJsonAtomic(this.sessionPath(next.id), next);
+      this.pairStore?.updateCollection(next.id, { lease: next.lease });
+      return next;
+    }
+    return this.saveSession(next);
   }
 
   createRound(sessionId: string, rawInput: CreateRoundInput): PairSession {
@@ -630,11 +669,11 @@ export class PairSessionStore {
 
   upsertProposal(
     sessionId: string,
-    rawInput: CreateProposalInput,
+    rawInput: UpsertProposalInput,
   ): { readonly session: PairSession; readonly proposal: PairProposal } {
     const session = this.getSession(sessionId);
     if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    const input = CreateProposalInputSchema.parse(rawInput);
+    const input = UpsertProposalInputSchema.parse(rawInput);
     const existing = input.id
       ? session.proposals.find((p) => p.id === input.id)
       : undefined;
@@ -644,10 +683,13 @@ export class PairSessionStore {
       ...existing,
       title: input.title,
       delivers: input.delivers,
-      steps: normalizeSteps(input.steps),
-      recommend: input.recommend,
-      planItFirst: input.planItFirst,
-      state: input.state,
+      steps:
+        input.steps === undefined
+          ? existing.steps
+          : normalizeSteps(input.steps),
+      recommend: input.recommend ?? existing.recommend,
+      planItFirst: input.planItFirst ?? existing.planItFirst,
+      state: input.state ?? existing.state,
       updatedAt: timestamp,
     });
     const proposals = session.proposals.map((p) =>

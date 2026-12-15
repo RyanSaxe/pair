@@ -22,6 +22,7 @@ export type WorkbenchItemTypeLabel =
   | "Thread"
   | "Proposal"
   | "Round"
+  | "Update"
   | "Note"
   | "Page";
 
@@ -30,6 +31,9 @@ export interface WorkbenchMessage {
   readonly author: "reviewer" | "agent";
   readonly text: string;
   readonly html?: string;
+  readonly tsx?: string;
+  readonly ack?: boolean;
+  readonly agreed?: boolean;
   readonly selectedOptionId?: string;
   readonly attachments: readonly Attachment[];
   readonly createdAt: string;
@@ -50,6 +54,7 @@ export interface RemoteEnrichedThread {
   readonly anchorSource?: string;
   readonly anchorBranch?: string;
   readonly anchorHref?: string;
+  readonly agreedMessageId?: string;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
   readonly createdAt: string;
@@ -86,7 +91,7 @@ export interface WorkbenchThreadItem {
 
 export interface WorkbenchNotificationItem {
   readonly kind: "notification";
-  readonly typeLabel: "Proposal" | "Round";
+  readonly typeLabel: "Proposal" | "Round" | "Update";
   readonly key: string;
   readonly notification: NotificationItem;
   readonly title: string;
@@ -272,10 +277,22 @@ function parseMessage(raw: unknown): WorkbenchMessage | null {
     author: rec.author === "agent" ? "agent" : "reviewer",
     text: str(rec, "text") ?? str(rec, "markdown") ?? "",
     html: optStr(rec, "html"),
+    tsx: optStr(rec, "tsx"),
+    ...(rec.ack === true ? { ack: true } : {}),
+    ...(rec.agreed === true ? { agreed: true } : {}),
     selectedOptionId: optStr(rec, "selectedOptionId"),
     attachments: parseList(rec.attachments, parseAttachment),
     createdAt: str(rec, "createdAt") ?? new Date().toISOString(),
   };
+}
+
+function findAgreedMessageId(
+  rec: Record<string, unknown>,
+  messages: readonly WorkbenchMessage[],
+): string | undefined {
+  const direct = optStr(rec, "agreedMessageId");
+  if (direct) return direct;
+  return messages.toReversed().find((msg) => msg.agreed)?.id;
 }
 
 export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
@@ -285,19 +302,20 @@ export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
   const targetId = str(rec, "targetId");
   if (!id || !targetId) return null;
   const rawHref = str(rec, "href") ?? "/";
-  const safeHref = isOriginRelativeHref(rawHref) ? rawHref : "/";
   const now = new Date().toISOString();
+  const messages = parseList(rec.messages, parseMessage);
   return {
     id,
     targetId,
     targetTitle: str(rec, "targetTitle") ?? targetId,
     namespace: str(rec, "namespace") ?? "default",
-    href: safeHref,
+    href: isOriginRelativeHref(rawHref) ? rawHref : "/",
     title: optStr(rec, "title"),
     state: parseThreadState(rec.state),
     ...parseAnchorFields(rec.anchor),
+    agreedMessageId: findAgreedMessageId(rec, messages),
     options: parseList(rec.options, parseOption),
-    messages: parseList(rec.messages, parseMessage),
+    messages,
     createdAt: str(rec, "createdAt") ?? now,
     updatedAt: str(rec, "updatedAt") ?? now,
   };
@@ -314,12 +332,17 @@ export function parseEnrichedThreadsPayload(
     .filter((item): item is RemoteEnrichedThread => item !== null);
 }
 
+function stripRawBackticks(text: string): string {
+  return text.replaceAll(/`+([^`\n]*)`+/g, "$1");
+}
+
 export function summarizeLine(text: string, fallback: string): string {
-  const line =
+  const rawLine =
     text
       .split(/\r?\n/)
       .map((s) => s.trim())
       .find((s) => s.length > 0) ?? fallback;
+  const line = stripRawBackticks(rawLine).trim() || fallback;
   return line.length > 88 ? `${line.slice(0, 87).trimEnd()}…` : line;
 }
 
@@ -413,13 +436,75 @@ export function resolveThreadTypeLabel(options: {
   return "Thread";
 }
 
+export function cleanPagePreviewSnippet(
+  snippet: string,
+  title: string,
+): string {
+  const stripped = stripLeadingTitle(snippet, title);
+  const cleaned = stripped.replace(/\s+\.{3}$/, "…").trim();
+  return isDuplicateText(cleaned, title) ? "" : cleaned;
+}
+
+function parseRevisionFromText(text: string | undefined): number | null {
+  if (!text) return null;
+  const match = /\b(?:rev|round)\s+(\d+)\b/i.exec(text);
+  if (!match?.[1]) return null;
+  const num = Number.parseInt(match[1], 10);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+function parseRevisionFromHref(href: string): number | null {
+  const match = /(?:\/rev\/|\/r\/)(\d+)(?:\/|$|\?|#)/.exec(href);
+  if (!match?.[1]) return null;
+  const num = Number.parseInt(match[1], 10);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
+export function resolveHubHitRevision(
+  doc: Pick<SearchHit["document"], "targetId" | "subtitle" | "href">,
+  artifactRevById: ReadonlyMap<string, number>,
+): number | null {
+  const byTarget = artifactRevById.get(doc.targetId);
+  if (byTarget !== undefined) return byTarget;
+  return parseRevisionFromText(doc.subtitle) ?? parseRevisionFromHref(doc.href);
+}
+
+export function applyOptimisticRemotePatch(
+  existing: RemoteEnrichedThread,
+  input: {
+    unread?: boolean;
+    agreedMessageId?: string | null;
+    resolved?: boolean;
+  },
+): RemoteEnrichedThread {
+  let nextState = existing.state;
+  let agreedMessageId = existing.agreedMessageId;
+  let messages = existing.messages;
+  if (input.agreedMessageId !== undefined) {
+    agreedMessageId = input.agreedMessageId ?? undefined;
+    nextState = input.agreedMessageId ? "resolved" : "waiting";
+    messages = existing.messages.map((msg) => ({
+      ...msg,
+      agreed: input.agreedMessageId === msg.id ? true : undefined,
+    }));
+  } else if (input.resolved !== undefined) {
+    nextState = input.resolved ? "resolved" : "waiting";
+  } else if (input.unread === false && existing.state === "unread") {
+    nextState = "waiting";
+  }
+  return { ...existing, state: nextState, agreedMessageId, messages };
+}
+
 export function resolveNotificationTypeLabel(
   notif: Pick<NotificationItem, "category" | "title">,
-): "Proposal" | "Round" {
+): "Proposal" | "Round" | "Update" {
   if (notif.category === "proposal" || notif.title.startsWith("Proposal:")) {
     return "Proposal";
   }
-  return "Round";
+  if (notif.category === "round") {
+    return "Round";
+  }
+  return "Update";
 }
 
 export interface WorkbenchListSection {

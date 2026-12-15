@@ -99,5 +99,9 @@ export {
   useFeedbackState,
   useInputMeta,
   usePageTheme,
+  type FeedbackInputKind,
+  type FeedbackInputMeta,
+  type PersistedInputEnvelope,
+  type UseFeedbackStateOptions,
 } from "./hooks/useArtifactBridge.ts";
 export type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";

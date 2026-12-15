@@ -1,7 +1,7 @@
 /**
  * Fixed-width draggable 8-snap floating dock with concentric pill geometry,
  * smooth fold/expand with mobile click-through guard, host-supplied dockActions,
- * icon-only Comment toggle, unified Bell inbox & search button with unread
+ * one-shot Pick element button, unified Bell inbox & search button with unread
  * indicator (counting ONLY unread notifications/replies, never outgoing
  * drafts), Send with draft count badge, compact touch selection bar, and
  * offline handoff pill with HTTP-safe copy fallback.
@@ -34,6 +34,7 @@ import {
   dockSide,
   estimateDockSize,
   resolveEffectiveDockPlace,
+  useDockHostEffects,
   useDockRailY,
   useSyncDockTranslate,
   type DockCoord,
@@ -44,7 +45,7 @@ import { useElementSize } from "../hooks/useElementSize.ts";
 import { useSafeRect } from "../hooks/useSafeRect.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import { isCompactViewport } from "../viewport.ts";
+import { isCoarsePointer, isCompactViewport } from "../viewport.ts";
 import {
   DOCK_ICON_PRIORITIES,
   DockOverflowMenu,
@@ -440,8 +441,11 @@ function buildDockIconItems(props: DockProps): DockOverflowItem[] {
   return [...startItems, ...coreItems, ...endItems];
 }
 
-function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
-  const { item } = props;
+function DockIconButton(props: {
+  item: DockOverflowItem;
+  folded: boolean;
+}): ReactElement {
+  const { item, folded } = props;
   return (
     <button
       type="button"
@@ -455,7 +459,9 @@ function DockIconButton(props: { item: DockOverflowItem }): ReactElement {
     >
       <span className="ic">
         {item.icon}
-        {item.badge && <span className="bell-cnt">{item.badge}</span>}
+        {!folded && item.badge && (
+          <span className="bell-cnt">{item.badge}</span>
+        )}
       </span>
     </button>
   );
@@ -476,6 +482,7 @@ function DockGripButton(props: {
       className="pill grip"
       data-tip={props.folded ? "Expand · H" : "Fold · H"}
       aria-label={props.folded ? "Expand dock" : "Fold dock"}
+      onMouseDown={(event) => event.preventDefault()}
       onClick={props.onFoldClick}
     >
       <span className="ic">
@@ -488,6 +495,7 @@ function DockGripButton(props: {
 
 function DockSendButton(props: {
   reviewCount: number;
+  folded: boolean;
   readOnlyNotes?: boolean;
   onOpenSend: () => void;
 }): ReactElement {
@@ -508,7 +516,9 @@ function DockSendButton(props: {
         <ArrowUp size={16} />
       </span>
       <span className="lb">Send</span>
-      {badge && !readonly && <span className="send-cnt">{badge}</span>}
+      {!props.folded && badge && !readonly && (
+        <span className="send-cnt">{badge}</span>
+      )}
     </button>
   );
 }
@@ -544,7 +554,7 @@ function DockDefaultButtons(
       >
         <div className="dock-items-inner">
           {startAndCore.map((item) => (
-            <DockIconButton key={item.id} item={item} />
+            <DockIconButton key={item.id} item={item} folded={props.folded} />
           ))}
           {props.hasOverflow && (
             <button
@@ -571,11 +581,12 @@ function DockDefaultButtons(
           <span className="dock-sep" />
           <DockSendButton
             reviewCount={props.reviewCount}
+            folded={props.folded}
             readOnlyNotes={props.readOnlyNotes}
             onOpenSend={props.onOpenSend}
           />
           {endItems.map((item) => (
-            <DockIconButton key={item.id} item={item} />
+            <DockIconButton key={item.id} item={item} folded={props.folded} />
           ))}
         </div>
       </div>
@@ -647,11 +658,25 @@ function readNextRailY(
   return readDroppedTranslateY(el);
 }
 
+function normalizePickPillCopy(
+  pill: StatusPillModel | null,
+): StatusPillModel | null {
+  if (
+    pill?.action?.kind === "cancel_pick" &&
+    pill.text === "Tap anything to comment" &&
+    !isCoarsePointer()
+  ) {
+    return { ...pill, text: "Click anything to comment" };
+  }
+  return pill;
+}
+
 function resolveVisibleStatusPill(
   props: DockProps,
   opts: {
     chooseSelection: unknown;
     dragging: boolean;
+    popupOverlap: boolean;
     showOverflowMenu: boolean;
     side: "top" | "bottom" | "left" | "right";
     coordY: number;
@@ -660,6 +685,7 @@ function resolveVisibleStatusPill(
   if (
     opts.chooseSelection ||
     opts.dragging ||
+    opts.popupOverlap ||
     props.hideStatusPill ||
     props.folded
   ) {
@@ -672,7 +698,7 @@ function resolveVisibleStatusPill(
   ) {
     return null;
   }
-  return props.statusPill;
+  return normalizePickPillCopy(props.statusPill);
 }
 
 function useFoldTransition(options: {
@@ -825,6 +851,11 @@ export function Dock(props: DockProps): ReactElement {
   });
   const overflowKey = `${effectivePlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
   const overflow = useOverflowMenuState(overflowKey);
+  const hostFx = useDockHostEffects(dockRef, {
+    commentMode: props.commentMode,
+    captureMode: props.captureMode,
+    dragging: drag.dragging,
+  });
   useSyncDockTranslate(dockRef, {
     coord,
     dragging: drag.dragging,
@@ -845,6 +876,7 @@ export function Dock(props: DockProps): ReactElement {
   const pill = resolveVisibleStatusPill(props, {
     chooseSelection,
     dragging: drag.dragging,
+    popupOverlap: hostFx.popupOverlap,
     showOverflowMenu,
     side,
     coordY: coord.y,
@@ -921,6 +953,7 @@ export function Dock(props: DockProps): ReactElement {
         data-at={side}
         data-place={effectivePlace}
         data-busy-tone={resolveBusyTone(props.statusPill)}
+        data-popup-overlap={hostFx.overlapAttr}
         role="toolbar"
         aria-label="Artifact feedback dock"
         onPointerDown={drag.onPointerDown}

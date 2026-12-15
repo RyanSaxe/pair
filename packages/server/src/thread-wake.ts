@@ -1,15 +1,23 @@
-import type { AgentLease, Thread } from "@ryansaxe/pair-protocol";
+import type {
+  AgentLease,
+  FeedbackBatch,
+  Thread,
+} from "@ryansaxe/pair-protocol";
+import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { AgentCliSchema, findAgent, wakeAgent } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
 import type { PairIndexDb } from "./index-db.ts";
 import type { PairStore } from "./storage.ts";
 import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
 
-export interface ThreadWakeContext {
+export interface TargetWakeContext {
   readonly store: PairStore;
-  readonly indexDb: PairIndexDb;
   readonly configDir: string;
   readonly env: NodeJS.ProcessEnv;
+}
+
+export interface ThreadWakeContext extends TargetWakeContext {
+  readonly indexDb: PairIndexDb;
   readonly markedReadIds: Set<string>;
 }
 
@@ -45,12 +53,12 @@ export function markThreadNotificationsRead(
   }
 }
 
-export function resolveThreadWakeLease(
+export function resolveTargetWakeLease(
   store: PairStore,
   targetId: string,
-  thread: Thread,
+  thread?: Thread,
 ): AgentLease | null {
-  if (thread.lease) return thread.lease;
+  if (thread?.lease) return thread.lease;
   const artifactLease = store.getArtifact(targetId)?.lease;
   if (artifactLease) return artifactLease;
   return store.getCollection(targetId)?.lease ?? null;
@@ -82,6 +90,28 @@ function formatThreadReplyWakeMessage(options: {
   return `Reviewer replied to thread ${thread.id} on target ${targetId} (${label})${optionPart}:${bodyPart} Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
 }
 
+export function formatNewThreadWakeMessage(options: {
+  readonly targetId: string;
+  readonly thread: Thread;
+  readonly text: string;
+}): string {
+  const { targetId, thread, text } = options;
+  const preview = text.trim().slice(0, 160);
+  const bodyPart = preview ? `: "${preview}"` : "";
+  return `Reviewer started thread ${thread.id} on target ${targetId}${bodyPart}. Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
+}
+
+export function formatSubmissionWakeMessage(options: {
+  readonly targetId: string;
+  readonly batch: FeedbackBatch;
+}): string {
+  const { targetId, batch } = options;
+  const intentPart = batch.intent ? ` [${batch.intent}]` : "";
+  const preview = batch.summary?.trim().slice(0, 160) ?? "";
+  const summaryPart = preview ? `: "${preview}"` : "";
+  return `Reviewer sent feedback batch ${batch.id} on target ${targetId} (${batch.items.length} item(s))${intentPart}${summaryPart}. Read with read_feedback({ targetId: "${targetId}" }) and respond with reply_feedback.`;
+}
+
 function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
   const parsedCli = AgentCliSchema.safeParse(lease.cli);
   return {
@@ -91,21 +121,56 @@ function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
   };
 }
 
-export async function wakeTargetAgent(
-  ctx: ThreadWakeContext,
+export function wakeResultToDeliveryReceipt(
+  result: WakeResult | null,
+  hasLease: boolean,
+): DeliveryReceipt {
+  const updatedAt = new Date().toISOString();
+  if (!hasLease) {
+    return {
+      state: "wake_unavailable",
+      reason: "No active agent lease configured.",
+      updatedAt,
+    };
+  }
+  if (!result) {
+    return {
+      state: "wake_failed",
+      reason: "Wake delivery failed.",
+      updatedAt,
+    };
+  }
+  const base = result.cli ? { harness: result.cli, updatedAt } : { updatedAt };
+  if (result.ok) {
+    return { state: "delivered", ...base };
+  }
+  if (result.mode === "unavailable") {
+    return {
+      state: "wake_unavailable",
+      reason: result.reason ?? "Wake adapter unavailable.",
+      ...base,
+    };
+  }
+  return {
+    state: "wake_failed",
+    reason: result.reason ?? "Wake delivery failed.",
+    ...base,
+  };
+}
+
+export async function wakeTargetWithMessage(
+  ctx: TargetWakeContext,
   options: {
     readonly targetId: string;
-    readonly thread: Thread;
-    readonly text: string;
-    readonly selectedOptionId?: string;
+    readonly message: string;
+    readonly thread?: Thread;
+    readonly lease?: AgentLease | null;
   },
-): Promise<WakeResult | null> {
-  const lease = resolveThreadWakeLease(
-    ctx.store,
-    options.targetId,
-    options.thread,
-  );
-  if (!lease) return null;
+): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
+  const lease =
+    options.lease ??
+    resolveTargetWakeLease(ctx.store, options.targetId, options.thread);
+  if (!lease) return { result: null, hasLease: false };
 
   const wakeOpts = {
     stateDir: ctx.store.stateDir,
@@ -119,12 +184,29 @@ export async function wakeTargetAgent(
     target = null;
   }
   const resolvedTarget = target ?? leaseToFallbackIdentity(lease);
-  const message = formatThreadReplyWakeMessage(options);
   try {
-    return await wakeAgent(resolvedTarget, message, wakeOpts);
+    const result = await wakeAgent(resolvedTarget, options.message, wakeOpts);
+    return { result, hasLease: true };
   } catch {
-    return null;
+    return { result: null, hasLease: true };
   }
+}
+
+export async function wakeTargetAgent(
+  ctx: ThreadWakeContext,
+  options: {
+    readonly targetId: string;
+    readonly thread: Thread;
+    readonly text: string;
+    readonly selectedOptionId?: string;
+  },
+): Promise<WakeResult | null> {
+  const { result } = await wakeTargetWithMessage(ctx, {
+    targetId: options.targetId,
+    thread: options.thread,
+    message: formatThreadReplyWakeMessage(options),
+  });
+  return result;
 }
 
 export async function handleReviewerThreadReplyEffects(

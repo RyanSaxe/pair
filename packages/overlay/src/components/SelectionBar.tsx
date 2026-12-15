@@ -5,13 +5,19 @@
  * Copy | Look Up | Translate callout above the text), flipping above only
  * when there is not enough room above the bottom dock.
  */
-import type { ReactElement } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { MessageSquare, Sparkles } from "lucide-react";
 import {
   computeSelectionBarPosition,
   MOBILE_SELECTION_BREAKPOINT_PX,
   type SelectionBarRect,
 } from "../selectionLayout.ts";
+
+function preventNonTouchPointerDown(
+  event: ReactPointerEvent<HTMLButtonElement>,
+): void {
+  if (event.pointerType !== "touch") event.preventDefault();
+}
 
 export {
   computeSelectionBarPosition,
@@ -73,7 +79,8 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
         <button
           type="button"
           className="pill sm"
-          onPointerDown={(event) => event.preventDefault()}
+          onPointerDown={preventNonTouchPointerDown}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={() => props.onChoose("note")}
         >
           <span className="ic">
@@ -85,7 +92,8 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
       <button
         type="button"
         className="pill sm"
-        onPointerDown={(event) => event.preventDefault()}
+        onPointerDown={preventNonTouchPointerDown}
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => props.onChoose("ask")}
       >
         <span className="ic">

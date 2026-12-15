@@ -121,6 +121,7 @@ export function estimateDockSize(
 export function readSafeInsets(): SafeInsets {
   if (typeof document === "undefined" || !document.body) return ZERO_INSETS;
   const probe = document.createElement("div");
+  probe.setAttribute("data-pair-safe-probe", "true");
   probe.style.cssText =
     "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
     "padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) " +
@@ -435,46 +436,77 @@ function dispatchModifierKey(
   return true;
 }
 
-function dispatchBubbleKey(
+const POPUP_TYPEAHEAD_ROLE_SELECTOR = [
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="combobox"]',
+  '[role="tree"]',
+  '[role="treeitem"]',
+  "[data-radix-popper-content-wrapper]",
+].join(", ");
+
+const OPEN_POPUP_SELECTOR = '[role="listbox"], [role="menu"]';
+const OVERLAP_POPUP_SELECTOR =
+  '[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]';
+
+function isHiddenPopupAttributes(el: Element): boolean {
+  return (
+    el.hasAttribute("hidden") ||
+    el.getAttribute("aria-hidden") === "true" ||
+    el.getAttribute("data-state") === "closed"
+  );
+}
+
+function isVisiblePopupElement(
+  el: Element,
+  hostElement?: HTMLElement,
+): boolean {
+  if (hostElement && (el === hostElement || hostElement.contains(el))) {
+    return false;
+  }
+  if (isHiddenPopupAttributes(el)) return false;
+  const cs = window.getComputedStyle(el);
+  if (
+    cs.display === "none" ||
+    cs.visibility === "hidden" ||
+    cs.opacity === "0"
+  ) {
+    return false;
+  }
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function hasVisibleOpenPopup(hostElement?: HTMLElement): boolean {
+  if (typeof document === "undefined") return false;
+  const popups = document.querySelectorAll(OPEN_POPUP_SELECTOR);
+  for (const popup of Array.from(popups)) {
+    if (isVisiblePopupElement(popup, hostElement)) return true;
+  }
+  return false;
+}
+
+function isPopupTypeaheadActive(
   event: KeyboardEvent,
-  handlers: {
-    onToggleComment: () => void;
-    onToggleCapture?: () => void;
-    onOpenGeneral?: () => void;
-    onToggleBell?: () => void;
-    onToggleSheet?: () => void;
-    onToggleSettings?: () => void;
-    onCycleUnread?: (delta: 1 | -1) => void;
-    dockActions?: readonly DockActionConfig[];
-    onTriggerDockAction?: (action: DockActionConfig) => void;
-  },
-): void {
-  const lower = event.key.toLowerCase();
-  if (lower === "u" && handlers.onCycleUnread) {
-    event.preventDefault();
-    handlers.onCycleUnread(event.shiftKey ? -1 : 1);
-    return;
+  hostElement?: HTMLElement,
+): boolean {
+  const first = event.composedPath()[0];
+  if (
+    first instanceof Element &&
+    first.closest(POPUP_TYPEAHEAD_ROLE_SELECTOR) !== null
+  ) {
+    return true;
   }
-  if (event.shiftKey) return;
-  const map: Record<string, (() => void) | undefined> = {
-    c: handlers.onToggleComment,
-    s: handlers.onToggleCapture,
-    g: handlers.onOpenGeneral,
-    b: handlers.onToggleBell,
-    "/": handlers.onToggleSheet,
-    ",": handlers.onToggleSettings,
-  };
-  const fn = map[lower];
-  if (fn) {
-    event.preventDefault();
-    fn();
-    return;
+  const active =
+    typeof document === "undefined" ? null : document.activeElement;
+  if (active && active.closest(POPUP_TYPEAHEAD_ROLE_SELECTOR) !== null) {
+    return true;
   }
-  const matchedAction = findMatchingDockAction(event, handlers.dockActions);
-  if (matchedAction && handlers.onTriggerDockAction) {
-    event.preventDefault();
-    handlers.onTriggerDockAction(matchedAction);
-  }
+  return hasVisibleOpenPopup(hostElement);
 }
 
 function dispatchCycleKey(
@@ -493,9 +525,20 @@ function dispatchCycleKey(
   return true;
 }
 
+function shouldIgnoreSingleKey(
+  event: KeyboardEvent,
+  hostElement?: HTMLElement,
+): boolean {
+  if (event.metaKey || event.ctrlKey || event.altKey) return true;
+  return (
+    isEditableEventTarget(event) || isPopupTypeaheadActive(event, hostElement)
+  );
+}
+
 function dispatchSingleKey(
   event: KeyboardEvent,
   handlers: {
+    hostElement?: HTMLElement;
     toggleFolded: () => void;
     onToggleComment: () => void;
     onToggleCapture?: () => void;
@@ -509,8 +552,7 @@ function dispatchSingleKey(
     onTriggerDockAction?: (action: DockActionConfig) => void;
   },
 ): void {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
-  if (isEditableEventTarget(event)) return;
+  if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
   if (dispatchCycleKey(event, handlers)) return;
   if (!event.shiftKey) {
     const keyMap: Record<string, (() => void) | undefined> = {
@@ -541,8 +583,6 @@ function dispatchSingleKey(
 export function useDockAndHotkeys(options: {
   artifactId: string;
   hostElement?: HTMLElement;
-  hotkeysEnabled?: boolean;
-  hasOpenSurface?: boolean;
   dockActions?: readonly DockActionConfig[];
   onTriggerDockAction?: (action: DockActionConfig) => void;
   onEscape: () => boolean;
@@ -564,8 +604,6 @@ export function useDockAndHotkeys(options: {
   const {
     artifactId,
     hostElement,
-    hotkeysEnabled = true,
-    hasOpenSurface = false,
     dockActions,
     onTriggerDockAction,
     onEscape,
@@ -587,8 +625,6 @@ export function useDockAndHotkeys(options: {
     hostElement,
     place,
     folded,
-    hotkeysEnabled,
-    hasOpenSurface,
     dockActions,
     onTriggerDockAction,
     onEscape,
@@ -610,8 +646,6 @@ export function useDockAndHotkeys(options: {
       hostElement,
       place,
       folded,
-      hotkeysEnabled,
-      hasOpenSurface,
       dockActions,
       onTriggerDockAction,
       onEscape,
@@ -630,8 +664,6 @@ export function useDockAndHotkeys(options: {
     hostElement,
     place,
     folded,
-    hotkeysEnabled,
-    hasOpenSurface,
     dockActions,
     onTriggerDockAction,
     onEscape,
@@ -687,6 +719,7 @@ export function useDockAndHotkeys(options: {
         return;
       }
       dispatchSingleKey(event, {
+        hostElement: cur.hostElement,
         toggleFolded,
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
@@ -714,50 +747,132 @@ export function useDockAndHotkeys(options: {
       if (event.isComposing) return;
       const cur = stateRef.current;
       if (event.key === "Escape") {
-        if (!cur.hotkeysEnabled && !cur.hasOpenSurface) return;
         if (!cur.onEscape()) return;
         event.preventDefault();
         event.stopPropagation();
         blurNonHostFocus(cur.hostElement);
         return;
       }
-      const inOverlayHost =
-        cur.hostElement !== undefined &&
-        event.composedPath().includes(cur.hostElement);
-      if (!cur.hotkeysEnabled && !inOverlayHost) return;
       dispatchOverlayKeys(event);
     };
 
-    // When Comment mode is OFF, stay out of the host app's way: only listen in
-    // bubble phase for unhandled `C`, `S`, `G`, `B`, `/`, `,`, or `U`/`Shift+U`.
-    const onKeyDownBubble = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.defaultPrevented) return;
-      if (stateRef.current.hotkeysEnabled || isEditableEventTarget(event)) {
-        return;
-      }
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      dispatchBubbleKey(event, {
-        onToggleComment: stateRef.current.onToggleComment,
-        onToggleCapture: stateRef.current.onToggleCapture,
-        onOpenGeneral: stateRef.current.onOpenGeneral,
-        onToggleBell: stateRef.current.onToggleBell,
-        onToggleSheet: stateRef.current.onToggleSheet,
-        onToggleSettings: stateRef.current.onToggleSettings,
-        onCycleUnread: stateRef.current.onCycleUnread,
-        dockActions: stateRef.current.dockActions,
-        onTriggerDockAction: stateRef.current.onTriggerDockAction,
-      });
-    };
-
     document.addEventListener("keydown", onKeyDownCapture, true);
-    if (!hotkeysEnabled) {
-      window.addEventListener("keydown", onKeyDownBubble, false);
-    }
     return (): void => {
       document.removeEventListener("keydown", onKeyDownCapture, true);
-      window.removeEventListener("keydown", onKeyDownBubble, false);
     };
-  }, [toggleFolded, hotkeysEnabled]);
+  }, [toggleFolded]);
 
   return { place, folded, setPlace, toggleFolded };
+}
+
+function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
+  return (
+    a.width > 0 &&
+    a.height > 0 &&
+    b.width > 0 &&
+    b.height > 0 &&
+    a.left < b.right &&
+    a.right > b.left &&
+    a.top < b.bottom &&
+    a.bottom > b.top
+  );
+}
+
+function hasOverlappingHostPopup(dockEl: HTMLElement | null): boolean {
+  if (!dockEl || typeof document === "undefined") return false;
+  const dockRect = dockEl.getBoundingClientRect();
+  if (dockRect.width <= 0 || dockRect.height <= 0) return false;
+  const root = dockEl.getRootNode();
+  const hostEl =
+    root instanceof ShadowRoot && root.host instanceof HTMLElement
+      ? root.host
+      : undefined;
+  const popups = document.querySelectorAll(OVERLAP_POPUP_SELECTOR);
+  for (const popup of Array.from(popups)) {
+    if (
+      isVisiblePopupElement(popup, hostEl) &&
+      rectsIntersect(dockRect, popup.getBoundingClientRect())
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function useHostPopupOverlap(
+  dockRef: RefObject<HTMLDivElement | null>,
+  enabled: boolean,
+): boolean {
+  const [overlaps, setOverlaps] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || typeof document === "undefined" || !document.body) {
+      return undefined;
+    }
+    let rafId: number | null = null;
+    const check = (): void => {
+      rafId = null;
+      const next = hasOverlappingHostPopup(dockRef.current);
+      setOverlaps((prev) => (prev === next ? prev : next));
+    };
+    const schedule = (): void => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(check);
+    };
+    const observer =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(schedule);
+    observer?.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style", "data-state", "hidden"],
+    });
+    schedule();
+    window.addEventListener("resize", schedule, { passive: true });
+    window.addEventListener("scroll", schedule, {
+      capture: true,
+      passive: true,
+    });
+    return (): void => {
+      observer?.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+    };
+  }, [dockRef, enabled]);
+
+  return enabled && overlaps;
+}
+
+export function useDockHostEffects(
+  dockRef: RefObject<HTMLDivElement | null>,
+  opts: {
+    readonly commentMode: boolean;
+    readonly captureMode?: boolean;
+    readonly dragging: boolean;
+  },
+): {
+  readonly popupOverlap: boolean;
+  readonly overlapAttr: "true" | undefined;
+} {
+  const shieldActive = Boolean(opts.commentMode || opts.captureMode);
+  const popupOverlap = useHostPopupOverlap(
+    dockRef,
+    !shieldActive && !opts.dragging,
+  );
+  useEffect(() => {
+    if (!shieldActive) return;
+    const el = dockRef.current;
+    if (!el) return;
+    const root = el.getRootNode();
+    const focused =
+      root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+    if (focused instanceof HTMLElement && el.contains(focused)) focused.blur();
+  }, [dockRef, shieldActive]);
+  return {
+    popupOverlap,
+    overlapAttr: popupOverlap ? "true" : undefined,
+  };
 }

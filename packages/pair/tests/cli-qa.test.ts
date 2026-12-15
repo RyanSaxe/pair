@@ -150,3 +150,105 @@ void test("OS-only pair CLI: register PID/branch/--hook, agents, message, and un
     'Unknown flag "--bogus-flag" for "pair register". Run "pair register --help".',
   );
 });
+
+void test("B07 + B08 + B14 + B16 + U09: PAIR_STATE_DIR isolation, identity leak & token redaction, --version, flag parsing, spawn --help", async (t) => {
+  const tempRoot = mkdtempSync(path.join(os.tmpdir(), "pair-cli-vr1-"));
+  t.after(() => rmSync(tempRoot, { recursive: true, force: true }));
+
+  // B14: --version
+  const verRun = createMemoryCliIo({ env: {} });
+  assert.equal(await runPairCli(["--version"], verRun.io), 0);
+  assert.match(verRun.stdout.join("\n"), /^\d+\.\d+\.\d+/);
+
+  // U09: pair spawn --help lists supported CLIs
+  const spawnHelp = createMemoryCliIo({ env: {} });
+  assert.equal(await runPairCli(["spawn", "--help"], spawnHelp.io), 0);
+  assert.match(
+    spawnHelp.stdout.join("\n"),
+    /claude.*codex.*copilot.*pi.*opencode.*agy/i,
+  );
+
+  // B07: PAIR_STATE_DIR isolates state from XDG_STATE_HOME
+  const stateA = path.join(tempRoot, "state-a");
+  const stateB = path.join(tempRoot, "state-b");
+  const callerEnv: NodeJS.ProcessEnv = {
+    PAIR_STATE_DIR: stateA,
+    XDG_STATE_HOME: path.join(tempRoot, "unused-xdg"),
+    PAIR_WAKE: "off",
+    CLAUDE_CODE_SESSION_ID: "caller-claude-ses",
+    PAIR_CLAUDE_SOCKET: "/tmp/caller-secret.sock",
+    PAIR_CLAUDE_TOKEN: "super-secret-token-123",
+  };
+
+  // Register caller itself (token stored on disk, redacted on agents --json)
+  const selfReg = createMemoryCliIo({ env: callerEnv, cwd: tempRoot });
+  assert.equal(
+    await runPairCli(
+      ["register", "--name", "caller-self", "--pid", "50001"],
+      selfReg.io,
+    ),
+    0,
+  );
+
+  // B08: Registering another agent by --id / --cli does NOT inherit caller's socket/token/sessionId
+  const otherReg = createMemoryCliIo({ env: callerEnv, cwd: tempRoot });
+  assert.equal(
+    await runPairCli(
+      [
+        "register",
+        "--name",
+        "other-agent",
+        "--cli",
+        "claude-code",
+        "--id",
+        "other-ses",
+        "--pid",
+        "50002",
+      ],
+      otherReg.io,
+    ),
+    0,
+  );
+
+  // B16: --json=true works and redacts identity.token
+  const jsonRun = createMemoryCliIo({ env: callerEnv, cwd: tempRoot });
+  assert.equal(await runPairCli(["agents", "--json=true"], jsonRun.io), 0);
+  const rawJson = jsonRun.stdout.join("\n");
+  assert.equal(rawJson.includes("super-secret-token-123"), false);
+  const parsedAgents = z
+    .array(
+      z.object({
+        name: z.string(),
+        identity: z.record(z.unknown()),
+      }),
+    )
+    .parse(JSON.parse(rawJson));
+  const otherEntry = parsedAgents.find((a) => a.name === "other-agent");
+  assert.ok(otherEntry);
+  assert.equal(otherEntry.identity.socket, undefined);
+  assert.equal(otherEntry.identity.sessionId, undefined);
+  assert.equal(otherEntry.identity.token, undefined);
+
+  // B07: separate PAIR_STATE_DIR sees zero agents
+  const otherStateRun = createMemoryCliIo({
+    env: { PAIR_STATE_DIR: stateB, PAIR_WAKE: "off" },
+    cwd: tempRoot,
+  });
+  assert.equal(await runPairCli(["agents"], otherStateRun.io), 0);
+  assert.match(otherStateRun.stdout.join("\n"), /No registered agents/);
+
+  // B16: missing flag value throws error; leading dashes in --text value work
+  const missingVal = createMemoryCliIo({ env: callerEnv, cwd: tempRoot });
+  assert.equal(await runPairCli(["register", "--name"], missingVal.io), 1);
+  assert.match(missingVal.stderr.join("\n"), /requires a value/i);
+
+  const dashMsg = createMemoryCliIo({ env: callerEnv, cwd: tempRoot });
+  assert.equal(
+    await runPairCli(
+      ["message", "--to", "caller-self", "--text", "--dashes first"],
+      dashMsg.io,
+    ),
+    0,
+  );
+  assert.match(dashMsg.stdout.join("\n"), /sent \(logged\) to caller-self/);
+});

@@ -33,7 +33,7 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
   const { height, measured } = useReplyFrame(iframeRef, frameId, props.theme);
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyUrl({ ...props, theme: initialTheme }, frameId);
-  const sandbox = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
+  const sandbox = "allow-scripts allow-popups";
 
   return (
     <iframe

@@ -52,7 +52,7 @@ export interface CreatePairMcpServerOptions {
 
 let cachedMcpVersion: string | null = null;
 
-function getMcpPackageVersion(): string {
+export function getMcpPackageVersion(): string {
   if (cachedMcpVersion !== null) return cachedMcpVersion;
   try {
     const here = path.dirname(fileURLToPath(import.meta.url));

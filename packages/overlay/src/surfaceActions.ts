@@ -34,17 +34,8 @@ import {
   type SurfaceAction,
 } from "./state/surface.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
-import type { OverlayTransport } from "./transport.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
-
-export function readStoredFocusMuted(): boolean {
-  try {
-    return window.localStorage.getItem("pair-mcp:focus-mute") === "1";
-  } catch {
-    return false;
-  }
-}
 
 export function resolveInitialOverlaySurface(): OverlaySurface {
   const { openInbox, threadId } = parseInboxLocationParams(
@@ -158,14 +149,10 @@ function mountItemPopover(options: {
   autoFocusComposer?: boolean;
 }): void {
   const { kind, id, env, autoFocusComposer } = options;
-  const safeTransport: OverlayTransport = {
-    ...env.transport,
-    send: (action) => env.transport.send(action).catch(() => undefined),
-  };
   const next = actions.openFeedbackSelection(kind, id, {
     notes: env.feedback.notes,
     threads: env.feedback.threads,
-    transport: safeTransport,
+    transport: env.transport,
   });
   if (next) {
     env.dispatch({

@@ -1,5 +1,8 @@
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
-import { SHELL_CLIENT_WORK_SCRIPT } from "./shell-client-work.ts";
+import {
+  SHELL_CLIENT_LIVE_SCRIPT,
+  SHELL_CLIENT_WORK_SCRIPT,
+} from "./shell-client-work.ts";
 
 export interface RoundProgressSummary {
   readonly active: boolean;
@@ -12,6 +15,7 @@ export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
   readonly latestRound?: number;
+  readonly tsxModuleUrl?: string | null;
   readonly roundProgress?: RoundProgressSummary | null;
 }
 
@@ -26,6 +30,7 @@ export function buildShellClientScript(
     sessionId: bootstrap.sessionId,
     round: bootstrap.round,
     latestRound: bootstrap.latestRound ?? bootstrap.round,
+    tsxModuleUrl: bootstrap.tsxModuleUrl ?? null,
     roundProgress: bootstrap.roundProgress ?? null,
   });
 
@@ -42,9 +47,6 @@ export function buildShellClientScript(
   const roundNumEl = document.getElementById("pairRoundNum");
   const roundMetaEl = document.getElementById("pairRoundMeta");
   const snapshotBadgeEl = document.getElementById("pairSnapshotBadge");
-  const goLatestEl = document.getElementById("pairGoLatest");
-  const goLatestSepEl = document.getElementById("pairGoLatestSep");
-  const exportRoundEl = document.getElementById("pairExportRound");
   const popMap = {
     session: document.getElementById("pairSessionPop"),
     round: document.getElementById("pairRoundPop"),
@@ -56,6 +58,11 @@ export function buildShellClientScript(
   let activeNavSeq = 0;
   let roundProgress = BOOT.roundProgress || null;
   let roundProgressPushed = false;
+  let currentTsxModuleUrl = BOOT.tsxModuleUrl || null;
+  let currentPageDataJson = (() => {
+    const el = document.getElementById("__pair_data__");
+    return el && el.textContent ? el.textContent : "{}";
+  })();
 
   function isMobileViewport() {
     return window.innerWidth <= MOBILE_BREAKPOINT;
@@ -277,6 +284,7 @@ export function buildShellClientScript(
   ${SHELL_CLIENT_EDGES_SCRIPT}
 
   function triggerRoundExport() {
+    const exportRoundEl = document.getElementById("pairExportRound");
     const fallbackHref =
       "/api/pair/sessions/" +
       encodeURIComponent(BOOT.sessionId) +
@@ -363,7 +371,8 @@ export function buildShellClientScript(
     window.__PAIR_TSX_ROOT__ = null;
   }
 
-  async function mountTsxModule(rootEl, moduleUrl, navSeq) {
+  async function mountTsxModule(opts) {
+    const { rootEl, moduleUrl, navSeq, pageData } = opts;
     try {
       const [reactMod, domMod, pageMod] = await Promise.all([
         import("react"),
@@ -402,8 +411,14 @@ export function buildShellClientScript(
       }
       const reactRoot = domMod.createRoot(rootEl);
       window.__PAIR_TSX_ROOT__ = reactRoot;
+      const resolvedData =
+        pageData !== undefined && pageData !== null ? pageData : {};
       reactRoot.render(
-        createElement(PageErrorBoundary, null, createElement(View, { data: {} })),
+        createElement(
+          PageErrorBoundary,
+          null,
+          createElement(View, { data: resolvedData }),
+        ),
       );
     } catch (err) {
       if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
@@ -470,6 +485,32 @@ export function buildShellClientScript(
 
   ${SHELL_CLIENT_WORK_SCRIPT}
 
+  function syncReadonlyState(isSnapshot) {
+    const mainEl = document.querySelector(".pair-main");
+    if (isSnapshot) {
+      root.setAttribute("data-pair-readonly", "1");
+      if (mainEl) mainEl.setAttribute("data-pair-readonly", "1");
+    } else {
+      root.removeAttribute("data-pair-readonly");
+      if (mainEl) mainEl.removeAttribute("data-pair-readonly");
+    }
+  }
+
+  function syncPairJsonScript(id, value) {
+    let el = document.getElementById(id);
+    if (value === null) {
+      if (el) el.remove();
+      return;
+    }
+    if (!el) {
+      el = document.createElement("script");
+      el.id = id;
+      el.type = "application/json";
+      document.body.appendChild(el);
+    }
+    el.textContent = JSON.stringify(value);
+  }
+
   function syncRoundChrome(data) {
     BOOT.round = data.round;
     BOOT.latestRound = data.latestRound;
@@ -480,31 +521,9 @@ export function buildShellClientScript(
     }
     if (roundBtn) roundBtn.classList.toggle("is-snapshot", isSnapshot);
     if (snapshotBadgeEl) snapshotBadgeEl.hidden = !isSnapshot;
-    if (goLatestEl) {
-      goLatestEl.hidden = !isSnapshot;
-      const titleEl = goLatestEl.querySelector(".pair-t");
-      if (titleEl) {
-        titleEl.textContent = "Go to Latest (Round " + data.latestRound + ")";
-      }
-    }
-    if (goLatestSepEl) goLatestSepEl.hidden = !isSnapshot;
-    if (exportRoundEl) {
-      exportRoundEl.href =
-        "/api/pair/sessions/" +
-        encodeURIComponent(BOOT.sessionId) +
-        "/export?round=" +
-        data.round;
-      exportRoundEl.setAttribute(
-        "download",
-        BOOT.sessionId + "-round-" + data.round + ".html",
-      );
-    }
     const roundPop = popMap.round;
-    if (roundPop) {
-      for (const row of roundPop.querySelectorAll("[data-round]")) {
-        const chk = row.querySelector(".chk");
-        if (chk) chk.hidden = Number(row.dataset.round) !== data.round;
-      }
+    if (roundPop && typeof data.roundPopHtml === "string") {
+      roundPop.innerHTML = data.roundPopHtml;
     }
   }
 
@@ -546,6 +565,114 @@ export function buildShellClientScript(
     el.textContent = css;
   }
 
+  function applyViewFragment(data, parsed, opts) {
+    const docEl = document.querySelector(".pair-doc");
+    if (!docEl) return false;
+
+    const isSnapshot = Boolean(data.isSnapshot);
+    const pageId = data.pageId || parsed.page || "";
+    const pageData =
+      data.data !== undefined && data.data !== null ? data.data : {};
+
+    unmountTsxRoot();
+    syncReadonlyState(isSnapshot);
+    syncPairJsonScript(
+      "__pair_snapshot_inputs__",
+      isSnapshot ? data.snapshotInputs || {} : null,
+    );
+    syncPairJsonScript("__pair_data__", pageData);
+    currentPageDataJson = JSON.stringify(pageData);
+    currentTsxModuleUrl =
+      data.tsxModuleUrl && !data.tsxCompileError ? data.tsxModuleUrl : null;
+
+    syncTailwindCss(
+      typeof data.tailwindCss === "string" ? data.tailwindCss : "",
+    );
+    if (pageId) docEl.setAttribute("data-pair-page-id", pageId);
+    else docEl.removeAttribute("data-pair-page-id");
+
+    docEl.innerHTML = data.html;
+    if (data.tsxModuleUrl && !data.tsxCompileError) {
+      let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
+      if (!tsxRoot) {
+        tsxRoot = document.createElement("div");
+        tsxRoot.id = "__pair_tsx_root__";
+        tsxRoot.dataset.tsxPage = "1";
+        docEl.replaceChildren(tsxRoot);
+      }
+      if (pageId) tsxRoot.setAttribute("data-pair-page-id", pageId);
+      void mountTsxModule({
+        rootEl: tsxRoot,
+        moduleUrl: data.tsxModuleUrl,
+        navSeq: opts.navSeq,
+        pageData,
+      });
+    }
+
+    if (
+      !isSnapshot &&
+      parsed.view === "page" &&
+      pageId &&
+      !docEl.querySelector(".pair-loading-card")
+    ) {
+      markPageSeen(pageId, data.latestRound);
+    }
+    syncRoundChrome(data);
+    syncNavChrome(data);
+    roundProgress = data.roundProgress || null;
+    syncCollapsedRailProgress(isRailCollapsed());
+    tickLiveTimes();
+
+    if (typeof data.documentTitle === "string") {
+      document.title = data.documentTitle;
+    }
+    const href = opts.href || "";
+    const hashIdx = typeof href === "string" ? href.indexOf("#") : -1;
+    const destHash = hashIdx >= 0 ? href.slice(hashIdx) : "";
+    const targetUrl = data.route + destHash;
+    if (
+      opts.pushState &&
+      (window.location.pathname !== data.route ||
+        window.location.hash !== destHash)
+    ) {
+      window.history.pushState({ route: data.route }, "", targetUrl);
+    } else if (
+      opts.replaceState &&
+      (window.location.pathname !== data.route ||
+        window.location.hash !== destHash)
+    ) {
+      window.history.replaceState({ route: data.route }, "", targetUrl);
+    }
+
+    if (!opts.preserveScroll && !destHash) {
+      const scrollEl = document.querySelector(".pair-scroll");
+      if (scrollEl) scrollEl.scrollTop = 0;
+    }
+
+    if (!opts.fromSse && isMobileViewport() && !isRailCollapsed()) {
+      setRailCollapsed(true, false);
+    }
+
+    const cfg = window.__PAIR_OVERLAY_CONFIG__;
+    if (cfg && typeof cfg === "object") {
+      cfg.revision = data.round;
+      cfg.readOnlyNotes = isSnapshot;
+      cfg.suppressStatusPill = parsed.view === "work";
+    }
+    window.dispatchEvent(
+      new CustomEvent("pair-overlay:route-changed", {
+        detail: {
+          route: data.route,
+          round: data.round,
+          isSnapshot,
+          readOnlyNotes: isSnapshot,
+          suppressStatusPill: parsed.view === "work",
+        },
+      }),
+    );
+    return true;
+  }
+
   async function navigateInPlace(href, parsed, pushState, preserveScroll) {
     const navSeq = ++activeNavSeq;
     const params = new URLSearchParams();
@@ -562,6 +689,7 @@ export function buildShellClientScript(
     try {
       const res = await fetch(apiUrl, {
         headers: { Accept: "application/json" },
+        cache: "no-store",
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       data = await res.json();
@@ -573,81 +701,20 @@ export function buildShellClientScript(
     }
 
     if (navSeq !== activeNavSeq) return false;
-    const docEl = document.querySelector(".pair-doc");
-    if (!docEl) {
+    if (
+      !applyViewFragment(data, parsed, {
+        navSeq,
+        href,
+        pushState: Boolean(pushState),
+        replaceState: false,
+        preserveScroll: Boolean(preserveScroll),
+        fromSse: false,
+      })
+    ) {
       if (pushState) window.location.assign(href);
       else window.location.reload();
       return false;
     }
-
-    unmountTsxRoot();
-    syncTailwindCss(typeof data.tailwindCss === "string" ? data.tailwindCss : "");
-    docEl.innerHTML = data.html;
-    if (data.tsxModuleUrl && !data.tsxCompileError) {
-      let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
-      if (!tsxRoot) {
-        tsxRoot = document.createElement("div");
-        tsxRoot.id = "__pair_tsx_root__";
-        tsxRoot.dataset.tsxPage = "1";
-        docEl.replaceChildren(tsxRoot);
-      }
-      void mountTsxModule(tsxRoot, data.tsxModuleUrl, navSeq);
-    }
-
-    if (
-      !data.isSnapshot &&
-      parsed.view === "page" &&
-      parsed.page &&
-      !docEl.querySelector(".pair-loading-card")
-    ) {
-      markPageSeen(parsed.page, data.latestRound);
-    }
-    syncRoundChrome(data);
-    syncNavChrome(data);
-    roundProgress = data.roundProgress || null;
-    syncCollapsedRailProgress(isRailCollapsed());
-    tickLiveTimes();
-
-    if (typeof data.documentTitle === "string") {
-      document.title = data.documentTitle;
-    }
-    const hashIdx = typeof href === "string" ? href.indexOf("#") : -1;
-    const destHash = hashIdx >= 0 ? href.slice(hashIdx) : "";
-    const targetUrl = data.route + destHash;
-    if (
-      pushState &&
-      (window.location.pathname !== data.route ||
-        window.location.hash !== destHash)
-    ) {
-      window.history.pushState({ route: data.route }, "", targetUrl);
-    }
-
-    if (!preserveScroll && !destHash) {
-      const scrollEl = document.querySelector(".pair-scroll");
-      if (scrollEl) scrollEl.scrollTop = 0;
-    }
-
-    if (isMobileViewport() && !isRailCollapsed()) {
-      setRailCollapsed(true, false);
-    }
-
-    const cfg = window.__PAIR_OVERLAY_CONFIG__;
-    if (cfg && typeof cfg === "object") {
-      cfg.revision = data.round;
-      cfg.readOnlyNotes = Boolean(data.isSnapshot);
-      cfg.suppressStatusPill = parsed.view === "work";
-    }
-    window.dispatchEvent(
-      new CustomEvent("pair-overlay:route-changed", {
-        detail: {
-          route: data.route,
-          round: data.round,
-          isSnapshot: Boolean(data.isSnapshot),
-          readOnlyNotes: Boolean(data.isSnapshot),
-          suppressStatusPill: parsed.view === "work",
-        },
-      }),
-    );
     return true;
   }
 
@@ -859,6 +926,8 @@ export function buildShellClientScript(
     if (shouldIgnorePageNavKey(evt)) return;
     navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
   });
+
+  ${SHELL_CLIENT_LIVE_SCRIPT}
 })();
 </script>`;
 }

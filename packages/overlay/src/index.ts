@@ -51,7 +51,6 @@ export {
   cycleUnreadNotification,
   isOriginRelativeHref,
   notificationMatchesThread,
-  partitionNotifications,
   resolveHubBase,
 } from "./state/notifications.ts";
 export {

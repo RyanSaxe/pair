@@ -25,7 +25,7 @@ import type {
   PairServerHandle,
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
-import { createPairMcpServer } from "./server.ts";
+import { createPairMcpServer, getMcpPackageVersion } from "./server.ts";
 
 const HealthResponseSchema = z.object({
   ok: z.literal(true),
@@ -300,7 +300,7 @@ export async function startPairMcpCli(
     host: bindHost,
     publicHost,
     stateDir,
-    configDir,
+    configDir: options.configDir,
     env,
     plugins: options.plugins,
     defaultPlugins,
@@ -352,12 +352,14 @@ export function formatPairMcpHelp(): string {
     "",
     "Options:",
     "  -h, --help                   Show this help message and exit",
+    "  -v, --version                Show version and exit",
     "",
     "Environment variables:",
     "  PAIR_HUB_URL                 Hub HTTP URL fallback when host/port are unset",
     "  PAIR_HUB_PORT                Hub HTTP port (default: 4747)",
     "  PAIR_HUB_HOST                Hub bind host (default: 127.0.0.1)",
     "  PAIR_HOST                    Public host for phone URLs (non-loopback)",
+    "  PAIR_WAKE                    Set to off to disable wake delivery and log to hub.log",
     "  PAIR_STATE_DIR               Override state directory",
     "  PAIR_CONFIG_DIR              Override config directory",
   ].join("\n");
@@ -532,6 +534,42 @@ async function runPluginSubcommand(
   return 1;
 }
 
+function attachStdioShutdown(started: StartedPairMcpCli): void {
+  let shuttingDown = false;
+  const shutdown = (): void => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void started.close().finally(() => {
+      process.exit(0);
+    });
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  if (process.stdin.readableEnded) {
+    shutdown();
+    return;
+  }
+  process.stdin.once("end", shutdown);
+  process.stdin.once("close", shutdown);
+}
+
+function isVersionRequest(argv: readonly string[]): boolean {
+  return argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v");
+}
+
+async function runPluginCliCatching(
+  rest: readonly string[],
+  io: Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
+    Pick<PairMcpCliIo, "configDir" | "stateDir">,
+): Promise<number> {
+  try {
+    return await runPluginSubcommand(rest, io);
+  } catch (error) {
+    io.stderr(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
 export async function runPairMcpCli(
   argv: readonly string[],
   io: PairMcpCliIo = {},
@@ -546,20 +584,24 @@ export async function runPairMcpCli(
     stdout(formatPairMcpHelp());
     return 0;
   }
+  if (isVersionRequest(argv)) {
+    stdout(getMcpPackageVersion());
+    return 0;
+  }
   if (argv[0] === "plugin") {
-    try {
-      return await runPluginSubcommand(argv.slice(1), {
-        stdout,
-        stderr,
-        env,
-        configDir: io.configDir,
-        stateDir: io.stateDir,
-      });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      stderr(message);
-      return 1;
-    }
+    return runPluginCliCatching(argv.slice(1), {
+      stdout,
+      stderr,
+      env,
+      configDir: io.configDir,
+      stateDir: io.stateDir,
+    });
+  }
+  if (argv.length > 0) {
+    stderr(
+      `Unknown command or option "${argv[0]}". Run "pair-mcp --help" for usage.`,
+    );
+    return 1;
   }
   const started = await startPairMcpCli({
     env,
@@ -567,13 +609,7 @@ export async function runPairMcpCli(
     stateDir: io.stateDir,
     defaultPluginFactories: io.defaultPluginFactories,
   });
-  const shutdown = (): void => {
-    void started.close().finally(() => {
-      process.exit(0);
-    });
-  };
-  process.once("SIGINT", shutdown);
-  process.once("SIGTERM", shutdown);
+  attachStdioShutdown(started);
   return 0;
 }
 

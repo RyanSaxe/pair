@@ -3,7 +3,7 @@
  * with a crisp light hairline border, positioned cleanly in the dock lane so
  * iOS's native selection callout never covers it and the dock never morphs.
  */
-import type { ReactElement } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { MessageSquare, Sparkles, X } from "lucide-react";
 import type {
   DockCoord,
@@ -11,6 +11,12 @@ import type {
   SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import { computeDockSelectionPillPlacement } from "../selectionLayout.ts";
+
+function preventNonTouchPointerDown(
+  event: ReactPointerEvent<HTMLButtonElement>,
+): void {
+  if (event.pointerType !== "touch") event.preventDefault();
+}
 
 export interface DockSelectionPillProps {
   place: DockPlace;
@@ -48,7 +54,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
             type="button"
             className="sel-dock-btn"
             data-act="sel-note"
-            onPointerDown={(e) => e.preventDefault()}
+            onPointerDown={preventNonTouchPointerDown}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => props.onChoose("note")}
           >
@@ -64,7 +70,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
         type="button"
         className="sel-dock-btn"
         data-act="sel-ask"
-        onPointerDown={(e) => e.preventDefault()}
+        onPointerDown={preventNonTouchPointerDown}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => props.onChoose("ask")}
       >
@@ -78,7 +84,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
         type="button"
         className="sel-dock-x"
         aria-label="Clear selection"
-        onPointerDown={(e) => e.preventDefault()}
+        onPointerDown={preventNonTouchPointerDown}
         onMouseDown={(e) => e.preventDefault()}
         onClick={props.onCancel}
       >

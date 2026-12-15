@@ -41,6 +41,8 @@ export function resolveStateDir(options?: StateDirOptions): string {
   const explicit = options?.stateDir?.trim();
   if (explicit) return path.resolve(explicit);
   const env = options?.env ?? process.env;
+  const envState = env.PAIR_STATE_DIR?.trim();
+  if (envState) return path.resolve(envState);
   const xdgState = env.XDG_STATE_HOME?.trim();
   if (xdgState) return path.join(path.resolve(xdgState), "pair");
   return path.join(os.homedir(), ".local", "state", "pair");

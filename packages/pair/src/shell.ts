@@ -8,9 +8,8 @@ import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   PAIR_CARDS_CSS,
-  formatDurationMs,
-  formatRelativeAge,
   renderAgreedCard,
+  renderInProgressPageCard,
   renderProposalCard,
   renderRoundProgressCard,
   renderRoundTimingSummary,
@@ -27,9 +26,13 @@ import { buildShellClientScript } from "./shell-client.ts";
 import type { RoundProgressSummary } from "./shell-client.ts";
 import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 import {
+  EXPORT_DOC_CSS,
+  buildOfflineExportImportMap,
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,
+  readExportKitCss,
+  renderTsxPageForOfflineExport,
 } from "./tsx-mount.ts";
 import { getPhaseSendIntents } from "./workflow.ts";
 
@@ -38,6 +41,7 @@ export interface RenderPairRoundExportOptions {
   readonly round: PairRound;
   readonly theme?: Partial<ThemeConfig>;
   readonly tailwindCss?: string;
+  readonly snapshotInputs?: Record<string, unknown>;
 }
 
 export type ShellView =
@@ -57,6 +61,7 @@ export interface RenderPairShellOptions {
   readonly overlayScriptUrl?: string;
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
+  readonly snapshotInputs?: Record<string, unknown>;
 }
 
 export interface RenderPairViewFragmentOptions {
@@ -66,6 +71,7 @@ export interface RenderPairViewFragmentOptions {
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
   readonly tailwindCss?: string;
+  readonly snapshotInputs?: Record<string, unknown>;
 }
 
 export interface PairViewFragment {
@@ -76,12 +82,16 @@ export interface PairViewFragment {
   readonly latestRound: number;
   readonly roundLabel: string;
   readonly view: "agreed" | "work" | "page";
+  readonly pageId: string | null;
+  readonly data: unknown;
   readonly html: string;
   readonly navHtml: string;
+  readonly roundPopHtml: string;
   readonly tsxModuleUrl: string | null;
   readonly tsxCompileError: string | null;
   readonly tailwindCss: string;
   readonly isSnapshot: boolean;
+  readonly snapshotInputs: Record<string, unknown> | null;
   readonly roundProgress: RoundProgressSummary;
 }
 
@@ -474,40 +484,18 @@ function renderAgreedView(session: PairSession): string {
 ${card}`;
 }
 
-function renderInProgressPageCard(page: PairPage): string {
-  const nowMs = Date.now();
-  const isStarted = page.status === "started";
-  const note =
-    page.progressNote ??
-    (isStarted
-      ? "The agent is writing this page now."
-      : "This page is queued for the current round.");
-  const indicator = isStarted
-    ? '<span class="pk-pulse" aria-hidden="true"></span>'
-    : '<span class="pair-step-ic clock" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>';
-  const startedAt = page.startedAt ?? (isStarted ? page.updatedAt : undefined);
-  const elapsed = startedAt
-    ? `<time class="pair-loading-elapsed" data-started-at="${escapeHtml(startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - Date.parse(startedAt))))}</time>`
-    : '<span class="pair-loading-state">Queued</span>';
-  const recentLog = (page.progressLog ?? []).slice(-8);
-  const logMarkup =
-    recentLog.length > 0
-      ? `<ul class="pair-loading-log">${recentLog
-          .map(
-            (entry) =>
-              `<li class="pair-loading-log-row"><time class="pair-loading-log-time" data-rel-at="${escapeHtml(entry.at)}">${escapeHtml(formatRelativeAge(entry.at, nowMs))}</time><span class="pair-loading-log-note">${escapeHtml(entry.note)}</span></li>`,
-          )
-          .join("")}</ul>`
-      : "";
-  return `<section class="pair-loading-card" data-page-status="${escapeHtml(page.status)}">
-  <div class="pair-loading-head">
-    ${indicator}
-    <h2>${escapeHtml(page.title)}</h2>
-    ${elapsed}
-  </div>
-  <p class="pair-loading-note">${escapeHtml(note)}</p>
-  ${logMarkup}
-</section>`;
+function readPageData(page: PairPage): unknown {
+  return page.data === undefined ? {} : page.data;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readRoundSnapshotInputs(
+  explicit?: Record<string, unknown>,
+): Record<string, unknown> {
+  return isPlainRecord(explicit) ? { ...explicit } : {};
 }
 
 function renderPageView(options: {
@@ -526,8 +514,11 @@ function renderPageView(options: {
     }
     if (options.tsxModuleUrl) {
       return options.fragmentOnly
-        ? '<div id="__pair_tsx_root__" data-tsx-page="1"></div>'
-        : buildTsxMountMarkup(options.tsxModuleUrl);
+        ? `<div id="__pair_tsx_root__" data-tsx-page="1" data-pair-page-id="${escapeHtml(page.id)}"></div>`
+        : buildTsxMountMarkup(options.tsxModuleUrl, {
+            pageId: page.id,
+            data: readPageData(page),
+          });
     }
   }
   return page.content;
@@ -738,6 +729,7 @@ export function renderPairViewFragment(
 ): PairViewFragment {
   const { session, round, view } = options;
   const isLive = sessionLiveness(session) === "live";
+  const isSnapshot = round.number !== session.round;
   return {
     title: viewShortTitle(view),
     documentTitle: pageDocumentTitle(session, view),
@@ -746,6 +738,8 @@ export function renderPairViewFragment(
     latestRound: session.round,
     roundLabel: round.label ?? round.phase,
     view: view.kind,
+    pageId: view.kind === "page" ? view.page.id : null,
+    data: view.kind === "page" ? readPageData(view.page) : {},
     html: renderCanvasBody({
       session,
       round,
@@ -755,94 +749,34 @@ export function renderPairViewFragment(
       fragmentOnly: true,
     }),
     navHtml: renderNavList({ session, round, view, isLive }),
+    roundPopHtml: renderRoundPopover(session, round.number),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     tsxCompileError: options.tsxCompileError ?? null,
     tailwindCss: options.tailwindCss ?? "",
-    isSnapshot: round.number !== session.round,
+    isSnapshot,
+    snapshotInputs: isSnapshot
+      ? readRoundSnapshotInputs(options.snapshotInputs)
+      : null,
     roundProgress: computeRoundProgressSummary(session, round),
   };
 }
 
-const EXPORT_DOC_CSS = `
-@layer base {
-*, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body {
-  font: 400 15px/1.65 ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  background: var(--page);
-  color: var(--fg);
-  -webkit-font-smoothing: antialiased;
-}
-.pair-export-wrap {
-  max-width: 860px;
-  margin: 0 auto;
-  padding: 40px 28px 80px;
-}
-.pair-export-header {
-  padding-bottom: 20px;
-  margin-bottom: 28px;
-  border-bottom: 1px solid var(--line);
-}
-.pair-export-eyebrow {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: var(--fg-3);
-  margin: 0 0 6px;
-}
-.pair-export-header h1 {
-  margin: 0;
-  font-size: 26px;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-}
-.pair-export-toc {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 14px;
-  margin-top: 14px;
-}
-.pair-export-toc a {
-  color: var(--accent);
-  text-decoration: none;
-  font-size: 13.5px;
-  font-weight: 500;
-}
-.pair-export-toc a:hover { text-decoration: underline; }
-.pair-export-page {
-  padding: 24px 0;
-  border-bottom: 1px solid var(--line);
-}
-.pair-export-page:last-of-type { border-bottom: 0; }
-.pair-export-page-label {
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--fg-3);
-  margin: 0 0 12px;
-}
-.pair-export-source {
-  margin: 12px 0 0;
-  padding: 16px;
-  border-radius: 10px;
-  background: var(--raise);
-  border: 1px solid var(--line);
-  overflow-x: auto;
-  font: 400 13px/1.55 var(--mono);
-}
-.pair-export-empty { color: var(--fg-2); }
-}
-`.trim();
-
-function renderExportPageSection(page: PairPage, showLabel: boolean): string {
+function renderExportPageSection(options: {
+  readonly page: PairPage;
+  readonly showLabel: boolean;
+}): string {
+  const { page, showLabel } = options;
   const label = showLabel
     ? `<div class="pair-export-page-label">${escapeHtml(page.title)}</div>`
     : "";
   const body =
     page.kind === "tsx"
-      ? `<h2>${escapeHtml(page.title)}</h2><pre class="pair-export-source"><code>${escapeHtml(page.content)}</code></pre>`
+      ? renderTsxPageForOfflineExport({
+          title: page.title,
+          source: page.content,
+          pageId: page.id,
+          data: readPageData(page),
+        })
       : page.content;
   return `<section class="pair-export-page" id="page-${escapeHtml(page.id)}" data-page-id="${escapeHtml(page.id)}">
 ${label}${body}
@@ -854,7 +788,18 @@ export function renderPairRoundExportHtml(
 ): string {
   const { session, round, theme } = options;
   const publishedPages = round.pages.filter((p) => p.status === "published");
+  const hasTsxPages = publishedPages.some((p) => p.kind === "tsx");
+  const snapshotInputs = readRoundSnapshotInputs(options.snapshotInputs);
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(theme));
+  const kitCss = hasTsxPages ? readExportKitCss() : null;
+  const kitStyle = kitCss
+    ? `\n<style id="__pair_kit__">${escapeInlineStyleCss(kitCss)}</style>`
+    : "";
+  const offlineImportMap = hasTsxPages ? buildOfflineExportImportMap() : null;
+  const importMapTag = offlineImportMap ? `\n${offlineImportMap}` : "";
+  const snapshotScript = hasTsxPages
+    ? `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(snapshotInputs)}</script>`
+    : "";
   const exportStyle = formatInlineStyleTag(EXPORT_DOC_CSS);
   const twStyle = options.tailwindCss
     ? `\n<style id="__pair_tw__">${escapeInlineStyleCss(options.tailwindCss)}</style>`
@@ -871,20 +816,25 @@ export function renderPairRoundExportHtml(
   const sections =
     publishedPages.length > 0
       ? publishedPages
-          .map((p) => renderExportPageSection(p, publishedPages.length > 1))
+          .map((p) =>
+            renderExportPageSection({
+              page: p,
+              showLabel: publishedPages.length > 1,
+            }),
+          )
           .join("\n")
       : `<p class="pair-export-empty">No published pages in Round ${round.number}.</p>`;
 
   return `<!doctype html>
-<html lang="en" ${buildHtmlThemeAttrs(theme)}>
+<html lang="en" ${buildHtmlThemeAttrs(theme)} data-pair-readonly="1">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>${escapeHtml(session.title)} · Round ${round.number}</title>
-${themeStyle}
+<title>${escapeHtml(session.title)} · Round ${round.number}</title>${importMapTag}
+${themeStyle}${kitStyle}
 ${exportStyle}${twStyle}
 </head>
-<body>
+<body>${snapshotScript}
 <main class="pair-export-wrap">
   <header class="pair-export-header">
     <p class="pair-export-eyebrow">Round ${round.number}</p>
@@ -897,12 +847,51 @@ ${exportStyle}${twStyle}
 </html>`;
 }
 
+function buildShellSnapshotAttrs(options: {
+  readonly round: PairRound;
+  readonly session: PairSession;
+  readonly view: ShellView;
+  readonly snapshotInputs?: Record<string, unknown>;
+}): {
+  readonly isSnapshot: boolean;
+  readonly readonlyAttr: string;
+  readonly snapshotInputsTag: string;
+  readonly pageIdAttr: string;
+} {
+  const isSnapshot = options.round.number !== options.session.round;
+  const pageIdAttr =
+    options.view.kind === "page"
+      ? ` data-pair-page-id="${escapeHtml(options.view.page.id)}"`
+      : "";
+  if (!isSnapshot) {
+    return {
+      isSnapshot: false,
+      readonlyAttr: "",
+      snapshotInputsTag: "",
+      pageIdAttr,
+    };
+  }
+  const frozen = readRoundSnapshotInputs(options.snapshotInputs);
+  return {
+    isSnapshot: true,
+    readonlyAttr: ' data-pair-readonly="1"',
+    snapshotInputsTag: `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(frozen)}</script>`,
+    pageIdAttr,
+  };
+}
+
 export function renderPairShellPage(options: RenderPairShellOptions): string {
   const { session, allSessions, round, view } = options;
   const liveness = sessionLiveness(session);
   const isLive = liveness === "live";
   const roundLabel = round.label ?? round.phase;
-  const isSnapshot = round.number !== session.round;
+  const { isSnapshot, readonlyAttr, snapshotInputsTag, pageIdAttr } =
+    buildShellSnapshotAttrs({
+      round,
+      session,
+      view,
+      snapshotInputs: options.snapshotInputs,
+    });
   const handoff = buildOfflineHandoffPrompt(session);
 
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(options.theme));
@@ -930,6 +919,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
+    tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(session, round),
   });
   const canvasBody = renderCanvasBody({
@@ -941,7 +931,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   });
 
   return `<!doctype html>
-<html lang="en" ${buildHtmlThemeAttrs(options.theme)}>
+<html lang="en" ${buildHtmlThemeAttrs(options.theme)}${readonlyAttr}>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -982,11 +972,11 @@ ${importMapTag}
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>
-    <main class="pair-main pair-canvas">
-      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1">${canvasBody}</article></div>
+    <main class="pair-main pair-canvas"${readonlyAttr}>
+      <div class="pair-scroll"><article class="pair-doc" data-pair-canvas="1"${pageIdAttr}>${canvasBody}</article></div>
     </main>
   </div>
-</div>
+</div>${snapshotInputsTag}
 ${overlayBoot.configTags}
 ${clientScript}
 ${overlayBoot.moduleTag}

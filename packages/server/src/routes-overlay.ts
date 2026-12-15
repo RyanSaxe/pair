@@ -1,18 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-  Attachment as ProtocolAttachment,
-  FeedbackItem,
-} from "@ryansaxe/pair-protocol";
+import type { Attachment as ProtocolAttachment } from "@ryansaxe/pair-protocol";
 import type {
   Attachment as OverlayAttachment,
-  DeliveryReceipt,
   Note as OverlayNote,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
   InputDescriptorSchema,
@@ -36,9 +33,13 @@ import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import { enrichThread, listEnrichedThreads } from "./thread-meta.ts";
 import {
+  formatNewThreadWakeMessage,
+  formatSubmissionWakeMessage,
   handleReviewerThreadReplyEffects,
   markThreadNotificationsRead,
   resolveReplyText,
+  wakeResultToDeliveryReceipt,
+  wakeTargetWithMessage,
 } from "./thread-wake.ts";
 import { handleBinaryUpload, sanitizeFilename } from "./uploads.ts";
 
@@ -159,14 +160,15 @@ function toProtocolAttachments(
 function recordWakeMilestoneIfLive(
   ctx: ServerRouteContext,
   targetId: string,
-  threadId?: string,
+  options?: { readonly woke?: boolean; readonly threadId?: string },
 ): void {
+  if (options?.woke === false) return;
   if (ctx.store.getTargetLiveness(targetId) !== "live") return;
   updateTargetStatus(ctx, targetId, {
     text: "Woke agent",
     state: "running",
     runId: "main",
-    ...(threadId ? { threadId } : {}),
+    ...(options?.threadId ? { threadId: options.threadId } : {}),
   });
 }
 
@@ -283,7 +285,15 @@ async function handleCreateOverlayThread(
       },
     },
   });
-  recordWakeMilestoneIfLive(ctx, targetId, thread.id);
+  const { result: wakeResult } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    thread,
+    message: formatNewThreadWakeMessage({ targetId, thread, text }),
+  });
+  recordWakeMilestoneIfLive(ctx, targetId, {
+    woke: wakeResult?.ok === true,
+    threadId: thread.id,
+  });
   const feedback = buildFeedbackState(ctx.store, targetId);
   const overlayThread = feedback.threads.find((t) => t.id === thread.id);
   ctx.sse.broadcast("thread:updated", { targetId, thread });
@@ -328,12 +338,15 @@ async function handleAddOverlayThreadMessage(options: {
     ...sidecar,
     lastEventId: sidecar.lastEventId + 1,
   });
-  recordWakeMilestoneIfLive(ctx, targetId, threadId);
-  await handleReviewerThreadReplyEffects(ctx, {
+  const wakeResult = await handleReviewerThreadReplyEffects(ctx, {
     targetId,
     thread: updated,
     text,
     selectedOptionId: input.selectedOptionId,
+  });
+  recordWakeMilestoneIfLive(ctx, targetId, {
+    woke: wakeResult?.ok === true,
+    threadId,
   });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
@@ -607,35 +620,11 @@ function handleGetAsset(
   });
 }
 
-function buildSubmissionItems(
-  notes: readonly OverlayNote[],
-  inputs: Readonly<Record<string, unknown>>,
-): FeedbackItem[] {
-  const items: FeedbackItem[] = notes.map((note) => ({
-    id: note.id,
-    kind: "note",
-    text: note.text,
-    anchor: overlayAnchorToProtocol(note.anchor),
-  }));
-  for (const [key, val] of Object.entries(inputs)) {
-    if (typeof val === "string") {
-      items.push({
-        id: `input-${key}`,
-        kind: "decision",
-        label: key,
-        value: val,
-      });
-    } else if (Array.isArray(val) && val.every((x) => typeof x === "string")) {
-      items.push({
-        id: `input-${key}`,
-        kind: "checklist",
-        label: key,
-        value: val,
-      });
-    }
-  }
-  return items;
-}
+const WakeRetryBodySchema = z.object({
+  targetKind: z.enum(["submission", "thread"]).optional(),
+  targetId: z.string().min(1).optional(),
+  messageId: z.string().min(1).optional(),
+});
 
 async function handleCreateSubmission(
   ctx: ServerRouteContext,
@@ -655,7 +644,12 @@ async function handleCreateSubmission(
       .filter((t) => sidecar.threadExtras[t.id]?.includeInReview ?? true)
       .map((t) => t.id);
 
-  const items = buildSubmissionItems(chosenNotes, sidecar.inputs);
+  const items = buildSubmissionFeedbackItems({
+    notes: chosenNotes,
+    inputs: sidecar.inputs,
+    inputMeta: sidecar.inputMeta,
+    resolveAttachments: (atts) => toProtocolAttachments(ctx, targetId, atts),
+  });
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const batch = ctx.store.createFeedback(targetId, {
     revision: resolveRevisionNumber(ctx, targetId),
@@ -664,6 +658,11 @@ async function handleCreateSubmission(
     items,
     attachments,
   });
+  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    message: formatSubmissionWakeMessage({ targetId, batch }),
+  });
+  const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
   const nextEventId = sidecar.lastEventId + 1;
   const chosenSet = new Set(noteIds);
   writeOverlaySidecar(ctx.store, targetId, {
@@ -679,22 +678,89 @@ async function handleCreateSubmission(
         noteIds,
         threadIds,
         inputs: { ...sidecar.inputs },
+        delivery,
       },
     },
   });
-  recordWakeMilestoneIfLive(ctx, targetId);
+  recordWakeMilestoneIfLive(ctx, targetId, { woke: wakeResult?.ok === true });
   const feedback = buildFeedbackState(ctx.store, targetId);
   const submission = feedback.submissions.find((s) => s.id === batch.id);
   ctx.sse.broadcast("feedback:created", { targetId, feedback: batch });
   sendJson(ctx.res, 201, { submission, feedback });
 }
 
-function handleWakeRetry(ctx: ServerRouteContext): void {
-  const receipt: DeliveryReceipt = {
-    state: "wake_unavailable",
-    reason: "No wake handle configured.",
-    updatedAt: new Date().toISOString(),
+function buildThreadRetryTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId: string,
+): {
+  readonly message: string;
+  readonly thread: ReturnType<ServerRouteContext["store"]["getThread"]>;
+} {
+  const thread = ctx.store.getThread(targetId, threadId);
+  if (!thread) {
+    return {
+      thread: null,
+      message: `Reviewer requested a reply on thread ${threadId} for target ${targetId}. Read with read_thread({ targetId: "${targetId}", threadId: "${threadId}" }).`,
+    };
+  }
+  const lastText = thread.messages.at(-1)?.text ?? "";
+  return {
+    thread,
+    message: formatNewThreadWakeMessage({ targetId, thread, text: lastText }),
   };
+}
+
+function buildWakeRetryTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  body: z.output<typeof WakeRetryBodySchema>,
+): {
+  readonly message: string;
+  readonly thread?: ReturnType<ServerRouteContext["store"]["getThread"]>;
+  readonly submissionId?: string;
+} {
+  if (body.targetKind === "thread" && body.targetId) {
+    return buildThreadRetryTarget(ctx, targetId, body.targetId);
+  }
+  const batch = body.targetId
+    ? ctx.store.getFeedback(targetId, body.targetId)
+    : (ctx.store.listFeedback(targetId).at(-1) ?? null);
+  const message = batch
+    ? formatSubmissionWakeMessage({ targetId, batch })
+    : `Reviewer retried wake on target ${targetId}. Read with read_feedback({ targetId: "${targetId}" }).`;
+  return { message, submissionId: batch?.id };
+}
+
+async function handleWakeRetry(
+  ctx: ServerRouteContext,
+  targetId: string,
+): Promise<void> {
+  const body = WakeRetryBodySchema.parse(await readJsonBody(ctx.req));
+  const retry = buildWakeRetryTarget(ctx, targetId, body);
+  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    thread: retry.thread ?? undefined,
+    message: retry.message,
+  });
+  const receipt = wakeResultToDeliveryReceipt(wakeResult, hasLease);
+  if (retry.submissionId) {
+    const sidecar = readOverlaySidecar(ctx.store, targetId);
+    const prev = sidecar.submissionExtras[retry.submissionId];
+    if (prev) {
+      writeOverlaySidecar(ctx.store, targetId, {
+        ...sidecar,
+        submissionExtras: {
+          ...sidecar.submissionExtras,
+          [retry.submissionId]: { ...prev, delivery: receipt },
+        },
+      });
+    }
+  }
+  recordWakeMilestoneIfLive(ctx, targetId, {
+    woke: wakeResult?.ok === true,
+    threadId: retry.thread?.id,
+  });
   sendJson(ctx.res, 200, { receipt });
 }
 
@@ -772,7 +838,7 @@ const OVERLAY_POST_HANDLERS: Readonly<
   "/attachments": handleUploadAsset,
   "/submissions": handleCreateSubmission,
   "/submit": handleCreateSubmission,
-  "/wake-retry": (ctx) => handleWakeRetry(ctx),
+  "/wake-retry": handleWakeRetry,
 };
 
 async function handleOverlayPost(

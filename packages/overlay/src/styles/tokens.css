@@ -343,7 +343,7 @@ kbd.k {
   margin-left: 7px;
 }
 
-@media (hover: none) and (pointer: coarse) {
+@media (pointer: coarse) {
   kbd.k {
     display: none;
   }

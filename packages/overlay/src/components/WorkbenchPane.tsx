@@ -6,14 +6,20 @@
  * and Page/Note/Notification previews.
  */
 import type { ReactElement, RefObject } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, Sparkles, ThumbsUp } from "lucide-react";
+import {
+  detectDocumentTheme,
+  subscribeDocumentTheme,
+  type PageTheme,
+} from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Attachment,
   SnapshotSummary,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  cleanPagePreviewSnippet,
   formatShortAge,
   type WorkbenchItem,
   type WorkbenchMessage,
@@ -25,6 +31,7 @@ import {
 import { renderBlockMarkdown } from "../markdown.tsx";
 import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { resolveTargetApiBase } from "../transport.ts";
+import { ReplyFrame } from "./ReplyFrame.tsx";
 import {
   HighlightedProse,
   WorkbenchPaneActions,
@@ -39,6 +46,7 @@ export interface WorkbenchPaneProps {
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
   readonly apiBase: string;
   readonly item: WorkbenchItem | null;
+  readonly hasVisibleItems?: boolean;
   readonly scopedNamespace: string | null;
   readonly searchText: string;
   readonly draft: string;
@@ -249,9 +257,51 @@ function WorkbenchAgreeButton(props: {
   );
 }
 
+function MessageRichFrames(props: {
+  readonly targetApiBase: string;
+  readonly threadId?: string;
+  readonly messageId?: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly theme: PageTheme;
+}): ReactElement | null {
+  const { threadId, messageId, html, tsx } = props;
+  if (!threadId || !messageId) return null;
+  const hasTsx = Boolean(tsx?.trim());
+  const hasHtml = Boolean(html?.trim());
+  if (!hasTsx && !hasHtml) return null;
+  return (
+    <>
+      {hasTsx && (
+        <ReplyFrame
+          apiBase={props.targetApiBase}
+          threadId={threadId}
+          messageId={messageId}
+          kind="tsx"
+          theme={props.theme}
+        />
+      )}
+      {hasHtml && (
+        <ReplyFrame
+          apiBase={props.targetApiBase}
+          threadId={threadId}
+          messageId={messageId}
+          kind="html"
+          theme={props.theme}
+        />
+      )}
+    </>
+  );
+}
+
 function MessageEntry(props: {
   readonly author: "reviewer" | "agent";
   readonly text: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly threadId?: string;
+  readonly messageId?: string;
+  readonly theme: PageTheme;
   readonly attachments: readonly Attachment[];
   readonly targetApiBase: string;
   readonly createdAt: string;
@@ -285,6 +335,14 @@ function MessageEntry(props: {
       )}
       <div className="cw-msg-body">
         <EditorialProse text={props.text} />
+        <MessageRichFrames
+          targetApiBase={props.targetApiBase}
+          threadId={props.threadId}
+          messageId={props.messageId}
+          html={props.html}
+          tsx={props.tsx}
+          theme={props.theme}
+        />
         <WorkbenchMessageAttachments
           attachments={props.attachments}
           targetApiBase={props.targetApiBase}
@@ -340,28 +398,46 @@ function PaneMetaBar(props: {
   ) : null;
 }
 
+function isPureAckWorkbenchMessage(msg: WorkbenchMessage): boolean {
+  if (msg.author !== "agent") return false;
+  return (
+    msg.text.trim().length === 0 &&
+    !msg.html?.trim() &&
+    !msg.tsx?.trim() &&
+    msg.attachments.length === 0
+  );
+}
+
 function findLastAgentMessageId(
   messages: readonly WorkbenchMessage[],
 ): string | null {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const msg = messages[i];
-    if (msg?.author === "agent") return msg.id;
+    if (msg?.author === "agent" && !isPureAckWorkbenchMessage(msg)) {
+      return msg.id;
+    }
   }
   return null;
 }
 
-function canAgreeAgentMessage(
-  msg: WorkbenchMessage | undefined,
-  lastAgentId: string | null,
-  agreedMessageId: string | undefined,
-): boolean {
+function canAgreeAgentMessage(options: {
+  msg: WorkbenchMessage | undefined;
+  lastAgentId: string | null;
+  agreedMessageId: string | undefined;
+  hideQuestionAgree: boolean;
+}): boolean {
+  const { msg, lastAgentId, agreedMessageId, hideQuestionAgree } = options;
   if (!msg || msg.author !== "agent") return false;
-  return msg.id === lastAgentId || agreedMessageId === msg.id;
+  if (agreedMessageId === msg.id) return true;
+  if (hideQuestionAgree) return false;
+  return msg.id === lastAgentId;
 }
 
 function OpeningAskProse(props: {
   readonly msg: WorkbenchMessage;
+  readonly threadId: string;
   readonly targetApiBase: string;
+  readonly theme: PageTheme;
   readonly agreed: boolean;
   readonly canAgree: boolean;
   readonly onToggleAgree?: () => void;
@@ -370,6 +446,14 @@ function OpeningAskProse(props: {
   return (
     <>
       <EditorialProse text={props.msg.text} />
+      <MessageRichFrames
+        targetApiBase={props.targetApiBase}
+        threadId={props.threadId}
+        messageId={props.msg.id}
+        html={props.msg.html}
+        tsx={props.msg.tsx}
+        theme={props.theme}
+      />
       <WorkbenchMessageAttachments
         attachments={props.msg.attachments}
         targetApiBase={props.targetApiBase}
@@ -402,6 +486,7 @@ function isOpeningAskProse(
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
+  readonly theme: PageTheme;
   readonly pending: readonly DelayedSendEntry[];
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onAgreeMessage?: (messageId: string | null) => void;
@@ -416,6 +501,7 @@ function ThreadReadingDoc(props: {
     : item.messages;
   const answeredOptionId = findAnsweredOptionId(item, props.pending);
   const lastAgentId = findLastAgentMessageId(item.messages);
+  const hasQuickPicks = item.options.length > 0;
   const makeAgreeToggle = (msgId: string): (() => void) | undefined =>
     onAgreeMessage
       ? () => onAgreeMessage(item.agreedMessageId === msgId ? null : msgId)
@@ -430,13 +516,16 @@ function ThreadReadingDoc(props: {
       {openingMsg && (
         <OpeningAskProse
           msg={openingMsg}
+          threadId={item.threadId}
           targetApiBase={props.targetApiBase}
+          theme={props.theme}
           agreed={item.agreedMessageId === openingMsg.id}
-          canAgree={canAgreeAgentMessage(
-            openingMsg,
+          canAgree={canAgreeAgentMessage({
+            msg: openingMsg,
             lastAgentId,
-            item.agreedMessageId,
-          )}
+            agreedMessageId: item.agreedMessageId,
+            hideQuestionAgree: hasQuickPicks,
+          })}
           onToggleAgree={makeAgreeToggle(openingMsg.id)}
           onPreviewAttachment={props.onPreviewAttachment}
         />
@@ -447,29 +536,43 @@ function ThreadReadingDoc(props: {
         onPick={props.onPickOption}
       />
       <div className="cw-thread">
-        {restMessages.map((msg) => (
-          <MessageEntry
-            key={msg.id}
-            author={msg.author}
-            text={msg.text}
-            attachments={msg.attachments}
-            targetApiBase={props.targetApiBase}
-            createdAt={msg.createdAt}
-            agreed={item.agreedMessageId === msg.id}
-            canAgree={canAgreeAgentMessage(
-              msg,
-              lastAgentId,
-              item.agreedMessageId,
-            )}
-            onToggleAgree={makeAgreeToggle(msg.id)}
-            onPreviewAttachment={props.onPreviewAttachment}
-          />
-        ))}
+        {restMessages.map((msg) =>
+          isPureAckWorkbenchMessage(msg) ? (
+            <output key={msg.id} className="msg-ack">
+              <Check size={12} aria-hidden="true" />
+              <span>Acknowledged</span>
+            </output>
+          ) : (
+            <MessageEntry
+              key={msg.id}
+              author={msg.author}
+              text={msg.text}
+              html={msg.html}
+              tsx={msg.tsx}
+              threadId={item.threadId}
+              messageId={msg.id}
+              theme={props.theme}
+              attachments={msg.attachments}
+              targetApiBase={props.targetApiBase}
+              createdAt={msg.createdAt}
+              agreed={item.agreedMessageId === msg.id}
+              canAgree={canAgreeAgentMessage({
+                msg,
+                lastAgentId,
+                agreedMessageId: item.agreedMessageId,
+                hideQuestionAgree: hasQuickPicks && msg.id === firstMsg?.id,
+              })}
+              onToggleAgree={makeAgreeToggle(msg.id)}
+              onPreviewAttachment={props.onPreviewAttachment}
+            />
+          ),
+        )}
         {props.pending.map((entry) => (
           <MessageEntry
             key={entry.id}
             author="reviewer"
             text={entry.text}
+            theme={props.theme}
             attachments={entry.attachments ?? []}
             targetApiBase={props.targetApiBase}
             createdAt={entry.createdAt}
@@ -484,6 +587,11 @@ function ThreadReadingDoc(props: {
   );
 }
 
+function resolveNoteHeading(item: WorkbenchNoteItem): string | null {
+  if (item.note.text.trim().length === 0) return item.title;
+  return item.note.anchor.kind === "page" ? "General note" : null;
+}
+
 function NoteReadingDoc(props: {
   readonly item: WorkbenchNoteItem;
   readonly targetApiBase: string;
@@ -491,9 +599,10 @@ function NoteReadingDoc(props: {
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
+  const heading = resolveNoteHeading(item);
   return (
     <article className="cw-doc">
-      <h2 className="cw-h">{item.title}</h2>
+      {heading && <h2 className="cw-h">{heading}</h2>}
       {item.anchorQuote && (
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
@@ -529,10 +638,17 @@ function PageReadingDoc(props: {
   readonly searchText: string;
 }): ReactElement {
   const { item } = props;
-  const body = item.snippet || item.subtitle || "";
+  const cleanedSnippet = cleanPagePreviewSnippet(item.snippet, item.title);
+  const subtitle = item.subtitle?.trim() ?? "";
+  const showSubtitle =
+    subtitle.length > 0 &&
+    subtitle.toLowerCase() !== item.title.trim().toLowerCase() &&
+    subtitle.toLowerCase() !== cleanedSnippet.toLowerCase();
+  const body = cleanedSnippet || (showSubtitle ? "" : subtitle);
   return (
     <article className="cw-doc">
       <h2 className="cw-h">{item.title}</h2>
+      {showSubtitle && <p className="cw-meta">{subtitle}</p>}
       {body && <HighlightedProse text={body} query={props.searchText} />}
     </article>
   );
@@ -551,12 +667,19 @@ function NotificationReadingDoc(props: {
 }
 
 function PaneReadingContent(
-  props: WorkbenchPaneProps & { readonly targetApiBase: string },
+  props: WorkbenchPaneProps & {
+    readonly targetApiBase: string;
+    readonly theme: PageTheme;
+  },
 ): ReactElement {
   const { item } = props;
   if (!item) {
     return (
-      <div className="cw-pane-empty">Select an item to read or reply.</div>
+      <div className="cw-pane-empty">
+        {props.hasVisibleItems === false
+          ? "Nothing waiting for you."
+          : "Select an item to read or reply."}
+      </div>
     );
   }
   if (item.kind === "thread") {
@@ -564,6 +687,7 @@ function PaneReadingContent(
       <ThreadReadingDoc
         item={item}
         targetApiBase={props.targetApiBase}
+        theme={props.theme}
         pending={props.pendingForItem}
         onPickOption={props.onPickOption}
         onAgreeMessage={
@@ -625,6 +749,8 @@ function derivePaneState(props: WorkbenchPaneProps): {
 
 export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
+  useEffect(() => subscribeDocumentTheme(setTheme), []);
   const { itemKey, scrollToBottom, showComposer, targetApiBase } =
     derivePaneState(props);
   useWorkbenchAutoScroll(scrollRef, itemKey, scrollToBottom);
@@ -663,7 +789,11 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
         </div>
       )}
       <div ref={scrollRef} className="cw-scroll">
-        <PaneReadingContent {...props} targetApiBase={targetApiBase} />
+        <PaneReadingContent
+          {...props}
+          targetApiBase={targetApiBase}
+          theme={theme}
+        />
       </div>
       {props.activeToast && (
         <output className="cw-toast">

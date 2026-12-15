@@ -1,8 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { renderArtifactHtml } from "./html.ts";
-import { escapeHtml, sendError, sendHtml, sendJson } from "./http-utils.ts";
+import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { formatOverlayThemeCss, renderArtifactHtml } from "./html.ts";
+import {
+  buildOverlayInjectionHtml,
+  escapeHtml,
+  sendError,
+  sendHtml,
+  sendJson,
+} from "./http-utils.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import { decodeSegment } from "./routes-system.ts";
 
@@ -95,12 +103,30 @@ export function handleGenericCollectionFallback(
 <h1>${escapeHtml(collection.title)}</h1>
 ${listItems}
 </main>`;
+  const theme = ctx.getConfig().theme;
+  const liveness = deriveLiveness({
+    archived: collection.archived,
+    lease: collection.lease,
+  });
+  const overlayConfig: OverlayConfig = {
+    artifactId: collection.id,
+    title: collection.title,
+    apiBase: `/__pair/api/artifacts/${encodeURIComponent(collection.id)}`,
+    revision: collection.round,
+    hasPrevious: collection.round > 1,
+    liveness,
+    namespace: resolveNamespace(collection.namespace, collection.providerId),
+    themeCss: formatOverlayThemeCss(theme),
+  };
+  const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
+    scriptUrl: ctx.overlayScriptUrl,
+  });
   const html = renderArtifactHtml({
     content,
     title: collection.title,
-    overlayScriptTag: "",
+    overlayScriptTag,
     hasData: false,
-    theme: ctx.getConfig().theme,
+    theme,
   });
   sendHtml(ctx.res, 200, html);
   return true;

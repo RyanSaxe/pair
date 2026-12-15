@@ -6,7 +6,12 @@
 import type { CSSProperties, ReactElement } from "react";
 import { useMemo } from "react";
 import type { InputDescriptor } from "@ryansaxe/pair-protocol/overlay-types";
-import { useFeedbackState, useInputMeta } from "../hooks/useArtifactBridge.ts";
+import {
+  isReadOnlyDocument,
+  scopeInputKey,
+  useFeedbackState,
+  useInputMeta,
+} from "../hooks/useArtifactBridge.ts";
 import { cx } from "./classNames.ts";
 
 export interface DecisionOption {
@@ -33,7 +38,25 @@ function hydrateStringList(raw: unknown): string[] | undefined {
   return raw.filter((item): item is string => typeof item === "string");
 }
 
+function formatDecisionValueLabel(
+  value: string,
+  options: readonly DecisionOption[],
+): string {
+  return options.find((opt) => opt.value === value)?.label ?? value;
+}
+
+function formatChecklistValueLabel(
+  values: readonly string[],
+  items: readonly ChecklistItem[],
+): string {
+  return values
+    .map((id) => items.find((item) => item.id === id)?.label ?? id)
+    .join(", ");
+}
+
 export function Decision(props: DecisionProps): ReactElement {
+  const readOnly = isReadOnlyDocument();
+  const scopedKey = scopeInputKey(props.id);
   const meta = useMemo<InputDescriptor>(
     () => ({
       label: props.label,
@@ -48,13 +71,20 @@ export function Decision(props: DecisionProps): ReactElement {
   const [selected, setSelected] = useFeedbackState<string>(
     props.id,
     props.defaultValue ?? "",
-    hydrateString,
+    {
+      hydrate: hydrateString,
+      label: props.label,
+      kind: "decision",
+      formatValueLabel: (val) => formatDecisionValueLabel(val, props.options),
+    },
   );
 
   return (
     <fieldset
       className={cx("pk-decision", props.className)}
       data-decision-id={props.id}
+      data-readonly={readOnly ? "true" : undefined}
+      disabled={readOnly}
       style={props.style}
     >
       <legend className="pk-decision-legend">{props.label}</legend>
@@ -69,10 +99,14 @@ export function Decision(props: DecisionProps): ReactElement {
             >
               <input
                 type="radio"
-                name={`pk-decision-${props.id}`}
+                name={`pk-decision-${scopedKey}`}
                 value={opt.value}
                 checked={isSelected}
-                onChange={() => setSelected(opt.value)}
+                disabled={readOnly}
+                onChange={() => {
+                  if (readOnly) return;
+                  setSelected(opt.value);
+                }}
               />
               <span>
                 <div className="pk-decision-title">{opt.label}</div>
@@ -104,6 +138,7 @@ export interface ChecklistProps {
 }
 
 export function Checklist(props: ChecklistProps): ReactElement {
+  const readOnly = isReadOnlyDocument();
   const meta = useMemo<InputDescriptor>(
     () => ({
       label: props.label,
@@ -119,10 +154,16 @@ export function Checklist(props: ChecklistProps): ReactElement {
   const [checked, setChecked] = useFeedbackState<string[]>(
     props.id,
     props.defaultChecked ?? [],
-    hydrateStringList,
+    {
+      hydrate: hydrateStringList,
+      label: props.label,
+      kind: "checklist",
+      formatValueLabel: (vals) => formatChecklistValueLabel(vals, props.items),
+    },
   );
 
   const toggle = (itemId: string): void => {
+    if (readOnly) return;
     const next = checked.includes(itemId)
       ? checked.filter((id) => id !== itemId)
       : [...checked, itemId];
@@ -133,6 +174,8 @@ export function Checklist(props: ChecklistProps): ReactElement {
     <fieldset
       className={cx("pk-decision", props.className)}
       data-checklist-id={props.id}
+      data-readonly={readOnly ? "true" : undefined}
+      disabled={readOnly}
       style={props.style}
     >
       <legend className="pk-decision-legend">{props.label}</legend>
@@ -149,6 +192,7 @@ export function Checklist(props: ChecklistProps): ReactElement {
                 type="checkbox"
                 value={item.id}
                 checked={isChecked}
+                disabled={readOnly}
                 onChange={() => toggle(item.id)}
               />
               <span>

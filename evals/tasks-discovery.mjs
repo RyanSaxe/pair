@@ -227,9 +227,7 @@ function findResourceReadCalls(toolTrace) {
 }
 
 function findPublishedArtifact(hub) {
-  return (
-    hub.store.listArtifacts().find((item) => item.kind !== "proxy") ?? null
-  );
+  return hub.store.listArtifacts().find((item) => item.kind !== "url") ?? null;
 }
 
 function readLatestSource(hub, artifact) {

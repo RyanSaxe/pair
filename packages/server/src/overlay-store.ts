@@ -111,6 +111,16 @@ export const InputDescriptorSchema = z.object({
   label: z.string().default(""),
   options: z.record(z.string()).optional(),
   emptyText: z.string().optional(),
+  kind: z.enum(["decision", "checklist", "text", "question"]).optional(),
+  pageId: z.string().optional(),
+});
+
+const DeliveryReceiptSchema = z.object({
+  state: z.enum(["waking", "delivered", "wake_unavailable", "wake_failed"]),
+  harness: z.string().optional(),
+  reason: z.string().optional(),
+  fallbackPrompt: z.string().optional(),
+  updatedAt: z.string(),
 });
 
 const ThreadExtraSchema = z.object({
@@ -129,6 +139,7 @@ const SubmissionExtraSchema = z.object({
   noteIds: z.array(z.string()),
   threadIds: z.array(z.string()),
   inputs: z.record(z.unknown()),
+  delivery: DeliveryReceiptSchema.optional(),
 });
 export type SubmissionExtra = z.infer<typeof SubmissionExtraSchema>;
 
@@ -520,6 +531,7 @@ function batchToSubmission(
     attachments: batch.attachments.map((att) =>
       protocolAttachmentToOverlay(att, sidecar.assetMeta[att.id]),
     ),
+    ...(extra?.delivery ? { delivery: extra.delivery } : {}),
     createdAt: batch.createdAt,
   };
   if (reply) submission.reply = reply;

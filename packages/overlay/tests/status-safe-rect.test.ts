@@ -339,8 +339,8 @@ void test("Send count strictly totals unsent notes + changed answers + attached 
     },
   });
 
-  // 2 unsent notes + 2 changed answers + 3 attached files = 7 (2 threads excluded!)
-  assert.equal(countSendItems(feedback, 3), 7);
+  // 1 committed unsent note + 2 changed answers + 3 attached files = 6 (draft note & 2 threads excluded!)
+  assert.equal(countSendItems(feedback, 3), 6);
 
   // Only thread replies present -> 0 send count
   const threadsOnly = makeFeedback({

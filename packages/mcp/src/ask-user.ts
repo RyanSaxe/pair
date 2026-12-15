@@ -4,6 +4,7 @@ import type { Anchor } from "@ryansaxe/pair-protocol";
 import {
   buildThreadSearchDocument,
   toSafeNamespace,
+  validateHtmlContent,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { registerAgent } from "@ryansaxe/pair-wake";
@@ -159,6 +160,12 @@ export function buildAskUserHandler(
   return async (rawInput) => {
     leases.refreshAll();
     const input = AskUserToolInputSchema.parse(rawInput);
+    if (input.tsx !== undefined) {
+      await hub.tsxCompiler.compile(input.tsx);
+    }
+    if (input.html !== undefined) {
+      validateHtmlContent(input.html);
+    }
     const env = options.env ?? process.env;
     const lease = leases.resolveForCreate(undefined) ?? undefined;
     await registerDetectedAgentBestEffort({

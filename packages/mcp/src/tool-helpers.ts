@@ -113,6 +113,43 @@ function canonicalHolderId(detected: AgentIdentity | null): string {
     : `${prefix}${detected.id}`;
 }
 
+function releaseSingleTargetLease(
+  hub: PairServerHandle,
+  targetId: string,
+  holderId: string,
+): void {
+  const artifact = hub.store.getArtifact(targetId);
+  if (artifact?.lease?.holderId === holderId) {
+    const updated = hub.store.updateArtifact(targetId, { lease: null });
+    if (!updated) return;
+    if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
+      hub.indexDb.upsertDocument(
+        hub.store.buildArtifactSearchDocument(updated),
+      );
+    }
+    const liveness = deriveLiveness({
+      archived: updated.archived,
+      lease: updated.lease,
+    });
+    hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
+    return;
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (collection?.lease?.holderId !== holderId) return;
+  const updated = hub.store.updateCollection(targetId, { lease: null });
+  if (!updated) return;
+  hub.indexDb.upsertDocument(hub.store.buildCollectionSearchDocument(updated));
+  const liveness = deriveLiveness({
+    archived: updated.archived,
+    lease: updated.lease,
+  });
+  hub.sse.broadcast("collection:updated", {
+    collectionId: updated.id,
+    collection: updated,
+    liveness,
+  });
+}
+
 export function createLeaseSessionManager(
   options: CreateToolHandlersOptions,
 ): LeaseSessionManager {
@@ -159,42 +196,7 @@ export function createLeaseSessionManager(
     },
     releaseAll(): void {
       for (const targetId of ownedTargetIds) {
-        const artifact = hub.store.getArtifact(targetId);
-        if (artifact?.lease?.holderId === holderId) {
-          const updated = hub.store.updateArtifact(targetId, { lease: null });
-          if (updated) {
-            hub.indexDb.upsertDocument(
-              hub.store.buildArtifactSearchDocument(updated),
-            );
-            const liveness = deriveLiveness({
-              archived: updated.archived,
-              lease: updated.lease,
-            });
-            hub.sse.broadcast("artifact:updated", {
-              artifact: updated,
-              liveness,
-            });
-          }
-          continue;
-        }
-        const collection = hub.store.getCollection(targetId);
-        if (collection?.lease?.holderId === holderId) {
-          const updated = hub.store.updateCollection(targetId, { lease: null });
-          if (updated) {
-            hub.indexDb.upsertDocument(
-              hub.store.buildCollectionSearchDocument(updated),
-            );
-            const liveness = deriveLiveness({
-              archived: updated.archived,
-              lease: updated.lease,
-            });
-            hub.sse.broadcast("collection:updated", {
-              collectionId: updated.id,
-              collection: updated,
-              liveness,
-            });
-          }
-        }
+        releaseSingleTargetLease(hub, targetId, holderId);
       }
       ownedTargetIds.clear();
     },
@@ -393,7 +395,10 @@ export function assertUpdatedRevisionAfterBatch(
     return;
   }
   const collection = hub.store.getCollection(targetId);
-  if (collection && Date.parse(collection.updatedAt) > batchMs) {
+  const contentUpdatedAt = collection
+    ? hub.store.getCollectionContentUpdatedAt(targetId)
+    : null;
+  if (contentUpdatedAt && Date.parse(contentUpdatedAt) > batchMs) {
     return;
   }
   throw new Error(

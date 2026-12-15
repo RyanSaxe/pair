@@ -234,6 +234,11 @@ export function buildCreateCollectionHandler(
     );
 
     leases.trackOwned(collection.id, lease);
+    for (const page of collection.pages) {
+      if (hub.store.getArtifact(page.artifactId)) {
+        leases.trackOwned(page.artifactId, lease);
+      }
+    }
     hub.indexDb.upsertDocument(
       hub.store.buildCollectionSearchDocument(collection),
     );
@@ -617,7 +622,9 @@ export async function createCollectionPageArtifact(options: {
     pageId,
     input,
   });
-  hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
+  if (collection.providerId === "collection") {
+    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
+  }
   const synced = await syncArtifactToCollection({
     hub,
     collection,

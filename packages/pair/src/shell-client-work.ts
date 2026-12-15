@@ -345,3 +345,157 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     return false;
   }
 `.trim();
+
+export const SHELL_CLIENT_LIVE_SCRIPT = `
+  /* Live SSE updates for rounds, Agreed, Work, and page mutations */
+  function installLiveSessionEvents() {
+    if (typeof EventSource !== "function") return;
+    let source = null;
+    let refreshTimer = null;
+
+    async function refreshFromSse() {
+      const seq = activeNavSeq;
+      const parsed =
+        parseSameSessionRoute(window.location.pathname) || { view: "agreed" };
+      const params = new URLSearchParams();
+      params.set("view", parsed.view);
+      if (parsed.page) params.set("page", parsed.page);
+      if (parsed.round) params.set("round", String(parsed.round));
+      const apiUrl =
+        "/api/pair/sessions/" +
+        encodeURIComponent(BOOT.sessionId) +
+        "/view?" +
+        params.toString();
+
+      let res;
+      try {
+        res = await fetch(apiUrl, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+        });
+      } catch {
+        return;
+      }
+      if (seq !== activeNavSeq) return;
+
+      if (res.status === 404 && parsed.view === "page" && !parsed.round) {
+        try {
+          const fallbackRes = await fetch(
+            "/api/pair/sessions/" +
+              encodeURIComponent(BOOT.sessionId) +
+              "/view?view=agreed",
+            { headers: { Accept: "application/json" }, cache: "no-store" },
+          );
+          if (!fallbackRes.ok || seq !== activeNavSeq) return;
+          const fallbackData = await fallbackRes.json();
+          if (seq !== activeNavSeq) return;
+          applyViewFragment(
+            fallbackData,
+            { view: "agreed" },
+            {
+              navSeq: seq,
+              href: fallbackData.route,
+              pushState: false,
+              replaceState: true,
+              preserveScroll: false,
+              fromSse: true,
+            },
+          );
+        } catch {}
+        return;
+      }
+
+      if (!res.ok) return;
+      let data;
+      try {
+        data = await res.json();
+      } catch {
+        return;
+      }
+      if (seq !== activeNavSeq) return;
+
+      if (data.isSnapshot) {
+        syncRoundChrome(data);
+        roundProgress = data.roundProgress || null;
+        syncCollapsedRailProgress(isRailCollapsed());
+        return;
+      }
+
+      const docEl = document.querySelector(".pair-doc");
+      const nextDataJson = JSON.stringify(
+        data.data !== undefined && data.data !== null ? data.data : {},
+      );
+      const sameTsx = Boolean(
+        data.tsxModuleUrl &&
+          !data.tsxCompileError &&
+          data.tsxModuleUrl === currentTsxModuleUrl &&
+          nextDataJson === currentPageDataJson &&
+          data.round === BOOT.round,
+      );
+      const sameHtml = Boolean(
+        !data.tsxModuleUrl &&
+          !data.tsxCompileError &&
+          docEl &&
+          docEl.innerHTML === data.html &&
+          data.round === BOOT.round,
+      );
+      const typingInDoc = Boolean(
+        docEl &&
+          document.activeElement instanceof Element &&
+          docEl.contains(document.activeElement) &&
+          isEditableElement(document.activeElement),
+      );
+
+      if (sameTsx || sameHtml || (typingInDoc && data.round === BOOT.round)) {
+        syncRoundChrome(data);
+        syncNavChrome(data);
+        roundProgress = data.roundProgress || null;
+        syncCollapsedRailProgress(isRailCollapsed());
+        tickLiveTimes();
+        return;
+      }
+
+      applyViewFragment(data, parsed, {
+        navSeq: seq,
+        href: window.location.pathname + window.location.hash,
+        pushState: false,
+        replaceState: false,
+        preserveScroll: true,
+        fromSse: true,
+      });
+    }
+
+    function scheduleRefresh() {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        refreshTimer = null;
+        void refreshFromSse();
+      }, 120);
+    }
+
+    try {
+      source = new EventSource("/api/events");
+      source.addEventListener("collection:updated", (evt) => {
+        if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
+          return;
+        }
+        try {
+          const payload = JSON.parse(evt.data);
+          if (!payload || typeof payload !== "object") return;
+          const targetId =
+            payload.sessionId ||
+            payload.collectionId ||
+            (payload.collection && payload.collection.id);
+          if (targetId !== BOOT.sessionId) return;
+          scheduleRefresh();
+        } catch {}
+      });
+      window.addEventListener("beforeunload", () => {
+        if (refreshTimer) clearTimeout(refreshTimer);
+        if (source) source.close();
+      });
+    } catch {}
+  }
+
+  installLiveSessionEvents();
+`.trim();

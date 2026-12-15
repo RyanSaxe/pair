@@ -17,54 +17,124 @@ export type FormulaTone = (typeof FORMULA_TONES)[number];
 const MAX_FORMULA_PARTS = FORMULA_TONES.length;
 
 export interface FormulaPart {
+  id?: string;
+  symbol?: string;
+  tex?: string;
+  label?: string;
+  text?: string;
+  description?: string;
+  tone?: FormulaTone;
+}
+
+export interface ResolvedFormulaPart {
   id: string;
   symbol: string;
   label: string;
   text: string;
-  tone?: FormulaTone;
-}
-
-export interface ResolvedFormulaPart extends FormulaPart {
   tone: FormulaTone;
 }
 
-export function resolveFormulaParts(
-  parts: readonly FormulaPart[],
-): ResolvedFormulaPart[] {
-  if (parts.length > MAX_FORMULA_PARTS) {
-    throw new Error(
-      `Formula supports at most ${MAX_FORMULA_PARTS} annotated parts (received ${parts.length}). Split complex equations into separate Formula blocks.`,
-    );
-  }
-  const usedIds = new Set<string>();
-  const usedTones = new Set<FormulaTone>();
+function isFormulaTone(value: unknown): value is FormulaTone {
+  return (
+    typeof value === "string" && FORMULA_TONES.some((tone) => tone === value)
+  );
+}
 
-  return parts.map((part, index) => {
-    const id = part.id.trim();
+function stringifyField(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  ) {
+    return `${value}`;
+  }
+  return "";
+}
+
+function resolvePartId(
+  rawId: unknown,
+  index: number,
+  usedIds: Set<string>,
+): string {
+  if (typeof rawId === "string" && rawId.trim().length > 0) {
+    const id = rawId.trim();
     if (!/^[\w-]+$/.test(id)) {
-      throw new Error(`Invalid formula part id "${part.id}".`);
+      throw new Error(`Invalid formula part id "${rawId}".`);
     }
     if (usedIds.has(id)) {
       throw new Error(`Duplicate formula part id "${id}".`);
     }
     usedIds.add(id);
+    return id;
+  }
+  let candidate = `part-${index}`;
+  let suffix = 1;
+  while (usedIds.has(candidate)) {
+    candidate = `part-${index}-${suffix}`;
+    suffix++;
+  }
+  usedIds.add(candidate);
+  return candidate;
+}
 
-    const tone =
-      part.tone ??
-      FORMULA_TONES.find((candidate) => !usedTones.has(candidate)) ??
+function resolvePartSymbol(part: FormulaPart): string {
+  if (typeof part.symbol === "string") return part.symbol;
+  if (typeof part.tex === "string") return part.tex;
+  return "";
+}
+
+function resolvePartText(part: FormulaPart): string {
+  if (part.text !== undefined && part.text !== null) {
+    return stringifyField(part.text);
+  }
+  return stringifyField(part.description);
+}
+
+function resolvePartTone(
+  rawTone: unknown,
+  index: number,
+  usedTones: Set<FormulaTone>,
+): FormulaTone {
+  const tone = isFormulaTone(rawTone)
+    ? rawTone
+    : (FORMULA_TONES.find((candidate) => !usedTones.has(candidate)) ??
       FORMULA_TONES[index % FORMULA_TONES.length] ??
-      "blue";
-    usedTones.add(tone);
-    return { ...part, id, tone };
-  });
+      "blue");
+  usedTones.add(tone);
+  return tone;
+}
+
+export function resolveFormulaParts(
+  parts: readonly FormulaPart[],
+): ResolvedFormulaPart[] {
+  const validParts = parts.filter(
+    (part): part is FormulaPart => typeof part === "object" && part !== null,
+  );
+  if (validParts.length > MAX_FORMULA_PARTS) {
+    throw new Error(
+      `Formula supports at most ${MAX_FORMULA_PARTS} annotated parts (received ${validParts.length}). Split complex equations into separate Formula blocks.`,
+    );
+  }
+  const usedIds = new Set<string>();
+  const usedTones = new Set<FormulaTone>();
+
+  return validParts.map((part, index) => ({
+    id: resolvePartId(part.id, index, usedIds),
+    symbol: resolvePartSymbol(part),
+    label: stringifyField(part.label),
+    text: resolvePartText(part),
+    tone: resolvePartTone(part.tone, index, usedTones),
+  }));
 }
 
 export function rewritePartsToTemmlData(
   tex: string,
   parts: readonly ResolvedFormulaPart[],
 ): string {
+  const safeTex = stringifyField(tex);
   const byId = new Map(parts.map((part) => [part.id, part]));
-  return tex.replace(/\\part\{([\w-]+)\}/g, (_match, id: string) => {
+  return safeTex.replace(/\\part\{([\w-]+)\}/g, (_match, id: string) => {
     const found = byId.get(id);
     if (!found) {
       throw new Error(`\\part{${id}} has no matching entry in parts.`);
@@ -82,23 +152,24 @@ function isUnescapedBrace(tex: string, index: number): boolean {
 }
 
 export function stripPartWrappers(tex: string): string {
+  const safeTex = stringifyField(tex);
   let out = "";
   const closers: number[] = [];
   let depth = 0;
 
-  for (let i = 0; i < tex.length; i++) {
-    const match = /^\\part\{[\w-]+\}\{/.exec(tex.slice(i));
+  for (let i = 0; i < safeTex.length; i++) {
+    const match = /^\\part\{[\w-]+\}\{/.exec(safeTex.slice(i));
     if (match) {
       closers.push(depth);
       depth++;
       i += match[0].length - 1;
       continue;
     }
-    const ch = tex[i] ?? "";
-    if (ch === "{" && isUnescapedBrace(tex, i)) {
+    const ch = safeTex[i] ?? "";
+    if (ch === "{" && isUnescapedBrace(safeTex, i)) {
       depth++;
       out += ch;
-    } else if (ch === "}" && isUnescapedBrace(tex, i)) {
+    } else if (ch === "}" && isUnescapedBrace(safeTex, i)) {
       depth--;
       if (closers.at(-1) === depth) {
         closers.pop();

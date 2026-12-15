@@ -123,6 +123,7 @@ export interface WorkbenchFilterBarProps {
   readonly kindCounts: readonly KindCountOption[];
   readonly totalScopedCount: number;
   readonly selectedKinds: readonly string[];
+  readonly dismissSeq?: number;
   readonly onSelectScope: (next: {
     localOnly: boolean;
     namespace: string | null;
@@ -387,7 +388,20 @@ function KindsDropdown(props: {
 export function WorkbenchFilterBar(
   props: WorkbenchFilterBarProps,
 ): ReactElement {
-  const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
+  const [menuState, setMenuState] = useState<{
+    menu: OpenMenu;
+    seq: number | undefined;
+  }>({ menu: null, seq: props.dismissSeq });
+  const openMenu = menuState.seq === props.dismissSeq ? menuState.menu : null;
+  const setOpenMenu = (
+    next: OpenMenu | ((prev: OpenMenu) => OpenMenu),
+  ): void => {
+    setMenuState((prev) => {
+      const current = prev.seq === props.dismissSeq ? prev.menu : null;
+      const resolved = typeof next === "function" ? next(current) : next;
+      return { menu: resolved, seq: props.dismissSeq };
+    });
+  };
   const barRef = useRef<HTMLDivElement | null>(null);
   useMenuDismiss(openMenu !== null, barRef, () => setOpenMenu(null));
 

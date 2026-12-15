@@ -8,13 +8,15 @@ import type {
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { computeItemNumbers } from "../itemNumbers.ts";
+import { normalizeRoutePath } from "../route.ts";
 import type { OverlayTransport } from "../transport.ts";
 import type { StatusBanner, UndoDeleteToast } from "./status.ts";
 
 export type RawBanner =
   | { kind: "thread_reply"; threadId: string }
   | { kind: "revision_ready"; revision: number }
-  | { kind: "submission_reply"; summary: string };
+  | { kind: "submission_reply"; summary: string }
+  | { kind: "feedback_sent" };
 
 export interface PendingDeleteEntry {
   timerId: number;
@@ -83,6 +85,16 @@ export function reconcilePendingDeletes(
     }
   }
   return cancelled;
+}
+
+export function shouldSendThreadReadAck(options: {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly isUnread: boolean;
+  readonly ackedByThread: ReadonlyMap<string, string>;
+}): boolean {
+  if (!options.isUnread) return false;
+  return options.ackedByThread.get(options.threadId) !== options.messageId;
 }
 
 export function maskOpenThreadUnread(
@@ -176,7 +188,9 @@ export function buildOfflineHandoffText(options: {
   }
   const lines: string[] = [`# Feedback handoff: ${options.title || "Page"}`];
   if (options.summary.trim()) lines.push("", options.summary.trim());
-  const unsent = options.feedback.notes.filter((n) => !n.submittedIn);
+  const unsent = options.feedback.notes.filter(
+    (n) => !n.submittedIn && !n.draft,
+  );
   if (unsent.length > 0) {
     lines.push("", "## Notes");
     for (const note of unsent) {
@@ -184,6 +198,24 @@ export function buildOfflineHandoffText(options: {
     }
   }
   return lines.join("\n");
+}
+
+export function resolveRouteDisplayTitle(
+  route: string,
+  routeTitles: ReadonlyMap<string, string>,
+): string {
+  const normalized = normalizeRoutePath(route);
+  const exact = routeTitles.get(normalized);
+  if (exact) return exact;
+  const withoutRound = normalized.replace(
+    /^(\/s\/[^/]+)\/r\/\d+(\/.*)$/,
+    "$1$2",
+  );
+  if (withoutRound !== normalized) {
+    const matched = routeTitles.get(withoutRound);
+    if (matched) return matched;
+  }
+  return route;
 }
 
 export function flushPendingDeletesOnUnload(

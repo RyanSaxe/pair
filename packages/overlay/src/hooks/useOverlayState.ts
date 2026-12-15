@@ -45,6 +45,7 @@ import {
   latestSubmissionReplyId,
   readSeenState,
   selectStatusPill,
+  SENT_TOAST_DURATION_MS,
   threadLatestAgentReplyKey,
   UNDO_DELETE_DURATION_MS,
   writeSeenState,
@@ -67,6 +68,7 @@ import {
   resolveStatusBanner,
   resyncFeedback,
   sameInputDescriptor,
+  shouldSendThreadReadAck,
   writeStoredSummary,
   type PendingDeleteEntry,
   type RawBanner,
@@ -123,6 +125,27 @@ export interface OverlaySyncState {
     options?: { intent?: string; attachments?: Attachment[] },
   ) => Promise<SendReviewOutcome>;
   retryWake: (req: WakeRetryRequest) => Promise<DeliveryReceipt | undefined>;
+}
+
+function collectRawUnreadThreads(
+  threads: readonly Thread[],
+): Map<string, boolean> {
+  const map = new Map<string, boolean>();
+  for (const thread of threads) {
+    map.set(thread.id, thread.unread);
+  }
+  return map;
+}
+
+function seedSeenAgentReplyIds(
+  seen: Set<string>,
+  threads: readonly Thread[],
+): void {
+  for (const thread of threads) {
+    for (const msg of thread.messages) {
+      if (msg.author === "agent") seen.add(msg.id);
+    }
+  }
 }
 
 function computeCalmWakeupMs(
@@ -221,7 +244,11 @@ export function useOverlaySync(options: {
   const sendingRef = useRef<boolean>(false);
   const sendingPillTimerRef = useRef<number | null>(null);
   const replyTimerRef = useRef<number | null>(null);
+  const sentTimerRef = useRef<number | null>(null);
   const errorTimerRef = useRef<number | null>(null);
+  const rawUnreadByThreadRef = useRef<Map<string, boolean>>(new Map());
+  const seenReplyMsgIdsRef = useRef<Set<string>>(new Set());
+  const ackedReadByThreadRef = useRef<Map<string, string>>(new Map());
   const pendingDeletesRef = useRef<Map<string, PendingDeleteEntry>>(new Map());
   const inFlightDeletesRef = useRef<Map<string, Promise<void>>>(new Map());
   const pinMoveSeqRef = useRef(0);
@@ -322,6 +349,7 @@ export function useOverlaySync(options: {
       pending.clear();
       clearTimer(errorTimerRef);
       clearTimer(sendingPillTimerRef);
+      clearTimer(sentTimerRef);
     };
   }, [config.apiBase]);
 
@@ -334,6 +362,9 @@ export function useOverlaySync(options: {
       ) {
         return;
       }
+      rawUnreadByThreadRef.current = collectRawUnreadThreads(
+        rawFeedback.threads,
+      );
       const sanitized = maskOpenThreadUnread(
         rawFeedback,
         openThreadRef.current,
@@ -413,6 +444,8 @@ export function useOverlaySync(options: {
       threadId: string,
       message: Extract<ServerEvent, { type: "thread_reply" }>["message"],
     ): void => {
+      if (seenReplyMsgIdsRef.current.has(message.id)) return;
+      seenReplyMsgIdsRef.current.add(message.id);
       setUndoDelete(null);
       const replyPreview = message.markdown.trim() || "Agent replied in thread";
       notifyBackgroundAgentReply({
@@ -421,13 +454,24 @@ export function useOverlaySync(options: {
         tag: `pair-thread-${threadId}`,
       });
       if (openThreadRef.current === threadId) {
-        void transport
-          .send({
-            type: "update_thread",
+        const isUnread = rawUnreadByThreadRef.current.get(threadId) === true;
+        if (
+          shouldSendThreadReadAck({
             threadId,
-            unread: false,
+            messageId: message.id,
+            isUnread,
+            ackedByThread: ackedReadByThreadRef.current,
           })
-          .catch(() => undefined);
+        ) {
+          ackedReadByThreadRef.current.set(threadId, message.id);
+          void transport
+            .send({
+              type: "update_thread",
+              threadId,
+              unread: false,
+            })
+            .catch(() => undefined);
+        }
         return;
       }
       setBanner({ kind: "thread_reply", threadId });
@@ -442,6 +486,7 @@ export function useOverlaySync(options: {
       reply: Extract<ServerEvent, { type: "reply_feedback" }>["reply"],
     ): void => {
       clearTimer(replyTimerRef);
+      clearTimer(sentTimerRef);
       setUndoDelete(null);
       setFeedback((prev) => ({ ...prev, status: undefined }));
       notifyBackgroundAgentReply({
@@ -466,6 +511,10 @@ export function useOverlaySync(options: {
     const handleEvent = (event: ServerEvent): void => {
       switch (event.type) {
         case "snapshot":
+          seedSeenAgentReplyIds(
+            seenReplyMsgIdsRef.current,
+            event.snapshot.feedback.threads,
+          );
           applyIncomingFeedback(event.snapshot.feedback, false);
           setRevision(event.snapshot.meta.revision);
           setHasPrevious(event.snapshot.meta.hasPrevious);
@@ -660,15 +709,25 @@ export function useOverlaySync(options: {
     }, SENDING_PILL_DELAY_MS);
     try {
       await flushPendingDeletes();
+      const noteIds = feedbackRef.current.notes
+        .filter((n) => !n.submittedIn && !n.draft)
+        .map((n) => n.id);
       await transport.send({
         type: "create_submission",
         summary: text,
+        noteIds,
         ...(sendOptions?.intent ? { intent: sendOptions.intent } : {}),
         ...(sendOptions?.attachments && sendOptions.attachments.length > 0
           ? { attachments: sendOptions.attachments }
           : {}),
       });
       setSummary("");
+      setBanner({ kind: "feedback_sent" });
+      clearTimer(sentTimerRef);
+      sentTimerRef.current = window.setTimeout(() => {
+        sentTimerRef.current = null;
+        setBanner((prev) => (prev?.kind === "feedback_sent" ? null : prev));
+      }, SENT_TOAST_DURATION_MS);
       return "sent";
     } catch (err: unknown) {
       if (isNothingToSubmitError(err)) {

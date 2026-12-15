@@ -1,6 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { isEnoent } from "./fs-utils.ts";
+import { validateHtmlContent } from "./html.ts";
 import { HttpError, readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import {
   TargetStatusUpdateInputSchema,
@@ -48,9 +49,11 @@ async function handleLeaseHeartbeat(
   if (result.targetKind === "artifact") {
     const artifact = ctx.store.getArtifact(targetId);
     if (artifact) {
-      ctx.indexDb.upsertDocument(
-        ctx.store.buildArtifactSearchDocument(artifact),
-      );
+      if (!ctx.store.isPluginManagedPageArtifact(artifact.id)) {
+        ctx.indexDb.upsertDocument(
+          ctx.store.buildArtifactSearchDocument(artifact),
+        );
+      }
       const liveness = await computeArtifactLiveness(
         artifact,
         ctx.upstreamTimeoutMs,
@@ -145,6 +148,23 @@ function handleListThreads(ctx: ServerRouteContext, rawTargetId: string): void {
   sendJson(ctx.res, 200, { threads: ctx.store.listThreads(targetId) });
 }
 
+async function validateThreadMessageContentOrThrow(
+  ctx: ServerRouteContext,
+  input: { readonly tsx?: string; readonly html?: string },
+): Promise<void> {
+  try {
+    if (input.tsx !== undefined) {
+      await ctx.tsxCompiler.compile(input.tsx);
+    }
+    if (input.html !== undefined) {
+      validateHtmlContent(input.html);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new HttpError(400, message);
+  }
+}
+
 async function handleCreateThread(
   ctx: ServerRouteContext,
   rawTargetId: string,
@@ -153,6 +173,7 @@ async function handleCreateThread(
   const raw = await readJsonBody(ctx.req);
   const input = CreateThreadInputSchema.parse(raw);
   assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
+  await validateThreadMessageContentOrThrow(ctx, input);
   const thread = ctx.store.createThread(targetId, input);
   if (shouldIndexThread(thread)) {
     ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));
@@ -185,6 +206,7 @@ async function handleAddThreadMessage(
   const raw = await readJsonBody(ctx.req);
   const input = AddThreadMessageInputSchema.parse(raw);
   assertAttachmentPathsContained(ctx.store.stateDir, input.attachments);
+  await validateThreadMessageContentOrThrow(ctx, input);
   const thread = ctx.store.addThreadMessage(targetId, threadId, input);
   if (!thread) {
     sendError(ctx.res, 404, "Thread not found.");

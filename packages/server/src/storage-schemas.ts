@@ -1,19 +1,24 @@
+import { randomUUID } from "node:crypto";
 import {
   AgentLeaseSchema,
   AnchorSchema,
   ArtifactKindSchema,
   AttachmentSchema,
   CollectionPageSchema,
+  CollectionSchema,
   FeedbackItemSchema,
   NamespaceSchema,
+  ThreadMessageSchema,
   ThreadOptionSchema,
   ThreadStateSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
   Artifact,
+  Collection,
   LivenessState,
   Revision,
+  ThreadMessage,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 
@@ -164,6 +169,144 @@ export const FeedbackReplyMetaSchema = z.object({
 export const RevisionMetaSidecarSchema = z.object({
   title: z.string().min(1),
 });
+
+export const CollectionContentMetaSchema = z.object({
+  contentUpdatedAt: z.string().datetime(),
+});
+
+export function isLeaseOnlyArtifactPatch(
+  patch: z.output<typeof UpdateArtifactInputSchema>,
+): boolean {
+  return (
+    patch.lease !== undefined &&
+    patch.title === undefined &&
+    patch.namespace === undefined &&
+    patch.upstreamUrl === undefined &&
+    patch.archived === undefined
+  );
+}
+
+export function isLeaseOnlyCollectionPatch(
+  patch: z.output<typeof UpdateCollectionInputSchema>,
+): boolean {
+  return (
+    patch.lease !== undefined &&
+    patch.title === undefined &&
+    patch.namespace === undefined &&
+    patch.round === undefined &&
+    patch.metadata === undefined &&
+    patch.archived === undefined &&
+    patch.pages === undefined
+  );
+}
+
+export function hasCollectionContentChange(
+  patch: z.output<typeof UpdateCollectionInputSchema>,
+): boolean {
+  return (
+    patch.title !== undefined ||
+    patch.round !== undefined ||
+    patch.metadata !== undefined ||
+    patch.pages !== undefined
+  );
+}
+
+export function mergeCollectionUpdate(
+  existing: Collection,
+  patch: z.output<typeof UpdateCollectionInputSchema>,
+  timestamp: string,
+): Collection {
+  const next: Record<string, unknown> = {
+    ...existing,
+    updatedAt: isLeaseOnlyCollectionPatch(patch)
+      ? existing.updatedAt
+      : timestamp,
+  };
+  for (const key of [
+    "title",
+    "namespace",
+    "round",
+    "metadata",
+    "archived",
+    "lease",
+    "pages",
+  ] as const) {
+    if (patch[key] !== undefined) next[key] = patch[key];
+  }
+  return CollectionSchema.parse(next);
+}
+
+export function buildThreadMessage(
+  input: Pick<
+    z.output<typeof AddThreadMessageInputSchema>,
+    | "id"
+    | "author"
+    | "text"
+    | "html"
+    | "tsx"
+    | "ack"
+    | "agreed"
+    | "selectedOptionId"
+    | "attachments"
+  >,
+  timestamp: string,
+): ThreadMessage {
+  return ThreadMessageSchema.parse({
+    id: input.id ?? `msg-${randomUUID().slice(0, 12)}`,
+    author: input.author,
+    ...(input.text === undefined ? {} : { text: input.text }),
+    ...(input.html === undefined ? {} : { html: input.html }),
+    ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
+    ...(input.ack === undefined ? {} : { ack: input.ack }),
+    ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
+    ...(input.selectedOptionId === undefined
+      ? {}
+      : { selectedOptionId: input.selectedOptionId }),
+    ...(input.attachments === undefined
+      ? {}
+      : { attachments: input.attachments }),
+    createdAt: timestamp,
+  });
+}
+
+export function updateAgreedMessages(
+  messages: readonly ThreadMessage[],
+  input: z.output<typeof AgreeThreadInputSchema>,
+  timestamp: string,
+): ThreadMessage[] {
+  const targetId = input.messageId;
+  if (targetId) {
+    return messages.map((msg) =>
+      msg.id === targetId ? { ...msg, agreed: true } : msg,
+    );
+  }
+  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
+    const current = messages[idx];
+    if (current && current.author === "agent") {
+      return messages.map((msg, i) =>
+        i === idx ? { ...msg, agreed: true } : msg,
+      );
+    }
+  }
+  const trimmedText = input.text?.trim();
+  if (trimmedText) {
+    const agreedMsg = ThreadMessageSchema.parse({
+      id: `msg-${randomUUID().slice(0, 12)}`,
+      author: "reviewer",
+      agreed: true,
+      text: trimmedText,
+      createdAt: timestamp,
+    });
+    return [...messages, agreedMsg];
+  }
+  const lastIdx = messages.length - 1;
+  if (lastIdx >= 0) {
+    return messages.map((msg, i) =>
+      i === lastIdx ? { ...msg, agreed: true } : msg,
+    );
+  }
+  return [...messages];
+}
 
 export interface RevisionReadResult {
   readonly artifact: Artifact;

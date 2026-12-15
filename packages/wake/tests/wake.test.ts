@@ -850,3 +850,19 @@ void test("wake provider returns structured failure on non-zero exit or malforme
     /malformed JSON/i,
   );
 });
+
+void test("resolveStateDir prioritizes PAIR_STATE_DIR over XDG_STATE_HOME", (t) => {
+  const root = makeTempDir(t, "pair-wake-state-dir-");
+  const explicitState = path.join(root, "explicit-state");
+  const xdgState = path.join(root, "xdg-state");
+  assert.equal(
+    resolveStateDir({
+      env: { PAIR_STATE_DIR: explicitState, XDG_STATE_HOME: xdgState },
+    }),
+    path.resolve(explicitState),
+  );
+  assert.equal(
+    resolveStateDir({ env: { XDG_STATE_HOME: xdgState } }),
+    path.join(path.resolve(xdgState), "pair"),
+  );
+});

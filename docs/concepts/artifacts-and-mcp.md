@@ -53,13 +53,16 @@ repository's own application code never imports or bundles pair runtime files.
 
 ## Floating Shadow DOM overlay
 
-Every artifact and proxied app mounts `@ryansaxe/pair-overlay` inside a closed
+Every artifact and proxied app mounts `@ryansaxe/pair-overlay` inside an open
 Shadow DOM host (`#__pair_overlay_host__`):
 
 - **Zero layout mutation:** The overlay never inserts sticky banners or wraps
   host DOM nodes.
-- **Anchored feedback:** Highlight text, click any element, draw over a region
-  screenshot, or add a general note. Active element outlines attach directly to
+- **Anchored feedback:** Highlight text, click a non-interactive block to leave
+  a note, draw over a region screenshot, or add a general note. Page controls
+  stay interactive by default because clicks go to the page first. To target a
+  button, link, or other interactive control, use **Pick element**
+  (<kbd>C</kbd>) or **Option+Click**. Active element outlines attach directly to
   the DOM element (`[data-pair-active-target]`) so highlights stay locked during
   scrolling.
 - **Dock-aware mobile selection:** On touch viewports, highlighting text leaves

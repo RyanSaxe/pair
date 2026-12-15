@@ -9,7 +9,6 @@ import {
   FeedbackBatchSchema,
   NotificationItemSchema,
   SearchDocumentSchema,
-  ThreadMessageSchema,
   ThreadSchema,
   deriveLiveness,
   resolveNamespace,
@@ -26,7 +25,6 @@ import type {
   SearchDocument,
   SearchTier,
   Thread,
-  ThreadMessage,
   ThreadState,
 } from "@ryansaxe/pair-protocol";
 import type { z } from "zod";
@@ -43,6 +41,7 @@ import {
   AddRevisionInputSchema,
   AddThreadMessageInputSchema,
   AgreeThreadInputSchema,
+  CollectionContentMetaSchema,
   CreateArtifactInputSchema,
   CreateCollectionInputSchema,
   CreateFeedbackInputSchema,
@@ -53,6 +52,11 @@ import {
   RevisionMetaSidecarSchema,
   UpdateArtifactInputSchema,
   UpdateCollectionInputSchema,
+  buildThreadMessage,
+  hasCollectionContentChange,
+  isLeaseOnlyArtifactPatch,
+  mergeCollectionUpdate,
+  updateAgreedMessages,
 } from "./storage-schemas.ts";
 import type {
   AddRevisionInput,
@@ -152,78 +156,6 @@ function buildLeaseFromHeartbeat(
   });
 }
 
-function buildThreadMessage(
-  input: Pick<
-    z.output<typeof AddThreadMessageInputSchema>,
-    | "id"
-    | "author"
-    | "text"
-    | "html"
-    | "tsx"
-    | "ack"
-    | "agreed"
-    | "selectedOptionId"
-    | "attachments"
-  >,
-  timestamp: string,
-): ThreadMessage {
-  return ThreadMessageSchema.parse({
-    id: input.id ?? generateId("msg"),
-    author: input.author,
-    ...(input.text === undefined ? {} : { text: input.text }),
-    ...(input.html === undefined ? {} : { html: input.html }),
-    ...(input.tsx === undefined ? {} : { tsx: input.tsx }),
-    ...(input.ack === undefined ? {} : { ack: input.ack }),
-    ...(input.agreed === undefined ? {} : { agreed: input.agreed }),
-    ...(input.selectedOptionId === undefined
-      ? {}
-      : { selectedOptionId: input.selectedOptionId }),
-    ...(input.attachments === undefined
-      ? {}
-      : { attachments: input.attachments }),
-    createdAt: timestamp,
-  });
-}
-
-function updateAgreedMessages(
-  messages: readonly ThreadMessage[],
-  input: z.output<typeof AgreeThreadInputSchema>,
-  timestamp: string,
-): ThreadMessage[] {
-  const targetId = input.messageId;
-  if (targetId) {
-    return messages.map((msg) =>
-      msg.id === targetId ? { ...msg, agreed: true } : msg,
-    );
-  }
-  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-    const current = messages[idx];
-    if (current && current.author === "agent") {
-      return messages.map((msg, i) =>
-        i === idx ? { ...msg, agreed: true } : msg,
-      );
-    }
-  }
-  const trimmedText = input.text?.trim();
-  if (trimmedText) {
-    const agreedMsg = ThreadMessageSchema.parse({
-      id: generateId("msg"),
-      author: "reviewer",
-      agreed: true,
-      text: trimmedText,
-      createdAt: timestamp,
-    });
-    return [...messages, agreedMsg];
-  }
-  const lastIdx = messages.length - 1;
-  if (lastIdx >= 0) {
-    return messages.map((msg, i) =>
-      i === lastIdx ? { ...msg, agreed: true } : msg,
-    );
-  }
-  return [...messages];
-}
-
 export class PairStore {
   readonly stateDir: string;
 
@@ -249,6 +181,15 @@ export class PairStore {
       "collections",
       assertSafeId(id, "collectionId"),
       "meta.json",
+    );
+  }
+
+  private collectionContentMetaPath(id: string): string {
+    return path.join(
+      this.stateDir,
+      "collections",
+      assertSafeId(id, "collectionId"),
+      "content-meta.json",
     );
   }
 
@@ -489,7 +430,9 @@ export class PairStore {
         : { upstreamUrl: patch.upstreamUrl }),
       ...(patch.archived === undefined ? {} : { archived: patch.archived }),
       ...(patch.lease === undefined ? {} : { lease: patch.lease }),
-      updatedAt: nowIso(),
+      updatedAt: isLeaseOnlyArtifactPatch(patch)
+        ? existing.updatedAt
+        : nowIso(),
     });
     writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
     return updated;
@@ -513,7 +456,19 @@ export class PairStore {
       updatedAt: timestamp,
     });
     writeJsonAtomic(this.collectionMetaPath(id), collection);
+    writeJsonAtomic(this.collectionContentMetaPath(id), {
+      contentUpdatedAt: timestamp,
+    });
     return collection;
+  }
+
+  getCollectionContentUpdatedAt(id: string): string | null {
+    const raw = readJsonIfExists(this.collectionContentMetaPath(id));
+    if (raw !== null) {
+      const parsed = CollectionContentMetaSchema.safeParse(raw);
+      if (parsed.success) return parsed.data.contentUpdatedAt;
+    }
+    return this.getCollection(id)?.updatedAt ?? null;
   }
 
   getCollection(id: string): Collection | null {
@@ -542,18 +497,14 @@ export class PairStore {
     const existing = this.getCollection(id);
     if (!existing) return null;
     const patch = UpdateCollectionInputSchema.parse(rawPatch);
-    const updated = CollectionSchema.parse({
-      ...existing,
-      ...(patch.title === undefined ? {} : { title: patch.title }),
-      ...(patch.namespace === undefined ? {} : { namespace: patch.namespace }),
-      ...(patch.round === undefined ? {} : { round: patch.round }),
-      ...(patch.metadata === undefined ? {} : { metadata: patch.metadata }),
-      ...(patch.archived === undefined ? {} : { archived: patch.archived }),
-      ...(patch.lease === undefined ? {} : { lease: patch.lease }),
-      ...(patch.pages === undefined ? {} : { pages: patch.pages }),
-      updatedAt: nowIso(),
-    });
+    const timestamp = nowIso();
+    const updated = mergeCollectionUpdate(existing, patch, timestamp);
     writeJsonAtomic(this.collectionMetaPath(existing.id), updated);
+    if (hasCollectionContentChange(patch)) {
+      writeJsonAtomic(this.collectionContentMetaPath(existing.id), {
+        contentUpdatedAt: timestamp,
+      });
+    }
     return updated;
   }
 
@@ -969,12 +920,32 @@ export class PairStore {
     });
   }
 
+  private collectPluginPageArtifactIds(
+    collections: readonly Collection[],
+  ): Set<string> {
+    const ids = new Set<string>();
+    for (const col of collections) {
+      if (col.providerId === "collection") continue;
+      for (const page of col.pages) ids.add(page.artifactId);
+    }
+    return ids;
+  }
+
+  isPluginManagedPageArtifact(artifactId: string): boolean {
+    return this.collectPluginPageArtifactIds(this.listCollections()).has(
+      artifactId,
+    );
+  }
+
   buildSearchDocuments(options?: { nowMs?: number }): SearchDocument[] {
     const docs: SearchDocument[] = [];
+    const collections = this.listCollections();
+    const pluginPageIds = this.collectPluginPageArtifactIds(collections);
     for (const artifact of this.listArtifacts()) {
+      if (pluginPageIds.has(artifact.id)) continue;
       docs.push(this.buildArtifactSearchDocument(artifact, options?.nowMs));
     }
-    for (const collection of this.listCollections()) {
+    for (const collection of collections) {
       docs.push(this.buildCollectionSearchDocument(collection, options?.nowMs));
     }
     for (const thread of this.listAllThreads()) {

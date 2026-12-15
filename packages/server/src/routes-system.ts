@@ -541,8 +541,10 @@ async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
     input.content,
   );
   const artifact = ctx.store.createArtifact(input);
-  const doc = ctx.store.buildArtifactSearchDocument(artifact);
-  ctx.indexDb.upsertDocument(doc);
+  if (!ctx.store.isPluginManagedPageArtifact(artifact.id)) {
+    const doc = ctx.store.buildArtifactSearchDocument(artifact);
+    ctx.indexDb.upsertDocument(doc);
+  }
   const liveness = await computeArtifactLiveness(
     artifact,
     ctx.upstreamTimeoutMs,
@@ -577,8 +579,10 @@ async function handleAddRevision(
     sendError(ctx.res, 404, "Artifact not found.");
     return;
   }
-  const doc = ctx.store.buildArtifactSearchDocument(artifact);
-  ctx.indexDb.upsertDocument(doc);
+  if (!ctx.store.isPluginManagedPageArtifact(artifact.id)) {
+    const doc = ctx.store.buildArtifactSearchDocument(artifact);
+    ctx.indexDb.upsertDocument(doc);
+  }
   const liveness = await computeArtifactLiveness(
     artifact,
     ctx.upstreamTimeoutMs,

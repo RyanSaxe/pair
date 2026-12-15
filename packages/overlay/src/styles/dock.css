@@ -57,11 +57,19 @@
 }
 
 .dock.min .bell-cnt,
-.dock.min .send-cnt,
+.dock.min .send-cnt {
+  display: none;
+}
+
 .dock.folding .bell-cnt,
 .dock.folding .send-cnt {
   opacity: 0;
   transition: none;
+}
+
+.dock[data-popup-overlap="true"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .dock-items-inner {
@@ -322,7 +330,7 @@
 }
 
 .dock.min[data-place="tc"] .grip .ic svg {
-  transform: rotate(0deg);
+  transform: rotate(90deg);
 }
 
 .dock[data-place="bc"] .grip .ic svg {
@@ -330,7 +338,7 @@
 }
 
 .dock.min[data-place="bc"] .grip .ic svg {
-  transform: rotate(0deg);
+  transform: rotate(-90deg);
 }
 
 .dock .dock-action-btn,
@@ -428,34 +436,44 @@
   overflow: visible;
 }
 
-/* Surface corner count badge (unified across horizontal bar & vertical rail) */
+/* Count badge: inline chip on horizontal bar, inset corner badge on vertical rail */
 .dock [data-act="send"] .send-cnt {
-  position: absolute;
-  top: -3px;
-  right: -3px;
-  z-index: 1;
   display: inline-grid;
   place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 2px;
   border-radius: 999px;
-  background: var(--raise);
+  background: color-mix(in srgb, var(--ink) 92%, transparent);
   color: var(--fg);
-  box-shadow:
-    inset 0 0 0 1px var(--line-2),
-    0 0 0 2px var(--ink);
   font: 700 10px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-.ov-root[data-theme="dark"] .dock [data-act="send"] .send-cnt {
+.dock.rail [data-act="send"] .send-cnt {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  margin-left: 0;
+  background: var(--raise);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    0 0 0 1.5px var(--ink);
+  font-size: 9.5px;
+}
+
+.ov-root[data-theme="dark"] .dock.rail [data-act="send"] .send-cnt {
   background: color-mix(in srgb, var(--fg) 15%, var(--ink));
   color: var(--fg);
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--fg) 28%, transparent),
-    0 0 0 2px var(--ink);
+    0 0 0 1.5px var(--ink);
 }
 
 .dock:not(.rail) [data-act="send"] .ic {
@@ -502,7 +520,14 @@
   --dock-pad: 2px;
   --dock-btn: 28px;
   gap: 0;
-  opacity: 0.78;
+  opacity: 0.94;
+  box-shadow:
+    0 0 0 1px var(--line-2),
+    var(--shadow-ink);
+}
+
+.dock.min .grip {
+  color: var(--fg);
 }
 
 .dock.min.dragging,
@@ -653,6 +678,22 @@
   .dock.min {
     --dock-pad: 2px;
     --dock-btn: 44px;
+    opacity: 1;
+  }
+  .sel-dock-pill {
+    height: 44px;
+    padding: 0 5px;
+  }
+  .sel-dock-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 13px;
+  }
+  .sel-dock-x {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
   }
   .dock.min .gc {
     min-width: 22px;

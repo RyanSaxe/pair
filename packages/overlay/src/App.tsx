@@ -61,6 +61,7 @@ import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
 import {
   countUnifiedInboxItems,
   cycleUnreadNotification,
+  notificationMatchesThread,
   resolveHubBase,
 } from "./state/notifications.ts";
 import { OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
@@ -86,7 +87,6 @@ import {
   openNewPopoverSurface,
   openReviewSheet,
   pulseAnchorElement,
-  readStoredFocusMuted,
   resolveInitialOverlaySurface,
   runStageOps,
 } from "./surfaceActions.ts";
@@ -169,7 +169,6 @@ function deriveInteractionFlags(input: {
   allowShiftCapture: boolean;
   selectionDisabled: boolean;
   allowSelectionBar: boolean;
-  hasOpenSurface: boolean;
 } {
   const { surface, flags, pickMode, captureMode } = input;
   const activeMinimized =
@@ -182,7 +181,6 @@ function deriveInteractionFlags(input: {
     allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
     selectionDisabled: flags.selectionDisabled || shieldActive,
     allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
-    hasOpenSurface: surface.kind !== "idle" || shieldActive,
   };
 }
 
@@ -213,7 +211,6 @@ function deriveOverlayPresentation(input: {
   allowShiftCapture: boolean;
   selectionDisabled: boolean;
   allowSelectionBar: boolean;
-  hasOpenSurface: boolean;
   liveStatusText: string;
   chunkErrMsg: string;
 } {
@@ -221,7 +218,9 @@ function deriveOverlayPresentation(input: {
     input;
   const pill = sync.statusPill;
   const dockStatusPill = resolveDockStatusPill(pill, pickMode, captureMode);
-  const hideDockPill = shouldHideDockPill(surface) || suppressStatusPill;
+  const hideDockPill =
+    shouldHideDockPill(surface) ||
+    (suppressStatusPill && !pill?.bypassSuppress);
   return {
     ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
     dockStatusPill,
@@ -255,7 +254,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     undefined,
     resolveInitialOverlaySurface,
   );
-  const [focusMuted] = useState(readStoredFocusMuted);
   const [pickMode, setPickMode] = useState(false);
   const [captureMode, setCaptureMode] = useState(false);
   const [popoverSubmitting, setPopoverSubmitting] = useState(false);
@@ -292,7 +290,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (typeof nextReadOnly === "boolean") {
         setReadOnlyNotes(nextReadOnly);
         if (nextReadOnly) {
-          dispatch({ type: "set_surface", next: IDLE_SURFACE });
+          dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true });
         }
       }
       const nextSuppress: unknown = Reflect.get(detail, "suppressStatusPill");
@@ -445,6 +443,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     }
     clearShieldModes();
     setSheetError(null);
+    if (surface.kind === "popover" && !surface.minimized) {
+      closePopoverDraft(surface, env);
+    }
     dispatch({
       type: "set_surface",
       next: surface.kind === "send" ? IDLE_SURFACE : SEND_SURFACE,
@@ -456,7 +457,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     opts?: { autoFocusComposer?: boolean },
   ): void => {
     lastUnreadNotifIdRef.current = item.id;
-    if (item.unread) notifications.markRead(item.id);
+    const unansweredAskIds = new Set(
+      notifications.remoteThreads
+        .filter(
+          (t) =>
+            t.state === "unread" &&
+            (t.options.length > 0 || t.messages[0]?.author === "agent") &&
+            t.messages.at(-1)?.author !== "reviewer",
+        )
+        .map((t) => t.id),
+    );
+    if (item.unread && !notificationMatchesThread(item, unansweredAskIds)) {
+      notifications.markRead(item.id);
+    }
     if (item.targetId === props.config.artifactId) {
       jumpOnCurrentPage(item, {
         env,
@@ -470,15 +483,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const cycleUnread = (delta: 1 | -1): void => {
+    if (surface.kind === "sheet") {
+      window.dispatchEvent(
+        new CustomEvent("pair-overlay:workbench-cycle-unread", {
+          detail: { delta },
+        }),
+      );
+      return;
+    }
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     const picked = cycleUnreadNotification(
       notifications.notifications,
       lastUnreadNotifIdRef.current,
-      {
-        direction: delta > 0 ? "next" : "prev",
-        currentTargetId: props.config.artifactId,
-        focusMute: focusMuted,
-      },
+      { direction: delta > 0 ? "next" : "prev" },
     );
     if (picked) {
       setCaptureMode(false);
@@ -607,8 +624,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const dock = useDockAndHotkeys({
     artifactId: props.config.artifactId,
     hostElement: props.hostElement,
-    hotkeysEnabled: true,
-    hasOpenSurface: pres.hasOpenSurface,
     dockActions: dockActions.actions,
     onTriggerDockAction: (action) => {
       if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;

@@ -309,6 +309,18 @@ export const PAIR_CARDS_CSS = `
 .pair-card .pk-btn.pair-prop-split-main {
   border-radius: 8px 0 0 8px;
   padding: 0 12px 0 14px;
+  justify-content: center;
+  text-align: center;
+  white-space: nowrap;
+}
+.pair-card .pk-btn.pair-prop-split-main[data-proposal-action="here"] {
+  min-width: max(108px, 12.5ch);
+}
+.pair-card .pk-btn.pair-prop-split-main[data-proposal-action="sub"] {
+  min-width: max(172px, 20.5ch);
+}
+.pair-card .pk-btn.pair-prop-split-main[data-proposal-action="agent"] {
+  min-width: max(176px, 21ch);
 }
 .pair-card .pk-btn.pair-prop-split-caret {
   width: 30px;

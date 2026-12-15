@@ -44,18 +44,42 @@ export function resolveCliIo(io: PairCliIo = {}): ResolvedCliIo {
   };
 }
 
+function parseBooleanAssignment(
+  key: string,
+  val: string,
+  booleans: Set<string>,
+): void {
+  const normalized = val.trim().toLowerCase();
+  if (normalized === "true" || normalized === "1") {
+    booleans.add(key);
+    return;
+  }
+  if (normalized === "false" || normalized === "0") {
+    booleans.delete(key);
+    return;
+  }
+  throw new Error(
+    `Invalid boolean value "${val}" for "--${key}". Expected true or false.`,
+  );
+}
+
 function parseLongFlag(options: {
   readonly token: string;
   readonly next: string | undefined;
   readonly flags: Map<string, string>;
   readonly booleans: Set<string>;
+  readonly allowedFlags?: ReadonlySet<string>;
 }): boolean {
-  const { token, next, flags, booleans } = options;
+  const { token, next, flags, booleans, allowedFlags } = options;
   const eq = token.indexOf("=");
   if (eq > 2) {
     const key = token.slice(2, eq);
     const val = token.slice(eq + 1);
-    flags.set(key, val);
+    if (BOOLEAN_FLAGS.has(key)) {
+      parseBooleanAssignment(key, val, booleans);
+    } else {
+      flags.set(key, val);
+    }
     return false;
   }
   const key = token.slice(2);
@@ -63,15 +87,21 @@ function parseLongFlag(options: {
     booleans.add(key);
     return false;
   }
-  if (next !== undefined && !next.startsWith("--") && next !== "-h") {
-    flags.set(key, next);
-    return true;
+  if (allowedFlags && !allowedFlags.has(key)) {
+    booleans.add(key);
+    return false;
   }
-  booleans.add(key);
-  return false;
+  if (next === undefined || next === "--") {
+    throw new Error(`Flag "--${key}" requires a value.`);
+  }
+  flags.set(key, next);
+  return true;
 }
 
-export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
+export function parseCliArgs(
+  argv: readonly string[],
+  allowedFlags?: ReadonlySet<string>,
+): ParsedCliArgs {
   const positionals: string[] = [];
   const flags = new Map<string, string>();
   const booleans = new Set<string>();
@@ -94,6 +124,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         next: argv[i + 1],
         flags,
         booleans,
+        allowedFlags,
       });
       if (consumedNext) i += 1;
       continue;

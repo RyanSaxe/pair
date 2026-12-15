@@ -136,8 +136,26 @@ export function createDelayedSendQueue(
     return Promise.all(activeTasks).then(() => undefined);
   };
 
+  const cancelSupersededOptionPicks = (payload: DelayedSendPayload): void => {
+    if (!payload.selectedOptionId) return;
+    const superseded = entries.filter(
+      (item) =>
+        item.status === "pending" &&
+        item.selectedOptionId !== undefined &&
+        item.targetId === payload.targetId &&
+        item.threadId === payload.threadId,
+    );
+    if (superseded.length === 0) return;
+    const supersededIds = new Set(superseded.map((item) => item.id));
+    for (const id of supersededIds) {
+      clearEntryTimer(id);
+    }
+    entries = entries.filter((item) => !supersededIds.has(item.id));
+  };
+
   return {
     schedule(payload: DelayedSendPayload): DelayedSendEntry {
+      cancelSupersededOptionPicks(payload);
       void flushPending();
       seq += 1;
       const entry: DelayedSendEntry = {

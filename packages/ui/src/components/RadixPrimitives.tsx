@@ -459,6 +459,9 @@ export interface SliderProps {
   name?: string;
   className?: string;
   style?: CSSProperties;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-valuetext"?: string;
 }
 
 function SliderHeader(props: {
@@ -491,11 +494,15 @@ export function Slider(props: SliderProps): ReactElement {
     name,
     className,
     style,
+    "aria-label": ariaLabel,
+    "aria-labelledby": ariaLabelledBy,
+    "aria-valuetext": ariaValueText,
   } = props;
   const fallbackValues = defaultValue ?? [min];
   const [internal, setInternal] = useState<number[]>(fallbackValues);
   const currentValues = value ?? internal;
   const thumbKeys = currentValues.map((_v, idx) => `thumb-${idx}`);
+  const thumbAriaLabel = ariaLabel ?? (ariaLabelledBy ? undefined : label);
 
   const handleChange = (next: number[]): void => {
     setInternal(next);
@@ -519,13 +526,18 @@ export function Slider(props: SliderProps): ReactElement {
         step={step}
         disabled={disabled}
         name={name}
-        aria-label={label}
       >
         <RadixSlider.Track className="pk-slider-track">
           <RadixSlider.Range className="pk-slider-range" />
         </RadixSlider.Track>
         {thumbKeys.map((key) => (
-          <RadixSlider.Thumb key={key} className="pk-slider-thumb" />
+          <RadixSlider.Thumb
+            key={key}
+            className="pk-slider-thumb"
+            aria-label={thumbAriaLabel}
+            aria-labelledby={ariaLabelledBy}
+            aria-valuetext={ariaValueText}
+          />
         ))}
       </RadixSlider.Root>
     </div>

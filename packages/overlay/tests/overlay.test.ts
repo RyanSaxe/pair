@@ -5,7 +5,11 @@ import type {
   FeedbackState,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { partitionReviewQueue } from "../src/actions.ts";
+import {
+  activeThreadStatus,
+  countSendItems,
+  partitionReviewQueue,
+} from "../src/actions.ts";
 import {
   computePlaceCoord,
   estimateDockSize,
@@ -19,12 +23,18 @@ import {
 } from "../src/route.ts";
 import {
   selectStatusPill,
+  SENT_TOAST_DURATION_MS,
   UNDO_DELETE_DURATION_MS,
 } from "../src/state/status.ts";
+import { resolveRouteDisplayTitle } from "../src/state/syncHelpers.ts";
 import {
+  IDLE_SURFACE,
+  overlayReducer,
   selectEscapeAction,
   selectSurfaceFlags,
+  SEND_SURFACE,
   SETTINGS_SURFACE,
+  type PopoverSurface,
 } from "../src/state/surface.ts";
 import {
   collectNamespaces,
@@ -43,7 +53,6 @@ import {
   parseDockActionConfig,
   parseSettingsSectionConfig,
   parseSnippetHighlights,
-  partitionNotifications,
   readOverlayDistFile,
   resolveArtifactsIndexUrl,
   resolveHubBase,
@@ -182,19 +191,7 @@ void test("readOverlayDistFile rejects path traversal and reads built overlay bu
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
 });
 
-void test("partitionNotifications splits Here and Elsewhere notifications", () => {
-  const items: NotificationItem[] = [
-    makeNotification({ id: "n-1", targetId: "target-a", unread: true }),
-    makeNotification({ id: "n-2", targetId: "target-a", unread: false }),
-    makeNotification({ id: "n-3", targetId: "target-b", unread: true }),
-  ];
-
-  const split = partitionNotifications(items, "target-a");
-  assert.equal(split.here.length, 2);
-  assert.equal(split.elsewhere.length, 1);
-});
-
-void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mute filtering", () => {
+void test("cycleUnreadNotification handles U and Shift+U wrapping", () => {
   const notifications: NotificationItem[] = [
     makeNotification({ id: "n-here-1", targetId: "here", unread: true }),
     makeNotification({ id: "n-read", targetId: "here", unread: false }),
@@ -226,22 +223,109 @@ void test("cycleUnreadNotification handles U and Shift+U wrapping plus Focus mut
     cycleUnreadNotification(notifications, null, "prev")?.id,
     "n-here-2",
   );
+});
 
+void test("uncommitted draft notes are excluded from Send, activeThreadStatus ignores done status, minimized drafts survive Send, feedback_sent toast bypasses suppress, and route titles resolve cleanly", () => {
+  const draftOnlyFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [
+      {
+        id: "n-draft",
+        anchor: { kind: "page" },
+        text: "Aborted draft",
+        draft: true,
+        attachments: [],
+        createdAt: "2026-12-09T20:00:00.000Z",
+        updatedAt: "2026-12-09T20:00:00.000Z",
+      },
+    ],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+  assert.equal(countSendItems(draftOnlyFeedback), 0);
+  assert.equal(partitionReviewQueue(draftOnlyFeedback, "").canSend, false);
+
+  const threadTarget = {
+    kind: "thread" as const,
+    thread: makeThread("th-1"),
+    number: 1,
+  };
   assert.equal(
-    cycleUnreadNotification(notifications, "n-here-1", {
-      direction: "next",
-      currentTargetId: "here",
-      focusMute: true,
-    })?.id,
-    "n-here-2",
+    activeThreadStatus(threadTarget, {
+      targetId: "th-1",
+      text: "Checking code…",
+      state: "running",
+    }),
+    "Checking code…",
   );
   assert.equal(
-    cycleUnreadNotification(notifications, "n-here-2", {
-      direction: "next",
-      currentTargetId: "here",
-      focusMute: true,
-    })?.id,
-    "n-here-1",
+    activeThreadStatus(threadTarget, {
+      targetId: "th-1",
+      text: "Replied to thread",
+      state: "done",
+    }),
+    undefined,
+  );
+
+  const minimizedNote: PopoverSurface = {
+    kind: "popover",
+    selection: {
+      kind: "new",
+      mode: "note",
+      anchor: { kind: "page" },
+      rect: { left: 0, top: 0, width: 0, height: 0 },
+    },
+    draft: { text: "Keep this minimized draft", attachments: [] },
+    minimized: true,
+  };
+  const sendOpened = overlayReducer(minimizedNote, {
+    type: "set_surface",
+    next: SEND_SURFACE,
+  });
+  assert.equal(sendOpened.kind, "send");
+  const afterEsc = overlayReducer(sendOpened, { type: "dismiss_escape" });
+  assert.deepEqual(afterEsc, minimizedNote);
+  const afterCloseSend = overlayReducer(sendOpened, {
+    type: "set_surface",
+    next: IDLE_SURFACE,
+  });
+  assert.deepEqual(afterCloseSend, minimizedNote);
+  const forcedIdle = overlayReducer(sendOpened, {
+    type: "set_surface",
+    next: IDLE_SURFACE,
+    force: true,
+  });
+  assert.deepEqual(forcedIdle, IDLE_SURFACE);
+
+  const sentPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: draftOnlyFeedback,
+    banner: { kind: "feedback_sent" },
+  });
+  assert.ok(sentPill);
+  assert.equal(sentPill.text, "Sent to agent");
+  assert.equal(sentPill.shortText, "Sent");
+  assert.equal(sentPill.bypassSuppress, true);
+  assert.equal(sentPill.drainDurationMs, SENT_TOAST_DURATION_MS);
+
+  const routeTitles = new Map([
+    ["/s/sess-1/p/policy", "Retry policy"],
+    ["/s/sess-1/agreed", "Agreed"],
+  ]);
+  assert.equal(
+    resolveRouteDisplayTitle("/s/sess-1/p/policy", routeTitles),
+    "Retry policy",
+  );
+  assert.equal(
+    resolveRouteDisplayTitle("/s/sess-1/r/2/p/policy", routeTitles),
+    "Retry policy",
+  );
+  assert.equal(
+    resolveRouteDisplayTitle("/s/sess-1/p/unknown", routeTitles),
+    "/s/sess-1/p/unknown",
   );
 });
 

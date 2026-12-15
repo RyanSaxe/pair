@@ -83,9 +83,10 @@ export type OverlaySurface =
       initialTab?: SheetInitialTab;
       initialThreadId?: string;
       pendingReplyDraft?: SheetPendingReplyDraft;
+      returnToMinimized?: PopoverSurface;
     }
-  | { kind: "send" }
-  | { kind: "settings" }
+  | { kind: "send"; returnToMinimized?: PopoverSurface }
+  | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | StageSurface
   | LightboxSurface;
 
@@ -104,7 +105,7 @@ export type StageEdit =
   | { kind: "cancel" };
 
 export type SurfaceAction =
-  | { type: "set_surface"; next: OverlaySurface }
+  | { type: "set_surface"; next: OverlaySurface; force?: boolean }
   | { type: "popover_edit"; edit: PopoverEdit }
   | { type: "remap_thread_id"; fromId: string; toId: string }
   | { type: "stage_edit"; edit: StageEdit }
@@ -349,12 +350,59 @@ function closeLightbox(surface: OverlaySurface): OverlaySurface {
   };
 }
 
+function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
+  if (
+    surface.kind === "send" ||
+    surface.kind === "sheet" ||
+    surface.kind === "settings"
+  ) {
+    return surface.returnToMinimized;
+  }
+  return undefined;
+}
+
+function activeMinimizedForNext(
+  surface: OverlaySurface,
+): PopoverSurface | undefined {
+  if (surface.kind === "popover" && surface.minimized) return surface;
+  return carriedMinimized(surface);
+}
+
+function attachReturnToMinimized(
+  next: OverlaySurface,
+  minimized: PopoverSurface | undefined,
+): OverlaySurface {
+  if (!minimized) return next;
+  if (
+    next.kind === "send" ||
+    next.kind === "sheet" ||
+    next.kind === "settings" ||
+    next.kind === "popover"
+  ) {
+    if (next.returnToMinimized) return next;
+    return { ...next, returnToMinimized: minimized };
+  }
+  return next;
+}
+
+function applySetSurface(
+  surface: OverlaySurface,
+  next: OverlaySurface,
+  force?: boolean,
+): OverlaySurface {
+  if (force) return next;
+  if (next.kind === "idle") {
+    return carriedMinimized(surface) ?? next;
+  }
+  return attachReturnToMinimized(next, activeMinimizedForNext(surface));
+}
+
 function dismissEscape(surface: OverlaySurface): OverlaySurface {
   if (surface.kind === "lightbox") return closeLightbox(surface);
   if (surface.kind === "stage") {
     return applyStageEdit(surface, { kind: "cancel" });
   }
-  return IDLE_SURFACE;
+  return carriedMinimized(surface) ?? IDLE_SURFACE;
 }
 
 export function overlayReducer(
@@ -363,7 +411,7 @@ export function overlayReducer(
 ): OverlaySurface {
   switch (action.type) {
     case "set_surface":
-      return action.next;
+      return applySetSurface(surface, action.next, action.force);
     case "popover_edit":
       return applyPopoverEdit(surface, action.edit);
     case "remap_thread_id":

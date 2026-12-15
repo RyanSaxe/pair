@@ -526,6 +526,8 @@ export function createPairPlugin(
         state.pairStore = srv.store;
         state.sse = srv.sse;
         state.tsxCompiler = srv.tsxCompiler;
+        state.configDir = state.configDir ?? srv.configDir;
+        state.env = state.env ?? srv.env;
         state.getTheme = () => srv.getConfig().theme;
       }
       context.registerNotificationProvider({

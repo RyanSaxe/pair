@@ -282,24 +282,60 @@ function collectEdgeInset(
   return maxInset;
 }
 
+const MUTATION_THROTTLE_MS = 80;
+const SAFE_PROBE_ATTR = "data-pair-safe-probe";
+
+function syncHostBarInset(domBottom: number, envBottom: number): void {
+  if (typeof document === "undefined") return;
+  const host = document.getElementById(OVERLAY_HOST_ID);
+  if (!host) return;
+  const extraBottom = Math.max(0, domBottom - envBottom);
+  host.style.setProperty("--pair-bar-b", `${extraBottom}px`);
+}
+
+function isProbeOrHostNode(node: Node, host: Element | null): boolean {
+  if (node instanceof Element && node.hasAttribute(SAFE_PROBE_ATTR)) {
+    return true;
+  }
+  return host !== null && (node === host || host.contains(node));
+}
+
+function isExternalSafeMutation(
+  rec: MutationRecord,
+  host: Element | null,
+): boolean {
+  if (isProbeOrHostNode(rec.target, host)) return false;
+  if (rec.type !== "childList") return true;
+  const nodes = [
+    ...Array.from(rec.addedNodes),
+    ...Array.from(rec.removedNodes),
+  ];
+  return nodes.some((node) => !isProbeOrHostNode(node, host));
+}
+
 export function measureSafeRect(): SafeInsets {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return ZERO_INSETS;
   }
   const env = readSafeInsets();
-  if (typeof document.elementsFromPoint !== "function") return env;
+  if (typeof document.elementsFromPoint !== "function") {
+    syncHostBarInset(0, env.bottom);
+    return env;
+  }
   const viewport = {
     width: window.innerWidth,
     height: window.innerHeight,
   };
-  if (viewport.width <= 0 || viewport.height <= 0) return env;
+  if (viewport.width <= 0 || viewport.height <= 0) {
+    syncHostBarInset(0, env.bottom);
+    return env;
+  }
+  const domBottom = collectEdgeInset("bottom", viewport, env.bottom);
+  syncHostBarInset(domBottom, env.bottom);
   return {
     top: Math.max(env.top, collectEdgeInset("top", viewport, env.top)),
     right: Math.max(env.right, collectEdgeInset("right", viewport, env.right)),
-    bottom: Math.max(
-      env.bottom,
-      collectEdgeInset("bottom", viewport, env.bottom),
-    ),
+    bottom: Math.max(env.bottom, domBottom),
     left: Math.max(env.left, collectEdgeInset("left", viewport, env.left)),
   };
 }
@@ -327,6 +363,31 @@ function readSafeRectState(): SafeRectState {
   };
 }
 
+function createSafeMutationObserver(
+  onMutate: () => void,
+): MutationObserver | null {
+  if (
+    typeof MutationObserver === "undefined" ||
+    typeof document === "undefined" ||
+    !document.body
+  ) {
+    return null;
+  }
+  const observer = new MutationObserver((records) => {
+    const host = document.getElementById(OVERLAY_HOST_ID);
+    if (records.some((rec) => isExternalSafeMutation(rec, host))) {
+      onMutate();
+    }
+  });
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["class", "style", "hidden"],
+  });
+  return observer;
+}
+
 export function useSafeRect(enabled = true): SafeInsets {
   const [state, setState] = useState<SafeRectState>(() =>
     enabled ? readSafeRectState() : { insets: ZERO_INSETS, vw: 0, vh: 0 },
@@ -335,8 +396,13 @@ export function useSafeRect(enabled = true): SafeInsets {
   useEffect(() => {
     if (!enabled) return undefined;
     let scrollTimer: number | null = null;
+    let mutationTimer: number | null = null;
+    let rafId: number | null = null;
+    let observer: MutationObserver | null = null;
+
     const update = (): void => {
       const next = readSafeRectState();
+      observer?.takeRecords();
       setState((prev) =>
         sameSafeInsets(prev.insets, next.insets) &&
         prev.vw === next.vw &&
@@ -344,6 +410,13 @@ export function useSafeRect(enabled = true): SafeInsets {
           ? prev
           : next,
       );
+    };
+    const scheduleMutationUpdate = (): void => {
+      if (mutationTimer !== null) return;
+      mutationTimer = window.setTimeout(() => {
+        mutationTimer = null;
+        update();
+      }, MUTATION_THROTTLE_MS);
     };
     const onScroll = (): void => {
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
@@ -353,7 +426,12 @@ export function useSafeRect(enabled = true): SafeInsets {
       }, SCROLL_DEBOUNCE_MS);
     };
 
+    observer = createSafeMutationObserver(scheduleMutationUpdate);
     update();
+    rafId = window.requestAnimationFrame(() => {
+      rafId = null;
+      update();
+    });
     window.addEventListener("load", update);
     window.addEventListener("resize", update);
     window.addEventListener("orientationchange", update);
@@ -362,7 +440,10 @@ export function useSafeRect(enabled = true): SafeInsets {
       passive: true,
     });
     return (): void => {
+      observer?.disconnect();
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      if (mutationTimer !== null) window.clearTimeout(mutationTimer);
       window.removeEventListener("load", update);
       window.removeEventListener("resize", update);
       window.removeEventListener("orientationchange", update);

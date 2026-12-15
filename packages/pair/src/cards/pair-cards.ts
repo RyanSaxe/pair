@@ -475,6 +475,56 @@ function formatPageBuildDuration(page: RoundTimingPageItem): string {
   return formatDurationMs(end - start);
 }
 
+export interface InProgressPageCardInput {
+  readonly title: string;
+  readonly status: string;
+  readonly progressNote?: string;
+  readonly startedAt?: string;
+  readonly updatedAt: string;
+  readonly progressLog?: ReadonlyArray<{
+    readonly at: string;
+    readonly note: string;
+  }>;
+}
+
+export function renderInProgressPageCard(
+  page: InProgressPageCardInput,
+): string {
+  const nowMs = Date.now();
+  const isStarted = page.status === "started";
+  const note =
+    page.progressNote ??
+    (isStarted
+      ? "The agent is writing this page now."
+      : "This page is queued for the current round.");
+  const indicator = isStarted
+    ? '<span class="pk-pulse" aria-hidden="true"></span>'
+    : '<span class="pair-step-ic clock" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span>';
+  const startedAt = page.startedAt ?? (isStarted ? page.updatedAt : undefined);
+  const elapsed = startedAt
+    ? `<time class="pair-loading-elapsed" data-started-at="${escapeHtml(startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - Date.parse(startedAt))))}</time>`
+    : '<span class="pair-loading-state">Queued</span>';
+  const recentLog = (page.progressLog ?? []).slice(-8);
+  const logMarkup =
+    recentLog.length > 0
+      ? `<ul class="pair-loading-log">${recentLog
+          .map(
+            (entry) =>
+              `<li class="pair-loading-log-row"><time class="pair-loading-log-time" data-rel-at="${escapeHtml(entry.at)}">${escapeHtml(formatRelativeAge(entry.at, nowMs))}</time><span class="pair-loading-log-note">${escapeHtml(entry.note)}</span></li>`,
+          )
+          .join("")}</ul>`
+      : "";
+  return `<section class="pair-loading-card" data-page-status="${escapeHtml(page.status)}">
+  <div class="pair-loading-head">
+    ${indicator}
+    <h2>${escapeHtml(page.title)}</h2>
+    ${elapsed}
+  </div>
+  <p class="pair-loading-note">${escapeHtml(note)}</p>
+  ${logMarkup}
+</section>`;
+}
+
 export function renderRoundTimingSummary(
   input: RoundTimingSummaryInput,
 ): string {

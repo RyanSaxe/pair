@@ -534,7 +534,7 @@ function deriveSendState(
     attachmentCount: props.attachments.length,
     hasIntent: Boolean(effectiveIntent),
   });
-  const notes = [...q.pending, ...q.drafts].toSorted((a, b) => a.num - b.num);
+  const notes = [...q.pending].toSorted((a, b) => a.num - b.num);
   const filledInputs = listChangedFilledInputs(props.feedback);
   const isOffline =
     props.liveness === "offline" || props.liveness === "archived";
@@ -588,7 +588,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     resolveDefaultIntent(props.sendIntents),
   );
   useModalFocus(dialogRef, {
-    autoFocus: true,
+    autoFocus: !isCoarsePointer(),
     focusContainer: !isCoarsePointer(),
     restoreSelector: '[data-act="send"]',
     lockScroll: false,
@@ -628,6 +628,10 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     props.summary.trim().length > 0 ||
     Boolean(effectiveIntent);
 
+  const hasListItems =
+    notes.length > 0 || threads.length > 0 || filledInputs.length > 0;
+  const showQueueBody = hasListItems || !hasOtherPayload;
+
   return (
     <dialog
       ref={dialogRef}
@@ -665,20 +669,22 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         </button>
       </div>
       <div className="send-scroll">
-        <div className="send-body">
-          <SendQueueSections
-            notes={notes}
-            threads={threads}
-            filledInputs={filledInputs}
-            apiBase={props.apiBase}
-            hasOtherPayload={hasOtherPayload}
-            inputMeta={props.inputMeta}
-            onSelectNote={props.onSelectNote}
-            onSelectThread={props.onSelectThread}
-            onDeleteNote={props.onDeleteNote}
-            onToggleThreadInclude={props.onToggleThreadInclude}
-          />
-        </div>
+        {showQueueBody && (
+          <div className="send-body">
+            <SendQueueSections
+              notes={notes}
+              threads={threads}
+              filledInputs={filledInputs}
+              apiBase={props.apiBase}
+              hasOtherPayload={hasOtherPayload}
+              inputMeta={props.inputMeta}
+              onSelectNote={props.onSelectNote}
+              onSelectThread={props.onSelectThread}
+              onDeleteNote={props.onDeleteNote}
+              onToggleThreadInclude={props.onToggleThreadInclude}
+            />
+          </div>
+        )}
         <SendComposeSection
           sendIntents={props.sendIntents}
           effectiveIntent={effectiveIntent}

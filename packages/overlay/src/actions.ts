@@ -136,9 +136,16 @@ export function resolvePopoverTarget(
 
 export function activeThreadStatus(
   target: PopoverTarget | null,
-  status?: { targetId: string; text: string },
+  status?: {
+    targetId: string;
+    text: string;
+    state?: "running" | "done" | "error";
+  },
 ): string | undefined {
   if (target?.kind !== "thread" || !status) return undefined;
+  if (status.state !== undefined && status.state !== "running") {
+    return undefined;
+  }
   return status.targetId === target.thread.id ? status.text : undefined;
 }
 
@@ -192,7 +199,9 @@ export function countSendItems(
   feedback: FeedbackState,
   attachedFileCount = 0,
 ): number {
-  const unsentNotes = feedback.notes.filter((n) => !n.submittedIn).length;
+  const unsentNotes = feedback.notes.filter(
+    (n) => !n.submittedIn && !n.draft,
+  ).length;
   const changedAnswers = countChangedFilledInputs(feedback);
   const files =
     Number.isFinite(attachedFileCount) && attachedFileCount > 0
@@ -257,7 +266,7 @@ export function partitionReviewQueue(
     .toReversed()
     .find((s) => s.reply)?.reply;
   const canSend = hasSendableReview({
-    noteCount: pending.length + drafts.length,
+    noteCount: pending.length,
     includedThreadCount: included.length,
     feedback,
     summary,
@@ -282,6 +291,24 @@ export function upsertAttachment(
   return list.map((item) => (item.id === replaceId ? next : item));
 }
 
+const sentThreadReadAcks = new WeakMap<OverlayTransport, Map<string, string>>();
+
+function claimThreadReadAck(
+  transport: OverlayTransport,
+  thread: Thread | undefined,
+): boolean {
+  if (!thread || !thread.unread) return false;
+  let acked = sentThreadReadAcks.get(transport);
+  if (!acked) {
+    acked = new Map();
+    sentThreadReadAcks.set(transport, acked);
+  }
+  const key = thread.messages.at(-1)?.id ?? thread.updatedAt ?? "unread";
+  if (acked.get(thread.id) === key) return false;
+  acked.set(thread.id, key);
+  return true;
+}
+
 export function openFeedbackSelection(
   kind: "note" | "thread",
   id: string,
@@ -301,13 +328,15 @@ export function openFeedbackSelection(
   }
   const thread = ctx.threads.find((item) => item.id === id);
   if (thread) scrollAnchorIfOffscreen(thread.anchor);
-  void ctx.transport
-    .send({
-      type: "update_thread",
-      threadId: id,
-      unread: false,
-    })
-    .catch(() => undefined);
+  if (claimThreadReadAck(ctx.transport, thread)) {
+    void ctx.transport
+      .send({
+        type: "update_thread",
+        threadId: id,
+        unread: false,
+      })
+      .catch(() => undefined);
+  }
   return {
     selection: { kind: "thread", threadId: id },
     draft: { text: "", attachments: [] },

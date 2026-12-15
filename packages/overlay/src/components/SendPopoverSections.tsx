@@ -6,19 +6,24 @@
  */
 import type { ReactElement, ReactNode } from "react";
 import { useState } from "react";
-import { Check, ChevronRight, Plus, Trash2 } from "lucide-react";
+import { Check, ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
 import type {
   Attachment,
   FeedbackState,
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatAnchorLabel } from "../anchors.ts";
-import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
+import {
+  countDistinctItemRoutes,
+  groupItemsByRoute,
+  normalizeRoutePath,
+} from "../route.ts";
 import {
   formatAnswersCount,
   formatNotesCount,
   formatThreadsCount,
 } from "../state/dockPriority.ts";
+import { resolveRouteDisplayTitle } from "../state/syncHelpers.ts";
 import { attachmentUrl } from "../transport.ts";
 
 export { formatAnswersCount, formatNotesCount, formatThreadsCount };
@@ -47,22 +52,50 @@ function formatInputEntry(
   return { label, display: formatInputValue(value, meta?.options) };
 }
 
+function readNavLinkLabel(link: Element): string {
+  const spanText = link.querySelector("span")?.textContent;
+  return (spanText ?? link.textContent ?? "").trim();
+}
+
+function collectDocumentRouteTitles(): Map<string, string> {
+  const titles = new Map<string, string>();
+  if (typeof document === "undefined") return titles;
+  for (const link of document.querySelectorAll("nav a[href]")) {
+    const href = link.getAttribute("href");
+    const label = readNavLinkLabel(link);
+    if (href && label && !titles.has(normalizeRoutePath(href))) {
+      titles.set(normalizeRoutePath(href), label);
+    }
+  }
+  if (typeof window === "undefined") return titles;
+  const curRoute = normalizeRoutePath(window.location.pathname);
+  const docTitle = document.title.split(" · ")[0]?.trim();
+  if (docTitle && !titles.has(curRoute)) titles.set(curRoute, docTitle);
+  return titles;
+}
+
 function NoteRowThumbs(props: {
   attachments: readonly Attachment[];
   apiBase: string;
 }): ReactElement | null {
-  const images = props.attachments.filter((a) => a.kind !== "file");
-  if (images.length === 0) return null;
+  if (props.attachments.length === 0) return null;
   return (
     <span className="send-row-thumbs">
-      {images.map((att) => (
-        <img
-          key={att.id}
-          className="send-row-thumb"
-          src={attachmentUrl(att, props.apiBase)}
-          alt={att.fileName || "Attachment"}
-        />
-      ))}
+      {props.attachments.map((att) =>
+        att.kind === "file" ? (
+          <span key={att.id} className="att-file-chip">
+            <FileText size={12} aria-hidden="true" />
+            <span>{att.fileName}</span>
+          </span>
+        ) : (
+          <img
+            key={att.id}
+            className="send-row-thumb"
+            src={attachmentUrl(att, props.apiBase)}
+            alt={att.fileName || "Attachment"}
+          />
+        ),
+      )}
     </span>
   );
 }
@@ -147,6 +180,7 @@ function SendNotesList(props: {
   notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
   apiBase: string;
   groupByRoute: boolean;
+  routeTitles: ReadonlyMap<string, string>;
   onSelectNote: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
 }): ReactElement {
@@ -174,7 +208,9 @@ function SendNotesList(props: {
     <div className="send-list">
       {groups.map((group) => (
         <div key={group.route} className="send-route-group">
-          <div className="send-route-hd">{group.route}</div>
+          <div className="send-route-hd">
+            {resolveRouteDisplayTitle(group.route, props.routeTitles)}
+          </div>
           {group.items.map(({ note, num }) => (
             <SendNoteRow
               key={note.id}
@@ -194,6 +230,7 @@ function SendNotesList(props: {
 function SendThreadsList(props: {
   threads: Array<{ thread: FeedbackState["threads"][number]; num: number }>;
   groupByRoute: boolean;
+  routeTitles: ReadonlyMap<string, string>;
   onSelectThread?: (threadId: string) => void;
   onToggleThreadInclude: (threadId: string, include: boolean) => void;
 }): ReactElement {
@@ -220,7 +257,9 @@ function SendThreadsList(props: {
     <div className="send-list">
       {groups.map((group) => (
         <div key={group.route} className="send-route-group">
-          <div className="send-route-hd">{group.route}</div>
+          <div className="send-route-hd">
+            {resolveRouteDisplayTitle(group.route, props.routeTitles)}
+          </div>
           {group.items.map(({ thread, num }) => (
             <SendThreadRow
               key={thread.id}
@@ -310,6 +349,9 @@ export function SendQueueSections(props: {
       props.notes.map((entry) => entry.note),
       props.threads.map((entry) => entry.thread),
     ) >= 2;
+  const routeTitles = groupByRoute
+    ? collectDocumentRouteTitles()
+    : new Map<string, string>();
   const includedCount = props.threads.filter(
     (t) => t.thread.includeInReview,
   ).length;
@@ -327,6 +369,7 @@ export function SendQueueSections(props: {
             notes={props.notes}
             apiBase={props.apiBase}
             groupByRoute={groupByRoute}
+            routeTitles={routeTitles}
             onSelectNote={props.onSelectNote}
             onDeleteNote={props.onDeleteNote}
           />
@@ -344,6 +387,7 @@ export function SendQueueSections(props: {
           <SendThreadsList
             threads={props.threads}
             groupByRoute={groupByRoute}
+            routeTitles={routeTitles}
             onSelectThread={props.onSelectThread}
             onToggleThreadInclude={props.onToggleThreadInclude}
           />

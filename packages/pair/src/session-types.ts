@@ -78,6 +78,7 @@ export const PairPageSchema = z.object({
   kind: ArtifactKindSchema.default("html"),
   status: PairPageStatusSchema.default("published"),
   content: z.string().default(""),
+  data: z.unknown().optional(),
   artifactId: z.string().min(1).optional(),
   progressNote: z.string().optional(),
   startedAt: z.string().datetime().optional(),
@@ -174,6 +175,7 @@ export const UpsertPageInputSchema = z.object({
   kind: ArtifactKindSchema.default("html"),
   status: PairPageStatusSchema.default("published"),
   content: z.string().default(""),
+  data: z.unknown().optional(),
   artifactId: z.string().min(1).optional(),
   progressNote: z.string().optional(),
   updated: z.boolean().optional(),
@@ -192,6 +194,7 @@ export const CreateSessionInputSchema = z.object({
   id: z.string().min(1).optional(),
   title: z.string().min(1),
   namespace: NamespaceSchema.default("pair"),
+  round: z.number().int().positive().default(1),
   phase: SessionPhaseSchema.default("iterate"),
   archived: z.boolean().default(false),
   lease: AgentLeaseSchema.nullable().default(null),
@@ -221,6 +224,17 @@ export const CreateProposalInputSchema = z.object({
   state: PairProposalStateSchema.default("open"),
 });
 export type CreateProposalInput = z.input<typeof CreateProposalInputSchema>;
+
+export const UpsertProposalInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().min(1),
+  delivers: z.string().min(1),
+  steps: z.array(StepInputSchema).optional(),
+  recommend: PairProposalRecommendSchema.optional(),
+  planItFirst: z.boolean().optional(),
+  state: PairProposalStateSchema.optional(),
+});
+export type UpsertProposalInput = z.input<typeof UpsertProposalInputSchema>;
 
 export const ProposalActionInputSchema = z.object({
   action: PairProposalActionSchema.optional(),

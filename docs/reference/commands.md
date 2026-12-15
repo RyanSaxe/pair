@@ -41,11 +41,11 @@ status) runs through `pair-mcp` MCP tools.
 | --- | --- | --- |
 | `PAIR_HUB_URL` | None | Full hub base URL (for example `http://127.0.0.1:4888`), parsed as host and port fallback by `pair-mcp` |
 | `PAIR_HUB_PORT` | `4747` | Hub HTTP port |
-| `PAIR_HUB_HOST` | `127.0.0.1` | Hub bind address |
-| `PAIR_HOST` | None | Non-loopback host (such as a LAN or Tailscale IP) used to build phone URLs |
-| `PAIR_STATE_DIR` | `$XDG_STATE_HOME/pair` or `~/.local/state/pair` | Directory for artifacts, sessions, uploads, and `index.sqlite` |
+| `PAIR_HUB_HOST` | `127.0.0.1` | Hub bind address (set to a LAN/Tailscale IP or `0.0.0.0` for phone access) |
+| `PAIR_HOST` | None | Non-loopback host used to build `phoneUrl` (pair with `PAIR_HUB_HOST`) |
+| `PAIR_STATE_DIR` | `$XDG_STATE_HOME/pair` or `~/.local/state/pair` | Directory for artifacts, sessions, uploads, and `cache/index.sqlite` |
 | `PAIR_CONFIG_DIR` | `$XDG_CONFIG_HOME/pair` or `~/.config/pair` | Directory for `config.json`, custom `moments/`, and `settings.json` when overridden |
-| `PAIR_WAKE` | `live` | Set to `off` to disable wake delivery and log wake payloads to `hub.log` |
+| `PAIR_WAKE` | `live` | Set to `off` to disable wake delivery and log wake payloads to `$PAIR_STATE_DIR/hub/hub.log` |
 | `CODEX_HOME` | `~/.codex` | Target directory for `pair setup-codex` |
 
 ## Configuration files

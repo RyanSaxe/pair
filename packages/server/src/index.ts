@@ -200,6 +200,13 @@ export type {
   ThreadLookupStore,
 } from "./thread-meta.ts";
 
+export {
+  resolveTargetWakeLease,
+  wakeResultToDeliveryReceipt,
+  wakeTargetWithMessage,
+} from "./thread-wake.ts";
+export type { TargetWakeContext } from "./thread-wake.ts";
+
 export { createPairServer } from "./server.ts";
 export type { PairServerHandle, PairServerOptions } from "./server.ts";
 

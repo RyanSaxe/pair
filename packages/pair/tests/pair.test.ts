@@ -273,9 +273,13 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.equal(overlayConfig.suppressStatusPill, false);
   assert.deepEqual(overlayConfig.ignoreSelectors, ["[data-pair-ignore]"]);
 
-  // Session phase syncs into Collection.metadata on @ryansaxe/pair-server
+  // Session phase + metadata sync into Collection.metadata on @ryansaxe/pair-server
   const syncedCollection = harness.server.store.getCollection("design-v1");
-  assert.deepEqual(syncedCollection?.metadata, { phase: "iterate" });
+  assert.deepEqual(syncedCollection?.metadata, {
+    phase: "iterate",
+    agreedCount: 0,
+    proposals: [],
+  });
   assert.equal(getPhaseSendIntents("plan")[0]?.id, "update-plan");
 
   assertQuietRailOverlayConfig(overlayConfig);
@@ -423,12 +427,31 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
 
   const harness = await startPairHarness(t);
 
+  await assert.rejects(
+    () =>
+      harness.tools.create_collection({
+        id: "plan-ses-rejected",
+        title: "Auth refactor",
+        providerId: "pair",
+        metadata: { phase: "plan" },
+        pages: [
+          {
+            id: "plan-doc",
+            title: "Implementation plan",
+            content:
+              '<h1>Plan</h1><button type="button" data-choice="storage">SQLite</button>',
+          },
+        ],
+      }),
+    /Cannot enter "plan" phase/,
+  );
+
   await harness.tools.create_collection({
     id: "plan-ses",
     title: "Auth refactor",
     providerId: "pair",
     metadata: {
-      phase: "plan",
+      phase: "iterate",
       agreed: {
         task: { title: "Migrate session tokens" },
         items: [{ title: "Use opaque tokens", detail: "Rotate every 24h." }],
@@ -449,6 +472,7 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
 
   await harness.tools.update_collection({
     collectionId: "plan-ses",
+    metadata: { phase: "plan" },
     pages: [
       {
         id: "plan-doc",
@@ -485,7 +509,7 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
   assert.equal(readyHtml.includes("pair-plan-strip"), false);
   assert.match(
     readyHtml,
-    /<article class="pair-doc" data-pair-canvas="1"><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Implementation plan<\/h1>/,
+    /<article class="pair-doc" data-pair-canvas="1"(?: data-pair-page-id="[^"]*")?><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Implementation plan<\/h1>/,
   );
 });
 
@@ -537,7 +561,7 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
   assert.equal(snapHtml.includes("pair-snapshot-bar"), false);
   assert.match(
     snapHtml,
-    /<article class="pair-doc" data-pair-canvas="1"><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Round 1 Overview<\/h1>/,
+    /<article class="pair-doc" data-pair-canvas="1"(?: data-pair-page-id="[^"]*")?><nav class="pg-strip" data-pair-ignore="1"[^>]*>[\s\S]*?<\/nav><h1>Round 1 Overview<\/h1>/,
   );
   const snapRail = extractRailMarkup(snapHtml);
   assert.match(snapRail, /class="pair-round-btn is-snapshot"/);

@@ -225,10 +225,8 @@ body.pair-shell-body {
   width: 3px;
   height: var(--grip-height);
   background: var(--grip-color);
-  transition:
-    height 0.12s ease,
-    top 0.12s ease,
-    background-color 0.12s ease;
+  opacity: 0;
+  transition: opacity 0.14s ease;
 }
 .pair-grip.left::after {
   left: 3px;
@@ -239,13 +237,17 @@ body.pair-shell-body {
   left: 7px;
   border-radius: 0 3px 3px 0;
 }
-.pair-grip:hover {
+.pair-grip:hover,
+.pair-grip:focus-visible {
   --grip-color: var(--fg-3);
-  --grip-height: 32px;
+}
+.pair-grip:hover::after,
+.pair-grip:focus-visible::after,
+.pair-grip.active::after {
+  opacity: 1;
 }
 .pair-grip.active {
   --grip-color: var(--accent);
-  --grip-height: 32px;
 }
 .pair-grip.active::before {
   content: "";
@@ -609,7 +611,7 @@ button.pair-pop-row:hover {
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 14px 40px 64px;
+  padding: 14px 40px calc(96px + env(safe-area-inset-bottom, 0px));
   font-size: 14.5px;
   line-height: 1.6;
 }
@@ -631,6 +633,45 @@ button.pair-pop-row:hover {
 .pair-doc .pair-lede {
   color: var(--fg-2);
   margin: 0 0 20px;
+}
+
+/* Plain HTML tables and card headings (zero-specificity :where so Tailwind and kit win) */
+:where(.pair-main table:not(.pk-table):not(.pk-dt-table)) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 14px 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  border: 1px solid var(--line);
+}
+:where(.pair-main table:not(.pk-table):not(.pk-dt-table) th),
+:where(.pair-main table:not(.pk-table):not(.pk-dt-table) td) {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+:where(.pair-main table:not(.pk-table):not(.pk-dt-table) th) {
+  font-weight: 600;
+  color: var(--fg-2);
+  border-bottom: 1px solid var(--line-2);
+  background: var(--wash);
+}
+:where(.pair-main table:not(.pk-table):not(.pk-dt-table) tbody tr:last-child td) {
+  border-bottom: 0;
+}
+:where(.pair-doc :is(h2, h3, h4)) {
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+  line-height: 1.3;
+  font-weight: 620;
+}
+:where(.pair-doc :is(.pk-card, .pair-card, [class*="p-"], [class*="rounded"]) :is(h2, h3, h4)) {
+  margin-top: 0.7em;
+  margin-bottom: 0.35em;
+}
+:where(.pair-doc :is(.pk-card, .pair-card, [class*="p-"], [class*="rounded"], section, article) > :is(h2, h3, h4):first-child) {
+  margin-top: 0;
 }
 
 /* Quiet inline Previous and Next page strip (Option C) */
@@ -824,7 +865,7 @@ button.pair-pop-row:hover {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
   .pair-doc {
-    padding: 14px 20px calc(64px + env(safe-area-inset-bottom, 0px));
+    padding: 14px 20px calc(112px + env(safe-area-inset-bottom, 0px));
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 32px;
@@ -833,7 +874,7 @@ button.pair-pop-row:hover {
 
 @media (max-width: 720px) {
   .pair-doc {
-    padding: 14px 18px calc(64px + env(safe-area-inset-bottom, 0px));
+    padding: 14px 18px calc(112px + env(safe-area-inset-bottom, 0px));
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 24px;
@@ -842,7 +883,7 @@ button.pair-pop-row:hover {
 
 @media (max-height: 500px) {
   .pair-doc {
-    padding-bottom: 48px;
+    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 }
 

@@ -41,6 +41,7 @@ export interface PluginServerContext {
   readonly tsxCompiler: TsxCompiler;
   readonly stateDir: string;
   readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
   readonly getConfig: () => ServerConfig;
 }
 

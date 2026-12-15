@@ -214,15 +214,14 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   assert.equal(shellCheck.overflow, false);
   await maybeShot(page, "m3-quiet-agreed-light.png");
 
-  // Session & Round dropdown outside-click in Comment mode closes popover without opening a Note composer
-  await page.evaluate(() => {
-    const commentBtn = document
+  // Page-goes-first commenting works without toggling Pick mode: hover outlines real content cards/blocks and ignores data-pair-ignore rail
+  const pickPressedInitially = await page.evaluate(() => {
+    const pickBtn = document
       .getElementById("__pair_overlay_host__")
-      ?.shadowRoot?.querySelector('[data-act="mode:comment"]');
-    if (commentBtn instanceof HTMLElement) commentBtn.click();
+      ?.shadowRoot?.querySelector('[data-act="comment"]');
+    return pickBtn?.getAttribute("aria-pressed");
   });
-
-  // Comment mode hover highlights real content cards/blocks and ignores data-pair-ignore rail
+  assert.equal(pickPressedInitially, "false");
   const cardBox = await page.locator(".pair-agreed-list").boundingBox();
   assert.ok(cardBox, "Expected .pair-agreed-list card to be visible");
   await page.mouse.move(cardBox.x + 12, cardBox.y + 12);
@@ -255,6 +254,7 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     );
   });
 
+  // Session dropdown outside-click closes popover without opening a Note composer
   await page.locator('[data-open="session"]').click();
   assert.equal(
     await page
@@ -267,7 +267,7 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     const pop = document.getElementById("pairSessionPop");
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const composer = shadow?.querySelector(
-      ".composer, .note-composer, textarea[data-role='note']",
+      ".popover, .composer, .note-composer, textarea[data-role='note']",
     );
     return {
       popHidden: Boolean(pop?.hasAttribute("hidden")),

@@ -192,6 +192,7 @@ export function useSelectionAndHighlights(options: {
   const paintedRef = useRef<PaintedRange[]>([]);
   const timerRef = useRef<number | null>(null);
   const selTimerRef = useRef<number | null>(null);
+  const hostPointerDownAtRef = useRef(0);
   const downRef = useRef<{
     x: number;
     y: number;
@@ -311,6 +312,19 @@ export function useSelectionAndHighlights(options: {
 
     const onSelectionChange = (): void => {
       if (!stateRef.current.captureEnabled || !hasNonEmptySelection()) {
+        if (
+          stateRef.current.captureEnabled &&
+          performance.now() - hostPointerDownAtRef.current < 180
+        ) {
+          if (selTimerRef.current !== null) {
+            window.clearTimeout(selTimerRef.current);
+          }
+          selTimerRef.current = window.setTimeout(() => {
+            selTimerRef.current = null;
+            if (!hasNonEmptySelection()) clearPendingSelection();
+          }, 180);
+          return;
+        }
         clearPendingSelection();
         return;
       }
@@ -331,6 +345,7 @@ export function useSelectionAndHighlights(options: {
         return;
       }
       if (event.composedPath().includes(hostElement)) {
+        hostPointerDownAtRef.current = performance.now();
         downRef.current = null;
         return;
       }

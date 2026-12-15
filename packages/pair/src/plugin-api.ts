@@ -4,7 +4,12 @@ import {
   escapeInlineStyleCss,
   formatInlineStyleTag,
 } from "@ryansaxe/pair-protocol";
-import { compileTailwindCss } from "@ryansaxe/pair-server";
+import {
+  compileTailwindCss,
+  resolveConfigDir,
+  updateTargetStatus,
+  wakeTargetWithMessage,
+} from "@ryansaxe/pair-server";
 import type {
   PairStore,
   PluginRouteContext,
@@ -14,7 +19,12 @@ import type {
 import { ZodError } from "zod";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
 import { PlanSnapshotError } from "./session-store.ts";
-import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+import type {
+  PairPage,
+  PairProposal,
+  PairRound,
+  PairSession,
+} from "./session-types.ts";
 import { ProposalActionInputSchema } from "./session-types.ts";
 import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
@@ -39,8 +49,8 @@ export interface PairMutationEvent {
 export interface PluginState {
   readonly sessions: PairSessionStore;
   readonly overlayScriptUrl: string;
-  readonly configDir?: string;
-  readonly env?: NodeJS.ProcessEnv;
+  configDir?: string;
+  env?: NodeJS.ProcessEnv;
   tsxCompiler: TsxCompiler;
   pairStore: PairStore | null;
   readonly onMutate?: (event: PairMutationEvent) => void;
@@ -438,6 +448,84 @@ async function dispatchApiGetRoute(options: {
   return false;
 }
 
+const PROPOSAL_DECISION_VALUES: Readonly<Record<string, string>> = {
+  here: "start-here",
+  sub: "start-sub-session",
+  agent: "start-new-agent",
+  decline: "declined",
+};
+
+function formatProposalActionSummary(
+  action: string,
+  proposal: PairProposal,
+): string {
+  if (action === "decline") {
+    return `Reviewer declined proposal "${proposal.title}" (${proposal.id}).`;
+  }
+  const planNote = proposal.planItFirst ? " [plan first]" : "";
+  return `Reviewer started proposal "${proposal.title}" (${proposal.id}) via ${action}${planNote}.`;
+}
+
+async function wakeSessionForProposal(options: {
+  readonly state: PluginState;
+  readonly pairStore: PairStore;
+  readonly session: PairSession;
+  readonly summary: string;
+}): Promise<void> {
+  const { state, pairStore, session, summary } = options;
+  const env = state.env ?? process.env;
+  const configDir = state.configDir ?? resolveConfigDir(env);
+  const wakeMessage = `${summary} Read with read_feedback({ targetId: "${session.id}" }) and respond with reply_feedback.`;
+  const { result: wakeResult } = await wakeTargetWithMessage(
+    { store: pairStore, configDir, env },
+    { targetId: session.id, lease: session.lease, message: wakeMessage },
+  );
+  if (
+    state.sse &&
+    wakeResult?.ok &&
+    pairStore.getTargetLiveness(session.id) === "live"
+  ) {
+    updateTargetStatus({ store: pairStore, sse: state.sse }, session.id, {
+      text: "Woke agent",
+      state: "running",
+      runId: "main",
+    });
+  }
+}
+
+async function notifyAgentOfProposalDecision(options: {
+  readonly state: PluginState;
+  readonly session: PairSession;
+  readonly proposal: PairProposal;
+  readonly action: string;
+}): Promise<void> {
+  const { state, session, proposal, action } = options;
+  const decisionValue = PROPOSAL_DECISION_VALUES[action];
+  const pairStore = state.pairStore;
+  if (!decisionValue || !pairStore) return;
+
+  const summary = formatProposalActionSummary(action, proposal);
+  const batch = pairStore.createFeedback(session.id, {
+    revision: session.round,
+    intent: action === "decline" ? "decline-proposal" : "start-proposal",
+    summary,
+    items: [
+      {
+        id: `proposal-${proposal.id}-${Date.now()}`,
+        kind: "decision",
+        label: `Proposal: ${proposal.title} (${proposal.id})`,
+        value: decisionValue,
+        text: summary,
+      },
+    ],
+  });
+  state.sse?.broadcast("feedback:created", {
+    targetId: session.id,
+    feedback: batch,
+  });
+  await wakeSessionForProposal({ state, pairStore, session, summary });
+}
+
 async function dispatchApiProposalRoute(
   state: PluginState,
   ctx: PluginRouteContext,
@@ -447,12 +535,17 @@ async function dispatchApiProposalRoute(
   const propId = decodeSegment(match[2] ?? "");
   if (!sessionId || !propId) return false;
   const raw = await readJsonBody(ctx.req);
-  const result = state.sessions.applyProposalAction(
-    sessionId,
-    propId,
-    ProposalActionInputSchema.parse(raw),
-  );
+  const parsed = ProposalActionInputSchema.parse(raw);
+  const result = state.sessions.applyProposalAction(sessionId, propId, parsed);
   emitMutation(state, "proposal:updated", result.session);
+  if (parsed.action) {
+    await notifyAgentOfProposalDecision({
+      state,
+      session: result.session,
+      proposal: result.proposal,
+      action: parsed.action,
+    });
+  }
   sendJson(ctx.res, 200, result);
   return true;
 }

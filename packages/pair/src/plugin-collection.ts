@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import type {
+  AgentLease,
   PluginCollectionMutationResult,
   PluginCollectionPageInput,
   PluginCollectionPageResult,
@@ -8,18 +10,19 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import type { PairStore } from "@ryansaxe/pair-server";
 import { z } from "zod";
-import { PlanSnapshotError, countRoundOpenDecisions } from "./session-store.ts";
+import { PlanSnapshotError, countOpenDecisions } from "./session-store.ts";
 import type { PairSessionStore } from "./session-store.ts";
 import {
-  CreateProposalInputSchema,
   PairAgreedItemSchema,
   PairAgreedTaskSchema,
+  UpsertProposalInputSchema,
 } from "./session-types.ts";
 import type {
   CreateAgreedInput,
-  CreateProposalInput,
+  PairPage,
   PairSession,
   UpsertPageInput,
+  UpsertProposalInput,
 } from "./session-types.ts";
 import { SessionPhaseSchema } from "./workflow.ts";
 import type { SessionPhase } from "./workflow.ts";
@@ -50,7 +53,7 @@ const AgreedMetadataSchema = z
   })
   .strict();
 
-const ProposalListMetadataSchema = z.array(CreateProposalInputSchema);
+const ProposalListMetadataSchema = z.array(UpsertProposalInputSchema);
 
 const PairMetadataPatchSchema = z
   .object({
@@ -60,21 +63,98 @@ const PairMetadataPatchSchema = z
   })
   .passthrough();
 
+interface PlanCandidatePage {
+  readonly status: string;
+  readonly content: string;
+}
+
 function toUpsertPageInputs(
   pages: readonly PluginCollectionPageInput[] | undefined,
-  round?: number,
+  options?: {
+    readonly round?: number;
+    readonly artifactIds?: ReadonlyMap<string, string>;
+  },
 ): UpsertPageInput[] {
   if (!pages) return [];
-  return pages.map((page) => ({
-    id: page.id,
-    title: page.title,
-    kind: page.kind ?? "html",
-    status: page.status ?? "published",
-    content: page.content ?? "",
-    ...(page.progressNote ? { progressNote: page.progressNote } : {}),
-    ...(page.updated === undefined ? {} : { updated: page.updated }),
-    ...(round === undefined ? {} : { round }),
-  }));
+  const round = options?.round;
+  const artifactIds = options?.artifactIds;
+  return pages.map((page) => {
+    const artifactId = artifactIds?.get(page.id);
+    const out: UpsertPageInput = {
+      id: page.id,
+      title: page.title,
+      kind: page.kind ?? "html",
+      status: page.status ?? "published",
+      content: page.content ?? "",
+    };
+    if (page.data !== undefined) out.data = page.data;
+    if (artifactId) out.artifactId = artifactId;
+    if (page.progressNote) out.progressNote = page.progressNote;
+    if (page.updated !== undefined) out.updated = page.updated;
+    if (round !== undefined) out.round = round;
+    return out;
+  });
+}
+
+function upsertSingleBackingArtifact(options: {
+  readonly pairStore: PairStore;
+  readonly targetId: string;
+  readonly namespace: string;
+  readonly lease: AgentLease | null;
+  readonly page: PluginCollectionPageInput;
+}): string | null {
+  const { pairStore, targetId, namespace, lease, page } = options;
+  const kind = page.kind === "tsx" ? "tsx" : "html";
+  const content = page.content ?? "";
+  const existingArt = pairStore.getArtifact(targetId);
+  const art = existingArt
+    ? pairStore.addRevision(existingArt.id, {
+        title: page.title,
+        kind,
+        content,
+        data: page.data,
+        summary: page.summary,
+      })
+    : pairStore.createArtifact({
+        id: targetId,
+        title: page.title,
+        kind,
+        content,
+        data: page.data,
+        summary: page.summary,
+        providerId: "pair",
+        namespace,
+        lease,
+      });
+  return art ? art.id : null;
+}
+
+function upsertBackingArtifactsForPages(options: {
+  readonly pairStore: PairStore | null;
+  readonly sessionId: string;
+  readonly namespace: string;
+  readonly lease: AgentLease | null;
+  readonly existingPages: readonly PairPage[];
+  readonly pages: readonly PluginCollectionPageInput[] | undefined;
+}): Map<string, string> {
+  const artifactIds = new Map<string, string>();
+  const { pairStore, sessionId, namespace, lease, existingPages, pages } =
+    options;
+  if (!pairStore || !pages || pages.length === 0) return artifactIds;
+  const existingById = new Map(existingPages.map((p) => [p.id, p]));
+  for (const page of pages) {
+    const targetId =
+      existingById.get(page.id)?.artifactId ?? `${sessionId}--${page.id}`;
+    const id = upsertSingleBackingArtifact({
+      pairStore,
+      targetId,
+      namespace,
+      lease,
+      page,
+    });
+    if (id) artifactIds.set(page.id, id);
+  }
+  return artifactIds;
 }
 
 function mergeAgreedInput(
@@ -100,33 +180,64 @@ function mergeAgreedInput(
   };
 }
 
-function assertPlanTransitionAllowed(
-  session: PairSession,
-  targetRoundNum: number,
-): void {
-  const targetRound = session.rounds.find((r) => r.number === targetRoundNum);
-  const published = (targetRound?.pages ?? []).filter(
+function assertCandidatePagesValidForPlan(options: {
+  readonly pages: readonly PlanCandidatePage[];
+  readonly roundNum: number;
+  readonly currentPhase: SessionPhase;
+}): void {
+  const { pages, roundNum, currentPhase } = options;
+  const published = pages.filter(
     (p) => p.status === "published" && p.content.trim().length > 0,
   );
   if (published.length === 0) {
     throw new PlanSnapshotError({
-      message: `Cannot enter "plan" phase: Round ${targetRoundNum} has no published pages.`,
+      message: `Cannot enter "plan" phase: Round ${roundNum} has no published pages.`,
       statusCode: 409,
       openDecisionCount: 0,
-      phase: session.phase,
+      phase: currentPhase,
     });
   }
-  const openDecisionCount = targetRound
-    ? countRoundOpenDecisions(targetRound)
-    : 0;
+  let openDecisionCount = 0;
+  for (const page of pages) {
+    openDecisionCount += countOpenDecisions(page.content);
+  }
   if (openDecisionCount > 0) {
     throw new PlanSnapshotError({
-      message: `Cannot enter "plan" phase: ${openDecisionCount} open decision control(s) remain in Round ${targetRoundNum}. Remove all open Decision or data-choice controls before entering plan phase.`,
+      message: `Cannot enter "plan" phase: ${openDecisionCount} open decision control(s) remain in Round ${roundNum}. Remove all open Decision or data-choice controls before entering plan phase.`,
       statusCode: 409,
       openDecisionCount,
-      phase: session.phase,
+      phase: currentPhase,
     });
   }
+}
+
+function toPlanCandidatePage(
+  page: PluginCollectionPageInput,
+): PlanCandidatePage {
+  return {
+    status: page.status ?? "published",
+    content: page.content ?? "",
+  };
+}
+
+function buildUpdatePlanCandidatePages(
+  existing: PairSession,
+  input: PluginUpdateCollectionInput,
+  targetRoundNum: number,
+): PlanCandidatePage[] {
+  const incoming = input.pages ?? [];
+  if (input.round && input.round > existing.round) {
+    return incoming.map(toPlanCandidatePage);
+  }
+  const baseRound = existing.rounds.find((r) => r.number === targetRoundNum);
+  const byId = new Map<string, PlanCandidatePage>();
+  for (const page of baseRound?.pages ?? []) {
+    byId.set(page.id, { status: page.status, content: page.content });
+  }
+  for (const page of incoming) {
+    byId.set(page.id, toPlanCandidatePage(page));
+  }
+  return [...byId.values()];
 }
 
 function parsePairMetadata(
@@ -138,7 +249,7 @@ function parsePairMetadata(
 function upsertProposalsOnSession(
   deps: PairCollectionHookDeps,
   session: PairSession,
-  proposals: readonly CreateProposalInput[] | undefined,
+  proposals: readonly UpsertProposalInput[] | undefined,
 ): PairSession {
   if (!proposals || proposals.length === 0) return session;
   let latest = session;
@@ -173,23 +284,64 @@ function buildCollectionMutationResult(
   };
 }
 
+function buildPlanExtras(
+  deps: PairCollectionHookDeps,
+  sessionId: string,
+): Record<string, unknown> {
+  const plan = deps.sessions.buildPlanBundle(sessionId);
+  return {
+    phase: "plan",
+    planBundle: plan.bundle,
+    handoffPrompt: plan.handoffPrompt,
+    planUrl: `/s/${encodeURIComponent(sessionId)}/plan`,
+  };
+}
+
 export function handlePairCreateCollection(
   deps: PairCollectionHookDeps,
   input: PluginCreateCollectionInput,
 ): PluginCollectionMutationResult {
   const meta = parsePairMetadata(input.metadata);
+  const initialRound = input.round ?? 1;
+  const initialPhase = meta.phase ?? "iterate";
+  if (initialPhase === "plan") {
+    assertCandidatePagesValidForPlan({
+      pages: (input.pages ?? []).map((p) => ({
+        status: p.status ?? "published",
+        content: p.content ?? "",
+      })),
+      roundNum: initialRound,
+      currentPhase: "iterate",
+    });
+  }
+  const sessionId = input.id ?? `ses-${randomUUID().slice(0, 10)}`;
+  const namespace = input.namespace ?? "pair";
+  const lease = input.lease ?? null;
+  const artifactIds = upsertBackingArtifactsForPages({
+    pairStore: deps.getPairStore(),
+    sessionId,
+    namespace,
+    lease,
+    existingPages: [],
+    pages: input.pages,
+  });
   let session = deps.sessions.createSession({
-    id: input.id,
+    id: sessionId,
     title: input.title,
-    namespace: input.namespace ?? "pair",
-    phase: meta.phase ?? "iterate",
-    lease: input.lease ?? null,
+    namespace,
+    round: initialRound,
+    phase: initialPhase,
+    lease,
     agreed: extractInitialAgreed(meta.agreed),
-    pages: toUpsertPageInputs(input.pages),
+    pages: toUpsertPageInputs(input.pages, { artifactIds }),
   });
   deps.onMutate("session:created", session);
   session = upsertProposalsOnSession(deps, session, meta.proposals);
-  return buildCollectionMutationResult(deps, session, { phase: session.phase });
+  const extra =
+    session.phase === "plan"
+      ? buildPlanExtras(deps, session.id)
+      : { phase: session.phase };
+  return buildCollectionMutationResult(deps, session, extra);
 }
 
 function applyCollectionPagesUpdate(options: {
@@ -200,16 +352,29 @@ function applyCollectionPagesUpdate(options: {
   const { deps, input } = options;
   let session = options.session;
   const targetRound = input.round ?? session.round;
+  const existingRoundPages =
+    session.rounds.find((r) => r.number === targetRound)?.pages ?? [];
+  const artifactIds = upsertBackingArtifactsForPages({
+    pairStore: deps.getPairStore(),
+    sessionId: session.id,
+    namespace: session.namespace,
+    lease: session.lease,
+    existingPages: existingRoundPages,
+    pages: input.pages,
+  });
   if (input.round && input.round > session.round) {
     session = deps.sessions.createRound(session.id, {
       number: input.round,
-      pages: toUpsertPageInputs(input.pages),
+      pages: toUpsertPageInputs(input.pages, { artifactIds }),
     });
     deps.onMutate("round:created", session);
     return session;
   }
   if (input.pages) {
-    for (const page of toUpsertPageInputs(input.pages, targetRound)) {
+    for (const page of toUpsertPageInputs(input.pages, {
+      round: targetRound,
+      artifactIds,
+    })) {
       session = deps.sessions.upsertPage(session.id, page);
     }
     deps.onMutate("page:upserted", session);
@@ -227,27 +392,11 @@ function applyPhaseTransition(options: {
   readonly extra: Record<string, unknown>;
 } {
   const { deps, session, phase, round } = options;
-  const targetRound = round ?? session.round;
-  if (phase === "plan") {
-    assertPlanTransitionAllowed(session, targetRound);
-    const updated = deps.sessions.updatePhase(session.id, {
-      phase: "plan",
-      round,
-    });
-    deps.onMutate("phase:updated", updated);
-    const plan = deps.sessions.buildPlanBundle(session.id);
-    return {
-      session: updated,
-      extra: {
-        phase: "plan",
-        planBundle: plan.bundle,
-        handoffPrompt: plan.handoffPrompt,
-        planUrl: `/s/${encodeURIComponent(session.id)}/plan`,
-      },
-    };
-  }
   const updated = deps.sessions.updatePhase(session.id, { phase, round });
   deps.onMutate("phase:updated", updated);
+  if (phase === "plan") {
+    return { session: updated, extra: buildPlanExtras(deps, session.id) };
+  }
   return { session: updated, extra: { phase } };
 }
 
@@ -277,6 +426,20 @@ export function handlePairUpdateCollection(
     throw new Error(`Session "${input.collectionId}" not found.`);
   }
   const meta = parsePairMetadata(input.metadata);
+  const targetRound = input.round ?? existing.round;
+  const effectivePhase = meta.phase ?? existing.phase;
+  if (effectivePhase === "plan") {
+    const candidatePages = buildUpdatePlanCandidatePages(
+      existing,
+      input,
+      targetRound,
+    );
+    assertCandidatePagesValidForPlan({
+      pages: candidatePages,
+      roundNum: targetRound,
+      currentPhase: existing.phase,
+    });
+  }
 
   let session = applySessionMetaPatch(deps, existing, input);
   if (meta.agreed) {
@@ -310,11 +473,31 @@ export function handlePairUpsertCollectionPage(
   deps: PairCollectionHookDeps,
   input: PluginUpsertCollectionPageInput,
 ): PluginCollectionPageResult {
+  const existing = deps.sessions.getSession(input.collectionId);
+  if (existing) {
+    const targetRoundNum = input.round ?? existing.round;
+    const targetRound = existing.rounds.find(
+      (r) => r.number === targetRoundNum,
+    );
+    const roundPhase = targetRound?.phase ?? existing.phase;
+    if (roundPhase === "plan") {
+      const openDecisionCount = countOpenDecisions(input.content);
+      if (openDecisionCount > 0) {
+        throw new PlanSnapshotError({
+          message: `Cannot publish page "${input.pageId}" into "plan" phase: ${openDecisionCount} open decision control(s) remain.`,
+          statusCode: 409,
+          openDecisionCount,
+          phase: existing.phase,
+        });
+      }
+    }
+  }
   const updated = deps.sessions.upsertPage(input.collectionId, {
     id: input.pageId,
     title: input.title,
     kind: input.kind,
     content: input.content,
+    ...(input.data === undefined ? {} : { data: input.data }),
     status: input.status ?? "published",
     round: input.round,
     artifactId: input.artifactId,

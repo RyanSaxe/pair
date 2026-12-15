@@ -1,20 +1,34 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
+import { openFeedbackSelection } from "../src/actions.ts";
+import { pickNextUnreadWorkbenchItem } from "../src/components/commandSheetHelpers.ts";
 import {
   anchorMatchesRoute,
+  buildRowSubline,
   countUnifiedInboxItems,
   createDelayedSendQueue,
   isNeedsAnswerItem,
   resolveAnchorRoute,
+  resolveNotificationTypeLabel,
   summarizeUnifiedThreads,
 } from "../src/index.ts";
-import type { WorkbenchThreadItem } from "../src/hooks/workbenchTypes.ts";
+import {
+  applyOptimisticRemotePatch,
+  cleanPagePreviewSnippet,
+  parseEnrichedThread,
+  resolveHubHitRevision,
+  type WorkbenchNotificationItem,
+  type WorkbenchThreadItem,
+} from "../src/hooks/workbenchTypes.ts";
 import type {
+  DelayedSendEntry,
   DelayedSendTimers,
   TimerHandle,
 } from "../src/state/delayedSend.ts";
 import { selectStatusPill } from "../src/state/status.ts";
+import { shouldSendThreadReadAck } from "../src/state/syncHelpers.ts";
+import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 
 function makeFakeTimers(): DelayedSendTimers {
   const scheduled = new Map<TimerHandle, () => void>();
@@ -321,4 +335,344 @@ void test("selectStatusPill never shows false #N replied on new reviewer threads
   });
   assert.ok(pillWithReply);
   assert.equal(pillWithReply.secondaryLabel, "#3 replied ↗");
+});
+
+void test("read-state acknowledgements are sent only for unread threads and deduplicated per message", () => {
+  const acked = new Map<string, string>();
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: false,
+      ackedByThread: acked,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    true,
+  );
+  acked.set("th-1", "m-2");
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-2",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldSendThreadReadAck({
+      threadId: "th-1",
+      messageId: "m-3",
+      isUnread: true,
+      ackedByThread: acked,
+    }),
+    true,
+  );
+
+  const sent: OverlayAction[] = [];
+  const transport: OverlayTransport = {
+    send: async (action) => {
+      sent.push(action);
+      return {};
+    },
+    subscribe: () => () => undefined,
+    fetchFeedback: async () => ({
+      artifactId: "art-1",
+      lastEventId: 1,
+      notes: [],
+      threads: [],
+      submissions: [],
+      inputs: {},
+    }),
+    retryWake: async () => ({
+      state: "delivered",
+      updatedAt: "2026-12-12T10:00:00Z",
+    }),
+  };
+
+  const ts = "2026-12-12T10:00:00Z";
+  const readThread = {
+    id: "th-read",
+    anchor: { kind: "page" as const },
+    messages: [
+      {
+        id: "m1",
+        author: "agent" as const,
+        markdown: "Done",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+    includeInReview: true,
+    resolved: false,
+    unread: false,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const unreadThread = { ...readThread, id: "th-unread", unread: true };
+
+  openFeedbackSelection("thread", "th-read", {
+    notes: [],
+    threads: [readThread],
+    transport,
+  });
+  assert.equal(sent.length, 0);
+
+  openFeedbackSelection("thread", "th-unread", {
+    notes: [],
+    threads: [unreadThread],
+    transport,
+  });
+  openFeedbackSelection("thread", "th-unread", {
+    notes: [],
+    threads: [unreadThread],
+    transport,
+  });
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0], {
+    type: "update_thread",
+    threadId: "th-unread",
+    unread: false,
+  });
+});
+
+void test("createDelayedSendQueue replaces pending option picks on the same thread without flushing discarded choices", async () => {
+  const committed: DelayedSendEntry[] = [];
+  const queue = createDelayedSendQueue({
+    timers: makeFakeTimers(),
+    onChange: () => undefined,
+    onCommit: async (entry) => {
+      committed.push(entry);
+      return true;
+    },
+  });
+
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-ask",
+    text: "Ship now",
+    selectedOptionId: "yes",
+    previousDraft: "",
+    toastLabel: "Answered “Ship now”",
+  });
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-ask",
+    text: "Delay launch",
+    selectedOptionId: "no",
+    previousDraft: "",
+    toastLabel: "Answered “Delay launch”",
+  });
+  await Promise.resolve();
+  assert.equal(committed.length, 0);
+  assert.equal(queue.getEntries().length, 1);
+  assert.equal(queue.getActiveToast()?.selectedOptionId, "no");
+
+  const undone = queue.undo();
+  assert.equal(undone?.selectedOptionId, "no");
+  assert.equal(queue.getEntries().length, 0);
+  assert.equal(committed.length, 0);
+
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-ask",
+    text: "Ship now",
+    selectedOptionId: "yes",
+    previousDraft: "",
+    toastLabel: "Answered “Ship now”",
+  });
+  queue.schedule({
+    targetId: "ask-1",
+    threadId: "th-ask",
+    text: "Delay launch",
+    selectedOptionId: "no",
+    previousDraft: "",
+    toastLabel: "Answered “Delay launch”",
+  });
+  await queue.flushAll();
+  assert.equal(committed.length, 1);
+  assert.equal(committed[0]?.selectedOptionId, "no");
+  queue.dispose();
+});
+
+void test("parseEnrichedThread, optimistic agree, revision parsing, notification labels, snippet cleanup, and unread cycling work cleanly", () => {
+  const ts = "2026-12-12T10:00:00Z";
+  const parsed = parseEnrichedThread({
+    id: "th-1",
+    targetId: "ask-1",
+    targetTitle: "Ask",
+    namespace: "ask",
+    href: "/?inbox=1&thread=th-1",
+    state: "resolved",
+    anchor: { type: "external" },
+    options: [],
+    messages: [
+      {
+        id: "m-ack",
+        author: "agent",
+        text: "",
+        ack: true,
+        createdAt: ts,
+      },
+      {
+        id: "m-html",
+        author: "agent",
+        text: "",
+        html: "<strong>Retry approved</strong>",
+        agreed: true,
+        createdAt: "2026-12-12T10:01:00Z",
+      },
+    ],
+    createdAt: ts,
+    updatedAt: "2026-12-12T10:01:00Z",
+  });
+  assert.ok(parsed);
+  assert.equal(parsed.agreedMessageId, "m-html");
+  assert.equal(parsed.messages[0]?.ack, true);
+  assert.equal(parsed.messages[1]?.html, "<strong>Retry approved</strong>");
+
+  const unagreed = applyOptimisticRemotePatch(parsed, {
+    agreedMessageId: null,
+  });
+  assert.equal(unagreed.agreedMessageId, undefined);
+  assert.equal(unagreed.state, "waiting");
+  const reagreed = applyOptimisticRemotePatch(unagreed, {
+    agreedMessageId: "m-html",
+  });
+  assert.equal(reagreed.agreedMessageId, "m-html");
+  assert.equal(reagreed.state, "resolved");
+
+  assert.equal(
+    resolveHubHitRevision(
+      { targetId: "art-1", subtitle: "Custom summary", href: "/a/art-1" },
+      new Map([["art-1", 3]]),
+    ),
+    3,
+  );
+  assert.equal(
+    resolveHubHitRevision(
+      { targetId: "art-2", subtitle: "html rev 2", href: "/a/art-2" },
+      new Map(),
+    ),
+    2,
+  );
+  assert.equal(
+    resolveHubHitRevision(
+      { targetId: "sess-1", subtitle: "round 4", href: "/s/sess-1" },
+      new Map(),
+    ),
+    4,
+  );
+
+  assert.equal(
+    resolveNotificationTypeLabel({ category: "proposal", title: "Ship" }),
+    "Proposal",
+  );
+  assert.equal(
+    resolveNotificationTypeLabel({ category: "round", title: "Round 2" }),
+    "Round",
+  );
+  assert.equal(
+    resolveNotificationTypeLabel({ category: "status", title: "Deployed" }),
+    "Update",
+  );
+  assert.equal(
+    resolveNotificationTypeLabel({ category: "progress", title: "Building" }),
+    "Update",
+  );
+
+  assert.equal(
+    cleanPagePreviewSnippet(
+      "Retry Backoff Demo Check retry cap before rollout ...",
+      "Retry Backoff Demo",
+    ),
+    "Check retry cap before rollout…",
+  );
+
+  const makeAsk = (id: string, unread: boolean): WorkbenchThreadItem => ({
+    kind: "thread",
+    typeLabel: "Ask",
+    key: `thread:ask:${id}`,
+    threadId: id,
+    targetId: "ask",
+    isLocal: false,
+    isExternal: true,
+    isAsk: true,
+    isOnCurrentRoute: false,
+    anchorRoute: null,
+    title: `Ask ${id}`,
+    namespace: "payments",
+    targetTitle: "Payments",
+    sourceLabel: null,
+    sourceHref: null,
+    anchorQuote: null,
+    canLocateOnPage: false,
+    options: [],
+    messages: [
+      {
+        id: "m1",
+        author: "agent",
+        text: "Check `Math.random() * base` before deploying",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+    unread,
+    resolved: false,
+    isPinned: false,
+    pinDocId: `thread:ask:${id}`,
+    updatedAt: ts,
+  });
+  const u1 = makeAsk("t1", true);
+  assert.equal(
+    buildRowSubline(u1, null),
+    "Ask · payments · Check Math.random() * base before deploying",
+  );
+  const s1: WorkbenchNotificationItem = {
+    kind: "notification",
+    typeLabel: "Update",
+    key: "notif:s1",
+    notification: {
+      id: "s1",
+      providerId: "artifact",
+      namespace: "infra",
+      targetId: "infra",
+      title: "Deployed",
+      summary: "Done",
+      category: "status",
+      href: "/a/infra",
+      fallbackHref: "/a/infra",
+      unread: false,
+      createdAt: ts,
+    },
+    title: "Deployed",
+    namespace: "infra",
+    unread: false,
+    updatedAt: ts,
+  };
+  const u2 = makeAsk("t2", true);
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, 1)?.key,
+    u2.key,
+  );
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, -1)?.key,
+    u2.key,
+  );
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, 1)?.key,
+    u2.key,
+  );
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, -1)?.key,
+    u1.key,
+  );
 });

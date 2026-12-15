@@ -19,11 +19,19 @@ through the Settings dialog in the overlay.
   `rose-pine`.
 - **Modes:** `system`, `light`, `dark`.
 
-## Phone and tablet access (`PAIR_HOST`)
+## Phone and tablet access (`PAIR_HUB_HOST` and `PAIR_HOST`)
 
-By default, the hub binds only to `127.0.0.1:4747`. Set `PAIR_HOST` to a private
-LAN or Tailscale address in your MCP server environment so tool responses
-include a matching `phoneUrl` alongside the loopback URL:
+By default, the hub binds only to `127.0.0.1:4747`. Set both `PAIR_HUB_HOST` and
+`PAIR_HOST` in your MCP server environment to open pages from a phone or tablet
+on your LAN or Tailscale network:
+
+- `PAIR_HUB_HOST` sets the address the HTTP server binds to (such as your
+  Tailscale IP `100.64.0.12`, or `0.0.0.0` to listen on all interfaces).
+- `PAIR_HOST` formats the `phoneUrl` returned by MCP tool responses alongside
+  the loopback URL.
+
+Setting `PAIR_HOST` alone adds `phoneUrl` to tool responses, but the hub still
+binds only to `127.0.0.1` and refuses connections from other devices.
 
 ```json
 {
@@ -32,6 +40,7 @@ include a matching `phoneUrl` alongside the loopback URL:
       "command": "npx",
       "args": ["-y", "@ryansaxe/pair-mcp@latest"],
       "env": {
+        "PAIR_HUB_HOST": "100.64.0.12",
         "PAIR_HOST": "100.64.0.12"
       }
     }
@@ -89,7 +98,8 @@ multiplexer or orchestrator, configure `wake.provider` as an argv array in
 `register`, `message`, `spawn`, and `wake`, and reads a JSON response on stdout.
 Returning exit code `64` or `{"unsupported": true}` falls back to the built-in
 adapter for that verb. Setting `PAIR_WAKE=off` suppresses all wake delivery
-before any provider runs and logs wake payloads to `hub.log`.
+before any provider runs and logs wake payloads to
+`$PAIR_STATE_DIR/hub/hub.log`.
 
 ## Multi-agent terminal messaging
 

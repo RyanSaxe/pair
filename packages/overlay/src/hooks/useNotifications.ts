@@ -6,10 +6,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
-import {
-  parseNotificationListPayload,
-  partitionNotifications,
-} from "../state/notifications.ts";
+import { parseNotificationListPayload } from "../state/notifications.ts";
 import {
   parseEnrichedThreadsPayload,
   type RemoteEnrichedThread,
@@ -18,9 +15,6 @@ import {
 export interface NotificationsController {
   readonly notifications: readonly NotificationItem[];
   readonly remoteThreads: readonly RemoteEnrichedThread[];
-  readonly here: readonly NotificationItem[];
-  readonly elsewhere: readonly NotificationItem[];
-  readonly loaded: boolean;
   readonly markRead: (id: string) => void;
   readonly upsertRemoteThread: (thread: RemoteEnrichedThread) => void;
   readonly refresh: () => void;
@@ -66,7 +60,6 @@ export function useNotifications(options: {
   const [remoteThreads, setRemoteThreads] = useState<RemoteEnrichedThread[]>(
     [],
   );
-  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback((): void => {
     void Promise.all([
@@ -75,7 +68,6 @@ export function useNotifications(options: {
     ]).then(([items, threads]) => {
       if (items) setNotifications(items);
       if (threads) setRemoteThreads(threads);
-      setLoaded(true);
     });
   }, [hubBase, artifactId]);
 
@@ -89,7 +81,6 @@ export function useNotifications(options: {
       if (!active) return;
       if (items) setNotifications(items);
       if (threads) setRemoteThreads(threads);
-      setLoaded(true);
     });
     return (): void => {
       active = false;
@@ -125,13 +116,9 @@ export function useNotifications(options: {
     [],
   );
 
-  const partitioned = partitionNotifications(notifications, artifactId);
   return {
     notifications,
     remoteThreads,
-    here: partitioned.here,
-    elsewhere: partitioned.elsewhere,
-    loaded,
     markRead,
     upsertRemoteThread,
     refresh,

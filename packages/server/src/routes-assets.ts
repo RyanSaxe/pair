@@ -80,6 +80,7 @@ function sendHtmlWithCors(res: ServerResponse, html: string): void {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
     "Cache-Control": "no-store",
+    "Content-Security-Policy": "sandbox allow-scripts allow-popups",
   });
   res.end(buf);
 }
@@ -310,6 +311,14 @@ async function handleReplyGet(ctx: ServerRouteContext): Promise<boolean> {
 export async function handleAssetAndComputeRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
+  if (
+    (ctx.method === "GET" || ctx.method === "HEAD") &&
+    ctx.pathname === "/favicon.ico"
+  ) {
+    ctx.res.writeHead(204, { "Cache-Control": "public, max-age=86400" });
+    ctx.res.end();
+    return true;
+  }
   if (ctx.method === "OPTIONS" && isCorsStaticOrComputePath(ctx.pathname)) {
     ctx.res.writeHead(204, CORS_HEADERS);
     ctx.res.end();

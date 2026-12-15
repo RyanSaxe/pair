@@ -466,12 +466,17 @@ export interface ProgressProps {
   tone?: ProgressTone;
   className?: string;
   style?: CSSProperties;
+  "aria-label"?: string;
+  "aria-labelledby"?: string;
+  "aria-valuetext"?: string;
 }
 
 export function Progress(props: ProgressProps): ReactElement {
   const safeMax = props.max && props.max > 0 ? props.max : 100;
   const clamped = Math.min(safeMax, Math.max(0, props.value));
   const pct = Math.round((clamped / safeMax) * 100);
+  const ariaLabel =
+    props["aria-label"] ?? (props["aria-labelledby"] ? undefined : props.label);
 
   return (
     <div
@@ -491,7 +496,9 @@ export function Progress(props: ProgressProps): ReactElement {
         className="pk-progress-bar"
         value={clamped}
         max={safeMax}
-        aria-label={props.label}
+        aria-label={ariaLabel}
+        aria-labelledby={props["aria-labelledby"]}
+        aria-valuetext={props["aria-valuetext"]}
       />
     </div>
   );
