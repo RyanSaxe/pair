@@ -146,35 +146,86 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   .pair-rail {
     position: fixed;
     inset: 0 auto 0 0;
-    width: 268px;
-    max-width: 86vw;
+    width: 276px;
+    max-width: 84vw;
     z-index: 50;
     margin-left: 0;
-    box-shadow: var(--shadow-pop);
-    transition: translate 0.24s var(--ease);
+    border-right: 0;
+    border-radius: 0 16px 16px 0;
+    background: var(--raise);
+    box-shadow: none;
+    will-change: transform;
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 220ms ease,
+      visibility 0s 280ms;
   }
   :root:not([data-sidebar="open"]) .pair-rail {
     margin-left: 0;
-    translate: -105% 0;
+    transform: translateX(-100%);
     visibility: hidden;
+    pointer-events: none;
+    box-shadow: none;
     transition:
-      translate 0.24s var(--ease),
-      visibility 0s 0.24s;
+      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 200ms ease,
+      visibility 0s 280ms;
   }
   :root[data-sidebar="open"] .pair-rail {
     margin-left: 0;
-    translate: 0 0;
+    transform: translateX(0);
     visibility: visible;
+    pointer-events: auto;
+    box-shadow:
+      0 0 0 1px var(--line),
+      6px 0 24px -4px rgba(15, 17, 26, 0.16),
+      18px 0 48px -8px rgba(15, 17, 26, 0.24);
+    transition:
+      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 240ms ease,
+      visibility 0s 0s;
   }
-  :root[data-sidebar="open"] .pair-scrim {
+  :root[data-theme="dark"][data-sidebar="open"] .pair-rail {
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      8px 0 28px -4px rgba(0, 0, 0, 0.48),
+      22px 0 56px -6px rgba(0, 0, 0, 0.62);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"])[data-sidebar="open"] .pair-rail {
+      box-shadow:
+        0 0 0 1px var(--line-2),
+        8px 0 28px -4px rgba(0, 0, 0, 0.48),
+        22px 0 56px -6px rgba(0, 0, 0, 0.62);
+    }
+  }
+  .pair-scrim {
     display: block;
     position: fixed;
     inset: 0;
     z-index: 45;
-    background: color-mix(in srgb, var(--fg) 28%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    background: rgba(15, 17, 26, 0.28);
+    -webkit-backdrop-filter: blur(2.5px);
+    backdrop-filter: blur(2.5px);
+    will-change: opacity;
+    transition: opacity 240ms ease;
   }
-  :root[data-theme="dark"][data-sidebar="open"] .pair-scrim {
-    background: rgba(10, 10, 16, 0.55);
+  :root[data-theme="dark"] .pair-scrim {
+    background: rgba(15, 17, 26, 0.42);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .pair-scrim {
+      background: rgba(15, 17, 26, 0.42);
+    }
+  }
+  :root[data-sidebar="open"] .pair-scrim {
+    opacity: 1;
+    pointer-events: auto;
   }
   .pair-nav {
     padding-bottom: max(16px, env(safe-area-inset-bottom));
@@ -216,14 +267,6 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     top: 28px;
     bottom: -15px;
   }
-  .pair-nav-vers li .pair-nav-cmp {
-    display: inline-flex;
-    min-height: 44px;
-    height: auto;
-    margin: 0 0 2px 18px;
-    padding: 0 12px;
-    font-size: 13.5px;
-  }
   .pair-doc {
     padding: 14px 18px calc(112px + env(safe-area-inset-bottom, 0px));
   }
@@ -260,6 +303,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
 
 @media (prefers-reduced-motion: reduce) {
   .pair-rail,
+  .pair-scrim,
   .pair-pop,
   .pair-grip::after,
   .pair-nav-ver .pair-ic svg {

@@ -8,6 +8,7 @@ import type { CSSProperties, ReactElement, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   dockEdgeMargin,
+  dockSide,
   type DockCoord,
   type DockPlace,
   type SafeInsets,
@@ -137,8 +138,10 @@ export function DockOverflowMenu(props: {
     };
     sync();
     window.addEventListener("resize", sync, { passive: true });
+    window.visualViewport?.addEventListener("resize", sync, { passive: true });
     return (): void => {
       window.removeEventListener("resize", sync);
+      window.visualViewport?.removeEventListener("resize", sync);
     };
   }, [props.items.length, triggerRef]);
 
@@ -171,6 +174,7 @@ export function DockOverflowMenu(props: {
     <div
       ref={menuRef}
       className="dock-overflow-menu ink"
+      data-side={dockSide(props.place)}
       role="menu"
       aria-label="More dock actions"
       style={overflowMenuStyle({

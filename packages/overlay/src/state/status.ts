@@ -34,14 +34,8 @@ export type StatusPillAction =
   | { kind: "undo_delete"; noteId: string }
   | { kind: "cancel_pick" }
   | { kind: "cancel_capture" }
-  | { kind: "compare_done" }
   | { kind: "navigate_href"; href: string }
   | { kind: "host_action"; onAction: () => void };
-
-export interface StatusPillCompareNav {
-  readonly onPrev: () => void;
-  readonly onNext: () => void;
-}
 
 export const UNDO_DELETE_DURATION_MS = 3500;
 export const SENT_TOAST_DURATION_MS = 3000;
@@ -67,7 +61,6 @@ export interface StatusPillModel {
   action?: StatusPillAction;
   secondaryLabel?: string;
   secondaryAction?: StatusPillAction;
-  compareNav?: StatusPillCompareNav;
   dismissKey?: string;
   persistent?: boolean;
   bypassSuppress?: boolean;

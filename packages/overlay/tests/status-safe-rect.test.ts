@@ -27,6 +27,7 @@ import {
   msUntilNextMinuteBoundary,
   nextRunsMinuteBoundaryMs,
   partitionByPriority,
+  resolveEffectiveDockPlace,
   SELECTION_BAR_HEIGHT_PX,
 } from "../src/index.ts";
 import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
@@ -623,7 +624,7 @@ void test("evaluateEdgeCandidate detects fixed, sticky, and viewport-locked grid
   );
 });
 
-void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot for high-priority host actions, and moves lower-frequency tools to More", () => {
+void test("viewport-aware dock fits all icons on desktop/tablet rails and bars and overflows only lowest-priority items on narrow phones", () => {
   const coreIcons = [
     {
       id: "comment",
@@ -647,46 +648,146 @@ void test("Option B slimmed dock keeps 3 core tools visible, grants 1 extra slot
       priority: DOCK_ICON_PRIORITIES.settings,
     },
   ];
-  assert.equal(computeDockVisibleLimit(coreIcons), CORE_DOCK_VISIBLE_ICONS);
-  const standalone = partitionByPriority(coreIcons);
+  const sixHostedIcons = [
+    { id: "sidebar", slot: "start" as const, priority: 90 },
+    ...coreIcons,
+  ];
+  const fullHostedIcons = [
+    { id: "sidebar", slot: "start" as const, priority: 90 },
+    {
+      id: "outline",
+      slot: "start" as const,
+      priority: DOCK_ICON_PRIORITIES.outline,
+    },
+    ...coreIcons,
+  ];
+  const eightHostedIcons = [
+    ...fullHostedIcons,
+    { id: "extra", slot: "end" as const, priority: 30 },
+  ];
+
+  // Landscape 844x390 desktop vertical rail: 6 and 7 icons fit with ZERO overflow
+  const landscapeRailLimit = computeDockVisibleLimit(sixHostedIcons, {
+    place: "mr",
+    viewport: { w: 844, h: 390 },
+    compact: false,
+  });
+  assert.equal(landscapeRailLimit, 7);
+  assert.equal(
+    partitionByPriority(sixHostedIcons, landscapeRailLimit).overflow.length,
+    0,
+  );
+  assert.equal(
+    partitionByPriority(fullHostedIcons, landscapeRailLimit).overflow.length,
+    0,
+  );
+
+  // Desktop vertical rail (vh = 500 and vh = 800): >= 8 slots -> ALL icons fit, zero overflow
+  const laptopRailLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "mr",
+    viewport: { w: 1280, h: 500 },
+    compact: false,
+  });
+  assert.ok(laptopRailLimit >= 8);
+  assert.equal(
+    partitionByPriority(fullHostedIcons, laptopRailLimit).overflow.length,
+    0,
+  );
+
+  // Default desktop limit fits all standard icons with zero needless overflow
+  assert.ok(MAX_DOCK_VISIBLE_ICONS >= 8);
+  assert.equal(partitionByPriority(fullHostedIcons).overflow.length, 0);
+
+  // Desktop and tablet horizontal bars (vw >= 520): ALL icons fit directly, zero overflow
+  const desktopBarLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "bc",
+    viewport: { w: 1280, h: 800 },
+    compact: false,
+  });
+  assert.equal(
+    partitionByPriority(fullHostedIcons, desktopBarLimit).overflow.length,
+    0,
+  );
+
+  const tabletBarLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "bc",
+    viewport: { w: 520, h: 800 },
+    compact: true,
+  });
+  assert.ok(tabletBarLimit >= fullHostedIcons.length);
+  assert.equal(
+    partitionByPriority(fullHostedIcons, tabletBarLimit).overflow.length,
+    0,
+  );
+
+  // 390px phone horizontal bar: 6 and 7 icons fit directly with ZERO `...` overflow
+  const phoneSixLimit = computeDockVisibleLimit(sixHostedIcons, {
+    place: "bc",
+    viewport: { w: 390, h: 844 },
+    compact: true,
+    edge: 8,
+  });
+  assert.equal(phoneSixLimit, 7);
+  assert.equal(
+    partitionByPriority(sixHostedIcons, phoneSixLimit).overflow.length,
+    0,
+  );
+  assert.equal(
+    partitionByPriority(fullHostedIcons, phoneSixLimit).overflow.length,
+    0,
+  );
+
+  // 390px phone with 8 icons reserves 1 slot for `...` -> 6 visible, 2 overflow
+  const phoneEightLimit = computeDockVisibleLimit(eightHostedIcons, {
+    place: "bc",
+    viewport: { w: 390, h: 844 },
+    compact: true,
+    edge: 8,
+  });
+  assert.equal(phoneEightLimit, 6);
+
+  // 320px ultra-narrow phone overflows gracefully: 4 visible icons + `...` with zero clip
+  const narrowLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "bc",
+    viewport: { w: 320, h: 568 },
+    compact: true,
+    edge: 6,
+  });
+  assert.equal(narrowLimit, 4);
+  const narrowPartition = partitionByPriority(fullHostedIcons, narrowLimit);
   assert.deepEqual(
-    standalone.visible.map((i) => i.id),
+    narrowPartition.visible.map((i) => i.id),
+    ["sidebar", "outline", "comment", "bell"],
+  );
+  assert.deepEqual(
+    narrowPartition.overflow.map((i) => i.id),
+    ["general", "settings", "capture"],
+  );
+
+  // Ultra-tiny 260px viewport still preserves CORE_DOCK_VISIBLE_ICONS floor
+  const tinyLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "bc",
+    viewport: { w: 260, h: 568 },
+    compact: true,
+    edge: 6,
+  });
+  assert.equal(tinyLimit, CORE_DOCK_VISIBLE_ICONS);
+
+  // Live window resize (<= 640px) coerces side rails onto bottom-center bar
+  assert.equal(resolveEffectiveDockPlace("mr", 844, 390), "bc");
+  assert.equal(resolveEffectiveDockPlace("ml", 844, 640), "bc");
+  assert.equal(resolveEffectiveDockPlace("mr", 800, 1280), "mr");
+  assert.equal(resolveEffectiveDockPlace("tc", 844, 390), "tc");
+
+  // Explicit maxVisible keeps backwards-compatible priority partitioning
+  const explicit = partitionByPriority(coreIcons, 3);
+  assert.deepEqual(
+    explicit.visible.map((i) => i.id),
     ["comment", "general", "bell"],
   );
   assert.deepEqual(
-    standalone.overflow.map((i) => i.id),
+    explicit.overflow.map((i) => i.id),
     ["settings", "capture"],
-  );
-
-  const withHost = [
-    { id: "toggle", slot: "start" as const, priority: 90 },
-    ...coreIcons,
-  ];
-  assert.equal(computeDockVisibleLimit(withHost), MAX_DOCK_VISIBLE_ICONS);
-  const hosted = partitionByPriority(withHost);
-  assert.deepEqual(
-    hosted.visible.map((i) => i.id),
-    ["toggle", "comment", "general", "bell"],
-  );
-  assert.deepEqual(
-    hosted.overflow.map((i) => i.id),
-    ["settings", "capture"],
-  );
-
-  const twoHighHost = [
-    { id: "extra", slot: "start" as const, priority: 95 },
-    ...withHost,
-  ];
-  assert.equal(computeDockVisibleLimit(twoHighHost), MAX_DOCK_VISIBLE_ICONS);
-
-  const lowHost = [
-    { id: "low", slot: "start" as const, priority: 50 },
-    ...coreIcons,
-  ];
-  assert.equal(computeDockVisibleLimit(lowHost), CORE_DOCK_VISIBLE_ICONS);
-  assert.deepEqual(
-    partitionByPriority(lowHost).overflow.map((i) => i.id),
-    ["low", "settings", "capture"],
   );
 });
 

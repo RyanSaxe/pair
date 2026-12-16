@@ -1,5 +1,5 @@
 /* Concept A Outline popover (desktop floating beside dock, phone bottom sheet
- * with dim scrim), inline Compare gutters & "In vN" card, and compare pill nav. */
+ * with dim scrim). */
 
 .outline-scrim {
   display: none;
@@ -37,12 +37,23 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 7px 10px 8px;
+  padding: 5px 4px 6px 10px;
   flex-shrink: 0;
   font-weight: 600;
   font-size: 13.5px;
   color: var(--fg);
   text-wrap: balance;
+}
+
+.outline-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.outline-close {
+  width: 32px;
+  height: 32px;
+  flex: none;
 }
 
 .outline-pages,
@@ -226,114 +237,6 @@
   opacity: 0.85;
 }
 
-.outline-cmp-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 26px;
-  padding: 0 9px;
-  margin-right: 4px;
-  border-radius: 13px;
-  font: 500 12.5px/1 var(--sans);
-  color: var(--fg-2);
-  flex: none;
-  white-space: nowrap;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.outline-cmp-btn:hover {
-  background: var(--wash-2);
-  color: var(--accent);
-}
-
-/* Inline Compare gutter bars & floating "In vN" card inside Shadow DOM */
-.cmp-gutter {
-  position: fixed;
-  width: 20px;
-  z-index: 2147482990;
-  pointer-events: auto;
-  cursor: pointer;
-}
-
-.cmp-gutter::before {
-  content: "";
-  position: absolute;
-  left: 8px;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--ok);
-  opacity: 0.65;
-  transition: opacity 140ms ease;
-}
-
-.cmp-gutter:hover::before,
-.cmp-gutter[aria-current="true"]::before {
-  opacity: 1;
-}
-
-.cmp-gutter[data-kind="removed"]::before {
-  background: var(--red);
-}
-
-.cmp-was-card {
-  position: fixed;
-  z-index: 2147483000;
-  pointer-events: auto;
-  width: min(420px, calc(100vw - 24px));
-  max-height: 220px;
-  overflow-y: auto;
-  background: var(--raise);
-  color: var(--fg);
-  box-shadow: var(--shadow-pop);
-  border-radius: 12px;
-  padding: 12px 14px;
-  font: 400 13.5px/1.5 var(--sans);
-  animation: pop-in 150ms var(--ease);
-}
-
-.cmp-was-hd {
-  margin: 0 0 4px;
-  font: 500 12px/16px var(--sans);
-  color: var(--fg-2);
-}
-
-.cmp-was-body {
-  margin: 0;
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-
-.cmp-was-body del {
-  text-decoration: none;
-  background: color-mix(in srgb, var(--red) 24%, transparent);
-  border-radius: 3px;
-  padding: 0 1px;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--red) 24%, transparent);
-}
-
-/* Compare stepper buttons inside StatusPill */
-.st-cmp-btn {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  border-radius: 11px;
-  color: var(--fg);
-  background: var(--wash-2);
-  transition:
-    background 120ms ease,
-    color 120ms ease;
-}
-
-.st-cmp-btn:hover {
-  background: color-mix(in srgb, var(--fg) 22%, transparent);
-}
-
 /* Phone bottom sheet (<= 640px) */
 @media (max-width: 640px) {
   .outline-scrim {
@@ -350,12 +253,15 @@
     left: 8px;
     right: 8px;
     top: auto;
-    bottom: 8px;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
     width: auto;
     max-width: none;
     translate: none;
     border-radius: 20px;
-    max-height: 76vh;
+    max-height: min(
+      76vh,
+      calc(100dvh - 80px - env(safe-area-inset-bottom, 0px))
+    );
     padding: 12px;
     font-size: 15px;
     animation: outline-sheet-up 240ms var(--ease);
@@ -363,7 +269,12 @@
 
   .outline-hd {
     font-size: 16px;
-    padding: 8px 10px 12px;
+    padding: 4px 2px 10px 10px;
+  }
+
+  .outline-close {
+    width: 36px;
+    height: 36px;
   }
 
   .outline-row-title,
@@ -399,27 +310,6 @@
     top: 29px;
     bottom: -16px;
   }
-
-  .outline-cmp-btn {
-    min-height: 44px;
-    padding: 0 12px;
-    border-radius: 16px;
-    font-size: 13.5px;
-  }
-
-  .cmp-gutter {
-    width: 16px;
-  }
-
-  .cmp-gutter::before {
-    left: 5px;
-  }
-
-  .st-cmp-btn {
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
-  }
 }
 
 @keyframes outline-fade {
@@ -437,8 +327,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .outline-popover,
-  .outline-scrim,
-  .cmp-was-card {
+  .outline-scrim {
     animation-duration: 0.01ms !important;
   }
 }

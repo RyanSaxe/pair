@@ -6,7 +6,7 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import type {
   OverlayOutlineConfig,
   OverlayOutlinePage,
@@ -21,7 +21,6 @@ import {
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
-import { buildCompareQueryHref, isSameOriginHref } from "../inlineCompare.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
@@ -30,7 +29,6 @@ export interface OutlinePopoverProps {
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
   readonly onClose: () => void;
-  readonly onStartCompare: (baseHref: string, baseLabel: string) => void;
 }
 
 const PHONE_BREAKPOINT_PX = 640;
@@ -124,12 +122,8 @@ function RevisionTimeline(props: {
   readonly page: OverlayOutlinePage;
   readonly outline: OverlayOutlineConfig;
   readonly onClose: () => void;
-  readonly onCompare: (
-    page: OverlayOutlinePage,
-    rev: OverlayRevisionEntry,
-  ) => void;
 }): ReactElement {
-  const { page, outline, onClose, onCompare } = props;
+  const { page, outline, onClose } = props;
   const revisions = page.revisions.toSorted((a, b) => b.revision - a.revision);
 
   return (
@@ -163,16 +157,6 @@ function RevisionTimeline(props: {
               </span>
               {meta && <span className="outline-ver-meta">{meta}</span>}
             </a>
-            {!isLatest && (
-              <button
-                type="button"
-                className="outline-cmp-btn"
-                aria-label={`Compare v${rev.revision} with latest`}
-                onClick={() => onCompare(page, rev)}
-              >
-                Compare
-              </button>
-            )}
           </li>
         );
       })}
@@ -186,12 +170,8 @@ function CollectionPageRow(props: {
   readonly expanded: boolean;
   readonly onToggleExpand: (pageId: string) => void;
   readonly onClose: () => void;
-  readonly onCompare: (
-    page: OverlayOutlinePage,
-    rev: OverlayRevisionEntry,
-  ) => void;
 }): ReactElement {
-  const { page, outline, expanded, onToggleExpand, onClose, onCompare } = props;
+  const { page, outline, expanded, onToggleExpand, onClose } = props;
   const hasHistory = page.latestRevision > 1;
   const isPast = page.currentRevision < page.latestRevision;
   const isCurrentLatest =
@@ -231,12 +211,7 @@ function CollectionPageRow(props: {
         )}
       </div>
       {hasHistory && expanded && (
-        <RevisionTimeline
-          page={page}
-          outline={outline}
-          onClose={onClose}
-          onCompare={onCompare}
-        />
+        <RevisionTimeline page={page} outline={outline} onClose={onClose} />
       )}
     </li>
   );
@@ -249,7 +224,7 @@ function initialExpandedPageId(outline: OverlayOutlineConfig): string | null {
 }
 
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
-  const { outline, dockPlace, dockFolded, onClose, onStartCompare } = props;
+  const { outline, dockPlace, dockFolded, onClose } = props;
   useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [expandedPageId, setExpandedPageId] = useState<string | null>(() =>
@@ -260,7 +235,7 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const sheetResize = useSheetResize({
     key: "outline",
     edge: "top",
-    bottomPad: 8 + safe.bottom,
+    bottomPad: 64 + safe.bottom,
     onCollapse: onClose,
   });
   useModalFocus(dialogRef, {
@@ -269,24 +244,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
     restoreSelector: '[data-act="outline"]',
     lockScroll: isPhone,
   });
-
-  const handleCompare = (
-    page: OverlayOutlinePage,
-    rev: OverlayRevisionEntry,
-  ): void => {
-    const canCompareInPlace =
-      page.current === true &&
-      outline.currentRevision === outline.latestRevision;
-    onClose();
-    if (canCompareInPlace) {
-      onStartCompare(rev.href, `v${rev.revision}`);
-      return;
-    }
-    const dest = buildCompareQueryHref(page.href, rev.revision);
-    if (isSameOriginHref(dest)) {
-      window.location.assign(dest);
-    }
-  };
 
   const baseStyle = isPhone
     ? undefined
@@ -309,13 +266,22 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         tabIndex={-1}
       >
         <SheetGrabber control={sheetResize.grabber} />
-        <div className="outline-hd">{outline.title}</div>
+        <div className="outline-hd">
+          <span className="outline-title">{outline.title}</span>
+          <button
+            type="button"
+            className="icon-btn outline-close"
+            aria-label="Close outline"
+            onClick={onClose}
+          >
+            <X size={15} />
+          </button>
+        </div>
         {outline.kind === "artifact" && soloPage ? (
           <RevisionTimeline
             page={soloPage}
             outline={outline}
             onClose={onClose}
-            onCompare={handleCompare}
           />
         ) : (
           <ul className="outline-pages">
@@ -329,7 +295,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
                   setExpandedPageId((prev) => (prev === id ? null : id))
                 }
                 onClose={onClose}
-                onCompare={handleCompare}
               />
             ))}
           </ul>

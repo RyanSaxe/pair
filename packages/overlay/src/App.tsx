@@ -20,7 +20,6 @@ import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
-import { CompareLayer } from "./components/CompareLayer.tsx";
 import { Dock } from "./components/Dock.tsx";
 import {
   OverlayInteractionBoxes,
@@ -50,7 +49,6 @@ import {
 import { useNotifications } from "./hooks/useNotifications.ts";
 import { useOverlaySync } from "./hooks/useOverlayState.ts";
 import { useHashTarget } from "./hooks/useHashTarget.ts";
-import { useInlineCompare } from "./hooks/useInlineCompare.ts";
 import { usePendingOpen } from "./hooks/usePendingOpen.ts";
 import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
@@ -136,6 +134,33 @@ function nowTimestampMs(): number {
   return performance.now();
 }
 
+function readSidebarOpenFromDom(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-pair-sidebar-open")
+  );
+}
+
+function useSidebarOpenAttr(): "true" | undefined {
+  const [open, setOpen] = useState(readSidebarOpenFromDom);
+  useEffect(() => {
+    const onToggle = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      const next: unknown =
+        typeof detail === "object" && detail !== null
+          ? Reflect.get(detail, "open")
+          : undefined;
+      setOpen(typeof next === "boolean" ? next : readSidebarOpenFromDom());
+    };
+    window.addEventListener("pair-overlay:sidebar-toggled", onToggle);
+    return (): void => {
+      window.removeEventListener("pair-overlay:sidebar-toggled", onToggle);
+    };
+  }, []);
+  return open ? "true" : undefined;
+}
+
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [surface, dispatch] = useReducer(
     overlayReducer,
@@ -200,6 +225,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   }, []);
   const defaultNewMode = readOnlyNotes ? "ask" : "note";
   const safeRect = useSafeRect();
+  const sidebarOpenAttr = useSidebarOpenAttr();
 
   const onAnnotate = useCallback(
     (selector: string, label: string): void => {
@@ -239,11 +265,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hubBase,
     artifactId: props.config.artifactId,
     transport: props.transport,
-  });
-  const compare = useInlineCompare({
-    hostElement: props.hostElement,
-    outline: props.config.outline,
-    ignoreSelectors: props.config.ignoreSelectors,
   });
   const showOutlineTrigger = shouldShowOutlineTrigger(props.config);
 
@@ -449,7 +470,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     pickMode,
     captureMode,
     suppressStatusPill,
-    compare,
     outline: props.config.outline,
   });
 
@@ -523,12 +543,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setPopoverError(null);
     setSheetError(null);
     if (popoverSubmittingRef.current) return false;
-    if (handleEscapeAction(surface, env, sync)) return true;
-    if (compare.active) {
-      compare.exitCompare();
-      return true;
-    }
-    return false;
+    return handleEscapeAction(surface, env, sync);
   };
 
   const escapeRef = useRef(handleOverlayEscape);
@@ -572,8 +587,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       openGeneralComposer();
     },
-    compareActive: compare.active,
-    onCompareStep: compare.stepChange,
     onCycleThread: (delta) => {
       if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
       const next = pickNextPriorityThread({
@@ -738,7 +751,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const useDockSelection = Boolean(visibleSel && isMobileOrCoarseViewport());
 
   return (
-    <div className="ov-root" data-theme={sync.theme}>
+    <div
+      className="ov-root"
+      data-theme={sync.theme}
+      data-sidebar-open={sidebarOpenAttr}
+    >
       <output className="sr-only" aria-live="polite" aria-atomic="true">
         {pres.liveStatusText}
       </output>
@@ -748,14 +765,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         hoverRect={comment.hoverRect}
         dragRect={comment.dragRect}
         shieldHandlers={comment.shieldHandlers}
-      />
-      <CompareLayer
-        active={compare.active}
-        loading={compare.loading}
-        baseLabel={compare.baseLabel}
-        changes={compare.changes}
-        activeIndex={compare.activeIndex}
-        onSelectChange={compare.selectChange}
       />
       <PinsLayer
         notes={sync.feedback.notes}
@@ -843,9 +852,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                   : sync.feedback.threads.find((t) => t.id === id)?.anchor;
               pulseAnchorElement(anchor);
             },
-            onStartCompare: (baseHref, baseLabel) => {
-              compare.startCompare({ baseHref, baseLabel });
-            },
           })}
         </Suspense>
       </ChunkErrorBoundary>
@@ -908,7 +914,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               openSeqRef,
               onCancelPick: () => setPickMode(false),
               onCancelCapture: () => setCaptureMode(false),
-              onCompareDone: compare.exitCompare,
             })
           }
           onDismissWake={sync.dismissWake}

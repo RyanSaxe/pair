@@ -106,7 +106,6 @@ export interface SurfaceRenderContext {
   onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
   onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
-  onStartCompare: (baseHref: string, baseLabel: string) => void;
 }
 
 function openLightboxSurface(
@@ -579,7 +578,6 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
-      onStartCompare={ctx.onStartCompare}
     />
   );
 }

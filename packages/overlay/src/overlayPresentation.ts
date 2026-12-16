@@ -2,9 +2,7 @@ import type {
   OverlayConfig,
   OverlayOutlineConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import type { InlineCompareController } from "./hooks/useInlineCompare.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
-import { buildCompareQueryHref } from "./inlineCompare.ts";
 import type {
   OverlaySurface,
   PopoverSurface,
@@ -46,8 +44,7 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
 ]);
 
 function shouldHideDockPill(surface: OverlaySurface): boolean {
-  if (surface.kind === "send") return true;
-  if (surface.kind === "outline" && window.innerWidth <= 640) return true;
+  if (surface.kind === "send" || surface.kind === "outline") return true;
   return (
     surface.kind === "popover" && !surface.minimized && isCompactViewport()
   );
@@ -96,47 +93,6 @@ export function shouldShowOutlineTrigger(config: OverlayConfig): boolean {
   return outline.pages.length > 1 || outline.latestRevision > 1;
 }
 
-function buildCompareStatusPill(
-  compare: InlineCompareController,
-): OverlaySyncState["statusPill"] {
-  if (!compare.active) return null;
-  if (compare.loading) {
-    return {
-      tone: "ok",
-      text: `Comparing with ${compare.baseLabel}…`,
-      busy: true,
-      actionLabel: "Done",
-      actionTone: "ok",
-      action: { kind: "compare_done" },
-      bypassSuppress: true,
-    };
-  }
-  const count = compare.changes.length;
-  if (count === 0) {
-    return {
-      tone: "ok",
-      text: `Same as ${compare.baseLabel}`,
-      actionLabel: "Done",
-      actionTone: "ok",
-      action: { kind: "compare_done" },
-      bypassSuppress: true,
-    };
-  }
-  const noun = count === 1 ? "change" : "changes";
-  return {
-    tone: "ok",
-    text: `${count} ${noun} since ${compare.baseLabel}`,
-    compareNav: {
-      onPrev: () => compare.stepChange(-1),
-      onNext: () => compare.stepChange(1),
-    },
-    actionLabel: "Done",
-    actionTone: "ok",
-    action: { kind: "compare_done" },
-    bypassSuppress: true,
-  };
-}
-
 function buildPastRevisionStatusPill(
   outline: OverlayOutlineConfig | undefined,
 ): OverlaySyncState["statusPill"] {
@@ -146,15 +102,10 @@ function buildPastRevisionStatusPill(
   const cur = outline.currentRevision;
   return {
     tone: "warn",
-    text: `v${cur} of ${outline.latestRevision} · Read only`,
-    actionLabel: "Compare",
+    text: `Viewing v${cur} of ${outline.latestRevision} · Read only`,
+    actionLabel: "Latest",
     actionTone: "accent",
     action: {
-      kind: "navigate_href",
-      href: buildCompareQueryHref(outline.latestHref, cur),
-    },
-    secondaryLabel: "Latest",
-    secondaryAction: {
       kind: "navigate_href",
       href: outline.latestHref,
     },
@@ -170,13 +121,10 @@ function resolveDockStatusPill(input: {
   pill: OverlaySyncState["statusPill"];
   pickMode: boolean;
   captureMode: boolean;
-  compare: InlineCompareController;
   outline?: OverlayOutlineConfig;
 }): OverlaySyncState["statusPill"] {
   if (input.captureMode) return CAPTURE_STATUS_PILL;
   if (input.pickMode) return PICK_STATUS_PILL;
-  const comparePill = buildCompareStatusPill(input.compare);
-  if (comparePill) return comparePill;
   const pastPill = buildPastRevisionStatusPill(input.outline);
   if (pastPill && (!input.pill || isPassiveOfflinePill(input.pill))) {
     return pastPill;
@@ -191,7 +139,6 @@ export function deriveOverlayPresentation(input: {
   pickMode: boolean;
   captureMode: boolean;
   suppressStatusPill: boolean;
-  compare: InlineCompareController;
   outline?: OverlayOutlineConfig;
 }): {
   dockStatusPill: OverlaySyncState["statusPill"];
@@ -213,7 +160,6 @@ export function deriveOverlayPresentation(input: {
     pickMode,
     captureMode,
     suppressStatusPill,
-    compare,
     outline,
   } = input;
   const pill = sync.statusPill;
@@ -221,7 +167,6 @@ export function deriveOverlayPresentation(input: {
     pill,
     pickMode,
     captureMode,
-    compare,
     outline,
   });
   const hideDockPill =

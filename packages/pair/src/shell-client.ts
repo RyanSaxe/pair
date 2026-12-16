@@ -848,32 +848,6 @@ export function buildShellClientScript(
     }
   }
 
-  function handleNavCompareClick(cmpBtn) {
-    const targetHref = cmpBtn.getAttribute("data-compare-target") || "";
-    const baseHref = cmpBtn.getAttribute("data-compare-href") || "";
-    const baseLabel = cmpBtn.getAttribute("data-compare-label") || "";
-    if (!targetHref || !baseHref) return;
-    const targetUrl = new URL(targetHref, window.location.origin);
-    closeAllPops();
-    if (
-      targetUrl.origin === window.location.origin &&
-      targetUrl.pathname === window.location.pathname
-    ) {
-      if (isMobileViewport() && !isRailCollapsed()) {
-        setRailCollapsed(true, false);
-      }
-      window.dispatchEvent(
-        new CustomEvent("pair:compare", {
-          detail: { baseHref, baseLabel },
-        }),
-      );
-      return;
-    }
-    targetUrl.searchParams.set("compare_href", baseHref);
-    if (baseLabel) targetUrl.searchParams.set("compare_label", baseLabel);
-    window.location.assign(targetUrl.pathname + targetUrl.search);
-  }
-
   document.addEventListener("click", (evt) => {
     const target = evt.target instanceof Element ? evt.target : null;
     if (!target) return;
@@ -883,13 +857,6 @@ export function buildShellClientScript(
       evt.preventDefault();
       closeAllPops();
       toggleNavVersionList(verBtn);
-      return;
-    }
-
-    const cmpBtn = target.closest(".pair-nav-cmp");
-    if (cmpBtn instanceof HTMLButtonElement) {
-      evt.preventDefault();
-      handleNavCompareClick(cmpBtn);
       return;
     }
 

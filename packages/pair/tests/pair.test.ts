@@ -845,7 +845,7 @@ void test("Concept A Outline rail: hostOwnsNavigation, clean round labels withou
   assert.equal(latestRail.includes('data-nav-ver="benchmarks"'), false);
   assert.equal(latestRail.includes('data-nav-vers="benchmarks"'), false);
 
-  // Multi-version page ("proposal") renders expandable v2 toggle + inline timeline + Compare
+  // Multi-version page ("proposal") renders expandable v2 toggle + inline timeline (no inline Compare)
   assert.match(latestRail, /class="pair-nav-row is-current"/);
   assert.match(
     latestRail,
@@ -857,15 +857,10 @@ void test("Concept A Outline rail: hostOwnsNavigation, clean round labels withou
   );
   assert.match(latestRail, /<b>v2<\/b> · Round 2, latest/);
   assert.match(latestRail, /<b>v1<\/b> · Round 1/);
-  assert.match(
-    latestRail,
-    /<button type="button" class="pair-nav-cmp" data-compare-target="\/s\/outline-ses\/p\/proposal" data-compare-href="\/s\/outline-ses\/r\/1\/p\/proposal" data-compare-label="v1"[^>]*>Compare<\/button>/,
-  );
-  // Only non-latest version gets Compare button
   assert.equal(
-    latestRail.includes('data-compare-label="v2"'),
+    latestRail.includes("pair-nav-cmp"),
     false,
-    "Latest version must not render a Compare button",
+    "Outline timeline must not render inline Compare buttons",
   );
 
   // Latest round viewing single-version page ("benchmarks"): proposal timeline starts collapsed

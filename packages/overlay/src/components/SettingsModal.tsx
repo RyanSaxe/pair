@@ -547,6 +547,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const resize = useResizableSurface("settings");
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
+    focusContainer: true,
     restoreSelector: '[data-act="settings"], [data-act="more"]',
   });
   const themeSync = useThemeConfigSync({
@@ -579,7 +580,11 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
         className="settings-modal"
         aria-label="Settings"
         tabIndex={-1}
-        style={resize.size}
+        style={
+          resize.size
+            ? { ...resize.size, outline: "none" }
+            : { outline: "none" }
+        }
       >
         <div className="settings-hd">
           <span className="settings-title">Settings</span>

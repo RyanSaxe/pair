@@ -479,13 +479,12 @@ function handleModeStatusAction(
   action: Extract<
     StatusPillAction,
     {
-      kind: "cancel_pick" | "cancel_capture" | "compare_done" | "navigate_href";
+      kind: "cancel_pick" | "cancel_capture" | "navigate_href";
     }
   >,
   ctx: {
     onCancelPick?: () => void;
     onCancelCapture?: () => void;
-    onCompareDone?: () => void;
   },
 ): void {
   if (action.kind === "cancel_pick") {
@@ -494,10 +493,6 @@ function handleModeStatusAction(
   }
   if (action.kind === "cancel_capture") {
     ctx.onCancelCapture?.();
-    return;
-  }
-  if (action.kind === "compare_done") {
-    ctx.onCompareDone?.();
     return;
   }
   if (isOriginRelativeHref(action.href)) {
@@ -513,7 +508,6 @@ export function handleStatusPillAction(
     openSeqRef: { current: number };
     onCancelPick?: () => void;
     onCancelCapture?: () => void;
-    onCompareDone?: () => void;
   },
 ): void {
   const { env, sync, openSeqRef } = ctx;
@@ -538,7 +532,6 @@ export function handleStatusPillAction(
       return;
     case "cancel_pick":
     case "cancel_capture":
-    case "compare_done":
     case "navigate_href":
       handleModeStatusAction(action, ctx);
       return;

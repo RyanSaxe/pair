@@ -57,9 +57,16 @@ export function defaultDockPlace(
 export function resolveEffectiveDockPlace(
   place: DockPlace,
   viewportHeight?: number,
+  viewportWidth?: number,
 ): DockPlace {
+  if (place !== "ml" && place !== "mr") return place;
+  const width =
+    viewportWidth ??
+    (typeof window === "undefined"
+      ? MOBILE_BREAKPOINT_PX + 1
+      : window.innerWidth);
   if (
-    (place === "ml" || place === "mr") &&
+    width <= MOBILE_BREAKPOINT_PX ||
     isShortLandscapeTouchViewport(viewportHeight)
   ) {
     return DEFAULT_MOBILE_PLACE;
@@ -67,8 +74,8 @@ export function resolveEffectiveDockPlace(
   return place;
 }
 const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
-const DESKTOP_RAIL_SIZE = { w: 42, h: 226 };
-const DESKTOP_BAR_SIZE = { w: 280, h: 42 };
+const DESKTOP_RAIL_SIZE = { w: 42, h: 292 };
+const DESKTOP_BAR_SIZE = { w: 324, h: 42 };
 const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
 const TOUCH_RAIL_SIZE = { w: 54, h: 298 };
 const TOUCH_BAR_SIZE = { w: 344, h: 54 };
@@ -200,18 +207,50 @@ export function computePlaceCoord(
   return coords[place];
 }
 
+const SIDE_RAIL_EDGE_BAND_PX = 96;
+const SIDE_RAIL_VERTICAL_MARGIN_PX = 72;
+
+function matchSideRailBand(
+  center: { x: number; y: number },
+  viewport: { w: number; h: number },
+  allowRails: boolean,
+): DockPlace | null {
+  if (!allowRails) return null;
+  if (
+    center.y < SIDE_RAIL_VERTICAL_MARGIN_PX ||
+    center.y > viewport.h - SIDE_RAIL_VERTICAL_MARGIN_PX
+  ) {
+    return null;
+  }
+  if (center.x <= SIDE_RAIL_EDGE_BAND_PX) return "ml";
+  if (center.x >= viewport.w - SIDE_RAIL_EDGE_BAND_PX) return "mr";
+  return null;
+}
+
+const NON_RAIL_PLACES: readonly DockPlace[] = [
+  "tl",
+  "tc",
+  "tr",
+  "bl",
+  "bc",
+  "br",
+];
+
 export function findNearestPlace(
   center: { x: number; y: number },
   options: { folded?: boolean; compact?: boolean; safe?: SafeInsets } = {},
 ): DockPlace {
-  const folded = options.folded ?? false;
-  const compact = options.compact ?? false;
-  const safe = options.safe ?? ZERO_INSETS;
+  const { folded = false, compact = false, safe = ZERO_INSETS } = options;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const allowRails =
+    vw > MOBILE_BREAKPOINT_PX && !isShortLandscapeTouchViewport();
+  const railMatch = matchSideRailBand(center, { w: vw, h: vh }, allowRails);
+  if (railMatch) return railMatch;
   let best: DockPlace = defaultDockPlace();
   let bestDist = Infinity;
-  const allowRails = !isShortLandscapeTouchViewport();
-  for (const candidate of PLACES) {
-    if (!allowRails && (candidate === "ml" || candidate === "mr")) continue;
+  const candidates = allowRails ? PLACES : NON_RAIL_PLACES;
+  for (const candidate of candidates) {
     const candSize = estimateDockSize(candidate, folded, compact);
     const coord = computePlaceCoord(candidate, candSize, safe);
     const dist = Math.hypot(
@@ -524,34 +563,13 @@ function isPopupTypeaheadActive(
   return hasVisibleOpenPopup(hostElement);
 }
 
-function dispatchCompareCycleKey(
-  event: KeyboardEvent,
-  handlers: {
-    compareActive?: boolean;
-    onCompareStep?: (delta: 1 | -1) => void;
-  },
-): boolean {
-  if (!handlers.compareActive || !handlers.onCompareStep || event.shiftKey) {
-    return false;
-  }
-  const lower = event.key.toLowerCase();
-  if (lower !== "n" && lower !== "p") return false;
-  event.preventDefault();
-  event.stopPropagation();
-  handlers.onCompareStep(lower === "n" ? 1 : -1);
-  return true;
-}
-
 function dispatchCycleKey(
   event: KeyboardEvent,
   handlers: {
-    compareActive?: boolean;
-    onCompareStep?: (delta: 1 | -1) => void;
     onCycleThread?: (delta: 1 | -1) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
   },
 ): boolean {
-  if (dispatchCompareCycleKey(event, handlers)) return true;
   const lower = event.key.toLowerCase();
   const fn = lower === "u" ? handlers.onCycleUnread : handlers.onCycleThread;
   if ((lower !== "n" && lower !== "u") || !fn) return false;
@@ -631,8 +649,6 @@ function dispatchSingleKey(
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onOpenGeneral?: () => void;
-    compareActive?: boolean;
-    onCompareStep?: (delta: 1 | -1) => void;
     onCycleThread?: (delta: 1 | -1) => void;
     onCycleUnread?: (delta: 1 | -1) => void;
     dockActions?: readonly DockActionConfig[];
@@ -682,8 +698,6 @@ export function useDockAndHotkeys(options: {
   onToggleSheet?: () => void;
   onSendHotkey: () => void;
   onOpenGeneral?: () => void;
-  compareActive?: boolean;
-  onCompareStep?: (delta: 1 | -1) => void;
   onCycleThread?: (delta: 1 | -1) => void;
   onCycleUnread?: (delta: 1 | -1) => void;
 }): {
@@ -706,8 +720,6 @@ export function useDockAndHotkeys(options: {
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
-    compareActive,
-    onCompareStep,
     onCycleThread,
     onCycleUnread,
   } = options;
@@ -730,8 +742,6 @@ export function useDockAndHotkeys(options: {
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
-    compareActive,
-    onCompareStep,
     onCycleThread,
     onCycleUnread,
   });
@@ -754,8 +764,6 @@ export function useDockAndHotkeys(options: {
       onToggleSheet,
       onSendHotkey,
       onOpenGeneral,
-      compareActive,
-      onCompareStep,
       onCycleThread,
       onCycleUnread,
     };
@@ -775,8 +783,6 @@ export function useDockAndHotkeys(options: {
     onToggleSheet,
     onSendHotkey,
     onOpenGeneral,
-    compareActive,
-    onCompareStep,
     onCycleThread,
     onCycleUnread,
   ]);
@@ -832,8 +838,6 @@ export function useDockAndHotkeys(options: {
         onToggleSheet: cur.onToggleSheet,
         onToggleSettings: cur.onToggleSettings,
         onOpenGeneral: cur.onOpenGeneral,
-        compareActive: cur.compareActive,
-        onCompareStep: cur.onCompareStep,
         onCycleThread: cur.onCycleThread,
         onCycleUnread: cur.onCycleUnread,
         dockActions: cur.dockActions,

@@ -1,4 +1,4 @@
-/* Extensible Settings modal (adaptive-height tab rail) and
+/* Extensible Settings modal (fixed-height tab rail) and
  * narrow-screen dock overflow popover menu. */
 
 .settings-scrim {
@@ -12,6 +12,7 @@
   justify-content: center;
   padding: 12px;
   overscroll-behavior: contain;
+  animation: settings-scrim-in 0.14s var(--ease);
 }
 
 .settings-modal {
@@ -21,8 +22,7 @@
   padding: 0;
   color: var(--fg);
   width: min(620px, calc(100vw - 24px));
-  height: auto;
-  min-height: min(360px, calc(100dvh - 32px));
+  height: min(520px, calc(100dvh - 32px));
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 32px);
   flex-shrink: 0;
@@ -33,7 +33,20 @@
   box-shadow: var(--shadow-pop);
   overflow: hidden;
   overscroll-behavior: contain;
-  animation: sheet-in 0.14s var(--ease);
+  animation: settings-in 0.14s var(--ease);
+}
+
+@keyframes settings-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes settings-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
 }
 
 .settings-hd {
@@ -385,6 +398,11 @@
 }
 
 @media (max-width: 640px) {
+  .settings-modal {
+    height: min(540px, calc(100dvh - 24px));
+    max-height: calc(100dvh - 24px);
+  }
+
   .settings-layout {
     flex-direction: column;
   }
@@ -507,5 +525,13 @@
 @media (pointer: coarse) {
   .dock-overflow-kbd {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-scrim,
+  .settings-modal,
+  .dock-overflow-menu {
+    animation-duration: 0.01ms !important;
   }
 }

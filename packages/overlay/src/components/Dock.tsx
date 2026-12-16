@@ -30,7 +30,10 @@ import {
 } from "../hooks/useDockPosition.ts";
 import { useElementSize } from "../hooks/useElementSize.ts";
 import { useSafeRect } from "../hooks/useSafeRect.ts";
-import { partitionByPriority } from "../state/dockPriority.ts";
+import {
+  computeDockVisibleLimit,
+  partitionByPriority,
+} from "../state/dockPriority.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, isCompactViewport } from "../viewport.ts";
@@ -86,9 +89,16 @@ interface PillLayoutInput {
   coord: DockCoord;
   size: { w: number; h: number };
   safe: SafeInsets;
+  viewport: { w: number; h: number };
 }
 
 const MAX_PILL_WIDTH = 460;
+
+type SideRailPillCSS = CSSProperties & {
+  "--st-side-inset"?: string;
+  "--st-side-clear-inset"?: string;
+  "--st-side-opp-edge"?: string;
+};
 
 function centeredInsetAnchor(edge: number, safe: SafeInsets): CSSProperties {
   const left = edge + safe.left;
@@ -96,36 +106,61 @@ function centeredInsetAnchor(edge: number, safe: SafeInsets): CSSProperties {
   return {
     left: `${left}px`,
     right: `${right}px`,
-    width: "fit-content",
+    width: "var(--st-slot-width, fit-content)",
     marginInline: "auto",
     maxWidth: `min(${MAX_PILL_WIDTH}px, calc(100vw - ${left + right}px))`,
   };
 }
 
 function barHorizontalAnchor(input: PillLayoutInput): CSSProperties {
-  const vw = window.innerWidth;
+  const vw = input.viewport.w;
   const edge = dockEdgeMargin(vw);
   if (input.place.endsWith("r")) {
     const right = Math.max(
       edge + input.safe.right,
       vw - (input.coord.x + input.size.w),
     );
-    return { right: `${right}px` };
+    return {
+      right: `${right}px`,
+      maxWidth: `min(${MAX_PILL_WIDTH}px, calc(100vw - ${right + edge + input.safe.left}px))`,
+    };
   }
   if (input.place.endsWith("c")) {
     return centeredInsetAnchor(edge, input.safe);
   }
-  return { left: `${Math.max(edge + input.safe.left, input.coord.x)}px` };
+  const left = Math.max(edge + input.safe.left, input.coord.x);
+  return {
+    left: `${left}px`,
+    maxWidth: `min(${MAX_PILL_WIDTH}px, calc(100vw - ${left + edge + input.safe.right}px))`,
+  };
 }
 
 function sideRailPillStyle(
-  safe: SafeInsets,
+  input: PillLayoutInput,
   side: "left" | "right",
-): CSSProperties {
-  const bottom = `${16 + safe.bottom}px`;
-  return side === "right"
-    ? { bottom, right: `${16 + safe.right}px` }
-    : { bottom, left: `${16 + safe.left}px` };
+): SideRailPillCSS {
+  const bottom = `${16 + input.safe.bottom}px`;
+  const edge = dockEdgeMargin(input.viewport.w);
+  const railCrowdsBottom =
+    input.coord.y + input.size.h > input.viewport.h - 62 - input.safe.bottom;
+  const sideSafe = side === "right" ? input.safe.right : input.safe.left;
+  const oppSafe = side === "right" ? input.safe.left : input.safe.right;
+  const clearedInset = edge + input.size.w + 10 + sideSafe;
+  const baseInset = railCrowdsBottom ? clearedInset : 16 + sideSafe;
+  const oppEdge = edge + oppSafe;
+  const sideAnchor: CSSProperties =
+    side === "right"
+      ? { right: "var(--st-slot-inset, var(--st-side-inset))" }
+      : { left: "var(--st-slot-inset, var(--st-side-inset))" };
+  const style: SideRailPillCSS = {
+    bottom,
+    ...sideAnchor,
+    maxWidth: `min(${MAX_PILL_WIDTH}px, calc(100vw - var(--st-slot-inset, var(--st-side-inset)) - var(--st-side-opp-edge)))`,
+    "--st-side-inset": `${baseInset}px`,
+    "--st-side-clear-inset": `${clearedInset}px`,
+    "--st-side-opp-edge": `${oppEdge}px`,
+  };
+  return style;
 }
 
 function statusPillAlign(place: DockPlace): "start" | "center" | "end" {
@@ -141,16 +176,16 @@ function statusPillOpenDirection(place: DockPlace): "above" | "below" {
 function statusPillStyle(input: PillLayoutInput): CSSProperties {
   const side = dockSide(input.place);
   if (side === "left" || side === "right") {
-    return sideRailPillStyle(input.safe, side);
+    return sideRailPillStyle(input, side);
   }
   const horiz = barHorizontalAnchor(input);
   if (side === "top") {
     return { top: `${input.coord.y + input.size.h + 8}px`, ...horiz };
   }
-  const edge = dockEdgeMargin();
+  const edge = dockEdgeMargin(input.viewport.w);
   const bottom = Math.max(
     edge + input.safe.bottom,
-    window.innerHeight - input.coord.y + 8,
+    input.viewport.h - input.coord.y + 8,
   );
   return { bottom: `${bottom}px`, ...horiz };
 }
@@ -471,9 +506,15 @@ function DockGhost(props: {
 }): ReactElement | null {
   if (!props.ghostPlace) return null;
   const base = estimateDockSize(props.ghostPlace, props.folded, props.compact);
-  const isBar =
-    !props.folded && props.ghostPlace !== "ml" && props.ghostPlace !== "mr";
-  const size = isBar ? { w: props.barWidth, h: base.h } : base;
+  const isRail =
+    !props.folded && (props.ghostPlace === "ml" || props.ghostPlace === "mr");
+  const isBar = !props.folded && !isRail;
+  let size = base;
+  if (isBar) {
+    size = { w: props.barWidth, h: base.h };
+  } else if (isRail && props.expandedRailHeight) {
+    size = { w: base.w, h: props.expandedRailHeight };
+  }
   const coord = computePlaceCoord(props.ghostPlace, size, {
     ...props.safe,
     railY: props.dragRailY ?? props.railY,
@@ -484,6 +525,8 @@ function DockGhost(props: {
   return (
     <div
       className="snap-ghost"
+      data-side={dockSide(props.ghostPlace)}
+      aria-hidden="true"
       style={{
         translate: `${coord.x}px ${coord.y}px`,
         width: `${size.w}px`,
@@ -494,14 +537,21 @@ function DockGhost(props: {
   );
 }
 
-function resolveDockPresentation(props: DockProps): {
+function resolveDockPresentation(
+  props: DockProps,
+  viewport: { w: number; h: number },
+): {
   chooseSelection: ((mode: "note" | "ask") => void) | undefined;
   effectivePlace: DockPlace;
   effectiveFolded: boolean;
 } {
   return {
     chooseSelection: props.selectionMode ? props.onChooseSelection : undefined,
-    effectivePlace: resolveEffectiveDockPlace(props.place),
+    effectivePlace: resolveEffectiveDockPlace(
+      props.place,
+      viewport.h,
+      viewport.w,
+    ),
     effectiveFolded: props.folded,
   };
 }
@@ -527,26 +577,38 @@ function normalizePickPillCopy(
   return pill;
 }
 
+function isStatusPillSuppressed(
+  props: DockProps,
+  opts: {
+    chooseSelection: unknown;
+    dragging: boolean;
+    settling: boolean;
+    popupOverlap: boolean;
+  },
+): boolean {
+  return Boolean(
+    opts.chooseSelection ||
+    opts.dragging ||
+    opts.settling ||
+    opts.popupOverlap ||
+    props.hideStatusPill ||
+    props.folded,
+  );
+}
+
 function resolveVisibleStatusPill(
   props: DockProps,
   opts: {
     chooseSelection: unknown;
     dragging: boolean;
+    settling: boolean;
     popupOverlap: boolean;
     showOverflowMenu: boolean;
     side: "top" | "bottom" | "left" | "right";
     coordY: number;
   },
 ): StatusPillModel | null {
-  if (
-    opts.chooseSelection ||
-    opts.dragging ||
-    opts.popupOverlap ||
-    props.hideStatusPill ||
-    props.folded
-  ) {
-    return null;
-  }
+  if (isStatusPillSuppressed(props, opts)) return null;
   const isSideRail = opts.side === "left" || opts.side === "right";
   if (
     opts.showOverflowMenu &&
@@ -623,7 +685,10 @@ function isOverflowMenuVisible(opts: {
   );
 }
 
-function useOverflowMenuState(contextKey: string): {
+function useOverflowMenuState(
+  contextKey: string,
+  onOpen?: () => void,
+): {
   open: boolean;
   close: () => void;
   toggle: () => void;
@@ -637,28 +702,112 @@ function useOverflowMenuState(contextKey: string): {
   return {
     open,
     close: () => setOpen(false),
-    toggle: () => setOpen((prev) => !prev),
+    toggle: () => {
+      if (!open) onOpen?.();
+      setOpen((prev) => !prev);
+    },
   };
+}
+
+function useViewportSize(): { w: number; h: number } {
+  const [size, setSize] = useState<{ w: number; h: number }>(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }));
+
+  useEffect(() => {
+    const sync = (): void => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    window.addEventListener("resize", sync, { passive: true });
+    window.addEventListener("orientationchange", sync, { passive: true });
+    window.visualViewport?.addEventListener("resize", sync, { passive: true });
+    return (): void => {
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", sync);
+      window.visualViewport?.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  return size;
+}
+
+const SIDEBAR_REAPPEAR_MS = 320;
+let dockHiddenBySidebar = false;
+
+function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
+  const [reappearing, setReappearing] = useState<boolean>(() => {
+    const prev = dockHiddenBySidebar;
+    dockHiddenBySidebar = false;
+    return prev;
+  });
+  useEffect(() => {
+    if (!reappearing) return undefined;
+    const id = window.setTimeout(
+      () => setReappearing(false),
+      SIDEBAR_REAPPEAR_MS,
+    );
+    return (): void => window.clearTimeout(id);
+  }, [reappearing]);
+  useEffect(
+    () => (): void => {
+      if (document.documentElement.hasAttribute("data-pair-sidebar-open")) {
+        dockHiddenBySidebar = true;
+      }
+    },
+    [],
+  );
+  return reappearing ? { attr: "true", pillClass: "sidebar-reappear" } : {};
+}
+
+function resolveExpandedTargets(
+  opts: { isBar: boolean; barWidth: number; visibleCount: number },
+  settled: SettledExpandedSizes,
+): { barW: number; expandedRailHeight: number } {
+  const fallbackBarW = opts.visibleCount * 32 + 130;
+  const fallbackRailH = opts.visibleCount * 34 + 92;
+  return {
+    barW: opts.isBar ? opts.barWidth : (settled.bar?.w ?? fallbackBarW),
+    expandedRailHeight: settled.railH ?? fallbackRailH,
+  };
+}
+
+function resolveSelectionHandler(
+  chooseSelection: ((mode: "note" | "ask") => void) | undefined,
+  motion: { dragging: boolean; settling: boolean },
+): ((mode: "note" | "ask") => void) | undefined {
+  return motion.dragging || motion.settling ? undefined : chooseSelection;
 }
 
 export function Dock(props: DockProps): ReactElement {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const viewport = useViewportSize();
   const measuredSafe = useSafeRect(props.safe === undefined);
   const safe = props.safe ?? measuredSafe;
   const compact = isCompactViewport();
   const [railY, setRailY] = useDockRailY(props.place);
+  const sidebarReappear = useSidebarReappear();
 
   const { chooseSelection, effectivePlace, effectiveFolded } =
-    resolveDockPresentation(props);
+    resolveDockPresentation(props, viewport);
   const fold = useFoldTransition({
     folded: effectiveFolded,
     onGuardPageClick: props.onGuardPageClick,
     onToggleFold: props.onToggleFold,
   });
   const allIconItems = buildDockIconItems(props);
+  const maxVisibleIcons = computeDockVisibleLimit(allIconItems, {
+    place: effectivePlace,
+    viewport,
+    safe,
+    edge: dockEdgeMargin(viewport.w),
+    compact,
+  });
   const { visible: visibleIconItems, overflow: overflowItems } =
-    partitionByPriority(allIconItems);
+    partitionByPriority(allIconItems, maxVisibleIcons);
   const measured = useElementSize(
     dockRef,
     estimateDockSize(effectivePlace, effectiveFolded, compact),
@@ -683,7 +832,10 @@ export function Dock(props: DockProps): ReactElement {
     settled,
   );
   const size = { w, h };
-  const expandedRailHeight = settled.railH ?? undefined;
+  const { barW, expandedRailHeight } = resolveExpandedTargets(
+    { isBar, barWidth: size.w, visibleCount: visibleIconItems.length },
+    settled,
+  );
   const coord = computePlaceCoord(effectivePlace, size, {
     ...safe,
     railY,
@@ -699,6 +851,8 @@ export function Dock(props: DockProps): ReactElement {
     safe,
     size,
     coord,
+    expandedBarWidth: barW,
+    expandedRailHeight,
     guardUntilRef: fold.foldGuardUntilRef,
     onPlaceChange: (next) => {
       setRailY(readNextRailY(next, dockRef.current));
@@ -706,7 +860,7 @@ export function Dock(props: DockProps): ReactElement {
     },
   });
   const overflowKey = `${effectivePlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
-  const overflow = useOverflowMenuState(overflowKey);
+  const overflow = useOverflowMenuState(overflowKey, props.onOpenOverflow);
   const hostFx = useDockHostEffects(dockRef, {
     commentMode: props.commentMode,
     captureMode: props.captureMode,
@@ -732,16 +886,20 @@ export function Dock(props: DockProps): ReactElement {
   const pill = resolveVisibleStatusPill(props, {
     chooseSelection,
     dragging: drag.dragging,
+    settling: drag.settling,
     popupOverlap: hostFx.popupOverlap,
     showOverflowMenu,
     side,
     coordY: coord.y,
   });
-  const pillPos = statusPillStyle({ place: effectivePlace, coord, size, safe });
-  const showSelectionPill = Boolean(chooseSelection && !drag.dragging);
-  const defaultBarW = estimateDockSize("bc", false, compact).w;
-
-  const barW = isBar ? size.w : defaultBarW;
+  const pillPos = statusPillStyle({
+    place: effectivePlace,
+    coord,
+    size,
+    safe,
+    viewport,
+  });
+  const selectionHandler = resolveSelectionHandler(chooseSelection, drag);
 
   return (
     <>
@@ -755,7 +913,7 @@ export function Dock(props: DockProps): ReactElement {
         expandedRailHeight={expandedRailHeight}
         barWidth={barW}
       />
-      {showSelectionPill && chooseSelection && (
+      {selectionHandler && (
         <DockSelectionPill
           place={effectivePlace}
           folded={effectiveFolded}
@@ -763,7 +921,7 @@ export function Dock(props: DockProps): ReactElement {
           size={size}
           safe={safe}
           readOnlyNotes={props.readOnlyNotes}
-          onChoose={chooseSelection}
+          onChoose={selectionHandler}
           onCancel={props.onCancelSelection}
         />
       )}
@@ -771,6 +929,7 @@ export function Dock(props: DockProps): ReactElement {
         <StatusPill
           pill={pill}
           style={pillPos}
+          className={sidebarReappear.pillClass}
           align={statusPillAlign(effectivePlace)}
           openDirection={statusPillOpenDirection(effectivePlace)}
           onStatusAction={props.onStatusAction}
@@ -810,6 +969,7 @@ export function Dock(props: DockProps): ReactElement {
         data-place={effectivePlace}
         data-busy-tone={resolveBusyTone(props.statusPill)}
         data-popup-overlap={hostFx.overlapAttr}
+        data-sidebar-reappear={sidebarReappear.attr}
         role="toolbar"
         aria-label="Review toolbar"
         onPointerDown={drag.onPointerDown}
@@ -822,10 +982,7 @@ export function Dock(props: DockProps): ReactElement {
           hasOverflow={overflowItems.length > 0}
           overflowOpen={showOverflowMenu}
           overflowTriggerRef={overflowTriggerRef}
-          onToggleOverflow={() => {
-            if (!overflow.open) props.onOpenOverflow?.();
-            overflow.toggle();
-          }}
+          onToggleOverflow={overflow.toggle}
           onFoldClick={fold.handleFoldClick}
         />
       </div>

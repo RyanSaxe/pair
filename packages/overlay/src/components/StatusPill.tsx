@@ -7,14 +7,7 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  X,
-} from "lucide-react";
+import { Check, ChevronDown, Copy, X } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
@@ -150,7 +143,6 @@ function hasAnyPillAction(
   return Boolean(
     pill.copyText ||
     pill.retryTarget ||
-    pill.compareNav ||
     (pill.actionLabel && pill.action) ||
     (pill.secondaryLabel && pill.secondaryAction) ||
     opts.extraCount > 0 ||
@@ -175,32 +167,6 @@ function DismissPillButton(props: {
     >
       <X size={12} />
     </button>
-  );
-}
-
-function CompareNavButtons(props: {
-  nav: StatusPillModel["compareNav"];
-}): ReactElement | null {
-  if (!props.nav) return null;
-  return (
-    <>
-      <button
-        type="button"
-        className="st-cmp-btn"
-        aria-label="Previous change"
-        onClick={props.nav.onPrev}
-      >
-        <ChevronLeft size={14} aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        className="st-cmp-btn"
-        aria-label="Next change"
-        onClick={props.nav.onNext}
-      >
-        <ChevronRight size={14} aria-hidden="true" />
-      </button>
-    </>
   );
 }
 
@@ -236,7 +202,6 @@ function StatusPillActions(props: {
           onRetryWake={props.onRetryWake}
         />
       )}
-      <CompareNavButtons nav={pill.compareNav} />
       <PrimaryActionButton pill={pill} onStatusAction={props.onStatusAction} />
       <SecondaryActionButton
         pill={pill}
@@ -535,6 +500,14 @@ function renderStatusDrawerIfOpen(
   );
 }
 
+function statusSlotClass(extraClass?: string): string {
+  return extraClass ? `status-slot ${extraClass}` : "status-slot";
+}
+
+function statusDirection(openDirection?: "above" | "below"): "above" | "below" {
+  return openDirection === "below" ? "below" : "above";
+}
+
 export function StatusPill(props: {
   pill: StatusPillModel;
   style?: CSSProperties;
@@ -555,7 +528,7 @@ export function StatusPill(props: {
   const extras = pill.extraStates ?? [];
   const showStack = expanded && extras.length > 0;
   const showDrawer = drawerOpen && !showStack && pill.drawerEnabled === true;
-  const openAbove = props.openDirection !== "below";
+  const direction = statusDirection(props.openDirection);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
 
   useDrawerDismiss(showDrawer, slotRef, closeDrawer);
@@ -565,9 +538,7 @@ export function StatusPill(props: {
     pill,
     setFallbackText,
   );
-  const slotClass = props.className
-    ? `status-slot ${props.className}`
-    : "status-slot";
+  const slotClass = statusSlotClass(props.className);
   const pillOrStack = showStack ? (
     <StatusStackCard
       items={[pill, ...extras]}
@@ -602,6 +573,7 @@ export function StatusPill(props: {
       ref={slotRef}
       className={slotClass}
       data-align={props.align ?? "end"}
+      data-direction={direction}
       style={props.style}
     >
       {fallbackText !== null && (
@@ -610,7 +582,7 @@ export function StatusPill(props: {
           onClose={() => setFallbackText(null)}
         />
       )}
-      {openAbove ? (
+      {direction === "above" ? (
         <>
           {drawerNode}
           {pillOrStack}

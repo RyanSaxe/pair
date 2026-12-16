@@ -532,8 +532,7 @@ body.pair-shell-body {
   background: var(--wash-2);
 }
 .pair-nav-ver:focus-visible,
-.pair-nav-ver-link:focus-visible,
-.pair-nav-cmp:focus-visible {
+.pair-nav-ver-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -641,29 +640,6 @@ body.pair-shell-body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.pair-nav-cmp {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  margin: -2px 0 4px 21px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font: 500 12px/1 var(--sans);
-  color: var(--fg-2);
-}
-.pair-nav-cmp:hover {
-  color: var(--accent);
-  background: var(--wash-2);
-}
-@media (hover: hover) {
-  .pair-nav-vers li .pair-nav-cmp {
-    display: none;
-  }
-  .pair-nav-vers li:hover .pair-nav-cmp,
-  .pair-nav-vers li:focus-within .pair-nav-cmp {
-    display: inline-flex;
-  }
 }
 
 /* Popovers */

@@ -1,14 +1,25 @@
 /**
- * Pure priority-based dock icon partitioning (slimmed core dock on desktop and
- * mobile), overflow menu viewport-clamped positioning, shortcut badge
+ * Pure viewport-aware dock icon partitioning (shows every icon directly when
+ * the active edge has room and overflows only the lowest-priority actions when
+ * space is tight), overflow menu viewport-clamped positioning, shortcut badge
  * formatting, and plain Send queue section count formatters (zero JSX / DOM
  * dependencies so both browser components and Node unit tests import them
  * directly).
  */
 
 export const CORE_DOCK_VISIBLE_ICONS = 3;
-export const MAX_DOCK_VISIBLE_ICONS = 4;
+export const MAX_DOCK_VISIBLE_ICONS = 16;
 export const HIGH_PRIORITY_HOST_THRESHOLD = 80;
+
+const DESKTOP_RAIL_CHROME_PX = 96;
+const TOUCH_RAIL_CHROME_PX = 176;
+const DESKTOP_RAIL_STRIDE_PX = 34;
+const TOUCH_RAIL_STRIDE_PX = 46;
+const BAR_CHROME_PX = 158;
+const COMPACT_BAR_CHROME_PX = 104;
+const DESKTOP_BAR_STRIDE_PX = 36;
+const TOUCH_BAR_STRIDE_PX = 40;
+const COMPACT_BAR_STRIDE_PX = 38;
 
 export const DOCK_ICON_PRIORITIES = {
   comment: 100,
@@ -36,22 +47,83 @@ export interface PriorityItem {
   readonly slot?: "start" | "core" | "end";
 }
 
+export interface DockVisibleCapacityInput {
+  readonly place: "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
+  readonly viewport: { readonly w: number; readonly h: number };
+  readonly safe?: {
+    readonly top: number;
+    readonly right: number;
+    readonly bottom: number;
+    readonly left: number;
+  };
+  readonly edge?: number;
+  readonly compact?: boolean;
+}
+
+const DEFAULT_CAPACITY: DockVisibleCapacityInput = {
+  place: "mr",
+  viewport: { w: 1280, h: 800 },
+  compact: false,
+};
+
+function resolveEdgeMargin(viewportWidth: number, edge?: number): number {
+  if (edge !== undefined) return edge;
+  if (viewportWidth <= 360) return 6;
+  if (viewportWidth <= 480) return 8;
+  return 14;
+}
+
+function resolveBarMetrics(
+  viewportWidth: number,
+  compact: boolean,
+): { chromePx: number; stridePx: number } {
+  if (viewportWidth <= 480) {
+    return {
+      chromePx: COMPACT_BAR_CHROME_PX,
+      stridePx: COMPACT_BAR_STRIDE_PX,
+    };
+  }
+  return {
+    chromePx: BAR_CHROME_PX,
+    stridePx: compact ? TOUCH_BAR_STRIDE_PX : DESKTOP_BAR_STRIDE_PX,
+  };
+}
+
+function computeRawDockSlots(capacity: DockVisibleCapacityInput): number {
+  const safe = capacity.safe ?? { top: 0, right: 0, bottom: 0, left: 0 };
+  const edge = resolveEdgeMargin(capacity.viewport.w, capacity.edge);
+  const compact = capacity.compact === true;
+  const isRail = capacity.place === "ml" || capacity.place === "mr";
+
+  if (isRail) {
+    const chromePx = compact ? TOUCH_RAIL_CHROME_PX : DESKTOP_RAIL_CHROME_PX;
+    const stridePx = compact ? TOUCH_RAIL_STRIDE_PX : DESKTOP_RAIL_STRIDE_PX;
+    const availablePx =
+      capacity.viewport.h - safe.top - safe.bottom - edge * 2 - chromePx;
+    return Math.max(
+      CORE_DOCK_VISIBLE_ICONS,
+      Math.floor(availablePx / stridePx),
+    );
+  }
+
+  const { chromePx, stridePx } = resolveBarMetrics(
+    capacity.viewport.w,
+    compact,
+  );
+  const availablePx =
+    capacity.viewport.w - safe.left - safe.right - edge * 2 - chromePx;
+  return Math.max(CORE_DOCK_VISIBLE_ICONS, Math.floor(availablePx / stridePx));
+}
+
 export function computeDockVisibleLimit(
   items: readonly PriorityItem[],
+  capacity: DockVisibleCapacityInput = DEFAULT_CAPACITY,
 ): number {
-  let highPriorityHostCount = 0;
-  for (const item of items) {
-    if (
-      (item.slot === "start" || item.slot === "end") &&
-      item.priority >= HIGH_PRIORITY_HOST_THRESHOLD
-    ) {
-      highPriorityHostCount += 1;
-    }
+  const rawSlots = computeRawDockSlots(capacity);
+  if (items.length <= rawSlots) {
+    return rawSlots;
   }
-  return Math.min(
-    MAX_DOCK_VISIBLE_ICONS,
-    CORE_DOCK_VISIBLE_ICONS + highPriorityHostCount,
-  );
+  return Math.max(CORE_DOCK_VISIBLE_ICONS, rawSlots - 1);
 }
 
 export function partitionByPriority<T extends PriorityItem>(

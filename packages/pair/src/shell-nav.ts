@@ -108,7 +108,6 @@ function renderPageVersionTimeline(options: {
   readonly listId: string;
   readonly pageId: string;
   readonly versions: readonly PageVersionEntry[];
-  readonly latestHref: string;
   readonly activeRoundNumber: number;
   readonly activePage: boolean;
   readonly expanded: boolean;
@@ -118,7 +117,6 @@ function renderPageVersionTimeline(options: {
     listId,
     pageId,
     versions,
-    latestHref,
     activeRoundNumber,
     activePage,
     expanded,
@@ -132,10 +130,7 @@ function renderPageVersionTimeline(options: {
       const subHtml = entry.customLabel
         ? `<span class="pair-nav-ver-sub">${escapeHtml(entry.customLabel)}</span>`
         : "";
-      const cmpBtn = entry.isLatestVersion
-        ? ""
-        : `<button type="button" class="pair-nav-cmp" data-compare-target="${escapeHtml(latestHref)}" data-compare-href="${escapeHtml(entry.href)}" data-compare-label="v${entry.version}" aria-label="${escapeHtml(`Compare v${entry.version} with latest`)}">Compare</button>`;
-      return `<li${isCur ? ' class="is-current"' : ""}><a class="pair-nav-ver-link" href="${entry.href}"${isCur ? ' aria-current="true"' : ""}><span class="pair-nav-ver-title">${titleHtml}</span>${subHtml}</a>${cmpBtn}</li>`;
+      return `<li${isCur ? ' class="is-current"' : ""}><a class="pair-nav-ver-link" href="${entry.href}"${isCur ? ' aria-current="true"' : ""}><span class="pair-nav-ver-title">${titleHtml}</span>${subHtml}</a></li>`;
     })
     .join("");
   return `<ol class="pair-nav-vers" id="${listId}" data-nav-vers="${escapeHtml(pageId)}"${expanded ? "" : " hidden"}>${items}</ol>`;
@@ -186,7 +181,6 @@ function renderNavPageRow(options: {
     listId,
     pageId: page.id,
     versions,
-    latestHref: latestEntry.href,
     activeRoundNumber: roundNumber,
     activePage: active,
     expanded: active,

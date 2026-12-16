@@ -203,106 +203,23 @@ async function verifyCollectionOutline(
     "v1-only page renders only its title",
   );
 
-  // Expanded Overview timeline shows v2 (latest) and v1 with Compare button
+  // Expanded Overview timeline shows v2 (latest + summary) and v1 with no Compare button
   const verItems = overviewItem.locator(".outline-ver-item");
   assert.equal(await verItems.count(), 2);
   assert.match(await verItems.nth(0).innerText(), /v2/);
+  assert.match(await verItems.nth(0).innerText(), /Switch to sliding window/);
   assert.match(await verItems.nth(0).innerText(), /latest/i);
   assert.equal(await verItems.nth(0).locator(".outline-cmp-btn").count(), 0);
   assert.match(await verItems.nth(1).innerText(), /v1/);
-  assert.equal(await verItems.nth(1).locator(".outline-cmp-btn").count(), 1);
+  assert.equal(await verItems.nth(1).locator(".outline-cmp-btn").count(), 0);
 
-  await page.keyboard.press("Escape");
-  await popover.waitFor({ state: "hidden" });
-}
-
-async function verifyInlineCompareZeroDomMutation(
-  page: Page,
-  fx: TestFixture,
-): Promise<void> {
-  const htmlBefore = await page.evaluate(() => document.body.innerHTML);
-
-  await page
-    .locator('#__pair_overlay_host__ button[data-act="outline"]')
-    .click();
-  const popover = page.locator("#__pair_overlay_host__ .outline-popover");
-  await popover.waitFor({ state: "visible" });
-  await popover.getByRole("button", { name: "Compare v1 with latest" }).click();
-  await popover.waitFor({ state: "hidden" });
-
-  const pill = page.locator("#__pair_overlay_host__ .status-pill");
-  await pill.waitFor({ state: "visible" });
-  await page.waitForFunction(() => {
-    const host = document.getElementById("__pair_overlay_host__");
-    const txt =
-      host?.shadowRoot?.querySelector(".status-pill")?.textContent ?? "";
-    return /\d+ changes? since v1/.test(txt);
-  });
-
-  const pillText = (await pill.innerText()).trim();
-  assert.match(pillText, /3 changes since v1/);
-
-  // Zero page DOM mutation check
-  const htmlDuring = await page.evaluate(() => document.body.innerHTML);
-  assert.equal(
-    htmlDuring,
-    htmlBefore,
-    "Inline compare must NOT mutate page DOM",
+  // Clicking v1 in the outline timeline navigates to the past revision
+  await verItems.nth(1).locator(".outline-ver-link").click();
+  await page.waitForURL(
+    (u) =>
+      u.pathname === `/s/${fx.collectionId}/p/overview` &&
+      u.searchParams.get("rev") === "1",
   );
-
-  // CSS Custom Highlights must be painted
-  const hlStats = await page.evaluate(() => ({
-    hasIns: CSS.highlights.has("pair-cmp-ins"),
-    hasFocus: CSS.highlights.has("pair-cmp-focus"),
-    insSize: CSS.highlights.get("pair-cmp-ins")?.size ?? 0,
-    focusSize: CSS.highlights.get("pair-cmp-focus")?.size ?? 0,
-  }));
-  assert.equal(hlStats.hasIns, true);
-  assert.equal(hlStats.hasFocus, true);
-  assert.ok(hlStats.insSize > 0);
-  assert.ok(hlStats.focusSize > 0);
-
-  // Floating "In v1" card inside Shadow DOM shows previous deleted text
-  const wasCard = page.locator("#__pair_overlay_host__ .cmp-was-card");
-  await wasCard.waitFor({ state: "visible" });
-  assert.match(await wasCard.locator(".cmp-was-hd").innerText(), /In v1/);
-  assert.ok((await wasCard.locator("del").count()) > 0);
-
-  // Step changes with › button and n/p hotkeys
-  const nextBtn = pill.getByRole("button", { name: "Next change" });
-  const prevBtn = pill.getByRole("button", { name: "Previous change" });
-  await nextBtn.click();
-  assert.match(await wasCard.innerText(), /local memory|60/);
-  await prevBtn.click();
-  assert.match(await wasCard.innerText(), /Token bucket|100/);
-  await page.keyboard.press("n");
-  assert.match(await wasCard.innerText(), /local memory|60/);
-  await page.keyboard.press("p");
-  assert.match(await wasCard.innerText(), /Token bucket|100/);
-
-  // Exit via Escape clears highlights and keeps DOM untouched
-  await page.keyboard.press("Escape");
-  await wasCard.waitFor({ state: "hidden" });
-  const hlAfter = await page.evaluate(() => ({
-    hasIns: CSS.highlights.has("pair-cmp-ins"),
-    hasFocus: CSS.highlights.has("pair-cmp-focus"),
-    bodyHtml: document.body.innerHTML,
-  }));
-  assert.equal(hlAfter.hasIns, false);
-  assert.equal(hlAfter.hasFocus, false);
-  assert.equal(hlAfter.bodyHtml, htmlBefore);
-
-  // Decoupled window CustomEvent("pair:compare") works identically
-  await page.evaluate((href) => {
-    window.dispatchEvent(
-      new CustomEvent("pair:compare", {
-        detail: { baseHref: href, baseLabel: "v1" },
-      }),
-    );
-  }, `/s/${fx.collectionId}/p/overview?rev=1`);
-  await wasCard.waitFor({ state: "visible" });
-  await pill.getByRole("button", { name: "Done" }).click();
-  await wasCard.waitFor({ state: "hidden" });
 }
 
 async function verifyPastRevisionPillAndNav(
@@ -316,38 +233,16 @@ async function verifyPastRevisionPillAndNav(
 
   const pill = page.locator("#__pair_overlay_host__ .status-pill");
   await pill.waitFor({ state: "visible" });
-  assert.match(await pill.innerText(), /v1 of 2 · Read only/);
-
-  const compareBtn = pill.getByRole("button", { name: "Compare" });
-  const latestBtn = pill.getByRole("button", { name: "Latest" });
-  await compareBtn.waitFor({ state: "visible" });
-  await latestBtn.waitFor({ state: "visible" });
-
-  // Clicking Compare navigates to latest with ?compare=1 and opens inline compare
-  await compareBtn.click();
-  await page.waitForURL(
-    (u) =>
-      u.pathname === `/s/${fx.collectionId}/p/overview` &&
-      u.searchParams.get("compare") === "1",
-  );
-  await page.waitForFunction(() => {
-    const host = document.getElementById("__pair_overlay_host__");
-    const txt =
-      host?.shadowRoot?.querySelector(".status-pill")?.textContent ?? "";
-    return /3 changes since v1/.test(txt);
-  });
-  await pill.getByRole("button", { name: "Done" }).click();
+  assert.match(await pill.innerText(), /Viewing v1 of 2 · Read only/);
   assert.equal(
-    new URL(page.url()).searchParams.has("compare"),
-    false,
-    "Exiting compare should strip ?compare from URL",
+    await pill.getByRole("button", { name: "Compare" }).count(),
+    0,
+    "Past-revision pill must not render a Compare button",
   );
 
-  // Navigate back to rev=1 and click Latest
-  await page.goto(`${fx.hubUrl}/s/${fx.collectionId}/p/overview?rev=1`, {
-    waitUntil: "networkidle",
-  });
-  await pill.getByRole("button", { name: "Latest" }).click();
+  const latestBtn = pill.getByRole("button", { name: "Latest" });
+  await latestBtn.waitFor({ state: "visible" });
+  await latestBtn.click();
   await page.waitForURL(
     (u) =>
       u.pathname === `/s/${fx.collectionId}/p/overview` &&
@@ -443,9 +338,31 @@ async function verifyHostOwnsNavigation(
     1,
     "Host sidebar dock action must still render",
   );
+
+  // Settings modal height stays locked (0px jump) across Appearance, Notifications, and Session tabs
+  await page.keyboard.press(",");
+  const modal = page.locator("#__pair_overlay_host__ .settings-modal");
+  await modal.waitFor({ state: "visible" });
+  const measureHeight = (): Promise<number> =>
+    modal.evaluate((el) => (el instanceof HTMLElement ? el.offsetHeight : 0));
+  const tabs = modal.locator(".settings-tab");
+  const tabCount = await tabs.count();
+  assert.ok(tabCount >= 2, "Settings modal must show at least two tabs");
+  const appearanceHeight = await measureHeight();
+  for (let i = 1; i < tabCount; i += 1) {
+    await tabs.nth(i).click();
+    const tabHeight = await measureHeight();
+    assert.equal(
+      tabHeight,
+      appearanceHeight,
+      `Settings modal height must stay fixed on tab ${i} (got ${tabHeight}px vs ${appearanceHeight}px)`,
+    );
+  }
+  await page.keyboard.press("Escape");
+  await modal.waitFor({ state: "hidden" });
 }
 
-void test("Chrome for Testing: Concept A Outline popover, direct-page redirect, past-revision pill, zero-DOM-mutation inline Compare, and hostOwnsNavigation", async (t) => {
+void test("Chrome for Testing: Outline popover, direct-page redirect, past-revision pill, hostOwnsNavigation, and fixed-height Settings modal", async (t) => {
   const fx = await createTestFixture();
   const browser = await chromium.launch({ headless: true });
   t.after(async () => {
@@ -459,7 +376,6 @@ void test("Chrome for Testing: Concept A Outline popover, direct-page redirect, 
   const page = await context.newPage();
 
   await verifyCollectionOutline(page, fx);
-  await verifyInlineCompareZeroDomMutation(page, fx);
   await verifyPastRevisionPillAndNav(page, fx);
   await verifySoloArtifactsAndPhoneSheet(page, fx);
   await verifyHostOwnsNavigation(page, fx);
