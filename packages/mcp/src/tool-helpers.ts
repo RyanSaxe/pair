@@ -271,6 +271,14 @@ async function mirrorDiscoveredAgent(options: {
   }
 }
 
+function hasWakeableTransport(identity: AgentIdentity | null): boolean {
+  if (!identity) return false;
+  if (identity.cli === "copilot") {
+    return Boolean(identity.socket || (identity.port && identity.sdk));
+  }
+  return true;
+}
+
 const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 
 export function createLeaseSessionManager(
@@ -278,7 +286,9 @@ export function createLeaseSessionManager(
 ): LeaseSessionManager {
   const { hub } = options;
   const env = options.env ?? process.env;
-  let detected: AgentIdentity | null = detectCurrentAgent(env);
+  const envDetected = detectCurrentAgent(env);
+  const hasCompleteEnvIdentity = hasWakeableTransport(envDetected);
+  let detected: AgentIdentity | null = envDetected;
   let discoveredAgent: RegisteredAgent | null = null;
   let alreadyInPrimaryDir = false;
   let holderId = canonicalHolderId(detected);
@@ -360,41 +370,56 @@ export function createLeaseSessionManager(
     found: RegisteredAgent,
     fromPrimary: boolean,
   ): void => {
-    if (released || detected !== null) return;
+    if (released || hasCompleteEnvIdentity) return;
+    const identityChanged =
+      found.id !== holderId || !hasWakeableTransport(detected);
+    if (!identityChanged && alreadyInPrimaryDir === fromPrimary) return;
     const previousHolderId = holderId;
     detected = found.identity;
     discoveredAgent = found;
     alreadyInPrimaryDir = fromPrimary;
     holderId = found.id;
     cli = found.cli;
+    registerPromise = null;
     upgradeOwnedTargetLeases(previousHolderId);
     reclaimExistingOwned();
   };
 
+  const lookupAncestorIn = (
+    pids: readonly number[],
+    fallbackDefaultDir: boolean,
+  ): Promise<RegisteredAgent | null> =>
+    findAgentByAncestorPids(pids, {
+      stateDir: hub.store.stateDir,
+      env,
+      cwd: process.cwd(),
+      fallbackDefaultDir,
+    }).catch(() => null);
+
+  const resolveBestAncestorAgent = async (
+    pids: readonly number[],
+  ): Promise<{ agent: RegisteredAgent; fromPrimary: boolean } | null> => {
+    const fromPrimary = await lookupAncestorIn(pids, false);
+    if (released || !shouldUseDefaultAgentsFallback(options, env)) {
+      return fromPrimary ? { agent: fromPrimary, fromPrimary: true } : null;
+    }
+    const best = await lookupAncestorIn(pids, true);
+    if (!best) return null;
+    const alreadyMirrored =
+      fromPrimary?.id === best.id &&
+      hasWakeableTransport(fromPrimary.identity) &&
+      fromPrimary.registeredAt === best.registeredAt;
+    return { agent: best, fromPrimary: alreadyMirrored };
+  };
+
   const discoverAncestorAgent = async (): Promise<void> => {
-    if (released || detected !== null) return;
+    if (released || hasCompleteEnvIdentity) return;
     const pids = (cachedAncestorPids ??=
       options.ancestorPids ?? getAncestorPids(process.pid));
     if (pids.length === 0) return;
-
-    const fromPrimary = await findAgentByAncestorPids(pids, {
-      stateDir: hub.store.stateDir,
-      env,
-      fallbackDefaultDir: false,
-    }).catch(() => null);
-    if (fromPrimary) {
-      adoptDiscoveredAgent(fromPrimary, true);
-      return;
-    }
-    if (released || !shouldUseDefaultAgentsFallback(options, env)) return;
-
-    const fromFallback = await findAgentByAncestorPids(pids, {
-      stateDir: hub.store.stateDir,
-      env,
-      fallbackDefaultDir: true,
-    }).catch(() => null);
-    if (fromFallback) {
-      adoptDiscoveredAgent(fromFallback, false);
+    const found = await resolveBestAncestorAgent(pids);
+    if (found) {
+      adoptDiscoveredAgent(found.agent, found.fromPrimary);
     }
   };
 
@@ -422,24 +447,27 @@ export function createLeaseSessionManager(
     return registerPromise;
   };
 
+  const runAncestorDiscovery = async (): Promise<void> => {
+    if (lookupPromise !== null) {
+      await lookupPromise;
+    }
+    if (released || hasCompleteEnvIdentity) return;
+    lookupPromise = discoverAncestorAgent().finally(() => {
+      lookupPromise = null;
+    });
+    await lookupPromise;
+  };
+
   const ensureRegistered = async (branch?: string): Promise<void> => {
     if (released) return;
-    if (!detected) {
-      if (lookupPromise !== null) {
-        await lookupPromise;
-      }
-      if (!released && !detected) {
-        lookupPromise = discoverAncestorAgent().finally(() => {
-          lookupPromise = null;
-        });
-        await lookupPromise;
-      }
+    if (!hasCompleteEnvIdentity) {
+      await runAncestorDiscovery();
     }
     if (released || !detected) return;
     await persistRegistration(branch);
   };
 
-  if (detected) {
+  if (hasCompleteEnvIdentity) {
     reclaimExistingOwned();
     if (ownedTargetIds.size > 0) {
       void persistRegistration();

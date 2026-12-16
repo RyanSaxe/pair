@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +33,7 @@ export interface RegistryOptions extends StateDirOptions {
 
 export interface FindAgentByAncestorPidsOptions extends RegistryOptions {
   readonly fallbackDefaultDir?: boolean;
+  readonly cwd?: string;
 }
 
 export interface RegisterAgentOptions extends RegistryOptions {
@@ -152,26 +154,104 @@ function buildPidOrderMap(pids: readonly number[]): Map<number, number> {
   return order;
 }
 
+function canonicalizeDir(dir: string): string {
+  const resolved = path.resolve(dir);
+  try {
+    return realpathSync(resolved);
+  } catch {
+    return resolved;
+  }
+}
+
+function containedDepth(parent: string, child: string): number | null {
+  const rel = path.relative(parent, child);
+  if (
+    !rel ||
+    rel === ".." ||
+    rel.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(rel)
+  ) {
+    return null;
+  }
+  return rel.split(path.sep).length;
+}
+
+interface DirectoryMatchScore {
+  readonly dirRank: 0 | 1 | 2;
+  readonly dirDistance: number;
+}
+
+function scoreDirectoryMatch(
+  entryDir: string,
+  targetCwd: string | null,
+): DirectoryMatchScore {
+  if (targetCwd === null) {
+    return { dirRank: 0, dirDistance: 0 };
+  }
+  const canonicalEntry = canonicalizeDir(entryDir);
+  if (canonicalEntry === targetCwd) {
+    return { dirRank: 0, dirDistance: 0 };
+  }
+  const distance =
+    containedDepth(canonicalEntry, targetCwd) ??
+    containedDepth(targetCwd, canonicalEntry);
+  if (distance !== null) {
+    return { dirRank: 1, dirDistance: distance };
+  }
+  return { dirRank: 2, dirDistance: Number.POSITIVE_INFINITY };
+}
+
+interface AncestorMatchCandidate {
+  readonly entry: RegisteredAgent;
+  readonly pidRank: number;
+  readonly dirRank: 0 | 1 | 2;
+  readonly dirDistance: number;
+}
+
+function isBetterAncestorCandidate(
+  candidate: AncestorMatchCandidate,
+  currentBest: AncestorMatchCandidate | null,
+): boolean {
+  if (!currentBest) return true;
+  if (candidate.pidRank !== currentBest.pidRank) {
+    return candidate.pidRank < currentBest.pidRank;
+  }
+  if (candidate.dirRank !== currentBest.dirRank) {
+    return candidate.dirRank < currentBest.dirRank;
+  }
+  if (candidate.dirDistance !== currentBest.dirDistance) {
+    return candidate.dirDistance < currentBest.dirDistance;
+  }
+  return (
+    candidate.entry.registeredAt.localeCompare(currentBest.entry.registeredAt) >
+    0
+  );
+}
+
 function pickNearestAncestorMatch(
   entries: readonly RegisteredAgent[],
   pidOrder: ReadonlyMap<number, number>,
+  targetCwd: string | null,
 ): RegisteredAgent | null {
-  let best: RegisteredAgent | null = null;
-  let bestRank = Number.POSITIVE_INFINITY;
+  let best: AncestorMatchCandidate | null = null;
   for (const entry of entries) {
-    const rank = pidOrder.get(entry.pid);
-    if (rank === undefined) continue;
-    if (
-      rank < bestRank ||
-      (rank === bestRank &&
-        best !== null &&
-        entry.registeredAt.localeCompare(best.registeredAt) > 0)
-    ) {
-      best = entry;
-      bestRank = rank;
+    const pidRank = pidOrder.get(entry.pid);
+    if (pidRank === undefined) continue;
+    const { dirRank, dirDistance } = scoreDirectoryMatch(
+      entry.directory,
+      targetCwd,
+    );
+    const candidate: AncestorMatchCandidate = {
+      entry,
+      pidRank,
+      dirRank,
+      dirDistance,
+    };
+    if (isBetterAncestorCandidate(candidate, best)) {
+      best = candidate;
     }
   }
-  return best;
+  return best?.entry ?? null;
 }
 
 function resolveDefaultAgentsDir(env?: NodeJS.ProcessEnv): string {
@@ -270,6 +350,11 @@ export async function findAgent(
   return matchAgent(running, query);
 }
 
+function resolveTargetCwd(cwd?: string): string | null {
+  const trimmed = cwd?.trim();
+  return trimmed ? canonicalizeDir(trimmed) : null;
+}
+
 export async function findAgentByAncestorPids(
   pids: readonly number[],
   options?: FindAgentByAncestorPidsOptions,
@@ -277,20 +362,25 @@ export async function findAgentByAncestorPids(
   const pidOrder = buildPidOrderMap(pids);
   if (pidOrder.size === 0) return null;
 
-  const checkPid = options?.isPidAlive ?? isProcessAlive;
-  const primaryDir = resolveAgentsDir(options);
-  const fromProvider = await tryProviderListAgents(options);
+  const opts = options ?? {};
+  const checkPid = opts.isPidAlive ?? isProcessAlive;
+  const targetCwd = resolveTargetCwd(opts.cwd);
+  const primaryDir = resolveAgentsDir(opts);
   const primaryEntries =
-    fromProvider ?? (await scanAgentsDirReadOnly(primaryDir, checkPid));
-  const primaryMatch = pickNearestAncestorMatch(primaryEntries, pidOrder);
-  if (primaryMatch) return primaryMatch;
-
-  if (options?.fallbackDefaultDir === false) return null;
-  const defaultDir = resolveDefaultAgentsDir(options?.env);
-  if (path.resolve(defaultDir) === path.resolve(primaryDir)) return null;
-
-  const fallbackEntries = await scanAgentsDirReadOnly(defaultDir, checkPid);
-  return pickNearestAncestorMatch(fallbackEntries, pidOrder);
+    (await tryProviderListAgents(opts)) ??
+    (await scanAgentsDirReadOnly(primaryDir, checkPid));
+  const defaultDir = resolveDefaultAgentsDir(opts.env);
+  const scanFallback =
+    opts.fallbackDefaultDir !== false &&
+    path.resolve(defaultDir) !== path.resolve(primaryDir);
+  const fallbackEntries = scanFallback
+    ? await scanAgentsDirReadOnly(defaultDir, checkPid)
+    : [];
+  return pickNearestAncestorMatch(
+    [...primaryEntries, ...fallbackEntries],
+    pidOrder,
+    targetCwd,
+  );
 }
 
 function resolveRegistrationName(input: {

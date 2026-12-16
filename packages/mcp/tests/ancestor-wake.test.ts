@@ -279,3 +279,148 @@ void test("late PreInvocation hook registration upgrades earlier mcp-* targets w
   assert.equal(envCtx.hub.store.getTargetLiveness("live-sibling-art"), "live");
   assert.equal(getArtifactLease(envCtx.hub, "live-sibling-art").pid, parentPid);
 });
+
+void test("Copilot sessionId-only env enriches {port, sdk} from ancestor registry and shared Codex daemon re-resolves to cwd thread after registration", async (t) => {
+  const envCtx = await startTestHub(t);
+  const parentPid = resolveTestParentPid();
+  const fallbackAgentsDir = path.join(envCtx.xdgStateHome, "pair", "agents");
+  await fs.mkdir(fallbackAgentsDir, { recursive: true });
+
+  // 1. Copilot: env has COPILOT_AGENT_SESSION_ID only (no port/sdk/socket).
+  // Fallback registry holds full v0 { sessionId, port, sdk }.
+  const copilotSessionId = "copilot-enrich-sess-1";
+  const copilotFile = path.join(
+    fallbackAgentsDir,
+    `copilot-${copilotSessionId}.json`,
+  );
+  await fs.writeFile(
+    copilotFile,
+    `${JSON.stringify(
+      {
+        id: `copilot:${copilotSessionId}`,
+        name: "stress-copilot",
+        cli: "copilot",
+        directory: process.cwd(),
+        branch: null,
+        pid: parentPid,
+        target: {
+          harness: "copilot",
+          sessionId: copilotSessionId,
+          port: 54321,
+          sdk: "/fake/copilot-sdk/index.js",
+        },
+        registeredAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+    { encoding: "utf8", mode: 0o600 },
+  );
+
+  const copilotEnv: NodeJS.ProcessEnv = {
+    XDG_STATE_HOME: envCtx.xdgStateHome,
+    COPILOT_AGENT_SESSION_ID: copilotSessionId,
+  };
+  const copilotHandlers = createToolHandlers({
+    hub: envCtx.hub,
+    baseUrl: envCtx.url,
+    openBrowserUrl: () => {},
+    env: copilotEnv,
+    ancestorPids: [parentPid],
+  });
+  t.after(() => copilotHandlers.releaseLeases());
+
+  await copilotHandlers.create_artifact({
+    id: "copilot-enriched-art",
+    title: "Copilot Enriched",
+    kind: "html",
+    content: "<p>Hello Copilot</p>",
+  });
+  const mirroredCopilot = await findAgent(`copilot:${copilotSessionId}`, {
+    stateDir: envCtx.stateDir,
+    env: copilotEnv,
+  });
+  assert.ok(mirroredCopilot);
+  assert.equal(mirroredCopilot.identity.port, 54321);
+  assert.equal(mirroredCopilot.identity.sdk, "/fake/copilot-sdk/index.js");
+});
+
+void test("shared Codex daemon re-resolves from stale mirrored non-cwd thread to exact cwd thread after late registration", async (t) => {
+  const envCtx = await startTestHub(t);
+  const parentPid = resolveTestParentPid();
+  const fallbackAgentsDir = path.join(envCtx.xdgStateHome, "pair", "agents");
+  await fs.mkdir(fallbackAgentsDir, { recursive: true });
+
+  // Startup sees only an unrelated old Codex thread in another folder and
+  // mirrors it into primary stateDir/agents.
+  await fs.writeFile(
+    path.join(fallbackAgentsDir, "codex-old-other-dir.json"),
+    `${JSON.stringify(
+      {
+        id: "codex:old-other-dir",
+        name: "old-other",
+        cli: "codex",
+        directory: "/tmp/some-other-repo",
+        branch: null,
+        pid: parentPid,
+        target: {
+          harness: "codex",
+          thread: "old-other-dir",
+          socket: "/tmp/codex.sock",
+        },
+        registeredAt: new Date(Date.now() - 5_000).toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+    { encoding: "utf8", mode: 0o600 },
+  );
+
+  const codexEnv: NodeJS.ProcessEnv = {
+    XDG_STATE_HOME: envCtx.xdgStateHome,
+  };
+  const codexHandlers = createToolHandlers({
+    hub: envCtx.hub,
+    baseUrl: envCtx.url,
+    openBrowserUrl: () => {},
+    env: codexEnv,
+    ancestorPids: [parentPid],
+  });
+  t.after(() => codexHandlers.releaseLeases());
+  await new Promise((r) => setTimeout(r, 40));
+
+  // Now the real cwd Codex thread registers in fallback dir before create_artifact.
+  await fs.writeFile(
+    path.join(fallbackAgentsDir, "codex-cwd-thread.json"),
+    `${JSON.stringify(
+      {
+        id: "codex:cwd-thread",
+        name: "cwd-codex",
+        cli: "codex",
+        directory: process.cwd(),
+        branch: null,
+        pid: parentPid,
+        target: {
+          harness: "codex",
+          thread: "cwd-thread",
+          socket: "/tmp/codex.sock",
+        },
+        registeredAt: new Date().toISOString(),
+      },
+      null,
+      2,
+    )}\n`,
+    { encoding: "utf8", mode: 0o600 },
+  );
+
+  await codexHandlers.create_artifact({
+    id: "codex-cwd-art",
+    title: "Codex CWD",
+    kind: "html",
+    content: "<p>Hello Codex</p>",
+  });
+  assert.equal(
+    getArtifactLease(envCtx.hub, "codex-cwd-art").holderId,
+    "codex:cwd-thread",
+  );
+});

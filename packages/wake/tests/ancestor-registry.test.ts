@@ -274,3 +274,93 @@ void test("getAncestorPids walks parent PIDs cleanly and findAgentByAncestorPids
   assert.ok(fromPrimary);
   assert.equal(fromPrimary.id, "antigravity:conv-primary");
 });
+
+void test("findAgentByAncestorPids breaks shared-daemon PID ties by cwd match before registeredAt", async (t) => {
+  const root = makeTempDir(t, "pair-wake-cwd-tie-");
+  const stateDir = path.join(root, "state");
+  const agentsDir = path.join(stateDir, "agents");
+  const workDir = path.join(root, "project", "work");
+  const nestedDir = path.join(workDir, "packages", "app");
+  const memoriesDir = path.join(root, "codex-memories");
+  const symlinkWorkDir = path.join(root, "work-link");
+
+  await fs.mkdir(nestedDir, { recursive: true });
+  await fs.mkdir(memoriesDir, { recursive: true });
+  await fs.symlink(workDir, symlinkWorkDir);
+
+  // Shared daemon PID 60001 hosts both an older session in workDir and a newer
+  // background memories session in codex-memories.
+  await writeJson(path.join(agentsDir, "codex-work.json"), {
+    id: "codex:thr-work",
+    name: "work-5d",
+    cli: "codex",
+    directory: workDir,
+    branch: "main",
+    pid: 60001,
+    target: { harness: "codex", thread: "thr-work" },
+    registeredAt: "2026-12-16T02:00:00.000Z",
+  });
+  await writeJson(path.join(agentsDir, "codex-memories.json"), {
+    id: "codex:thr-memories",
+    name: "memories-5d",
+    cli: "codex",
+    directory: memoriesDir,
+    branch: null,
+    pid: 60001,
+    target: { harness: "codex", thread: "thr-memories" },
+    registeredAt: "2026-12-16T02:05:00.000Z",
+  });
+  await writeJson(path.join(agentsDir, "codex-root.json"), {
+    id: "codex:thr-root",
+    name: "root-5d",
+    cli: "codex",
+    directory: root,
+    branch: null,
+    pid: 60001,
+    target: { harness: "codex", thread: "thr-root" },
+    registeredAt: "2026-12-16T02:04:00.000Z",
+  });
+
+  const livePids = new Set([60001, 60002]);
+  const checkPid = (pid: number): boolean => livePids.has(pid);
+
+  // Exact match via symlink (mirrors /tmp vs /private/tmp on macOS) beats newer unrelated session
+  const exactViaSymlink = await findAgentByAncestorPids([60001], {
+    stateDir,
+    cwd: symlinkWorkDir,
+    isPidAlive: checkPid,
+    fallbackDefaultDir: false,
+  });
+  assert.ok(exactViaSymlink);
+  assert.equal(exactViaSymlink.id, "codex:thr-work");
+
+  // Nested cwd picks nearest containing directory (workDir distance 2 beats root distance 4 and unrelated memoriesDir)
+  const fromNested = await findAgentByAncestorPids([60001], {
+    stateDir,
+    cwd: nestedDir,
+    isPidAlive: checkPid,
+    fallbackDefaultDir: false,
+  });
+  assert.ok(fromNested);
+  assert.equal(fromNested.id, "codex:thr-work");
+
+  // Closer ancestor PID still outranks a more distant ancestor even if the distant ancestor matches cwd
+  await writeJson(path.join(agentsDir, "codex-closer-pid.json"), {
+    id: "codex:thr-closer",
+    name: "closer-pid",
+    cli: "codex",
+    directory: memoriesDir,
+    branch: null,
+    pid: 60002,
+    target: { harness: "codex", thread: "thr-closer" },
+    registeredAt: "2026-12-16T01:00:00.000Z",
+  });
+  const closerPidWins = await findAgentByAncestorPids([60002, 60001], {
+    stateDir,
+    cwd: workDir,
+    isPidAlive: checkPid,
+    fallbackDefaultDir: false,
+  });
+  assert.ok(closerPidWins);
+  assert.equal(closerPidWins.id, "codex:thr-closer");
+});

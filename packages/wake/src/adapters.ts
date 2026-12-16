@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { wakeCodexDaemon } from "./codex-daemon.ts";
 import { defaultRunProcess, getErrorMessage } from "./process.ts";
 import { sendSocketLines, sendSocketRequest } from "./socket.ts";
 import type { SocketSendResult } from "./socket.ts";
@@ -221,6 +223,33 @@ async function wakeCodexQueue(
   }
 }
 
+function shouldTryCodexDaemon(
+  target: AgentIdentity,
+  options?: WakeOptions,
+): boolean {
+  if (!options?.runProcess) return true;
+  return Boolean(target.socket && existsSync(target.socket));
+}
+
+async function wakeCodexThread(
+  target: AgentIdentity & { readonly threadId: string },
+  message: string,
+  options?: WakeOptions,
+): Promise<WakeResult> {
+  if (shouldTryCodexDaemon(target, options)) {
+    const socketPath =
+      target.socket ?? defaultCodexSocket(options?.env ?? process.env);
+    const daemonResult = await wakeCodexDaemon({
+      threadId: target.threadId,
+      socketPath,
+      message,
+      timeoutMs: options?.timeoutMs,
+    });
+    if (daemonResult) return daemonResult;
+  }
+  return wakeCodexQueue(target.threadId, message, options);
+}
+
 export const codexAdapter: WakeAdapter = {
   cli: "codex",
   name: "Codex",
@@ -253,7 +282,11 @@ export const codexAdapter: WakeAdapter = {
     options?: WakeOptions,
   ): Promise<WakeResult> {
     if (target.threadId) {
-      return wakeCodexQueue(target.threadId, message, options);
+      return wakeCodexThread(
+        { ...target, threadId: target.threadId },
+        message,
+        options,
+      );
     }
     if (!target.socket) {
       return {
@@ -483,6 +516,94 @@ export const piAdapter: WakeAdapter = {
   },
 };
 
+const COPILOT_SDK_WAKE_SCRIPT = [
+  'import { pathToFileURL } from "node:url";',
+  "const [sdk, port, sessionId, mode, prompt] = process.argv.slice(1);",
+  "const { CopilotClient, approveAll } = await import(pathToFileURL(sdk).href);",
+  "const client = new CopilotClient({",
+  '  connection: { kind: "uri", url: `http://127.0.0.1:${port}` },',
+  '  logLevel: "error",',
+  "});",
+  "await client.start();",
+  "try {",
+  "  const session = await client.resumeSession(sessionId, {",
+  "    onPermissionRequest: approveAll,",
+  "  });",
+  "  await session.send({ prompt, mode });",
+  "} finally {",
+  "  await client.stop();",
+  "}",
+].join("\n");
+
+interface CopilotSdkConfig {
+  readonly sessionId: string;
+  readonly port: number;
+  readonly sdk: string;
+}
+
+function readCopilotSdkConfig(target: AgentIdentity): CopilotSdkConfig | null {
+  const { sessionId, port, sdk } = target;
+  if (!sessionId || !port || !sdk) return null;
+  return { sessionId, port, sdk };
+}
+
+async function wakeCopilotSdk(
+  config: CopilotSdkConfig,
+  message: string,
+  options?: WakeOptions,
+): Promise<WakeResult> {
+  const opts = options ?? {};
+  const run = opts.runProcess ?? defaultRunProcess;
+  const runOpts = {
+    env: opts.env ?? process.env,
+    timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+  };
+  const send = (mode: "immediate" | "enqueue") =>
+    run(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        COPILOT_SDK_WAKE_SCRIPT,
+        "--",
+        config.sdk,
+        String(config.port),
+        config.sessionId,
+        mode,
+        message,
+      ],
+      runOpts,
+    );
+  try {
+    await send("immediate");
+    return {
+      ok: true,
+      mode: "delivered",
+      cli: "copilot",
+      via: "immediate",
+      steerable: true,
+    };
+  } catch {
+    try {
+      await send("enqueue");
+      return {
+        ok: true,
+        mode: "delivered",
+        cli: "copilot",
+        via: "enqueue",
+        steerable: false,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        mode: "failed",
+        cli: "copilot",
+        reason: getErrorMessage(err),
+      };
+    }
+  }
+}
+
 export const copilotAdapter: WakeAdapter = {
   cli: "copilot",
   name: "Copilot CLI",
@@ -511,12 +632,16 @@ export const copilotAdapter: WakeAdapter = {
     message: string,
     options?: WakeOptions,
   ): Promise<WakeResult> {
+    const sdkConfig = readCopilotSdkConfig(target);
+    if (sdkConfig) {
+      return wakeCopilotSdk(sdkConfig, message, options);
+    }
     if (!target.socket) {
       return {
         ok: false,
         mode: "unavailable",
         cli: "copilot",
-        reason: "No Copilot wake socket configured",
+        reason: "No Copilot wake socket or SDK server configured",
       };
     }
     const result = await sendSocketRequest(
