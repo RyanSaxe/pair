@@ -231,7 +231,10 @@ function resolveVisibleStatusText(
   ) {
     return undefined;
   }
-  if (isWakeDeliveryFailed(lastMsg) && statusText === "Waiting for agent…") {
+  if (
+    isWakeDeliveryFailed(lastMsg) &&
+    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
+  ) {
     return undefined;
   }
   return statusText;

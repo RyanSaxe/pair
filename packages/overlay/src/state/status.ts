@@ -745,7 +745,12 @@ function selectAfterLiveStatus(
   if (urgent.length > 0) {
     return combinePersistentStates([...urgent, ...passive]);
   }
-  return selectWaitingPill(pendingTargets) ?? combinePersistentStates(passive);
+  const suppressWaiting =
+    input.liveness === "offline" ||
+    input.liveness === "archived" ||
+    ctx.latestFailure?.receipt?.state === "wake_unavailable";
+  const waiting = suppressWaiting ? null : selectWaitingPill(pendingTargets);
+  return waiting ?? combinePersistentStates(passive);
 }
 
 function selectFeedbackSentPill(
@@ -761,9 +766,19 @@ function selectFeedbackSentPill(
   };
 }
 
-export function selectStatusPill(
+function selectPendingRevisionPill(
   input: StatusPillInput,
+  ctx: {
+    latestFailure: PendingTarget | null;
+    unread: UnreadReplySummary | null;
+  },
 ): StatusPillModel | null {
+  if (!selectRevisionReadyState(input, ctx.unread)) return null;
+  const { urgent, passive } = collectPersistentStates(input, ctx);
+  return combinePersistentStates([...urgent, ...passive]);
+}
+
+function selectImmediatePill(input: StatusPillInput): StatusPillModel | null {
   const connectionPill = selectConnectionPill(input.connectionState);
   if (connectionPill) return connectionPill;
   if (input.sending) {
@@ -772,10 +787,14 @@ export function selectStatusPill(
   if (input.errorMessage) {
     return { tone: "warn", text: input.errorMessage };
   }
-  const undoPill = selectUndoDeletePill(input.undoDelete);
-  if (undoPill) return undoPill;
-  const sentPill = selectFeedbackSentPill(input.banner);
-  if (sentPill) return sentPill;
+  return selectUndoDeletePill(input.undoDelete);
+}
+
+export function selectStatusPill(
+  input: StatusPillInput,
+): StatusPillModel | null {
+  const immediate = selectImmediatePill(input);
+  if (immediate) return immediate;
 
   const unread = listUnreadReplies(input);
   const pendingTargets = collectPendingTargets(input.feedback);
@@ -785,13 +804,18 @@ export function selectStatusPill(
     unread,
     nowMs: input.nowMs ?? Date.now(),
   });
-  if (liveStatus) return liveStatus;
-  if (input.hostStatus?.kind === "activity") {
-    return formatHostStatusPill(input.hostStatus);
+  if (!liveStatus?.busy) {
+    const pendingRevision = selectPendingRevisionPill(input, {
+      latestFailure,
+      unread,
+    });
+    if (pendingRevision) return pendingRevision;
   }
 
-  return selectAfterLiveStatus(input, pendingTargets, {
-    latestFailure,
-    unread,
-  });
+  return (
+    selectFeedbackSentPill(input.banner) ??
+    liveStatus ??
+    selectHostStatusByKind(input.hostStatus, "activity") ??
+    selectAfterLiveStatus(input, pendingTargets, { latestFailure, unread })
+  );
 }

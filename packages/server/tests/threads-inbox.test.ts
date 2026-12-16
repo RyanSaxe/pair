@@ -484,3 +484,107 @@ void test("GET /api/threads preserves explicit thread namespace even when anchor
   assert.ok(match, "expected explicit-namespace thread in ?namespace=payments");
   assert.equal(match.namespace, "payments");
 });
+
+void test("POST /api/system/broadcast relays SSE events to live listeners and rejects unknown events", async (t) => {
+  const env = await startServer(t);
+  const received: Array<{ event: string; data: unknown }> = [];
+  const unsubscribe = env.server.sse.subscribe((event, data) => {
+    received.push({ event, data });
+  });
+  t.after(unsubscribe);
+
+  const okRes = await fetch(`${env.url}/api/system/broadcast`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "thread:updated",
+      data: { targetId: "demo-art", threadId: "thr-1" },
+    }),
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(received.length, 1);
+  assert.equal(received[0]?.event, "thread:updated");
+  assert.deepEqual(received[0]?.data, {
+    targetId: "demo-art",
+    threadId: "thr-1",
+  });
+
+  const badRes = await fetch(`${env.url}/api/system/broadcast`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "not:a:real:event", data: {} }),
+  });
+  assert.equal(badRes.status, 400);
+});
+
+void test("replying to an existing thread after agent disconnects updates thread delivery to wake_unavailable", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createArtifact({
+    id: "art-disconnect",
+    title: "Disconnect Test",
+    kind: "html",
+    content: "<p>Hello</p>",
+    lease: {
+      holderId: "antigravity:test-conv",
+      cli: "antigravity",
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  });
+
+  const createRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/threads`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        text: "First turn while live",
+      }),
+    },
+  );
+  assert.equal(createRes.status, 201);
+  const created = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await createRes.json());
+
+  // Disconnect agent so target lease is null (offline)
+  env.server.store.updateArtifact("art-disconnect", { lease: null });
+
+  const replyRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/threads/${encodeURIComponent(created.thread.id)}/messages`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({ text: "Follow-up after disconnect" }),
+    },
+  );
+  assert.equal(replyRes.status, 200);
+
+  const stateRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/state`,
+  );
+  assert.equal(stateRes.status, 200);
+  const stateBody = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            messages: z.array(
+              z.object({
+                author: z.string(),
+                delivery: z.object({ state: z.string() }).optional(),
+              }),
+            ),
+          }),
+        ),
+      }),
+    })
+    .parse(await stateRes.json());
+  const thread = stateBody.feedback.threads.find(
+    (item) => item.id === created.thread.id,
+  );
+  assert.equal(thread?.messages.at(-1)?.delivery?.state, "wake_unavailable");
+});

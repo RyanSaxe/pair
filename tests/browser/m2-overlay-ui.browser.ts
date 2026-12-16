@@ -315,7 +315,10 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
         ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
   );
   assert.match(scrolledText, /Check anchor visibility/);
-  assert.doesNotMatch(scrolledText, /Referenced item is currently hidden/);
+  assert.doesNotMatch(
+    scrolledText,
+    /Quoted item is hidden in the current view/,
+  );
 
   await page.evaluate(() => {
     const el = document.getElementById("demo-anchored-block");
@@ -323,12 +326,24 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
     window.dispatchEvent(new Event("resize"));
   });
   await page.waitForTimeout(150);
-  const hiddenText = await page.evaluate(
-    () =>
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
-  );
-  assert.match(hiddenText, /Referenced item is currently hidden/);
+  const hiddenInfo = await page.evaluate(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const pop = shadow?.querySelector(".popover");
+    const hd = pop?.querySelector(".pop-whisper-hd");
+    const strip = pop?.querySelector(".pop-hidden-strip");
+    const composer = pop?.querySelector(".composer");
+    if (!hd || !strip || !composer) {
+      return { text: "", afterHeader: false, aboveComposer: false };
+    }
+    const pos = strip.compareDocumentPosition(composer);
+    return {
+      text: strip.textContent ?? "",
+      afterHeader: hd.nextElementSibling === strip,
+      aboveComposer: (pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    };
+  });
+  assert.match(hiddenInfo.text, /Quoted item is hidden in the current view/);
+  assert.equal(hiddenInfo.afterHeader, true);
+  assert.equal(hiddenInfo.aboveComposer, true);
   assert.deepEqual(errors, []);
 });

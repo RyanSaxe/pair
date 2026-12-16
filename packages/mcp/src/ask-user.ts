@@ -7,8 +7,6 @@ import {
   validateHtmlContent,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
-import { registerAgent } from "@ryansaxe/pair-wake";
-import type { AgentIdentity } from "@ryansaxe/pair-wake";
 import type { z } from "zod";
 import {
   buildTargetUrls,
@@ -133,32 +131,12 @@ function resolveAskTarget(
   return resolveStandaloneTarget(input);
 }
 
-async function registerDetectedAgentBestEffort(options: {
-  readonly identity: AgentIdentity | null;
-  readonly stateDir: string;
-  readonly env: NodeJS.ProcessEnv;
-  readonly branch?: string;
-}): Promise<void> {
-  if (!options.identity) return;
-  try {
-    await registerAgent({
-      identity: options.identity,
-      stateDir: options.stateDir,
-      env: options.env,
-      branch: options.branch ?? null,
-    });
-  } catch {
-    // Best-effort agent registration; lease still persists on the thread.
-  }
-}
-
 export function buildAskUserHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
 ): PairToolHandlers["ask_user"] {
   const { hub } = options;
   return async (rawInput) => {
-    leases.refreshAll();
     const input = AskUserToolInputSchema.parse(rawInput);
     if (input.tsx !== undefined) {
       await hub.tsxCompiler.compile(input.tsx);
@@ -166,14 +144,10 @@ export function buildAskUserHandler(
     if (input.html !== undefined) {
       validateHtmlContent(input.html);
     }
+    await leases.ensureRegistered(input.context?.branch);
+    leases.refreshAll();
     const env = options.env ?? process.env;
     const lease = leases.resolveForCreate(undefined) ?? undefined;
-    await registerDetectedAgentBestEffort({
-      identity: leases.detectedIdentity,
-      stateDir: hub.store.stateDir,
-      env,
-      branch: input.context?.branch,
-    });
 
     const title = deriveQuestionTitle(input.question, input.title);
     const target = resolveAskTarget(hub, input);

@@ -239,13 +239,13 @@ export function buildCreateCollectionHandler(
 ): PairToolHandlers["create_collection"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = CreateCollectionToolInputSchema.parse(rawInput);
     const plugin = resolveRequiredPlugin(hub, input.providerId);
     await validateTsxPages(hub, input.pages);
 
     const lease = leases.resolveForCreate(input.lease);
-    await leases.ensureRegistered();
     const { collection, pluginResult } = await createCollectionViaPluginOrStore(
       {
         hub,
@@ -390,6 +390,7 @@ export function buildUpdateCollectionHandler(
 ): PairToolHandlers["update_collection"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = UpdateCollectionToolInputSchema.parse(rawInput);
     const existing = hub.store.getCollection(input.collectionId);

@@ -12,6 +12,7 @@ import { formatOverlayThemeCss, renderArtifactHtml } from "./html.ts";
 import {
   buildOverlayInjectionHtml,
   escapeHtml,
+  readJsonBody,
   sendError,
   sendHtml,
   sendJson,
@@ -24,8 +25,24 @@ import {
 } from "./routes-artifact-views.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import { decodeSegment } from "./routes-system.ts";
+import type { SseEventName } from "./sse.ts";
 
 const LOOPBACK_ADDRS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const RELAYABLE_SSE_EVENTS: ReadonlyMap<string, SseEventName> = new Map([
+  ["artifact:updated", "artifact:updated"],
+  ["collection:updated", "collection:updated"],
+  ["thread:updated", "thread:updated"],
+  ["feedback:created", "feedback:created"],
+  ["notification:created", "notification:created"],
+  ["notification:read", "notification:read"],
+  ["config:updated", "config:updated"],
+  ["progress:updated", "progress:updated"],
+]);
+
+function parseRelayableSseEvent(value: unknown): SseEventName | null {
+  if (typeof value !== "string") return null;
+  return RELAYABLE_SSE_EVENTS.get(value) ?? null;
+}
 
 let cachedHubVersion: string | null = null;
 
@@ -54,7 +71,29 @@ function isLoopbackRemoteAddress(addr: string | undefined): boolean {
   return LOOPBACK_ADDRS.has(addr.trim());
 }
 
-export function handleLifecycleRoutes(ctx: ServerRouteContext): boolean {
+async function handleBroadcastRelay(ctx: ServerRouteContext): Promise<boolean> {
+  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
+    sendError(ctx.res, 403, "Broadcast relay is only permitted from loopback.");
+    return true;
+  }
+  const body = await readJsonBody(ctx.req);
+  const event = parseRelayableSseEvent(
+    body && typeof body === "object" ? Reflect.get(body, "event") : undefined,
+  );
+  const data =
+    body && typeof body === "object" ? Reflect.get(body, "data") : undefined;
+  if (!event) {
+    sendError(ctx.res, 400, "Invalid SSE event name.");
+    return true;
+  }
+  ctx.sse.broadcast(event, data);
+  sendJson(ctx.res, 200, { ok: true, relayed: true });
+  return true;
+}
+
+export function handleLifecycleRoutes(
+  ctx: ServerRouteContext,
+): Promise<boolean> | boolean {
   const { method, pathname, res } = ctx;
 
   if (method === "GET" && pathname === "/health") {
@@ -69,6 +108,10 @@ export function handleLifecycleRoutes(ctx: ServerRouteContext): boolean {
       fingerprint: ctx.plugins.computeFingerprint(version),
     });
     return true;
+  }
+
+  if (method === "POST" && pathname === "/api/system/broadcast") {
+    return handleBroadcastRelay(ctx);
   }
 
   if (

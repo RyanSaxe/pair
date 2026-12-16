@@ -117,6 +117,8 @@ export interface ResizeHandleControl {
 
 export interface ResizableSurface {
   readonly size: SurfaceSize | undefined;
+  /** Offset added by non-centered edge resizes so drag translation can compose cleanly. */
+  readonly shift: { readonly x: number; readonly y: number };
   /** Keeps the undragged edges still when a surface's own layout moves them. */
   readonly translate: string | undefined;
   readonly resizing: boolean;
@@ -356,6 +358,7 @@ export function useResizableSurface(
   const shifted = viewport.enabled && (shift.x !== 0 || shift.y !== 0);
   return {
     size,
+    shift: shifted ? shift : NO_SHIFT,
     translate: shifted ? `${shift.x}px ${shift.y}px` : undefined,
     resizing: activeEdge !== null,
     handles,

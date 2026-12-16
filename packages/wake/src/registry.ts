@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { canonicalAgentId, parseRegisteredAgentData } from "./legacy-agent.ts";
 import { getErrorCode, isProcessAlive } from "./process.ts";
 import {
   ProviderRegisterResponseSchema,
@@ -27,6 +28,10 @@ export interface RegistryOptions extends StateDirOptions {
   readonly configDir?: string;
   readonly provider?: readonly string[] | null;
   readonly timeoutMs?: number;
+}
+
+export interface FindAgentByAncestorPidsOptions extends RegistryOptions {
+  readonly fallbackDefaultDir?: boolean;
 }
 
 export interface RegisterAgentOptions extends RegistryOptions {
@@ -58,13 +63,6 @@ export function validateAgentName(name: string): void {
       `Invalid agent name "${name}": must be 1-64 letters, digits, or hyphens starting with a letter or digit.`,
     );
   }
-}
-
-function canonicalAgentId(identity: AgentIdentity): string {
-  const prefix = `${identity.cli}:`;
-  return identity.id.startsWith(prefix)
-    ? identity.id
-    : `${prefix}${identity.id}`;
 }
 
 function agentFileName(id: string): string {
@@ -122,11 +120,65 @@ async function parseAgentFile(
 ): Promise<RegisteredAgent | null> {
   try {
     const raw = await fs.readFile(filePath, "utf8");
-    const parsed = RegisteredAgentSchema.safeParse(JSON.parse(raw));
-    return parsed.success ? parsed.data : null;
+    return parseRegisteredAgentData(JSON.parse(raw));
   } catch {
     return null;
   }
+}
+
+async function scanAgentsDirReadOnly(
+  dir: string,
+  checkPid: (pid: number) => boolean,
+): Promise<RegisteredAgent[]> {
+  const files = await readAgentFiles(dir);
+  const alive: RegisteredAgent[] = [];
+  for (const name of files) {
+    const entry = await parseAgentFile(path.join(dir, name));
+    if (!entry) continue;
+    if (checkPid(entry.pid)) {
+      alive.push(entry);
+    }
+  }
+  return alive;
+}
+
+function buildPidOrderMap(pids: readonly number[]): Map<number, number> {
+  const order = new Map<number, number>();
+  for (const pid of pids) {
+    if (Number.isInteger(pid) && pid > 0 && !order.has(pid)) {
+      order.set(pid, order.size);
+    }
+  }
+  return order;
+}
+
+function pickNearestAncestorMatch(
+  entries: readonly RegisteredAgent[],
+  pidOrder: ReadonlyMap<number, number>,
+): RegisteredAgent | null {
+  let best: RegisteredAgent | null = null;
+  let bestRank = Number.POSITIVE_INFINITY;
+  for (const entry of entries) {
+    const rank = pidOrder.get(entry.pid);
+    if (rank === undefined) continue;
+    if (
+      rank < bestRank ||
+      (rank === bestRank &&
+        best !== null &&
+        entry.registeredAt.localeCompare(best.registeredAt) > 0)
+    ) {
+      best = entry;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+function resolveDefaultAgentsDir(env?: NodeJS.ProcessEnv): string {
+  const baseEnv = env ?? process.env;
+  return resolveAgentsDir({
+    env: { ...baseEnv, PAIR_STATE_DIR: undefined },
+  });
 }
 
 async function tryProviderListAgents(
@@ -216,6 +268,29 @@ export async function findAgent(
 ): Promise<RegisteredAgent | null> {
   const running = await listAgents(options);
   return matchAgent(running, query);
+}
+
+export async function findAgentByAncestorPids(
+  pids: readonly number[],
+  options?: FindAgentByAncestorPidsOptions,
+): Promise<RegisteredAgent | null> {
+  const pidOrder = buildPidOrderMap(pids);
+  if (pidOrder.size === 0) return null;
+
+  const checkPid = options?.isPidAlive ?? isProcessAlive;
+  const primaryDir = resolveAgentsDir(options);
+  const fromProvider = await tryProviderListAgents(options);
+  const primaryEntries =
+    fromProvider ?? (await scanAgentsDirReadOnly(primaryDir, checkPid));
+  const primaryMatch = pickNearestAncestorMatch(primaryEntries, pidOrder);
+  if (primaryMatch) return primaryMatch;
+
+  if (options?.fallbackDefaultDir === false) return null;
+  const defaultDir = resolveDefaultAgentsDir(options?.env);
+  if (path.resolve(defaultDir) === path.resolve(primaryDir)) return null;
+
+  const fallbackEntries = await scanAgentsDirReadOnly(defaultDir, checkPid);
+  return pickNearestAncestorMatch(fallbackEntries, pidOrder);
 }
 
 function resolveRegistrationName(input: {

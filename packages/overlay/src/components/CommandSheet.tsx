@@ -14,6 +14,11 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
+import {
+  composeSurfaceTranslate,
+  surfaceSizeKey,
+  useDraggableSurface,
+} from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
@@ -271,6 +276,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
   const resize = useResizableSurface("sheet");
+  const drag = useDraggableSurface({
+    surfaceRef: dialogRef,
+    clampKey: surfaceSizeKey(resize.size),
+  });
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer() && !props.initialThreadId,
     restoreSelector: '[data-act="bell"]',
@@ -693,10 +702,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         open
         className="sheet cw"
         data-view={mobileView}
+        data-dragging={drag.draggingAttr}
         aria-modal="true"
         aria-label="Inbox and search"
         tabIndex={-1}
-        style={resize.size}
+        style={{
+          ...resize.size,
+          translate: composeSurfaceTranslate({
+            resize: resize.shift,
+            drag: drag.offset,
+          }),
+        }}
         onKeyDown={(ev) =>
           handleWorkbenchDialogKeyDown(ev, {
             selected,
@@ -767,6 +783,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             setMobileView("list");
           }}
           onClose={handleClose}
+          dragHandleProps={drag.handleProps}
         />
 
         <WorkbenchFilterBar

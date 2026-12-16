@@ -23,8 +23,13 @@ import {
   resolveThreadMeta,
 } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
-import { detectCurrentAgent, registerAgent } from "@ryansaxe/pair-wake";
-import type { AgentIdentity } from "@ryansaxe/pair-wake";
+import {
+  detectCurrentAgent,
+  findAgentByAncestorPids,
+  getAncestorPids,
+  registerAgent,
+} from "@ryansaxe/pair-wake";
+import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
 import type {
   CreateToolHandlersOptions,
   McpImageContent,
@@ -114,30 +119,72 @@ function canonicalHolderId(detected: AgentIdentity | null): string {
     : `${prefix}${detected.id}`;
 }
 
-function releaseSingleTargetLease(
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? String(Reflect.get(error, "code"))
+        : "";
+    return code === "EPERM";
+  }
+}
+
+function isLeaseOwnedByLiveOtherProcess(
+  lease: AgentLease | null | undefined,
+): boolean {
+  if (!lease || lease.pid === undefined || lease.pid === process.pid) {
+    return false;
+  }
+  const expiresAtMs = Date.parse(lease.expiresAt);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+    return false;
+  }
+  return isPidAlive(lease.pid);
+}
+
+function canRefreshTargetLease(
+  lease: AgentLease | null | undefined,
+  holderId: string,
+): boolean {
+  return lease?.holderId === holderId && !isLeaseOwnedByLiveOtherProcess(lease);
+}
+
+function canReleaseTargetLease(
+  lease: AgentLease | null | undefined,
+  holderId: string,
+): boolean {
+  if (!lease || lease.holderId !== holderId) return false;
+  if (lease.pid === undefined || lease.pid === process.pid) return true;
+  return !isPidAlive(lease.pid);
+}
+
+function applyArtifactLeaseBroadcast(
   hub: PairServerHandle,
   targetId: string,
-  holderId: string,
+  lease: AgentLease | null,
 ): void {
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact?.lease?.holderId === holderId) {
-    const updated = hub.store.updateArtifact(targetId, { lease: null });
-    if (!updated) return;
-    if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
-      hub.indexDb.upsertDocument(
-        hub.store.buildArtifactSearchDocument(updated),
-      );
-    }
-    const liveness = deriveLiveness({
-      archived: updated.archived,
-      lease: updated.lease,
-    });
-    hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
-    return;
+  const updated = hub.store.updateArtifact(targetId, { lease });
+  if (!updated) return;
+  if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
+    hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(updated));
   }
-  const collection = hub.store.getCollection(targetId);
-  if (collection?.lease?.holderId !== holderId) return;
-  const updated = hub.store.updateCollection(targetId, { lease: null });
+  const liveness = deriveLiveness({
+    archived: updated.archived,
+    lease: updated.lease,
+  });
+  hub.sse.broadcast("artifact:updated", { artifact: updated, liveness });
+}
+
+function applyCollectionLeaseBroadcast(
+  hub: PairServerHandle,
+  targetId: string,
+  lease: AgentLease | null,
+): void {
+  const updated = hub.store.updateCollection(targetId, { lease });
   if (!updated) return;
   hub.indexDb.upsertDocument(hub.store.buildCollectionSearchDocument(updated));
   const liveness = deriveLiveness({
@@ -151,6 +198,79 @@ function releaseSingleTargetLease(
   });
 }
 
+function releaseSingleTargetLease(
+  hub: PairServerHandle,
+  targetId: string,
+  holderId: string,
+): void {
+  const artifact = hub.store.getArtifact(targetId);
+  if (canReleaseTargetLease(artifact?.lease, holderId)) {
+    applyArtifactLeaseBroadcast(hub, targetId, null);
+    return;
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (canReleaseTargetLease(collection?.lease, holderId)) {
+    applyCollectionLeaseBroadcast(hub, targetId, null);
+  }
+}
+
+function upgradeSingleTargetLease(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly previousHolderId: string;
+  readonly nextLease: AgentLease;
+}): void {
+  const { hub, targetId, previousHolderId, nextLease } = options;
+  const artifact = hub.store.getArtifact(targetId);
+  if (canRefreshTargetLease(artifact?.lease, previousHolderId)) {
+    applyArtifactLeaseBroadcast(hub, targetId, nextLease);
+    return;
+  }
+  const collection = hub.store.getCollection(targetId);
+  if (canRefreshTargetLease(collection?.lease, previousHolderId)) {
+    applyCollectionLeaseBroadcast(hub, targetId, nextLease);
+  }
+}
+
+function shouldUseDefaultAgentsFallback(
+  options: CreateToolHandlersOptions,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (options.allowDefaultAgentsFallback !== undefined) {
+    return options.allowDefaultAgentsFallback;
+  }
+  const disabled =
+    env.PAIR_DISABLE_DEFAULT_AGENTS_FALLBACK?.trim().toLowerCase();
+  if (disabled === "1" || disabled === "true") {
+    return false;
+  }
+  if (options.env !== undefined && options.env !== process.env) {
+    return Boolean(options.env.XDG_STATE_HOME?.trim());
+  }
+  return !isTestProcess(env);
+}
+
+async function mirrorDiscoveredAgent(options: {
+  readonly agent: RegisteredAgent;
+  readonly stateDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly branch?: string;
+}): Promise<void> {
+  const base = {
+    identity: options.agent.identity,
+    stateDir: options.stateDir,
+    env: options.env,
+    pid: options.agent.pid,
+    directory: options.agent.directory,
+    branch: options.branch ?? options.agent.branch ?? null,
+  };
+  try {
+    await registerAgent({ ...base, name: options.agent.name });
+  } catch {
+    await registerAgent(base);
+  }
+}
+
 const LEASE_HEARTBEAT_INTERVAL_MS = 5 * 60_000;
 
 export function createLeaseSessionManager(
@@ -158,13 +278,18 @@ export function createLeaseSessionManager(
 ): LeaseSessionManager {
   const { hub } = options;
   const env = options.env ?? process.env;
-  const detected = detectCurrentAgent(env);
-  const holderId = canonicalHolderId(detected);
-  const cli = detected?.cli ?? "mcp";
+  let detected: AgentIdentity | null = detectCurrentAgent(env);
+  let discoveredAgent: RegisteredAgent | null = null;
+  let alreadyInPrimaryDir = false;
+  let holderId = canonicalHolderId(detected);
+  let cli = detected?.cli ?? "mcp";
   const startedAt = new Date().toISOString();
   const ownedTargetIds = new Set<string>();
+  let cachedAncestorPids: readonly number[] | null = null;
+  let lookupPromise: Promise<void> | null = null;
   let registerPromise: Promise<void> | null = null;
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  let released = false;
 
   const buildLease = (): AgentLease => ({
     holderId,
@@ -179,12 +304,12 @@ export function createLeaseSessionManager(
     const nextLease = buildLease();
     for (const targetId of ownedTargetIds) {
       const artifact = hub.store.getArtifact(targetId);
-      if (artifact?.lease?.holderId === holderId) {
+      if (canRefreshTargetLease(artifact?.lease, holderId)) {
         hub.store.updateArtifact(targetId, { lease: nextLease });
         continue;
       }
       const collection = hub.store.getCollection(targetId);
-      if (collection?.lease?.holderId === holderId) {
+      if (canRefreshTargetLease(collection?.lease, holderId)) {
         hub.store.updateCollection(targetId, { lease: nextLease });
       }
     }
@@ -196,19 +321,18 @@ export function createLeaseSessionManager(
     heartbeatTimer.unref();
   };
 
-  const ensureRegistered = (branch?: string): Promise<void> => {
-    if (!detected) return Promise.resolve();
-    registerPromise ??= registerAgent({
-      identity: detected,
-      stateDir: hub.store.stateDir,
-      env,
-      branch: branch ?? null,
-    })
-      .then(() => undefined)
-      .catch(() => {
-        registerPromise = null;
+  const upgradeOwnedTargetLeases = (previousHolderId: string): void => {
+    if (previousHolderId === holderId || ownedTargetIds.size === 0) return;
+    const nextLease = buildLease();
+    for (const targetId of ownedTargetIds) {
+      upgradeSingleTargetLease({
+        hub,
+        targetId,
+        previousHolderId,
+        nextLease,
       });
-    return registerPromise;
+    }
+    ensureHeartbeat();
   };
 
   const reclaimExistingOwned = (): void => {
@@ -218,20 +342,126 @@ export function createLeaseSessionManager(
       ...hub.store.listCollections(),
     ];
     for (const target of candidates) {
-      if (!target.archived && target.lease?.holderId === holderId) {
+      if (
+        !target.archived &&
+        target.lease?.holderId === holderId &&
+        !isLeaseOwnedByLiveOtherProcess(target.lease)
+      ) {
         ownedTargetIds.add(target.id);
       }
     }
     if (ownedTargetIds.size > 0) {
       refreshAll();
       ensureHeartbeat();
-      void ensureRegistered();
     }
   };
-  reclaimExistingOwned();
+
+  const adoptDiscoveredAgent = (
+    found: RegisteredAgent,
+    fromPrimary: boolean,
+  ): void => {
+    if (released || detected !== null) return;
+    const previousHolderId = holderId;
+    detected = found.identity;
+    discoveredAgent = found;
+    alreadyInPrimaryDir = fromPrimary;
+    holderId = found.id;
+    cli = found.cli;
+    upgradeOwnedTargetLeases(previousHolderId);
+    reclaimExistingOwned();
+  };
+
+  const discoverAncestorAgent = async (): Promise<void> => {
+    if (released || detected !== null) return;
+    const pids = (cachedAncestorPids ??=
+      options.ancestorPids ?? getAncestorPids(process.pid));
+    if (pids.length === 0) return;
+
+    const fromPrimary = await findAgentByAncestorPids(pids, {
+      stateDir: hub.store.stateDir,
+      env,
+      fallbackDefaultDir: false,
+    }).catch(() => null);
+    if (fromPrimary) {
+      adoptDiscoveredAgent(fromPrimary, true);
+      return;
+    }
+    if (released || !shouldUseDefaultAgentsFallback(options, env)) return;
+
+    const fromFallback = await findAgentByAncestorPids(pids, {
+      stateDir: hub.store.stateDir,
+      env,
+      fallbackDefaultDir: true,
+    }).catch(() => null);
+    if (fromFallback) {
+      adoptDiscoveredAgent(fromFallback, false);
+    }
+  };
+
+  const persistRegistration = (branch?: string): Promise<void> => {
+    if (!detected || alreadyInPrimaryDir) return Promise.resolve();
+    const activeIdentity = detected;
+    const activeDiscovered = discoveredAgent;
+    registerPromise ??= (
+      activeDiscovered
+        ? mirrorDiscoveredAgent({
+            agent: activeDiscovered,
+            stateDir: hub.store.stateDir,
+            env,
+            branch,
+          })
+        : registerAgent({
+            identity: activeIdentity,
+            stateDir: hub.store.stateDir,
+            env,
+            branch: branch ?? null,
+          }).then(() => undefined)
+    ).catch(() => {
+      registerPromise = null;
+    });
+    return registerPromise;
+  };
+
+  const ensureRegistered = async (branch?: string): Promise<void> => {
+    if (released) return;
+    if (!detected) {
+      if (lookupPromise !== null) {
+        await lookupPromise;
+      }
+      if (!released && !detected) {
+        lookupPromise = discoverAncestorAgent().finally(() => {
+          lookupPromise = null;
+        });
+        await lookupPromise;
+      }
+    }
+    if (released || !detected) return;
+    await persistRegistration(branch);
+  };
+
+  if (detected) {
+    reclaimExistingOwned();
+    if (ownedTargetIds.size > 0) {
+      void persistRegistration();
+    }
+  } else {
+    lookupPromise = discoverAncestorAgent()
+      .then(() => {
+        if (!released && detected && !alreadyInPrimaryDir) {
+          return persistRegistration();
+        }
+        return undefined;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        lookupPromise = null;
+      });
+  }
 
   return {
-    detectedIdentity: detected,
+    get detectedIdentity(): AgentIdentity | null {
+      return detected;
+    },
     resolveForCreate(explicit): AgentLease | null {
       if (explicit !== undefined) return explicit;
       return buildLease();
@@ -245,6 +475,7 @@ export function createLeaseSessionManager(
     },
     refreshAll,
     releaseAll(): void {
+      released = true;
       if (heartbeatTimer !== null) {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;

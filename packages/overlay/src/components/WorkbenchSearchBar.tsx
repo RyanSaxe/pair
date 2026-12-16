@@ -7,6 +7,7 @@
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronLeft, Search, X } from "lucide-react";
+import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
   MirrorSegment,
@@ -34,6 +35,7 @@ export interface WorkbenchSearchBarProps {
   readonly onActivateSelected: () => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
+  readonly dragHandleProps?: DragHandleProps;
 }
 
 export function WorkbenchScopeToggle(props: {
@@ -295,7 +297,7 @@ export function WorkbenchSearchBar(
     : undefined;
 
   return (
-    <header className="cw-hd">
+    <header className="cw-hd" {...props.dragHandleProps}>
       <button type="button" className="cw-back" onClick={props.onBack}>
         <ChevronLeft size={16} aria-hidden="true" />
         <span>{props.backLabel}</span>

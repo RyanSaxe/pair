@@ -27,8 +27,44 @@
 
 .popover[data-resizing],
 .send-popover[data-resizing],
-.outline-popover[data-resizing] {
+.outline-popover[data-resizing],
+.popover[data-dragging],
+.send-popover[data-dragging],
+.outline-popover[data-dragging],
+.settings-modal[data-dragging],
+.sheet.cw[data-dragging] {
   transition: none;
+}
+
+/* Desktop header-drag cursor & active-drag selection suppression */
+[data-drag-handle="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+
+[data-drag-handle="true"] button,
+[data-drag-handle="true"] a,
+[data-drag-handle="true"] [role="tab"] {
+  cursor: pointer;
+}
+
+[data-drag-handle="true"] input,
+[data-drag-handle="true"] textarea {
+  cursor: text;
+}
+
+.popover[data-dragging],
+.send-popover[data-dragging],
+.outline-popover[data-dragging],
+.settings-modal[data-dragging],
+.sheet.cw[data-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[data-dragging="true"] [data-drag-handle="true"],
+[data-dragging="true"] [data-drag-handle="true"] * {
+  cursor: grabbing;
 }
 
 /* Native iOS bottom-sheet drag grabber */

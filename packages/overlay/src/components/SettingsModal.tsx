@@ -26,6 +26,11 @@ import type {
   SettingsSectionConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
+import {
+  composeSurfaceTranslate,
+  surfaceSizeKey,
+  useDraggableSurface,
+} from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { isCoarsePointer } from "../viewport.ts";
@@ -545,6 +550,10 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [activeTab, setActiveTab] = useState<string>("appearance");
   const resize = useResizableSurface("settings");
+  const drag = useDraggableSurface({
+    surfaceRef: dialogRef,
+    clampKey: surfaceSizeKey(resize.size),
+  });
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
     focusContainer: true,
@@ -578,15 +587,19 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
         ref={dialogRef}
         open
         className="settings-modal"
+        data-dragging={drag.draggingAttr}
         aria-label="Settings"
         tabIndex={-1}
-        style={
-          resize.size
-            ? { ...resize.size, outline: "none" }
-            : { outline: "none" }
-        }
+        style={{
+          ...resize.size,
+          outline: "none",
+          translate: composeSurfaceTranslate({
+            resize: resize.shift,
+            drag: drag.offset,
+          }),
+        }}
       >
-        <div className="settings-hd">
+        <div className="settings-hd" {...drag.handleProps}>
           <span className="settings-title">Settings</span>
           <button
             type="button"

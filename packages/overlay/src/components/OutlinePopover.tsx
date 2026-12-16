@@ -18,6 +18,10 @@ import {
   readSafeInsets,
   type DockPlace,
 } from "../hooks/useDockPosition.ts";
+import {
+  composeSurfaceTranslate,
+  useDraggableSurface,
+} from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
@@ -223,6 +227,26 @@ function initialExpandedPageId(outline: OverlayOutlineConfig): string | null {
   return null;
 }
 
+function buildOutlineDialogStyle(opts: {
+  readonly isPhone: boolean;
+  readonly dockPlace: DockPlace;
+  readonly dockFolded: boolean;
+  readonly sheetStyle: CSSProperties | undefined;
+  readonly dragOffset: { readonly x: number; readonly y: number };
+}): CSSProperties | undefined {
+  const baseStyle = opts.isPhone
+    ? undefined
+    : desktopOutlinePosition(opts.dockPlace, opts.dockFolded);
+  const baseTranslate =
+    typeof baseStyle?.translate === "string" ? baseStyle.translate : undefined;
+  const translate = composeSurfaceTranslate({
+    base: baseTranslate,
+    drag: opts.dragOffset,
+  });
+  if (!baseStyle && !opts.sheetStyle && !translate) return undefined;
+  return { ...baseStyle, ...opts.sheetStyle, translate };
+}
+
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const { outline, dockPlace, dockFolded, onClose } = props;
   useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
@@ -232,6 +256,10 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   );
   const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
   const safe = readSafeInsets();
+  const drag = useDraggableSurface({
+    surfaceRef: dialogRef,
+    clampKey: expandedPageId ?? "",
+  });
   const sheetResize = useSheetResize({
     key: "outline",
     edge: "top",
@@ -245,12 +273,13 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
     lockScroll: isPhone,
   });
 
-  const baseStyle = isPhone
-    ? undefined
-    : desktopOutlinePosition(dockPlace, dockFolded);
-  const dialogStyle = sheetResize.style
-    ? { ...baseStyle, ...sheetResize.style }
-    : baseStyle;
+  const dialogStyle = buildOutlineDialogStyle({
+    isPhone,
+    dockPlace,
+    dockFolded,
+    sheetStyle: sheetResize.style,
+    dragOffset: drag.offset,
+  });
   const soloPage = outline.pages[0];
 
   return (
@@ -261,12 +290,13 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         open
         className="outline-popover"
         data-resizing={sheetResize.dragging ? "true" : undefined}
+        data-dragging={drag.draggingAttr}
         aria-label="Pages and history"
         style={dialogStyle}
         tabIndex={-1}
       >
         <SheetGrabber control={sheetResize.grabber} />
-        <div className="outline-hd">
+        <div className="outline-hd" {...drag.handleProps}>
           <span className="outline-title">{outline.title}</span>
           <button
             type="button"

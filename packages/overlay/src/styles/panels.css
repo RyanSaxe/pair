@@ -171,8 +171,8 @@
 }
 
 .pop-chip,
-.send-popover:not([data-resizing]),
-.outline-popover:not([data-resizing]) {
+.send-popover:not([data-resizing]):not([data-dragging]),
+.outline-popover:not([data-resizing]):not([data-dragging]) {
   transition:
     top 260ms var(--ease),
     right 260ms var(--ease),
@@ -756,19 +756,25 @@
   color: var(--fg);
 }
 
-/* Popover notices and inline delivery warnings */
-.pop-hidden-chip {
-  display: inline-flex;
+/* Popover hidden-anchor sub-header strip and inline delivery warnings */
+.pop-hidden-strip {
+  display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 8px;
-  padding: 4px 8px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--note) 14%, transparent);
-  color: var(--fg-2);
-  font-size: 11.5px;
+  margin: 6px -10px 0;
+  padding: 5px 12px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--wash);
+  color: var(--fg-3);
+  font-size: 11px;
   line-height: 1.3;
   flex-shrink: 0;
+}
+
+.pop-hidden-strip + .thread {
+  margin-top: 0;
+  border-top: 0;
 }
 
 .pop-offline-note {

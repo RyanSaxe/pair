@@ -151,6 +151,7 @@ function buildCreateArtifactHandler(
 ): PairToolHandlers["create_artifact"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = CreateArtifactToolInputSchema.parse(rawInput);
     if (input.kind === "tsx") {
@@ -166,7 +167,6 @@ function buildCreateArtifactHandler(
       });
     }
     const lease = leases.resolveForCreate(input.lease);
-    await leases.ensureRegistered();
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,
@@ -237,6 +237,7 @@ function buildUpdateArtifactHandler(
 ): PairToolHandlers["update_artifact"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
     const existing = resolveUpdatableArtifact(hub, input);
@@ -367,6 +368,7 @@ function buildAttachUrlHandler(
 ): PairToolHandlers["attach_url"] {
   const { hub, upstreamTimeoutMs } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = AttachUrlToolInputSchema.parse(rawInput);
     if (!isLoopbackUrl(input.url)) {
@@ -379,7 +381,6 @@ function buildAttachUrlHandler(
       upstreamTimeoutMs,
     );
     const lease = leases.resolveForCreate(input.lease);
-    await leases.ensureRegistered();
     const artifact = hub.store.createArtifact({
       id: input.id,
       title: input.title,
@@ -419,6 +420,7 @@ function buildReadFeedbackHandler(
 ): PairToolHandlers["read_feedback"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = ReadFeedbackToolInputSchema.parse(rawInput);
     const allBatches = hub.store.listFeedback(input.targetId);
@@ -544,6 +546,7 @@ function buildReadThreadHandler(
 ): PairToolHandlers["read_thread"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = ReadThreadToolInputSchema.parse(rawInput);
     if (input.threadId) {
@@ -619,6 +622,7 @@ function buildReplyThreadHandler(
 ): PairToolHandlers["reply_thread"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = ReplyThreadToolInputSchema.parse(rawInput);
     if (!hasThreadReplyBody(input)) {

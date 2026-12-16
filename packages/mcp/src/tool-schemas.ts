@@ -232,6 +232,8 @@ export interface CreateToolHandlersOptions {
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly openBrowserUrl?: (url: string) => void;
+  readonly ancestorPids?: readonly number[];
+  readonly allowDefaultAgentsFallback?: boolean;
 }
 
 export interface CreateArtifactResult {

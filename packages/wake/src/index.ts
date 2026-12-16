@@ -29,6 +29,7 @@ export type {
 
 export {
   findAgent,
+  findAgentByAncestorPids,
   listAgents,
   matchAgent,
   registerAgent,
@@ -38,10 +39,13 @@ export {
   validateAgentName,
 } from "./registry.ts";
 export type {
+  FindAgentByAncestorPidsOptions,
   RegisterAgentOptions,
   RegistryOptions,
   StateDirOptions,
 } from "./registry.ts";
+
+export { getAncestorPids } from "./process.ts";
 
 export { listenSocket, sendSocketLines, sendSocketRequest } from "./socket.ts";
 export type {

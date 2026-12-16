@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import type {
   ProcessRunOptions,
   ProcessRunResult,
@@ -6,6 +6,8 @@ import type {
 } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const MAX_ANCESTOR_DEPTH = 8;
+const PS_TIMEOUT_MS = 1000;
 
 export function readErrorProp(err: unknown, key: string): unknown {
   if (typeof err === "object" && err !== null && key in err) {
@@ -32,6 +34,45 @@ export function isProcessAlive(pid: number): boolean {
   } catch (err) {
     return getErrorCode(err) === "EPERM";
   }
+}
+
+function readParentPid(pid: number): number | null {
+  if (pid === process.pid) {
+    return Number.isInteger(process.ppid) && process.ppid > 1
+      ? process.ppid
+      : null;
+  }
+  if (process.platform === "win32") return null;
+  try {
+    const stdout = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], {
+      encoding: "utf8",
+      timeout: PS_TIMEOUT_MS,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const parsed = Number(stdout.trim());
+    return Number.isInteger(parsed) && parsed > 1 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getAncestorPids(
+  startPid: number = process.pid,
+): readonly number[] {
+  if (!Number.isInteger(startPid) || startPid <= 1) return [];
+  const ancestors: number[] = [];
+  const seen = new Set<number>([startPid]);
+  let current = startPid;
+
+  while (ancestors.length < MAX_ANCESTOR_DEPTH) {
+    const parent = readParentPid(current);
+    if (parent === null || seen.has(parent)) break;
+    seen.add(parent);
+    ancestors.push(parent);
+    current = parent;
+  }
+
+  return ancestors;
 }
 
 export const defaultRunProcess: ProcessRunner = (

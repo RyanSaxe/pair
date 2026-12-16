@@ -23,6 +23,11 @@ import type {
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
+import {
+  composeSurfaceTranslate,
+  surfaceSizeKey,
+  useDraggableSurface,
+} from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
@@ -592,9 +597,17 @@ function useSendKeyboardInset(
 
 function buildSendDialogLayout(
   props: SendPopoverProps,
-  resize: ReturnType<typeof useResizableSurface>,
-  sheetResize: ReturnType<typeof useSheetResize>,
-): { style: CSSProperties; resizing: "true" | undefined } {
+  surfaces: {
+    resize: ReturnType<typeof useResizableSurface>;
+    sheetResize: ReturnType<typeof useSheetResize>;
+    drag: ReturnType<typeof useDraggableSurface>;
+  },
+): {
+  style: CSSProperties;
+  resizing: "true" | undefined;
+  dragging: "true" | undefined;
+} {
+  const { resize, sheetResize, drag } = surfaces;
   return {
     style: {
       ...sendPopoverStyle({
@@ -605,9 +618,13 @@ function buildSendDialogLayout(
           sheetResize.detent === "expanded" || sheetResize.dragging,
       }),
       ...sheetResize.style,
-      translate: resize.translate,
+      translate: composeSurfaceTranslate({
+        resize: resize.shift,
+        drag: drag.offset,
+      }),
     },
     resizing: resize.resizing || sheetResize.dragging ? "true" : undefined,
+    dragging: drag.draggingAttr,
   };
 }
 
@@ -624,6 +641,11 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useSendKeyboardInset(dialogRef);
   const resize = useResizableSurface("send");
+  const drag = useDraggableSurface({
+    surfaceRef: dialogRef,
+    clampKey: surfaceSizeKey(resize.size),
+    pauseClamp: resize.resizing,
+  });
   const sheetResize = useSheetResize({
     key: "send",
     edge: "top",
@@ -676,7 +698,11 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
 
   const hasListItems = hasSendQueueItems(notes, threads, filledInputs);
   const showQueueBody = hasListItems || !hasOtherPayload;
-  const dialogLayout = buildSendDialogLayout(props, resize, sheetResize);
+  const dialogLayout = buildSendDialogLayout(props, {
+    resize,
+    sheetResize,
+    drag,
+  });
 
   return (
     <dialog
@@ -684,6 +710,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       open
       className="send-popover"
       data-resizing={dialogLayout.resizing}
+      data-dragging={dialogLayout.dragging}
       aria-label="Send feedback"
       style={dialogLayout.style}
       tabIndex={-1}
@@ -700,7 +727,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       }}
     >
       <SheetGrabber control={sheetResize.grabber} />
-      <div className="send-hd">
+      <div className="send-hd" {...drag.handleProps}>
         <span className="send-title">
           {isOffline ? "Feedback drafts" : "Send to agent"}
         </span>

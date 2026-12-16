@@ -40,6 +40,12 @@ import { formatAnchorLabel } from "../anchors.ts";
 import { syncActiveElementTarget } from "../highlights.ts";
 import type { DockPlace } from "../hooks/useDockPosition.ts";
 import {
+  composeSurfaceTranslate,
+  surfaceSizeKey,
+  useDraggableSurface,
+  type DragHandleProps,
+} from "../hooks/useDraggableSurface.ts";
+import {
   useResizableSurface,
   type ResizableSurface,
 } from "../hooks/useResizableSurface.ts";
@@ -137,6 +143,7 @@ function PopoverWhisperHeader(props: {
   mode: "note" | "ask";
   anchorText: string;
   readOnlyNotes?: boolean;
+  dragHandleProps: DragHandleProps;
   onEdit: (edit: PopoverEdit) => void;
   onToggleResolve?: () => void;
   onDelete: () => void;
@@ -147,7 +154,7 @@ function PopoverWhisperHeader(props: {
   const isEditableNote =
     target.kind === "note" && !target.note.submittedIn && !props.readOnlyNotes;
   return (
-    <div className="pop-whisper-hd">
+    <div className="pop-whisper-hd" {...props.dragHandleProps}>
       <span className="ctx pop-whisper-quote">
         {mode === "ask" ? (
           <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
@@ -317,7 +324,6 @@ function shouldShowOfflineAskNotice(
 }
 
 function PopoverNotices(props: {
-  anchorHidden: boolean;
   offlineAskNotice: boolean;
   errorMessage?: string | null;
   submitting?: boolean;
@@ -325,12 +331,6 @@ function PopoverNotices(props: {
 }): ReactElement {
   return (
     <>
-      {props.anchorHidden && (
-        <div className="pop-hidden-chip">
-          <EyeOff size={12} aria-hidden="true" />
-          <span>Referenced item is currently hidden</span>
-        </div>
-      )}
       {props.offlineAskNotice && (
         <output className="pop-offline-note" aria-live="polite">
           <span className="status-dot" aria-hidden="true" />
@@ -543,6 +543,7 @@ function resolveDialogAttrs(opts: {
   wide: boolean;
   anchoredDoc: boolean;
   resizing: boolean;
+  dragging: boolean;
 }): Record<string, string | undefined> {
   return {
     "data-mode": opts.mode,
@@ -550,12 +551,14 @@ function resolveDialogAttrs(opts: {
     "data-wide": opts.wide ? "true" : undefined,
     "data-anchored": opts.anchoredDoc ? "doc" : undefined,
     "data-resizing": opts.resizing ? "true" : undefined,
+    "data-dragging": opts.dragging ? "true" : undefined,
     "aria-label": opts.mode === "ask" ? "Ask popover" : "Note popover",
   };
 }
 
 function ExpandedPopover(props: {
   p: PopoverProps;
+  idKey: string;
   meta: PopoverMeta;
   anchorText: string;
   anchorHidden: boolean;
@@ -568,6 +571,12 @@ function ExpandedPopover(props: {
 }): ReactElement {
   const { p, meta, wide, placeAtTop, style, resize, sheetResize } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const drag = useDraggableSurface({
+    surfaceRef: dialogRef,
+    resetKey: props.idKey,
+    clampKey: surfaceSizeKey(resize.size),
+    pauseClamp: resize.resizing,
+  });
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
     p.readOnlyNotes,
@@ -594,6 +603,7 @@ function ExpandedPopover(props: {
     wide,
     anchoredDoc: style.position === "absolute",
     resizing: resize.resizing || sheetResize.dragging,
+    dragging: drag.dragging,
   });
 
   return (
@@ -603,7 +613,14 @@ function ExpandedPopover(props: {
       tabIndex={-1}
       className="popover"
       {...dialogAttrs}
-      style={{ ...style, ...sheetResize.style, translate: resize.translate }}
+      style={{
+        ...style,
+        ...sheetResize.style,
+        translate: composeSurfaceTranslate({
+          resize: resize.shift,
+          drag: drag.offset,
+        }),
+      }}
     >
       {!placeAtTop && <SheetGrabber control={sheetResize.grabber} />}
       <PopoverWhisperHeader
@@ -611,14 +628,20 @@ function ExpandedPopover(props: {
         mode={meta.mode}
         anchorText={props.anchorText}
         readOnlyNotes={p.readOnlyNotes}
+        dragHandleProps={drag.handleProps}
         onEdit={p.onEdit}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}
         onClose={p.onClose}
       />
+      {props.anchorHidden && (
+        <div className="pop-hidden-strip">
+          <EyeOff size={11} aria-hidden="true" />
+          <span>Quoted item is hidden in the current view</span>
+        </div>
+      )}
       <PopoverBodyContent p={p} thread={thread} submittedNote={submittedNote} />
       <PopoverNotices
-        anchorHidden={props.anchorHidden}
         offlineAskNotice={offlineAskNotice}
         errorMessage={p.errorMessage}
         submitting={p.submitting}
@@ -765,6 +788,7 @@ export function Popover(props: PopoverProps): ReactElement {
       ) : (
         <ExpandedPopover
           p={props}
+          idKey={idKey}
           meta={meta}
           anchorText={anchorText}
           anchorHidden={anchorHidden}

@@ -340,6 +340,119 @@ void test("selectStatusPill never shows false #N replied on new reviewer threads
   assert.equal(pillWithReply.secondaryLabel, "#3 replied ↗");
 });
 
+void test("selectStatusPill keeps Updated to v2 visible over Done/feedback_sent and suppresses waiting pill when offline", () => {
+  const ts = "2026-12-12T10:00:00Z";
+  const doneAtMs = Date.parse(ts);
+  const doneFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [],
+    threads: [
+      {
+        id: "th-stale",
+        seq: 1,
+        anchor: { kind: "page" },
+        messages: [
+          {
+            id: "m1",
+            author: "reviewer",
+            markdown: "Question before disconnect",
+            attachments: [],
+            delivery: {
+              state: "delivered",
+              harness: "antigravity",
+              updatedAt: ts,
+            },
+            createdAt: ts,
+          },
+        ],
+        unread: false,
+        resolved: false,
+        includeInReview: false,
+        createdAt: ts,
+        updatedAt: ts,
+      },
+    ],
+    submissions: [],
+    inputs: {},
+    runs: {
+      main: {
+        runId: "main",
+        label: "Agent",
+        state: "done",
+        startedAt: ts,
+        updatedAt: ts,
+        steps: [{ text: "Updated artifact", at: ts, status: "done" }],
+      },
+    },
+  };
+
+  const revOverDone = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: doneFeedback,
+    loadedRevision: 1,
+    revision: 2,
+    banner: { kind: "feedback_sent" },
+    nowMs: doneAtMs + 1_000,
+  });
+  assert.ok(revOverDone);
+  assert.equal(revOverDone.text, "Updated to v2");
+  assert.equal(revOverDone.actionLabel, "Reload");
+
+  const offlinePill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    liveness: "offline",
+    feedback: { ...doneFeedback, runs: {} },
+    nowMs: doneAtMs + 10_000,
+  });
+  assert.ok(offlinePill);
+  assert.equal(offlinePill.shortText, "No live agent");
+
+  // Even when a live tab has stale liveness: "live" after an agent exits,
+  // a wake_unavailable receipt on the open thread must never fall through to
+  // a contradictory Waiting pill from an older delivered thread.
+  const staleLiveAfterDisconnect = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    liveness: "live",
+    openThreadId: "th-failed",
+    feedback: {
+      ...doneFeedback,
+      runs: {},
+      threads: [
+        ...doneFeedback.threads,
+        {
+          id: "th-failed",
+          seq: 2,
+          anchor: { kind: "page" },
+          messages: [
+            {
+              id: "m2",
+              author: "reviewer",
+              markdown: "Follow-up after disconnect",
+              attachments: [],
+              delivery: {
+                state: "wake_unavailable",
+                updatedAt: "2026-12-12T10:00:05Z",
+              },
+              createdAt: "2026-12-12T10:00:05Z",
+            },
+          ],
+          unread: false,
+          resolved: false,
+          includeInReview: false,
+          createdAt: "2026-12-12T10:00:05Z",
+          updatedAt: "2026-12-12T10:00:05Z",
+        },
+      ],
+    },
+    nowMs: doneAtMs + 10_000,
+  });
+  assert.equal(staleLiveAfterDisconnect, null);
+});
+
 void test("read-state acknowledgements are sent only for unread threads and deduplicated per message", () => {
   const acked = new Map<string, string>();
   assert.equal(

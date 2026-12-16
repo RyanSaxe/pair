@@ -51,6 +51,8 @@ export interface CreatePairMcpServerOptions {
   readonly upstreamTimeoutMs?: number;
   readonly env?: NodeJS.ProcessEnv;
   readonly openBrowserUrl?: (url: string) => void;
+  readonly ancestorPids?: readonly number[];
+  readonly allowDefaultAgentsFallback?: boolean;
 }
 
 let cachedMcpVersion: string | null = null;
@@ -358,6 +360,8 @@ export function createPairMcpServer(
     upstreamTimeoutMs: options.upstreamTimeoutMs,
     env: options.env,
     openBrowserUrl: options.openBrowserUrl,
+    ancestorPids: options.ancestorPids,
+    allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
   });
 
   registerArtifactTools(server, handlers);

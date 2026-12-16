@@ -911,4 +911,26 @@ void test("create_artifact and create_collection auto-register detected wake ide
   });
   assert.equal(hub.store.getTargetLiveness("wake-art"), "live");
   assert.equal(hub.store.getArtifact("wake-art")?.lease?.pid, process.pid);
+
+  // Sibling live process guard: when another live PID holds an active lease for
+  // the same detected agent identity, a short-lived MCP client must neither
+  // hijack that lease on startup nor clear it on shutdown.
+  const otherLivePid = process.ppid;
+  hub.store.updateArtifact("wake-art", {
+    lease: {
+      ...artifact.lease,
+      pid: otherLivePid,
+      expiresAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+    },
+  });
+  const sibling = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env,
+  });
+  assert.equal(hub.store.getArtifact("wake-art")?.lease?.pid, otherLivePid);
+  sibling.releaseLeases();
+  assert.equal(hub.store.getTargetLiveness("wake-art"), "live");
+  assert.equal(hub.store.getArtifact("wake-art")?.lease?.pid, otherLivePid);
 });

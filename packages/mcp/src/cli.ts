@@ -282,6 +282,34 @@ async function instantiateDefaultPlugins(options: {
   return plugins;
 }
 
+function relaySseEventToHub(
+  baseUrl: string,
+  event: string,
+  data: unknown,
+): void {
+  const payload = JSON.stringify({ event, data });
+  const targetUrl = new URL("/api/system/broadcast", baseUrl);
+  const req = http.request(
+    targetUrl,
+    {
+      method: "POST",
+      timeout: 2_000,
+      headers: {
+        "content-type": "application/json",
+        "content-length": Buffer.byteLength(payload),
+      },
+    },
+    (res) => {
+      res.resume();
+    },
+  );
+  req.on("timeout", () => req.destroy());
+  req.on("error", () => {
+    // Primary hub may have restarted or exited; ignore relay failure.
+  });
+  req.end(payload);
+}
+
 export async function startPairMcpCli(
   options: StartPairMcpCliOptions = {},
 ): Promise<StartedPairMcpCli> {
@@ -315,6 +343,12 @@ export async function startPairMcpCli(
     port,
   });
 
+  const stopRelay = attached
+    ? hub.sse.subscribe((event, data) => {
+        relaySseEventToHub(baseUrl, event, data);
+      })
+    : null;
+
   const mcpServer = createPairMcpServer({
     hub,
     baseUrl,
@@ -329,6 +363,7 @@ export async function startPairMcpCli(
   const close = async (): Promise<void> => {
     if (closed) return;
     closed = true;
+    stopRelay?.();
     await mcpServer.close();
     await hub.close();
   };
