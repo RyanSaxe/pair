@@ -384,3 +384,41 @@ void test("createPairMcpServer invokes onBeforeToolCall before executing MCP too
   });
   assert.equal(beforeCalls, 2);
 });
+
+void test("attached daemon mode uses baseUrl port for phoneUrl when hub.port is 0", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-phone-port-"));
+  const unstartedHub = createPairServer({
+    host: "127.0.0.1",
+    port: 0,
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+  });
+  t.after(async () => {
+    await unstartedHub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  assert.equal(unstartedHub.port, 0);
+
+  const tools = createToolHandlers({
+    hub: unstartedHub,
+    baseUrl: "http://127.0.0.1:4888",
+    env: {
+      ...makeAgentEnv("claude-a"),
+      PAIR_HOST: "100.66.207.90",
+    },
+    allowDefaultAgentsFallback: false,
+  });
+
+  const created = await tools.create_artifact({
+    id: "attached-phone-art",
+    title: "Attached Phone URL",
+    kind: "html",
+    content: "<p>hello</p>",
+  });
+  assert.equal(
+    created.phoneUrl,
+    "http://100.66.207.90:4888/a/attached-phone-art",
+  );
+  tools.releaseLeases();
+});

@@ -64,23 +64,28 @@ function acceptNonLoopbackUrl(candidate: string): string | undefined {
   return normalized;
 }
 
+function resolveEffectivePort(options: CreateToolHandlersOptions): number {
+  if (options.hub.port > 0) return options.hub.port;
+  try {
+    const parsed = new URL(resolveBaseUrl(options));
+    if (parsed.port) return Number(parsed.port);
+    return parsed.protocol === "https:" ? 443 : 80;
+  } catch {
+    return options.hub.port;
+  }
+}
+
 function resolvePhoneBaseUrl(
   options: CreateToolHandlersOptions,
 ): string | undefined {
-  if (options.phoneBaseUrl) {
-    return acceptNonLoopbackUrl(options.phoneBaseUrl);
-  }
-  const configHost = options.hub.getConfig().host?.trim();
-  if (configHost) {
-    return acceptNonLoopbackUrl(
-      formatHostBaseUrl(configHost, options.hub.port),
-    );
-  }
-  const envHost = (options.env ?? process.env).PAIR_HOST?.trim();
-  if (envHost) {
-    return acceptNonLoopbackUrl(formatHostBaseUrl(envHost, options.hub.port));
-  }
-  return undefined;
+  if (options.phoneBaseUrl) return acceptNonLoopbackUrl(options.phoneBaseUrl);
+  const host =
+    options.hub.getConfig().host?.trim() ||
+    (options.env ?? process.env).PAIR_HOST?.trim();
+  if (!host) return undefined;
+  return acceptNonLoopbackUrl(
+    formatHostBaseUrl(host, resolveEffectivePort(options)),
+  );
 }
 
 export function buildTargetUrls(
