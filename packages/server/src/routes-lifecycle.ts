@@ -98,14 +98,17 @@ export function handleLifecycleRoutes(
 
   if (method === "GET" && pathname === "/health") {
     const version = getHubPackageVersion();
+    const buildHash = ctx.plugins.getBuildHash();
     sendJson(res, 200, {
       ok: true,
       status: "ok",
+      pid: process.pid,
       port: ctx.getPort(),
       uptimeMs: Date.now() - ctx.startedAtMs,
       version,
+      ...(buildHash ? { buildHash } : {}),
       plugins: ctx.plugins.listPluginIds(),
-      fingerprint: ctx.plugins.computeFingerprint(version),
+      fingerprint: ctx.plugins.computeFingerprint(version, buildHash),
     });
     return true;
   }

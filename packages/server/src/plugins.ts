@@ -103,13 +103,16 @@ function formatRemovalHint(specifier: string | undefined): string {
 export function computeHubFingerprint(
   hubVersion: string,
   plugins: readonly PluginDescriptor[],
+  buildHash?: string,
 ): string {
+  const trimmedHash = buildHash?.trim() ?? "";
+  const hubSegment = trimmedHash
+    ? `hub@${hubVersion}+${trimmedHash}`
+    : `hub@${hubVersion}`;
   const sorted = plugins
     .map((p) => `${p.id}@${p.version}`)
     .toSorted((a, b) => a.localeCompare(b));
-  return sorted.length > 0
-    ? `hub@${hubVersion}|${sorted.join(",")}`
-    : `hub@${hubVersion}`;
+  return sorted.length > 0 ? `${hubSegment}|${sorted.join(",")}` : hubSegment;
 }
 
 export class PluginHost implements ExtendedPluginContext {
@@ -122,6 +125,7 @@ export class PluginHost implements ExtendedPluginContext {
   private readonly pluginsById = new Map<string, PairPlugin>();
   private readonly prefixOwners = new Map<string, RegisteredPrefixOwner[]>();
   private serverContext: PluginServerContext | undefined;
+  private buildHash = "";
   private activeRegistration: {
     readonly pluginId: string;
     readonly specifier?: string;
@@ -133,6 +137,14 @@ export class PluginHost implements ExtendedPluginContext {
 
   setServerContext(ctx: PluginServerContext): void {
     this.serverContext = ctx;
+  }
+
+  setBuildHash(buildHash: string): void {
+    this.buildHash = buildHash.trim();
+  }
+
+  getBuildHash(): string {
+    return this.buildHash;
   }
 
   registerNotificationProvider(provider: NotificationProvider): void {
@@ -214,8 +226,12 @@ export class PluginHost implements ExtendedPluginContext {
       .toSorted((a, b) => a.id.localeCompare(b.id));
   }
 
-  computeFingerprint(hubVersion: string): string {
-    return computeHubFingerprint(hubVersion, this.listPluginDescriptors());
+  computeFingerprint(hubVersion: string, buildHash?: string): string {
+    return computeHubFingerprint(
+      hubVersion,
+      this.listPluginDescriptors(),
+      buildHash ?? this.buildHash,
+    );
   }
 
   listNotificationProviders(): readonly NotificationProvider[] {

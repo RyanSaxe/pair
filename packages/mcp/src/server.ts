@@ -53,6 +53,7 @@ export interface CreatePairMcpServerOptions {
   readonly openBrowserUrl?: (url: string) => void;
   readonly ancestorPids?: readonly number[];
   readonly allowDefaultAgentsFallback?: boolean;
+  readonly onBeforeToolCall?: () => Promise<void> | void;
 }
 
 let cachedMcpVersion: string | null = null;
@@ -99,8 +100,14 @@ function toErrorToolResult(error: unknown): CallToolResult {
   };
 }
 
-async function runJsonTool<T>(task: () => Promise<T>): Promise<CallToolResult> {
+type BeforeToolCallHook = () => Promise<void> | void;
+
+async function runJsonTool<T>(
+  task: () => Promise<T>,
+  onBeforeToolCall?: BeforeToolCallHook,
+): Promise<CallToolResult> {
   try {
+    if (onBeforeToolCall) await onBeforeToolCall();
     return toJsonToolResult(await task());
   } catch (error) {
     return toErrorToolResult(error);
@@ -110,6 +117,7 @@ async function runJsonTool<T>(task: () => Promise<T>): Promise<CallToolResult> {
 function registerArtifactTools(
   server: McpServer,
   handlers: PairToolHandlers,
+  onBeforeToolCall?: BeforeToolCallHook,
 ): void {
   server.registerTool(
     "create_artifact",
@@ -119,7 +127,8 @@ function registerArtifactTools(
         'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Call get_component_reference (or read pair://references/components.md) for exact props and examples before writing TSX.',
       inputSchema: CreateArtifactToolShape,
     },
-    (args) => runJsonTool(() => handlers.create_artifact(args)),
+    (args) =>
+      runJsonTool(() => handlers.create_artifact(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -130,7 +139,7 @@ function registerArtifactTools(
         "Read an existing artifact's metadata, stored HTML or TSX source, and optional revision JSON data (defaults to latest revision). Call before update_artifact to preserve existing code and imports.",
       inputSchema: ReadArtifactToolShape,
     },
-    (args) => runJsonTool(() => handlers.read_artifact(args)),
+    (args) => runJsonTool(() => handlers.read_artifact(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -141,7 +150,8 @@ function registerArtifactTools(
         'Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
       inputSchema: UpdateArtifactToolShape,
     },
-    (args) => runJsonTool(() => handlers.update_artifact(args)),
+    (args) =>
+      runJsonTool(() => handlers.update_artifact(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -152,7 +162,8 @@ function registerArtifactTools(
         "Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId).",
       inputSchema: CreateCollectionToolShape,
     },
-    (args) => runJsonTool(() => handlers.create_collection(args)),
+    (args) =>
+      runJsonTool(() => handlers.create_collection(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -163,7 +174,8 @@ function registerArtifactTools(
         "Update a collection's title, round, pages, metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.",
       inputSchema: UpdateCollectionToolShape,
     },
-    (args) => runJsonTool(() => handlers.update_collection(args)),
+    (args) =>
+      runJsonTool(() => handlers.update_collection(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -174,7 +186,7 @@ function registerArtifactTools(
         "Register a local loopback server URL behind the pair reverse proxy with overlay injection.",
       inputSchema: AttachUrlToolShape,
     },
-    (args) => runJsonTool(() => handlers.attach_url(args)),
+    (args) => runJsonTool(() => handlers.attach_url(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -185,13 +197,15 @@ function registerArtifactTools(
         "List artifacts grouped by derived live, offline, and archived liveness.",
       inputSchema: ListArtifactsToolShape,
     },
-    (args) => runJsonTool(() => handlers.list_artifacts(args)),
+    (args) =>
+      runJsonTool(() => handlers.list_artifacts(args), onBeforeToolCall),
   );
 }
 
 function registerFeedbackAndThreadTools(
   server: McpServer,
   handlers: PairToolHandlers,
+  onBeforeToolCall?: BeforeToolCallHook,
 ): void {
   server.registerTool(
     "read_feedback",
@@ -203,6 +217,7 @@ function registerFeedbackAndThreadTools(
     },
     async (args): Promise<CallToolResult> => {
       try {
+        if (onBeforeToolCall) await onBeforeToolCall();
         const result = await handlers.read_feedback(args);
         return { content: [...result.content] };
       } catch (error) {
@@ -219,7 +234,8 @@ function registerFeedbackAndThreadTools(
         "Record an updated, answered, or acknowledged outcome on a feedback batch. Outcome updated requires a newer revision created after the batch.",
       inputSchema: ReplyFeedbackToolShape,
     },
-    (args) => runJsonTool(() => handlers.reply_feedback(args)),
+    (args) =>
+      runJsonTool(() => handlers.reply_feedback(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -230,7 +246,7 @@ function registerFeedbackAndThreadTools(
         "Read one thread or all inline review threads for a target artifact or collection.",
       inputSchema: ReadThreadToolShape,
     },
-    (args) => runJsonTool(() => handlers.read_thread(args)),
+    (args) => runJsonTool(() => handlers.read_thread(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -241,7 +257,7 @@ function registerFeedbackAndThreadTools(
         "Post an agent reply on a review thread with ack, plain text, or arbitrary HTML or TSX.",
       inputSchema: ReplyThreadToolShape,
     },
-    (args) => runJsonTool(() => handlers.reply_thread(args)),
+    (args) => runJsonTool(() => handlers.reply_thread(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -252,7 +268,7 @@ function registerFeedbackAndThreadTools(
         "Open an agent-started question thread with optional quick-pick options, external context, or a targetId. Wakes this agent on each reviewer reply and continues via read_thread and reply_thread.",
       inputSchema: AskUserToolShape,
     },
-    (args) => runJsonTool(() => handlers.ask_user(args)),
+    (args) => runJsonTool(() => handlers.ask_user(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -263,13 +279,14 @@ function registerFeedbackAndThreadTools(
         "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
       inputSchema: SetStatusToolShape,
     },
-    (args) => runJsonTool(() => handlers.set_status(args)),
+    (args) => runJsonTool(() => handlers.set_status(args), onBeforeToolCall),
   );
 }
 
 function registerDiscoveryTools(
   server: McpServer,
   handlers: PairToolHandlers,
+  onBeforeToolCall?: BeforeToolCallHook,
 ): void {
   server.registerTool(
     "search_all",
@@ -279,7 +296,7 @@ function registerDiscoveryTools(
         "Search across indexed pair artifacts and collections with optional namespace and excluded filtering.",
       inputSchema: SearchAllToolShape,
     },
-    (args) => runJsonTool(() => handlers.search_all(args)),
+    (args) => runJsonTool(() => handlers.search_all(args), onBeforeToolCall),
   );
 
   server.registerTool(
@@ -290,13 +307,15 @@ function registerDiscoveryTools(
         "List collections with their round, liveness, and collectionId.",
       inputSchema: ListCollectionsToolShape,
     },
-    (args) => runJsonTool(() => handlers.list_collections(args)),
+    (args) =>
+      runJsonTool(() => handlers.list_collections(args), onBeforeToolCall),
   );
 }
 
 function registerComponentReference(
   server: McpServer,
   referencesDir: string,
+  onBeforeToolCall?: BeforeToolCallHook,
 ): void {
   const componentsPath = path.join(referencesDir, "components.md");
 
@@ -308,8 +327,9 @@ function registerComponentReference(
         'Read exact props, examples, and craft rules for the built-in "@/ui" components and hooks. Call before writing TSX for create_artifact, update_artifact, or a collection page. Pass component (for example: "Diagram" or "Decision", in any case) for one entry, or omit it for the component list and the full reference, including theme tokens and Tailwind utilities.',
       inputSchema: GetComponentReferenceToolShape,
     },
-    ({ component }): CallToolResult => {
+    async ({ component }): Promise<CallToolResult> => {
       try {
+        if (onBeforeToolCall) await onBeforeToolCall();
         const markdown = readFileSync(componentsPath, "utf8");
         const text = buildComponentReference(markdown, component);
         return { content: [{ type: "text", text }] };
@@ -364,12 +384,13 @@ export function createPairMcpServer(
     allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
   });
 
-  registerArtifactTools(server, handlers);
-  registerFeedbackAndThreadTools(server, handlers);
-  registerDiscoveryTools(server, handlers);
+  registerArtifactTools(server, handlers, options.onBeforeToolCall);
+  registerFeedbackAndThreadTools(server, handlers, options.onBeforeToolCall);
+  registerDiscoveryTools(server, handlers, options.onBeforeToolCall);
   registerComponentReference(
     server,
     options.referencesDir ?? defaultReferencesDir(),
+    options.onBeforeToolCall,
   );
 
   const originalClose = server.close.bind(server);

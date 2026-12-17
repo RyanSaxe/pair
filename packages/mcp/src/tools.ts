@@ -27,6 +27,7 @@ import {
   collectBatchAttachments,
   computeArtifactLiveness,
   createLeaseSessionManager,
+  formatWakeResultFields,
   resolveContainedPath,
   runPluginAfterTool,
   saveAgentReplyNotification,
@@ -194,6 +195,7 @@ function buildCreateArtifactHandler(
       href: urls.href,
       namespace: resolveNamespace(artifact.namespace, artifact.providerId),
       liveness,
+      ...formatWakeResultFields(leases),
     };
     const guidance = await runPluginAfterTool({
       hub,
@@ -247,16 +249,18 @@ function buildUpdateArtifactHandler(
     } else if (nextKind === "html") {
       validateHtmlContent(input.content);
     }
-    const updated = hub.store.addRevision(existing.id, {
+    const added = hub.store.addRevision(existing.id, {
       content: input.content,
       data: input.data,
       summary: input.summary,
       title: input.title,
       kind: input.kind,
     });
-    if (!updated) {
+    if (!added) {
       throw new Error(`Artifact "${existing.id}" not found.`);
     }
+    const claim = leases.claimTarget(added.id);
+    const updated = hub.store.getArtifact(added.id) ?? added;
     if (!hub.store.isPluginManagedPageArtifact(updated.id)) {
       hub.indexDb.upsertDocument(
         hub.store.buildArtifactSearchDocument(updated),
@@ -279,9 +283,11 @@ function buildUpdateArtifactHandler(
     });
     return finalizeUpdatedArtifactResult({
       handlerOptions: options,
+      leases,
       updated,
       nextKind,
       input,
+      takenOverFrom: claim.takenOverFrom,
     });
   };
 }
@@ -410,6 +416,7 @@ function buildAttachUrlHandler(
       upstreamUrl: input.url,
       reachable,
       liveness,
+      ...formatWakeResultFields(leases),
     };
   };
 }
@@ -486,6 +493,7 @@ function buildReplyFeedbackHandler(
 ): PairToolHandlers["reply_feedback"] {
   const { hub } = options;
   return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = ReplyFeedbackToolInputSchema.parse(rawInput);
     const existing = hub.store.getFeedback(input.targetId, input.batchId);
@@ -507,6 +515,7 @@ function buildReplyFeedbackHandler(
         `Feedback batch "${input.batchId}" not found for target "${input.targetId}".`,
       );
     }
+    const claim = leases.claimTarget(input.targetId);
     const replySummary = input.summary ?? input.text;
     updateTargetStatus(hub, input.targetId, {
       text: "Replied to feedback",
@@ -528,6 +537,7 @@ function buildReplyFeedbackHandler(
       feedback: updated,
       ...(input.text === undefined ? {} : { text: input.text }),
       ...(replySummary === undefined ? {} : { summary: replySummary }),
+      ...(claim.takenOverFrom ? { takenOverFrom: claim.takenOverFrom } : {}),
     };
     const guidance = await runPluginAfterTool({
       hub,
@@ -649,6 +659,7 @@ function buildReplyThreadHandler(
         `Thread "${input.threadId}" not found for target "${input.targetId}".`,
       );
     }
+    const claim = leases.claimTarget(input.targetId);
     const message = updated.messages[updated.messages.length - 1];
     if (!message) {
       throw new Error(`Thread "${input.threadId}" has no messages.`);
@@ -661,7 +672,12 @@ function buildReplyThreadHandler(
       targetId: input.targetId,
       thread: updated,
     });
-    const baseResult = { targetId: input.targetId, thread: updated, message };
+    const baseResult = {
+      targetId: input.targetId,
+      thread: updated,
+      message,
+      ...(claim.takenOverFrom ? { takenOverFrom: claim.takenOverFrom } : {}),
+    };
     const guidance = await runPluginAfterTool({
       hub,
       tool: "reply_thread",
@@ -800,9 +816,11 @@ function buildSetStatusHandler(
   leases: LeaseSessionManager,
 ): PairToolHandlers["set_status"] {
   const { hub } = options;
-  return (rawInput) => {
+  return async (rawInput) => {
+    await leases.ensureRegistered();
     leases.refreshAll();
     const input = SetStatusToolInputSchema.parse(rawInput);
+    leases.claimTarget(input.targetId, { onlyIfDeadOrUnowned: true });
     const result = updateTargetStatus(hub, input.targetId, {
       text: input.text,
       runId: input.runId,
@@ -810,12 +828,26 @@ function buildSetStatusHandler(
       state: input.state,
       threadId: input.threadId,
     });
-    return Promise.resolve({
+    return {
       ok: true,
       targetId: input.targetId,
       ...(result.status ? { status: result.status } : {}),
       runs: result.runs,
-    });
+    };
+  };
+}
+
+function buildWrappedAskUserHandler(
+  options: CreateToolHandlersOptions,
+  leases: LeaseSessionManager,
+): PairToolHandlers["ask_user"] {
+  const inner = buildAskUserHandler(options, leases);
+  return async (rawInput) => {
+    const result = await inner(rawInput);
+    if (rawInput.targetId) {
+      leases.claimTarget(rawInput.targetId);
+    }
+    return result;
   };
 }
 
@@ -850,7 +882,7 @@ export function createToolHandlers(
     reply_feedback: buildReplyFeedbackHandler(options, leases),
     read_thread: buildReadThreadHandler(options, leases),
     reply_thread: buildReplyThreadHandler(options, leases),
-    ask_user: buildAskUserHandler(options, leases),
+    ask_user: buildWrappedAskUserHandler(options, leases),
     list_artifacts: buildListArtifactsHandler(options),
     list_collections: buildListCollectionsHandler(options),
     search_all: buildSearchAllHandler(options),

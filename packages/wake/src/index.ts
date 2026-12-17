@@ -118,3 +118,26 @@ export type {
   InstallCodexRulesOptions,
   InstallCodexRulesResult,
 } from "./setup-codex.ts";
+
+export {
+  formatRegisterHelp,
+  registerFromCliOptions,
+  runRegisterCli,
+} from "./register-cli.ts";
+export type { RegisterCliIo, RegisterCliOptions } from "./register-cli.ts";
+
+export {
+  DEFAULT_WAKE_HOOK_COMMAND,
+  SUPPORTED_SETUP_CLIS,
+  formatSetupHelp,
+  formatWakeSetupReport,
+  runSetupCli,
+  setupWakeHooks,
+} from "./setup.ts";
+export type {
+  SetupCli,
+  SetupCliIo,
+  SetupWakeHooksOptions,
+  WakeSetupResult,
+  WakeSetupStatus,
+} from "./setup.ts";

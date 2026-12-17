@@ -35,18 +35,24 @@ async function startPairHarness(t: TestContext): Promise<PairTestHarness> {
   const configDir = path.join(rootDir, "config");
   const sessions = new PairSessionStore({ stateDir });
   const plugin = createPairPlugin({ sessions, configDir });
+  const testEnv = { ...process.env, PAIR_WAKE: "off" };
   const server = createPairServer({
     port: 0,
     host: "127.0.0.1",
     stateDir,
     configDir,
+    env: testEnv,
     heartbeatMs: 0,
     overlayBundle: "window.__pairOverlayLoaded = true;",
     plugins: [plugin],
   });
   plugin.attachServer(server);
   const bound = await server.listen();
-  const tools = createToolHandlers({ hub: server });
+  const tools = createToolHandlers({
+    hub: server,
+    env: testEnv,
+    allowDefaultAgentsFallback: false,
+  });
 
   t.after(async () => {
     await server.close();

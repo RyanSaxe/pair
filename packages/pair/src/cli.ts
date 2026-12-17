@@ -3,17 +3,15 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  AgentCliSchema,
-  AgentIdentitySchema,
   checkCodexRules,
-  detectCurrentAgent,
   installCodexRules,
   listAgents,
-  registerAgent,
+  registerFromCliOptions,
+  runSetupCli,
   sendMessageToAgent,
   spawnAgent,
 } from "@ryansaxe/pair-wake";
-import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
+import type { RegisteredAgent } from "@ryansaxe/pair-wake";
 import { parseCliArgs, resolveCliIo } from "./cli-args.ts";
 import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-args.ts";
 
@@ -49,6 +47,7 @@ const HELP_TEXT = [
   "  agents [--json]              List registered running agents",
   "  message --to NAME --text ... Send a message to another registered agent",
   "  spawn CLI [--prompt ...]     Start another agent CLI",
+  "  setup [--check] [--cli CLI]  Install or inspect CLI wake hooks and plugins",
   "  setup-codex [--check]        Install or inspect Codex exec rules",
   "",
   "Options:",
@@ -82,6 +81,13 @@ const COMMAND_HELP: Readonly<Record<string, string>> = {
     "",
     "Supported CLIs: claude, codex, copilot, pi, opencode, agy.",
   ].join("\n"),
+  setup: [
+    "Usage: pair setup [--check] [--cli CLI] [--command CMD]",
+    "",
+    "Install or inspect wake registration hooks and plugins for installed agent CLIs.",
+    "",
+    "Supported CLIs: antigravity, claude-code, codex, copilot, opencode, pi.",
+  ].join("\n"),
   "setup-codex": [
     "Usage: pair setup-codex [--check]",
     "",
@@ -103,6 +109,7 @@ const COMMAND_ALLOWED_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
   agents: new Set(["json", "help"]),
   message: new Set(["to", "text", "ack", "from", "help"]),
   spawn: new Set(["name", "prompt", "dir", "help"]),
+  setup: new Set(["check", "cli", "command", "help"]),
   "setup-codex": new Set(["check", "help"]),
 };
 
@@ -126,128 +133,30 @@ function hasHelpFlagBeforePassthrough(args: readonly string[]): boolean {
   return false;
 }
 
-function parseOptionalPidFlag(raw: string | undefined): number | undefined {
-  if (raw === undefined) return undefined;
-  const parsed = Number(raw);
-  if (Number.isInteger(parsed) && parsed > 0) return parsed;
-  throw new Error(`Invalid --pid value: "${raw}".`);
-}
-
-function defaultLocalAgentId(explicitPid: number | undefined): string {
-  const pid = explicitPid ?? (process.ppid > 0 ? process.ppid : process.pid);
-  return `local-${pid}`;
-}
-
-function pickDetectedIdentity(
-  detected: AgentIdentity | null,
-  explicitCli: string | undefined,
-  explicitId: string | undefined,
-): AgentIdentity | null {
-  if (!detected) return null;
-  if (explicitCli !== undefined && explicitCli !== detected.cli) return null;
-  if (explicitId !== undefined && explicitId !== detected.id) return null;
-  return detected;
-}
-
-function resolveRegisterIdentity(options: {
-  readonly args: ParsedCliArgs;
-  readonly io: ResolvedCliIo;
-  readonly directory: string;
-  readonly explicitPid: number | undefined;
-}): AgentIdentity {
-  const { args, io, directory, explicitPid } = options;
-  const detected = detectCurrentAgent(io.env, { cwd: directory });
-  const explicitCli = args.flags.get("cli");
-  const explicitId = args.flags.get("id");
-  const base = pickDetectedIdentity(detected, explicitCli, explicitId);
-  const cli = AgentCliSchema.parse(explicitCli ?? base?.cli ?? "generic");
-  const id = explicitId ?? base?.id ?? defaultLocalAgentId(explicitPid);
-  const pid = explicitPid ?? base?.pid;
-  return AgentIdentitySchema.parse({
-    ...base,
-    cli,
-    id,
-    ...(pid === undefined ? {} : { pid }),
-    cwd: directory,
-  });
-}
-
-async function readHookStdin(io: ResolvedCliIo): Promise<string> {
-  if (io.stdinText !== undefined) return io.stdinText;
-  if (process.stdin.isTTY) return "";
-  const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-function parseHookPayload(raw: string): { id?: string; cwd?: string } {
-  const trimmed = raw.trim();
-  if (!trimmed) return {};
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== "object" || parsed === null) return {};
-    const idCandidates = [
-      Reflect.get(parsed, "session_id"),
-      Reflect.get(parsed, "sessionId"),
-      Reflect.get(parsed, "conversation_id"),
-      Reflect.get(parsed, "conversationId"),
-    ];
-    const id = idCandidates.find(
-      (v): v is string => typeof v === "string" && v.trim().length > 0,
-    );
-    const rawCwd: unknown = Reflect.get(parsed, "cwd");
-    const cwd =
-      typeof rawCwd === "string" && rawCwd.trim().length > 0
-        ? rawCwd
-        : undefined;
-    return { ...(id ? { id } : {}), ...(cwd ? { cwd } : {}) };
-  } catch {
-    return {};
-  }
-}
-
-async function runRegisterCommand(
+function runRegisterCommand(
   args: ParsedCliArgs,
   io: ResolvedCliIo,
 ): Promise<number> {
-  const isHook = args.booleans.has("hook");
-  try {
-    const hookInput = isHook ? parseHookPayload(await readHookStdin(io)) : {};
-    const explicitPid = parseOptionalPidFlag(args.flags.get("pid"));
-    const dirFlag = args.flags.get("dir") ?? hookInput.cwd;
-    const directory = dirFlag ? path.resolve(io.cwd, dirFlag) : io.cwd;
-    const mergedArgs =
-      hookInput.id && !args.flags.has("id")
-        ? {
-            ...args,
-            flags: new Map([...args.flags, ["id", hookInput.id]]),
-          }
-        : args;
-    const identity = resolveRegisterIdentity({
-      args: mergedArgs,
-      io,
-      directory,
-      explicitPid,
-    });
-    const entry = await registerAgent({
-      identity,
+  return registerFromCliOptions(
+    {
       name: args.flags.get("name"),
-      directory,
+      cli: args.flags.get("cli"),
+      id: args.flags.get("id"),
+      dir: args.flags.get("dir"),
       branch: args.flags.get("branch"),
-      ...(explicitPid === undefined ? {} : { pid: explicitPid }),
+      pid: args.flags.get("pid"),
+      hook: args.booleans.has("hook"),
+    },
+    {
+      stdout: io.out,
+      stderr: io.err,
       env: io.env,
+      cwd: io.cwd,
+      stdinText: io.stdinText,
       isPidAlive: io.isPidAlive,
-    });
-    if (!isHook) {
-      io.out(`registered: ${entry.name} (${entry.id})`);
-    }
-    return 0;
-  } catch (error) {
-    if (isHook) return 0;
-    throw error;
-  }
+      programName: "pair",
+    },
+  );
 }
 
 function redactAgentForJson(entry: RegisteredAgent): RegisteredAgent {
@@ -397,6 +306,15 @@ export async function runPairCli(
   const [command, ...rest] = argv;
   const helpCode = resolveHelpCommand(command, rest, resolvedIo);
   if (helpCode !== null) return helpCode;
+
+  if (command === "setup") {
+    return runSetupCli(rest, {
+      stdout: resolvedIo.out,
+      stderr: resolvedIo.err,
+      env: resolvedIo.env,
+      programName: "pair",
+    });
+  }
 
   const handler = command ? COMMAND_MAP[command] : undefined;
   if (!handler) {

@@ -2,6 +2,7 @@ import http from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { ZodError } from "zod";
+import { resolveEffectiveBuildHash } from "./build-fingerprint.ts";
 import { ShikiHighlightService } from "./compiler/highlight.ts";
 import { TsxCompiler } from "./compiler/tsx.ts";
 import {
@@ -60,8 +61,11 @@ export interface PairServerOptions {
   readonly defaultPlugins?: readonly PairPlugin[];
   readonly pluginSpecifiers?: readonly string[];
   readonly loadSettingsPlugins?: boolean;
+  readonly buildHash?: string;
   readonly onShutdown?: () => void;
 }
+
+export type CreatePairServerOptions = PairServerOptions;
 
 export interface PairServerHandle {
   readonly server: Server;
@@ -72,6 +76,7 @@ export interface PairServerHandle {
   readonly url: string;
   readonly port: number;
   readonly version: string;
+  readonly buildHash: string;
   readonly fingerprint: string;
   readonly store: PairStore;
   readonly indexDb: PairIndexDb;
@@ -298,6 +303,11 @@ export function createPairServer(
     options.overlayScriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
   const startedAtMs = Date.now();
   const version = getHubPackageVersion();
+  const buildHash = resolveEffectiveBuildHash({
+    buildHash: options.buildHash,
+    env,
+    moduleUrl: import.meta.url,
+  });
 
   let currentConfig = loadConfig(configDir);
   let boundPort = 0;
@@ -312,6 +322,7 @@ export function createPairServer(
   }));
   const sse = new SseBroker({ heartbeatMs: options.heartbeatMs });
   const plugins = new PluginHost();
+  plugins.setBuildHash(buildHash);
   const tsxCompiler = new TsxCompiler({ configDir });
   const highlighter = new ShikiHighlightService(configDir);
 
@@ -460,8 +471,9 @@ export function createPairServer(
       return boundPort;
     },
     version,
+    buildHash,
     get fingerprint(): string {
-      return plugins.computeFingerprint(version);
+      return plugins.computeFingerprint(version, buildHash);
     },
     store,
     indexDb,

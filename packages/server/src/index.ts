@@ -207,7 +207,18 @@ export {
 } from "./thread-wake.ts";
 export type { TargetWakeContext } from "./thread-wake.ts";
 
+export {
+  computeDiskBuildHash,
+  computeRuntimeBuildHash,
+  resolveEffectiveBuildHash,
+} from "./build-fingerprint.ts";
+export type { ResolveBuildHashOptions } from "./build-fingerprint.ts";
+
 export { createPairServer } from "./server.ts";
-export type { PairServerHandle, PairServerOptions } from "./server.ts";
+export type {
+  CreatePairServerOptions,
+  PairServerHandle,
+  PairServerOptions,
+} from "./server.ts";
 
 export const PACKAGE_NAME = "@ryansaxe/pair-server";

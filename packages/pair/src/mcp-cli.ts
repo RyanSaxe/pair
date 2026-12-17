@@ -3,11 +3,13 @@
  * `pair-mcp` binary shipped with `@ryansaxe/pair`: pre-enables the
  * `@ryansaxe/pair` hub plugin automatically alongside `settings.json` plugins.
  */
+import { fileURLToPath } from "node:url";
 import { runPairMcpCli } from "@ryansaxe/pair-mcp";
 import { createPairAppPlugin } from "./plugin.ts";
 
 void runPairMcpCli(process.argv.slice(2), {
   defaultPluginFactories: [createPairAppPlugin],
+  daemonEntrypoint: fileURLToPath(import.meta.url),
 })
   .then((code) => {
     if (code !== 0) process.exit(code);

@@ -6,6 +6,7 @@
   "type": "module",
   "files": [
     "dist",
+    "listeners",
     "README.md"
   ],
   "exports": {

@@ -246,6 +246,9 @@ export interface CreateArtifactResult {
   readonly liveness: LivenessState;
   readonly collectionId?: string;
   readonly pageId?: string;
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
 }
 
@@ -259,6 +262,9 @@ export interface UpdateArtifactResult {
   readonly createdAt: string;
   readonly collectionId?: string;
   readonly pageId?: string;
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
 }
 
@@ -276,6 +282,9 @@ export interface CreateCollectionResult {
   readonly pageCount: number;
   readonly metadata?: Record<string, unknown>;
   readonly openedBrowser: boolean;
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }
@@ -294,6 +303,9 @@ export interface UpdateCollectionResult {
   readonly pageCount: number;
   readonly metadata?: Record<string, unknown>;
   readonly archived: boolean;
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }
@@ -321,6 +333,8 @@ export interface AttachUrlResult {
   readonly upstreamUrl: string;
   readonly reachable: boolean;
   readonly liveness: LivenessState;
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
 }
 
 export interface ResolvedAttachmentInfo {
@@ -376,6 +390,7 @@ export interface ReplyFeedbackResult {
   readonly feedback: FeedbackBatch;
   readonly text?: string;
   readonly summary?: string;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
 }
 
@@ -390,6 +405,7 @@ export interface ReplyThreadResult {
   readonly targetId: string;
   readonly thread: Thread;
   readonly message: ThreadMessage;
+  readonly takenOverFrom?: string;
   readonly guidance?: string;
 }
 

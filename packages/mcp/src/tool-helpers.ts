@@ -11,6 +11,7 @@ import type {
   AgentLease,
   Artifact,
   Attachment,
+  Collection,
   FeedbackBatch,
   LivenessState,
   PluginAfterToolEvent,
@@ -102,13 +103,50 @@ export function buildArtifactUrls(
   return buildTargetUrls(options, `/a/${artifactId}`);
 }
 
+const UNCONFIGURED_WAKE_HINT =
+  'CLI wake is not configured for this process. Run "pair-mcp setup" (or "pair setup") so browser feedback and thread replies wake this agent.';
+
+export interface WakeDiagnostics {
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly holderId: string;
+  readonly cli: string;
+  readonly wakeHint?: string;
+}
+
+export interface ClaimTargetOptions {
+  readonly onlyIfDeadOrUnowned?: boolean;
+}
+
+export interface ClaimTargetResult {
+  readonly lease: AgentLease | null;
+  readonly takenOverFrom?: string;
+}
+
 export interface LeaseSessionManager {
   readonly detectedIdentity: AgentIdentity | null;
   resolveForCreate(explicit: AgentLease | null | undefined): AgentLease | null;
   ensureRegistered(branch?: string): Promise<void>;
   trackOwned(targetId: string, lease: AgentLease | null): void;
+  claimTarget(targetId: string, opts?: ClaimTargetOptions): ClaimTargetResult;
+  getWakeDiagnostics(): WakeDiagnostics;
   refreshAll(): void;
   releaseAll(): void;
+}
+
+export function formatWakeResultFields(
+  leases: LeaseSessionManager,
+  takenOverFrom?: string,
+): {
+  readonly wakeStatus: "ready" | "unconfigured";
+  readonly wakeHint?: string;
+  readonly takenOverFrom?: string;
+} {
+  const diag = leases.getWakeDiagnostics();
+  return {
+    wakeStatus: diag.wakeStatus,
+    ...(diag.wakeHint ? { wakeHint: diag.wakeHint } : {}),
+    ...(takenOverFrom ? { takenOverFrom } : {}),
+  };
 }
 
 function canonicalHolderId(detected: AgentIdentity | null): string {
@@ -212,6 +250,88 @@ function releaseSingleTargetLease(
   if (canReleaseTargetLease(collection?.lease, holderId)) {
     applyCollectionLeaseBroadcast(hub, targetId, null);
   }
+}
+
+function isLeaseLive(lease: AgentLease | null | undefined): boolean {
+  if (!lease) return false;
+  const expiresAtMs = Date.parse(lease.expiresAt);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+    return false;
+  }
+  return lease.pid === undefined || isPidAlive(lease.pid);
+}
+
+interface ClaimSingleContext {
+  readonly hub: PairServerHandle;
+  readonly holderId: string;
+  readonly nextLease: AgentLease;
+  readonly onlyIfDeadOrUnowned: boolean;
+  readonly ownedTargetIds: Set<string>;
+}
+
+function shouldTransferLease(
+  ctx: ClaimSingleContext,
+  existing: AgentLease | null | undefined,
+): boolean {
+  if (!existing || !isLeaseLive(existing)) return true;
+  if (ctx.onlyIfDeadOrUnowned) return false;
+  return existing.holderId !== ctx.holderId || existing.pid !== process.pid;
+}
+
+function claimRecordLease(
+  ctx: ClaimSingleContext,
+  record: { readonly id: string; readonly lease: AgentLease | null },
+  apply: (hub: PairServerHandle, id: string, lease: AgentLease) => void,
+): ClaimTargetResult {
+  const existing = record.lease;
+  if (!shouldTransferLease(ctx, existing)) {
+    if (canRefreshTargetLease(existing, ctx.holderId)) {
+      ctx.ownedTargetIds.add(record.id);
+    }
+    return { lease: existing };
+  }
+  apply(ctx.hub, record.id, ctx.nextLease);
+  ctx.ownedTargetIds.add(record.id);
+  const prev = existing?.holderId;
+  return prev && prev !== ctx.holderId
+    ? { lease: ctx.nextLease, takenOverFrom: prev }
+    : { lease: ctx.nextLease };
+}
+
+function claimCollectionAndPages(
+  ctx: ClaimSingleContext,
+  collection: Collection,
+): ClaimTargetResult {
+  const result = claimRecordLease(
+    ctx,
+    collection,
+    applyCollectionLeaseBroadcast,
+  );
+  for (const page of collection.pages) {
+    const pageArt = ctx.hub.store.getArtifact(page.artifactId);
+    if (pageArt) claimRecordLease(ctx, pageArt, applyArtifactLeaseBroadcast);
+  }
+  return result;
+}
+
+function claimTargetRecord(
+  ctx: ClaimSingleContext,
+  targetId: string,
+): ClaimTargetResult {
+  const collection = ctx.hub.store.getCollection(targetId);
+  if (collection) return claimCollectionAndPages(ctx, collection);
+  const artifact = ctx.hub.store.getArtifact(targetId);
+  if (!artifact) return { lease: null };
+  const result = claimRecordLease(ctx, artifact, applyArtifactLeaseBroadcast);
+  let takenOverFrom = result.takenOverFrom;
+  for (const parent of ctx.hub.store.listCollections()) {
+    if (parent.pages.some((page) => page.artifactId === artifact.id)) {
+      takenOverFrom ??= claimCollectionAndPages(ctx, parent).takenOverFrom;
+    }
+  }
+  return takenOverFrom
+    ? { lease: result.lease, takenOverFrom }
+    : { lease: result.lease };
 }
 
 function upgradeSingleTargetLease(options: {
@@ -486,6 +606,37 @@ export function createLeaseSessionManager(
       });
   }
 
+  const claimTarget = (
+    targetId: string,
+    opts?: ClaimTargetOptions,
+  ): ClaimTargetResult => {
+    if (released) return { lease: null };
+    const result = claimTargetRecord(
+      {
+        hub,
+        holderId,
+        nextLease: buildLease(),
+        onlyIfDeadOrUnowned: opts?.onlyIfDeadOrUnowned ?? false,
+        ownedTargetIds,
+      },
+      targetId,
+    );
+    if (ownedTargetIds.size > 0) ensureHeartbeat();
+    return result;
+  };
+
+  const getWakeDiagnostics = (): WakeDiagnostics => {
+    if (hasWakeableTransport(detected)) {
+      return { wakeStatus: "ready", holderId, cli };
+    }
+    return {
+      wakeStatus: "unconfigured",
+      holderId,
+      cli,
+      wakeHint: UNCONFIGURED_WAKE_HINT,
+    };
+  };
+
   return {
     get detectedIdentity(): AgentIdentity | null {
       return detected;
@@ -501,6 +652,8 @@ export function createLeaseSessionManager(
         ensureHeartbeat();
       }
     },
+    claimTarget,
+    getWakeDiagnostics,
     refreshAll,
     releaseAll(): void {
       released = true;

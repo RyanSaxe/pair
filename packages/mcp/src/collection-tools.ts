@@ -14,6 +14,7 @@ import type { z } from "zod";
 import {
   buildArtifactUrls,
   buildTargetUrls,
+  formatWakeResultFields,
   maybeOpenBrowser,
   resolveBaseUrl,
   runPluginAfterTool,
@@ -302,6 +303,7 @@ export function buildCreateCollectionHandler(
         ? {}
         : { metadata: collection.metadata }),
       openedBrowser,
+      ...formatWakeResultFields(leases),
       ...extras,
     };
 
@@ -403,14 +405,17 @@ export function buildUpdateCollectionHandler(
       existing.providerId === "collection"
         ? undefined
         : hub.plugins.getPlugin(existing.providerId);
-    const { collection, pluginResult } = await updateCollectionViaPluginOrStore(
-      {
+    const { collection: rawCollection, pluginResult } =
+      await updateCollectionViaPluginOrStore({
         hub,
         existing,
         plugin,
         input,
-      },
-    );
+      });
+
+    const claim = leases.claimTarget(rawCollection.id);
+    const collection =
+      hub.store.getCollection(rawCollection.id) ?? rawCollection;
 
     hub.indexDb.upsertDocument(
       hub.store.buildCollectionSearchDocument(collection),
@@ -445,6 +450,7 @@ export function buildUpdateCollectionHandler(
         ? {}
         : { metadata: collection.metadata }),
       archived: collection.archived,
+      ...formatWakeResultFields(leases, claim.takenOverFrom),
       ...extras,
     };
 
@@ -618,6 +624,31 @@ function upsertBackingPageArtifact(options: {
   return created;
 }
 
+function maybeClaimTargets(
+  leases: LeaseSessionManager,
+  enabled: boolean,
+  targetIds: readonly string[],
+): string | undefined {
+  if (!enabled) return undefined;
+  let takenOverFrom: string | undefined;
+  for (const id of targetIds) {
+    takenOverFrom ??= leases.claimTarget(id).takenOverFrom;
+  }
+  return takenOverFrom;
+}
+
+function requireCollection(
+  hub: PairServerHandle,
+  collectionId?: string,
+): Collection {
+  const id = collectionId ?? "";
+  const collection = hub.store.getCollection(id);
+  if (!collection) {
+    throw new Error(`Collection "${id}" not found.`);
+  }
+  return collection;
+}
+
 export async function createCollectionPageArtifact(options: {
   readonly handlerOptions: CreateToolHandlersOptions;
   readonly leases: LeaseSessionManager;
@@ -625,33 +656,36 @@ export async function createCollectionPageArtifact(options: {
 }): Promise<CreateArtifactResult> {
   const { handlerOptions, leases, input } = options;
   const { hub } = handlerOptions;
-  const collectionId = input.collectionId ?? "";
-  const collection = hub.store.getCollection(collectionId);
-  if (!collection) {
-    throw new Error(`Collection "${collectionId}" not found.`);
-  }
+  const collection = requireCollection(hub, input.collectionId);
+  const autoClaim = input.lease === undefined;
+  const initialTakenOver = maybeClaimTargets(leases, autoClaim, [
+    collection.id,
+  ]);
+  const activeCollection = hub.store.getCollection(collection.id) ?? collection;
   const pageId = resolveCollectionPageId({
     pageId: input.pageId,
     id: input.id,
     title: input.title,
   });
-  const existingPage = collection.pages.find((p) => p.id === pageId);
-  const artifact = upsertBackingPageArtifact({
+  const existingPage = activeCollection.pages.find((p) => p.id === pageId);
+  const rawArtifact = upsertBackingPageArtifact({
     hub,
     leases,
-    collectionId: collection.id,
-    collectionProviderId: collection.providerId,
-    collectionNamespace: collection.namespace,
+    collectionId: activeCollection.id,
+    collectionProviderId: activeCollection.providerId,
+    collectionNamespace: activeCollection.namespace,
     existingArtifactId: existingPage?.artifactId,
     pageId,
     input,
   });
-  if (collection.providerId === "collection") {
+  const artTakenOver = maybeClaimTargets(leases, autoClaim, [rawArtifact.id]);
+  const artifact = hub.store.getArtifact(rawArtifact.id) ?? rawArtifact;
+  if (activeCollection.providerId === "collection") {
     hub.indexDb.upsertDocument(hub.store.buildArtifactSearchDocument(artifact));
   }
   const synced = await syncArtifactToCollection({
     hub,
-    collection,
+    collection: activeCollection,
     pageId,
     title: input.title,
     kind: input.kind,
@@ -662,28 +696,34 @@ export async function createCollectionPageArtifact(options: {
     status: input.status,
     artifact,
   });
+  maybeClaimTargets(leases, autoClaim, [activeCollection.id]);
+  const finalArtifact = hub.store.getArtifact(artifact.id) ?? artifact;
   const liveness = deriveLiveness({
-    archived: artifact.archived,
-    lease: artifact.lease,
+    archived: finalArtifact.archived,
+    lease: finalArtifact.lease,
   });
-  hub.sse.broadcast("artifact:updated", { artifact, liveness });
+  hub.sse.broadcast("artifact:updated", { artifact: finalArtifact, liveness });
   const urls = buildTargetUrls(handlerOptions, synced.href);
   const baseResult: CreateArtifactResult = {
-    id: artifact.id,
-    revision: artifact.currentRevision,
+    id: finalArtifact.id,
+    revision: finalArtifact.currentRevision,
     url: urls.url,
     ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
     href: urls.href,
-    namespace: resolveNamespace(artifact.namespace, artifact.providerId),
+    namespace: resolveNamespace(
+      finalArtifact.namespace,
+      finalArtifact.providerId,
+    ),
     liveness,
-    collectionId: collection.id,
+    collectionId: activeCollection.id,
     pageId,
+    ...formatWakeResultFields(leases, initialTakenOver ?? artTakenOver),
   };
   const guidance = await runPluginAfterTool({
     hub,
     tool: "create_artifact",
-    targetId: collection.id,
-    providerId: collection.providerId,
+    targetId: activeCollection.id,
+    providerId: activeCollection.providerId,
     input: { ...input },
     result: { ...baseResult },
   });
@@ -698,8 +738,10 @@ function formatUpdateArtifactResultPayload(options: {
     readonly collection: Collection;
     readonly pageId: string;
   } | null;
+  readonly leases: LeaseSessionManager;
+  readonly takenOverFrom?: string;
 }): UpdateArtifactResult {
-  const { baseUrl, updated, urls, linked } = options;
+  const { baseUrl, updated, urls, linked, leases, takenOverFrom } = options;
   const latest = updated.revisions[updated.revisions.length - 1];
   return {
     id: updated.id,
@@ -714,16 +756,55 @@ function formatUpdateArtifactResultPayload(options: {
     ...(linked
       ? { collectionId: linked.collection.id, pageId: linked.pageId }
       : {}),
+    ...formatWakeResultFields(leases, takenOverFrom),
+  };
+}
+
+async function syncLinkedCollectionOnArtifactUpdate(options: {
+  readonly handlerOptions: CreateToolHandlersOptions;
+  readonly leases: LeaseSessionManager;
+  readonly linked: { readonly collection: Collection; readonly pageId: string };
+  readonly updated: Artifact;
+  readonly nextKind: "html" | "tsx";
+  readonly input: z.output<typeof UpdateArtifactToolInputSchema>;
+}): Promise<{
+  readonly urls: { url: string; phoneUrl?: string; href: string };
+  readonly takenOverFrom?: string;
+}> {
+  const { handlerOptions, leases, linked, updated, nextKind, input } = options;
+  const { hub } = handlerOptions;
+  const colClaim = leases.claimTarget(linked.collection.id);
+  const freshCollection =
+    hub.store.getCollection(linked.collection.id) ?? linked.collection;
+  const synced = await syncArtifactToCollection({
+    hub,
+    collection: freshCollection,
+    pageId: linked.pageId,
+    title: input.title ?? updated.title,
+    kind: nextKind,
+    content: input.content,
+    data: input.data,
+    summary: input.summary,
+    round: input.round,
+    status: input.status,
+    artifact: updated,
+  });
+  leases.claimTarget(freshCollection.id);
+  return {
+    urls: buildTargetUrls(handlerOptions, synced.href),
+    takenOverFrom: colClaim.takenOverFrom,
   };
 }
 
 export async function finalizeUpdatedArtifactResult(options: {
   readonly handlerOptions: CreateToolHandlersOptions;
+  readonly leases: LeaseSessionManager;
   readonly updated: Artifact;
   readonly nextKind: Artifact["kind"];
   readonly input: z.output<typeof UpdateArtifactToolInputSchema>;
+  readonly takenOverFrom?: string;
 }): Promise<UpdateArtifactResult> {
-  const { handlerOptions, updated, nextKind, input } = options;
+  const { handlerOptions, leases, updated, nextKind, input } = options;
   const { hub } = handlerOptions;
   const linked = findCollectionForArtifact({
     hub,
@@ -731,28 +812,27 @@ export async function finalizeUpdatedArtifactResult(options: {
     collectionId: input.collectionId,
     pageId: input.pageId,
   });
+  let takenOverFrom = options.takenOverFrom;
   let urls = buildArtifactUrls(handlerOptions, updated.id);
   if (linked && nextKind !== "url") {
-    const synced = await syncArtifactToCollection({
-      hub,
-      collection: linked.collection,
-      pageId: linked.pageId,
-      title: input.title ?? updated.title,
-      kind: nextKind,
-      content: input.content,
-      data: input.data,
-      summary: input.summary,
-      round: input.round,
-      status: input.status,
-      artifact: updated,
+    const syncRes = await syncLinkedCollectionOnArtifactUpdate({
+      handlerOptions,
+      leases,
+      linked,
+      updated,
+      nextKind,
+      input,
     });
-    urls = buildTargetUrls(handlerOptions, synced.href);
+    urls = syncRes.urls;
+    takenOverFrom ??= syncRes.takenOverFrom;
   }
   const baseResult = formatUpdateArtifactResultPayload({
     baseUrl: resolveBaseUrl(handlerOptions),
     updated,
     urls,
     linked,
+    leases,
+    takenOverFrom,
   });
   const guidance = await runPluginAfterTool({
     hub,

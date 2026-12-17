@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { realpathSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +15,7 @@ import {
   loadMcpSettings,
   removePluginFromSettings,
   resolveConfigDir,
+  resolveEffectiveBuildHash,
   resolveHubHost,
   resolveHubPort,
   resolveStateDir,
@@ -24,16 +24,29 @@ import type {
   PairPluginFactory,
   PairServerHandle,
 } from "@ryansaxe/pair-server";
-import { z } from "zod";
+import { runRegisterCli, runSetupCli } from "@ryansaxe/pair-wake";
+import {
+  createEnsureFreshDaemon,
+  ensureDaemonHub,
+  formatHostForUrl,
+  getDaemonStatus,
+  probePairHealth,
+  requestHubShutdown,
+  resolveEnvWithHubUrl,
+  resolveRealPath,
+  runHubDaemon,
+  stopDaemonHub,
+} from "./daemon.ts";
+import type { DaemonStatus } from "./daemon.ts";
 import { createPairMcpServer, getMcpPackageVersion } from "./server.ts";
 
-const HealthResponseSchema = z.object({
-  ok: z.literal(true),
-  fingerprint: z.string().optional(),
-  plugins: z.array(z.string()).optional(),
-});
-
-type HubHealthInfo = z.infer<typeof HealthResponseSchema>;
+export {
+  createEnsureFreshDaemon,
+  ensureDaemonHub,
+  getDaemonStatus,
+  runHubDaemon,
+  stopDaemonHub,
+} from "./daemon.ts";
 
 export interface StartPairMcpCliOptions {
   readonly env?: NodeJS.ProcessEnv;
@@ -47,6 +60,9 @@ export interface StartPairMcpCliOptions {
   readonly defaultPluginFactories?: readonly PairPluginFactory[];
   readonly loadSettingsPlugins?: boolean;
   readonly transport?: Transport;
+  readonly daemon?: boolean;
+  readonly daemonEntrypoint?: string;
+  readonly buildHash?: string;
 }
 
 export interface StartedPairMcpCli {
@@ -55,6 +71,8 @@ export interface StartedPairMcpCli {
   readonly baseUrl: string;
   readonly attached: boolean;
   readonly restarted: boolean;
+  readonly pid?: number;
+  readonly ensureFreshDaemon?: (force?: boolean) => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -65,125 +83,19 @@ export interface PairMcpCliIo {
   readonly configDir?: string;
   readonly stateDir?: string;
   readonly defaultPluginFactories?: readonly PairPluginFactory[];
+  readonly daemonEntrypoint?: string;
 }
+
+type ResolvedCliIo = Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
+  Pick<
+    PairMcpCliIo,
+    "configDir" | "stateDir" | "defaultPluginFactories" | "daemonEntrypoint"
+  >;
 
 function isAddrInUseError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;
   if (!("code" in error)) return false;
   return error.code === "EADDRINUSE";
-}
-
-function probePairHealth(
-  baseUrl: string,
-  timeoutMs = 1500,
-): Promise<HubHealthInfo | null> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (info: HubHealthInfo | null): void => {
-      if (settled) return;
-      settled = true;
-      resolve(info);
-    };
-    const req = http.get(`${baseUrl}/health`, { timeout: timeoutMs }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer | string) => {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-      });
-      res.on("end", () => {
-        if (res.statusCode !== 200) {
-          done(null);
-          return;
-        }
-        try {
-          const parsed: unknown = JSON.parse(
-            Buffer.concat(chunks).toString("utf8"),
-          );
-          const result = HealthResponseSchema.safeParse(parsed);
-          done(result.success ? result.data : null);
-        } catch {
-          done(null);
-        }
-      });
-      res.on("error", () => done(null));
-    });
-    req.on("timeout", () => {
-      req.destroy();
-      done(null);
-    });
-    req.on("error", () => done(null));
-  });
-}
-
-function requestHubShutdown(
-  baseUrl: string,
-  timeoutMs = 1500,
-): Promise<boolean> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (ok: boolean): void => {
-      if (settled) return;
-      settled = true;
-      resolve(ok);
-    };
-    const target = new URL(`${baseUrl}/api/system/shutdown`);
-    const req = http.request(
-      target,
-      {
-        method: "POST",
-        timeout: timeoutMs,
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": 2,
-          Origin: baseUrl,
-        },
-      },
-      (res) => {
-        res.resume();
-        res.on("end", () => done(res.statusCode === 200));
-        res.on("error", () => done(false));
-      },
-    );
-    req.on("timeout", () => {
-      req.destroy();
-      done(false);
-    });
-    req.on("error", () => done(false));
-    req.end("{}");
-  });
-}
-
-function parseUrlPort(parsed: URL): number | null {
-  const defaultPort = parsed.protocol === "https:" ? 443 : 80;
-  const port = parsed.port ? Number(parsed.port) : defaultPort;
-  return Number.isInteger(port) && port >= 0 && port <= 65535 ? port : null;
-}
-
-function parseHubUrlFallback(
-  rawUrl: string | undefined,
-): { host: string; port: number } | null {
-  const trimmed = rawUrl?.trim();
-  if (!trimmed) return null;
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-  const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
-  if (!isHttp || !parsed.hostname) return null;
-  const port = parseUrlPort(parsed);
-  if (port === null) return null;
-  return { host: parsed.hostname.replace(/^\[(.*)\]$/, "$1"), port };
-}
-
-function resolveEnvWithHubUrl(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const fallback = parseHubUrlFallback(env.PAIR_HUB_URL);
-  if (!fallback) return env;
-  return {
-    ...env,
-    PAIR_HUB_HOST: env.PAIR_HUB_HOST?.trim() || fallback.host,
-    PAIR_HUB_PORT: env.PAIR_HUB_PORT?.trim() || String(fallback.port),
-  };
 }
 
 function resolveCliHubEndpoint(
@@ -197,12 +109,6 @@ function resolveCliHubEndpoint(
     bindHost: options.host ?? resolvedHost.bindHost,
     ...(resolvedHost.publicHost ? { publicHost: resolvedHost.publicHost } : {}),
   };
-}
-
-function formatHostForUrl(host: string): string {
-  if (host === "0.0.0.0") return "127.0.0.1";
-  if (host === "::" || host === "[::]") return "[::1]";
-  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
 }
 
 async function retryListenAfterShutdown(
@@ -282,13 +188,20 @@ async function instantiateDefaultPlugins(options: {
   return plugins;
 }
 
-function relaySseEventToHub(
-  baseUrl: string,
-  event: string,
-  data: unknown,
-): void {
-  const payload = JSON.stringify({ event, data });
-  const targetUrl = new URL("/api/system/broadcast", baseUrl);
+function sendRelayPost(options: {
+  readonly baseUrl: string;
+  readonly event: string;
+  readonly data: unknown;
+  readonly onError?: () => void;
+}): void {
+  const payload = JSON.stringify({ event: options.event, data: options.data });
+  const targetUrl = new URL("/api/system/broadcast", options.baseUrl);
+  let errored = false;
+  const triggerError = (): void => {
+    if (errored) return;
+    errored = true;
+    options.onError?.();
+  };
   const req = http.request(
     targetUrl,
     {
@@ -303,11 +216,139 @@ function relaySseEventToHub(
       res.resume();
     },
   );
-  req.on("timeout", () => req.destroy());
-  req.on("error", () => {
-    // Primary hub may have restarted or exited; ignore relay failure.
+  req.on("timeout", () => {
+    req.destroy();
+    triggerError();
   });
+  req.on("error", triggerError);
   req.end(payload);
+}
+
+async function relaySseWithFreshDaemon(options: {
+  readonly baseUrl: string;
+  readonly event: string;
+  readonly data: unknown;
+  readonly ensureFreshDaemon: (force?: boolean) => Promise<void>;
+}): Promise<void> {
+  try {
+    await options.ensureFreshDaemon();
+  } catch {
+    // Best-effort refresh; proceed to attempt relay.
+  }
+  sendRelayPost({
+    baseUrl: options.baseUrl,
+    event: options.event,
+    data: options.data,
+    onError: () => {
+      void options
+        .ensureFreshDaemon(true)
+        .then(() => {
+          sendRelayPost({
+            baseUrl: options.baseUrl,
+            event: options.event,
+            data: options.data,
+          });
+        })
+        .catch(() => {
+          // Daemon could not be restarted; drop relay event.
+        });
+    },
+  });
+}
+
+function resolveDefaultEntrypoint(explicit: string | undefined): string {
+  return explicit ?? process.argv[1] ?? fileURLToPath(import.meta.url);
+}
+
+interface DaemonBootResult {
+  readonly baseUrl: string;
+  readonly attached: boolean;
+  readonly restarted: boolean;
+  readonly pid?: number;
+  readonly ensureFreshDaemon?: (force?: boolean) => Promise<void>;
+}
+
+async function connectHubForMcp(options: {
+  readonly hub: PairServerHandle;
+  readonly useDaemon: boolean;
+  readonly bindHost: string;
+  readonly port: number;
+  readonly stateDir: string;
+  readonly configDir?: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly entrypoint: string;
+  readonly buildHash?: string;
+  readonly initialBuildHash: string;
+}): Promise<DaemonBootResult> {
+  if (!options.useDaemon) {
+    return bootOrAttachHub({
+      hub: options.hub,
+      bindHost: options.bindHost,
+      port: options.port,
+    });
+  }
+  await options.hub.prepare();
+  const baseUrl = `http://${formatHostForUrl(options.bindHost)}:${options.port}`;
+  const ensured = await ensureDaemonHub({
+    baseUrl,
+    expectedFingerprint: options.hub.fingerprint,
+    stateDir: options.stateDir,
+    configDir: options.configDir,
+    env: options.env,
+    entrypoint: options.entrypoint,
+  });
+  const ensureFreshDaemon = createEnsureFreshDaemon({
+    baseUrl,
+    stateDir: options.stateDir,
+    configDir: options.configDir,
+    env: options.env,
+    entrypoint: options.entrypoint,
+    initialBuildHash: options.initialBuildHash,
+    buildHash: options.buildHash,
+    computeExpectedFingerprint: (nextHash) =>
+      options.hub.plugins.computeFingerprint(options.hub.version, nextHash),
+  });
+  return {
+    baseUrl: ensured.baseUrl,
+    attached: true,
+    restarted: ensured.restarted,
+    pid: ensured.pid,
+    ensureFreshDaemon,
+  };
+}
+
+function shouldUseDaemon(
+  options: StartPairMcpCliOptions,
+  port: number,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  if (options.daemon !== undefined) return options.daemon;
+  return (
+    options.transport === undefined && port !== 0 && env.PAIR_HUB_DAEMON !== "0"
+  );
+}
+
+function subscribeSseRelay(
+  hub: PairServerHandle,
+  boot: DaemonBootResult,
+): (() => void) | null {
+  if (boot.ensureFreshDaemon) {
+    const refresh = boot.ensureFreshDaemon;
+    return hub.sse.subscribe((event, data) => {
+      void relaySseWithFreshDaemon({
+        baseUrl: boot.baseUrl,
+        event,
+        data,
+        ensureFreshDaemon: refresh,
+      });
+    });
+  }
+  if (boot.attached) {
+    return hub.sse.subscribe((event, data) => {
+      sendRelayPost({ baseUrl: boot.baseUrl, event, data });
+    });
+  }
+  return null;
 }
 
 export async function startPairMcpCli(
@@ -317,6 +358,16 @@ export async function startPairMcpCli(
   const stateDir = options.stateDir ?? resolveStateDir(env);
   const configDir = options.configDir ?? resolveConfigDir(env);
   const { port, bindHost, publicHost } = resolveCliHubEndpoint(options, env);
+  const useDaemon = shouldUseDaemon(options, port, env);
+  const entrypoint = resolveDefaultEntrypoint(options.daemonEntrypoint);
+  const initialBuildHash = useDaemon
+    ? resolveEffectiveBuildHash({
+        buildHash: options.buildHash,
+        env,
+        entrypointPath: entrypoint,
+      })
+    : options.buildHash;
+
   const defaultPlugins = await instantiateDefaultPlugins({
     defaultPlugins: options.defaultPlugins,
     defaultPluginFactories: options.defaultPluginFactories,
@@ -332,28 +383,32 @@ export async function startPairMcpCli(
     stateDir,
     configDir: options.configDir,
     env,
+    buildHash: initialBuildHash,
     plugins: options.plugins,
     defaultPlugins,
     loadSettingsPlugins: options.loadSettingsPlugins,
   });
 
-  const { baseUrl, attached, restarted } = await bootOrAttachHub({
+  const boot = await connectHubForMcp({
     hub,
+    useDaemon,
     bindHost,
     port,
+    stateDir,
+    configDir: options.configDir,
+    env,
+    entrypoint,
+    buildHash: options.buildHash,
+    initialBuildHash: hub.buildHash,
   });
 
-  const stopRelay = attached
-    ? hub.sse.subscribe((event, data) => {
-        relaySseEventToHub(baseUrl, event, data);
-      })
-    : null;
-
+  const stopRelay = subscribeSseRelay(hub, boot);
   const mcpServer = createPairMcpServer({
     hub,
-    baseUrl,
+    baseUrl: boot.baseUrl,
     referencesDir: options.referencesDir,
     env,
+    onBeforeToolCall: boot.ensureFreshDaemon,
   });
 
   const transport = options.transport ?? new StdioServerTransport();
@@ -368,7 +423,16 @@ export async function startPairMcpCli(
     await hub.close();
   };
 
-  return { hub, mcpServer, baseUrl, attached, restarted, close };
+  return {
+    hub,
+    mcpServer,
+    baseUrl: boot.baseUrl,
+    attached: boot.attached,
+    restarted: boot.restarted,
+    pid: boot.pid,
+    ensureFreshDaemon: boot.ensureFreshDaemon,
+    close,
+  };
 }
 
 export function shouldPrintHelp(argv: readonly string[]): boolean {
@@ -380,9 +444,15 @@ export function formatPairMcpHelp(): string {
     "Usage: pair-mcp [command] [options]",
     "",
     "Start the @ryansaxe/pair-mcp stdio server connected to a local pair hub,",
-    "or manage configured hub plugins.",
+    "or manage the detached hub daemon and configured hub plugins.",
     "",
     "Commands:",
+    "  setup [--check] [--cli CLI]  Install or inspect CLI wake hooks and listeners",
+    "  register [--hook] [options]  Register the current agent process for wake",
+    "  hub                          Run the standalone HTTP hub daemon",
+    "  status [--json]              Show hub daemon status (exit 0 running, 1 stopped)",
+    "  stop                         Stop the running hub daemon",
+    "  restart                      Restart the hub daemon on the current build",
     "  plugin list                  List configured hub plugins in settings.json",
     "  plugin add <specifier>       Validate and enable a hub plugin package or path",
     "  plugin remove <specifier>    Remove a configured hub plugin from settings.json",
@@ -395,6 +465,8 @@ export function formatPairMcpHelp(): string {
     "  PAIR_HUB_URL                 Hub HTTP URL fallback when host/port are unset",
     "  PAIR_HUB_PORT                Hub HTTP port (default: 4747)",
     "  PAIR_HUB_HOST                Hub bind host (default: 127.0.0.1)",
+    "  PAIR_HUB_DAEMON              Set to 0 to run the hub in-process instead of as a daemon",
+    "  PAIR_HUB_IDLE_SECONDS        Optional idle shutdown timeout for the hub daemon (default: 0)",
     "  PAIR_HOST                    Public host for phone URLs (non-loopback)",
     "  PAIR_WAKE                    Set to off to disable wake delivery and log to hub.log",
     "  PAIR_STATE_DIR               Override state directory",
@@ -470,8 +542,7 @@ function formatPluginAddValidationError(
 
 async function runPluginAdd(
   specifier: string | undefined,
-  io: Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
-    Pick<PairMcpCliIo, "configDir" | "stateDir">,
+  io: ResolvedCliIo,
 ): Promise<number> {
   if (!specifier?.trim()) {
     io.stderr("Usage: pair-mcp plugin add <specifier>");
@@ -511,8 +582,7 @@ async function runPluginAdd(
 
 async function runPluginRemove(
   specifier: string | undefined,
-  io: Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
-    Pick<PairMcpCliIo, "configDir">,
+  io: ResolvedCliIo,
 ): Promise<number> {
   if (!specifier?.trim()) {
     io.stderr("Usage: pair-mcp plugin remove <specifier>");
@@ -544,8 +614,7 @@ async function runPluginRemove(
 
 async function runPluginSubcommand(
   rest: readonly string[],
-  io: Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
-    Pick<PairMcpCliIo, "configDir" | "stateDir">,
+  io: ResolvedCliIo,
 ): Promise<number> {
   const [action, specifier] = rest;
   if (action === "list") {
@@ -571,6 +640,137 @@ async function runPluginSubcommand(
   return 1;
 }
 
+function formatUptimeMs(uptimeMs: number): string {
+  const seconds = Math.floor(uptimeMs / 1000);
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remSeconds = seconds % 60;
+  if (minutes < 60) return `${minutes}m ${remSeconds}s`;
+  const hours = Math.floor(minutes / 60);
+  const remMinutes = minutes % 60;
+  return `${hours}h ${remMinutes}m`;
+}
+
+function formatStatusLines(status: DaemonStatus): string[] {
+  if (!status.running) {
+    return [`Pair hub: stopped (${status.baseUrl})`];
+  }
+  const lines: string[] = ["Pair hub: running", `URL: ${status.baseUrl}`];
+  if (status.pid !== undefined) lines.push(`PID: ${status.pid}`);
+  if (status.version) lines.push(`Version: ${status.version}`);
+  if (status.buildHash) lines.push(`Build: ${status.buildHash}`);
+  if (status.fingerprint) lines.push(`Fingerprint: ${status.fingerprint}`);
+  const pluginList =
+    status.plugins.length > 0 ? status.plugins.join(", ") : "(none)";
+  lines.push(`Plugins: ${pluginList}`);
+  if (status.uptimeMs !== undefined) {
+    lines.push(`Uptime: ${formatUptimeMs(status.uptimeMs)}`);
+  }
+  return lines;
+}
+
+async function runStatusSubcommand(
+  rest: readonly string[],
+  io: ResolvedCliIo,
+): Promise<number> {
+  const asJson = rest.includes("--json");
+  const { port, bindHost } = resolveCliHubEndpoint({}, io.env);
+  const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  const status = await getDaemonStatus({ baseUrl, stateDir });
+  if (asJson) {
+    io.stdout(JSON.stringify(status, null, 2));
+  } else {
+    for (const line of formatStatusLines(status)) {
+      io.stdout(line);
+    }
+  }
+  return status.running ? 0 : 1;
+}
+
+async function runStopSubcommand(io: ResolvedCliIo): Promise<number> {
+  const { port, bindHost } = resolveCliHubEndpoint({}, io.env);
+  const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  const result = await stopDaemonHub({ baseUrl, stateDir });
+  if (!result.wasRunning) {
+    io.stdout(`Pair hub is not running (${baseUrl}).`);
+    return 0;
+  }
+  const pidNote = result.pid === undefined ? "" : ` (PID ${result.pid})`;
+  io.stdout(`Stopped pair hub at ${baseUrl}${pidNote}.`);
+  return 0;
+}
+
+async function computeExpectedDaemonFingerprint(
+  io: ResolvedCliIo,
+  entrypoint: string,
+): Promise<string> {
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  const configDir = io.configDir ?? resolveConfigDir(io.env);
+  const defaultPlugins = await instantiateDefaultPlugins({
+    defaultPluginFactories: io.defaultPluginFactories,
+    stateDir,
+    configDir,
+    env: io.env,
+  });
+  const buildHash = resolveEffectiveBuildHash({
+    env: io.env,
+    entrypointPath: entrypoint,
+  });
+  const tempHub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir: io.configDir,
+    env: io.env,
+    buildHash,
+    defaultPlugins,
+  });
+  try {
+    await tempHub.prepare();
+    return tempHub.fingerprint;
+  } finally {
+    await tempHub.close();
+  }
+}
+
+async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
+  const { port, bindHost } = resolveCliHubEndpoint({}, io.env);
+  const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  const entrypoint = resolveDefaultEntrypoint(io.daemonEntrypoint);
+
+  await stopDaemonHub({ baseUrl, stateDir });
+  const expectedFingerprint = await computeExpectedDaemonFingerprint(
+    io,
+    entrypoint,
+  );
+  const ensured = await ensureDaemonHub({
+    baseUrl,
+    expectedFingerprint,
+    stateDir,
+    configDir: io.configDir,
+    env: io.env,
+    entrypoint,
+  });
+  const pidNote = ensured.pid === undefined ? "" : ` (PID ${ensured.pid})`;
+  io.stdout(`Pair hub running at ${ensured.baseUrl}${pidNote}.`);
+  return 0;
+}
+
+async function runHubSubcommand(io: ResolvedCliIo): Promise<number> {
+  await runHubDaemon({
+    env: io.env,
+    stateDir: io.stateDir,
+    configDir: io.configDir,
+    defaultPluginFactories: io.defaultPluginFactories,
+    entrypoint: resolveDefaultEntrypoint(io.daemonEntrypoint),
+    onLog: (line) => io.stderr(line),
+  });
+  return 0;
+}
+
 function attachStdioShutdown(started: StartedPairMcpCli): void {
   let shuttingDown = false;
   const shutdown = (): void => {
@@ -594,68 +794,113 @@ function isVersionRequest(argv: readonly string[]): boolean {
   return argv.length === 1 && (argv[0] === "--version" || argv[0] === "-v");
 }
 
-async function runPluginCliCatching(
-  rest: readonly string[],
-  io: Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
-    Pick<PairMcpCliIo, "configDir" | "stateDir">,
+async function runSubcommandCatching(
+  task: () => Promise<number>,
+  stderr: (line: string) => void,
 ): Promise<number> {
   try {
-    return await runPluginSubcommand(rest, io);
+    return await task();
   } catch (error) {
-    io.stderr(error instanceof Error ? error.message : String(error));
+    stderr(error instanceof Error ? error.message : String(error));
     return 1;
   }
+}
+
+async function dispatchSubcommand(
+  argv: readonly string[],
+  io: ResolvedCliIo,
+): Promise<number | null> {
+  const command = argv[0];
+  if (command === "hub") {
+    return runSubcommandCatching(() => runHubSubcommand(io), io.stderr);
+  }
+  if (command === "status") {
+    return runSubcommandCatching(
+      () => runStatusSubcommand(argv.slice(1), io),
+      io.stderr,
+    );
+  }
+  if (command === "stop") {
+    return runSubcommandCatching(() => runStopSubcommand(io), io.stderr);
+  }
+  if (command === "restart") {
+    return runSubcommandCatching(() => runRestartSubcommand(io), io.stderr);
+  }
+  if (command === "setup") {
+    return runSetupCli(argv.slice(1), {
+      stdout: io.stdout,
+      stderr: io.stderr,
+      env: io.env,
+      programName: "pair-mcp",
+    });
+  }
+  if (command === "register") {
+    return runRegisterCli(argv.slice(1), {
+      stdout: io.stdout,
+      stderr: io.stderr,
+      env: io.env,
+      stateDir: io.stateDir,
+      programName: "pair-mcp",
+    });
+  }
+  if (command === "plugin") {
+    return runSubcommandCatching(
+      () => runPluginSubcommand(argv.slice(1), io),
+      io.stderr,
+    );
+  }
+  return null;
+}
+
+function isTopLevelHelpRequest(argv: readonly string[]): boolean {
+  if (argv[0] === "setup" || argv[0] === "register") return false;
+  return shouldPrintHelp(argv);
 }
 
 export async function runPairMcpCli(
   argv: readonly string[],
   io: PairMcpCliIo = {},
 ): Promise<number> {
-  const stdout =
-    io.stdout ?? ((line: string) => process.stdout.write(`${line}\n`));
-  const stderr =
-    io.stderr ?? ((line: string) => process.stderr.write(`${line}\n`));
-  const env = io.env ?? process.env;
+  const resolvedIo: ResolvedCliIo = {
+    stdout: io.stdout ?? ((line: string) => process.stdout.write(`${line}\n`)),
+    stderr: io.stderr ?? ((line: string) => process.stderr.write(`${line}\n`)),
+    env: io.env ?? process.env,
+    configDir: io.configDir,
+    stateDir: io.stateDir,
+    defaultPluginFactories: io.defaultPluginFactories,
+    daemonEntrypoint: io.daemonEntrypoint,
+  };
 
-  if (shouldPrintHelp(argv)) {
-    stdout(formatPairMcpHelp());
+  if (isTopLevelHelpRequest(argv)) {
+    resolvedIo.stdout(formatPairMcpHelp());
     return 0;
   }
   if (isVersionRequest(argv)) {
-    stdout(getMcpPackageVersion());
+    resolvedIo.stdout(getMcpPackageVersion());
     return 0;
   }
-  if (argv[0] === "plugin") {
-    return runPluginCliCatching(argv.slice(1), {
-      stdout,
-      stderr,
-      env,
-      configDir: io.configDir,
-      stateDir: io.stateDir,
-    });
+
+  const subcommandResult = await dispatchSubcommand(argv, resolvedIo);
+  if (subcommandResult !== null) {
+    return subcommandResult;
   }
+
   if (argv.length > 0) {
-    stderr(
+    resolvedIo.stderr(
       `Unknown command or option "${argv[0]}". Run "pair-mcp --help" for usage.`,
     );
     return 1;
   }
+
   const started = await startPairMcpCli({
-    env,
-    configDir: io.configDir,
-    stateDir: io.stateDir,
-    defaultPluginFactories: io.defaultPluginFactories,
+    env: resolvedIo.env,
+    configDir: resolvedIo.configDir,
+    stateDir: resolvedIo.stateDir,
+    defaultPluginFactories: resolvedIo.defaultPluginFactories,
+    daemonEntrypoint: resolvedIo.daemonEntrypoint,
   });
   attachStdioShutdown(started);
   return 0;
-}
-
-function resolveRealPath(filePath: string): string {
-  try {
-    return realpathSync(filePath);
-  } catch {
-    return path.resolve(filePath);
-  }
 }
 
 function isDirectEntrypoint(): boolean {
