@@ -1,48 +1,40 @@
-# Documentation
-
-`pair` lets you and your coding agent work through a change together in your
-browser.
+# pair documentation
 
 ## Getting started
 
-- [Install](getting-started/install.md): install and update `pair`, its skill,
-  and each agent CLI.
+- [Install](getting-started/install.md): add `pair-mcp` to your MCP client,
+  install `@ryansaxe/pair`, manage hub plugins, or run from a local checkout.
 
 ## Concepts
 
-- [Sessions and rounds](concepts/sessions-and-rounds.md): sessions, rounds,
-  pages, Agreed, drafts, notifications, and closing.
-- [Proposals and Work](concepts/proposals-and-work.md): proposing, approving,
-  running, planning, and finishing work.
-- [Threads](concepts/threads.md): getting an answer before the next round.
-- [Holders and handoff](concepts/holders-and-handoff.md): which agent the hub
-  wakes and how another agent takes over.
-- [Architecture](concepts/architecture.md): the hub, waking agents, and on-disk
-  storage.
+- [Standalone artifacts and MCP](concepts/artifacts-and-mcp.md): standalone HTML
+  and TSX artifacts, offline Tailwind v4 styling, `attach_url` local app
+  proxying, `ask_user`, the floating Shadow DOM overlay, and two-layer live
+  status.
+- [Sessions and rounds](concepts/sessions-and-rounds.md): the `/pair` workflow
+  over `pair-mcp`, phases (`iterate`, `plan`, `build`), Agreed, Work proposals,
+  and validated Plan snapshots.
+- [Architecture](concepts/architecture.md): the two-layer split between
+  `@ryansaxe/pair-mcp` and `@ryansaxe/pair`, the seven `@ryansaxe/*` packages,
+  storage, SQLite FTS5 search, and hub plugin hooks.
 
 ## Guides
 
-- [Plan a change](guides/plan-a-change.md): iterate until you have a plan to
-  build.
-- [Understand code](guides/understand-code.md): explore a codebase, module, or
-  pull request.
-- [Build the work](guides/build-the-work.md): follow approved work and review
-  the result.
-- [Search](guides/search.md): find anything you read or wrote across sessions.
-- [Advanced setup](guides/advanced-setup.md): launch scripts, inter-agent
-  messaging, custom guide text, and custom components.
+- [Search and inbox](guides/search.md): unified Inbox and search workbench (`⌘K`
+  and `B`), `in:<namespace>` queries, and Scope, Revision, and Kinds filters.
+- [Advanced setup](guides/advanced-setup.md): theme presets, phone access via
+  `PAIR_HUB_HOST` and `PAIR_HOST`, hub plugins, custom moment files, pluggable
+  `wake.provider`, and multi-agent terminal messaging.
+- [Migrating from pair 0.6 to 1.0](guides/migration.md): mapping old CLI
+  commands to `pair-mcp` tools and running side by side with `0.6`.
 
-## Reference
+## Reference and troubleshooting
 
-- [Commands](reference/commands.md): every `pair` command and environment
-  variable.
-- [The guide](reference/the-guide.md): the files the agent reads and when it
-  reads them.
-- [Troubleshooting](troubleshooting.md): fixes for known problems.
-
-## Change pair
-
-- [Contributing](contributing/README.md): run from a checkout, repository
-  layout, checks, screenshots, and releases.
-- [Adapters](contributing/adapters.md): the `wake.mjs` interface for waking an
-  agent CLI.
+- [MCP tools and `@/ui` reference](reference/mcp.md): the 16 MCP tools,
+  `pair://references/components.md`, offline Tailwind v4 JIT utilities, and
+  built-in `@/ui` and `@/ui/radix` components.
+- [CLI and configuration reference](reference/commands.md): `pair-mcp` plugin
+  commands, the five OS-level `pair` commands, environment variables,
+  `config.json`, and `settings.json`.
+- [Troubleshooting](troubleshooting.md): fixes for common hub, plugin, wake,
+  proxy, and search index issues.

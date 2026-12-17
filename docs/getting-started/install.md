@@ -1,55 +1,140 @@
 # Install
 
-`pair` needs Node 22.23.5 or newer in 22, 24.22.3 or newer in 24, or 26.13.1 or
-newer.
+`pair-mcp` and `pair` require Node.js `^22.23.5 || ^24.22.3 || >=26.13.1`.
+
+## Add `pair-mcp` to your MCP client
+
+`@ryansaxe/pair-mcp` runs as a standalone MCP server and local hub. You do not
+need to install a separate skill for it.
+
+Claude Code:
 
 ```sh
-npm install -g @ryansaxe/pair             # the application and the pair command
-npx skills add RyanSaxe/pair -g           # the skill your agent CLI loads
+claude mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
 ```
 
-## Your agent CLI
-
-Claude Code lists the skill as `/pair`, and Codex lists it as `$pair`.
-
-| Agent CLI       | Setup                                                                                                                                                                                                                                                                  |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code     | Select Claude Code when `npx skills add` prompts, and keep Symlink.                                                                                                                                                                                                    |
-| Codex           | Run `pair setup-codex` once, then restart Codex. `pair start` refuses under Codex until you do. See [Troubleshooting](../troubleshooting.md#codex-asks-to-approve-every-pair-command).                                                                                 |
-| Copilot CLI     | Start with `copilot --ui-server` so the hub can wake it. Without that flag, `pair start` prints the restart command.                                                                                                                                                   |
-| pi              | Requires pi 0.79.3 or newer. Run `pi install` once with pair's extension, then restart pi. `pair start` prints the full command and path.                                                                                                                              |
-| opencode        | Requires opencode 1.17.7 or newer. Add pair's plugin to `"plugin"` in opencode's global config once, then restart opencode: folder `adapters/opencode` on opencode 2, file `adapters/opencode/plugin.js` on opencode 1. `pair start` prints both paths and the config. |
-| Antigravity CLI | Requires Antigravity CLI 1.5.6 or newer. Select Antigravity CLI during `npx skills add`. To skip per-command approvals, add `"permissions": {"allow": ["command(pair)"]}` to `~/.gemini/antigravity-cli/settings.json`.                                                |
-
-A `codex exec` run needs permission to run `pair` outside Codex's sandbox before
-it starts. The hub can wake `codex exec` only while it is running.
-
-Copilot CLI asks "Allow path access" on the first `pair` command that references
-the session directory under `~/.local/state/pair/`. Allow that directory at
-startup:
+Codex:
 
 ```sh
-copilot --ui-server --add-dir ~/.local/state/pair
+codex mcp add pair -- npx -y @ryansaxe/pair-mcp@latest
 ```
 
-If `XDG_STATE_HOME` is set, pass `$XDG_STATE_HOME/pair` instead. Copilot CLI
-1.0.92 has no config setting for allowed directories, so alias both flags. Avoid
-`--allow-all-paths`, which disables path checks for every directory.
+Other MCP clients (Cursor, Claude Desktop, OpenCode, Antigravity, and others):
 
-## Good to know
+```json
+{
+  "mcpServers": {
+    "pair": {
+      "command": "npx",
+      "args": ["-y", "@ryansaxe/pair-mcp@latest"]
+    }
+  }
+}
+```
 
-- `npx skills add` may print
-  `✗ pair → PromptScript: PromptScript does not support global skill installation`.
-  Ignore it; the skill installs for your selected agents.
-- If you already have another skill named `pair`, rename its folder and the
-  `name` in its `SKILL.md` first, or `npx skills add` replaces it after asking
-  "Proceed with installation?".
+If you prefer a global install instead of `npx`:
 
-## Update
+```sh
+npm install -g @ryansaxe/pair-mcp
+```
 
-Run `npm update -g @ryansaxe/pair`. You never need to reinstall the skill,
-because it only instructs the agent to run `pair guide`, which prints the
-installed version's guide.
+Then set `"command": "pair-mcp"` in your MCP client configuration.
 
-Close all open sessions before updating from 0.2 to 0.3. Version 0.3 cannot read
-side work, offers, or accepted plans stored by earlier versions.
+When your client starts `pair-mcp`, the process probes `PAIR_HUB_PORT` (default
+`4747`). It attaches to a compatible running hub, boots a local hub when none is
+running, or restarts a stale hub automatically when `/health` reports a
+different fingerprint.
+
+## Install the `/pair` workflow (`@ryansaxe/pair`)
+
+`@ryansaxe/pair` adds the `/pair` session workflow on top of `pair-mcp` as a hub
+plugin (`providerId: "pair"`), a user-invoked `/pair` skill, and the `pair` CLI
+for OS and multi-agent terminal commands (`register`, `agents`, `message`,
+`spawn`, `setup-codex`, documented in [Commands](../reference/commands.md)).
+
+If you previously installed `@ryansaxe/pair-mcp` globally, remove it first so
+both packages do not collide on the global `pair-mcp` binary:
+
+```sh
+npm uninstall -g @ryansaxe/pair-mcp
+npm install -g @ryansaxe/pair
+npx skills add RyanSaxe/pair -g
+```
+
+The `/pair` skill metadata includes `disable-model-invocation: true` in
+`SKILL.md` and `allow_implicit_invocation: false` in `agents/openai.yaml`, so
+your agent runs `/pair` only when you invoke it explicitly.
+
+Point your MCP client at the `pair-mcp` binary installed by `@ryansaxe/pair`,
+which preloads the `pair` plugin automatically:
+
+```sh
+claude mcp add pair -- pair-mcp
+# or in Codex:
+codex mcp add pair -- pair-mcp
+```
+
+In JSON configs, set `"command": "pair-mcp"` with `"args": []`.
+
+## Manage hub plugins
+
+`pair-mcp` manages extra hub plugins in `~/.config/pair-mcp/settings.json` (or
+`$PAIR_CONFIG_DIR/settings.json` when `PAIR_CONFIG_DIR` is set):
+
+```sh
+pair-mcp plugin add <package-or-path>
+pair-mcp plugin list
+pair-mcp plugin remove <package-or-path>
+```
+
+Pass a local file path or a package name resolvable from the same `node_modules`
+tree as `pair-mcp` (bare global package names do not resolve inside isolated
+`npx` caches). `pair-mcp plugin add` validates the plugin before saving it and
+stops any running hub so the next `pair-mcp` start loads the updated plugins. If
+a configured plugin fails to load when the hub starts, the hub exits with an
+error that names the failing specifier.
+
+## Run from a local checkout
+
+Clone the repository, install dependencies, and build all seven workspace
+packages:
+
+```sh
+npm ci
+npm run build
+```
+
+Run the compiled MCP server directly from the checkout:
+
+```sh
+node packages/mcp/dist/cli.js
+node packages/pair/dist/mcp-cli.js
+```
+
+`packages/mcp/dist/cli.js` starts the standalone MCP server.
+`packages/pair/dist/mcp-cli.js` starts the same server with the `pair` plugin
+preloaded.
+
+To run against a separate port and state directory without disturbing existing
+sessions on port `4747`:
+
+```sh
+state=$(mktemp -d)
+config=$(mktemp -d)
+env PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4888 PAIR_WAKE=off node packages/pair/dist/mcp-cli.js
+```
+
+## Agent startup hooks
+
+When `@ryansaxe/pair` is installed, you can register running agent sessions
+automatically for waking and multi-agent terminal messaging by pointing your
+CLI's session start hook at:
+
+```sh
+pair register --hook
+```
+
+In `--hook` mode, `pair register` reads optional session metadata JSON from
+stdin (`session_id`, `sessionId`, `conversation_id`, `conversationId`, `cwd`),
+prints nothing to stdout, and exits `0` even if registration fails so the CLI
+always starts.

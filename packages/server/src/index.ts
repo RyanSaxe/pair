@@ -1,0 +1,224 @@
+export {
+  DEFAULT_HUB_HOST,
+  DEFAULT_HUB_PORT,
+  McpSettingsSchema,
+  ServerConfigPatchSchema,
+  ServerConfigSchema,
+  ThemePatchSchema,
+  WakeConfigSchema,
+  WakePatchSchema,
+  WakeProviderCommandSchema,
+  addPluginToSettings,
+  loadConfig,
+  loadMcpSettings,
+  removePluginFromSettings,
+  resolveConfigDir,
+  resolveHubHost,
+  resolveHubPort,
+  resolveMcpSettingsPath,
+  resolveStateDir,
+  saveConfig,
+  saveMcpSettings,
+} from "./config.ts";
+export type {
+  McpSettings,
+  McpSettingsPathOptions,
+  ResolvedHubHost,
+  ServerConfig,
+  ServerConfigPatch,
+  WakeConfig,
+} from "./config.ts";
+
+export {
+  AddRevisionInputSchema,
+  AddThreadMessageInputSchema,
+  AgreeThreadInputSchema,
+  CreateArtifactInputSchema,
+  CreateCollectionInputSchema,
+  CreateFeedbackInputSchema,
+  CreateThreadInputSchema,
+  LeaseHeartbeatInputSchema,
+  PairStore,
+  ReplyFeedbackInputSchema,
+  UpdateArtifactInputSchema,
+  UpdateCollectionInputSchema,
+  extractIndexableText,
+} from "./storage.ts";
+export type {
+  AddRevisionInput,
+  AddThreadMessageInput,
+  AgreeThreadInput,
+  CreateArtifactInput,
+  CreateCollectionInput,
+  CreateFeedbackInput,
+  CreateThreadInput,
+  FeedbackReplyMeta,
+  LeaseHeartbeatInput,
+  LeaseResult,
+  ReplyFeedbackInput,
+  RevisionReadResult,
+  UpdateArtifactInput,
+  UpdateCollectionInput,
+} from "./storage.ts";
+
+export { PairIndexDb } from "./index-db.ts";
+export type {
+  CurationTier,
+  NotificationListOptions,
+  NotificationListResult,
+  RebuildIndexInput,
+  RebuildSource,
+} from "./index-db.ts";
+
+export {
+  DEFAULT_MAX_UPLOAD_BYTES,
+  PayloadTooLargeError,
+  handleBinaryUpload,
+  sanitizeFilename,
+} from "./uploads.ts";
+export type { BinaryUploadOptions } from "./uploads.ts";
+
+export {
+  checkUpstreamReachable,
+  injectOverlayBeforeBodyClose,
+  isLoopbackUrl,
+  proxyToUpstream,
+} from "./proxy.ts";
+export type { ProxyUpstreamOptions } from "./proxy.ts";
+
+export { SseBroker } from "./sse.ts";
+export type {
+  SseBrokerOptions,
+  SseEventListener,
+  SseEventName,
+} from "./sse.ts";
+
+export { PluginHost, computeHubFingerprint } from "./plugins.ts";
+export type {
+  ExtendedPluginContext,
+  PluginDescriptor,
+  PluginRoute,
+  PluginRouteContext,
+  PluginServerContext,
+} from "./plugins.ts";
+
+export {
+  loadConfiguredPlugins,
+  loadPluginFromSpecifier,
+} from "./plugin-loader.ts";
+export type {
+  LoadConfiguredPluginsOptions,
+  LoadedPluginEntry,
+  PairPluginFactory,
+  PairPluginFactoryContext,
+} from "./plugin-loader.ts";
+
+export { getHubPackageVersion } from "./routes-lifecycle.ts";
+
+export {
+  DEFAULT_OVERLAY_SCRIPT_URL,
+  buildOverlayInjectionHtml,
+  formatOverlayScriptTag,
+} from "./http-utils.ts";
+
+export {
+  formatOverlayThemeCss,
+  formatPageThemeCss,
+  formatZeroSpecificityThemeCss,
+  renderArtifactHtml,
+  renderEmptyRootHtml,
+  renderInboxPageForTarget,
+  renderInboxRootHtml,
+  validateHtmlContent,
+} from "./html.ts";
+export type { RenderArtifactHtmlOptions } from "./html.ts";
+
+export {
+  compileTailwindCss,
+  extractTailwindCandidates,
+} from "./compiler/tailwind.ts";
+
+export {
+  RADIX_VALUE_EXPORTS,
+  TsxCompiler,
+  UI_VALUE_EXPORTS,
+  VENDOR_IMPORT_ENTRIES,
+  compileTsxArtifact,
+} from "./compiler/tsx.ts";
+export type {
+  CompileTsxArtifactOptions,
+  CompiledTsxModule,
+  TsxCompilerOptions,
+} from "./compiler/tsx.ts";
+
+export {
+  HighlightBatchRequestSchema,
+  HighlightDiffRequestSchema,
+  HighlightRequestSchema,
+  ShikiHighlightService,
+} from "./compiler/highlight.ts";
+export type {
+  HighlightDiffRequest,
+  HighlightDiffResult,
+  HighlightRequest,
+  HighlightResult,
+  HighlightToken,
+} from "./compiler/highlight.ts";
+
+export { normalizeReplyTheme } from "./compiler/reply-render.ts";
+export type { ReplyTheme } from "./compiler/reply-render.ts";
+
+export {
+  LiveRunSchema,
+  LiveRunStateSchema,
+  LiveRunStepSchema,
+  StatusLineSchema,
+  TargetStatusUpdateInputSchema,
+  buildArtifactIndexEntries,
+  buildArtifactSnapshot,
+  buildFeedbackState,
+  buildSnapshotSummaries,
+  updateTargetStatus,
+} from "./overlay-store.ts";
+export type {
+  LiveRunState,
+  TargetStatusUpdateInput,
+  TargetStatusUpdateResult,
+} from "./overlay-store.ts";
+
+export {
+  buildThreadSearchDocument,
+  enrichThread,
+  listEnrichedThreads,
+  resolveThreadMeta,
+  shouldIndexThread,
+  toSafeNamespace,
+} from "./thread-meta.ts";
+export type {
+  EnrichedThread,
+  ResolvedThreadMeta,
+  ThreadLookupStore,
+} from "./thread-meta.ts";
+
+export {
+  resolveTargetWakeLease,
+  wakeResultToDeliveryReceipt,
+  wakeTargetWithMessage,
+} from "./thread-wake.ts";
+export type { TargetWakeContext } from "./thread-wake.ts";
+
+export {
+  computeDiskBuildHash,
+  computeRuntimeBuildHash,
+  resolveEffectiveBuildHash,
+} from "./build-fingerprint.ts";
+export type { ResolveBuildHashOptions } from "./build-fingerprint.ts";
+
+export { createPairServer } from "./server.ts";
+export type {
+  CreatePairServerOptions,
+  PairServerHandle,
+  PairServerOptions,
+} from "./server.ts";
+
+export const PACKAGE_NAME = "@ryansaxe/pair-server";

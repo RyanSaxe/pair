@@ -1,0 +1,339 @@
+import type {
+  AgentLease,
+  FeedbackBatch,
+  Thread,
+} from "@ryansaxe/pair-protocol";
+import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  AgentCliSchema,
+  detectCurrentAgent,
+  findAgent,
+  wakeAgent,
+} from "@ryansaxe/pair-wake";
+import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
+import type { PairIndexDb } from "./index-db.ts";
+import { readOverlaySidecar, writeOverlaySidecar } from "./overlay-store.ts";
+import type { PairStore } from "./storage.ts";
+import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
+
+export interface TargetWakeContext {
+  readonly store: PairStore;
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+}
+
+export interface ThreadWakeContext extends TargetWakeContext {
+  readonly indexDb: PairIndexDb;
+  readonly markedReadIds: Set<string>;
+}
+
+function notificationMatchesThread(href: string, threadId: string): boolean {
+  try {
+    const parsed = new URL(href, "http://127.0.0.1");
+    if (parsed.searchParams.get("thread") === threadId) return true;
+    const hash = parsed.hash;
+    const encoded = encodeURIComponent(threadId);
+    return (
+      hash === `#${threadId}` ||
+      hash === `#${encoded}` ||
+      hash === `#thread=${threadId}` ||
+      hash === `#thread=${encoded}`
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function markThreadNotificationsRead(
+  ctx: ThreadWakeContext,
+  targetId: string,
+  threadId: string,
+): void {
+  const notifications = ctx.store.listNotifications();
+  for (const item of notifications) {
+    if (!item.unread || item.targetId !== targetId) continue;
+    if (!notificationMatchesThread(item.href, threadId)) continue;
+    ctx.markedReadIds.add(item.id);
+    ctx.store.markNotificationRead(item.id);
+    ctx.indexDb.markRead(item.id);
+  }
+}
+
+export function resolveTargetWakeLease(
+  store: PairStore,
+  targetId: string,
+  thread?: Thread,
+): AgentLease | null {
+  if (thread?.lease) return thread.lease;
+  const artifactLease = store.getArtifact(targetId)?.lease;
+  if (artifactLease) return artifactLease;
+  return store.getCollection(targetId)?.lease ?? null;
+}
+
+export function resolveReplyText(options: {
+  readonly thread: Thread;
+  readonly rawText: string;
+  readonly selectedOptionId?: string;
+}): string {
+  const { thread, rawText, selectedOptionId } = options;
+  if (rawText.trim().length > 0) return rawText;
+  if (!selectedOptionId) return rawText;
+  const matched = thread.options?.find((opt) => opt.id === selectedOptionId);
+  return matched?.label ?? selectedOptionId;
+}
+
+function formatThreadReplyWakeMessage(options: {
+  readonly targetId: string;
+  readonly thread: Thread;
+  readonly text: string;
+  readonly selectedOptionId?: string;
+}): string {
+  const { targetId, thread, text, selectedOptionId } = options;
+  const label = thread.title ?? thread.anchor.label ?? thread.id;
+  const optionPart = selectedOptionId ? ` [selected: ${selectedOptionId}]` : "";
+  const preview = text.trim().slice(0, 160);
+  const bodyPart = preview ? ` "${preview}"` : "";
+  return `Reviewer replied to thread ${thread.id} on target ${targetId} (${label})${optionPart}:${bodyPart} Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
+}
+
+export function formatNewThreadWakeMessage(options: {
+  readonly targetId: string;
+  readonly thread: Thread;
+  readonly text: string;
+}): string {
+  const { targetId, thread, text } = options;
+  const preview = text.trim().slice(0, 160);
+  const bodyPart = preview ? `: "${preview}"` : "";
+  return `Reviewer started thread ${thread.id} on target ${targetId}${bodyPart}. Read with read_thread({ targetId: "${targetId}", threadId: "${thread.id}" }) and respond with reply_thread.`;
+}
+
+export function formatSubmissionWakeMessage(options: {
+  readonly targetId: string;
+  readonly batch: FeedbackBatch;
+}): string {
+  const { targetId, batch } = options;
+  const intentPart = batch.intent ? ` [${batch.intent}]` : "";
+  const preview = batch.summary?.trim().slice(0, 160) ?? "";
+  const summaryPart = preview ? `: "${preview}"` : "";
+  return `Reviewer sent feedback batch ${batch.id} on target ${targetId} (${batch.items.length} item(s))${intentPart}${summaryPart}. Read with read_feedback({ targetId: "${targetId}" }) and respond with reply_feedback.`;
+}
+
+function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
+  const parsedCli = AgentCliSchema.safeParse(lease.cli);
+  return {
+    cli: parsedCli.success ? parsedCli.data : "generic",
+    id: lease.holderId,
+    ...(lease.pid === undefined ? {} : { pid: lease.pid }),
+  };
+}
+
+export function wakeResultToDeliveryReceipt(
+  result: WakeResult | null,
+  hasLease: boolean,
+): DeliveryReceipt {
+  const updatedAt = new Date().toISOString();
+  if (!hasLease) {
+    return {
+      state: "wake_unavailable",
+      reason: "No active agent connected.",
+      updatedAt,
+    };
+  }
+  if (!result) {
+    return {
+      state: "wake_failed",
+      reason: "Couldn't reach the agent.",
+      updatedAt,
+    };
+  }
+  const base = result.cli ? { harness: result.cli, updatedAt } : { updatedAt };
+  if (result.ok) {
+    return { state: "delivered", ...base };
+  }
+  if (result.mode === "unavailable") {
+    return {
+      state: "wake_unavailable",
+      reason: result.reason ?? "Agent notifications are unavailable.",
+      ...base,
+    };
+  }
+  return {
+    state: "wake_failed",
+    reason: result.reason ?? "Couldn't reach the agent.",
+    ...base,
+  };
+}
+
+function matchCurrentEnvIdentity(
+  lease: AgentLease,
+  env: NodeJS.ProcessEnv,
+): AgentIdentity | null {
+  const detected = detectCurrentAgent(env);
+  if (!detected || detected.cli !== lease.cli) return null;
+  const prefixed = `${detected.cli}:${detected.id}`;
+  if (lease.holderId === detected.id || lease.holderId === prefixed) {
+    return detected;
+  }
+  return null;
+}
+
+async function resolveWakeTarget(
+  lease: AgentLease,
+  wakeOpts: {
+    readonly stateDir: string;
+    readonly configDir: string;
+    readonly env: NodeJS.ProcessEnv;
+  },
+): Promise<AgentIdentity | NonNullable<Awaited<ReturnType<typeof findAgent>>>> {
+  try {
+    const direct = await findAgent(lease.holderId, wakeOpts);
+    if (direct) return direct;
+    const prefix = `${lease.cli}:`;
+    if (lease.holderId.startsWith(prefix)) {
+      const bare = await findAgent(
+        lease.holderId.slice(prefix.length),
+        wakeOpts,
+      );
+      if (bare) return bare;
+    }
+  } catch {
+    // Fall through to env or bare lease fallback.
+  }
+  return (
+    matchCurrentEnvIdentity(lease, wakeOpts.env) ??
+    leaseToFallbackIdentity(lease)
+  );
+}
+
+export async function wakeTargetWithMessage(
+  ctx: TargetWakeContext,
+  options: {
+    readonly targetId: string;
+    readonly message: string;
+    readonly thread?: Thread;
+    readonly lease?: AgentLease | null;
+  },
+): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
+  const lease =
+    options.lease ??
+    resolveTargetWakeLease(ctx.store, options.targetId, options.thread);
+  if (!lease) return { result: null, hasLease: false };
+
+  const wakeOpts = {
+    stateDir: ctx.store.stateDir,
+    configDir: ctx.configDir,
+    env: ctx.env,
+  };
+  const resolvedTarget = await resolveWakeTarget(lease, wakeOpts);
+  try {
+    const result = await wakeAgent(resolvedTarget, options.message, wakeOpts);
+    return { result, hasLease: true };
+  } catch {
+    return { result: null, hasLease: true };
+  }
+}
+
+export async function wakeTargetAgent(
+  ctx: ThreadWakeContext,
+  options: {
+    readonly targetId: string;
+    readonly thread: Thread;
+    readonly text: string;
+    readonly selectedOptionId?: string;
+  },
+): Promise<WakeResult | null> {
+  const { result } = await wakeTargetWithMessage(ctx, {
+    targetId: options.targetId,
+    thread: options.thread,
+    message: formatThreadReplyWakeMessage(options),
+  });
+  return result;
+}
+
+export function findThreadDeliveryMessageId(
+  thread: Thread | null | undefined,
+  requestedId?: string,
+): string | undefined {
+  if (requestedId) return requestedId;
+  if (!thread) return undefined;
+  for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+    const msg = thread.messages[i];
+    if (msg?.author === "reviewer") return msg.id;
+  }
+  return thread.messages.at(-1)?.id;
+}
+
+export function persistThreadMessageDelivery(
+  store: PairStore,
+  targetId: string,
+  options: {
+    readonly threadId: string;
+    readonly thread?: Thread | null;
+    readonly messageId?: string;
+    readonly receipt: DeliveryReceipt;
+  },
+): void {
+  const messageId = findThreadDeliveryMessageId(
+    options.thread,
+    options.messageId,
+  );
+  const sidecar = readOverlaySidecar(store, targetId);
+  const prevExtra = sidecar.threadExtras[options.threadId] ?? {};
+  const nextExtras = messageId
+    ? {
+        ...sidecar.threadExtras,
+        [options.threadId]: {
+          ...prevExtra,
+          messageDeliveries: {
+            ...prevExtra.messageDeliveries,
+            [messageId]: options.receipt,
+          },
+        },
+      }
+    : sidecar.threadExtras;
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    threadExtras: nextExtras,
+  });
+}
+
+export function persistSubmissionDelivery(
+  store: PairStore,
+  targetId: string,
+  options: { readonly submissionId: string; readonly receipt: DeliveryReceipt },
+): void {
+  const sidecar = readOverlaySidecar(store, targetId);
+  const prev = sidecar.submissionExtras[options.submissionId];
+  if (!prev) return;
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    submissionExtras: {
+      ...sidecar.submissionExtras,
+      [options.submissionId]: { ...prev, delivery: options.receipt },
+    },
+  });
+}
+
+export async function handleReviewerThreadReplyEffects(
+  ctx: ThreadWakeContext,
+  options: {
+    readonly targetId: string;
+    readonly thread: Thread;
+    readonly text: string;
+    readonly selectedOptionId?: string;
+  },
+): Promise<{ readonly result: WakeResult | null; readonly hasLease: boolean }> {
+  if (shouldIndexThread(options.thread)) {
+    ctx.indexDb.upsertDocument(
+      buildThreadSearchDocument(ctx.store, options.thread),
+    );
+  }
+  markThreadNotificationsRead(ctx, options.targetId, options.thread.id);
+  return wakeTargetWithMessage(ctx, {
+    targetId: options.targetId,
+    thread: options.thread,
+    message: formatThreadReplyWakeMessage(options),
+  });
+}

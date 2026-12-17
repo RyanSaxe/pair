@@ -1,0 +1,590 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { TestContext } from "node:test";
+import { ThreadSchema } from "@ryansaxe/pair-protocol";
+import { z } from "zod";
+import { createPairServer, resolveThreadMeta } from "../src/index.ts";
+import type { PairServerHandle } from "../src/index.ts";
+
+interface TestEnv {
+  readonly rootDir: string;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly server: PairServerHandle;
+  readonly url: string;
+}
+
+async function startServer(
+  t: TestContext,
+  env: NodeJS.ProcessEnv = { PAIR_WAKE: "off" },
+): Promise<TestEnv> {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-threads-inbox-"));
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    env,
+    heartbeatMs: 0,
+    overlayBundle: "window.__pairOverlayLoaded = true;",
+  });
+  const bound = await server.listen();
+  t.after(async () => {
+    await server.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+  return { rootDir, stateDir, configDir, server, url: bound.url };
+}
+
+function connectSse(url: string): Promise<{ close: () => void }> {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, (res) => {
+      res.once("data", () => {
+        resolve({
+          close: () => {
+            res.destroy();
+            req.destroy();
+          },
+        });
+      });
+    });
+    req.on("error", reject);
+  });
+}
+
+void test("GET /?inbox=1&thread=... mounts overlay when hub is empty and preserves query params across 302 redirect", async (t) => {
+  const env = await startServer(t);
+  const extThread = env.server.store.createThread("ask-root1", {
+    revision: 1,
+    anchor: { type: "external", source: "claude-code", label: "repo" },
+    title: "Approve migration?",
+    author: "agent",
+    text: "Run migration now?",
+  });
+
+  // Empty hub with ?inbox=1&thread=... serves Catppuccin HTML with overlay script mounted
+  const inboxRes = await fetch(
+    `${env.url}/?inbox=1&thread=${encodeURIComponent(extThread.id)}`,
+    { redirect: "manual" },
+  );
+  assert.equal(inboxRes.status, 200);
+  const inboxHtml = await inboxRes.text();
+  assert.match(inboxHtml, /data-pair-overlay="1"/);
+  assert.match(inboxHtml, /window\.__PAIR_OVERLAY_CONFIG__/);
+  assert.match(inboxHtml, /"artifactId":"ask-root1"/);
+
+  // Once a target exists, GET /?inbox=1&thread=... preserves query params on 302 redirect
+  env.server.store.createArtifact({
+    id: "active-doc",
+    title: "Active Doc",
+    kind: "html",
+    content: "<p>Hello</p>",
+    lease: {
+      holderId: "agent-1",
+      cli: "claude-code",
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    },
+  });
+
+  const redirectRes = await fetch(
+    `${env.url}/?inbox=1&thread=${encodeURIComponent(extThread.id)}`,
+    { redirect: "manual" },
+  );
+  assert.equal(redirectRes.status, 302);
+  assert.equal(
+    redirectRes.headers.get("location"),
+    `/a/active-doc?inbox=1&thread=${encodeURIComponent(extThread.id)}`,
+  );
+});
+
+void test("SseBroker.clientCount counts both /api/events and overlay /__pair/api/artifacts/:id/events tabs", async (t) => {
+  const env = await startServer(t);
+  assert.equal(env.server.sse.clientCount(), 0);
+
+  const rawClient = await connectSse(
+    `${env.url}/__pair/api/artifacts/demo/events`,
+  );
+  t.after(() => rawClient.close());
+  assert.equal(env.server.sse.clientCount(), 1);
+
+  const apiClient = await connectSse(`${env.url}/api/events`);
+  t.after(() => apiClient.close());
+  assert.equal(env.server.sse.clientCount(), 2);
+
+  rawClient.close();
+  apiClient.close();
+});
+
+void test("reviewer replies across all reply endpoints wake thread.lease first, fall back to target lease, record selectedOptionId, and mark notifications read", async (t) => {
+  const env = await startServer(t, { PAIR_WAKE: "off" });
+  const now = new Date().toISOString();
+  const expiresAt = new Date(Date.now() + 120_000).toISOString();
+
+  env.server.store.createArtifact({
+    id: "spec-1",
+    title: "Spec One",
+    kind: "html",
+    namespace: "core",
+    content: "<p>Spec</p>",
+    lease: {
+      holderId: "codex:target-owner",
+      cli: "codex",
+      startedAt: now,
+      expiresAt,
+    },
+  });
+
+  // Thread 1 has its own thread.lease that takes precedence over target lease
+  const createRes1 = await fetch(`${env.url}/api/targets/spec-1/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      revision: 1,
+      anchor: { type: "page" },
+      title: "Pick strategy",
+      options: [{ id: "opt-a", label: "Option A" }],
+      lease: {
+        holderId: "claude-code:thread-asker",
+        cli: "claude-code",
+        startedAt: now,
+        expiresAt,
+      },
+      author: "agent",
+      text: "Which strategy?",
+    }),
+  });
+  assert.equal(createRes1.status, 201);
+  const t1 = z
+    .object({ thread: ThreadSchema })
+    .parse(await createRes1.json()).thread;
+  assert.equal(t1.state, "unread");
+
+  // Thread 2 has NO thread.lease -> should fall back to spec-1's target lease
+  const createRes2 = await fetch(`${env.url}/api/targets/spec-1/threads`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      revision: 1,
+      anchor: { type: "page" },
+      title: "Check copy",
+      author: "agent",
+      text: "Does the heading read clearly?",
+    }),
+  });
+  assert.equal(createRes2.status, 201);
+  const t2 = z
+    .object({ thread: ThreadSchema })
+    .parse(await createRes2.json()).thread;
+
+  // Reply to thread 1 via overlay artifact /reply endpoint with selectedOptionId only
+  const reply1 = await fetch(
+    `${env.url}/__pair/api/artifacts/spec-1/threads/${t1.id}/reply`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ selectedOptionId: "opt-a" }),
+    },
+  );
+  assert.equal(reply1.status, 200);
+  const updated1 = env.server.store.getThread("spec-1", t1.id);
+  assert.equal(updated1?.messages.at(-1)?.selectedOptionId, "opt-a");
+  assert.equal(updated1?.messages.at(-1)?.text, "Option A");
+
+  // Reply to thread 2 via /api/targets/:id/threads/:tid/messages
+  const reply2 = await fetch(
+    `${env.url}/api/targets/spec-1/threads/${t2.id}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        author: "reviewer",
+        text: "Looks crisp.",
+      }),
+    },
+  );
+  assert.equal(reply2.status, 200);
+
+  // Verify hub.log recorded thread-asker for thread 1 and target-owner fallback for thread 2
+  const hubLog = readFileSync(
+    path.join(env.stateDir, "hub", "hub.log"),
+    "utf8",
+  );
+  const logLines = hubLog.trim().split("\n");
+  assert.equal(logLines.length, 2);
+  assert.match(logLines[0] ?? "", /claude-code:thread-asker/);
+  assert.match(logLines[0] ?? "", /\[selected: opt-a\]/);
+  assert.match(logLines[1] ?? "", /codex:target-owner/);
+  assert.match(logLines[1] ?? "", /Looks crisp\./);
+
+  // Both agent-started notifications were marked read after reviewer replies
+  const unread = env.server.indexDb.listNotifications({ unreadOnly: true });
+  assert.equal(unread.items.length, 0);
+});
+
+void test("search curation persists pinned thread IDs and returns them in GET /api/search pinnedIds", async (t) => {
+  const env = await startServer(t);
+  const thread = env.server.store.createThread("ask-pin1", {
+    revision: 1,
+    anchor: { type: "external", source: "claude-code", label: "payments" },
+    title: "Webhook retention",
+    author: "agent",
+    text: "Keep claimed event IDs for 7 days?",
+  });
+  const docId = `thread:${thread.targetId}:${thread.id}`;
+
+  const pinRes = await fetch(
+    `${env.url}/api/search/${encodeURIComponent(docId)}/curation`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: "pinned" }),
+    },
+  );
+  assert.equal(pinRes.status, 200);
+
+  const searchRes = await fetch(`${env.url}/api/search`);
+  assert.equal(searchRes.status, 200);
+  const searchJson = z
+    .object({ pinnedIds: z.array(z.string()) })
+    .parse(await searchRes.json());
+  assert.ok(searchJson.pinnedIds.includes(docId));
+
+  const unpinRes = await fetch(
+    `${env.url}/api/search/${encodeURIComponent(docId)}/curation`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tier: null }),
+    },
+  );
+  assert.equal(unpinRes.status, 200);
+
+  const afterRes = await fetch(`${env.url}/api/search`);
+  const afterJson = z
+    .object({ pinnedIds: z.array(z.string()) })
+    .parse(await afterRes.json());
+  assert.equal(afterJson.pinnedIds.includes(docId), false);
+});
+
+void test("resolveThreadMeta preserves anchor.route on collections and artifacts and preserves route on overlay thread creation", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createCollection({
+    id: "pair-1-preview",
+    providerId: "pair",
+    namespace: "pair",
+    title: "Pair Preview",
+    round: 1,
+  });
+  env.server.store.createArtifact({
+    id: "art-proxy",
+    title: "Proxy App",
+    kind: "html",
+    namespace: "docs",
+    content: "<p>App</p>",
+  });
+
+  // Create thread via overlay endpoint with explicit anchor.route on collection page
+  const createOverlayRes = await fetch(
+    `${env.url}/__pair/api/artifacts/pair-1-preview/threads`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        anchor: {
+          kind: "element",
+          selector: "#card-1",
+          label: "Card 1",
+          route: "/s/pair-1-preview/p/interactive-cards",
+        },
+        markdown: "Should this card stay expanded?",
+      }),
+    },
+  );
+  assert.equal(createOverlayRes.status, 201);
+  const createdBody = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await createOverlayRes.json());
+  const storedCollectionThread = env.server.store.getThread(
+    "pair-1-preview",
+    createdBody.thread.id,
+  );
+  assert.ok(storedCollectionThread);
+  assert.equal(
+    storedCollectionThread.anchor.route,
+    "/s/pair-1-preview/p/interactive-cards",
+  );
+  const colMeta = resolveThreadMeta(env.server.store, storedCollectionThread);
+  assert.equal(
+    colMeta.href,
+    `/s/pair-1-preview/p/interactive-cards#thread=${encodeURIComponent(storedCollectionThread.id)}`,
+  );
+  assert.equal(colMeta.fallbackHref, "/s/pair-1-preview/p/interactive-cards");
+
+  // Artifact with sub-route anchor.route resolves to /a/:id/:route#thread=...
+  const artThread = env.server.store.createThread("art-proxy", {
+    revision: 1,
+    anchor: { type: "element", selector: "#btn", route: "/settings" },
+    author: "agent",
+    text: "Check settings button",
+  });
+  const artMeta = resolveThreadMeta(env.server.store, artThread);
+  assert.equal(
+    artMeta.href,
+    `/a/art-proxy/settings#thread=${encodeURIComponent(artThread.id)}`,
+  );
+
+  // External thread preserves origin-relative anchor.href as source document link
+  const extThread = env.server.store.createThread("ask-ext", {
+    revision: 1,
+    anchor: {
+      type: "external",
+      source: "payments",
+      label: "Webhook failure cases",
+      href: "/s/webhook/p/failure-cases",
+    },
+    author: "agent",
+    text: "Keep claimed event IDs for 7 days?",
+  });
+  const extMeta = resolveThreadMeta(env.server.store, extThread);
+  assert.equal(extMeta.href, "/s/webhook/p/failure-cases");
+
+  // Collection thread with anchor.pageId (no explicit anchor.route) resolves to /s/:id/p/:pageId#thread=...
+  const pageIdThread = env.server.store.createThread("pair-1-preview", {
+    revision: 1,
+    pageId: "overview",
+    anchor: {
+      type: "text",
+      quote: "Overview section",
+      pageId: "overview",
+    },
+    author: "agent",
+    text: "Check overview wording",
+  });
+  const pageIdMeta = resolveThreadMeta(env.server.store, pageIdThread);
+  assert.equal(
+    pageIdMeta.href,
+    `/s/pair-1-preview/p/overview#thread=${encodeURIComponent(pageIdThread.id)}`,
+  );
+  const snapRes = await fetch(
+    `${env.url}/__pair/api/artifacts/pair-1-preview/state`,
+  );
+  assert.equal(snapRes.status, 200);
+  const snapBody = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            anchor: z.object({
+              route: z.string().optional(),
+              pageId: z.string().optional(),
+            }),
+          }),
+        ),
+      }),
+    })
+    .parse(await snapRes.json());
+  const overlayPageThread = snapBody.feedback.threads.find(
+    (item) => item.id === pageIdThread.id,
+  );
+  assert.equal(overlayPageThread?.anchor.route, "/s/pair-1-preview/p/overview");
+  assert.equal(overlayPageThread?.anchor.pageId, "overview");
+});
+
+void test("overlay drawing & same-named uploads get unique filenames and never collide on asset URL", async (t) => {
+  const env = await startServer(t);
+
+  env.server.store.createArtifact({
+    id: "art-sketch",
+    title: "Sketch Target",
+    kind: "html",
+    namespace: "docs",
+    content: "<p>Canvas</p>",
+  });
+
+  const pngA = Buffer.from([137, 80, 78, 71, 1, 2, 3, 4]);
+  const pngB = Buffer.from([137, 80, 78, 71, 9, 8, 7, 6]);
+  const uploadDrawing = async (
+    bytes: Buffer,
+    fileName?: string,
+  ): Promise<{ id: string; fileName: string }> => {
+    const res = await fetch(
+      `${env.url}/__pair/api/artifacts/art-sketch/assets`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", Origin: env.url },
+        body: JSON.stringify({
+          kind: "drawing",
+          mimeType: "image/png",
+          dataBase64: bytes.toString("base64"),
+          ...(fileName ? { fileName } : {}),
+        }),
+      },
+    );
+    assert.equal(res.status, 201);
+    return z
+      .object({ id: z.string(), fileName: z.string() })
+      .parse(await res.json());
+  };
+
+  const sketch1 = await uploadDrawing(pngA);
+  const sketch2 = await uploadDrawing(pngB);
+  assert.notEqual(sketch1.fileName, sketch2.fileName);
+  assert.match(sketch1.fileName, /^drawing-/);
+  assert.match(sketch2.fileName, /^drawing-/);
+
+  const fetchBytes = async (fileName: string): Promise<Buffer> => {
+    const res = await fetch(
+      `${env.url}/__pair/api/artifacts/art-sketch/assets/${encodeURIComponent(fileName)}`,
+    );
+    assert.equal(res.status, 200);
+    return Buffer.from(await res.arrayBuffer());
+  };
+  assert.deepEqual(await fetchBytes(sketch1.fileName), pngA);
+  assert.deepEqual(await fetchBytes(sketch2.fileName), pngB);
+
+  const dup1 = await uploadDrawing(pngA, "diagram.png");
+  const dup2 = await uploadDrawing(pngB, "diagram.png");
+  assert.notEqual(dup1.fileName, dup2.fileName);
+  assert.deepEqual(await fetchBytes(dup1.fileName), pngA);
+  assert.deepEqual(await fetchBytes(dup2.fileName), pngB);
+});
+
+void test("GET /api/threads preserves explicit thread namespace even when anchor.source differs", async (t) => {
+  const env = await startServer(t);
+
+  const ask = env.server.store.createThread("ask-ns", {
+    revision: 1,
+    namespace: "payments",
+    anchor: {
+      type: "external",
+      source: "claude-code",
+      label: "Checkout repo",
+    },
+    title: "Retention policy",
+    author: "agent",
+    text: "Keep webhook IDs for 7 days?",
+  });
+
+  const listRes = await fetch(`${env.url}/api/threads?namespace=payments`);
+  assert.equal(listRes.status, 200);
+  const body = z
+    .object({
+      threads: z.array(z.object({ id: z.string(), namespace: z.string() })),
+    })
+    .parse(await listRes.json());
+  const match = body.threads.find((item) => item.id === ask.id);
+  assert.ok(match, "expected explicit-namespace thread in ?namespace=payments");
+  assert.equal(match.namespace, "payments");
+});
+
+void test("POST /api/system/broadcast relays SSE events to live listeners and rejects unknown events", async (t) => {
+  const env = await startServer(t);
+  const received: Array<{ event: string; data: unknown }> = [];
+  const unsubscribe = env.server.sse.subscribe((event, data) => {
+    received.push({ event, data });
+  });
+  t.after(unsubscribe);
+
+  const okRes = await fetch(`${env.url}/api/system/broadcast`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event: "thread:updated",
+      data: { targetId: "demo-art", threadId: "thr-1" },
+    }),
+  });
+  assert.equal(okRes.status, 200);
+  assert.equal(received.length, 1);
+  assert.equal(received[0]?.event, "thread:updated");
+  assert.deepEqual(received[0]?.data, {
+    targetId: "demo-art",
+    threadId: "thr-1",
+  });
+
+  const badRes = await fetch(`${env.url}/api/system/broadcast`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: "not:a:real:event", data: {} }),
+  });
+  assert.equal(badRes.status, 400);
+});
+
+void test("replying to an existing thread after agent disconnects updates thread delivery to wake_unavailable", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createArtifact({
+    id: "art-disconnect",
+    title: "Disconnect Test",
+    kind: "html",
+    content: "<p>Hello</p>",
+    lease: {
+      holderId: "antigravity:test-conv",
+      cli: "antigravity",
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  });
+
+  const createRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/threads`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        text: "First turn while live",
+      }),
+    },
+  );
+  assert.equal(createRes.status, 201);
+  const created = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await createRes.json());
+
+  // Disconnect agent so target lease is null (offline)
+  env.server.store.updateArtifact("art-disconnect", { lease: null });
+
+  const replyRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/threads/${encodeURIComponent(created.thread.id)}/messages`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({ text: "Follow-up after disconnect" }),
+    },
+  );
+  assert.equal(replyRes.status, 200);
+
+  const stateRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-disconnect/state`,
+  );
+  assert.equal(stateRes.status, 200);
+  const stateBody = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            messages: z.array(
+              z.object({
+                author: z.string(),
+                delivery: z.object({ state: z.string() }).optional(),
+              }),
+            ),
+          }),
+        ),
+      }),
+    })
+    .parse(await stateRes.json());
+  const thread = stateBody.feedback.threads.find(
+    (item) => item.id === created.thread.id,
+  );
+  assert.equal(thread?.messages.at(-1)?.delivery?.state, "wake_unavailable");
+});

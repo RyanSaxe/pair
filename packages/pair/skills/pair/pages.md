@@ -1,0 +1,131 @@
+# Pages
+
+## Publish the page list, then each page
+
+Start a round with one call that updates Agreed and lists the pages:
+
+```js
+update_collection({
+  collectionId,
+  round: 2,
+  metadata: { agreed: { task, items } },
+  pages: [
+    { id: "retry-policy", title: "Retry policy", kind: "tsx", status: "pending" },
+    { id: "retry-metrics", title: "Retry metrics", kind: "tsx", status: "pending" },
+  ],
+});
+```
+
+Name each page for the topic it covers, such as "Retry policy", not for what you
+expect to find. Then publish each page when it is ready:
+
+```js
+create_artifact({
+  collectionId,
+  pageId: "retry-policy",
+  title: "Retry policy",
+  kind: "tsx",
+  content,
+});
+```
+
+- Pass `status: "pending"` or `"started"` only for a page with no published
+  content in this round. The call replaces the page's content with what you
+  pass, and an omitted `content` is empty.
+- While you write a page, call `set_status` with `targetId: collectionId`,
+  `runId` set to the page ID, and a `text` that says what you are doing. Set
+  `state: "done"` on that `runId` when you publish the page.
+- When a topic continues in the next round, keep its page ID and its control
+  IDs. Read the earlier source first with `read_artifact`.
+- To correct a page before the reviewer answers the round, call `read_artifact`
+  and then `update_artifact` with `id: "<collectionId>--<pageId>"`. After they
+  answer, publish the change in the next round.
+
+## Write the source
+
+Before writing TSX, call `get_component_reference` for exact `@/ui` props. Pass
+`component: "Diagram"` for one entry or omit `component` for the full reference
+at `pair://references/components.md`. Check each prop name and value yourself.
+The compiler checks imports but does not check props.
+
+Use `kind: "tsx"` for a page with decisions, code, diagrams, or charts. Use
+`kind: "html"` for plain content or a self-contained prototype.
+
+```tsx
+import { Decision, Diagram, Page, Section } from "@/ui";
+
+export default function RetryPolicy() {
+  return (
+    <Page title="Retry policy">
+      <p>
+        Checkout retries a failed charge once, so a brief gateway outage costs
+        one slow request instead of a failed order.
+      </p>
+      <Section title="Where the retry runs">
+        <Diagram
+          source={`flowchart LR
+  A["Checkout API"] --> B["PaymentClient"]
+  B -->|"one retry"| C["Gateway"]`}
+          caption="PaymentClient retries. Checkout API sees one slow call."
+        />
+      </Section>
+      <Decision
+        id="retry-delay"
+        label="How long should PaymentClient wait before the retry?"
+        options={[
+          {
+            value: "fixed-200ms",
+            label: "Fixed 200 ms",
+            description:
+              "Recommended. The gateway's median restart takes 120 ms.",
+          },
+          {
+            value: "jitter",
+            label: "100 to 400 ms, random",
+            description: "Spreads retries, and adds up to 200 ms per order.",
+          },
+        ]}
+      />
+    </Page>
+  );
+}
+```
+
+- Import every component you use, and only those.
+- Export one default component.
+- Give the page one title, with `Page` or one `h1`. Put what matters most
+  directly under it.
+- Style with Tailwind v4 utilities and theme utilities such as `bg-card` and
+  `text-muted-foreground`, so the page works in light and dark. Do not set fixed
+  colors for text or surfaces.
+- Make every page readable at 375px wide. Let wide tables, code, and diagrams
+  scroll inside their own container.
+- Give each block a distinct title, caption, or `file`, so you can tell which
+  block a note is about.
+- Keep images small, and embed each local image as a `data:` URI. Crop a
+  screenshot to the part that matters.
+- Never put a reviewer's comment into a page's HTML or scripts where it could
+  run.
+
+## Ask decisions
+
+- Put each open choice in one `Decision` with a question as its `label`.
+- Give each `Decision`, each `Checklist`, and each option a stable ID. Keep the
+  IDs the same in later rounds, because feedback identifies an answer by them.
+- Put the option you recommend first. Start its `description` with
+  "Recommended." and give the reason.
+- Give each option one line of consequence that is specific to it.
+- Leave `defaultValue` and `defaultChecked` unset. A preselected option looks
+  answered, and no answer is recorded for it.
+- When only one way makes sense, recommend it in prose without a `Decision`.
+- When the answer is prose, ask one question with a `Textarea` bound through
+  `useFeedbackState`, and say what you will decide with the answer.
+- When a decision is settled, record it on Agreed and remove its `Decision` from
+  the next round.
+
+## Check the page
+
+Open a page in a headless browser when it has a diagram, a chart, or a script
+you wrote. Publishing does not check Mermaid syntax or runtime errors. Look at a
+screenshot at 375px and at desktop width. Fix anything clipped, empty, or
+overlapping before you tell the reviewer the page is ready.

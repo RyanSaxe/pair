@@ -49,3 +49,8 @@ repos:
         entry: npx --no-install oxlint --deny-warnings
         language: system
         files: \.[cm]?[jt]sx?$
+      - id: no-ios-input-zoom
+        name: no-ios-input-zoom
+        entry: node scripts/check-ios-input-zoom.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.css$

@@ -1,0 +1,122 @@
+.msg-ack,
+.who,
+.cw-msg-who {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.msg-reactions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-width: 0;
+  margin-left: auto;
+  justify-content: flex-end;
+}
+.msg-reactions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 24px;
+  border-radius: 7px;
+  font-size: 15px;
+  color: var(--fg-3);
+}
+.reaction-chip,
+.reaction-picker [aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.reaction-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 8px 12px 0;
+  width: 280px;
+  height: 380px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--raise);
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  text-align: left;
+  font-weight: 400;
+}
+.reaction-picker:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+.reaction-picker fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.reaction-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+}
+.reaction-picker .reaction-grid button {
+  min-width: 0;
+  height: 38px;
+  font-size: 21px;
+  line-height: 1;
+}
+.reaction-label {
+  padding: 6px 6px 4px;
+  color: var(--fg-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.reaction-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  margin: 8px 0 4px;
+  color: var(--fg-3);
+  background: var(--wash);
+  border: 1px solid var(--line-2);
+  border-radius: 9px;
+}
+.reaction-search:focus-within {
+  border-color: var(--accent);
+}
+.reaction-search input {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 16px;
+}
+.reaction-search input:focus-visible {
+  outline: none;
+}
+.reaction-results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-bottom: 8px;
+}
+.msg-reactions button:hover,
+.msg-reactions button:focus-visible {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+@media (pointer: coarse), (hover: none) {
+  .msg-reactions button {
+    min-width: 36px;
+    min-height: 36px;
+    font-size: 17px;
+  }
+  .cw-open .btn {
+    min-height: 36px;
+  }
+}

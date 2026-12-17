@@ -1,0 +1,347 @@
+/* Drag-resize handles shared by the popover, sheet, Send, and settings. */
+
+.popover,
+.send-popover,
+.settings-modal,
+.sheet.cw {
+  --rz-radius: 16px;
+}
+
+@media (min-width: 641px) and (pointer: fine) {
+  .popover,
+  .send-popover,
+  .settings-modal,
+  .sheet.cw {
+    /* Lets handles straddle the border and menus extend past a small surface */
+    overflow: visible;
+  }
+}
+
+.sheet.cw {
+  --rz-radius: 14px;
+}
+
+.settings-modal {
+  --rz-radius: 18px;
+}
+
+.popover[data-resizing],
+.send-popover[data-resizing],
+.outline-popover[data-resizing],
+.popover[data-dragging],
+.send-popover[data-dragging],
+.outline-popover[data-dragging],
+.settings-modal[data-dragging],
+.sheet.cw[data-dragging] {
+  transition: none;
+}
+
+/* Desktop header-drag cursor & active-drag selection suppression */
+[data-drag-handle="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+
+[data-drag-handle="true"] button,
+[data-drag-handle="true"] a,
+[data-drag-handle="true"] [role="tab"] {
+  cursor: pointer;
+}
+
+[data-drag-handle="true"] input,
+[data-drag-handle="true"] textarea {
+  cursor: text;
+}
+
+.popover[data-dragging],
+.send-popover[data-dragging],
+.outline-popover[data-dragging],
+.settings-modal[data-dragging],
+.sheet.cw[data-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[data-dragging="true"] [data-drag-handle="true"],
+[data-dragging="true"] [data-drag-handle="true"] * {
+  cursor: grabbing;
+}
+
+/* Native iOS bottom-sheet drag grabber */
+.sheet-grabber {
+  flex: none;
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sheet-grabber-bar {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--line-2);
+  transition:
+    background 0.14s var(--ease),
+    width 0.14s var(--ease);
+}
+
+.sheet-grabber[data-dragging="true"] .sheet-grabber-bar {
+  width: 44px;
+  background: var(--fg-3);
+}
+
+.popover:has(> .sheet-grabber[data-edge="top"]) {
+  padding-top: 0;
+}
+
+.popover:has(> .sheet-grabber[data-edge="bottom"]) {
+  padding-bottom: 0;
+}
+
+.sheet-grabber + .send-hd,
+.sheet-grabber + .outline-hd {
+  padding-top: 2px;
+}
+
+.outline-popover:has(> .sheet-grabber) {
+  padding-top: 0;
+}
+
+@media (max-height: 460px) and (pointer: coarse),
+  (max-height: 460px) and (max-width: 720px) {
+  .sheet-grabber {
+    height: 32px;
+    min-height: 32px;
+  }
+
+  .popover {
+    padding: 6px 8px;
+  }
+
+  .popover:has(> .sheet-grabber[data-edge="top"]) {
+    padding-top: 0;
+  }
+
+  .popover:has(> .sheet-grabber[data-edge="bottom"]) {
+    padding-bottom: 0;
+  }
+
+  .pop-whisper-hd .icon-btn {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    min-height: 34px;
+  }
+
+  .thread {
+    margin-top: 6px;
+    padding-top: 8px;
+    gap: 8px;
+  }
+
+  .composer {
+    margin-top: 6px;
+  }
+
+  .composer textarea {
+    min-height: 34px;
+    max-height: 72px;
+    padding: 6px 4px 6px 10px;
+  }
+
+  .strip {
+    padding-top: 2px;
+    min-height: 30px;
+  }
+
+  .strip .icon-btn,
+  .enter {
+    width: 32px;
+    height: 32px;
+  }
+}
+
+.rz {
+  position: absolute;
+  z-index: 12;
+  touch-action: none;
+  user-select: none;
+}
+
+.rz::after {
+  --rz-tint: color-mix(in srgb, var(--pop-cue, var(--accent)) 72%, transparent);
+  content: "";
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s var(--ease);
+}
+
+.rz[data-active]::after {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rz:hover::after {
+    opacity: 1;
+  }
+}
+
+.rz[data-edge="n"],
+.rz[data-edge="s"] {
+  left: 8px;
+  right: 8px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.rz[data-edge="e"],
+.rz[data-edge="w"] {
+  top: 8px;
+  bottom: 8px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.rz[data-edge="ne"],
+.rz[data-edge="nw"],
+.rz[data-edge="se"],
+.rz[data-edge="sw"] {
+  width: 12px;
+  height: 12px;
+}
+
+.rz[data-edge="nw"],
+.rz[data-edge="se"] {
+  cursor: nwse-resize;
+}
+
+.rz[data-edge="ne"],
+.rz[data-edge="sw"] {
+  cursor: nesw-resize;
+}
+
+.rz:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) {
+  top: -4px;
+}
+
+.rz:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) {
+  bottom: -4px;
+}
+
+.rz:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) {
+  left: -4px;
+}
+
+.rz:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) {
+  right: -4px;
+}
+
+.rz[data-edge="n"]::after,
+.rz[data-edge="s"]::after {
+  inset: 2px 8px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
+.rz[data-edge="e"]::after,
+.rz[data-edge="w"]::after {
+  inset: 8px 2px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
+/* The corner highlight follows the surface's rounded corner */
+.rz[data-edge="ne"]::after,
+.rz[data-edge="nw"]::after,
+.rz[data-edge="se"]::after,
+.rz[data-edge="sw"]::after {
+  width: calc(var(--rz-radius) + 6px);
+  height: calc(var(--rz-radius) + 6px);
+  border: 0 solid var(--rz-tint);
+}
+
+.rz[data-edge="nw"]::after {
+  top: 3px;
+  left: 3px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="ne"]::after {
+  top: 3px;
+  right: 3px;
+  border-width: 2px 2px 0 0;
+  border-top-right-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="se"]::after {
+  right: 3px;
+  bottom: 3px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="sw"]::after {
+  bottom: 3px;
+  left: 3px;
+  border-width: 0 0 2px 2px;
+  border-bottom-left-radius: calc(var(--rz-radius) + 1px);
+}
+
+/* With visible overflow, each surface's own children round and scroll */
+.settings-layout {
+  border-radius: 0 0 18px 18px;
+}
+
+.popover .submitted-note-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (min-width: 641px) {
+  .sheet.cw .cw-pane {
+    border-bottom-right-radius: 13px;
+  }
+}
+
+/* A taller Note or Ask gives its extra height to the textarea */
+.composer-wrap[data-fill] {
+  flex: 1 1 auto;
+}
+
+.composer-wrap[data-fill] .composer {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.composer-wrap[data-fill] .field {
+  flex: 1 1 auto;
+  min-height: 36px;
+}
+
+.composer-wrap[data-fill] .composer textarea {
+  align-self: stretch;
+  max-height: none;
+}

@@ -1,0 +1,290 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  NotificationItemSchema,
+  SearchDocumentSchema,
+} from "@ryansaxe/pair-protocol";
+import type {
+  NotificationItem,
+  NotificationProvider,
+  PairPlugin,
+  PairPluginContext,
+  SearchAdapter,
+  SearchDocument,
+} from "@ryansaxe/pair-protocol";
+import type { TsxCompiler } from "./compiler/tsx.ts";
+import type { ServerConfig } from "./config.ts";
+import type { PairIndexDb } from "./index-db.ts";
+import type { SseBroker } from "./sse.ts";
+import type { PairStore } from "./storage.ts";
+
+export interface PluginRouteContext {
+  readonly req: IncomingMessage;
+  readonly res: ServerResponse;
+  readonly url: URL;
+  readonly pathname: string;
+  readonly method: string;
+}
+
+export interface PluginRoute {
+  readonly method?: string;
+  readonly prefix?: string;
+  readonly match?: (pathname: string) => boolean;
+  readonly handle: (
+    ctx: PluginRouteContext,
+  ) => Promise<boolean | void> | boolean | void;
+}
+
+export interface PluginServerContext {
+  readonly store: PairStore;
+  readonly indexDb: PairIndexDb;
+  readonly sse: SseBroker;
+  readonly tsxCompiler: TsxCompiler;
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly getConfig: () => ServerConfig;
+}
+
+export interface ExtendedPluginContext extends PairPluginContext {
+  registerRoute(route: PluginRoute): void;
+  readonly server?: PluginServerContext;
+}
+
+export interface PluginDescriptor {
+  readonly id: string;
+  readonly version: string;
+}
+
+function normalizePrefix(prefix: string): string {
+  const trimmed = prefix.trim();
+  if (trimmed.length <= 1) return trimmed;
+  return trimmed.replace(/\/+$/, "");
+}
+
+function matchesPluginRoute(
+  route: PluginRoute,
+  method: string,
+  pathname: string,
+): boolean {
+  if (route.method && route.method.toUpperCase() !== method.toUpperCase()) {
+    return false;
+  }
+  if (route.match) {
+    return route.match(pathname);
+  }
+  if (route.prefix) {
+    const clean = normalizePrefix(route.prefix);
+    return pathname === clean || pathname.startsWith(`${clean}/`);
+  }
+  return false;
+}
+
+interface RegisteredPrefixOwner {
+  readonly ownerId: string;
+  readonly method: string | null;
+}
+
+function prefixesConflict(
+  existing: RegisteredPrefixOwner,
+  incomingMethod: string | null,
+  incomingOwner: string,
+): boolean {
+  if (existing.ownerId === incomingOwner) return false;
+  if (existing.method === null || incomingMethod === null) return true;
+  return existing.method === incomingMethod;
+}
+
+function formatRemovalHint(specifier: string | undefined): string {
+  return specifier
+    ? ` Run "pair-mcp plugin remove ${specifier}" to disable it.`
+    : "";
+}
+
+export function computeHubFingerprint(
+  hubVersion: string,
+  plugins: readonly PluginDescriptor[],
+  buildHash?: string,
+): string {
+  const trimmedHash = buildHash?.trim() ?? "";
+  const hubSegment = trimmedHash
+    ? `hub@${hubVersion}+${trimmedHash}`
+    : `hub@${hubVersion}`;
+  const sorted = plugins
+    .map((p) => `${p.id}@${p.version}`)
+    .toSorted((a, b) => a.localeCompare(b));
+  return sorted.length > 0 ? `${hubSegment}|${sorted.join(",")}` : hubSegment;
+}
+
+export class PluginHost implements ExtendedPluginContext {
+  private readonly notificationProviders = new Map<
+    string,
+    NotificationProvider
+  >();
+  private readonly searchAdapters = new Map<string, SearchAdapter>();
+  private readonly routes: PluginRoute[] = [];
+  private readonly pluginsById = new Map<string, PairPlugin>();
+  private readonly prefixOwners = new Map<string, RegisteredPrefixOwner[]>();
+  private serverContext: PluginServerContext | undefined;
+  private buildHash = "";
+  private activeRegistration: {
+    readonly pluginId: string;
+    readonly specifier?: string;
+  } | null = null;
+
+  get server(): PluginServerContext | undefined {
+    return this.serverContext;
+  }
+
+  setServerContext(ctx: PluginServerContext): void {
+    this.serverContext = ctx;
+  }
+
+  setBuildHash(buildHash: string): void {
+    this.buildHash = buildHash.trim();
+  }
+
+  getBuildHash(): string {
+    return this.buildHash;
+  }
+
+  registerNotificationProvider(provider: NotificationProvider): void {
+    this.notificationProviders.set(provider.id, provider);
+  }
+
+  registerSearchAdapter(adapter: SearchAdapter): void {
+    this.searchAdapters.set(adapter.id, adapter);
+  }
+
+  private assertUniqueRoutePrefix(route: PluginRoute): void {
+    if (!route.prefix) return;
+    const prefix = normalizePrefix(route.prefix);
+    const ownerId = this.activeRegistration?.pluginId ?? "__direct__";
+    const incomingMethod = route.method ? route.method.toUpperCase() : null;
+    const existingList = this.prefixOwners.get(prefix) ?? [];
+    for (const existing of existingList) {
+      if (prefixesConflict(existing, incomingMethod, ownerId)) {
+        const hint = formatRemovalHint(this.activeRegistration?.specifier);
+        throw new Error(
+          `Plugin "${ownerId}" cannot register duplicate route prefix "${prefix}" (already claimed by "${existing.ownerId}").${hint}`,
+        );
+      }
+    }
+    existingList.push({ ownerId, method: incomingMethod });
+    this.prefixOwners.set(prefix, existingList);
+  }
+
+  registerRoute(route: PluginRoute): void {
+    this.assertUniqueRoutePrefix(route);
+    this.routes.push(route);
+  }
+
+  async registerPlugin(
+    plugin: PairPlugin,
+    options?: { readonly specifier?: string },
+  ): Promise<void> {
+    if (this.pluginsById.has(plugin.id)) {
+      const hint = formatRemovalHint(options?.specifier);
+      throw new Error(`Plugin "${plugin.id}" is already registered.${hint}`);
+    }
+    this.pluginsById.set(plugin.id, plugin);
+    this.activeRegistration = {
+      pluginId: plugin.id,
+      specifier: options?.specifier,
+    };
+    try {
+      await plugin.register(this);
+    } catch (error) {
+      this.pluginsById.delete(plugin.id);
+      throw error;
+    } finally {
+      this.activeRegistration = null;
+    }
+  }
+
+  getPlugin(id: string): PairPlugin | undefined {
+    return this.pluginsById.get(id);
+  }
+
+  hasPlugin(id: string): boolean {
+    return this.pluginsById.has(id);
+  }
+
+  listPlugins(): readonly PairPlugin[] {
+    return [...this.pluginsById.values()];
+  }
+
+  listPluginIds(): string[] {
+    return [...this.pluginsById.keys()];
+  }
+
+  listPluginDescriptors(): PluginDescriptor[] {
+    return [...this.pluginsById.values()]
+      .map((plugin) => ({
+        id: plugin.id,
+        version: plugin.version ?? "0.0.0",
+      }))
+      .toSorted((a, b) => a.id.localeCompare(b.id));
+  }
+
+  computeFingerprint(hubVersion: string, buildHash?: string): string {
+    return computeHubFingerprint(
+      hubVersion,
+      this.listPluginDescriptors(),
+      buildHash ?? this.buildHash,
+    );
+  }
+
+  listNotificationProviders(): readonly NotificationProvider[] {
+    return [...this.notificationProviders.values()];
+  }
+
+  listSearchAdapters(): readonly SearchAdapter[] {
+    return [...this.searchAdapters.values()];
+  }
+
+  listRoutes(): readonly PluginRoute[] {
+    return this.routes;
+  }
+
+  async collectSearchDocuments(): Promise<SearchDocument[]> {
+    const docs: SearchDocument[] = [];
+    for (const adapter of this.searchAdapters.values()) {
+      const items = await adapter.listDocuments();
+      for (const item of items) {
+        docs.push(SearchDocumentSchema.parse(item));
+      }
+    }
+    return docs;
+  }
+
+  async collectNotifications(): Promise<NotificationItem[]> {
+    const items: NotificationItem[] = [];
+    for (const provider of this.notificationProviders.values()) {
+      const list = await provider.listNotifications();
+      for (const item of list) {
+        items.push(NotificationItemSchema.parse(item));
+      }
+    }
+    return items;
+  }
+
+  async markProviderNotificationRead(notificationId: string): Promise<void> {
+    for (const provider of this.notificationProviders.values()) {
+      if (provider.markRead) {
+        await provider.markRead(notificationId);
+      }
+    }
+  }
+
+  async dispatchRoute(ctx: PluginRouteContext): Promise<boolean> {
+    for (const route of this.routes) {
+      if (matchesPluginRoute(route, ctx.method, ctx.pathname)) {
+        const result = await route.handle(ctx);
+        if (result !== false) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+}

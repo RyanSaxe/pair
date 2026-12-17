@@ -1,0 +1,42 @@
+{
+  "name": "@ryansaxe/pair-protocol",
+  "version": "0.0.0-v1",
+  "description": "Shared domain schemas, plugin contracts, and theme tokens",
+  "license": "MIT",
+  "type": "module",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./overlay-types": {
+      "types": "./dist/compat/types.d.ts",
+      "default": "./dist/compat/types.js"
+    },
+    "./page-theme": {
+      "types": "./dist/compat/theme.d.ts",
+      "default": "./dist/compat/theme.js"
+    },
+    "./format": {
+      "types": "./dist/compat/format.d.ts",
+      "default": "./dist/compat/format.js"
+    },
+    "./user-theme": {
+      "types": "./dist/compat/user-theme.d.ts",
+      "default": "./dist/compat/user-theme.js"
+    }
+  },
+  "engines": {
+    "node": "^22.23.5 || ^24.22.3 || >=26.13.1"
+  },
+  "dependencies": {
+    "zod": "^3.25.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
