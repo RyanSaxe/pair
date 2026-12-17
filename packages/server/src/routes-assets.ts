@@ -80,7 +80,10 @@ function sendHtmlWithCors(res: ServerResponse, html: string): void {
     "Content-Type": "text/html; charset=utf-8",
     "Content-Length": buf.length,
     "Cache-Control": "no-store",
-    "Content-Security-Policy": "sandbox allow-scripts allow-popups",
+    // Reply links open hub pages in new tabs, which must leave the sandbox to
+    // keep the hub's origin for their posts.
+    "Content-Security-Policy":
+      "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox",
   });
   res.end(buf);
 }

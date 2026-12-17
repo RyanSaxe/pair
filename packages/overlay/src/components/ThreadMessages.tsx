@@ -23,7 +23,7 @@ import {
   formatMessageTimestamp,
 } from "../hooks/workbenchTypes.ts";
 import {
-  isSafeHttpUrl,
+  isSafeLinkHref,
   renderBlockMarkdown,
   renderInlineMarkdown,
 } from "../markdown.tsx";
@@ -78,7 +78,7 @@ function renderSourceChip(src: SourceRef, idx: number): ReactElement | null {
   const hint = firstStringField(src, ["path", "excerpt"]);
   const tooltip = hint && hint !== label ? hint : undefined;
   const href = firstStringField(src, ["url"]);
-  if (href && isSafeHttpUrl(href)) {
+  if (href && isSafeLinkHref(href)) {
     return (
       <a
         key={`${idx}:${label}`}

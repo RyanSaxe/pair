@@ -1,8 +1,8 @@
 /**
  * Lightweight markdown formatter for overlay thread messages, reply outcome
- * cards, and review previews. Supports inline `code`, **bold**, *italic*, safe
- * http(s) [label](url) links, plus block-level fenced code blocks and
- * unordered bullet lists.
+ * cards, and review previews. Supports inline `code`, **bold**, *italic*,
+ * [label](url) links to http(s) URLs or hub paths, plus block-level fenced code
+ * blocks and unordered bullet lists.
  */
 import type { ReactNode } from "react";
 import {
@@ -15,8 +15,15 @@ const INLINE_MD_RE =
 const INLINE_CODE_RE = /(`[^`\n]+`)/g;
 const LINK_RE = /^\[([^\]\n]+)\]\(([^\s)\n]+)\)$/;
 
-export function isSafeHttpUrl(raw: string): boolean {
+const SAME_ORIGIN_PROBE = "http://pair.invalid";
+
+export function isSafeLinkHref(raw: string): boolean {
   try {
+    // The overlay runs on the hub's origin, so a root path such as
+    // /s/<collection> names a hub page. Reject paths like //host that leave it.
+    if (raw.startsWith("/")) {
+      return new URL(raw, SAME_ORIGIN_PROBE).origin === SAME_ORIGIN_PROBE;
+    }
     const parsed = new URL(raw);
     return parsed.protocol === "http:" || parsed.protocol === "https:";
   } catch {
@@ -43,7 +50,7 @@ function renderLinkToken(part: string, key: string): ReactNode {
   if (!match) return part;
   const label = match[1];
   const href = match[2];
-  if (!label || !href || !isSafeHttpUrl(href)) return part;
+  if (!label || !href || !isSafeLinkHref(href)) return part;
   return (
     <a key={key} href={href} target="_blank" rel="noopener noreferrer">
       {renderCodeSpans(label, key)}

@@ -35,7 +35,9 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
   const { height, measured } = useReplyFrame(iframeRef, frameId, props.theme);
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyUrl({ ...props, theme: initialTheme }, frameId);
-  const sandbox = "allow-scripts allow-popups";
+  // Links open in new tabs, and a tab that kept this sandbox would have an
+  // opaque origin whose posts the hub rejects.
+  const sandbox = "allow-scripts allow-popups allow-popups-to-escape-sandbox";
 
   useEffect(() => {
     onHeightChangeRef.current = props.onHeightChange;
