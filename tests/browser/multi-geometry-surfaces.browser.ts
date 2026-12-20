@@ -248,6 +248,33 @@ async function setupHub(): Promise<{
           kind: "html",
           content: overviewWithIframe,
         },
+        {
+          id: "details",
+          title: "Details",
+          kind: "html",
+          content: "<article><h1>Details</h1><p>Second page.</p></article>",
+        },
+      ],
+    });
+
+    await tools.update_collection({
+      collectionId: sessionId,
+      round: 2,
+      metadata: { allowNewRound: true },
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          kind: "html",
+          content: `${overviewWithIframe}\n<!-- round 2 -->`,
+        },
+        {
+          id: "details",
+          title: "Details",
+          kind: "html",
+          content:
+            "<article><h1>Details v2</h1><p>Second page updated.</p></article>",
+        },
       ],
     });
 
@@ -784,6 +811,57 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
     });
     try {
       const page = await desktopCtx.newPage();
+      // Sidebar unseen-page badge stays visible even when desktop sidebar is open,
+      // and clears as each new page is visited
+      await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/agreed`);
+      const badgeBefore = await page.evaluate(() => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        const btn = sr?.querySelector('[data-act="action:pair-sidebar"]');
+        return btn?.querySelector(".bell-cnt")?.textContent?.trim() ?? "";
+      });
+      assert.equal(
+        badgeBefore,
+        "2",
+        `Expected sidebar dock badge "2" for two unseen pages, got "${badgeBefore}"`,
+      );
+
+      // Past-round view uses Unified Top-Edge Console with zero boxed round banner
+      await gotoOverlayPage(page, `${hubUrl}/s/${sessionId}/r/1/p/overview`);
+      const pastState = await page.evaluate(() => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        const tec = sr?.querySelector(".tec");
+        return {
+          hasBoxedBanner: Boolean(
+            document.querySelector(".pair-past-round-banner"),
+          ),
+          hasLegacyPill: Boolean(sr?.querySelector(".status-pill")),
+          consoleText: tec?.textContent ?? "",
+        };
+      });
+      assert.equal(pastState.hasBoxedBanner, false);
+      assert.equal(pastState.hasLegacyPill, false);
+      assert.match(pastState.consoleText, /Round 1 · Read only/);
+      assert.match(pastState.consoleText, /Round 2/);
+
+      // Ceiling retract compresses to tucked tab and expands back cleanly
+      const retractBtn = page.locator(
+        '#__pair_overlay_host__ button[aria-label="Retract status console"]',
+      );
+      await retractBtn.click();
+      await waitSettle(page, 100);
+      await page
+        .locator("#__pair_overlay_host__ .tec.is-tucked")
+        .waitFor({ state: "visible" });
+      await page
+        .locator(
+          '#__pair_overlay_host__ button[aria-label="Expand status console"]',
+        )
+        .click();
+      await waitSettle(page, 100);
+      await page
+        .locator("#__pair_overlay_host__ .tec:not(.is-tucked)")
+        .waitFor({ state: "visible" });
+
       await gotoOverlayPage(page, overviewUrl);
       const initialPins = await countVisiblePins(page);
       assert.ok(

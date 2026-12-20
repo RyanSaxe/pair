@@ -721,7 +721,7 @@ void test("FTS5 search and notifications index pair session pages with origin-re
       here: z.array(NotificationItemSchema),
     })
     .parse(await notifRes.json());
-  assert.equal(notifData.here[0]?.href, "/s/search-ses/p/ingest");
+  assert.equal(notifData.here.length, 0);
 });
 
 void test("pair CLI exposes only the 5 OS/terminal commands with zero side effects on --help", async (t) => {

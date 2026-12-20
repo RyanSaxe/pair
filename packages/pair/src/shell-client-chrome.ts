@@ -33,38 +33,54 @@ export const SHELL_CLIENT_CHROME_SCRIPT = `
     return agreedHref;
   }
 
-  function syncPastRoundBanner(isSnapshot, roundNum, latestRoundNum) {
-    const docEl = document.querySelector(".pair-doc");
-    if (!docEl) return;
-    let banner = document.getElementById("pairPastRoundBanner");
-    if (!isSnapshot || roundNum === latestRoundNum) {
-      if (banner) banner.remove();
-      return;
+  let lastPastRoundState = { isSnapshot: false, roundNum: 0, latestRoundNum: 0 };
+
+  function navigateToLatestRound() {
+    closeAllPops();
+    const latestHref = resolveLatestRoundHref();
+    const parsedLatest = parseSameSessionRoute(latestHref);
+    if (parsedLatest) {
+      void navigateInPlace(latestHref, parsedLatest);
+    } else {
+      window.location.assign(latestHref);
     }
-    if (!banner) {
-      banner = document.createElement("div");
-      banner.id = "pairPastRoundBanner";
-      banner.className = "pair-past-round-banner";
-      banner.setAttribute("data-pair-ignore", "1");
-      banner.setAttribute("role", "status");
-      const textEl = document.createElement("span");
-      textEl.className = "pair-past-round-text";
-      const btnEl = document.createElement("button");
-      btnEl.type = "button";
-      btnEl.className = "pair-past-round-btn";
-      btnEl.setAttribute("data-pair-back-latest", "1");
-      banner.append(textEl, btnEl);
+  }
+
+  function syncPastRoundStatus(isSnapshot, roundNum, latestRoundNum) {
+    lastPastRoundState = { isSnapshot, roundNum, latestRoundNum };
+    const api = window.__PAIR_OVERLAY_API__;
+    const payload =
+      !isSnapshot || roundNum === latestRoundNum
+        ? { key: "pair-past-round", text: "" }
+        : {
+            key: "pair-past-round",
+            kind: "state",
+            tone: "warn",
+            bypassSuppress: true,
+            text: "Round " + roundNum + " · Read only",
+            actionLabel: "Round " + latestRoundNum + " →",
+            onAction: navigateToLatestRound,
+          };
+    if (api && typeof api.pushStatus === "function") {
+      api.pushStatus(payload);
+    } else {
+      window.dispatchEvent(
+        new CustomEvent("pair-overlay:push-status", { detail: payload }),
+      );
     }
-    const textEl = banner.querySelector(".pair-past-round-text");
-    const btnEl = banner.querySelector(".pair-past-round-btn");
-    if (textEl) {
-      textEl.textContent = "Viewing Round " + roundNum + " · Read only";
-    }
-    if (btnEl) {
-      btnEl.textContent = "Back to Round " + latestRoundNum;
-    }
-    if (docEl.firstElementChild !== banner) {
-      docEl.prepend(banner);
+  }
+
+  function syncSidebarUnseenBadge(count) {
+    const nextBadge = typeof count === "number" && count > 0 ? count : null;
+    const api = window.__PAIR_OVERLAY_API__;
+    if (api && typeof api.setDockActionBadge === "function") {
+      api.setDockActionBadge("pair-sidebar", nextBadge);
+    } else {
+      window.dispatchEvent(
+        new CustomEvent("pair-overlay:set-dock-action", {
+          detail: { id: "pair-sidebar", badge: nextBadge },
+        }),
+      );
     }
   }
 `.trim();

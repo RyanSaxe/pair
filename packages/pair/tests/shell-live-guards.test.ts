@@ -228,10 +228,7 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       { id: "b", title: "Page B", status: "published", content: "<p>B</p>" },
     ],
   });
-  const afterComplete = readSessionNotifications(h.sessions, "notif-ses");
-  assert.equal(afterComplete.length, 1);
-  assert.equal(afterComplete[0]?.summary, "2 pages published.");
-  assert.equal(afterComplete[0]?.href, "/s/notif-ses/p/a");
+  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
 
   await h.tools.update_collection({
     collectionId: "notif-ses",
@@ -243,10 +240,7 @@ void test("Bell notifications stay quiet on Agreed updates and pending rounds, a
       { id: "e", title: "Page E", status: "started", content: "" },
     ],
   });
-  const afterMixed = readSessionNotifications(h.sessions, "notif-ses");
-  assert.equal(afterMixed.length, 2);
-  assert.equal(afterMixed[0]?.summary, "1 page published.");
-  assert.equal(afterMixed[0]?.href, "/s/notif-ses/p/c");
+  assert.equal(readSessionNotifications(h.sessions, "notif-ses").length, 0);
 });
 
 void test("live set_status syncs pending pages and Work rows, and post-Send /work shows active feedback card", async (t) => {

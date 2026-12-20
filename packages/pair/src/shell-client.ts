@@ -454,6 +454,7 @@ export function buildShellClientScript(
   function syncNavNewBadges() {
     if (!navEl) return;
     const seen = readSeenPages(BOOT.latestRound);
+    let unseenCount = 0;
     for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
       const pageId = badge.getAttribute("data-new-badge");
       const link = badge.closest(".pair-nav-item");
@@ -462,8 +463,11 @@ export function buildShellClientScript(
         (link && link.getAttribute("aria-current") === "page")
       ) {
         badge.remove();
+      } else {
+        unseenCount += 1;
       }
     }
+    syncSidebarUnseenBadge(unseenCount);
   }
 
   ${SHELL_CLIENT_WORK_SCRIPT}
@@ -513,7 +517,7 @@ export function buildShellClientScript(
     if (roundPop && typeof data.roundPopHtml === "string") {
       roundPop.innerHTML = data.roundPopHtml;
     }
-    syncPastRoundBanner(isSnapshot, data.round, data.latestRound);
+    syncPastRoundStatus(isSnapshot, data.round, data.latestRound);
   }
 
   function syncNavChrome(data) {
@@ -546,11 +550,19 @@ export function buildShellClientScript(
   }
   syncNavNewBadges();
   ensureMobileRailCloseButton();
-  syncPastRoundBanner(
+  syncPastRoundStatus(
     BOOT.round !== BOOT.latestRound,
     BOOT.round,
     BOOT.latestRound,
   );
+  window.addEventListener("pair-overlay:ready", () => {
+    syncNavNewBadges();
+    syncPastRoundStatus(
+      lastPastRoundState.isSnapshot,
+      lastPastRoundState.roundNum,
+      lastPastRoundState.latestRoundNum,
+    );
+  });
   initWorkView({ fresh: true });
 
   function syncOverlayIntents(data) {
@@ -884,20 +896,6 @@ export function buildShellClientScript(
     const downloadLink = target.closest(".pair-pop a[download]");
     if (downloadLink) {
       closeAllPops();
-      return;
-    }
-
-    const backLatestBtn = target.closest("[data-pair-back-latest]");
-    if (backLatestBtn instanceof HTMLButtonElement) {
-      evt.preventDefault();
-      closeAllPops();
-      const latestHref = resolveLatestRoundHref();
-      const parsedLatest = parseSameSessionRoute(latestHref);
-      if (parsedLatest) {
-        void navigateInPlace(latestHref, parsedLatest);
-      } else {
-        window.location.assign(latestHref);
-      }
       return;
     }
 

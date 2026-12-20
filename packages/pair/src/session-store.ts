@@ -208,10 +208,6 @@ function syncProgressForPublishedPages(
   );
 }
 
-function formatCount(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
-}
-
 function buildNotificationRecord(options: {
   readonly title: string;
   readonly summary: string;
@@ -229,51 +225,6 @@ function buildNotificationRecord(options: {
     unread: true,
     createdAt: nowIso(),
   };
-}
-
-function appendRoundPublishedNotification(options: {
-  readonly session: PairSession;
-  readonly roundNumber: number;
-  readonly publishedPages: readonly PairPage[];
-}): PairSessionNotification[] {
-  const { session, roundNumber, publishedPages } = options;
-  const firstPublished = publishedPages[0];
-  if (!firstPublished) return session.notifications;
-  const notif = buildNotificationRecord({
-    title: `${session.title}: Round ${roundNumber}`,
-    summary: `${formatCount(publishedPages.length, "page", "pages")} published.`,
-    category: "round",
-    href: `/s/${session.id}/p/${firstPublished.id}`,
-    fallbackHref: `/s/${session.id}/agreed`,
-  });
-  return [notif, ...session.notifications].slice(0, 50);
-}
-
-function maybeNotifyCompletedRound(options: {
-  readonly session: PairSession;
-  readonly updatedRounds: readonly PairRound[];
-  readonly targetRoundNum: number;
-  readonly status: PairPage["status"];
-}): PairSessionNotification[] {
-  const { session, updatedRounds, targetRoundNum, status } = options;
-  if (status !== "published") return session.notifications;
-  const prevRound = session.rounds.find((r) => r.number === targetRoundNum);
-  const hadUnpublished =
-    prevRound?.pages.some((p) => p.status !== "published") ?? false;
-  if (!hadUnpublished) return session.notifications;
-  const nextRound = updatedRounds.find((r) => r.number === targetRoundNum);
-  if (!nextRound || nextRound.pages.length === 0) return session.notifications;
-  const publishedPages = nextRound.pages.filter(
-    (p) => p.status === "published",
-  );
-  if (publishedPages.length !== nextRound.pages.length) {
-    return session.notifications;
-  }
-  return appendRoundPublishedNotification({
-    session,
-    roundNumber: targetRoundNum,
-    publishedPages,
-  });
 }
 
 function cloneAgreed(agreed: PairAgreed): PairAgreed {
@@ -567,11 +518,6 @@ export class PairSessionStore {
       publishedIds,
       timestamp,
     );
-    const nextNotifications = appendRoundPublishedNotification({
-      session,
-      roundNumber: nextNum,
-      publishedPages,
-    });
     return this.saveSession({
       ...session,
       round: Math.max(session.round, nextNum),
@@ -579,7 +525,6 @@ export class PairSessionStore {
       agreed,
       rounds,
       progress: nextProgress,
-      notifications: nextNotifications,
       updatedAt: timestamp,
     });
   }
@@ -620,12 +565,6 @@ export class PairSessionStore {
           })(),
         ];
     const updatedRounds = normalizeLatestRoundLabels(rawRounds);
-    const nextNotifications = maybeNotifyCompletedRound({
-      session,
-      updatedRounds,
-      targetRoundNum,
-      status: input.status,
-    });
     const nextProgress =
       input.status === "published"
         ? syncProgressForPublishedPages(
@@ -645,7 +584,6 @@ export class PairSessionStore {
       phase: nextPhase,
       rounds: updatedRounds,
       progress: nextProgress,
-      notifications: nextNotifications,
       updatedAt: timestamp,
     });
   }

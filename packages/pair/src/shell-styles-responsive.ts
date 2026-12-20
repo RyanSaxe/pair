@@ -66,46 +66,6 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   display: none;
 }
 
-/* Quiet on-page indicator when viewing a past (read-only) round */
-.pair-past-round-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  margin: 0 0 16px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
-  font: 500 13px/1.35 var(--sans);
-  color: var(--fg);
-}
-.pair-past-round-text {
-  color: var(--fg-2);
-}
-.pair-past-round-btn {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 30px;
-  padding: 4px 11px;
-  border-radius: 999px;
-  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
-  background: var(--card);
-  color: var(--accent);
-  font: 600 12.5px/1 var(--sans);
-  cursor: pointer;
-}
-.pair-past-round-btn:hover {
-  background: color-mix(in srgb, var(--accent) 12%, var(--card));
-}
-.pair-past-round-btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 /* Phones, narrow windows (<= 820px), and short coarse-pointer landscapes */
 @media (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
   .pair-rail-close {
@@ -261,11 +221,6 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   .pair-nav-vers li:not(:last-child)::after {
     top: 28px;
     bottom: -15px;
-  }
-  .pair-past-round-btn {
-    min-height: 40px;
-    padding: 6px 13px;
-    font-size: 13px;
   }
 }
 
