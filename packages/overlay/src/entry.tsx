@@ -53,7 +53,6 @@ import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
 import tokensCss from "./styles/tokens.css";
-import viewerRevisionsCss from "./styles/viewer-revisions.css";
 import { createHttpTransport } from "./transport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
 
@@ -621,7 +620,6 @@ function mountOverlay(): void {
     settingsCss,
     surfaceResizeCss,
     hubSwitcherCss,
-    viewerRevisionsCss,
     inboxCss,
     stageCss,
   ];

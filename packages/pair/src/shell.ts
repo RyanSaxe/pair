@@ -15,6 +15,7 @@ import {
   renderInProgressPageCard,
   renderProposalCard,
 } from "./cards/pair-cards.ts";
+import type { PageRevisionHistory } from "./page-revisions.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type {
   PairPage,
@@ -76,6 +77,7 @@ export interface RenderPairShellOptions {
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
   readonly outline?: OverlayOutlineConfig;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
 export interface RenderPairViewFragmentOptions {
@@ -88,6 +90,7 @@ export interface RenderPairViewFragmentOptions {
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
   readonly outline?: OverlayOutlineConfig;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
 export interface PairViewFragment {
@@ -273,12 +276,14 @@ function renderNavList(options: {
   readonly view: ShellView;
   readonly isLive: boolean;
   readonly live?: ShellLiveContext;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }): string {
   return renderOutlineNavList({
     session: options.session,
     round: options.round,
     activeView: options.view,
     isLive: options.isLive,
+    pageRevisions: options.pageRevisions,
     deps: {
       escapeHtml,
       renderDownIcon: () => renderIcon("down"),
@@ -399,6 +404,9 @@ function buildOverlayConfig(options: {
 }): OverlayConfig {
   const { session, round, liveness, handoff, overlayThemeCss, outline } =
     options;
+  const isPastPageRevision = Boolean(
+    outline && outline.currentRevision < outline.latestRevision,
+  );
   return {
     artifactId: session.id,
     title: session.title,
@@ -408,7 +416,7 @@ function buildOverlayConfig(options: {
     hasPrevious: round.number > 1,
     hideRevisionFooter: false,
     hostOwnsNavigation: true,
-    readOnlyNotes: round.number !== session.round,
+    readOnlyNotes: round.number !== session.round || isPastPageRevision,
     suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
@@ -643,6 +651,7 @@ export function renderPairViewFragment(
       view,
       isLive,
       live: options.live,
+      pageRevisions: options.pageRevisions,
     }),
     roundPopHtml: renderRoundPopover(session, round.number),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
@@ -864,7 +873,7 @@ ${importMapTag}
         <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
       </div>
       <div class="pair-rail-label">Pages</div>
-      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live })}</nav>
+      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live, pageRevisions: options.pageRevisions })}</nav>
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>

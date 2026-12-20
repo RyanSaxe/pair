@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Bell,
   Camera,
+  History,
   Home,
   Layers,
   Menu,
@@ -26,6 +27,8 @@ export interface DockIconItemsInput {
   readonly captureMode?: boolean;
   readonly showOutline?: boolean;
   readonly outlineOpen?: boolean;
+  readonly outlineKind?: "artifact" | "collection";
+  readonly outlineIsPast?: boolean;
   readonly switcherOpen?: boolean;
   readonly settingsOpen?: boolean;
   readonly readOnlyNotes?: boolean;
@@ -108,24 +111,33 @@ function OutlineTreeIcon(): ReactElement {
   );
 }
 
+function outlineButtonClass(open: boolean, isPast: boolean): string {
+  if (open) return "pill outline-btn on";
+  if (isPast) return "pill outline-btn is-past";
+  return "pill outline-btn";
+}
+
 function buildOutlineIconItem(
   props: DockIconItemsInput,
 ): DockOverflowItem | null {
   if (!props.showOutline || !props.onToggleOutline) return null;
   const open = props.outlineOpen === true;
+  const isArtifactHistory = props.outlineKind === "artifact";
+  const label = isArtifactHistory ? "Revisions" : "Pages and history";
+  const tip = isArtifactHistory ? "Revisions · O" : "Pages and history · O";
   return {
     id: "outline",
     slot: "start",
     priority: DOCK_ICON_PRIORITIES.outline,
-    label: "Pages and history",
-    tip: "Pages and history · O",
-    ariaLabel: "Pages and history",
+    label,
+    tip,
+    ariaLabel: label,
     dataAct: "outline",
-    className: open ? "pill outline-btn on" : "pill outline-btn",
+    className: outlineButtonClass(open, props.outlineIsPast === true),
     active: open,
     ariaExpanded: open,
     shortcut: "O",
-    icon: <OutlineTreeIcon />,
+    icon: isArtifactHistory ? <History size={16} /> : <OutlineTreeIcon />,
     onClick: props.onToggleOutline,
   };
 }

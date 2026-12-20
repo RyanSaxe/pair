@@ -22,6 +22,7 @@ import type {
 } from "@ryansaxe/pair-server";
 import type { OverlayOutlineConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  buildSessionPageRevisions,
   parsePositiveRevisionParam,
   resolvePairPageRevision,
 } from "./page-revisions.ts";
@@ -226,6 +227,13 @@ async function renderShellResponse(options: {
       : "";
 
   const live = readSessionLiveContext(state, session, round);
+  const pageRevisions = buildSessionPageRevisions({
+    pairStore: state.pairStore,
+    session,
+    round,
+    activePageId: view.kind === "page" ? view.page.id : undefined,
+    activePageRevision: pageRevision,
+  });
   const html = renderPairShellPage({
     session,
     allSessions: state.sessions.listSessions(),
@@ -238,6 +246,7 @@ async function renderShellResponse(options: {
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
     live,
+    pageRevisions,
     ...(outline ? { outline } : {}),
   });
   sendSessionHtml(res, session.id, html);

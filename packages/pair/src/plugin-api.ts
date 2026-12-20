@@ -19,6 +19,7 @@ import type {
 } from "@ryansaxe/pair-server";
 import { ZodError } from "zod";
 import {
+  buildSessionPageRevisions,
   parsePositiveRevisionParam,
   resolvePairPageRevision,
 } from "./page-revisions.ts";
@@ -389,6 +390,11 @@ function resolveRequestedView(
   );
 }
 
+async function compileEffectivePageCss(view: ShellView): Promise<string> {
+  if (view.kind !== "page" || view.page.status !== "published") return "";
+  return compileTailwindCss(view.page.content);
+}
+
 async function buildViewFragmentForRequest(options: {
   readonly state: PluginState;
   readonly session: PairSession;
@@ -412,21 +418,25 @@ async function buildViewFragmentForRequest(options: {
   const effectiveView: ShellView = resolvedRev
     ? { kind: "page", page: resolvedRev.page }
     : view;
-  const tsxProps =
-    effectiveView.kind === "page"
-      ? await resolveTsxRenderProps({
-          state,
-          session,
-          round,
-          page: effectiveView.page,
-          revision: resolvedRev?.revision,
-        })
-      : {};
-  const tailwindCss =
-    effectiveView.kind === "page" && effectiveView.page.status === "published"
-      ? await compileTailwindCss(effectiveView.page.content)
-      : "";
+  const activePage = effectiveView.kind === "page" ? effectiveView.page : null;
+  const tsxProps = activePage
+    ? await resolveTsxRenderProps({
+        state,
+        session,
+        round,
+        page: activePage,
+        revision: resolvedRev?.revision,
+      })
+    : {};
+  const tailwindCss = await compileEffectivePageCss(effectiveView);
   const live = readSessionLiveContext(state, session, round);
+  const pageRevisions = buildSessionPageRevisions({
+    pairStore: state.pairStore,
+    session,
+    round,
+    activePageId: activePage?.id,
+    activePageRevision: resolvedRev?.revision,
+  });
   return renderPairViewFragment({
     session,
     round,
@@ -435,6 +445,7 @@ async function buildViewFragmentForRequest(options: {
     tsxCompileError: tsxProps.tsxCompileError,
     tailwindCss,
     live,
+    pageRevisions,
     ...(resolvedRev?.outline ? { outline: resolvedRev.outline } : {}),
   });
 }

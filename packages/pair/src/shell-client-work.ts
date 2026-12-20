@@ -622,7 +622,10 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
 
       await applyViewFragment(data, parsed, {
         navSeq: seq,
-        href: window.location.pathname + window.location.hash,
+        href:
+          window.location.pathname +
+          window.location.search +
+          window.location.hash,
         pushState: false,
         replaceState: false,
         preserveScroll: true,

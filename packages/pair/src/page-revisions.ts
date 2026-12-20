@@ -1,8 +1,17 @@
 import type { Artifact } from "@ryansaxe/pair-protocol";
-import type { OverlayOutlineConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  OverlayOutlineConfig,
+  OverlayRevisionEntry,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { buildArtifactRevisionEntries } from "@ryansaxe/pair-server";
 import type { PairStore } from "@ryansaxe/pair-server";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+
+export interface PageRevisionHistory {
+  readonly currentRevision: number;
+  readonly latestRevision: number;
+  readonly entries: readonly OverlayRevisionEntry[];
+}
 
 export interface ResolvedPairPageRevision {
   readonly page: PairPage;
@@ -106,4 +115,41 @@ export function resolvePairPageRevision(options: {
         })
       : undefined;
   return { page: effectivePage, revision, ...(outline ? { outline } : {}) };
+}
+
+export function buildSessionPageRevisions(options: {
+  readonly pairStore: PairStore | null;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly activePageId?: string;
+  readonly activePageRevision?: number;
+}): ReadonlyMap<string, PageRevisionHistory> {
+  const { pairStore, session, round, activePageId, activePageRevision } =
+    options;
+  const out = new Map<string, PageRevisionHistory>();
+  if (!pairStore || round.number !== session.round) return out;
+  const sid = encodeURIComponent(session.id);
+  for (const page of round.pages) {
+    if (page.status !== "published") continue;
+    const backingId = page.artifactId ?? `${session.id}--${page.id}`;
+    const backing = pairStore.getArtifact(backingId);
+    if (!backing || backing.revisions.length < 2) continue;
+    const pid = encodeURIComponent(page.id);
+    const pageHref = `/s/${sid}/p/${pid}`;
+    const currentRevision =
+      page.id === activePageId && activePageRevision !== undefined
+        ? activePageRevision
+        : backing.currentRevision;
+    const entries = buildArtifactRevisionEntries(
+      backing,
+      currentRevision,
+      (rev, isLatest) => (isLatest ? pageHref : `${pageHref}?rev=${rev}`),
+    );
+    out.set(page.id, {
+      currentRevision,
+      latestRevision: backing.currentRevision,
+      entries,
+    });
+  }
+  return out;
 }

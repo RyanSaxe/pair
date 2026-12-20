@@ -106,7 +106,7 @@ export function shouldShowOutlineTrigger(config: OverlayConfig): boolean {
   if (config.hostOwnsNavigation === true) return false;
   const outline = config.outline;
   if (!outline) return false;
-  return outline.pages.length > 1;
+  return outline.pages.length > 1 || outline.latestRevision > 1;
 }
 
 function buildPastRevisionStatusPill(
@@ -155,6 +155,8 @@ export function deriveOverlayPresentation(input: {
   hideDockPill: boolean;
   hideDockTooltips: boolean;
   dockHasStatusPill: boolean;
+  outlineKind?: "artifact" | "collection";
+  outlineIsPast: boolean;
   activeMinimized: PopoverSurface | undefined;
   commentActive: boolean;
   allowShiftCapture: boolean;
@@ -188,6 +190,10 @@ export function deriveOverlayPresentation(input: {
     hideDockPill,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     dockHasStatusPill: !hideDockPill && dockStatusPill !== null,
+    outlineKind: outline?.kind,
+    outlineIsPast: Boolean(
+      outline && outline.currentRevision < outline.latestRevision,
+    ),
     liveStatusText: resolveLiveStatusText(
       dockStatusPill?.text,
       pickMode,

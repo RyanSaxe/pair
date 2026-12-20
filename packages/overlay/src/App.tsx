@@ -30,7 +30,6 @@ import {
   isMobileOrCoarseViewport,
   SelectionBar,
 } from "./components/SelectionBar.tsx";
-import { ViewerRevisions } from "./components/ViewerRevisions.tsx";
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
@@ -166,13 +165,6 @@ function useSidebarOpenAttr(): "true" | undefined {
   }, []);
   return open ? "true" : undefined;
 }
-
-const VIEWER_REVISIONS_HIDDEN_SURFACES = new Set<OverlaySurface["kind"]>([
-  "sheet",
-  "settings",
-  "stage",
-  "lightbox",
-]);
 
 function toDataFlag(active: boolean): "true" | undefined {
   return active ? "true" : undefined;
@@ -911,10 +903,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           })}
         </Suspense>
       </ChunkErrorBoundary>
-      <ViewerRevisions
-        outline={outline}
-        hidden={VIEWER_REVISIONS_HIDDEN_SURFACES.has(surface.kind)}
-      />
       {flags.dockVisible && !dockActions.dockHidden && (
         <Dock
           place={dock.place}
@@ -925,6 +913,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           captureMode={captureMode}
           showOutline={showOutlineTrigger}
           outlineOpen={surface.kind === "outline"}
+          outlineKind={pres.outlineKind}
+          outlineIsPast={pres.outlineIsPast}
           switcherOpen={surface.kind === "switcher"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}

@@ -304,6 +304,14 @@
   transform: scale(0.94);
 }
 
+.dock .pill.outline-btn.is-past {
+  color: var(--note);
+}
+
+.ov-root[data-theme="light"] .dock .pill.outline-btn.is-past {
+  color: #8a5400;
+}
+
 .dock .pill > .ic {
   --edge: min(0px, calc(var(--py) - var(--px)));
 }

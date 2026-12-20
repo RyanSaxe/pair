@@ -695,10 +695,17 @@ export function buildShellClientScript(
       setRailCollapsed(true, false);
     }
 
+    const isPastRev = Boolean(
+      data.outline &&
+        typeof data.outline.currentRevision === "number" &&
+        typeof data.outline.latestRevision === "number" &&
+        data.outline.currentRevision < data.outline.latestRevision,
+    );
+    const isReadOnly = isSnapshot || isPastRev;
     const cfg = window.__PAIR_OVERLAY_CONFIG__;
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
-      cfg.readOnlyNotes = isSnapshot;
+      cfg.readOnlyNotes = isReadOnly;
       cfg.suppressStatusPill = false;
       cfg.outline = data.outline || undefined;
     }
@@ -708,7 +715,7 @@ export function buildShellClientScript(
           route: data.route,
           round: data.round,
           isSnapshot,
-          readOnlyNotes: isSnapshot,
+          readOnlyNotes: isReadOnly,
           suppressStatusPill: false,
           outline: data.outline || null,
         },

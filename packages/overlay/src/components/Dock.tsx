@@ -64,6 +64,8 @@ export interface DockProps {
   captureMode?: boolean;
   showOutline?: boolean;
   outlineOpen?: boolean;
+  outlineKind?: "artifact" | "collection";
+  outlineIsPast?: boolean;
   switcherOpen?: boolean;
   settingsOpen?: boolean;
   selectionMode?: boolean;
