@@ -99,8 +99,23 @@ these interaction rules:
 - **Page-goes-first and touch ergonomics:** Let host page clicks run first and
   ignore no-op DOM mutations (`attributeOldValue: true`) when detecting whether
   the page reacted. Keep every touch input at or above `16px` (`prek`
-  `no-ios-input-zoom`) and verify every UI change visually in Chrome for Testing
-  and `390px` Playwright WebKit before calling it done.
+  `no-ios-input-zoom`).
+- **Geometry-driven layout, zero device or width band-aids:** Never fix layout,
+  keyboard, scroll, touch, dock, or Safari/iOS bugs by scattering per-component
+  width breakpoints, conflicting `pointer: coarse` vs. `max-width` gates, or
+  duplicated `visualViewport` listeners. Drive modal fitting, keyboard
+  avoidance, scroll bounds, and drag/resize from one shared `visualViewport`
+  source of truth and shared surface primitives so every geometry (desktop,
+  portrait phone, landscape phone, foldables such as Surface Duo, and tablets
+  such as iPad) works from the same rules.
+- **Multi-geometry verification before done:** Never verify UI, overlay, or
+  shell changes only on `1280x800` desktop and `390x844` portrait phone. Every
+  UI change must be verified across real Playwright geometries covering desktop
+  (`1280x800`), portrait phone (`390x844` touch), landscape short touch
+  (`844x390` with active keyboard), and wide touch / tablet / foldable
+  (`820x600` and `1024x768` coarse pointer with active keyboard), checking
+  visibility inside `visualViewport`, zero overflow, stable dock slots, and
+  working focus/input flows.
 - **Anti-slop page craft:** Never stack decorative `<Badge>` pill strips above
   page headings, never present UI or UX choices as walls of prose or fake stubs
   (show real screenshots or clickable prototypes instead), and never leak raw
