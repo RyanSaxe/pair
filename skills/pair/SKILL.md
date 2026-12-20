@@ -103,8 +103,10 @@ proposal. A request about work you are already doing is part of that work.
    `"acknowledged"` when nothing needs to change.
 
 Call `read_thread` for a thread, and answer every message with `reply_thread`.
-Answer the question the reviewer asked in a few sentences. Pass `ack: true` when
-a message asks for nothing and you have nothing to add.
+Answer the question the reviewer asked in a few sentences. When a reply compares
+visual or UI options, pass `html` or `tsx` to `reply_thread` to render them
+directly in the thread instead of describing them in prose. Pass `ack: true`
+when a message asks for nothing and you have nothing to add.
 
 Once a decision is on Agreed, do not ask about it again. Reopen it only with new
 evidence, a changed recommendation, or a sharper question.

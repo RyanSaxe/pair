@@ -50,6 +50,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     "- When the reviewer asks you to decide, take the option you recommended, and say in the alignment's detail that you chose it.",
     `- When a note asks for other work, include ${proposalShape} in metadata unless a proposal already covers it. Always pass delivers. Use state: "open" for new proposals.`,
     "- Write plain, direct sentences in pages, Agreed items, and replies without em dashes, prose semicolons, or filler openings.",
+    "- When an open choice differs visually, show rendered screenshots or interactive prototypes instead of describing visual options in prose.",
   ].join("\n"),
   "read-plan": [
     "The reviewer asked for a plan or a change to it. Make the next round a complete plan.",
@@ -75,6 +76,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
   "read-thread": [
     "Answer every reviewer message with reply_thread.",
     "- Answer the question they asked in a few sentences. Leave out background and alternatives they did not ask for, and explain each new term in plain words.",
+    "- When showing visual or UI options in a thread, pass html or tsx to reply_thread to render them directly in the thread instead of listing visual choices in prose.",
     "- Pass ack: true when a message asks for nothing and you have nothing to add. Do not reply to a message of yours with agreed: true, because it is settled.",
     "- When the answer needs a decision or more than a few blocks, say what you will show, and put it on a page in the next round.",
     "- When the thread settles a decision, record it on Agreed with the thread in sourceLabel and the reviewer's words in sourceQuote.",
@@ -98,7 +100,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
   ].join("\n"),
   plan: "The plan has no open decisions. Share planUrl with the reviewer and end your turn. Build only after they approve it.",
   iterate:
-    "Show the options for each open question, and recommend one with your reason. Do not build.",
+    "Show the options for each open question, and recommend one with your reason. Show visual or UI options as rendered figures or interactive prototypes, never as prose. Do not build.",
 };
 
 const FEEDBACK_INTENT_MOMENTS: Readonly<Record<string, string>> = {
