@@ -58,6 +58,7 @@ import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
   initialMobilePlaceAtTop,
+  isOverlayTextInputFocused,
   isTargetAnchorHidden,
   minimizedChipStyle,
   popoverMeta,
@@ -79,7 +80,7 @@ import {
 } from "../route.ts";
 import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
-import { isCompactViewport } from "../viewport.ts";
+import { isCompactViewport, readVisualBox } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
 import { ResizeHandles } from "./ResizeHandles.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
@@ -705,6 +706,7 @@ function ExpandedPopover(props: {
   anchorHidden: boolean;
   wide: boolean;
   placeAtTop: boolean;
+  typingActive: boolean;
   style: CSSProperties;
   resize: ResizableSurface;
   sheetResize: SheetResizeState;
@@ -756,7 +758,7 @@ function ExpandedPopover(props: {
       {...dialogAttrs}
       style={{
         ...style,
-        ...sheetResize.style,
+        ...(props.typingActive ? undefined : sheetResize.style),
         translate: composeSurfaceTranslate({
           resize: resize.shift,
           drag: drag.offset,
@@ -847,6 +849,12 @@ function NewTargetBoxes(props: {
         />
       ))}
     </>
+  );
+}
+
+function isMobileTypingActive(compact: boolean): boolean {
+  return (
+    compact && (readVisualBox().keyboardOpen || isOverlayTextInputFocused())
   );
 }
 
@@ -960,6 +968,7 @@ export function Popover(props: PopoverProps): ReactElement {
           anchorHidden={anchorHidden}
           wide={wide}
           placeAtTop={placeAtTop}
+          typingActive={isMobileTypingActive(compact)}
           style={expandedStyle}
           resize={resize}
           sheetResize={sheetResize}

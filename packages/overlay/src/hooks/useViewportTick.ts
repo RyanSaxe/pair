@@ -7,7 +7,64 @@ import { useEffect, useState } from "react";
 
 export interface ViewportTickOptions {
   trackPageScroll?: boolean;
+  trackInnerScroll?: boolean;
   trackVisualViewport?: boolean;
+}
+
+function isInnerScrollEvent(event: Event): boolean {
+  const target = event.target;
+  return (
+    target instanceof Element &&
+    target !== document.documentElement &&
+    target !== document.body
+  );
+}
+
+function attachVisualViewportListeners(
+  host: HTMLElement | null,
+  scheduleBump: () => void,
+): () => void {
+  const vv = window.visualViewport;
+  const focusTimers: number[] = [];
+  let lastOffsetTop = vv?.offsetTop ?? 0;
+  const onVisualScroll = (): void => {
+    if (!vv) return;
+    const nextOffsetTop = vv.offsetTop;
+    const offsetChanged = Math.abs(nextOffsetTop - lastOffsetTop) > 1;
+    lastOffsetTop = nextOffsetTop;
+    if (
+      window.innerHeight - vv.height > 100 ||
+      nextOffsetTop > 1 ||
+      offsetChanged
+    ) {
+      scheduleBump();
+    }
+  };
+  const onOverlayFocusChange = (event: Event): void => {
+    const target = event.target;
+    if (
+      !(target instanceof HTMLTextAreaElement) &&
+      !(target instanceof HTMLInputElement)
+    ) {
+      return;
+    }
+    scheduleBump();
+    focusTimers.push(window.setTimeout(scheduleBump, 60));
+    focusTimers.push(window.setTimeout(scheduleBump, 180));
+    focusTimers.push(window.setTimeout(scheduleBump, 380));
+  };
+  vv?.addEventListener("resize", scheduleBump, { passive: true });
+  vv?.addEventListener("scroll", onVisualScroll, { passive: true });
+  const shadowRoot = host?.shadowRoot ?? null;
+  shadowRoot?.addEventListener("focusin", onOverlayFocusChange);
+  shadowRoot?.addEventListener("focusout", onOverlayFocusChange);
+  return (): void => {
+    for (const timer of focusTimers) window.clearTimeout(timer);
+    vv?.removeEventListener("resize", scheduleBump);
+    vv?.removeEventListener("scroll", onVisualScroll);
+    shadowRoot?.removeEventListener("focusin", onOverlayFocusChange);
+    shadowRoot?.removeEventListener("focusout", onOverlayFocusChange);
+  };
 }
 
 export function useViewportTick(
@@ -15,6 +72,7 @@ export function useViewportTick(
   options?: ViewportTickOptions,
 ): number {
   const trackPageScroll = options?.trackPageScroll ?? false;
+  const trackInnerScroll = options?.trackInnerScroll ?? true;
   const trackVisualViewport = options?.trackVisualViewport ?? false;
   const [tick, setTick] = useState(0);
 
@@ -29,25 +87,15 @@ export function useViewportTick(
       });
     };
     const onScroll = (event: Event): void => {
-      if (trackPageScroll) {
-        scheduleBump();
-        return;
-      }
-      const target = event.target;
-      if (
-        target instanceof Element &&
-        target !== document.documentElement &&
-        target !== document.body
-      ) {
+      if (trackPageScroll || (trackInnerScroll && isInnerScrollEvent(event))) {
         scheduleBump();
       }
     };
     const host = document.getElementById("__pair_overlay_host__");
     const observer = new MutationObserver((records) => {
-      const hasExternal = records.some(
-        (rec) => !host || !host.contains(rec.target),
-      );
-      if (hasExternal) scheduleBump();
+      if (records.some((rec) => !host || !host.contains(rec.target))) {
+        scheduleBump();
+      }
     });
     if (document.body) {
       observer.observe(document.body, {
@@ -65,28 +113,22 @@ export function useViewportTick(
         ],
       });
     }
-    const vv = trackVisualViewport ? window.visualViewport : null;
-    const onVisualScroll = (): void => {
-      if (vv && window.innerHeight - vv.height > 100) {
-        scheduleBump();
-      }
-    };
     window.addEventListener("scroll", onScroll, {
       passive: true,
       capture: true,
     });
     window.addEventListener("resize", scheduleBump, { passive: true });
-    vv?.addEventListener("resize", scheduleBump, { passive: true });
-    vv?.addEventListener("scroll", onVisualScroll, { passive: true });
+    const detachVv = trackVisualViewport
+      ? attachVisualViewportListeners(host, scheduleBump)
+      : undefined;
     return (): void => {
       observer.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", scheduleBump);
-      vv?.removeEventListener("resize", scheduleBump);
-      vv?.removeEventListener("scroll", onVisualScroll);
+      detachVv?.();
     };
-  }, [enabled, trackPageScroll, trackVisualViewport]);
+  }, [enabled, trackPageScroll, trackInnerScroll, trackVisualViewport]);
 
   return tick;
 }

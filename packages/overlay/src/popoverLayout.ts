@@ -397,6 +397,15 @@ export function resolveMobilePopoverBottomPad(
   return mobileBottomPad(placement, anchorHidden, readSafeInsets());
 }
 
+export function isOverlayTextInputFocused(): boolean {
+  const host = document.getElementById("__pair_overlay_host__");
+  const active = host?.shadowRoot?.activeElement ?? document.activeElement;
+  return (
+    active instanceof HTMLTextAreaElement ||
+    (active instanceof HTMLInputElement && active.type !== "checkbox")
+  );
+}
+
 function mobilePopoverStyle(
   placement: PopoverPlacement,
   anchorHidden: boolean,
@@ -407,7 +416,8 @@ function mobilePopoverStyle(
   const width =
     placement.size?.width ?? Math.min(420, Math.max(240, vp.width - 24));
   const left = Math.round(vp.left + (vp.width - width) / 2);
-  const bottomPad = vp.keyboardOpen
+  const typingActive = vp.keyboardOpen || isOverlayTextInputFocused();
+  const bottomPad = typingActive
     ? 12
     : mobileBottomPad(placement, anchorHidden, safe);
   const topDockClear = dockSide(dockPlace) === "top" ? 58 : 0;
@@ -421,16 +431,14 @@ function mobilePopoverStyle(
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
   };
-  if (vp.keyboardOpen) {
-    const kbBottom = Math.max(
-      0,
-      Math.round(window.innerHeight - (vp.top + vp.height)),
-    );
+  if (typingActive) {
+    const visualTop = Math.max(0, Math.round(vp.top));
+    const availH = Math.max(140, Math.round(vp.height - 16 - safe.top));
     return {
       ...base,
-      top: "auto",
-      bottom: `${kbBottom + 8}px`,
-      maxHeight: `${Math.max(140, Math.round(vp.height - 16))}px`,
+      top: `${visualTop + 8 + safe.top}px`,
+      bottom: "auto",
+      maxHeight: `${availH}px`,
     };
   }
   if (placement.mobilePlaceAtTop) {

@@ -13,7 +13,6 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  overscroll-behavior: contain;
   padding: 10px 10px 8px;
   border-radius: 16px;
   background: var(--raise);
@@ -910,10 +909,12 @@
 @media (pointer: coarse), (max-width: 720px) {
   .popover {
     padding: 6px 10px 8px;
+    animation: none;
   }
   .thread {
     margin-top: 6px;
     padding-top: 8px;
+    overscroll-behavior: auto;
   }
   .enter {
     width: 36px;

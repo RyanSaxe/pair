@@ -76,6 +76,7 @@
     border-radius: 0;
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
     padding-top: env(safe-area-inset-top, 0px);
+    animation: none;
   }
 
   .cw-hd {
@@ -131,6 +132,11 @@
   .cw-pane-bar {
     padding: 6px 12px 6px 16px;
     gap: 8px;
+  }
+
+  .cw-list,
+  .cw-scroll {
+    overscroll-behavior-y: auto;
   }
 
   .cw-scroll {
@@ -199,7 +205,7 @@
   }
 
   .cw[data-view="detail"] .cw-pane {
-    animation: cw-push 0.18s var(--ease);
+    animation: none;
   }
 }
 

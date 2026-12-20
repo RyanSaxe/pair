@@ -372,23 +372,37 @@ function hasRelevantDialogMutation(
 }
 
 function promoteOverlayHost(host: HTMLElement): void {
+  let inTopLayer = false;
   const syncScrollVars = (): void => {
+    if (!inTopLayer) return;
     host.style.setProperty("--pair-scroll-x", `${-window.scrollX}px`);
     host.style.setProperty("--pair-scroll-y", `${-window.scrollY}px`);
   };
+  const applyFallbackLayer = (): void => {
+    try {
+      if (host.matches(":popover-open")) host.hidePopover();
+    } catch {
+      // Ignore browsers without :popover-open or popover support
+    }
+    host.removeAttribute("popover");
+    host.style.cssText = FALLBACK_HOST_STYLE;
+    host.style.setProperty("--pair-scroll-x", "0px");
+    host.style.setProperty("--pair-scroll-y", "0px");
+    inTopLayer = false;
+  };
   const applyTopLayer = (): void => {
     if (typeof host.showPopover !== "function") {
-      host.style.cssText = FALLBACK_HOST_STYLE;
+      applyFallbackLayer();
       return;
     }
     host.setAttribute("popover", "manual");
     host.style.cssText = TOP_LAYER_HOST_STYLE;
     if (showHostPopover(host)) {
+      inTopLayer = true;
       syncScrollVars();
       return;
     }
-    host.removeAttribute("popover");
-    host.style.cssText = FALLBACK_HOST_STYLE;
+    applyFallbackLayer();
   };
 
   let reparenting = false;
@@ -401,9 +415,10 @@ function promoteOverlayHost(host: HTMLElement): void {
     activeDialog = null;
   };
 
-  const moveHostTo = (parent: Element): void => {
+  const moveHostTo = (parent: Element, useTopLayer: boolean): void => {
+    const applyLayer = useTopLayer ? applyTopLayer : applyFallbackLayer;
     if (host.parentElement === parent && host.isConnected) {
-      applyTopLayer();
+      applyLayer();
       return;
     }
     const prevFocus =
@@ -413,7 +428,7 @@ function promoteOverlayHost(host: HTMLElement): void {
     reparenting = true;
     try {
       parent.append(host);
-      applyTopLayer();
+      applyLayer();
       if (prevFocus?.isConnected) {
         prevFocus.focus({ preventScroll: true });
       }
@@ -432,11 +447,11 @@ function promoteOverlayHost(host: HTMLElement): void {
         modal.addEventListener("close", syncReparent);
         modal.addEventListener("cancel", syncReparent);
       }
-      moveHostTo(modal);
+      moveHostTo(modal, true);
       return;
     }
     detachDialogListeners();
-    moveHostTo(document.documentElement);
+    moveHostTo(document.documentElement, false);
   }
 
   window.addEventListener("scroll", syncScrollVars, { passive: true });

@@ -201,8 +201,12 @@ export function useKeyboardInsetVar(
     const sync = (): void => {
       if (rafId === null) rafId = window.requestAnimationFrame(apply);
     };
+    let lastOffsetTop = vv.offsetTop;
     const onVvScroll = (): void => {
-      if (window.innerHeight - vv.height > 100) sync();
+      const nextOffsetTop = vv.offsetTop;
+      const offsetChanged = Math.abs(nextOffsetTop - lastOffsetTop) > 1;
+      lastOffsetTop = nextOffsetTop;
+      if (window.innerHeight - vv.height > 100 || offsetChanged) sync();
     };
     apply();
     vv.addEventListener("resize", sync);

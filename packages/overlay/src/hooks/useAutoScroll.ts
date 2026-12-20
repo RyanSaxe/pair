@@ -6,7 +6,17 @@
 import { useEffect, useRef, type RefObject } from "react";
 
 function scrollThreadToLatest(el: HTMLDivElement): void {
-  el.scrollTop = el.scrollHeight;
+  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+  if (maxScroll <= 0) return;
+  const lastMsg = el.lastElementChild;
+  if (
+    lastMsg instanceof HTMLElement &&
+    lastMsg.offsetHeight > el.clientHeight * 0.85
+  ) {
+    el.scrollTop = Math.min(maxScroll, Math.max(1, lastMsg.offsetTop - 12));
+    return;
+  }
+  el.scrollTop = Math.max(0, maxScroll - 1);
 }
 
 function isPinnedToLatest(el: HTMLDivElement): boolean {

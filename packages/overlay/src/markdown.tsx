@@ -4,7 +4,10 @@
  * [label](url) links to http(s) URLs or hub paths, plus block-level fenced code
  * blocks and unordered bullet lists.
  */
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { copyTextSafely } from "./clipboard.ts";
 import {
   hasBlockMarkdownSyntax,
   parseMarkdownBlocks,
@@ -99,6 +102,90 @@ export function renderInlineMarkdown(text: string): ReactNode {
   });
 }
 
+function MarkdownCodeBlock(props: {
+  readonly lang: string;
+  readonly content: string;
+}): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const [manualSelect, setManualSelect] = useState(false);
+  const selectRef = useRef<HTMLTextAreaElement | null>(null);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!manualSelect) return;
+    const el = selectRef.current;
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    el.select();
+    el.setSelectionRange(0, el.value.length);
+  }, [manualSelect]);
+  const handleCopy = (): void => {
+    if (manualSelect) {
+      setManualSelect(false);
+      return;
+    }
+    void copyTextSafely(props.content).then((ok) => {
+      if (!ok) {
+        setManualSelect(true);
+        return;
+      }
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, 1500);
+    });
+  };
+  let label = "Copy";
+  if (manualSelect) label = "Done";
+  else if (copied) label = "Copied";
+  return (
+    <div className="md-code-block" data-lang={props.lang || undefined}>
+      {manualSelect ? (
+        <textarea
+          ref={selectRef}
+          readOnly
+          className="md-code-select"
+          aria-label="Selectable code"
+          rows={Math.min(6, Math.max(2, props.content.split("\n").length + 1))}
+          value={props.content}
+          onFocus={(ev) => {
+            ev.currentTarget.select();
+            ev.currentTarget.setSelectionRange(
+              0,
+              ev.currentTarget.value.length,
+            );
+          }}
+        />
+      ) : (
+        <pre className="md-pre" data-lang={props.lang || undefined}>
+          <code>{props.content}</code>
+        </pre>
+      )}
+      <button
+        type="button"
+        className="md-code-copy"
+        data-copied={copied ? "true" : undefined}
+        aria-label={label === "Copy" ? "Copy code" : label}
+        onClick={handleCopy}
+      >
+        {copied ? (
+          <Check size={12} aria-hidden="true" />
+        ) : (
+          <Copy size={12} aria-hidden="true" />
+        )}
+        <span>{label}</span>
+      </button>
+    </div>
+  );
+}
+
 export function renderBlockMarkdown(text: string): ReactNode {
   const normalized = text.replaceAll("\r\n", "\n");
   if (!hasBlockMarkdownSyntax(normalized)) {
@@ -107,13 +194,11 @@ export function renderBlockMarkdown(text: string): ReactNode {
   return parseMarkdownBlocks(normalized).map((block) => {
     if (block.kind === "code") {
       return (
-        <pre
+        <MarkdownCodeBlock
           key={`code:${block.startLine}:${block.lang}`}
-          className="md-pre"
-          data-lang={block.lang || undefined}
-        >
-          <code>{block.content}</code>
-        </pre>
+          lang={block.lang}
+          content={block.content}
+        />
       );
     }
     if (block.kind === "list") {

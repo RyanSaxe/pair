@@ -75,33 +75,15 @@ function canConsumeWheelInContainer(
   return false;
 }
 
-function isTouchInsideContainer(
-  event: TouchEvent,
-  container: HTMLElement,
-): boolean {
-  if (event.touches.length > 1) return true;
-  return event.composedPath().includes(container);
-}
-
 function attachModalScrollLock(container: HTMLElement): () => void {
   const onWheel = (event: WheelEvent): void => {
     if (!canConsumeWheelInContainer(event, container)) {
       event.preventDefault();
     }
   };
-  const onTouchMove = (event: TouchEvent): void => {
-    if (!isTouchInsideContainer(event, container)) {
-      event.preventDefault();
-    }
-  };
   window.addEventListener("wheel", onWheel, { passive: false, capture: true });
-  window.addEventListener("touchmove", onTouchMove, {
-    passive: false,
-    capture: true,
-  });
   return (): void => {
     window.removeEventListener("wheel", onWheel, true);
-    window.removeEventListener("touchmove", onTouchMove, true);
   };
 }
 
