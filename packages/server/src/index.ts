@@ -169,6 +169,7 @@ export type {
 export { normalizeReplyTheme } from "./compiler/reply-render.ts";
 export type { ReplyTheme } from "./compiler/reply-render.ts";
 
+export { buildArtifactRevisionEntries } from "./routes-artifact-views.ts";
 export {
   LiveRunSchema,
   LiveRunStateSchema,

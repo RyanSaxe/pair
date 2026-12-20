@@ -26,6 +26,7 @@ const LIGHTBOX_LOAD_ERROR =
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
+  "switcher",
   "sheet",
   "settings",
 ]);
@@ -48,11 +49,18 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
+  "switcher",
   "settings",
 ]);
 
 function shouldHideDockPill(surface: OverlaySurface): boolean {
-  if (surface.kind === "send" || surface.kind === "outline") return true;
+  if (
+    surface.kind === "send" ||
+    surface.kind === "outline" ||
+    surface.kind === "switcher"
+  ) {
+    return true;
+  }
   return (
     surface.kind === "popover" && !surface.minimized && isCompactViewport()
   );
@@ -98,7 +106,7 @@ export function shouldShowOutlineTrigger(config: OverlayConfig): boolean {
   if (config.hostOwnsNavigation === true) return false;
   const outline = config.outline;
   if (!outline) return false;
-  return outline.pages.length > 1 || outline.latestRevision > 1;
+  return outline.pages.length > 1;
 }
 
 function buildPastRevisionStatusPill(

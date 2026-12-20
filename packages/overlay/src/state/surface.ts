@@ -88,6 +88,7 @@ export type OverlaySurface =
     }
   | { kind: "send"; returnToMinimized?: PopoverSurface }
   | { kind: "outline"; returnToMinimized?: PopoverSurface }
+  | { kind: "switcher"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | StageSurface
   | LightboxSurface;
@@ -138,6 +139,7 @@ export type EscapeAction =
   | { kind: "close_sheet" }
   | { kind: "close_send" }
   | { kind: "close_outline" }
+  | { kind: "close_switcher" }
   | { kind: "close_settings" }
   | { kind: "close_popover"; popover: PopoverSurface };
 
@@ -153,6 +155,7 @@ export const UPDATES_SHEET_SURFACE: OverlaySurface = {
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
+export const SWITCHER_SURFACE: OverlaySurface = { kind: "switcher" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 
 const BASE_FLAGS: SurfaceFlags = {
@@ -363,6 +366,7 @@ function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
   if (
     surface.kind === "send" ||
     surface.kind === "outline" ||
+    surface.kind === "switcher" ||
     surface.kind === "sheet" ||
     surface.kind === "settings"
   ) {
@@ -386,6 +390,7 @@ function attachReturnToMinimized(
   if (
     next.kind === "send" ||
     next.kind === "outline" ||
+    next.kind === "switcher" ||
     next.kind === "sheet" ||
     next.kind === "settings" ||
     next.kind === "popover"
@@ -473,67 +478,70 @@ function selectionIds(
   };
 }
 
+const STATIC_SURFACE_FLAGS: Readonly<
+  Partial<Record<OverlaySurface["kind"], SurfaceFlags>>
+> = {
+  idle: { ...BASE_FLAGS, selectionBarAllowed: true },
+  send: { ...BASE_FLAGS, selectionDisabled: true, dismissOutsideEnabled: true },
+  outline: {
+    ...BASE_FLAGS,
+    selectionDisabled: true,
+    dismissOutsideEnabled: true,
+  },
+  switcher: {
+    ...BASE_FLAGS,
+    selectionDisabled: true,
+    dismissOutsideEnabled: false,
+  },
+  sheet: MODAL_FLAGS,
+  settings: MODAL_FLAGS,
+  stage: MODAL_FLAGS,
+};
+
 export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
-  switch (surface.kind) {
-    case "idle":
-      return { ...BASE_FLAGS, selectionBarAllowed: true };
-    case "popover":
-      return {
-        ...BASE_FLAGS,
-        selectionBarAllowed: true,
-        dismissOutsideEnabled: !surface.minimized,
-        ...selectionIds(surface.selection),
-      };
-    case "send":
-    case "outline":
-      return {
-        ...BASE_FLAGS,
-        selectionDisabled: true,
-        dismissOutsideEnabled: true,
-      };
-    case "sheet":
-    case "settings":
-    case "stage":
-      return MODAL_FLAGS;
-    case "lightbox":
-      if (surface.returnTo.kind === "sheet") {
-        return MODAL_FLAGS;
-      }
-      return {
-        ...BASE_FLAGS,
-        selectionDisabled: true,
-        ...selectionIds(surface.returnTo.popover.selection),
-      };
-    default: {
-      const exhaustive: never = surface;
-      return exhaustive;
-    }
+  const staticFlags = STATIC_SURFACE_FLAGS[surface.kind];
+  if (staticFlags) return staticFlags;
+  if (surface.kind === "popover") {
+    return {
+      ...BASE_FLAGS,
+      selectionBarAllowed: true,
+      dismissOutsideEnabled: !surface.minimized,
+      ...selectionIds(surface.selection),
+    };
   }
+  if (surface.kind === "lightbox") {
+    if (surface.returnTo.kind === "sheet") return MODAL_FLAGS;
+    return {
+      ...BASE_FLAGS,
+      selectionDisabled: true,
+      ...selectionIds(surface.returnTo.popover.selection),
+    };
+  }
+  return BASE_FLAGS;
 }
 
+const STATIC_ESCAPE_ACTIONS: Readonly<
+  Partial<Record<OverlaySurface["kind"], EscapeAction>>
+> = {
+  idle: { kind: "none" },
+  sheet: { kind: "close_sheet" },
+  send: { kind: "close_send" },
+  outline: { kind: "close_outline" },
+  switcher: { kind: "close_switcher" },
+  settings: { kind: "close_settings" },
+  lightbox: { kind: "close_lightbox" },
+};
+
 export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
-  switch (surface.kind) {
-    case "idle":
-      return { kind: "none" };
-    case "popover":
-      return { kind: "close_popover", popover: surface };
-    case "sheet":
-      return { kind: "close_sheet" };
-    case "send":
-      return { kind: "close_send" };
-    case "outline":
-      return { kind: "close_outline" };
-    case "settings":
-      return { kind: "close_settings" };
-    case "stage":
-      return surface.scene.elements.length > 0
-        ? { kind: "attach_stage", stage: surface }
-        : { kind: "cancel_stage" };
-    case "lightbox":
-      return { kind: "close_lightbox" };
-    default: {
-      const exhaustive: never = surface;
-      return exhaustive;
-    }
+  const staticAction = STATIC_ESCAPE_ACTIONS[surface.kind];
+  if (staticAction) return staticAction;
+  if (surface.kind === "popover") {
+    return { kind: "close_popover", popover: surface };
   }
+  if (surface.kind === "stage") {
+    return surface.scene.elements.length > 0
+      ? { kind: "attach_stage", stage: surface }
+      : { kind: "cancel_stage" };
+  }
+  return { kind: "none" };
 }

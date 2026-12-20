@@ -42,6 +42,7 @@ import {
 } from "../state/surface.ts";
 import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
+import { HubSwitcher } from "./HubSwitcher.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
@@ -609,6 +610,19 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
   );
 }
 
+function renderSwitcher(ctx: SurfaceRenderContext): ReactElement {
+  return (
+    <HubSwitcher
+      currentArtifactId={ctx.env.artifactId}
+      hubBase={ctx.hubBase}
+      escapeHandlerRef={ctx.sheetEscapeRef}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+    />
+  );
+}
+
 function renderSettings(ctx: SurfaceRenderContext): ReactElement {
   return (
     <SettingsModal
@@ -676,6 +690,8 @@ export function renderOverlaySurface(
       return renderSendPopover(ctx);
     case "outline":
       return renderOutlinePopover(ctx);
+    case "switcher":
+      return renderSwitcher(ctx);
     case "sheet":
       return renderSheet(surface, ctx);
     case "settings":

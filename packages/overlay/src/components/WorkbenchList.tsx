@@ -29,7 +29,6 @@ import {
 import { parseSnippetHighlights } from "../state/search.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { type RowDestinationContext } from "./commandSheetHelpers.ts";
-import { WorkbenchScopeToggle } from "./WorkbenchSearchBar.tsx";
 
 export interface WorkbenchListProps {
   readonly items: readonly WorkbenchItem[];
@@ -40,14 +39,12 @@ export interface WorkbenchListProps {
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly unknownNamespace: string | null;
-  readonly inboxCount: number;
   readonly stickyKeys?: ReadonlySet<string>;
   readonly artifactId?: string;
   readonly currentRoute?: string;
   readonly scopeLabel?: string;
   readonly revisionLabel?: string;
   readonly currentRevision?: number;
-  readonly onChangeView: (next: WorkbenchView) => void;
   readonly onSelectItem: (item: WorkbenchItem, fromPointer: boolean) => void;
   readonly onActivateItem?: (item: WorkbenchItem) => void;
 }
@@ -107,7 +104,9 @@ function resolveEmptyMessage(options: {
     return `No namespace “${options.unknownNamespace}”.`;
   }
   if (options.isSearching) return "No matching results.";
-  return options.view === "inbox" ? "Inbox is clear." : "Nothing here yet.";
+  if (options.view === "inbox") return "Inbox is clear.";
+  if (options.view === "waiting") return "Nothing waiting on agent.";
+  return "Nothing here yet.";
 }
 
 function preventRowMouseFocus(ev: { preventDefault: () => void }): void {
@@ -298,19 +297,16 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
     }
   }, [scrollKey]);
 
-  const label = props.effectiveView === "inbox" ? "Inbox" : "All";
+  const VIEW_LABELS: Record<WorkbenchView, string> = {
+    inbox: "Inbox",
+    waiting: "Waiting on agent",
+    search: "Search",
+  };
+  const label = VIEW_LABELS[props.effectiveView];
   const destinationCtx = buildDestinationContext(props);
 
   return (
     <nav className="cw-list" aria-label="Workbench list">
-      <div className="cw-seg-strip">
-        <WorkbenchScopeToggle
-          effectiveView={props.effectiveView}
-          inboxCount={props.inboxCount}
-          onChangeView={props.onChangeView}
-        />
-      </div>
-
       {props.items.length > 0 ? (
         <div
           ref={listRef}

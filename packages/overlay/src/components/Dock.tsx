@@ -64,6 +64,7 @@ export interface DockProps {
   captureMode?: boolean;
   showOutline?: boolean;
   outlineOpen?: boolean;
+  switcherOpen?: boolean;
   settingsOpen?: boolean;
   selectionMode?: boolean;
   hideStatusPill?: boolean;
@@ -79,6 +80,7 @@ export interface DockProps {
   onToggleComment: () => void;
   onToggleCapture?: () => void;
   onToggleOutline?: () => void;
+  onToggleSwitcher?: () => void;
   onOpenGeneral: () => void;
   onOpenBell: () => void;
   onOpenSettings: () => void;

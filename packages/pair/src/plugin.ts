@@ -20,6 +20,11 @@ import type {
   ServerConfig,
   SseBroker,
 } from "@ryansaxe/pair-server";
+import type { OverlayOutlineConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  parsePositiveRevisionParam,
+  resolvePairPageRevision,
+} from "./page-revisions.ts";
 import {
   decodeSegment,
   emitMutation,
@@ -168,11 +173,12 @@ async function resolveTsxRenderProps(options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly page: PairPage;
+  readonly revision?: number;
 }): Promise<{
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
 }> {
-  const { state, session, round, page } = options;
+  const { state, session, round, page, revision } = options;
   if (page.kind !== "tsx" || page.status !== "published") return {};
   const hash = fingerprintSource(page.content);
   const cacheKey = `pair:${session.id}:r${round.number}:${page.id}:${hash}`;
@@ -184,7 +190,8 @@ async function resolveTsxRenderProps(options: {
     const base = isLatest
       ? `/s/${sid}/p/${pid}/module.js`
       : `/s/${sid}/r/${round.number}/p/${pid}/module.js`;
-    return { tsxModuleUrl: `${base}?v=${hash}` };
+    const revPart = revision === undefined ? "" : `&rev=${revision}`;
+    return { tsxModuleUrl: `${base}?v=${hash}${revPart}` };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return { tsxCompileError: message };
@@ -197,8 +204,10 @@ async function renderShellResponse(options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
+  readonly pageRevision?: number;
+  readonly outline?: OverlayOutlineConfig;
 }): Promise<void> {
-  const { state, res, session, round, view } = options;
+  const { state, res, session, round, view, pageRevision, outline } = options;
   const theme = state.getTheme();
   const userThemeCss = readUserThemeCss(state.configDir, theme);
   const tsxProps =
@@ -208,6 +217,7 @@ async function renderShellResponse(options: {
           session,
           round,
           page: view.page,
+          revision: pageRevision,
         })
       : {};
   const tailwindCss =
@@ -228,6 +238,7 @@ async function renderShellResponse(options: {
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
     live,
+    ...(outline ? { outline } : {}),
   });
   sendSessionHtml(res, session.id, html);
 }
@@ -263,18 +274,28 @@ async function renderSessionPageOr404(options: {
   readonly session: PairSession;
   readonly round: PairRound | undefined;
   readonly rawPageId: string;
+  readonly requestedRevision?: number;
 }): Promise<boolean> {
-  const page = findPageInRound(options.round, options.rawPageId);
-  if (!options.round || !page) {
+  const basePage = findPageInRound(options.round, options.rawPageId);
+  if (!options.round || !basePage) {
     sendJson(options.res, 404, { error: "Page not found." });
     return true;
   }
+  const resolved = resolvePairPageRevision({
+    pairStore: options.state.pairStore,
+    session: options.session,
+    round: options.round,
+    page: basePage,
+    requestedRevision: options.requestedRevision,
+  });
   await renderShellResponse({
     state: options.state,
     res: options.res,
     session: options.session,
     round: options.round,
-    view: { kind: "page", page },
+    view: { kind: "page", page: resolved.page },
+    pageRevision: resolved.revision,
+    outline: resolved.outline,
   });
   return true;
 }
@@ -282,17 +303,29 @@ async function renderSessionPageOr404(options: {
 async function serveTsxModuleOr404(options: {
   readonly state: PluginState;
   readonly res: ServerResponse;
-  readonly sessionId: string;
+  readonly session: PairSession;
   readonly round: PairRound | undefined;
   readonly rawPageId: string;
+  readonly requestedRevision?: number;
 }): Promise<boolean> {
-  const page = findPageInRound(options.round, options.rawPageId);
-  if (!options.round || !page || page.kind !== "tsx") {
+  const basePage = findPageInRound(options.round, options.rawPageId);
+  if (!options.round || !basePage) {
+    sendJson(options.res, 404, { error: "TSX module not found." });
+    return true;
+  }
+  const page = resolvePairPageRevision({
+    pairStore: options.state.pairStore,
+    session: options.session,
+    round: options.round,
+    page: basePage,
+    requestedRevision: options.requestedRevision,
+  }).page;
+  if (page.kind !== "tsx") {
     sendJson(options.res, 404, { error: "TSX module not found." });
     return true;
   }
   const hash = fingerprintSource(page.content);
-  const cacheKey = `pair:${options.sessionId}:r${options.round.number}:${page.id}:${hash}`;
+  const cacheKey = `pair:${options.session.id}:r${options.round.number}:${page.id}:${hash}`;
   try {
     const code = await options.state.tsxCompiler.compileModule(
       page.content,
@@ -382,6 +415,9 @@ async function handleBrowserModuleRoute(
   state: PluginState,
   ctx: PluginRouteContext,
 ): Promise<boolean> {
+  const requestedRevision = parsePositiveRevisionParam(
+    ctx.url.searchParams.get("rev"),
+  );
   const latestMod = BROWSER_PAGE_MODULE_RE.exec(ctx.pathname);
   if (latestMod) {
     const session = findSessionForBrowserRoute(state, latestMod[1] ?? "");
@@ -390,9 +426,10 @@ async function handleBrowserModuleRoute(
     return serveTsxModuleOr404({
       state,
       res: ctx.res,
-      sessionId: session.id,
+      session,
       round: findLatestRoundWithPage(session, rawPageId),
       rawPageId,
+      requestedRevision,
     });
   }
 
@@ -404,9 +441,10 @@ async function handleBrowserModuleRoute(
     return serveTsxModuleOr404({
       state,
       res: ctx.res,
-      sessionId: session.id,
+      session,
       round: session.rounds.find((r) => r.number === roundNum),
       rawPageId: roundMod[3] ?? "",
+      requestedRevision,
     });
   }
   return false;
@@ -426,6 +464,9 @@ function handleBrowserPageMatch(
     session,
     round: findLatestRoundWithPage(session, rawPageId),
     rawPageId,
+    requestedRevision: parsePositiveRevisionParam(
+      ctx.url.searchParams.get("rev"),
+    ),
   });
 }
 
@@ -443,6 +484,9 @@ function handleBrowserRoundMatch(
     session,
     round: session.rounds.find((r) => r.number === roundNum),
     rawPageId: match[3] ?? "",
+    requestedRevision: parsePositiveRevisionParam(
+      ctx.url.searchParams.get("rev"),
+    ),
   });
 }
 

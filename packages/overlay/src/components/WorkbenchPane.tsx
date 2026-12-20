@@ -634,9 +634,9 @@ function resolveEmptyPaneMessage(props: {
   if (props.isSearching || props.searchText.trim().length > 0) {
     return "No matching results.";
   }
-  return props.effectiveView === "everything"
-    ? "Nothing here yet."
-    : "Nothing waiting for you.";
+  if (props.effectiveView === "search") return "Nothing here yet.";
+  if (props.effectiveView === "waiting") return "Nothing waiting on agent.";
+  return "Nothing waiting for you.";
 }
 
 function PaneReadingContent(

@@ -24,6 +24,7 @@ const COMPACT_BAR_STRIDE_PX = 38;
 export const DOCK_ICON_PRIORITIES = {
   comment: 100,
   outline: 95,
+  switcher: 92,
   bell: 80,
   general: 60,
   settings: 45,

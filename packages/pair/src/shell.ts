@@ -5,7 +5,10 @@ import {
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
-import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  OverlayConfig,
+  OverlayOutlineConfig,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   PAIR_CARDS_CSS,
   renderAgreedCard,
@@ -72,6 +75,7 @@ export interface RenderPairShellOptions {
   readonly tsxCompileError?: string;
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
+  readonly outline?: OverlayOutlineConfig;
 }
 
 export interface RenderPairViewFragmentOptions {
@@ -83,6 +87,7 @@ export interface RenderPairViewFragmentOptions {
   readonly tailwindCss?: string;
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
+  readonly outline?: OverlayOutlineConfig;
 }
 
 export interface PairViewFragment {
@@ -104,6 +109,7 @@ export interface PairViewFragment {
   readonly isSnapshot: boolean;
   readonly snapshotInputs: Record<string, unknown> | null;
   readonly roundProgress: RoundProgressSummary;
+  readonly outline?: OverlayOutlineConfig;
 }
 
 const ICONS = {
@@ -389,8 +395,10 @@ function buildOverlayConfig(options: {
   readonly liveness: LivenessState;
   readonly handoff: string;
   readonly overlayThemeCss?: string;
+  readonly outline?: OverlayOutlineConfig;
 }): OverlayConfig {
-  const { session, round, liveness, handoff, overlayThemeCss } = options;
+  const { session, round, liveness, handoff, overlayThemeCss, outline } =
+    options;
   return {
     artifactId: session.id,
     title: session.title,
@@ -448,7 +456,7 @@ function buildOverlayConfig(options: {
     handoffPrompt: handoff,
     namespace: session.namespace,
     scopeLabel: "session",
-    revisionLabel: "round",
+    ...(outline ? { outline } : {}),
     ...(overlayThemeCss ? { themeCss: overlayThemeCss } : {}),
   };
 }
@@ -645,6 +653,7 @@ export function renderPairViewFragment(
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
+    ...(options.outline ? { outline: options.outline } : {}),
   };
 }
 
@@ -795,6 +804,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     liveness,
     handoff,
     overlayThemeCss: options.overlayThemeCss,
+    outline: options.outline,
   });
   const overlayBoot = buildOverlayBootTags(
     overlayConfig,

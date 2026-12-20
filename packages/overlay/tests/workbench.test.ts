@@ -788,7 +788,7 @@ void test("sortWorkbenchItems and groupWorkbenchListSections keep Needs answer, 
     ],
   );
   const allSections = groupWorkbenchListSections(allSorted, {
-    view: "everything",
+    view: "search",
     isSearching: false,
   });
   assert.deepEqual(

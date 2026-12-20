@@ -38,6 +38,7 @@ import {
 } from "./overlayPresentation.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import dockCss from "./styles/dock.css";
+import hubSwitcherCss from "./styles/hub-switcher.css";
 import inboxCss from "./styles/inbox.css";
 import outlineCss from "./styles/outline.css";
 import reactionsCss from "./styles/reactions.css";
@@ -52,6 +53,7 @@ import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
 import tokensCss from "./styles/tokens.css";
+import viewerRevisionsCss from "./styles/viewer-revisions.css";
 import { createHttpTransport } from "./transport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
 
@@ -618,6 +620,8 @@ function mountOverlay(): void {
     outlineCss,
     settingsCss,
     surfaceResizeCss,
+    hubSwitcherCss,
+    viewerRevisionsCss,
     inboxCss,
     stageCss,
   ];

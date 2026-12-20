@@ -207,7 +207,8 @@ function resolveBackLabel(
   effectiveView: WorkbenchView,
 ): string {
   if (isSearching) return "Results";
-  return effectiveView === "everything" ? "All" : "Inbox";
+  if (effectiveView === "waiting") return "Waiting";
+  return effectiveView === "search" ? "Search" : "Inbox";
 }
 
 function useFrozenWorkbenchSections(
@@ -241,8 +242,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [view, setView] = useState<WorkbenchView>(() =>
     resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
   );
-  const [searchScopeOverride, setSearchScopeOverride] =
-    useState<WorkbenchView | null>(null);
   const [query, setQuery] = useState("");
   const [caret, setCaret] = useState(0);
   const [completionDismissed, setCompletionDismissed] = useState(false);
@@ -288,7 +287,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     onUpsertRemoteThread: props.onUpsertRemoteThread,
     onRefreshRemoteThreads: props.onRefreshThreads,
     view,
-    searchScopeOverride,
     rawQuery: query,
     caret,
     stickyInboxKeys: stickyKeys,
@@ -589,7 +587,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       if (!next) return;
       if (!inVisible) {
         setView("inbox");
-        setSearchScopeOverride(null);
         filters.clearFilters();
       }
       setSelectedKey(next.key);
@@ -657,7 +654,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     if (query.length > 0 || filters.hasActiveFilters) {
       setQuery("");
       setCaret(0);
-      setSearchScopeOverride(null);
       setCompletionDismissed(false);
       filters.clearFilters();
       searchRef.current?.focus({ preventScroll: true });
@@ -692,7 +688,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     void delayed.queue.flushAll();
     setView(next);
     setOpenFilterMenu(null);
-    if (isSearching) setSearchScopeOverride(next);
     focusSearchHome();
   };
 
@@ -741,6 +736,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             draft: draftCtrl.currentDraft,
             hasActiveToast: delayed.activeToast !== null,
             hasOpenFilterMenu: openFilterMenu !== null,
+            currentView: data.effectiveView,
+            isQueryEmpty: query.length === 0,
+            onChangeView: handleChangeView,
             onUndo: () => handleUndo(),
             onActivateSelected: () => activateItem(selected),
             onPickOption: (opt) => {
@@ -765,11 +763,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           menuOpen={menuOpen}
           effectiveView={data.effectiveView}
           inboxCount={data.inboxCount}
+          waitingCount={data.waitingCount}
           backLabel={backLabel}
           onQueryChange={(next, nextCaret) => {
-            if (query.trim().length === 0 || next.trim().length === 0) {
-              setSearchScopeOverride(null);
-            }
             if (hasNamespaceToken(next)) filters.setLocalOnly(false);
             setQuery(next);
             setCaret(nextCaret);
@@ -810,13 +806,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
         <WorkbenchFilterBar
           scopeLabel={props.scopeLabel}
-          revisionLabel={props.revisionLabel}
           localOnly={filters.localOnly}
           activeNamespace={data.parsedQuery.activeNamespace}
           knownNamespaces={data.knownNamespaces}
-          availableRevisions={filters.availableRevisions}
-          currentRevision={props.revision}
-          revisionFilter={filters.revisionFilter}
           kindCounts={filters.kindCounts}
           totalScopedCount={filters.totalScopedCount}
           selectedKinds={filters.selectedKinds}
@@ -828,10 +820,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             setQuery(updated);
             setCaret(updated.length);
             setCompletionDismissed(true);
-            focusSearchHome();
-          }}
-          onSelectRevision={(rev) => {
-            filters.setRevisionFilter(rev);
             focusSearchHome();
           }}
           onToggleKind={filters.toggleKind}
@@ -847,14 +835,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           searchText={data.parsedQuery.searchText}
           scopedNamespace={data.parsedQuery.activeNamespace}
           unknownNamespace={data.parsedQuery.unknownNamespace}
-          inboxCount={data.inboxCount}
           stickyKeys={stickyKeys}
           artifactId={props.artifactId}
           currentRoute={props.currentRoute}
           scopeLabel={props.scopeLabel}
           revisionLabel={props.revisionLabel}
           currentRevision={props.revision}
-          onChangeView={handleChangeView}
           onSelectItem={(item, fromPointer) => {
             const alreadySelected = selectedKey === item.key;
             if (!alreadySelected) void delayed.queue.flushAll();

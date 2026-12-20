@@ -18,6 +18,10 @@ import type {
   TsxCompiler,
 } from "@ryansaxe/pair-server";
 import { ZodError } from "zod";
+import {
+  parsePositiveRevisionParam,
+  resolvePairPageRevision,
+} from "./page-revisions.ts";
 import { RoundAdvanceError } from "./plugin-collection.ts";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
 import { PlanSnapshotError } from "./session-store.ts";
@@ -300,6 +304,7 @@ export type ResolveTsxPropsFn = (options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly page: PairPage;
+  readonly revision?: number;
 }) => Promise<{
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
@@ -384,6 +389,56 @@ function resolveRequestedView(
   );
 }
 
+async function buildViewFragmentForRequest(options: {
+  readonly state: PluginState;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly view: ShellView;
+  readonly requestedRev: number | undefined;
+  readonly resolveTsxRenderProps: ResolveTsxPropsFn;
+}): Promise<ReturnType<typeof renderPairViewFragment>> {
+  const { state, session, round, view, requestedRev, resolveTsxRenderProps } =
+    options;
+  const resolvedRev =
+    view.kind === "page"
+      ? resolvePairPageRevision({
+          pairStore: state.pairStore,
+          session,
+          round,
+          page: view.page,
+          requestedRevision: requestedRev,
+        })
+      : null;
+  const effectiveView: ShellView = resolvedRev
+    ? { kind: "page", page: resolvedRev.page }
+    : view;
+  const tsxProps =
+    effectiveView.kind === "page"
+      ? await resolveTsxRenderProps({
+          state,
+          session,
+          round,
+          page: effectiveView.page,
+          revision: resolvedRev?.revision,
+        })
+      : {};
+  const tailwindCss =
+    effectiveView.kind === "page" && effectiveView.page.status === "published"
+      ? await compileTailwindCss(effectiveView.page.content)
+      : "";
+  const live = readSessionLiveContext(state, session, round);
+  return renderPairViewFragment({
+    session,
+    round,
+    view: effectiveView,
+    tsxModuleUrl: tsxProps.tsxModuleUrl,
+    tsxCompileError: tsxProps.tsxCompileError,
+    tailwindCss,
+    live,
+    ...(resolvedRev?.outline ? { outline: resolvedRev.outline } : {}),
+  });
+}
+
 async function handleApiViewGet(options: {
   readonly state: PluginState;
   readonly ctx: PluginRouteContext;
@@ -413,30 +468,13 @@ async function handleApiViewGet(options: {
     return true;
   }
 
-  const tsxProps =
-    viewResult.view.kind === "page"
-      ? await resolveTsxRenderProps({
-          state,
-          session,
-          round: viewResult.round,
-          page: viewResult.view.page,
-        })
-      : {};
-  const tailwindCss =
-    viewResult.view.kind === "page" &&
-    viewResult.view.page.status === "published"
-      ? await compileTailwindCss(viewResult.view.page.content)
-      : "";
-
-  const live = readSessionLiveContext(state, session, viewResult.round);
-  const fragment = renderPairViewFragment({
+  const fragment = await buildViewFragmentForRequest({
+    state,
     session,
     round: viewResult.round,
     view: viewResult.view,
-    tsxModuleUrl: tsxProps.tsxModuleUrl,
-    tsxCompileError: tsxProps.tsxCompileError,
-    tailwindCss,
-    live,
+    requestedRev: parsePositiveRevisionParam(ctx.url.searchParams.get("rev")),
+    resolveTsxRenderProps,
   });
   sendNoStoreJson(ctx.res, 200, fragment);
   return true;
