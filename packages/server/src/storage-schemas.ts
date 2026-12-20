@@ -9,6 +9,7 @@ import {
   FeedbackBatchSchema,
   FeedbackItemSchema,
   NamespaceSchema,
+  OriginRelativeHrefSchema,
   ThreadMessageSchema,
   ThreadOptionSchema,
   ThreadStateSchema,
@@ -64,6 +65,7 @@ export const CreateCollectionInputSchema = z.object({
   title: z.string().min(1),
   providerId: z.string().min(1).default("collection"),
   namespace: NamespaceSchema.optional(),
+  baseHref: OriginRelativeHrefSchema.optional(),
   round: z.number().int().positive().default(1),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().default(false),
@@ -75,6 +77,7 @@ export type CreateCollectionInput = z.input<typeof CreateCollectionInputSchema>;
 export const UpdateCollectionInputSchema = z.object({
   title: z.string().min(1).optional(),
   namespace: NamespaceSchema.optional(),
+  baseHref: OriginRelativeHrefSchema.optional(),
   round: z.number().int().positive().optional(),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().optional(),
@@ -197,6 +200,7 @@ export function isLeaseOnlyCollectionPatch(
     patch.lease !== undefined &&
     patch.title === undefined &&
     patch.namespace === undefined &&
+    patch.baseHref === undefined &&
     patch.round === undefined &&
     patch.metadata === undefined &&
     patch.archived === undefined &&
@@ -209,6 +213,7 @@ export function hasCollectionContentChange(
 ): boolean {
   return (
     patch.title !== undefined ||
+    patch.baseHref !== undefined ||
     patch.round !== undefined ||
     patch.metadata !== undefined ||
     patch.pages !== undefined
@@ -229,6 +234,7 @@ export function mergeCollectionUpdate(
   for (const key of [
     "title",
     "namespace",
+    "baseHref",
     "round",
     "metadata",
     "archived",

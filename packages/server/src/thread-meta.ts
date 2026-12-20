@@ -132,7 +132,8 @@ function resolveCollectionThreadMeta(
   collection: Collection,
   thread: Thread,
 ): ResolvedThreadMeta {
-  const defaultBase = `/s/${encodeURIComponent(collection.id)}`;
+  const defaultBase =
+    collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`;
   const pageId = thread.anchor.pageId ?? thread.pageId;
   const effectiveRoute =
     thread.anchor.route ??
@@ -325,7 +326,7 @@ export function buildCollectionSearchDoc(
     title: collection.title,
     subtitle: formatCollectionSearchSubtitle(collection),
     body: pageTitles || collection.title,
-    href: `/s/${collection.id}`,
+    href: collection.baseHref ?? `/s/${collection.id}`,
     tier: livenessToSearchTier(liveness),
     tags: [namespace, liveness],
     updatedAt: collection.updatedAt,

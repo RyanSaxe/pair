@@ -140,7 +140,7 @@ function resolveTargetNotificationMeta(
   const collection = ctx.store.getCollection(targetId);
   if (collection) {
     return {
-      baseHref: `/s/${targetId}`,
+      baseHref: collection.baseHref ?? `/s/${targetId}`,
       providerId: collection.providerId,
       namespace: resolveNamespace(collection.namespace, collection.providerId),
     };
@@ -261,7 +261,7 @@ async function listRootTargets(ctx: ServerRouteContext): Promise<RootTarget[]> {
     });
     targets.push({
       id: collection.id,
-      href: `/s/${encodeURIComponent(collection.id)}`,
+      href: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
       liveness,
       updatedAt: collection.updatedAt,
     });

@@ -200,6 +200,7 @@ export const CollectionSchema = z.object({
   title: z.string().min(1),
   providerId: z.string().min(1).default("collection"),
   namespace: NamespaceSchema.optional(),
+  baseHref: OriginRelativeHrefSchema.optional(),
   round: z.number().int().positive(),
   metadata: z.record(z.unknown()).optional(),
   archived: z.boolean().default(false),

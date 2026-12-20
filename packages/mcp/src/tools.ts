@@ -776,7 +776,10 @@ function buildListCollectionsHandler(
         archived: collection.archived,
         lease: collection.lease,
       });
-      const urls = buildTargetUrls(options, `/s/${collection.id}`);
+      const urls = buildTargetUrls(
+        options,
+        collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
+      );
       const pages = collection.pages.map((page) => ({
         id: page.id,
         artifactId: page.artifactId,

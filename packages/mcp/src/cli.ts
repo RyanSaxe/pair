@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -8,7 +10,6 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
-  PluginHost,
   addPluginToSettings,
   createPairServer,
   loadConfiguredPlugins,
@@ -524,9 +525,26 @@ async function validatePluginSetBeforeAdd(options: {
       env: options.env,
     },
   });
-  const host = new PluginHost();
-  for (const entry of loaded) {
-    await host.registerPlugin(entry.plugin, { specifier: entry.specifier });
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "pair-plugin-validate-"));
+  const tempHub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(tmpDir, "state"),
+    configDir: path.join(tmpDir, "config"),
+    env: options.env,
+    loadSettingsPlugins: false,
+    heartbeatMs: 0,
+  });
+  try {
+    await tempHub.prepare();
+    for (const entry of loaded) {
+      await tempHub.plugins.registerPlugin(entry.plugin, {
+        specifier: entry.specifier,
+      });
+    }
+  } finally {
+    await tempHub.close();
+    rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 

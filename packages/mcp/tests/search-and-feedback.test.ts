@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
-import { createPairServer } from "@ryansaxe/pair-server";
-import { createToolHandlers } from "../src/index.ts";
+import {
+  createPairServer,
+  type ExtendedPluginContext,
+} from "@ryansaxe/pair-server";
+import { z } from "zod";
+import { createToolHandlers, runPairMcpCli } from "../src/index.ts";
 
 void test("search_all indexes revision data JSON, syncs dynamic plugin SearchAdapters, parses in:<ns>, and read_feedback hints owning collection", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-search-fix-"));
@@ -96,4 +100,201 @@ void test("search_all indexes revision data JSON, syncs dynamic plugin SearchAda
     String(parsed.next),
     /read_feedback\(\{ targetId: "spec-col" \}\)/,
   );
+});
+
+void test("plugin add validates plugins with real PluginServerContext", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-plugin-ctx-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pluginFile = path.join(dir, "server-ctx-plugin.mjs");
+  writeFileSync(
+    pluginFile,
+    `export function createPairPlugin() {
+      return {
+        id: "ctx-check",
+        version: "1.0.0",
+        register(ctx) {
+          if (!ctx.server || typeof ctx.server.store.listCollections !== "function") {
+            throw new Error("Missing server context during registration");
+          }
+        },
+      };
+    }\n`,
+    "utf8",
+  );
+  const outLines: string[] = [];
+  const errLines: string[] = [];
+  const addCode = await runPairMcpCli(["plugin", "add", pluginFile], {
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    env: { ...process.env, PAIR_HUB_PORT: "0", PAIR_WAKE: "off" },
+    stdout: (line) => outLines.push(line),
+    stderr: (line) => errLines.push(line),
+  });
+  assert.equal(addCode, 0, errLines.join("\n"));
+  assert.match(outLines.join("\n"), /Added plugin/);
+});
+
+function createExtensibilityTestPlugins(): PairPlugin[] {
+  let capturedServer: ExtendedPluginContext["server"];
+  const reviewPlugin: PairPlugin = {
+    id: "review-ext",
+    version: "1.0.0",
+    namespace: "review-ext",
+    register(ctx: ExtendedPluginContext) {
+      capturedServer = ctx.server;
+    },
+    onCreateCollection(input) {
+      const id = input.id ?? "rev-1";
+      const collection = capturedServer?.store.createCollection({
+        id,
+        title: input.title,
+        providerId: "review-ext",
+        namespace: "review-ext",
+        round: input.round ?? 1,
+        pages: [],
+      });
+      return collection ? { collection, href: `/r/${id}` } : undefined;
+    },
+  };
+  const gatePlugin: PairPlugin = {
+    id: "gate-ext",
+    version: "1.0.0",
+    namespace: "gate-ext",
+    register() {},
+    getOverlayConfig() {
+      return {
+        sendIntents: [
+          {
+            id: "ship-it",
+            label: "Ship it",
+            description: "Approve and ship.",
+            isDefault: true,
+          },
+        ],
+      };
+    },
+  };
+  return [reviewPlugin, gatePlugin];
+}
+
+void test("plugin baseHref persists across list/search/switcher, getOverlayConfig injects sendIntents on /s/:id, and read_feedback returns machine values", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-ext-wave-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+    plugins: createExtensibilityTestPlugins(),
+    loadSettingsPlugins: false,
+  });
+  const bound = await hub.listen();
+  t.after(async () => {
+    await hub.close();
+  });
+
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env: { PAIR_WAKE: "off" },
+  });
+  t.after(() => handlers.releaseLeases());
+
+  const created = await handlers.create_collection({
+    id: "pr-900",
+    title: "PR 900 Custom Route",
+    providerId: "review-ext",
+  });
+  assert.equal(created.href, "/r/pr-900");
+
+  const listed = await handlers.list_collections();
+  const listedMatch = listed.collections.find((c) => c.id === "pr-900");
+  assert.ok(listedMatch);
+  assert.equal(listedMatch.href, "/r/pr-900");
+  assert.equal(listedMatch.url, `${bound.url}/r/pr-900`);
+
+  const searchRes = await handlers.search_all({ text: "PR 900 Custom Route" });
+  const searchMatch = searchRes.hits.find(
+    (h) => h.document.targetId === "pr-900",
+  );
+  assert.ok(searchMatch);
+  assert.equal(searchMatch.document.href, "/r/pr-900");
+
+  const indexParsed = z
+    .object({
+      artifacts: z.array(z.object({ artifactId: z.string(), url: z.string() })),
+    })
+    .parse(await (await fetch(`${bound.url}/__pair/api/artifacts`)).json());
+  const switcherMatch = indexParsed.artifacts.find(
+    (a) => a.artifactId === "pr-900",
+  );
+  assert.ok(switcherMatch);
+  assert.equal(switcherMatch.url, "/r/pr-900");
+
+  await handlers.create_collection({
+    id: "gate-1",
+    title: "Release Gate",
+    providerId: "gate-ext",
+    pages: [
+      { id: "check", title: "Check", kind: "html", content: "<p>OK</p>" },
+    ],
+  });
+  const pageHtml = await (await fetch(`${bound.url}/s/gate-1/p/check`)).text();
+  assert.match(pageHtml, /"id":"ship-it"/);
+
+  const headers = { "content-type": "application/json", Origin: bound.url };
+  await fetch(`${bound.url}/__pair/api/artifacts/gate-1/inputs`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      inputs: {
+        "check::deploy-strategy": {
+          value: "canary-10pct",
+          label: "Deploy strategy",
+          valueLabel: "10% Canary Rollout",
+          kind: "decision",
+          pageId: "check",
+        },
+        "check::qa-gates": {
+          value: ["unit-ok", "smoke-ok"],
+          label: "QA gates",
+          kind: "checklist",
+          pageId: "check",
+        },
+      },
+      inputMeta: {
+        "check::qa-gates": {
+          label: "QA gates",
+          kind: "checklist",
+          pageId: "check",
+          options: {
+            "unit-ok": "Unit tests green",
+            "smoke-ok": "Smoke test passed",
+          },
+        },
+      },
+    }),
+  });
+  const subRes = await fetch(
+    `${bound.url}/__pair/api/artifacts/gate-1/submissions`,
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ summary: "Ready", intent: "ship-it" }),
+    },
+  );
+  assert.equal(subRes.status, 201);
+
+  const fb = await handlers.read_feedback({ targetId: "gate-1" });
+  const items = new Map((fb.batches[0]?.items ?? []).map((i) => [i.id, i]));
+  const decItem = items.get("input-check::deploy-strategy");
+  assert.equal(decItem?.value, "canary-10pct");
+  assert.equal(decItem?.text, "10% Canary Rollout (canary-10pct)");
+
+  const chkItem = items.get("input-check::qa-gates");
+  assert.deepEqual(chkItem?.value, ["unit-ok", "smoke-ok"]);
+  assert.equal(chkItem?.text, "Unit tests green, Smoke test passed");
 });

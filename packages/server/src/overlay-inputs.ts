@@ -58,7 +58,7 @@ function resolveStringHumanValue(
   const label = valueLabel ?? readOwnString(options, rawValue);
   const display = label?.trim() ? label : rawValue;
   const text = label && label !== rawValue ? `${label} (${rawValue})` : display;
-  return { value: display, text };
+  return { value: rawValue, text };
 }
 
 function resolveHumanValue(
@@ -77,7 +77,10 @@ function resolveHumanValue(
   const mapped = options
     ? rawValue.map((entry) => readOwnString(options, entry) ?? entry)
     : [...rawValue];
-  return { value: mapped, text: structuredValueLabel ?? mapped.join(", ") };
+  return {
+    value: [...rawValue],
+    text: structuredValueLabel ?? mapped.join(", "),
+  };
 }
 
 function parseRawInputValue(raw: unknown): {

@@ -155,7 +155,8 @@ void test("B04 + B11: overlay Send preserves note attachments and structured inp
   assert.ok(capItem);
   assert.equal(capItem.kind, "decision");
   assert.equal(capItem.label, "Maximum delay");
-  assert.equal(capItem.value, "60 seconds");
+  assert.equal(capItem.value, "60s");
+  assert.equal(capItem.text, "60 seconds (60s)");
   assert.equal(capItem.pageId, "change");
 
   const reasonItem = items.find((i) => i.id === "input-reason");
@@ -169,7 +170,8 @@ void test("B04 + B11: overlay Send preserves note attachments and structured inp
   assert.ok(checkItem);
   assert.equal(checkItem.kind, "checklist");
   assert.equal(checkItem.label, "Preflight");
-  assert.deepEqual(checkItem.value, ["Runbook updated", "Alerts ready"]);
+  assert.deepEqual(checkItem.value, ["a", "b"]);
+  assert.equal(checkItem.text, "Runbook updated, Alerts ready");
 });
 
 void test("B09 + B12 + B15 + B16: generic collection overlay, lease-only timestamp, thread TSX validation, and /favicon.ico", async (t) => {

@@ -841,7 +841,7 @@ function collectionOrFallbackMeta(
         createdAt: collection.createdAt,
         updatedAt: collection.updatedAt,
       },
-      url: `/s/${encodeURIComponent(collection.id)}`,
+      url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
     };
   }
   const now = new Date().toISOString();
@@ -913,7 +913,7 @@ export function buildArtifactIndexEntries(
       artifactId: collection.id,
       title: collection.title,
       format: "html",
-      url: `/s/${encodeURIComponent(collection.id)}`,
+      url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
       updatedAt: collection.updatedAt,
       revision: collection.round,
       unreadCount,

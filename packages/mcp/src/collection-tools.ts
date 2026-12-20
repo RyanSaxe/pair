@@ -234,6 +234,31 @@ async function createCollectionViaPluginOrStore(options: {
   return { collection };
 }
 
+function persistPluginBaseHref(
+  hub: PairServerHandle,
+  collection: Collection,
+  pluginHref: string | undefined,
+): Collection {
+  if (!pluginHref?.startsWith("/") || collection.baseHref === pluginHref) {
+    return collection;
+  }
+  return (
+    hub.store.updateCollection(collection.id, { baseHref: pluginHref }) ??
+    collection
+  );
+}
+
+function resolveCollectionHref(
+  collection: Collection,
+  pluginHref?: string,
+): string {
+  return (
+    pluginHref ??
+    collection.baseHref ??
+    `/s/${encodeURIComponent(collection.id)}`
+  );
+}
+
 export function buildCreateCollectionHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -247,13 +272,17 @@ export function buildCreateCollectionHandler(
     await validateTsxPages(hub, input.pages);
 
     const lease = leases.resolveForCreate(input.lease);
-    const { collection, pluginResult } = await createCollectionViaPluginOrStore(
-      {
+    const { collection: rawCreated, pluginResult } =
+      await createCollectionViaPluginOrStore({
         hub,
         plugin,
         input,
         lease,
-      },
+      });
+    const collection = persistPluginBaseHref(
+      hub,
+      rawCreated,
+      pluginResult?.href,
     );
 
     leases.trackOwned(collection.id, lease);
@@ -275,9 +304,10 @@ export function buildCreateCollectionHandler(
       liveness,
     });
 
-    const href =
-      pluginResult?.href ?? `/s/${encodeURIComponent(collection.id)}`;
-    const urls = buildTargetUrls(options, href);
+    const urls = buildTargetUrls(
+      options,
+      resolveCollectionHref(collection, pluginResult?.href),
+    );
     const env = options.env ?? process.env;
     const openedBrowser = maybeOpenBrowser({
       handlerOptions: options,
@@ -414,8 +444,13 @@ export function buildUpdateCollectionHandler(
       });
 
     const claim = leases.claimTarget(rawCollection.id);
-    const collection =
+    const storedAfterClaim =
       hub.store.getCollection(rawCollection.id) ?? rawCollection;
+    const collection = persistPluginBaseHref(
+      hub,
+      storedAfterClaim,
+      pluginResult?.href,
+    );
 
     hub.indexDb.upsertDocument(
       hub.store.buildCollectionSearchDocument(collection),
@@ -430,9 +465,10 @@ export function buildUpdateCollectionHandler(
       liveness,
     });
 
-    const href =
-      pluginResult?.href ?? `/s/${encodeURIComponent(collection.id)}`;
-    const urls = buildTargetUrls(options, href);
+    const urls = buildTargetUrls(
+      options,
+      resolveCollectionHref(collection, pluginResult?.href),
+    );
     const extras = expandPluginExtras(options, pluginResult?.extra);
     const baseResult: UpdateCollectionResult = {
       id: collection.id,

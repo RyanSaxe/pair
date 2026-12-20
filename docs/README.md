@@ -25,6 +25,9 @@
 - [Advanced setup](guides/advanced-setup.md): theme presets, phone access via
   `PAIR_HUB_HOST` and `PAIR_HOST`, hub plugins, custom moment files, pluggable
   `wake.provider`, and multi-agent terminal messaging.
+- [Building hub plugins](guides/building-plugins.md): `PairPlugin` hooks,
+  `getOverlayConfig`, custom `collection.baseHref`, `pair-mcp plugin add`, and
+  structured feedback values.
 - [Migrating from pair 0.6 to 1.0](guides/migration.md): mapping old CLI
   commands to `pair-mcp` tools and running side by side with `0.6`.
 

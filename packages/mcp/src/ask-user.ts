@@ -68,7 +68,8 @@ function resolveAttachedTarget(
   }
   const collection = hub.store.getCollection(targetId);
   if (collection) {
-    const baseHref = `/s/${encodeURIComponent(collection.id)}`;
+    const baseHref =
+      collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`;
     return {
       targetId,
       revision: collection.round,

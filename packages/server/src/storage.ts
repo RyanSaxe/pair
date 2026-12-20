@@ -453,6 +453,7 @@ export class PairStore {
       title: input.title,
       providerId: input.providerId,
       ...(input.namespace ? { namespace: input.namespace } : {}),
+      ...(input.baseHref ? { baseHref: input.baseHref } : {}),
       round: input.round,
       ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
       archived: input.archived,

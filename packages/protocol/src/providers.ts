@@ -1,9 +1,11 @@
 import { z } from "zod";
+import type { OverlayConfig } from "./compat/types.ts";
 import type {
   AgentLease,
   ArtifactKind,
   Collection,
   CollectionPage,
+  LivenessState,
 } from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
 
@@ -165,6 +167,14 @@ export interface PairPluginContext {
   registerSearchAdapter(adapter: SearchAdapter): void;
 }
 
+export interface PluginOverlayConfigInput {
+  readonly collection: Collection;
+  readonly pageId?: string;
+  readonly revision: number;
+  readonly liveness: LivenessState;
+  readonly baseConfig: OverlayConfig;
+}
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
@@ -188,6 +198,12 @@ export interface PairPlugin {
     | Promise<PluginCollectionPageResult | void>
     | PluginCollectionPageResult
     | void;
+  getOverlayConfig?(
+    input: PluginOverlayConfigInput,
+  ):
+    | Promise<Partial<OverlayConfig> | undefined>
+    | Partial<OverlayConfig>
+    | undefined;
   afterTool?(
     event: PluginAfterToolEvent,
   ): Promise<string | undefined> | string | undefined;

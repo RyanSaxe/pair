@@ -697,7 +697,8 @@ function resolveNotificationTargetMeta(
   const collection = hub.store.getCollection(targetId);
   if (collection) {
     return {
-      baseHref: `/s/${targetId}`,
+      baseHref:
+        collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
       providerId: collection.providerId,
       namespace: resolveNamespace(collection.namespace, collection.providerId),
     };

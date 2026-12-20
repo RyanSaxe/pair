@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
-import type { Collection } from "@ryansaxe/pair-protocol";
+import type { Collection, LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
@@ -254,10 +254,37 @@ function buildCollectionOutline(options: {
   };
 }
 
-function renderEmptyCollectionHtml(
+async function applyPluginOverlayConfig(options: {
+  readonly ctx: ServerRouteContext;
+  readonly collection: Collection;
+  readonly pageId?: string;
+  readonly revision: number;
+  readonly liveness: LivenessState;
+  readonly baseConfig: OverlayConfig;
+}): Promise<OverlayConfig> {
+  const { ctx, collection, baseConfig } = options;
+  const plugin = ctx.plugins.getPlugin(collection.providerId);
+  if (!plugin?.getOverlayConfig) return baseConfig;
+  const overrides = await plugin.getOverlayConfig({
+    collection,
+    ...(options.pageId ? { pageId: options.pageId } : {}),
+    revision: options.revision,
+    liveness: options.liveness,
+    baseConfig,
+  });
+  if (!overrides) return baseConfig;
+  return {
+    ...baseConfig,
+    ...overrides,
+    artifactId: baseConfig.artifactId,
+    apiBase: baseConfig.apiBase,
+  };
+}
+
+async function renderEmptyCollectionHtml(
   ctx: ServerRouteContext,
   collection: Collection,
-): void {
+): Promise<void> {
   const content = `<main style="max-width:780px;margin:0 auto;padding:36px 24px;font-family:system-ui,-apple-system,sans-serif">
 <h1>${escapeHtml(collection.title)}</h1>
 <p>No pages published yet.</p>
@@ -267,7 +294,7 @@ function renderEmptyCollectionHtml(
     archived: collection.archived,
     lease: collection.lease,
   });
-  const overlayConfig: OverlayConfig = {
+  const baseOverlayConfig: OverlayConfig = {
     artifactId: collection.id,
     title: collection.title,
     apiBase: `/__pair/api/artifacts/${encodeURIComponent(collection.id)}`,
@@ -277,6 +304,13 @@ function renderEmptyCollectionHtml(
     namespace: resolveNamespace(collection.namespace, collection.providerId),
     themeCss: formatOverlayThemeCss(theme),
   };
+  const overlayConfig = await applyPluginOverlayConfig({
+    ctx,
+    collection,
+    revision: collection.round,
+    liveness,
+    baseConfig: baseOverlayConfig,
+  });
   const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,
   });
@@ -332,7 +366,7 @@ async function handleGenericCollectionPage(options: {
     activeRevision: read.revision.number,
   });
   const isPastRevision = read.revision.number < read.artifact.currentRevision;
-  const overlayConfig: OverlayConfig = {
+  const baseOverlayConfig: OverlayConfig = {
     artifactId: collection.id,
     title: collection.title,
     apiBase: `/__pair/api/artifacts/${encodeURIComponent(collection.id)}`,
@@ -344,6 +378,14 @@ async function handleGenericCollectionPage(options: {
     ...(isPastRevision ? { readOnlyNotes: true } : {}),
     outline,
   };
+  const overlayConfig = await applyPluginOverlayConfig({
+    ctx,
+    collection,
+    pageId: page.id,
+    revision: read.revision.number,
+    liveness,
+    baseConfig: baseOverlayConfig,
+  });
   return renderStoredArtifactResponse({
     ctx,
     artifactId: page.artifactId,
@@ -382,6 +424,6 @@ export async function handleGenericCollectionFallback(
     ctx.res.end();
     return true;
   }
-  renderEmptyCollectionHtml(ctx, collection);
+  await renderEmptyCollectionHtml(ctx, collection);
   return true;
 }
