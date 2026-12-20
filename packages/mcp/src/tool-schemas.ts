@@ -185,7 +185,7 @@ export const SearchAllToolShape = {
   includeExcluded: z.boolean().default(false),
   limit: z.number().int().positive().optional(),
 };
-export const SearchAllToolInputSchema = z.object(SearchAllToolShape);
+export const SearchAllToolInputSchema = z.object(SearchAllToolShape).strict();
 export type SearchAllToolInput = z.input<typeof SearchAllToolInputSchema>;
 
 export const GetComponentReferenceToolShape = {
@@ -248,10 +248,12 @@ export interface CreateArtifactResult {
   readonly liveness: LivenessState;
   readonly collectionId?: string;
   readonly pageId?: string;
+  readonly round?: number;
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
   readonly guidance?: string;
+  readonly [key: string]: unknown;
 }
 
 export interface UpdateArtifactResult {
@@ -264,10 +266,12 @@ export interface UpdateArtifactResult {
   readonly createdAt: string;
   readonly collectionId?: string;
   readonly pageId?: string;
+  readonly round?: number;
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
   readonly guidance?: string;
+  readonly [key: string]: unknown;
 }
 
 export interface CreateCollectionResult {

@@ -311,6 +311,7 @@ export interface DockActionConfig {
   position?: "start" | "end";
   active?: boolean;
   eventName?: string;
+  href?: string;
   shortcut?: string;
   priority?: number;
 }

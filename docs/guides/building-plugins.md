@@ -41,12 +41,12 @@ plugin fingerprint.
 
 | Hook | When the hub or MCP server calls it | What it returns or registers |
 | --- | --- | --- |
-| `register(ctx)` | Once during hub startup (and during `plugin add` validation). | Calls `ctx.registerRoute(...)`, `ctx.registerNotificationProvider(...)`, and `ctx.registerSearchAdapter(...)`. Reads `ctx.server` for `store`, `indexDb`, `sse`, `tsxCompiler`, `stateDir`, `configDir`, `env`, and `getConfig()`. |
-| `onCreateCollection(input)` | When an agent calls `create_collection` with `providerId === plugin.id`. | Optional `{ collection, href, extra }`. When `href` starts with `/`, `pair-mcp` persists it as `collection.baseHref` across Switcher, `list_collections`, `search_all`, and thread links. |
-| `onUpdateCollection(input)` | When an agent calls `update_collection` on a collection owned by `plugin.id`. | Optional `{ collection, href, extra }`. |
-| `onUpsertCollectionPage(input)` | When an agent calls `create_artifact` or `update_artifact` linked to a collection owned by `plugin.id`. | Optional `{ href, round, extra }`. |
-| `getOverlayConfig(input)` | When the hub serves a built-in `/s/:id` or `/s/:id/p/:pageId` page for `plugin.id`. | Optional `Partial<OverlayConfig>` merged over the default overlay config (for example, custom `sendIntents`, `dockActions`, `suppressStatusPill`, `hostOwnsNavigation`, or `ignoreSelectors`) without replacing the built-in routes. The hub preserves `artifactId` and `apiBase`. |
-| `afterTool(event)` | After any of the 8 collection or target MCP tools runs on a target owned by `plugin.id`. | Optional guidance string attached to the tool response. Standalone artifacts and collections from other providers do not receive it. |
+| `register(ctx)` | Once during hub startup (and during `plugin add` validation). | Calls `ctx.registerRoute(...)`, `ctx.registerNotificationProvider(...)`, and `ctx.registerSearchAdapter(...)`. Reads `ctx.server` for `store`, `indexDb`, `sse`, `tsxCompiler`, `buildOverlayHtml(config)`, `stateDir`, `configDir`, `env`, and `getConfig()`. |
+| `onCreateCollection(input)` | When an agent calls `create_collection` with `providerId === plugin.id`. | Optional `{ collection, href, extra }`. If `collection` is omitted and not written to `ctx.server.store`, `pair-mcp` creates the generic collection and still persists `href` (when origin-relative) as `collection.baseHref` and merges `extra` into the tool response. |
+| `onUpdateCollection(input)` | When an agent calls `update_collection` on a collection owned by `plugin.id`. | Optional `{ collection, href, extra }`. If `collection` is omitted, `pair-mcp` applies the generic store update while preserving any returned `href` and `extra`. |
+| `onUpsertCollectionPage(input)` | When an agent calls `create_artifact` or `update_artifact` linked to a collection owned by `plugin.id`. | Optional `{ href, round, extra }`. If the hook does not write `pageId` into `collection.pages`, `pair-mcp` persists the page entry automatically using `href` (or `collection.baseHref` + `/p/<pageId>`). |
+| `getOverlayConfig(input)` | When the hub serves a built-in `/s/:id` or `/s/:id/p/:pageId` page for `plugin.id`. | Optional `Partial<OverlayConfig>` merged over the default overlay config (for example, custom `sendIntents`, `dockActions` with optional `href` or `eventName`, `settingsSections`, `handoffPrompt`, `suppressStatusPill`, `hostOwnsNavigation`, or `ignoreSelectors`) without replacing the built-in routes. The hub preserves `artifactId` and `apiBase`. |
+| `afterTool(event)` | After any of the 8 collection or target MCP tools runs on a target owned by `plugin.id`. | Optional guidance string attached to the tool response. For `read_feedback`, `event.result.batches[].items[]` holds submitted notes and `input-...` structured items. Standalone artifacts and collections from other providers do not receive it. |
 
 ## Customizing Send intents without custom routes
 
@@ -77,12 +77,20 @@ export function createPairPlugin() {
             isDefault: true,
           },
         ],
-        handoffText: `Review gate for ${collection.title}`,
+        dockActions: [
+          {
+            id: "gate-home",
+            label: "All reviews",
+            icon: "home",
+            href: `/s/${encodeURIComponent(collection.id)}`,
+          },
+        ],
+        handoffPrompt: `Review gate for ${collection.title}`,
       };
     },
     afterTool(event) {
       if (event.tool === "read_feedback") {
-        return "Check item.value for machine decision IDs before calling reply_feedback.";
+        return "Check event.result.batches[].items[] (value for machine decision IDs, text for labels) before calling reply_feedback.";
       }
       return undefined;
     },
@@ -90,10 +98,11 @@ export function createPairPlugin() {
 }
 ```
 
-## Custom routes and `collection.baseHref`
+## Custom routes, overlay mounting, and `collection.baseHref`
 
 When your plugin renders its own pages under a custom prefix (for example,
-`/r/<id>`), register routes in `register(ctx)` and return `href: "/r/<id>"` from
+`/r/<id>`), register routes in `register(ctx)`, inject the overlay with
+`ctx.server.buildOverlayHtml(...)`, and return `href: "/r/<id>"` from
 `onCreateCollection` (or set `baseHref` when calling
 `ctx.server.store.createCollection`):
 
@@ -113,8 +122,17 @@ export function createPairPlugin() {
           const id = decodeURIComponent(pathname.slice("/r/".length));
           const col = server?.store.getCollection(id);
           if (!col) return false;
+          const overlayHtml = server.buildOverlayHtml({
+            artifactId: col.id,
+            title: col.title,
+            apiBase: `/__pair/api/artifacts/${encodeURIComponent(col.id)}`,
+            revision: col.round,
+            hasPrevious: col.round > 1,
+          });
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-          res.end(`<!doctype html><html><body><h1>${col.title}</h1></body></html>`);
+          res.end(
+            `<!doctype html><html><body><h1>${col.title}</h1>${overlayHtml}</body></html>`,
+          );
           return true;
         },
       });
@@ -143,15 +161,30 @@ Returning `href` (or saving `baseHref`) keeps URLs consistent everywhere:
 
 - `list_collections` returns `href`, `url`, and `phoneUrl` pointing to
   `baseHref`.
-- The Hub Switcher (`/api/artifacts/index`) opens `baseHref`.
+- The Hub Switcher (`GET /__pair/api/artifacts`) opens `baseHref`.
 - `search_all` indexes the collection document at `baseHref`.
-- Thread links (`GET /api/threads`) and notifications resolve against
-  `baseHref`.
+- Thread links (`GET /api/threads` and `GET /__pair/api/threads`) and
+  notifications resolve against `baseHref`.
+
+## Extension contracts in `register(ctx)`
+
+- **`ctx.registerRoute(route)`:** accepts `{ method?, prefix?, match?, handle }`
+  where `handle` receives `{ req, res, url, pathname, method }` and returns
+  `true` when handled.
+- **`ctx.registerNotificationProvider(provider)`:** accepts
+  `{ id, list(), markRead?(id) }`. Each `NotificationItem` requires `id`,
+  `providerId`, `targetId`, `kind`, `title`, `href`, `unread`, and ISO
+  `createdAt`.
+- **`ctx.registerSearchAdapter(adapter)`:** accepts `{ id, listDocuments() }`.
+  Each `SearchDocument` requires `id`, `providerId`, `namespace`, `kind`,
+  `title`, `body`, `href`, `tier`
+  (`"live" | "pinned" | "archived" | "excluded"`), and ISO `updatedAt`.
 
 ## Reading structured feedback from `Decision` and `Checklist`
 
 When a reviewer submits `Decision` or `Checklist` inputs on a TSX page,
-`read_feedback` returns each input item with both fields:
+`read_feedback` returns each input item (with an `"input-"` prefixed `id`) with
+both fields:
 
 - `value`: the raw machine option ID (string for `Decision`, string array for
   `Checklist`).
@@ -160,11 +193,13 @@ When a reviewer submits `Decision` or `Checklist` inputs on a TSX page,
 ## Testing a plugin on a scratch hub
 
 Keep development tests off port `4747` and `~/.local/state/pair` by pointing a
-scratch hub at temporary directories and a free port:
+scratch hub at temporary directories and a free port. Poll `GET /health` to wait
+for readiness:
 
 ```sh
 state=$(mktemp -d)
 config=$(mktemp -d)
 PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config pair-mcp plugin add ./my-plugin.mjs
 PAIR_STATE_DIR=$state PAIR_CONFIG_DIR=$config PAIR_HUB_PORT=4891 PAIR_WAKE=off pair-mcp hub
+# Readiness check: curl -sf http://127.0.0.1:4891/health
 ```

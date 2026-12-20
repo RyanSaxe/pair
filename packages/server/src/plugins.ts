@@ -11,6 +11,7 @@ import type {
   SearchAdapter,
   SearchDocument,
 } from "@ryansaxe/pair-protocol";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import type { TsxCompiler } from "./compiler/tsx.ts";
 import type { ServerConfig } from "./config.ts";
 import type { PairIndexDb } from "./index-db.ts";
@@ -43,6 +44,10 @@ export interface PluginServerContext {
   readonly configDir: string;
   readonly env: NodeJS.ProcessEnv;
   readonly getConfig: () => ServerConfig;
+  readonly buildOverlayHtml: (
+    config: OverlayConfig,
+    options?: { readonly scriptUrl?: string },
+  ) => string;
 }
 
 export interface ExtendedPluginContext extends PairPluginContext {

@@ -15,9 +15,16 @@ import {
 import { cx } from "./classNames.ts";
 
 export interface DecisionOption {
-  value: string;
+  value?: string;
+  id?: string;
   label: string;
   description?: string;
+}
+
+function resolveDecisionOptionValue(opt: DecisionOption): string {
+  if (typeof opt.value === "string" && opt.value.length > 0) return opt.value;
+  if (typeof opt.id === "string" && opt.id.length > 0) return opt.id;
+  return "";
 }
 
 export interface DecisionProps {
@@ -42,7 +49,10 @@ function formatDecisionValueLabel(
   value: string,
   options: readonly DecisionOption[],
 ): string {
-  return options.find((opt) => opt.value === value)?.label ?? value;
+  return (
+    options.find((opt) => resolveDecisionOptionValue(opt) === value)?.label ??
+    value
+  );
 }
 
 function formatChecklistValueLabel(
@@ -61,7 +71,9 @@ export function Decision(props: DecisionProps): ReactElement {
     () => ({
       label: props.label,
       options: Object.fromEntries(
-        props.options.map((opt) => [opt.value, opt.label]),
+        props.options
+          .map((opt) => [resolveDecisionOptionValue(opt), opt.label] as const)
+          .filter(([val]) => val.length > 0),
       ),
     }),
     [props.label, props.options],
@@ -89,27 +101,28 @@ export function Decision(props: DecisionProps): ReactElement {
     >
       <legend className="pk-decision-legend">{props.label}</legend>
       <div className="pk-decision-list">
-        {props.options.map((opt) => {
-          const isSelected = selected === opt.value;
+        {props.options.map((opt, index) => {
+          const optValue = resolveDecisionOptionValue(opt);
+          const isSelected = optValue.length > 0 && selected === optValue;
           return (
             <label
-              key={opt.value}
+              key={optValue || `opt-${index}`}
               className="pk-decision-opt"
               data-selected={isSelected}
             >
               <input
                 type="radio"
                 name={`pk-decision-${scopedKey}`}
-                value={opt.value}
+                value={optValue}
                 checked={isSelected}
-                disabled={readOnly}
+                disabled={readOnly || optValue.length === 0}
                 onClick={() => {
                   if (readOnly || !isSelected) return;
                   setSelected("");
                 }}
                 onChange={() => {
-                  if (readOnly) return;
-                  setSelected(opt.value);
+                  if (readOnly || optValue.length === 0) return;
+                  setSelected(optValue);
                 }}
               />
               <span>

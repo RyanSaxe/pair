@@ -6,9 +6,10 @@ import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { ThreadSchema } from "@ryansaxe/pair-protocol";
+import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import { createPairServer, resolveThreadMeta } from "../src/index.ts";
-import type { PairServerHandle } from "../src/index.ts";
+import type { PairServerHandle, PluginServerContext } from "../src/index.ts";
 
 interface TestEnv {
   readonly rootDir: string;
@@ -797,4 +798,132 @@ void test("submission resets thread includeInReview, re-opts in on new activity,
     latestBatch3?.threads?.find((x) => x.id === t2Id),
     undefined,
   );
+});
+
+void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shim bypasses, and Zod field-path errors", async (t) => {
+  const markedIds: string[] = [];
+  let overlaySnippet = "";
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-vanguard-hard-"));
+  const vanguardPlugin: PairPlugin = {
+    id: "vanguard-test",
+    register(ctx) {
+      if ("server" in ctx && ctx.server && typeof ctx.server === "object") {
+        const srv: Partial<PluginServerContext> = ctx.server;
+        if (typeof srv.buildOverlayHtml === "function") {
+          overlaySnippet = srv.buildOverlayHtml({
+            artifactId: "vg-1",
+            title: "VG",
+            apiBase: "/__pair/api/artifacts/vg-1",
+            revision: 1,
+            hasPrevious: false,
+          });
+        }
+      }
+      ctx.registerNotificationProvider({
+        id: "vanguard-sla",
+        listNotifications() {
+          return [
+            {
+              id: "vanguard-sla:gate-4092",
+              providerId: "vanguard-test",
+              namespace: "vanguard",
+              targetId: "vg-1",
+              title: "SLO Breach",
+              summary: "Error budget burned",
+              category: "status",
+              href: "/vanguard/vg-1",
+              fallbackHref: "/vanguard/vg-1",
+              unread: !markedIds.includes("vanguard-sla:gate-4092"),
+              createdAt: "2026-12-20T12:00:00.000Z",
+            },
+          ];
+        },
+        markRead(id) {
+          markedIds.push(id);
+        },
+      });
+    },
+  };
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(rootDir, "state"),
+    configDir: path.join(rootDir, "config"),
+    env: { PAIR_WAKE: "off" },
+    heartbeatMs: 0,
+    plugins: [vanguardPlugin],
+    loadSettingsPlugins: false,
+  });
+  const bound = await server.listen();
+  t.after(async () => {
+    await server.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+  const env = { server, url: bound.url };
+
+  // 1. ctx.server.buildOverlayHtml returns full module + config injection snippet
+  assert.match(overlaySnippet, /id="__pair_config__"/);
+  assert.match(overlaySnippet, /data-pair-overlay="1"/);
+
+  // 2. Provider notification ID containing `:` marks read cleanly (200) and invokes markRead()
+  const readRes = await fetch(
+    `${env.url}/api/notifications/${encodeURIComponent("vanguard-sla:gate-4092")}/read`,
+    { method: "POST", headers: { Origin: env.url } },
+  );
+  assert.equal(readRes.status, 200);
+  assert.deepEqual(markedIds, ["vanguard-sla:gate-4092"]);
+
+  // 3. Zod validation errors include field path (e.g. anchor.type)
+  env.server.store.createArtifact({
+    id: "art-zod-path",
+    title: "Zod test",
+    kind: "html",
+    content: "<p>Hi</p>",
+  });
+  const badThreadRes = await fetch(
+    `${env.url}/api/targets/art-zod-path/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        revision: 1,
+        anchor: { kind: "page" },
+        text: "Hello",
+      }),
+    },
+  );
+  assert.equal(badThreadRes.status, 400);
+  const badBody = z
+    .object({ error: z.string() })
+    .parse(await badThreadRes.json());
+  assert.match(badBody.error, /anchor\.type/);
+
+  // 4. attach_url proxy runtime shim bypasses overlay /api/config, /api/notifications, /api/targets/ and wraps EventSource
+  const upstream = http.createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(
+      "<!doctype html><html><head></head><body><h1>App</h1></body></html>",
+    );
+  });
+  await new Promise<void>((resolve) =>
+    upstream.listen(0, "127.0.0.1", resolve),
+  );
+  t.after(
+    () => new Promise<void>((resolve) => upstream.close(() => resolve())),
+  );
+  const upAddr = upstream.address();
+  assert.ok(upAddr && typeof upAddr === "object");
+  env.server.store.createArtifact({
+    id: "proxy-shim-check",
+    title: "Proxy App",
+    kind: "url",
+    content: `http://127.0.0.1:${upAddr.port}`,
+  });
+  const proxiedHtml = await (
+    await fetch(`${env.url}/a/proxy-shim-check`)
+  ).text();
+  assert.match(proxiedHtml, /\/api\/config/);
+  assert.match(proxiedHtml, /\/api\/notifications/);
+  assert.match(proxiedHtml, /\/api\/targets\//);
+  assert.match(proxiedHtml, /window\.EventSource/);
 });

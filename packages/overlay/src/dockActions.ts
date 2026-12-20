@@ -99,6 +99,14 @@ function optionalFiniteNumber(raw: unknown): number | undefined {
   return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
+function parseSafeActionHref(raw: unknown): string | undefined {
+  const value = optionalTrimmed(raw);
+  if (!value) return undefined;
+  if (value.startsWith("/") && !value.startsWith("//")) return value;
+  if (/^https?:\/\//i.test(value)) return value;
+  return undefined;
+}
+
 export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
   const rec = toRecord(raw);
   if (!rec) return null;
@@ -111,6 +119,7 @@ export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
       : undefined;
   const shortcut = optionalTrimmed(rec.shortcut);
   const priority = optionalFiniteNumber(rec.priority);
+  const href = parseSafeActionHref(rec.href);
   const out: DockActionConfig = {
     id,
     label,
@@ -120,6 +129,7 @@ export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
     active: rec.active === true,
     eventName: optionalString(rec.eventName),
   };
+  if (href) out.href = href;
   if (shortcut) out.shortcut = shortcut;
   if (typeof priority === "number") out.priority = priority;
   return out;
@@ -436,6 +446,10 @@ export function createDockActionRegistry(
         );
       }
       callbacks.get(action.id)?.(action.id);
+      const safeHref = parseSafeActionHref(action.href);
+      if (safeHref && typeof window !== "undefined") {
+        window.location.assign(safeHref);
+      }
     },
     registerSettingsSection(
       section: SettingsSectionConfig,

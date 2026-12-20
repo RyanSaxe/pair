@@ -478,3 +478,23 @@ void test("B47 & U07: Progress, Slider, and Badge forward accessible names and s
     /role="slider"[^>]*aria-label="Cache capacity"[^>]*aria-valuetext="64 entries"/,
   );
 });
+
+void test("Decision normalizes option id fallback and avoids multi-highlight when value is omitted", () => {
+  const optionsWithId: ui.DecisionOption[] = [
+    { id: "hold-5pct", label: "Hold 5%" },
+    { id: "rollback", label: "Rollback" },
+  ];
+
+  const html = renderToStaticMarkup(
+    createElement(ui.Decision, {
+      id: "canary-call",
+      label: "Rollout action",
+      options: optionsWithId,
+      defaultValue: "hold-5pct",
+    }),
+  );
+
+  assert.match(html, /data-selected="true"[^>]*><input[^>]*value="hold-5pct"/);
+  assert.match(html, /checked=""[^>]*value="hold-5pct"/);
+  assert.match(html, /data-selected="false"[^>]*><input[^>]*value="rollback"/);
+});

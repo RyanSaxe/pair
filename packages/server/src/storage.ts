@@ -882,6 +882,7 @@ export class PairStore {
   }
 
   markNotificationRead(id: string): NotificationItem | null {
+    if (!isSafeId(id)) return null;
     const raw = readJsonIfExists(this.notificationPath(id));
     if (raw === null) return null;
     const existing = NotificationItemSchema.parse(raw);

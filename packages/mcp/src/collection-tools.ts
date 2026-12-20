@@ -8,6 +8,7 @@ import type {
   PairPlugin,
   PluginCollectionMutationResult,
   PluginCollectionPageInput,
+  PluginCollectionPageResult,
 } from "@ryansaxe/pair-protocol";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import type { z } from "zod";
@@ -191,6 +192,7 @@ async function createCollectionViaPluginOrStore(options: {
   readonly pluginResult?: PluginCollectionMutationResult;
 }> {
   const { hub, plugin, input, lease } = options;
+  let pluginResult: PluginCollectionMutationResult | undefined;
   if (plugin?.onCreateCollection) {
     const rawResult = await plugin.onCreateCollection({
       id: input.id,
@@ -202,7 +204,7 @@ async function createCollectionViaPluginOrStore(options: {
       metadata: input.metadata,
       lease,
     });
-    const pluginResult = rawResult ?? undefined;
+    pluginResult = rawResult ?? undefined;
     const synced =
       pluginResult?.collection ??
       (input.id ? hub.store.getCollection(input.id) : null);
@@ -231,7 +233,7 @@ async function createCollectionViaPluginOrStore(options: {
     lease,
     pages,
   });
-  return { collection };
+  return { collection, ...(pluginResult ? { pluginResult } : {}) };
 }
 
 function persistPluginBaseHref(
@@ -395,6 +397,7 @@ async function updateCollectionViaPluginOrStore(options: {
   readonly pluginResult?: PluginCollectionMutationResult;
 }> {
   const { hub, existing, plugin, input } = options;
+  let pluginResult: PluginCollectionMutationResult | undefined;
   if (plugin?.onUpdateCollection) {
     const rawResult = await plugin.onUpdateCollection({
       collectionId: existing.id,
@@ -404,15 +407,14 @@ async function updateCollectionViaPluginOrStore(options: {
       metadata: input.metadata,
       archived: input.archived,
     });
-    const pluginResult = rawResult ?? undefined;
-    const synced =
-      pluginResult?.collection ?? hub.store.getCollection(existing.id);
-    if (synced) {
-      return { collection: synced, pluginResult };
+    pluginResult = rawResult ?? undefined;
+    if (pluginResult?.collection) {
+      return { collection: pluginResult.collection, pluginResult };
     }
   }
   return {
     collection: updateGenericCollectionInStore({ hub, existing, input }),
+    ...(pluginResult ? { pluginResult } : {}),
   };
 }
 
@@ -516,11 +518,19 @@ export interface UpsertCollectionArtifactOptions {
   readonly artifact: Artifact;
 }
 
+function buildGenericPageHref(collection: Collection, pageId: string): string {
+  const base = collection.baseHref
+    ? collection.baseHref.replace(/\/+$/, "")
+    : `/s/${encodeURIComponent(collection.id)}`;
+  return `${base}/p/${encodeURIComponent(pageId)}`;
+}
+
 function upsertGenericCollectionPage(
   options: UpsertCollectionArtifactOptions,
+  overrides?: { readonly href?: string; readonly round?: number },
 ): { readonly href: string } {
   const { hub, collection, pageId, artifact } = options;
-  const pageHref = `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(pageId)}`;
+  const pageHref = overrides?.href ?? buildGenericPageHref(collection, pageId);
   const entry: CollectionPage = {
     id: pageId,
     title: options.title,
@@ -533,8 +543,9 @@ function upsertGenericCollectionPage(
     existingIdx >= 0
       ? collection.pages.map((p, i) => (i === existingIdx ? entry : p))
       : [...collection.pages, entry];
+  const nextRound = overrides?.round ?? options.round;
   const updated = hub.store.updateCollection(collection.id, {
-    ...(options.round ? { round: options.round } : {}),
+    ...(nextRound ? { round: nextRound } : {}),
     pages: nextPages,
   });
   if (updated) {
@@ -549,34 +560,72 @@ function upsertGenericCollectionPage(
   return { href: pageHref };
 }
 
+export interface SyncedCollectionPageResult {
+  readonly href: string;
+  readonly round?: number;
+  readonly extra?: Readonly<Record<string, unknown>>;
+}
+
+function hasSyncedPageEntry(
+  collection: Collection | null,
+  options: UpsertCollectionArtifactOptions,
+): boolean {
+  if (!collection) return false;
+  const expectedStatus = options.status ?? "published";
+  return collection.pages.some(
+    (p) =>
+      p.id === options.pageId &&
+      p.artifactId === options.artifact.id &&
+      p.title === options.title &&
+      p.status === expectedStatus,
+  );
+}
+
+function finalizePluginPageSync(
+  options: UpsertCollectionArtifactOptions,
+  pageRes: PluginCollectionPageResult | void,
+): SyncedCollectionPageResult {
+  const refreshed = options.hub.store.getCollection(options.collection.id);
+  const target = refreshed ?? options.collection;
+  const href = pageRes?.href ?? buildGenericPageHref(target, options.pageId);
+  if (!hasSyncedPageEntry(refreshed, options)) {
+    upsertGenericCollectionPage(
+      { ...options, collection: target },
+      { href, round: pageRes?.round },
+    );
+  }
+  return {
+    href,
+    ...(pageRes?.round === undefined ? {} : { round: pageRes.round }),
+    ...(pageRes?.extra ? { extra: pageRes.extra } : {}),
+  };
+}
+
 export async function syncArtifactToCollection(
   options: UpsertCollectionArtifactOptions,
-): Promise<{ readonly href: string }> {
+): Promise<SyncedCollectionPageResult> {
   const { hub, collection, pageId, artifact } = options;
   const plugin =
     collection.providerId === "collection"
       ? undefined
       : hub.plugins.getPlugin(collection.providerId);
 
-  if (plugin?.onUpsertCollectionPage) {
-    const pageRes = await plugin.onUpsertCollectionPage({
-      collectionId: collection.id,
-      pageId,
-      title: options.title,
-      kind: options.kind,
-      content: options.content,
-      data: options.data,
-      summary: options.summary,
-      round: options.round,
-      status: options.status ?? "published",
-      artifactId: artifact.id,
-    });
-    const href =
-      pageRes?.href ??
-      `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(pageId)}`;
-    return { href };
+  if (!plugin?.onUpsertCollectionPage) {
+    return upsertGenericCollectionPage(options);
   }
-  return upsertGenericCollectionPage(options);
+  const pageRes = await plugin.onUpsertCollectionPage({
+    collectionId: collection.id,
+    pageId,
+    title: options.title,
+    kind: options.kind,
+    content: options.content,
+    data: options.data,
+    summary: options.summary,
+    round: options.round,
+    status: options.status ?? "published",
+    artifactId: artifact.id,
+  });
+  return finalizePluginPageSync(options, pageRes);
 }
 
 export function resolveCollectionPageId(options: {
@@ -685,6 +734,15 @@ function requireCollection(
   return collection;
 }
 
+function buildSyncedPageExtras(
+  synced: SyncedCollectionPageResult,
+): Record<string, unknown> {
+  return {
+    ...synced.extra,
+    ...(synced.round === undefined ? {} : { round: synced.round }),
+  };
+}
+
 export async function createCollectionPageArtifact(options: {
   readonly handlerOptions: CreateToolHandlersOptions;
   readonly leases: LeaseSessionManager;
@@ -741,6 +799,7 @@ export async function createCollectionPageArtifact(options: {
   hub.sse.broadcast("artifact:updated", { artifact: finalArtifact, liveness });
   const urls = buildTargetUrls(handlerOptions, synced.href);
   const baseResult: CreateArtifactResult = {
+    ...buildSyncedPageExtras(synced),
     id: finalArtifact.id,
     revision: finalArtifact.currentRevision,
     url: urls.url,

@@ -298,3 +298,92 @@ void test("plugin baseHref persists across list/search/switcher, getOverlayConfi
   assert.deepEqual(chkItem?.value, ["unit-ok", "smoke-ok"]);
   assert.equal(chkItem?.text, "Unit tests green, Smoke test passed");
 });
+
+void test("plugin lifecycle hooks preserve generic persistence, baseHref, extra fields, and strict search_all keys", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-hooks-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const lifecyclePlugin: PairPlugin = {
+    id: "hook-fallthrough",
+    version: "1.0.0",
+    register() {},
+    onCreateCollection(input) {
+      const id = input.id ?? "col-auto";
+      return {
+        href: `/inc/${encodeURIComponent(id)}`,
+        extra: { createdByHook: true },
+      };
+    },
+    onUpdateCollection() {
+      return { extra: { updatedByHook: true } };
+    },
+    onUpsertCollectionPage(input) {
+      return {
+        href: `/inc/${encodeURIComponent(input.collectionId)}/p/${encodeURIComponent(input.pageId)}`,
+        round: input.round,
+        extra: { pageHooked: true },
+      };
+    },
+  };
+
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    plugins: [lifecyclePlugin],
+    loadSettingsPlugins: false,
+    heartbeatMs: 0,
+  });
+  const bound = await hub.listen();
+  t.after(() => hub.close());
+
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env: { PAIR_WAKE: "off" },
+  });
+
+  // onCreateCollection fallthrough still persists baseHref and returns extra
+  const created = await handlers.create_collection({
+    id: "inc-42",
+    title: "Incident 42",
+    providerId: "hook-fallthrough",
+  });
+  assert.equal(created.href, "/inc/inc-42");
+  assert.equal(created.createdByHook, true);
+  assert.equal(hub.store.getCollection("inc-42")?.baseHref, "/inc/inc-42");
+
+  // onUpdateCollection without returned collection still applies generic store update + extra
+  const updated = await handlers.update_collection({
+    collectionId: "inc-42",
+    round: 2,
+  });
+  assert.equal(updated.round, 2);
+  assert.equal(updated.updatedByHook, true);
+  assert.equal(hub.store.getCollection("inc-42")?.round, 2);
+
+  // onUpsertCollectionPage without manual store write still links collection.pages + returns extra
+  const page = await handlers.create_artifact({
+    collectionId: "inc-42",
+    pageId: "timeline",
+    title: "Timeline",
+    kind: "html",
+    content: "<p>Event log</p>",
+    round: 2,
+  });
+  assert.equal(page.href, "/inc/inc-42/p/timeline");
+  assert.equal(page.pageHooked, true);
+  const stored = hub.store.getCollection("inc-42");
+  assert.equal(stored?.pages.length, 1);
+  assert.equal(stored?.pages[0]?.id, "timeline");
+  assert.equal(stored?.pages[0]?.href, "/inc/inc-42/p/timeline");
+
+  // search_all rejects unknown keys like `query` instead of silently returning all docs
+  const badSearchInput: Record<string, unknown> = { query: "Incident" };
+  await assert.rejects(
+    () => handlers.search_all(badSearchInput),
+    /Unrecognized key/i,
+  );
+});

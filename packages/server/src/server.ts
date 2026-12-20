@@ -17,6 +17,7 @@ import type { ServerConfig } from "./config.ts";
 import {
   DEFAULT_OVERLAY_SCRIPT_URL,
   HttpError,
+  buildOverlayInjectionHtml,
   sendError,
   sendJson,
   validateCsrf,
@@ -183,7 +184,12 @@ function formatErrorResponse(res: ServerResponse, error: unknown): void {
   }
   if (error instanceof ZodError) {
     const first = error.issues[0];
-    sendError(res, 400, first ? first.message : "Validation failed.");
+    const fieldPath = first?.path.length ? `${first.path.join(".")}: ` : "";
+    sendError(
+      res,
+      400,
+      first ? `${fieldPath}${first.message}` : "Validation failed.",
+    );
     return;
   }
   const message =
@@ -343,6 +349,10 @@ export function createPairServer(
     configDir,
     env,
     getConfig: () => currentConfig,
+    buildOverlayHtml: (config, opts) =>
+      buildOverlayInjectionHtml(config, {
+        scriptUrl: opts?.scriptUrl ?? overlayScriptUrl,
+      }),
   });
 
   indexDb.rebuild();
