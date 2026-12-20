@@ -927,3 +927,68 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
   assert.match(proxiedHtml, /\/api\/targets\//);
   assert.match(proxiedHtml, /window\.EventSource/);
 });
+
+void test("deleting an unread thread marks Bell read with notification:read SSE and unreadCount ignores LIMIT", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createArtifact({
+    id: "ghost-bell-art",
+    title: "Ghost Bell",
+    kind: "html",
+    content: "<p>Hello</p>",
+  });
+  const createRes = await fetch(
+    `${env.url}/api/targets/ghost-bell-art/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        revision: 1,
+        anchor: { type: "page" },
+        author: "agent",
+        text: "Unread question",
+      }),
+    },
+  );
+  assert.equal(createRes.status, 201);
+  const thread = z
+    .object({ thread: ThreadSchema })
+    .parse(await createRes.json()).thread;
+
+  const before = env.server.indexDb.listNotifications({ unreadOnly: true });
+  assert.equal(before.unreadCount, 1);
+  const notifId = before.items[0]?.id;
+  assert.ok(notifId);
+
+  const readBroadcasts: unknown[] = [];
+  const unsubscribe = env.server.sse.subscribe((event, data) => {
+    if (event === "notification:read") readBroadcasts.push(data);
+  });
+  t.after(unsubscribe);
+
+  const delRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ghost-bell-art/threads/${encodeURIComponent(thread.id)}`,
+    { method: "DELETE", headers: { Origin: env.url } },
+  );
+  assert.equal(delRes.status, 200);
+  assert.deepEqual(readBroadcasts, [{ id: notifId }]);
+  assert.equal(env.server.indexDb.listNotifications().unreadCount, 0);
+
+  for (let i = 1; i <= 5; i += 1) {
+    env.server.indexDb.upsertNotification({
+      id: `limit-notif-${i}`,
+      providerId: "artifact",
+      namespace: "artifact",
+      targetId: "ghost-bell-art",
+      title: `Notice ${i}`,
+      summary: `Body ${i}`,
+      category: "reply",
+      href: `/a/ghost-bell-art#n${i}`,
+      fallbackHref: "/a/ghost-bell-art",
+      unread: true,
+      createdAt: new Date(Date.now() + i * 1000).toISOString(),
+    });
+  }
+  const sliced = env.server.indexDb.listNotifications({ limit: 2 });
+  assert.equal(sliced.items.length, 2);
+  assert.equal(sliced.unreadCount, 5);
+});

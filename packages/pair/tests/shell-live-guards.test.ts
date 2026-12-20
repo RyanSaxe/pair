@@ -4,12 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
+import vm from "node:vm";
 import { createToolHandlers } from "@ryansaxe/pair-mcp";
 import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import { createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { PairSessionStore, createPairPlugin } from "../src/index.ts";
+import { SHELL_CLIENT_DISMISS_SCRIPT } from "../src/shell-client-chrome.ts";
 
 interface TestHarness {
   readonly sessions: PairSessionStore;
@@ -647,4 +649,165 @@ void test("unpublished blank pages skip blank v1 artifacts, past page rev sets r
     ).json(),
   );
   assert.equal(buildFrag.sendIntents[0]?.id, "keep-building");
+});
+
+void test("new agent proposals broadcast notification:created over SSE without duplicating on update or reviewer work items", async (t) => {
+  const h = await startHarness(t);
+  await h.tools.create_collection({
+    id: "prop-sse",
+    title: "Proposal SSE",
+    providerId: "pair",
+    lease: makeLease(),
+    pages: [{ id: "overview", title: "Overview", content: "<h1>Hi</h1>" }],
+  });
+
+  const createdNotifs: unknown[] = [];
+  const unsubscribe = h.server.sse.subscribe((event, data) => {
+    if (event === "notification:created") createdNotifs.push(data);
+  });
+  t.after(unsubscribe);
+
+  await h.tools.update_collection({
+    collectionId: "prop-sse",
+    metadata: {
+      proposals: [
+        {
+          id: "prop-cache",
+          title: "Add query cache",
+          delivers: "Cuts p95 latency in half.",
+          steps: ["Cache reads"],
+        },
+      ],
+    },
+  });
+  assert.equal(createdNotifs.length, 1);
+  const notif = z
+    .object({
+      category: z.string(),
+      targetId: z.string(),
+      href: z.string(),
+      unread: z.boolean(),
+      title: z.string(),
+    })
+    .parse(createdNotifs[0]);
+  assert.equal(notif.category, "proposal");
+  assert.equal(notif.targetId, "prop-sse");
+  assert.equal(notif.href, "/s/prop-sse/work");
+  assert.equal(notif.unread, true);
+  assert.match(notif.title, /Add query cache/);
+
+  // Updating the same existing proposal must NOT emit a duplicate notification:created
+  await h.tools.update_collection({
+    collectionId: "prop-sse",
+    metadata: {
+      proposals: [
+        {
+          id: "prop-cache",
+          title: "Add query cache v2",
+          delivers: "Cuts p95 latency further.",
+          steps: ["Cache reads", "Add metrics"],
+        },
+      ],
+    },
+  });
+  assert.equal(createdNotifs.length, 1);
+
+  // Reviewer-created work item must NOT re-broadcast an earlier agent proposal notification
+  const workRes = await fetch(
+    `${h.url}/api/pair/sessions/prop-sse/work-items`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: h.url },
+      body: JSON.stringify({
+        title: "Follow-up task",
+        description: "Track docs update",
+        mode: "save",
+      }),
+    },
+  );
+  assert.equal(workRes.status, 201);
+  assert.equal(createdNotifs.length, 1);
+});
+
+void test("Escape closes an open mobile sidebar drawer in SHELL_CLIENT_DISMISS_SCRIPT", () => {
+  let keydownHandler: ((evt: Record<string, unknown>) => void) | null = null;
+  let mobile = true;
+  let railCollapsed = false;
+  let openDialog = false;
+  let openPop: string | null = null;
+  const collapseCalls: Array<[boolean, boolean]> = [];
+
+  const sandbox = {
+    openPop,
+    newWorkPanelOpen: false,
+    swallowNextOutsideClick: false,
+    clearOutsideClickSwallow: () => {},
+    armOutsideClickSwallow: () => {},
+    hasOpenProposalMenu: () => false,
+    isInsideOpenPopOrTrigger: () => false,
+    closeAllPops: () => {
+      openPop = null;
+      sandbox.openPop = null;
+    },
+    closeProposalMenus: () => {},
+    setNewWorkPanelOpen: () => {},
+    handleProposalKeydown: () => {},
+    isMobileViewport: () => mobile,
+    isRailCollapsed: () => railCollapsed,
+    hasOpenDialog: () => openDialog,
+    setRailCollapsed: (collapsed: boolean, persist: boolean) => {
+      railCollapsed = collapsed;
+      collapseCalls.push([collapsed, persist]);
+    },
+    Node: Object,
+    HTMLButtonElement: Object,
+    document: {
+      getElementById: () => null,
+      querySelector: () => null,
+    },
+    window: {
+      addEventListener: (
+        type: string,
+        fn: (evt: Record<string, unknown>) => void,
+      ) => {
+        if (type === "keydown") keydownHandler = fn;
+      },
+    },
+  };
+
+  vm.runInNewContext(SHELL_CLIENT_DISMISS_SCRIPT, sandbox);
+  assert.ok(keydownHandler);
+
+  const fireEscape = (): { prevented: boolean; stopped: boolean } => {
+    let prevented = false;
+    let stopped = false;
+    keydownHandler?.({
+      key: "Escape",
+      preventDefault: () => {
+        prevented = true;
+      },
+      stopPropagation: () => {
+        stopped = true;
+      },
+      stopImmediatePropagation: () => {},
+    });
+    return { prevented, stopped };
+  };
+
+  // Desktop viewport does not collapse the rail on Escape
+  mobile = false;
+  assert.deepEqual(fireEscape(), { prevented: false, stopped: false });
+  assert.equal(collapseCalls.length, 0);
+
+  // Open dialog takes precedence over mobile drawer
+  mobile = true;
+  openDialog = true;
+  assert.deepEqual(fireEscape(), { prevented: false, stopped: false });
+  assert.equal(collapseCalls.length, 0);
+
+  // Mobile open drawer closes on Escape
+  openDialog = false;
+  assert.deepEqual(fireEscape(), { prevented: true, stopped: true });
+  assert.deepEqual(collapseCalls, [[true, false]]);
+  assert.equal(railCollapsed, true);
 });

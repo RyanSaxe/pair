@@ -166,7 +166,7 @@ function isPinnedOrActiveRun(
   run: LiveRun,
   keepRunId?: string,
 ): boolean {
-  return id === "main" || id === keepRunId || run.state === "running";
+  return id === keepRunId || run.state === "running";
 }
 
 function isStaleCompletedRun(run: LiveRun, nowMs: number): boolean {
@@ -421,6 +421,18 @@ function resolveEffectiveRunId(
   return input.runId ?? "main";
 }
 
+function clearCompletedThreadRun(
+  deps: { readonly store: PairStore; readonly sse: SseBroker },
+  targetId: string,
+  threadId: string,
+): void {
+  const runId = formatThreadRunId(threadId);
+  const sidecar = readOverlaySidecar(deps.store, targetId);
+  const existing = sidecar.runs?.[runId];
+  if (!existing || existing.state !== "done") return;
+  updateTargetStatus(deps, targetId, { text: null, runId, threadId });
+}
+
 export function recordWakeMilestoneIfLive(
   deps: { readonly store: PairStore; readonly sse: SseBroker },
   targetId: string,
@@ -430,9 +442,14 @@ export function recordWakeMilestoneIfLive(
     readonly pruneCompleted?: boolean;
   },
 ): void {
-  if (options?.woke === false) return;
-  if (deps.store.getTargetLiveness(targetId) !== "live") return;
   const threadId = options?.threadId;
+  if (
+    options?.woke === false ||
+    deps.store.getTargetLiveness(targetId) !== "live"
+  ) {
+    if (threadId) clearCompletedThreadRun(deps, targetId, threadId);
+    return;
+  }
   updateTargetStatus(deps, targetId, {
     text: "Sent to agent",
     state: "running",

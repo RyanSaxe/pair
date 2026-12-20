@@ -156,7 +156,9 @@ export const ReplyThreadToolShape = {
   text: z.string().optional(),
   html: z.string().optional(),
   tsx: z.string().optional(),
-  state: ThreadStateSchema.optional(),
+  state: ThreadStateSchema.optional().describe(
+    'Optional next thread state. Omit for normal replies: substantive agent replies automatically mark the thread "unread" for the reviewer (and "waiting" is ignored on substantive agent replies). Pass "resolved" only to close a settled thread.',
+  ),
 };
 export const ReplyThreadToolInputSchema = z.object(ReplyThreadToolShape);
 export type ReplyThreadToolInput = z.input<typeof ReplyThreadToolInputSchema>;

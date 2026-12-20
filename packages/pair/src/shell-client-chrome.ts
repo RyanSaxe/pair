@@ -272,6 +272,12 @@ export const SHELL_CLIENT_DISMISS_SCRIPT = `
           setNewWorkPanelOpen(false, false);
           const toggle = document.querySelector("[data-work-new-toggle]");
           if (toggle instanceof HTMLButtonElement) toggle.focus();
+          return;
+        }
+        if (isMobileViewport() && !isRailCollapsed() && !hasOpenDialog()) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          setRailCollapsed(true, false);
         }
         return;
       }

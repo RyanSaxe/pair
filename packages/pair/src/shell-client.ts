@@ -738,7 +738,7 @@ export function buildShellClientScript(
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = isReadOnly;
-      cfg.suppressStatusPill = isWorkRoute;
+      cfg.suppressStatusPill = false;
       cfg.outline = data.outline || undefined;
       if (Array.isArray(data.sendIntents)) {
         cfg.sendIntents = data.sendIntents;
@@ -749,7 +749,7 @@ export function buildShellClientScript(
       round: data.round,
       isSnapshot,
       readOnlyNotes: isReadOnly,
-      suppressStatusPill: isWorkRoute,
+      suppressStatusPill: false,
       outline: data.outline || null,
     };
     if (Array.isArray(data.sendIntents)) {

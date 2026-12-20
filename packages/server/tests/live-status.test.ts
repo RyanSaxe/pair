@@ -10,6 +10,7 @@ import {
   LiveRunSchema,
   StatusLineSchema,
   createPairServer,
+  pruneCompletedRuns,
   updateTargetStatus,
 } from "../src/index.ts";
 import type { PairServerHandle } from "../src/index.ts";
@@ -250,7 +251,7 @@ async function assertAgentThreadReplyTracksOwnRun(
   assert.equal(ackRes.status, 200);
   const ackState = await fetchFeedbackStatus(url, targetId);
   assert.ok(ackState.status && ackState.runs);
-  assert.equal(ackState.runs[threadRunId]?.state, "done");
+  assert.equal(ackState.runs[threadRunId]?.state, "running");
   assert.equal(ackState.runs[threadRunId]?.steps.at(-1)?.text, "Acknowledged");
   assert.equal(ackState.runs.main?.state, "running");
   assert.equal(ackState.status.state, "running");
@@ -629,4 +630,101 @@ void test("completing a thread run while a parallel job is running never stamps 
   assert.equal(live.status?.text, "Checking overlay rules");
   assert.equal(live.status?.targetId, "parallel-ci-art");
   assert.notEqual(live.status?.targetId, thread.id);
+});
+
+void test("pruneCompletedRuns drops stale terminal main runs while keeping active or freshly kept runs", () => {
+  const nowMs = Date.parse("2026-12-20T12:00:00.000Z");
+  const twoHoursAgo = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+  const oneMinAgo = new Date(nowMs - 60_000).toISOString();
+
+  const staleErrorMain = {
+    runId: "main",
+    label: "Agent",
+    state: "error" as const,
+    startedAt: twoHoursAgo,
+    updatedAt: twoHoursAgo,
+    steps: [
+      { text: "Agent stopped", at: twoHoursAgo, status: "error" as const },
+    ],
+  };
+  const recentWorker = {
+    runId: "worker-1",
+    label: "Worker",
+    state: "done" as const,
+    startedAt: oneMinAgo,
+    updatedAt: oneMinAgo,
+    steps: [{ text: "Done", at: oneMinAgo, status: "done" as const }],
+  };
+
+  const pruned = pruneCompletedRuns(
+    { main: staleErrorMain, "worker-1": recentWorker },
+    { keepRunId: "worker-1", nowMs },
+  );
+  assert.equal(pruned.main, undefined);
+  assert.ok(pruned["worker-1"]);
+
+  const keptActive = pruneCompletedRuns(
+    {
+      main: { ...staleErrorMain, state: "running" as const },
+      "worker-1": recentWorker,
+    },
+    { keepRunId: "worker-1", nowMs },
+  );
+  assert.ok(keptActive.main);
+
+  const keptSelf = pruneCompletedRuns(
+    { main: staleErrorMain },
+    { keepRunId: "main", nowMs },
+  );
+  assert.ok(keptSelf.main);
+});
+
+void test("reviewer follow-up after agent disconnects clears stale done thread run", async (t) => {
+  const env = await startTestServer(t, { PAIR_WAKE: "off" });
+  const futureExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
+  env.server.store.createArtifact({
+    id: "stale-thread-art",
+    title: "Stale Thread Artifact",
+    kind: "html",
+    content: "<p>Hello</p>",
+    lease: {
+      holderId: "holder-1",
+      cli: "codex",
+      startedAt: new Date().toISOString(),
+      expiresAt: futureExpiry,
+    },
+  });
+
+  const threadId = await createOverlayThread(
+    env.url,
+    "stale-thread-art",
+    "Initial question",
+  );
+  const runId = `thread:${threadId}`;
+  const replyRes = await fetch(
+    `${env.url}/api/targets/stale-thread-art/threads/${threadId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ author: "agent", text: "Answered." }),
+    },
+  );
+  assert.equal(replyRes.status, 200);
+  const afterReply = await fetchFeedbackStatus(env.url, "stale-thread-art");
+  assert.equal(afterReply.runs?.[runId]?.state, "done");
+
+  // Agent disconnects; reviewer posts follow-up -> stale done thread run must be removed
+  env.server.store.updateArtifact("stale-thread-art", { lease: null });
+  const followUpRes = await fetch(
+    `${env.url}/__pair/api/stale-thread-art/threads/${threadId}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ markdown: "One more question" }),
+    },
+  );
+  assert.equal(followUpRes.status, 200);
+  const afterFollowUp = await fetchFeedbackStatus(env.url, "stale-thread-art");
+  assert.equal(afterFollowUp.runs?.[runId], undefined);
+  assert.equal(afterFollowUp.status, undefined);
 });

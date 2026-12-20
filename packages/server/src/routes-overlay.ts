@@ -503,11 +503,12 @@ function handleDeleteOverlayThread(
   targetId: string,
   threadId: string,
 ): void {
-  const removed = ctx.store.deleteThread(targetId, threadId);
-  if (!removed) {
+  if (!ctx.store.getThread(targetId, threadId)) {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
+  markThreadNotificationsRead(ctx, targetId, threadId);
+  ctx.store.deleteThread(targetId, threadId);
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const { [threadId]: _dropped, ...restExtras } = sidecar.threadExtras;
   writeOverlaySidecar(ctx.store, targetId, {

@@ -54,6 +54,7 @@ const NotificationRowSchema = z.object({
 });
 
 const TagsArraySchema = z.array(z.string());
+const CountRowSchema = z.object({ cnt: z.number() });
 
 export interface NotificationListOptions {
   readonly currentTargetId?: string;
@@ -505,16 +506,19 @@ export class PairIndexDb {
     const items = rows.map((row) => rowToNotification(row));
     const here: NotificationItem[] = [];
     const elsewhere: NotificationItem[] = [];
-    let unreadCount = 0;
     for (const item of items) {
-      if (item.unread) unreadCount += 1;
       if (isNotificationHere(item, options)) {
         here.push(item);
       } else {
         elsewhere.push(item);
       }
     }
-    return { items, here, elsewhere, unreadCount };
+    const countRow = CountRowSchema.parse(
+      this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM notifications WHERE unread = 1")
+        .get(),
+    );
+    return { items, here, elsewhere, unreadCount: countRow.cnt };
   }
 
   private tryRemoveDbFiles(): boolean {

@@ -132,12 +132,16 @@ function generateId(prefix: string): string {
 function deriveNextThreadState(
   input: z.output<typeof AddThreadMessageInputSchema>,
 ): ThreadState {
-  if (input.state) return input.state;
   if (input.author === "reviewer") {
+    if (input.state) return input.state;
     return input.agreed ? "resolved" : "waiting";
   }
   const hasBody = Boolean(input.text || input.html || input.tsx);
-  if (input.ack && !hasBody) {
+  if (hasBody) {
+    return input.state === "resolved" ? "resolved" : "unread";
+  }
+  if (input.state) return input.state;
+  if (input.ack) {
     return "replying";
   }
   return "unread";

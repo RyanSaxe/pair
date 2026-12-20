@@ -192,11 +192,31 @@ export function handleRouteError(res: ServerResponse, error: unknown): void {
   sendJson(res, 500, { error: message });
 }
 
-export function emitMutation(
+function broadcastLatestProposalNotification(
   state: PluginState,
-  kind: PairMutationKind,
   session: PairSession,
 ): void {
+  if (!state.sse) return;
+  const latest = state.sessions
+    .buildSessionNotifications(session)
+    .find((item) => item.category === "proposal" && item.unread);
+  if (latest) {
+    state.sse.broadcast("notification:created", latest);
+  }
+}
+
+function emitSessionMutation(options: {
+  readonly state: PluginState;
+  readonly kind: PairMutationKind;
+  readonly session: PairSession;
+  readonly broadcastProposalNotification?: boolean;
+}): void {
+  const {
+    state,
+    kind,
+    session,
+    broadcastProposalNotification = true,
+  } = options;
   if (state.sse) {
     state.sse.broadcast("collection:updated", {
       collectionId: session.id,
@@ -205,8 +225,19 @@ export function emitMutation(
       phase: session.phase,
       kind,
     });
+    if (kind === "proposal:created" && broadcastProposalNotification) {
+      broadcastLatestProposalNotification(state, session);
+    }
   }
   state.onMutate?.({ kind, session });
+}
+
+export function emitMutation(
+  state: PluginState,
+  kind: PairMutationKind,
+  session: PairSession,
+): void {
+  emitSessionMutation({ state, kind, session });
 }
 
 export function readSessionLiveContext(
@@ -715,7 +746,12 @@ async function dispatchApiCreateWorkItemRoute(
   const raw = await readJsonBody(ctx.req);
   const parsed = CreateWorkItemInputSchema.parse(raw);
   const result = state.sessions.createWorkItem(sessionId, parsed);
-  emitMutation(state, "proposal:created", result.session);
+  emitSessionMutation({
+    state,
+    kind: "proposal:created",
+    session: result.session,
+    broadcastProposalNotification: false,
+  });
   if (parsed.mode === "start") {
     await notifyAgentOfProposalDecision({
       state,

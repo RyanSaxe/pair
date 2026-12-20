@@ -262,9 +262,15 @@ function upsertProposalsOnSession(
   if (!proposals || proposals.length === 0) return session;
   let latest = session;
   for (const proposal of proposals) {
+    const existed = Boolean(
+      proposal.id && latest.proposals.some((p) => p.id === proposal.id),
+    );
     const res = deps.sessions.upsertProposal(session.id, proposal);
     latest = res.session;
-    deps.onMutate("proposal:updated", res.session);
+    deps.onMutate(
+      existed ? "proposal:updated" : "proposal:created",
+      res.session,
+    );
   }
   return latest;
 }

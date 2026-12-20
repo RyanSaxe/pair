@@ -861,7 +861,7 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
   assert.equal(afterVerify.status.state, "done");
   assert.equal(afterVerify.status.text, "Replied to feedback");
 
-  // reply_thread ack marks done quietly; follow-up text reply marks done as Replied
+  // Pure ack: true keeps thread running; substantive text reply marks done and forces unread over waiting
   const thread = env.hub.store.createThread("milestone-art", {
     revision: 2,
     anchor: { type: "page" },
@@ -874,17 +874,26 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     ack: true,
   });
   const afterAck = buildFeedbackState(env.hub.store, "milestone-art");
-  assert.equal(afterAck.status?.state, "done");
+  assert.equal(afterAck.status?.state, "running");
   assert.equal(afterAck.status?.text, "Acknowledged");
-  await handlers.reply_thread({
+  const repliedWithWaiting = await handlers.reply_thread({
     targetId: "milestone-art",
     threadId: thread.id,
     text: "Matches 8px grid",
+    state: "waiting",
   });
+  assert.equal(repliedWithWaiting.thread.state, "unread");
   const afterThreadReply = buildFeedbackState(env.hub.store, "milestone-art");
   assert.ok(afterThreadReply.status);
   assert.equal(afterThreadReply.status.state, "done");
   assert.equal(afterThreadReply.status.text, "Replied to thread");
+  const closedReply = await handlers.reply_thread({
+    targetId: "milestone-art",
+    threadId: thread.id,
+    text: "Closing out.",
+    state: "resolved",
+  });
+  assert.equal(closedReply.thread.state, "resolved");
 });
 
 void test("Send snapshots quiet reactions on included messages for read_feedback", async (t) => {

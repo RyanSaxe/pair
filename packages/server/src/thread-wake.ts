@@ -13,6 +13,7 @@ import {
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
 import type { PairIndexDb } from "./index-db.ts";
 import { readOverlaySidecar, writeOverlaySidecar } from "./overlay-store.ts";
+import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
 import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
 
@@ -25,6 +26,7 @@ export interface TargetWakeContext {
 export interface ThreadWakeContext extends TargetWakeContext {
   readonly indexDb: PairIndexDb;
   readonly markedReadIds: Set<string>;
+  readonly sse?: SseBroker;
 }
 
 function notificationMatchesThread(href: string, threadId: string): boolean {
@@ -56,6 +58,7 @@ export function markThreadNotificationsRead(
     ctx.markedReadIds.add(item.id);
     ctx.store.markNotificationRead(item.id);
     ctx.indexDb.markRead(item.id);
+    ctx.sse?.broadcast("notification:read", { id: item.id });
   }
 }
 
