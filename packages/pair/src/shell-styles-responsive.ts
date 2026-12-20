@@ -106,8 +106,8 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   outline-offset: 2px;
 }
 
-/* Phones and narrow windows (<= 820px, zero overflow at 375px) */
-@media (max-width: 820px) {
+/* Phones, narrow windows (<= 820px), and short coarse-pointer landscapes */
+@media (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
   .pair-rail-close {
     display: inline-grid;
     place-items: center;
@@ -146,6 +146,8 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   .pair-rail {
     position: fixed;
     inset: 0 auto 0 0;
+    align-self: stretch;
+    height: auto;
     width: 276px;
     max-width: 84vw;
     z-index: 50;
@@ -163,19 +165,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
       box-shadow 220ms ease,
       visibility 0s 280ms;
   }
-  :root:not([data-sidebar="open"]) .pair-rail {
-    margin-left: 0;
-    transform: translateX(-100%);
-    visibility: hidden;
-    pointer-events: none;
-    box-shadow: none;
-    transition:
-      transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 200ms ease,
-      visibility 0s 280ms;
-  }
   :root[data-sidebar="open"] .pair-rail {
-    margin-left: 0;
     transform: translateX(0);
     visibility: visible;
     pointer-events: auto;
@@ -231,21 +221,19 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
   .pair-doc {
-    padding: 14px 20px 36px;
+    --doc-pad-x: 20px;
+    padding-left: max(
+      var(--doc-pad-x, 20px),
+      calc(var(--pair-dock-left, 0px) + 12px - max(0px, (100vw - var(--page-width, 1160px)) / 2))
+    );
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 32px;
   }
 }
 
-/* Tablet (641px..960px): keep right content clear of the floating vertical dock */
-@media (min-width: 641px) and (max-width: 960px) {
-  .pair-doc {
-    padding-right: 68px;
-  }
-}
-
-@media (max-width: 720px) {
+/* Coarse-pointer touch targets across phones, foldables, and tablets */
+@media (pointer: coarse) {
   .pair-round-btn,
   .pair-nav-item,
   .pair-pop-row {
@@ -274,28 +262,25 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     top: 28px;
     bottom: -15px;
   }
+  .pair-past-round-btn {
+    min-height: 40px;
+    padding: 6px 13px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 720px) {
   .pair-doc {
-    padding: 14px 18px calc(96px + env(safe-area-inset-bottom, 0px));
+    --doc-pad-x: 18px;
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 24px;
   }
-  .pair-past-round-btn {
-    min-height: 36px;
-    padding: 6px 13px;
-    font-size: 13px;
-  }
-  :where(.pair-main table:not(.pk-table):not(.pk-dt-table)) {
+  :where(.pair-main table:not(.pk-table)) {
     display: block;
     overflow-x: auto;
     max-width: 100%;
     -webkit-overflow-scrolling: touch;
-  }
-}
-
-@media (max-height: 500px) {
-  .pair-doc {
-    padding-bottom: calc(88px + env(safe-area-inset-bottom, 0px));
   }
 }
 

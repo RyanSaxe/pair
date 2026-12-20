@@ -354,6 +354,7 @@ const BROWSER_PAGE_MODULE_RE = /^\/s\/([^/]+)\/p\/([^/]+)\/module\.js$/;
 const BROWSER_ROUND_MODULE_RE =
   /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)\/module\.js$/;
 const BROWSER_PAGE_RE = /^\/s\/([^/]+)\/p\/([^/]+)$/;
+const BROWSER_ROUND_AGREED_RE = /^\/s\/([^/]+)\/r\/(\d+)\/agreed$/;
 const BROWSER_ROUND_PAGE_RE = /^\/s\/([^/]+)\/r\/(\d+)\/p\/([^/]+)$/;
 
 function findSessionForBrowserRoute(
@@ -479,6 +480,29 @@ function handleBrowserPageMatch(
   });
 }
 
+async function handleBrowserRoundAgreedMatch(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const session = findSessionForBrowserRoute(state, match[1] ?? "");
+  if (!session) return false;
+  const roundNum = Number(match[2]);
+  const round = session.rounds.find((r) => r.number === roundNum);
+  if (!round) {
+    sendJson(ctx.res, 404, { error: `Round ${roundNum} not found.` });
+    return true;
+  }
+  await renderShellResponse({
+    state,
+    res: ctx.res,
+    session,
+    round,
+    view: { kind: "agreed" },
+  });
+  return true;
+}
+
 function handleBrowserRoundMatch(
   state: PluginState,
   ctx: PluginRouteContext,
@@ -511,6 +535,11 @@ async function dispatchBrowserViewMatch(
 
   const pageMatch = BROWSER_PAGE_RE.exec(ctx.pathname);
   if (pageMatch) return handleBrowserPageMatch(state, ctx, pageMatch);
+
+  const roundAgreedMatch = BROWSER_ROUND_AGREED_RE.exec(ctx.pathname);
+  if (roundAgreedMatch) {
+    return handleBrowserRoundAgreedMatch(state, ctx, roundAgreedMatch);
+  }
 
   const roundMatch = BROWSER_ROUND_PAGE_RE.exec(ctx.pathname);
   if (roundMatch) return handleBrowserRoundMatch(state, ctx, roundMatch);

@@ -1,0 +1,343 @@
+export const SHELL_CLIENT_CHROME_SCRIPT = `
+  function ensureMobileRailCloseButton() {
+    const railTop = document.querySelector(".pair-rail-top");
+    if (!railTop || document.getElementById("pairRailClose")) return;
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.id = "pairRailClose";
+    closeBtn.className = "pair-rail-close";
+    closeBtn.setAttribute("aria-label", "Close sidebar");
+    closeBtn.innerHTML =
+      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+    const sessionPop = document.getElementById("pairSessionPop");
+    if (sessionPop && sessionPop.parentElement === railTop) {
+      railTop.insertBefore(closeBtn, sessionPop);
+    } else {
+      railTop.appendChild(closeBtn);
+    }
+  }
+
+  function resolveLatestRoundHref() {
+    const sid = encodeURIComponent(BOOT.sessionId);
+    const agreedHref = "/s/" + sid + "/agreed";
+    const parsed = parseSameSessionRoute(window.location.pathname);
+    if (parsed && parsed.view === "page" && parsed.page && navEl) {
+      const samePageLatest =
+        "/s/" + sid + "/p/" + encodeURIComponent(parsed.page);
+      for (const link of navEl.querySelectorAll(".pair-nav-ver-link")) {
+        if (link.getAttribute("href") === samePageLatest) {
+          return samePageLatest;
+        }
+      }
+    }
+    return agreedHref;
+  }
+
+  function syncPastRoundBanner(isSnapshot, roundNum, latestRoundNum) {
+    const docEl = document.querySelector(".pair-doc");
+    if (!docEl) return;
+    let banner = document.getElementById("pairPastRoundBanner");
+    if (!isSnapshot || roundNum === latestRoundNum) {
+      if (banner) banner.remove();
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement("div");
+      banner.id = "pairPastRoundBanner";
+      banner.className = "pair-past-round-banner";
+      banner.setAttribute("data-pair-ignore", "1");
+      banner.setAttribute("role", "status");
+      const textEl = document.createElement("span");
+      textEl.className = "pair-past-round-text";
+      const btnEl = document.createElement("button");
+      btnEl.type = "button";
+      btnEl.className = "pair-past-round-btn";
+      btnEl.setAttribute("data-pair-back-latest", "1");
+      banner.append(textEl, btnEl);
+    }
+    const textEl = banner.querySelector(".pair-past-round-text");
+    const btnEl = banner.querySelector(".pair-past-round-btn");
+    if (textEl) {
+      textEl.textContent = "Viewing Round " + roundNum + " · Read only";
+    }
+    if (btnEl) {
+      btnEl.textContent = "Back to Round " + latestRoundNum;
+    }
+    if (docEl.firstElementChild !== banner) {
+      docEl.prepend(banner);
+    }
+  }
+`.trim();
+
+export const SHELL_CLIENT_KEYS_SCRIPT = `
+  function isEditableElement(el) {
+    if (!(el instanceof Element)) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el instanceof HTMLElement && el.isContentEditable) return true;
+    return Boolean(
+      el.closest(
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
+      ),
+    );
+  }
+
+  function isInteractivePopupTarget(el) {
+    if (!(el instanceof Element)) return false;
+    return Boolean(
+      el.closest(
+        '[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="combobox"][aria-expanded="true"], [data-radix-popper-content-wrapper]',
+      ),
+    );
+  }
+
+  function isVisibleLayerElement(el) {
+    if (!(el instanceof Element)) return false;
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (el.getAttribute("data-state") === "closed") return false;
+    return true;
+  }
+
+  function hasOpenDialog() {
+    const baseDialogSelector =
+      'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
+    const dialogSelector =
+      'dialog[open], dialog:popover-open, [popover]:popover-open, [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
+    const popupSelector =
+      '[data-radix-popper-content-wrapper], [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), [role="combobox"][aria-expanded="true"]';
+    try {
+      for (const el of document.querySelectorAll(dialogSelector + ", " + popupSelector)) {
+        if (isVisibleLayerElement(el)) return true;
+      }
+    } catch {
+      for (const el of document.querySelectorAll(baseDialogSelector + ", " + popupSelector)) {
+        if (isVisibleLayerElement(el)) return true;
+      }
+    }
+    const overlayHost = document.getElementById("__pair_overlay_host__");
+    if (overlayHost && overlayHost.shadowRoot) {
+      try {
+        if (overlayHost.shadowRoot.querySelector(dialogSelector)) return true;
+      } catch {
+        if (overlayHost.shadowRoot.querySelector(baseDialogSelector)) return true;
+      }
+    }
+    return false;
+  }
+
+  function shouldIgnorePageNavKey(evt) {
+    if (evt.defaultPrevented || evt.isComposing) return true;
+    if (evt.metaKey || evt.ctrlKey || evt.altKey) return true;
+    if (openPop !== null || hasOpenProposalMenu()) return true;
+    const path = typeof evt.composedPath === "function" ? evt.composedPath() : [];
+    for (const node of path) {
+      if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
+        return true;
+      }
+      if (node instanceof Element && node.shadowRoot) return true;
+      if (isEditableElement(node) || isInteractivePopupTarget(node)) return true;
+    }
+    const active = document.activeElement;
+    if (active instanceof Element) {
+      if (active.shadowRoot) return true;
+      if (isEditableElement(active) || isInteractivePopupTarget(active)) {
+        return true;
+      }
+    }
+    return hasOpenDialog();
+  }
+
+  function navigatePageStrip(direction, evt) {
+    const link = document.querySelector(
+      '.pair-doc a.pg-foot-link[data-pg-nav="' + direction + '"]',
+    );
+    if (!(link instanceof HTMLAnchorElement)) return;
+    const dest = new URL(link.href, window.location.origin);
+    if (dest.origin !== window.location.origin) return;
+    const parsed = parseSameSessionRoute(dest.pathname);
+    if (!parsed) return;
+    evt.preventDefault();
+    closeAllPops();
+    void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
+  }
+
+  function hasNewShellVersion(nextVersion) {
+    return Boolean(
+      nextVersion && BOOT.shellVersion && nextVersion !== BOOT.shellVersion,
+    );
+  }
+
+  document.addEventListener("keydown", (evt) => {
+    if (evt.key === "Escape") {
+      closeAllPops();
+      return;
+    }
+    if (evt.key !== "[" && evt.key !== "]") return;
+    if (shouldIgnorePageNavKey(evt)) return;
+    navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
+  });
+`.trim();
+
+export const SHELL_CLIENT_DISMISS_SCRIPT = `
+  function isEventInsideOverlayHost(evt) {
+    const host = document.getElementById("__pair_overlay_host__");
+    if (!host) return false;
+    if (typeof evt.composedPath === "function") {
+      if (evt.composedPath().includes(host)) return true;
+    }
+    return evt.target instanceof Node && host.contains(evt.target);
+  }
+
+  window.addEventListener(
+    "pointerdown",
+    (evt) => {
+      clearOutsideClickSwallow();
+      if (openPop === null && !hasOpenProposalMenu()) return;
+      if (isEventInsideOverlayHost(evt)) {
+        closeAllPops();
+        return;
+      }
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      if (evt.pointerType !== "touch") evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+      armOutsideClickSwallow();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "click",
+    (evt) => {
+      if (isEventInsideOverlayHost(evt)) {
+        clearOutsideClickSwallow();
+        return;
+      }
+      if (swallowNextOutsideClick) {
+        clearOutsideClickSwallow();
+        evt.preventDefault();
+        evt.stopPropagation();
+        evt.stopImmediatePropagation();
+        return;
+      }
+      if (openPop === null && !hasOpenProposalMenu()) return;
+      if (isInsideOpenPopOrTrigger(evt.target)) return;
+      evt.preventDefault();
+      evt.stopPropagation();
+      evt.stopImmediatePropagation();
+      closeAllPops();
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keydown",
+    (evt) => {
+      if (evt.key === "Escape") {
+        if (openPop !== null) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeAllPops();
+          return;
+        }
+        if (hasOpenProposalMenu()) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          closeProposalMenus(true);
+          return;
+        }
+        if (newWorkPanelOpen && !isEventInsideOverlayHost(evt)) {
+          evt.preventDefault();
+          evt.stopPropagation();
+          evt.stopImmediatePropagation();
+          setNewWorkPanelOpen(false, false);
+          const toggle = document.querySelector("[data-work-new-toggle]");
+          if (toggle instanceof HTMLButtonElement) toggle.focus();
+        }
+        return;
+      }
+      handleProposalKeydown(evt);
+    },
+    true,
+  );
+`.trim();
+
+export const SHELL_CLIENT_TSX_SCRIPT = `
+  function unmountTsxRoot() {
+    const existing = window.__PAIR_TSX_ROOT__;
+    if (existing && typeof existing.unmount === "function") {
+      try {
+        existing.unmount();
+      } catch {}
+    }
+    window.__PAIR_TSX_ROOT__ = null;
+  }
+
+  function mountTsxModule(opts) {
+    const { rootEl, modules, navSeq, pageData } = opts;
+    try {
+      if (modules.error) throw modules.error;
+      const [reactMod, domMod, pageMod] = modules;
+      const View = pageMod.default || pageMod.Artifact || pageMod.App;
+      if (typeof View !== "function") {
+        throw new Error("TSX page must export a default React component.");
+      }
+      const { Component: ReactComponent, createElement } = reactMod;
+      class PageErrorBoundary extends ReactComponent {
+        constructor(props) {
+          super(props);
+          this.state = { error: null };
+        }
+        componentDidMount() {
+          if (navSeq === activeNavSeq) opts.restoreScroll();
+        }
+        static getDerivedStateFromError(error) {
+          return { error };
+        }
+        render() {
+          if (this.state.error) {
+            const msg =
+              this.state.error instanceof Error
+                ? this.state.error.stack || this.state.error.message
+                : String(this.state.error);
+            return createElement(
+              "section",
+              { className: "pk-callout", "data-tone": "danger" },
+              createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
+              createElement("pre", { className: "pk-error-pre" }, msg),
+            );
+          }
+          return this.props.children;
+        }
+      }
+      const reactRoot = domMod.createRoot(rootEl);
+      window.__PAIR_TSX_ROOT__ = reactRoot;
+      const resolvedData =
+        pageData !== undefined && pageData !== null ? pageData : {};
+      reactRoot.render(
+        createElement(
+          PageErrorBoundary,
+          null,
+          createElement(View, { data: resolvedData }),
+        ),
+      );
+    } catch (err) {
+      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
+      const msg = err instanceof Error ? err.stack || err.message : String(err);
+      const box = document.createElement("section");
+      box.className = "pk-callout";
+      box.dataset.tone = "danger";
+      const title = document.createElement("div");
+      title.className = "pk-callout-title";
+      title.textContent = "Page runtime error";
+      const pre = document.createElement("pre");
+      pre.className = "pk-error-pre";
+      pre.textContent = msg;
+      box.append(title, pre);
+      rootEl.replaceChildren(box);
+    }
+  }
+`.trim();

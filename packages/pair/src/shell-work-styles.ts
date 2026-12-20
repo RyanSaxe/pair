@@ -79,8 +79,9 @@ export const PAIR_WORK_CSS = `
   align-items: stretch;
   gap: 4px;
   margin: 0 0 16px;
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px 0 var(--line);
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 .pair-work-tabs::-webkit-scrollbar {
@@ -92,7 +93,6 @@ export const PAIR_WORK_CSS = `
   gap: 6px;
   flex: none;
   padding: 9px 12px;
-  margin-bottom: -1px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: none;
@@ -217,7 +217,7 @@ export const PAIR_WORK_CSS = `
   font-size: 16px;
   line-height: 1.45;
 }
-@media (hover: hover) and (pointer: fine) {
+@media (min-width: 769px) and (hover: hover) and (pointer: fine) {
   .pair-new-work-input,
   .pair-new-work-textarea {
     font-size: 14px;
@@ -297,7 +297,7 @@ export const PAIR_WORK_CSS = `
 }
 .pair-new-work-place-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 8px;
 }
 .pair-new-work-place-opt {
@@ -346,7 +346,7 @@ export const PAIR_WORK_CSS = `
 .pair-new-work-error {
   margin: 0;
   font-size: 13px;
-  color: var(--danger);
+  color: var(--pk-danger, var(--red));
 }
 .pair-new-work-actions {
   display: flex;
@@ -363,14 +363,34 @@ export const PAIR_WORK_CSS = `
   gap: 8px;
   margin-left: auto;
 }
-@media (max-width: 640px) {
-  .pair-new-work-place-grid {
-    grid-template-columns: 1fr;
-  }
+@media (pointer: coarse) {
   .pair-new-work-actions .pk-btn,
+  .pair-new-work-attach-btn,
   .pair-work-new-btn,
   .pair-work-tab {
-    min-height: 40px;
+    height: auto;
+    min-height: 44px;
+  }
+  .pair-new-work-thumb-remove {
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 40px;
+    border-radius: 0 8px 0 12px;
+    background: radial-gradient(
+      circle at center,
+      rgba(15, 17, 26, 0.78) 12px,
+      transparent 13px
+    );
+    font-size: 16px;
+  }
+  .pair-new-work-thumb-remove:hover,
+  .pair-new-work-thumb-remove:active {
+    background: radial-gradient(
+      circle at center,
+      rgba(15, 17, 26, 0.92) 12px,
+      transparent 13px
+    );
   }
 }
 @media (max-width: 560px) {

@@ -706,7 +706,7 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
   ).text();
   assert.match(
     r1IntroHtml,
-    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/r\/1\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
   );
 
   const r1DetailsFrag = z

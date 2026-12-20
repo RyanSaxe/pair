@@ -182,10 +182,15 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     if (open) {
       applyDraftToNewWorkForm(panel, readNewWorkDraft());
       setNewWorkError(panel, "");
-      if (focusTitle) {
+      const isCoarsePointer =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches;
+      if (focusTitle && !isCoarsePointer) {
         const titleEl = panel.querySelector("[data-new-work-title]");
         if (titleEl instanceof HTMLInputElement) titleEl.focus();
       }
+    } else if (typeof flushDeferredSseRefresh === "function") {
+      flushDeferredSseRefresh();
     }
   }
 

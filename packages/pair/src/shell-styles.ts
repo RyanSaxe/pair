@@ -97,9 +97,12 @@ export const PAIR_SHELL_CSS = `
     );
   }
 }
-@media (max-width: 1160px) {
+@media (max-width: 1160px), (pointer: coarse) and (max-height: 500px) {
   :root {
     --sidebar-width: 224px;
+  }
+  body.pair-shell-body {
+    background: var(--card);
   }
 }
 html {
@@ -120,6 +123,9 @@ body.pair-shell-body {
 }
 .pair-shell-body [hidden] {
   display: none !important;
+}
+:where(.pair-shell-body button, .pair-shell-body a) {
+  touch-action: manipulation;
 }
 :where(.pair-rail button, .pair-pop button) {
   font: inherit;
@@ -187,7 +193,7 @@ body.pair-shell-body {
   --band-top: calc(50% - 17px);
   --band-bottom: calc(50% + 17px);
 }
-@media (min-width: 1161px) {
+@media (min-width: 1161px) and (pointer: fine) {
   .pair-grip {
     display: block;
   }
@@ -322,12 +328,16 @@ body.pair-shell-body {
   z-index: 30;
   transition: margin-left 0.24s var(--ease);
 }
-:root[data-sidebar="closed"] .pair-rail {
+:where(:root[data-sidebar="closed"]) .pair-rail {
   margin-left: calc(-1 * var(--sidebar-width));
   visibility: hidden;
   transition:
     margin-left 0.24s var(--ease),
     visibility 0s 0.24s;
+}
+:root[data-resizing] .pair-rail,
+:root[data-resizing] .pair-scrim {
+  transition: none !important;
 }
 .pair-rail-top {
   display: flex;
@@ -598,6 +608,7 @@ body.pair-shell-body {
   border-radius: 50%;
   background: var(--card);
   box-shadow: inset 0 0 0 1.5px var(--fg-3);
+  pointer-events: none;
   z-index: 1;
 }
 .pair-nav-vers li:not(:last-child)::after {
@@ -608,6 +619,7 @@ body.pair-shell-body {
   bottom: -10px;
   width: 1px;
   background: var(--line-2);
+  pointer-events: none;
 }
 .pair-nav-vers li.is-current::before {
   background: var(--accent);
@@ -630,9 +642,25 @@ body.pair-shell-body {
   box-sizing: border-box;
 }
 .pair-nav-ver-title {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
   color: var(--fg-2);
   text-wrap: pretty;
+}
+.pair-nav-ver-name {
+  min-width: 0;
+}
+.pair-nav-ver-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .pair-nav-ver-title b {
   color: var(--fg);
@@ -792,13 +820,30 @@ button.pair-pop-row:hover {
   min-height: 100%;
 }
 .pair-doc {
+  --doc-pad-x: 40px;
+  --doc-pad-b: 56px;
   width: 100%;
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 14px 40px 36px;
+  padding-top: 14px;
+  padding-right: max(
+    var(--doc-pad-x, 40px),
+    calc(var(--pair-dock-right, 0px) + 12px - max(0px, (100vw - var(--page-width, 1160px)) / 2))
+  );
+  padding-bottom: max(
+    var(--doc-pad-b, 56px),
+    calc(var(--pair-dock-bottom, 0px) + 28px + env(safe-area-inset-bottom, 0px))
+  );
+  padding-left: var(--doc-pad-x, 40px);
   font-size: 14.5px;
   line-height: 1.6;
+}
+:root[data-sidebar="closed"] .pair-doc {
+  padding-left: max(
+    var(--doc-pad-x, 40px),
+    calc(var(--pair-dock-left, 0px) + 12px - max(0px, (100vw - var(--page-width, 1160px)) / 2))
+  );
 }
 .pair-doc:not(:has(> .pg-strip)) {
   padding-top: 40px;
@@ -821,7 +866,7 @@ button.pair-pop-row:hover {
 }
 
 /* Plain HTML tables and card headings (zero-specificity :where so Tailwind and kit win) */
-:where(.pair-main table:not(.pk-table):not(.pk-dt-table)) {
+:where(.pair-main table:not(.pk-table)) {
   width: 100%;
   border-collapse: collapse;
   margin: 14px 0;
@@ -829,20 +874,20 @@ button.pair-pop-row:hover {
   line-height: 1.5;
   border: 1px solid var(--line);
 }
-:where(.pair-main table:not(.pk-table):not(.pk-dt-table) th),
-:where(.pair-main table:not(.pk-table):not(.pk-dt-table) td) {
+:where(.pair-main table:not(.pk-table) th),
+:where(.pair-main table:not(.pk-table) td) {
   padding: 8px 12px;
   border-bottom: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
 }
-:where(.pair-main table:not(.pk-table):not(.pk-dt-table) th) {
+:where(.pair-main table:not(.pk-table) th) {
   font-weight: 600;
   color: var(--fg-2);
   border-bottom: 1px solid var(--line-2);
   background: var(--wash);
 }
-:where(.pair-main table:not(.pk-table):not(.pk-dt-table) tbody tr:last-child td) {
+:where(.pair-main table:not(.pk-table) tbody tr:last-child td) {
   border-bottom: 0;
 }
 :where(.pair-doc :is(h2, h3, h4)) {

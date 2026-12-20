@@ -21,6 +21,18 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     return Math.floor(hours / 24) + " d ago";
   }
 
+  function formatCompactRelAge(iso, nowMs) {
+    const parsed = Date.parse(iso);
+    if (Number.isNaN(parsed)) return "";
+    const secs = Math.floor(Math.max(0, nowMs - parsed) / 1000);
+    if (secs < 60) return "Just now";
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return mins + "m ago";
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return hours + "h ago";
+    return Math.floor(hours / 24) + "d ago";
+  }
+
   function tickLiveTimes() {
     const nowMs = Date.now();
     for (const el of document.querySelectorAll("[data-started-at]")) {
@@ -38,14 +50,21 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
         if (el.textContent !== next) el.textContent = next;
       }
     }
+    for (const el of document.querySelectorAll("[data-rev-rel-at]")) {
+      const iso = el.getAttribute("data-rev-rel-at");
+      if (iso) {
+        const next = formatCompactRelAge(iso, nowMs);
+        if (next && el.textContent !== next) el.textContent = next;
+      }
+    }
   }
 
-  if (document.querySelector("[data-started-at], [data-rel-at]")) {
+  if (document.querySelector("[data-started-at], [data-rel-at], [data-rev-rel-at]")) {
     tickLiveTimes();
   }
 
   setInterval(() => {
-    if (document.querySelector("[data-started-at], [data-rel-at]")) {
+    if (document.querySelector("[data-started-at], [data-rel-at], [data-rev-rel-at]")) {
       tickLiveTimes();
     }
   }, 15000);
@@ -104,15 +123,27 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     ).filter((el) => el instanceof HTMLElement);
   }
 
+  let proposalMenuOpenScrollY = 0;
+
   function closeProposalMenus(returnFocus) {
+    let closedAny = false;
     for (const menu of document.querySelectorAll(".pair-prop-menu:not([hidden])")) {
+      closedAny = true;
       const split = menu.closest(".pair-prop-split");
       const toggle = split ? split.querySelector("[data-proposal-menu-toggle]") : null;
       menu.hidden = true;
       delete menu.dataset.flip;
       delete menu.dataset.align;
+      menu.style.left = "";
+      menu.style.right = "";
       if (toggle) toggle.setAttribute("aria-expanded", "false");
       if (returnFocus && toggle instanceof HTMLElement) toggle.focus();
+    }
+    if (closedAny) {
+      syncHostDrawerPins();
+      if (typeof flushDeferredSseRefresh === "function") {
+        flushDeferredSseRefresh();
+      }
     }
   }
 
@@ -128,28 +159,38 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     closeProposalMenus(false);
     delete menu.dataset.flip;
     delete menu.dataset.align;
+    menu.style.left = "";
+    menu.style.right = "";
     menu.hidden = false;
+    proposalMenuOpenScrollY = window.scrollY;
     const rect = toggleBtn.getBoundingClientRect();
+    const splitRect = split ? split.getBoundingClientRect() : rect;
     const menuRect = menu.getBoundingClientRect();
     const menuHeight = menuRect.height || 168;
     const menuWidth = menuRect.width || 300;
-    const isCompactDock =
-      window.innerWidth <= 720 ||
-      window.innerHeight <= 500 ||
-      (typeof window.matchMedia === "function" &&
-        window.matchMedia("(pointer: coarse)").matches);
-    const bottomDockClear = isCompactDock ? 72 : 12;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < menuHeight + bottomDockClear && rect.top >= menuHeight + 12) {
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vvLeft = vv ? vv.offsetLeft : 0;
+    const vvTop = vv ? vv.offsetTop : 0;
+    const dockBottom =
+      parseFloat(getComputedStyle(root).getPropertyValue("--pair-dock-bottom")) || 0;
+    const bottomDockClear = Math.max(12, dockBottom + 12);
+    const spaceBelow = vvTop + vh - rect.bottom;
+    const spaceAbove = rect.top - vvTop;
+    if (spaceBelow < menuHeight + bottomDockClear && spaceAbove >= menuHeight + 12) {
       menu.dataset.flip = "up";
     }
-    const canvas =
-      toggleBtn.closest(".pair-main") || toggleBtn.closest(".pair-scroll");
-    const canvasLeft = canvas ? canvas.getBoundingClientRect().left : 0;
-    if (rect.right - canvasLeft < menuWidth + 12) {
+    const minLeft = vvLeft + 12;
+    const maxLeft = Math.max(minLeft, vvLeft + vw - menuWidth - 12);
+    const clampedLeft = Math.min(maxLeft, Math.max(minLeft, splitRect.right - menuWidth));
+    menu.style.left = Math.round(clampedLeft - splitRect.left) + "px";
+    menu.style.right = "auto";
+    if (clampedLeft <= splitRect.left + 8) {
       menu.dataset.align = "start";
     }
     toggleBtn.setAttribute("aria-expanded", "true");
+    syncHostDrawerPins();
     if (focusMode) {
       const rows = getProposalMenuRows(menu);
       if (rows.length > 0) {
@@ -504,6 +545,16 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     tickLiveTimes();
   }
 
+  let pendingDeferredSseRefresh = false;
+  let scheduleSseRefreshFn = null;
+
+  function flushDeferredSseRefresh() {
+    if (!pendingDeferredSseRefresh) return;
+    if (hasOpenProposalMenu() || newWorkPanelOpen || newWorkUploading) return;
+    pendingDeferredSseRefresh = false;
+    if (typeof scheduleSseRefreshFn === "function") scheduleSseRefreshFn();
+  }
+
   /* Live SSE updates for rounds, Agreed, Work, and page mutations */
   function installLiveSessionEvents() {
     if (typeof EventSource !== "function") return;
@@ -601,8 +652,8 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       const sameHtml = Boolean(
         !data.tsxModuleUrl &&
           !data.tsxCompileError &&
-          docEl &&
-          docEl.innerHTML === data.html &&
+          lastFragmentHtml !== null &&
+          data.html === lastFragmentHtml &&
           data.round === BOOT.round,
       );
       const typingInDoc = Boolean(
@@ -611,16 +662,24 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
           docEl.contains(document.activeElement) &&
           isEditableElement(document.activeElement),
       );
-
-      if (
-        sameTsx ||
-        sameHtml ||
+      const newWorkOpen = Boolean(
+        newWorkPanelOpen ||
+          document.querySelector("#pairNewWorkPanel:not([hidden])"),
+      );
+      const deferDomReplace =
         newWorkUploading ||
-        (typingInDoc && data.round === BOOT.round)
-      ) {
+        newWorkOpen ||
+        hasOpenProposalMenu() ||
+        (typingInDoc && data.round === BOOT.round);
+
+      if (sameTsx || sameHtml || deferDomReplace) {
+        if (deferDomReplace && !sameTsx && !sameHtml) {
+          pendingDeferredSseRefresh = true;
+        }
         syncPageStrips(docEl, data.html);
         syncRoundChrome(data);
         syncNavChrome(data);
+        syncOverlayIntents(data);
         roundProgress = data.roundProgress || null;
         syncCollapsedRailProgress(isRailCollapsed());
         tickLiveTimes();
@@ -647,6 +706,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
         void refreshFromSse();
       }, 120);
     }
+    scheduleSseRefreshFn = scheduleRefresh;
 
     function scheduleResumeRefresh() {
       if (resumeTimer) clearTimeout(resumeTimer);
@@ -758,174 +818,4 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
   }
 
   installLiveSessionEvents();
-`.trim();
-
-export const SHELL_CLIENT_CHROME_SCRIPT = `
-  function ensureMobileRailCloseButton() {
-    const railTop = document.querySelector(".pair-rail-top");
-    if (!railTop || document.getElementById("pairRailClose")) return;
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.id = "pairRailClose";
-    closeBtn.className = "pair-rail-close";
-    closeBtn.setAttribute("aria-label", "Close sidebar");
-    closeBtn.innerHTML =
-      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-    const sessionPop = document.getElementById("pairSessionPop");
-    if (sessionPop && sessionPop.parentElement === railTop) {
-      railTop.insertBefore(closeBtn, sessionPop);
-    } else {
-      railTop.appendChild(closeBtn);
-    }
-  }
-
-  function resolveLatestRoundHref() {
-    const sid = encodeURIComponent(BOOT.sessionId);
-    const agreedHref = "/s/" + sid + "/agreed";
-    const parsed = parseSameSessionRoute(window.location.pathname);
-    if (parsed && parsed.view === "page" && parsed.page && navEl) {
-      const samePageLatest =
-        "/s/" + sid + "/p/" + encodeURIComponent(parsed.page);
-      for (const link of navEl.querySelectorAll(".pair-nav-ver-link")) {
-        if (link.getAttribute("href") === samePageLatest) {
-          return samePageLatest;
-        }
-      }
-    }
-    return agreedHref;
-  }
-
-  function syncPastRoundBanner(isSnapshot, roundNum, latestRoundNum) {
-    const docEl = document.querySelector(".pair-doc");
-    if (!docEl) return;
-    let banner = document.getElementById("pairPastRoundBanner");
-    if (!isSnapshot || roundNum === latestRoundNum) {
-      if (banner) banner.remove();
-      return;
-    }
-    if (!banner) {
-      banner = document.createElement("div");
-      banner.id = "pairPastRoundBanner";
-      banner.className = "pair-past-round-banner";
-      banner.setAttribute("data-pair-ignore", "1");
-      banner.setAttribute("role", "status");
-      const textEl = document.createElement("span");
-      textEl.className = "pair-past-round-text";
-      const btnEl = document.createElement("button");
-      btnEl.type = "button";
-      btnEl.className = "pair-past-round-btn";
-      btnEl.setAttribute("data-pair-back-latest", "1");
-      banner.append(textEl, btnEl);
-    }
-    const textEl = banner.querySelector(".pair-past-round-text");
-    const btnEl = banner.querySelector(".pair-past-round-btn");
-    if (textEl) {
-      textEl.textContent = "Viewing Round " + roundNum + " · Read only";
-    }
-    if (btnEl) {
-      btnEl.textContent = "Back to Round " + latestRoundNum;
-    }
-    if (docEl.firstElementChild !== banner) {
-      docEl.prepend(banner);
-    }
-  }
-`.trim();
-
-export const SHELL_CLIENT_KEYS_SCRIPT = `
-  function isEditableElement(el) {
-    if (!(el instanceof Element)) return false;
-    const tag = el.tagName;
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-    if (el instanceof HTMLElement && el.isContentEditable) return true;
-    return Boolean(
-      el.closest(
-        'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-      ),
-    );
-  }
-
-  function isInteractivePopupTarget(el) {
-    if (!(el instanceof Element)) return false;
-    return Boolean(
-      el.closest(
-        '[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="combobox"][aria-expanded="true"], [data-radix-popper-content-wrapper]',
-      ),
-    );
-  }
-
-  function isVisibleLayerElement(el) {
-    if (!(el instanceof Element)) return false;
-    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
-    if (el.getAttribute("data-state") === "closed") return false;
-    return true;
-  }
-
-  function hasOpenDialog() {
-    const dialogSelector =
-      'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
-    const popupSelector =
-      '[data-radix-popper-content-wrapper], [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), [role="combobox"][aria-expanded="true"]';
-    for (const el of document.querySelectorAll(
-      dialogSelector + ", " + popupSelector,
-    )) {
-      if (isVisibleLayerElement(el)) return true;
-    }
-    const overlayHost = document.getElementById("__pair_overlay_host__");
-    if (overlayHost && overlayHost.shadowRoot) {
-      if (overlayHost.shadowRoot.querySelector(dialogSelector)) return true;
-    }
-    return false;
-  }
-
-  function shouldIgnorePageNavKey(evt) {
-    if (evt.defaultPrevented || evt.isComposing) return true;
-    if (evt.metaKey || evt.ctrlKey || evt.altKey) return true;
-    if (openPop !== null || hasOpenProposalMenu()) return true;
-    const path = typeof evt.composedPath === "function" ? evt.composedPath() : [];
-    for (const node of path) {
-      if (typeof ShadowRoot !== "undefined" && node instanceof ShadowRoot) {
-        return true;
-      }
-      if (node instanceof Element && node.shadowRoot) return true;
-      if (isEditableElement(node) || isInteractivePopupTarget(node)) return true;
-    }
-    const active = document.activeElement;
-    if (active instanceof Element) {
-      if (active.shadowRoot) return true;
-      if (isEditableElement(active) || isInteractivePopupTarget(active)) {
-        return true;
-      }
-    }
-    return hasOpenDialog();
-  }
-
-  function navigatePageStrip(direction, evt) {
-    const link = document.querySelector(
-      '.pair-doc a.pg-foot-link[data-pg-nav="' + direction + '"]',
-    );
-    if (!(link instanceof HTMLAnchorElement)) return;
-    const dest = new URL(link.href, window.location.origin);
-    if (dest.origin !== window.location.origin) return;
-    const parsed = parseSameSessionRoute(dest.pathname);
-    if (!parsed) return;
-    evt.preventDefault();
-    closeAllPops();
-    void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
-  }
-
-  function hasNewShellVersion(nextVersion) {
-    return Boolean(
-      nextVersion && BOOT.shellVersion && nextVersion !== BOOT.shellVersion,
-    );
-  }
-
-  document.addEventListener("keydown", (evt) => {
-    if (evt.key === "Escape") {
-      closeAllPops();
-      return;
-    }
-    if (evt.key !== "[" && evt.key !== "]") return;
-    if (shouldIgnorePageNavKey(evt)) return;
-    navigatePageStrip(evt.key === "[" ? "prev" : "next", evt);
-  });
 `.trim();

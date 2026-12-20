@@ -276,6 +276,20 @@ function maybeNotifyCompletedRound(options: {
   });
 }
 
+function cloneAgreed(agreed: PairAgreed): PairAgreed {
+  return structuredClone(agreed);
+}
+
+function syncAgreedOnLatestRound(
+  rounds: readonly PairRound[],
+  latestRoundNum: number,
+  agreed: PairAgreed,
+): PairRound[] {
+  return rounds.map((r) =>
+    r.number === latestRoundNum ? { ...r, agreed: cloneAgreed(agreed) } : r,
+  );
+}
+
 function resolveAgreedUpdate(
   current: PairAgreed,
   input: CreateAgreedInput | undefined,
@@ -437,21 +451,22 @@ export class PairSessionStore {
     const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
     const timings = buildRoundTimestamps(pages, timestamp);
     const initialRound = input.round;
-    const round: PairRound = PairRoundSchema.parse({
-      number: initialRound,
-      phase: input.phase,
-      label: "Latest",
-      pages,
-      startedAt: timings.startedAt,
-      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    });
     const agreed: PairAgreed = {
       ...(input.agreed?.task ? { task: input.agreed.task } : {}),
       items: input.agreed?.items ?? [],
       updatedAt: timestamp,
     };
+    const round: PairRound = PairRoundSchema.parse({
+      number: initialRound,
+      phase: input.phase,
+      label: "Latest",
+      pages,
+      agreed: cloneAgreed(agreed),
+      startedAt: timings.startedAt,
+      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
     const session: PairSession = {
       id,
       title: input.title,
@@ -483,9 +498,15 @@ export class PairSessionStore {
       items: input.items,
       updatedAt: timestamp,
     };
+    const rounds = syncAgreedOnLatestRound(
+      session.rounds,
+      session.round,
+      agreed,
+    );
     return this.saveSession({
       ...session,
       agreed,
+      rounds,
       updatedAt: timestamp,
     });
   }
@@ -526,18 +547,19 @@ export class PairSessionStore {
     const nextPhase = input.phase ?? session.phase;
     const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
     const timings = buildRoundTimestamps(pages, timestamp);
+    const agreed = resolveAgreedUpdate(session.agreed, input.agreed, timestamp);
     const round = PairRoundSchema.parse({
       number: nextNum,
       phase: nextPhase,
       label: input.label ?? "Latest",
       pages,
+      agreed: cloneAgreed(agreed),
       startedAt: timings.startedAt,
       ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
       createdAt: timestamp,
       updatedAt: timestamp,
     });
     const rounds = mergeRoundIntoList(session.rounds, round);
-    const agreed = resolveAgreedUpdate(session.agreed, input.agreed, timestamp);
     const publishedPages = pages.filter((p) => p.status === "published");
     const publishedIds = new Set(publishedPages.map((p) => p.id));
     const nextProgress = syncProgressForPublishedPages(
@@ -587,6 +609,7 @@ export class PairSessionStore {
               phase: input.phase ?? session.phase,
               label: "Latest",
               pages: [page],
+              agreed: cloneAgreed(session.agreed),
               startedAt: timings.startedAt,
               ...(timings.completedAt
                 ? { completedAt: timings.completedAt }
@@ -653,6 +676,7 @@ export class PairSessionStore {
             phase: input.phase,
             label: "Latest",
             pages: [],
+            agreed: cloneAgreed(session.agreed),
             startedAt: timestamp,
             createdAt: timestamp,
             updatedAt: timestamp,

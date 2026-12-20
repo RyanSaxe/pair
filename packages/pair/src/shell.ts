@@ -9,6 +9,7 @@ import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
+  SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   PAIR_CARDS_CSS,
@@ -110,6 +111,7 @@ export interface PairViewFragment {
   readonly snapshotInputs: Record<string, unknown> | null;
   readonly roundProgress: RoundProgressSummary;
   readonly shellVersion: string;
+  readonly sendIntents: readonly SendIntentOption[];
   readonly outline?: OverlayOutlineConfig;
 }
 
@@ -235,8 +237,10 @@ function renderSessionPopover(
 function resolveRoundHref(session: PairSession, round: PairRound): string {
   const sid = encodeURIComponent(session.id);
   const firstPage = round.pages[0];
-  if (round.number !== session.round && firstPage) {
-    return `/s/${sid}/r/${round.number}/p/${encodeURIComponent(firstPage.id)}`;
+  if (round.number !== session.round) {
+    return firstPage
+      ? `/s/${sid}/r/${round.number}/p/${encodeURIComponent(firstPage.id)}`
+      : `/s/${sid}/r/${round.number}/agreed`;
   }
   return `/s/${sid}/agreed`;
 }
@@ -300,13 +304,20 @@ function renderWorkView(
   return renderWorkPageContent({ session, progressSection });
 }
 
-function renderAgreedView(session: PairSession): string {
+function renderAgreedView(session: PairSession, round: PairRound): string {
+  const isSnapshot = round.number !== session.round;
+  const effectiveAgreed = isSnapshot
+    ? (round.agreed ?? session.agreed)
+    : session.agreed;
   const card = renderAgreedCard({
-    task: session.agreed.task,
-    items: session.agreed.items,
+    task: effectiveAgreed.task,
+    items: effectiveAgreed.items,
   });
+  const lede = isSnapshot
+    ? `Settled choices and task scope as of Round ${round.number} for ${escapeHtml(session.title)}.`
+    : `Settled choices and task scope for ${escapeHtml(session.title)}.`;
   return `<h1>Agreed</h1>
-<p class="pair-lede">Settled choices and task scope for ${escapeHtml(session.title)}.</p>
+<p class="pair-lede">${lede}</p>
 ${card}`;
 }
 
@@ -359,6 +370,15 @@ function renderPageView(options: {
     }
   }
   return scopeFragmentBodyStyles(page.content);
+}
+
+function buildSendIntents(session: PairSession): SendIntentOption[] {
+  return getPhaseSendIntents(session.phase).map((intent) => ({
+    id: intent.id,
+    label: intent.label,
+    description: intent.description,
+    isDefault: intent.isDefault,
+  }));
 }
 
 function buildOverlayConfig(options: {
@@ -422,12 +442,7 @@ function buildOverlayConfig(options: {
         ],
       },
     ],
-    sendIntents: getPhaseSendIntents(session.phase).map((intent) => ({
-      id: intent.id,
-      label: intent.label,
-      description: intent.description,
-      isDefault: intent.isDefault,
-    })),
+    sendIntents: buildSendIntents(session),
     liveness,
     handoffPrompt: handoff,
     namespace: session.namespace,
@@ -442,7 +457,7 @@ function buildOverlayBootTags(
   scriptUrl: string,
 ): { readonly configTags: string; readonly moduleTag: string } {
   const safeJson = safeJsonForScript(config);
-  const earlyGuard = `(function(){if(window.pairOverlayGuard)return;var g={hostId:"__pair_overlay_host__",shieldActive:false,onEscape:null};window.pairOverlayGuard=g;function h(){return document.getElementById(g.hostId);}function inH(e){var el=h();return Boolean(el&&(e.composedPath?e.composedPath().indexOf(el)!==-1:el.contains(e.target)));}window.addEventListener("focusout",function(e){var el=h();var n=e.relatedTarget;if(el&&(n===el||(n instanceof Node&&el.contains(n))))e.stopImmediatePropagation();},true);window.addEventListener("keydown",function(e){if(e.key==="Escape"&&g.onEscape&&g.onEscape()){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}},true);["pointerdown","pointerup","pointermove","mousedown","mouseup","click","touchstart","touchend","touchmove","contextmenu"].forEach(function(t){window.addEventListener(t,function(e){if(!g.shieldActive||inH(e))return;if(e.cancelable)e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},true);});})();`;
+  const earlyGuard = `(function(){if(window.pairOverlayGuard)return;var g={hostId:"__pair_overlay_host__",shieldActive:false,onEscape:null};window.pairOverlayGuard=g;function h(){return document.getElementById(g.hostId);}function inH(e){var el=h();return Boolean(el&&(e.composedPath?e.composedPath().indexOf(el)!==-1:el.contains(e.target)));}window.addEventListener("focusout",function(e){var el=h();var n=e.relatedTarget;if(el&&(n===el||(n instanceof Node&&el.contains(n))))e.stopImmediatePropagation();},true);window.addEventListener("keydown",function(e){if(e.key==="Escape"&&g.onEscape&&g.onEscape()){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}},true);["pointerdown","pointerup","pointermove","mousedown","mouseup","click","touchstart","touchend","touchmove","contextmenu"].forEach(function(t){window.addEventListener(t,function(e){if(!g.shieldActive||inH(e))return;if(e.cancelable)e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},t==="touchstart"||t==="touchmove"?{capture:true,passive:false}:true);});})();`;
   const configTags = `<script id="__pair_config__" type="application/json">${safeJson}</script>
 <script>window.__PAIR_OVERLAY_CONFIG__ = ${safeJson};${earlyGuard}</script>`;
   const moduleTag = `<script type="module" src="${escapeHtml(scriptUrl)}"></script>`;
@@ -468,8 +483,11 @@ function buildPageNavSequence(
       ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
       : `/s/${sid}/r/${round.number}/p/${encodeURIComponent(page.id)}`,
   }));
+  const agreedHref = isLatest
+    ? `/s/${sid}/agreed`
+    : `/s/${sid}/r/${round.number}/agreed`;
   return [
-    { key: "agreed", title: "Agreed", href: `/s/${sid}/agreed` },
+    { key: "agreed", title: "Agreed", href: agreedHref },
     ...pages,
     { key: "work", title: "Work", href: `/s/${sid}/work` },
   ];
@@ -522,7 +540,7 @@ function renderCanvasBody(options: {
   const { session, round, view } = options;
   let body: string;
   if (view.kind === "agreed") {
-    body = renderAgreedView(session);
+    body = renderAgreedView(session, round);
   } else if (view.kind === "work") {
     body = renderWorkView(session, round, options.live);
   } else {
@@ -559,7 +577,11 @@ function resolveViewRoute(
   view: ShellView,
 ): string {
   const sid = encodeURIComponent(session.id);
-  if (view.kind === "agreed") return `/s/${sid}/agreed`;
+  if (view.kind === "agreed") {
+    return round.number === session.round
+      ? `/s/${sid}/agreed`
+      : `/s/${sid}/r/${round.number}/agreed`;
+  }
   if (view.kind === "work") return `/s/${sid}/work`;
   const pid = encodeURIComponent(view.page.id);
   return round.number === session.round
@@ -621,6 +643,7 @@ export function renderPairViewFragment(
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
     shellVersion: PAIR_SHELL_VERSION,
+    sendIntents: buildSendIntents(session),
     ...(options.outline ? { outline: options.outline } : {}),
   };
 }
@@ -714,6 +737,7 @@ function buildShellSnapshotAttrs(options: {
   readonly session: PairSession;
   readonly view: ShellView;
   readonly snapshotInputs?: Record<string, unknown>;
+  readonly outline?: OverlayOutlineConfig;
 }): {
   readonly isSnapshot: boolean;
   readonly readonlyAttr: string;
@@ -721,6 +745,11 @@ function buildShellSnapshotAttrs(options: {
   readonly pageIdAttr: string;
 } {
   const isSnapshot = options.round.number !== options.session.round;
+  const isPastRev = Boolean(
+    options.outline &&
+    options.outline.currentRevision < options.outline.latestRevision,
+  );
+  const readonlyAttr = isSnapshot || isPastRev ? ' data-pair-readonly="1"' : "";
   const pageIdAttr =
     options.view.kind === "page"
       ? ` data-pair-page-id="${escapeHtml(options.view.page.id)}"`
@@ -728,7 +757,7 @@ function buildShellSnapshotAttrs(options: {
   if (!isSnapshot) {
     return {
       isSnapshot: false,
-      readonlyAttr: "",
+      readonlyAttr,
       snapshotInputsTag: "",
       pageIdAttr,
     };
@@ -736,7 +765,7 @@ function buildShellSnapshotAttrs(options: {
   const frozen = readRoundSnapshotInputs(options.snapshotInputs);
   return {
     isSnapshot: true,
-    readonlyAttr: ' data-pair-readonly="1"',
+    readonlyAttr,
     snapshotInputsTag: `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(frozen)}</script>`,
     pageIdAttr,
   };
@@ -753,6 +782,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
       session,
       view,
       snapshotInputs: options.snapshotInputs,
+      outline: options.outline,
     });
   const handoff = buildOfflineHandoffPrompt(session);
 

@@ -1,8 +1,12 @@
+import {
+  SHELL_CLIENT_CHROME_SCRIPT,
+  SHELL_CLIENT_DISMISS_SCRIPT,
+  SHELL_CLIENT_KEYS_SCRIPT,
+  SHELL_CLIENT_TSX_SCRIPT,
+} from "./shell-client-chrome.ts";
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
 import { SHELL_CLIENT_NEW_WORK_SCRIPT } from "./shell-client-new-work.ts";
 import {
-  SHELL_CLIENT_CHROME_SCRIPT,
-  SHELL_CLIENT_KEYS_SCRIPT,
   SHELL_CLIENT_LIVE_SCRIPT,
   SHELL_CLIENT_WORK_SCRIPT,
 } from "./shell-client-work.ts";
@@ -73,9 +77,17 @@ export function buildShellClientScript(
     const el = document.getElementById("__pair_data__");
     return el && el.textContent ? el.textContent : "{}";
   })();
+  let lastFragmentHtml = (() => {
+    const el = document.querySelector(".pair-doc");
+    return el ? el.innerHTML : null;
+  })();
 
   function isMobileViewport() {
-    return window.innerWidth <= MOBILE_BREAKPOINT;
+    if (window.innerWidth <= MOBILE_BREAKPOINT) return true;
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(pointer: coarse) and (max-height: 500px)").matches
+    );
   }
 
   function isInsideOpenPopOrTrigger(target) {
@@ -159,17 +171,27 @@ export function buildShellClientScript(
     }
   }
 
-  function syncDockHiddenForRail(collapsed) {
-    const isOpen = isMobileViewport() && !collapsed;
-    document.documentElement.toggleAttribute("data-pair-sidebar-open", isOpen);
-    document.documentElement.dataset.pairHostDrawerOpen = isOpen
+  function hasAnyOpenHostPopover() {
+    return openPop !== null || hasOpenProposalMenu();
+  }
+
+  function syncHostDrawerPins() {
+    const isDrawerOpen = isMobileViewport() && !isRailCollapsed();
+    const maskPins = isDrawerOpen || hasAnyOpenHostPopover();
+    document.documentElement.dataset.pairHostDrawerOpen = maskPins
       ? "true"
       : "false";
     window.dispatchEvent(
       new CustomEvent("pair:host-drawer", {
-        detail: { open: isOpen },
+        detail: { open: maskPins },
       }),
     );
+  }
+
+  function syncDockHiddenForRail(collapsed) {
+    const isOpen = isMobileViewport() && !collapsed;
+    document.documentElement.toggleAttribute("data-pair-sidebar-open", isOpen);
+    syncHostDrawerPins();
     window.dispatchEvent(
       new CustomEvent("pair-overlay:sidebar-toggled", {
         detail: { open: isOpen },
@@ -208,10 +230,12 @@ export function buildShellClientScript(
   }
 
   function closeRailPops() {
+    const hadOpen = openPop !== null;
     openPop = null;
     for (const el of Object.values(popMap)) {
       if (el && !el.hidden) el.hidden = true;
     }
+    if (hadOpen) syncHostDrawerPins();
   }
 
   function closeAllPops() {
@@ -226,6 +250,7 @@ export function buildShellClientScript(
       const nextHidden = openPop !== k;
       if (el && el.hidden !== nextHidden) el.hidden = nextHidden;
     }
+    syncHostDrawerPins();
   }
 
   function setRailCollapsed(collapsed, persist) {
@@ -266,10 +291,23 @@ export function buildShellClientScript(
     setRailCollapsed(!isRailCollapsed(), true);
   });
 
+  let lastMobileViewport = isMobileViewport();
+  let resizeModeTimer = null;
+
   window.addEventListener("resize", () => {
     closeProposalMenus(false);
     if (!app) return;
-    if (!isMobileViewport() && root.dataset.sidebar === "open") {
+    const nowMobile = isMobileViewport();
+    if (nowMobile !== lastMobileViewport) {
+      lastMobileViewport = nowMobile;
+      root.setAttribute("data-resizing", "1");
+      if (resizeModeTimer) clearTimeout(resizeModeTimer);
+      resizeModeTimer = setTimeout(() => {
+        root.removeAttribute("data-resizing");
+        resizeModeTimer = null;
+      }, 60);
+    }
+    if (!nowMobile && root.dataset.sidebar === "open") {
       setRailCollapsed(readStoredSidebarClosed(), false);
       return;
     }
@@ -285,6 +323,8 @@ export function buildShellClientScript(
   window.addEventListener(
     "scroll",
     () => {
+      if (!hasOpenProposalMenu()) return;
+      if (Math.abs(window.scrollY - proposalMenuOpenScrollY) < 12) return;
       closeProposalMenus(false);
     },
     { passive: true },
@@ -358,6 +398,14 @@ export function buildShellClientScript(
       const page = decodePathPart(pageMatch[2]);
       return page ? { view: "page", page } : null;
     }
+    const roundAgreedMatch = /^\\/s\\/([^/]+)\\/r\\/(\\d+)\\/agreed$/.exec(pathname);
+    if (roundAgreedMatch) {
+      if (decodePathPart(roundAgreedMatch[1]) !== BOOT.sessionId) return null;
+      const round = Number(roundAgreedMatch[2]);
+      return Number.isInteger(round) && round > 0
+        ? { view: "agreed", round }
+        : null;
+    }
     const roundMatch = /^\\/s\\/([^/]+)\\/r\\/(\\d+)\\/p\\/([^/]+)$/.exec(pathname);
     if (roundMatch) {
       if (decodePathPart(roundMatch[1]) !== BOOT.sessionId) return null;
@@ -370,80 +418,7 @@ export function buildShellClientScript(
     return null;
   }
 
-  function unmountTsxRoot() {
-    const existing = window.__PAIR_TSX_ROOT__;
-    if (existing && typeof existing.unmount === "function") {
-      try {
-        existing.unmount();
-      } catch {}
-    }
-    window.__PAIR_TSX_ROOT__ = null;
-  }
-
-  function mountTsxModule(opts) {
-    const { rootEl, modules, navSeq, pageData } = opts;
-    try {
-      if (modules.error) throw modules.error;
-      const [reactMod, domMod, pageMod] = modules;
-      const View = pageMod.default || pageMod.Artifact || pageMod.App;
-      if (typeof View !== "function") {
-        throw new Error("TSX page must export a default React component.");
-      }
-      const { Component: ReactComponent, createElement } = reactMod;
-      class PageErrorBoundary extends ReactComponent {
-        constructor(props) {
-          super(props);
-          this.state = { error: null };
-        }
-        componentDidMount() {
-          if (navSeq === activeNavSeq) opts.restoreScroll();
-        }
-        static getDerivedStateFromError(error) {
-          return { error };
-        }
-        render() {
-          if (this.state.error) {
-            const msg =
-              this.state.error instanceof Error
-                ? this.state.error.stack || this.state.error.message
-                : String(this.state.error);
-            return createElement(
-              "section",
-              { className: "pk-callout", "data-tone": "danger" },
-              createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
-              createElement("pre", { className: "pk-error-pre" }, msg),
-            );
-          }
-          return this.props.children;
-        }
-      }
-      const reactRoot = domMod.createRoot(rootEl);
-      window.__PAIR_TSX_ROOT__ = reactRoot;
-      const resolvedData =
-        pageData !== undefined && pageData !== null ? pageData : {};
-      reactRoot.render(
-        createElement(
-          PageErrorBoundary,
-          null,
-          createElement(View, { data: resolvedData }),
-        ),
-      );
-    } catch (err) {
-      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
-      const msg = err instanceof Error ? err.stack || err.message : String(err);
-      const box = document.createElement("section");
-      box.className = "pk-callout";
-      box.dataset.tone = "danger";
-      const title = document.createElement("div");
-      title.className = "pk-callout-title";
-      title.textContent = "Page runtime error";
-      const pre = document.createElement("pre");
-      pre.className = "pk-error-pre";
-      pre.textContent = msg;
-      box.append(title, pre);
-      rootEl.replaceChildren(box);
-    }
-  }
+  ${SHELL_CLIENT_TSX_SCRIPT}
 
   /* Seen-page persistence ("new" badge clearing per session & round) */
   function seenStorageKey(round) {
@@ -578,6 +553,30 @@ export function buildShellClientScript(
   );
   initWorkView({ fresh: true });
 
+  function syncOverlayIntents(data) {
+    if (!Array.isArray(data.sendIntents)) return;
+    const cfg = window.__PAIR_OVERLAY_CONFIG__;
+    const prevJson =
+      cfg && Array.isArray(cfg.sendIntents)
+        ? JSON.stringify(cfg.sendIntents)
+        : "";
+    const nextJson = JSON.stringify(data.sendIntents);
+    if (cfg && typeof cfg === "object") {
+      cfg.sendIntents = data.sendIntents;
+    }
+    if (prevJson !== nextJson) {
+      window.dispatchEvent(
+        new CustomEvent("pair-overlay:route-changed", {
+          detail: {
+            route: data.route,
+            round: data.round,
+            sendIntents: data.sendIntents,
+          },
+        }),
+      );
+    }
+  }
+
   function syncTailwindCss(css) {
     let el = document.getElementById("__pair_tw__");
     if (!css) {
@@ -608,6 +607,13 @@ export function buildShellClientScript(
     if (!docEl) return false;
 
     const isSnapshot = Boolean(data.isSnapshot);
+    const isPastRev = Boolean(
+      data.outline &&
+        typeof data.outline.currentRevision === "number" &&
+        typeof data.outline.latestRevision === "number" &&
+        data.outline.currentRevision < data.outline.latestRevision,
+    );
+    const isReadOnly = isSnapshot || isPastRev;
     const pageId = data.pageId || parsed.page || "";
     const pageData =
       data.data !== undefined && data.data !== null ? data.data : {};
@@ -626,7 +632,7 @@ export function buildShellClientScript(
     }
 
     unmountTsxRoot();
-    syncReadonlyState(isSnapshot);
+    syncReadonlyState(isReadOnly);
     syncPairJsonScript(
       "__pair_snapshot_inputs__",
       isSnapshot ? data.snapshotInputs || {} : null,
@@ -643,6 +649,9 @@ export function buildShellClientScript(
     else docEl.removeAttribute("data-pair-page-id");
 
     docEl.innerHTML = data.html;
+    lastFragmentHtml = typeof data.html === "string" ? data.html : null;
+    pendingDeferredSseRefresh = false;
+    syncHostDrawerPins();
     if (modules) {
       let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
       if (!tsxRoot) {
@@ -710,13 +719,6 @@ export function buildShellClientScript(
       setRailCollapsed(true, false);
     }
 
-    const isPastRev = Boolean(
-      data.outline &&
-        typeof data.outline.currentRevision === "number" &&
-        typeof data.outline.latestRevision === "number" &&
-        data.outline.currentRevision < data.outline.latestRevision,
-    );
-    const isReadOnly = isSnapshot || isPastRev;
     const isWorkRoute =
       typeof data.route === "string" &&
       (data.route.endsWith("/work") || data.route.includes("/work?"));
@@ -726,17 +728,24 @@ export function buildShellClientScript(
       cfg.readOnlyNotes = isReadOnly;
       cfg.suppressStatusPill = isWorkRoute;
       cfg.outline = data.outline || undefined;
+      if (Array.isArray(data.sendIntents)) {
+        cfg.sendIntents = data.sendIntents;
+      }
+    }
+    const routeDetail = {
+      route: data.route,
+      round: data.round,
+      isSnapshot,
+      readOnlyNotes: isReadOnly,
+      suppressStatusPill: isWorkRoute,
+      outline: data.outline || null,
+    };
+    if (Array.isArray(data.sendIntents)) {
+      routeDetail.sendIntents = data.sendIntents;
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:route-changed", {
-        detail: {
-          route: data.route,
-          round: data.round,
-          isSnapshot,
-          readOnlyNotes: isReadOnly,
-          suppressStatusPill: isWorkRoute,
-          outline: data.outline || null,
-        },
+        detail: routeDetail,
       }),
     );
     return true;
@@ -808,63 +817,7 @@ export function buildShellClientScript(
     window.location.reload();
   });
 
-  window.addEventListener(
-    "pointerdown",
-    (evt) => {
-      if (openPop === null && !hasOpenProposalMenu()) return;
-      if (isInsideOpenPopOrTrigger(evt.target)) return;
-      evt.preventDefault();
-      evt.stopPropagation();
-      evt.stopImmediatePropagation();
-      closeAllPops();
-      armOutsideClickSwallow();
-    },
-    true,
-  );
-
-  window.addEventListener(
-    "click",
-    (evt) => {
-      if (swallowNextOutsideClick) {
-        clearOutsideClickSwallow();
-        evt.preventDefault();
-        evt.stopPropagation();
-        evt.stopImmediatePropagation();
-        return;
-      }
-      if (openPop === null && !hasOpenProposalMenu()) return;
-      if (isInsideOpenPopOrTrigger(evt.target)) return;
-      evt.preventDefault();
-      evt.stopPropagation();
-      evt.stopImmediatePropagation();
-      closeAllPops();
-    },
-    true,
-  );
-
-  window.addEventListener(
-    "keydown",
-    (evt) => {
-      if (evt.key === "Escape") {
-        if (openPop !== null) {
-          evt.preventDefault();
-          evt.stopPropagation();
-          evt.stopImmediatePropagation();
-          closeAllPops();
-          return;
-        }
-        if (hasOpenProposalMenu()) {
-          evt.preventDefault();
-          evt.stopPropagation();
-          evt.stopImmediatePropagation();
-          closeProposalMenus(true);
-        }
-        return;
-      }
-      handleProposalKeydown(evt);
-    },
-    true,
-  );
+  ${SHELL_CLIENT_DISMISS_SCRIPT}
 
   document.addEventListener("change", (evt) => {
     handleProposalChange(evt.target);

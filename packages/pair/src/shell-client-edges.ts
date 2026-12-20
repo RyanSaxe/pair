@@ -70,10 +70,17 @@ export const SHELL_CLIENT_EDGES_SCRIPT = `
     grip.addEventListener("pointerdown", (event) => {
       if (event.button !== 0) return;
       event.preventDefault();
-      grip.setPointerCapture(event.pointerId);
+      let captured = false;
+      try {
+        grip.setPointerCapture(event.pointerId);
+        captured = true;
+      } catch {
+        // Fall back to window listeners if pointer capture fails.
+      }
       grip.classList.add("active");
       root.dataset.edgeDrag = kind;
       let width = null;
+      let ended = false;
       const restore = keepPlace();
       const move = (moveEvent) => {
         if (width === null && moveEvent.clientX === event.clientX) return;
@@ -81,17 +88,30 @@ export const SHELL_CLIENT_EDGES_SCRIPT = `
         setWidth(width);
         restore();
       };
-      grip.addEventListener("pointermove", move);
-      grip.addEventListener(
-        "lostpointercapture",
-        () => {
-          grip.removeEventListener("pointermove", move);
-          grip.classList.remove("active");
-          delete root.dataset.edgeDrag;
-          if (width !== null) saveEdgeWidth(edge, width);
-        },
-        { once: true },
-      );
+      const finish = () => {
+        if (ended) return;
+        ended = true;
+        grip.removeEventListener("pointermove", move);
+        grip.removeEventListener("lostpointercapture", finish);
+        grip.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", finish);
+        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("blur", finish);
+        grip.classList.remove("active");
+        delete root.dataset.edgeDrag;
+        if (width !== null) saveEdgeWidth(edge, width);
+      };
+      if (captured) {
+        grip.addEventListener("pointermove", move);
+        grip.addEventListener("lostpointercapture", finish, { once: true });
+        grip.addEventListener("pointercancel", finish, { once: true });
+      } else {
+        window.addEventListener("pointermove", move);
+      }
+      window.addEventListener("pointerup", finish, { once: true });
+      window.addEventListener("pointercancel", finish, { once: true });
+      window.addEventListener("blur", finish, { once: true });
     });
     grip.addEventListener("dblclick", () => {
       const restore = keepPlace();

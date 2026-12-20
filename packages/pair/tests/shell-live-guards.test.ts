@@ -454,3 +454,203 @@ void test("pair session search documents separate Agreed items and Work proposal
     "Canary rollout · Staged 5% ramp · Enable flag · Monitor p99",
   );
 });
+
+void test("per-round Agreed snapshots freeze prior rounds when later rounds update Agreed", async (t) => {
+  const h = await startHarness(t);
+  await h.tools.create_collection({
+    id: "agreed-snap",
+    title: "Agreed Snapshots",
+    providerId: "pair",
+    lease: makeLease(),
+    metadata: {
+      agreed: {
+        task: { title: "Round 1 task" },
+        items: [{ title: "Choice A" }],
+      },
+    },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>R1</h1>",
+      },
+    ],
+  });
+
+  // In-place update on Round 1 updates Round 1's snapshot
+  await h.tools.update_collection({
+    collectionId: "agreed-snap",
+    metadata: {
+      agreed: {
+        task: { title: "Round 1 task" },
+        items: [{ title: "Choice A" }, { title: "Choice B" }],
+      },
+    },
+  });
+
+  // Advancing to Round 2 with new Agreed must NOT overwrite Round 1's snapshot
+  await h.tools.update_collection({
+    collectionId: "agreed-snap",
+    round: 2,
+    metadata: {
+      allowNewRound: true,
+      agreed: {
+        task: { title: "Round 2 task" },
+        items: [{ title: "Choice A" }, { title: "Choice C" }],
+      },
+    },
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>R2</h1>",
+      },
+    ],
+  });
+
+  // Subsequent Round 2 Agreed update also leaves Round 1 frozen
+  await h.tools.update_collection({
+    collectionId: "agreed-snap",
+    metadata: {
+      agreed: {
+        task: { title: "Round 2 task" },
+        items: [{ title: "Choice A" }, { title: "Choice D" }],
+      },
+    },
+  });
+
+  const r1Res = await fetch(`${h.url}/s/agreed-snap/r/1/agreed`);
+  assert.equal(r1Res.status, 200);
+  const r1Html = await r1Res.text();
+  assert.match(r1Html, /data-pair-readonly="1"/);
+  assert.match(r1Html, /Round 1 task/);
+  assert.match(r1Html, /Choice B/);
+  assert.equal(r1Html.includes("Choice C"), false);
+  assert.equal(r1Html.includes("Choice D"), false);
+
+  const r2Html = await (await fetch(`${h.url}/s/agreed-snap/agreed`)).text();
+  assert.match(r2Html, /Round 2 task/);
+  assert.match(r2Html, /Choice D/);
+  assert.equal(r2Html.includes("Choice B"), false);
+
+  const r1Frag = z
+    .object({
+      route: z.string(),
+      round: z.number(),
+      isSnapshot: z.boolean(),
+      html: z.string(),
+    })
+    .parse(
+      await (
+        await fetch(
+          `${h.url}/api/pair/sessions/agreed-snap/view?view=agreed&round=1`,
+        )
+      ).json(),
+    );
+  assert.equal(r1Frag.route, "/s/agreed-snap/r/1/agreed");
+  assert.equal(r1Frag.round, 1);
+  assert.equal(r1Frag.isSnapshot, true);
+  assert.match(r1Frag.html, /Choice B/);
+  assert.equal(r1Frag.html.includes("Choice D"), false);
+});
+
+void test("unpublished blank pages skip blank v1 artifacts, past page rev sets readonly, sidebar shows timestamps without Current, and view fragments include phase sendIntents", async (t) => {
+  const h = await startHarness(t);
+  await h.tools.create_collection({
+    id: "rev-polish",
+    title: "Revision Polish",
+    providerId: "pair",
+    lease: makeLease(),
+    pages: [
+      { id: "spec", title: "Spec", status: "started", content: "" },
+      { id: "queue", title: "Queue", status: "pending", content: "   " },
+    ],
+  });
+
+  assert.equal(h.server.store.getArtifact("rev-polish--spec"), null);
+  assert.equal(h.server.store.getArtifact("rev-polish--queue"), null);
+
+  await h.tools.update_collection({
+    collectionId: "rev-polish",
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v1</h1>",
+      },
+    ],
+  });
+  assert.equal(
+    h.server.store.getArtifact("rev-polish--spec")?.revisions.length,
+    1,
+  );
+
+  await h.tools.update_collection({
+    collectionId: "rev-polish",
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v2</h1>",
+        summary: "Refined architecture",
+      },
+    ],
+  });
+  assert.equal(
+    h.server.store.getArtifact("rev-polish--spec")?.revisions.length,
+    2,
+  );
+
+  const latestHtml = await (await fetch(`${h.url}/s/rev-polish/p/spec`)).text();
+  assert.match(latestHtml, /<b>Rev 2<\/b>/);
+  assert.match(latestHtml, /<b>Rev 1<\/b>/);
+  assert.match(latestHtml, /class="pair-nav-ver-time"[^>]*data-rev-rel-at="/);
+  assert.equal(latestHtml.includes("· Current"), false);
+  assert.equal(latestHtml.includes('data-pair-readonly="1"'), false);
+
+  const pastRevHtml = await (
+    await fetch(`${h.url}/s/rev-polish/p/spec?rev=1`)
+  ).text();
+  assert.match(pastRevHtml, /<html[^>]*data-pair-readonly="1"/);
+  assert.match(pastRevHtml, /<main[^>]*data-pair-readonly="1"/);
+  assert.match(pastRevHtml, /"readOnlyNotes":true/);
+
+  // Phase transition updates sendIntents in SPA view fragments
+  const FragIntentsSchema = z.object({
+    sendIntents: z.array(
+      z.object({ id: z.string(), isDefault: z.boolean().optional() }),
+    ),
+  });
+  const iterFrag = FragIntentsSchema.parse(
+    await (
+      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
+    ).json(),
+  );
+  assert.equal(iterFrag.sendIntents[0]?.id, "keep-iterating");
+
+  await h.tools.update_collection({
+    collectionId: "rev-polish",
+    metadata: { phase: "plan" },
+  });
+  const planFrag = FragIntentsSchema.parse(
+    await (
+      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
+    ).json(),
+  );
+  assert.equal(planFrag.sendIntents[0]?.id, "update-plan");
+
+  await h.tools.update_collection({
+    collectionId: "rev-polish",
+    metadata: { phase: "build" },
+  });
+  const buildFrag = FragIntentsSchema.parse(
+    await (
+      await fetch(`${h.url}/api/pair/sessions/rev-polish/view?view=agreed`)
+    ).json(),
+  );
+  assert.equal(buildFrag.sendIntents[0]?.id, "keep-building");
+});

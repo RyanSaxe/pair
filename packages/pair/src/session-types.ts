@@ -109,6 +109,7 @@ export const PairRoundSchema = z.object({
   phase: SessionPhaseSchema.default("iterate"),
   label: z.string().optional(),
   pages: z.array(PairPageSchema).default([]),
+  agreed: PairAgreedSchema.optional(),
   startedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(),
   createdAt: z.string().datetime(),

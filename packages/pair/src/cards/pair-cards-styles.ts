@@ -361,7 +361,7 @@ export const PAIR_CARDS_CSS = `
   right: 0;
   left: auto;
   width: 300px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(100vw - 24px);
   padding: 4px;
   transform-origin: top right;
   animation: pair-prop-menu-in 0.14s var(--ease);

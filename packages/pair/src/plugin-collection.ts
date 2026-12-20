@@ -131,6 +131,11 @@ function upsertSingleBackingArtifact(options: {
   return art ? art.id : null;
 }
 
+function shouldSkipBackingArtifact(page: PluginCollectionPageInput): boolean {
+  const status = page.status ?? "published";
+  return status !== "published" && (page.content ?? "").trim().length === 0;
+}
+
 function upsertBackingArtifactsForPages(options: {
   readonly pairStore: PairStore | null;
   readonly sessionId: string;
@@ -145,6 +150,7 @@ function upsertBackingArtifactsForPages(options: {
   if (!pairStore || !pages || pages.length === 0) return artifactIds;
   const existingById = new Map(existingPages.map((p) => [p.id, p]));
   for (const page of pages) {
+    if (shouldSkipBackingArtifact(page)) continue;
     const targetId =
       existingById.get(page.id)?.artifactId ?? `${sessionId}--${page.id}`;
     const id = upsertSingleBackingArtifact({
@@ -484,6 +490,7 @@ export function handlePairUpdateCollection(
   assertAgentProposalsAllowed(existing, meta.proposals);
 
   let session = applySessionMetaPatch(deps, existing, input);
+  session = applyCollectionPagesUpdate({ deps, session, input });
   if (meta.agreed) {
     session = deps.sessions.updateAgreed(
       session.id,
@@ -491,8 +498,6 @@ export function handlePairUpdateCollection(
     );
     deps.onMutate("agreed:updated", session);
   }
-
-  session = applyCollectionPagesUpdate({ deps, session, input });
   session = upsertProposalsOnSession(deps, session, meta.proposals);
 
   if (meta.phase) {

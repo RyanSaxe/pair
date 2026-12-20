@@ -8,6 +8,7 @@ export interface PageVersionEntry {
   readonly customLabel: string;
   readonly isLatestVersion: boolean;
   readonly href: string;
+  readonly updatedAt: string;
 }
 
 export interface ShellNavRenderDeps {
@@ -56,6 +57,11 @@ function renderNavPageIndicator(options: {
   return "";
 }
 
+function extractRoundCustomLabel(round: PairRound): string {
+  const rawLabel = round.label?.trim() ?? "";
+  return rawLabel && rawLabel.toLowerCase() !== "latest" ? rawLabel : "";
+}
+
 function buildPageVersionHistory(
   session: PairSession,
 ): Map<string, readonly PageVersionEntry[]> {
@@ -63,13 +69,15 @@ function buildPageVersionHistory(
   const chronological = session.rounds.toSorted((a, b) => a.number - b.number);
   const byPage = new Map<
     string,
-    Array<{ readonly roundNumber: number; readonly customLabel: string }>
+    Array<{
+      readonly roundNumber: number;
+      readonly customLabel: string;
+      readonly updatedAt: string;
+    }>
   >();
 
   for (const round of chronological) {
-    const rawLabel = round.label?.trim() ?? "";
-    const customLabel =
-      rawLabel && rawLabel.toLowerCase() !== "latest" ? rawLabel : "";
+    const customLabel = extractRoundCustomLabel(round);
     for (const page of round.pages) {
       if (page.status !== "published") continue;
       let list = byPage.get(page.id);
@@ -77,7 +85,11 @@ function buildPageVersionHistory(
         list = [];
         byPage.set(page.id, list);
       }
-      list.push({ roundNumber: round.number, customLabel });
+      list.push({
+        roundNumber: round.number,
+        customLabel,
+        updatedAt: page.publishedAt ?? page.updatedAt,
+      });
     }
   }
 
@@ -98,12 +110,36 @@ function buildPageVersionHistory(
           customLabel: entry.customLabel,
           isLatestVersion: version === total,
           href,
+          updatedAt: entry.updatedAt,
         };
       })
       .toReversed();
     history.set(pageId, versions);
   }
   return history;
+}
+
+function formatCompactRelativeTime(iso: string, nowMs: number): string {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  const secs = Math.floor(Math.max(0, nowMs - parsed) / 1000);
+  if (secs < 60) return "Just now";
+  const mins = Math.floor(secs / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+function renderRelativeTimeTag(
+  iso: string,
+  nowMs: number,
+  escapeHtml: (text: string) => string,
+): string {
+  const rel = formatCompactRelativeTime(iso, nowMs);
+  if (!rel) return "";
+  const safeIso = escapeHtml(iso);
+  return `<time class="pair-nav-ver-time" datetime="${safeIso}" data-rev-rel-at="${safeIso}">${escapeHtml(rel)}</time>`;
 }
 
 function renderPageVersionTimeline(options: {
@@ -124,11 +160,17 @@ function renderPageVersionTimeline(options: {
     expanded,
     escapeHtml,
   } = options;
+  const nowMs = Date.now();
   const items = versions
     .map((entry) => {
       const isCur = activePage && entry.roundNumber === activeRoundNumber;
       const latestSuffix = entry.isLatestVersion ? ", latest" : "";
-      const titleHtml = `<b>v${entry.version}</b> · Round ${entry.roundNumber}${latestSuffix}`;
+      const timeHtml = renderRelativeTimeTag(
+        entry.updatedAt,
+        nowMs,
+        escapeHtml,
+      );
+      const titleHtml = `<span class="pair-nav-ver-name"><b>v${entry.version}</b> · Round ${entry.roundNumber}${latestSuffix}</span>${timeHtml}`;
       const subHtml = entry.customLabel
         ? `<span class="pair-nav-ver-sub">${escapeHtml(entry.customLabel)}</span>`
         : "";
@@ -136,12 +178,6 @@ function renderPageVersionTimeline(options: {
     })
     .join("");
   return `<ol class="pair-nav-vers" id="${listId}" data-nav-vers="${escapeHtml(pageId)}"${expanded ? "" : " hidden"}>${items}</ol>`;
-}
-
-function formatRevisionSuffix(isCur: boolean, isLatest: boolean): string {
-  if (isCur) return " · Current";
-  if (isLatest) return " · Latest";
-  return "";
 }
 
 function renderArtifactRevisionTimeline(options: {
@@ -154,12 +190,16 @@ function renderArtifactRevisionTimeline(options: {
 }): string {
   const { listId, pageId, revisions, activePage, expanded, escapeHtml } =
     options;
+  const nowMs = Date.now();
   const items = revisions.entries
     .map((entry) => {
       const isCur = activePage && entry.revision === revisions.currentRevision;
-      const isLatest = entry.revision === revisions.latestRevision;
-      const suffix = formatRevisionSuffix(isCur, isLatest);
-      const titleHtml = `<b>Rev ${entry.revision}</b>${suffix}`;
+      const timeHtml = renderRelativeTimeTag(
+        entry.createdAt,
+        nowMs,
+        escapeHtml,
+      );
+      const titleHtml = `<span class="pair-nav-ver-name"><b>Rev ${entry.revision}</b></span>${timeHtml}`;
       const summary =
         entry.summary?.trim() ||
         (entry.revision === 1 ? "Initial revision" : "");
@@ -306,9 +346,12 @@ export function renderOutlineNavList(options: {
   const sid = encodeURIComponent(session.id);
   const versionHistory = buildPageVersionHistory(session);
 
+  const agreedHref = isLatest
+    ? `/s/${sid}/agreed`
+    : `/s/${sid}/r/${round.number}/agreed`;
   const agreedCurrent =
     activeView.kind === "agreed" ? ' aria-current="page"' : "";
-  const agreedLink = `<a class="pair-nav-item" href="/s/${sid}/agreed"${agreedCurrent}><span>Agreed</span></a>`;
+  const agreedLink = `<a class="pair-nav-item" href="${agreedHref}"${agreedCurrent}><span>Agreed</span></a>`;
 
   const pageLinks = round.pages
     .map((page, index) =>
