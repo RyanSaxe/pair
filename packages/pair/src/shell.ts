@@ -385,7 +385,7 @@ function buildOverlayConfig(options: {
     hideRevisionFooter: false,
     hostOwnsNavigation: true,
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
-    suppressStatusPill: false,
+    suppressStatusPill: options.view.kind === "work",
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {

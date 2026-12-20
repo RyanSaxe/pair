@@ -473,6 +473,50 @@ export const PAIR_CARDS_CSS = `
   font: 450 12px/1 var(--mono);
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.pair-round-progress {
+  padding: 10px 14px;
+}
+.pair-round-progress-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  min-width: 0;
+}
+.pair-round-progress-head::-webkit-details-marker {
+  display: none;
+}
+.pair-round-progress-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pair-round-progress-count {
+  font-size: 12px;
+  color: var(--fg-3);
+  flex: none;
+}
+.pair-round-progress-head::after {
+  content: "▾";
+  color: var(--fg-3);
+  font-size: 11.5px;
+  flex: none;
+}
+.pair-round-progress[open] > .pair-round-progress-head::after {
+  content: "▴";
+}
+.pair-round-progress[open] > .pair-prog-list {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
 .pair-prog-ic {
   width: 16px;

@@ -78,11 +78,11 @@ export function findScrollContainer(el: Element | null): Element | null {
   return null;
 }
 
-export const CORNER_TRIGGER_SIZE_PX = 24;
-const CORNER_OFFSET_RIGHT_PX = 14;
-const CORNER_OFFSET_TOP_PX = 10;
+export const CORNER_TRIGGER_SIZE_PX = 20;
+const CORNER_OFFSET_RIGHT_PX = 24;
+const CORNER_OFFSET_TOP_PX = 12;
 const CORNER_VIEWPORT_PAD_PX = 6;
-const CORNER_DEOVERLAP_STEP_PX = 28;
+const CORNER_DEOVERLAP_STEP_PX = 24;
 
 function readSafeBottomInset(propSafeBottom?: number): number {
   let cssBarBottom = 0;

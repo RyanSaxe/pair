@@ -710,11 +710,14 @@ export function buildShellClientScript(
         data.outline.currentRevision < data.outline.latestRevision,
     );
     const isReadOnly = isSnapshot || isPastRev;
+    const isWorkRoute =
+      typeof data.route === "string" &&
+      (data.route.endsWith("/work") || data.route.includes("/work?"));
     const cfg = window.__PAIR_OVERLAY_CONFIG__;
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = isReadOnly;
-      cfg.suppressStatusPill = false;
+      cfg.suppressStatusPill = isWorkRoute;
       cfg.outline = data.outline || undefined;
     }
     window.dispatchEvent(
@@ -724,7 +727,7 @@ export function buildShellClientScript(
           round: data.round,
           isSnapshot,
           readOnlyNotes: isReadOnly,
-          suppressStatusPill: false,
+          suppressStatusPill: isWorkRoute,
           outline: data.outline || null,
         },
       }),

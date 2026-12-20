@@ -209,11 +209,11 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.match(liveStubHtml, /Rendering p95 chart/);
   assert.match(liveStubHtml, /class="pair-loading-log"/);
 
-  // Overlay config on latest round keeps uniform chrome (never suppresses Working pill on /work or hides revision footer)
+  // Overlay config on /work suppresses the duplicate floating status pill (Work renders its own live bar) while other routes keep it visible
   const latestCfg = extractOverlayConfig(workHtml);
   assert.equal(latestCfg.hideRevisionFooter, false);
   assert.equal(latestCfg.readOnlyNotes, false);
-  assert.equal(latestCfg.suppressStatusPill, false);
+  assert.equal(latestCfg.suppressStatusPill, true);
   assert.equal(latestCfg.revisionHrefTemplate, undefined);
   assert.equal(extractOverlayConfig(liveStubHtml).suppressStatusPill, false);
 

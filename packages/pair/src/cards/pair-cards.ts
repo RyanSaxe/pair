@@ -553,17 +553,27 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     input.startedAt && Number.isFinite(startedMs)
       ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`
       : "";
+  const hasRunning = input.items.some((item) => item.state === "now");
+  const statusIcon = hasRunning
+    ? '<span class="pk-pulse" aria-hidden="true"></span>'
+    : '<span class="pair-prog-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
+  const countMeta =
+    input.items.length > 1
+      ? `<span class="pair-round-progress-count">${input.items.length} items</span>`
+      : "";
   const rows = input.items
     .map((item) => renderRoundProgressRow(item, nowMs))
     .join("\n");
 
-  return `<section class="pair-card pair-round-progress" data-round-progress="active">
-  <div class="pair-card-head">
-    <h2 class="pair-card-title">${escapeHtml(title)}</h2>
+  return `<details class="pair-card pair-round-progress" data-round-progress="active">
+  <summary class="pair-round-progress-head">
+    ${statusIcon}
+    <span class="pair-round-progress-title">${escapeHtml(title)}</span>
+    ${countMeta}
     ${elapsedTag}
-  </div>
+  </summary>
   <ul class="pair-prog-list">${rows}</ul>
-</section>`;
+</details>`;
 }
 
 function formatPageBuildDuration(page: RoundTimingPageItem): string {
