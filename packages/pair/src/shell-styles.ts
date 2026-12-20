@@ -101,9 +101,6 @@ export const PAIR_SHELL_CSS = `
   :root {
     --sidebar-width: 224px;
   }
-  body.pair-shell-body {
-    background: var(--card);
-  }
 }
 html {
   overflow-x: clip;
@@ -120,6 +117,12 @@ body.pair-shell-body {
   background: var(--page);
   -webkit-font-smoothing: antialiased;
   overflow-x: clip;
+}
+@media (max-width: 1160px), (pointer: coarse) and (max-height: 500px) {
+  html,
+  body.pair-shell-body {
+    background: var(--card);
+  }
 }
 .pair-shell-body [hidden] {
   display: none !important;

@@ -573,8 +573,27 @@ async function verifyGeometry(
       );
     }
 
-    // Drawer geometries (<= 820px or short coarse landscape): opening the sidebar rail fills full viewport height
+    // Drawer geometries (<= 820px or short coarse landscape): full-bleed canvas color & full-height drawer
     if (geo.width <= 820 || (geo.hasTouch && geo.height <= 500)) {
+      const bgParity = await page.evaluate(() => {
+        const app = document.querySelector(".pair-app");
+        return {
+          htmlBg: getComputedStyle(document.documentElement).backgroundColor,
+          bodyBg: getComputedStyle(document.body).backgroundColor,
+          appBg: app ? getComputedStyle(app).backgroundColor : "",
+        };
+      });
+      assert.equal(
+        bgParity.bodyBg,
+        bgParity.appBg,
+        `${geo.id}: body background (${bgParity.bodyBg}) must match .pair-app (${bgParity.appBg}) with zero bottom color seam`,
+      );
+      assert.equal(
+        bgParity.htmlBg,
+        bgParity.appBg,
+        `${geo.id}: html background (${bgParity.htmlBg}) must match .pair-app (${bgParity.appBg}) with zero bottom color seam`,
+      );
+
       await clickDockItem(page, "Toggle sidebar");
       await waitSettle(page, 180);
       const drawer = await page.evaluate(() => {
