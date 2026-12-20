@@ -454,7 +454,8 @@ async function handleUpdateOverlayThread(
       sendError(ctx.res, 404, "Thread message not found.");
       return;
     }
-  } else if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
+  }
+  if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
@@ -468,6 +469,7 @@ async function handleUpdateOverlayThread(
   const reviewPatch = buildThreadReviewPatch({
     prev: prevExtra,
     resolved: input.resolved,
+    agreedMessageId: input.agreedMessageId,
     toggleReaction: Boolean(input.toggleReaction),
     includeInReview: input.includeInReview,
     nowIso: new Date().toISOString(),
@@ -704,21 +706,22 @@ async function handleCreateSubmission(
     message: formatSubmissionWakeMessage({ targetId, batch }),
   });
   const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
-  const nextEventId = sidecar.lastEventId + 1;
+  const freshSidecar = readOverlaySidecar(ctx.store, targetId);
+  const nextEventId = freshSidecar.lastEventId + 1;
   const chosenSet = new Set(noteIds);
   writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
+    ...freshSidecar,
     lastEventId: nextEventId,
-    notes: sidecar.notes.map((n) =>
+    notes: freshSidecar.notes.map((n) =>
       chosenSet.has(n.id) ? { ...n, draft: false, submittedIn: batch.id } : n,
     ),
     threadExtras: buildSubmissionThreadExtras(
-      sidecar.threadExtras,
+      freshSidecar.threadExtras,
       threadIds,
       batch.createdAt,
     ),
     submissionExtras: {
-      ...sidecar.submissionExtras,
+      ...freshSidecar.submissionExtras,
       [batch.id]: {
         eventId: String(nextEventId),
         noteIds,

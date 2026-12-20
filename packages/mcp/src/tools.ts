@@ -18,6 +18,7 @@ import {
   buildUpdateCollectionHandler,
   createCollectionPageArtifact,
   finalizeUpdatedArtifactResult,
+  prepareLinkedCollectionPageUpdate,
 } from "./collection-tools.ts";
 import {
   assertUpdatedRevisionAfterBatch,
@@ -249,6 +250,13 @@ function buildUpdateArtifactHandler(
     } else if (nextKind === "html") {
       validateHtmlContent(input.content);
     }
+    const prepared = await prepareLinkedCollectionPageUpdate({
+      hub,
+      leases,
+      artifact: existing,
+      nextKind,
+      input,
+    });
     const added = hub.store.addRevision(existing.id, {
       content: input.content,
       data: input.data,
@@ -288,6 +296,7 @@ function buildUpdateArtifactHandler(
       nextKind,
       input,
       takenOverFrom: claim.takenOverFrom,
+      prepared,
     });
   };
 }
@@ -658,7 +667,7 @@ function buildReplyThreadHandler(
       );
     }
     if (input.tsx !== undefined) {
-      await hub.tsxCompiler.compile(input.tsx);
+      await hub.tsxCompiler.compile(input.tsx, undefined, { kind: "reply" });
     }
     if (input.html !== undefined) {
       validateHtmlContent(input.html);

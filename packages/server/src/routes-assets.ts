@@ -15,6 +15,7 @@ import {
 } from "./compiler/reply-render.ts";
 import type { ReplyTheme } from "./compiler/reply-render.ts";
 import { VENDOR_IMPORT_ENTRIES } from "./compiler/tsx.ts";
+import { formatPageThemeCss } from "./html.ts";
 import { escapeHtml, readJsonBody, sendError } from "./http-utils.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
@@ -181,10 +182,12 @@ async function serveTsxReplyView(options: {
     sendError(ctx.res, 404, "TSX reply content not found.");
     return;
   }
+  const userKitCss = formatPageThemeCss(ctx.getConfig().theme);
   try {
     await ctx.tsxCompiler.compile(
       message.tsx,
       `reply:${targetId}:${threadId}:${message.id}`,
+      { kind: "reply" },
     );
   } catch (error) {
     const errText = error instanceof Error ? error.message : String(error);
@@ -192,6 +195,7 @@ async function serveTsxReplyView(options: {
       html: `<section class="pk-callout" data-tone="danger"><pre class="pk-error-pre">${escapeHtml(errText)}</pre></section>`,
       theme,
       frameId,
+      userKitCss,
     });
     sendHtmlWithCors(ctx.res, html);
     return;
@@ -202,6 +206,7 @@ async function serveTsxReplyView(options: {
     vendorEntries: VENDOR_IMPORT_ENTRIES,
     theme,
     frameId,
+    userKitCss,
   });
   sendHtmlWithCors(ctx.res, html);
 }
@@ -222,6 +227,7 @@ async function handleReplyModule(
   const code = await ctx.tsxCompiler.compileModule(
     message.tsx,
     `reply:${targetId}:${threadId}:${messageId}`,
+    { kind: "reply" },
   );
   sendBufferWithCors(
     ctx.res,
@@ -263,7 +269,12 @@ export async function serveReplyView(
   }
   sendHtmlWithCors(
     ctx.res,
-    buildHtmlReplyShellHtml({ html: message.html, theme, frameId }),
+    buildHtmlReplyShellHtml({
+      html: message.html,
+      theme,
+      frameId,
+      userKitCss: formatPageThemeCss(ctx.getConfig().theme),
+    }),
   );
 }
 

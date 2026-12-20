@@ -1,4 +1,4 @@
-import { resolveNamespace } from "@ryansaxe/pair-protocol";
+import { deriveLiveness, resolveNamespace } from "@ryansaxe/pair-protocol";
 import type { Artifact, LivenessState } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactMeta,
@@ -182,8 +182,10 @@ async function renderTsxRevisionHtml(options: {
   queryRev: number | undefined;
   tailwindCss: string;
   overlayScriptTag: string;
+  readOnly: boolean;
 }): Promise<string> {
-  const { ctx, result, queryRev, tailwindCss, overlayScriptTag } = options;
+  const { ctx, result, queryRev, tailwindCss, overlayScriptTag, readOnly } =
+    options;
   const meta = toTsxArtifactMeta(result.artifact, result.title);
   const dataRecord = toDataRecord(result.data);
   const theme = ctx.getConfig().theme;
@@ -195,6 +197,7 @@ async function renderTsxRevisionHtml(options: {
     tailwindCss,
     htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
     overlayHtml: overlayScriptTag,
+    readOnly,
   };
   if (queryRev === undefined) {
     return ctx.tsxCompiler.renderDocument(meta, result.content, shared);
@@ -203,6 +206,68 @@ async function renderTsxRevisionHtml(options: {
     ...shared,
     source: result.content,
   });
+}
+
+function buildArtifactOverlayScriptTag(options: {
+  ctx: ServerRouteContext;
+  result: NonNullable<ReturnType<PairStore["readRevision"]>>;
+  liveness: LivenessState;
+  override?: OverlayConfig;
+}): string {
+  const { ctx, result, liveness, override } = options;
+  const overlayConfig =
+    override ??
+    buildArtifactOverlayConfig({
+      artifact: result.artifact,
+      title: result.title,
+      revision: result.revision.number,
+      liveness,
+      themeCss: formatOverlayThemeCss(ctx.getConfig().theme),
+    });
+  return buildOverlayInjectionHtml(overlayConfig, {
+    scriptUrl: ctx.overlayScriptUrl,
+  });
+}
+
+async function renderStoredHtmlOrTsxResponse(options: {
+  ctx: ServerRouteContext;
+  result: NonNullable<ReturnType<PairStore["readRevision"]>>;
+  queryRev: number | undefined;
+  overlayConfig?: OverlayConfig;
+}): Promise<void> {
+  const { ctx, result, queryRev, overlayConfig } = options;
+  const overlayScriptTag = buildArtifactOverlayScriptTag({
+    ctx,
+    result,
+    liveness: await computeArtifactLiveness(
+      result.artifact,
+      ctx.upstreamTimeoutMs,
+    ),
+    override: overlayConfig,
+  });
+  const readOnly = result.revision.number < result.artifact.currentRevision;
+  const tailwindCss = await compileTailwindCss(result.content);
+  const html =
+    result.revision.kind === "tsx"
+      ? await renderTsxRevisionHtml({
+          ctx,
+          result,
+          queryRev,
+          tailwindCss,
+          overlayScriptTag,
+          readOnly,
+        })
+      : renderArtifactHtml({
+          content: result.content,
+          title: result.title,
+          overlayScriptTag,
+          data: result.data,
+          hasData: result.hasData,
+          theme: ctx.getConfig().theme,
+          tailwindCss,
+          readOnly,
+        });
+  sendHtml(ctx.res, 200, html);
 }
 
 export async function renderStoredArtifactResponse(options: {
@@ -229,28 +294,22 @@ export async function renderStoredArtifactResponse(options: {
       formatLastTargetCookie(options.cookieTargetId ?? artifactId),
     );
   }
-  const overlayConfig =
-    options.overlayConfig ??
-    buildArtifactOverlayConfig({
-      artifact: result.artifact,
-      title: result.title,
-      revision: result.revision.number,
-      liveness: await computeArtifactLiveness(
-        result.artifact,
-        ctx.upstreamTimeoutMs,
-      ),
-      themeCss: formatOverlayThemeCss(ctx.getConfig().theme),
-    });
-  const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
-    scriptUrl: ctx.overlayScriptUrl,
-  });
-
   if (result.artifact.kind === "url") {
     await proxyToUpstream({
       req: ctx.req,
       res: ctx.res,
       upstreamUrl: result.artifact.upstreamUrl ?? result.content.trim(),
-      overlayScriptTag,
+      overlayScriptTag: () =>
+        buildArtifactOverlayScriptTag({
+          ctx,
+          result,
+          liveness: deriveLiveness({
+            archived: result.artifact.archived,
+            lease: result.artifact.lease,
+            upstreamReachable: true,
+          }),
+          override: options.overlayConfig,
+        }),
       mountPrefix: `/a/${encodeURIComponent(result.artifact.id)}`,
       subPath,
       search: ctx.url.search,
@@ -258,27 +317,16 @@ export async function renderStoredArtifactResponse(options: {
     });
     return true;
   }
-
-  const tailwindCss = await compileTailwindCss(result.content);
-  const html =
-    result.revision.kind === "tsx"
-      ? await renderTsxRevisionHtml({
-          ctx,
-          result,
-          queryRev,
-          tailwindCss,
-          overlayScriptTag,
-        })
-      : renderArtifactHtml({
-          content: result.content,
-          title: result.title,
-          overlayScriptTag,
-          data: result.data,
-          hasData: result.hasData,
-          theme: ctx.getConfig().theme,
-          tailwindCss,
-        });
-  sendHtml(ctx.res, 200, html);
+  if (ctx.method !== "GET" && ctx.method !== "HEAD") {
+    sendError(ctx.res, 405, "Method not allowed.");
+    return true;
+  }
+  await renderStoredHtmlOrTsxResponse({
+    ctx,
+    result,
+    queryRev,
+    overlayConfig: options.overlayConfig,
+  });
   return true;
 }
 
@@ -360,7 +408,7 @@ const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
       }),
   },
   {
-    methods: ["GET", "POST"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     pattern: /^\/a\/([^/]+)(\/.*)?$/,
     handle: (ctx, m) =>
       serveArtifactRevision({

@@ -91,6 +91,43 @@ void test("theme engine defaults to Catppuccin Latte/Mocha, supports all 5 prese
   );
 });
 
+function srgbChannelToLinear(channel: number): number {
+  const s = channel / 255;
+  return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+}
+
+function relativeLuminance(hex: string): number {
+  const clean = hex.replace("#", "");
+  const r = srgbChannelToLinear(Number.parseInt(clean.slice(0, 2), 16));
+  const g = srgbChannelToLinear(Number.parseInt(clean.slice(2, 4), 16));
+  const b = srgbChannelToLinear(Number.parseInt(clean.slice(4, 6), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hexA: string, hexB: string): number {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+void test("theme presets meet WCAG contrast floors for fg-3, rose-pine dark ok, and tokyo-night light", () => {
+  for (const preset of Object.values(THEME_PRESETS)) {
+    for (const mode of ["light", "dark"] as const) {
+      const tokens = preset[mode];
+      assert.ok(
+        contrastRatio(tokens["fg-3"], tokens.card) >= 4.2,
+        `${preset.id}.${mode} --fg-3 on --card below 4.2`,
+      );
+    }
+  }
+  const rpDark = THEME_PRESETS["rose-pine"].dark;
+  assert.ok(contrastRatio(rpDark.ok, rpDark.raise) >= 4.5);
+  const tnLight = THEME_PRESETS["tokyo-night"].light;
+  assert.ok(contrastRatio(tnLight["fg-2"], tnLight.card) >= 4.5);
+  assert.ok(contrastRatio(tnLight.accent, tnLight.card) >= 4.5);
+  assert.ok(contrastRatio(tnLight.red, tnLight.card) >= 4.5);
+});
+
 void test("FeedbackBatch and Collection stay generic with optional intent and metadata", () => {
   const withoutIntent = FeedbackBatchSchema.parse({
     id: "fb-1",

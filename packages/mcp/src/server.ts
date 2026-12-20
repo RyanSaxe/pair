@@ -42,7 +42,7 @@ export const PAIR_MCP_INSTRUCTIONS = [
 ].join(" ");
 
 export interface CreatePairMcpServerOptions {
-  readonly hub: PairServerHandle;
+  readonly hub?: PairServerHandle;
   readonly name?: string;
   readonly version?: string;
   readonly instructions?: string;
@@ -420,7 +420,27 @@ function registerComponentReference(
 export function createPairMcpServer(
   options: CreatePairMcpServerOptions,
 ): McpServer {
-  assertValidToolOptions(options);
+  const remoteExecutor = options.remoteExecutor;
+  let handlers: PairToolHandlers | null = null;
+  if (!remoteExecutor) {
+    if (!options.hub) {
+      throw new Error(
+        "createToolHandlers requires options.hub (a PairServerHandle from createPairServer).",
+      );
+    }
+    const localOptions = { ...options, hub: options.hub };
+    assertValidToolOptions(localOptions);
+    handlers = createToolHandlers({
+      hub: options.hub,
+      baseUrl: options.baseUrl,
+      phoneBaseUrl: options.phoneBaseUrl,
+      upstreamTimeoutMs: options.upstreamTimeoutMs,
+      env: options.env,
+      openBrowserUrl: options.openBrowserUrl,
+      ancestorPids: options.ancestorPids,
+      allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
+    });
+  }
   const server = new McpServer(
     {
       name: options.name ?? "@ryansaxe/pair-mcp",
@@ -430,19 +450,6 @@ export function createPairMcpServer(
       instructions: options.instructions ?? PAIR_MCP_INSTRUCTIONS,
     },
   );
-  const remoteExecutor = options.remoteExecutor;
-  const handlers = remoteExecutor
-    ? null
-    : createToolHandlers({
-        hub: options.hub,
-        baseUrl: options.baseUrl,
-        phoneBaseUrl: options.phoneBaseUrl,
-        upstreamTimeoutMs: options.upstreamTimeoutMs,
-        env: options.env,
-        openBrowserUrl: options.openBrowserUrl,
-        ancestorPids: options.ancestorPids,
-        allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
-      });
   const runner = createToolRunner({
     handlers,
     remoteExecutor,

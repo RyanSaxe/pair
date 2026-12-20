@@ -15,7 +15,7 @@ export interface ProxyUpstreamOptions {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
   readonly upstreamUrl: string;
-  readonly overlayScriptTag: string;
+  readonly overlayScriptTag: string | (() => Promise<string> | string);
   readonly mountPrefix?: string;
   readonly subPath?: string;
   readonly search?: string;
@@ -105,7 +105,7 @@ function rewriteHtmlRootRelativeUrls(
 
 function buildProxyRuntimeShim(mountPrefix: string): string {
   const prefixJson = JSON.stringify(mountPrefix);
-  return `<script data-pair-proxy-shim="1">(function(){var P=${prefixJson};function rw(u){if(typeof u!=="string"||u.charAt(0)!=="/"||u.charAt(1)==="/")return u;if(u===P||u.indexOf(P+"/")===0||u.indexOf("/__pair/")===0||u.indexOf("/api/pair/")===0||u.indexOf("/api/config")===0||u.indexOf("/api/notifications")===0||u.indexOf("/api/targets/")===0||u.indexOf("/api/uploads/")===0||u.indexOf("/api/threads")===0||u.indexOf("/api/search")===0)return u;return P+u;}if(typeof window.fetch==="function"){var f=window.fetch.bind(window);window.fetch=function(i,n){if(typeof i==="string")return f(rw(i),n);if(i instanceof URL&&i.origin===location.origin)return f(rw(i.pathname+i.search+i.hash),n);return f(i,n);};}if(typeof XMLHttpRequest==="function"){var o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);a[1]=rw(u);return o.apply(this,a);};}if(typeof window.EventSource==="function"){var ES=window.EventSource;var WrappedES=function(u,o){var next=typeof u==="string"?rw(u):u instanceof URL&&u.origin===location.origin?rw(u.pathname+u.search+u.hash):u;return new ES(next,o);};WrappedES.prototype=ES.prototype;WrappedES.CONNECTING=ES.CONNECTING;WrappedES.OPEN=ES.OPEN;WrappedES.CLOSED=ES.CLOSED;window.EventSource=WrappedES;}if(window.history){["pushState","replaceState"].forEach(function(k){var fn=history[k];if(typeof fn==="function"){history[k]=function(s,t,u){return fn.call(this,s,t,typeof u==="string"?rw(u):u);};}});}})();</script>`;
+  return `<script data-pair-proxy-shim="1">(function(){var P=${prefixJson};function rw(u){if(typeof u!=="string"||u.charAt(0)!=="/"||u.charAt(1)==="/")return u;if(u===P||u.indexOf(P+"/")===0||u.indexOf("/__pair/")===0||u.indexOf("/api/pair/")===0||u.indexOf("/api/config")===0||u.indexOf("/api/notifications")===0||u.indexOf("/api/targets/")===0||u.indexOf("/api/uploads/")===0||u.indexOf("/api/threads")===0||u.indexOf("/api/search")===0)return u;return P+u;}if(typeof window.fetch==="function"){var f=window.fetch.bind(window);window.fetch=function(i,n){if(typeof i==="string")return f(rw(i),n);if(i instanceof URL&&i.origin===location.origin)return f(rw(i.pathname+i.search+i.hash),n);if(typeof Request==="function"&&i instanceof Request){var u=new URL(i.url,location.href);if(u.origin===location.origin){var p=u.pathname+u.search+u.hash;var np=rw(p);if(np!==p)return f(new Request(u.origin+np,i),n);}}return f(i,n);};}if(typeof XMLHttpRequest==="function"){var o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);a[1]=rw(u);return o.apply(this,a);};}if(typeof window.EventSource==="function"){var ES=window.EventSource;var WrappedES=function(u,o){var next=typeof u==="string"?rw(u):u instanceof URL&&u.origin===location.origin?rw(u.pathname+u.search+u.hash):u;return new ES(next,o);};WrappedES.prototype=ES.prototype;WrappedES.CONNECTING=ES.CONNECTING;WrappedES.OPEN=ES.OPEN;WrappedES.CLOSED=ES.CLOSED;window.EventSource=WrappedES;}if(window.history){["pushState","replaceState"].forEach(function(k){var fn=history[k];if(typeof fn==="function"){history[k]=function(s,t,u){return fn.call(this,s,t,typeof u==="string"?rw(u):u);};}});}})();</script>`;
 }
 
 function injectHeadShim(html: string, shim: string): string {
@@ -155,7 +155,7 @@ function filterRequestHeaders(
 
 function filterResponseHeaders(
   headers: IncomingHttpHeaders,
-  stripLength: boolean,
+  options: { readonly stripLength: boolean; readonly stripCsp?: boolean },
 ): OutgoingHttpHeaders {
   const out: OutgoingHttpHeaders = {};
   for (const [key, value] of Object.entries(headers)) {
@@ -163,7 +163,14 @@ function filterResponseHeaders(
     if (lower === "connection" || lower === "transfer-encoding") {
       continue;
     }
-    if (stripLength && lower === "content-length") {
+    if (options.stripLength && lower === "content-length") {
+      continue;
+    }
+    if (
+      options.stripCsp &&
+      (lower === "content-security-policy" ||
+        lower === "content-security-policy-report-only")
+    ) {
       continue;
     }
     if (value !== undefined) {
@@ -177,6 +184,17 @@ function isHtmlContentType(headers: IncomingHttpHeaders): boolean {
   const raw = headers["content-type"];
   if (typeof raw !== "string") return false;
   return raw.toLowerCase().includes("text/html");
+}
+
+function isStreamingContentType(headers: IncomingHttpHeaders): boolean {
+  const raw = headers["content-type"];
+  if (typeof raw !== "string") return false;
+  const lower = raw.toLowerCase();
+  return (
+    lower.includes("text/event-stream") ||
+    lower.includes("application/x-ndjson") ||
+    lower.includes("multipart/x-mixed-replace")
+  );
 }
 
 function readStreamBuffer(stream: IncomingMessage): Promise<Buffer> {
@@ -227,7 +245,7 @@ function applyLocationRewrite(opts: {
 function handleUpstreamResponse(options: {
   upstreamRes: IncomingMessage;
   res: ServerResponse;
-  overlayScriptTag: string;
+  overlayScriptTag: string | (() => Promise<string> | string);
   mountPrefix?: string;
   upstreamOrigin?: string;
 }): Promise<void> {
@@ -235,15 +253,22 @@ function handleUpstreamResponse(options: {
     options;
   const status = upstreamRes.statusCode ?? 200;
   if (isHtmlContentType(upstreamRes.headers)) {
-    return readStreamBuffer(upstreamRes).then((rawBuf) => {
+    return readStreamBuffer(upstreamRes).then(async (rawBuf) => {
       let html = rawBuf.toString("utf8");
       if (mountPrefix) {
         html = rewriteHtmlRootRelativeUrls(html, mountPrefix);
         html = injectHeadShim(html, buildProxyRuntimeShim(mountPrefix));
       }
-      const injected = injectOverlayBeforeBodyClose(html, overlayScriptTag);
+      const tag =
+        typeof overlayScriptTag === "function"
+          ? await overlayScriptTag()
+          : overlayScriptTag;
+      const injected = injectOverlayBeforeBodyClose(html, tag);
       const outBuf = Buffer.from(injected, "utf8");
-      const headers = filterResponseHeaders(upstreamRes.headers, true);
+      const headers = filterResponseHeaders(upstreamRes.headers, {
+        stripLength: true,
+        stripCsp: true,
+      });
       applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
       headers["content-length"] = outBuf.length;
       res.writeHead(status, headers);
@@ -257,17 +282,22 @@ function handleUpstreamResponse(options: {
         mountPrefix,
       );
       const outBuf = Buffer.from(rewritten, "utf8");
-      const headers = filterResponseHeaders(upstreamRes.headers, true);
+      const headers = filterResponseHeaders(upstreamRes.headers, {
+        stripLength: true,
+      });
       headers["content-length"] = outBuf.length;
       res.writeHead(status, headers);
       res.end(outBuf);
     });
   }
-  const headers = filterResponseHeaders(upstreamRes.headers, false);
+  const headers = filterResponseHeaders(upstreamRes.headers, {
+    stripLength: false,
+  });
   applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
   res.writeHead(status, headers);
   return new Promise((resolve, reject) => {
     upstreamRes.on("end", resolve);
+    upstreamRes.on("close", resolve);
     upstreamRes.on("error", reject);
     upstreamRes.pipe(res);
   });
@@ -284,6 +314,37 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
   const method = options.req.method ?? "GET";
 
   return new Promise((resolve) => {
+    let settled = false;
+    let clientClosed = false;
+    let activeUpstreamRes: IncomingMessage | undefined;
+
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      options.req.off("close", onReqClose);
+      options.res.off("close", onResClose);
+      resolve();
+    };
+
+    const abortUpstream = (): void => {
+      clientClosed = true;
+      activeUpstreamRes?.destroy();
+      proxyReq.destroy();
+      finish();
+    };
+
+    const onReqClose = (): void => {
+      if (!options.req.complete && !options.res.writableEnded) {
+        abortUpstream();
+      }
+    };
+
+    const onResClose = (): void => {
+      if (!options.res.writableEnded) {
+        abortUpstream();
+      }
+    };
+
     const proxyReq = transport.request(
       target,
       {
@@ -292,6 +353,11 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
         timeout: timeoutMs,
       },
       (upstreamRes) => {
+        activeUpstreamRes = upstreamRes;
+        if (isStreamingContentType(upstreamRes.headers)) {
+          proxyReq.setTimeout(0);
+          upstreamRes.setTimeout(0);
+        }
         void handleUpstreamResponse({
           upstreamRes,
           res: options.res,
@@ -300,18 +366,28 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
           upstreamOrigin: target.origin,
         })
           .catch(() => {
-            sendBadGateway(options.res, "Failed to stream upstream response.");
+            if (!clientClosed) {
+              sendBadGateway(
+                options.res,
+                "Failed to stream upstream response.",
+              );
+            }
           })
-          .finally(resolve);
+          .finally(finish);
       },
     );
+
+    options.req.on("close", onReqClose);
+    options.res.on("close", onResClose);
 
     proxyReq.on("timeout", () => {
       proxyReq.destroy(new Error("Upstream request timed out."));
     });
     proxyReq.on("error", () => {
-      sendBadGateway(options.res, "Upstream server is unreachable.");
-      resolve();
+      if (!clientClosed) {
+        sendBadGateway(options.res, "Upstream server is unreachable.");
+      }
+      finish();
     });
 
     if (method === "GET" || method === "HEAD") {

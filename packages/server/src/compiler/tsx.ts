@@ -46,6 +46,8 @@ const BUNDLED_SUMMARY =
 
 type EsbuildModule = typeof import("esbuild");
 
+export type TsxModuleKind = "artifact" | "reply";
+
 export interface TsxCompilerOptions {
   getAssetHash?: (relPath: string) => string | undefined;
   cwd?: string;
@@ -227,7 +229,12 @@ async function loadEsbuild(): Promise<EsbuildModule> {
 
 async function bundleTsx(
   source: string,
-  options: { cwd: string; cdn: CdnMode; componentsDir?: string },
+  options: {
+    cwd: string;
+    cdn: CdnMode;
+    componentsDir?: string;
+    kind: TsxModuleKind;
+  },
 ): Promise<CompiledTsxModule> {
   const esbuild = await loadEsbuild();
   const externalPackages = new Set<string>();
@@ -272,7 +279,7 @@ async function bundleTsx(
   const outputMeta = Object.values(result.metafile.outputs)[0];
   validateCompiledTsxUiImports(output.text);
   validateCompiledTsxUnboundUiComponents(output.text);
-  validateCompiledTsxEntryExport(outputMeta?.exports ?? []);
+  validateCompiledTsxEntryExport(outputMeta?.exports ?? [], options.kind);
   return {
     code: output.text,
     externalPackages: [...externalPackages],
@@ -347,13 +354,15 @@ export class TsxCompiler {
   async compile(
     source: string,
     _cacheKey?: string,
+    options?: { readonly kind?: TsxModuleKind },
   ): Promise<CompiledTsxModule> {
+    const kind: TsxModuleKind = options?.kind ?? "artifact";
     const { cdn, componentsDir } = await this.resolveEffectiveSettings();
     const customStamp =
       componentsDir && source.includes(CUSTOM_COMPONENT_PREFIX)
         ? `:${await fingerprintCustomComponentsDir(componentsDir)}`
         : "";
-    const contentKey = `${cdn}${customStamp}:src:${createHash("sha256").update(source).digest("hex")}`;
+    const contentKey = `${kind}:${cdn}${customStamp}:src:${createHash("sha256").update(source).digest("hex")}`;
     const cached = this.cache.get(contentKey);
     if (cached !== undefined) {
       return cached;
@@ -361,7 +370,7 @@ export class TsxCompiler {
 
     let pending = this.inFlight.get(contentKey);
     if (!pending) {
-      pending = bundleTsx(source, { cwd: this.cwd, cdn, componentsDir })
+      pending = bundleTsx(source, { cwd: this.cwd, cdn, componentsDir, kind })
         .then((compiled) => {
           this.cache.set(contentKey, compiled);
           return compiled;
@@ -374,8 +383,12 @@ export class TsxCompiler {
     return pending;
   }
 
-  async compileModule(source: string, cacheKey?: string): Promise<string> {
-    const compiled = await this.compile(source, cacheKey);
+  async compileModule(
+    source: string,
+    cacheKey?: string,
+    options?: { readonly kind?: TsxModuleKind },
+  ): Promise<string> {
+    const compiled = await this.compile(source, cacheKey, options);
     return compiled.code;
   }
 
@@ -402,6 +415,7 @@ export class TsxCompiler {
       tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
+      readOnly?: boolean;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/module.js?rev=${meta.revision}`;
@@ -416,6 +430,7 @@ export class TsxCompiler {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
+      readOnly: options.readOnly,
     });
   }
 
@@ -430,6 +445,7 @@ export class TsxCompiler {
       tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
+      readOnly?: boolean;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/previous/module.js?rev=${meta.revision}`;
@@ -444,6 +460,7 @@ export class TsxCompiler {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
+      readOnly: options.readOnly,
     });
   }
 
@@ -459,6 +476,7 @@ export class TsxCompiler {
       tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
+      readOnly?: boolean;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/rev/${revision}/module.js`;
@@ -473,6 +491,7 @@ export class TsxCompiler {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
+      readOnly: options.readOnly,
     });
   }
 
@@ -489,6 +508,7 @@ export class TsxCompiler {
       tailwindCss?: string;
       htmlThemeAttrs?: string;
       overlayHtml?: string;
+      readOnly?: boolean;
     },
   ): Promise<string> {
     try {
@@ -520,12 +540,14 @@ export class TsxCompiler {
       tailwindCss: options.tailwindCss,
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
+      readOnly: options.readOnly,
     });
   }
 }
 
 export interface CompileTsxArtifactOptions extends TsxCompilerOptions {
   readonly cacheKey?: string;
+  readonly kind?: TsxModuleKind;
 }
 
 const defaultCompiler = new TsxCompiler({ cdn: "off", cdnExplicit: false });
@@ -546,5 +568,5 @@ export function compileTsxArtifact(
   const compiler = hasCustomOptions
     ? new TsxCompiler(options)
     : defaultCompiler;
-  return compiler.compile(source, options.cacheKey);
+  return compiler.compile(source, options.cacheKey, { kind: options.kind });
 }

@@ -744,16 +744,25 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
     }
   `);
 
-  // Missing renderable entry export fails; named Artifact/App/Page/Reply succeed
+  // Missing renderable entry export fails; Artifact/App succeed for artifacts, Reply only for replies
   await assert.rejects(
     () => compileTsxArtifact(`export const helper = 42;`),
-    /must export a renderable React component/,
+    /must export a renderable React component \(default, Artifact, or App\)/,
   );
-  for (const name of ["Artifact", "App", "Reply"]) {
+  for (const name of ["Artifact", "App"]) {
     await compileTsxArtifact(
       `export function ${name}() { return <div>ok</div>; }`,
     );
   }
+  await assert.rejects(
+    () =>
+      compileTsxArtifact(`export function Reply() { return <div>ok</div>; }`),
+    /must export a renderable React component \(default, Artifact, or App\)/,
+  );
+  await compileTsxArtifact(
+    `export function Reply() { return <div>ok</div>; }`,
+    { kind: "reply" },
+  );
 
   // Bare "pair" and non-UI "@pair/*" imports are rejected even with CDN enabled
   await assert.rejects(

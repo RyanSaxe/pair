@@ -387,3 +387,109 @@ void test("plugin lifecycle hooks preserve generic persistence, baseHref, extra 
     /Unrecognized key/i,
   );
 });
+
+void test("rejected onUpsertCollectionPage leaves backing artifact untouched and blank unpublished generic pages skip blank revisions", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-reject-page-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const guardPlugin: PairPlugin = {
+    id: "guard-plug",
+    version: "1.0.0",
+    register() {},
+    onUpsertCollectionPage(input) {
+      if (input.content.includes("REJECT_ME")) {
+        throw new Error("Blocked by plugin policy");
+      }
+      return {
+        href: `/s/${encodeURIComponent(input.collectionId)}/p/${encodeURIComponent(input.pageId)}`,
+      };
+    },
+  };
+
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    plugins: [guardPlugin],
+    loadSettingsPlugins: false,
+    heartbeatMs: 0,
+  });
+  const bound = await hub.listen();
+  t.after(() => hub.close());
+
+  const handlers = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+    env: { PAIR_WAKE: "off" },
+  });
+
+  await handlers.create_collection({
+    id: "guarded-col",
+    title: "Guarded",
+    providerId: "guard-plug",
+  });
+
+  const artifactEvents: unknown[] = [];
+  const unsub = hub.sse.subscribe((ev, data) => {
+    if (ev === "artifact:updated") artifactEvents.push(data);
+  });
+  t.after(unsub);
+
+  // Rejected create_artifact(collectionId) must not create backing artifact or broadcast
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        collectionId: "guarded-col",
+        pageId: "plan",
+        title: "Plan",
+        kind: "html",
+        content: "<p>REJECT_ME</p>",
+      }),
+    /Blocked by plugin policy/,
+  );
+  assert.equal(hub.store.getArtifact("guarded-col--plan"), null);
+  assert.equal(artifactEvents.length, 0);
+
+  // Valid publish creates revision 1; rejected update_artifact must keep revision 1 untouched
+  const published = await handlers.create_artifact({
+    collectionId: "guarded-col",
+    pageId: "plan",
+    title: "Plan",
+    kind: "html",
+    content: "<p>Approved v1</p>",
+  });
+  assert.equal(published.revision, 1);
+  const eventsBeforeReject = artifactEvents.length;
+
+  await assert.rejects(
+    () =>
+      handlers.update_artifact({
+        id: published.id,
+        content: "<p>REJECT_ME v2</p>",
+      }),
+    /Blocked by plugin policy/,
+  );
+  const storedAfterReject = hub.store.readRevision(published.id);
+  assert.equal(storedAfterReject?.artifact.currentRevision, 1);
+  assert.equal(storedAfterReject?.content, "<p>Approved v1</p>");
+  assert.equal(artifactEvents.length, eventsBeforeReject);
+
+  // Generic collection with blank started/pending page skips creating a blank backing artifact
+  await handlers.create_collection({
+    id: "generic-drafts",
+    title: "Generic Drafts",
+    pages: [
+      { id: "draft-a", title: "Draft A", status: "started", content: "   " },
+      { id: "draft-b", title: "Draft B", status: "pending" },
+      { id: "ready", title: "Ready", content: "<p>Published</p>" },
+    ],
+  });
+  assert.equal(hub.store.getArtifact("generic-drafts--draft-a"), null);
+  assert.equal(hub.store.getArtifact("generic-drafts--draft-b"), null);
+  assert.equal(
+    hub.store.getArtifact("generic-drafts--ready")?.currentRevision,
+    1,
+  );
+});

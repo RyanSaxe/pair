@@ -309,3 +309,294 @@ void test("search: exact page-title query ranks page ahead of parent collection 
   assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0));
   assert.match(hits[1]?.snippet ?? "", /· Rollout plan/);
 });
+
+void test("archive SSE payloads include liveness and past standalone revisions set data-pair-readonly", async (t) => {
+  const env = await startServer(t);
+  const events: Array<{ event: string; data: unknown }> = [];
+  const unsub = env.server.sse.subscribe((event, data) => {
+    events.push({ event, data });
+  });
+  t.after(unsub);
+
+  env.server.store.createArtifact({
+    id: "arch-art",
+    title: "Archive HTML",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+  env.server.store.addRevision("arch-art", {
+    title: "Archive HTML",
+    kind: "html",
+    content: "<p>v2</p>",
+  });
+  env.server.store.createArtifact({
+    id: "arch-tsx",
+    title: "Archive TSX",
+    kind: "tsx",
+    content: "export default function A() { return <p>v1</p>; }",
+  });
+  env.server.store.addRevision("arch-tsx", {
+    title: "Archive TSX",
+    kind: "tsx",
+    content: "export default function A() { return <p>v2</p>; }",
+  });
+  env.server.store.createCollection({
+    id: "arch-col",
+    title: "Archive Col",
+    round: 1,
+    pages: [],
+  });
+
+  const htmlPast = await (await fetch(`${env.url}/a/arch-art/rev/1`)).text();
+  const htmlLatest = await (await fetch(`${env.url}/a/arch-art`)).text();
+  assert.match(htmlPast, /<html[^>]*data-pair-readonly="1"/);
+  assert.doesNotMatch(htmlLatest, /data-pair-readonly="1"/);
+
+  const tsxPast = await (await fetch(`${env.url}/a/arch-tsx/rev/1`)).text();
+  const tsxLatest = await (await fetch(`${env.url}/a/arch-tsx`)).text();
+  assert.match(tsxPast, /<html[^>]*data-pair-readonly="1"/);
+  assert.doesNotMatch(tsxLatest, /data-pair-readonly="1"/);
+
+  const archArtRes = await fetch(`${env.url}/__pair/api/arch-art/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ archived: true }),
+  });
+  assert.equal(archArtRes.status, 200);
+  const parsedArtEv = z
+    .object({
+      artifact: z.object({ id: z.string(), archived: z.boolean() }),
+      liveness: z.literal("archived"),
+    })
+    .parse(events.findLast((e) => e.event === "artifact:updated")?.data);
+  assert.equal(parsedArtEv.artifact.id, "arch-art");
+  assert.equal(parsedArtEv.artifact.archived, true);
+
+  const archColRes = await fetch(`${env.url}/__pair/api/arch-col/archive`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ archived: true }),
+  });
+  assert.equal(archColRes.status, 200);
+  const parsedColEv = z
+    .object({
+      collectionId: z.literal("arch-col"),
+      collection: z.object({ id: z.string(), archived: z.boolean() }),
+      liveness: z.literal("archived"),
+    })
+    .parse(events.findLast((e) => e.event === "collection:updated")?.data);
+  assert.equal(parsedColEv.collection.archived, true);
+});
+
+void test("themed reply views and thread Send-scoping cover agreed, combined reaction+resolve, and target replies", async (t) => {
+  const env = await startServer(t);
+  await fetch(`${env.url}/api/config`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ theme: { preset: "tokyo-night", mode: "dark" } }),
+  });
+  env.server.store.createArtifact({
+    id: "scope-art",
+    title: "Scope Art",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+
+  const tAgreed = env.server.store.createThread("scope-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Confirm cache TTL",
+  });
+  const agreedWithAgent = env.server.store.addThreadMessage(
+    "scope-art",
+    tAgreed.id,
+    {
+      author: "agent",
+      text: "Set TTL to 5m",
+      html: "<p>TTL 5m</p>",
+      tsx: "export function Reply() { return <p>TTL 5m</p>; }",
+    },
+  );
+  assert.ok(agreedWithAgent);
+  const agentMsgId = agreedWithAgent.messages.at(-1)?.id;
+  assert.ok(agentMsgId);
+
+  const htmlReplyDoc = await (
+    await fetch(
+      `${env.url}/__pair/reply/scope-art/${tAgreed.id}/${agentMsgId}?kind=html&theme=dark`,
+    )
+  ).text();
+  assert.match(htmlReplyDoc, /--page: #1a1b26;/);
+  const tsxReplyDoc = await (
+    await fetch(
+      `${env.url}/__pair/reply/scope-art/${tAgreed.id}/${agentMsgId}?kind=tsx&theme=dark`,
+    )
+  ).text();
+  assert.match(tsxReplyDoc, /--page: #1a1b26;/);
+
+  const agreePatchRes = await fetch(
+    `${env.url}/__pair/api/scope-art/threads/${tAgreed.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ agreedMessageId: agentMsgId }),
+    },
+  );
+  assert.equal(agreePatchRes.status, 200);
+
+  const tCombo = env.server.store.createThread("scope-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Ship button label",
+  });
+  const comboMsg = tCombo.messages[0];
+  assert.ok(comboMsg);
+  const comboPatchRes = await fetch(
+    `${env.url}/__pair/api/scope-art/threads/${tCombo.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        toggleReaction: { messageId: comboMsg.id, emoji: "👍" },
+        resolved: true,
+      }),
+    },
+  );
+  assert.equal(comboPatchRes.status, 200);
+  const comboAfter = env.server.store.getThread("scope-art", tCombo.id);
+  assert.ok(comboAfter);
+  assert.equal(comboAfter.state, "resolved");
+  assert.deepEqual(comboAfter.messages[0]?.reactions, ["👍"]);
+
+  const sendRes = await fetch(`${env.url}/__pair/api/scope-art/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ summary: "Check resolved threads" }),
+  });
+  assert.equal(sendRes.status, 201);
+  const batch = env.server.store.listFeedback("scope-art").at(-1);
+  assert.ok(batch && batch.threads);
+  assert.ok(batch.threads.some((tr) => tr.id === tAgreed.id && tr.resolved));
+  assert.ok(batch.threads.some((tr) => tr.id === tCombo.id && tr.resolved));
+
+  const tActive = env.server.store.createThread("scope-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Initial question",
+  });
+  await fetch(`${env.url}/__pair/api/scope-art/threads/${tActive.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Origin: env.url },
+    body: JSON.stringify({ includeInReview: false }),
+  });
+  const targetReplyRes = await fetch(
+    `${env.url}/api/targets/scope-art/threads/${tActive.id}/messages`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ author: "reviewer", text: "Follow-up" }),
+    },
+  );
+  assert.equal(targetReplyRes.status, 200);
+  const fbAfter = z
+    .object({
+      threads: z.array(
+        z.object({ id: z.string(), includeInReview: z.boolean() }),
+      ),
+    })
+    .parse(
+      await (await fetch(`${env.url}/__pair/api/scope-art/feedback`)).json(),
+    );
+  const activeEntry = fbAfter.threads.find((tr) => tr.id === tActive.id);
+  assert.equal(activeEntry?.includeInReview, true);
+});
+
+void test("handleCreateSubmission preserves concurrent sidecar status updates written during wake", async (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "pair-sub-race-"));
+  const stateDir = path.join(root, "state");
+  const configDir = path.join(root, "config");
+  const helperScript = path.join(root, "wake-helper.mjs");
+  writeFileSync(
+    helperScript,
+    `const url = process.argv[2];
+const res = await fetch(url, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Origin: new URL(url).origin },
+  body: JSON.stringify({ text: "Agent started during wake", state: "running", runId: "worker-wake" }),
+});
+if (!res.ok) process.exit(1);
+process.stdout.write(JSON.stringify({ ok: true }));
+`,
+    "utf8",
+  );
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    env: { ...process.env, PAIR_WAKE: "" },
+    heartbeatMs: 0,
+  });
+  const bound = await server.listen();
+  const serverUrl = bound.url;
+  t.after(async () => {
+    await server.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  const cfgRes = await fetch(`${serverUrl}/api/config`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Origin: serverUrl },
+    body: JSON.stringify({
+      wake: {
+        provider: [
+          process.execPath,
+          helperScript,
+          `${serverUrl}/api/targets/race-art/status`,
+        ],
+      },
+    }),
+  });
+  assert.equal(cfgRes.status, 200);
+
+  server.store.createArtifact({
+    id: "race-art",
+    title: "Race Art",
+    kind: "html",
+    content: "<p>hello</p>",
+    lease: {
+      holderId: "agent-race",
+      cli: "codex",
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    },
+  });
+
+  const subRes = await fetch(`${serverUrl}/__pair/api/race-art/submissions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: serverUrl },
+    body: JSON.stringify({ summary: "Review submitted" }),
+  });
+  assert.equal(subRes.status, 201);
+  const fb = z
+    .object({
+      runs: z
+        .record(
+          z.object({
+            state: z.string(),
+            steps: z.array(z.object({ text: z.string() })),
+          }),
+        )
+        .optional(),
+    })
+    .parse(
+      await (await fetch(`${serverUrl}/__pair/api/race-art/feedback`)).json(),
+    );
+  const wakeRun = fb.runs?.["worker-wake"];
+  assert.ok(wakeRun);
+  assert.equal(wakeRun.state, "running");
+  assert.equal(wakeRun.steps.at(-1)?.text, "Agent started during wake");
+});

@@ -346,6 +346,7 @@ export interface RenderArtifactHtmlOptions {
   readonly hasData: boolean;
   readonly theme: ThemeConfig;
   readonly tailwindCss?: string;
+  readonly readOnly?: boolean;
 }
 
 function isFullHtmlDocument(content: string): boolean {
@@ -381,7 +382,11 @@ function ensureViewportMeta(html: string): string {
   return injectIntoHead(html, VIEWPORT_META_TAG);
 }
 
-function ensureHtmlThemeAttrs(html: string, theme: ThemeConfig): string {
+function ensureHtmlThemeAttrs(
+  html: string,
+  theme: ThemeConfig,
+  readOnly?: boolean,
+): string {
   return html.replace(/<html(?:\s[^>]*)?>/i, (tag) => {
     const missing: string[] = [];
     if (!/\bdata-theme-preset\s*=/i.test(tag)) {
@@ -395,6 +400,9 @@ function ensureHtmlThemeAttrs(html: string, theme: ThemeConfig): string {
       !/\bdata-theme\s*=/i.test(tag)
     ) {
       missing.push(`data-theme="${theme.mode}"`);
+    }
+    if (readOnly && !/\bdata-pair-readonly\s*=/i.test(tag)) {
+      missing.push('data-pair-readonly="1"');
     }
     if (missing.length === 0) return tag;
     return `${tag.slice(0, -1)} ${missing.join(" ")}>`;
@@ -537,7 +545,11 @@ export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
   const tailwindStyle = formatTailwindStyleTag(options.tailwindCss);
 
   if (isFullHtmlDocument(options.content)) {
-    let doc = ensureHtmlThemeAttrs(options.content, options.theme);
+    let doc = ensureHtmlThemeAttrs(
+      options.content,
+      options.theme,
+      options.readOnly,
+    );
     doc = ensureViewportMeta(doc);
     const themeStyle = formatInlineStyleTag(
       formatZeroSpecificityThemeCss(options.theme),
@@ -555,12 +567,13 @@ export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
     `@layer theme, base, components, utilities;\n${formatPageThemeCss(options.theme)}\n${FRAGMENT_BASE_CSS}`,
   );
   const themeAttrs = resolveHtmlThemeAttrs(options.theme);
+  const readOnlyAttr = options.readOnly ? ' data-pair-readonly="1"' : "";
   const headExtras = [tailwindStyle, dataTag]
     .filter((part) => part.length > 0)
     .join("\n");
   const extraBlock = headExtras.length > 0 ? `\n${headExtras}` : "";
   return `<!doctype html>
-<html lang="en" ${themeAttrs}>
+<html lang="en" ${themeAttrs}${readOnlyAttr}>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />

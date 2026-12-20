@@ -1,5 +1,8 @@
 #!/usr/bin/env node
+import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -7,6 +10,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
+  computeHubFingerprint,
   createPairServer,
   resolveConfigDir,
   resolveEffectiveBuildHash,
@@ -35,7 +39,6 @@ import {
 } from "./daemon.ts";
 import type { DaemonStatus } from "./daemon.ts";
 import { createDaemonProxyExecutor } from "./daemon-rpc.ts";
-import type { DaemonRpcExecutor } from "./daemon-rpc.ts";
 import { createPairMcpServer, getMcpPackageVersion } from "./server.ts";
 
 export {
@@ -64,7 +67,7 @@ export interface StartPairMcpCliOptions {
 }
 
 export interface StartedPairMcpCli {
-  readonly hub: PairServerHandle;
+  readonly hub?: PairServerHandle;
   readonly mcpServer: McpServer;
   readonly baseUrl: string;
   readonly attached: boolean;
@@ -266,53 +269,65 @@ interface DaemonBootResult {
   readonly ensureFreshDaemon?: (force?: boolean) => Promise<void>;
 }
 
-async function connectHubForMcp(options: {
-  readonly hub: PairServerHandle;
-  readonly useDaemon: boolean;
-  readonly bindHost: string;
-  readonly port: number;
-  readonly stateDir: string;
+interface DaemonFingerprintContext {
+  readonly expectedFingerprint: string;
+  readonly initialBuildHash: string;
+  readonly computeForBuildHash: (nextHash: string) => string;
+}
+
+async function computeDaemonFingerprintContext(options: {
   readonly configDir?: string;
   readonly env: NodeJS.ProcessEnv;
   readonly entrypoint: string;
   readonly buildHash?: string;
-  readonly initialBuildHash: string;
-}): Promise<DaemonBootResult> {
-  if (!options.useDaemon) {
-    return bootOrAttachHub({
-      hub: options.hub,
-      bindHost: options.bindHost,
-      port: options.port,
-    });
-  }
-  await options.hub.prepare();
-  const baseUrl = `http://${formatHostForUrl(options.bindHost)}:${options.port}`;
-  const ensured = await ensureDaemonHub({
-    baseUrl,
-    expectedFingerprint: options.hub.fingerprint,
-    stateDir: options.stateDir,
-    configDir: options.configDir,
-    env: options.env,
-    entrypoint: options.entrypoint,
-  });
-  const ensureFreshDaemon = createEnsureFreshDaemon({
-    baseUrl,
-    stateDir: options.stateDir,
-    configDir: options.configDir,
-    env: options.env,
-    entrypoint: options.entrypoint,
-    initialBuildHash: options.initialBuildHash,
+  readonly plugins?: readonly PairPlugin[];
+  readonly defaultPlugins?: readonly PairPlugin[];
+  readonly defaultPluginFactories?: readonly PairPluginFactory[];
+  readonly loadSettingsPlugins?: boolean;
+}): Promise<DaemonFingerprintContext> {
+  const configDir = options.configDir ?? resolveConfigDir(options.env);
+  const initialBuildHash = resolveEffectiveBuildHash({
     buildHash: options.buildHash,
-    computeExpectedFingerprint: (nextHash) =>
-      options.hub.plugins.computeFingerprint(options.hub.version, nextHash),
+    env: options.env,
+    entrypointPath: options.entrypoint,
   });
-  return {
-    baseUrl: ensured.baseUrl,
-    attached: true,
-    restarted: ensured.restarted,
-    pid: ensured.pid,
-    ensureFreshDaemon,
-  };
+  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "pair-daemon-fp-"));
+  const tempStateDir = path.join(tmpDir, "state");
+  let tempHub: PairServerHandle | undefined;
+  try {
+    const defaultPlugins = await instantiateDefaultPlugins({
+      defaultPlugins: options.defaultPlugins,
+      defaultPluginFactories: options.defaultPluginFactories,
+      stateDir: tempStateDir,
+      configDir,
+      env: options.env,
+    });
+    tempHub = createPairServer({
+      port: 0,
+      host: "127.0.0.1",
+      stateDir: tempStateDir,
+      configDir: options.configDir,
+      env: options.env,
+      buildHash: initialBuildHash,
+      plugins: options.plugins,
+      defaultPlugins,
+      loadSettingsPlugins: options.loadSettingsPlugins,
+      heartbeatMs: 0,
+    });
+    await tempHub.prepare();
+    const version = tempHub.version;
+    const resolvedBuildHash = tempHub.buildHash;
+    const descriptors = tempHub.plugins.listPluginDescriptors();
+    return {
+      expectedFingerprint: tempHub.fingerprint,
+      initialBuildHash: resolvedBuildHash,
+      computeForBuildHash: (nextHash) =>
+        computeHubFingerprint(version, descriptors, nextHash),
+    };
+  } finally {
+    await tempHub?.close();
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 function shouldUseDaemon(
@@ -349,19 +364,76 @@ function subscribeSseRelay(
   return null;
 }
 
-function buildOptionalDaemonProxy(options: {
-  readonly useDaemon: boolean;
-  readonly boot: DaemonBootResult;
-  readonly stateDir: string;
+async function startDaemonMcpCli(options: {
+  readonly cliOptions: StartPairMcpCliOptions;
   readonly env: NodeJS.ProcessEnv;
-}): DaemonRpcExecutor | undefined {
-  if (!options.useDaemon || !options.boot.ensureFreshDaemon) return undefined;
-  return createDaemonProxyExecutor({
-    baseUrl: options.boot.baseUrl,
-    env: options.env,
-    ensureFreshDaemon: options.boot.ensureFreshDaemon,
-    getRpcToken: () => readHubStateFile(options.stateDir)?.rpcToken,
+  readonly stateDir: string;
+  readonly bindHost: string;
+  readonly port: number;
+  readonly entrypoint: string;
+}): Promise<StartedPairMcpCli> {
+  const { cliOptions, env, stateDir, bindHost, port, entrypoint } = options;
+  const fp = await computeDaemonFingerprintContext({
+    configDir: cliOptions.configDir,
+    env,
+    entrypoint,
+    buildHash: cliOptions.buildHash,
+    plugins: cliOptions.plugins,
+    defaultPlugins: cliOptions.defaultPlugins,
+    defaultPluginFactories: cliOptions.defaultPluginFactories,
+    loadSettingsPlugins: cliOptions.loadSettingsPlugins,
   });
+  const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
+  const ensured = await ensureDaemonHub({
+    baseUrl,
+    expectedFingerprint: fp.expectedFingerprint,
+    stateDir,
+    configDir: cliOptions.configDir,
+    env,
+    entrypoint,
+  });
+  const ensureFreshDaemon = createEnsureFreshDaemon({
+    baseUrl,
+    stateDir,
+    configDir: cliOptions.configDir,
+    env,
+    entrypoint,
+    initialBuildHash: fp.initialBuildHash,
+    buildHash: cliOptions.buildHash,
+    computeExpectedFingerprint: fp.computeForBuildHash,
+  });
+  const remoteExecutor = createDaemonProxyExecutor({
+    baseUrl: ensured.baseUrl,
+    env,
+    ensureFreshDaemon,
+    getRpcToken: () => readHubStateFile(stateDir)?.rpcToken,
+  });
+  const mcpServer = createPairMcpServer({
+    baseUrl: ensured.baseUrl,
+    referencesDir: cliOptions.referencesDir,
+    env,
+    remoteExecutor,
+  });
+
+  const transport = cliOptions.transport ?? new StdioServerTransport();
+  await mcpServer.connect(transport);
+
+  let closed = false;
+  const close = async (): Promise<void> => {
+    if (closed) return;
+    closed = true;
+    await mcpServer.close();
+  };
+
+  return {
+    mcpServer,
+    baseUrl: ensured.baseUrl,
+    attached: true,
+    restarted: ensured.restarted,
+    pid: ensured.pid,
+    ensureFreshDaemon,
+    close,
+  };
 }
 
 export async function startPairMcpCli(
@@ -373,13 +445,17 @@ export async function startPairMcpCli(
   const { port, bindHost, publicHost } = resolveCliHubEndpoint(options, env);
   const useDaemon = shouldUseDaemon(options, port, env);
   const entrypoint = resolveDefaultEntrypoint(options.daemonEntrypoint);
-  const initialBuildHash = useDaemon
-    ? resolveEffectiveBuildHash({
-        buildHash: options.buildHash,
-        env,
-        entrypointPath: entrypoint,
-      })
-    : options.buildHash;
+
+  if (useDaemon) {
+    return startDaemonMcpCli({
+      cliOptions: options,
+      env,
+      stateDir,
+      bindHost,
+      port,
+      entrypoint,
+    });
+  }
 
   const defaultPlugins = await instantiateDefaultPlugins({
     defaultPlugins: options.defaultPlugins,
@@ -396,39 +472,19 @@ export async function startPairMcpCli(
     stateDir,
     configDir: options.configDir,
     env,
-    buildHash: initialBuildHash,
+    buildHash: options.buildHash,
     plugins: options.plugins,
     defaultPlugins,
     loadSettingsPlugins: options.loadSettingsPlugins,
   });
 
-  const boot = await connectHubForMcp({
-    hub,
-    useDaemon,
-    bindHost,
-    port,
-    stateDir,
-    configDir: options.configDir,
-    env,
-    entrypoint,
-    buildHash: options.buildHash,
-    initialBuildHash: hub.buildHash,
-  });
-
-  const remoteExecutor = buildOptionalDaemonProxy({
-    useDaemon,
-    boot,
-    stateDir,
-    env,
-  });
-  const stopRelay = remoteExecutor ? null : subscribeSseRelay(hub, boot);
+  const boot = await bootOrAttachHub({ hub, bindHost, port });
+  const stopRelay = subscribeSseRelay(hub, boot);
   const mcpServer = createPairMcpServer({
     hub,
     baseUrl: boot.baseUrl,
     referencesDir: options.referencesDir,
     env,
-    onBeforeToolCall: remoteExecutor ? undefined : boot.ensureFreshDaemon,
-    remoteExecutor,
   });
 
   const transport = options.transport ?? new StdioServerTransport();
@@ -449,8 +505,6 @@ export async function startPairMcpCli(
     baseUrl: boot.baseUrl,
     attached: boot.attached,
     restarted: boot.restarted,
-    pid: boot.pid,
-    ensureFreshDaemon: boot.ensureFreshDaemon,
     close,
   };
 }
@@ -567,39 +621,6 @@ async function runStopSubcommand(io: ResolvedCliIo): Promise<number> {
   return 0;
 }
 
-async function computeExpectedDaemonFingerprint(
-  io: ResolvedCliIo,
-  entrypoint: string,
-): Promise<string> {
-  const stateDir = io.stateDir ?? resolveStateDir(io.env);
-  const configDir = io.configDir ?? resolveConfigDir(io.env);
-  const defaultPlugins = await instantiateDefaultPlugins({
-    defaultPluginFactories: io.defaultPluginFactories,
-    stateDir,
-    configDir,
-    env: io.env,
-  });
-  const buildHash = resolveEffectiveBuildHash({
-    env: io.env,
-    entrypointPath: entrypoint,
-  });
-  const tempHub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir: io.configDir,
-    env: io.env,
-    buildHash,
-    defaultPlugins,
-  });
-  try {
-    await tempHub.prepare();
-    return tempHub.fingerprint;
-  } finally {
-    await tempHub.close();
-  }
-}
-
 async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
   const { port, bindHost } = resolveCliHubEndpoint({}, io.env);
   const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
@@ -607,13 +628,15 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
   const entrypoint = resolveDefaultEntrypoint(io.daemonEntrypoint);
 
   await stopDaemonHub({ baseUrl, stateDir });
-  const expectedFingerprint = await computeExpectedDaemonFingerprint(
-    io,
+  const fp = await computeDaemonFingerprintContext({
+    configDir: io.configDir,
+    env: io.env,
     entrypoint,
-  );
+    defaultPluginFactories: io.defaultPluginFactories,
+  });
   const ensured = await ensureDaemonHub({
     baseUrl,
-    expectedFingerprint,
+    expectedFingerprint: fp.expectedFingerprint,
     stateDir,
     configDir: io.configDir,
     env: io.env,

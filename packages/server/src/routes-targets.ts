@@ -8,7 +8,10 @@ import {
   recordWakeMilestoneIfLive,
   updateTargetStatus,
 } from "./live-status.ts";
-import { TargetStatusUpdateInputSchema } from "./overlay-store.ts";
+import {
+  TargetStatusUpdateInputSchema,
+  markThreadActiveForReview,
+} from "./overlay-store.ts";
 import {
   computeArtifactLiveness,
   createTargetNotification,
@@ -160,7 +163,7 @@ async function validateThreadMessageContentOrThrow(
 ): Promise<void> {
   try {
     if (input.tsx !== undefined) {
-      await ctx.tsxCompiler.compile(input.tsx);
+      await ctx.tsxCompiler.compile(input.tsx, undefined, { kind: "reply" });
     }
     if (input.html !== undefined) {
       validateHtmlContent(input.html);
@@ -294,6 +297,7 @@ async function handleAddThreadMessage(
       thread,
       receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
     });
+    markThreadActiveForReview(ctx.store, targetId, thread);
     recordWakeMilestoneIfLive(ctx, targetId, {
       woke: wakeResult?.ok === true,
       threadId,

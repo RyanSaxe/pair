@@ -140,7 +140,7 @@ export function buildAskUserHandler(
   return async (rawInput) => {
     const input = AskUserToolInputSchema.parse(rawInput);
     if (input.tsx !== undefined) {
-      await hub.tsxCompiler.compile(input.tsx);
+      await hub.tsxCompiler.compile(input.tsx, undefined, { kind: "reply" });
     }
     if (input.html !== undefined) {
       validateHtmlContent(input.html);

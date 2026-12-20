@@ -78,11 +78,17 @@ const JSX_RUNTIME_EXPORTS: ReadonlySet<string> = new Set([
 const UI_EXPORTS_SUMMARY = UI_EXPORT_NAMES.join(", ");
 const RADIX_EXPORTS_SUMMARY = RADIX_EXPORT_NAMES.join(", ");
 
-const RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
+const ARTIFACT_RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
   "default",
   "Artifact",
   "App",
+]);
+
+const REPLY_RENDERABLE_EXPORTS: ReadonlySet<string> = new Set([
+  "default",
   "Reply",
+  "Artifact",
+  "App",
 ]);
 
 const UI_MODULE_SPECIFIERS: ReadonlySet<string> = new Set([
@@ -429,10 +435,17 @@ export function validateCompiledTsxUiImports(code: string): void {
 
 export function validateCompiledTsxEntryExport(
   exports: readonly string[],
+  kind: "artifact" | "reply" = "artifact",
 ): void {
-  if (exports.some((name) => RENDERABLE_EXPORTS.has(name))) return;
+  const allowed =
+    kind === "reply" ? REPLY_RENDERABLE_EXPORTS : ARTIFACT_RENDERABLE_EXPORTS;
+  if (exports.some((name) => allowed.has(name))) return;
+  const expected =
+    kind === "reply"
+      ? "default, Reply, Artifact, or App"
+      : "default, Artifact, or App";
   throw new Error(
-    "TSX module must export a renderable React component (default, Artifact, App, Page, or Reply).",
+    `TSX module must export a renderable React component (${expected}).`,
   );
 }
 

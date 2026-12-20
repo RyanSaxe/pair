@@ -498,3 +498,23 @@ void test("Decision normalizes option id fallback and avoids multi-highlight whe
   assert.match(html, /checked=""[^>]*value="hold-5pct"/);
   assert.match(html, /data-selected="false"[^>]*><input[^>]*value="rollback"/);
 });
+
+void test("DataTable tolerates circular object cell values without throwing", () => {
+  const cyclic: Record<string, unknown> = { label: "loop" };
+  cyclic.self = cyclic;
+  const html = renderToStaticMarkup(
+    createElement(ui.DataTable, {
+      columns: [
+        { key: "name", header: "Name" },
+        { key: "meta", header: "Meta" },
+      ],
+      rows: [
+        { name: "alpha", meta: cyclic },
+        { name: "beta", meta: null },
+      ],
+      sortable: true,
+    }),
+  );
+  assert.match(html, /alpha/);
+  assert.match(html, /beta/);
+});

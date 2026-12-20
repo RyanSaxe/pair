@@ -299,6 +299,17 @@ interface SortState {
   dir: "asc" | "desc";
 }
 
+function serializeComplexCell(raw: unknown): string {
+  if (typeof raw === "bigint" || typeof raw === "symbol") {
+    return raw.toString();
+  }
+  try {
+    return JSON.stringify(raw) ?? "";
+  } catch {
+    return "";
+  }
+}
+
 function readRowValue<Row extends object>(
   row: Row,
   col: DataTableColumn<Row>,
@@ -314,23 +325,35 @@ function readRowValue<Row extends object>(
   ) {
     return raw;
   }
-  if (typeof raw === "bigint" || typeof raw === "symbol") {
-    return raw.toString();
-  }
-  return JSON.stringify(raw) ?? "";
+  return serializeComplexCell(raw);
 }
 
-function compareScalars(a: CellScalar, b: CellScalar): number {
+function compareMissingScalars(a: CellScalar, b: CellScalar): number | null {
+  const aMissing = a === null || a === undefined;
+  const bMissing = b === null || b === undefined;
+  if (!aMissing && !bMissing) return null;
+  if (aMissing && bMissing) return 0;
+  return aMissing ? 1 : -1;
+}
+
+function compareScalars(
+  a: CellScalar,
+  b: CellScalar,
+  dir: "asc" | "desc",
+): number {
+  const missingOrder = compareMissingScalars(a, b);
+  if (missingOrder !== null) return missingOrder;
   if (a === b) return 0;
-  if (a === null || a === undefined) return 1;
-  if (b === null || b === undefined) return -1;
+  const factor = dir === "asc" ? 1 : -1;
   if (typeof a === "number" && typeof b === "number") {
-    return a - b;
+    return (a - b) * factor;
   }
-  return String(a).localeCompare(String(b), undefined, {
-    numeric: true,
-    sensitivity: "base",
-  });
+  return (
+    String(a).localeCompare(String(b), undefined, {
+      numeric: true,
+      sensitivity: "base",
+    }) * factor
+  );
 }
 
 function nextSortState(prev: SortState | null, key: string): SortState | null {
@@ -389,11 +412,12 @@ export function DataTable<Row extends object>(
     if (!sort) return filtered;
     const sortCol = columns.find((c) => c.key === sort.key);
     if (!sortCol) return filtered;
-    const factor = sort.dir === "asc" ? 1 : -1;
-    return filtered.toSorted(
-      (a, b) =>
-        compareScalars(readRowValue(a, sortCol), readRowValue(b, sortCol)) *
-        factor,
+    return filtered.toSorted((a, b) =>
+      compareScalars(
+        readRowValue(a, sortCol),
+        readRowValue(b, sortCol),
+        sort.dir,
+      ),
     );
   }, [columns, query, rows, sort]);
 

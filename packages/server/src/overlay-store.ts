@@ -642,16 +642,18 @@ export function buildAgreedExtraPatch(
 export function buildThreadReviewPatch(options: {
   readonly prev: ThreadExtra;
   readonly resolved?: boolean;
+  readonly agreedMessageId?: string | null;
   readonly toggleReaction?: boolean;
   readonly includeInReview?: boolean;
   readonly nowIso: string;
   readonly isResolvedNow: boolean;
 }): Partial<ThreadExtra> {
-  const { resolved, toggleReaction, includeInReview, nowIso } = options;
-  if (resolved === true) {
+  const { resolved, agreedMessageId, toggleReaction, includeInReview, nowIso } =
+    options;
+  if (resolved === true || typeof agreedMessageId === "string") {
     return { includeInReview: false, resolvedAt: nowIso };
   }
-  if (resolved === false) {
+  if (resolved === false || agreedMessageId === null) {
     return { includeInReview: true, resolvedAt: undefined };
   }
   if (includeInReview !== undefined) {

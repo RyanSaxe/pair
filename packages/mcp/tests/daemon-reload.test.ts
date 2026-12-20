@@ -179,6 +179,9 @@ void test("detached daemon persists across MCP client close, deduplicates attach
   assert.equal(second.pid, first.pid);
 
   // Closing an attached daemon-mode MCP client does NOT stop the detached daemon
+  // and does NOT unlink or recreate stateDir/cache/index.sqlite
+  const sqlitePath = path.join(ctx.stateDir, "cache", "index.sqlite");
+  const sqliteInoBefore = statSync(sqlitePath).ino;
   const [, serverTransport] = InMemoryTransport.createLinkedPair();
   const mcpClient = await startPairMcpCli({
     port: ctx.port,
@@ -191,6 +194,8 @@ void test("detached daemon persists across MCP client close, deduplicates attach
     daemonEntrypoint: CLI_ENTRYPOINT,
     loadSettingsPlugins: false,
   });
+  assert.equal(mcpClient.hub, undefined);
+  assert.equal(statSync(sqlitePath).ino, sqliteInoBefore);
   assert.equal(mcpClient.attached, true);
   assert.equal(mcpClient.restarted, false);
   assert.equal(mcpClient.pid, first.pid);

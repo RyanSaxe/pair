@@ -651,7 +651,7 @@ void test("B01 + B14: default XDG settings path matches between plugin add and s
     transport: serverTransport,
   });
   closers.push(() => started.close());
-  assert.equal(started.hub.plugins.hasPlugin("xdg-plug"), true);
+  assert.equal(started.hub?.plugins.hasPlugin("xdg-plug"), true);
 });
 
 void test("B12 + B15 + B16: collection reply_feedback rejects lease-only renewal, reply_thread validates TSX, list_collections includes collectionId and pages", async (t) => {

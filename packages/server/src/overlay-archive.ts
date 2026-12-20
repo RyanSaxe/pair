@@ -1,4 +1,6 @@
+import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { computeArtifactLiveness } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 
 const MAX_ARCHIVE_BODY_BYTES = 16 * 1024;
@@ -30,7 +32,11 @@ export async function handleArchiveTarget(
       return;
     }
     ctx.indexDb.upsertDocument(ctx.store.buildArtifactSearchDocument(updated));
-    ctx.sse.broadcast("artifact:updated", updated);
+    const liveness = await computeArtifactLiveness(
+      updated,
+      ctx.upstreamTimeoutMs,
+    );
+    ctx.sse.broadcast("artifact:updated", { artifact: updated, liveness });
     sendJson(ctx.res, 200, {
       ok: true,
       artifactId: updated.id,
@@ -56,7 +62,15 @@ export async function handleArchiveTarget(
     ctx.indexDb.upsertDocument(
       ctx.store.buildCollectionSearchDocument(refreshed),
     );
-    ctx.sse.broadcast("collection:updated", refreshed);
+    const liveness = deriveLiveness({
+      archived: refreshed.archived,
+      lease: refreshed.lease,
+    });
+    ctx.sse.broadcast("collection:updated", {
+      collectionId: refreshed.id,
+      collection: refreshed,
+      liveness,
+    });
   }
   sendJson(ctx.res, 200, {
     ok: true,

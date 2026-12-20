@@ -69,6 +69,7 @@ export function buildTsxShellHtml(options: {
   tailwindCss?: string;
   htmlThemeAttrs?: string;
   overlayHtml?: string;
+  readOnly?: boolean;
 }): string {
   const importMapJson = safeJsonForScript(
     buildImportMap(options.vendorEntries, options.getAssetHash),
@@ -88,10 +89,11 @@ export function buildTsxShellHtml(options: {
     "__pair_tw__",
   );
   const themeAttrs = options.htmlThemeAttrs ? ` ${options.htmlThemeAttrs}` : "";
+  const readOnlyAttr = options.readOnly ? ' data-pair-readonly="1"' : "";
   const overlayBlock = options.overlayHtml ? `\n  ${options.overlayHtml}` : "";
 
   return `<!doctype html>
-<html lang="en"${themeAttrs}>
+<html lang="en"${themeAttrs}${readOnlyAttr}>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

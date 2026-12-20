@@ -127,15 +127,27 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
 });
 
 void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relative HTML/CSS URLs, and injects proxy shim", async (t) => {
+  let upstreamHeadProbes = 0;
+  let sseUpstreamClosed = false;
   const upstream = http.createServer((req, res) => {
     const reqUrl = req.url ?? "/";
+    if (req.method === "HEAD") {
+      upstreamHeadProbes += 1;
+      res.writeHead(200, { "X-Probe-Method": "HEAD" });
+      res.end();
+      return;
+    }
     if (reqUrl === "/") {
       res.writeHead(302, { Location: "/overview" });
       res.end();
       return;
     }
     if (reqUrl === "/overview") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "script-src 'self'",
+        "Content-Security-Policy-Report-Only": "default-src 'none'",
+      });
       res.end(
         '<!doctype html><html><head><link rel="stylesheet" href="/assets/app.css"></head><body><a href="/billing?plan=pro">Billing</a><img src="/assets/logo.svg"><form action="/submit"></form></body></html>',
       );
@@ -146,6 +158,28 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
       res.end("body{background:url(/assets/bg.png)}");
       return;
     }
+    if (reqUrl === "/api/method") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ method: req.method }));
+      return;
+    }
+    if (reqUrl === "/events") {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream",
+        "Cache-Control": "no-cache",
+      });
+      res.write("data: first\n\n");
+      const timer = setTimeout(() => {
+        if (!res.writableEnded) {
+          res.write("data: second\n\n");
+        }
+      }, 140);
+      res.on("close", () => {
+        clearTimeout(timer);
+        sseUpstreamClosed = true;
+      });
+      return;
+    }
     res.writeHead(404);
     res.end("not found");
   });
@@ -153,7 +187,11 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
     upstream.listen(0, "127.0.0.1", resolve),
   );
   t.after(
-    () => new Promise<void>((resolve) => upstream.close(() => resolve())),
+    () =>
+      new Promise<void>((resolve) => {
+        upstream.closeAllConnections();
+        upstream.close(() => resolve());
+      }),
   );
   const addr = upstream.address();
   assert.ok(addr && typeof addr === "object");
@@ -165,6 +203,7 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
     stateDir: path.join(rootDir, "state"),
     configDir: path.join(rootDir, "config"),
     heartbeatMs: 0,
+    upstreamTimeoutMs: 80,
   });
   const bound = await server.listen();
   t.after(async () => {
@@ -188,14 +227,60 @@ void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relati
 
   const htmlRes = await fetch(`${bound.url}/a/proxy-app/overview`);
   assert.equal(htmlRes.status, 200);
+  assert.equal(htmlRes.headers.get("content-security-policy"), null);
+  assert.equal(
+    htmlRes.headers.get("content-security-policy-report-only"),
+    null,
+  );
   const html = await htmlRes.text();
   assert.match(html, /href="\/a\/proxy-app\/assets\/app\.css"/);
   assert.match(html, /href="\/a\/proxy-app\/billing\?plan=pro"/);
   assert.match(html, /src="\/a\/proxy-app\/assets\/logo\.svg"/);
   assert.match(html, /action="\/a\/proxy-app\/submit"/);
   assert.match(html, /data-pair-proxy-shim="1"/);
+  assert.match(html, /instanceof Request/);
 
   const cssRes = await fetch(`${bound.url}/a/proxy-app/assets/app.css`);
   assert.equal(cssRes.status, 200);
   assert.match(await cssRes.text(), /url\(\/a\/proxy-app\/assets\/bg\.png\)/);
+
+  // Proxied requests do not trigger extra HEAD liveness probes
+  assert.equal(upstreamHeadProbes, 0);
+
+  // Standard HTTP methods (PUT/PATCH/DELETE/OPTIONS/HEAD) proxy cleanly
+  for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS"] as const) {
+    const methodRes = await fetch(`${bound.url}/a/proxy-app/api/method`, {
+      method,
+    });
+    assert.equal(methodRes.status, 200);
+    assert.deepEqual(await methodRes.json(), { method });
+  }
+  const headRes = await fetch(`${bound.url}/a/proxy-app/api/method`, {
+    method: "HEAD",
+  });
+  assert.equal(headRes.status, 200);
+  assert.equal(headRes.headers.get("x-probe-method"), "HEAD");
+  assert.equal(upstreamHeadProbes, 1);
+
+  // SSE streaming survives past upstreamTimeoutMs (80ms) and aborts upstream on client close
+  const ac = new AbortController();
+  const sseRes = await fetch(`${bound.url}/a/proxy-app/events`, {
+    signal: ac.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body?.getReader();
+  assert.ok(reader);
+  const decoder = new TextDecoder();
+  let received = "";
+  while (!received.includes("data: second")) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    received += decoder.decode(chunk.value, { stream: true });
+  }
+  assert.match(received, /data: first/);
+  assert.match(received, /data: second/);
+  ac.abort();
+  await reader.cancel().catch(() => undefined);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(sseUpstreamClosed, true);
 });
