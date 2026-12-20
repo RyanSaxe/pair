@@ -161,17 +161,31 @@ function computeAvailableHeight(
   return Math.max(MIN_AVAIL_HEIGHT_PX, Math.round(raw));
 }
 
+const SHORT_LANDSCAPE_MEDIUM_RATIO = 0.85;
+const MIN_FLING_COLLAPSE_PX = 90;
+const MIN_FLING_STEP_PX = 24;
+
+function stepDownDetent(current: SheetDetent): SheetDetent | null {
+  if (current === "expanded") return "medium";
+  if (current === "medium") return "compact";
+  return null;
+}
+
 function resolveDetentHeights(
   availHeight: number,
   vpHeight: number,
 ): Readonly<Record<SheetDetent, number>> {
+  const isShortLandscape = vpHeight <= SHORT_LANDSCAPE_MAX_HEIGHT_PX;
   const compact = Math.min(
     availHeight,
     Math.max(MIN_COMPACT_HEIGHT_PX, Math.round(availHeight * COMPACT_RATIO)),
   );
+  const mediumRatio = isShortLandscape
+    ? SHORT_LANDSCAPE_MEDIUM_RATIO
+    : MEDIUM_RATIO;
   const medium = Math.min(
     availHeight,
-    Math.max(compact, Math.round(availHeight * MEDIUM_RATIO)),
+    Math.max(compact, Math.round(availHeight * mediumRatio)),
   );
   const expanded = Math.min(
     availHeight,
@@ -197,6 +211,29 @@ function snapToNearestDetent(
   return best;
 }
 
+function resolveDragRelease(params: {
+  readonly detent: SheetDetent;
+  readonly finalHeight: number;
+  readonly collapseTravel: number;
+  readonly collapseVelocity: number;
+  readonly detentHeights: Readonly<Record<SheetDetent, number>>;
+}): SheetDetent | "collapse" {
+  const fastCollapse = params.collapseVelocity > COLLAPSE_VELOCITY_PX_MS;
+  if (
+    params.finalHeight < COLLAPSE_HEIGHT_PX ||
+    (fastCollapse &&
+      (params.collapseTravel >= MIN_FLING_COLLAPSE_PX ||
+        params.detent === "compact"))
+  ) {
+    return "collapse";
+  }
+  if (fastCollapse && params.collapseTravel >= MIN_FLING_STEP_PX) {
+    const stepped = stepDownDetent(params.detent);
+    if (stepped) return stepped;
+  }
+  return snapToNearestDetent(params.finalHeight, params.detentHeights);
+}
+
 function findSheetContainer(el: HTMLElement): HTMLElement | null {
   const dialog = el.closest("dialog");
   if (dialog instanceof HTMLElement) return dialog;
@@ -218,23 +255,55 @@ function buildSheetStyle(params: {
   dragHeight: number | null;
   targetHeight: number;
   explicitHeight: boolean;
+  maxViewportHeight: string;
 }): CSSProperties | undefined {
   if (!params.enabled) return undefined;
   if (params.dragHeight !== null) {
+    const cap = `min(${params.dragHeight}px, ${params.maxViewportHeight})`;
     return {
-      height: `${params.dragHeight}px`,
-      maxHeight: `${params.dragHeight}px`,
+      height: cap,
+      maxHeight: cap,
     };
   }
   if (params.explicitHeight) {
+    const cap = `min(${params.targetHeight}px, ${params.maxViewportHeight})`;
     return {
-      height: `${params.targetHeight}px`,
-      maxHeight: `${params.targetHeight}px`,
+      height: cap,
+      maxHeight: cap,
     };
   }
   return {
-    maxHeight: `${params.targetHeight}px`,
+    maxHeight: `min(${params.targetHeight}px, ${params.maxViewportHeight})`,
   };
+}
+
+function resolveSheetStyle(params: {
+  metrics: SheetViewportMetrics;
+  bottomPad: number | undefined;
+  dragHeight: number | null;
+  targetHeight: number;
+  explicitHeight: boolean;
+}): CSSProperties | undefined {
+  const { metrics } = params;
+  if (metrics.keyboardOpen) {
+    const kbCap = Math.max(140, Math.round(metrics.vpHeight - 16));
+    return buildSheetStyle({
+      enabled: metrics.enabled,
+      dragHeight: null,
+      targetHeight: kbCap,
+      explicitHeight: false,
+      maxViewportHeight: `${kbCap}px`,
+    });
+  }
+  const effectiveBottom = params.bottomPad ?? 12 + metrics.safeBottom;
+  const maxViewportHeight = `calc(100dvh - ${Math.round(effectiveBottom + metrics.safeTop + 12)}px)`;
+  return buildSheetStyle({
+    enabled: metrics.enabled,
+    dragHeight: params.dragHeight,
+    targetHeight: params.targetHeight,
+    explicitHeight: params.explicitHeight,
+    maxViewportHeight,
+  });
 }
 
 export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
@@ -255,7 +324,18 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
   }, [options.onCollapse]);
 
   useEffect(() => {
-    const sync = (): void => setMetrics(readSheetMetrics());
+    const sync = (): void => {
+      const next = readSheetMetrics();
+      setMetrics((prev) =>
+        prev.enabled === next.enabled &&
+        prev.vpHeight === next.vpHeight &&
+        prev.safeTop === next.safeTop &&
+        prev.safeBottom === next.safeBottom &&
+        prev.keyboardOpen === next.keyboardOpen
+          ? prev
+          : next,
+      );
+    };
     const vv = window.visualViewport;
     const pointerQuery =
       typeof window.matchMedia === "function"
@@ -351,16 +431,16 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
       cycleDetent();
       return;
     }
-    const finalHeight = drag.startHeight + (event.clientY - drag.startY) * dir;
-    const collapseVelocity = drag.velocityY * -dir;
-    if (
-      collapseVelocity > COLLAPSE_VELOCITY_PX_MS ||
-      finalHeight < COLLAPSE_HEIGHT_PX
-    ) {
-      onCollapseRef.current();
-      return;
-    }
-    commitDetent(snapToNearestDetent(finalHeight, detentHeights));
+    const collapseTravel = (event.clientY - drag.startY) * -dir;
+    const outcome = resolveDragRelease({
+      detent,
+      finalHeight: drag.startHeight - collapseTravel,
+      collapseTravel,
+      collapseVelocity: drag.velocityY * -dir,
+      detentHeights,
+    });
+    if (outcome === "collapse") onCollapseRef.current();
+    else commitDetent(outcome);
   };
 
   const onPointerCancel = (): void => {
@@ -377,8 +457,9 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     cycleDetent();
   };
 
-  const style = buildSheetStyle({
-    enabled: metrics.enabled,
+  const style = resolveSheetStyle({
+    metrics,
+    bottomPad: options.bottomPad,
     dragHeight,
     targetHeight,
     explicitHeight,

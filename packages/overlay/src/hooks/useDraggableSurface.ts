@@ -17,8 +17,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCompactViewport } from "../viewport.ts";
+import { ZERO_INSETS, type SafeInsets } from "./useDockPosition.ts";
 import type { SurfaceSize } from "./useResizableSurface.ts";
+import { measureSafeRect } from "./useSafeRect.ts";
+
+const SURFACE_RESET_EVENT = "pair-overlay:surface-reset";
+const RESIZE_RESET_EVENT = "pair-overlay:resize-reset";
 
 export interface SurfaceOffset {
   readonly x: number;
@@ -70,7 +75,6 @@ interface ActiveHeaderDrag {
   captured: boolean;
 }
 
-const NARROW_VIEWPORT_MAX_PX = 640;
 const DRAG_THRESHOLD_PX = 4;
 const VIEWPORT_PAD_PX = 12;
 const NO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
@@ -123,7 +127,7 @@ function readDragViewport(): DragViewport {
   return {
     width: window.innerWidth,
     height: window.innerHeight,
-    enabled: window.innerWidth > NARROW_VIEWPORT_MAX_PX && !isCoarsePointer(),
+    enabled: !isCompactViewport(),
   };
 }
 
@@ -139,26 +143,30 @@ function isInteractiveDragTarget(
 function clampHorizontal(
   desiredLeft: number,
   width: number,
-  viewportWidth: number,
+  bounds: { viewportWidth: number; safe?: SafeInsets },
 ): number {
-  const maxLeft = viewportWidth - VIEWPORT_PAD_PX - width;
-  if (maxLeft < VIEWPORT_PAD_PX) {
-    return Math.max(0, Math.round((viewportWidth - width) / 2));
+  const safe = bounds.safe ?? ZERO_INSETS;
+  const minLeft = VIEWPORT_PAD_PX + safe.left;
+  const maxLeft = bounds.viewportWidth - VIEWPORT_PAD_PX - safe.right - width;
+  if (maxLeft < minLeft) {
+    return Math.max(0, Math.round((bounds.viewportWidth - width) / 2));
   }
-  return Math.min(maxLeft, Math.max(VIEWPORT_PAD_PX, desiredLeft));
+  return Math.min(maxLeft, Math.max(minLeft, desiredLeft));
 }
 
 function clampVertical(
   desiredTop: number,
   height: number,
-  viewportHeight: number,
+  bounds: { viewportHeight: number; safe?: SafeInsets },
 ): number {
-  const maxTop = viewportHeight - VIEWPORT_PAD_PX - height;
-  if (maxTop < VIEWPORT_PAD_PX) {
+  const safe = bounds.safe ?? ZERO_INSETS;
+  const minTop = VIEWPORT_PAD_PX + safe.top;
+  const maxTop = bounds.viewportHeight - VIEWPORT_PAD_PX - safe.bottom - height;
+  if (maxTop < minTop) {
     // Keep the top header bar reachable inside the viewport
-    return VIEWPORT_PAD_PX;
+    return minTop;
   }
-  return Math.min(maxTop, Math.max(VIEWPORT_PAD_PX, desiredTop));
+  return Math.min(maxTop, Math.max(minTop, desiredTop));
 }
 
 function resolveClampedDragOffset(
@@ -168,16 +176,12 @@ function resolveClampedDragOffset(
 ): SurfaceOffset {
   const dx = clientX - drag.startX;
   const dy = clientY - drag.startY;
-  const left = clampHorizontal(
-    drag.startRect.left + dx,
-    drag.startRect.width,
-    window.innerWidth,
-  );
-  const top = clampVertical(
-    drag.startRect.top + dy,
-    drag.startRect.height,
-    window.innerHeight,
-  );
+  const left = clampHorizontal(drag.startRect.left + dx, drag.startRect.width, {
+    viewportWidth: window.innerWidth,
+  });
+  const top = clampVertical(drag.startRect.top + dy, drag.startRect.height, {
+    viewportHeight: window.innerHeight,
+  });
   return {
     x: Math.round(drag.startOffset.x + (left - drag.startRect.left)),
     y: Math.round(drag.startOffset.y + (top - drag.startRect.top)),
@@ -187,15 +191,37 @@ function resolveClampedDragOffset(
 function computeViewportAdjustment(
   surface: HTMLElement | null,
   viewport: DragViewport,
+  safe: SafeInsets = ZERO_INSETS,
 ): SurfaceOffset | null {
   if (!surface) return null;
   const rect = surface.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
   const diffX =
-    clampHorizontal(rect.left, rect.width, viewport.width) - rect.left;
+    clampHorizontal(rect.left, rect.width, {
+      viewportWidth: viewport.width,
+      safe,
+    }) - rect.left;
   const diffY =
-    clampVertical(rect.top, rect.height, viewport.height) - rect.top;
+    clampVertical(rect.top, rect.height, {
+      viewportHeight: viewport.height,
+      safe,
+    }) - rect.top;
   if (Math.abs(diffX) < 1 && Math.abs(diffY) < 1) return null;
   return { x: Math.round(diffX), y: Math.round(diffY) };
+}
+
+function isClampPaused(opts: {
+  enabled: boolean;
+  pauseClamp?: boolean;
+  dragging: boolean;
+  surface: HTMLElement | null;
+}): boolean {
+  return (
+    !opts.enabled ||
+    Boolean(opts.pauseClamp) ||
+    opts.dragging ||
+    opts.surface?.hasAttribute("data-resizing") === true
+  );
 }
 
 function tryCapturePointer(el: HTMLElement, pointerId: number): boolean {
@@ -221,6 +247,7 @@ export function useDraggableSurface(
   const { surfaceRef, resetKey, clampKey, pauseClamp } = options;
   const [viewport, setViewport] = useState(readDragViewport);
   const [dragging, setDragging] = useState(false);
+  const [resetSeq, setResetSeq] = useState(0);
   const [dragState, setDragState] = useState<{
     readonly key: string | undefined;
     readonly offset: SurfaceOffset;
@@ -263,7 +290,23 @@ export function useDraggableSurface(
   const reset = useCallback((): void => {
     finishDrag(false);
     setDragState({ key: resetKey, offset: NO_OFFSET });
-  }, [finishDrag, resetKey]);
+    setResetSeq((seq) => seq + 1);
+    surfaceRef.current?.dispatchEvent(new CustomEvent(SURFACE_RESET_EVENT));
+  }, [finishDrag, resetKey, surfaceRef]);
+
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return undefined;
+    const onResizeReset = (): void => {
+      finishDrag(false);
+      setDragState({ key: resetKey, offset: NO_OFFSET });
+      setResetSeq((seq) => seq + 1);
+    };
+    surface.addEventListener(RESIZE_RESET_EVENT, onResizeReset);
+    return (): void => {
+      surface.removeEventListener(RESIZE_RESET_EVENT, onResizeReset);
+    };
+  }, [finishDrag, resetKey, surfaceRef]);
 
   useEffect(() => {
     const sync = (): void => {
@@ -298,18 +341,25 @@ export function useDraggableSurface(
     };
   }, [stopListeners]);
 
-  const clampToken = `${viewport.width}x${viewport.height}:${clampKey ?? ""}`;
+  const clampToken = `${viewport.width}x${viewport.height}:${clampKey ?? ""}:${resetSeq}`;
   const lastClampTokenRef = useRef(clampToken);
 
   useLayoutEffect(() => {
-    if (!viewport.enabled || pauseClamp || dragging) return;
-    if (offset.x === 0 && offset.y === 0) {
-      lastClampTokenRef.current = clampToken;
+    const surface = surfaceRef.current;
+    if (
+      isClampPaused({
+        enabled: viewport.enabled,
+        pauseClamp,
+        dragging,
+        surface,
+      }) ||
+      lastClampTokenRef.current === clampToken
+    ) {
       return;
     }
-    if (lastClampTokenRef.current === clampToken) return;
     lastClampTokenRef.current = clampToken;
-    const adj = computeViewportAdjustment(surfaceRef.current, viewport);
+    if (offset.x === 0 && offset.y === 0 && resetSeq === 0) return;
+    const adj = computeViewportAdjustment(surface, viewport, measureSafeRect());
     if (!adj) return;
     setDragState({
       key: resetKey,
@@ -321,6 +371,7 @@ export function useDraggableSurface(
     pauseClamp,
     dragging,
     resetKey,
+    resetSeq,
     surfaceRef,
     offset.x,
     offset.y,

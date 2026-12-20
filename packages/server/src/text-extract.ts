@@ -19,6 +19,8 @@ const READABLE_PROP_NAMES = new Set([
   "title",
 ]);
 
+const HEADING_PROP_NAMES = new Set(["heading", "subtitle", "title"]);
+
 const JSX_PRECEDING_TOKENS = new Set([
   "",
   "return",
@@ -56,8 +58,13 @@ function decodeBasicEntities(text: string): string {
   );
 }
 
-function normalizeWhitespace(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+function normalizeExtractedSeparators(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/(?:\s*·\s*){2,}/g, " · ")
+    .replace(/^(?:\s*·\s*)+/g, "")
+    .replace(/(?:\s*·\s*)+$/g, "");
 }
 
 function isIdentStart(ch: string | undefined): boolean {
@@ -108,13 +115,20 @@ class TsxTextScanner {
 
   run(): string {
     this.scanJs();
-    return normalizeWhitespace(this.chunks.join(" "));
+    return normalizeExtractedSeparators(this.chunks.join(" "));
   }
 
   private pushChunk(raw: string): void {
     const cleaned = decodeBasicEntities(raw).trim();
     if (cleaned.length > 0) {
       this.chunks.push(cleaned);
+    }
+  }
+
+  private pushSeparator(): void {
+    const last = this.chunks[this.chunks.length - 1];
+    if (last && last !== "·") {
+      this.chunks.push("·");
     }
   }
 
@@ -329,16 +343,20 @@ class TsxTextScanner {
     if (this.src[this.pos] === "}") this.pos += 1;
   }
 
-  private scanJsxAttrValue(readable: boolean): void {
+  private scanJsxAttrValue(readable: boolean, separatorAfter = false): void {
     this.skipWhitespace();
     const ch = this.src[this.pos];
     if (ch === '"' || ch === "'") {
       const value = this.readQuotedString();
-      if (readable) this.pushChunk(value);
+      if (readable) {
+        this.pushChunk(value);
+        if (separatorAfter) this.pushSeparator();
+      }
       return;
     }
     if (ch === "{") {
       this.scanJsxAttrExpression(readable);
+      if (readable && separatorAfter) this.pushSeparator();
     }
   }
 
@@ -366,7 +384,10 @@ class TsxTextScanner {
       this.skipWhitespace();
       if (this.src[this.pos] !== "=") continue;
       this.pos += 1;
-      this.scanJsxAttrValue(READABLE_PROP_NAMES.has(attrName));
+      this.scanJsxAttrValue(
+        READABLE_PROP_NAMES.has(attrName),
+        HEADING_PROP_NAMES.has(attrName),
+      );
     }
     return true;
   }
@@ -378,10 +399,13 @@ class TsxTextScanner {
       this.scanJsxChildren();
       return;
     }
-    this.readTagName();
+    const tagName = this.readTagName();
     const selfClosing = this.scanJsxAttributes();
     if (!selfClosing) {
       this.scanJsxChildren();
+      if (/^h[1-6]$/i.test(tagName)) {
+        this.pushSeparator();
+      }
     }
   }
 
@@ -436,8 +460,9 @@ function extractHtmlText(raw: string): string {
     .replace(/<script\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/h[1-6]\s*>/gi, " · ")
     .replace(/<(?:[^>"']|"[^"]*"|'[^']*')*>/g, " ");
-  return normalizeWhitespace(decodeBasicEntities(stripped));
+  return normalizeExtractedSeparators(decodeBasicEntities(stripped));
 }
 
 function extractTsxText(raw: string): string {

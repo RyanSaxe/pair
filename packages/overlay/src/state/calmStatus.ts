@@ -10,7 +10,9 @@ import type {
   LiveRun,
   LiveRunStep,
   StatusLine,
+  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { isOriginRelativeHref } from "./notifications.ts";
 
 export const MINUTE_MS = 60_000;
 export const DONE_PILL_DRAIN_MS = 8_000;
@@ -39,6 +41,9 @@ export interface CalmRunSummary {
   readonly currentStep: string;
   readonly elapsed: CalmElapsedFormat;
   readonly recentSteps: readonly LiveRunStep[];
+  readonly threadId?: string;
+  readonly href?: string;
+  readonly stale?: boolean;
 }
 
 export interface CalmStatusSummary {
@@ -136,13 +141,75 @@ function fallbackStepText(state: LiveRun["state"]): string {
   return "Working";
 }
 
-function summarizeLiveRun(run: LiveRun, nowMs: number): CalmRunSummary {
+function readOptionalStringProp(obj: object, key: string): string | undefined {
+  const raw: unknown = Reflect.get(obj, key);
+  return typeof raw === "string" && raw.trim().length > 0
+    ? raw.trim()
+    : undefined;
+}
+
+export function extractThreadIdFromRunId(
+  runId: string,
+  threads?: readonly Thread[],
+): string | undefined {
+  if (!runId.startsWith("thread:")) return undefined;
+  const tail = runId.slice("thread:".length).trim();
+  if (!tail) return undefined;
+  if (threads?.some((t) => t.id === tail)) return tail;
+  const lastColon = tail.lastIndexOf(":");
+  if (lastColon >= 0 && lastColon < tail.length - 1) {
+    return tail.slice(lastColon + 1);
+  }
+  return tail;
+}
+
+function resolveRunNavigation(
+  run: LiveRun,
+  threads?: readonly Thread[],
+): { threadId?: string; href?: string } {
+  const threadId =
+    readOptionalStringProp(run, "threadId") ??
+    extractThreadIdFromRunId(run.runId, threads);
+  const rawHref = readOptionalStringProp(run, "href");
+  const href = rawHref && isOriginRelativeHref(rawHref) ? rawHref : undefined;
+  return {
+    ...(threadId ? { threadId } : {}),
+    ...(href ? { href } : {}),
+  };
+}
+
+function resolveStaleDoneCutoffMs(feedback: FeedbackState): number | null {
+  const activeStarts = Object.values(feedback.runs ?? {})
+    .filter((run) => run.state === "running")
+    .map((run) => parseTimestampMs(run.startedAt))
+    .filter((ms): ms is number => ms !== null);
+  if (activeStarts.length === 0) return null;
+  const earliestActive = Math.min(...activeStarts);
+  const lastSubMs = parseTimestampMs(feedback.submissions.at(-1)?.createdAt);
+  return lastSubMs === null
+    ? earliestActive
+    : Math.max(earliestActive, lastSubMs);
+}
+
+function isStaleDoneRun(run: LiveRun, cutoffMs: number | null): boolean {
+  if (run.state !== "done" || cutoffMs === null) return false;
+  const doneMs = parseTimestampMs(run.updatedAt);
+  return doneMs !== null && doneMs < cutoffMs;
+}
+
+function summarizeLiveRun(
+  run: LiveRun,
+  nowMs: number,
+  ctx?: { threads?: readonly Thread[]; staleCutoffMs?: number | null },
+): CalmRunSummary {
   const endMs =
     run.state === "running"
       ? nowMs
       : (parseTimestampMs(run.updatedAt) ?? nowMs);
   const recentSteps = run.steps.slice(-MAX_DRAWER_STEPS);
   const lastStep = recentSteps.at(-1)?.text.trim();
+  const nav = resolveRunNavigation(run, ctx?.threads);
+  const stale = isStaleDoneRun(run, ctx?.staleCutoffMs ?? null);
   return {
     runId: run.runId,
     label: run.label.trim() || "Agent",
@@ -152,19 +219,26 @@ function summarizeLiveRun(run: LiveRun, nowMs: number): CalmRunSummary {
     currentStep: lastStep || fallbackStepText(run.state),
     elapsed: computeElapsedFromIso(run.startedAt, endMs),
     recentSteps,
+    ...nav,
+    ...(stale ? { stale: true } : {}),
   };
 }
 
 function summarizeStatusLineRun(
   status: StatusLine,
   nowMs: number,
+  threads?: readonly Thread[],
 ): CalmRunSummary {
   const state = status.state ?? "running";
   const startedAt = status.startedAt ?? status.updatedAt;
   const endMs =
     state === "running" ? nowMs : (parseTimestampMs(status.updatedAt) ?? nowMs);
+  const runId = status.targetId || "agent";
+  const threadId =
+    extractThreadIdFromRunId(runId, threads) ??
+    (threads?.some((t) => t.id === runId) ? runId : undefined);
   return {
-    runId: status.targetId || "agent",
+    runId,
     label: "Agent",
     state,
     startedAt,
@@ -172,6 +246,7 @@ function summarizeStatusLineRun(
     currentStep: status.text,
     elapsed: computeElapsedFromIso(startedAt, endMs),
     recentSteps: [{ text: status.text, at: status.updatedAt, status: state }],
+    ...(threadId ? { threadId } : {}),
   };
 }
 
@@ -190,12 +265,16 @@ export function groupRunsForDrawer(
 ): CalmRunSummary[] {
   const runEntries = feedback.runs ? Object.values(feedback.runs) : [];
   if (runEntries.length > 0) {
-    return runEntries
-      .toSorted(compareRuns)
-      .map((run) => summarizeLiveRun(run, nowMs));
+    const staleCutoffMs = resolveStaleDoneCutoffMs(feedback);
+    return runEntries.toSorted(compareRuns).map((run) =>
+      summarizeLiveRun(run, nowMs, {
+        threads: feedback.threads,
+        staleCutoffMs,
+      }),
+    );
   }
   if (feedback.status?.text) {
-    return [summarizeStatusLineRun(feedback.status, nowMs)];
+    return [summarizeStatusLineRun(feedback.status, nowMs, feedback.threads)];
   }
   return [];
 }

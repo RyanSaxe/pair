@@ -336,6 +336,14 @@ void test("TSX session pages compile to ESM modules with importmap and clear Lat
     ],
   });
 
+  // Reviewer submits feedback on Round 1 so Round 2 can be published via create_artifact
+  harness.server.store.createFeedback("tsx-ses", {
+    revision: 1,
+    intent: "keep-iterating",
+    summary: "Add TSX diff view",
+    items: [],
+  });
+
   // Publish Round 2 TSX page via create_artifact(collectionId, pageId, round: 2)
   const tsxSource = [
     'import { Page, CodeView } from "@/ui";',
@@ -536,7 +544,7 @@ void test("Snapshot state lives in rail chrome and GET /api/pair/sessions/:id/vi
   await harness.tools.update_collection({
     collectionId: "spa-ses",
     round: 2,
-    metadata: { phase: "iterate" },
+    metadata: { phase: "iterate", allowNewRound: true },
     pages: [
       {
         id: "overview",
@@ -675,7 +683,7 @@ void test("FTS5 search and notifications index pair session pages with origin-re
   await harness.tools.update_collection({
     collectionId: "search-ses",
     round: 2,
-    metadata: { phase: "iterate" },
+    metadata: { phase: "iterate", allowNewRound: true },
     pages: [
       {
         id: "ingest",
@@ -801,7 +809,7 @@ void test("Concept A Outline rail: hostOwnsNavigation, clean round labels withou
   await harness.tools.update_collection({
     collectionId: "outline-ses",
     round: 2,
-    metadata: { phase: "iterate" },
+    metadata: { phase: "iterate", allowNewRound: true },
     pages: [
       {
         id: "proposal",
@@ -942,4 +950,10 @@ void test("Concept A Outline rail: hostOwnsNavigation, clean round labels withou
   );
   assert.match(r3Rail, /<span class="pair-nav-ver-sub">Final polish<\/span>/);
   assert.match(r3Rail, /<b>v3<\/b> · Round 3, latest/);
+
+  // Older-round page links without /r/<n> fall back to the most recent round that had the page
+  const oldPageRes = await fetch(`${harness.url}/s/outline-ses/p/benchmarks`);
+  assert.equal(oldPageRes.status, 200);
+  const oldPageHtml = await oldPageRes.text();
+  assert.match(oldPageHtml, /<h1>Benchmarks<\/h1>/);
 });

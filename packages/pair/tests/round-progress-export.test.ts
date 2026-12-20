@@ -209,11 +209,11 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   assert.match(liveStubHtml, /Rendering p95 chart/);
   assert.match(liveStubHtml, /class="pair-loading-log"/);
 
-  // Overlay config on latest round sets hideRevisionFooter: true, readOnlyNotes: false, suppressStatusPill: true on /work
+  // Overlay config on latest round keeps uniform chrome (never suppresses Working pill on /work or hides revision footer)
   const latestCfg = extractOverlayConfig(workHtml);
-  assert.equal(latestCfg.hideRevisionFooter, true);
+  assert.equal(latestCfg.hideRevisionFooter, false);
   assert.equal(latestCfg.readOnlyNotes, false);
-  assert.equal(latestCfg.suppressStatusPill, true);
+  assert.equal(latestCfg.suppressStatusPill, false);
   assert.equal(latestCfg.revisionHrefTemplate, undefined);
   assert.equal(extractOverlayConfig(liveStubHtml).suppressStatusPill, false);
 
@@ -248,6 +248,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   await harness.tools.update_collection({
     collectionId: "r37-ses",
     round: 2,
+    metadata: { allowNewRound: true },
     pages: [
       {
         id: "final",
@@ -262,7 +263,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
     await fetch(`${harness.url}/s/r37-ses/r/1/p/intro`)
   ).text();
   const snapCfg = extractOverlayConfig(snapHtml);
-  assert.equal(snapCfg.hideRevisionFooter, true);
+  assert.equal(snapCfg.hideRevisionFooter, false);
   assert.equal(snapCfg.readOnlyNotes, true);
   assert.equal(snapCfg.suppressStatusPill, false);
   assert.equal(snapCfg.revisionHrefTemplate, undefined);
@@ -672,30 +673,31 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
   await harness.tools.update_collection({
     collectionId: "nav-ses",
     round: 2,
+    metadata: { allowNewRound: true },
     pages: [
       { id: "intro", title: "Intro", content: "<h1>R2 Intro</h1>" },
       { id: "summary", title: "Summary", content: "<h1>R2 Summary</h1>" },
     ],
   });
 
-  // First view (Agreed): top & bottom strips, data-pair-ignore="1", disabled prev, next -> latest intro
+  // First view (Agreed): compact top-right pager (no duplicate title) & labeled bottom footer
   const agreedHtml = await (
     await fetch(`${harness.url}/s/nav-ses/agreed`)
   ).text();
   assert.match(
     agreedHtml,
-    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>Agreed<\/b> · 1 of 4<\/span><span class="pg-arrows"><button type="button" class="pg-arrow" disabled[^>]*>[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">1 \/ 4<\/span><span class="pg-arrows"><button type="button" class="pg-arrow" disabled[^>]*>[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
   );
   assert.match(
     agreedHtml,
-    /<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
+    /<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
   );
 
   // Last view (Work): active prev -> latest summary, disabled next
   const workHtml = await (await fetch(`${harness.url}/s/nav-ses/work`)).text();
   assert.match(
     workHtml,
-    /<span class="pg-where"><b>Work<\/b> · 4 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/p\/summary" data-pg-nav="prev"[\s\S]*?<button type="button" class="pg-arrow" disabled/,
+    /<span class="pg-where">4 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/p\/summary" data-pg-nav="prev"[\s\S]*?<button type="button" class="pg-arrow" disabled/,
   );
 
   // Older round SSR + SPA fragment preserve /r/1/p/... prefix across sibling pages
@@ -704,7 +706,7 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
   ).text();
   assert.match(
     r1IntroHtml,
-    /<span class="pg-where"><b>Intro<\/b> · 2 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
+    /<span class="pg-where">2 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
   );
 
   const r1DetailsFrag = z
@@ -718,6 +720,6 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
     );
   assert.match(
     r1DetailsFrag.html,
-    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>Details<\/b> · 3 of 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
+    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">3 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
   );
 });

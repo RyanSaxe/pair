@@ -13,6 +13,10 @@ import type {
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  computeFreeDockAnchoredStyle,
+  readLiveDockMetrics,
+} from "../dockAnchorLayout.ts";
+import {
   dockEdgeMargin,
   dockSide,
   readSafeInsets,
@@ -20,12 +24,18 @@ import {
 } from "../hooks/useDockPosition.ts";
 import {
   composeSurfaceTranslate,
+  surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
+import {
+  useResizableSurface,
+  type SurfaceSize,
+} from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import { ResizeHandles } from "./ResizeHandles.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
 export interface OutlinePopoverProps {
@@ -92,34 +102,58 @@ function desktopOutlineHorizontal(
   return { left: "auto", right: `${edge + safe.right}px` };
 }
 
+function applyOutlineSize(
+  base: CSSProperties,
+  size?: SurfaceSize,
+): CSSProperties {
+  if (!size) return base;
+  return {
+    ...base,
+    ...(size.width ? { width: `${size.width}px` } : {}),
+    ...(size.height
+      ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
+      : {}),
+  };
+}
+
 function desktopOutlinePosition(
   dockPlace: DockPlace,
   dockFolded: boolean,
+  size?: SurfaceSize,
 ): CSSProperties {
   const safe = readSafeInsets();
+  const width = size?.width ?? Math.min(360, window.innerWidth - 24);
+  const liveDock = readLiveDockMetrics(dockPlace);
+  if (liveDock) {
+    return applyOutlineSize(
+      computeFreeDockAnchoredStyle({
+        dock: liveDock,
+        width,
+        safe,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+      }),
+      size,
+    );
+  }
   const edge = dockEdgeMargin(window.innerWidth);
   const side = dockSide(dockPlace);
   const horiz = desktopOutlineHorizontal(dockPlace, dockFolded);
   if (side === "left" || side === "right") {
-    return {
-      ...horiz,
-      top: "50%",
-      bottom: "auto",
-      translate: "0 -50%",
-    };
+    return applyOutlineSize(
+      { ...horiz, top: "50%", bottom: "auto", translate: "0 -50%" },
+      size,
+    );
   }
   if (side === "top") {
-    return {
-      ...horiz,
-      top: `${edge + safe.top + 52}px`,
-      bottom: "auto",
-    };
+    return applyOutlineSize(
+      { ...horiz, top: `${edge + safe.top + 52}px`, bottom: "auto" },
+      size,
+    );
   }
-  return {
-    ...horiz,
-    top: "auto",
-    bottom: `${edge + safe.bottom + 52}px`,
-  };
+  return applyOutlineSize(
+    { ...horiz, top: "auto", bottom: `${edge + safe.bottom + 52}px` },
+    size,
+  );
 }
 
 function RevisionTimeline(props: {
@@ -231,16 +265,19 @@ function buildOutlineDialogStyle(opts: {
   readonly isPhone: boolean;
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
+  readonly size: SurfaceSize | undefined;
+  readonly resizeShift: { readonly x: number; readonly y: number };
   readonly sheetStyle: CSSProperties | undefined;
   readonly dragOffset: { readonly x: number; readonly y: number };
 }): CSSProperties | undefined {
   const baseStyle = opts.isPhone
     ? undefined
-    : desktopOutlinePosition(opts.dockPlace, opts.dockFolded);
+    : desktopOutlinePosition(opts.dockPlace, opts.dockFolded, opts.size);
   const baseTranslate =
     typeof baseStyle?.translate === "string" ? baseStyle.translate : undefined;
   const translate = composeSurfaceTranslate({
     base: baseTranslate,
+    resize: opts.resizeShift,
     drag: opts.dragOffset,
   });
   if (!baseStyle && !opts.sheetStyle && !translate) return undefined;
@@ -249,16 +286,21 @@ function buildOutlineDialogStyle(opts: {
 
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const { outline, dockPlace, dockFolded, onClose } = props;
-  useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
+  const viewportTick = useViewportTick(true, {
+    trackPageScroll: false,
+    trackVisualViewport: true,
+  });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [expandedPageId, setExpandedPageId] = useState<string | null>(() =>
     initialExpandedPageId(outline),
   );
   const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
   const safe = readSafeInsets();
+  const resize = useResizableSurface("outline");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: expandedPageId ?? "",
+    clampKey: `${expandedPageId ?? ""}:${surfaceSizeKey(resize.size)}:${viewportTick}`,
+    pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
     key: "outline",
@@ -277,6 +319,8 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
     isPhone,
     dockPlace,
     dockFolded,
+    size: resize.size,
+    resizeShift: resize.shift,
     sheetStyle: sheetResize.style,
     dragOffset: drag.offset,
   });
@@ -289,7 +333,9 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         ref={dialogRef}
         open
         className="outline-popover"
-        data-resizing={sheetResize.dragging ? "true" : undefined}
+        data-resizing={
+          resize.resizing || sheetResize.dragging ? "true" : undefined
+        }
         data-dragging={drag.draggingAttr}
         aria-label="Pages and history"
         style={dialogStyle}
@@ -329,6 +375,7 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
             ))}
           </ul>
         )}
+        <ResizeHandles control={resize.handles} />
       </dialog>
     </>
   );

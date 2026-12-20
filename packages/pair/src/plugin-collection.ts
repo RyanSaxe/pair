@@ -60,6 +60,7 @@ const PairMetadataPatchSchema = z
     phase: SessionPhaseSchema.optional(),
     agreed: AgreedMetadataSchema.optional(),
     proposals: ProposalListMetadataSchema.optional(),
+    allowNewRound: z.boolean().optional(),
   })
   .passthrough();
 
@@ -417,6 +418,37 @@ function applySessionMetaPatch(
   });
 }
 
+export class RoundAdvanceError extends Error {
+  readonly statusCode = 400;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "RoundAdvanceError";
+  }
+}
+
+function assertCanAdvanceRound(options: {
+  readonly pairStore: PairStore | null;
+  readonly session: PairSession;
+  readonly nextRound: number;
+  readonly allowNewRound: boolean;
+}): void {
+  const { pairStore, session, nextRound, allowNewRound } = options;
+  if (allowNewRound) return;
+  const currentRound = session.rounds.find((r) => r.number === session.round);
+  const roundCreatedAt = currentRound?.createdAt ?? session.createdAt;
+  const batches = pairStore?.listFeedback(session.id) ?? [];
+  const hasFeedbackForRound = batches.some(
+    (batch) =>
+      batch.revision >= session.round || batch.createdAt > roundCreatedAt,
+  );
+  if (!hasFeedbackForRound) {
+    throw new RoundAdvanceError(
+      `Cannot advance to round ${nextRound} before the reviewer clicks Send. Update round ${session.round} in place, or pass metadata.allowNewRound: true if the reviewer explicitly requested a new round.`,
+    );
+  }
+}
+
 export function handlePairUpdateCollection(
   deps: PairCollectionHookDeps,
   input: PluginUpdateCollectionInput,
@@ -426,6 +458,14 @@ export function handlePairUpdateCollection(
     throw new Error(`Session "${input.collectionId}" not found.`);
   }
   const meta = parsePairMetadata(input.metadata);
+  if (input.round !== undefined && input.round > existing.round) {
+    assertCanAdvanceRound({
+      pairStore: deps.getPairStore(),
+      session: existing,
+      nextRound: input.round,
+      allowNewRound: meta.allowNewRound === true,
+    });
+  }
   const targetRound = input.round ?? existing.round;
   const effectivePhase = meta.phase ?? existing.phase;
   if (effectivePhase === "plan") {
@@ -469,28 +509,41 @@ export function handlePairUpdateCollection(
   return buildCollectionMutationResult(deps, session, { phase: session.phase });
 }
 
+function assertCanUpsertSessionPage(
+  deps: PairCollectionHookDeps,
+  existing: PairSession,
+  input: PluginUpsertCollectionPageInput,
+): void {
+  if (input.round !== undefined && input.round > existing.round) {
+    assertCanAdvanceRound({
+      pairStore: deps.getPairStore(),
+      session: existing,
+      nextRound: input.round,
+      allowNewRound: false,
+    });
+  }
+  const targetRoundNum = input.round ?? existing.round;
+  const targetRound = existing.rounds.find((r) => r.number === targetRoundNum);
+  const roundPhase = targetRound?.phase ?? existing.phase;
+  if (roundPhase !== "plan") return;
+  const openDecisionCount = countOpenDecisions(input.content);
+  if (openDecisionCount > 0) {
+    throw new PlanSnapshotError({
+      message: `Cannot publish page "${input.pageId}" into "plan" phase: ${openDecisionCount} open decision control(s) remain.`,
+      statusCode: 409,
+      openDecisionCount,
+      phase: existing.phase,
+    });
+  }
+}
+
 export function handlePairUpsertCollectionPage(
   deps: PairCollectionHookDeps,
   input: PluginUpsertCollectionPageInput,
 ): PluginCollectionPageResult {
   const existing = deps.sessions.getSession(input.collectionId);
   if (existing) {
-    const targetRoundNum = input.round ?? existing.round;
-    const targetRound = existing.rounds.find(
-      (r) => r.number === targetRoundNum,
-    );
-    const roundPhase = targetRound?.phase ?? existing.phase;
-    if (roundPhase === "plan") {
-      const openDecisionCount = countOpenDecisions(input.content);
-      if (openDecisionCount > 0) {
-        throw new PlanSnapshotError({
-          message: `Cannot publish page "${input.pageId}" into "plan" phase: ${openDecisionCount} open decision control(s) remain.`,
-          statusCode: 409,
-          openDecisionCount,
-          phase: existing.phase,
-        });
-      }
-    }
+    assertCanUpsertSessionPage(deps, existing, input);
   }
   const updated = deps.sessions.upsertPage(input.collectionId, {
     id: input.pageId,

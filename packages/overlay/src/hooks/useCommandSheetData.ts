@@ -168,3 +168,49 @@ export function useMenuDismiss(
     };
   }, [open, containerRef, onDismiss]);
 }
+
+export function useKeyboardInsetVar(
+  scrimRef: RefObject<HTMLDivElement | null>,
+  dialogRef: RefObject<HTMLDialogElement | null>,
+  isPhone: () => boolean,
+): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return undefined;
+    let rafId: number | null = null;
+    const apply = (): void => {
+      rafId = null;
+      const scrim = scrimRef.current;
+      const dlg = dialogRef.current;
+      if (!dlg) return;
+      const kb = Math.max(0, Math.round(window.innerHeight - vv.height));
+      const keyboardOpen = kb > 100;
+      const visibleTop = Math.max(0, Math.round(vv.offsetTop));
+      if (scrim && isPhone()) {
+        scrim.style.height = keyboardOpen ? `${Math.round(vv.height)}px` : "";
+        scrim.style.top = keyboardOpen ? `${visibleTop}px` : "";
+        scrim.style.bottom = keyboardOpen ? "auto" : "";
+        scrim.style.setProperty("--kb", "0px");
+        dlg.style.setProperty("--kb", "0px");
+        return;
+      }
+      const val = keyboardOpen ? `${kb}px` : "0px";
+      dlg.style.setProperty("--kb", val);
+      scrim?.style.setProperty("--kb", val);
+    };
+    const sync = (): void => {
+      if (rafId === null) rafId = window.requestAnimationFrame(apply);
+    };
+    const onVvScroll = (): void => {
+      if (window.innerHeight - vv.height > 100) sync();
+    };
+    apply();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", onVvScroll);
+    return (): void => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", onVvScroll);
+    };
+  }, [scrimRef, dialogRef, isPhone]);
+}

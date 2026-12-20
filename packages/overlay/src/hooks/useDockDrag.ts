@@ -1,9 +1,10 @@
 /**
- * Window-level pointer drag hook for the floating dock. Attaches window
- * listeners immediately on pointerdown, updates CSS translate directly in the
- * DOM for zero-jank dragging, snaps against each candidate's estimated center,
- * suppresses synthetic clicks after a move, and clears cleanly on pointercancel
- * or window blur.
+ * Window-level free-placement pointer drag hook for the floating dock.
+ * Attaches window listeners immediately on pointerdown, updates CSS translate
+ * directly in the DOM at exact 1:1 pointer speed inside safe viewport margins
+ * (zero magnetic edge snapping, zero snap ghosts, zero mid-drag morphing),
+ * suppresses synthetic clicks after a move, and clears cleanly on
+ * pointercancel or window blur.
  */
 import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
 import {
@@ -15,29 +16,86 @@ import {
 } from "react";
 import {
   dockEdgeMargin,
-  estimateDockSize,
-  findNearestPlace,
+  ZERO_INSETS,
   type DockCoord,
+  type DockOrientation,
   type DockPlace,
   type SafeInsets,
 } from "./useDockPosition.ts";
 
+export function clampFreeDockCoord(
+  coord: DockCoord,
+  size: { w: number; h: number },
+  options: { safe?: SafeInsets; viewport?: { w: number; h: number } } = {},
+): DockCoord {
+  const safe = options.safe ?? ZERO_INSETS;
+  const vw = options.viewport?.w ?? window.innerWidth;
+  const vh = options.viewport?.h ?? window.innerHeight;
+  const edge = dockEdgeMargin(vw);
+  const minX = edge + safe.left;
+  const maxX = Math.max(minX, vw - size.w - edge - safe.right);
+  const minY = edge + safe.top;
+  const maxY = Math.max(minY, vh - size.h - edge - safe.bottom);
+  return {
+    x: Math.round(Math.max(minX, Math.min(maxX, coord.x))),
+    y: Math.round(Math.max(minY, Math.min(maxY, coord.y))),
+  };
+}
+
+export function computeDefaultFreeCoord(
+  orientation: DockOrientation,
+  expandedSize: { w: number; h: number },
+  options: { safe?: SafeInsets; viewport?: { w: number; h: number } } = {},
+): DockCoord {
+  const safe = options.safe ?? ZERO_INSETS;
+  const vw = options.viewport?.w ?? window.innerWidth;
+  const vh = options.viewport?.h ?? window.innerHeight;
+  const edge = dockEdgeMargin(vw);
+  const raw =
+    orientation === "vertical"
+      ? {
+          x: vw - expandedSize.w - edge - safe.right,
+          y: Math.round((vh - expandedSize.h) / 2),
+        }
+      : {
+          x: Math.round((vw - expandedSize.w) / 2),
+          y: vh - expandedSize.h - edge - safe.bottom,
+        };
+  return clampFreeDockCoord(raw, expandedSize, {
+    safe,
+    viewport: { w: vw, h: vh },
+  });
+}
+
+export function deriveDockPlace(input: {
+  coord: DockCoord;
+  size: { w: number; h: number };
+  orientation: DockOrientation;
+  viewport?: { w: number; h: number };
+}): DockPlace {
+  const vw = input.viewport?.w ?? window.innerWidth;
+  const vh = input.viewport?.h ?? window.innerHeight;
+  const cx = input.coord.x + input.size.w / 2;
+  const cy = input.coord.y + input.size.h / 2;
+  if (input.orientation === "vertical") {
+    return cx < vw / 2 ? "ml" : "mr";
+  }
+  const row = cy < vh / 2 ? "t" : "b";
+  let col: "l" | "c" | "r" = "c";
+  if (cx < vw / 3) col = "l";
+  else if (cx > (vw * 2) / 3) col = "r";
+  return `${row}${col}`;
+}
+
 interface DragState {
   pointerId: number;
-  startPlace: DockPlace;
   startX: number;
   startY: number;
   origX: number;
   origY: number;
   lastX: number;
   lastY: number;
-  lastClientX: number;
-  lastClientY: number;
   size: { w: number; h: number };
-  targetBarSize: { w: number; h: number };
-  targetRailSize: { w: number; h: number };
-  folded: boolean;
-  compact: boolean;
   safe: SafeInsets;
   moved: boolean;
   captured: boolean;
@@ -46,20 +104,12 @@ interface DragState {
 export interface DockDragController {
   still: boolean;
   dragging: boolean;
-  settling: boolean;
-  ghostPlace: DockPlace | null;
-  dragY: number | null;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
 
-const DRAG_SETTLE_MS = 320;
 const MOUSE_DRAG_THRESHOLD_PX = 6;
 const TOUCH_DRAG_THRESHOLD_PX = 16;
-
-function isSideRailPlace(place: DockPlace): boolean {
-  return place === "ml" || place === "mr";
-}
 
 function dragThresholdForPointer(pointerType: string): number {
   return pointerType === "mouse"
@@ -67,78 +117,8 @@ function dragThresholdForPointer(pointerType: string): number {
     : TOUCH_DRAG_THRESHOLD_PX;
 }
 
-function clampCoord(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function clampDragPosition(
-  drag: DragState,
-  dx: number,
-  dy: number,
-): { x: number; y: number } {
-  const minX = 8 + drag.safe.left;
-  const maxX = Math.max(
-    minX,
-    window.innerWidth - drag.size.w - 8 - drag.safe.right,
-  );
-  const minY = 8 + drag.safe.top;
-  const maxY = Math.max(
-    minY,
-    window.innerHeight - drag.size.h - 8 - drag.safe.bottom,
-  );
-  return {
-    x: clampCoord(drag.origX + dx, minX, maxX),
-    y: clampCoord(drag.origY + dy, minY, maxY),
-  };
-}
-
-function computeCenteredRailY(drag: DragState, nextY: number): number {
-  const edge = dockEdgeMargin(window.innerWidth);
-  const minY = edge + drag.safe.top;
-  const targetH = drag.targetRailSize.h;
-  const maxY = Math.max(
-    minY,
-    window.innerHeight - targetH - edge - drag.safe.bottom,
-  );
-  const rawY =
-    !drag.folded && !isSideRailPlace(drag.startPlace)
-      ? nextY + drag.size.h / 2 - targetH / 2
-      : nextY;
-  return Math.round(clampCoord(rawY, minY, maxY));
-}
-
-function reanchorFlippedDock(
-  drag: DragState,
-  target: DockPlace,
-  el: HTMLDivElement | null,
-): void {
-  if (!el || drag.folded) return;
-  const toRail = isSideRailPlace(target);
-  if (isSideRailPlace(drag.startPlace) === toRail) return;
-  const targetSize = toRail ? drag.targetRailSize : drag.targetBarSize;
-  const edge = dockEdgeMargin(window.innerWidth);
-  const minX = edge + drag.safe.left;
-  const maxX = Math.max(
-    minX,
-    window.innerWidth - targetSize.w - edge - drag.safe.right,
-  );
-  const minY = edge + drag.safe.top;
-  const maxY = Math.max(
-    minY,
-    window.innerHeight - targetSize.h - edge - drag.safe.bottom,
-  );
-  const centerX = toRail ? drag.lastX + drag.size.w / 2 : drag.lastClientX;
-  const centerY = toRail ? drag.lastY + drag.size.h / 2 : drag.lastClientY;
-  const anchorX = Math.round(
-    clampCoord(centerX - targetSize.w / 2, minX, maxX),
-  );
-  const anchorY = Math.round(
-    clampCoord(centerY - targetSize.h / 2, minY, maxY),
-  );
-  el.style.top = "0px";
-  el.style.bottom = "auto";
-  el.style.translate = `${anchorX}px ${anchorY}px`;
-  el.getBoundingClientRect();
+function isGripEventTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".pill.grip") !== null;
 }
 
 function tryReleaseDockPointer(
@@ -166,106 +146,105 @@ function tryCaptureDockPointer(
   }
 }
 
-function applyDockDragMove(
+function applyFreeDragMove(
   drag: DragState,
   event: PointerEvent,
   el: HTMLDivElement | null,
-): { nearest: DockPlace; railY: number | null } {
-  const next = clampDragPosition(
-    drag,
-    event.clientX - drag.startX,
-    event.clientY - drag.startY,
+): void {
+  const next = clampFreeDockCoord(
+    {
+      x: drag.origX + (event.clientX - drag.startX),
+      y: drag.origY + (event.clientY - drag.startY),
+    },
+    drag.size,
+    { safe: drag.safe },
   );
   drag.lastX = next.x;
   drag.lastY = next.y;
-  drag.lastClientX = event.clientX;
-  drag.lastClientY = event.clientY;
   if (el) {
     el.style.top = "0px";
     el.style.bottom = "auto";
     el.style.translate = `${next.x}px ${next.y}px`;
   }
-  const nearest = findNearestPlace(
-    { x: next.x + drag.size.w / 2, y: next.y + drag.size.h / 2 },
-    { folded: drag.folded, compact: drag.compact, safe: drag.safe },
-  );
-  return {
-    nearest,
-    railY: isSideRailPlace(nearest) ? computeCenteredRailY(drag, next.y) : null,
-  };
+}
+
+export function useViewportSize(): { w: number; h: number } {
+  const [size, setSize] = useState<{ w: number; h: number }>(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+  }));
+
+  useEffect(() => {
+    const sync = (): void => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    window.addEventListener("resize", sync, { passive: true });
+    window.addEventListener("orientationchange", sync, { passive: true });
+    window.visualViewport?.addEventListener("resize", sync, { passive: true });
+    return (): void => {
+      window.removeEventListener("resize", sync);
+      window.removeEventListener("orientationchange", sync);
+      window.visualViewport?.removeEventListener("resize", sync);
+    };
+  }, []);
+
+  return size;
 }
 
 export function useDockDrag(options: {
   dockRef: RefObject<HTMLDivElement | null>;
-  place: DockPlace;
   folded: boolean;
-  compact: boolean;
   safe: SafeInsets;
   size: { w: number; h: number };
   coord: DockCoord;
-  expandedBarWidth?: number;
-  expandedRailHeight?: number;
   guardUntilRef?: { current: number };
-  onPlaceChange: (place: DockPlace) => void;
+  onPositionCommit: (coord: DockCoord) => void;
 }): DockDragController {
   const {
     dockRef,
-    place,
     folded,
-    compact,
     safe,
     size,
     coord,
-    expandedBarWidth,
-    expandedRailHeight,
     guardUntilRef,
-    onPlaceChange,
+    onPositionCommit,
   } = options;
   const dragRef = useRef<DragState | null>(null);
-  const ghostRef = useRef<DockPlace | null>(null);
+  const onCommitRef = useRef(onPositionCommit);
   const suppressClickRef = useRef(false);
-  const settleTimerRef = useRef<number | null>(null);
   const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
-  const [settling, setSettling] = useState(false);
-  const [ghostPlace, setGhostPlace] = useState<DockPlace | null>(null);
-  const [dragY, setDragY] = useState<number | null>(null);
 
-  const clearSettleTimer = useCallback((): void => {
-    if (settleTimerRef.current !== null) {
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-    }
-  }, []);
+  useEffect(() => {
+    onCommitRef.current = onPositionCommit;
+  });
 
-  const resetDrag = useCallback(
+  const finishDrag = useCallback(
     (commit: boolean): void => {
       const drag = dragRef.current;
       dragRef.current = null;
-      tryReleaseDockPointer(dockRef.current, drag);
-      const target = ghostRef.current;
-      ghostRef.current = null;
+      const el = dockRef.current;
+      tryReleaseDockPointer(el, drag);
       setDragging(false);
-      setGhostPlace(null);
-      setDragY(null);
       if (!drag?.moved) return;
       suppressClickRef.current = true;
       window.setTimeout(() => {
         suppressClickRef.current = false;
       }, 0);
-      const commitTarget = commit ? target : null;
-      if (commitTarget) {
-        reanchorFlippedDock(drag, commitTarget, dockRef.current);
+      if (commit) {
+        onCommitRef.current({
+          x: Math.round(drag.lastX),
+          y: Math.round(drag.lastY),
+        });
+      } else if (el) {
+        el.style.top = "0px";
+        el.style.bottom = "auto";
+        el.style.translate = `${drag.origX}px ${drag.origY}px`;
       }
-      clearSettleTimer();
-      setSettling(true);
-      settleTimerRef.current = window.setTimeout(() => {
-        settleTimerRef.current = null;
-        setSettling(false);
-      }, DRAG_SETTLE_MS);
-      if (commitTarget) onPlaceChange(commitTarget);
     },
-    [clearSettleTimer, dockRef, onPlaceChange],
+    [dockRef],
   );
 
   // Keep initial mount instant across first layout measurement so the dock
@@ -274,13 +253,6 @@ export function useDockDrag(options: {
     const id = window.requestAnimationFrame(() => setStill(false));
     return (): void => window.cancelAnimationFrame(id);
   }, []);
-
-  useEffect(
-    () => (): void => {
-      clearSettleTimer();
-    },
-    [clearSettleTimer],
-  );
 
   useLayoutEffect(() => {
     const el = dockRef.current;
@@ -292,7 +264,7 @@ export function useDockDrag(options: {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
       if (event.buttons === 0 && event.pointerType === "mouse") {
-        resetDrag(false);
+        finishDrag(false);
         return;
       }
       const dx = event.clientX - drag.startX;
@@ -302,31 +274,20 @@ export function useDockDrag(options: {
       if (!drag.moved) {
         drag.moved = true;
         drag.captured = tryCaptureDockPointer(dockRef.current, event.pointerId);
-        clearSettleTimer();
-        setSettling(false);
         setDragging(true);
       }
-      const { nearest, railY } = applyDockDragMove(
-        drag,
-        event,
-        dockRef.current,
-      );
-      if (nearest !== ghostRef.current) {
-        ghostRef.current = nearest;
-        setGhostPlace(nearest);
-      }
-      setDragY(railY);
+      applyFreeDragMove(drag, event, dockRef.current);
     };
 
     const onUp = (event: PointerEvent): void => {
       if (!dragRef.current || dragRef.current.pointerId !== event.pointerId) {
         return;
       }
-      resetDrag(true);
+      finishDrag(true);
     };
 
     const onCancel = (): void => {
-      if (dragRef.current) resetDrag(false);
+      if (dragRef.current) finishDrag(false);
     };
 
     const onDragStart = (event: DragEvent): void => {
@@ -347,63 +308,49 @@ export function useDockDrag(options: {
       window.removeEventListener("dragstart", onDragStart, true);
       window.removeEventListener("blur", onCancel);
     };
-  }, [clearSettleTimer, dockRef, resetDrag]);
+  }, [dockRef, finishDrag]);
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
-      if (guardUntilRef && performance.now() < guardUntilRef.current) {
+      if (
+        !isGripEventTarget(event.target) &&
+        guardUntilRef &&
+        performance.now() < guardUntilRef.current
+      ) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
       if (event.button !== 0) return;
       const rect = dockRef.current?.getBoundingClientRect();
-      const origX = rect ? rect.left : coord.x;
-      const origY = rect ? rect.top : coord.y;
-      const baseBar = estimateDockSize("bc", false, compact);
-      const baseRail = estimateDockSize("mr", false, compact);
+      const origX = rect ? Math.round(rect.left) : coord.x;
+      const origY = rect ? Math.round(rect.top) : coord.y;
       dragRef.current = {
         pointerId: event.pointerId,
-        startPlace: place,
         startX: event.clientX,
         startY: event.clientY,
         origX,
         origY,
         lastX: origX,
         lastY: origY,
-        lastClientX: event.clientX,
-        lastClientY: event.clientY,
         size: rect
           ? { w: Math.round(rect.width), h: Math.round(rect.height) }
           : size,
-        targetBarSize: { w: expandedBarWidth ?? baseBar.w, h: baseBar.h },
-        targetRailSize: { w: baseRail.w, h: expandedRailHeight ?? baseRail.h },
-        folded,
-        compact,
         safe,
         moved: false,
         captured: false,
       };
-      ghostRef.current = place;
     },
-    [
-      compact,
-      coord.x,
-      coord.y,
-      dockRef,
-      expandedBarWidth,
-      expandedRailHeight,
-      folded,
-      guardUntilRef,
-      place,
-      safe,
-      size,
-    ],
+    [coord.x, coord.y, dockRef, guardUntilRef, safe, size],
   );
 
   const onClickCapture = useCallback(
     (event: React.MouseEvent<HTMLDivElement>): void => {
-      if (guardUntilRef && performance.now() < guardUntilRef.current) {
+      if (
+        !isGripEventTarget(event.target) &&
+        guardUntilRef &&
+        performance.now() < guardUntilRef.current
+      ) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -419,9 +366,6 @@ export function useDockDrag(options: {
   return {
     still,
     dragging,
-    settling,
-    ghostPlace,
-    dragY,
     onPointerDown,
     onClickCapture,
   };

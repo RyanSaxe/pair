@@ -113,7 +113,7 @@ export interface OverlaySyncState {
   markThreadSeen: (threadId: string) => void;
   markSheetOpened: () => void;
   optimistic: OptimisticFeedbackController;
-  deleteNote: (noteId: string) => void;
+  deleteNote: (noteId: string, immediate?: boolean) => void;
   cancelPendingDelete: (noteId: string) => void;
   resolveThread: (threadId: string, resolved: boolean) => void;
   toggleReaction: (threadId: string, messageId: string, emoji: string) => void;
@@ -709,7 +709,12 @@ export function useOverlaySync(options: {
     await Promise.all(tasks);
   };
 
-  const deleteNote = (noteId: string): void => {
+  const deleteNote = (noteId: string, immediate?: boolean): void => {
+    if (immediate) {
+      setPendingDeleteIds((prev) => new Set(prev).add(noteId));
+      void executeDeleteNote(noteId).catch(() => undefined);
+      return;
+    }
     if (pendingDeletesRef.current.has(noteId)) return;
     const numbers = computeItemNumbers(
       visibleFeedback.notes,

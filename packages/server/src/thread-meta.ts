@@ -1,15 +1,24 @@
 import {
   NamespaceSchema,
   SearchDocumentSchema,
+  deriveLiveness,
   isOriginRelativeHref,
   resolveNamespace,
 } from "@ryansaxe/pair-protocol";
 import type {
   Artifact,
   Collection,
+  LivenessState,
   SearchDocument,
+  SearchTier,
   Thread,
 } from "@ryansaxe/pair-protocol";
+
+export function livenessToSearchTier(liveness: LivenessState): SearchTier {
+  if (liveness === "live") return "live";
+  if (liveness === "archived") return "archived";
+  return "recent";
+}
 
 export interface ThreadLookupStore {
   getArtifact(id: string): Artifact | null;
@@ -261,4 +270,87 @@ export function buildThreadSearchDocument(
     tags,
     updatedAt: thread.updatedAt,
   });
+}
+
+export function formatCollectionSearchSubtitle(collection: Collection): string {
+  if (collection.providerId !== "collection") {
+    return `round ${collection.round}`;
+  }
+  const n = collection.pages.length;
+  return `${n} ${n === 1 ? "page" : "pages"}`;
+}
+
+export function buildCollectionSearchDoc(
+  collection: Collection,
+  nowMs?: number,
+): SearchDocument {
+  const liveness = deriveLiveness({
+    archived: collection.archived,
+    lease: collection.lease,
+    nowMs,
+  });
+  const namespace = resolveNamespace(
+    collection.namespace,
+    collection.providerId,
+  );
+  const pageTitles = collection.pages
+    .map((p) => p.title.trim())
+    .filter((title) => title.length > 0)
+    .join(" · ");
+  return SearchDocumentSchema.parse({
+    id: `collection:${collection.id}`,
+    providerId: collection.providerId,
+    namespace,
+    targetId: collection.id,
+    title: collection.title,
+    subtitle: formatCollectionSearchSubtitle(collection),
+    body: pageTitles || collection.title,
+    href: `/s/${collection.id}`,
+    tier: livenessToSearchTier(liveness),
+    tags: [namespace, liveness],
+    updatedAt: collection.updatedAt,
+  });
+}
+
+export function collectPluginPageArtifactIds(
+  collections: readonly Collection[],
+): Set<string> {
+  const ids = new Set<string>();
+  for (const col of collections) {
+    if (col.providerId === "collection") continue;
+    for (const page of col.pages) ids.add(page.artifactId);
+  }
+  return ids;
+}
+
+export function buildPlainCollectionPageMap(
+  collections: readonly Collection[],
+): ReadonlyMap<string, { readonly id: string; readonly pageId: string }> {
+  const map = new Map<
+    string,
+    { readonly id: string; readonly pageId: string }
+  >();
+  for (const col of collections) {
+    if (col.providerId !== "collection") continue;
+    for (const page of col.pages) {
+      map.set(page.artifactId, { id: col.id, pageId: page.id });
+    }
+  }
+  return map;
+}
+
+export function applyPlainCollectionPageLink(
+  doc: SearchDocument,
+  pageMap: ReadonlyMap<
+    string,
+    { readonly id: string; readonly pageId: string }
+  >,
+): SearchDocument {
+  const owner = pageMap.get(doc.targetId);
+  if (!owner) return doc;
+  return {
+    ...doc,
+    targetId: owner.id,
+    href: `/s/${encodeURIComponent(owner.id)}/p/${encodeURIComponent(owner.pageId)}`,
+  };
 }

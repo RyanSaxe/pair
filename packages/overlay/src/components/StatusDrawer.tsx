@@ -10,10 +10,13 @@
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, Copy } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Copy } from "lucide-react";
 import type { LiveRunStep } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
-import type { CalmRunSummary } from "../state/calmStatus.ts";
+import {
+  extractThreadIdFromRunId,
+  type CalmRunSummary,
+} from "../state/calmStatus.ts";
 
 const COPY_CONFIRM_MS = 1500;
 
@@ -22,6 +25,13 @@ export interface StatusDrawerProps {
   offlineHandoff?: boolean;
   handoffText?: string;
   onCopyFallback?: (text: string) => void;
+  onOpenRun?: (run: CalmRunSummary) => void;
+}
+
+function isRunNavigable(run: CalmRunSummary): boolean {
+  return Boolean(
+    run.threadId || extractThreadIdFromRunId(run.runId) || run.href,
+  );
 }
 
 function resolveStepVisualState(
@@ -103,26 +113,39 @@ function DrawerAgentRow(props: {
   run: CalmRunSummary;
   expanded: boolean;
   onToggle: () => void;
+  onOpenRun?: (run: CalmRunSummary) => void;
 }): ReactElement {
-  const { run, expanded } = props;
+  const { run, expanded, onOpenRun } = props;
+  const clickable = Boolean(onOpenRun) && isRunNavigable(run);
   return (
     <section className="st-drawer-agent-group" data-state={run.state}>
       <button
         type="button"
         className="st-drawer-agent"
         data-state={run.state}
-        aria-expanded={expanded}
-        onClick={props.onToggle}
+        data-clickable={clickable ? "true" : undefined}
+        aria-expanded={clickable ? undefined : expanded}
+        onClick={() => {
+          if (clickable && onOpenRun) onOpenRun(run);
+          else props.onToggle();
+        }}
       >
         <AgentStateMark state={run.state} />
-        <span className="st-drawer-agent-label">{run.label}</span>
-        <span className="st-drawer-agent-step">{run.currentStep}</span>
+        <span className="st-drawer-agent-main">
+          <span className="st-drawer-agent-label">{run.label}</span>
+          {run.currentStep && (
+            <span className="st-drawer-agent-step">{run.currentStep}</span>
+          )}
+        </span>
         <span className="st-drawer-agent-time">{run.elapsed.text}</span>
-        <span className="st-dr-chev" aria-hidden="true">
-          <ChevronDown size={14} />
+        <span
+          className={clickable ? "st-dr-jump" : "st-dr-chev"}
+          aria-hidden="true"
+        >
+          {clickable ? <ArrowUpRight size={14} /> : <ChevronDown size={14} />}
         </span>
       </button>
-      {expanded && <DrawerTimeline run={run} />}
+      {!clickable && expanded && <DrawerTimeline run={run} />}
     </section>
   );
 }
@@ -178,36 +201,128 @@ function DrawerHandoffFooter(props: {
   );
 }
 
+function DrawerSoloRun(props: {
+  run: CalmRunSummary;
+  onOpenRun?: (run: CalmRunSummary) => void;
+}): ReactElement {
+  const { run, onOpenRun } = props;
+  const clickable = Boolean(onOpenRun) && isRunNavigable(run);
+  return (
+    <div className="st-drawer-solo">
+      {clickable && onOpenRun ? (
+        <button
+          type="button"
+          className="st-drawer-solo-hd st-drawer-solo-btn"
+          onClick={() => onOpenRun(run)}
+        >
+          <span className="st-drawer-agent-label">{run.label}</span>
+          <span className="st-drawer-solo-end">
+            <span className="st-drawer-agent-time">{run.elapsed.text}</span>
+            <ArrowUpRight size={13} className="st-dr-jump" aria-hidden="true" />
+          </span>
+        </button>
+      ) : (
+        <header className="st-drawer-solo-hd">
+          <span className="st-drawer-agent-label">{run.label}</span>
+          <span className="st-drawer-agent-time">{run.elapsed.text}</span>
+        </header>
+      )}
+      <DrawerTimeline run={run} direct />
+    </div>
+  );
+}
+
+function DrawerEarlierSection(props: {
+  runs: readonly CalmRunSummary[];
+  expandedRunId: string | null;
+  onToggleRun: (runId: string) => void;
+  onOpenRun?: (run: CalmRunSummary) => void;
+}): ReactElement | null {
+  const [open, setOpen] = useState(false);
+  if (props.runs.length === 0) return null;
+  return (
+    <div className="st-drawer-earlier" data-open={open ? "true" : undefined}>
+      <button
+        type="button"
+        className="st-drawer-earlier-btn"
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span>Earlier ({props.runs.length})</span>
+        <ChevronDown size={13} className="st-dr-chev" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="st-drawer-list">
+          {props.runs.map((run) => (
+            <DrawerAgentRow
+              key={run.runId}
+              run={run}
+              expanded={props.expandedRunId === run.runId}
+              onToggle={() => props.onToggleRun(run.runId)}
+              onOpenRun={props.onOpenRun}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function partitionDrawerRuns(runs: readonly CalmRunSummary[]): {
+  current: readonly CalmRunSummary[];
+  earlier: readonly CalmRunSummary[];
+} {
+  const current = runs.filter((run) => !run.stale);
+  const earlier = runs.filter((run) => run.stale === true);
+  if (current.length === 0 && earlier.length > 0) {
+    return { current: earlier, earlier: [] };
+  }
+  return { current, earlier };
+}
+
 function DrawerBody(props: {
   runs: readonly CalmRunSummary[];
   offlineHandoff?: boolean;
   expandedRunId: string | null;
   onToggleRun: (runId: string) => void;
+  onOpenRun?: (run: CalmRunSummary) => void;
 }): ReactElement {
-  if (props.runs.length > 1) {
+  const { current, earlier } = partitionDrawerRuns(props.runs);
+  if (current.length > 1) {
     return (
-      <div className="st-drawer-list">
-        {props.runs.map((run) => (
-          <DrawerAgentRow
-            key={run.runId}
-            run={run}
-            expanded={props.expandedRunId === run.runId}
-            onToggle={() => props.onToggleRun(run.runId)}
-          />
-        ))}
-      </div>
+      <>
+        <div className="st-drawer-list">
+          {current.map((run) => (
+            <DrawerAgentRow
+              key={run.runId}
+              run={run}
+              expanded={props.expandedRunId === run.runId}
+              onToggle={() => props.onToggleRun(run.runId)}
+              onOpenRun={props.onOpenRun}
+            />
+          ))}
+        </div>
+        <DrawerEarlierSection
+          runs={earlier}
+          expandedRunId={props.expandedRunId}
+          onToggleRun={props.onToggleRun}
+          onOpenRun={props.onOpenRun}
+        />
+      </>
     );
   }
-  const single = props.runs[0];
+  const single = current[0];
   if (single) {
     return (
-      <div className="st-drawer-solo">
-        <header className="st-drawer-solo-hd">
-          <span className="st-drawer-agent-label">{single.label}</span>
-          <span className="st-drawer-agent-time">{single.elapsed.text}</span>
-        </header>
-        <DrawerTimeline run={single} direct />
-      </div>
+      <>
+        <DrawerSoloRun run={single} onOpenRun={props.onOpenRun} />
+        <DrawerEarlierSection
+          runs={earlier}
+          expandedRunId={props.expandedRunId}
+          onToggleRun={props.onToggleRun}
+          onOpenRun={props.onOpenRun}
+        />
+      </>
     );
   }
   return (
@@ -233,6 +348,7 @@ export function StatusDrawer(props: StatusDrawerProps): ReactElement {
           offlineHandoff={props.offlineHandoff}
           expandedRunId={expandedRunId}
           onToggleRun={toggleRun}
+          onOpenRun={props.onOpenRun}
         />
       </div>
       {props.offlineHandoff && (

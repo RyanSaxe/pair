@@ -22,7 +22,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import { copyTextSafely } from "../clipboard.ts";
-import type { DockPlace } from "../hooks/useDockPosition.ts";
+import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
 import {
   composeSurfaceTranslate,
   surfaceSizeKey,
@@ -51,10 +51,107 @@ import { SheetGrabber } from "./SheetGrabber.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
+interface OptimisticSentSnapshot {
+  readonly lastEventId: number;
+  readonly submissionCount: number;
+  readonly sentNoteIds: ReadonlySet<string>;
+  readonly sentThreadUpdatedAt: ReadonlyMap<string, string>;
+  readonly sentInputs: Readonly<Record<string, unknown>>;
+}
+
+const optimisticSentByArtifact = new Map<string, OptimisticSentSnapshot>();
+const manualThreadIncludeByArtifact = new Map<string, Set<string>>();
+
+function getManualIncludes(artifactId: string): Set<string> {
+  let set = manualThreadIncludeByArtifact.get(artifactId);
+  if (!set) {
+    set = new Set();
+    manualThreadIncludeByArtifact.set(artifactId, set);
+  }
+  return set;
+}
+
+function isThreadSubmittedWithoutNewActivity(
+  thread: FeedbackState["threads"][number],
+  submissions: FeedbackState["submissions"],
+): boolean {
+  for (let i = submissions.length - 1; i >= 0; i -= 1) {
+    const sub = submissions[i];
+    if (sub && sub.threadIds.includes(thread.id)) {
+      return sub.createdAt >= thread.updatedAt;
+    }
+  }
+  return false;
+}
+
+function shouldMaskThreadInclude(
+  thread: FeedbackState["threads"][number],
+  opts: {
+    submissions: FeedbackState["submissions"];
+    snapshot: OptimisticSentSnapshot | undefined;
+    manualIncludes: ReadonlySet<string>;
+  },
+): boolean {
+  if (!thread.includeInReview || opts.manualIncludes.has(thread.id)) {
+    return false;
+  }
+  const snapAt = opts.snapshot?.sentThreadUpdatedAt.get(thread.id);
+  if (snapAt !== undefined && snapAt === thread.updatedAt) return true;
+  return isThreadSubmittedWithoutNewActivity(thread, opts.submissions);
+}
+
+function applyOptimisticSentState(feedback: FeedbackState): FeedbackState {
+  const snapshot = optimisticSentByArtifact.get(feedback.artifactId);
+  const manualIncludes =
+    manualThreadIncludeByArtifact.get(feedback.artifactId) ?? new Set<string>();
+  const serverCaughtUp =
+    snapshot !== undefined &&
+    (feedback.lastEventId > snapshot.lastEventId ||
+      feedback.submissions.length > snapshot.submissionCount);
+
+  const notes =
+    snapshot && !serverCaughtUp && snapshot.sentNoteIds.size > 0
+      ? feedback.notes.map((n) =>
+          snapshot.sentNoteIds.has(n.id) && !n.submittedIn
+            ? { ...n, submittedIn: "__optimistic__" }
+            : n,
+        )
+      : feedback.notes;
+
+  const threads = feedback.threads.map((thread) =>
+    shouldMaskThreadInclude(thread, {
+      submissions: feedback.submissions,
+      snapshot,
+      manualIncludes,
+    })
+      ? { ...thread, includeInReview: false }
+      : thread,
+  );
+
+  const submissions =
+    snapshot && !serverCaughtUp
+      ? [
+          ...feedback.submissions,
+          {
+            id: "__optimistic__",
+            eventId: String(snapshot.lastEventId),
+            summary: "",
+            noteIds: Array.from(snapshot.sentNoteIds),
+            threadIds: Array.from(snapshot.sentThreadUpdatedAt.keys()),
+            inputs: { ...snapshot.sentInputs },
+            createdAt: new Date().toISOString(),
+          },
+        ]
+      : feedback.submissions;
+
+  return { ...feedback, notes, threads, submissions };
+}
+
 export interface SendPopoverProps {
   apiBase: string;
   dockPlace: DockPlace;
   dockFolded: boolean;
+  dockSafe?: SafeInsets;
   feedback: FeedbackState;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   summary: string;
@@ -452,10 +549,33 @@ function SendComposeBanners(props: {
   );
 }
 
+function hasComposeSectionContent(props: {
+  showIntents: boolean;
+  readOnlyNotes?: boolean;
+  isOffline: boolean;
+  attachments: readonly Attachment[];
+  uploadState?: { fileName: string; progress: number } | null;
+  uploadError?: string | null;
+  undoDelete?: UndoDeleteToast | null;
+  wakeFailure: WakeFailureSummary | null;
+  errorMessage?: string | null;
+}): boolean {
+  return Boolean(
+    props.readOnlyNotes ||
+    props.isOffline ||
+    props.showIntents ||
+    props.attachments.length > 0 ||
+    props.undoDelete ||
+    props.uploadState ||
+    (!props.isOffline && props.wakeFailure) ||
+    props.uploadError ||
+    props.errorMessage,
+  );
+}
+
 function SendComposeSection(props: {
   sendIntents?: readonly SendIntentOption[];
   effectiveIntent: string | undefined;
-  summary: string;
   canSend: boolean;
   sending: boolean;
   isOffline: boolean;
@@ -467,7 +587,6 @@ function SendComposeSection(props: {
   wakeFailure: WakeFailureSummary | null;
   errorMessage?: string | null;
   onSelectIntent: (id: string) => void;
-  onChangeSummary: (value: string) => void;
   onRemoveAttachment: (id: string) => void;
   onClearUploadError?: () => void;
   onUndoDelete?: (noteId: string) => void;
@@ -475,11 +594,12 @@ function SendComposeSection(props: {
   onRetryWake: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement {
+}): ReactElement | null {
   const showIntents =
     !props.isOffline &&
     !props.readOnlyNotes &&
     Boolean(props.sendIntents?.length);
+  if (!hasComposeSectionContent({ ...props, showIntents })) return null;
   return (
     <div className="send-compose">
       {props.readOnlyNotes && (
@@ -505,12 +625,6 @@ function SendComposeSection(props: {
         attachments={props.attachments}
         onRemoveAttachment={props.onRemoveAttachment}
       />
-      {!props.readOnlyNotes && (
-        <OptionalMessageField
-          summary={props.summary}
-          onChangeSummary={props.onChangeSummary}
-        />
-      )}
       <SendComposeBanners
         isOffline={props.isOffline}
         canSend={props.canSend}
@@ -531,6 +645,7 @@ function SendComposeSection(props: {
 
 function deriveSendState(
   props: SendPopoverProps,
+  effectiveFeedback: FeedbackState,
   selectedIntent: string | undefined,
 ): {
   notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
@@ -545,12 +660,12 @@ function deriveSendState(
     props.sendIntents && props.sendIntents.length > 0
       ? (selectedIntent ?? resolveDefaultIntent(props.sendIntents))
       : undefined;
-  const q = partitionReviewQueue(props.feedback, props.summary, {
+  const q = partitionReviewQueue(effectiveFeedback, props.summary, {
     attachmentCount: props.attachments.length,
     hasIntent: Boolean(effectiveIntent),
   });
   const notes = [...q.pending].toSorted((a, b) => a.num - b.num);
-  const filledInputs = listChangedFilledInputs(props.feedback);
+  const filledInputs = listChangedFilledInputs(effectiveFeedback);
   const isOffline =
     props.liveness === "offline" || props.liveness === "archived";
   const uploading = Boolean(props.uploadState);
@@ -613,6 +728,7 @@ function buildSendDialogLayout(
       ...sendPopoverStyle({
         dockPlace: props.dockPlace,
         dockFolded: props.dockFolded,
+        dockSafe: props.dockSafe,
         size: resize.size,
         sheetExpanded:
           sheetResize.detent === "expanded" || sheetResize.dragging,
@@ -636,14 +752,48 @@ function hasSendQueueItems(
   return notes.length > 0 || threads.length > 0 || filledInputs.length > 0;
 }
 
+function recordOptimisticSendSnapshot(
+  feedback: FeedbackState,
+  notes: ReadonlyArray<{ note: FeedbackState["notes"][number] }>,
+  threads: ReadonlyArray<{ thread: FeedbackState["threads"][number] }>,
+): void {
+  const sentThreadUpdatedAt = new Map<string, string>();
+  for (const { thread } of threads) {
+    if (thread.includeInReview) {
+      sentThreadUpdatedAt.set(thread.id, thread.updatedAt);
+    }
+  }
+  getManualIncludes(feedback.artifactId).clear();
+  optimisticSentByArtifact.set(feedback.artifactId, {
+    lastEventId: feedback.lastEventId,
+    submissionCount: feedback.submissions.length,
+    sentNoteIds: new Set(notes.map((entry) => entry.note.id)),
+    sentThreadUpdatedAt,
+    sentInputs: { ...feedback.inputs },
+  });
+}
+
+function updateManualThreadInclude(
+  artifactId: string,
+  threadId: string,
+  include: boolean,
+): void {
+  const manual = getManualIncludes(artifactId);
+  if (include) manual.add(threadId);
+  else manual.delete(threadId);
+}
+
 export function SendPopover(props: SendPopoverProps): ReactElement {
-  useViewportTick(true, { trackPageScroll: false, trackVisualViewport: true });
+  const viewportTick = useViewportTick(true, {
+    trackPageScroll: false,
+    trackVisualViewport: true,
+  });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useSendKeyboardInset(dialogRef);
   const resize = useResizableSurface("send");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: surfaceSizeKey(resize.size),
+    clampKey: `${surfaceSizeKey(resize.size)}:${viewportTick}`,
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
@@ -655,6 +805,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
+  const [, setOptimisticRev] = useState(0);
   useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
     focusContainer: !isCoarsePointer(),
@@ -662,6 +813,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     lockScroll: false,
   });
 
+  const effectiveFeedback = applyOptimisticSentState(props.feedback);
   const {
     notes,
     threads,
@@ -670,10 +822,35 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     uploading,
     canSend,
     effectiveIntent,
-  } = deriveSendState(props, selectedIntent);
+  } = deriveSendState(props, effectiveFeedback, selectedIntent);
+
   const submit = (): void => {
     if (!canSend || isOffline || props.readOnlyNotes) return;
-    void props.onSend(props.summary, effectiveIntent);
+    const artifactId = props.feedback.artifactId;
+    const snapNotes = notes;
+    const snapThreads = threads;
+    const snapFeedback = props.feedback;
+    const onFeedbackSent = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      const evArtifactId =
+        typeof detail === "object" && detail !== null
+          ? Reflect.get(detail, "artifactId")
+          : null;
+      if (evArtifactId === artifactId) {
+        recordOptimisticSendSnapshot(snapFeedback, snapNotes, snapThreads);
+        setOptimisticRev((n) => n + 1);
+      }
+    };
+    window.addEventListener("pair-overlay:feedback-sent", onFeedbackSent);
+    void Promise.resolve(props.onSend(props.summary, effectiveIntent)).finally(
+      () => {
+        window.removeEventListener(
+          "pair-overlay:feedback-sent",
+          onFeedbackSent,
+        );
+      },
+    );
   };
   const submitRef = useRef(submit);
   useEffect(() => {
@@ -703,6 +880,15 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     sheetResize,
     drag,
   });
+
+  const handleToggleThreadInclude = (
+    threadId: string,
+    include: boolean,
+  ): void => {
+    updateManualThreadInclude(props.feedback.artifactId, threadId, include);
+    setOptimisticRev((n) => n + 1);
+    props.onToggleThreadInclude(threadId, include);
+  };
 
   return (
     <dialog
@@ -753,14 +939,13 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
               onSelectNote={props.onSelectNote}
               onSelectThread={props.onSelectThread}
               onDeleteNote={props.onDeleteNote}
-              onToggleThreadInclude={props.onToggleThreadInclude}
+              onToggleThreadInclude={handleToggleThreadInclude}
             />
           </div>
         )}
         <SendComposeSection
           sendIntents={props.sendIntents}
           effectiveIntent={effectiveIntent}
-          summary={props.summary}
           canSend={canSend}
           sending={props.sending}
           isOffline={isOffline}
@@ -772,7 +957,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           wakeFailure={latestWakeFailure(props.feedback)}
           errorMessage={props.errorMessage}
           onSelectIntent={setSelectedIntent}
-          onChangeSummary={props.onChangeSummary}
           onRemoveAttachment={props.onRemoveAttachment}
           onClearUploadError={props.onClearUploadError}
           onUndoDelete={props.onUndoDelete}
@@ -780,6 +964,14 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           onRetryWake={props.onRetryWake}
         />
       </div>
+      {!props.readOnlyNotes && (
+        <div className="send-msg-bar">
+          <OptionalMessageField
+            summary={props.summary}
+            onChangeSummary={props.onChangeSummary}
+          />
+        </div>
+      )}
       <SendFooterBar
         uploading={uploading}
         sending={props.sending}

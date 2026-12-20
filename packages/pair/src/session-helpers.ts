@@ -172,11 +172,13 @@ export function buildAgreedSearchDoc(
   tier: SearchTier,
 ): SearchDocument {
   const parts = [
-    session.agreed.task?.title ?? "",
-    session.agreed.task?.summary ?? "",
-    ...session.agreed.items.map((item) =>
-      `${item.title} ${item.detail ?? ""}`.trim(),
-    ),
+    session.agreed.task?.title.trim() ?? "",
+    session.agreed.task?.summary?.trim() ?? "",
+    ...session.agreed.items.map((item) => {
+      const title = item.title.trim();
+      const detail = item.detail?.trim() ?? "";
+      return detail ? `${title}: ${detail}` : title;
+    }),
   ].filter((part) => part.length > 0);
 
   return SearchDocumentSchema.parse({
@@ -186,7 +188,7 @@ export function buildAgreedSearchDoc(
     targetId: session.id,
     title: `${session.title}: Agreed`,
     subtitle: `Round ${session.round}`,
-    body: parts.join(" "),
+    body: parts.join(" · "),
     href: `/s/${session.id}/agreed`,
     tier,
     tags: ["pair", "agreed", session.phase],
@@ -270,11 +272,17 @@ export function buildWorkSearchDoc(
   tier: SearchTier,
 ): SearchDocument {
   const body = session.proposals
-    .map(
-      (prop) =>
-        `${prop.title} ${prop.delivers} ${prop.steps.map((s) => s.label).join(" ")}`,
+    .map((prop) =>
+      [
+        prop.title.trim(),
+        prop.delivers.trim(),
+        ...prop.steps.map((s) => s.label.trim()),
+      ]
+        .filter((part) => part.length > 0)
+        .join(" · "),
     )
-    .join(" ");
+    .filter((part) => part.length > 0)
+    .join(" · ");
   return SearchDocumentSchema.parse({
     id: `pair:${session.id}:work`,
     providerId: "pair",

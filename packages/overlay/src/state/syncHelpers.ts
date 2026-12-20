@@ -200,6 +200,22 @@ export function buildOfflineHandoffText(options: {
   return lines.join("\n");
 }
 
+function humanizeRouteSlug(route: string): string {
+  const pageMatch = /\/p\/([^/?#]+)$/.exec(route);
+  const raw =
+    pageMatch?.[1] ?? route.split("/").findLast((part) => part.length > 0);
+  if (!raw) return route;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const spaced = decoded.replace(/[-_]+/g, " ").trim();
+  if (!spaced) return route;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
 export function resolveRouteDisplayTitle(
   route: string,
   routeTitles: ReadonlyMap<string, string>,
@@ -214,6 +230,9 @@ export function resolveRouteDisplayTitle(
   if (withoutRound !== normalized) {
     const matched = routeTitles.get(withoutRound);
     if (matched) return matched;
+  }
+  if (normalized.startsWith("/s/") || normalized.startsWith("/a/")) {
+    return humanizeRouteSlug(normalized);
   }
   return route;
 }

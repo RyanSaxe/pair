@@ -4,9 +4,11 @@ import { isEnoent } from "./fs-utils.ts";
 import { validateHtmlContent } from "./html.ts";
 import { HttpError, readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import {
-  TargetStatusUpdateInputSchema,
+  formatThreadRunId,
+  recordWakeMilestoneIfLive,
   updateTargetStatus,
-} from "./overlay-store.ts";
+} from "./live-status.ts";
+import { TargetStatusUpdateInputSchema } from "./overlay-store.ts";
 import {
   computeArtifactLiveness,
   createTargetNotification,
@@ -29,8 +31,12 @@ import {
   shouldIndexThread,
 } from "./thread-meta.ts";
 import {
+  formatNewThreadWakeMessage,
   handleReviewerThreadReplyEffects,
   markThreadNotificationsRead,
+  persistThreadMessageDelivery,
+  wakeResultToDeliveryReceipt,
+  wakeTargetWithMessage,
 } from "./thread-wake.ts";
 import { handleBinaryUpload } from "./uploads.ts";
 
@@ -178,9 +184,28 @@ async function handleCreateThread(
   if (shouldIndexThread(thread)) {
     ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));
   }
-  ctx.sse.broadcast("thread:updated", { targetId, thread });
   const firstMsg = thread.messages[0];
-  if (firstMsg?.author === "agent") {
+  if (firstMsg?.author === "reviewer") {
+    const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+      targetId,
+      thread,
+      message: formatNewThreadWakeMessage({
+        targetId,
+        thread,
+        text: firstMsg.text ?? "",
+      }),
+    });
+    persistThreadMessageDelivery(ctx.store, targetId, {
+      threadId: thread.id,
+      thread,
+      messageId: firstMsg.id,
+      receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
+    });
+    recordWakeMilestoneIfLive(ctx, targetId, {
+      woke: wakeResult?.ok === true,
+      threadId: thread.id,
+    });
+  } else if (firstMsg?.author === "agent") {
     const meta = resolveThreadMeta(ctx.store, thread);
     createTargetNotification(ctx, {
       targetId,
@@ -193,6 +218,7 @@ async function handleCreateThread(
       providerId: meta.providerId,
     });
   }
+  ctx.sse.broadcast("thread:updated", { targetId, thread });
   sendJson(ctx.res, 201, { thread });
 }
 
@@ -213,7 +239,7 @@ function handleAgentThreadReplyEffects(
     updateTargetStatus(ctx, targetId, {
       text: "Replied to thread",
       state: "done",
-      runId: "main",
+      runId: formatThreadRunId(thread.id),
       threadId: thread.id,
     });
     const meta = resolveThreadMeta(ctx.store, thread);
@@ -233,7 +259,7 @@ function handleAgentThreadReplyEffects(
     updateTargetStatus(ctx, targetId, {
       text: "Replying to thread",
       state: "running",
-      runId: "main",
+      runId: formatThreadRunId(thread.id),
       threadId: thread.id,
     });
   }
@@ -256,11 +282,21 @@ async function handleAddThreadMessage(
     return;
   }
   if (input.author === "reviewer") {
-    await handleReviewerThreadReplyEffects(ctx, {
-      targetId,
+    const { result: wakeResult, hasLease } =
+      await handleReviewerThreadReplyEffects(ctx, {
+        targetId,
+        thread,
+        text: input.text ?? "",
+        selectedOptionId: input.selectedOptionId,
+      });
+    persistThreadMessageDelivery(ctx.store, targetId, {
+      threadId,
       thread,
-      text: input.text ?? "",
-      selectedOptionId: input.selectedOptionId,
+      receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
+    });
+    recordWakeMilestoneIfLive(ctx, targetId, {
+      woke: wakeResult?.ok === true,
+      threadId,
     });
   } else if (shouldIndexThread(thread)) {
     ctx.indexDb.upsertDocument(buildThreadSearchDocument(ctx.store, thread));

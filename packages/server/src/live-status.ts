@@ -1,0 +1,466 @@
+import type {
+  LiveRun,
+  LiveRunStep,
+  StatusLine,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import type { z } from "zod";
+import {
+  TargetStatusUpdateInputSchema,
+  readOverlaySidecar,
+  writeOverlaySidecar,
+} from "./overlay-store.ts";
+import type {
+  LiveRunState,
+  OverlaySidecar,
+  TargetStatusUpdateInput,
+  TargetStatusUpdateResult,
+} from "./overlay-store.ts";
+import type { SseBroker } from "./sse.ts";
+import type { PairStore } from "./storage.ts";
+
+const MAX_LIVE_RUN_STEPS = 20;
+const MAX_COMPLETED_NON_MAIN_RUNS = 6;
+const STALE_COMPLETED_RUN_MS = 10 * 60_000;
+const MAX_THREAD_SNIPPET_CHARS = 36;
+
+export function formatThreadRunId(threadId: string): string {
+  return `thread:${threadId}`;
+}
+
+function truncateThreadSnippet(raw: string): string {
+  const collapsed = raw.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= MAX_THREAD_SNIPPET_CHARS) return collapsed;
+  return `${collapsed.slice(0, MAX_THREAD_SNIPPET_CHARS - 1).trimEnd()}…`;
+}
+
+function extractThreadSnippet(
+  store: PairStore,
+  targetId: string,
+  threadId: string,
+): string {
+  const thread = store.getThread(targetId, threadId);
+  if (!thread) return "";
+  const raw = thread.title?.trim() ?? thread.messages[0]?.text?.trim() ?? "";
+  return raw ? truncateThreadSnippet(raw) : "";
+}
+
+export function resolveThreadRunLabel(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly sidecar?: OverlaySidecar;
+}): string {
+  const { store, targetId, threadId, sidecar } = options;
+  const effectiveSidecar = sidecar ?? readOverlaySidecar(store, targetId);
+  const seq = effectiveSidecar.threadExtras[threadId]?.seq;
+  if (seq !== undefined) return `Thread #${seq}`;
+  const snippet = extractThreadSnippet(store, targetId, threadId);
+  return snippet ? `Thread: ${snippet}` : "Thread";
+}
+
+function lastStepText(run?: LiveRun): string | undefined {
+  if (!run || run.steps.length === 0) return undefined;
+  return run.steps[run.steps.length - 1]?.text;
+}
+
+function transitionRunningSteps(
+  steps: readonly LiveRunStep[],
+  nextStatus: LiveRunState,
+): LiveRunStep[] {
+  const out: LiveRunStep[] = [];
+  for (const step of steps) {
+    if (step.status === "running") {
+      out.push({ text: step.text, at: step.at, status: nextStatus });
+    } else {
+      out.push(step);
+    }
+  }
+  return out;
+}
+
+function appendLiveRunStep(options: {
+  readonly baseSteps: readonly LiveRunStep[];
+  readonly text: string;
+  readonly state: LiveRunState;
+  readonly now: string;
+}): LiveRunStep[] {
+  const { baseSteps, text, state, now } = options;
+  if (!text) {
+    return transitionRunningSteps(baseSteps, state).slice(-MAX_LIVE_RUN_STEPS);
+  }
+  const prev = baseSteps[baseSteps.length - 1];
+  if (prev && prev.text === text) {
+    const updatedLast: LiveRunStep = {
+      text: prev.text,
+      at: now,
+      status: state,
+    };
+    return [...baseSteps.slice(0, -1), updatedLast].slice(-MAX_LIVE_RUN_STEPS);
+  }
+  const completed = transitionRunningSteps(baseSteps, "done");
+  return [...completed, { text, at: now, status: state }].slice(
+    -MAX_LIVE_RUN_STEPS,
+  );
+}
+
+function resolveRunLabel(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly sidecar: OverlaySidecar;
+  readonly runId: string;
+  readonly threadId?: string;
+  readonly requested?: string;
+  readonly existing?: LiveRun;
+}): string {
+  const { store, targetId, sidecar, runId, threadId, requested, existing } =
+    options;
+  const trimmed = requested?.trim();
+  if (trimmed) return trimmed;
+  if (existing?.label) return existing.label;
+  if (threadId && runId === formatThreadRunId(threadId)) {
+    return resolveThreadRunLabel({ store, targetId, threadId, sidecar });
+  }
+  return runId === "main" ? "Agent" : runId;
+}
+
+function buildUpdatedLiveRun(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly sidecar: OverlaySidecar;
+  readonly existing?: LiveRun;
+  readonly runId: string;
+  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
+  readonly now: string;
+}): LiveRun {
+  const { store, targetId, sidecar, existing, runId, input, now } = options;
+  const nextState: LiveRunState = input.state ?? "running";
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  const preserveRun =
+    existing !== undefined &&
+    (existing.state === "running" || nextState !== "running");
+  return {
+    runId,
+    label: resolveRunLabel({
+      store,
+      targetId,
+      sidecar,
+      runId,
+      threadId: input.threadId,
+      requested: input.label,
+      existing,
+    }),
+    state: nextState,
+    startedAt: preserveRun ? existing.startedAt : now,
+    updatedAt: now,
+    steps: appendLiveRunStep({
+      baseSteps: preserveRun ? existing.steps : [],
+      text,
+      state: nextState,
+      now,
+    }),
+  };
+}
+
+function isPinnedOrActiveRun(
+  id: string,
+  run: LiveRun,
+  keepRunId?: string,
+): boolean {
+  return id === "main" || id === keepRunId || run.state === "running";
+}
+
+function isStaleCompletedRun(run: LiveRun, nowMs: number): boolean {
+  const updatedMs = Date.parse(run.updatedAt);
+  return (
+    Number.isFinite(updatedMs) && nowMs - updatedMs > STALE_COMPLETED_RUN_MS
+  );
+}
+
+export function pruneCompletedRuns(
+  runs: Readonly<Record<string, LiveRun>>,
+  options: {
+    readonly keepRunId?: string;
+    readonly pruneAllNonMain?: boolean;
+    readonly nowMs: number;
+  },
+): Record<string, LiveRun> {
+  const { keepRunId, pruneAllNonMain = false, nowMs } = options;
+  const kept: Record<string, LiveRun> = {};
+  const completedCandidates: LiveRun[] = [];
+
+  for (const [id, run] of Object.entries(runs)) {
+    if (isPinnedOrActiveRun(id, run, keepRunId)) {
+      kept[id] = run;
+    } else if (!pruneAllNonMain && !isStaleCompletedRun(run, nowMs)) {
+      completedCandidates.push(run);
+    }
+  }
+
+  const recent = completedCandidates
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, MAX_COMPLETED_NON_MAIN_RUNS);
+  for (const run of recent) {
+    kept[run.runId] = run;
+  }
+  return kept;
+}
+
+function findEarliestStartedAt(
+  runs: readonly LiveRun[],
+  fallback: string,
+): string {
+  let earliest = runs[0]?.startedAt ?? fallback;
+  for (const run of runs) {
+    if (run.startedAt < earliest) earliest = run.startedAt;
+  }
+  return earliest;
+}
+
+function findLatestActiveRun(
+  activeRuns: readonly LiveRun[],
+): LiveRun | undefined {
+  let latest = activeRuns[0];
+  for (const run of activeRuns) {
+    if (latest && run.updatedAt >= latest.updatedAt) latest = run;
+  }
+  return latest;
+}
+
+function pickActiveStatusText(
+  activeRuns: readonly LiveRun[],
+  updatedRun?: LiveRun,
+): string {
+  if (updatedRun?.state === "running") {
+    const own = lastStepText(updatedRun);
+    if (own) return own;
+  }
+  const latest = findLatestActiveRun(activeRuns);
+  return lastStepText(latest) || latest?.label || "Working";
+}
+
+function computeTerminalStatus(options: {
+  readonly statusTargetId: string;
+  readonly allRuns: readonly LiveRun[];
+  readonly updatedRun?: LiveRun;
+  readonly transitionedState?: LiveRunState;
+  readonly trimmedText: string;
+  readonly now: string;
+}): StatusLine | undefined {
+  const {
+    statusTargetId,
+    allRuns,
+    updatedRun,
+    transitionedState,
+    trimmedText,
+    now,
+  } = options;
+  const fallbackText = trimmedText || lastStepText(updatedRun);
+  if (
+    transitionedState === "done" &&
+    allRuns.length > 0 &&
+    allRuns.every((r) => r.state === "done")
+  ) {
+    return {
+      targetId: statusTargetId,
+      text: fallbackText || "Done",
+      updatedAt: now,
+      startedAt: findEarliestStartedAt(allRuns, now),
+      state: "done",
+    };
+  }
+  if (transitionedState === "error") {
+    return {
+      targetId: statusTargetId,
+      text: fallbackText || "Error",
+      updatedAt: now,
+      startedAt: updatedRun?.startedAt ?? now,
+      state: "error",
+    };
+  }
+  return undefined;
+}
+
+function computeTopLevelStatus(options: {
+  readonly statusTargetId: string;
+  readonly runs: Readonly<Record<string, LiveRun>>;
+  readonly updatedRun?: LiveRun;
+  readonly transitionedState?: LiveRunState;
+  readonly trimmedText: string;
+  readonly now: string;
+}): StatusLine | undefined {
+  const { statusTargetId, runs, updatedRun, now } = options;
+  const allRuns = Object.values(runs);
+  const activeRuns = allRuns.filter((r) => r.state === "running");
+  if (activeRuns.length > 0) {
+    return {
+      targetId: statusTargetId,
+      text: pickActiveStatusText(activeRuns, updatedRun),
+      updatedAt: now,
+      startedAt: findEarliestStartedAt(activeRuns, now),
+      state: "running",
+    };
+  }
+  return computeTerminalStatus({
+    statusTargetId,
+    allRuns,
+    updatedRun,
+    transitionedState: options.transitionedState,
+    trimmedText: options.trimmedText,
+    now,
+  });
+}
+
+function persistAndBroadcastStatus(options: {
+  readonly deps: { readonly store: PairStore; readonly sse: SseBroker };
+  readonly targetId: string;
+  readonly sidecar: OverlaySidecar;
+  readonly status?: StatusLine;
+  readonly runs: Record<string, LiveRun>;
+}): TargetStatusUpdateResult {
+  const { deps, targetId, sidecar, status, runs } = options;
+  const { status: _prevStatus, runs: _prevRuns, ...rest } = sidecar;
+  writeOverlaySidecar(deps.store, targetId, {
+    ...rest,
+    lastEventId: sidecar.lastEventId + 1,
+    ...(status ? { status } : {}),
+    ...(Object.keys(runs).length > 0 ? { runs } : {}),
+  });
+  deps.sse.broadcast("progress:updated", {
+    targetId,
+    ...(status ? { status } : {}),
+    runs,
+  });
+  return status ? { status, runs } : { runs };
+}
+
+function isStatusClearInput(
+  input: z.output<typeof TargetStatusUpdateInputSchema>,
+  trimmedText: string,
+): boolean {
+  if (input.state !== undefined) return false;
+  if (input.text === null) return true;
+  return typeof input.text === "string" && trimmedText.length === 0;
+}
+
+function clearTargetStatus(options: {
+  readonly deps: { readonly store: PairStore; readonly sse: SseBroker };
+  readonly targetId: string;
+  readonly sidecar: OverlaySidecar;
+  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
+  readonly now: string;
+}): TargetStatusUpdateResult {
+  const { deps, targetId, sidecar, input, now } = options;
+  if (!input.runId) {
+    return persistAndBroadcastStatus({ deps, targetId, sidecar, runs: {} });
+  }
+  const nextRuns: Record<string, LiveRun> = { ...sidecar.runs };
+  delete nextRuns[input.runId];
+  const status = computeTopLevelStatus({
+    statusTargetId: input.threadId ?? targetId,
+    runs: nextRuns,
+    trimmedText: "",
+    now,
+  });
+  return persistAndBroadcastStatus({
+    deps,
+    targetId,
+    sidecar,
+    status,
+    runs: nextRuns,
+  });
+}
+
+export function readTargetLiveStatus(
+  store: PairStore,
+  targetId: string,
+): TargetStatusUpdateResult {
+  const sidecar = readOverlaySidecar(store, targetId);
+  return {
+    ...(sidecar.status ? { status: sidecar.status } : {}),
+    runs: sidecar.runs ?? {},
+  };
+}
+
+function resolveEffectiveRunId(
+  input: z.output<typeof TargetStatusUpdateInputSchema>,
+): string {
+  if (input.threadId && (!input.runId || input.runId === "main")) {
+    return formatThreadRunId(input.threadId);
+  }
+  return input.runId ?? "main";
+}
+
+export function recordWakeMilestoneIfLive(
+  deps: { readonly store: PairStore; readonly sse: SseBroker },
+  targetId: string,
+  options?: {
+    readonly woke?: boolean;
+    readonly threadId?: string;
+    readonly pruneCompleted?: boolean;
+  },
+): void {
+  if (options?.woke === false) return;
+  if (deps.store.getTargetLiveness(targetId) !== "live") return;
+  const threadId = options?.threadId;
+  updateTargetStatus(deps, targetId, {
+    text: "Sent to agent",
+    state: "running",
+    runId: threadId ? formatThreadRunId(threadId) : "main",
+    ...(threadId ? { threadId } : {}),
+    ...(options?.pruneCompleted ? { pruneCompleted: true } : {}),
+  });
+}
+
+export function updateTargetStatus(
+  deps: { readonly store: PairStore; readonly sse: SseBroker },
+  targetId: string,
+  rawInput: TargetStatusUpdateInput,
+): TargetStatusUpdateResult {
+  const input = TargetStatusUpdateInputSchema.parse(rawInput);
+  const sidecar = readOverlaySidecar(deps.store, targetId);
+  const now = new Date().toISOString();
+  const trimmedText = typeof input.text === "string" ? input.text.trim() : "";
+
+  if (isStatusClearInput(input, trimmedText)) {
+    return clearTargetStatus({ deps, targetId, sidecar, input, now });
+  }
+
+  const runId = resolveEffectiveRunId(input);
+  const currentRuns = sidecar.runs ?? {};
+  const nextRun = buildUpdatedLiveRun({
+    store: deps.store,
+    targetId,
+    sidecar,
+    existing: currentRuns[runId],
+    runId,
+    input,
+    now,
+  });
+  const startingNewMainRound =
+    runId === "main" &&
+    nextRun.state === "running" &&
+    (currentRuns.main?.state !== "running" || input.pruneCompleted === true);
+  const nextRuns = pruneCompletedRuns(
+    { ...currentRuns, [runId]: nextRun },
+    {
+      keepRunId: runId,
+      pruneAllNonMain: startingNewMainRound,
+      nowMs: Date.parse(now),
+    },
+  );
+  const status = computeTopLevelStatus({
+    statusTargetId: input.threadId ?? targetId,
+    runs: nextRuns,
+    updatedRun: nextRun,
+    transitionedState: nextRun.state,
+    trimmedText,
+    now,
+  });
+  return persistAndBroadcastStatus({
+    deps,
+    targetId,
+    sidecar,
+    status,
+    runs: nextRuns,
+  });
+}

@@ -33,18 +33,37 @@ export interface WorkbenchFilterController {
   readonly clearFilters: () => void;
 }
 
+function selectRevisionSourceItems(
+  items: readonly WorkbenchItem[],
+  allItems: readonly WorkbenchItem[] | undefined,
+  activeNamespace: string | null | undefined,
+): readonly WorkbenchItem[] {
+  if (!allItems) return items;
+  if (!activeNamespace) return allItems;
+  const lower = activeNamespace.toLowerCase();
+  return allItems.filter((item) => item.namespace.toLowerCase() === lower);
+}
+
 export function useWorkbenchFilters(options: {
   readonly items: readonly WorkbenchItem[];
+  readonly allItems?: readonly WorkbenchItem[];
+  readonly activeNamespace?: string | null;
   readonly artifactId: string;
+  readonly revisionLabel?: string;
 }): WorkbenchFilterController {
-  const { items, artifactId } = options;
+  const { items, allItems, activeNamespace, artifactId, revisionLabel } =
+    options;
   const [localOnly, setLocalOnly] = useState(false);
   const [selectedKinds, setSelectedKinds] = useState<string[]>([]);
   const [revisionFilter, setRevisionFilter] = useState<number | null>(null);
 
   const availableRevisions = useMemo(
-    () => collectAvailableRevisions(items),
-    [items],
+    () =>
+      collectAvailableRevisions(
+        selectRevisionSourceItems(items, allItems, activeNamespace),
+        { artifactId, revisionLabel },
+      ),
+    [items, allItems, activeNamespace, artifactId, revisionLabel],
   );
   const activeRevisionFilter =
     revisionFilter !== null && availableRevisions.includes(revisionFilter)
@@ -55,10 +74,10 @@ export function useWorkbenchFilters(options: {
     () =>
       filterItemsByScopeAndRevision(
         items,
-        { localOnly, revisionFilter: activeRevisionFilter },
+        { localOnly, revisionFilter: activeRevisionFilter, revisionLabel },
         artifactId,
       ),
-    [items, localOnly, activeRevisionFilter, artifactId],
+    [items, localOnly, activeRevisionFilter, artifactId, revisionLabel],
   );
 
   const kindCounts = useMemo(
@@ -70,10 +89,22 @@ export function useWorkbenchFilters(options: {
     () =>
       filterWorkbenchItems(
         items,
-        { localOnly, selectedKinds, revisionFilter: activeRevisionFilter },
+        {
+          localOnly,
+          selectedKinds,
+          revisionFilter: activeRevisionFilter,
+          revisionLabel,
+        },
         artifactId,
       ),
-    [items, localOnly, selectedKinds, activeRevisionFilter, artifactId],
+    [
+      items,
+      localOnly,
+      selectedKinds,
+      activeRevisionFilter,
+      artifactId,
+      revisionLabel,
+    ],
   );
 
   const toggleKind = useCallback((label: string | null): void => {
@@ -133,6 +164,7 @@ export interface WorkbenchFilterBarProps {
   }) => void;
   readonly onSelectRevision: (rev: number | null) => void;
   readonly onToggleKind: (label: string | null) => void;
+  readonly onReturnFocus?: () => void;
 }
 
 function formatScopeButtonLabel(opts: {
@@ -324,6 +356,28 @@ function RevisionDropdown(props: {
   );
 }
 
+function handleMenuArrowKey(ev: React.KeyboardEvent<HTMLDivElement>): void {
+  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const items = Array.from(
+    ev.currentTarget.querySelectorAll<HTMLButtonElement>("button.cw-fm-row"),
+  );
+  if (items.length === 0) return;
+  const root = ev.currentTarget.getRootNode();
+  const active =
+    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  const cur = active instanceof HTMLButtonElement ? items.indexOf(active) : -1;
+  const delta = ev.key === "ArrowDown" ? 1 : -1;
+  let next: number;
+  if (cur < 0) {
+    next = delta > 0 ? 0 : items.length - 1;
+  } else {
+    next = (cur + delta + items.length) % items.length;
+  }
+  items[next]?.focus();
+}
+
 function KindsDropdown(props: {
   readonly open: boolean;
   readonly anchorRef?: RefObject<HTMLDivElement | null>;
@@ -350,7 +404,13 @@ function KindsDropdown(props: {
         <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
       </button>
       {props.open && (
-        <div className="cw-fmenu" role="menu" aria-label="Kind filter">
+        <div
+          className="cw-fmenu"
+          role="menu"
+          tabIndex={-1}
+          aria-label="Kind filter"
+          onKeyDown={handleMenuArrowKey}
+        >
           <button
             type="button"
             role="menuitemcheckbox"
@@ -395,11 +455,15 @@ function KindsDropdown(props: {
 export function WorkbenchFilterBar(
   props: WorkbenchFilterBarProps,
 ): ReactElement {
-  const { openMenu, onOpenMenuChange } = props;
+  const { openMenu, onOpenMenuChange, onReturnFocus } = props;
   const activeAnchorRef = useRef<HTMLDivElement | null>(null);
-  const dismissMenu = useCallback((): void => {
-    onOpenMenuChange(null);
-  }, [onOpenMenuChange]);
+  const dismissMenu = useCallback(
+    (viaKeyboard: boolean): void => {
+      onOpenMenuChange(null);
+      if (viaKeyboard) onReturnFocus?.();
+    },
+    [onOpenMenuChange, onReturnFocus],
+  );
   useMenuDismiss(openMenu !== null, activeAnchorRef, dismissMenu);
 
   const scopeWord = props.scopeLabel?.trim() || "page";

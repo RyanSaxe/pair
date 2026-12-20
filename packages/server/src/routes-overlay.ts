@@ -12,6 +12,7 @@ import type {
 import { z } from "zod";
 import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
@@ -27,7 +28,6 @@ import {
   overlayAnchorToProtocol,
   protocolAttachmentToOverlay,
   readOverlaySidecar,
-  updateTargetStatus,
   writeOverlaySidecar,
 } from "./overlay-store.ts";
 import type { AssetMeta } from "./overlay-store.ts";
@@ -163,21 +163,6 @@ function toProtocolAttachments(
     }
   }
   return out;
-}
-
-function recordWakeMilestoneIfLive(
-  ctx: ServerRouteContext,
-  targetId: string,
-  options?: { readonly woke?: boolean; readonly threadId?: string },
-): void {
-  if (options?.woke === false) return;
-  if (ctx.store.getTargetLiveness(targetId) !== "live") return;
-  updateTargetStatus(ctx, targetId, {
-    text: "Sent to agent",
-    state: "running",
-    runId: "main",
-    ...(options?.threadId ? { threadId: options.threadId } : {}),
-  });
 }
 
 async function handleCreateNote(
@@ -739,7 +724,10 @@ async function handleCreateSubmission(
       },
     },
   });
-  recordWakeMilestoneIfLive(ctx, targetId, { woke: wakeResult?.ok === true });
+  recordWakeMilestoneIfLive(ctx, targetId, {
+    woke: wakeResult?.ok === true,
+    pruneCompleted: true,
+  });
   const feedback = buildFeedbackState(ctx.store, targetId);
   const submission = feedback.submissions.find((s) => s.id === batch.id);
   ctx.sse.broadcast("feedback:created", { targetId, feedback: batch });

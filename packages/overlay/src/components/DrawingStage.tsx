@@ -8,6 +8,7 @@ import {
   detectDocumentTheme,
   type PageTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
+import { cropRegionSceneForExport } from "../actions.ts";
 import {
   commitTextToScene,
   createDraftElement,
@@ -178,6 +179,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   const [interaction, setInteraction] = useState<StageInteraction>(IDLE);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const manuallyResizedRef = useRef(false);
   const skipBlurCommitRef = useRef(false);
   const scrimDownRef = useRef<{ x: number; y: number } | null>(null);
   useModalFocus(dialogRef, {
@@ -203,7 +205,11 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       return;
     }
     setStageAttachStatus({ kind: "idle" });
-    props.onAttach(target);
+    const exportScene =
+      props.stageMode === "region" && !manuallyResizedRef.current
+        ? cropRegionSceneForExport(target)
+        : target;
+    props.onAttach(exportScene);
   };
 
   const commitText = (): ExcalidrawScene => {
@@ -498,6 +504,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               }}
               onPointerMove={(e) => {
                 if (interaction.kind === "resizing") {
+                  manuallyResizedRef.current = true;
                   onChangeScene(
                     resizeStageScene(scene, interaction, {
                       x: e.clientX,
@@ -535,6 +542,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
           }}
           onMoreCanvas={() => {
             commitText();
+            manuallyResizedRef.current = true;
             onChangeScene(expandStageCanvas(scene));
           }}
           onAttach={() => {

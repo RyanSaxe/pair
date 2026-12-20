@@ -3,7 +3,7 @@
  * and auto-sized to its content (36px single line up to 132px max) whenever
  * its value changes, unless the composer fills a resized popover.
  */
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
@@ -11,6 +11,7 @@ export function useTextareaAutosize(
   options: { autoFocus: boolean; fill?: boolean },
 ): void {
   const { autoFocus, fill } = options;
+  const prevLenRef = useRef(value.length);
   useEffect(() => {
     const el = ref.current;
     if (!el || !autoFocus) return undefined;
@@ -39,9 +40,23 @@ export function useTextareaAutosize(
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    if (fill) return;
+    const prevLen = prevLenRef.current;
+    prevLenRef.current = value.length;
+    if (fill) {
+      if (el.style.height !== "auto") el.style.height = "auto";
+      return;
+    }
     const lines = value.split("\n").length;
-    el.style.height = `${Math.min(132, Math.max(36, el.scrollHeight, lines * 20 + 16))}px`;
+    const minForLines = Math.max(36, lines * 20 + 16);
+    const currentHeight = Number.parseFloat(el.style.height) || 36;
+    let measured = el.scrollHeight;
+    if (value.length < prevLen && currentHeight > 36) {
+      el.style.height = "auto";
+      measured = el.scrollHeight;
+    }
+    const nextCss = `${Math.min(132, Math.max(minForLines, measured))}px`;
+    if (el.style.height !== nextCss) {
+      el.style.height = nextCss;
+    }
   }, [ref, value, fill]);
 }

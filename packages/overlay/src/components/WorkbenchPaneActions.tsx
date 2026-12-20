@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { ArrowUpRight, Check, Pin, RotateCcw, Trash2 } from "lucide-react";
+import { Check, Pin, RotateCcw, Trash2 } from "lucide-react";
 import { usePageVersions } from "../hooks/useCommandSheetData.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import {
@@ -14,6 +14,7 @@ import { parseSnippetHighlights } from "../state/search.ts";
 
 export interface PaneActionsProps {
   readonly item: WorkbenchItem;
+  readonly navigates?: boolean;
   readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onResolveThread: (item: WorkbenchThreadItem) => void;
   readonly onDeleteNote?: (noteId: string) => void;
@@ -147,18 +148,20 @@ export function WorkbenchPaneActions(
           onClick={() => props.onOpenItem(item)}
         >
           <span>{openButtonLabel()}</span>
-          <ArrowUpRight size={13} aria-hidden="true" />
         </button>
       )}
       {item.kind === "thread" && (
-        <button
-          type="button"
-          className="btn cw-resolve"
-          onClick={() => props.onResolveThread(item)}
-        >
-          {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
-          {item.resolved ? "Reopen" : "Resolve"}
-        </button>
+        <>
+          <span className="cw-open-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="btn cw-resolve"
+            onClick={() => props.onResolveThread(item)}
+          >
+            {item.resolved ? <RotateCcw size={13} /> : <Check size={13} />}
+            {item.resolved ? "Reopen" : "Resolve"}
+          </button>
+        </>
       )}
       {item.kind === "note" && props.onDeleteNote && (
         <button

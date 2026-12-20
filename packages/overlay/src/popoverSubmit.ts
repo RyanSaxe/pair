@@ -11,7 +11,12 @@ import type {
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { extractCreatedId, type PopoverTarget } from "./actions.ts";
+import {
+  extractCreatedId,
+  popoverTargetIdentity,
+  resolveAliasedId,
+  type PopoverTarget,
+} from "./actions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
 import { nextOptimisticId, OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
@@ -82,13 +87,20 @@ function submitOptimisticNewNote(
       ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
       ctx.env.dispatch({
         type: "set_surface",
+        onlyIfIdleOrThreadId: tempId,
         next: { ...input.popover, draft: input.draft, minimized: false },
       });
     });
 }
 
 function submitOptimisticNewAsk(
-  input: { anchor: Anchor; popover: PopoverSurface; draft: PopoverDraft },
+  input: {
+    anchor: Anchor;
+    popover: PopoverSurface;
+    draft: PopoverDraft;
+    mountKey: string;
+    onThreadCreated?: () => void;
+  },
   ctx: PopoverSubmitContext,
 ): void {
   const now = new Date().toISOString();
@@ -120,6 +132,10 @@ function submitOptimisticNewAsk(
       selection: { kind: "thread", threadId: tempThreadId },
       draft: EMPTY_DRAFT,
       minimized: false,
+      mountKey: input.mountKey,
+      ...(input.popover.returnToMinimized
+        ? { returnToMinimized: input.popover.returnToMinimized }
+        : {}),
     },
   });
 
@@ -136,22 +152,29 @@ function submitOptimisticNewAsk(
       const savedThread = savedId
         ? { ...optimisticThread, id: savedId }
         : undefined;
+      if (savedId) ctx.onAliasThreadKey?.(tempThreadId, savedId);
       ctx.sync.optimistic.resolveThread(tempThreadId, savedThread);
       if (savedId) {
-        ctx.onAliasThreadKey?.(tempThreadId, savedId);
         ctx.env.dispatch({
           type: "remap_thread_id",
           fromId: tempThreadId,
           toId: savedId,
         });
       }
+      input.onThreadCreated?.();
     })
     .catch(() => {
       ctx.sync.optimistic.resolveThread(tempThreadId);
       ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
       ctx.env.dispatch({
         type: "set_surface",
-        next: { ...input.popover, draft: input.draft, minimized: false },
+        onlyIfIdleOrThreadId: tempThreadId,
+        next: {
+          ...input.popover,
+          draft: input.draft,
+          minimized: false,
+          mountKey: input.mountKey,
+        },
       });
     });
 }
@@ -179,6 +202,7 @@ function submitOptimisticEditNote(
       ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
       ctx.env.dispatch({
         type: "set_surface",
+        onlyIfIdleOrThreadId: input.note.id,
         next: { ...input.popover, draft: input.draft, minimized: false },
       });
     });
@@ -249,7 +273,15 @@ export function submitPopoverSurface(
     if (target.mode === "note" && !ctx.env.readOnlyNotes) {
       submitOptimisticNewNote({ anchor: target.anchor, popover, draft }, ctx);
     } else {
-      submitOptimisticNewAsk({ anchor: target.anchor, popover, draft }, ctx);
+      submitOptimisticNewAsk(
+        {
+          anchor: target.anchor,
+          popover,
+          draft,
+          mountKey: popover.mountKey ?? popoverTargetIdentity(target),
+        },
+        ctx,
+      );
     }
     return;
   }
@@ -259,6 +291,44 @@ export function submitPopoverSurface(
     return;
   }
   submitOptimisticThreadReply(target.thread, draft, ctx);
+}
+
+export function convertNoteToAskThread(
+  note: Note,
+  popover: PopoverSurface,
+  ctx: PopoverSubmitContext,
+): void {
+  if (note.submittedIn || ctx.env.readOnlyNotes) return;
+  const trimmed = popover.draft.text.trim();
+  if (trimmed === "" && popover.draft.attachments.length === 0) return;
+  if (ctx.ui.popoverSubmittingRef.current) return;
+  ctx.ui.popoverSubmittingRef.current = true;
+  queueMicrotask(() => {
+    ctx.ui.popoverSubmittingRef.current = false;
+  });
+  ctx.ui.setPopoverError(null);
+  const draft: PopoverDraft = {
+    text: trimmed,
+    attachments: popover.draft.attachments,
+  };
+  const mountKey =
+    popover.mountKey ??
+    popoverTargetIdentity({ kind: "note", note, number: 1 });
+  submitOptimisticNewAsk(
+    {
+      anchor: note.anchor,
+      popover,
+      draft,
+      mountKey,
+      onThreadCreated: () => {
+        const resolvedId = resolveAliasedId(note.id);
+        if (!resolvedId.startsWith(OPTIMISTIC_ID_PREFIX)) {
+          ctx.sync.deleteNote(resolvedId, true);
+        }
+      },
+    },
+    ctx,
+  );
 }
 
 export function submitPopoverThreadOption(

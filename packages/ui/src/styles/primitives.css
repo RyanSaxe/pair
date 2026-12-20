@@ -126,6 +126,8 @@
     border-radius: 999px;
     font-size: 11.5px;
     font-weight: 550;
+    white-space: nowrap;
+    flex-shrink: 0;
     background: var(--pk-surface-2);
     color: var(--pk-fg);
     border: 1px solid var(--pk-border);

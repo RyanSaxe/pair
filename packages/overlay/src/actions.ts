@@ -19,6 +19,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveAnchorGeometry } from "./anchors.ts";
+import type { ExcalidrawScene, SceneElement } from "./drawing/scene.ts";
 import type { BoxRect } from "./hooks/commentTargeting.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";
 import { collectTopStickyBars, stickyBottomForElement } from "./sticky.ts";
@@ -146,6 +147,20 @@ export function popoverKey(target: PopoverTarget): string {
   return "new";
 }
 
+export function popoverTargetIdentity(target: PopoverTarget): string {
+  if (target.kind === "note") return `note:${stableItemKey(target.note.id)}`;
+  if (target.kind === "thread") {
+    return `thread:${stableItemKey(target.thread.id)}`;
+  }
+  const { anchor } = target;
+  if (anchor.kind === "text") {
+    return `new:text:${anchor.selector}:${anchor.quote}:${anchor.occurrence}`;
+  }
+  if (anchor.kind === "page") return `new:page:${anchor.route ?? "/"}`;
+  if (anchor.kind === "element") return `new:el:${anchor.selector}`;
+  return `new:reg:${anchor.hostSelector}:${anchor.relBox.x}:${anchor.relBox.y}`;
+}
+
 export const OUTCOME_LABEL: Readonly<Record<NoteOutcome["result"], string>> = {
   changed: "Changed",
   answered: "Answered",
@@ -176,6 +191,18 @@ export function activeItemId(active: ActiveSelection | null): string | null {
   return active?.kind === "thread" ? active.threadId : null;
 }
 
+function findItemById<T extends { id: string }>(
+  items: readonly T[],
+  id: string,
+): T | undefined {
+  const direct = items.find((item) => item.id === id);
+  if (direct) return direct;
+  const resolvedId = resolveAliasedId(id);
+  return resolvedId === id
+    ? undefined
+    : items.find((item) => item.id === resolvedId);
+}
+
 export function resolvePopoverTarget(
   active: ActiveSelection | null,
   notes: Note[],
@@ -185,12 +212,12 @@ export function resolvePopoverTarget(
   if (active.kind === "new") return active;
   const numbers = computeItemNumbers(notes, threads);
   if (active.kind === "note") {
-    const note = notes.find((item) => item.id === active.noteId);
+    const note = findItemById(notes, active.noteId);
     return note
       ? { kind: "note", note, number: numbers.get(note.id) ?? 1 }
       : null;
   }
-  const thread = threads.find((item) => item.id === active.threadId);
+  const thread = findItemById(threads, active.threadId);
   return thread
     ? { kind: "thread", thread, number: numbers.get(thread.id) ?? 1 }
     : null;
@@ -209,27 +236,87 @@ function matchesArtifactRunningStatus(
   );
 }
 
+function resolveRunningThreadRunText(
+  threadId: string,
+  runs?: FeedbackState["runs"],
+): string | undefined {
+  const run = runs?.[`thread:${threadId}`];
+  if (!run || run.state !== "running") return undefined;
+  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
+    const text = run.steps[i]?.text.trim();
+    if (text) return text;
+  }
+  return run.label.trim() || "Working";
+}
+
+function deliveredReviewerFallback(thread: Thread): string | undefined {
+  const last = thread.messages.at(-1);
+  if (last?.author !== "reviewer") return undefined;
+  const state = last.delivery?.state;
+  if (state === "delivered" || state === "waking") return "Sent to agent";
+  return undefined;
+}
+
+function resolveDirectStatusText(
+  thread: Thread,
+  status:
+    | { targetId: string; text: string; state?: "running" | "done" | "error" }
+    | undefined,
+  artifactId?: string,
+): string | undefined {
+  if (!status) return undefined;
+  if (status.state !== undefined && status.state !== "running") {
+    return undefined;
+  }
+  if (
+    status.targetId === thread.id ||
+    matchesArtifactRunningStatus(thread, status, artifactId)
+  ) {
+    return status.text;
+  }
+  return undefined;
+}
+
+function normalizeStatusContext(
+  context?:
+    | string
+    | {
+        readonly artifactId?: string;
+        readonly runs?: FeedbackState["runs"];
+      },
+): { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] } {
+  if (typeof context === "string") return { artifactId: context };
+  return context ?? {};
+}
+
 export function activeThreadStatus(
-  target: PopoverTarget | null,
+  target:
+    | PopoverTarget
+    | { readonly kind: "thread"; readonly thread: Thread }
+    | null,
   status?: {
     targetId: string;
     text: string;
     state?: "running" | "done" | "error";
   },
-  artifactId?: string,
+  context?:
+    | string
+    | {
+        readonly artifactId?: string;
+        readonly runs?: FeedbackState["runs"];
+      },
 ): string | undefined {
   if (target?.kind !== "thread") return undefined;
   if (target.thread.id.startsWith("opt-")) return "Sending…";
-  if (!status || (status.state !== undefined && status.state !== "running")) {
+  const { artifactId, runs } = normalizeStatusContext(context);
+  const runText = resolveRunningThreadRunText(target.thread.id, runs);
+  if (runText) return runText;
+  const directText = resolveDirectStatusText(target.thread, status, artifactId);
+  if (directText) return directText;
+  if (status?.targetId === target.thread.id && status.state === "done") {
     return undefined;
   }
-  if (
-    status.targetId === target.thread.id ||
-    matchesArtifactRunningStatus(target.thread, status, artifactId)
-  ) {
-    return status.text;
-  }
-  return undefined;
+  return deliveredReviewerFallback(target.thread);
 }
 
 const INPUT_ENVELOPE_KEYS = new Set([
@@ -653,6 +740,85 @@ function reconcilePendingThreads(
       aliasItemKey(opt.id, match.id);
     }
   }
+}
+
+function sceneElementBounds(el: SceneElement): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  if (el.type === "freedraw" && el.points && el.points.length > 0) {
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const pt of el.points) {
+      minX = Math.min(minX, el.x + pt[0]);
+      minY = Math.min(minY, el.y + pt[1]);
+      maxX = Math.max(maxX, el.x + pt[0]);
+      maxY = Math.max(maxY, el.y + pt[1]);
+    }
+    return { minX: minX - 4, minY: minY - 4, maxX: maxX + 4, maxY: maxY + 4 };
+  }
+  if (el.type === "text") {
+    return {
+      minX: el.x - 2,
+      minY: el.y - 2,
+      maxX: el.x + Math.max(24, el.width) + 2,
+      maxY: el.y + Math.max(20, el.height) + 2,
+    };
+  }
+  const pad = el.type === "arrow" ? 12 + Math.abs(el.curveOffset ?? 0) : 4;
+  return {
+    minX: Math.min(el.x, el.x + el.width) - pad,
+    minY: Math.min(el.y, el.y + el.height) - pad,
+    maxX: Math.max(el.x, el.x + el.width) + pad,
+    maxY: Math.max(el.y, el.y + el.height) + pad,
+  };
+}
+
+export function cropRegionSceneForExport(
+  scene: ExcalidrawScene,
+): ExcalidrawScene {
+  const bg = scene.backgroundRect;
+  if (!scene.backgroundDataUrl || !bg || bg.w < 1 || bg.h < 1) return scene;
+  let minX = bg.x;
+  let minY = bg.y;
+  let maxX = bg.x + bg.w;
+  let maxY = bg.y + bg.h;
+  for (const el of scene.elements) {
+    const b = sceneElementBounds(el);
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  const cMinX = Math.max(0, Math.floor(minX));
+  const cMinY = Math.max(0, Math.floor(minY));
+  const cMaxX = Math.min(Math.round(scene.canvasWidth), Math.ceil(maxX));
+  const cMaxY = Math.min(Math.round(scene.canvasHeight), Math.ceil(maxY));
+  const nextW = Math.max(1, cMaxX - cMinX);
+  const nextH = Math.max(1, cMaxY - cMinY);
+  if (
+    cMinX === 0 &&
+    cMinY === 0 &&
+    nextW === Math.round(scene.canvasWidth) &&
+    nextH === Math.round(scene.canvasHeight)
+  ) {
+    return scene;
+  }
+  return {
+    ...scene,
+    canvasWidth: nextW,
+    canvasHeight: nextH,
+    backgroundRect: { x: bg.x - cMinX, y: bg.y - cMinY, w: bg.w, h: bg.h },
+    elements: scene.elements.map((el) => ({
+      ...el,
+      x: el.x - cMinX,
+      y: el.y - cMinY,
+    })),
+  };
 }
 
 export function reconcileOptimisticAliases(

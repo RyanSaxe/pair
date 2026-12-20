@@ -11,10 +11,7 @@ import {
   renderAgreedCard,
   renderInProgressPageCard,
   renderProposalCard,
-  renderRoundProgressCard,
-  renderRoundTimingSummary,
 } from "./cards/pair-cards.ts";
-import type { RoundProgressItem } from "./cards/pair-cards.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type {
   PairPage,
@@ -29,6 +26,14 @@ import {
   formatRoundPopoverMeta,
   renderOutlineNavList,
 } from "./shell-nav.ts";
+import {
+  computeRoundProgressSummary,
+  hasActiveLiveWork,
+  hasActiveRoundBuild,
+  renderWorkProgressSection,
+  resolveLivePageCardInput,
+} from "./shell-work.ts";
+import type { ShellLiveContext } from "./shell-work.ts";
 import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
 import {
   EXPORT_DOC_CSS,
@@ -66,6 +71,7 @@ export interface RenderPairShellOptions {
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
   readonly snapshotInputs?: Record<string, unknown>;
+  readonly live?: ShellLiveContext;
 }
 
 export interface RenderPairViewFragmentOptions {
@@ -76,6 +82,7 @@ export interface RenderPairViewFragmentOptions {
   readonly tsxCompileError?: string;
   readonly tailwindCss?: string;
   readonly snapshotInputs?: Record<string, unknown>;
+  readonly live?: ShellLiveContext;
 }
 
 export interface PairViewFragment {
@@ -254,53 +261,12 @@ function hasActiveProposalWork(session: PairSession): boolean {
   );
 }
 
-function hasActiveRoundBuild(session: PairSession, round: PairRound): boolean {
-  const hasActivePage = round.pages.some(
-    (p) => p.status === "started" || p.status === "pending",
-  );
-  if (hasActivePage) return true;
-  return session.progress.some((entry) => entry.status === "running");
-}
-
-function computeRoundProgressSummary(
-  session: PairSession,
-  round: PairRound,
-): RoundProgressSummary {
-  const activePage =
-    round.pages.find((p) => p.status === "started") ??
-    round.pages.find((p) => p.status === "pending");
-  if (activePage) {
-    const done = round.pages.filter((p) => p.status === "published").length;
-    return {
-      active: true,
-      title: activePage.title,
-      done,
-      total: round.pages.length,
-    };
-  }
-  const runningEntry = session.progress.find((e) => e.status === "running");
-  if (runningEntry) {
-    const done = session.progress.filter((e) => e.status === "done").length;
-    return {
-      active: true,
-      title: runningEntry.name,
-      done,
-      total: session.progress.length,
-    };
-  }
-  return {
-    active: false,
-    title: "",
-    done: round.pages.length,
-    total: round.pages.length,
-  };
-}
-
 function renderNavList(options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
   readonly isLive: boolean;
+  readonly live?: ShellLiveContext;
 }): string {
   return renderOutlineNavList({
     session: options.session,
@@ -312,7 +278,8 @@ function renderNavList(options: {
       renderDownIcon: () => renderIcon("down"),
       hasActiveWork: (session, round, isLive) =>
         (isLive && hasActiveProposalWork(session)) ||
-        hasActiveRoundBuild(session, round),
+        hasActiveRoundBuild(session, round, options.live) ||
+        hasActiveLiveWork(options.live),
     },
   });
 }
@@ -330,101 +297,12 @@ function renderProposalCardMarkup(proposal: PairProposal): string {
   });
 }
 
-function mapPageToProgressState(
-  status: PairPage["status"],
-): RoundProgressItem["state"] {
-  if (status === "published") return "done";
-  if (status === "started") return "now";
-  return "queued";
-}
-
-function mapWorkStepToProgressState(
-  status: "done" | "running" | "queued",
-): RoundProgressItem["state"] {
-  if (status === "done") return "done";
-  if (status === "running") return "now";
-  return "queued";
-}
-
-function resolveProgressPageHref(options: {
-  readonly sid: string;
-  readonly pid: string;
-  readonly roundNumber: number;
-  readonly isLatest: boolean;
-  readonly state: RoundProgressItem["state"];
-}): string | undefined {
-  if (options.state === "queued") return undefined;
-  if (options.isLatest) return `/s/${options.sid}/p/${options.pid}`;
-  return `/s/${options.sid}/r/${options.roundNumber}/p/${options.pid}`;
-}
-
-function buildRoundProgressItems(
+function renderWorkView(
   session: PairSession,
   round: PairRound,
-): RoundProgressItem[] {
-  const isLatest = round.number === session.round;
-  const sid = encodeURIComponent(session.id);
-  if (round.pages.length > 0) {
-    return round.pages.map((page) => {
-      const state = mapPageToProgressState(page.status);
-      const pid = encodeURIComponent(page.id);
-      const href = resolveProgressPageHref({
-        sid,
-        pid,
-        roundNumber: round.number,
-        isLatest,
-        state,
-      });
-      return {
-        id: page.id,
-        title: page.title,
-        state,
-        href,
-        note: page.progressNote,
-        startedAt: page.startedAt,
-        updatedAt: page.updatedAt,
-      };
-    });
-  }
-  return session.progress.map((entry) => ({
-    id: entry.id,
-    title: entry.name,
-    state: mapWorkStepToProgressState(entry.status),
-    note: entry.detail,
-    updatedAt: entry.updatedAt,
-  }));
-}
-
-function renderWorkProgressSection(
-  session: PairSession,
-  round: PairRound,
+  live?: ShellLiveContext,
 ): string {
-  if (hasActiveRoundBuild(session, round)) {
-    const items = buildRoundProgressItems(session, round);
-    if (items.length > 0) {
-      return renderRoundProgressCard({
-        roundNumber: round.number,
-        startedAt: round.startedAt ?? round.createdAt,
-        items,
-      });
-    }
-  }
-  const allPublished =
-    round.pages.length > 0 &&
-    round.pages.every((page) => page.status === "published");
-  if (allPublished && round.completedAt) {
-    return renderRoundTimingSummary({
-      roundNumber: round.number,
-      startedAt: round.startedAt ?? round.createdAt,
-      completedAt: round.completedAt,
-      pages: round.pages,
-    });
-  }
-  return "";
-}
-
-function renderWorkView(session: PairSession, round: PairRound): string {
-  const progressSection = renderWorkProgressSection(session, round);
+  const progressSection = renderWorkProgressSection(session, round, live);
   const proposalCards = session.proposals.map(renderProposalCardMarkup);
 
   if (!progressSection && proposalCards.length === 0) {
@@ -480,10 +358,13 @@ function renderPageView(options: {
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
   readonly fragmentOnly?: boolean;
+  readonly live?: ShellLiveContext;
 }): string {
   const { page } = options;
   if (page.status === "started" || page.status === "pending") {
-    return renderInProgressPageCard(page);
+    return renderInProgressPageCard(
+      resolveLivePageCardInput(page, options.live),
+    );
   }
   if (page.kind === "tsx") {
     if (options.tsxCompileError) {
@@ -509,7 +390,7 @@ function buildOverlayConfig(options: {
   readonly handoff: string;
   readonly overlayThemeCss?: string;
 }): OverlayConfig {
-  const { session, round, view, liveness, handoff, overlayThemeCss } = options;
+  const { session, round, liveness, handoff, overlayThemeCss } = options;
   return {
     artifactId: session.id,
     title: session.title,
@@ -517,10 +398,10 @@ function buildOverlayConfig(options: {
     hubBase: "",
     revision: round.number,
     hasPrevious: round.number > 1,
-    hideRevisionFooter: true,
+    hideRevisionFooter: false,
     hostOwnsNavigation: true,
     readOnlyNotes: round.number !== session.round,
-    suppressStatusPill: view.kind === "work",
+    suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {
@@ -633,6 +514,22 @@ function renderPageStripArrow(
   return `<a class="pg-arrow" href="${target.href}" data-pg-nav="${direction}" title="${label}" aria-label="${label}">${icon}</a>`;
 }
 
+function renderPageFooterLink(
+  direction: "prev" | "next",
+  target: PageNavEntry | undefined,
+): string {
+  if (!target) return `<span class="pg-foot-spacer"></span>`;
+  const isPrev = direction === "prev";
+  const path = isPrev ? ICONS.chevronLeft : ICONS.chevronRight;
+  const icon = `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  const label = escapeHtml(
+    isPrev ? `Previous: ${target.title} ([)` : `Next: ${target.title} (])`,
+  );
+  const title = `<span>${escapeHtml(target.title)}</span>`;
+  const inner = isPrev ? `${icon}${title}` : `${title}${icon}`;
+  return `<a class="pg-foot-link ${direction}" href="${target.href}" data-pg-nav="${direction}" title="${label}" aria-label="${label}">${inner}</a>`;
+}
+
 function renderPageStrip(
   entries: readonly PageNavEntry[],
   currentIndex: number,
@@ -640,10 +537,14 @@ function renderPageStrip(
 ): string {
   const current = entries[currentIndex];
   if (entries.length <= 1 || !current) return "";
-  const prevArrow = renderPageStripArrow("prev", entries[currentIndex - 1]);
-  const nextArrow = renderPageStripArrow("next", entries[currentIndex + 1]);
-  const cls = end ? "pg-strip end" : "pg-strip";
-  return `<nav class="${cls}" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where"><b>${escapeHtml(current.title)}</b> · ${currentIndex + 1} of ${entries.length}</span><span class="pg-arrows">${prevArrow}${nextArrow}</span></nav>`;
+  const prevTarget = entries[currentIndex - 1];
+  const nextTarget = entries[currentIndex + 1];
+  if (end) {
+    return `<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">${renderPageFooterLink("prev", prevTarget)}${renderPageFooterLink("next", nextTarget)}</nav>`;
+  }
+  const prevArrow = renderPageStripArrow("prev", prevTarget);
+  const nextArrow = renderPageStripArrow("next", nextTarget);
+  return `<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">${currentIndex + 1} / ${entries.length}</span><span class="pg-arrows">${prevArrow}${nextArrow}</span></nav>`;
 }
 
 function renderCanvasBody(options: {
@@ -653,19 +554,21 @@ function renderCanvasBody(options: {
   readonly tsxModuleUrl?: string;
   readonly tsxCompileError?: string;
   readonly fragmentOnly?: boolean;
+  readonly live?: ShellLiveContext;
 }): string {
   const { session, round, view } = options;
   let body: string;
   if (view.kind === "agreed") {
     body = renderAgreedView(session);
   } else if (view.kind === "work") {
-    body = renderWorkView(session, round);
+    body = renderWorkView(session, round, options.live);
   } else {
     body = renderPageView({
       page: view.page,
       tsxModuleUrl: options.tsxModuleUrl,
       tsxCompileError: options.tsxCompileError,
       fragmentOnly: options.fragmentOnly,
+      live: options.live,
     });
   }
   const entries = buildPageNavSequence(session, round);
@@ -724,8 +627,15 @@ export function renderPairViewFragment(
       tsxModuleUrl: options.tsxModuleUrl,
       tsxCompileError: options.tsxCompileError,
       fragmentOnly: true,
+      live: options.live,
     }),
-    navHtml: renderNavList({ session, round, view, isLive }),
+    navHtml: renderNavList({
+      session,
+      round,
+      view,
+      isLive,
+      live: options.live,
+    }),
     roundPopHtml: renderRoundPopover(session, round.number),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     tsxCompileError: options.tsxCompileError ?? null,
@@ -734,7 +644,7 @@ export function renderPairViewFragment(
     snapshotInputs: isSnapshot
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
-    roundProgress: computeRoundProgressSummary(session, round),
+    roundProgress: computeRoundProgressSummary(session, round, options.live),
   };
 }
 
@@ -895,7 +805,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     round: round.number,
     latestRound: session.round,
     tsxModuleUrl: options.tsxModuleUrl ?? null,
-    roundProgress: computeRoundProgressSummary(session, round),
+    roundProgress: computeRoundProgressSummary(session, round, options.live),
   });
   const canvasBody = renderCanvasBody({
     session,
@@ -903,6 +813,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     view,
     tsxModuleUrl: options.tsxModuleUrl,
     tsxCompileError: options.tsxCompileError,
+    live: options.live,
   });
 
   return `<!doctype html>
@@ -943,7 +854,7 @@ ${importMapTag}
         <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
       </div>
       <div class="pair-rail-label">Pages</div>
-      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive })}</nav>
+      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live })}</nav>
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>

@@ -8,7 +8,11 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
-import { resolveAnchorElement, resolveTextAnchor } from "./anchors.ts";
+import {
+  isAnchorVisibleInDom,
+  resolveAnchorElement,
+  resolveTextAnchor,
+} from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
 
 export interface PaintedRange {
@@ -45,10 +49,11 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   const existing = document.getElementById("__pair_hl_styles__");
   if (existing && !colors) return;
   const palette = { ...DEFAULT_HL, ...colors };
-  const lightNote = palette.lightNote;
-  const darkNote = palette.darkNote;
-  const lightAsk = palette.lightAccent;
-  const darkAsk = palette.darkAccent;
+  const lightNote = `var(--note, ${palette.lightNote})`;
+  const darkNote = `var(--note, ${palette.darkNote})`;
+  const lightAsk = `var(--accent, ${palette.lightAccent})`;
+  const darkAsk = `var(--accent, ${palette.darkAccent})`;
+  const darkRingBase = "var(--page, #1e1e2e)";
   const style = existing ?? document.createElement("style");
   style.id = "__pair_hl_styles__";
   style.textContent = `
@@ -95,23 +100,59 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
 [data-pair-active-target="note"] {
   outline: 1.5px solid ${lightNote} !important;
   outline-offset: 4px !important;
-  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
   border-radius: 10px;
+}
+[data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
+  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
 }
 [data-pair-active-target="ask"] {
   outline: 1.5px solid ${lightAsk} !important;
   outline-offset: 4px !important;
-  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
   border-radius: 10px;
+}
+[data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
+  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
+}
+[data-pair-active-target="note"][data-pair-active-control="true"],
+button[data-pair-active-target="note"],
+a[href][data-pair-active-target="note"],
+[role="button"][data-pair-active-target="note"] {
+  outline: 2px solid ${lightNote} !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightNote} 42%, transparent) !important;
+}
+[data-pair-active-target="ask"][data-pair-active-control="true"],
+button[data-pair-active-target="ask"],
+a[href][data-pair-active-target="ask"],
+[role="button"][data-pair-active-target="ask"] {
+  outline: 2px solid ${lightAsk} !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightAsk} 42%, transparent) !important;
 }
 @media (prefers-color-scheme: dark) {
   [data-pair-active-target="note"] {
     outline-color: ${darkNote} !important;
+  }
+  [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
     background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
   }
   [data-pair-active-target="ask"] {
     outline-color: ${darkAsk} !important;
+  }
+  [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
     background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
+  }
+  [data-pair-active-target="note"][data-pair-active-control="true"],
+  button[data-pair-active-target="note"],
+  a[href][data-pair-active-target="note"],
+  [role="button"][data-pair-active-target="note"] {
+    box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkNote} 45%, transparent) !important;
+  }
+  [data-pair-active-target="ask"][data-pair-active-control="true"],
+  button[data-pair-active-target="ask"],
+  a[href][data-pair-active-target="ask"],
+  [role="button"][data-pair-active-target="ask"] {
+    box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkAsk} 45%, transparent) !important;
   }
   ::highlight(ov-note) {
     background-color: color-mix(in srgb, ${darkNote} 22%, transparent);
@@ -189,26 +230,76 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
 :root[data-theme="light" i] [data-pair-active-target="note"],
 :root.light [data-pair-active-target="note"] {
   outline-color: ${lightNote} !important;
+}
+:root[data-theme="light" i] [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
+:root.light [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
   background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
 }
 :root[data-theme="light" i] [data-pair-active-target="ask"],
 :root.light [data-pair-active-target="ask"] {
   outline-color: ${lightAsk} !important;
+}
+:root[data-theme="light" i] [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
+:root.light [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
   background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
+}
+:root[data-theme="light" i] [data-pair-active-target="note"][data-pair-active-control="true"],
+:root.light [data-pair-active-target="note"][data-pair-active-control="true"],
+:root[data-theme="light" i] button[data-pair-active-target="note"],
+:root.light button[data-pair-active-target="note"] {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightNote} 42%, transparent) !important;
+}
+:root[data-theme="light" i] [data-pair-active-target="ask"][data-pair-active-control="true"],
+:root.light [data-pair-active-target="ask"][data-pair-active-control="true"],
+:root[data-theme="light" i] button[data-pair-active-target="ask"],
+:root.light button[data-pair-active-target="ask"] {
+  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightAsk} 42%, transparent) !important;
 }
 :root[data-theme="dark" i] [data-pair-active-target="note"],
 :root.dark [data-pair-active-target="note"] {
   outline-color: ${darkNote} !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
+:root.dark [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
   background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
 }
 :root[data-theme="dark" i] [data-pair-active-target="ask"],
 :root.dark [data-pair-active-target="ask"] {
   outline-color: ${darkAsk} !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
+:root.dark [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
   background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="note"][data-pair-active-control="true"],
+:root.dark [data-pair-active-target="note"][data-pair-active-control="true"],
+:root[data-theme="dark" i] button[data-pair-active-target="note"],
+:root.dark button[data-pair-active-target="note"] {
+  box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkNote} 45%, transparent) !important;
+}
+:root[data-theme="dark" i] [data-pair-active-target="ask"][data-pair-active-control="true"],
+:root.dark [data-pair-active-target="ask"][data-pair-active-control="true"],
+:root[data-theme="dark" i] button[data-pair-active-target="ask"],
+:root.dark button[data-pair-active-target="ask"] {
+  box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkAsk} 45%, transparent) !important;
 }
 `;
   if (!existing) document.head.append(style);
 }
+
+const ACTIVE_CONTROL_SELECTOR = [
+  "button",
+  "a[href]",
+  "input",
+  "select",
+  "summary",
+  '[role="button"]',
+  '[role="link"]',
+  '[role="tab"]',
+  '[role="switch"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+].join(", ");
 
 /**
  * Applies a compositor-locked CSS outline directly on an active element target
@@ -225,10 +316,13 @@ export function syncActiveElementTarget(
   if (!(el instanceof HTMLElement)) {
     return () => undefined;
   }
+  const isControl = el.matches(ACTIVE_CONTROL_SELECTOR);
   el.dataset.pairActiveTarget = mode;
+  if (isControl) el.dataset.pairActiveControl = "true";
   return () => {
     if (el.dataset.pairActiveTarget === mode) {
       delete el.dataset.pairActiveTarget;
+      delete el.dataset.pairActiveControl;
     }
   };
 }
@@ -329,7 +423,8 @@ function resolveItemRanges(
 ): Range[] {
   if (
     anchor.kind !== "text" ||
-    !matchesOptionalRoute(anchor, currentRoute, artifactId)
+    !matchesOptionalRoute(anchor, currentRoute, artifactId) ||
+    !isAnchorVisibleInDom(anchor)
   ) {
     return [];
   }

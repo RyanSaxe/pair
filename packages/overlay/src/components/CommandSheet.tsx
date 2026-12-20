@@ -19,6 +19,7 @@ import {
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
+import { useKeyboardInsetVar } from "../hooks/useCommandSheetData.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
@@ -31,11 +32,14 @@ import {
   isNeedsAnswerItem,
   type RemoteEnrichedThread,
   type WorkbenchItem,
+  type WorkbenchListSection,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import {
+  attachDelayedSendUnloadFlush,
   createDelayedSendQueue,
+  type DelayedSendCommitOptions,
   type DelayedSendEntry,
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
@@ -54,6 +58,8 @@ import {
 import { isCoarsePointer } from "../viewport.ts";
 import {
   addKeyToSet,
+  buildOrderEpochKey,
+  createFrozenOrderState,
   focusElementInsidePane,
   handleWorkbenchDialogKeyDown,
   hasNavigableTarget,
@@ -63,9 +69,12 @@ import {
   isPhoneViewport,
   openWorkbenchItemAction,
   pickNextUnreadWorkbenchItem,
+  projectFrozenWorkbenchSections,
+  reconcileFrozenOrderState,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
   resolveReplyToastLabel,
+  resolveRowDestination,
   resolveSelectedWorkbenchItem,
 } from "./commandSheetHelpers.ts";
 import {
@@ -136,37 +145,11 @@ export interface CommandSheetProps {
 
 const SCRIM_DISMISS_GUARD_MS = 250;
 
-function useKeyboardInsetVar(
-  scrimRef: RefObject<HTMLDivElement | null>,
-  dialogRef: RefObject<HTMLDialogElement | null>,
-): void {
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return undefined;
-    const sync = (): void => {
-      const scrim = scrimRef.current;
-      const dlg = dialogRef.current;
-      if (!dlg) return;
-      const baseH =
-        scrim && scrim.clientHeight > 0
-          ? scrim.clientHeight
-          : window.innerHeight;
-      const kb = Math.max(0, Math.round(baseH - vv.height - vv.offsetTop));
-      dlg.style.setProperty("--kb", `${kb}px`);
-      scrim?.style.setProperty("--kb", `${kb}px`);
-    };
-    sync();
-    vv.addEventListener("resize", sync);
-    vv.addEventListener("scroll", sync);
-    return (): void => {
-      vv.removeEventListener("resize", sync);
-      vv.removeEventListener("scroll", sync);
-    };
-  }, [scrimRef, dialogRef]);
-}
-
 function useDelayedSendController(
-  commitFn: (entry: DelayedSendEntry) => Promise<boolean>,
+  commitFn: (
+    entry: DelayedSendEntry,
+    opts?: DelayedSendCommitOptions,
+  ) => Promise<boolean>,
 ): {
   readonly queue: DelayedSendQueue;
   readonly entries: readonly DelayedSendEntry[];
@@ -179,11 +162,12 @@ function useDelayedSendController(
 
   const [queue] = useState<DelayedSendQueue>(() => {
     const created = createDelayedSendQueue({
+      delayMs: 0,
       onCommit: async () => false,
       onChange: () => {
         setSnapshot({
           entries: created.getEntries(),
-          activeToast: created.getActiveToast(),
+          activeToast: null,
         });
       },
     });
@@ -194,32 +178,13 @@ function useDelayedSendController(
     queue.setCommitHandler(commitFn);
   }, [queue, commitFn]);
 
-  useEffect(() => {
-    const onPageHide = (): void => {
-      void queue.flushAll();
-    };
-    window.addEventListener("pagehide", onPageHide);
-    return (): void => {
-      window.removeEventListener("pagehide", onPageHide);
-      void queue.flushAll();
-    };
-  }, [queue]);
+  useEffect(() => attachDelayedSendUnloadFlush(queue), [queue]);
 
   return {
     queue,
     entries: snapshot.entries,
     activeToast: snapshot.activeToast,
   };
-}
-
-function focusSelectorLater(
-  container: HTMLElement | null,
-  selector: string,
-): void {
-  queueMicrotask(() => {
-    const el = container?.querySelector(selector);
-    if (el instanceof HTMLElement) el.focus({ preventScroll: true });
-  });
 }
 
 function isSearchOrRowFocused(
@@ -234,6 +199,27 @@ function isSearchOrRowFocused(
   return (
     activeEl === searchInput ||
     (activeEl instanceof HTMLElement && activeEl.classList.contains("cw-row"))
+  );
+}
+
+function resolveBackLabel(
+  isSearching: boolean,
+  effectiveView: WorkbenchView,
+): string {
+  if (isSearching) return "Results";
+  return effectiveView === "everything" ? "All" : "Inbox";
+}
+
+function useFrozenWorkbenchSections(
+  rawSections: readonly WorkbenchListSection[],
+  epochKey: string,
+): readonly WorkbenchListSection[] {
+  const [frozen, setFrozen] = useState(() => createFrozenOrderState(epochKey));
+  const nextFrozen = reconcileFrozenOrderState(frozen, rawSections, epochKey);
+  if (nextFrozen !== frozen) setFrozen(nextFrozen);
+  return useMemo(
+    () => projectFrozenWorkbenchSections(rawSections, nextFrozen),
+    [rawSections, nextFrozen],
   );
 }
 
@@ -270,6 +256,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
 
   const scrimRef = useRef<HTMLDivElement | null>(null);
+  const scrimPointerDownRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
@@ -284,7 +271,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     autoFocus: !isCoarsePointer() && !props.initialThreadId,
     restoreSelector: '[data-act="bell"]',
   });
-  useKeyboardInsetVar(scrimRef, dialogRef);
+  useKeyboardInsetVar(scrimRef, dialogRef, isPhoneViewport);
 
   const data = useWorkbenchData({
     artifactId: props.artifactId,
@@ -325,23 +312,44 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const filters = useWorkbenchFilters({
     items: baseVisibleItems,
+    allItems: data.allItems,
+    activeNamespace: data.parsedQuery.activeNamespace,
     artifactId: props.artifactId,
+    revisionLabel: props.revisionLabel,
   });
   const isSearching = isParsedQueryActive(data.parsedQuery);
-  const visibleItems = useMemo(
+  const isFiltered = isSearching || filters.hasActiveFilters;
+  const rawSections = useMemo(
     () =>
       groupWorkbenchListSections(filters.filteredItems, {
         view: data.effectiveView,
-        isSearching: isSearching || filters.hasActiveFilters,
+        isSearching: isFiltered,
         stickyKeys,
-      }).flatMap((section) => section.items),
+        distance: {
+          artifactId: props.artifactId,
+          currentRoute: props.currentRoute,
+          scopeLabel: props.scopeLabel,
+        },
+      }),
     [
       filters.filteredItems,
       data.effectiveView,
-      isSearching,
-      filters.hasActiveFilters,
+      isFiltered,
       stickyKeys,
+      props.artifactId,
+      props.currentRoute,
+      props.scopeLabel,
     ],
+  );
+  const orderEpochKey = buildOrderEpochKey({
+    effectiveView: data.effectiveView,
+    parsedQuery: data.parsedQuery,
+    filters,
+  });
+  const frozenSections = useFrozenWorkbenchSections(rawSections, orderEpochKey);
+  const visibleItems = useMemo(
+    () => frozenSections.flatMap((section) => section.items),
+    [frozenSections],
   );
 
   const completion = useMemo(
@@ -357,6 +365,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const selected = resolveSelectedWorkbenchItem({
     visibleItems,
+    allItems: data.allItems,
     selectedKey,
     initialThreadId: props.initialThreadId,
   });
@@ -368,13 +377,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
 
   const commitSend = useCallback(
-    async (entry: DelayedSendEntry): Promise<boolean> => {
+    async (
+      entry: DelayedSendEntry,
+      opts?: DelayedSendCommitOptions,
+    ): Promise<boolean> => {
       const result = await data.sendCrossTargetReply({
         targetId: entry.targetId,
         threadId: entry.threadId,
         text: entry.text,
         selectedOptionId: entry.selectedOptionId,
         attachments: entry.attachments,
+        keepalive: opts?.keepalive,
       });
       if (result.ok) {
         if (entry.targetId === props.artifactId) {
@@ -401,13 +414,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const delayed = useDelayedSendController(commitSend);
 
   const handleClose = useCallback((): void => {
-    void delayed.queue.flushAll();
+    void delayed.queue.flushAll({ keepalive: true });
     props.onClose();
   }, [delayed.queue, props]);
 
   const handleOpenItem = useCallback(
     (item: WorkbenchItem): void => {
-      openWorkbenchItemAction(item, props, () => delayed.queue.flushAll());
+      openWorkbenchItemAction(item, props, () =>
+        delayed.queue.flushAll({ keepalive: true }),
+      );
     },
     [delayed.queue, props],
   );
@@ -516,6 +531,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [handleOpenItem],
   );
 
+  const focusSearchNow = useCallback((): void => {
+    if (isCoarsePointer() || isPhoneViewport()) return;
+    searchRef.current?.focus({ preventScroll: true });
+  }, []);
+
   const focusSearchHome = useCallback((): void => {
     if (isCoarsePointer() || isPhoneViewport()) return;
     queueMicrotask(() => {
@@ -616,13 +636,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       return true;
     }
     if (openFilterMenu !== null) {
-      const closing = openFilterMenu;
       setOpenFilterMenu(null);
-      focusSelectorLater(dialogRef.current, `[data-filter-menu="${closing}"]`);
+      focusSearchHome();
       return true;
     }
     return false;
-  }, [menuOpen, openFilterMenu]);
+  }, [menuOpen, openFilterMenu, focusSearchHome]);
 
   const handleEscape = useCallback((): boolean => {
     if (dismissOpenMenu()) return true;
@@ -678,18 +697,21 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   };
 
   const visibleToast = resolveVisibleToast(delayed.activeToast, selected);
-
-  let backLabel = "Inbox";
-  if (isSearching) backLabel = "Results";
-  else if (data.effectiveView === "everything") backLabel = "All";
+  const backLabel = resolveBackLabel(isSearching, data.effectiveView);
 
   return (
     <div
       ref={scrimRef}
       className="sheet-scrim"
       role="presentation"
+      onPointerDown={(ev) => {
+        scrimPointerDownRef.current = ev.target === ev.currentTarget;
+      }}
       onClick={(ev) => {
+        const startedOnScrim = scrimPointerDownRef.current;
+        scrimPointerDownRef.current = false;
         if (
+          startedOnScrim &&
           ev.target === ev.currentTarget &&
           performance.now() - openedAtRef.current >= SCRIM_DISMISS_GUARD_MS
         ) {
@@ -731,7 +753,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             onMoveList: moveList,
             onCycleUnread: cycleUnreadInWorkbench,
             onEnterPane: enterRightPane,
-            onFocusSearch: focusSearchHome,
+            onFocusSearch: focusSearchNow,
           })
         }
       >
@@ -813,18 +835,25 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             focusSearchHome();
           }}
           onToggleKind={filters.toggleKind}
+          onReturnFocus={focusSearchHome}
         />
 
         <WorkbenchList
           items={visibleItems}
+          sections={frozenSections}
           selectedKey={selected?.key ?? null}
           effectiveView={data.effectiveView}
-          isSearching={isSearching || filters.hasActiveFilters}
+          isSearching={isFiltered}
           searchText={data.parsedQuery.searchText}
           scopedNamespace={data.parsedQuery.activeNamespace}
           unknownNamespace={data.parsedQuery.unknownNamespace}
           inboxCount={data.inboxCount}
           stickyKeys={stickyKeys}
+          artifactId={props.artifactId}
+          currentRoute={props.currentRoute}
+          scopeLabel={props.scopeLabel}
+          revisionLabel={props.revisionLabel}
+          currentRevision={props.revision}
           onChangeView={handleChangeView}
           onSelectItem={(item, fromPointer) => {
             const alreadySelected = selectedKey === item.key;
@@ -834,9 +863,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             draftCtrl.clearUploadError();
             if (fromPointer && isPhoneViewport()) setMobileView("detail");
             markItemRead(item);
-            if (fromPointer && !isPhoneViewport() && alreadySelected) {
-              activateItem(item);
-            }
+            if (fromPointer && !isPhoneViewport()) focusSearchNow();
           }}
           onActivateItem={(item) => activateItem(item)}
         />
@@ -845,8 +872,23 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           paneRef={paneRef}
           composerRef={composerRef}
           apiBase={props.apiBase}
+          artifactId={props.artifactId}
+          feedbackStatus={props.feedback.status}
+          feedbackRuns={props.feedback.runs}
+          localThreads={props.feedback.threads}
           item={selected}
+          openNavigates={
+            selected !== null &&
+            resolveRowDestination(selected, {
+              artifactId: props.artifactId,
+              currentRoute: props.currentRoute,
+              revisionLabel: props.revisionLabel,
+              currentRevision: props.revision,
+            }).navigates
+          }
           hasVisibleItems={visibleItems.length > 0}
+          isSearching={isFiltered}
+          effectiveView={data.effectiveView}
           scopedNamespace={data.parsedQuery.activeNamespace}
           searchText={data.parsedQuery.searchText}
           draft={draftCtrl.currentDraft}
@@ -858,6 +900,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           revisionHrefTemplate={props.revisionHrefTemplate}
+          visible={!isPhoneViewport() || mobileView === "detail"}
           hideRevisionFooter={props.hideRevisionFooter}
           onDraftChange={draftCtrl.setDraftForSelected}
           onUploadFiles={draftCtrl.uploadFiles}
@@ -910,6 +953,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           undoDelete={props.undoDelete}
           onDeleteNote={props.onDeleteNote}
           onTogglePin={data.togglePinByDocId}
+          onReturnToSearch={focusSearchNow}
         />
         <ResizeHandles control={resize.handles} />
       </dialog>

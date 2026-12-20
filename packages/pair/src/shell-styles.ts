@@ -861,23 +861,64 @@ button.pair-pop-row:hover {
   -webkit-overflow-scrolling: touch;
 }
 
-/* Quiet inline Previous and Next page strip (Option C) */
+/* Compact top-right pager with no hairline and labeled Prev/Next footer (Option C) */
 .pg-strip {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin: 0 0 22px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line);
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding-bottom: 0;
+  border-bottom: 0;
   font: 400 12.5px/1.3 var(--sans);
   color: var(--fg-3);
 }
 .pg-strip.end {
+  justify-content: space-between;
+  gap: 16px;
   margin: 28px 0 0;
-  padding: 12px 0 0;
-  border-bottom: 0;
+  padding: 14px 0 0;
   border-top: 1px solid var(--line);
+}
+.pg-foot-spacer {
+  flex: 1 1 0;
+}
+.pg-foot-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 48%;
+  color: var(--fg-2);
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+.pg-foot-link span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pg-foot-link svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pg-foot-link:hover {
+  color: var(--fg);
+  background: var(--wash);
+}
+.pg-foot-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .pg-where {
   min-width: 0;

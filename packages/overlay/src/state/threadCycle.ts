@@ -6,6 +6,7 @@
  * Within each tier, newest updatedAt comes first.
  */
 import type { Thread } from "@ryansaxe/pair-protocol/overlay-types";
+import { anchorMatchesRoute } from "../route.ts";
 
 export type ThreadPriorityTier = 1 | 2 | 3;
 
@@ -48,16 +49,31 @@ function shouldJumpToUnread(
   );
 }
 
+function scopeThreadsToRoute(
+  threads: readonly Thread[],
+  currentRoute?: string,
+  artifactId?: string,
+): readonly Thread[] {
+  if (currentRoute === undefined) return threads;
+  return threads.filter((t) =>
+    anchorMatchesRoute(t.anchor, currentRoute, artifactId),
+  );
+}
+
 export function pickNextPriorityThread(options: {
   threads: readonly Thread[];
   unreadThreadIds: ReadonlySet<string>;
   currentThreadId: string | null;
   delta: 1 | -1;
+  currentRoute?: string;
+  artifactId?: string;
 }): Thread | null {
-  const ordered = sortThreadsByPriority(
+  const scoped = scopeThreadsToRoute(
     options.threads,
-    options.unreadThreadIds,
+    options.currentRoute,
+    options.artifactId,
   );
+  const ordered = sortThreadsByPriority(scoped, options.unreadThreadIds);
   const first = ordered[0];
   if (!first) return null;
   const idx = options.currentThreadId
@@ -72,6 +88,7 @@ export function pickNextPriorityThread(options: {
   ) {
     return first;
   }
-  const nextIdx = (idx + options.delta + ordered.length) % ordered.length;
+  const len = ordered.length;
+  const nextIdx = (((idx + options.delta) % len) + len) % len;
   return ordered[nextIdx] ?? first;
 }

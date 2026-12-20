@@ -19,10 +19,11 @@ import type {
   BoxRect,
   ShieldPointerHandlers,
 } from "../hooks/useCommentMode.ts";
-import type { DockPlace } from "../hooks/useDockPosition.ts";
+import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
 import type { NotificationsController } from "../hooks/useNotifications.ts";
 import type { OverlaySyncState } from "../hooks/useOverlayState.ts";
 import {
+  convertNoteToAskThread,
   SAVE_ERROR_TEXT,
   submitPopoverSurface,
   submitPopoverThreadOption,
@@ -61,6 +62,7 @@ export interface DockLayoutInfo {
   place: DockPlace;
   folded: boolean;
   hasStatusPill: boolean;
+  safe?: SafeInsets;
 }
 
 export interface SendSurfaceState {
@@ -132,11 +134,11 @@ function deriveStageTitle(surface: StageSurface): string | undefined {
   return surface.origin.replaceAttachmentId ? "Edit drawing" : "Sketch";
 }
 
-function stablePopoverKey(target: actions.PopoverTarget): string {
-  if (target.kind === "thread") {
-    return `thread:${actions.stableItemKey(target.thread.id)}`;
-  }
-  return actions.popoverKey(target);
+function stablePopoverKey(
+  popover: PopoverSurface,
+  target: actions.PopoverTarget,
+): string {
+  return popover.mountKey ?? actions.popoverTargetIdentity(target);
 }
 
 function uploadFileForContext(
@@ -169,6 +171,25 @@ function isLiveSession(liveness: SendSurfaceState["liveness"]): boolean {
   return liveness !== "offline" && liveness !== "archived";
 }
 
+function buildPopoverAskNowHandler(
+  target: actions.PopoverTarget,
+  popover: PopoverSurface,
+  ctx: SurfaceRenderContext,
+): (() => void) | undefined {
+  if (target.kind !== "note" || target.note.submittedIn || ctx.readOnlyNotes) {
+    return undefined;
+  }
+  const { env, sync, ui } = ctx;
+  return (): void =>
+    convertNoteToAskThread(target.note, popover, {
+      env,
+      sync,
+      ui,
+      onAliasThreadKey: (fromId, toId) =>
+        actions.aliasItemKey(fromId, toId, sync.movePin),
+    });
+}
+
 function renderPopover(
   popover: PopoverSurface,
   ctx: SurfaceRenderContext,
@@ -181,25 +202,29 @@ function renderPopover(
   );
   if (!target) return null;
   const thread = target.kind === "thread" ? target.thread : null;
+  const instanceKey = stablePopoverKey(popover, target);
+  const onAskNow = buildPopoverAskNowHandler(target, popover, ctx);
   return (
     <Popover
-      key={stablePopoverKey(target)}
+      key={instanceKey}
+      instanceKey={instanceKey}
       target={target}
       draft={popover.draft}
       minimized={popover.minimized}
       submissions={sync.feedback.submissions}
+      artifactId={env.artifactId}
       currentRoute={currentRoute}
       dockPlace={dockLayout.place}
       dockFolded={dockLayout.folded}
+      dockSafe={dockLayout.safe}
       hasStatusPill={dockLayout.hasStatusPill}
       apiBase={env.apiBase}
       theme={env.theme}
       autoFocusComposer={popover.autoFocusComposer}
-      statusText={actions.activeThreadStatus(
-        target,
-        sync.feedback.status,
-        env.artifactId,
-      )}
+      statusText={actions.activeThreadStatus(target, sync.feedback.status, {
+        artifactId: env.artifactId,
+        runs: sync.feedback.runs,
+      })}
       errorMessage={ui.popoverError}
       readOnlyNotes={ctx.readOnlyNotes}
       isLive={isLiveSession(ctx.sendState.liveness)}
@@ -222,6 +247,7 @@ function renderPopover(
             actions.aliasItemKey(fromId, toId, sync.movePin),
         })
       }
+      onAskNow={onAskNow}
       onClose={() => {
         ui.setPopoverError(null);
         if (ui.popoverSubmittingRef.current) {
@@ -419,6 +445,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       apiBase={env.apiBase}
       dockPlace={dockLayout.place}
       dockFolded={dockLayout.folded}
+      dockSafe={dockLayout.safe}
       feedback={sync.feedback}
       inputMeta={sync.inputMeta}
       summary={sync.summary}

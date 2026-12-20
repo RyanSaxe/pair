@@ -33,12 +33,21 @@ export interface UndoResult {
   readonly selectedOptionId?: string;
 }
 
+export interface DelayedSendCommitOptions {
+  readonly keepalive?: boolean;
+}
+
 export interface DelayedSendQueue {
   schedule(payload: DelayedSendPayload): DelayedSendEntry;
   undo(entryId?: string): UndoResult | null;
-  flushAll(): Promise<void>;
+  flushAll(opts?: DelayedSendCommitOptions): Promise<void>;
   retry(entryId: string): Promise<void>;
-  setCommitHandler(fn: (entry: DelayedSendEntry) => Promise<boolean>): void;
+  setCommitHandler(
+    fn: (
+      entry: DelayedSendEntry,
+      opts?: DelayedSendCommitOptions,
+    ) => Promise<boolean>,
+  ): void;
   getEntries(): readonly DelayedSendEntry[];
   getActiveToast(): DelayedSendEntry | null;
   dispose(): void;
@@ -53,7 +62,10 @@ export interface DelayedSendTimers {
 
 export interface DelayedSendQueueOptions {
   readonly delayMs?: number;
-  readonly onCommit: (entry: DelayedSendEntry) => Promise<boolean>;
+  readonly onCommit: (
+    entry: DelayedSendEntry,
+    opts?: DelayedSendCommitOptions,
+  ) => Promise<boolean>;
   readonly onChange: () => void;
   readonly timers?: DelayedSendTimers;
 }
@@ -94,10 +106,13 @@ export function createDelayedSendQueue(
     options.onChange();
   };
 
-  const runCommit = async (entry: DelayedSendEntry): Promise<void> => {
+  const runCommit = async (
+    entry: DelayedSendEntry,
+    opts?: DelayedSendCommitOptions,
+  ): Promise<void> => {
     let ok = false;
     try {
-      ok = await commitHandler(entry);
+      ok = await commitHandler(entry, opts);
     } catch {
       ok = false;
     } finally {
@@ -112,24 +127,27 @@ export function createDelayedSendQueue(
     }
   };
 
-  const commitEntry = (id: string): Promise<void> => {
+  const commitEntry = (
+    id: string,
+    opts?: DelayedSendCommitOptions,
+  ): Promise<void> => {
     const active = inFlight.get(id);
     if (active) return active;
     clearEntryTimer(id);
     const current = entries.find((item) => item.id === id);
     if (!current || current.status === "sending") return Promise.resolve();
     setStatus(id, "sending");
-    const task = runCommit(current);
+    const task = runCommit(current, opts);
     inFlight.set(id, task);
     return task;
   };
 
-  const flushPending = (): Promise<void> => {
+  const flushPending = (opts?: DelayedSendCommitOptions): Promise<void> => {
     const pending = entries
       .filter((item) => item.status === "pending")
       .map((item) => item.id);
     for (const id of pending) {
-      void commitEntry(id);
+      void commitEntry(id, opts);
     }
     const activeTasks = Array.from(inFlight.values());
     if (activeTasks.length === 0) return Promise.resolve();
@@ -192,8 +210,8 @@ export function createDelayedSendQueue(
       };
     },
 
-    flushAll(): Promise<void> {
-      return flushPending();
+    flushAll(opts?: DelayedSendCommitOptions): Promise<void> {
+      return flushPending(opts);
     },
 
     retry(entryId: string): Promise<void> {
@@ -204,7 +222,12 @@ export function createDelayedSendQueue(
       return commitEntry(entryId);
     },
 
-    setCommitHandler(fn: (entry: DelayedSendEntry) => Promise<boolean>): void {
+    setCommitHandler(
+      fn: (
+        entry: DelayedSendEntry,
+        opts?: DelayedSendCommitOptions,
+      ) => Promise<boolean>,
+    ): void {
       commitHandler = fn;
     },
 
@@ -223,5 +246,31 @@ export function createDelayedSendQueue(
         clearEntryTimer(id);
       }
     },
+  };
+}
+
+/**
+ * Attaches `pagehide` and `beforeunload` listeners so any pending reply still
+ * inside the 3.5s Undo toast window is flushed immediately with
+ * `{ keepalive: true }` instead of being silently dropped on tab close or
+ * navigation. The returned cleanup detaches both listeners and flushes any
+ * remaining pending entries.
+ */
+export function attachDelayedSendUnloadFlush(
+  queue: DelayedSendQueue,
+): () => void {
+  const flushKeepalive = (): void => {
+    void queue.flushAll({ keepalive: true });
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", flushKeepalive);
+    window.addEventListener("beforeunload", flushKeepalive);
+  }
+  return (): void => {
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", flushKeepalive);
+      window.removeEventListener("beforeunload", flushKeepalive);
+    }
+    flushKeepalive();
   };
 }

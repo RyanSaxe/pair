@@ -61,11 +61,22 @@ function extractPastedImages(data: DataTransfer | null): File[] {
 
 function syncComposerHeight(
   el: HTMLTextAreaElement | null,
-  _draft: string,
+  draft: string,
+  shrank: boolean,
 ): void {
   if (!el) return;
-  el.style.height = "0px";
-  el.style.height = `${Math.min(96, el.scrollHeight)}px`;
+  const currentHeight = Number.parseFloat(el.style.height) || 0;
+  if (draft.length === 0) {
+    if (el.style.height !== "") el.style.height = "";
+    return;
+  }
+  if (shrank && currentHeight > 28) {
+    el.style.height = "auto";
+  }
+  const nextCss = `${Math.min(84, Math.max(28, el.scrollHeight))}px`;
+  if (el.style.height !== nextCss) {
+    el.style.height = nextCss;
+  }
 }
 
 export function WorkbenchMessageAttachments(props: {
@@ -181,13 +192,16 @@ export function WorkbenchReplyForm(
   props: WorkbenchReplyFormProps,
 ): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const prevDraftLenRef = useRef(props.draft.length);
   const { composerRef, draft } = props;
   const canSend =
     !props.uploading &&
     (draft.trim().length > 0 || props.attachments.length > 0);
 
   useLayoutEffect(() => {
-    syncComposerHeight(composerRef.current, draft);
+    const shrank = draft.length < prevDraftLenRef.current;
+    prevDraftLenRef.current = draft.length;
+    syncComposerHeight(composerRef.current, draft, shrank);
   }, [composerRef, draft]);
 
   const handleSubmit = (ev: FormEvent<HTMLFormElement>): void => {

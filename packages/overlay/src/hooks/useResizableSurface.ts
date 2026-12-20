@@ -12,14 +12,15 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCompactViewport } from "../viewport.ts";
 
 export type ResizableSurfaceKey =
   | "popover"
   | "thread"
   | "sheet"
   | "send"
-  | "settings";
+  | "settings"
+  | "outline";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
@@ -38,8 +39,6 @@ interface SurfaceLimits {
   readonly width: AxisLimits;
   readonly height: AxisLimits;
   readonly viewportPad: number;
-  /** Centered surfaces grow on both sides at once. */
-  readonly centered: boolean;
 }
 
 const SURFACE_LIMITS: Readonly<Record<ResizableSurfaceKey, SurfaceLimits>> = {
@@ -47,35 +46,34 @@ const SURFACE_LIMITS: Readonly<Record<ResizableSurfaceKey, SurfaceLimits>> = {
     width: { min: 280, max: 900 },
     height: { min: 120, max: 900 },
     viewportPad: 12,
-    centered: false,
   },
   thread: {
     width: { min: 300, max: 1000 },
     height: { min: 240, max: 1100 },
     viewportPad: 12,
-    centered: false,
   },
   sheet: {
     width: { min: 600, max: 1600 },
     height: { min: 360, max: 1200 },
     viewportPad: 16,
-    centered: true,
   },
   send: {
     width: { min: 300, max: 720 },
     height: { min: 240, max: 900 },
     viewportPad: 12,
-    centered: false,
   },
   settings: {
     width: { min: 460, max: 1000 },
     height: { min: 360, max: 900 },
     viewportPad: 16,
-    centered: true,
+  },
+  outline: {
+    width: { min: 260, max: 560 },
+    height: { min: 200, max: 760 },
+    viewportPad: 12,
   },
 };
 
-const NARROW_VIEWPORT_MAX_PX = 640;
 const NO_SHIFT = { x: 0, y: 0 };
 
 interface ResizeViewport {
@@ -168,7 +166,7 @@ function readResizeViewport(): ResizeViewport {
   return {
     width: window.innerWidth,
     height: window.innerHeight,
-    enabled: window.innerWidth > NARROW_VIEWPORT_MAX_PX && !isCoarsePointer(),
+    enabled: !isCompactViewport(),
   };
 }
 
@@ -215,17 +213,12 @@ function dragAxis(
     limits: AxisLimits;
     viewport: number;
     pad: number;
-    centered: boolean;
   },
 ): AxisSpan {
   const { start, extent } = span;
   const { limits, viewport, pad } = bounds;
   if (drag.direction === 0) return span;
   const growth = drag.delta * drag.direction;
-  if (bounds.centered) {
-    const next = clampExtent(extent + growth * 2, limits, viewport - pad * 2);
-    return { start: start - (next - extent) / 2, extent: next };
-  }
   const end = start + extent;
   const edgeRoom = drag.direction === 1 ? viewport - pad - start : end - pad;
   // A surface already past the margin keeps its size when grabbed
@@ -240,18 +233,21 @@ function resolveDrag(
 ): DraggedBox {
   const { startRect, startSize } = drag;
   const { limits, viewport } = bounds;
-  const shared = { pad: limits.viewportPad, centered: limits.centered };
   const directionX = horizontalDirection(drag.edge);
   const directionY = verticalDirection(drag.edge);
   const horizontal = dragAxis(
     { start: startRect.left, extent: startRect.width },
     { delta: pointer.clientX - drag.startX, direction: directionX },
-    { limits: limits.width, viewport: viewport.width, ...shared },
+    { limits: limits.width, viewport: viewport.width, pad: limits.viewportPad },
   );
   const vertical = dragAxis(
     { start: startRect.top, extent: startRect.height },
     { delta: pointer.clientY - drag.startY, direction: directionY },
-    { limits: limits.height, viewport: viewport.height, ...shared },
+    {
+      limits: limits.height,
+      viewport: viewport.height,
+      pad: limits.viewportPad,
+    },
   );
   return {
     size: {
@@ -294,17 +290,21 @@ export function useResizableSurface(
 
   useLayoutEffect(() => {
     const surface = dragRef.current?.surface;
-    if (!dragged || !surface || limits.centered) return;
+    if (!dragged || !surface) return;
     const rect = surface.getBoundingClientRect();
-    const x = Math.round(dragged.left - rect.left);
-    const y = Math.round(dragged.top - rect.top);
-    if (x === 0 && y === 0) return;
-    setShift((prev) => ({ x: prev.x + x, y: prev.y + y }));
-  }, [dragged, limits]);
+    const dx = dragged.left - rect.left;
+    const dy = dragged.top - rect.top;
+    if (Math.abs(dx) < 0.25 && Math.abs(dy) < 0.25) return;
+    setShift((prev) => ({
+      x: Math.round((prev.x + dx) * 2) / 2,
+      y: Math.round((prev.y + dy) * 2) / 2,
+    }));
+  }, [dragged]);
 
   const finishDrag = (): ActiveDrag | null => {
     const drag = dragRef.current;
     dragRef.current = null;
+    drag?.surface.removeAttribute("data-resizing");
     setActiveEdge(null);
     return drag;
   };
@@ -316,6 +316,7 @@ export function useResizableSurface(
       const surface = event.currentTarget.parentElement;
       if (event.button !== 0 || !surface) return;
       event.currentTarget.setPointerCapture(event.pointerId);
+      surface.setAttribute("data-resizing", "true");
       dragRef.current = {
         pointerId: event.pointerId,
         edge,
@@ -346,11 +347,13 @@ export function useResizableSurface(
       const drag = finishDrag();
       if (!drag?.next) return;
       setPreferred(drag.startSize);
+      setDragged(null);
       setShift(NO_SHIFT);
     },
     onReset: () => {
       writeStoredSize(key, null);
       setPreferred(null);
+      setDragged(null);
       setShift(NO_SHIFT);
     },
   };

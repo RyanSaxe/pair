@@ -5,6 +5,7 @@ import {
   formatInlineStyleTag,
 } from "@ryansaxe/pair-protocol";
 import {
+  buildFeedbackState,
   compileTailwindCss,
   resolveConfigDir,
   updateTargetStatus,
@@ -17,6 +18,7 @@ import type {
   TsxCompiler,
 } from "@ryansaxe/pair-server";
 import { ZodError } from "zod";
+import { RoundAdvanceError } from "./plugin-collection.ts";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
 import { PlanSnapshotError } from "./session-store.ts";
 import type {
@@ -28,6 +30,7 @@ import type {
 import { ProposalActionInputSchema } from "./session-types.ts";
 import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
+import type { ShellLiveContext } from "./shell-work.ts";
 import { buildPairThemeCss } from "./shell-styles.ts";
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
@@ -155,6 +158,10 @@ export function handleRouteError(res: ServerResponse, error: unknown): void {
     });
     return;
   }
+  if (error instanceof RoundAdvanceError) {
+    sendJson(res, error.statusCode, { error: error.message });
+    return;
+  }
   if (error instanceof ZodError) {
     const first = error.issues[0];
     sendJson(res, 400, { error: first ? first.message : "Validation failed." });
@@ -188,6 +195,31 @@ export function emitMutation(
     });
   }
   state.onMutate?.({ kind, session });
+}
+
+export function readSessionLiveContext(
+  state: PluginState,
+  session: PairSession,
+  round: PairRound,
+): ShellLiveContext {
+  const pairStore = state.pairStore;
+  if (!pairStore) return {};
+  const feedback = buildFeedbackState(pairStore, session.id);
+  const cutoff = round.completedAt ?? round.createdAt;
+  const pendingFeedback = pairStore
+    .listFeedback(session.id)
+    .filter(
+      (batch) =>
+        !batch.outcome &&
+        (batch.revision >= round.number || batch.createdAt >= cutoff),
+    );
+  return {
+    ...(feedback.status ? { liveStatus: feedback.status } : {}),
+    ...(feedback.runs && Object.keys(feedback.runs).length > 0
+      ? { liveRuns: feedback.runs }
+      : {}),
+    ...(pendingFeedback.length > 0 ? { pendingFeedback } : {}),
+  };
 }
 
 export function findLatestRound(session: PairSession): PairRound | null {
@@ -299,22 +331,57 @@ function resolveViewRound(
   return { round: found };
 }
 
+function findFallbackRoundForPage(
+  session: PairSession,
+  pageId: string,
+): PairRound | null {
+  const sorted = [...session.rounds].toSorted((a, b) => b.number - a.number);
+  return (
+    sorted.find((round) => round.pages.some((p) => p.id === pageId)) ?? null
+  );
+}
+
+function resolvePageInSession(options: {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly rawPage: string;
+  readonly pinnedRound: boolean;
+}): { readonly round: PairRound; readonly view: ShellView } | null {
+  const { session, round, rawPage, pinnedRound } = options;
+  const direct = round.pages.find((p) => p.id === rawPage);
+  if (direct) return { round, view: { kind: "page", page: direct } };
+  if (pinnedRound) return null;
+  const fallbackRound = findFallbackRoundForPage(session, rawPage);
+  const fallbackPage = fallbackRound?.pages.find((p) => p.id === rawPage);
+  if (!fallbackRound || !fallbackPage) return null;
+  return { round: fallbackRound, view: { kind: "page", page: fallbackPage } };
+}
+
 function resolveRequestedView(
+  session: PairSession,
   round: PairRound,
   params: URLSearchParams,
 ):
-  | { readonly view: ShellView }
+  | { readonly round: PairRound; readonly view: ShellView }
   | { readonly status: number; readonly error: string } {
   const rawView = params.get("view");
   const rawPage = params.get("page");
   const mode = rawView ?? (rawPage ? "page" : "agreed");
-  if (mode === "agreed") return { view: { kind: "agreed" } };
-  if (mode === "work") return { view: { kind: "work" } };
+  if (mode === "agreed") return { round, view: { kind: "agreed" } };
+  if (mode === "work") return { round, view: { kind: "work" } };
   if (mode !== "page") return { status: 400, error: "Invalid view parameter." };
   if (!rawPage) return { status: 400, error: "Missing page parameter." };
-  const page = round.pages.find((p) => p.id === rawPage);
-  if (!page) return { status: 404, error: "Page not found." };
-  return { view: { kind: "page", page } };
+  return (
+    resolvePageInSession({
+      session,
+      round,
+      rawPage,
+      pinnedRound: Boolean(params.get("round")),
+    }) ?? {
+      status: 404,
+      error: "Page not found.",
+    }
+  );
 }
 
 async function handleApiViewGet(options: {
@@ -337,6 +404,7 @@ async function handleApiViewGet(options: {
   }
 
   const viewResult = resolveRequestedView(
+    session,
     roundResult.round,
     ctx.url.searchParams,
   );
@@ -350,7 +418,7 @@ async function handleApiViewGet(options: {
       ? await resolveTsxRenderProps({
           state,
           session,
-          round: roundResult.round,
+          round: viewResult.round,
           page: viewResult.view.page,
         })
       : {};
@@ -360,13 +428,15 @@ async function handleApiViewGet(options: {
       ? await compileTailwindCss(viewResult.view.page.content)
       : "";
 
+  const live = readSessionLiveContext(state, session, viewResult.round);
   const fragment = renderPairViewFragment({
     session,
-    round: roundResult.round,
+    round: viewResult.round,
     view: viewResult.view,
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
     tailwindCss,
+    live,
   });
   sendNoStoreJson(ctx.res, 200, fragment);
   return true;

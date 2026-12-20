@@ -3,7 +3,8 @@
  * pin/highlight matching, and cross-route navigation URLs with sessionStorage
  * pending-open handoff.
  */
-import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
+import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 
 function stripArtifactPrefix(path: string, artifactId?: string): string {
   if (artifactId) {
@@ -267,6 +268,14 @@ export function savePendingOpen(
   }
 }
 
+export function clearPendingOpen(artifactId: string): void {
+  try {
+    window.sessionStorage.removeItem(`pair-mcp:pending-open:${artifactId}`);
+  } catch {
+    // Ignore storage-restricted frames
+  }
+}
+
 export function consumePendingOpen(artifactId: string): PendingOpenItem | null {
   try {
     const key = `pair-mcp:pending-open:${artifactId}`;
@@ -284,4 +293,223 @@ export function consumePendingOpen(artifactId: string): PendingOpenItem | null {
   } catch {
     return null;
   }
+}
+
+export interface PendingNewDraft {
+  mode: "note" | "ask";
+  anchor: Anchor;
+  rect: { left: number; top: number; width: number; height: number };
+  draft: { text: string; attachments: Attachment[] };
+  route?: string;
+}
+
+const VALID_ANCHOR_KINDS = new Set(["text", "element", "region", "page"]);
+
+function isValidAnchorObject(raw: unknown): raw is Anchor {
+  if (typeof raw !== "object" || raw === null) return false;
+  const kind: unknown = Reflect.get(raw, "kind");
+  return typeof kind === "string" && VALID_ANCHOR_KINDS.has(kind);
+}
+
+function parsePendingRect(
+  raw: unknown,
+): { left: number; top: number; width: number; height: number } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const left: unknown = Reflect.get(raw, "left");
+  const top: unknown = Reflect.get(raw, "top");
+  const width: unknown = Reflect.get(raw, "width");
+  const height: unknown = Reflect.get(raw, "height");
+  if (
+    typeof left !== "number" ||
+    typeof top !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number"
+  ) {
+    return null;
+  }
+  return { left, top, width, height };
+}
+
+function readStrField(obj: object, key: string): string | null {
+  const val: unknown = Reflect.get(obj, key);
+  return typeof val === "string" ? val : null;
+}
+
+function readNumField(obj: object, key: string): number | undefined {
+  const val: unknown = Reflect.get(obj, key);
+  return typeof val === "number" ? val : undefined;
+}
+
+function parseAttachmentKind(raw: unknown): Attachment["kind"] | null {
+  return raw === "image" || raw === "drawing" || raw === "file" ? raw : null;
+}
+
+function readRequiredAttachmentFields(
+  raw: object,
+): Pick<
+  Attachment,
+  "id" | "kind" | "mimeType" | "fileName" | "filePath"
+> | null {
+  const id = readStrField(raw, "id");
+  const kind = parseAttachmentKind(Reflect.get(raw, "kind"));
+  const mimeType = readStrField(raw, "mimeType");
+  const fileName = readStrField(raw, "fileName");
+  const filePath = readStrField(raw, "filePath");
+  if (!id || !kind || !mimeType || !fileName || !filePath) return null;
+  return { id, kind, mimeType, fileName, filePath };
+}
+
+function parseDraftAttachment(raw: unknown): Attachment | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const req = readRequiredAttachmentFields(raw);
+  if (!req) return null;
+  const bytes = readNumField(raw, "bytes");
+  const scene: unknown = Reflect.get(raw, "scene");
+  return {
+    ...req,
+    width: readNumField(raw, "width") ?? 0,
+    height: readNumField(raw, "height") ?? 0,
+    ...(bytes === undefined ? {} : { bytes }),
+    ...(scene === undefined ? {} : { scene }),
+  };
+}
+
+function parsePendingDraftBody(
+  raw: unknown,
+): { text: string; attachments: Attachment[] } | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const text: unknown = Reflect.get(raw, "text");
+  const rawAtts: unknown = Reflect.get(raw, "attachments");
+  if (typeof text !== "string" || !Array.isArray(rawAtts)) return null;
+  const attachments = rawAtts
+    .map(parseDraftAttachment)
+    .filter((att): att is Attachment => att !== null);
+  return { text, attachments };
+}
+
+function parsePendingNewDraft(raw: unknown): PendingNewDraft | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const mode: unknown = Reflect.get(raw, "mode");
+  const anchor: unknown = Reflect.get(raw, "anchor");
+  const rect = parsePendingRect(Reflect.get(raw, "rect"));
+  const draft = parsePendingDraftBody(Reflect.get(raw, "draft"));
+  const route: unknown = Reflect.get(raw, "route");
+  if (
+    (mode !== "note" && mode !== "ask") ||
+    !isValidAnchorObject(anchor) ||
+    !rect ||
+    !draft
+  ) {
+    return null;
+  }
+  return {
+    mode,
+    anchor,
+    rect,
+    draft,
+    ...(typeof route === "string" ? { route } : {}),
+  };
+}
+
+export function savePendingDraft(
+  artifactId: string,
+  pending: PendingNewDraft,
+): void {
+  try {
+    window.sessionStorage.setItem(
+      `pair-mcp:pending-draft:${artifactId}`,
+      JSON.stringify(pending),
+    );
+  } catch {
+    // Ignore storage-restricted frames
+  }
+}
+
+export function clearPendingDraft(artifactId: string): void {
+  try {
+    window.sessionStorage.removeItem(`pair-mcp:pending-draft:${artifactId}`);
+  } catch {
+    // Ignore storage-restricted frames
+  }
+}
+
+export function consumePendingDraft(
+  artifactId: string,
+): PendingNewDraft | null {
+  try {
+    const key = `pair-mcp:pending-draft:${artifactId}`;
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    window.sessionStorage.removeItem(key);
+    return parsePendingNewDraft(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+function normalizeUrlPathAndSearch(url: URL): string {
+  const path =
+    url.pathname.length > 1
+      ? url.pathname.replace(/\/+$/, "") || "/"
+      : url.pathname;
+  return `${path}${url.search}`;
+}
+
+function isMatchingHostAnchor(
+  el: Element,
+  targetKey: string,
+): el is HTMLAnchorElement {
+  if (!(el instanceof HTMLAnchorElement)) return false;
+  if (el.closest(`#${OVERLAY_HOST_ID}`)) return false;
+  if (el.hasAttribute("download") || (el.target && el.target !== "_self")) {
+    return false;
+  }
+  try {
+    const linkUrl = new URL(el.href, window.location.origin);
+    return (
+      linkUrl.origin === window.location.origin &&
+      normalizeUrlPathAndSearch(linkUrl) === targetKey
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function findMatchingHostNavLink(
+  href: string,
+): HTMLAnchorElement | null {
+  if (typeof document === "undefined" || typeof window === "undefined") {
+    return null;
+  }
+  let target: URL;
+  try {
+    target = new URL(href, window.location.origin);
+  } catch {
+    return null;
+  }
+  if (target.origin !== window.location.origin) return null;
+  const targetKey = normalizeUrlPathAndSearch(target);
+  let fallback: HTMLAnchorElement | null = null;
+  for (const el of Array.from(document.querySelectorAll("a[href]"))) {
+    if (!isMatchingHostAnchor(el, targetKey)) continue;
+    if (el.closest('nav, aside, [role="navigation"]')) return el;
+    fallback ??= el;
+  }
+  return fallback;
+}
+
+export function tryInPlaceHostNavigation(href: string): {
+  dispatched: boolean;
+  prevented: boolean;
+} {
+  const match = findMatchingHostNavLink(href);
+  if (!match) return { dispatched: false, prevented: false };
+  const clickEv = new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    view: window,
+    button: 0,
+  });
+  const notCanceled = match.dispatchEvent(clickEv);
+  return { dispatched: true, prevented: !notCanceled };
 }

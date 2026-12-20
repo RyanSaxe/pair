@@ -908,8 +908,12 @@
 }
 
 @media (pointer: coarse), (max-width: 720px) {
-  .popover:not([data-anchored="doc"]) {
-    margin-bottom: var(--pair-bar-b, 0px);
+  .popover {
+    padding: 6px 10px 8px;
+  }
+  .thread {
+    margin-top: 6px;
+    padding-top: 8px;
   }
   .enter {
     width: 36px;
@@ -936,10 +940,10 @@
     min-height: 32px;
   }
   .pop-whisper-hd .icon-btn {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
   }
 }
 

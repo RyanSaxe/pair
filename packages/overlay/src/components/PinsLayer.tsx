@@ -261,6 +261,89 @@ function isHiddenBehindEdgeBar(
   );
 }
 
+const TOP_RIGHT_CONTROL_SELECTOR = [
+  "button",
+  "a[href]",
+  '[role="button"]',
+  ".pk-code-meta",
+  ".pk-code-actions",
+  ".pk-code-bar",
+].join(", ");
+
+const CODE_CARD_SELECTOR = ".pk-code, [data-code-file], pre";
+
+function rectOverlapsZone(
+  r: DOMRect,
+  zone: { left: number; right: number; top: number; bottom: number },
+): boolean {
+  return (
+    r.width > 0 &&
+    r.height > 0 &&
+    r.right >= zone.left &&
+    r.left <= zone.right &&
+    r.bottom >= zone.top &&
+    r.top <= zone.bottom
+  );
+}
+
+function collectTopRightControlRects(el: Element, rect: DOMRect): DOMRect[] {
+  const isCodeCard = el.matches(CODE_CARD_SELECTOR);
+  const scope = el.closest(".pk-code, [data-code-file]") ?? el;
+  const zone = {
+    left: isCodeCard ? rect.left + rect.width * 0.35 : rect.right - 44,
+    right: rect.right + 16,
+    top: rect.top - 12,
+    bottom: rect.top + (isCodeCard ? 48 : 36),
+  };
+  const rects: DOMRect[] = [];
+  for (const ctrl of Array.from(
+    scope.querySelectorAll(TOP_RIGHT_CONTROL_SELECTOR),
+  )) {
+    const cr = ctrl.getBoundingClientRect();
+    if (rectOverlapsZone(cr, zone)) rects.push(cr);
+  }
+  return rects;
+}
+
+function resolveLeftHeaderEdge(el: Element): number | null {
+  const scope = el.closest(".pk-code, [data-code-file]") ?? el;
+  const fileEl = scope.querySelector(".pk-code-file");
+  if (!fileEl) return null;
+  const r = fileEl.getBoundingClientRect();
+  return r.width > 0 ? r.right : null;
+}
+
+export function computeClearPinAnchor(
+  el: Element | null,
+  rect: DOMRect,
+): { x: number; yOffset: number } {
+  const fallback = { x: rect.left + rect.width - 8, yOffset: 8 };
+  if (!el) return fallback;
+  const controls = collectTopRightControlRects(el, rect);
+  if (controls.length === 0) {
+    if (el.matches(".pk-code, [data-code-file]")) {
+      return { x: rect.left + 14, yOffset: 8 };
+    }
+    return fallback;
+  }
+  const minLeft = Math.min(...controls.map((r) => r.left));
+  const maxBottom = Math.max(...controls.map((r) => r.bottom));
+  const candidateX = minLeft - 16;
+  const fileRight = resolveLeftHeaderEdge(el);
+  const clearOfLeft =
+    candidateX >= rect.left + 16 &&
+    (fileRight === null || candidateX >= fileRight + 14);
+  if (clearOfLeft) {
+    const midY = Math.round((maxBottom - rect.top) / 2);
+    return { x: candidateX, yOffset: Math.min(20, Math.max(8, midY)) };
+  }
+  const belowHeaderY = Math.round(maxBottom - rect.top + 12);
+  if (belowHeaderY <= rect.height - 10) {
+    return { x: rect.left + 14, yOffset: belowHeaderY };
+  }
+  return { x: rect.left + 14, yOffset: 8 };
+}
+
 function computePinBase(
   item: PinItem,
   isDragging: boolean,
@@ -275,7 +358,7 @@ function computePinBase(
   }
   const anchor = isCodeLine
     ? computeCodeLineAnchor(rect, rawRect, viewport.viewWidth)
-    : { x: rect.left + rect.width - 8, yOffset: 8 };
+    : computeClearPinAnchor(el, rect);
   const anchorViewportY = rect.top + anchor.yOffset;
   const inSticky = findStickyOrFixedAncestor(el) !== null;
   if (
@@ -473,7 +556,64 @@ function partitionPositionedPins(
   return { docPins, fixedPins };
 }
 
+function readHostDrawerOpenFromDom(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.pairHostDrawerOpen === "true"
+  );
+}
+
+export function useHostDrawerOpen(): boolean {
+  const [open, setOpen] = useState(readHostDrawerOpenFromDom);
+  useEffect(() => {
+    const onDrawer = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      const next: unknown =
+        typeof detail === "object" && detail !== null
+          ? Reflect.get(detail, "open")
+          : undefined;
+      setOpen(typeof next === "boolean" ? next : readHostDrawerOpenFromDom());
+    };
+    window.addEventListener("pair:host-drawer", onDrawer);
+    const observer =
+      typeof MutationObserver === "undefined"
+        ? null
+        : new MutationObserver(() => setOpen(readHostDrawerOpenFromDom()));
+    observer?.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-pair-host-drawer-open"],
+    });
+    return (): void => {
+      window.removeEventListener("pair:host-drawer", onDrawer);
+      observer?.disconnect();
+    };
+  }, []);
+  return open;
+}
+
+function swallowTrailingPinClick(): void {
+  const clear = (): void => {
+    window.clearTimeout(timerId);
+    window.removeEventListener("click", onClick, true);
+    window.removeEventListener("pointerdown", onNextPointerDown, true);
+  };
+  const onClick = (ev: MouseEvent): void => {
+    clear();
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+  };
+  const onNextPointerDown = (): void => {
+    clear();
+  };
+  const timerId = window.setTimeout(clear, 400);
+  window.addEventListener("click", onClick, true);
+  window.addEventListener("pointerdown", onNextPointerDown, true);
+}
+
 export function PinsLayer(props: PinsLayerProps): ReactElement | null {
+  const hostDrawerOpen = useHostDrawerOpen();
   const items = collectPinItems(props.notes, props.threads, {
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
@@ -483,14 +623,11 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
   });
-  useViewportTick(
-    !props.hidden && (items.length > 0 || activeTarget !== null),
-    {
-      trackPageScroll: false,
-    },
-  );
+  const visible = !props.hidden && !hostDrawerOpen;
+  const hasContent = items.length > 0 || activeTarget !== null;
+  useViewportTick(visible && hasContent, { trackPageScroll: false });
   useStickyPinSync({
-    enabled: !props.hidden && items.length > 0,
+    enabled: visible && items.length > 0,
     notes: props.notes,
     threads: props.threads,
     safeBottom: props.safeBottom,
@@ -511,7 +648,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     moved: boolean;
   } | null>(null);
 
-  if (props.hidden || (items.length === 0 && !activeTarget)) return null;
+  if (!visible || !hasContent) return null;
 
   const onPointerDown = (
     event: PointerEvent<HTMLButtonElement>,
@@ -564,6 +701,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
           dy: drag.lastDy,
         });
       } else {
+        swallowTrailingPinClick();
         props.onSelect(drag.item.itemType, drag.item.id);
       }
     };

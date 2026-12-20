@@ -1,10 +1,9 @@
 /**
- * Fixed-width draggable 8-snap floating dock with concentric pill geometry,
- * smooth fold/expand with mobile click-through guard, host-supplied dockActions,
- * one-shot Pick element button, unified Bell inbox & search button with unread
- * indicator (counting ONLY unread notifications/replies, never outgoing
- * drafts), Send with draft count badge, compact touch selection bar, and
- * offline handoff pill with HTTP-safe copy fallback.
+ * Free-placement floating dock with Vertical/Horizontal orientation toggle,
+ * concentric pill geometry, stationary-anchor fold/expand (0px jump), folded
+ * pending Send badge, host-supplied dockActions, one-shot Pick element button,
+ * unified Bell inbox & search button with unread indicator, Send with draft
+ * count badge, compact touch selection bar, and status pill.
  */
 import type { CSSProperties, MouseEvent, ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -14,17 +13,27 @@ import type {
   DockActionConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
-import { useDockDrag } from "../hooks/useDockDrag.ts";
 import {
-  computePlaceCoord,
+  clampFreeDockCoord,
+  computeDefaultFreeCoord,
+  deriveDockPlace,
+  useDockDrag,
+  useViewportSize,
+} from "../hooks/useDockDrag.ts";
+import {
   dockEdgeMargin,
   dockSide,
   estimateDockSize,
-  resolveEffectiveDockPlace,
+  readActiveDockCoord,
+  readDockOrientation,
+  resolveEffectiveOrientation,
+  subscribeDockOrientation,
+  toggleDockOrientation,
   useDockHostEffects,
-  useDockRailY,
   useSyncDockTranslate,
+  writeActiveDockLayout,
   type DockCoord,
+  type DockOrientation,
   type DockPlace,
   type SafeInsets,
 } from "../hooks/useDockPosition.ts";
@@ -199,22 +208,21 @@ function resolveBusyTone(
 
 function buildDockClass(
   props: DockProps & {
-    effectivePlace: DockPlace;
+    orientation: DockOrientation;
     effectiveFolded: boolean;
     animatingFold: boolean;
     suppressTips: boolean;
   },
-  motion: { still: boolean; dragging: boolean; settling: boolean },
+  motion: { still: boolean; dragging: boolean },
   hasPill: boolean,
 ): string {
-  const rail = props.effectivePlace === "ml" || props.effectivePlace === "mr";
+  const rail = props.orientation === "vertical";
   const flags: Array<[boolean, string]> = [
     [rail, "rail"],
     [props.effectiveFolded, "min"],
     [props.animatingFold, "folding"],
     [motion.still, "still"],
-    [motion.settling, "settling"],
-    [props.reviewCount > 0, "has"],
+    [props.reviewCount > 0 && props.readOnlyNotes !== true, "has"],
     [props.bellUnreadCount > 0, "unread"],
     [props.statusPill?.busy === true, "busy"],
     [hasPill, "has-pill"],
@@ -358,20 +366,19 @@ function DockIconButton(props: {
   );
 }
 
-function isRightSnappedBar(place: DockPlace): boolean {
-  return place === "br" || place === "tr";
-}
-
 function DockGripButton(props: {
   folded: boolean;
   unreadCount: number;
+  reviewCount: number;
   onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
+  const unreadBadge = formatSendBadgeCount(props.unreadCount);
+  const sendBadge = formatSendBadgeCount(props.reviewCount);
   return (
     <button
       type="button"
       className="pill grip"
-      data-tip={props.folded ? "Expand · H" : "Fold · H"}
+      data-tip={props.folded ? "Expand · H" : "Fold · H · ⇧O rotate"}
       aria-label={props.folded ? "Expand dock" : "Fold dock"}
       onMouseDown={(event) => event.preventDefault()}
       onClick={props.onFoldClick}
@@ -379,7 +386,12 @@ function DockGripButton(props: {
       <span className="ic">
         <ChevronRight size={16} />
       </span>
-      <span className="gc">{formatSendBadgeCount(props.unreadCount)}</span>
+      <span className="gc">{unreadBadge}</span>
+      {props.folded && sendBadge && (
+        <span className="gc-send" aria-hidden="true">
+          {sendBadge}
+        </span>
+      )}
     </button>
   );
 }
@@ -426,18 +438,18 @@ function DockDefaultButtons(
 ): ReactElement {
   const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
   const endItems = props.visibleItems.filter((item) => item.slot === "end");
-  const gripAtEnd = isRightSnappedBar(props.place);
   const grip = (
     <DockGripButton
       folded={props.folded}
       unreadCount={props.bellUnreadCount}
+      reviewCount={props.readOnlyNotes ? 0 : props.reviewCount}
       onFoldClick={props.onFoldClick}
     />
   );
 
   return (
     <>
-      {!gripAtEnd && grip}
+      {grip}
       <div
         className="dock-items"
         aria-hidden={props.folded || undefined}
@@ -481,87 +493,8 @@ function DockDefaultButtons(
           ))}
         </div>
       </div>
-      {gripAtEnd && grip}
     </>
   );
-}
-
-function readDroppedTranslateY(el: HTMLDivElement): number | null {
-  const parts = el.style.translate.trim().split(/\s+/);
-  const parsed = parts.length >= 2 ? Number.parseFloat(parts[1] ?? "") : NaN;
-  if (Number.isFinite(parsed)) return Math.round(parsed);
-  const top = el.getBoundingClientRect().top;
-  return Number.isFinite(top) ? Math.round(top) : null;
-}
-
-function DockGhost(props: {
-  ghostPlace: DockPlace | null;
-  folded: boolean;
-  compact: boolean;
-  safe: SafeInsets;
-  railY: number | null;
-  dragRailY?: number | null;
-  expandedRailHeight?: number;
-  barWidth: number;
-}): ReactElement | null {
-  if (!props.ghostPlace) return null;
-  const base = estimateDockSize(props.ghostPlace, props.folded, props.compact);
-  const isRail =
-    !props.folded && (props.ghostPlace === "ml" || props.ghostPlace === "mr");
-  const isBar = !props.folded && !isRail;
-  let size = base;
-  if (isBar) {
-    size = { w: props.barWidth, h: base.h };
-  } else if (isRail && props.expandedRailHeight) {
-    size = { w: base.w, h: props.expandedRailHeight };
-  }
-  const coord = computePlaceCoord(props.ghostPlace, size, {
-    ...props.safe,
-    railY: props.dragRailY ?? props.railY,
-    folded: props.folded,
-    compact: props.compact,
-    expandedRailHeight: props.expandedRailHeight,
-  });
-  return (
-    <div
-      className="snap-ghost"
-      data-side={dockSide(props.ghostPlace)}
-      aria-hidden="true"
-      style={{
-        translate: `${coord.x}px ${coord.y}px`,
-        width: `${size.w}px`,
-        height: `${size.h}px`,
-        borderRadius: `${Math.min(size.w, size.h) / 2}px`,
-      }}
-    />
-  );
-}
-
-function resolveDockPresentation(
-  props: DockProps,
-  viewport: { w: number; h: number },
-): {
-  chooseSelection: ((mode: "note" | "ask") => void) | undefined;
-  effectivePlace: DockPlace;
-  effectiveFolded: boolean;
-} {
-  return {
-    chooseSelection: props.selectionMode ? props.onChooseSelection : undefined,
-    effectivePlace: resolveEffectiveDockPlace(
-      props.place,
-      viewport.h,
-      viewport.w,
-    ),
-    effectiveFolded: props.folded,
-  };
-}
-
-function readNextRailY(
-  place: DockPlace,
-  el: HTMLDivElement | null,
-): number | null {
-  if (!el || (place !== "ml" && place !== "mr")) return null;
-  return readDroppedTranslateY(el);
 }
 
 function normalizePickPillCopy(
@@ -582,14 +515,12 @@ function isStatusPillSuppressed(
   opts: {
     chooseSelection: unknown;
     dragging: boolean;
-    settling: boolean;
     popupOverlap: boolean;
   },
 ): boolean {
   return Boolean(
     opts.chooseSelection ||
     opts.dragging ||
-    opts.settling ||
     opts.popupOverlap ||
     props.hideStatusPill ||
     props.folded,
@@ -601,7 +532,6 @@ function resolveVisibleStatusPill(
   opts: {
     chooseSelection: unknown;
     dragging: boolean;
-    settling: boolean;
     popupOverlap: boolean;
     showOverflowMenu: boolean;
     side: "top" | "bottom" | "left" | "right";
@@ -709,31 +639,6 @@ function useOverflowMenuState(
   };
 }
 
-function useViewportSize(): { w: number; h: number } {
-  const [size, setSize] = useState<{ w: number; h: number }>(() => ({
-    w: window.innerWidth,
-    h: window.innerHeight,
-  }));
-
-  useEffect(() => {
-    const sync = (): void => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
-    };
-    window.addEventListener("resize", sync, { passive: true });
-    window.addEventListener("orientationchange", sync, { passive: true });
-    window.visualViewport?.addEventListener("resize", sync, { passive: true });
-    return (): void => {
-      window.removeEventListener("resize", sync);
-      window.removeEventListener("orientationchange", sync);
-      window.visualViewport?.removeEventListener("resize", sync);
-    };
-  }, []);
-
-  return size;
-}
-
 const SIDEBAR_REAPPEAR_MS = 320;
 let dockHiddenBySidebar = false;
 
@@ -762,23 +667,29 @@ function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
   return reappearing ? { attr: "true", pillClass: "sidebar-reappear" } : {};
 }
 
-function resolveExpandedTargets(
-  opts: { isBar: boolean; barWidth: number; visibleCount: number },
+function resolveExpandedSizeForOrientation(
+  orientation: DockOrientation,
+  compact: boolean,
   settled: SettledExpandedSizes,
-): { barW: number; expandedRailHeight: number } {
-  const fallbackBarW = opts.visibleCount * 32 + 130;
-  const fallbackRailH = opts.visibleCount * 34 + 92;
-  return {
-    barW: opts.isBar ? opts.barWidth : (settled.bar?.w ?? fallbackBarW),
-    expandedRailHeight: settled.railH ?? fallbackRailH,
-  };
+): { w: number; h: number } {
+  const basePlace: DockPlace = orientation === "vertical" ? "mr" : "bc";
+  const fallback = estimateDockSize(basePlace, false, compact);
+  if (orientation === "vertical") {
+    return { w: fallback.w, h: settled.railH ?? fallback.h };
+  }
+  return settled.bar ?? fallback;
 }
 
 function resolveSelectionHandler(
   chooseSelection: ((mode: "note" | "ask") => void) | undefined,
-  motion: { dragging: boolean; settling: boolean },
+  motion: { dragging: boolean },
 ): ((mode: "note" | "ask") => void) | undefined {
-  return motion.dragging || motion.settling ? undefined : chooseSelection;
+  return motion.dragging ? undefined : chooseSelection;
+}
+
+function isDockRotateTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return target.closest(".pill:not(.grip)") === null;
 }
 
 export function Dock(props: DockProps): ReactElement {
@@ -788,11 +699,25 @@ export function Dock(props: DockProps): ReactElement {
   const measuredSafe = useSafeRect(props.safe === undefined);
   const safe = props.safe ?? measuredSafe;
   const compact = isCompactViewport();
-  const [railY, setRailY] = useDockRailY(props.place);
   const sidebarReappear = useSidebarReappear();
+  const [orientation, setOrientation] =
+    useState<DockOrientation>(readDockOrientation);
+  const [savedCoord, setSavedCoord] = useState<DockCoord | null>(
+    readActiveDockCoord,
+  );
 
-  const { chooseSelection, effectivePlace, effectiveFolded } =
-    resolveDockPresentation(props, viewport);
+  const effectiveOrientation = resolveEffectiveOrientation(
+    orientation,
+    viewport.h,
+    viewport.w,
+  );
+  const basePlace: DockPlace =
+    effectiveOrientation === "vertical" ? "mr" : "bc";
+  const chooseSelection = props.selectionMode
+    ? props.onChooseSelection
+    : undefined;
+  const effectiveFolded = props.folded;
+
   const fold = useFoldTransition({
     folded: effectiveFolded,
     onGuardPageClick: props.onGuardPageClick,
@@ -800,7 +725,7 @@ export function Dock(props: DockProps): ReactElement {
   });
   const allIconItems = buildDockIconItems(props);
   const maxVisibleIcons = computeDockVisibleLimit(allIconItems, {
-    place: effectivePlace,
+    place: basePlace,
     viewport,
     safe,
     edge: dockEdgeMargin(viewport.w),
@@ -810,20 +735,20 @@ export function Dock(props: DockProps): ReactElement {
     partitionByPriority(allIconItems, maxVisibleIcons);
   const measured = useElementSize(
     dockRef,
-    estimateDockSize(effectivePlace, effectiveFolded, compact),
+    estimateDockSize(basePlace, effectiveFolded, compact),
   );
   const settled = useSettledExpandedSizes(
     {
-      place: effectivePlace,
+      place: basePlace,
       folded: effectiveFolded,
       animatingFold: fold.animatingFold,
       compact,
     },
     measured,
   );
-  const { w, h, isBar } = resolvedDockSize(
+  const { w, h } = resolvedDockSize(
     {
-      place: effectivePlace,
+      place: basePlace,
       folded: effectiveFolded,
       compact,
       animatingFold: fold.animatingFold,
@@ -832,48 +757,123 @@ export function Dock(props: DockProps): ReactElement {
     settled,
   );
   const size = { w, h };
-  const { barW, expandedRailHeight } = resolveExpandedTargets(
-    { isBar, barWidth: size.w, visibleCount: visibleIconItems.length },
+  const expandedSize = resolveExpandedSizeForOrientation(
+    effectiveOrientation,
+    compact,
     settled,
   );
-  const coord = computePlaceCoord(effectivePlace, size, {
-    ...safe,
-    railY,
-    folded: effectiveFolded,
-    compact,
-    expandedRailHeight,
+  const coord = savedCoord
+    ? clampFreeDockCoord(savedCoord, size, { safe, viewport })
+    : computeDefaultFreeCoord(effectiveOrientation, expandedSize, {
+        safe,
+        viewport,
+      });
+  const derivedPlace = deriveDockPlace({
+    coord,
+    size,
+    orientation: effectiveOrientation,
+    viewport,
   });
+
+  const latestRef = useRef({
+    coord,
+    compact,
+    settled,
+    safe,
+    viewport,
+    folded: effectiveFolded,
+    onPlaceChange: props.onPlaceChange,
+  });
+  useEffect(() => {
+    latestRef.current = {
+      coord,
+      compact,
+      settled,
+      safe,
+      viewport,
+      folded: effectiveFolded,
+      onPlaceChange: props.onPlaceChange,
+    };
+  });
+
+  useEffect(
+    () =>
+      subscribeDockOrientation((nextOrientation) => {
+        setOrientation(nextOrientation);
+        const cur = latestRef.current;
+        const effNext = resolveEffectiveOrientation(
+          nextOrientation,
+          cur.viewport.h,
+          cur.viewport.w,
+        );
+        const nextSize = cur.folded
+          ? estimateDockSize(
+              effNext === "vertical" ? "mr" : "bc",
+              true,
+              cur.compact,
+            )
+          : resolveExpandedSizeForOrientation(
+              effNext,
+              cur.compact,
+              cur.settled,
+            );
+        const clamped = clampFreeDockCoord(cur.coord, nextSize, {
+          safe: cur.safe,
+          viewport: cur.viewport,
+        });
+        const nextPlace = deriveDockPlace({
+          coord: clamped,
+          size: nextSize,
+          orientation: effNext,
+          viewport: cur.viewport,
+        });
+        setSavedCoord(clamped);
+        writeActiveDockLayout({
+          x: clamped.x,
+          y: clamped.y,
+          orientation: nextOrientation,
+          place: nextPlace,
+        });
+        cur.onPlaceChange(nextPlace);
+      }),
+    [latestRef],
+  );
+
+  const handlePositionCommit = (nextCoord: DockCoord): void => {
+    const clamped = clampFreeDockCoord(nextCoord, size, { safe, viewport });
+    const nextPlace = deriveDockPlace({
+      coord: clamped,
+      size,
+      orientation: effectiveOrientation,
+      viewport,
+    });
+    setSavedCoord(clamped);
+    writeActiveDockLayout({
+      x: clamped.x,
+      y: clamped.y,
+      orientation,
+      place: nextPlace,
+    });
+    props.onPlaceChange(nextPlace);
+  };
+
   const drag = useDockDrag({
     dockRef,
-    place: effectivePlace,
     folded: effectiveFolded,
-    compact,
     safe,
     size,
     coord,
-    expandedBarWidth: barW,
-    expandedRailHeight,
     guardUntilRef: fold.foldGuardUntilRef,
-    onPlaceChange: (next) => {
-      setRailY(readNextRailY(next, dockRef.current));
-      props.onPlaceChange(next);
-    },
+    onPositionCommit: handlePositionCommit,
   });
-  const overflowKey = `${effectivePlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
+  const overflowKey = `${effectiveOrientation}:${derivedPlace}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
   const overflow = useOverflowMenuState(overflowKey, props.onOpenOverflow);
   const hostFx = useDockHostEffects(dockRef, {
     commentMode: props.commentMode,
     captureMode: props.captureMode,
     dragging: drag.dragging,
   });
-  useSyncDockTranslate(dockRef, {
-    coord,
-    dragging: drag.dragging,
-    place: effectivePlace,
-    safeBottom: safe.bottom,
-    settling: drag.settling,
-    animatingFold: fold.animatingFold,
-  });
+  useSyncDockTranslate(dockRef, { coord, dragging: drag.dragging });
 
   const showOverflowMenu = isOverflowMenuVisible({
     open: overflow.open,
@@ -882,18 +882,17 @@ export function Dock(props: DockProps): ReactElement {
     overflowCount: overflowItems.length,
     dragging: drag.dragging,
   });
-  const side = dockSide(effectivePlace);
+  const side = dockSide(derivedPlace);
   const pill = resolveVisibleStatusPill(props, {
     chooseSelection,
     dragging: drag.dragging,
-    settling: drag.settling,
     popupOverlap: hostFx.popupOverlap,
     showOverflowMenu,
     side,
     coordY: coord.y,
   });
   const pillPos = statusPillStyle({
-    place: effectivePlace,
+    place: derivedPlace,
     coord,
     size,
     safe,
@@ -901,21 +900,19 @@ export function Dock(props: DockProps): ReactElement {
   });
   const selectionHandler = resolveSelectionHandler(chooseSelection, drag);
 
+  const handleDockDoubleClick = (event: MouseEvent<HTMLDivElement>): void => {
+    if (isCoarsePointer() || viewport.w <= 640) return;
+    if (!isDockRotateTarget(event.target)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    toggleDockOrientation();
+  };
+
   return (
     <>
-      <DockGhost
-        ghostPlace={drag.ghostPlace}
-        folded={effectiveFolded}
-        compact={compact}
-        safe={safe}
-        railY={railY}
-        dragRailY={drag.dragY}
-        expandedRailHeight={expandedRailHeight}
-        barWidth={barW}
-      />
       {selectionHandler && (
         <DockSelectionPill
-          place={effectivePlace}
+          place={derivedPlace}
           folded={effectiveFolded}
           coord={coord}
           size={size}
@@ -930,8 +927,8 @@ export function Dock(props: DockProps): ReactElement {
           pill={pill}
           style={pillPos}
           className={sidebarReappear.pillClass}
-          align={statusPillAlign(effectivePlace)}
-          openDirection={statusPillOpenDirection(effectivePlace)}
+          align={statusPillAlign(derivedPlace)}
+          openDirection={statusPillOpenDirection(derivedPlace)}
           onStatusAction={props.onStatusAction}
           onDismissWake={props.onDismissWake}
           onRetryWake={props.onRetryWake}
@@ -940,7 +937,7 @@ export function Dock(props: DockProps): ReactElement {
       {showOverflowMenu && (
         <DockOverflowMenu
           items={overflowItems}
-          place={effectivePlace}
+          place={derivedPlace}
           coord={coord}
           size={size}
           safe={safe}
@@ -953,7 +950,7 @@ export function Dock(props: DockProps): ReactElement {
         className={buildDockClass(
           {
             ...props,
-            effectivePlace,
+            orientation: effectiveOrientation,
             effectiveFolded,
             animatingFold: fold.animatingFold,
             suppressTips: fold.suppressTips || showOverflowMenu,
@@ -961,23 +958,25 @@ export function Dock(props: DockProps): ReactElement {
           {
             still: drag.still,
             dragging: drag.dragging,
-            settling: drag.settling,
           },
           pill !== null,
         )}
         data-at={side}
-        data-place={effectivePlace}
+        data-place={derivedPlace}
+        data-orientation={effectiveOrientation}
         data-busy-tone={resolveBusyTone(props.statusPill)}
         data-popup-overlap={hostFx.overlapAttr}
         data-sidebar-reappear={sidebarReappear.attr}
         role="toolbar"
         aria-label="Review toolbar"
+        tabIndex={-1}
         onPointerDown={drag.onPointerDown}
         onClickCapture={drag.onClickCapture}
+        onDoubleClick={handleDockDoubleClick}
       >
         <DockDefaultButtons
           {...props}
-          place={effectivePlace}
+          place={derivedPlace}
           visibleItems={visibleIconItems}
           hasOverflow={overflowItems.length > 0}
           overflowOpen={showOverflowMenu}

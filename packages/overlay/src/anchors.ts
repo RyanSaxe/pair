@@ -91,6 +91,8 @@ function nodeToElement(node: Node): Element | null {
 
 function findAnchorContainer(node: Node): Element {
   const start = nodeToElement(node) ?? document.body;
+  const figcaption = start.closest("figcaption");
+  if (figcaption) return figcaption;
   const codeBlock = start.closest("[data-code-file]");
   if (codeBlock) return codeBlock;
   const formula = start.closest(
@@ -157,24 +159,18 @@ function extractFormulaTexFromElement(el: Element): string | null {
   return null;
 }
 
+function formulaHostForNode(node: Node): Element | null {
+  const el = nodeToElement(node);
+  if (!el || el.closest("figcaption")) return null;
+  return el.closest("[data-formula-tex], .pk-formula-stage, .pk-math, math");
+}
+
 function findFormulaRangeHost(range: Range): Element | null {
-  const startEl = nodeToElement(range.startContainer);
-  const endEl = nodeToElement(range.endContainer);
-  const startMath = startEl?.closest(
-    "[data-formula-tex], .pk-formula-stage, .pk-math, math",
-  );
-  const endMath = endEl?.closest(
-    "[data-formula-tex], .pk-formula-stage, .pk-math, math",
-  );
+  const startMath = formulaHostForNode(range.startContainer);
+  const endMath = formulaHostForNode(range.endContainer);
   if (!startMath || !endMath) return null;
-  if (
-    startMath === endMath ||
-    startMath.contains(endMath) ||
-    endMath.contains(startMath)
-  ) {
-    return startMath.contains(endMath) ? startMath : endMath;
-  }
-  return null;
+  if (startMath === endMath || startMath.contains(endMath)) return startMath;
+  return endMath.contains(startMath) ? endMath : null;
 }
 
 function extractSelectedTextInElement(el: Element, range: Range): string {
@@ -718,16 +714,137 @@ export function resolveAnchorElement(anchor: Anchor): Element | null {
   return resolveRawAnchor(anchor)?.el ?? null;
 }
 
+function isCollapsedClipBox(el: Element): boolean {
+  const cs = window.getComputedStyle(el);
+  const clipsX = CLIPPING_OVERFLOW.has(cs.overflowX);
+  const clipsY = CLIPPING_OVERFLOW.has(cs.overflowY);
+  if (!clipsX && !clipsY) return false;
+  const box = el.getBoundingClientRect();
+  return (clipsX && box.width < 1) || (clipsY && box.height < 1);
+}
+
+function isHiddenDetailsChild(el: Element, parent: Element | null): boolean {
+  return (
+    parent !== null &&
+    parent.tagName === "DETAILS" &&
+    !parent.hasAttribute("open") &&
+    el.tagName !== "SUMMARY"
+  );
+}
+
+function isInsideClosedDisclosure(el: Element): boolean {
+  let cur: Element | null = el;
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const parent: Element | null = cur.parentElement;
+    if (isHiddenDetailsChild(cur, parent) || isCollapsedClipBox(cur)) {
+      return true;
+    }
+    cur = parent;
+  }
+  return false;
+}
+
 export function isAnchorVisibleInDom(anchor: Anchor): boolean {
   const raw = resolveRawAnchor(anchor);
   if (!raw || raw.rawRect.width < 1 || raw.rawRect.height < 1) {
     return false;
   }
-  return !raw.el || isElementVisible(raw.el);
+  if (!raw.el) return true;
+  return isElementVisible(raw.el) && !isInsideClosedDisclosure(raw.el);
 }
 
 export function resolveAnchorRect(anchor: Anchor): DOMRect | null {
   return resolveAnchorGeometry(anchor)?.rect ?? null;
+}
+
+export function unionDomRects(rects: readonly DOMRect[]): DOMRect | null {
+  let left = Number.POSITIVE_INFINITY;
+  let top = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.NEGATIVE_INFINITY;
+  for (const r of rects) {
+    if (r.width <= 0 || r.height <= 0) continue;
+    left = Math.min(left, r.left);
+    top = Math.min(top, r.top);
+    right = Math.max(right, r.right);
+    bottom = Math.max(bottom, r.bottom);
+  }
+  if (!Number.isFinite(left) || right <= left || bottom <= top) return null;
+  return new DOMRect(left, top, right - left, bottom - top);
+}
+
+export function isRangeInsideMath(range: Range): boolean {
+  const sm = nodeToElement(range.startContainer)?.closest(
+    "math, .pk-formula-stage, .pk-math",
+  );
+  const em = nodeToElement(range.endContainer)?.closest(
+    "math, .pk-formula-stage, .pk-math",
+  );
+  return Boolean(sm && em && (sm === em || sm.contains(em) || em.contains(sm)));
+}
+
+function collectCellTextRects(cell: Element, range: Range): DOMRect[] {
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+  const subRects: DOMRect[] = [];
+  let node = walker.nextNode();
+  while (node) {
+    if (
+      node instanceof Text &&
+      node.data.trim().length > 0 &&
+      range.intersectsNode(node)
+    ) {
+      const s = node === range.startContainer ? range.startOffset : 0;
+      const e =
+        node === range.endContainer ? range.endOffset : node.data.length;
+      if (e > s) {
+        const sub = document.createRange();
+        sub.setStart(node, s);
+        sub.setEnd(node, e);
+        subRects.push(...Array.from(sub.getClientRects()));
+      }
+    }
+    node = walker.nextNode();
+  }
+  return subRects;
+}
+
+function measureCellSelectionBox(
+  cell: Element,
+  range: Range,
+): { left: number; top: number; width: number; height: number } | null {
+  const merged = unionDomRects(collectCellTextRects(cell, range));
+  if (!merged) return null;
+  const clipped = clipRectToAncestors(cell, merged, true);
+  return clipped && clipped.width >= 1 && clipped.height >= 1
+    ? {
+        left: clipped.left,
+        top: clipped.top,
+        width: clipped.width,
+        height: clipped.height,
+      }
+    : null;
+}
+
+export function multiCellTableRects(
+  range: Range,
+): Array<{ left: number; top: number; width: number; height: number }> | null {
+  const table = nodeToElement(range.commonAncestorContainer)?.closest("table");
+  if (!table) return null;
+  const cells = Array.from(table.querySelectorAll("td, th")).filter((cell) =>
+    range.intersectsNode(cell),
+  );
+  if (cells.length < 2) return null;
+  const boxes: Array<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }> = [];
+  for (const cell of cells) {
+    const box = measureCellSelectionBox(cell, range);
+    if (box) boxes.push(box);
+  }
+  return boxes.length > 0 ? boxes : null;
 }
 
 export function measureSelectorBox(selector: string): {

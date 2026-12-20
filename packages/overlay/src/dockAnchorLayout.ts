@@ -1,0 +1,322 @@
+/**
+ * Live `.dock`-rect anchoring for desktop General Note (`g`) and Send
+ * (`Cmd+Enter`) popovers so they never overlap a free-placed dock while
+ * staying clamped inside the viewport's safe rectangle.
+ */
+import type { CSSProperties } from "react";
+import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import {
+  dockEdgeMargin,
+  dockSide,
+  readSafeInsets,
+  type DockPlace,
+  type SafeInsets,
+} from "./hooks/useDockPosition.ts";
+import { isCompactViewport, readVisualBox } from "./viewport.ts";
+
+export interface LiveDockMetrics {
+  readonly rect: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly isVertical: boolean;
+}
+
+export interface FreeDockAnchorOptions {
+  readonly dock: LiveDockMetrics;
+  readonly width: number;
+  readonly safe: SafeInsets;
+  readonly viewport: { readonly w: number; readonly h: number };
+  readonly extraClear?: number;
+  readonly maxHeightCap?: number;
+}
+
+const DOCK_POPOVER_GAP = 12;
+const MIN_POPOVER_WIDTH = 240;
+const MIN_POPOVER_HEIGHT = 180;
+const DEFAULT_MAX_HEIGHT = 520;
+
+function clamp(val: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.max(min, Math.min(max, val));
+}
+
+function chooseSideBySpace(
+  primarySpace: number,
+  secondarySpace: number,
+  needed: number,
+): boolean {
+  const primaryFits = primarySpace >= needed;
+  const secondaryFits = secondarySpace >= needed;
+  if (primaryFits && !secondaryFits) return false;
+  if (secondaryFits && !primaryFits) return true;
+  return secondarySpace > primarySpace;
+}
+
+function resolveDockIsVertical(
+  dock: HTMLElement,
+  rect: DOMRect,
+  dockPlace: DockPlace,
+): boolean {
+  if (dock.classList.contains("rail")) return true;
+  if (rect.height > rect.width * 1.2) return true;
+  if (rect.width > rect.height * 1.2) return false;
+  return dockPlace === "ml" || dockPlace === "mr";
+}
+
+export function readLiveDockMetrics(
+  dockPlace: DockPlace,
+): LiveDockMetrics | null {
+  if (typeof document === "undefined") return null;
+  const dock = document
+    .getElementById(OVERLAY_HOST_ID)
+    ?.shadowRoot?.querySelector(".dock");
+  if (!(dock instanceof HTMLElement)) return null;
+  const rect = dock.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return {
+    rect: {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    },
+    isVertical: resolveDockIsVertical(dock, rect, dockPlace),
+  };
+}
+
+export function readHostBottomBarPx(): number {
+  if (typeof document === "undefined") return 0;
+  const host = document.getElementById(OVERLAY_HOST_ID);
+  if (!host) return 0;
+  const raw = Number.parseFloat(
+    host.style.getPropertyValue("--pair-bar-b") || "0",
+  );
+  return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
+}
+
+function computeVerticalDockStyle(opts: FreeDockAnchorOptions): CSSProperties {
+  const { dock, safe, viewport } = opts;
+  const { w: vw, h: vh } = viewport;
+  const edge = dockEdgeMargin(vw);
+  const extraClear = opts.extraClear ?? 0;
+  const maxHeightCap = opts.maxHeightCap ?? DEFAULT_MAX_HEIGHT;
+  const minLeft = edge + safe.left;
+  const minRight = edge + safe.right;
+  const maxRightEdge = Math.max(minLeft, vw - minRight);
+  const dockRight = dock.rect.left + dock.rect.width;
+  const spaceLeft = dock.rect.left - DOCK_POPOVER_GAP - minLeft;
+  const spaceRight = maxRightEdge - (dockRight + DOCK_POPOVER_GAP);
+  const requestedW = Math.min(
+    opts.width,
+    Math.max(MIN_POPOVER_WIDTH, maxRightEdge - minLeft),
+  );
+  const placeRight = chooseSideBySpace(spaceLeft, spaceRight, requestedW);
+  const chosenSpace = placeRight ? spaceRight : spaceLeft;
+  const finalW =
+    chosenSpace >= MIN_POPOVER_WIDTH
+      ? Math.min(requestedW, Math.floor(chosenSpace))
+      : requestedW;
+
+  const horiz: CSSProperties = placeRight
+    ? {
+        left: `${Math.round(clamp(dockRight + DOCK_POPOVER_GAP, minLeft, maxRightEdge - finalW))}px`,
+        right: "auto",
+      }
+    : {
+        left: "auto",
+        right: `${Math.round(clamp(vw - (dock.rect.left - DOCK_POPOVER_GAP), minRight, vw - minLeft - finalW))}px`,
+      };
+
+  const minTop = edge + safe.top;
+  const minBottom = edge + safe.bottom + extraClear;
+  const minHeadroom = Math.min(
+    360,
+    Math.max(MIN_POPOVER_HEIGHT, vh - minTop - minBottom),
+  );
+  const maxBottom = Math.max(minBottom, vh - minTop - minHeadroom);
+  const dockBottom = dock.rect.top + dock.rect.height;
+  const bottom = Math.round(clamp(vh - dockBottom, minBottom, maxBottom));
+  const maxHeight = Math.min(
+    maxHeightCap,
+    Math.max(MIN_POPOVER_HEIGHT, vh - bottom - minTop),
+  );
+
+  return {
+    position: "fixed",
+    width: `${Math.round(finalW)}px`,
+    top: "auto",
+    bottom: `${bottom}px`,
+    maxHeight: `${Math.round(maxHeight)}px`,
+    ...horiz,
+  };
+}
+
+function computeHorizontalDockStyle(
+  opts: FreeDockAnchorOptions,
+): CSSProperties {
+  const { dock, safe, viewport } = opts;
+  const { w: vw, h: vh } = viewport;
+  const edge = dockEdgeMargin(vw);
+  const extraClear = opts.extraClear ?? 0;
+  const maxHeightCap = opts.maxHeightCap ?? DEFAULT_MAX_HEIGHT;
+  const minLeft = edge + safe.left;
+  const maxRightEdge = Math.max(minLeft, vw - edge - safe.right);
+  const minTop = edge + safe.top;
+  const maxBottomEdge = Math.max(minTop, vh - edge - safe.bottom);
+  const finalW = Math.min(
+    opts.width,
+    Math.max(MIN_POPOVER_WIDTH, maxRightEdge - minLeft),
+  );
+  const dockCenterX = dock.rect.left + dock.rect.width / 2;
+  const left = Math.round(
+    clamp(dockCenterX - finalW / 2, minLeft, maxRightEdge - finalW),
+  );
+
+  const dockBottom = dock.rect.top + dock.rect.height;
+  const spaceAbove = dock.rect.top - DOCK_POPOVER_GAP - extraClear - minTop;
+  const spaceBelow =
+    maxBottomEdge - (dockBottom + DOCK_POPOVER_GAP + extraClear);
+  const placeBelow = chooseSideBySpace(
+    spaceAbove,
+    spaceBelow,
+    Math.min(360, maxHeightCap),
+  );
+
+  if (placeBelow) {
+    const top = Math.round(
+      clamp(
+        dockBottom + DOCK_POPOVER_GAP + extraClear,
+        minTop,
+        Math.max(minTop, maxBottomEdge - MIN_POPOVER_HEIGHT),
+      ),
+    );
+    const maxHeight = Math.min(
+      maxHeightCap,
+      Math.max(MIN_POPOVER_HEIGHT, maxBottomEdge - top),
+    );
+    return {
+      position: "fixed",
+      left: `${left}px`,
+      right: "auto",
+      top: `${top}px`,
+      bottom: "auto",
+      width: `${Math.round(finalW)}px`,
+      maxHeight: `${Math.round(maxHeight)}px`,
+    };
+  }
+
+  const minBottom = edge + safe.bottom;
+  const bottom = Math.round(
+    clamp(
+      vh - dock.rect.top + DOCK_POPOVER_GAP + extraClear,
+      minBottom,
+      Math.max(minBottom, vh - minTop - MIN_POPOVER_HEIGHT),
+    ),
+  );
+  const maxHeight = Math.min(
+    maxHeightCap,
+    Math.max(MIN_POPOVER_HEIGHT, vh - bottom - minTop),
+  );
+  return {
+    position: "fixed",
+    left: `${left}px`,
+    right: "auto",
+    top: "auto",
+    bottom: `${bottom}px`,
+    width: `${Math.round(finalW)}px`,
+    maxHeight: `${Math.round(maxHeight)}px`,
+  };
+}
+
+export function computeFreeDockAnchoredStyle(
+  opts: FreeDockAnchorOptions,
+): CSSProperties {
+  return opts.dock.isVertical
+    ? computeVerticalDockStyle(opts)
+    : computeHorizontalDockStyle(opts);
+}
+
+export interface MinimizedChipLayoutOptions {
+  dockPlace?: DockPlace;
+  dockFolded?: boolean;
+  dockSafe?: SafeInsets;
+  hasStatusPill?: boolean;
+}
+
+function compactMinimizedBottom(
+  options: MinimizedChipLayoutOptions,
+  safe: SafeInsets,
+  metrics: { edge: number; viewportWidth: number },
+): number {
+  const dockPlace = options.dockPlace ?? "mr";
+  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
+  if (dockSide(dockPlace) === "bottom") {
+    const dockH = options.dockFolded || metrics.viewportWidth <= 480 ? 48 : 54;
+    const pillClear = showPillClear ? 40 : 0;
+    return metrics.edge + safe.bottom + dockH + 8 + pillClear;
+  }
+  if (showPillClear && (dockPlace === "mr" || dockPlace === "ml")) {
+    return 16 + safe.bottom + 40;
+  }
+  return metrics.edge + safe.bottom;
+}
+
+function desktopMinimizedChipStyle(
+  options: MinimizedChipLayoutOptions,
+  safe: SafeInsets,
+  edge: number,
+): CSSProperties {
+  const dockPlace = options.dockPlace ?? "mr";
+  const baseBottom = edge + safe.bottom;
+  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
+  if (dockPlace === "bc") {
+    const clear = (options.dockFolded ? 40 : 50) + (showPillClear ? 38 : 0);
+    return {
+      position: "fixed",
+      left: "50%",
+      top: "auto",
+      bottom: `${baseBottom + clear}px`,
+      translate: "-50% 0",
+    };
+  }
+  const maxWidth = showPillClear
+    ? "min(364px, calc(50vw - 24px))"
+    : "min(364px, calc(100vw - 28px))";
+  const sidePos =
+    dockPlace === "ml" || dockPlace === "bl"
+      ? { right: `${edge + safe.right}px` }
+      : { left: `${edge + safe.left}px` };
+  return {
+    position: "fixed",
+    ...sidePos,
+    top: "auto",
+    bottom: `${baseBottom}px`,
+    maxWidth,
+  };
+}
+
+export function minimizedChipStyle(
+  options: MinimizedChipLayoutOptions = {},
+): CSSProperties {
+  const vp = readVisualBox();
+  const safe = readSafeInsets();
+  const edge = dockEdgeMargin(vp.width);
+  if (!isCompactViewport()) {
+    return desktopMinimizedChipStyle(options, safe, edge);
+  }
+  const kb = Math.max(0, window.innerHeight - (vp.top + vp.height));
+  const bottom = vp.keyboardOpen
+    ? kb + 12
+    : compactMinimizedBottom(options, safe, { edge, viewportWidth: vp.width });
+  return {
+    position: "fixed",
+    left: "50%",
+    top: "auto",
+    bottom: `${Math.round(bottom)}px`,
+    translate: "-50% 0",
+    maxWidth: `min(364px, calc(100vw - ${edge * 2 + safe.left + safe.right}px))`,
+  };
+}

@@ -34,6 +34,7 @@ const SearchRowSchema = z.object({
   tags_json: z.string(),
   updated_at: z.string(),
   tier_rank: z.number(),
+  title_rank: z.number().optional(),
   snippet: z.string().nullable().optional(),
   bm25_score: z.number().nullable().optional(),
 });
@@ -130,13 +131,31 @@ CREATE INDEX IF NOT EXISTS idx_notifications_order
   ON notifications (unread DESC, created_at DESC);
 `;
 
-function buildFtsMatchQuery(text: string): string | null {
-  const tokens = text
+function extractQueryTokens(text: string): string[] {
+  return text
     .trim()
     .split(/[^\p{L}\p{N}_]+/u)
     .filter((token) => token.length > 0);
+}
+
+function buildFtsMatchQuery(tokens: readonly string[]): string | null {
   if (tokens.length === 0) return null;
   return tokens.map((token) => `"${token}"*`).join(" ");
+}
+
+function buildFtsTitleAllQuery(tokens: readonly string[]): string {
+  return tokens.map((token) => `title:"${token}"*`).join(" ");
+}
+
+function buildFtsTitleAnyQuery(tokens: readonly string[]): string {
+  return `title:(${tokens.map((token) => `"${token}"*`).join(" OR ")})`;
+}
+
+function escapeSqlLike(value: string): string {
+  return value
+    .replaceAll("\\", "\\\\")
+    .replaceAll("%", "\\%")
+    .replaceAll("_", "\\_");
 }
 
 function makeFallbackSnippet(
@@ -177,12 +196,13 @@ function rowToSearchHit(rawRow: unknown): SearchHit {
     rawSnippet.length > 0
       ? rawSnippet
       : makeFallbackSnippet(row.subtitle, row.body, row.title);
-  const tierBonus = (5 - row.tier_rank) * 100;
+  const tierBonus = (5 - row.tier_rank) * 1000;
+  const titleBonus = (5 - (row.title_rank ?? 5)) * 100;
   const bm25 = row.bm25_score ?? 0;
   return {
     document,
     snippet,
-    score: tierBonus - bm25,
+    score: tierBonus + titleBonus - bm25,
   };
 }
 
@@ -348,7 +368,8 @@ export class PairIndexDb {
   }
 
   search(query: SearchQuery): SearchHit[] {
-    const ftsQuery = buildFtsMatchQuery(query.text);
+    const tokens = extractQueryTokens(query.text);
+    const ftsQuery = buildFtsMatchQuery(tokens);
     const includeExcluded = query.includeExcluded ? 1 : 0;
     const namespace = query.namespace ?? null;
     const limit = query.limit ?? 50;
@@ -378,6 +399,14 @@ export class PairIndexDb {
       return rows.map((row) => rowToSearchHit(row));
     }
 
+    const normalizedLower = query.text
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+    const escapedLike = escapeSqlLike(normalizedLower);
+    const titleAllQuery = buildFtsTitleAllQuery(tokens);
+    const titleAnyQuery = buildFtsTitleAnyQuery(tokens);
+
     const rows = this.db
       .prepare(
         `SELECT
@@ -391,18 +420,37 @@ export class PairIndexDb {
             WHEN 'archived' THEN 3
             ELSE 4
           END AS tier_rank,
+          CASE
+            WHEN LOWER(TRIM(d.title)) = ? THEN 0
+            WHEN LOWER(TRIM(d.title)) LIKE ? ESCAPE '\\' THEN 1
+            WHEN LOWER(d.title) LIKE ? ESCAPE '\\' THEN 2
+            WHEN d.id IN (SELECT id FROM search_fts WHERE search_fts MATCH ?) THEN 3
+            WHEN d.id IN (SELECT id FROM search_fts WHERE search_fts MATCH ?) THEN 4
+            ELSE 5
+          END AS title_rank,
           snippet(search_fts, 3, '[', ']', '...', 16) AS snippet,
-          bm25(search_fts) AS bm25_score
+          bm25(search_fts, 0.0, 10.0, 3.0, 1.0, 1.0) AS bm25_score
         FROM search_fts
         JOIN search_docs d ON d.id = search_fts.id
         LEFT JOIN search_curation c ON c.id = d.id
         WHERE search_fts MATCH ?
           AND (? = 1 OR COALESCE(c.tier, d.tier) != 'excluded')
           AND (? IS NULL OR d.namespace = ?)
-        ORDER BY tier_rank ASC, bm25_score ASC, d.updated_at DESC
+        ORDER BY tier_rank ASC, title_rank ASC, bm25_score ASC, d.updated_at DESC
         LIMIT ?`,
       )
-      .all(ftsQuery, includeExcluded, namespace, namespace, limit);
+      .all(
+        normalizedLower,
+        `${escapedLike}%`,
+        `%${escapedLike}%`,
+        titleAllQuery,
+        titleAnyQuery,
+        ftsQuery,
+        includeExcluded,
+        namespace,
+        namespace,
+        limit,
+      );
     return rows.map((row) => rowToSearchHit(row));
   }
 

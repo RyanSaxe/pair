@@ -7,6 +7,7 @@ import type { TestContext } from "node:test";
 import { z } from "zod";
 import {
   createPairServer,
+  extractIndexableText,
   loadMcpSettings,
   resolveMcpSettingsPath,
 } from "../src/index.ts";
@@ -231,4 +232,78 @@ void test("B09 + B12 + B15 + B16: generic collection overlay, lease-only timesta
   );
   assert.equal(badReply.status, 400);
   assert.match(await badReply.text(), /Unbound UI component.*Callout/i);
+});
+
+void test("search: exact page-title query ranks page ahead of parent collection and separates collection page titles", async (t) => {
+  const env = await startServer(t);
+  const now = new Date().toISOString();
+  const futureExpiry = new Date(Date.now() + 120_000).toISOString();
+  const col = env.server.store.createCollection({
+    id: "auth-col",
+    title: "Auth hardening",
+    namespace: "pair",
+    round: 1,
+    lease: {
+      holderId: "agent-1",
+      cli: "codex",
+      startedAt: now,
+      expiresAt: futureExpiry,
+    },
+    pages: [
+      {
+        id: "rotation",
+        title: "Token rotation flow",
+        artifactId: "auth-col--rotation",
+        href: "/s/auth-col/p/rotation",
+        status: "published",
+      },
+      {
+        id: "rollout",
+        title: "Rollout plan",
+        artifactId: "auth-col--rollout",
+        href: "/s/auth-col/p/rollout",
+        status: "published",
+      },
+    ],
+  });
+  const colDoc = env.server.store.buildCollectionSearchDocument(col);
+  assert.equal(colDoc.body, "Token rotation flow · Rollout plan");
+  assert.equal(
+    extractIndexableText(
+      "<h1>Checkout retry overview</h1><p>Retries use jitter.</p>",
+      "html",
+    ),
+    "Checkout retry overview · Retries use jitter.",
+  );
+  assert.equal(
+    extractIndexableText(
+      'export default function P() { return <Page title="Checkout retry overview"><p>Retries use jitter.</p></Page>; }',
+      "tsx",
+    ),
+    "Checkout retry overview · Retries use jitter.",
+  );
+  env.server.indexDb.upsertDocument(colDoc);
+  env.server.indexDb.upsertDocument({
+    id: "pair:auth-col:page:rotation",
+    providerId: "pair",
+    namespace: "pair",
+    targetId: "auth-col",
+    title: "Token rotation flow",
+    subtitle: "Auth hardening · Round 1",
+    body: `Token rotation flow · ${"Refresh keys expire every 15 minutes with automatic revocation. ".repeat(80)}`,
+    href: "/s/auth-col/p/rotation",
+    tier: "live",
+    tags: ["pair", "page"],
+    updatedAt: now,
+  });
+
+  const hits = env.server.indexDb.search({
+    text: "Token rotation flow",
+    namespace: "pair",
+  });
+  assert.equal(hits.length, 2);
+  assert.equal(hits[0]?.document.id, "pair:auth-col:page:rotation");
+  assert.equal(hits[1]?.document.id, "collection:auth-col");
+  assert.ok((hits[0]?.score ?? 0) > (hits[1]?.score ?? 0));
+  assert.match(hits[1]?.snippet ?? "", /· Rollout plan/);
 });

@@ -91,6 +91,7 @@ export interface WorkbenchDataState {
     text: string;
     selectedOptionId?: string;
     attachments?: readonly Attachment[];
+    keepalive?: boolean;
   }) => Promise<CrossTargetReplyResult>;
   readonly patchCrossTargetThread: (input: {
     targetId: string;
@@ -583,6 +584,25 @@ function collectKnownNamespaces(input: {
   return Array.from(set).toSorted((a, b) => a.localeCompare(b));
 }
 
+function buildReplyRequestInit(input: {
+  text: string;
+  selectedOptionId?: string;
+  attachments?: readonly Attachment[];
+  keepalive?: boolean;
+}): RequestInit {
+  const payload: Record<string, unknown> = { text: input.text };
+  if (input.selectedOptionId) payload.selectedOptionId = input.selectedOptionId;
+  if (input.attachments && input.attachments.length > 0) {
+    payload.attachments = input.attachments;
+  }
+  return {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    ...(input.keepalive ? { keepalive: true } : {}),
+    body: JSON.stringify(payload),
+  };
+}
+
 function buildThreadPatchPayload(input: {
   unread?: boolean;
   toggleReaction?: { messageId: string; emoji: string };
@@ -722,22 +742,11 @@ export function useWorkbenchData(
       text: string;
       selectedOptionId?: string;
       attachments?: readonly Attachment[];
+      keepalive?: boolean;
     }): Promise<CrossTargetReplyResult> => {
       const url = `${hubBase}/__pair/api/threads/${encodeURIComponent(input.targetId)}/${encodeURIComponent(input.threadId)}/reply`;
       try {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            text: input.text,
-            ...(input.selectedOptionId
-              ? { selectedOptionId: input.selectedOptionId }
-              : {}),
-            ...(input.attachments && input.attachments.length > 0
-              ? { attachments: input.attachments }
-              : {}),
-          }),
-        });
+        const res = await fetch(url, buildReplyRequestInit(input));
         if (res.status === 404) return { ok: false, notFound: true };
         if (!res.ok) return { ok: false };
         const body: unknown = await res.json();

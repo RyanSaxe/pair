@@ -238,6 +238,13 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   }
 }
 
+/* Tablet (641px..960px): keep right content clear of the floating vertical dock */
+@media (min-width: 641px) and (max-width: 960px) {
+  .pair-doc {
+    padding-right: 68px;
+  }
+}
+
 @media (max-width: 720px) {
   .pair-round-btn,
   .pair-nav-item,

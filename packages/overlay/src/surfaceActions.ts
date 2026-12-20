@@ -4,11 +4,14 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Anchor,
   Attachment,
   Note,
+  OverlayConfig,
+  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
@@ -35,8 +38,10 @@ import {
   SHEET_SURFACE,
   type OverlaySurface,
   type PopoverSurface,
+  type StageOrigin,
   type SurfaceAction,
 } from "./state/surface.ts";
+import type { OverlayTransport } from "./transport.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
@@ -238,7 +243,13 @@ function attachmentsDiffer(
 }
 
 function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
-  if (popover.selection.kind !== "new" || env.readOnlyNotes) return;
+  if (
+    popover.selection.kind !== "new" ||
+    popover.selection.mode !== "note" ||
+    env.readOnlyNotes
+  ) {
+    return;
+  }
   const text = popover.draft.text.trim();
   if (text.length === 0 && popover.draft.attachments.length === 0) return;
   void env.transport
@@ -250,6 +261,57 @@ function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
       attachments: popover.draft.attachments,
     })
     .catch(() => undefined);
+}
+
+export function persistNoteAttachmentOnAttach(
+  origin: StageOrigin,
+  attachment: Attachment,
+  ctx: {
+    env: StageEnv;
+    sync: OverlaySyncState;
+    onError: (msg: string) => void;
+  },
+): void {
+  if (
+    origin.kind !== "popover" ||
+    origin.popover.selection.kind !== "note" ||
+    ctx.env.readOnlyNotes
+  ) {
+    return;
+  }
+  const noteId = actions.resolveAliasedId(origin.popover.selection.noteId);
+  const note = ctx.sync.feedback.notes.find((item) => item.id === noteId);
+  if (!note || note.submittedIn) return;
+  const nextAttachments = actions.upsertAttachment(
+    origin.popover.draft.attachments,
+    attachment,
+    origin.replaceAttachmentId,
+  );
+  const nextText = origin.popover.draft.text.trim() || note.text;
+  ctx.sync.optimistic.patchNote(note.id, {
+    text: nextText,
+    attachments: nextAttachments,
+    draft: note.draft,
+  });
+  void ctx.env.transport
+    .send({
+      type: "update_note",
+      noteId: note.id,
+      text: nextText,
+      draft: note.draft,
+      attachments: nextAttachments,
+    })
+    .then(() => {
+      ctx.sync.optimistic.patchNote(note.id, null, {
+        ...note,
+        text: nextText,
+        attachments: nextAttachments,
+      });
+    })
+    .catch(() => {
+      ctx.sync.optimistic.patchNote(note.id, null);
+      ctx.onError("Could not save. Check connection and try again.");
+    });
 }
 
 function findEditableDraftNote(
@@ -326,8 +388,12 @@ export function handleEscapeAction(
     return true;
   }
   if (esc.kind === "attach_stage") {
+    const exportScene =
+      esc.stage.mode === "region"
+        ? actions.cropRegionSceneForExport(esc.stage.scene)
+        : esc.stage.scene;
     runStageOps(sync.reportError, (ops) => {
-      ops.attachStageAndUpload(esc.stage, esc.stage.scene, env);
+      ops.attachStageAndUpload(esc.stage, exportScene, env);
     });
   } else if (esc.kind === "close_popover") {
     closePopoverDraft(esc.popover, env, sync);
@@ -498,6 +564,276 @@ function handleModeStatusAction(
   if (isOriginRelativeHref(action.href)) {
     window.location.assign(action.href);
   }
+}
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "range",
+  "color",
+]);
+
+const HOST_POPUP_SELECTOR = [
+  '[role="listbox"]',
+  '[role="option"]',
+  '[role="menu"]',
+  '[role="menuitem"]',
+  '[role="combobox"]',
+  '[role="tree"]',
+  "[data-radix-popper-content-wrapper]",
+].join(", ");
+
+function isEditableNode(el: unknown): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUT_TYPES.has(el.type);
+  }
+  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  return (
+    el.closest('[contenteditable]:not([contenteditable="false"])') !== null
+  );
+}
+
+export function isEditableKeyboardContext(
+  event: KeyboardEvent,
+  hostElement: HTMLElement,
+): boolean {
+  if (isEditableNode(event.composedPath()[0])) return true;
+  if (isEditableNode(document.activeElement)) return true;
+  return isEditableNode(hostElement.shadowRoot?.activeElement);
+}
+
+function isVisibleHostPopup(popup: Element, hostElement: HTMLElement): boolean {
+  if (popup === hostElement || hostElement.contains(popup)) return false;
+  if (
+    popup.hasAttribute("hidden") ||
+    popup.getAttribute("data-state") === "closed"
+  ) {
+    return false;
+  }
+  const rect = popup.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function isHostPopupOpen(
+  event: KeyboardEvent,
+  hostElement: HTMLElement,
+): boolean {
+  const first = event.composedPath()[0];
+  if (first instanceof Element && first.closest(HOST_POPUP_SELECTOR) !== null) {
+    return true;
+  }
+  if (
+    document.activeElement?.closest(HOST_POPUP_SELECTOR) !== null &&
+    document.activeElement !== null
+  ) {
+    return true;
+  }
+  const popups = document.querySelectorAll('[role="listbox"], [role="menu"]');
+  return Array.from(popups).some((popup) =>
+    isVisibleHostPopup(popup, hostElement),
+  );
+}
+
+function isCycleAllowedSurface(surface: OverlaySurface): boolean {
+  return surface.kind === "idle" || surface.kind === "popover";
+}
+
+function isIdleOrMinimizedSurface(surface: OverlaySurface): boolean {
+  return (
+    surface.kind === "idle" || (surface.kind === "popover" && surface.minimized)
+  );
+}
+
+function handleSearchModifierKey(
+  event: KeyboardEvent,
+  opts: {
+    surface: OverlaySurface;
+    hostElement: HTMLElement;
+    onToggleSheet: () => void;
+  },
+): boolean {
+  if (event.altKey || event.key.toLowerCase() !== "k") return false;
+  if (!event.metaKey && !event.ctrlKey) return false;
+  if (event.ctrlKey && !event.metaKey) {
+    if (opts.surface.kind === "sheet") return false;
+    if (isEditableKeyboardContext(event, opts.hostElement)) return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  opts.onToggleSheet();
+  return true;
+}
+
+function handleCycleShortcut(
+  event: KeyboardEvent,
+  opts: {
+    surface: OverlaySurface;
+    onCycleThread: (delta: 1 | -1) => void;
+    onCycleUnread: (delta: 1 | -1) => void;
+  },
+): boolean {
+  const lower = event.key.toLowerCase();
+  if (
+    (lower !== "n" && lower !== "u") ||
+    !isCycleAllowedSurface(opts.surface)
+  ) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const delta: 1 | -1 = event.shiftKey ? -1 : 1;
+  if (lower === "u") opts.onCycleUnread(delta);
+  else opts.onCycleThread(delta);
+  return true;
+}
+
+function handleIdleSingleKeyShortcut(
+  event: KeyboardEvent,
+  opts: {
+    surface: OverlaySurface;
+    onToggleSheet: () => void;
+    onToggleFolded: () => void;
+  },
+): void {
+  if (!isIdleOrMinimizedSurface(opts.surface)) return;
+  const lower = event.key.toLowerCase();
+  if (lower === "h" && event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    opts.onToggleFolded();
+  } else if (event.key === "/" && !event.shiftKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    opts.onToggleSheet();
+  }
+}
+
+export function handleOverlayShortcutKey(
+  event: KeyboardEvent,
+  opts: {
+    surface: OverlaySurface;
+    hostElement: HTMLElement;
+    onToggleSheet: () => void;
+    onToggleFolded: () => void;
+    onCycleThread: (delta: 1 | -1) => void;
+    onCycleUnread: (delta: 1 | -1) => void;
+  },
+): void {
+  if (event.isComposing || handleSearchModifierKey(event, opts)) return;
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (
+    isEditableKeyboardContext(event, opts.hostElement) ||
+    isHostPopupOpen(event, opts.hostElement)
+  ) {
+    return;
+  }
+  if (handleCycleShortcut(event, opts)) return;
+  handleIdleSingleKeyShortcut(event, opts);
+}
+
+function notificationTargetExistsOnRoute(
+  item: NotificationItem,
+  opts: {
+    artifactId: string;
+    currentRoute: string;
+    notes: readonly Note[];
+    threads: readonly Thread[];
+  },
+): boolean {
+  const target = parseOverlayHashTarget(item.href);
+  if (!target || target.kind === "element") return true;
+  if (target.kind === "thread") {
+    const thread = opts.threads.find((t) => t.id === target.id);
+    return (
+      thread !== undefined &&
+      anchorMatchesRoute(thread.anchor, opts.currentRoute, opts.artifactId)
+    );
+  }
+  const note = opts.notes.find((n) => n.id === target.id);
+  return (
+    note !== undefined &&
+    anchorMatchesRoute(note.anchor, opts.currentRoute, opts.artifactId)
+  );
+}
+
+export function filterCurrentPageNotifications(
+  notifications: readonly NotificationItem[],
+  opts: {
+    artifactId: string;
+    currentRoute: string;
+    notes: readonly Note[];
+    threads: readonly Thread[];
+  },
+): NotificationItem[] {
+  const curPath = normalizeRoutePath(opts.currentRoute, opts.artifactId);
+  return notifications.filter((item) => {
+    if (item.targetId !== opts.artifactId) return false;
+    const itemPath = item.href.split(/[?#]/, 1)[0] ?? "";
+    if (itemPath && normalizeRoutePath(itemPath, opts.artifactId) !== curPath) {
+      return false;
+    }
+    return notificationTargetExistsOnRoute(item, opts);
+  });
+}
+
+export function useStagePersistDispatch(opts: {
+  config: OverlayConfig;
+  transport: OverlayTransport;
+  dispatch: Dispatch<SurfaceAction>;
+  sync: OverlaySyncState;
+  readOnlyNotes: boolean;
+  onError: (msg: string) => void;
+}): Dispatch<SurfaceAction> {
+  const ref = useRef(opts);
+  useEffect(() => {
+    ref.current = opts;
+  });
+  return useCallback((action: SurfaceAction): void => {
+    const cur = ref.current;
+    cur.dispatch(action);
+    if (action.type !== "stage_attached") return;
+    persistNoteAttachmentOnAttach(action.origin, action.attachment, {
+      env: {
+        artifactId: cur.config.artifactId,
+        apiBase: cur.config.apiBase,
+        theme: cur.sync.theme,
+        feedback: cur.sync.feedback,
+        transport: cur.transport,
+        dispatch: cur.dispatch,
+        readOnlyNotes: cur.readOnlyNotes,
+      },
+      sync: cur.sync,
+      onError: cur.onError,
+    });
+  }, []);
+}
+
+export function useOverlayShortcuts(opts: {
+  surface: OverlaySurface;
+  hostElement: HTMLElement;
+  onToggleSheet: () => void;
+  onToggleFolded: () => void;
+  onCycleThread: (delta: 1 | -1) => void;
+  onCycleUnread: (delta: 1 | -1) => void;
+}): void {
+  const ref = useRef(opts);
+  useEffect(() => {
+    ref.current = opts;
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      handleOverlayShortcutKey(event, ref.current);
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return (): void => {
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [ref]);
 }
 
 export function handleStatusPillAction(

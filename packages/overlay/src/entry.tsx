@@ -25,6 +25,18 @@ import {
   parseSettingsSections,
 } from "./dockActions.ts";
 import { ensureHighlightStyles } from "./highlights.ts";
+import {
+  applyOverlayThemeToDom,
+  formatShadowOverlayThemeCss,
+  installShadowThemeSync,
+  isHostOptedIntoPairTheme,
+  OVERLAY_THEME_CHANGED_EVENT,
+  parseThemeConfigResponse,
+  readInitialOverlayTheme,
+  SHADOW_THEME_STYLE_ID,
+  writeStoredOverlayTheme,
+} from "./overlayPresentation.ts";
+import { resolveHubBase } from "./state/notifications.ts";
 import dockCss from "./styles/dock.css";
 import inboxCss from "./styles/inbox.css";
 import outlineCss from "./styles/outline.css";
@@ -280,10 +292,6 @@ const ISOLATED_SHADOW_EVENTS = [
   "mousedown",
   "pointerdown",
   "click",
-  "touchstart",
-  "touchend",
-  "touchmove",
-  "wheel",
   "focusin",
 ] as const;
 
@@ -518,6 +526,61 @@ function installProxyLinkInterceptor(
   });
 }
 
+function syncExternalPageThemeFromServer(
+  config: OverlayConfig,
+  host: HTMLElement,
+): void {
+  const hubBase = resolveHubBase(config);
+  let userChanged = false;
+  const markChanged = (): void => {
+    userChanged = true;
+  };
+  window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, markChanged, {
+    once: true,
+  });
+  void fetch(`${hubBase}/api/config`, {
+    headers: { Accept: "application/json" },
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((raw: unknown) => {
+      window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, markChanged);
+      if (userChanged) return;
+      const parsed = parseThemeConfigResponse(raw);
+      if (parsed) applyOverlayThemeToDom(parsed, host);
+    })
+    .catch(() => {
+      window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, markChanged);
+    });
+}
+
+function bootstrapOverlayTheme(
+  config: OverlayConfig,
+  host: HTMLElement,
+  shadow: ShadowRoot,
+): HTMLStyleElement {
+  const hostThemed = isHostOptedIntoPairTheme(config);
+  host.dataset.pairHostThemed = hostThemed ? "true" : "false";
+  const initial = readInitialOverlayTheme(host);
+  if (hostThemed) writeStoredOverlayTheme(initial);
+
+  host.setAttribute("data-theme-preset", initial.preset);
+  host.setAttribute("data-theme-mode", initial.mode);
+  if (initial.mode === "light" || initial.mode === "dark") {
+    host.setAttribute("data-theme", initial.mode);
+  }
+
+  const themeStyle = document.createElement("style");
+  themeStyle.id = SHADOW_THEME_STYLE_ID;
+  themeStyle.textContent =
+    config.themeCss || formatShadowOverlayThemeCss(initial.preset);
+
+  if (!hostThemed) {
+    installShadowThemeSync(host, shadow);
+    syncExternalPageThemeFromServer(config, host);
+  }
+  return themeStyle;
+}
+
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
   const el = document.getElementById("__pair_config__");
@@ -559,9 +622,7 @@ function mountOverlay(): void {
     stageCss,
   ];
   style.textContent = cssBlocks.join("\n");
-  const themeStyle = document.createElement("style");
-  themeStyle.id = "__pair_shadow_theme__";
-  if (config.themeCss) themeStyle.textContent = config.themeCss;
+  const themeStyle = bootstrapOverlayTheme(config, host, shadow);
   const container = document.createElement("div");
   shadow.append(style, themeStyle, container);
 

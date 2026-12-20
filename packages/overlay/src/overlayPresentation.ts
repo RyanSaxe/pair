@@ -1,7 +1,15 @@
+import {
+  resolveThemePalettes,
+  THEME_PRESET_IDS,
+  THEME_TOKEN_KEYS,
+  type ThemeMode,
+  type ThemePresetId,
+} from "@ryansaxe/pair-protocol";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
 import type {
   OverlaySurface,
@@ -113,10 +121,6 @@ function buildPastRevisionStatusPill(
   };
 }
 
-function isPassiveOfflinePill(pill: OverlaySyncState["statusPill"]): boolean {
-  return Boolean(pill?.dismissKey?.startsWith("state:offline:"));
-}
-
 function resolveDockStatusPill(input: {
   pill: OverlaySyncState["statusPill"];
   pickMode: boolean;
@@ -126,9 +130,7 @@ function resolveDockStatusPill(input: {
   if (input.captureMode) return CAPTURE_STATUS_PILL;
   if (input.pickMode) return PICK_STATUS_PILL;
   const pastPill = buildPastRevisionStatusPill(input.outline);
-  if (pastPill && (!input.pill || isPassiveOfflinePill(input.pill))) {
-    return pastPill;
-  }
+  if (pastPill) return pastPill;
   return input.pill;
 }
 
@@ -185,5 +187,245 @@ export function deriveOverlayPresentation(input: {
     ),
     chunkErrMsg:
       surface.kind === "lightbox" ? LIGHTBOX_LOAD_ERROR : STAGE_LOAD_ERROR,
+  };
+}
+
+export const OVERLAY_THEME_STORAGE_KEY = "pair-overlay:theme";
+export const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
+export const SHADOW_THEME_STYLE_ID = "__pair_shadow_theme__";
+export const OVERLAY_THEME_CHANGED_EVENT = "pair-overlay:theme-changed";
+
+export interface OverlayThemeSelection {
+  readonly preset: ThemePresetId;
+  readonly mode: ThemeMode;
+}
+
+export interface OverlayThemePayload extends OverlayThemeSelection {
+  readonly themeCss?: string;
+  readonly overlayThemeCss?: string;
+}
+
+export function isThemePresetId(raw: unknown): raw is ThemePresetId {
+  return (
+    typeof raw === "string" && THEME_PRESET_IDS.some((preset) => preset === raw)
+  );
+}
+
+export function isThemeMode(raw: unknown): raw is ThemeMode {
+  return raw === "system" || raw === "light" || raw === "dark";
+}
+
+export function isHostOptedIntoPairTheme(config?: {
+  readonly proxyOrigin?: string;
+}): boolean {
+  if (config?.proxyOrigin) return false;
+  if (typeof document === "undefined") return false;
+  const root = document.documentElement;
+  return (
+    root.hasAttribute("data-theme-preset") ||
+    root.hasAttribute("data-theme-mode")
+  );
+}
+
+export function isHostThemedElement(hostElement?: HTMLElement | null): boolean {
+  if (hostElement?.dataset.pairHostThemed === "true") return true;
+  if (hostElement?.dataset.pairHostThemed === "false") return false;
+  return isHostOptedIntoPairTheme();
+}
+
+export function readStoredOverlayTheme(): OverlayThemeSelection | null {
+  try {
+    const raw = window.localStorage.getItem(OVERLAY_THEME_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const rawPreset: unknown = Reflect.get(parsed, "preset");
+    const rawMode: unknown = Reflect.get(parsed, "mode");
+    if (!isThemePresetId(rawPreset) && !isThemeMode(rawMode)) return null;
+    return {
+      preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
+      mode: isThemeMode(rawMode) ? rawMode : "system",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredOverlayTheme(theme: OverlayThemeSelection): void {
+  try {
+    window.localStorage.setItem(
+      OVERLAY_THEME_STORAGE_KEY,
+      JSON.stringify({ preset: theme.preset, mode: theme.mode }),
+    );
+  } catch {
+    // Ignore restricted storage frames
+  }
+}
+
+function readThemeFromElement(
+  el: Element | null | undefined,
+  fallback: OverlayThemeSelection,
+): OverlayThemeSelection {
+  const rawPreset = el?.getAttribute("data-theme-preset");
+  const rawMode = el?.getAttribute("data-theme-mode");
+  return {
+    preset: isThemePresetId(rawPreset) ? rawPreset : fallback.preset,
+    mode: isThemeMode(rawMode) ? rawMode : fallback.mode,
+  };
+}
+
+export function readInitialOverlayTheme(
+  hostElement?: HTMLElement | null,
+): OverlayThemeSelection {
+  const fallback = readStoredOverlayTheme() ?? {
+    preset: "catppuccin",
+    mode: "system",
+  };
+  const sourceEl =
+    isHostThemedElement(hostElement) && typeof document !== "undefined"
+      ? document.documentElement
+      : hostElement;
+  return readThemeFromElement(sourceEl, fallback);
+}
+
+export function formatShadowOverlayThemeCss(preset: ThemePresetId): string {
+  const palettes = resolveThemePalettes({ preset });
+  const buildBlock = (
+    selector: string,
+    tokens: (typeof palettes)["light"],
+    scheme: "light" | "dark",
+  ): string => {
+    const decls = [
+      ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${tokens[key]};`),
+      `  --blue: ${tokens.accent};`,
+      `  color-scheme: ${scheme};`,
+    ].join("\n");
+    return `${selector} {\n${decls}\n}`;
+  };
+  return [
+    buildBlock('.ov-root[data-theme="light"]', palettes.light, "light"),
+    buildBlock('.ov-root[data-theme="dark"]', palettes.dark, "dark"),
+  ].join("\n");
+}
+
+function asThemeRecord(raw: unknown): object | null {
+  return typeof raw === "object" && raw !== null ? raw : null;
+}
+
+export function parseThemeConfigResponse(
+  raw: unknown,
+): OverlayThemePayload | null {
+  const root = asThemeRecord(raw);
+  const config = root ? asThemeRecord(Reflect.get(root, "config")) : null;
+  const theme = config ? asThemeRecord(Reflect.get(config, "theme")) : null;
+  if (!root || !theme) return null;
+  const rawPreset: unknown = Reflect.get(theme, "preset");
+  const rawMode: unknown = Reflect.get(theme, "mode");
+  const themeCss: unknown = Reflect.get(root, "themeCss");
+  const overlayThemeCss: unknown = Reflect.get(root, "overlayThemeCss");
+  return {
+    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
+    mode: isThemeMode(rawMode) ? rawMode : "system",
+    themeCss: typeof themeCss === "string" ? themeCss : undefined,
+    overlayThemeCss:
+      typeof overlayThemeCss === "string" ? overlayThemeCss : undefined,
+  };
+}
+
+function upsertShadowThemeStyle(shadow: ShadowRoot, css: string): void {
+  let shadowStyle = shadow.getElementById(SHADOW_THEME_STYLE_ID);
+  if (!shadowStyle) {
+    shadowStyle = document.createElement("style");
+    shadowStyle.id = SHADOW_THEME_STYLE_ID;
+    shadow.append(shadowStyle);
+  }
+  shadowStyle.textContent = css;
+}
+
+function upsertHostPageThemeStyle(css: string): void {
+  let liveStyle = document.getElementById(LIVE_THEME_STYLE_ID);
+  if (!liveStyle) {
+    liveStyle = document.createElement("style");
+    liveStyle.id = LIVE_THEME_STYLE_ID;
+    (document.head ?? document.documentElement).append(liveStyle);
+  }
+  liveStyle.textContent = css;
+}
+
+export function syncShadowRootThemeAttr(
+  hostElement: HTMLElement,
+  shadow: ShadowRoot,
+): void {
+  if (isHostThemedElement(hostElement)) return;
+  const ovRoot = shadow.querySelector(".ov-root");
+  if (!(ovRoot instanceof HTMLElement)) return;
+  const mode = hostElement.getAttribute("data-theme-mode");
+  const target =
+    mode === "light" || mode === "dark" ? mode : detectDocumentTheme();
+  if (ovRoot.getAttribute("data-theme") !== target) {
+    ovRoot.setAttribute("data-theme", target);
+  }
+}
+
+export function applyOverlayThemeToDom(
+  payload: OverlayThemePayload,
+  hostElement: HTMLElement,
+): void {
+  writeStoredOverlayTheme({ preset: payload.preset, mode: payload.mode });
+  hostElement.setAttribute("data-theme-preset", payload.preset);
+  hostElement.setAttribute("data-theme-mode", payload.mode);
+  if (payload.mode === "light" || payload.mode === "dark") {
+    hostElement.setAttribute("data-theme", payload.mode);
+  } else {
+    hostElement.removeAttribute("data-theme");
+  }
+
+  const shadow = hostElement.shadowRoot;
+  if (shadow) {
+    const css =
+      payload.overlayThemeCss || formatShadowOverlayThemeCss(payload.preset);
+    upsertShadowThemeStyle(shadow, css);
+  }
+
+  if (isHostThemedElement(hostElement)) {
+    const root = document.documentElement;
+    root.setAttribute("data-theme-preset", payload.preset);
+    root.setAttribute("data-theme-mode", payload.mode);
+    if (payload.mode === "light" || payload.mode === "dark") {
+      root.setAttribute("data-theme", payload.mode);
+    } else {
+      root.removeAttribute("data-theme");
+    }
+    if (payload.themeCss) upsertHostPageThemeStyle(payload.themeCss);
+  } else if (shadow) {
+    syncShadowRootThemeAttr(hostElement, shadow);
+  }
+
+  window.dispatchEvent(
+    new CustomEvent(OVERLAY_THEME_CHANGED_EVENT, {
+      detail: { preset: payload.preset, mode: payload.mode },
+    }),
+  );
+}
+
+export function installShadowThemeSync(
+  hostElement: HTMLElement,
+  shadow: ShadowRoot,
+): () => void {
+  const sync = (): void => {
+    syncShadowRootThemeAttr(hostElement, shadow);
+  };
+  const observer = new MutationObserver(sync);
+  observer.observe(shadow, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, sync);
+  sync();
+  return (): void => {
+    observer.disconnect();
+    window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, sync);
   };
 }

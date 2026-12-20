@@ -103,6 +103,10 @@ export function Decision(props: DecisionProps): ReactElement {
                 value={opt.value}
                 checked={isSelected}
                 disabled={readOnly}
+                onClick={() => {
+                  if (readOnly || !isSelected) return;
+                  setSelected("");
+                }}
                 onChange={() => {
                   if (readOnly) return;
                   setSelected(opt.value);

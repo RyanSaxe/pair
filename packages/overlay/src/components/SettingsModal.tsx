@@ -11,6 +11,8 @@ import {
   Monitor,
   Moon,
   Palette,
+  RectangleHorizontal,
+  RectangleVertical,
   SlidersHorizontal,
   Sun,
   X,
@@ -27,12 +29,23 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
+  readDockOrientation,
+  setDockOrientation,
+  subscribeDockOrientation,
+  type DockOrientation,
+} from "../hooks/useDockPosition.ts";
+import {
   composeSurfaceTranslate,
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
+import {
+  applyOverlayThemeToDom,
+  parseThemeConfigResponse,
+  readInitialOverlayTheme,
+} from "../overlayPresentation.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import {
   getDesktopNotifPermission,
@@ -46,8 +59,6 @@ import {
 import { ResizeHandles } from "./ResizeHandles.tsx";
 
 const SCRIM_DISMISS_GUARD_MS = 250;
-const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
-const SHADOW_THEME_STYLE_ID = "__pair_shadow_theme__";
 
 const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   catppuccin: "Catppuccin",
@@ -56,13 +67,6 @@ const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   "tokyo-night": "Tokyo Night",
   "rose-pine": "Rosé Pine",
 };
-
-interface ConfigThemePayload {
-  preset: ThemePresetId;
-  mode: ThemeMode;
-  themeCss?: string;
-  overlayThemeCss?: string;
-}
 
 export interface SettingsModalProps {
   hubBase: string;
@@ -77,96 +81,16 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
-function isThemePresetId(raw: unknown): raw is ThemePresetId {
-  return (
-    typeof raw === "string" && THEME_PRESET_IDS.some((preset) => preset === raw)
-  );
-}
-
-function isThemeMode(raw: unknown): raw is ThemeMode {
-  return raw === "system" || raw === "light" || raw === "dark";
-}
-
-function readInitialThemeState(): { preset: ThemePresetId; mode: ThemeMode } {
-  const root =
-    typeof document === "undefined" ? null : document.documentElement;
-  const rawPreset = root?.getAttribute("data-theme-preset");
-  const rawMode = root?.getAttribute("data-theme-mode");
-  return {
-    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
-    mode: isThemeMode(rawMode) ? rawMode : "system",
-  };
-}
-
-function asObject(raw: unknown): object | null {
-  return typeof raw === "object" && raw !== null ? raw : null;
-}
-
-function parseConfigResponse(raw: unknown): ConfigThemePayload | null {
-  const root = asObject(raw);
-  const config = root ? asObject(Reflect.get(root, "config")) : null;
-  const theme = config ? asObject(Reflect.get(config, "theme")) : null;
-  if (!root || !theme) return null;
-  const rawPreset: unknown = Reflect.get(theme, "preset");
-  const rawMode: unknown = Reflect.get(theme, "mode");
-  const themeCss: unknown = Reflect.get(root, "themeCss");
-  const overlayThemeCss: unknown = Reflect.get(root, "overlayThemeCss");
-  return {
-    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
-    mode: isThemeMode(rawMode) ? rawMode : "system",
-    themeCss: typeof themeCss === "string" ? themeCss : undefined,
-    overlayThemeCss:
-      typeof overlayThemeCss === "string" ? overlayThemeCss : undefined,
-  };
-}
-
-function applyLiveThemeToDom(
-  payload: ConfigThemePayload,
-  hostElement: HTMLElement,
-): void {
-  const root = document.documentElement;
-  root.setAttribute("data-theme-preset", payload.preset);
-  root.setAttribute("data-theme-mode", payload.mode);
-  if (payload.mode === "light" || payload.mode === "dark") {
-    root.setAttribute("data-theme", payload.mode);
-  } else {
-    root.removeAttribute("data-theme");
-  }
-  if (payload.themeCss) {
-    let liveStyle = document.getElementById(LIVE_THEME_STYLE_ID);
-    if (!liveStyle) {
-      liveStyle = document.createElement("style");
-      liveStyle.id = LIVE_THEME_STYLE_ID;
-      (document.head ?? root).append(liveStyle);
-    }
-    liveStyle.textContent = payload.themeCss;
-  }
-  if (payload.overlayThemeCss && hostElement.shadowRoot) {
-    let shadowStyle = hostElement.shadowRoot.getElementById(
-      SHADOW_THEME_STYLE_ID,
-    );
-    if (!shadowStyle) {
-      shadowStyle = document.createElement("style");
-      shadowStyle.id = SHADOW_THEME_STYLE_ID;
-      hostElement.shadowRoot.append(shadowStyle);
-    }
-    shadowStyle.textContent = payload.overlayThemeCss;
-  }
-  window.dispatchEvent(
-    new CustomEvent("pair-overlay:theme-changed", {
-      detail: { preset: payload.preset, mode: payload.mode },
-    }),
-  );
-}
-
 function AppearanceTab(props: {
   preset: ThemePresetId;
   mode: ThemeMode;
+  dockOrientation: DockOrientation;
   resolvedTheme: PageTheme;
   saving: boolean;
   error: string | null;
   onSelectMode: (mode: ThemeMode) => void;
   onSelectPreset: (preset: ThemePresetId) => void;
+  onSelectDockOrientation: (orientation: DockOrientation) => void;
 }): ReactElement {
   const modeOptions: ReadonlyArray<{
     id: ThemeMode;
@@ -177,6 +101,22 @@ function AppearanceTab(props: {
     { id: "light", label: "Light", icon: <Sun size={14} /> },
     { id: "dark", label: "Dark", icon: <Moon size={14} /> },
   ];
+  const dockOptions: ReadonlyArray<{
+    id: DockOrientation;
+    label: string;
+    icon: ReactElement;
+  }> = [
+    {
+      id: "vertical",
+      label: "Vertical",
+      icon: <RectangleVertical size={14} />,
+    },
+    {
+      id: "horizontal",
+      label: "Horizontal",
+      icon: <RectangleHorizontal size={14} />,
+    },
+  ];
   const previewPaletteKey: "light" | "dark" =
     props.mode === "system" ? props.resolvedTheme : props.mode;
 
@@ -185,8 +125,8 @@ function AppearanceTab(props: {
       <div className="settings-pane-hd">
         <div className="settings-pane-title">Appearance</div>
         <div className="settings-pane-desc">
-          Color mode and theme palette apply immediately across pages and the
-          overlay.
+          Color mode, theme palette, and dock layout apply immediately across
+          the overlay.
         </div>
       </div>
 
@@ -253,6 +193,28 @@ function AppearanceTab(props: {
               </button>
             );
           })}
+        </fieldset>
+      </div>
+
+      <div className="settings-group">
+        <span className="settings-group-label">Dock layout</span>
+        <fieldset
+          className="settings-seg settings-seg-2"
+          aria-label="Dock layout"
+        >
+          {dockOptions.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="settings-seg-btn"
+              data-dock-orientation={opt.id}
+              aria-pressed={props.dockOrientation === opt.id}
+              onClick={() => props.onSelectDockOrientation(opt.id)}
+            >
+              {opt.icon}
+              <span>{opt.label}</span>
+            </button>
+          ))}
         </fieldset>
       </div>
     </>
@@ -375,7 +337,7 @@ function NotificationsTab(): ReactElement {
 function actionButtonClass(tone?: "neutral" | "accent" | "danger"): string {
   if (tone === "accent") return "btn primary";
   if (tone === "danger") return "btn settings-btn-danger";
-  return "btn";
+  return "btn settings-btn";
 }
 
 function ExtensionFieldControl(props: {
@@ -473,7 +435,9 @@ function useThemeConfigSync(options: {
   patchTheme: (patch: { preset?: ThemePresetId; mode?: ThemeMode }) => void;
 } {
   const { hubBase, hostElement } = options;
-  const [themeState, setThemeState] = useState(readInitialThemeState);
+  const [themeState, setThemeState] = useState(() =>
+    readInitialOverlayTheme(hostElement),
+  );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
@@ -486,18 +450,19 @@ function useThemeConfigSync(options: {
       .then((res) => (res.ok ? res.json() : null))
       .then((raw: unknown) => {
         if (!active || reqSeqRef.current > 0) return;
-        const parsed = parseConfigResponse(raw);
+        const parsed = parseThemeConfigResponse(raw);
         if (parsed) {
           const next = { preset: parsed.preset, mode: parsed.mode };
           lastConfirmedRef.current = next;
           setThemeState(next);
+          applyOverlayThemeToDom(parsed, hostElement);
         }
       })
       .catch(() => undefined);
     return (): void => {
       active = false;
     };
-  }, [configUrl]);
+  }, [configUrl, hostElement]);
 
   const patchTheme = (patch: {
     preset?: ThemePresetId;
@@ -519,12 +484,12 @@ function useThemeConfigSync(options: {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const raw: unknown = await res.json();
         if (seq !== reqSeqRef.current) return;
-        const parsed = parseConfigResponse(raw);
+        const parsed = parseThemeConfigResponse(raw);
         if (parsed) {
           const confirmed = { preset: parsed.preset, mode: parsed.mode };
           lastConfirmedRef.current = confirmed;
           setThemeState(confirmed);
-          applyLiveThemeToDom(parsed, hostElement);
+          applyOverlayThemeToDom(parsed, hostElement);
         }
       })
       .catch(() => {
@@ -549,10 +514,13 @@ function useThemeConfigSync(options: {
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [activeTab, setActiveTab] = useState<string>("appearance");
+  const [dockOrientation, setDockOrientationState] =
+    useState<DockOrientation>(readDockOrientation);
   const resize = useResizableSurface("settings");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
     clampKey: surfaceSizeKey(resize.size),
+    pauseClamp: resize.resizing,
   });
   const openedAtRef = useModalFocus(dialogRef, {
     autoFocus: !isCoarsePointer(),
@@ -563,6 +531,13 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     hubBase: props.hubBase,
     hostElement: props.hostElement,
   });
+
+  useEffect(() => subscribeDockOrientation(setDockOrientationState), []);
+
+  const handleSelectDockOrientation = (next: DockOrientation): void => {
+    setDockOrientationState(next);
+    setDockOrientation(next);
+  };
 
   const activeExtension = props.sections.find((s) => s.id === activeTab);
   const currentTabId =
@@ -587,6 +562,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
         ref={dialogRef}
         open
         className="settings-modal"
+        data-resizing={resize.resizing ? "true" : undefined}
         data-dragging={drag.draggingAttr}
         aria-label="Settings"
         tabIndex={-1}
@@ -662,11 +638,13 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               <AppearanceTab
                 preset={themeSync.preset}
                 mode={themeSync.mode}
+                dockOrientation={dockOrientation}
                 resolvedTheme={props.theme}
                 saving={themeSync.saving}
                 error={themeSync.error}
                 onSelectMode={(mode) => themeSync.patchTheme({ mode })}
                 onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
+                onSelectDockOrientation={handleSelectDockOrientation}
               />
             )}
             {currentTabId === "notifications" && <NotificationsTab />}

@@ -14,6 +14,7 @@ import type {
   NamespaceCompletionState,
   ParsedWorkbenchQuery,
 } from "../state/workbenchQuery.ts";
+import { isCoarsePointer } from "../viewport.ts";
 import { isEnterPaneKey, listMoveDeltaForKey } from "./commandSheetHelpers.ts";
 
 export interface WorkbenchSearchBarProps {
@@ -38,6 +39,10 @@ export interface WorkbenchSearchBarProps {
   readonly dragHandleProps?: DragHandleProps;
 }
 
+function preventMouseFocusSteal(ev: { preventDefault: () => void }): void {
+  if (!isCoarsePointer()) ev.preventDefault();
+}
+
 export function WorkbenchScopeToggle(props: {
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
@@ -50,6 +55,7 @@ export function WorkbenchScopeToggle(props: {
         className="cw-seg-btn"
         aria-pressed={props.effectiveView === "inbox"}
         data-active={props.effectiveView === "inbox" ? "" : undefined}
+        onMouseDown={preventMouseFocusSteal}
         onClick={() => props.onChangeView("inbox")}
       >
         <span>Inbox</span>
@@ -60,6 +66,7 @@ export function WorkbenchScopeToggle(props: {
         className="cw-seg-btn"
         aria-pressed={props.effectiveView === "everything"}
         data-active={props.effectiveView === "everything" ? "" : undefined}
+        onMouseDown={preventMouseFocusSteal}
         onClick={() => props.onChangeView("everything")}
       >
         <span>All</span>
@@ -126,6 +133,26 @@ function isCaretAtInputEnd(input: HTMLInputElement): boolean {
   );
 }
 
+function isPlainShiftTab(event: KeyboardEvent<HTMLInputElement>): boolean {
+  return (
+    event.key === "Tab" &&
+    event.shiftKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey
+  );
+}
+
+function shouldEnterPaneFromInput(
+  event: KeyboardEvent<HTMLInputElement>,
+): boolean {
+  return (
+    isEnterPaneKey(event) ||
+    (event.key === "Tab" && !event.shiftKey) ||
+    (event.key === "ArrowRight" && isCaretAtInputEnd(event.currentTarget))
+  );
+}
+
 function handleNavigationKey(
   event: KeyboardEvent<HTMLInputElement>,
   props: WorkbenchSearchBarProps,
@@ -137,13 +164,16 @@ function handleNavigationKey(
     props.onMoveList(moveDelta);
     return;
   }
-  if (
-    isEnterPaneKey(event) ||
-    (event.key === "Tab" && !event.shiftKey) ||
-    (event.key === "ArrowRight" && isCaretAtInputEnd(event.currentTarget))
-  ) {
+  if (isPlainShiftTab(event)) {
     event.preventDefault();
     event.stopPropagation();
+    event.nativeEvent.stopImmediatePropagation();
+    return;
+  }
+  if (shouldEnterPaneFromInput(event)) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.nativeEvent.stopImmediatePropagation();
     props.onEnterPane();
     return;
   }
@@ -297,78 +327,83 @@ export function WorkbenchSearchBar(
     : undefined;
 
   return (
-    <header className="cw-hd" {...props.dragHandleProps}>
-      <button type="button" className="cw-back" onClick={props.onBack}>
-        <ChevronLeft size={16} aria-hidden="true" />
-        <span>{props.backLabel}</span>
-      </button>
-      <span className="ic cw-hd-ic" aria-hidden="true">
-        <Search size={15} />
-      </span>
-      <div ref={wrapRef} className="cw-q">
-        <QueryMirror
-          segments={props.parsed.segments}
-          scrollLeft={scrollLeft}
-          tokRef={tokRef}
-        />
-        <input
-          ref={props.inputRef}
-          type="text"
-          role="combobox"
-          aria-label="Search or filter by namespace"
-          aria-autocomplete="list"
-          aria-expanded={props.menuOpen}
-          aria-controls="cw-menu"
-          aria-activedescendant={
-            activeMatch ? `cw-opt-${activeMatch}` : undefined
-          }
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="Search or type in:"
-          value={props.query}
-          onChange={(ev) => {
-            const el = ev.currentTarget;
-            setScrollLeft(el.scrollLeft);
-            props.onQueryChange(el.value, el.selectionStart ?? el.value.length);
-          }}
-          onSelect={(ev) => {
-            const el = ev.currentTarget;
-            setScrollLeft(el.scrollLeft);
-            props.onCaretChange(el.selectionStart ?? el.value.length);
-          }}
-          onScroll={(ev) => setScrollLeft(ev.currentTarget.scrollLeft)}
-          onKeyDown={(ev) =>
-            dispatchSearchInputKey(ev, props, {
-              activeIdx: clampedIdx,
-              setActiveIdx,
-            })
-          }
-        />
-        {props.menuOpen && props.completion && (
-          <NamespaceMenu
-            completion={props.completion}
-            activeIdx={clampedIdx}
-            onHover={setActiveIdx}
-            onSelect={props.onCompleteNamespace}
+    <div className="cw-top">
+      <header className="cw-hd" {...props.dragHandleProps}>
+        <button type="button" className="cw-back" onClick={props.onBack}>
+          <ChevronLeft size={16} aria-hidden="true" />
+          <span>{props.backLabel}</span>
+        </button>
+        <span className="ic cw-hd-ic" aria-hidden="true">
+          <Search size={15} />
+        </span>
+        <div ref={wrapRef} className="cw-q">
+          <QueryMirror
+            segments={props.parsed.segments}
+            scrollLeft={scrollLeft}
+            tokRef={tokRef}
           />
-        )}
-      </div>
-      <div className="cw-hd-seg">
-        <WorkbenchScopeToggle
-          effectiveView={props.effectiveView}
-          inboxCount={props.inboxCount}
-          onChangeView={props.onChangeView}
-        />
-      </div>
-      <button
-        type="button"
-        className="icon-btn"
-        aria-label="Close"
-        data-tip="Close"
-        onClick={props.onClose}
-      >
-        <X size={15} />
-      </button>
-    </header>
+          <input
+            ref={props.inputRef}
+            type="text"
+            role="combobox"
+            aria-label="Search or filter by namespace"
+            aria-autocomplete="list"
+            aria-expanded={props.menuOpen}
+            aria-controls="cw-menu"
+            aria-activedescendant={
+              activeMatch ? `cw-opt-${activeMatch}` : undefined
+            }
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="Search or type in:"
+            value={props.query}
+            onChange={(ev) => {
+              const el = ev.currentTarget;
+              setScrollLeft(el.scrollLeft);
+              props.onQueryChange(
+                el.value,
+                el.selectionStart ?? el.value.length,
+              );
+            }}
+            onSelect={(ev) => {
+              const el = ev.currentTarget;
+              setScrollLeft(el.scrollLeft);
+              props.onCaretChange(el.selectionStart ?? el.value.length);
+            }}
+            onScroll={(ev) => setScrollLeft(ev.currentTarget.scrollLeft)}
+            onKeyDown={(ev) =>
+              dispatchSearchInputKey(ev, props, {
+                activeIdx: clampedIdx,
+                setActiveIdx,
+              })
+            }
+          />
+          {props.menuOpen && props.completion && (
+            <NamespaceMenu
+              completion={props.completion}
+              activeIdx={clampedIdx}
+              onHover={setActiveIdx}
+              onSelect={props.onCompleteNamespace}
+            />
+          )}
+        </div>
+        <div className="cw-hd-seg">
+          <WorkbenchScopeToggle
+            effectiveView={props.effectiveView}
+            inboxCount={props.inboxCount}
+            onChangeView={props.onChangeView}
+          />
+        </div>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Close"
+          data-tip="Close"
+          onClick={props.onClose}
+        >
+          <X size={15} />
+        </button>
+      </header>
+    </div>
   );
 }

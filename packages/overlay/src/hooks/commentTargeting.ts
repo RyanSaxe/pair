@@ -124,23 +124,43 @@ const PICK_MEDIA_SELECTOR = "canvas, img, video";
 const PICK_CELL_SELECTOR = "td, th";
 const PICK_BADGE_SELECTOR = ".pk-badge, [data-badge]";
 const SCROLLABLE_Y_VALUES = new Set(["auto", "scroll"]);
-const REACT_INTERACTIVE_PROPS = [
-  "onClick",
+const REACT_CLICK_PROP = "onClick";
+const REACT_POINTER_PROPS = [
   "onPointerDown",
   "onPointerUp",
   "onMouseDown",
 ] as const;
 
-function hasReactClickHandler(el: Element): boolean {
+function hasReactProp(el: Element, propNames: readonly string[]): boolean {
   for (const key of Object.keys(el)) {
     if (!key.startsWith("__reactProps$")) continue;
     const props: unknown = Reflect.get(el, key);
     if (typeof props !== "object" || props === null) continue;
-    for (const propName of REACT_INTERACTIVE_PROPS) {
+    for (const propName of propNames) {
       if (typeof Reflect.get(props, propName) === "function") return true;
     }
   }
   return false;
+}
+
+function hasReactClickHandler(el: Element): boolean {
+  return hasReactProp(el, [REACT_CLICK_PROP]);
+}
+
+function hasReactPointerHandler(el: Element): boolean {
+  return hasReactProp(el, REACT_POINTER_PROPS);
+}
+
+function isFocusableRegionContainer(el: Element): boolean {
+  if (el.matches(ARIA_WIDGET_ROLE_SELECTOR)) return false;
+  if (
+    el.querySelector(NATIVE_INTERACTIVE_SELECTOR) !== null ||
+    el.querySelector(ARIA_WIDGET_ROLE_SELECTOR) !== null
+  ) {
+    return true;
+  }
+  const rect = el.getBoundingClientRect();
+  return hasVisibleCardChrome(el) && rect.width >= 200 && rect.height >= 120;
 }
 
 function isPointerCursor(el: Element): boolean {
@@ -156,8 +176,10 @@ function isPointerCursor(el: Element): boolean {
 function isCustomInteractiveElement(el: Element): boolean {
   if (el.hasAttribute("onclick")) return true;
   if (el instanceof HTMLElement && el.onclick !== null) return true;
+  if (isPointerCursor(el) || hasReactClickHandler(el)) return true;
+  if (isFocusableRegionContainer(el)) return false;
   if (el.matches('[tabindex]:not([tabindex="-1"])')) return true;
-  return isPointerCursor(el) || hasReactClickHandler(el);
+  return hasReactPointerHandler(el);
 }
 
 export function isInteractiveCustomControl(
@@ -286,12 +308,15 @@ function isSelfContainedVisualBlock(
 ): boolean {
   const rect = el.getBoundingClientRect();
   if (rect.width < 32 || rect.height < 20) return false;
+  const hasChrome = hasVisibleCardChrome(el);
+  if (hasChrome && (!container || !hasVisibleCardChrome(container))) {
+    return true;
+  }
   if (container) {
     const cr = container.getBoundingClientRect();
     if (rect.width * rect.height >= cr.width * cr.height * 0.85) return false;
   }
-  if (el.querySelector(EMBEDDED_WIDGET_CHILD_SELECTOR) !== null) return true;
-  return hasVisibleCardChrome(el);
+  return hasChrome || el.querySelector(EMBEDDED_WIDGET_CHILD_SELECTOR) !== null;
 }
 
 function findVisualBlockBeforeContainer(
@@ -392,7 +417,10 @@ function ephemeralPopupLabel(el: Element): string | null {
 export function labelForElement(el: Element): string {
   const popup = ephemeralPopupLabel(el);
   if (popup) return truncateLabel(popup);
-  const custom = el.getAttribute("data-label") ?? el.getAttribute("aria-label");
+  const custom =
+    el.getAttribute("data-label") ??
+    el.getAttribute("aria-label") ??
+    el.getAttribute("data-code-file");
   if (custom) return truncateLabel(custom);
   const controlLabel = formControlLabel(el);
   if (controlLabel) return truncateLabel(controlLabel);

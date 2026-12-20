@@ -133,8 +133,14 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     const menuRect = menu.getBoundingClientRect();
     const menuHeight = menuRect.height || 168;
     const menuWidth = menuRect.width || 300;
+    const isCompactDock =
+      window.innerWidth <= 720 ||
+      window.innerHeight <= 500 ||
+      (typeof window.matchMedia === "function" &&
+        window.matchMedia("(pointer: coarse)").matches);
+    const bottomDockClear = isCompactDock ? 72 : 12;
     const spaceBelow = window.innerHeight - rect.bottom;
-    if (spaceBelow < menuHeight + 12) {
+    if (spaceBelow < menuHeight + bottomDockClear && rect.top >= menuHeight + 12) {
       menu.dataset.flip = "up";
     }
     const scroller = toggleBtn.closest(".pair-scroll");
@@ -382,6 +388,120 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     }
   }
 
+  function applyLiveRunToLoadingCard(card, run) {
+    if (!run || typeof run !== "object") return;
+    const steps = Array.isArray(run.steps) ? run.steps : [];
+    const lastStep = steps.length > 0 ? steps[steps.length - 1] : null;
+    const noteText =
+      lastStep && typeof lastStep.text === "string" ? lastStep.text.trim() : "";
+    if (run.state === "running") {
+      card.setAttribute("data-page-status", "started");
+      const head = card.querySelector(".pair-loading-head");
+      if (head) {
+        const clockIcon = head.querySelector(".pair-step-ic.clock");
+        if (clockIcon) {
+          const pulse = document.createElement("span");
+          pulse.className = "pk-pulse";
+          pulse.setAttribute("aria-hidden", "true");
+          clockIcon.replaceWith(pulse);
+        }
+        const queuedEl = head.querySelector(".pair-loading-state");
+        if (queuedEl && typeof run.startedAt === "string") {
+          const timeEl = document.createElement("time");
+          timeEl.className = "pair-loading-elapsed";
+          timeEl.setAttribute("data-started-at", run.startedAt);
+          queuedEl.replaceWith(timeEl);
+        }
+      }
+    }
+    if (noteText) {
+      const noteEl = card.querySelector(".pair-loading-note");
+      if (noteEl) noteEl.textContent = noteText;
+    }
+    if (steps.length > 0) {
+      let logEl = card.querySelector(".pair-loading-log");
+      if (!logEl) {
+        logEl = document.createElement("ul");
+        logEl.className = "pair-loading-log";
+        card.appendChild(logEl);
+      }
+      const recent = steps.slice(-8);
+      logEl.replaceChildren();
+      for (const step of recent) {
+        if (!step || typeof step.text !== "string") continue;
+        const li = document.createElement("li");
+        li.className = "pair-loading-log-row";
+        const timeEl = document.createElement("time");
+        timeEl.className = "pair-loading-log-time";
+        if (typeof step.at === "string") {
+          timeEl.setAttribute("data-rel-at", step.at);
+        }
+        const span = document.createElement("span");
+        span.className = "pair-loading-log-note";
+        span.textContent = step.text;
+        li.append(timeEl, span);
+        logEl.appendChild(li);
+      }
+    }
+  }
+
+  function applyLiveRunToWorkRow(row, run) {
+    if (!run || typeof run !== "object") return;
+    if (row.getAttribute("data-state") === "done") return;
+    const steps = Array.isArray(run.steps) ? run.steps : [];
+    const lastStep = steps.length > 0 ? steps[steps.length - 1] : null;
+    const noteText =
+      lastStep && typeof lastStep.text === "string" ? lastStep.text.trim() : "";
+    if (run.state === "running") {
+      row.setAttribute("data-state", "now");
+      const queuedIcon = row.querySelector(".pair-prog-ic.queued");
+      if (queuedIcon) {
+        const pulse = document.createElement("span");
+        pulse.className = "pk-pulse";
+        pulse.setAttribute("aria-hidden", "true");
+        queuedIcon.replaceWith(pulse);
+      }
+      const metaEl = row.querySelector(".pair-prog-meta");
+      if (metaEl && typeof run.startedAt === "string") {
+        const timeEl = document.createElement("time");
+        timeEl.className = "pair-prog-meta";
+        timeEl.setAttribute("data-started-at", run.startedAt);
+        metaEl.replaceWith(timeEl);
+      }
+    }
+    if (noteText) {
+      let noteEl = row.querySelector(".pair-prog-note");
+      if (!noteEl) {
+        noteEl = document.createElement("p");
+        noteEl.className = "pair-prog-note";
+        row.appendChild(noteEl);
+      }
+      noteEl.textContent = noteText;
+    }
+  }
+
+  function applyLiveRunsToDom(runs) {
+    if (!runs || typeof runs !== "object") return;
+    const loadingCard = document.querySelector(".pair-doc .pair-loading-card");
+    if (loadingCard instanceof Element) {
+      const pageId =
+        loadingCard.getAttribute("data-page-id") ||
+        document.querySelector(".pair-doc")?.getAttribute("data-pair-page-id");
+      if (pageId && runs[pageId]) {
+        applyLiveRunToLoadingCard(loadingCard, runs[pageId]);
+      }
+    }
+    for (const row of document.querySelectorAll(
+      ".pair-doc .pair-round-progress .pair-prog-row[data-page-id]",
+    )) {
+      const pageId = row.getAttribute("data-page-id");
+      if (pageId && runs[pageId]) {
+        applyLiveRunToWorkRow(row, runs[pageId]);
+      }
+    }
+    tickLiveTimes();
+  }
+
   /* Live SSE updates for rounds, Agreed, Work, and page mutations */
   function installLiveSessionEvents() {
     if (typeof EventSource !== "function") return;
@@ -564,6 +684,40 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
             scheduleRefresh();
           } catch {}
         });
+        nextSource.addEventListener("progress:updated", (evt) => {
+          if (nextSource !== source) return;
+          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
+            return;
+          }
+          try {
+            const payload = JSON.parse(evt.data);
+            if (!payload || typeof payload !== "object") return;
+            if (payload.targetId !== BOOT.sessionId) return;
+            applyLiveRunsToDom(payload.runs);
+            const route = parseSameSessionRoute(window.location.pathname);
+            if (
+              (route && route.view === "work") ||
+              document.querySelector(".pair-doc .pair-loading-card")
+            ) {
+              scheduleRefresh();
+            }
+          } catch {}
+        });
+        nextSource.addEventListener("feedback:created", (evt) => {
+          if (nextSource !== source) return;
+          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
+            return;
+          }
+          try {
+            const payload = JSON.parse(evt.data);
+            if (!payload || typeof payload !== "object") return;
+            if (payload.targetId !== BOOT.sessionId) return;
+            const route = parseSameSessionRoute(window.location.pathname);
+            if (route && route.view === "work") {
+              scheduleRefresh();
+            }
+          } catch {}
+        });
       } catch {}
     }
 
@@ -678,13 +832,35 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
     );
   }
 
+  function isInteractivePopupTarget(el) {
+    if (!(el instanceof Element)) return false;
+    return Boolean(
+      el.closest(
+        '[role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [role="combobox"][aria-expanded="true"], [data-radix-popper-content-wrapper]',
+      ),
+    );
+  }
+
+  function isVisibleLayerElement(el) {
+    if (!(el instanceof Element)) return false;
+    if (el.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (el.getAttribute("data-state") === "closed") return false;
+    return true;
+  }
+
   function hasOpenDialog() {
-    const selector =
+    const dialogSelector =
       'dialog[open], [role="dialog"]:not([hidden]), [aria-modal="true"]:not([hidden])';
-    if (document.querySelector(selector)) return true;
+    const popupSelector =
+      '[data-radix-popper-content-wrapper], [role="listbox"]:not([hidden]), [role="menu"]:not([hidden]), [role="combobox"][aria-expanded="true"]';
+    for (const el of document.querySelectorAll(
+      dialogSelector + ", " + popupSelector,
+    )) {
+      if (isVisibleLayerElement(el)) return true;
+    }
     const overlayHost = document.getElementById("__pair_overlay_host__");
     if (overlayHost && overlayHost.shadowRoot) {
-      if (overlayHost.shadowRoot.querySelector(selector)) return true;
+      if (overlayHost.shadowRoot.querySelector(dialogSelector)) return true;
     }
     return false;
   }
@@ -699,12 +875,14 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
         return true;
       }
       if (node instanceof Element && node.shadowRoot) return true;
-      if (isEditableElement(node)) return true;
+      if (isEditableElement(node) || isInteractivePopupTarget(node)) return true;
     }
     const active = document.activeElement;
     if (active instanceof Element) {
       if (active.shadowRoot) return true;
-      if (isEditableElement(active)) return true;
+      if (isEditableElement(active) || isInteractivePopupTarget(active)) {
+        return true;
+      }
     }
     return hasOpenDialog();
   }

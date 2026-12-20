@@ -207,7 +207,14 @@ function MessageDeliveryFooter(props: {
   );
 }
 
-function isWakeDeliveryFailed(msg: ThreadMessage | undefined): boolean {
+function isWakeDeliveryFailed(
+  msg:
+    | {
+        readonly author: "reviewer" | "agent";
+        readonly delivery?: DeliveryReceipt;
+      }
+    | undefined,
+): boolean {
   if (msg?.author !== "reviewer") return false;
   const state = msg.delivery?.state;
   return state === "wake_failed" || state === "wake_unavailable";
@@ -219,8 +226,11 @@ const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
   "Waiting for agent…",
 ]);
 
-function resolveVisibleStatusText(
-  messages: readonly ThreadMessage[],
+export function resolveVisibleStatusText(
+  messages: readonly {
+    readonly author: "reviewer" | "agent";
+    readonly delivery?: DeliveryReceipt;
+  }[],
   statusText?: string,
 ): string | undefined {
   if (!statusText) return undefined;

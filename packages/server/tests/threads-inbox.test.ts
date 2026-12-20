@@ -588,3 +588,63 @@ void test("replying to an existing thread after agent disconnects updates thread
   );
   assert.equal(thread?.messages.at(-1)?.delivery?.state, "wake_unavailable");
 });
+
+void test("marking a thread read preserves updatedAt and inbox order while resolve/reopen bumps updatedAt", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createArtifact({
+    id: "art-order",
+    title: "Order Test",
+    kind: "html",
+    content: "<p>Order</p>",
+  });
+
+  const older = env.server.store.createThread("art-order", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "agent",
+    text: "Older unread thread",
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  const newer = env.server.store.createThread("art-order", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "agent",
+    text: "Newer unread thread",
+  });
+
+  const markReadRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-order/threads/${encodeURIComponent(older.id)}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({ unread: false }),
+    },
+  );
+  assert.equal(markReadRes.status, 200);
+
+  const afterRead = env.server.store.getThread("art-order", older.id);
+  assert.equal(afterRead?.state, "waiting");
+  assert.equal(afterRead?.updatedAt, older.updatedAt);
+
+  const inboxBody = z
+    .object({ threads: z.array(z.object({ id: z.string() })) })
+    .parse(await (await fetch(`${env.url}/api/threads`)).json());
+  assert.deepEqual(
+    inboxBody.threads.map((item) => item.id),
+    [newer.id, older.id],
+  );
+
+  await new Promise((r) => setTimeout(r, 15));
+  const resolveRes = await fetch(
+    `${env.url}/__pair/api/artifacts/art-order/threads/${encodeURIComponent(older.id)}`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json", Origin: env.url },
+      body: JSON.stringify({ resolved: true }),
+    },
+  );
+  assert.equal(resolveRes.status, 200);
+  const afterResolve = env.server.store.getThread("art-order", older.id);
+  assert.equal(afterResolve?.state, "resolved");
+  assert.notEqual(afterResolve?.updatedAt, older.updatedAt);
+});

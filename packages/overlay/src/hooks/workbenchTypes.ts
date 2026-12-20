@@ -10,6 +10,7 @@ import type {
   Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { anchorMatchesRoute, normalizeRoutePath } from "../route.ts";
 import {
   isOriginRelativeHref,
   type UnifiedInboxThreadInput,
@@ -708,18 +709,103 @@ export function sortWorkbenchItems(
   return items.toSorted((a, b) => compareDefaultItems(a, b, stickyKeys));
 }
 
-export function groupWorkbenchListSections(
-  items: readonly WorkbenchItem[],
-  options: {
-    readonly view: WorkbenchView;
-    readonly isSearching: boolean;
-    readonly stickyKeys?: ReadonlySet<string>;
-  },
-): WorkbenchListSection[] {
-  if (items.length === 0) return [];
-  if (options.isSearching) return [{ title: null, items }];
+export type WorkbenchDistance = "here" | "scope" | "elsewhere";
 
-  if (options.view === "inbox") {
+export interface WorkbenchDistanceContext {
+  readonly artifactId: string;
+  readonly currentRoute: string;
+  readonly scopeLabel?: string;
+}
+
+function resolveThreadDistance(
+  item: WorkbenchThreadItem,
+  artifactId: string,
+): WorkbenchDistance {
+  if (item.isLocal && !item.isExternal && item.isOnCurrentRoute) return "here";
+  return item.isLocal || item.targetId === artifactId ? "scope" : "elsewhere";
+}
+
+function resolveHrefDistance(opts: {
+  sameTarget: boolean;
+  href: string;
+  curRoute: string;
+  artifactId: string;
+}): WorkbenchDistance {
+  if (!opts.sameTarget) return "elsewhere";
+  return normalizeRoutePath(opts.href, opts.artifactId) === opts.curRoute
+    ? "here"
+    : "scope";
+}
+
+export function resolveItemDistance(
+  item: WorkbenchItem,
+  ctx: Pick<WorkbenchDistanceContext, "artifactId" | "currentRoute">,
+): WorkbenchDistance {
+  const curRoute = normalizeRoutePath(ctx.currentRoute, ctx.artifactId);
+  if (item.kind === "note") {
+    return anchorMatchesRoute(item.note.anchor, curRoute, ctx.artifactId)
+      ? "here"
+      : "scope";
+  }
+  if (item.kind === "thread") {
+    return resolveThreadDistance(item, ctx.artifactId);
+  }
+  if (item.kind === "page") {
+    return resolveHrefDistance({
+      sameTarget: item.isCurrent || item.targetId === ctx.artifactId,
+      href: item.href,
+      curRoute,
+      artifactId: ctx.artifactId,
+    });
+  }
+  return resolveHrefDistance({
+    sameTarget: item.notification.targetId === ctx.artifactId,
+    href: item.notification.href,
+    curRoute,
+    artifactId: ctx.artifactId,
+  });
+}
+
+function formatScopeSectionTitle(scopeLabel: string | undefined): string {
+  const raw = scopeLabel?.trim() ?? "";
+  return raw && raw.toLowerCase() !== "page" ? `This ${raw}` : "This target";
+}
+
+function groupByDistance(
+  items: readonly WorkbenchItem[],
+  view: WorkbenchView,
+  ctx: WorkbenchDistanceContext,
+): WorkbenchListSection[] {
+  const buckets: Record<"pinned" | WorkbenchDistance, WorkbenchItem[]> = {
+    pinned: [],
+    here: [],
+    scope: [],
+    elsewhere: [],
+  };
+  for (const item of items) {
+    const bucketKey =
+      view === "everything" && isWorkbenchItemPinned(item)
+        ? "pinned"
+        : resolveItemDistance(item, ctx);
+    buckets[bucketKey].push(item);
+  }
+  const defs: ReadonlyArray<[string, readonly WorkbenchItem[]]> = [
+    ["Pinned", buckets.pinned],
+    ["This page", buckets.here],
+    [formatScopeSectionTitle(ctx.scopeLabel), buckets.scope],
+    ["Elsewhere", buckets.elsewhere],
+  ];
+  return defs
+    .filter(([, list]) => list.length > 0)
+    .map(([title, list]) => ({ title, items: list }));
+}
+
+function groupLegacySections(
+  items: readonly WorkbenchItem[],
+  view: WorkbenchView,
+  stickyKeys?: ReadonlySet<string>,
+): WorkbenchListSection[] {
+  if (view === "inbox") {
     const needsAnswer = items.filter(isNeedsAnswerItem);
     const otherInbox = items.filter((item) => !isNeedsAnswerItem(item));
     if (needsAnswer.length === 0) return [{ title: null, items }];
@@ -731,9 +817,8 @@ export function groupWorkbenchListSections(
       { title: "Unread", items: otherInbox },
     ];
   }
-
   const isUnreadSlot = (item: WorkbenchItem): boolean =>
-    item.unread || Boolean(options.stickyKeys?.has(item.key));
+    item.unread || Boolean(stickyKeys?.has(item.key));
   const pinned = items.filter(isWorkbenchItemPinned);
   const unread = items.filter(
     (item) => !isWorkbenchItemPinned(item) && isUnreadSlot(item),
@@ -741,12 +826,32 @@ export function groupWorkbenchListSections(
   const recent = items.filter(
     (item) => !isWorkbenchItemPinned(item) && !isUnreadSlot(item),
   );
-  const sections: WorkbenchListSection[] = [];
-  if (pinned.length > 0) sections.push({ title: "Pinned", items: pinned });
-  if (unread.length > 0) sections.push({ title: "Unread", items: unread });
-  if (recent.length > 0) sections.push({ title: "Recent", items: recent });
-  if (sections.length <= 1) return [{ title: null, items }];
-  return sections;
+  const defs: ReadonlyArray<[string, readonly WorkbenchItem[]]> = [
+    ["Pinned", pinned],
+    ["Unread", unread],
+    ["Recent", recent],
+  ];
+  const sections = defs
+    .filter(([, list]) => list.length > 0)
+    .map(([title, list]) => ({ title, items: list }));
+  return sections.length <= 1 ? [{ title: null, items }] : sections;
+}
+
+export function groupWorkbenchListSections(
+  items: readonly WorkbenchItem[],
+  options: {
+    readonly view: WorkbenchView;
+    readonly isSearching: boolean;
+    readonly stickyKeys?: ReadonlySet<string>;
+    readonly distance?: WorkbenchDistanceContext;
+  },
+): WorkbenchListSection[] {
+  if (items.length === 0) return [];
+  if (options.isSearching) return [{ title: null, items }];
+  if (options.distance) {
+    return groupByDistance(items, options.view, options.distance);
+  }
+  return groupLegacySections(items, options.view, options.stickyKeys);
 }
 
 function formatSublineParts(

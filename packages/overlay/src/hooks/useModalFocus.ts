@@ -75,30 +75,12 @@ function canConsumeWheelInContainer(
   return false;
 }
 
-function isElementTouchScrollable(node: HTMLElement): boolean {
-  const cs = window.getComputedStyle(node);
-  const scrollY =
-    node.scrollHeight > node.clientHeight + 1 &&
-    SCROLLABLE_OVERFLOW.has(cs.overflowY);
-  const scrollX =
-    node.scrollWidth > node.clientWidth + 1 &&
-    SCROLLABLE_OVERFLOW.has(cs.overflowX);
-  return scrollY || scrollX;
-}
-
-function hasScrollableTouchAncestor(
+function isTouchInsideContainer(
   event: TouchEvent,
   container: HTMLElement,
 ): boolean {
-  const path = event.composedPath();
-  if (!path.includes(container)) return false;
-  for (const node of path) {
-    if (node instanceof HTMLElement && isElementTouchScrollable(node)) {
-      return true;
-    }
-    if (node === container) break;
-  }
-  return false;
+  if (event.touches.length > 1) return true;
+  return event.composedPath().includes(container);
 }
 
 function attachModalScrollLock(container: HTMLElement): () => void {
@@ -108,7 +90,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     }
   };
   const onTouchMove = (event: TouchEvent): void => {
-    if (!hasScrollableTouchAncestor(event, container)) {
+    if (!isTouchInsideContainer(event, container)) {
       event.preventDefault();
     }
   };

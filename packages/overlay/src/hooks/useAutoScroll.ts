@@ -6,31 +6,12 @@
 import { useEffect, useRef, type RefObject } from "react";
 
 function scrollThreadToLatest(el: HTMLDivElement): void {
-  const last = el.lastElementChild;
-  if (
-    last instanceof HTMLElement &&
-    last.classList.contains("agent") &&
-    last.offsetHeight > el.clientHeight * 0.7
-  ) {
-    el.scrollTop = Math.max(0, last.offsetTop - 8);
-    return;
-  }
   el.scrollTop = el.scrollHeight;
 }
 
 function isPinnedToLatest(el: HTMLDivElement): boolean {
   const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
-  if (gap <= 32) return true;
-  const last = el.lastElementChild;
-  if (
-    last instanceof HTMLElement &&
-    last.classList.contains("agent") &&
-    last.offsetHeight > el.clientHeight * 0.7
-  ) {
-    const targetTop = Math.max(0, last.offsetTop - 8);
-    return Math.abs(el.scrollTop - targetTop) <= 8;
-  }
-  return false;
+  return gap <= 32;
 }
 
 export function useAutoScrollToBottom(
@@ -42,10 +23,17 @@ export function useAutoScrollToBottom(
 
   useEffect(() => {
     const el = ref.current;
-    if (!el || depKey.length === 0) return;
+    if (!el || depKey.length === 0) return undefined;
     scrollThreadToLatest(el);
     pinnedBottomRef.current = true;
     prevScrollHeightRef.current = el.scrollHeight;
+    const rafId = window.requestAnimationFrame(() => {
+      scrollThreadToLatest(el);
+      prevScrollHeightRef.current = el.scrollHeight;
+    });
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+    };
   }, [depKey]);
 
   useEffect(() => {

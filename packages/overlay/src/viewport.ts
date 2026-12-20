@@ -46,10 +46,10 @@ export function readVisualBox(): VisualBox {
     };
   }
   return {
-    top: vv.offsetTop,
-    left: vv.offsetLeft,
+    top: Math.max(0, vv.offsetTop),
+    left: Math.max(0, vv.offsetLeft),
     width: vv.width,
     height: vv.height,
-    keyboardOpen: vv.height < window.innerHeight - 100,
+    keyboardOpen: window.innerHeight - vv.height > 100,
   };
 }

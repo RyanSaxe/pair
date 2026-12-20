@@ -1,11 +1,10 @@
 /**
- * Draggable 8-place snap dock state (defaulting to vertical center-right `mr`
- * on desktop and bottom-center `bc` on mobile), safe-area inset measurement,
- * touch/desktop dock sizing, persisted side-rail vertical position
- * (`useDockRailY`) with DOM translate sync, localStorage persistence per
- * artifact, manual fold toggle, and global capture-phase keyboard shortcuts
- * (Escape, H, C, S, G, B, U/Shift+U, ,, Cmd/Ctrl+,, Cmd/Ctrl+K, Cmd/Ctrl+Enter,
- * and host dockAction shortcuts).
+ * Free-placement floating dock state (defaulting to vertical center-right on
+ * desktop and horizontal bottom-center on mobile), safe-area inset measurement,
+ * touch/desktop dock sizing, Vertical/Horizontal orientation sync, localStorage
+ * persistence per artifact, manual fold toggle, and global capture-phase
+ * keyboard shortcuts (Escape, H, C, S, G, B, O, Shift+O, U/Shift+U, ,,
+ * Cmd/Ctrl+,, Cmd/Ctrl+K, Cmd/Ctrl+Enter, and host dockAction shortcuts).
  */
 import type { RefObject } from "react";
 import {
@@ -19,6 +18,8 @@ import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { isShortLandscapeTouchViewport } from "../viewport.ts";
 
 export type DockPlace = "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
+
+export type DockOrientation = "vertical" | "horizontal";
 
 export interface DockCoord {
   x: number;
@@ -37,6 +38,8 @@ export const ZERO_INSETS: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 export const DEFAULT_DESKTOP_PLACE: DockPlace = "mr";
 export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
 const MOBILE_BREAKPOINT_PX = 640;
+const DOCK_ORIENTATION_EVENT = "pair-overlay:dock-orientation-changed";
+const GLOBAL_DOCK_ORIENTATION_KEY = "pair-mcp:dock:orientation";
 
 export function defaultDockPlace(
   viewportWidth?: number,
@@ -52,6 +55,35 @@ export function defaultDockPlace(
     return DEFAULT_MOBILE_PLACE;
   }
   return DEFAULT_DESKTOP_PLACE;
+}
+
+export function defaultDockOrientation(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): DockOrientation {
+  return defaultDockPlace(viewportWidth, viewportHeight) === "mr"
+    ? "vertical"
+    : "horizontal";
+}
+
+export function resolveEffectiveOrientation(
+  orientation: DockOrientation,
+  viewportHeight?: number,
+  viewportWidth?: number,
+): DockOrientation {
+  if (orientation !== "vertical") return "horizontal";
+  const width =
+    viewportWidth ??
+    (typeof window === "undefined"
+      ? MOBILE_BREAKPOINT_PX + 1
+      : window.innerWidth);
+  if (
+    width <= MOBILE_BREAKPOINT_PX ||
+    isShortLandscapeTouchViewport(viewportHeight)
+  ) {
+    return "horizontal";
+  }
+  return orientation;
 }
 
 export function resolveEffectiveDockPlace(
@@ -73,7 +105,7 @@ export function resolveEffectiveDockPlace(
   }
   return place;
 }
-const DESKTOP_FOLDED_SIZE = { w: 32, h: 32 };
+const DESKTOP_FOLDED_SIZE = { w: 42, h: 42 };
 const DESKTOP_RAIL_SIZE = { w: 42, h: 292 };
 const DESKTOP_BAR_SIZE = { w: 324, h: 42 };
 const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
@@ -207,98 +239,72 @@ export function computePlaceCoord(
   return coords[place];
 }
 
-const SIDE_RAIL_EDGE_BAND_PX = 96;
-const SIDE_RAIL_VERTICAL_MARGIN_PX = 72;
-
-function matchSideRailBand(
-  center: { x: number; y: number },
-  viewport: { w: number; h: number },
-  allowRails: boolean,
-): DockPlace | null {
-  if (!allowRails) return null;
-  if (
-    center.y < SIDE_RAIL_VERTICAL_MARGIN_PX ||
-    center.y > viewport.h - SIDE_RAIL_VERTICAL_MARGIN_PX
-  ) {
-    return null;
-  }
-  if (center.x <= SIDE_RAIL_EDGE_BAND_PX) return "ml";
-  if (center.x >= viewport.w - SIDE_RAIL_EDGE_BAND_PX) return "mr";
-  return null;
-}
-
-const NON_RAIL_PLACES: readonly DockPlace[] = [
-  "tl",
-  "tc",
-  "tr",
-  "bl",
-  "bc",
-  "br",
-];
-
-export function findNearestPlace(
-  center: { x: number; y: number },
-  options: { folded?: boolean; compact?: boolean; safe?: SafeInsets } = {},
-): DockPlace {
-  const { folded = false, compact = false, safe = ZERO_INSETS } = options;
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const allowRails =
-    vw > MOBILE_BREAKPOINT_PX && !isShortLandscapeTouchViewport();
-  const railMatch = matchSideRailBand(center, { w: vw, h: vh }, allowRails);
-  if (railMatch) return railMatch;
-  let best: DockPlace = defaultDockPlace();
-  let bestDist = Infinity;
-  const candidates = allowRails ? PLACES : NON_RAIL_PLACES;
-  for (const candidate of candidates) {
-    const candSize = estimateDockSize(candidate, folded, compact);
-    const coord = computePlaceCoord(candidate, candSize, safe);
-    const dist = Math.hypot(
-      center.x - (coord.x + candSize.w / 2),
-      center.y - (coord.y + candSize.h / 2),
-    );
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = candidate;
-    }
-  }
-  return best;
-}
-
-interface StoredDock {
-  place: DockPlace;
+export interface StoredDock {
+  x: number | null;
+  y: number | null;
+  orientation: DockOrientation;
   folded: boolean;
-  railY: number | null;
+  place: DockPlace;
 }
 
 const activeDockSession: { artifactId: string | null } = { artifactId: null };
 
-function parseStoredRailY(parsed: object, place: DockPlace): number | null {
-  if (place !== "ml" && place !== "mr") return null;
-  const raw = "railY" in parsed ? parsed.railY : undefined;
+function isDockOrientation(raw: unknown): raw is DockOrientation {
+  return raw === "vertical" || raw === "horizontal";
+}
+
+function readGlobalOrientation(): DockOrientation | null {
+  try {
+    const raw = window.localStorage.getItem(GLOBAL_DOCK_ORIENTATION_KEY);
+    return isDockOrientation(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeGlobalOrientation(orientation: DockOrientation): void {
+  try {
+    window.localStorage.setItem(GLOBAL_DOCK_ORIENTATION_KEY, orientation);
+  } catch {
+    // Ignore restricted storage frames
+  }
+}
+
+function parseFiniteCoord(raw: unknown): number | null {
   return typeof raw === "number" && Number.isFinite(raw)
     ? Math.round(raw)
     : null;
 }
 
+function orientationFromPlace(place: DockPlace): DockOrientation {
+  return place === "ml" || place === "mr" ? "vertical" : "horizontal";
+}
+
+function defaultStoredDock(): StoredDock {
+  const globalOrientation = readGlobalOrientation();
+  const orientation = globalOrientation ?? defaultDockOrientation();
+  const place: DockPlace = orientation === "vertical" ? "mr" : "bc";
+  return { x: null, y: null, orientation, folded: false, place };
+}
+
 function readStoredDock(artifactId: string): StoredDock {
   activeDockSession.artifactId = artifactId;
-  const fallback: StoredDock = {
-    place: defaultDockPlace(),
-    folded: false,
-    railY: null,
-  };
+  const fallback = defaultStoredDock();
   try {
     const raw = window.localStorage.getItem(`pair-mcp:dock:${artifactId}`);
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) {
-      return fallback;
-    }
-    const rawPlace = "place" in parsed ? parsed.place : undefined;
+    if (typeof parsed !== "object" || parsed === null) return fallback;
+    const rawPlace = Reflect.get(parsed, "place");
     const place = PLACES.find((item) => item === rawPlace) ?? fallback.place;
-    const folded = "folded" in parsed && parsed.folded === true;
-    return { place, folded, railY: parseStoredRailY(parsed, place) };
+    const rawOrientation = Reflect.get(parsed, "orientation");
+    const orientation = isDockOrientation(rawOrientation)
+      ? rawOrientation
+      : orientationFromPlace(place);
+    const folded = Reflect.get(parsed, "folded") === true;
+    const x = parseFiniteCoord(Reflect.get(parsed, "x"));
+    const y = parseFiniteCoord(Reflect.get(parsed, "y"));
+    return { x, y, orientation, folded, place };
   } catch {
     return fallback;
   }
@@ -306,15 +312,17 @@ function readStoredDock(artifactId: string): StoredDock {
 
 function writeStoredDock(artifactId: string, data: StoredDock): void {
   try {
-    const keepY =
-      (data.place === "ml" || data.place === "mr") && data.railY !== null;
-    const payload = keepY
-      ? {
-          place: data.place,
-          folded: data.folded,
-          railY: Math.round(data.railY ?? 0),
-        }
-      : { place: data.place, folded: data.folded };
+    const payload: Record<string, unknown> = {
+      orientation: data.orientation,
+      folded: data.folded,
+      place: data.place,
+    };
+    if (data.x !== null && Number.isFinite(data.x)) {
+      payload.x = Math.round(data.x);
+    }
+    if (data.y !== null && Number.isFinite(data.y)) {
+      payload.y = Math.round(data.y);
+    }
     window.localStorage.setItem(
       `pair-mcp:dock:${artifactId}`,
       JSON.stringify(payload),
@@ -324,26 +332,80 @@ function writeStoredDock(artifactId: string, data: StoredDock): void {
   }
 }
 
-export function useDockRailY(
-  place: DockPlace,
-): [number | null, (next: number | null) => void] {
-  const isRail = place === "ml" || place === "mr";
-  const [railY, setRailYState] = useState<number | null>(() => {
-    if (!isRail || !activeDockSession.artifactId) return null;
-    return readStoredDock(activeDockSession.artifactId).railY;
+export function readDockOrientation(): DockOrientation {
+  const id = activeDockSession.artifactId;
+  if (id) return readStoredDock(id).orientation;
+  return readGlobalOrientation() ?? defaultDockOrientation();
+}
+
+export function setDockOrientation(next: DockOrientation): void {
+  writeGlobalOrientation(next);
+  const id = activeDockSession.artifactId;
+  if (id) {
+    const cur = readStoredDock(id);
+    const place: DockPlace = next === "vertical" ? "mr" : "bc";
+    writeStoredDock(id, { ...cur, orientation: next, place });
+  }
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent(DOCK_ORIENTATION_EVENT, {
+        detail: { orientation: next },
+      }),
+    );
+  }
+}
+
+export function toggleDockOrientation(): DockOrientation {
+  const next: DockOrientation =
+    readDockOrientation() === "vertical" ? "horizontal" : "vertical";
+  setDockOrientation(next);
+  return next;
+}
+
+export function subscribeDockOrientation(
+  onChange: (next: DockOrientation) => void,
+): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const handler = (event: Event): void => {
+    const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+    const raw: unknown =
+      typeof detail === "object" && detail !== null
+        ? Reflect.get(detail, "orientation")
+        : undefined;
+    if (isDockOrientation(raw)) onChange(raw);
+  };
+  window.addEventListener(DOCK_ORIENTATION_EVENT, handler);
+  return (): void => {
+    window.removeEventListener(DOCK_ORIENTATION_EVENT, handler);
+  };
+}
+
+export function readActiveDockCoord(): DockCoord | null {
+  const id = activeDockSession.artifactId;
+  if (!id) return null;
+  const stored = readStoredDock(id);
+  return stored.x !== null && stored.y !== null
+    ? { x: stored.x, y: stored.y }
+    : null;
+}
+
+export function writeActiveDockLayout(next: {
+  x: number;
+  y: number;
+  orientation: DockOrientation;
+  place: DockPlace;
+}): void {
+  writeGlobalOrientation(next.orientation);
+  const id = activeDockSession.artifactId;
+  if (!id) return;
+  const cur = readStoredDock(id);
+  writeStoredDock(id, {
+    ...cur,
+    x: Math.round(next.x),
+    y: Math.round(next.y),
+    orientation: next.orientation,
+    place: next.place,
   });
-
-  const setRailY = useCallback((next: number | null): void => {
-    const normalized =
-      next !== null && Number.isFinite(next) ? Math.round(next) : null;
-    setRailYState(normalized);
-    const id = activeDockSession.artifactId;
-    if (!id) return;
-    const stored = readStoredDock(id);
-    writeStoredDock(id, { ...stored, railY: normalized });
-  }, []);
-
-  return [isRail ? railY : null, setRailY];
 }
 
 export function useSyncDockTranslate(
@@ -351,43 +413,16 @@ export function useSyncDockTranslate(
   opts: {
     readonly coord: DockCoord;
     readonly dragging: boolean;
-    readonly place?: DockPlace;
-    readonly safeBottom?: number;
-    readonly settling?: boolean;
-    readonly animatingFold?: boolean;
   },
 ): void {
-  const {
-    coord,
-    dragging,
-    place,
-    safeBottom = 0,
-    settling = false,
-    animatingFold = false,
-  } = opts;
+  const { coord, dragging } = opts;
   useLayoutEffect(() => {
     const el = dockRef.current;
     if (!el || dragging) return;
-    if (place && !settling && !animatingFold && dockSide(place) === "bottom") {
-      const bottomOffset = dockEdgeMargin(window.innerWidth) + safeBottom;
-      el.style.top = "auto";
-      el.style.bottom = `${bottomOffset}px`;
-      el.style.translate = `${coord.x}px 0px`;
-      return;
-    }
     el.style.top = "0px";
     el.style.bottom = "auto";
     el.style.translate = `${coord.x}px ${coord.y}px`;
-  }, [
-    animatingFold,
-    coord.x,
-    coord.y,
-    dockRef,
-    dragging,
-    place,
-    safeBottom,
-    settling,
-  ]);
+  }, [coord.x, coord.y, dockRef, dragging]);
 }
 
 const NON_TEXT_INPUT_TYPES = new Set([
@@ -658,6 +693,12 @@ function dispatchSingleKey(
   if (dispatchOutlineHotkey(event, handlers)) return;
   if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
   if (dispatchCycleKey(event, handlers)) return;
+  if (event.shiftKey && event.key.toLowerCase() === "o") {
+    event.preventDefault();
+    event.stopPropagation();
+    toggleDockOrientation();
+    return;
+  }
   if (!event.shiftKey) {
     const keyMap: Record<string, (() => void) | undefined> = {
       h: handlers.toggleFolded,
@@ -706,98 +747,35 @@ export function useDockAndHotkeys(options: {
   setPlace: (place: DockPlace) => void;
   toggleFolded: () => void;
 } {
-  const {
-    artifactId,
-    hostElement,
-    dockActions,
-    onTriggerDockAction,
-    onEscape,
-    onToggleComment,
-    onToggleCapture,
-    onToggleOutline,
-    onToggleBell,
-    onToggleSettings,
-    onToggleSheet,
-    onSendHotkey,
-    onOpenGeneral,
-    onCycleThread,
-    onCycleUnread,
-  } = options;
-  const [stored] = useState(() => readStoredDock(artifactId));
+  const [stored] = useState(() => readStoredDock(options.artifactId));
   const [place, setPlaceState] = useState<DockPlace>(stored.place);
   const [folded, setFoldedState] = useState<boolean>(stored.folded);
-  const stateRef = useRef({
-    artifactId,
-    hostElement,
-    place,
-    folded,
-    dockActions,
-    onTriggerDockAction,
-    onEscape,
-    onToggleComment,
-    onToggleCapture,
-    onToggleOutline,
-    onToggleBell,
-    onToggleSettings,
-    onToggleSheet,
-    onSendHotkey,
-    onOpenGeneral,
-    onCycleThread,
-    onCycleUnread,
-  });
+  const stateRef = useRef({ ...options, place, folded });
 
   useEffect(() => {
-    activeDockSession.artifactId = artifactId;
-    stateRef.current = {
-      artifactId,
-      hostElement,
-      place,
-      folded,
-      dockActions,
-      onTriggerDockAction,
-      onEscape,
-      onToggleComment,
-      onToggleCapture,
-      onToggleOutline,
-      onToggleBell,
-      onToggleSettings,
-      onToggleSheet,
-      onSendHotkey,
-      onOpenGeneral,
-      onCycleThread,
-      onCycleUnread,
-    };
-  }, [
-    artifactId,
-    hostElement,
-    place,
-    folded,
-    dockActions,
-    onTriggerDockAction,
-    onEscape,
-    onToggleComment,
-    onToggleCapture,
-    onToggleOutline,
-    onToggleBell,
-    onToggleSettings,
-    onToggleSheet,
-    onSendHotkey,
-    onOpenGeneral,
-    onCycleThread,
-    onCycleUnread,
-  ]);
+    activeDockSession.artifactId = options.artifactId;
+    stateRef.current = { ...options, place, folded };
+  });
+
+  useEffect(
+    () =>
+      subscribeDockOrientation((nextOrientation) => {
+        const nextPlace: DockPlace =
+          nextOrientation === "vertical" ? "mr" : "bc";
+        setPlaceState(nextPlace);
+        stateRef.current.place = nextPlace;
+      }),
+    [],
+  );
 
   const setPlace = useCallback((next: DockPlace): void => {
     setPlaceState(next);
     stateRef.current.place = next;
-    const currentRailY =
-      next === "ml" || next === "mr"
-        ? readStoredDock(stateRef.current.artifactId).railY
-        : null;
+    const storedCur = readStoredDock(stateRef.current.artifactId);
     writeStoredDock(stateRef.current.artifactId, {
+      ...storedCur,
       place: next,
       folded: stateRef.current.folded,
-      railY: currentRailY,
     });
   }, []);
 
@@ -805,11 +783,11 @@ export function useDockAndHotkeys(options: {
     setFoldedState((prev) => {
       const next = !prev;
       stateRef.current.folded = next;
-      const currentRailY = readStoredDock(stateRef.current.artifactId).railY;
+      const storedCur = readStoredDock(stateRef.current.artifactId);
       writeStoredDock(stateRef.current.artifactId, {
+        ...storedCur,
         place: stateRef.current.place,
         folded: next,
-        railY: currentRailY,
       });
       return next;
     });

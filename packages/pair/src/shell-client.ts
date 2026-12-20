@@ -159,6 +159,14 @@ export function buildShellClientScript(
   function syncDockHiddenForRail(collapsed) {
     const isOpen = isMobileViewport() && !collapsed;
     document.documentElement.toggleAttribute("data-pair-sidebar-open", isOpen);
+    document.documentElement.dataset.pairHostDrawerOpen = isOpen
+      ? "true"
+      : "false";
+    window.dispatchEvent(
+      new CustomEvent("pair:host-drawer", {
+        detail: { open: isOpen },
+      }),
+    );
     window.dispatchEvent(
       new CustomEvent("pair-overlay:sidebar-toggled", {
         detail: { open: isOpen },
@@ -686,7 +694,7 @@ export function buildShellClientScript(
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = isSnapshot;
-      cfg.suppressStatusPill = parsed.view === "work";
+      cfg.suppressStatusPill = false;
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:route-changed", {
@@ -695,7 +703,7 @@ export function buildShellClientScript(
           round: data.round,
           isSnapshot,
           readOnlyNotes: isSnapshot,
-          suppressStatusPill: parsed.view === "work",
+          suppressStatusPill: false,
         },
       }),
     );
@@ -937,6 +945,8 @@ export function buildShellClientScript(
     const workPath = "/s/" + encodeURIComponent(BOOT.sessionId) + "/work";
     if (window.location.pathname !== workPath) {
       void navigateInPlace(workPath, { view: "work" });
+    } else {
+      void navigateInPlace(workPath, { view: "work" }, "refresh");
     }
   });
 

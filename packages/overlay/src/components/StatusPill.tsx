@@ -10,6 +10,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Copy, X } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
+import {
+  extractThreadIdFromRunId,
+  type CalmRunSummary,
+} from "../state/calmStatus.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { StatusDrawer } from "./StatusDrawer.tsx";
@@ -484,18 +488,20 @@ function useDrawerDismiss(
   }, [open, slotRef, onClose]);
 }
 
-function renderStatusDrawerIfOpen(
-  showDrawer: boolean,
-  pill: StatusPillModel,
-  onCopyFallback: (text: string) => void,
-): ReactElement | null {
-  if (!showDrawer) return null;
+function renderStatusDrawerIfOpen(opts: {
+  showDrawer: boolean;
+  pill: StatusPillModel;
+  onCopyFallback: (text: string) => void;
+  onOpenRun: (run: CalmRunSummary) => void;
+}): ReactElement | null {
+  if (!opts.showDrawer) return null;
   return (
     <StatusDrawer
-      runs={pill.runs ?? []}
-      offlineHandoff={pill.drawerOfflineHandoff}
-      handoffText={pill.copyText}
-      onCopyFallback={onCopyFallback}
+      runs={opts.pill.runs ?? []}
+      offlineHandoff={opts.pill.drawerOfflineHandoff}
+      handoffText={opts.pill.copyText}
+      onCopyFallback={opts.onCopyFallback}
+      onOpenRun={opts.onOpenRun}
     />
   );
 }
@@ -530,14 +536,31 @@ export function StatusPill(props: {
   const showDrawer = drawerOpen && !showStack && pill.drawerEnabled === true;
   const direction = statusDirection(props.openDirection);
   const closeDrawer = useCallback((): void => setDrawerOpen(false), []);
+  const { onStatusAction } = props;
+  const handleOpenRun = useCallback(
+    (run: CalmRunSummary): void => {
+      const threadId = run.threadId ?? extractThreadIdFromRunId(run.runId);
+      if (threadId) {
+        setDrawerOpen(false);
+        onStatusAction({ kind: "open_thread", threadId });
+        return;
+      }
+      if (run.href) {
+        setDrawerOpen(false);
+        onStatusAction({ kind: "navigate_href", href: run.href });
+      }
+    },
+    [onStatusAction],
+  );
 
   useDrawerDismiss(showDrawer, slotRef, closeDrawer);
 
-  const drawerNode = renderStatusDrawerIfOpen(
+  const drawerNode = renderStatusDrawerIfOpen({
     showDrawer,
     pill,
-    setFallbackText,
-  );
+    onCopyFallback: setFallbackText,
+    onOpenRun: handleOpenRun,
+  });
   const slotClass = statusSlotClass(props.className);
   const pillOrStack = showStack ? (
     <StatusStackCard

@@ -16,8 +16,11 @@ import {
 } from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Attachment,
+  FeedbackState,
+  Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { activeThreadStatus } from "../actions.ts";
 import {
   cleanPagePreviewSnippet,
   formatFullTimestamp,
@@ -29,11 +32,14 @@ import {
   type WorkbenchNotificationItem,
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
+  type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
 import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { resolveTargetApiBase } from "../transport.ts";
+import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
 import { ReplyFrame } from "./ReplyFrame.tsx";
+import { resolveVisibleStatusText } from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
   PageVersions,
@@ -48,8 +54,15 @@ export interface WorkbenchPaneProps {
   readonly paneRef: RefObject<HTMLElement | null>;
   readonly composerRef: RefObject<HTMLTextAreaElement | null>;
   readonly apiBase: string;
+  readonly artifactId?: string;
+  readonly feedbackStatus?: FeedbackState["status"];
+  readonly feedbackRuns?: FeedbackState["runs"];
+  readonly localThreads?: readonly Thread[];
   readonly item: WorkbenchItem | null;
+  readonly openNavigates?: boolean;
   readonly hasVisibleItems?: boolean;
+  readonly isSearching?: boolean;
+  readonly effectiveView?: WorkbenchView;
   readonly scopedNamespace: string | null;
   readonly searchText: string;
   readonly draft: string;
@@ -62,6 +75,7 @@ export interface WorkbenchPaneProps {
   readonly hasPrevious: boolean;
   readonly revisionHrefTemplate?: string;
   readonly hideRevisionFooter?: boolean;
+  readonly visible?: boolean;
   readonly onDraftChange: (text: string) => void;
   readonly onUploadFiles: (files: readonly File[]) => void;
   readonly onRemoveAttachment: (id: string) => void;
@@ -82,6 +96,7 @@ export interface WorkbenchPaneProps {
   readonly undoDelete?: { noteNumber: number; undo: () => void };
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
+  readonly onReturnToSearch?: () => void;
 }
 
 function shouldIncludeTargetTitle(
@@ -384,11 +399,71 @@ function isOpeningAskProse(
   );
 }
 
+function resolveWorkbenchThreadLiveMeta(props: {
+  readonly item: WorkbenchThreadItem;
+  readonly artifactId?: string;
+  readonly feedbackStatus?: FeedbackState["status"];
+  readonly feedbackRuns?: FeedbackState["runs"];
+  readonly localThreads?: readonly Thread[];
+}): { readonly statusText?: string; readonly acknowledgedMessageId?: string } {
+  const local = props.localThreads?.find((t) => t.id === props.item.threadId);
+  const rawStatus =
+    local && props.artifactId
+      ? activeThreadStatus(
+          { kind: "thread", thread: local },
+          props.feedbackStatus,
+          { artifactId: props.artifactId, runs: props.feedbackRuns },
+        )
+      : undefined;
+  return {
+    statusText: resolveVisibleStatusText(props.item.messages, rawStatus),
+    acknowledgedMessageId: local?.acknowledgedMessageId,
+  };
+}
+
+function ThreadLiveFooter(props: {
+  readonly item: WorkbenchThreadItem;
+  readonly pendingCount: number;
+  readonly statusText?: string;
+  readonly acknowledgedMessageId?: string;
+}): ReactElement | null {
+  const lastMsg = props.item.messages.at(-1);
+  const showAck =
+    props.pendingCount === 0 &&
+    !props.statusText &&
+    lastMsg?.author === "reviewer" &&
+    props.acknowledgedMessageId === lastMsg.id;
+  if (!showAck && !props.statusText) return null;
+  return (
+    <>
+      {showAck && (
+        <div className="msg-foot">
+          <output className="msg-ack">
+            <Check size={12} aria-hidden="true" />
+            <span>Sent to agent</span>
+          </output>
+        </div>
+      )}
+      {props.statusText && (
+        <div className="cw-msg is-agent">
+          <div className="cw-msg-who">
+            <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+            <b>Agent</b>
+          </div>
+          <div className="working">{props.statusText}</div>
+        </div>
+      )}
+    </>
+  );
+}
+
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
   readonly theme: PageTheme;
   readonly pending: readonly DelayedSendEntry[];
+  readonly statusText?: string;
+  readonly acknowledgedMessageId?: string;
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onReaction: (messageId: string, emoji: string) => void;
   readonly onRetrySend: (entryId: string) => void;
@@ -457,6 +532,12 @@ function ThreadReadingDoc(props: {
             onPreviewAttachment={props.onPreviewAttachment}
           />
         ))}
+        <ThreadLiveFooter
+          item={item}
+          pendingCount={props.pending.length}
+          statusText={props.statusText}
+          acknowledgedMessageId={props.acknowledgedMessageId}
+        />
       </div>
     </article>
   );
@@ -541,6 +622,23 @@ function NotificationReadingDoc(props: {
   );
 }
 
+function resolveEmptyPaneMessage(props: {
+  hasVisibleItems?: boolean;
+  isSearching?: boolean;
+  effectiveView?: WorkbenchView;
+  searchText: string;
+}): string {
+  if (props.hasVisibleItems !== false) {
+    return "Select an item to read or reply.";
+  }
+  if (props.isSearching || props.searchText.trim().length > 0) {
+    return "No matching results.";
+  }
+  return props.effectiveView === "everything"
+    ? "Nothing here yet."
+    : "Nothing waiting for you.";
+}
+
 function PaneReadingContent(
   props: WorkbenchPaneProps & {
     readonly targetApiBase: string;
@@ -550,20 +648,25 @@ function PaneReadingContent(
   const { item } = props;
   if (!item) {
     return (
-      <div className="cw-pane-empty">
-        {props.hasVisibleItems === false
-          ? "Nothing waiting for you."
-          : "Select an item to read or reply."}
-      </div>
+      <div className="cw-pane-empty">{resolveEmptyPaneMessage(props)}</div>
     );
   }
   if (item.kind === "thread") {
+    const live = resolveWorkbenchThreadLiveMeta({
+      item,
+      artifactId: props.artifactId,
+      feedbackStatus: props.feedbackStatus,
+      feedbackRuns: props.feedbackRuns,
+      localThreads: props.localThreads,
+    });
     return (
       <ThreadReadingDoc
         item={item}
         targetApiBase={props.targetApiBase}
         theme={props.theme}
         pending={props.pendingForItem}
+        statusText={live.statusText}
+        acknowledgedMessageId={live.acknowledgedMessageId}
         onPickOption={props.onPickOption}
         onReaction={(id, emoji) => props.onReaction(item, id, emoji)}
         onRetrySend={props.onRetrySend}
@@ -594,16 +697,64 @@ function PaneReadingContent(
   return <NotificationReadingDoc item={item} />;
 }
 
-function useWorkbenchAutoScroll(
-  scrollRef: RefObject<HTMLDivElement | null>,
-  itemKey: string,
-  scrollToBottom: boolean,
-): void {
+function useWorkbenchAutoScroll(options: {
+  scrollRef: RefObject<HTMLDivElement | null>;
+  itemKey: string;
+  scrollToBottom: boolean;
+  visible: boolean;
+}): void {
+  const { scrollRef, itemKey, scrollToBottom, visible } = options;
+  const pinnedBottomRef = useRef(scrollToBottom);
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !itemKey) return;
-    el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
-  }, [scrollRef, itemKey, scrollToBottom]);
+    if (!el || !itemKey || !visible) return undefined;
+    pinnedBottomRef.current = scrollToBottom;
+    const apply = (): void => {
+      el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
+    };
+    apply();
+    const rafId = window.requestAnimationFrame(apply);
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [scrollRef, itemKey, scrollToBottom, visible]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    let prevHeight = el.clientHeight;
+    const onScroll = (): void => {
+      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
+      pinnedBottomRef.current = gap <= 32;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => {
+        const nextHeight = el.clientHeight;
+        if (nextHeight < prevHeight && pinnedBottomRef.current) {
+          el.scrollTop = el.scrollHeight;
+        }
+        prevHeight = nextHeight;
+      });
+      observer.observe(el);
+    }
+    return (): void => {
+      el.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
+  }, [scrollRef]);
+}
+
+function buildThreadScrollKey(
+  threadItem: WorkbenchThreadItem,
+  pendingCount: number,
+  live: {
+    readonly statusText?: string;
+    readonly acknowledgedMessageId?: string;
+  },
+): string {
+  return `${threadItem.key}:${threadItem.messages.length}:${pendingCount}:${live.statusText ?? ""}:${live.acknowledgedMessageId ?? ""}`;
 }
 
 function derivePaneState(props: WorkbenchPaneProps): {
@@ -613,15 +764,28 @@ function derivePaneState(props: WorkbenchPaneProps): {
   targetApiBase: string;
 } {
   const item = props.item;
-  const threadItem = item?.kind === "thread" ? item : null;
+  if (item?.kind !== "thread") {
+    return {
+      itemKey: item?.key ?? "",
+      scrollToBottom: props.pendingForItem.length > 0,
+      showComposer: false,
+      targetApiBase: props.apiBase,
+    };
+  }
+  const live = resolveWorkbenchThreadLiveMeta({
+    item,
+    artifactId: props.artifactId,
+    feedbackStatus: props.feedbackStatus,
+    localThreads: props.localThreads,
+  });
   return {
-    itemKey: item?.key ?? "",
+    itemKey: buildThreadScrollKey(item, props.pendingForItem.length, live),
     scrollToBottom:
-      props.pendingForItem.length > 0 || (threadItem?.messages.length ?? 0) > 1,
-    showComposer: threadItem !== null && !threadItem.resolved,
-    targetApiBase: threadItem
-      ? resolveTargetApiBase(props.apiBase, threadItem.targetId)
-      : props.apiBase,
+      props.pendingForItem.length > 0 ||
+      Boolean(live.statusText) ||
+      item.messages.length > 1,
+    showComposer: !item.resolved,
+    targetApiBase: resolveTargetApiBase(props.apiBase, item.targetId),
   };
 }
 
@@ -631,7 +795,29 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   useEffect(() => subscribeDocumentTheme(setTheme), []);
   const { itemKey, scrollToBottom, showComposer, targetApiBase } =
     derivePaneState(props);
-  useWorkbenchAutoScroll(scrollRef, itemKey, scrollToBottom);
+  useWorkbenchAutoScroll({
+    scrollRef,
+    itemKey,
+    scrollToBottom,
+    visible: props.visible ?? true,
+  });
+  const { paneRef, onReturnToSearch } = props;
+
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane || !onReturnToSearch) return undefined;
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.isComposing || !isPaneReturnSearchKey(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation();
+      onReturnToSearch();
+    };
+    pane.addEventListener("keydown", onKeyDown);
+    return (): void => {
+      pane.removeEventListener("keydown", onKeyDown);
+    };
+  }, [paneRef, onReturnToSearch]);
 
   return (
     <section
@@ -654,6 +840,7 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           />
           <WorkbenchPaneActions
             item={props.item}
+            navigates={props.openNavigates}
             onOpenItem={props.onOpenItem}
             onResolveThread={props.onResolveThread}
             onDeleteNote={props.onDeleteNote}
@@ -672,17 +859,6 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
         <output className="cw-toast">
           <span>Note {props.undoDelete.noteNumber} deleted</span>
           <button type="button" onClick={props.undoDelete.undo}>
-            Undo
-          </button>
-        </output>
-      )}
-      {!props.undoDelete && props.activeToast && (
-        <output className="cw-toast">
-          <span>{props.activeToast.toastLabel}</span>
-          <button
-            type="button"
-            onClick={() => props.onUndoSend(props.activeToast?.id)}
-          >
             Undo
           </button>
         </output>

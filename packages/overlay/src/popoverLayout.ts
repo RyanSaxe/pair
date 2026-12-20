@@ -1,22 +1,22 @@
-/**
- * Document-anchored desktop popover placement with scroll-invariant layout
- * locking (preferring below when space below exceeds space above, with
- * adaptive wide-thread sizing and guaranteed height clamping), visual-viewport
- * bottom-anchored compact/touch placement, dock-anchored SendPopover placement,
- * hidden-anchor fallback clearance, dark-ink minimized chip positioning, and
- * clean MathML / multi-cell table / per-line text target geometry.
- */
+/** Popover, Send drawer, and minimized chip placement across desktop and mobile. */
 import type { CSSProperties } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PopoverTarget } from "./actions.ts";
 import {
   clipRectToAncestors,
   isAnchorVisibleInDom,
-  resolveAnchorElement,
+  isRangeInsideMath,
+  multiCellTableRects,
   resolveAnchorRect,
   resolveTextAnchor,
+  unionDomRects,
 } from "./anchors.ts";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import {
+  computeFreeDockAnchoredStyle,
+  readHostBottomBarPx,
+  readLiveDockMetrics,
+} from "./dockAnchorLayout.ts";
 import { splitCodeViewRanges } from "./highlights.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
 import {
@@ -38,18 +38,19 @@ export interface PopoverPlacement {
   desktopSide?: DesktopPlacementSide;
   dockPlace?: DockPlace;
   dockFolded?: boolean;
+  dockSafe?: SafeInsets;
   hasStatusPill?: boolean;
   currentRoute?: string;
+  artifactId?: string;
   wide?: boolean;
   size?: SurfaceSize;
   sheetExpanded?: boolean;
 }
 
-export interface MinimizedChipLayoutOptions {
-  dockPlace?: DockPlace;
-  dockFolded?: boolean;
-  hasStatusPill?: boolean;
-}
+export {
+  minimizedChipStyle,
+  type MinimizedChipLayoutOptions,
+} from "./dockAnchorLayout.ts";
 
 export interface PopoverMeta {
   mode: "note" | "ask";
@@ -162,87 +163,12 @@ export function popoverMeta(target: PopoverTarget): PopoverMeta {
   };
 }
 
-function unionDomRects(rects: readonly DOMRect[]): DOMRect | null {
-  let left = Number.POSITIVE_INFINITY;
-  let top = Number.POSITIVE_INFINITY;
-  let right = Number.NEGATIVE_INFINITY;
-  let bottom = Number.NEGATIVE_INFINITY;
-  for (const r of rects) {
-    if (r.width <= 0 || r.height <= 0) continue;
-    left = Math.min(left, r.left);
-    top = Math.min(top, r.top);
-    right = Math.max(right, r.right);
-    bottom = Math.max(bottom, r.bottom);
-  }
-  if (!Number.isFinite(left) || right <= left || bottom <= top) return null;
-  return new DOMRect(left, top, right - left, bottom - top);
-}
-
 function toBoxRect(r: DOMRect): BoxRect {
   return { left: r.left, top: r.top, width: r.width, height: r.height };
 }
 
 function elementOfNode(node: Node): Element | null {
   return node instanceof Element ? node : node.parentElement;
-}
-
-function isRangeInsideMath(range: Range): boolean {
-  const sm = elementOfNode(range.startContainer)?.closest(
-    "math, .pk-formula-stage, .pk-math",
-  );
-  const em = elementOfNode(range.endContainer)?.closest(
-    "math, .pk-formula-stage, .pk-math",
-  );
-  return Boolean(sm && em && (sm === em || sm.contains(em) || em.contains(sm)));
-}
-
-function collectCellTextRects(cell: Element, range: Range): DOMRect[] {
-  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
-  const subRects: DOMRect[] = [];
-  let node = walker.nextNode();
-  while (node) {
-    if (
-      node instanceof Text &&
-      node.data.trim().length > 0 &&
-      range.intersectsNode(node)
-    ) {
-      const s = node === range.startContainer ? range.startOffset : 0;
-      const e =
-        node === range.endContainer ? range.endOffset : node.data.length;
-      if (e > s) {
-        const sub = document.createRange();
-        sub.setStart(node, s);
-        sub.setEnd(node, e);
-        subRects.push(...Array.from(sub.getClientRects()));
-      }
-    }
-    node = walker.nextNode();
-  }
-  return subRects;
-}
-
-function measureCellSelectionBox(cell: Element, range: Range): BoxRect | null {
-  const merged = unionDomRects(collectCellTextRects(cell, range));
-  if (!merged) return null;
-  const clipped = clipRectToAncestors(cell, merged, true);
-  return clipped && clipped.width >= 1 && clipped.height >= 1
-    ? toBoxRect(clipped)
-    : null;
-}
-
-function multiCellTableRects(range: Range): BoxRect[] | null {
-  const table = elementOfNode(range.commonAncestorContainer)?.closest("table");
-  if (!table) return null;
-  const cells = Array.from(table.querySelectorAll("td, th")).filter((cell) =>
-    range.intersectsNode(cell),
-  );
-  if (cells.length < 2) return null;
-  const boxes: BoxRect[] = [];
-  for (const cell of cells) {
-    const box = measureCellSelectionBox(cell, range);
-    if (box) boxes.push(box);
-  }
-  return boxes.length > 0 ? boxes : null;
 }
 
 function clipSingleBox(containerEl: Element | null, raw: DOMRect): BoxRect[] {
@@ -326,18 +252,34 @@ function anchorOfTarget(target: PopoverTarget): Anchor {
   return target.kind === "note" ? target.note.anchor : target.thread.anchor;
 }
 
+function isOffRouteAnchor(
+  anchor: Anchor,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean {
+  return (
+    currentRoute !== undefined &&
+    !anchorMatchesRoute(anchor, currentRoute, artifactId)
+  );
+}
+
 export function resolveTargetRect(
   target: PopoverTarget,
   currentRoute?: string,
+  artifactId?: string,
 ): BoxRect | null {
   const anchor = anchorOfTarget(target);
-  if (anchor.kind === "page") return null;
-  if (currentRoute !== undefined && !anchorMatchesRoute(anchor, currentRoute)) {
+  if (
+    anchor.kind === "page" ||
+    isOffRouteAnchor(anchor, currentRoute, artifactId)
+  ) {
     return null;
   }
   const live = resolveAnchorRect(anchor);
   if (isNonEmptyRect(live)) return live;
-  return target.kind === "new" && isNonEmptyRect(target.rect)
+  return target.kind === "new" &&
+    isAnchorVisibleInDom(anchor) &&
+    isNonEmptyRect(target.rect)
     ? target.rect
     : null;
 }
@@ -345,31 +287,32 @@ export function resolveTargetRect(
 export function isTargetAnchorHidden(
   target: PopoverTarget,
   currentRoute?: string,
+  artifactId?: string,
 ): boolean {
-  if (target.kind === "new") return false;
   const anchor = anchorOfTarget(target);
   if (anchor.kind === "page") return false;
-  if (currentRoute !== undefined && !anchorMatchesRoute(anchor, currentRoute)) {
-    return true;
-  }
+  if (isOffRouteAnchor(anchor, currentRoute, artifactId)) return true;
   return !isAnchorVisibleInDom(anchor);
 }
 
-export function resolveTargetLineRects(target: PopoverTarget): BoxRect[] {
+export function resolveTargetLineRects(
+  target: PopoverTarget,
+  currentRoute?: string,
+  artifactId?: string,
+): BoxRect[] {
   const anchor = anchorOfTarget(target);
+  if (
+    anchor.kind === "page" ||
+    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
+    !isAnchorVisibleInDom(anchor)
+  ) {
+    return [];
+  }
   if (anchor.kind === "text") {
     const range = resolveTextAnchor(anchor);
-    if (range) return clipRangeLineRects(range);
-  } else {
-    const lines = resolveAnchorLineRects(anchor);
-    if (lines.length > 0) return lines;
-    // Element exists in DOM but scrolled out of view: hide cleanly instead of
-    // teleporting back to a stale viewport rect from click time.
-    if (resolveAnchorElement(anchor) !== null) return [];
+    return range ? clipRangeLineRects(range) : [];
   }
-  return target.kind === "new" && isNonEmptyRect(target.rect)
-    ? [target.rect]
-    : [];
+  return resolveAnchorLineRects(anchor);
 }
 
 function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
@@ -382,9 +325,16 @@ function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
 
 export function chooseDesktopSide(
   target: PopoverTarget,
-  placement: Pick<PopoverPlacement, "currentRoute" | "size"> = {},
+  placement: Pick<
+    PopoverPlacement,
+    "currentRoute" | "artifactId" | "size"
+  > = {},
 ): DesktopPlacementSide {
-  const rawRect = resolveTargetRect(target, placement.currentRoute);
+  const rawRect = resolveTargetRect(
+    target,
+    placement.currentRoute,
+    placement.artifactId,
+  );
   if (!rawRect) return "below";
   const estHeight = estimatePopoverHeight(target, placement.size);
   const minH = minCardHeight(target, placement.size);
@@ -397,27 +347,31 @@ export function chooseDesktopSide(
 export function shouldFlipDesktopSide(
   target: PopoverTarget,
   lockedSide: DesktopPlacementSide,
-  placement: Pick<PopoverPlacement, "currentRoute" | "size"> = {},
+  placement: Pick<
+    PopoverPlacement,
+    "currentRoute" | "artifactId" | "size"
+  > = {},
 ): boolean {
   if (lockedSide !== "above") return false;
-  const rawRect = resolveTargetRect(target, placement.currentRoute);
+  const rawRect = resolveTargetRect(
+    target,
+    placement.currentRoute,
+    placement.artifactId,
+  );
   if (!rawRect) return false;
   const { above, below } = verticalSpaceAround(rawRect);
   return above < minCardHeight(target, placement.size) && below > above;
 }
 
-export function initialMobilePlaceAtTop(target: PopoverTarget): boolean {
-  const rawRect = resolveTargetRect(target);
-  if (!rawRect) return false;
-  const vp = readVisualBox();
-  return rawRect.top + rawRect.height / 2 > vp.top + vp.height * 0.55;
+export function initialMobilePlaceAtTop(_target: PopoverTarget): boolean {
+  return false;
 }
 
 function bottomDockClearance(
   dockFolded: boolean | undefined,
   isShortLandscape: boolean,
 ): number {
-  if (isShortLandscape) return dockFolded ? 50 : 54;
+  if (isShortLandscape) return dockFolded ? 56 : 64;
   return dockFolded ? 70 : 78;
 }
 
@@ -426,18 +380,14 @@ function mobileBottomPad(
   anchorHidden: boolean,
   safe: SafeInsets,
 ): number {
-  const isShortLandscape = readVisualBox().height <= 460 && isCompactViewport();
-  if (isShortLandscape && placement.sheetExpanded) return 12 + safe.bottom;
-  if (anchorHidden) {
-    return (isShortLandscape ? 54 : HIDDEN_SAFE_BOTTOM) + safe.bottom;
+  const base = safe.bottom + readHostBottomBarPx();
+  const isShort = readVisualBox().height <= 460 && isCompactViewport();
+  if (isShort && placement.sheetExpanded) return 12 + base;
+  if (anchorHidden) return (isShort ? 64 : HIDDEN_SAFE_BOTTOM) + base;
+  if (dockSide(placement.dockPlace ?? "mr") === "bottom") {
+    return bottomDockClearance(placement.dockFolded, isShort) + base;
   }
-  const dockPlace = placement.dockPlace ?? "mr";
-  if (dockSide(dockPlace) === "bottom") {
-    return (
-      bottomDockClearance(placement.dockFolded, isShortLandscape) + safe.bottom
-    );
-  }
-  return (placement.hasStatusPill ? 58 : 18) + safe.bottom;
+  return (placement.hasStatusPill ? 58 : 18) + base;
 }
 
 export function resolveMobilePopoverBottomPad(
@@ -471,6 +421,18 @@ function mobilePopoverStyle(
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
   };
+  if (vp.keyboardOpen) {
+    const kbBottom = Math.max(
+      0,
+      Math.round(window.innerHeight - (vp.top + vp.height)),
+    );
+    return {
+      ...base,
+      top: "auto",
+      bottom: `${kbBottom + 8}px`,
+      maxHeight: `${Math.max(140, Math.round(vp.height - 16))}px`,
+    };
+  }
   if (placement.mobilePlaceAtTop) {
     return {
       ...base,
@@ -482,7 +444,13 @@ function mobilePopoverStyle(
     12,
     Math.round(window.innerHeight - (vp.top + vp.height) + bottomPad),
   );
-  return { ...base, top: "auto", bottom: `${bottom}px` };
+  const clampedMaxH = `min(${maxHeight}px, calc(100dvh - ${bottom + 12 + safe.top + topDockClear}px))`;
+  return {
+    ...base,
+    top: "auto",
+    bottom: `${bottom}px`,
+    maxHeight: clampedMaxH,
+  };
 }
 
 function resolveBelowTop(
@@ -630,12 +598,22 @@ function pageDockAnchoredStyle(
   target: PopoverTarget,
   placement: PopoverPlacement,
 ): CSSProperties {
-  const safe = readSafeInsets();
+  const safe = placement.dockSafe ?? readSafeInsets();
   const edge = dockEdgeMargin(window.innerWidth);
   const dockPlace = placement.dockPlace ?? "mr";
-  const side = dockSide(dockPlace);
   const width = desktopPopoverWidth(target, placement);
   const extraClear = placement.hasStatusPill && !placement.dockFolded ? 40 : 0;
+  const liveDock = readLiveDockMetrics(dockPlace);
+  if (liveDock) {
+    return computeFreeDockAnchoredStyle({
+      dock: liveDock,
+      width,
+      safe,
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      extraClear,
+    });
+  }
+  const side = dockSide(dockPlace);
   return {
     position: "fixed",
     width: `${width}px`,
@@ -663,8 +641,10 @@ export interface LockedLayoutInput {
   mobilePlaceAtTop: boolean;
   dockPlace?: DockPlace;
   dockFolded?: boolean;
+  dockSafe?: SafeInsets;
   hasStatusPill?: boolean;
   currentRoute?: string;
+  artifactId?: string;
   size?: SurfaceSize;
   sheetExpanded?: boolean;
 }
@@ -700,9 +680,13 @@ export function resolveLockedPopoverLayout(
   input: LockedLayoutInput,
   prev: LockedDesktopLayout | null,
 ): { style: CSSProperties; nextLocked: LockedDesktopLayout | null } {
-  const anchorRect = resolveTargetRect(input.target, input.currentRoute);
+  const anchorRect = resolveTargetRect(
+    input.target,
+    input.currentRoute,
+    input.artifactId,
+  );
   if (isCompactViewport() || !anchorRect) {
-    return { style: popoverStyle(input.target, input), nextLocked: prev };
+    return { style: popoverStyle(input.target, input), nextLocked: null };
   }
   const fingerprint = buildDesktopFingerprint(input);
   if (prev && isLockedAnchorCurrent(prev, anchorRect, fingerprint)) {
@@ -732,10 +716,19 @@ export function popoverStyle(
   target: PopoverTarget,
   placement: PopoverPlacement,
 ): CSSProperties {
-  const rawRect = resolveTargetRect(target, placement.currentRoute);
+  const rawRect = resolveTargetRect(
+    target,
+    placement.currentRoute,
+    placement.artifactId,
+  );
   if (isCompactViewport()) {
+    const anchorHidden = isTargetAnchorHidden(
+      target,
+      placement.currentRoute,
+      placement.artifactId,
+    );
     return fitFixedStyle(
-      mobilePopoverStyle(placement, rawRect === null),
+      mobilePopoverStyle(placement, anchorHidden),
       placement.size,
     );
   }
@@ -894,10 +887,11 @@ export function resolveCompactSendBottomPad(dockFolded: boolean): number {
 export function sendPopoverStyle(options: {
   dockPlace: DockPlace;
   dockFolded: boolean;
+  dockSafe?: SafeInsets;
   size?: SurfaceSize;
   sheetExpanded?: boolean;
 }): CSSProperties {
-  const safe = readSafeInsets();
+  const safe = options.dockSafe ?? readSafeInsets();
   const edge = dockEdgeMargin(window.innerWidth);
   if (isCompactViewport()) {
     return fitFixedStyle(
@@ -906,6 +900,18 @@ export function sendPopoverStyle(options: {
     );
   }
   const width = options.size?.width ?? Math.min(360, window.innerWidth - 24);
+  const liveDock = readLiveDockMetrics(options.dockPlace);
+  if (liveDock) {
+    return fitFixedStyle(
+      computeFreeDockAnchoredStyle({
+        dock: liveDock,
+        width,
+        safe,
+        viewport: { w: window.innerWidth, h: window.innerHeight },
+      }),
+      options.size,
+    );
+  }
   const side = dockSide(options.dockPlace);
   return fitFixedStyle(
     {
@@ -917,79 +923,4 @@ export function sendPopoverStyle(options: {
     },
     options.size,
   );
-}
-
-function compactMinimizedBottom(
-  options: MinimizedChipLayoutOptions,
-  safe: SafeInsets,
-  metrics: { edge: number; viewportWidth: number },
-): number {
-  const dockPlace = options.dockPlace ?? "mr";
-  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
-  if (dockSide(dockPlace) === "bottom") {
-    const dockH = options.dockFolded || metrics.viewportWidth <= 480 ? 48 : 54;
-    const pillClear = showPillClear ? 40 : 0;
-    return metrics.edge + safe.bottom + dockH + 8 + pillClear;
-  }
-  if (showPillClear && (dockPlace === "mr" || dockPlace === "ml")) {
-    return 16 + safe.bottom + 40;
-  }
-  return metrics.edge + safe.bottom;
-}
-
-function desktopMinimizedChipStyle(
-  options: MinimizedChipLayoutOptions,
-  safe: SafeInsets,
-  edge: number,
-): CSSProperties {
-  const dockPlace = options.dockPlace ?? "mr";
-  const baseBottom = edge + safe.bottom;
-  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
-  if (dockPlace === "bc") {
-    const clear = (options.dockFolded ? 40 : 50) + (showPillClear ? 38 : 0);
-    return {
-      position: "fixed",
-      left: "50%",
-      top: "auto",
-      bottom: `${baseBottom + clear}px`,
-      translate: "-50% 0",
-    };
-  }
-  const maxWidth = showPillClear
-    ? "min(364px, calc(50vw - 24px))"
-    : "min(364px, calc(100vw - 28px))";
-  const sidePos =
-    dockPlace === "ml" || dockPlace === "bl"
-      ? { right: `${edge + safe.right}px` }
-      : { left: `${edge + safe.left}px` };
-  return {
-    position: "fixed",
-    ...sidePos,
-    top: "auto",
-    bottom: `${baseBottom}px`,
-    maxWidth,
-  };
-}
-
-export function minimizedChipStyle(
-  options: MinimizedChipLayoutOptions = {},
-): CSSProperties {
-  const vp = readVisualBox();
-  const safe = readSafeInsets();
-  const edge = dockEdgeMargin(vp.width);
-  if (!isCompactViewport()) {
-    return desktopMinimizedChipStyle(options, safe, edge);
-  }
-  const kb = Math.max(0, window.innerHeight - (vp.top + vp.height));
-  const bottom = vp.keyboardOpen
-    ? kb + 12
-    : compactMinimizedBottom(options, safe, { edge, viewportWidth: vp.width });
-  return {
-    position: "fixed",
-    left: "50%",
-    top: "auto",
-    bottom: `${Math.round(bottom)}px`,
-    translate: "-50% 0",
-    maxWidth: `min(364px, calc(100vw - ${edge * 2 + safe.left + safe.right}px))`,
-  };
 }

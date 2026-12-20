@@ -109,6 +109,13 @@
   pointer-events: none;
 }
 
+.ov-root[data-host-drawer-open="true"] .pins-layer,
+.ov-root[data-host-drawer-open="true"] .pins-fixed-layer {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .pin {
   position: absolute;
   pointer-events: auto;

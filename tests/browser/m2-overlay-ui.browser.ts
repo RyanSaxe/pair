@@ -250,6 +250,70 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
   assert.equal(modalReparent.insideOpen, true);
   assert.equal(modalReparent.restored, true);
 
+  // Submitting a new Ask popover keeps the same <dialog> mounted without
+  // replaying pop-rise or jumping its anchored position across optimistic
+  // creation and server ID remap.
+  await page.evaluate(() => {
+    document.getElementById("demo-anchored-block")?.scrollIntoView({
+      block: "center",
+    });
+  });
+  await page.keyboard.press("c");
+  const targetBox = await page.locator("#demo-anchored-block").boundingBox();
+  assert.ok(targetBox);
+  await page.mouse.click(
+    targetBox.x + targetBox.width / 2,
+    targetBox.y + targetBox.height / 2,
+  );
+  await page.waitForTimeout(100);
+  await page.evaluate(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const askBtn = shadow?.querySelector(".popover .mode-pill:nth-of-type(2)");
+    if (askBtn instanceof HTMLElement) askBtn.click();
+  });
+  const beforeAsk = await page.evaluate(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const pop = shadow?.querySelector("dialog.popover");
+    if (!(pop instanceof HTMLDialogElement)) {
+      return { opened: false, left: "", top: "", bottom: "" };
+    }
+    Reflect.set(window, "__pairAskDialogRef", pop);
+    return {
+      opened: true,
+      left: pop.style.left,
+      top: pop.style.top,
+      bottom: pop.style.bottom,
+    };
+  });
+  assert.equal(beforeAsk.opened, true);
+  const composer = page.locator("#__pair_overlay_host__ .popover textarea");
+  await composer.fill("No flicker on Enter");
+  await composer.press("Enter");
+  await page.waitForFunction(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const pop = shadow?.querySelector('dialog.popover[data-has-thread="true"]');
+    return Boolean(pop?.textContent?.includes("No flicker on Enter"));
+  });
+  await page.waitForTimeout(200);
+  const afterAsk = await page.evaluate(() => {
+    const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const pop = shadow?.querySelector("dialog.popover");
+    const prev = Reflect.get(window, "__pairAskDialogRef");
+    return {
+      sameNode: pop === prev,
+      hasThread: pop?.getAttribute("data-has-thread"),
+      left: pop instanceof HTMLElement ? pop.style.left : "",
+      top: pop instanceof HTMLElement ? pop.style.top : "",
+      bottom: pop instanceof HTMLElement ? pop.style.bottom : "",
+    };
+  });
+  assert.equal(afterAsk.sameNode, true);
+  assert.equal(afterAsk.hasThread, "true");
+  assert.equal(afterAsk.left, beforeAsk.left);
+  assert.equal(afterAsk.top, beforeAsk.top);
+  assert.equal(afterAsk.bottom, beforeAsk.bottom);
+  await page.keyboard.press("Escape");
+
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 });
 

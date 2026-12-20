@@ -112,12 +112,12 @@ const SURFACES = [
     selector: ".send-popover",
     gain: 1,
   },
-  { name: "Inbox", shortcut: "b", selector: ".sheet.cw", gain: 2 },
+  { name: "Inbox", shortcut: "b", selector: ".sheet.cw", gain: 1 },
   {
     name: "Settings",
     shortcut: ",",
     selector: ".settings-modal",
-    gain: 2,
+    gain: 1,
   },
 ] as const;
 

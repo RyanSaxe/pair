@@ -3,12 +3,21 @@
  * filtering, revision filtering, dynamic kind counting, and Scope dropdown <->
  * `in:<ns>` query string synchronization.
  */
-import type { WorkbenchItem } from "../hooks/workbenchTypes.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchPageItem,
+} from "../hooks/workbenchTypes.ts";
 
 export interface WorkbenchFilterState {
   readonly localOnly: boolean;
   readonly selectedKinds: readonly string[];
   readonly revisionFilter: number | null;
+  readonly revisionLabel?: string;
+}
+
+export interface RevisionFilterOptions {
+  readonly artifactId?: string;
+  readonly revisionLabel?: string;
 }
 
 export interface KindCountOption {
@@ -27,6 +36,20 @@ export function pluralizeKind(label: string): string {
   return PLURAL_LABELS[label] ?? `${label}s`;
 }
 
+export function isAttachedUrlPage(item: WorkbenchPageItem): boolean {
+  if (item.hubHit?.document.tags.includes("url")) return true;
+  return /^url\s+rev\s+\d+\b/i.test(item.subtitle?.trim() ?? "");
+}
+
+export function isStandaloneArtifactPage(item: WorkbenchPageItem): boolean {
+  if (isAttachedUrlPage(item)) return true;
+  if (item.docId.startsWith("artifact:")) return true;
+  if (item.hubHit?.document.providerId === "artifact") return true;
+  return /^(?:html|tsx|markdown|md)\s+rev\s+\d+\b/i.test(
+    item.subtitle?.trim() ?? "",
+  );
+}
+
 export function isItemInLocalScope(
   item: WorkbenchItem,
   artifactId: string,
@@ -41,7 +64,46 @@ export function isItemInLocalScope(
   return item.notification.targetId === artifactId;
 }
 
-function itemRevision(item: WorkbenchItem): number | null {
+function isPageExcludedFromRevision(
+  item: WorkbenchPageItem,
+  isRoundFilter: boolean,
+  artifactId?: string,
+): boolean {
+  if (isAttachedUrlPage(item)) return true;
+  if (isRoundFilter) {
+    return isStandaloneArtifactPage(item) || item.href.startsWith("/a/");
+  }
+  return (
+    isStandaloneArtifactPage(item) &&
+    artifactId !== undefined &&
+    item.targetId !== artifactId
+  );
+}
+
+function isExcludedFromRevisionFilter(
+  item: WorkbenchItem,
+  options?: RevisionFilterOptions,
+): boolean {
+  const isRoundFilter =
+    options?.revisionLabel?.trim().toLowerCase() === "round";
+  if (item.kind === "page") {
+    return isPageExcludedFromRevision(item, isRoundFilter, options?.artifactId);
+  }
+  if (item.kind === "thread") {
+    return (
+      isRoundFilter &&
+      !item.isLocal &&
+      Boolean(item.sourceHref?.startsWith("/a/"))
+    );
+  }
+  return false;
+}
+
+function itemRevision(
+  item: WorkbenchItem,
+  options?: RevisionFilterOptions,
+): number | null {
+  if (isExcludedFromRevisionFilter(item, options)) return null;
   if (item.kind === "page" || item.kind === "thread") {
     return item.revision;
   }
@@ -50,10 +112,11 @@ function itemRevision(item: WorkbenchItem): number | null {
 
 export function collectAvailableRevisions(
   items: readonly WorkbenchItem[],
+  options?: RevisionFilterOptions,
 ): number[] {
   const revs = new Set<number>();
   for (const item of items) {
-    const rev = itemRevision(item);
+    const rev = itemRevision(item, options);
     if (rev !== null) revs.add(rev);
   }
   return Array.from(revs).toSorted((a, b) => b - a);
@@ -61,15 +124,22 @@ export function collectAvailableRevisions(
 
 export function filterItemsByScopeAndRevision(
   items: readonly WorkbenchItem[],
-  filter: Pick<WorkbenchFilterState, "localOnly" | "revisionFilter">,
+  filter: Pick<
+    WorkbenchFilterState,
+    "localOnly" | "revisionFilter" | "revisionLabel"
+  >,
   artifactId: string,
 ): WorkbenchItem[] {
+  const revOpts: RevisionFilterOptions = {
+    artifactId,
+    revisionLabel: filter.revisionLabel,
+  };
   return items.filter((item) => {
     if (filter.localOnly && !isItemInLocalScope(item, artifactId)) {
       return false;
     }
     if (filter.revisionFilter !== null) {
-      if (itemRevision(item) !== filter.revisionFilter) {
+      if (itemRevision(item, revOpts) !== filter.revisionFilter) {
         return false;
       }
     }

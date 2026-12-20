@@ -24,6 +24,7 @@ export interface PopoverSurface {
   minimized: boolean;
   autoFocusComposer?: boolean;
   returnToMinimized?: PopoverSurface;
+  mountKey?: string;
 }
 
 export interface SheetPendingReplyDraft {
@@ -106,7 +107,12 @@ export type StageEdit =
   | { kind: "cancel" };
 
 export type SurfaceAction =
-  | { type: "set_surface"; next: OverlaySurface; force?: boolean }
+  | {
+      type: "set_surface";
+      next: OverlaySurface;
+      force?: boolean;
+      onlyIfIdleOrThreadId?: string;
+    }
   | { type: "popover_edit"; edit: PopoverEdit }
   | { type: "remap_thread_id"; fromId: string; toId: string }
   | { type: "stage_edit"; edit: StageEdit }
@@ -390,16 +396,38 @@ function attachReturnToMinimized(
   return next;
 }
 
+function matchesRestoreGuard(
+  surface: OverlaySurface,
+  onlyIfIdleOrThreadId: string | undefined,
+): boolean {
+  if (!onlyIfIdleOrThreadId) return true;
+  if (surface.kind === "idle") return true;
+  if (
+    surface.kind === "popover" &&
+    surface.selection.kind === "thread" &&
+    surface.selection.threadId === onlyIfIdleOrThreadId
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function applySetSurface(
   surface: OverlaySurface,
-  next: OverlaySurface,
-  force?: boolean,
+  action: {
+    next: OverlaySurface;
+    force?: boolean;
+    onlyIfIdleOrThreadId?: string;
+  },
 ): OverlaySurface {
-  if (force) return next;
-  if (next.kind === "idle") {
-    return carriedMinimized(surface) ?? next;
+  if (!matchesRestoreGuard(surface, action.onlyIfIdleOrThreadId)) {
+    return surface;
   }
-  return attachReturnToMinimized(next, activeMinimizedForNext(surface));
+  if (action.force) return action.next;
+  if (action.next.kind === "idle") {
+    return carriedMinimized(surface) ?? action.next;
+  }
+  return attachReturnToMinimized(action.next, activeMinimizedForNext(surface));
 }
 
 function dismissEscape(surface: OverlaySurface): OverlaySurface {
@@ -416,7 +444,7 @@ export function overlayReducer(
 ): OverlaySurface {
   switch (action.type) {
     case "set_surface":
-      return applySetSurface(surface, action.next, action.force);
+      return applySetSurface(surface, action);
     case "popover_edit":
       return applyPopoverEdit(surface, action.edit);
     case "remap_thread_id":

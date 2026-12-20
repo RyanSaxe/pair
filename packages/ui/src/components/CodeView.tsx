@@ -267,7 +267,7 @@ function CodeViewHeader(props: {
     ? VIEW_MODES.filter((m) => m.id !== "split")
     : VIEW_MODES;
   return (
-    <div className="pk-code-head" data-pair-ignore="true">
+    <div className="pk-code-head">
       <span className="pk-code-file" title={props.file}>
         <span className="pk-code-path">
           {dir && (
@@ -284,7 +284,7 @@ function CodeViewHeader(props: {
           </span>
         )}
       </span>
-      <div className="pk-code-meta">
+      <div className="pk-code-meta" data-pair-ignore="true">
         {props.isDiff && (
           <>
             <fieldset className="pk-code-seg" aria-label="Diff view mode">

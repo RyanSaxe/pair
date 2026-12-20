@@ -476,6 +476,7 @@ function formatPageBuildDuration(page: RoundTimingPageItem): string {
 }
 
 export interface InProgressPageCardInput {
+  readonly id?: string;
   readonly title: string;
   readonly status: string;
   readonly progressNote?: string;
@@ -514,7 +515,8 @@ export function renderInProgressPageCard(
           )
           .join("")}</ul>`
       : "";
-  return `<section class="pair-loading-card" data-page-status="${escapeHtml(page.status)}">
+  const pageIdAttr = page.id ? ` data-page-id="${escapeHtml(page.id)}"` : "";
+  return `<section class="pair-loading-card"${pageIdAttr} data-page-status="${escapeHtml(page.status)}">
   <div class="pair-loading-head">
     ${indicator}
     <h2>${escapeHtml(page.title)}</h2>

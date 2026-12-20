@@ -20,6 +20,15 @@ function readCurrentHash(): string {
   return typeof window === "undefined" ? "" : window.location.hash;
 }
 
+function clearOverlayHash(): void {
+  if (typeof window === "undefined" || !window.location.hash) return;
+  window.history.replaceState(
+    null,
+    "",
+    `${window.location.pathname}${window.location.search}`,
+  );
+}
+
 function openOrRedirectAnchoredItem(options: {
   readonly kind: "note" | "thread";
   readonly id: string;
@@ -39,6 +48,7 @@ function openOrRedirectAnchoredItem(options: {
     window.location.assign(`${dest}#${kind}=${encodeURIComponent(id)}`);
     return;
   }
+  clearOverlayHash();
   onOpenItem(kind, id, anchor);
 }
 
@@ -111,6 +121,7 @@ export function useHashTarget(options: {
 
     if (target.kind === "thread" && hydrated) {
       handledKeyRef.current = handlingKey;
+      clearOverlayHash();
       callbacksRef.current.onOpenWorkbenchThread(target.id);
     }
   }, [

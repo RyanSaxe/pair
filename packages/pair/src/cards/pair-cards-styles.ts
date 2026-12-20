@@ -604,20 +604,47 @@ export const PAIR_CARDS_CSS = `
   flex: 1;
   font-weight: 450;
 }
-@media (pointer: coarse), (max-width: 560px) {
-  .pair-prop-foot {
-    padding: 10px 12px 10px 16px;
+@media (max-width: 560px) {
+  .pair-card {
+    padding: 16px;
   }
-  .pair-prop-actions {
+  .pair-agreed-list {
+    padding: 6px 16px;
+  }
+  .pair-prop-foot {
+    margin: 14px -16px -16px;
+    padding: 10px 12px 10px 16px;
     gap: 8px;
   }
+  .pair-prop-foot .pair-check {
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .pair-prop-foot .pair-prop-actions {
+    gap: 4px;
+  }
+  .pair-prop-foot .pk-btn.pair-btn-ghost {
+    padding: 0 8px;
+  }
+  .pair-card .pk-btn.pair-prop-split-main {
+    padding: 0 10px 0 12px;
+  }
+  .pair-card .pk-btn.pair-prop-split-main[data-proposal-action="here"] {
+    min-width: max(88px, 10ch);
+  }
+  .pair-card .pk-btn.pair-prop-split-main[data-proposal-action="sub"],
+  .pair-card .pk-btn.pair-prop-split-main[data-proposal-action="agent"] {
+    min-width: 0;
+  }
+}
+@media (pointer: coarse), (max-width: 560px) {
   .pair-prop-foot .pk-btn,
   .pair-proposal-card.is-declined .pk-btn,
   .pair-check {
     min-height: 40px;
   }
   .pair-card .pk-btn.pair-prop-split-caret {
-    width: 40px;
+    width: 34px;
   }
   .pair-prop-menu .pair-pop-row {
     padding: 10px 12px 10px 8px;

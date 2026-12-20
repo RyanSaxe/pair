@@ -26,6 +26,7 @@ import {
   findLatestRound,
   handlePairApiRoute,
   handleRouteError,
+  readSessionLiveContext,
   renderPlanSnapshotHtml,
   sendJson,
 } from "./plugin-api.ts";
@@ -214,6 +215,7 @@ async function renderShellResponse(options: {
       ? await compileTailwindCss(view.page.content)
       : "";
 
+  const live = readSessionLiveContext(state, session, round);
   const html = renderPairShellPage({
     session,
     allSessions: state.sessions.listSessions(),
@@ -225,6 +227,7 @@ async function renderShellResponse(options: {
     overlayScriptUrl: state.overlayScriptUrl,
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
+    live,
   });
   sendSessionHtml(res, session.id, html);
 }
@@ -236,6 +239,22 @@ function findPageInRound(
   const pageId = decodeSegment(rawPageId);
   if (!pageId || !round) return null;
   return round.pages.find((p) => p.id === pageId) ?? null;
+}
+
+function findLatestRoundWithPage(
+  session: PairSession,
+  rawPageId: string,
+): PairRound | undefined {
+  const latest = findLatestRound(session);
+  if (latest && findPageInRound(latest, rawPageId)) return latest;
+  const pageId = decodeSegment(rawPageId);
+  if (!pageId) return latest ?? undefined;
+  const sorted = [...session.rounds].toSorted((a, b) => b.number - a.number);
+  return (
+    sorted.find((round) => round.pages.some((p) => p.id === pageId)) ??
+    latest ??
+    undefined
+  );
 }
 
 async function renderSessionPageOr404(options: {
@@ -367,12 +386,13 @@ async function handleBrowserModuleRoute(
   if (latestMod) {
     const session = findSessionForBrowserRoute(state, latestMod[1] ?? "");
     if (!session) return false;
+    const rawPageId = latestMod[2] ?? "";
     return serveTsxModuleOr404({
       state,
       res: ctx.res,
       sessionId: session.id,
-      round: findLatestRound(session) ?? undefined,
-      rawPageId: latestMod[2] ?? "",
+      round: findLatestRoundWithPage(session, rawPageId),
+      rawPageId,
     });
   }
 
@@ -399,12 +419,13 @@ function handleBrowserPageMatch(
 ): Promise<boolean> {
   const session = findSessionForBrowserRoute(state, match[1] ?? "");
   if (!session) return Promise.resolve(false);
+  const rawPageId = match[2] ?? "";
   return renderSessionPageOr404({
     state,
     res: ctx.res,
     session,
-    round: findLatestRound(session) ?? undefined,
-    rawPageId: match[2] ?? "",
+    round: findLatestRoundWithPage(session, rawPageId),
+    rawPageId,
   });
 }
 

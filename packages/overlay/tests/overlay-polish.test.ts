@@ -1,0 +1,476 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { SearchHit } from "@ryansaxe/pair-protocol";
+import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { resolveRowDestination } from "../src/components/commandSheetHelpers.ts";
+import { computeFreeDockAnchoredStyle } from "../src/dockAnchorLayout.ts";
+import type {
+  WorkbenchItem,
+  WorkbenchPageItem,
+  WorkbenchThreadItem,
+} from "../src/hooks/workbenchTypes.ts";
+import {
+  clearPendingDraft,
+  consumePendingDraft,
+  savePendingDraft,
+  type PendingNewDraft,
+} from "../src/route.ts";
+import {
+  collectAvailableRevisions,
+  filterWorkbenchItems,
+} from "../src/state/workbenchFilters.ts";
+
+function makeHit(
+  overrides: Partial<SearchHit["document"]> & {
+    id: string;
+    targetId: string;
+    title: string;
+    href: string;
+  },
+): SearchHit {
+  return {
+    document: {
+      providerId: overrides.providerId ?? "artifact",
+      namespace: overrides.namespace ?? "artifact",
+      subtitle: overrides.subtitle,
+      body: "",
+      tier: "live",
+      tags: overrides.tags ?? [],
+      updatedAt: "2026-12-17T10:00:00Z",
+      ...overrides,
+    },
+    snippet: "",
+    score: 1,
+  };
+}
+
+function makePage(
+  overrides: Partial<WorkbenchPageItem> & {
+    docId: string;
+    targetId: string;
+    title: string;
+    href: string;
+  },
+): WorkbenchPageItem {
+  return {
+    kind: "page",
+    typeLabel: "Page",
+    key: `page:${overrides.docId}`,
+    pinDocId: overrides.docId,
+    subtitle: null,
+    snippet: "",
+    namespace: "pair",
+    isCurrent: false,
+    isPinned: false,
+    revision: null,
+    hubHit: null,
+    unread: false,
+    updatedAt: "2026-12-17T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function makeThread(
+  overrides: Partial<WorkbenchThreadItem> & {
+    targetId: string;
+    threadId: string;
+    title: string;
+  },
+): WorkbenchThreadItem {
+  const key = `thread:${overrides.targetId}:${overrides.threadId}`;
+  return {
+    kind: "thread",
+    typeLabel: "Thread",
+    key,
+    pinDocId: key,
+    isLocal: false,
+    isExternal: false,
+    isAsk: false,
+    isOnCurrentRoute: false,
+    anchorRoute: null,
+    namespace: "pair",
+    targetTitle: "Other session",
+    sourceLabel: null,
+    sourceHref: null,
+    anchorQuote: null,
+    canLocateOnPage: false,
+    options: [],
+    messages: [],
+    unread: false,
+    resolved: false,
+    isPinned: false,
+    revision: null,
+    updatedAt: "2026-12-17T10:00:00Z",
+    ...overrides,
+  };
+}
+
+void test("resolveRowDestination formats human-friendly destinations and never leaks internal strings", () => {
+  const ctx = {
+    artifactId: "sess-1",
+    currentRoute: "/s/sess-1/p/overview",
+    revisionLabel: "round",
+    currentRevision: 2,
+  };
+
+  const herePage = makePage({
+    docId: "pair:sess-1:page:overview",
+    targetId: "sess-1",
+    title: "Overview",
+    href: "/s/sess-1/p/overview",
+    isCurrent: true,
+    revision: 2,
+  });
+  assert.deepEqual(resolveRowDestination(herePage, ctx), {
+    label: "Here",
+    navigates: false,
+  });
+
+  const siblingPage = makePage({
+    docId: "pair:sess-1:page:rollout-plan",
+    targetId: "sess-1",
+    title: "Rollout plan",
+    href: "/s/sess-1/p/rollout-plan",
+    revision: 2,
+  });
+  assert.deepEqual(resolveRowDestination(siblingPage, ctx), {
+    label: "Rollout plan",
+    navigates: true,
+  });
+
+  const olderRoundPage = makePage({
+    docId: "pair:sess-1:r1:legacy-metrics",
+    targetId: "sess-1",
+    title: "Legacy metrics",
+    href: "/s/sess-1/r/1/p/legacy-metrics",
+    revision: 1,
+  });
+  assert.deepEqual(resolveRowDestination(olderRoundPage, ctx), {
+    label: "Round 1 › Legacy metrics",
+    navigates: true,
+  });
+
+  const otherSessionPage = makePage({
+    docId: "pair:sess-2:page:retries",
+    targetId: "sess-2",
+    title: "Retries",
+    subtitle: "Billing Queue · Round 2",
+    href: "/s/sess-2/p/retries",
+    namespace: "pair",
+    revision: 2,
+  });
+  assert.deepEqual(resolveRowDestination(otherSessionPage, ctx), {
+    label: "Billing Queue",
+    navigates: true,
+  });
+
+  const otherSessionRoot = makePage({
+    docId: "collection:sess-2",
+    targetId: "sess-2",
+    title: "Billing Queue",
+    subtitle: "round 2",
+    href: "/s/sess-2",
+    namespace: "pair",
+    revision: 2,
+  });
+  assert.deepEqual(resolveRowDestination(otherSessionRoot, ctx), {
+    label: "Round 2 · Billing Queue",
+    navigates: true,
+  });
+
+  const otherSessionAgreed = makePage({
+    docId: "pair:sess-2:agreed",
+    targetId: "sess-2",
+    title: "Billing Queue: Agreed",
+    subtitle: "Round 2",
+    href: "/s/sess-2/agreed",
+    namespace: "pair",
+    revision: 2,
+  });
+  assert.deepEqual(resolveRowDestination(otherSessionAgreed, ctx), {
+    label: "Billing Queue",
+    navigates: true,
+  });
+
+  const standaloneHtml = makePage({
+    docId: "artifact:html-1",
+    targetId: "html-1",
+    title: "Latency Report",
+    subtitle: "html rev 1",
+    href: "/a/html-1",
+    namespace: "artifact",
+    revision: 1,
+    hubHit: makeHit({
+      id: "artifact:html-1",
+      targetId: "html-1",
+      title: "Latency Report",
+      subtitle: "html rev 1",
+      href: "/a/html-1",
+      tags: ["html", "artifact", "live"],
+    }),
+  });
+  assert.deepEqual(resolveRowDestination(standaloneHtml, ctx), {
+    label: "Standalone",
+    navigates: true,
+  });
+
+  const attachedUrl = makePage({
+    docId: "artifact:url-1",
+    targetId: "url-1",
+    title: "Local Dev App",
+    subtitle: "url rev 1",
+    href: "/a/url-1",
+    namespace: "artifact",
+    revision: 1,
+    hubHit: makeHit({
+      id: "artifact:url-1",
+      targetId: "url-1",
+      title: "Local Dev App",
+      subtitle: "url rev 1",
+      href: "/a/url-1",
+      tags: ["url", "artifact", "live"],
+    }),
+  });
+  assert.deepEqual(resolveRowDestination(attachedUrl, ctx), {
+    label: "Attached page",
+    navigates: true,
+  });
+
+  const hereThread = makeThread({
+    targetId: "sess-1",
+    threadId: "th-here",
+    title: "Question here",
+    isLocal: true,
+    isOnCurrentRoute: true,
+  });
+  assert.deepEqual(resolveRowDestination(hereThread, ctx), {
+    label: "Here",
+    navigates: false,
+  });
+});
+
+void test("Round N filter isolates session rounds from standalone HTML and attached URL rev 1 artifacts", () => {
+  const round2Page = makePage({
+    docId: "pair:sess-1:page:overview",
+    targetId: "sess-1",
+    title: "Overview",
+    subtitle: "Session · Round 2",
+    href: "/s/sess-1/p/overview",
+    revision: 2,
+  });
+  const round1Page = makePage({
+    docId: "pair:sess-1:r1:legacy",
+    targetId: "sess-1",
+    title: "Legacy metrics",
+    subtitle: "Session · Round 1",
+    href: "/s/sess-1/r/1/p/legacy",
+    revision: 1,
+  });
+  const standaloneHtml = makePage({
+    docId: "artifact:html-1",
+    targetId: "html-1",
+    title: "Standalone HTML",
+    subtitle: "html rev 1",
+    href: "/a/html-1",
+    namespace: "artifact",
+    revision: 1,
+    hubHit: makeHit({
+      id: "artifact:html-1",
+      targetId: "html-1",
+      title: "Standalone HTML",
+      subtitle: "html rev 1",
+      href: "/a/html-1",
+      tags: ["html", "artifact", "live"],
+    }),
+  });
+  const attachedUrl = makePage({
+    docId: "artifact:url-1",
+    targetId: "url-1",
+    title: "Attached URL",
+    subtitle: "url rev 1",
+    href: "/a/url-1",
+    namespace: "artifact",
+    revision: 1,
+    hubHit: makeHit({
+      id: "artifact:url-1",
+      targetId: "url-1",
+      title: "Attached URL",
+      subtitle: "url rev 1",
+      href: "/a/url-1",
+      tags: ["url", "artifact", "live"],
+    }),
+  });
+  const standaloneThread = makeThread({
+    targetId: "html-1",
+    threadId: "th-html",
+    title: "Standalone thread",
+    sourceHref: "/a/html-1#thread=th-html",
+    revision: 1,
+  });
+
+  const items: WorkbenchItem[] = [
+    round2Page,
+    round1Page,
+    standaloneHtml,
+    attachedUrl,
+    standaloneThread,
+  ];
+
+  // With only Round 2 session items + standalone rev 1 artifacts, rev 1 is NOT offered as a Round
+  assert.deepEqual(
+    collectAvailableRevisions([round2Page, standaloneHtml, attachedUrl], {
+      artifactId: "sess-1",
+      revisionLabel: "round",
+    }),
+    [2],
+  );
+
+  // Filtering by Round 1 only returns session Round 1 items, never standalone HTML/URL artifacts
+  const round1Filtered = filterWorkbenchItems(
+    items,
+    {
+      localOnly: false,
+      selectedKinds: [],
+      revisionFilter: 1,
+      revisionLabel: "round",
+    },
+    "sess-1",
+  );
+  assert.deepEqual(
+    round1Filtered.map((item) => item.key),
+    [round1Page.key],
+  );
+});
+
+function parsePx(value: string | number | undefined): number {
+  return Number.parseFloat(String(value ?? "0"));
+}
+
+void test("computeFreeDockAnchoredStyle places popovers clear of free-placed vertical and horizontal docks and preserves default right-edge alignment", () => {
+  const viewport = { w: 1440, h: 900 };
+  const zeroSafe = { top: 0, right: 0, bottom: 0, left: 0 };
+
+  // 1. Default right-edge vertical dock keeps right: 68px
+  const rightEdge = computeFreeDockAnchoredStyle({
+    dock: {
+      rect: { left: 1384, top: 304, width: 42, height: 292 },
+      isVertical: true,
+    },
+    width: 376,
+    safe: zeroSafe,
+    viewport,
+  });
+  assert.equal(rightEdge.left, "auto");
+  assert.equal(rightEdge.right, "68px");
+  assert.equal(rightEdge.bottom, "304px");
+
+  // 2. Interior vertical dock at (200, 300) opens cleanly to the right with zero overlap
+  const freeVert = computeFreeDockAnchoredStyle({
+    dock: {
+      rect: { left: 200, top: 300, width: 42, height: 292 },
+      isVertical: true,
+    },
+    width: 376,
+    safe: zeroSafe,
+    viewport,
+  });
+  assert.equal(freeVert.right, "auto");
+  assert.ok(
+    parsePx(freeVert.left) >= 200 + 42 + 12,
+    `Expected popover left (${String(freeVert.left)}) to clear vertical dock right edge (242)`,
+  );
+
+  // 3. Interior horizontal dock at (200, 80) opens cleanly below with zero overlap
+  const freeHoriz = computeFreeDockAnchoredStyle({
+    dock: {
+      rect: { left: 200, top: 80, width: 324, height: 42 },
+      isVertical: false,
+    },
+    width: 360,
+    safe: zeroSafe,
+    viewport,
+  });
+  assert.equal(freeHoriz.bottom, "auto");
+  assert.ok(
+    parsePx(freeHoriz.top) >= 80 + 42 + 12,
+    `Expected popover top (${String(freeHoriz.top)}) to clear horizontal dock bottom edge (122)`,
+  );
+
+  // 4. Bottom-center horizontal dock opens cleanly above and respects safe insets
+  const bottomHoriz = computeFreeDockAnchoredStyle({
+    dock: {
+      rect: { left: 558, top: 844, width: 324, height: 42 },
+      isVertical: false,
+    },
+    width: 360,
+    safe: { top: 48, right: 0, bottom: 0, left: 220 },
+    viewport,
+  });
+  assert.equal(bottomHoriz.top, "auto");
+  assert.ok(
+    parsePx(bottomHoriz.bottom) >= 900 - 844 + 12,
+    `Expected popover bottom (${String(bottomHoriz.bottom)}) to clear bottom dock`,
+  );
+  assert.ok(
+    parsePx(bottomHoriz.left) >= 220 + 14,
+    `Expected popover left (${String(bottomHoriz.left)}) to respect safeRect.left`,
+  );
+});
+
+void test("savePendingDraft, consumePendingDraft, and clearPendingDraft preserve unsaved drafts across navigation", () => {
+  const store = new Map<string, string>();
+  const mockWindow = {
+    sessionStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, val: string) => {
+        store.set(key, val);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+    },
+  };
+  const prevWindow: unknown = Reflect.get(globalThis, "window");
+  Reflect.set(globalThis, "window", mockWindow);
+  try {
+    const attachment: Attachment = {
+      id: "att-1",
+      kind: "image",
+      mimeType: "image/png",
+      fileName: "shot.png",
+      filePath: "/uploads/shot.png",
+      width: 200,
+      height: 120,
+    };
+    const draft: PendingNewDraft = {
+      mode: "note",
+      anchor: {
+        kind: "text",
+        selector: "p:nth-of-type(1)",
+        quote: "p99 latency",
+        prefix: "check ",
+        suffix: " budget",
+        occurrence: 0,
+        route: "/s/sess-1/p/overview",
+      },
+      rect: { left: 40, top: 100, width: 120, height: 20 },
+      draft: { text: "Verify p99 latency budget", attachments: [attachment] },
+      route: "/s/sess-1/p/overview",
+    };
+
+    savePendingDraft("sess-1", draft);
+    const restored = consumePendingDraft("sess-1");
+    assert.deepEqual(restored, draft);
+    assert.equal(consumePendingDraft("sess-1"), null);
+
+    savePendingDraft("sess-1", draft);
+    clearPendingDraft("sess-1");
+    assert.equal(consumePendingDraft("sess-1"), null);
+  } finally {
+    if (prevWindow === undefined) {
+      Reflect.deleteProperty(globalThis, "window");
+    } else {
+      Reflect.set(globalThis, "window", prevWindow);
+    }
+  }
+});

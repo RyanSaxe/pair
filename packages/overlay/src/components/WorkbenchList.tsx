@@ -23,13 +23,17 @@ import {
   groupWorkbenchListSections,
   isWorkbenchItemPinned,
   type WorkbenchItem,
+  type WorkbenchListSection,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
+import { isCoarsePointer } from "../viewport.ts";
+import { type RowDestinationContext } from "./commandSheetHelpers.ts";
 import { WorkbenchScopeToggle } from "./WorkbenchSearchBar.tsx";
 
 export interface WorkbenchListProps {
   readonly items: readonly WorkbenchItem[];
+  readonly sections?: readonly WorkbenchListSection[];
   readonly selectedKey: string | null;
   readonly effectiveView: WorkbenchView;
   readonly isSearching: boolean;
@@ -38,6 +42,11 @@ export interface WorkbenchListProps {
   readonly unknownNamespace: string | null;
   readonly inboxCount: number;
   readonly stickyKeys?: ReadonlySet<string>;
+  readonly artifactId?: string;
+  readonly currentRoute?: string;
+  readonly scopeLabel?: string;
+  readonly revisionLabel?: string;
+  readonly currentRevision?: number;
   readonly onChangeView: (next: WorkbenchView) => void;
   readonly onSelectItem: (item: WorkbenchItem, fromPointer: boolean) => void;
   readonly onActivateItem?: (item: WorkbenchItem) => void;
@@ -97,15 +106,18 @@ function resolveEmptyMessage(options: {
   if (options.unknownNamespace) {
     return `No namespace “${options.unknownNamespace}”.`;
   }
-  if (options.isSearching) return "No matching items.";
+  if (options.isSearching) return "No matching results.";
   return options.view === "inbox" ? "Inbox is clear." : "Nothing here yet.";
+}
+
+function preventRowMouseFocus(ev: { preventDefault: () => void }): void {
+  if (!isCoarsePointer()) ev.preventDefault();
 }
 
 function WorkbenchRowEnd(props: {
   readonly age: string;
   readonly isResolved: boolean;
   readonly pinned: boolean;
-  readonly unread: boolean;
 }): ReactElement {
   return (
     <span className="cw-row-end">
@@ -116,9 +128,34 @@ function WorkbenchRowEnd(props: {
       {props.pinned && (
         <Pin size={11} className="cw-pin-ic" aria-label="Pinned" />
       )}
-      {props.unread && <span className="cw-dot" aria-hidden="true" />}
     </span>
   );
+}
+
+function WorkbenchRowBottom(props: {
+  readonly subline: string;
+  readonly searchText: string;
+}): ReactElement | null {
+  if (!props.subline) return null;
+  return (
+    <span className="cw-row-bottom">
+      <span className="cw-row-sub">
+        <HighlightedInline text={props.subline} query={props.searchText} />
+      </span>
+    </span>
+  );
+}
+
+function deriveRowFlags(item: WorkbenchItem): {
+  pinned: boolean;
+  isOpenAsk: boolean;
+  isResolved: boolean;
+} {
+  return {
+    pinned: isWorkbenchItemPinned(item),
+    isOpenAsk: item.kind === "thread" && item.isAsk && !item.resolved,
+    isResolved: item.kind === "thread" && item.resolved,
+  };
 }
 
 function WorkbenchRow(props: {
@@ -126,15 +163,14 @@ function WorkbenchRow(props: {
   readonly selected: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
+  readonly destinationCtx: RowDestinationContext | null;
   readonly onSelect: (item: WorkbenchItem) => void;
   readonly onActivate?: (item: WorkbenchItem) => void;
 }): ReactElement {
-  const { item } = props;
-  const pinned = isWorkbenchItemPinned(item);
+  const { item, onActivate } = props;
+  const { pinned, isOpenAsk, isResolved } = deriveRowFlags(item);
   const age = formatCompactAge(item.updatedAt);
   const subline = buildRowSubline(item, props.scopedNamespace);
-  const isOpenAsk = item.kind === "thread" && item.isAsk && !item.resolved;
-  const isResolved = item.kind === "thread" && item.resolved;
 
   return (
     <button
@@ -146,12 +182,14 @@ function WorkbenchRow(props: {
       data-pinned={pinned ? "" : undefined}
       data-resolved={isResolved ? "" : undefined}
       title={item.title}
+      onMouseDown={preventRowMouseFocus}
       onClick={() => props.onSelect(item)}
-      onDoubleClick={
-        props.onActivate ? () => props.onActivate?.(item) : undefined
-      }
+      onDoubleClick={onActivate ? () => onActivate(item) : undefined}
     >
       <span className="cw-row-top">
+        <span className="cw-unread-gutter" aria-hidden="true">
+          {item.unread && <span className="cw-dot" />}
+        </span>
         <span
           className="ic"
           data-tone={isOpenAsk ? "ask" : undefined}
@@ -160,38 +198,56 @@ function WorkbenchRow(props: {
           <RowTypeIcon item={item} />
         </span>
         <span className="cw-row-t">{item.title}</span>
-        <WorkbenchRowEnd
-          age={age}
-          isResolved={isResolved}
-          pinned={pinned}
-          unread={item.unread}
-        />
+        <WorkbenchRowEnd age={age} isResolved={isResolved} pinned={pinned} />
       </span>
-      {subline && (
-        <span className="cw-row-sub">
-          <HighlightedInline text={subline} query={props.searchText} />
-        </span>
-      )}
+      <WorkbenchRowBottom subline={subline} searchText={props.searchText} />
     </button>
   );
 }
 
+function buildDestinationContext(
+  props: Pick<
+    WorkbenchListProps,
+    "artifactId" | "currentRoute" | "revisionLabel" | "currentRevision"
+  >,
+): RowDestinationContext | null {
+  if (!props.artifactId || !props.currentRoute) return null;
+  return {
+    artifactId: props.artifactId,
+    currentRoute: props.currentRoute,
+    revisionLabel: props.revisionLabel,
+    currentRevision: props.currentRevision,
+  };
+}
+
 function renderListItems(props: {
   readonly items: readonly WorkbenchItem[];
+  readonly sections?: readonly WorkbenchListSection[];
   readonly selectedKey: string | null;
   readonly effectiveView: WorkbenchView;
   readonly isSearching: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly stickyKeys?: ReadonlySet<string>;
+  readonly destinationCtx: RowDestinationContext | null;
+  readonly scopeLabel?: string;
   readonly onSelectItem: (item: WorkbenchItem) => void;
   readonly onActivateItem?: (item: WorkbenchItem) => void;
 }): ReactElement {
-  const sections = groupWorkbenchListSections(props.items, {
-    view: props.effectiveView,
-    isSearching: props.isSearching,
-    stickyKeys: props.stickyKeys,
-  });
+  const sections =
+    props.sections ??
+    groupWorkbenchListSections(props.items, {
+      view: props.effectiveView,
+      isSearching: props.isSearching,
+      stickyKeys: props.stickyKeys,
+      distance: props.destinationCtx
+        ? {
+            artifactId: props.destinationCtx.artifactId,
+            currentRoute: props.destinationCtx.currentRoute,
+            scopeLabel: props.scopeLabel,
+          }
+        : undefined,
+    });
 
   return (
     <>
@@ -205,6 +261,7 @@ function renderListItems(props: {
               selected={item.key === props.selectedKey}
               searchText={props.searchText}
               scopedNamespace={props.scopedNamespace}
+              destinationCtx={props.destinationCtx}
               onSelect={props.onSelectItem}
               onActivate={props.onActivateItem}
             />
@@ -217,10 +274,13 @@ function renderListItems(props: {
 
 export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const scrollKey = props.selectedKey
+    ? `${props.effectiveView}:${props.isSearching ? 1 : 0}:${props.selectedKey}`
+    : null;
 
   useEffect(() => {
     const box = listRef.current;
-    if (!box || !props.selectedKey) return;
+    if (!box || !scrollKey) return;
     const active = box.querySelector('[aria-selected="true"]');
     if (!(active instanceof HTMLElement)) return;
     active.scrollIntoView({ block: "nearest" });
@@ -236,9 +296,10 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
     ) {
       active.focus({ preventScroll: true });
     }
-  }, [props.selectedKey]);
+  }, [scrollKey]);
 
   const label = props.effectiveView === "inbox" ? "Inbox" : "All";
+  const destinationCtx = buildDestinationContext(props);
 
   return (
     <nav className="cw-list" aria-label="Workbench list">
@@ -259,12 +320,15 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
         >
           {renderListItems({
             items: props.items,
+            sections: props.sections,
             selectedKey: props.selectedKey,
             effectiveView: props.effectiveView,
             isSearching: props.isSearching,
             searchText: props.searchText,
             scopedNamespace: props.scopedNamespace,
             stickyKeys: props.stickyKeys,
+            destinationCtx,
+            scopeLabel: props.scopeLabel,
             onSelectItem: (item) => props.onSelectItem(item, true),
             onActivateItem: props.onActivateItem,
           })}

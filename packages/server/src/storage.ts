@@ -23,7 +23,6 @@ import type {
   NotificationItem,
   Revision,
   SearchDocument,
-  SearchTier,
   Thread,
   ThreadState,
 } from "@ryansaxe/pair-protocol";
@@ -76,7 +75,15 @@ import type {
 } from "./storage-schemas.ts";
 
 import { extractIndexableText } from "./text-extract.ts";
-import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";
+import {
+  applyPlainCollectionPageLink,
+  buildCollectionSearchDoc,
+  buildPlainCollectionPageMap,
+  buildThreadSearchDocument,
+  collectPluginPageArtifactIds,
+  livenessToSearchTier,
+  shouldIndexThread,
+} from "./thread-meta.ts";
 
 export { extractIndexableText } from "./text-extract.ts";
 export {
@@ -117,12 +124,6 @@ function nowIso(): string {
 
 function generateId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 12)}`;
-}
-
-function livenessToSearchTier(liveness: LivenessState): SearchTier {
-  if (liveness === "live") return "live";
-  if (liveness === "archived") return "archived";
-  return "recent";
 }
 
 function deriveNextThreadState(
@@ -704,10 +705,13 @@ export class PairStore {
   ): Thread | null {
     const existing = this.getThread(targetId, threadId);
     if (!existing) return null;
+    const preserveTimestamp =
+      existing.state === state ||
+      (existing.state === "unread" && state === "waiting");
     const updated = ThreadSchema.parse({
       ...existing,
       state,
-      updatedAt: nowIso(),
+      updatedAt: preserveTimestamp ? existing.updatedAt : nowIso(),
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;
@@ -888,6 +892,10 @@ export class PairStore {
   buildArtifactSearchDocument(
     artifact: Artifact,
     nowMs?: number,
+    plainPageMap?: ReadonlyMap<
+      string,
+      { readonly id: string; readonly pageId: string }
+    >,
   ): SearchDocument {
     const rev = this.readRevision(artifact.id, artifact.currentRevision);
     let rawText = "";
@@ -906,7 +914,7 @@ export class PairStore {
     const subtitle =
       rev?.revision.summary ??
       `${artifact.kind} rev ${artifact.currentRevision}`;
-    return SearchDocumentSchema.parse({
+    const doc = SearchDocumentSchema.parse({
       id: `artifact:${artifact.id}`,
       providerId: artifact.providerId,
       namespace,
@@ -919,61 +927,36 @@ export class PairStore {
       tags: [artifact.kind, namespace, liveness],
       updatedAt: artifact.updatedAt,
     });
+    const pageMap =
+      plainPageMap ?? buildPlainCollectionPageMap(this.listCollections());
+    return applyPlainCollectionPageLink(doc, pageMap);
   }
 
   buildCollectionSearchDocument(
     collection: Collection,
     nowMs?: number,
   ): SearchDocument {
-    const liveness = deriveLiveness({
-      archived: collection.archived,
-      lease: collection.lease,
-      nowMs,
-    });
-    const namespace = resolveNamespace(
-      collection.namespace,
-      collection.providerId,
-    );
-    const pageTitles = collection.pages.map((p) => p.title).join(" ");
-    return SearchDocumentSchema.parse({
-      id: `collection:${collection.id}`,
-      providerId: collection.providerId,
-      namespace,
-      targetId: collection.id,
-      title: collection.title,
-      subtitle: `round ${collection.round}`,
-      body: pageTitles || collection.title,
-      href: `/s/${collection.id}`,
-      tier: livenessToSearchTier(liveness),
-      tags: [namespace, liveness],
-      updatedAt: collection.updatedAt,
-    });
-  }
-
-  private collectPluginPageArtifactIds(
-    collections: readonly Collection[],
-  ): Set<string> {
-    const ids = new Set<string>();
-    for (const col of collections) {
-      if (col.providerId === "collection") continue;
-      for (const page of col.pages) ids.add(page.artifactId);
-    }
-    return ids;
+    return buildCollectionSearchDoc(collection, nowMs);
   }
 
   isPluginManagedPageArtifact(artifactId: string): boolean {
-    return this.collectPluginPageArtifactIds(this.listCollections()).has(
-      artifactId,
-    );
+    return collectPluginPageArtifactIds(this.listCollections()).has(artifactId);
   }
 
   buildSearchDocuments(options?: { nowMs?: number }): SearchDocument[] {
     const docs: SearchDocument[] = [];
     const collections = this.listCollections();
-    const pluginPageIds = this.collectPluginPageArtifactIds(collections);
+    const pluginPageIds = collectPluginPageArtifactIds(collections);
+    const plainPageMap = buildPlainCollectionPageMap(collections);
     for (const artifact of this.listArtifacts()) {
       if (pluginPageIds.has(artifact.id)) continue;
-      docs.push(this.buildArtifactSearchDocument(artifact, options?.nowMs));
+      docs.push(
+        this.buildArtifactSearchDocument(
+          artifact,
+          options?.nowMs,
+          plainPageMap,
+        ),
+      );
     }
     for (const collection of collections) {
       docs.push(this.buildCollectionSearchDocument(collection, options?.nowMs));

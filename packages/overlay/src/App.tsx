@@ -25,7 +25,7 @@ import {
   OverlayInteractionBoxes,
   renderOverlaySurface,
 } from "./components/OverlaySurfaces.tsx";
-import { PinsLayer } from "./components/PinsLayer.tsx";
+import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
 import {
   isMobileOrCoarseViewport,
   SelectionBar,
@@ -81,6 +81,7 @@ import { pickNextPriorityThread } from "./state/threadCycle.ts";
 import {
   buildOfflineHandoffText,
   closePopoverDraft,
+  filterCurrentPageNotifications,
   handleEscapeAction,
   handleStatusPillAction,
   jumpOnCurrentPage,
@@ -91,6 +92,8 @@ import {
   pulseAnchorElement,
   resolveInitialOverlaySurface,
   runStageOps,
+  useOverlayShortcuts,
+  useStagePersistDispatch,
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { isCompactViewport } from "./viewport.ts";
@@ -161,6 +164,10 @@ function useSidebarOpenAttr(): "true" | undefined {
   return open ? "true" : undefined;
 }
 
+function toDataFlag(active: boolean): "true" | undefined {
+  return active ? "true" : undefined;
+}
+
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [surface, dispatch] = useReducer(
     overlayReducer,
@@ -226,6 +233,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const defaultNewMode = readOnlyNotes ? "ask" : "note";
   const safeRect = useSafeRect();
   const sidebarOpenAttr = useSidebarOpenAttr();
+  const hostDrawerOpen = useHostDrawerOpen();
 
   const onAnnotate = useCallback(
     (selector: string, label: string): void => {
@@ -269,13 +277,21 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const showOutlineTrigger = shouldShowOutlineTrigger(props.config);
 
   const routeCtx = { currentRoute, isProxy: sync.isProxy };
+  const dispatchWithStagePersist = useStagePersistDispatch({
+    config: props.config,
+    transport: props.transport,
+    dispatch,
+    sync,
+    readOnlyNotes,
+    onError: setPopoverError,
+  });
   const env: StageEnv = {
     artifactId: props.config.artifactId,
     apiBase: props.config.apiBase,
     theme: sync.theme,
     feedback: sync.feedback,
     transport: props.transport,
-    dispatch,
+    dispatch: dispatchWithStagePersist,
     readOnlyNotes,
   };
   const ui: SubmitUiState = {
@@ -434,8 +450,17 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       return;
     }
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-    const picked = cycleUnreadNotification(
+    const pageNotifs = filterCurrentPageNotifications(
       notifications.notifications,
+      {
+        artifactId: props.config.artifactId,
+        currentRoute,
+        notes: sync.feedback.notes,
+        threads: sync.feedback.threads,
+      },
+    );
+    const picked = cycleUnreadNotification(
+      pageNotifs,
       lastUnreadNotifIdRef.current,
       { direction: delta > 0 ? "next" : "prev" },
     );
@@ -450,6 +475,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       unreadThreadIds: sync.unreadThreadIds,
       currentThreadId: flags.openThreadId,
       delta,
+      currentRoute,
+      artifactId: props.config.artifactId,
     });
     if (!nextThread) return;
     setCaptureMode(false);
@@ -461,6 +488,28 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       autoFocusComposer: false,
     });
     pulseAnchorElement(nextThread.anchor);
+  };
+
+  const cycleThread = (delta: 1 | -1): void => {
+    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
+    const next = pickNextPriorityThread({
+      threads: sync.feedback.threads,
+      unreadThreadIds: sync.unreadThreadIds,
+      currentThreadId: flags.openThreadId,
+      delta,
+      currentRoute,
+      artifactId: props.config.artifactId,
+    });
+    if (!next) return;
+    clearShieldModes();
+    setPopoverError(null);
+    openFeedbackItem("thread", next.id, {
+      env,
+      sync,
+      openSeqRef,
+      autoFocusComposer: false,
+    });
+    pulseAnchorElement(next.anchor);
   };
 
   const pres = deriveOverlayPresentation({
@@ -498,6 +547,25 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       clearShieldModes();
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
+    },
+    onRestoreDraft: (pending) => {
+      clearShieldModes();
+      setPopoverError(null);
+      actions.scrollAnchorIfOffscreen(pending.anchor);
+      dispatch({
+        type: "set_surface",
+        next: {
+          kind: "popover",
+          selection: {
+            kind: "new",
+            mode: pending.mode,
+            anchor: pending.anchor,
+            rect: pending.rect,
+          },
+          draft: pending.draft,
+          minimized: false,
+        },
+      });
     },
   });
 
@@ -575,7 +643,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onToggleOutline: showOutlineTrigger ? toggleOutline : undefined,
     onToggleBell: toggleBell,
     onToggleSettings: toggleSettings,
-    onToggleSheet: toggleSheet,
     onSendHotkey: () => {
       if (surface.kind === "send") {
         sendSubmitRef.current?.();
@@ -587,24 +654,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       openGeneralComposer();
     },
-    onCycleThread: (delta) => {
-      if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-      const next = pickNextPriorityThread({
-        threads: sync.feedback.threads,
-        unreadThreadIds: sync.unreadThreadIds,
-        currentThreadId: flags.openThreadId,
-        delta,
-      });
-      if (!next) return;
-      clearShieldModes();
-      setPopoverError(null);
-      openFeedbackItem("thread", next.id, {
-        env,
-        sync,
-        openSeqRef,
-        autoFocusComposer: false,
-      });
-    },
+  });
+
+  useOverlayShortcuts({
+    surface,
+    hostElement: props.hostElement,
+    onToggleSheet: toggleSheet,
+    onToggleFolded: dock.toggleFolded,
+    onCycleThread: cycleThread,
     onCycleUnread: cycleUnread,
   });
 
@@ -755,6 +812,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       className="ov-root"
       data-theme={sync.theme}
       data-sidebar-open={sidebarOpenAttr}
+      data-host-drawer-open={toDataFlag(hostDrawerOpen)}
     >
       <output className="sr-only" aria-live="polite" aria-atomic="true">
         {pres.liveStatusText}
@@ -840,6 +898,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               place: effectiveDockPlace,
               folded: dock.folded,
               hasStatusPill: pres.dockHasStatusPill,
+              safe: safeRect,
             },
             onJumpNotification: jumpToNotification,
             onRunStageOps: (fn) => runStageOps(sync.reportError, fn),

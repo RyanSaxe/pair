@@ -74,7 +74,7 @@
 }
 
 .settings-rail {
-  width: 172px;
+  width: 158px;
   flex: none;
   display: flex;
   flex-direction: column;
@@ -135,7 +135,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  padding: 16px 20px 20px;
+  padding: 16px 18px 20px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -170,7 +170,7 @@
   color: var(--fg-2);
 }
 
-/* Color mode segmented control */
+/* Color mode & dock layout segmented controls */
 .settings-seg {
   margin: 0;
   border: 0;
@@ -183,17 +183,23 @@
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
+.settings-seg.settings-seg-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .settings-seg-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
+  min-width: 0;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 6px;
   border-radius: 7px;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--fg-2);
+  white-space: nowrap;
   transition:
     background 0.14s,
     color 0.14s,
@@ -218,6 +224,7 @@
   margin: 0;
   border: 0;
   padding: 0;
+  container-type: inline-size;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -227,8 +234,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  padding: 9px 10px;
   border-radius: 10px;
   background: var(--card);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -249,6 +258,10 @@
 }
 
 .settings-preset-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12.5px;
   font-weight: 500;
   color: var(--fg);
@@ -266,10 +279,19 @@
 }
 
 .settings-swatch {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+
+@container (max-width: 320px) {
+  .settings-preset-card {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 8px 10px;
+  }
 }
 
 /* Settings rows (toggles, selects, actions, info) */
@@ -317,8 +339,13 @@
 
 .settings-row-warn {
   font-size: 11.5px;
-  color: var(--note);
+  font-weight: 500;
+  color: #8a4f00;
   line-height: 1.4;
+}
+
+.ov-root[data-theme="dark"] .settings-row-warn {
+  color: var(--note);
 }
 
 /* Accessible toggle switch */
@@ -379,13 +406,44 @@
   background: var(--wash);
 }
 
-.settings-btn-danger {
+.settings-modal .settings-btn {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line-2);
+  background: var(--raise);
+  color: var(--fg);
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  transition:
+    background 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+}
+
+.settings-modal .settings-btn:hover {
+  background: var(--wash-2);
+  border-color: color-mix(in srgb, var(--fg) 32%, transparent);
+  color: var(--fg);
+}
+
+.settings-modal .settings-btn:active {
+  background: var(--wash);
+}
+
+.settings-modal .settings-btn-danger {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--red) 30%, transparent);
   color: var(--red);
   background: color-mix(in srgb, var(--red) 12%, transparent);
 }
 
-.settings-btn-danger:hover {
+.settings-modal .settings-btn-danger:hover {
   background: color-mix(in srgb, var(--red) 20%, transparent);
+  border-color: color-mix(in srgb, var(--red) 44%, transparent);
   color: var(--red);
 }
 

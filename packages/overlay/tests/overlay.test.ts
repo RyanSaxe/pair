@@ -329,8 +329,12 @@ void test("uncommitted draft notes are excluded from Send, activeThreadStatus ig
     "Retry policy",
   );
   assert.equal(
-    resolveRouteDisplayTitle("/s/sess-1/p/unknown", routeTitles),
-    "/s/sess-1/p/unknown",
+    resolveRouteDisplayTitle("/s/sess-1/p/rollout-plan", routeTitles),
+    "Rollout plan",
+  );
+  assert.equal(
+    resolveRouteDisplayTitle("/external/path", routeTitles),
+    "/external/path",
   );
 });
 
