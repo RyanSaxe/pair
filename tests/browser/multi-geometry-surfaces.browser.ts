@@ -830,18 +830,79 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       const pastState = await page.evaluate(() => {
         const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
         const tec = sr?.querySelector(".tec");
+        const heading = document.querySelector(".pair-doc h1");
         return {
-          hasBoxedBanner: Boolean(
-            document.querySelector(".pair-past-round-banner"),
-          ),
-          hasLegacyPill: Boolean(sr?.querySelector(".status-pill")),
-          consoleText: tec?.textContent ?? "",
+          hasBoxedBanner:
+            document.querySelector(".pair-past-round-banner") !== null,
+          hasLegacyPill: sr ? sr.querySelector(".status-pill") !== null : false,
+          consoleText: tec ? (tec.textContent ?? "") : "",
+          topInset: getComputedStyle(document.documentElement)
+            .getPropertyValue("--pair-top-inset")
+            .trim(),
+          tecBottom: tec ? tec.getBoundingClientRect().bottom : 0,
+          headingTop: heading ? heading.getBoundingClientRect().top : 0,
         };
       });
       assert.equal(pastState.hasBoxedBanner, false);
       assert.equal(pastState.hasLegacyPill, false);
       assert.match(pastState.consoleText, /Round 1 · Read only/);
       assert.match(pastState.consoleText, /Round 2/);
+      assert.ok(
+        parseFloat(pastState.topInset) >= 30,
+        `Expected --pair-top-inset >= 30px, got "${pastState.topInset}"`,
+      );
+      assert.ok(
+        pastState.headingTop >= pastState.tecBottom,
+        `Expected h1 top (${pastState.headingTop}) >= Top-Edge Console bottom (${pastState.tecBottom})`,
+      );
+
+      // Expanded single-run drawer renders one timeline and never clips horizontally
+      await fetch(`${hubUrl}/api/targets/${sessionId}/status`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          runId: "main",
+          label: "Verification run",
+          state: "running",
+          text: "Checking a long status message that must wrap cleanly inside the Top-Edge Console without clipping past the border",
+        }),
+      });
+      await page
+        .locator('#__pair_overlay_host__ button[aria-label="Toggle run list"]')
+        .waitFor({ state: "visible" });
+      await page
+        .locator('#__pair_overlay_host__ button[aria-label="Toggle run list"]')
+        .click();
+      await page
+        .locator("#__pair_overlay_host__ .tec-drawer")
+        .waitFor({ state: "visible" });
+      const drawerCheck = await page.evaluate(() => {
+        const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+        if (!sr) {
+          return { timelineCount: 0, scrollOverflow: 99, textClipsRight: true };
+        }
+        const drawer = sr.querySelector(".tec-drawer");
+        const tec = sr.querySelector(".tec");
+        const textEl = sr.querySelector(".tec-tl-text");
+        if (!drawer || !tec || !textEl) {
+          return { timelineCount: 0, scrollOverflow: 99, textClipsRight: true };
+        }
+        return {
+          timelineCount: sr.querySelectorAll(".tec-tl").length,
+          scrollOverflow: drawer.scrollWidth - drawer.clientWidth,
+          textClipsRight:
+            textEl.getBoundingClientRect().right >
+            tec.getBoundingClientRect().right + 1,
+        };
+      });
+      assert.equal(drawerCheck.timelineCount, 1);
+      assert.ok(drawerCheck.scrollOverflow <= 1);
+      assert.equal(drawerCheck.textClipsRight, false);
+      await fetch(`${hubUrl}/api/targets/${sessionId}/status`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId: "main", state: "done", text: "Done" }),
+      });
 
       // Ceiling retract compresses to tucked tab and expands back cleanly
       const retractBtn = page.locator(

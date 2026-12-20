@@ -21,7 +21,7 @@
   max-width: 540px;
   color: var(--fg);
   font: 500 13px/1.35 var(--sans);
-  background: color-mix(in srgb, var(--raise) 94%, transparent);
+  background: color-mix(in srgb, var(--raise) 97%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(1.2);
   backdrop-filter: blur(18px) saturate(1.2);
   border: 1px solid var(--line-2);
@@ -301,15 +301,21 @@
   border-top: 1px solid var(--line);
   max-height: min(320px, calc(var(--vv-h, 100dvh) - 120px));
   overflow-y: auto;
+  overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 6px 8px 8px 12px;
+  padding: 6px 12px 8px 12px;
+  box-sizing: border-box;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 4px;
+  min-width: 0;
 }
 
 .tec-run-group {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
+  min-width: 0;
 }
 
 .tec-run-row {
@@ -317,8 +323,9 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
   min-height: 32px;
-  padding: 3px 4px;
+  padding: 3px 2px;
   border-radius: 7px;
 }
 
@@ -340,6 +347,20 @@
   touch-action: manipulation;
 }
 
+.tec-run-btn .tec-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.tec-run-btn .tec-sub {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.tec-run-btn .tec-time {
+  margin-left: auto;
+}
+
 .tec-run-btn:hover {
   background: var(--wash);
 }
@@ -357,14 +378,18 @@
   padding: 0 0 0 12px;
   border-left: 1px solid var(--line-2);
   display: grid;
-  gap: 4px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
 }
 
 .tec-tl-item {
   display: flex;
   align-items: baseline;
   gap: 8px;
+  min-width: 0;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--fg-2);
 }
 
@@ -385,8 +410,10 @@
 }
 
 .tec-tl-text {
+  flex: 1;
   min-width: 0;
-  overflow-wrap: anywhere;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 .tec-earlier-btn {

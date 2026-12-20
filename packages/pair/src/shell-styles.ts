@@ -829,7 +829,7 @@ button.pair-pop-row:hover {
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding-top: 14px;
+  padding-top: max(14px, calc(var(--pair-top-inset, 0px) + 12px));
   padding-right: max(
     var(--doc-pad-x, 40px),
     calc(var(--pair-dock-right, 0px) + 12px - max(0px, (100vw - var(--page-width, 1160px)) / 2))
@@ -849,7 +849,7 @@ button.pair-pop-row:hover {
   );
 }
 .pair-doc:not(:has(> .pg-strip)) {
-  padding-top: 40px;
+  padding-top: max(40px, calc(var(--pair-top-inset, 0px) + 16px));
 }
 .pair-doc .pk-page {
   max-width: none;

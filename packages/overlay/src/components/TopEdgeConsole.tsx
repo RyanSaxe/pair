@@ -9,9 +9,9 @@ import type { ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
+  ArrowUpToLine,
   Check,
   ChevronDown,
-  ChevronUp,
   Copy,
   X,
 } from "lucide-react";
@@ -198,6 +198,25 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   );
 }
 
+function RunStateGlyph(props: {
+  readonly state: CalmRunSummary["state"];
+}): ReactElement {
+  if (props.state === "done") {
+    return (
+      <span className="tec-run-check" aria-hidden="true">
+        <Check size={12} strokeWidth={2.6} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className={props.state === "running" ? "tec-dot is-busy" : "tec-dot"}
+      data-tone={props.state === "error" ? "danger" : "accent"}
+      aria-hidden="true"
+    />
+  );
+}
+
 function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
@@ -206,6 +225,7 @@ function RunRow(props: {
 }): ReactElement {
   const { run, expanded, onOpenRun } = props;
   const navigable = isRunNavigable(run);
+  const showStepPreview = Boolean(run.currentStep && (!expanded || navigable));
   return (
     <div className="tec-run-group">
       <div className="tec-run-row">
@@ -218,21 +238,9 @@ function RunRow(props: {
             else props.onToggle();
           }}
         >
-          {run.state === "done" ? (
-            <span className="tec-run-check" aria-hidden="true">
-              <Check size={12} strokeWidth={2.6} />
-            </span>
-          ) : (
-            <span
-              className={
-                run.state === "running" ? "tec-dot is-busy" : "tec-dot"
-              }
-              data-tone={run.state === "error" ? "danger" : "accent"}
-              aria-hidden="true"
-            />
-          )}
+          <RunStateGlyph state={run.state} />
           <span className="tec-title">{run.label}</span>
-          {run.currentStep && (
+          {showStepPreview && (
             <span className="tec-sub">{run.currentStep}</span>
           )}
           <span className="tec-time">{run.elapsed.text}</span>
@@ -286,17 +294,13 @@ function PrimaryRunsBody(props: {
 }): ReactElement {
   const { runs, expandedId, onToggle, onOpenRun } = props;
   if (runs.length === 1 && runs[0]) {
-    const solo = runs[0];
     return (
-      <div className="tec-run-group">
-        <RunRow
-          run={solo}
-          expanded
-          onToggle={() => undefined}
-          onOpenRun={onOpenRun}
-        />
-        {!isRunNavigable(solo) && <RunTimeline run={solo} />}
-      </div>
+      <RunRow
+        run={runs[0]}
+        expanded
+        onToggle={() => undefined}
+        onOpenRun={onOpenRun}
+      />
     );
   }
   return (
@@ -644,7 +648,7 @@ function PrimaryRow(props: {
             aria-label="Retract status console"
             onClick={props.onTuck}
           >
-            <ChevronUp size={14} aria-hidden="true" />
+            <ArrowUpToLine size={14} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -657,13 +661,50 @@ function hasStatusDrawer(status: StatusPillModel): boolean {
   return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
 }
 
+function computeConsoleRestingHeight(el: HTMLElement): number {
+  let drawerHeight = 0;
+  for (const drawer of el.querySelectorAll<HTMLElement>(".tec-drawer")) {
+    drawerHeight += drawer.offsetHeight;
+  }
+  return Math.max(0, Math.round(el.offsetHeight - drawerHeight));
+}
+
+function useTopEdgeInset(node: HTMLOutputElement | null): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!node) {
+      root.style.removeProperty("--pair-top-inset");
+      return (): void => {
+        root.style.removeProperty("--pair-top-inset");
+      };
+    }
+    const sync = (): void => {
+      const resting = computeConsoleRestingHeight(node);
+      if (resting > 0) {
+        root.style.setProperty("--pair-top-inset", `${resting}px`);
+      } else {
+        root.style.removeProperty("--pair-top-inset");
+      }
+    };
+    sync();
+    const ro =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
+    ro?.observe(node);
+    return (): void => {
+      ro?.disconnect();
+      root.style.removeProperty("--pair-top-inset");
+    };
+  }, [node]);
+}
+
 function ConsoleTuckedBar(props: {
   readonly status: StatusPillModel;
+  readonly onNode: (el: HTMLOutputElement | null) => void;
   readonly onExpand: () => void;
 }): ReactElement {
   return (
     <div className="tec-stage" data-pair-ignore="1">
-      <output className="tec is-tucked" aria-live="polite">
+      <output ref={props.onNode} className="tec is-tucked" aria-live="polite">
         <button
           type="button"
           className="tec-tuck-btn"
@@ -711,6 +752,69 @@ function ConsoleShelves(props: {
   );
 }
 
+function ConsoleExpanded(props: {
+  readonly status: StatusPillModel;
+  readonly drawerOpen: boolean;
+  readonly copyFallbackText: string | null;
+  readonly onNode: (el: HTMLOutputElement | null) => void;
+  readonly onToggleDrawer: () => void;
+  readonly onTuck: () => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onCopyFallback: (text: string | null) => void;
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
+}): ReactElement {
+  const { status, drawerOpen, copyFallbackText } = props;
+  const hasDrawer = hasStatusDrawer(status);
+  const retractable = canRetractStatus(status);
+  return (
+    <div className="tec-stage" data-pair-ignore="1">
+      <output
+        ref={props.onNode}
+        className="tec"
+        aria-live="polite"
+        data-tone={status.tone}
+        data-busy={status.busy ? "true" : undefined}
+      >
+        <PrimaryRow
+          status={status}
+          hasDrawer={hasDrawer}
+          drawerOpen={drawerOpen && hasDrawer}
+          retractable={retractable}
+          onToggleDrawer={props.onToggleDrawer}
+          onTuck={props.onTuck}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onRetryWake={props.onRetryWake}
+          onCopyFallback={(text) => props.onCopyFallback(text)}
+        />
+        <ConsoleShelves
+          status={status}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onRetryWake={props.onRetryWake}
+          onCopyFallback={(text) => props.onCopyFallback(text)}
+        />
+        {drawerOpen && hasDrawer && (
+          <RunDrawer
+            status={status}
+            onOpenRun={props.onOpenRun}
+            onCopyFallback={(text) => props.onCopyFallback(text)}
+          />
+        )}
+        {copyFallbackText && (
+          <CopyFallbackPanel
+            text={copyFallbackText}
+            onClose={() => props.onCopyFallback(null)}
+          />
+        )}
+        {renderConsoleHairline(status)}
+      </output>
+    </div>
+  );
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -718,6 +822,10 @@ export function TopEdgeConsole(
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tucked, setTucked] = useState(false);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
+  const [consoleNode, setConsoleNode] = useState<HTMLOutputElement | null>(
+    null,
+  );
+  useTopEdgeInset(status && !hidden ? consoleNode : null);
 
   const handleOpenRun = useCallback(
     (run: CalmRunSummary): void => {
@@ -737,59 +845,32 @@ export function TopEdgeConsole(
 
   if (!status || hidden) return null;
 
-  const hasDrawer = hasStatusDrawer(status);
-  const retractable = canRetractStatus(status);
-  if (tucked && retractable) {
+  if (tucked && canRetractStatus(status)) {
     return (
-      <ConsoleTuckedBar status={status} onExpand={() => setTucked(false)} />
+      <ConsoleTuckedBar
+        status={status}
+        onNode={setConsoleNode}
+        onExpand={() => setTucked(false)}
+      />
     );
   }
 
   return (
-    <div className="tec-stage" data-pair-ignore="1">
-      <output
-        className="tec"
-        aria-live="polite"
-        data-tone={status.tone}
-        data-busy={status.busy ? "true" : undefined}
-      >
-        <PrimaryRow
-          status={status}
-          hasDrawer={hasDrawer}
-          drawerOpen={drawerOpen && hasDrawer}
-          retractable={retractable}
-          onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
-          onTuck={() => {
-            setDrawerOpen(false);
-            setTucked(true);
-          }}
-          onStatusAction={onStatusAction}
-          onDismissWake={onDismissWake}
-          onRetryWake={onRetryWake}
-          onCopyFallback={setCopyFallbackText}
-        />
-        <ConsoleShelves
-          status={status}
-          onStatusAction={onStatusAction}
-          onDismissWake={onDismissWake}
-          onRetryWake={onRetryWake}
-          onCopyFallback={setCopyFallbackText}
-        />
-        {drawerOpen && hasDrawer && (
-          <RunDrawer
-            status={status}
-            onOpenRun={handleOpenRun}
-            onCopyFallback={setCopyFallbackText}
-          />
-        )}
-        {copyFallbackText && (
-          <CopyFallbackPanel
-            text={copyFallbackText}
-            onClose={() => setCopyFallbackText(null)}
-          />
-        )}
-        {renderConsoleHairline(status)}
-      </output>
-    </div>
+    <ConsoleExpanded
+      status={status}
+      drawerOpen={drawerOpen}
+      copyFallbackText={copyFallbackText}
+      onNode={setConsoleNode}
+      onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
+      onTuck={() => {
+        setDrawerOpen(false);
+        setTucked(true);
+      }}
+      onOpenRun={handleOpenRun}
+      onCopyFallback={setCopyFallbackText}
+      onStatusAction={onStatusAction}
+      onDismissWake={onDismissWake}
+      onRetryWake={onRetryWake}
+    />
   );
 }
