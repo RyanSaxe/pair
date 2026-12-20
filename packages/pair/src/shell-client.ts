@@ -900,7 +900,7 @@ export function buildShellClientScript(
     }
 
     const navLink = target.closest(
-      ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, a.pair-prog-link, a.pg-arrow",
+      ".pair-nav-item, .pair-nav-ver-link, #pairRoundPop a, a.pair-prog-link, a.pg-foot-link",
     );
     if (
       navLink instanceof HTMLAnchorElement &&

@@ -677,3 +677,124 @@ void test("GET /api/threads preserves custom plugin route prefixes without /s/:i
   const match = body.threads.find((item) => item.id === thread.id);
   assert.equal(match?.href, `/r/pr-412/files/clipboard#thread=${thread.id}`);
 });
+
+void test("submission resets thread includeInReview, re-opts in on new activity, and includes newly resolved threads once", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createArtifact({
+    id: "art-send-scope",
+    title: "Send Scope",
+    kind: "html",
+    content: "<p>Hello</p>",
+    namespace: "artifact",
+  });
+  const base = `${env.url}/__pair/api/artifacts/art-send-scope`;
+  const headers = { "content-type": "application/json", Origin: env.url };
+
+  // Create two threads (both start includeInReview: true)
+  const t1Res = await fetch(`${base}/threads`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ anchor: { kind: "page" }, markdown: "First Q" }),
+  });
+  assert.equal(t1Res.status, 201);
+  const t1Id = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await t1Res.json()).thread.id;
+
+  const t2Res = await fetch(`${base}/threads`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Second Q" }),
+  });
+  assert.equal(t2Res.status, 201);
+  const t2Id = z
+    .object({ thread: z.object({ id: z.string() }) })
+    .parse(await t2Res.json()).thread.id;
+
+  // Send 1: both included, then reset to includeInReview: false with lastSentAt
+  const sub1Res = await fetch(`${base}/submissions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ summary: "Round 1" }),
+  });
+  assert.equal(sub1Res.status, 201);
+  const sub1 = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            includeInReview: z.boolean(),
+            lastSentAt: z.string().optional(),
+            resolvedAt: z.string().optional(),
+          }),
+        ),
+      }),
+    })
+    .parse(await sub1Res.json());
+  for (const th of sub1.feedback.threads) {
+    assert.equal(th.includeInReview, false);
+    assert.ok(th.lastSentAt);
+  }
+
+  // New reviewer reply on t1 flips includeInReview back to true; resolving t2 stamps resolvedAt
+  await new Promise((r) => setTimeout(r, 15));
+  const replyRes = await fetch(`${base}/threads/${t1Id}/messages`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ markdown: "Follow-up on t1" }),
+  });
+  assert.equal(replyRes.status, 200);
+  const resolveRes = await fetch(`${base}/threads/${t2Id}`, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ resolved: true }),
+  });
+  assert.equal(resolveRes.status, 200);
+  const afterPatch = z
+    .object({
+      feedback: z.object({
+        threads: z.array(
+          z.object({
+            id: z.string(),
+            includeInReview: z.boolean(),
+            resolved: z.boolean(),
+            resolvedAt: z.string().optional(),
+          }),
+        ),
+      }),
+    })
+    .parse(await resolveRes.json());
+  assert.equal(
+    afterPatch.feedback.threads.find((x) => x.id === t1Id)?.includeInReview,
+    true,
+  );
+  const t2After = afterPatch.feedback.threads.find((x) => x.id === t2Id);
+  assert.equal(t2After?.resolved, true);
+  assert.ok(t2After?.resolvedAt);
+
+  // Send 2: batch includes t2 with resolved: true once
+  const sub2Res = await fetch(`${base}/submissions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ summary: "Round 2" }),
+  });
+  assert.equal(sub2Res.status, 201);
+  const batches2 = env.server.store.listFeedback("art-send-scope");
+  const latestBatch2 = batches2.at(-1);
+  const resolvedEntry = latestBatch2?.threads?.find((x) => x.id === t2Id);
+  assert.equal(resolvedEntry?.resolved, true);
+
+  // Send 3: t2 does NOT repeat in batch.threads
+  const sub3Res = await fetch(`${base}/submissions`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ summary: "Round 3" }),
+  });
+  assert.equal(sub3Res.status, 201);
+  const latestBatch3 = env.server.store.listFeedback("art-send-scope").at(-1);
+  assert.equal(
+    latestBatch3?.threads?.find((x) => x.id === t2Id),
+    undefined,
+  );
+});

@@ -481,24 +481,7 @@ function viewNavKey(view: ShellView): string {
   return `page:${view.page.id}`;
 }
 
-function renderPageStripArrow(
-  direction: "prev" | "next",
-  target: PageNavEntry | undefined,
-): string {
-  const isPrev = direction === "prev";
-  const path = isPrev ? ICONS.chevronLeft : ICONS.chevronRight;
-  const icon = `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
-  if (!target) {
-    const label = isPrev ? "No previous page" : "No next page";
-    return `<button type="button" class="pg-arrow" disabled aria-label="${label}" title="${label}">${icon}</button>`;
-  }
-  const label = escapeHtml(
-    isPrev ? `Previous: ${target.title} ([)` : `Next: ${target.title} (])`,
-  );
-  return `<a class="pg-arrow" href="${target.href}" data-pg-nav="${direction}" title="${label}" aria-label="${label}">${icon}</a>`;
-}
-
-function renderPageFooterLink(
+function renderPageNavLink(
   direction: "prev" | "next",
   target: PageNavEntry | undefined,
 ): string {
@@ -523,12 +506,8 @@ function renderPageStrip(
   if (entries.length <= 1 || !current) return "";
   const prevTarget = entries[currentIndex - 1];
   const nextTarget = entries[currentIndex + 1];
-  if (end) {
-    return `<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">${renderPageFooterLink("prev", prevTarget)}${renderPageFooterLink("next", nextTarget)}</nav>`;
-  }
-  const prevArrow = renderPageStripArrow("prev", prevTarget);
-  const nextArrow = renderPageStripArrow("next", nextTarget);
-  return `<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">${currentIndex + 1} / ${entries.length}</span><span class="pg-arrows">${prevArrow}${nextArrow}</span></nav>`;
+  const cls = end ? "pg-strip end" : "pg-strip";
+  return `<nav class="${cls}" data-pair-ignore="1" aria-label="Page navigation">${renderPageNavLink("prev", prevTarget)}${renderPageNavLink("next", nextTarget)}</nav>`;
 }
 
 function renderCanvasBody(options: {

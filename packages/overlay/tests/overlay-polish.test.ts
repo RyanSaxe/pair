@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { partitionReviewQueue } from "../src/actions.ts";
 import { resolveRowDestination } from "../src/components/commandSheetHelpers.ts";
 import { computeFreeDockAnchoredStyle } from "../src/dockAnchorLayout.ts";
 import {
@@ -509,4 +510,105 @@ void test("phone dock defaults 18px clear of iOS home-indicator safe area, allow
   });
   assert.equal(viewport.h - (aboveBarDefault.y + dockSize.h), 64);
   assert.equal(viewport.h - (aboveBarDragged.y + dockSize.h), 64);
+});
+
+void test("partitionReviewQueue scopes Send to active threads with new activity or opt-in and surfaces newly resolved threads once", () => {
+  const feedback = {
+    artifactId: "art-send",
+    lastEventId: 5,
+    notes: [],
+    submissions: [],
+    inputs: {},
+    threads: [
+      {
+        id: "t-old-sent",
+        anchor: { kind: "page" as const },
+        messages: [
+          {
+            id: "m1",
+            author: "reviewer" as const,
+            markdown: "Old sent thread",
+            attachments: [],
+            createdAt: "2026-12-20T00:00:00Z",
+          },
+        ],
+        includeInReview: false,
+        lastSentAt: "2026-12-20T01:00:00Z",
+        resolved: false,
+        unread: false,
+        createdAt: "2026-12-20T00:00:00Z",
+        updatedAt: "2026-12-20T00:30:00Z",
+      },
+      {
+        id: "t-new-activity",
+        anchor: { kind: "page" as const },
+        messages: [
+          {
+            id: "m2",
+            author: "reviewer" as const,
+            markdown: "Fresh reply",
+            attachments: [],
+            createdAt: "2026-12-20T02:00:00Z",
+          },
+        ],
+        includeInReview: true,
+        lastSentAt: "2026-12-20T01:00:00Z",
+        resolved: false,
+        unread: false,
+        createdAt: "2026-12-20T00:00:00Z",
+        updatedAt: "2026-12-20T02:00:00Z",
+      },
+      {
+        id: "t-newly-resolved",
+        anchor: { kind: "page" as const },
+        messages: [
+          {
+            id: "m3",
+            author: "reviewer" as const,
+            markdown: "Resolved since last send",
+            attachments: [],
+            createdAt: "2026-12-20T00:10:00Z",
+          },
+        ],
+        includeInReview: false,
+        lastSentAt: "2026-12-20T01:00:00Z",
+        resolvedAt: "2026-12-20T02:30:00Z",
+        resolved: true,
+        unread: false,
+        createdAt: "2026-12-20T00:10:00Z",
+        updatedAt: "2026-12-20T02:30:00Z",
+      },
+      {
+        id: "t-already-sent-resolved",
+        anchor: { kind: "page" as const },
+        messages: [
+          {
+            id: "m4",
+            author: "reviewer" as const,
+            markdown: "Resolved before last send",
+            attachments: [],
+            createdAt: "2026-12-20T00:05:00Z",
+          },
+        ],
+        includeInReview: false,
+        lastSentAt: "2026-12-20T03:00:00Z",
+        resolvedAt: "2026-12-20T02:00:00Z",
+        resolved: true,
+        unread: false,
+        createdAt: "2026-12-20T00:05:00Z",
+        updatedAt: "2026-12-20T02:00:00Z",
+      },
+    ],
+  };
+
+  const q = partitionReviewQueue(feedback, "");
+  assert.deepEqual(
+    q.threads.map((t) => t.thread.id),
+    ["t-new-activity"],
+  );
+  assert.deepEqual(
+    q.resolvedThreads.map((t) => t.thread.id),
+    ["t-newly-resolved"],
+  );
+  assert.equal(q.canSend, true);
 });

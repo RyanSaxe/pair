@@ -901,7 +901,7 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
 
   function navigatePageStrip(direction, evt) {
     const link = document.querySelector(
-      '.pair-doc a.pg-arrow[data-pg-nav="' + direction + '"]',
+      '.pair-doc a.pg-foot-link[data-pg-nav="' + direction + '"]',
     );
     if (!(link instanceof HTMLAnchorElement)) return;
     const dest = new URL(link.href, window.location.origin);

@@ -125,6 +125,8 @@ const DeliveryReceiptSchema = z.object({
 const ThreadExtraSchema = z.object({
   seq: z.number().int().positive().optional(),
   includeInReview: z.boolean().optional(),
+  lastSentAt: z.string().optional(),
+  resolvedAt: z.string().optional(),
   anchor: OverlayAnchorSchema.optional(),
   acknowledgedAt: z.string().optional(),
   acknowledgedMessageId: z.string().optional(),
@@ -424,12 +426,26 @@ function resolveAckMessageId(
   return undefined;
 }
 
+function attachThreadTimestamps(
+  result: OverlayThread,
+  extra: ThreadExtra | undefined,
+  lastSentAt?: string,
+): void {
+  if (extra?.seq) result.seq = extra.seq;
+  if (lastSentAt) result.lastSentAt = lastSentAt;
+  if (extra?.resolvedAt) result.resolvedAt = extra.resolvedAt;
+}
+
 function attachThreadOptionalFields(
   result: OverlayThread,
   extra: ThreadExtra | undefined,
-  ids: { ackMsgId?: string; agreedMessageId?: string },
+  ids: {
+    ackMsgId?: string;
+    agreedMessageId?: string;
+    lastSentAt?: string;
+  },
 ): OverlayThread {
-  if (extra?.seq) result.seq = extra.seq;
+  attachThreadTimestamps(result, extra, ids.lastSentAt);
   if (ids.ackMsgId) result.acknowledgedMessageId = ids.ackMsgId;
   if (extra?.acknowledgedAt) result.acknowledgedAt = extra.acknowledgedAt;
   if (ids.agreedMessageId) result.agreedMessageId = ids.agreedMessageId;
@@ -468,12 +484,201 @@ function resolveOverlayThreadAnchor(
   return enrichOverlayAnchorWithPageRoute(baseAnchor, derivedRoute, pageId);
 }
 
+function buildLegacyThreadLastSentMap(
+  batches: readonly FeedbackBatch[],
+  sidecar: OverlaySidecar,
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const batch of batches) {
+    const extra = sidecar.submissionExtras[batch.id];
+    if (!extra) continue;
+    for (const threadId of extra.threadIds) {
+      const prev = map.get(threadId);
+      if (!prev || batch.createdAt > prev) {
+        map.set(threadId, batch.createdAt);
+      }
+    }
+  }
+  return map;
+}
+
+function isLegacyAlreadySent(
+  thread: ProtocolThread,
+  extra: ThreadExtra | undefined,
+  legacyLastSentAt: string | undefined,
+): boolean {
+  return (
+    extra?.lastSentAt === undefined &&
+    legacyLastSentAt !== undefined &&
+    thread.updatedAt <= legacyLastSentAt
+  );
+}
+
+function resolveThreadIncludeInReview(
+  thread: ProtocolThread,
+  extra: ThreadExtra | undefined,
+  legacyLastSentAt: string | undefined,
+): boolean {
+  if (thread.state === "resolved") return false;
+  if (isLegacyAlreadySent(thread, extra, legacyLastSentAt)) return false;
+  if (extra?.includeInReview !== undefined) return extra.includeInReview;
+  const sentAt = extra?.lastSentAt ?? legacyLastSentAt;
+  return sentAt === undefined || thread.updatedAt > sentAt;
+}
+
+export function isNewlyResolvedThread(
+  thread: ProtocolThread,
+  extra: ThreadExtra | undefined,
+): boolean {
+  if (thread.state !== "resolved" || !extra?.resolvedAt) return false;
+  return !extra.lastSentAt || extra.resolvedAt > extra.lastSentAt;
+}
+
+export function buildSubmissionThreadExtras(
+  prevExtras: Readonly<Record<string, ThreadExtra>>,
+  sentIds: readonly string[],
+  sentAt: string,
+): Record<string, ThreadExtra> {
+  const next: Record<string, ThreadExtra> = { ...prevExtras };
+  for (const id of sentIds) {
+    next[id] = {
+      ...prevExtras[id],
+      includeInReview: false,
+      lastSentAt: sentAt,
+    };
+  }
+  return next;
+}
+
+export function collectSubmissionThreads(options: {
+  readonly threads: readonly ProtocolThread[];
+  readonly sidecar: OverlaySidecar;
+  readonly batches: readonly FeedbackBatch[];
+  readonly requestedThreadIds?: readonly string[];
+}): {
+  readonly activeThreadIds: string[];
+  readonly newlyResolvedIds: string[];
+  readonly batchThreads: Array<{
+    id: string;
+    messages: ProtocolThread["messages"];
+    resolved?: boolean;
+  }>;
+} {
+  const legacyLastSent = buildLegacyThreadLastSentMap(
+    options.batches,
+    options.sidecar,
+  );
+  const activeThreadIds = options.requestedThreadIds
+    ? options.threads
+        .filter(
+          (t) =>
+            t.state !== "resolved" &&
+            options.requestedThreadIds?.includes(t.id),
+        )
+        .map((t) => t.id)
+    : options.threads
+        .filter((t) =>
+          resolveThreadIncludeInReview(
+            t,
+            options.sidecar.threadExtras[t.id],
+            legacyLastSent.get(t.id),
+          ),
+        )
+        .map((t) => t.id);
+  const newlyResolvedIds = options.threads
+    .filter((t) => isNewlyResolvedThread(t, options.sidecar.threadExtras[t.id]))
+    .map((t) => t.id);
+  const activeSet = new Set(activeThreadIds);
+  const resolvedSet = new Set(newlyResolvedIds);
+  const batchThreads: Array<{
+    id: string;
+    messages: ProtocolThread["messages"];
+    resolved?: boolean;
+  }> = [];
+  for (const thread of options.threads) {
+    const reacted = thread.messages.filter((m) => m.reactions?.length);
+    if (resolvedSet.has(thread.id)) {
+      batchThreads.push({
+        id: thread.id,
+        messages: reacted,
+        resolved: true,
+      });
+    } else if (activeSet.has(thread.id) && reacted.length > 0) {
+      batchThreads.push({ id: thread.id, messages: reacted });
+    }
+  }
+  return { activeThreadIds, newlyResolvedIds, batchThreads };
+}
+
+export function markThreadActiveForReview(
+  store: PairStore,
+  targetId: string,
+  thread: ProtocolThread,
+): void {
+  if (thread.state === "resolved") return;
+  const sidecar = readOverlaySidecar(store, targetId);
+  writeOverlaySidecar(store, targetId, {
+    ...sidecar,
+    threadExtras: {
+      ...sidecar.threadExtras,
+      [thread.id]: {
+        ...sidecar.threadExtras[thread.id],
+        includeInReview: true,
+      },
+    },
+  });
+}
+
+export function buildAgreedExtraPatch(
+  agreedMessageId: string | null | undefined,
+): Record<string, string | undefined> {
+  if (agreedMessageId === undefined) return {};
+  return {
+    agreedMessageId: agreedMessageId ?? undefined,
+    agreedAt: agreedMessageId ? new Date().toISOString() : undefined,
+  };
+}
+
+export function buildThreadReviewPatch(options: {
+  readonly prev: ThreadExtra;
+  readonly resolved?: boolean;
+  readonly toggleReaction?: boolean;
+  readonly includeInReview?: boolean;
+  readonly nowIso: string;
+  readonly isResolvedNow: boolean;
+}): Partial<ThreadExtra> {
+  const { resolved, toggleReaction, includeInReview, nowIso } = options;
+  if (resolved === true) {
+    return { includeInReview: false, resolvedAt: nowIso };
+  }
+  if (resolved === false) {
+    return { includeInReview: true, resolvedAt: undefined };
+  }
+  if (includeInReview !== undefined) {
+    return { includeInReview };
+  }
+  if (toggleReaction && !options.isResolvedNow) {
+    return { includeInReview: true };
+  }
+  return {};
+}
+
 export function protocolThreadToOverlay(
   thread: ProtocolThread,
   sidecar: OverlaySidecar,
-  isCollection = false,
+  options:
+    | boolean
+    | {
+        readonly isCollection?: boolean;
+        readonly legacyLastSentAt?: string;
+      } = false,
 ): OverlayThread {
+  const isCollection =
+    typeof options === "boolean" ? options : (options.isCollection ?? false);
+  const legacyLastSentAt =
+    typeof options === "boolean" ? undefined : options.legacyLastSentAt;
   const extra = sidecar.threadExtras[thread.id];
+  const lastSentAt = extra?.lastSentAt ?? legacyLastSentAt;
   const anchor = resolveOverlayThreadAnchor(thread, extra, isCollection);
   const result: OverlayThread = {
     id: thread.id,
@@ -487,7 +692,11 @@ export function protocolThreadToOverlay(
         extra?.messageDeliveries?.[m.id],
       ),
     ),
-    includeInReview: extra?.includeInReview ?? true,
+    includeInReview: resolveThreadIncludeInReview(
+      thread,
+      extra,
+      legacyLastSentAt,
+    ),
     resolved: thread.state === "resolved",
     unread: thread.state === "unread",
     createdAt: thread.createdAt,
@@ -496,6 +705,7 @@ export function protocolThreadToOverlay(
   return attachThreadOptionalFields(result, extra, {
     ackMsgId: resolveAckMessageId(thread, extra),
     agreedMessageId: findAgreedMessageId(thread.messages, extra),
+    lastSentAt,
   });
 }
 
@@ -555,11 +765,16 @@ export function buildFeedbackState(
   const sidecar = readOverlaySidecar(store, targetId);
   const notes: OverlayNote[] = sidecar.notes;
   const isCollection = store.getCollection(targetId) !== null;
-  const threads = store
-    .listThreads(targetId)
-    .map((thread) => protocolThreadToOverlay(thread, sidecar, isCollection));
+  const batches = store.listFeedback(targetId);
+  const legacyLastSent = buildLegacyThreadLastSentMap(batches, sidecar);
+  const threads = store.listThreads(targetId).map((thread) =>
+    protocolThreadToOverlay(thread, sidecar, {
+      isCollection,
+      legacyLastSentAt: legacyLastSent.get(thread.id),
+    }),
+  );
   let lastSubmittedInputs: Record<string, unknown> = {};
-  const submissions = store.listFeedback(targetId).map((batch) => {
+  const submissions = batches.map((batch) => {
     const extra = sidecar.submissionExtras[batch.id];
     const sub = batchToSubmission({
       store,

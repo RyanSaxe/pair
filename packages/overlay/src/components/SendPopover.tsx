@@ -650,6 +650,7 @@ function deriveSendState(
 ): {
   notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
   threads: ReturnType<typeof partitionReviewQueue>["threads"];
+  resolvedThreads: ReturnType<typeof partitionReviewQueue>["resolvedThreads"];
   filledInputs: Array<[string, unknown]>;
   isOffline: boolean;
   uploading: boolean;
@@ -672,6 +673,7 @@ function deriveSendState(
   return {
     notes,
     threads: q.threads,
+    resolvedThreads: q.resolvedThreads,
     filledInputs,
     isOffline,
     uploading,
@@ -817,6 +819,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   const {
     notes,
     threads,
+    resolvedThreads,
     filledInputs,
     isOffline,
     uploading,
@@ -873,7 +876,9 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     props.summary.trim().length > 0 ||
     Boolean(effectiveIntent);
 
-  const hasListItems = hasSendQueueItems(notes, threads, filledInputs);
+  const hasListItems =
+    hasSendQueueItems(notes, threads, filledInputs) ||
+    resolvedThreads.length > 0;
   const showQueueBody = hasListItems || !hasOtherPayload;
   const dialogLayout = buildSendDialogLayout(props, {
     resize,
@@ -932,6 +937,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
             <SendQueueSections
               notes={notes}
               threads={threads}
+              resolvedThreads={resolvedThreads}
               filledInputs={filledInputs}
               apiBase={props.apiBase}
               hasOtherPayload={hasOtherPayload}

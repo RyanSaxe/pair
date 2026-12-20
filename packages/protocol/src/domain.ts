@@ -141,7 +141,15 @@ export const FeedbackBatchSchema = z.object({
   intent: z.string().min(1).optional(),
   summary: z.string().optional(),
   everythingElseLooksGood: z.boolean().default(false),
-  threads: z.array(ThreadSchema.pick({ id: true, messages: true })).optional(),
+  threads: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        messages: z.array(ThreadMessageSchema),
+        resolved: z.boolean().optional(),
+      }),
+    )
+    .optional(),
   items: z.array(FeedbackItemSchema),
   attachments: z.array(AttachmentSchema).default([]),
   createdAt: z.string().datetime(),

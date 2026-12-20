@@ -142,6 +142,8 @@ export interface Thread {
   options?: ThreadOption[];
   messages: ThreadMessage[];
   includeInReview: boolean;
+  lastSentAt?: string;
+  resolvedAt?: string;
   resolved: boolean;
   unread: boolean;
   acknowledgedAt?: string;

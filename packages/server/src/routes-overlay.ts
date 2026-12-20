@@ -22,10 +22,15 @@ import {
   OverlayAttachmentSchema,
   PinOffsetSchema,
   applyPinOffsetToAnchor,
+  buildAgreedExtraPatch,
   buildArtifactIndexEntries,
   buildArtifactSnapshot,
   buildFeedbackState,
   buildSnapshotSummaries,
+  buildSubmissionThreadExtras,
+  buildThreadReviewPatch,
+  collectSubmissionThreads,
+  markThreadActiveForReview,
   overlayAnchorToProtocol,
   protocolAttachmentToOverlay,
   readOverlaySidecar,
@@ -344,6 +349,7 @@ async function handleAddOverlayThreadMessage(options: {
     thread: updated,
     receipt: wakeResultToDeliveryReceipt(wakeResult, hasLease),
   });
+  markThreadActiveForReview(ctx.store, targetId, updated);
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,
     threadId,
@@ -412,16 +418,6 @@ function applyThreadStatePatch(options: {
   return true;
 }
 
-function buildAgreedExtraPatch(
-  agreedMessageId: string | null | undefined,
-): Record<string, string | undefined> {
-  if (agreedMessageId === undefined) return {};
-  return {
-    agreedMessageId: agreedMessageId ?? undefined,
-    agreedAt: agreedMessageId ? new Date().toISOString() : undefined,
-  };
-}
-
 function applyReaction(
   ctx: ServerRouteContext,
   targetId: string,
@@ -468,6 +464,15 @@ async function handleUpdateOverlayThread(
     input.pinOffset && prevExtra.anchor
       ? applyPinOffsetToAnchor(prevExtra.anchor, input.pinOffset)
       : prevExtra.anchor;
+  const threadAfter = ctx.store.getThread(targetId, threadId);
+  const reviewPatch = buildThreadReviewPatch({
+    prev: prevExtra,
+    resolved: input.resolved,
+    toggleReaction: Boolean(input.toggleReaction),
+    includeInReview: input.includeInReview,
+    nowIso: new Date().toISOString(),
+    isResolvedNow: threadAfter?.state === "resolved",
+  });
   writeOverlaySidecar(ctx.store, targetId, {
     ...sidecar,
     lastEventId: sidecar.lastEventId + 1,
@@ -475,15 +480,13 @@ async function handleUpdateOverlayThread(
       ...sidecar.threadExtras,
       [threadId]: {
         ...prevExtra,
-        ...(input.includeInReview === undefined
-          ? {}
-          : { includeInReview: input.includeInReview }),
+        ...reviewPatch,
         ...(nextAnchor ? { anchor: nextAnchor } : {}),
         ...buildAgreedExtraPatch(input.agreedMessageId),
       },
     },
   });
-  const thread = ctx.store.getThread(targetId, threadId);
+  const thread = threadAfter;
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
   sendJson(ctx.res, 200, {
@@ -673,19 +676,14 @@ async function handleCreateSubmission(
     : pendingNotes;
   const noteIds = chosenNotes.map((n) => n.id);
   const threads = ctx.store.listThreads(targetId);
-  const threadIds =
-    input.threadIds ??
-    threads
-      .filter((t) => sidecar.threadExtras[t.id]?.includeInReview ?? true)
-      .map((t) => t.id);
-
-  const reactedThreads = threads
-    .filter((t) => threadIds.includes(t.id))
-    .map(({ id, messages }) => ({
-      id,
-      messages: messages.filter((m) => m.reactions?.length),
-    }))
-    .filter((t) => t.messages.length > 0);
+  const { activeThreadIds, newlyResolvedIds, batchThreads } =
+    collectSubmissionThreads({
+      threads,
+      sidecar,
+      batches: ctx.store.listFeedback(targetId),
+      requestedThreadIds: input.threadIds,
+    });
+  const threadIds = [...activeThreadIds, ...newlyResolvedIds];
   const items = buildSubmissionFeedbackItems({
     notes: chosenNotes,
     inputs: sidecar.inputs,
@@ -697,7 +695,7 @@ async function handleCreateSubmission(
     revision: resolveRevisionNumber(ctx, targetId),
     ...(input.intent ? { intent: input.intent } : {}),
     ...(input.summary ? { summary: input.summary } : {}),
-    ...(reactedThreads.length ? { threads: reactedThreads } : {}),
+    ...(batchThreads.length ? { threads: batchThreads } : {}),
     items,
     attachments,
   });
@@ -713,6 +711,11 @@ async function handleCreateSubmission(
     lastEventId: nextEventId,
     notes: sidecar.notes.map((n) =>
       chosenSet.has(n.id) ? { ...n, draft: false, submittedIn: batch.id } : n,
+    ),
+    threadExtras: buildSubmissionThreadExtras(
+      sidecar.threadExtras,
+      threadIds,
+      batch.createdAt,
     ),
     submissionExtras: {
       ...sidecar.submissionExtras,

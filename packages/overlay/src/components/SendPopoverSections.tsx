@@ -285,9 +285,44 @@ function CollapsibleSendSection(props: {
   );
 }
 
+function SendResolvedThreadsList(props: {
+  threads: Array<{ thread: FeedbackState["threads"][number]; num: number }>;
+  onSelectThread?: (threadId: string) => void;
+}): ReactElement {
+  return (
+    <div className="send-list">
+      {props.threads.map(({ thread, num }) => {
+        const anchorLabel = formatAnchorLabel(thread.anchor);
+        const firstMsg = thread.messages[0]?.markdown.trim() ?? "";
+        return (
+          <div key={thread.id} className="send-row ask excluded">
+            <span className="sh-num">{num}</span>
+            <button
+              type="button"
+              className="send-row-main"
+              onClick={() => props.onSelectThread?.(thread.id)}
+            >
+              <span className="send-row-title-line">
+                <span className="send-row-text">{firstMsg || anchorLabel}</span>
+              </span>
+              {firstMsg.length > 0 && thread.anchor.kind !== "page" && (
+                <span className="send-row-sub">{anchorLabel}</span>
+              )}
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function SendQueueSections(props: {
   notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
   threads: Array<{
+    thread: FeedbackState["threads"][number];
+    num: number;
+  }>;
+  resolvedThreads?: Array<{
     thread: FeedbackState["threads"][number];
     num: number;
   }>;
@@ -302,13 +337,16 @@ export function SendQueueSections(props: {
 }): ReactElement | null {
   const [notesOpen, setNotesOpen] = useState(false);
   const [threadsOpen, setThreadsOpen] = useState(false);
+  const [resolvedOpen, setResolvedOpen] = useState(false);
   const [answersOpen, setAnswersOpen] = useState(false);
+  const resolvedThreads = props.resolvedThreads ?? [];
+  const totalCount =
+    props.notes.length +
+    props.threads.length +
+    resolvedThreads.length +
+    props.filledInputs.length;
 
-  const hasListItems =
-    props.notes.length > 0 ||
-    props.threads.length > 0 ||
-    props.filledInputs.length > 0;
-  if (!hasListItems) {
+  if (totalCount === 0) {
     if (props.hasOtherPayload) return null;
     return (
       <div className="send-empty">
@@ -319,10 +357,13 @@ export function SendQueueSections(props: {
       </div>
     );
   }
+  const allThreads = [...props.threads, ...resolvedThreads].map(
+    (entry) => entry.thread,
+  );
   const groupByRoute =
     countDistinctItemRoutes(
       props.notes.map((entry) => entry.note),
-      props.threads.map((entry) => entry.thread),
+      allThreads,
     ) >= 2;
   const routeTitles = groupByRoute
     ? collectDocumentRouteTitles()
@@ -365,6 +406,21 @@ export function SendQueueSections(props: {
             routeTitles={routeTitles}
             onSelectThread={props.onSelectThread}
             onToggleThreadInclude={props.onToggleThreadInclude}
+          />
+        </CollapsibleSendSection>
+      )}
+
+      {resolvedThreads.length > 0 && (
+        <CollapsibleSendSection
+          id="resolved"
+          title="Resolved"
+          countLabel={`${resolvedThreads.length}`}
+          open={resolvedOpen}
+          onToggle={() => setResolvedOpen((prev) => !prev)}
+        >
+          <SendResolvedThreadsList
+            threads={resolvedThreads}
+            onSelectThread={props.onSelectThread}
           />
         </CollapsibleSendSection>
       )}

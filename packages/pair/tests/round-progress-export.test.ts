@@ -680,24 +680,24 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
     ],
   });
 
-  // First view (Agreed): compact top-right pager (no duplicate title) & labeled bottom footer
+  // First view (Agreed): matching labeled Prev/Next arrow strips top and bottom
   const agreedHtml = await (
     await fetch(`${harness.url}/s/nav-ses/agreed`)
   ).text();
   assert.match(
     agreedHtml,
-    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">1 \/ 4<\/span><span class="pg-arrows"><button type="button" class="pg-arrow" disabled[^>]*>[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-foot-spacer"><\/span><a class="pg-foot-link next" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
   );
   assert.match(
     agreedHtml,
-    /<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
+    /<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-foot-spacer"><\/span><a class="pg-foot-link next" href="\/s\/nav-ses\/p\/intro" data-pg-nav="next"/,
   );
 
-  // Last view (Work): active prev -> latest summary, disabled next
+  // Last view (Work): active prev -> latest summary, empty right spacer
   const workHtml = await (await fetch(`${harness.url}/s/nav-ses/work`)).text();
   assert.match(
     workHtml,
-    /<span class="pg-where">4 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/p\/summary" data-pg-nav="prev"[\s\S]*?<button type="button" class="pg-arrow" disabled/,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/p\/summary" data-pg-nav="prev"[\s\S]*?<span class="pg-foot-spacer"><\/span><\/nav>/,
   );
 
   // Older round SSR + SPA fragment preserve /r/1/p/... prefix across sibling pages
@@ -706,7 +706,7 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
   ).text();
   assert.match(
     r1IntroHtml,
-    /<span class="pg-where">2 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
+    /<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/agreed" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/r\/1\/p\/details" data-pg-nav="next"/,
   );
 
   const r1DetailsFrag = z
@@ -720,6 +720,6 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
     );
   assert.match(
     r1DetailsFrag.html,
-    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><span class="pg-where">3 \/ 4<\/span><span class="pg-arrows"><a class="pg-arrow" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-arrow" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
+    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
   );
 });

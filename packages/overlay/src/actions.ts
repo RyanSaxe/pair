@@ -591,9 +591,21 @@ export function formatSendBadgeCount(count: number): string {
   return whole > MAX_SEND_BADGE_COUNT ? `${MAX_SEND_BADGE_COUNT}+` : `${whole}`;
 }
 
+function isThreadNewlyResolved(thread: Thread): boolean {
+  if (!thread.resolved || !thread.resolvedAt) return false;
+  return !thread.lastSentAt || thread.resolvedAt > thread.lastSentAt;
+}
+
+function isThreadRelevantForSend(thread: Thread): boolean {
+  if (thread.resolved) return false;
+  if (thread.includeInReview) return true;
+  return !thread.lastSentAt || thread.updatedAt > thread.lastSentAt;
+}
+
 function hasSendableReview(input: {
   noteCount: number;
   includedThreadCount: number;
+  resolvedThreadCount: number;
   feedback: FeedbackState;
   summary: string;
   options?: { attachmentCount?: number; hasIntent?: boolean };
@@ -601,6 +613,7 @@ function hasSendableReview(input: {
   return (
     input.noteCount > 0 ||
     input.includedThreadCount > 0 ||
+    input.resolvedThreadCount > 0 ||
     countChangedFilledInputs(input.feedback) > 0 ||
     (input.options?.attachmentCount ?? 0) > 0 ||
     input.summary.trim().length > 0 ||
@@ -616,6 +629,7 @@ export function partitionReviewQueue(
   pending: Array<{ note: Note; num: number }>;
   drafts: Array<{ note: Note; num: number }>;
   threads: Array<{ thread: Thread; num: number }>;
+  resolvedThreads: Array<{ thread: Thread; num: number }>;
   inputs: Array<[string, unknown]>;
   latestReply: ReplyCard | undefined;
   canSend: boolean;
@@ -631,11 +645,17 @@ export function partitionReviewQueue(
   }));
   const pending = notes.filter(({ note }) => !note.draft && !note.submittedIn);
   const drafts = notes.filter(({ note }) => note.draft && !note.submittedIn);
-  const threads = feedback.threads.map((thread) => ({
+  const numberedThreads = feedback.threads.map((thread) => ({
     thread,
     num: numbers.get(thread.id) ?? 1,
   }));
-  const included = feedback.threads.filter((t) => t.includeInReview);
+  const threads = numberedThreads.filter(({ thread }) =>
+    isThreadRelevantForSend(thread),
+  );
+  const resolvedThreads = numberedThreads.filter(({ thread }) =>
+    isThreadNewlyResolved(thread),
+  );
+  const included = threads.filter(({ thread }) => thread.includeInReview);
   const inputs = Object.entries(feedback.inputs);
   const latestReply = feedback.submissions
     .toReversed()
@@ -643,6 +663,7 @@ export function partitionReviewQueue(
   const canSend = hasSendableReview({
     noteCount: pending.length,
     includedThreadCount: included.length,
+    resolvedThreadCount: resolvedThreads.length,
     feedback,
     summary,
     options,
@@ -651,6 +672,7 @@ export function partitionReviewQueue(
     pending,
     drafts,
     threads,
+    resolvedThreads,
     inputs,
     latestReply,
     canSend,
