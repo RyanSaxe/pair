@@ -748,6 +748,7 @@ function ExpandedPopover(props: {
     dragging: drag.dragging,
   });
 
+  const showSheetGrabber = p.target.kind !== "new";
   return (
     <dialog
       ref={dialogRef}
@@ -764,7 +765,9 @@ function ExpandedPopover(props: {
         }),
       }}
     >
-      {!placeAtTop && <SheetGrabber control={sheetResize.grabber} />}
+      {showSheetGrabber && !placeAtTop && (
+        <SheetGrabber control={sheetResize.grabber} />
+      )}
       <PopoverWhisperHeader
         target={p.target}
         mode={meta.mode}
@@ -792,7 +795,9 @@ function ExpandedPopover(props: {
           fill={fillComposer}
         />
       )}
-      {placeAtTop && <SheetGrabber control={sheetResize.grabber} />}
+      {showSheetGrabber && placeAtTop && (
+        <SheetGrabber control={sheetResize.grabber} />
+      )}
       <ResizeHandles control={resize.handles} />
     </dialog>
   );

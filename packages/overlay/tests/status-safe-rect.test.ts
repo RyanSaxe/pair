@@ -678,7 +678,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
     0,
   );
 
-  // Desktop vertical rail (vh = 500 and vh = 800): >= 8 slots -> ALL icons fit, zero overflow
+  // Desktop and touch vertical rail (vh = 500): >= 8 slots -> ALL icons fit, zero overflow
   const laptopRailLimit = computeDockVisibleLimit(fullHostedIcons, {
     place: "mr",
     viewport: { w: 1280, h: 500 },
@@ -687,6 +687,16 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
   assert.ok(laptopRailLimit >= 8);
   assert.equal(
     partitionByPriority(fullHostedIcons, laptopRailLimit).overflow.length,
+    0,
+  );
+  const touchRailLimit = computeDockVisibleLimit(fullHostedIcons, {
+    place: "ml",
+    viewport: { w: 1024, h: 500 },
+    compact: true,
+  });
+  assert.ok(touchRailLimit >= 8);
+  assert.equal(
+    partitionByPriority(fullHostedIcons, touchRailLimit).overflow.length,
     0,
   );
 
