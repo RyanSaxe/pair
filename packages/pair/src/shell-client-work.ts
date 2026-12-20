@@ -304,6 +304,7 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
       if (action === "toggle-plan") {
         return;
       }
+      markProposalStaying(propId);
       const parsed =
         parseSameSessionRoute(window.location.pathname) || { view: "work" };
       await navigateInPlace(window.location.pathname, parsed, "refresh");
@@ -610,7 +611,12 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
           isEditableElement(document.activeElement),
       );
 
-      if (sameTsx || sameHtml || (typingInDoc && data.round === BOOT.round)) {
+      if (
+        sameTsx ||
+        sameHtml ||
+        newWorkUploading ||
+        (typingInDoc && data.round === BOOT.round)
+      ) {
         syncPageStrips(docEl, data.html);
         syncRoundChrome(data);
         syncNavChrome(data);
@@ -904,6 +910,20 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
     evt.preventDefault();
     closeAllPops();
     void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
+  }
+
+  function shouldReloadForShellVersion(nextVersion) {
+    if (!nextVersion || !BOOT.shellVersion || nextVersion === BOOT.shellVersion) {
+      return false;
+    }
+    const active = document.activeElement;
+    if (isEditableElement(active)) return false;
+    const host = document.getElementById("__pair_overlay_host__");
+    if (isEditableElement(host && host.shadowRoot ? host.shadowRoot.activeElement : null)) {
+      return false;
+    }
+    window.location.reload();
+    return true;
   }
 
   document.addEventListener("keydown", (evt) => {

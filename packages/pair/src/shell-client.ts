@@ -1,4 +1,5 @@
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
+import { SHELL_CLIENT_NEW_WORK_SCRIPT } from "./shell-client-new-work.ts";
 import {
   SHELL_CLIENT_CHROME_SCRIPT,
   SHELL_CLIENT_KEYS_SCRIPT,
@@ -19,6 +20,7 @@ export interface ShellClientBootstrap {
   readonly latestRound?: number;
   readonly tsxModuleUrl?: string | null;
   readonly roundProgress?: RoundProgressSummary | null;
+  readonly shellVersion?: string;
 }
 
 function escapeJsonForScript(value: unknown): string {
@@ -34,6 +36,7 @@ export function buildShellClientScript(
     latestRound: bootstrap.latestRound ?? bootstrap.round,
     tsxModuleUrl: bootstrap.tsxModuleUrl ?? null,
     roundProgress: bootstrap.roundProgress ?? null,
+    shellVersion: bootstrap.shellVersion ?? "",
   });
 
   return `<script>
@@ -490,6 +493,8 @@ export function buildShellClientScript(
 
   ${SHELL_CLIENT_WORK_SCRIPT}
 
+  ${SHELL_CLIENT_NEW_WORK_SCRIPT}
+
   ${SHELL_CLIENT_CHROME_SCRIPT}
 
   function syncReadonlyState(isSnapshot) {
@@ -571,6 +576,7 @@ export function buildShellClientScript(
     BOOT.round,
     BOOT.latestRound,
   );
+  initWorkView({ fresh: true });
 
   function syncTailwindCss(css) {
     let el = document.getElementById("__pair_tw__");
@@ -587,6 +593,7 @@ export function buildShellClientScript(
   }
 
   async function applyViewFragment(data, parsed, opts) {
+    if (shouldReloadForShellVersion(data.shellVersion)) return false;
     let modules;
     if (data.tsxModuleUrl && !data.tsxCompileError) {
       modules = await Promise.all([
@@ -660,6 +667,7 @@ export function buildShellClientScript(
     roundProgress = data.roundProgress || null;
     syncCollapsedRailProgress(isRailCollapsed());
     tickLiveTimes();
+    initWorkView({ fresh: !opts.preserveScroll && !opts.fromSse });
 
     if (typeof data.documentTitle === "string") {
       document.title = data.documentTitle;
@@ -941,6 +949,10 @@ export function buildShellClientScript(
     if (openBtn) {
       const key = openBtn.dataset.open;
       if (key) setOpenPop(key);
+      return;
+    }
+
+    if (handleWorkUiClick(target)) {
       return;
     }
 

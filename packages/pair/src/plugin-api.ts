@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ThemeConfig } from "@ryansaxe/pair-protocol";
+import type { Attachment, ThemeConfig } from "@ryansaxe/pair-protocol";
 import {
   escapeInlineStyleCss,
   formatInlineStyleTag,
@@ -25,14 +25,17 @@ import {
 } from "./page-revisions.ts";
 import { RoundAdvanceError } from "./plugin-collection.ts";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
-import { PlanSnapshotError } from "./session-store.ts";
+import { PlanSnapshotError, ReviewerProposalError } from "./session-store.ts";
 import type {
   PairPage,
   PairProposal,
   PairRound,
   PairSession,
 } from "./session-types.ts";
-import { ProposalActionInputSchema } from "./session-types.ts";
+import {
+  CreateWorkItemInputSchema,
+  ProposalActionInputSchema,
+} from "./session-types.ts";
 import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
 import type { ShellView } from "./shell.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
@@ -164,6 +167,10 @@ export function handleRouteError(res: ServerResponse, error: unknown): void {
     return;
   }
   if (error instanceof RoundAdvanceError) {
+    sendJson(res, error.statusCode, { error: error.message });
+    return;
+  }
+  if (error instanceof ReviewerProposalError) {
     sendJson(res, error.statusCode, { error: error.message });
     return;
   }
@@ -316,6 +323,9 @@ const API_EXPORT_RE = /^\/api\/pair\/sessions\/([^/]+)\/export$/;
 const API_PLAN_RE = /^\/api\/pair\/sessions\/([^/]+)\/plan$/;
 const API_PROP_ACTION_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/proposals\/([^/]+)\/action$/;
+const API_WORK_ITEMS_RE = /^\/api\/pair\/sessions\/([^/]+)\/work-items$/;
+const API_WORK_ITEM_DETAIL_RE =
+  /^\/api\/pair\/sessions\/([^/]+)\/work-items\/([^/]+)$/;
 
 function resolveViewRound(
   session: PairSession,
@@ -582,7 +592,27 @@ function formatProposalActionSummary(
     return `Reviewer declined proposal "${proposal.title}" (${proposal.id}).`;
   }
   const planNote = proposal.planItFirst ? " [plan first]" : "";
-  return `Reviewer started proposal "${proposal.title}" (${proposal.id}) via ${action}${planNote}.`;
+  const base = `Reviewer started proposal "${proposal.title}" (${proposal.id}) via ${action}${planNote}`;
+  if (proposal.origin === "reviewer") {
+    const words = (proposal.startedWords ?? proposal.delivers).trim();
+    if (words && words !== proposal.title) {
+      return `${base}: ${words}`;
+    }
+  }
+  return `${base}.`;
+}
+
+function resolveProposalAttachments(
+  pairStore: PairStore,
+  sessionId: string,
+  proposal: PairProposal,
+): Attachment[] {
+  const resolved: Attachment[] = [];
+  for (const img of proposal.images) {
+    const stored = pairStore.getAttachment(sessionId, img.id);
+    if (stored) resolved.push(stored);
+  }
+  return resolved;
 }
 
 async function wakeSessionForProposal(options: {
@@ -624,10 +654,16 @@ async function notifyAgentOfProposalDecision(options: {
   if (!decisionValue || !pairStore) return;
 
   const summary = formatProposalActionSummary(action, proposal);
+  const attachments = resolveProposalAttachments(
+    pairStore,
+    session.id,
+    proposal,
+  );
   const batch = pairStore.createFeedback(session.id, {
     revision: session.round,
     intent: action === "decline" ? "decline-proposal" : "start-proposal",
     summary,
+    ...(attachments.length > 0 ? { attachments } : {}),
     items: [
       {
         id: `proposal-${proposal.id}-${Date.now()}`,
@@ -669,6 +705,43 @@ async function dispatchApiProposalRoute(
   return true;
 }
 
+async function dispatchApiCreateWorkItemRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const sessionId = decodeSegment(match[1] ?? "");
+  if (!sessionId) return false;
+  const raw = await readJsonBody(ctx.req);
+  const parsed = CreateWorkItemInputSchema.parse(raw);
+  const result = state.sessions.createWorkItem(sessionId, parsed);
+  emitMutation(state, "proposal:created", result.session);
+  if (parsed.mode === "start") {
+    await notifyAgentOfProposalDecision({
+      state,
+      session: result.session,
+      proposal: result.proposal,
+      action: parsed.place,
+    });
+  }
+  sendJson(ctx.res, 201, result);
+  return true;
+}
+
+async function dispatchApiDeleteWorkItemRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const sessionId = decodeSegment(match[1] ?? "");
+  const propId = decodeSegment(match[2] ?? "");
+  if (!sessionId || !propId) return false;
+  const session = state.sessions.deleteSavedWorkItem(sessionId, propId);
+  emitMutation(state, "proposal:updated", session);
+  sendJson(ctx.res, 200, { ok: true, session });
+  return true;
+}
+
 export async function handlePairApiRoute(options: {
   readonly state: PluginState;
   readonly ctx: PluginRouteContext;
@@ -683,6 +756,16 @@ export async function handlePairApiRoute(options: {
       const propMatch = API_PROP_ACTION_RE.exec(ctx.pathname);
       if (propMatch) {
         return await dispatchApiProposalRoute(state, ctx, propMatch);
+      }
+      const workItemMatch = API_WORK_ITEMS_RE.exec(ctx.pathname);
+      if (workItemMatch) {
+        return await dispatchApiCreateWorkItemRoute(state, ctx, workItemMatch);
+      }
+    }
+    if (ctx.method === "DELETE") {
+      const deleteMatch = API_WORK_ITEM_DETAIL_RE.exec(ctx.pathname);
+      if (deleteMatch) {
+        return await dispatchApiDeleteWorkItemRoute(state, ctx, deleteMatch);
       }
     }
     return false;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   deriveLiveness,
   escapeInlineStyleCss,
@@ -13,16 +14,10 @@ import {
   PAIR_CARDS_CSS,
   renderAgreedCard,
   renderInProgressPageCard,
-  renderProposalCard,
 } from "./cards/pair-cards.ts";
 import type { PageRevisionHistory } from "./page-revisions.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
-import type {
-  PairPage,
-  PairProposal,
-  PairRound,
-  PairSession,
-} from "./session-types.ts";
+import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 import { buildShellClientScript } from "./shell-client.ts";
 import type { RoundProgressSummary } from "./shell-client.ts";
 import {
@@ -39,6 +34,8 @@ import {
 } from "./shell-work.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
 import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
+import { PAIR_WORK_CSS } from "./shell-work-styles.ts";
+import { renderWorkPageContent } from "./work-tabs.ts";
 import {
   EXPORT_DOC_CSS,
   buildPairImportMapTag,
@@ -112,6 +109,7 @@ export interface PairViewFragment {
   readonly isSnapshot: boolean;
   readonly snapshotInputs: Record<string, unknown> | null;
   readonly roundProgress: RoundProgressSummary;
+  readonly shellVersion: string;
   readonly outline?: OverlayOutlineConfig;
 }
 
@@ -265,9 +263,7 @@ function renderRoundPopover(session: PairSession, activeRound: number): string {
 }
 
 function hasActiveProposalWork(session: PairSession): boolean {
-  return session.proposals.some(
-    (p) => p.state === "here" || p.state === "sub" || p.state === "agent",
-  );
+  return session.proposals.some((p) => p.state === "here");
 }
 
 function renderNavList(options: {
@@ -295,41 +291,13 @@ function renderNavList(options: {
   });
 }
 
-function renderProposalCardMarkup(proposal: PairProposal): string {
-  return renderProposalCard({
-    id: proposal.id,
-    title: proposal.title,
-    subtitle: proposal.delivers,
-    steps: proposal.steps,
-    state: proposal.state,
-    recommend: proposal.recommend,
-    planItFirst: proposal.planItFirst,
-    showPlanItFirst: true,
-  });
-}
-
 function renderWorkView(
   session: PairSession,
   round: PairRound,
   live?: ShellLiveContext,
 ): string {
   const progressSection = renderWorkProgressSection(session, round, live);
-  const proposalCards = session.proposals.map(renderProposalCardMarkup);
-
-  if (!progressSection && proposalCards.length === 0) {
-    return `<h1>Work</h1><p class="pair-lede">No work or proposals are queued in this session.</p>`;
-  }
-
-  const lede =
-    proposalCards.length > 0
-      ? '<p class="pair-lede">The agent reports each step as read-only status rows. Use the proposal buttons to start or decline work.</p>'
-      : "";
-  const stackParts = [progressSection, ...proposalCards].filter(
-    (part) => part.length > 0,
-  );
-  return `<h1>Work</h1>
-${lede}
-<div class="pk-stack">${stackParts.join("\n")}</div>`;
+  return renderWorkPageContent({ session, progressSection });
 }
 
 function renderAgreedView(session: PairSession): string {
@@ -620,6 +588,17 @@ function resolveViewRoute(
     : `/s/${sid}/r/${round.number}/p/${pid}`;
 }
 
+const PAIR_SHELL_VERSION = createHash("sha256")
+  .update(PAIR_CARDS_CSS)
+  .update("\0")
+  .update(PAIR_SHELL_CSS)
+  .update("\0")
+  .update(PAIR_WORK_CSS)
+  .update("\0")
+  .update(buildShellClientScript({ sessionId: "", round: 0 }))
+  .digest("hex")
+  .slice(0, 12);
+
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
@@ -662,6 +641,7 @@ export function renderPairViewFragment(
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
+    shellVersion: PAIR_SHELL_VERSION,
     ...(options.outline ? { outline: options.outline } : {}),
   };
 }
@@ -800,6 +780,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(options.theme));
   const cardsStyle = formatInlineStyleTag(PAIR_CARDS_CSS);
   const shellStyle = formatInlineStyleTag(PAIR_SHELL_CSS);
+  const workStyle = formatInlineStyleTag(PAIR_WORK_CSS);
   const userStyle = options.userThemeCss
     ? formatInlineStyleTag(options.userThemeCss)
     : "";
@@ -825,6 +806,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     latestRound: session.round,
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
+    shellVersion: PAIR_SHELL_VERSION,
   });
   const canvasBody = renderCanvasBody({
     session,
@@ -845,6 +827,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
 ${themeStyle}
 ${cardsStyle}
 ${shellStyle}
+${workStyle}
 ${userStyle}
 ${tailwindStyle}
 ${PRE_PAINT_SCRIPT}

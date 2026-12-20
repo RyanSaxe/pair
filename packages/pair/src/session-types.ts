@@ -26,9 +26,24 @@ export const PairProposalStateSchema = z.enum([
   "here",
   "sub",
   "agent",
+  "done",
   "declined",
 ]);
 export type PairProposalState = z.infer<typeof PairProposalStateSchema>;
+
+export const PairProposalOriginSchema = z.enum(["agent", "reviewer"]);
+export type PairProposalOrigin = z.infer<typeof PairProposalOriginSchema>;
+
+export const PairProposalImageSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  mimeType: z.string().min(1),
+  url: OriginRelativeHrefSchema,
+});
+export type PairProposalImage = z.infer<typeof PairProposalImageSchema>;
+
+export const WorkItemPlaceSchema = z.enum(["here", "sub", "agent"]);
+export type WorkItemPlace = z.infer<typeof WorkItemPlaceSchema>;
 
 export const PairProposalActionSchema = z.enum([
   "here",
@@ -111,11 +126,15 @@ export type PairWorkStep = z.infer<typeof PairWorkStepSchema>;
 export const PairProposalSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
-  delivers: z.string().min(1),
+  delivers: z.string().default(""),
   steps: z.array(PairWorkStepSchema).default([]),
   recommend: PairProposalRecommendSchema.default("here"),
   planItFirst: z.boolean().default(false),
   state: PairProposalStateSchema.default("open"),
+  origin: PairProposalOriginSchema.default("agent"),
+  savedDraft: z.boolean().default(false),
+  images: z.array(PairProposalImageSchema).default([]),
+  startedWords: z.string().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -241,3 +260,14 @@ export const ProposalActionInputSchema = z.object({
   planItFirst: z.boolean().optional(),
 });
 export type ProposalActionInput = z.input<typeof ProposalActionInputSchema>;
+
+export const CreateWorkItemInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  title: z.string().trim().min(1, "Title is required.").max(240),
+  delivers: z.string().trim().max(4000).default(""),
+  place: WorkItemPlaceSchema.default("here"),
+  planItFirst: z.boolean().default(false),
+  mode: z.enum(["start", "save"]).default("save"),
+  images: z.array(PairProposalImageSchema).max(12).default([]),
+});
+export type CreateWorkItemInput = z.input<typeof CreateWorkItemInputSchema>;

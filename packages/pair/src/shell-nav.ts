@@ -1,5 +1,6 @@
 import type { PageRevisionHistory } from "./page-revisions.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+import { countProposedWorkItems } from "./work-tabs.ts";
 
 export interface PageVersionEntry {
   readonly version: number;
@@ -329,7 +330,12 @@ export function renderOutlineNavList(options: {
   const workPulse = deps.hasActiveWork(session, round, isLive)
     ? '<span class="pk-pulse" title="Work is running"></span>'
     : "";
-  const workLink = `<div class="pair-nav-sep"></div><a class="pair-nav-item" href="/s/${sid}/work"${workCurrent}><span>Work</span>${workPulse}</a>`;
+  const proposedCount = countProposedWorkItems(session.proposals);
+  const workBadge =
+    proposedCount > 0
+      ? `<span class="pair-nav-count" data-work-proposed-count="${proposedCount}" title="${proposedCount} proposed">${proposedCount}</span>`
+      : "";
+  const workLink = `<div class="pair-nav-sep"></div><a class="pair-nav-item" href="/s/${sid}/work"${workCurrent}><span>Work</span>${workPulse}${workBadge}</a>`;
 
   return `${agreedLink}${pageLinks}${workLink}`;
 }

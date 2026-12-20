@@ -260,6 +260,11 @@ export const PAIR_CARDS_CSS = `
 .pair-card .pk-btn {
   border: 1px solid var(--line-2);
   background: var(--raise);
+  color: var(--fg);
+}
+.pair-card .pk-btn:hover {
+  background: var(--wash);
+  color: var(--fg);
 }
 .pair-card .pk-btn.primary {
   border-color: var(--accent);

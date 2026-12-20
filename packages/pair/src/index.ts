@@ -8,6 +8,7 @@ export {
   CreateProposalInputSchema,
   CreateRoundInputSchema,
   CreateSessionInputSchema,
+  CreateWorkItemInputSchema,
   PairAgreedItemSchema,
   PairAgreedSchema,
   PairAgreedTaskSchema,
@@ -16,6 +17,8 @@ export {
   PairPageStatusSchema,
   PairProgressEntrySchema,
   PairProposalActionSchema,
+  PairProposalImageSchema,
+  PairProposalOriginSchema,
   PairProposalRecommendSchema,
   PairProposalSchema,
   PairProposalStateSchema,
@@ -27,12 +30,14 @@ export {
   ProposalActionInputSchema,
   UpdatePhaseInputSchema,
   UpsertPageInputSchema,
+  WorkItemPlaceSchema,
 } from "./session-types.ts";
 export type {
   CreateAgreedInput,
   CreateProposalInput,
   CreateRoundInput,
   CreateSessionInput,
+  CreateWorkItemInput,
   PairAgreed,
   PairAgreedItem,
   PairAgreedTask,
@@ -42,6 +47,8 @@ export type {
   PairProgressEntry,
   PairProposal,
   PairProposalAction,
+  PairProposalImage,
+  PairProposalOrigin,
   PairProposalRecommend,
   PairProposalState,
   PairRound,
@@ -52,6 +59,7 @@ export type {
   ProposalActionInput,
   UpdatePhaseInput,
   UpsertPageInput,
+  WorkItemPlace,
 } from "./session-types.ts";
 
 export {
@@ -81,6 +89,7 @@ export {
 export {
   PairSessionStore,
   PlanSnapshotError,
+  ReviewerProposalError,
   assertSafeSessionId,
   buildOfflineHandoffPrompt,
   buildPlanHandoffPrompt,
@@ -88,6 +97,14 @@ export {
   countRoundOpenDecisions,
   renderAgreedStaticHtml,
 } from "./session-store.ts";
+export {
+  WORK_TABS,
+  countProposedWorkItems,
+  partitionProposalsByTab,
+  resolveDefaultWorkTab,
+  resolveProposalWorkTab,
+} from "./work-tabs.ts";
+export type { WorkTabDefinition, WorkTabId } from "./work-tabs.ts";
 export type {
   PairSessionStoreOptions,
   PlanBundleResult,

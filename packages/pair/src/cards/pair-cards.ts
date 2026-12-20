@@ -1,6 +1,8 @@
 import type {
   PairAgreedItem,
   PairAgreedTask,
+  PairProposalImage,
+  PairProposalOrigin,
   PairProposalRecommend,
   PairProposalState,
   PairWorkStep,
@@ -17,7 +19,10 @@ export interface AgreedCardInput {
 interface WorkCardInput {
   readonly title: string;
   readonly subtitle?: string;
+  readonly originNote?: string;
+  readonly images?: readonly PairProposalImage[];
   readonly running?: boolean;
+  readonly badgeLabel?: string;
   readonly steps: readonly PairWorkStep[];
 }
 
@@ -30,6 +35,12 @@ export interface ProposalCardInput {
   readonly recommend?: PairProposalRecommend;
   readonly planItFirst?: boolean;
   readonly showPlanItFirst?: boolean;
+  readonly origin?: PairProposalOrigin;
+  readonly savedDraft?: boolean;
+  readonly images?: readonly PairProposalImage[];
+  readonly startedWords?: string;
+  readonly workTab?: "running" | "proposed" | "done";
+  readonly hidden?: boolean;
 }
 
 export interface RoundProgressItem {
@@ -203,22 +214,48 @@ function renderWorkStepList(steps: readonly PairWorkStep[]): string {
   return `<ul class="pair-step-list">${rows}</ul>`;
 }
 
-function renderWorkCard(input: WorkCardInput): string {
+function renderProposalImages(
+  images: readonly PairProposalImage[] | undefined,
+): string {
+  if (!images || images.length === 0) return "";
+  const items = images
+    .map((img) => {
+      const safeUrl = escapeHtml(img.url);
+      const safeName = escapeHtml(img.name);
+      return `<a class="pair-prop-img-link" href="${safeUrl}" target="_blank" rel="noopener"><img src="${safeUrl}" alt="${safeName}" loading="lazy" /></a>`;
+    })
+    .join("");
+  return `<div class="pair-prop-images">${items}</div>`;
+}
+
+function renderWorkCardBadge(input: WorkCardInput): string {
+  if (input.badgeLabel) {
+    return `<span class="pair-done-pill">${escapeHtml(input.badgeLabel)}</span>`;
+  }
   const isRunning =
     input.running ?? input.steps.some((step) => step.status === "running");
-  const runningBadge = isRunning
-    ? '<span class="pair-running-pill"><span class="pk-pulse" aria-hidden="true"></span>Running</span>'
+  if (!isRunning) return "";
+  return '<span class="pair-running-pill"><span class="pk-pulse" aria-hidden="true"></span>Running</span>';
+}
+
+function renderWorkCard(input: WorkCardInput): string {
+  const badge = renderWorkCardBadge(input);
+  const originLine = input.originNote
+    ? `<p class="pair-prop-origin">${escapeHtml(input.originNote)}</p>`
     : "";
   const subtitle = input.subtitle
     ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
     : "";
+  const images = renderProposalImages(input.images);
   const stepList = renderWorkStepList(input.steps);
   return `<section class="pair-card pair-work-card">
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
-    ${runningBadge}
+    ${badge}
   </div>
+  ${originLine}
   ${subtitle}
+  ${images}
   ${stepList}
 </section>`;
 }
@@ -316,6 +353,7 @@ function renderProposalFooter(options: {
   readonly showPlanItFirst: boolean;
   readonly planItFirst: boolean;
   readonly recommend: PairProposalRecommend;
+  readonly savedDraft: boolean;
 }): string {
   const planCheck = options.showPlanItFirst
     ? renderPlanCheckbox(options.planItFirst)
@@ -333,10 +371,13 @@ function renderProposalFooter(options: {
       : item.description;
     return `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${String(isPrimary)}" data-proposal-action="${item.action}"><span class="pair-prop-menu-check" aria-hidden="true">${MENU_CHECK_SVG}</span><span class="pair-grow"><span class="pair-t">${title}</span><span class="pair-s">${description}</span></span></button>`;
   }).join("");
+  const secondaryBtn = options.savedDraft
+    ? '<button type="button" class="pk-btn pair-btn-ghost" data-proposal-delete="1">Delete</button>'
+    : '<button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline</button>';
   return `<div class="pair-prop-foot">
   ${planCheck}
   <div class="pair-prop-actions">
-    <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline</button>
+    ${secondaryBtn}
     <div class="pair-prop-split">
       <button type="button" class="pk-btn primary pair-prop-split-main" data-proposal-action="${primaryAction}">${primaryLabel}</button>
       <button type="button" class="pk-btn primary pair-prop-split-caret" data-proposal-menu-toggle="1" aria-haspopup="menu" aria-expanded="false" aria-label="Other ways to start">${CHEVRON_DOWN_SVG}</button>
@@ -346,24 +387,25 @@ function renderProposalFooter(options: {
 </div>`;
 }
 
-export function renderProposalCard(input: ProposalCardInput): string {
-  const state = input.state ?? "open";
-  const steps = normalizeProposalSteps(input.steps);
-  if (isProposalActive(state)) {
-    const workMarkup = renderWorkCard({
-      title: input.title,
-      subtitle: resolveRunningProposalSubtitle(state, input.subtitle),
-      running: true,
-      steps,
-    });
-    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}">${workMarkup}</div>`;
-  }
-  const subtitle = input.subtitle
-    ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
-    : "";
-  const stepList = renderWorkStepList(steps);
-  if (state === "declined") {
-    return `<section class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined">
+function buildWorkTabAttrs(input: ProposalCardInput): string {
+  const tabAttr = input.workTab ? ` data-work-tab="${input.workTab}"` : "";
+  const hiddenAttr = input.hidden ? " hidden" : "";
+  return `${tabAttr}${hiddenAttr}`;
+}
+
+function resolveActiveBadgeLabel(
+  state: ProposalPrimaryAction,
+): string | undefined {
+  if (state === "sub") return "In a sub-session";
+  if (state === "agent") return "In a new agent";
+  return undefined;
+}
+
+function renderDeclinedProposalCard(
+  input: ProposalCardInput,
+  tabAttrs: string,
+): string {
+  return `<section class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined"${tabAttrs}>
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
     <span class="pair-declined-actions">
@@ -373,20 +415,79 @@ export function renderProposalCard(input: ProposalCardInput): string {
   </div>
   <p class="pair-card-sub">The agent will not build this.</p>
 </section>`;
-  }
+}
+
+function renderOpenProposalCard(
+  input: ProposalCardInput,
+  steps: readonly PairWorkStep[],
+  tabAttrs: string,
+): string {
+  const savedDraft = input.savedDraft === true;
+  const draftAttr = savedDraft ? ' data-saved-draft="1"' : "";
+  const draftCls = savedDraft ? " is-draft" : "";
+  const draftNote = savedDraft
+    ? '<p class="pair-prop-origin">You wrote this · Hidden from agent until started</p>'
+    : "";
+  const subtitle = input.subtitle
+    ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
+    : "";
+  const images = renderProposalImages(input.images);
+  const stepList = renderWorkStepList(steps);
   const footer = renderProposalFooter({
     showPlanItFirst: input.showPlanItFirst !== false,
     planItFirst: input.planItFirst === true,
     recommend: input.recommend ?? "here",
+    savedDraft,
   });
-  return `<section class="pair-card pair-proposal-card" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open">
+  return `<section class="pair-card pair-proposal-card${draftCls}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open"${draftAttr}${tabAttrs}>
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
   </div>
+  ${draftNote}
   ${subtitle}
+  ${images}
   ${stepList}
   ${footer}
 </section>`;
+}
+
+export function renderProposalCard(input: ProposalCardInput): string {
+  const state = input.state ?? "open";
+  const steps = normalizeProposalSteps(input.steps);
+  const tabAttrs = buildWorkTabAttrs(input);
+  const originNote =
+    input.origin === "reviewer" && !input.savedDraft
+      ? "Started from your words"
+      : undefined;
+
+  if (state === "done") {
+    const workMarkup = renderWorkCard({
+      title: input.title,
+      subtitle: input.subtitle,
+      originNote,
+      images: input.images,
+      running: false,
+      badgeLabel: "Done",
+      steps,
+    });
+    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="done"${tabAttrs}>${workMarkup}</div>`;
+  }
+  if (isProposalActive(state)) {
+    const workMarkup = renderWorkCard({
+      title: input.title,
+      subtitle: resolveRunningProposalSubtitle(state, input.subtitle),
+      originNote,
+      images: input.images,
+      running: state === "here",
+      badgeLabel: resolveActiveBadgeLabel(state),
+      steps,
+    });
+    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}"${tabAttrs}>${workMarkup}</div>`;
+  }
+  if (state === "declined") {
+    return renderDeclinedProposalCard(input, tabAttrs);
+  }
+  return renderOpenProposalCard(input, steps, tabAttrs);
 }
 
 function renderRoundProgressMeta(

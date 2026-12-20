@@ -250,6 +250,9 @@ export function buildUpdatedProposalSteps(
   steps: readonly PairWorkStep[],
   nextState: PairProposalState,
 ): PairWorkStep[] {
+  if (nextState === "done") {
+    return steps.map((step) => ({ ...step }));
+  }
   if (nextState === "open" || nextState === "declined") {
     return steps.map((step) => ({
       ...step,
@@ -271,7 +274,8 @@ export function buildWorkSearchDoc(
   session: PairSession,
   tier: SearchTier,
 ): SearchDocument {
-  const body = session.proposals
+  const visible = session.proposals.filter((prop) => !prop.savedDraft);
+  const body = visible
     .map((prop) =>
       [
         prop.title.trim(),
@@ -289,7 +293,7 @@ export function buildWorkSearchDoc(
     namespace: session.namespace,
     targetId: session.id,
     title: `${session.title}: Work`,
-    subtitle: `${session.proposals.length} ${session.proposals.length === 1 ? "proposal" : "proposals"}`,
+    subtitle: `${visible.length} ${visible.length === 1 ? "proposal" : "proposals"}`,
     body: body || "Work and proposals",
     href: `/s/${session.id}/work`,
     tier,

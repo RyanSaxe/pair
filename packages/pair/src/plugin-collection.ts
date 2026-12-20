@@ -10,6 +10,7 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import type { PairStore } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import { assertAgentProposalsAllowed } from "./proposal-helpers.ts";
 import { PlanSnapshotError, countOpenDecisions } from "./session-store.ts";
 import type { PairSessionStore } from "./session-store.ts";
 import {
@@ -480,6 +481,7 @@ export function handlePairUpdateCollection(
       currentPhase: existing.phase,
     });
   }
+  assertAgentProposalsAllowed(existing, meta.proposals);
 
   let session = applySessionMetaPatch(deps, existing, input);
   if (meta.agreed) {

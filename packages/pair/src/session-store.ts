@@ -21,18 +21,24 @@ import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
 import { PlanBundleSchema } from "./workflow.ts";
 import type { PlanBundle, SessionPhase } from "./workflow.ts";
 import {
+  ReviewerProposalError,
+  assertCanDeleteSavedWorkItem,
+  buildProposalAfterAction,
+  buildReviewerWorkItemProposal,
+  buildSyncedProposalsMetadata,
+  mergeAgentUpsertProposal,
+} from "./proposal-helpers.ts";
+import {
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
   buildPageFromInput,
   buildPageSearchDoc,
   buildPlanHandoffPrompt,
   buildRoundTimestamps,
-  buildUpdatedProposalSteps,
   buildWorkSearchDoc,
   countOpenDecisions,
   countRoundOpenDecisions,
   livenessToSearchTier,
-  mapActionToProposalState,
   mergeRoundIntoList,
   normalizeLatestRoundLabels,
   normalizeSteps,
@@ -41,6 +47,7 @@ import {
 } from "./session-helpers.ts";
 
 export {
+  ReviewerProposalError,
   buildOfflineHandoffPrompt,
   buildPlanHandoffPrompt,
   countOpenDecisions,
@@ -55,7 +62,6 @@ import {
   PairProposalSchema,
   PairRoundSchema,
   PairSessionSchema,
-  ProposalActionInputSchema,
   UpdatePhaseInputSchema,
   UpsertPageInputSchema,
   UpsertProposalInputSchema,
@@ -65,6 +71,7 @@ import type {
   CreateProposalInput,
   CreateRoundInput,
   CreateSessionInput,
+  CreateWorkItemInput,
   PairAgreed,
   PairPage,
   PairProgressEntry,
@@ -336,15 +343,7 @@ export class PairSessionStore {
     return {
       phase: session.phase,
       agreedCount: session.agreed.items.length,
-      proposals: session.proposals.map((p) => ({
-        id: p.id,
-        title: p.title,
-        delivers: p.delivers,
-        state: p.state,
-        recommend: p.recommend,
-        planItFirst: p.planItFirst,
-        steps: p.steps,
-      })),
+      proposals: buildSyncedProposalsMetadata(session.proposals),
     };
   }
 
@@ -721,18 +720,10 @@ export class PairSessionStore {
       : undefined;
     if (!existing) return this.createProposal(sessionId, input);
     const timestamp = nowIso();
-    const proposal = PairProposalSchema.parse({
-      ...existing,
-      title: input.title,
-      delivers: input.delivers,
-      steps:
-        input.steps === undefined
-          ? existing.steps
-          : normalizeSteps(input.steps),
-      recommend: input.recommend ?? existing.recommend,
-      planItFirst: input.planItFirst ?? existing.planItFirst,
-      state: input.state ?? existing.state,
-      updatedAt: timestamp,
+    const proposal = mergeAgentUpsertProposal({
+      existing,
+      rawInput: input,
+      timestamp,
     });
     const proposals = session.proposals.map((p) =>
       p.id === existing.id ? proposal : p,
@@ -745,6 +736,54 @@ export class PairSessionStore {
       }),
       proposal,
     };
+  }
+
+  createWorkItem(
+    sessionId: string,
+    rawInput: CreateWorkItemInput,
+  ): { readonly session: PairSession; readonly proposal: PairProposal } {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error(`Session "${sessionId}" not found.`);
+    const timestamp = nowIso();
+    const id = assertSafeSessionId(
+      rawInput.id ?? generateId("work"),
+      "proposalId",
+    );
+    if (session.proposals.some((p) => p.id === id)) {
+      throw new ReviewerProposalError(
+        `Session "${sessionId}" already has work item "${id}".`,
+      );
+    }
+    const proposal = buildReviewerWorkItemProposal({
+      id,
+      rawInput,
+      timestamp,
+    });
+    const updated = this.saveSession({
+      ...session,
+      proposals: [...session.proposals, proposal],
+      updatedAt: timestamp,
+    });
+    return { session: updated, proposal };
+  }
+
+  deleteSavedWorkItem(sessionId: string, proposalId: string): PairSession {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error(`Session "${sessionId}" not found.`);
+    const existing = session.proposals.find((p) => p.id === proposalId);
+    if (!existing) {
+      throw new Error(
+        `Proposal "${proposalId}" not found in session "${sessionId}".`,
+      );
+    }
+    assertCanDeleteSavedWorkItem(existing);
+    const timestamp = nowIso();
+    const proposals = session.proposals.filter((p) => p.id !== proposalId);
+    return this.saveSession({
+      ...session,
+      proposals,
+      updatedAt: timestamp,
+    });
   }
 
   applyProposalAction(
@@ -762,21 +801,12 @@ export class PairSessionStore {
         `Proposal "${proposalId}" not found in session "${sessionId}".`,
       );
     }
-    const input = ProposalActionInputSchema.parse(rawInput);
     const timestamp = nowIso();
-    const nextState = mapActionToProposalState(input.action, existing.state);
-    const nextPlanItFirst =
-      input.planItFirst ??
-      (input.action === "toggle-plan"
-        ? !existing.planItFirst
-        : existing.planItFirst);
-    const updatedProposal: PairProposal = {
-      ...existing,
-      state: nextState,
-      planItFirst: nextPlanItFirst,
-      steps: buildUpdatedProposalSteps(existing.steps, nextState),
-      updatedAt: timestamp,
-    };
+    const updatedProposal = buildProposalAfterAction({
+      existing,
+      rawInput,
+      timestamp,
+    });
     const proposals = session.proposals.map((p) =>
       p.id === proposalId ? updatedProposal : p,
     );
@@ -851,7 +881,7 @@ export class PairSessionStore {
     for (const page of currentRound?.pages ?? []) {
       docs.push(buildPageSearchDoc({ session, page, tier }));
     }
-    if (session.proposals.length > 0) {
+    if (session.proposals.some((prop) => !prop.savedDraft)) {
       docs.push(buildWorkSearchDoc(session, tier));
     }
     return docs;
