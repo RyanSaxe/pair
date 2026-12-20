@@ -606,3 +606,78 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
   );
   assert.match(openedText, /Second thread on Card 2/);
 });
+
+void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus and prevents mobile popover from jumping", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mode-focus-"));
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+  });
+  await hub.listen();
+  const browser = await webkit.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const artifact = hub.store.createArtifact({
+    title: "Mobile composer focus",
+    kind: "html",
+    content: "<!doctype html><html><body><p>Sample content</p></body></html>",
+    namespace: "artifact",
+  });
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
+  await page.goto(`${hub.url}/a/${artifact.id}`, { waitUntil: "networkidle" });
+  await page.locator("#__pair_overlay_host__ [data-act='general']").click();
+  const textarea = page.locator("#__pair_overlay_host__ .popover textarea");
+  await textarea.waitFor();
+  await textarea.fill("Drafting a comment");
+
+  const readState = async () =>
+    page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const pop = sr?.querySelector(".popover");
+      const ta = sr?.querySelector(".popover textarea");
+      const rect = pop?.getBoundingClientRect();
+      return {
+        mode: pop?.getAttribute("data-mode"),
+        focused: sr?.activeElement === ta,
+        top: rect ? Math.round(rect.top) : -1,
+      };
+    });
+
+  const before = await readState();
+  assert.equal(before.focused, true);
+  assert.ok(
+    before.top < 120,
+    `Expected top typing placement, got ${before.top}`,
+  );
+
+  const askBtn = page.locator(
+    "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(2)",
+  );
+  await askBtn.tap();
+  await page.waitForTimeout(80);
+  const afterAsk = await readState();
+  assert.equal(afterAsk.mode, "ask");
+  assert.equal(afterAsk.focused, true);
+  assert.equal(afterAsk.top, before.top);
+
+  const noteBtn = page.locator(
+    "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(1)",
+  );
+  await noteBtn.tap();
+  await page.waitForTimeout(80);
+  const afterNote = await readState();
+  assert.equal(afterNote.mode, "note");
+  assert.equal(afterNote.focused, true);
+  assert.equal(afterNote.top, before.top);
+});

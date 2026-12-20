@@ -320,7 +320,7 @@ export function measureSafeRect(): SafeInsets {
   const env = readSafeInsets();
   if (typeof document.elementsFromPoint !== "function") {
     syncHostBarInset(0, env.bottom);
-    return env;
+    return { ...env, domBottom: 0 };
   }
   const viewport = {
     width: window.innerWidth,
@@ -328,7 +328,7 @@ export function measureSafeRect(): SafeInsets {
   };
   if (viewport.width <= 0 || viewport.height <= 0) {
     syncHostBarInset(0, env.bottom);
-    return env;
+    return { ...env, domBottom: 0 };
   }
   const domBottom = collectEdgeInset("bottom", viewport, env.bottom);
   syncHostBarInset(domBottom, env.bottom);
@@ -337,6 +337,7 @@ export function measureSafeRect(): SafeInsets {
     right: Math.max(env.right, collectEdgeInset("right", viewport, env.right)),
     bottom: Math.max(env.bottom, domBottom),
     left: Math.max(env.left, collectEdgeInset("left", viewport, env.left)),
+    domBottom,
   };
 }
 
@@ -351,7 +352,8 @@ function sameSafeInsets(a: SafeInsets, b: SafeInsets): boolean {
     a.top === b.top &&
     a.right === b.right &&
     a.bottom === b.bottom &&
-    a.left === b.left
+    a.left === b.left &&
+    (a.domBottom ?? 0) === (b.domBottom ?? 0)
   );
 }
 

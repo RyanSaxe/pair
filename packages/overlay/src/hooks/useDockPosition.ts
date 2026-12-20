@@ -31,9 +31,17 @@ export interface SafeInsets {
   right: number;
   bottom: number;
   left: number;
+  /** Host-page fixed/sticky bottom bar height (excludes hardware safe-area inset). */
+  domBottom?: number;
 }
 
-export const ZERO_INSETS: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+export const ZERO_INSETS: SafeInsets = {
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  domBottom: 0,
+};
 
 export const DEFAULT_DESKTOP_PLACE: DockPlace = "mr";
 export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";

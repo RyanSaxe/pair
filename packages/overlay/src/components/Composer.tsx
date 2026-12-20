@@ -10,6 +10,8 @@ import type {
   ClipboardEvent,
   DragEvent,
   KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
   ReactElement,
   ReactNode,
 } from "react";
@@ -145,10 +147,28 @@ function isShiftTabModeToggle(
   );
 }
 
+function preventModeMouseDown(event: ReactMouseEvent<HTMLButtonElement>): void {
+  event.preventDefault();
+}
+
 function ModeToggle(props: {
   mode: "note" | "ask";
   onModeChange: (mode: "note" | "ask") => void;
+  onCaptureFocus?: () => void;
+  onRestoreFocus?: () => void;
 }): ReactElement {
+  const handlePointerDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ): void => {
+    props.onCaptureFocus?.();
+    if (event.pointerType === "mouse") {
+      event.preventDefault();
+    }
+  };
+  const handleSelect = (next: "note" | "ask"): void => {
+    props.onModeChange(next);
+    props.onRestoreFocus?.();
+  };
   return (
     <fieldset className="mode-inline" aria-label="Annotation mode">
       <button
@@ -156,7 +176,9 @@ function ModeToggle(props: {
         className={props.mode === "note" ? "mode-pill on note" : "mode-pill"}
         aria-pressed={props.mode === "note"}
         data-tip={props.mode === "note" ? undefined : "Note · Shift+Tab"}
-        onClick={() => props.onModeChange("note")}
+        onPointerDown={handlePointerDown}
+        onMouseDown={preventModeMouseDown}
+        onClick={() => handleSelect("note")}
       >
         <MessageSquare size={12} aria-hidden="true" />
         <span>Note</span>
@@ -166,7 +188,9 @@ function ModeToggle(props: {
         className={props.mode === "ask" ? "mode-pill on ask" : "mode-pill"}
         aria-pressed={props.mode === "ask"}
         data-tip={props.mode === "ask" ? undefined : "Ask · Shift+Tab"}
-        onClick={() => props.onModeChange("ask")}
+        onPointerDown={handlePointerDown}
+        onMouseDown={preventModeMouseDown}
+        onClick={() => handleSelect("ask")}
       >
         <Sparkles size={12} aria-hidden="true" />
         <span>Ask</span>
@@ -175,14 +199,52 @@ function ModeToggle(props: {
   );
 }
 
+function isTextareaElementFocused(el: HTMLTextAreaElement | null): boolean {
+  if (!el) return false;
+  const root = el.getRootNode();
+  const active =
+    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
+  return active === el;
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusSnapshotRef = useRef<{
+    focused: boolean;
+    start: number | null;
+    end: number | null;
+  }>({ focused: false, start: null, end: null });
   const [draggingOver, setDraggingOver] = useState(false);
   useTextareaAutosize(textareaRef, props.value, {
     autoFocus: props.focusOnOpen !== false,
     fill: props.fill,
   });
+
+  const captureTextareaFocus = (): void => {
+    const el = textareaRef.current;
+    const focused = isTextareaElementFocused(el);
+    focusSnapshotRef.current = {
+      focused,
+      start: focused ? (el?.selectionStart ?? null) : null,
+      end: focused ? (el?.selectionEnd ?? null) : null,
+    };
+  };
+
+  const restoreTextareaFocus = (): void => {
+    const snap = focusSnapshotRef.current;
+    focusSnapshotRef.current = { focused: false, start: null, end: null };
+    const el = textareaRef.current;
+    if (!snap.focused || !el || isTextareaElementFocused(el)) return;
+    el.focus({ preventScroll: true });
+    if (snap.start !== null && snap.end !== null) {
+      try {
+        el.setSelectionRange(snap.start, snap.end);
+      } catch {
+        // Ignore selection errors on unsupported environments
+      }
+    }
+  };
   const canSubmit =
     props.value.trim().length > 0 || props.attachments.length > 0;
 
@@ -318,7 +380,12 @@ export function Composer(props: ComposerProps): ReactElement {
       <div className="strip">
         {props.onModeChange ? (
           <>
-            <ModeToggle mode={props.mode} onModeChange={props.onModeChange} />
+            <ModeToggle
+              mode={props.mode}
+              onModeChange={props.onModeChange}
+              onCaptureFocus={captureTextareaFocus}
+              onRestoreFocus={restoreTextareaFocus}
+            />
             <span className="grow" />
             {tools}
           </>

@@ -23,6 +23,22 @@ import {
   type SafeInsets,
 } from "./useDockPosition.ts";
 
+const FLOATING_DOCK_DEFAULT_ENV_BOTTOM_CAP_PX = 18;
+
+function resolveDockBottomFloor(safe: SafeInsets, edge: number): number {
+  const bottomBar = safe.domBottom ?? safe.bottom;
+  return edge + bottomBar;
+}
+
+function resolveDefaultDockBottom(safe: SafeInsets, edge: number): number {
+  const floor = resolveDockBottomFloor(safe, edge);
+  if (safe.domBottom === undefined) return floor;
+  return Math.max(
+    floor,
+    Math.min(safe.bottom, FLOATING_DOCK_DEFAULT_ENV_BOTTOM_CAP_PX),
+  );
+}
+
 export function clampFreeDockCoord(
   coord: DockCoord,
   size: { w: number; h: number },
@@ -35,7 +51,7 @@ export function clampFreeDockCoord(
   const minX = edge + safe.left;
   const maxX = Math.max(minX, vw - size.w - edge - safe.right);
   const minY = edge + safe.top;
-  const maxY = Math.max(minY, vh - size.h - edge - safe.bottom);
+  const maxY = Math.max(minY, vh - size.h - resolveDockBottomFloor(safe, edge));
   return {
     x: Math.round(Math.max(minX, Math.min(maxX, coord.x))),
     y: Math.round(Math.max(minY, Math.min(maxY, coord.y))),
@@ -59,7 +75,7 @@ export function computeDefaultFreeCoord(
         }
       : {
           x: Math.round((vw - expandedSize.w) / 2),
-          y: vh - expandedSize.h - edge - safe.bottom,
+          y: vh - expandedSize.h - resolveDefaultDockBottom(safe, edge),
         };
   return clampFreeDockCoord(raw, expandedSize, {
     safe,
