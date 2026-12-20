@@ -664,15 +664,56 @@ export function buildArtifactSnapshot(
   return { meta: resolved.meta, feedback, url: resolved.url };
 }
 
+function formatProviderKindLabel(providerId: string): string {
+  const trimmed = providerId.trim();
+  if (!trimmed || trimmed.toLowerCase() === "collection") return "Collection";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function formatArtifactKindLabel(kind: "html" | "tsx" | "url"): string {
+  if (kind === "tsx") return "TSX";
+  if (kind === "url") return "URL";
+  return "HTML";
+}
+
 export function buildArtifactIndexEntries(
   store: PairStore,
 ): ArtifactIndexEntry[] {
-  return store.listArtifacts().map((artifact) => {
+  const collections = store.listCollections();
+  const backingPageIds = new Set<string>();
+  const entries: ArtifactIndexEntry[] = [];
+
+  for (const collection of collections) {
+    for (const page of collection.pages) {
+      backingPageIds.add(page.artifactId);
+      backingPageIds.add(`${collection.id}--${page.id}`);
+    }
+    const sidecar = readOverlaySidecar(store, collection.id);
+    const threads = store.listThreads(collection.id);
+    const unreadCount = threads.filter((t) => t.state === "unread").length;
+    const draftCount = sidecar.notes.filter((n) => !n.submittedIn).length;
+    entries.push({
+      artifactId: collection.id,
+      title: collection.title,
+      format: "html",
+      url: `/s/${encodeURIComponent(collection.id)}`,
+      updatedAt: collection.updatedAt,
+      revision: collection.round,
+      unreadCount,
+      draftCount,
+      archived: collection.archived,
+      kindLabel: formatProviderKindLabel(collection.providerId),
+      targetKind: "collection",
+    });
+  }
+
+  for (const artifact of store.listArtifacts()) {
+    if (backingPageIds.has(artifact.id)) continue;
     const sidecar = readOverlaySidecar(store, artifact.id);
     const threads = store.listThreads(artifact.id);
     const unreadCount = threads.filter((t) => t.state === "unread").length;
     const draftCount = sidecar.notes.filter((n) => !n.submittedIn).length;
-    return {
+    entries.push({
       artifactId: artifact.id,
       title: artifact.title,
       format: artifact.kind === "url" ? "proxy" : artifact.kind,
@@ -681,8 +722,13 @@ export function buildArtifactIndexEntries(
       revision: artifact.currentRevision,
       unreadCount,
       draftCount,
-    };
-  });
+      archived: artifact.archived,
+      kindLabel: formatArtifactKindLabel(artifact.kind),
+      targetKind: "artifact",
+    });
+  }
+
+  return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function buildSnapshotSummaries(

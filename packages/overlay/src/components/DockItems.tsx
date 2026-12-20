@@ -1,7 +1,9 @@
 import type { ReactElement } from "react";
 import {
+  ArrowLeftRight,
   Bell,
   Camera,
+  History,
   Home,
   Layers,
   Menu,
@@ -25,12 +27,16 @@ export interface DockIconItemsInput {
   readonly captureMode?: boolean;
   readonly showOutline?: boolean;
   readonly outlineOpen?: boolean;
+  readonly outlineKind?: "artifact" | "collection";
+  readonly outlineIsPast?: boolean;
+  readonly switcherOpen?: boolean;
   readonly settingsOpen?: boolean;
   readonly readOnlyNotes?: boolean;
   readonly onTriggerDockAction?: (action: DockActionConfig) => void;
   readonly onToggleComment: () => void;
   readonly onToggleCapture?: () => void;
   readonly onToggleOutline?: () => void;
+  readonly onToggleSwitcher?: () => void;
   readonly onOpenGeneral: () => void;
   readonly onOpenBell: () => void;
   readonly onOpenSettings: () => void;
@@ -43,7 +49,17 @@ function DockActionIcon(props: { action: DockActionConfig }): ReactElement {
   if (icon === "home") return <Home size={16} />;
   if (icon === "layers") return <Layers size={16} />;
   return (
-    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      width={16}
+      height={16}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d={svgPath ?? "M4 6h16M4 12h16M4 18h16"} />
     </svg>
   );
@@ -75,7 +91,17 @@ function buildHostIconItem(
 
 function OutlineTreeIcon(): ReactElement {
   return (
-    <svg viewBox="0 0 24 24" width={16} height={16} aria-hidden="true">
+    <svg
+      viewBox="0 0 24 24"
+      width={16}
+      height={16}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
       <path d="M21 12h-8" />
       <path d="M21 6H8" />
       <path d="M21 18h-8" />
@@ -85,24 +111,33 @@ function OutlineTreeIcon(): ReactElement {
   );
 }
 
+function outlineButtonClass(open: boolean, isPast: boolean): string {
+  if (open) return "pill outline-btn on";
+  if (isPast) return "pill outline-btn is-past";
+  return "pill outline-btn";
+}
+
 function buildOutlineIconItem(
   props: DockIconItemsInput,
 ): DockOverflowItem | null {
   if (!props.showOutline || !props.onToggleOutline) return null;
   const open = props.outlineOpen === true;
+  const isArtifactHistory = props.outlineKind === "artifact";
+  const label = isArtifactHistory ? "Revisions" : "Pages and history";
+  const tip = isArtifactHistory ? "Revisions · O" : "Pages and history · O";
   return {
     id: "outline",
     slot: "start",
     priority: DOCK_ICON_PRIORITIES.outline,
-    label: "Pages and history",
-    tip: "Pages and history · O",
-    ariaLabel: "Pages and history",
+    label,
+    tip,
+    ariaLabel: label,
     dataAct: "outline",
-    className: open ? "pill outline-btn on" : "pill outline-btn",
+    className: outlineButtonClass(open, props.outlineIsPast === true),
     active: open,
     ariaExpanded: open,
     shortcut: "O",
-    icon: <OutlineTreeIcon />,
+    icon: isArtifactHistory ? <History size={16} /> : <OutlineTreeIcon />,
     onClick: props.onToggleOutline,
   };
 }
@@ -125,6 +160,23 @@ export function buildDockIconItems(
       : "Inbox & search";
   const generalLabel = props.readOnlyNotes ? "Ask about page" : "General note";
   const coreItems: DockOverflowItem[] = [
+    {
+      id: "switcher",
+      slot: "core",
+      priority: DOCK_ICON_PRIORITIES.switcher,
+      label: "Switch hub",
+      tip: "Switch hub · J",
+      ariaLabel: "Switch hub",
+      dataAct: "switcher",
+      className: props.switcherOpen
+        ? "pill switcher-btn on"
+        : "pill switcher-btn",
+      active: props.switcherOpen === true,
+      ariaExpanded: props.switcherOpen === true,
+      shortcut: "J",
+      icon: <ArrowLeftRight size={16} />,
+      onClick: () => props.onToggleSwitcher?.(),
+    },
     {
       id: "comment",
       slot: "core",

@@ -26,6 +26,7 @@ const LIGHTBOX_LOAD_ERROR =
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
+  "switcher",
   "sheet",
   "settings",
 ]);
@@ -48,11 +49,18 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
+  "switcher",
   "settings",
 ]);
 
 function shouldHideDockPill(surface: OverlaySurface): boolean {
-  if (surface.kind === "send" || surface.kind === "outline") return true;
+  if (
+    surface.kind === "send" ||
+    surface.kind === "outline" ||
+    surface.kind === "switcher"
+  ) {
+    return true;
+  }
   return (
     surface.kind === "popover" && !surface.minimized && isCompactViewport()
   );
@@ -147,6 +155,8 @@ export function deriveOverlayPresentation(input: {
   hideDockPill: boolean;
   hideDockTooltips: boolean;
   dockHasStatusPill: boolean;
+  outlineKind?: "artifact" | "collection";
+  outlineIsPast: boolean;
   activeMinimized: PopoverSurface | undefined;
   commentActive: boolean;
   allowShiftCapture: boolean;
@@ -180,6 +190,10 @@ export function deriveOverlayPresentation(input: {
     hideDockPill,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     dockHasStatusPill: !hideDockPill && dockStatusPill !== null,
+    outlineKind: outline?.kind,
+    outlineIsPast: Boolean(
+      outline && outline.currentRevision < outline.latestRevision,
+    ),
     liveStatusText: resolveLiveStatusText(
       dockStatusPill?.text,
       pickMode,

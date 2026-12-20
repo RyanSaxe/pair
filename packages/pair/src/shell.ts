@@ -5,13 +5,17 @@ import {
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
-import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  OverlayConfig,
+  OverlayOutlineConfig,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import {
   PAIR_CARDS_CSS,
   renderAgreedCard,
   renderInProgressPageCard,
   renderProposalCard,
 } from "./cards/pair-cards.ts";
+import type { PageRevisionHistory } from "./page-revisions.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type {
   PairPage,
@@ -72,6 +76,8 @@ export interface RenderPairShellOptions {
   readonly tsxCompileError?: string;
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
+  readonly outline?: OverlayOutlineConfig;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
 export interface RenderPairViewFragmentOptions {
@@ -83,6 +89,8 @@ export interface RenderPairViewFragmentOptions {
   readonly tailwindCss?: string;
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
+  readonly outline?: OverlayOutlineConfig;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
 export interface PairViewFragment {
@@ -104,6 +112,7 @@ export interface PairViewFragment {
   readonly isSnapshot: boolean;
   readonly snapshotInputs: Record<string, unknown> | null;
   readonly roundProgress: RoundProgressSummary;
+  readonly outline?: OverlayOutlineConfig;
 }
 
 const ICONS = {
@@ -267,12 +276,14 @@ function renderNavList(options: {
   readonly view: ShellView;
   readonly isLive: boolean;
   readonly live?: ShellLiveContext;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }): string {
   return renderOutlineNavList({
     session: options.session,
     round: options.round,
     activeView: options.view,
     isLive: options.isLive,
+    pageRevisions: options.pageRevisions,
     deps: {
       escapeHtml,
       renderDownIcon: () => renderIcon("down"),
@@ -389,8 +400,13 @@ function buildOverlayConfig(options: {
   readonly liveness: LivenessState;
   readonly handoff: string;
   readonly overlayThemeCss?: string;
+  readonly outline?: OverlayOutlineConfig;
 }): OverlayConfig {
-  const { session, round, liveness, handoff, overlayThemeCss } = options;
+  const { session, round, liveness, handoff, overlayThemeCss, outline } =
+    options;
+  const isPastPageRevision = Boolean(
+    outline && outline.currentRevision < outline.latestRevision,
+  );
   return {
     artifactId: session.id,
     title: session.title,
@@ -400,7 +416,7 @@ function buildOverlayConfig(options: {
     hasPrevious: round.number > 1,
     hideRevisionFooter: false,
     hostOwnsNavigation: true,
-    readOnlyNotes: round.number !== session.round,
+    readOnlyNotes: round.number !== session.round || isPastPageRevision,
     suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
@@ -448,7 +464,7 @@ function buildOverlayConfig(options: {
     handoffPrompt: handoff,
     namespace: session.namespace,
     scopeLabel: "session",
-    revisionLabel: "round",
+    ...(outline ? { outline } : {}),
     ...(overlayThemeCss ? { themeCss: overlayThemeCss } : {}),
   };
 }
@@ -635,6 +651,7 @@ export function renderPairViewFragment(
       view,
       isLive,
       live: options.live,
+      pageRevisions: options.pageRevisions,
     }),
     roundPopHtml: renderRoundPopover(session, round.number),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
@@ -645,6 +662,7 @@ export function renderPairViewFragment(
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
+    ...(options.outline ? { outline: options.outline } : {}),
   };
 }
 
@@ -795,6 +813,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     liveness,
     handoff,
     overlayThemeCss: options.overlayThemeCss,
+    outline: options.outline,
   });
   const overlayBoot = buildOverlayBootTags(
     overlayConfig,
@@ -854,7 +873,7 @@ ${importMapTag}
         <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
       </div>
       <div class="pair-rail-label">Pages</div>
-      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live })}</nav>
+      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live, pageRevisions: options.pageRevisions })}</nav>
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>

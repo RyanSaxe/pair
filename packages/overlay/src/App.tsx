@@ -60,6 +60,7 @@ import {
 } from "./overlayPresentation.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
 import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
+import { useOverlayRouteConfig } from "./state/hubHistory.ts";
 import {
   countUnifiedInboxItems,
   cycleUnreadNotification,
@@ -74,6 +75,7 @@ import {
   selectSurfaceFlags,
   SEND_SURFACE,
   SETTINGS_SURFACE,
+  SWITCHER_SURFACE,
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
 } from "./state/surface.ts";
@@ -195,41 +197,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     props.dockActionRegistry,
   );
 
-  const [readOnlyNotes, setReadOnlyNotes] = useState(
-    () => props.config.readOnlyNotes === true,
-  );
-  const [suppressStatusPill, setSuppressStatusPill] = useState(
-    () => props.config.suppressStatusPill === true,
-  );
-  const [loadedRevision, setLoadedRevision] = useState(
-    () => props.config.revision,
-  );
-  useEffect(() => {
-    const onRouteChange = (event: Event): void => {
-      if (!(event instanceof CustomEvent)) return;
-      const detail: unknown = event.detail;
-      if (typeof detail !== "object" || detail === null) return;
-      const nextReadOnly: unknown = Reflect.get(detail, "readOnlyNotes");
-      if (typeof nextReadOnly === "boolean") {
-        setReadOnlyNotes(nextReadOnly);
-        if (nextReadOnly) {
-          dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true });
-        }
-      }
-      const nextSuppress: unknown = Reflect.get(detail, "suppressStatusPill");
-      if (typeof nextSuppress === "boolean") {
-        setSuppressStatusPill(nextSuppress);
-      }
-      const nextRound: unknown = Reflect.get(detail, "round");
-      if (typeof nextRound === "number" && Number.isFinite(nextRound)) {
-        setLoadedRevision(nextRound);
-      }
-    };
-    window.addEventListener("pair-overlay:route-changed", onRouteChange);
-    return (): void => {
-      window.removeEventListener("pair-overlay:route-changed", onRouteChange);
-    };
+  const handleReadOnlyEnabled = useCallback((): void => {
+    dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true });
   }, []);
+  const { readOnlyNotes, suppressStatusPill, loadedRevision, outline } =
+    useOverlayRouteConfig(props.config, handleReadOnlyEnabled);
   const defaultNewMode = readOnlyNotes ? "ask" : "note";
   const safeRect = useSafeRect();
   const sidebarOpenAttr = useSidebarOpenAttr();
@@ -391,6 +363,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     });
   };
 
+  const toggleSwitcher = (): void => {
+    if (surface.kind === "stage" || surface.kind === "lightbox") return;
+    clearShieldModes();
+    setSheetError(null);
+    if (surface.kind === "popover" && !surface.minimized) {
+      closePopoverDraft(surface, env, sync);
+    }
+    dispatch({
+      type: "set_surface",
+      next: surface.kind === "switcher" ? IDLE_SURFACE : SWITCHER_SURFACE,
+    });
+  };
+
   const toggleSend = (): void => {
     if (
       readOnlyNotes ||
@@ -519,7 +504,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     pickMode,
     captureMode,
     suppressStatusPill,
-    outline: props.config.outline,
+    outline,
   });
 
   const openGeneralComposer = (): void => {
@@ -605,7 +590,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       clearShieldModes();
       return true;
     }
-    if (surface.kind === "sheet" && sheetEscapeRef.current) {
+    if (
+      (surface.kind === "sheet" || surface.kind === "switcher") &&
+      sheetEscapeRef.current
+    ) {
       return sheetEscapeRef.current();
     }
     setPopoverError(null);
@@ -641,6 +629,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     },
     onToggleCapture: toggleCaptureMode,
     onToggleOutline: showOutlineTrigger ? toggleOutline : undefined,
+    onToggleSwitcher: toggleSwitcher,
     onToggleBell: toggleBell,
     onToggleSettings: toggleSettings,
     onSendHotkey: () => {
@@ -872,7 +861,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
             readOnlyNotes,
-            outline: props.config.outline,
+            outline,
             env,
             sync,
             ui,
@@ -924,6 +913,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           captureMode={captureMode}
           showOutline={showOutlineTrigger}
           outlineOpen={surface.kind === "outline"}
+          outlineKind={pres.outlineKind}
+          outlineIsPast={pres.outlineIsPast}
+          switcherOpen={surface.kind === "switcher"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideStatusPill={pres.hideDockPill}
@@ -941,6 +933,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onToggleComment={togglePickMode}
           onToggleCapture={toggleCaptureMode}
           onToggleOutline={toggleOutline}
+          onToggleSwitcher={toggleSwitcher}
           onOpenGeneral={openGeneralComposer}
           onOpenBell={() => {
             if (surface.kind === "stage" || surface.kind === "lightbox") return;

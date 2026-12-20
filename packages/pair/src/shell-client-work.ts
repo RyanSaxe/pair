@@ -523,6 +523,8 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       params.set("view", parsed.view);
       if (parsed.page) params.set("page", parsed.page);
       if (parsed.round) params.set("round", String(parsed.round));
+      const curRev = new URLSearchParams(window.location.search).get("rev");
+      if (curRev) params.set("rev", curRev);
       const apiUrl =
         "/api/pair/sessions/" +
         encodeURIComponent(BOOT.sessionId) +
@@ -620,7 +622,10 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
 
       await applyViewFragment(data, parsed, {
         navSeq: seq,
-        href: window.location.pathname + window.location.hash,
+        href:
+          window.location.pathname +
+          window.location.search +
+          window.location.hash,
         pushState: false,
         replaceState: false,
         preserveScroll: true,
@@ -898,7 +903,7 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
     if (!parsed) return;
     evt.preventDefault();
     closeAllPops();
-    void navigateInPlace(dest.pathname, parsed);
+    void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
   }
 
   document.addEventListener("keydown", (evt) => {

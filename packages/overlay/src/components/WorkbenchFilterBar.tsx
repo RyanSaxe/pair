@@ -142,17 +142,13 @@ export function useWorkbenchFilters(options: {
   };
 }
 
-export type OpenFilterMenu = "scope" | "revision" | "kind" | null;
+export type OpenFilterMenu = "scope" | "kind" | null;
 
 export interface WorkbenchFilterBarProps {
   readonly scopeLabel?: string;
-  readonly revisionLabel?: string;
   readonly localOnly: boolean;
   readonly activeNamespace: string | null;
   readonly knownNamespaces: readonly string[];
-  readonly availableRevisions: readonly number[];
-  readonly currentRevision: number;
-  readonly revisionFilter: number | null;
   readonly kindCounts: readonly KindCountOption[];
   readonly totalScopedCount: number;
   readonly selectedKinds: readonly string[];
@@ -162,7 +158,6 @@ export interface WorkbenchFilterBarProps {
     localOnly: boolean;
     namespace: string | null;
   }) => void;
-  readonly onSelectRevision: (rev: number | null) => void;
   readonly onToggleKind: (label: string | null) => void;
   readonly onReturnFocus?: () => void;
 }
@@ -175,17 +170,6 @@ function formatScopeButtonLabel(opts: {
   if (opts.localOnly) return `This ${opts.scopeWord}`;
   if (opts.activeNamespace) return `in:${opts.activeNamespace}`;
   return "All scopes";
-}
-
-function formatRevisionButtonLabel(
-  revisionFilter: number | null,
-  currentRevision: number,
-  revWord: string,
-): string {
-  const cap = revWord.charAt(0).toUpperCase() + revWord.slice(1);
-  if (revisionFilter === null) return `All ${revWord}s`;
-  if (revisionFilter === currentRevision) return `Latest ${revWord}`;
-  return `${cap} ${revisionFilter}`;
 }
 
 function formatKindsButtonLabel(selectedKinds: readonly string[]): string {
@@ -275,77 +259,6 @@ function ScopeDropdown(props: {
                 <span className="cw-fm-lbl">
                   <Check size={12} className="cw-fm-chk" aria-hidden="true" />
                   <span>{ns}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function RevisionDropdown(props: {
-  readonly open: boolean;
-  readonly anchorRef?: RefObject<HTMLDivElement | null>;
-  readonly label: string;
-  readonly isSet: boolean;
-  readonly revWord: string;
-  readonly currentRevision: number;
-  readonly revisionFilter: number | null;
-  readonly availableRevisions: readonly number[];
-  readonly onToggle: () => void;
-  readonly onSelect: (rev: number | null) => void;
-}): ReactElement {
-  const cap = props.revWord.charAt(0).toUpperCase() + props.revWord.slice(1);
-  return (
-    <div ref={props.anchorRef} className="cw-fanchor">
-      <button
-        type="button"
-        className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
-        data-filter-menu="revision"
-        aria-expanded={props.open}
-        aria-haspopup="menu"
-        onClick={props.onToggle}
-      >
-        <span>{props.label}</span>
-        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
-      </button>
-      {props.open && (
-        <div className="cw-fmenu" role="menu" aria-label="Revision filter">
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={props.revisionFilter === null}
-            className="cw-fm-row"
-            data-selected={props.revisionFilter === null ? "" : undefined}
-            onClick={() => props.onSelect(null)}
-          >
-            <span className="cw-fm-lbl">
-              <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-              <span>All {props.revWord}s</span>
-            </span>
-          </button>
-          <div className="cw-fm-sep" />
-          {props.availableRevisions.map((rev) => {
-            const on = props.revisionFilter === rev;
-            const title =
-              rev === props.currentRevision
-                ? `Latest (${cap} ${rev})`
-                : `${cap} ${rev}`;
-            return (
-              <button
-                key={rev}
-                type="button"
-                role="menuitemradio"
-                aria-checked={on}
-                className="cw-fm-row"
-                data-selected={on ? "" : undefined}
-                onClick={() => props.onSelect(rev)}
-              >
-                <span className="cw-fm-lbl">
-                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-                  <span>{title}</span>
                 </span>
               </button>
             );
@@ -467,8 +380,6 @@ export function WorkbenchFilterBar(
   useMenuDismiss(openMenu !== null, activeAnchorRef, dismissMenu);
 
   const scopeWord = props.scopeLabel?.trim() || "page";
-  const revWord = props.revisionLabel?.trim() || "rev";
-  const showRevision = props.availableRevisions.length > 1;
   const scopeSet = props.localOnly || props.activeNamespace !== null;
 
   return (
@@ -492,29 +403,6 @@ export function WorkbenchFilterBar(
           onOpenMenuChange(null);
         }}
       />
-      {showRevision && (
-        <RevisionDropdown
-          open={openMenu === "revision"}
-          anchorRef={openMenu === "revision" ? activeAnchorRef : undefined}
-          label={formatRevisionButtonLabel(
-            props.revisionFilter,
-            props.currentRevision,
-            revWord,
-          )}
-          isSet={props.revisionFilter !== null}
-          revWord={revWord}
-          currentRevision={props.currentRevision}
-          revisionFilter={props.revisionFilter}
-          availableRevisions={props.availableRevisions}
-          onToggle={() =>
-            onOpenMenuChange(openMenu === "revision" ? null : "revision")
-          }
-          onSelect={(rev) => {
-            props.onSelectRevision(rev);
-            onOpenMenuChange(null);
-          }}
-        />
-      )}
       <KindsDropdown
         open={openMenu === "kind"}
         anchorRef={openMenu === "kind" ? activeAnchorRef : undefined}

@@ -6,7 +6,7 @@
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, Search, X } from "lucide-react";
+import { ChevronLeft, GripVertical, Search, X } from "lucide-react";
 import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
@@ -15,7 +15,11 @@ import type {
   ParsedWorkbenchQuery,
 } from "../state/workbenchQuery.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import { isEnterPaneKey, listMoveDeltaForKey } from "./commandSheetHelpers.ts";
+import {
+  isEnterPaneKey,
+  listMoveDeltaForKey,
+  resolveTabSwitchForKey,
+} from "./commandSheetHelpers.ts";
 
 export interface WorkbenchSearchBarProps {
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -25,6 +29,7 @@ export interface WorkbenchSearchBarProps {
   readonly menuOpen: boolean;
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
+  readonly waitingCount: number;
   readonly backLabel: string;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
@@ -43,35 +48,62 @@ function preventMouseFocusSteal(ev: { preventDefault: () => void }): void {
   if (!isCoarsePointer()) ev.preventDefault();
 }
 
-export function WorkbenchScopeToggle(props: {
+export function WorkbenchTabs(props: {
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
+  readonly waitingCount: number;
   readonly onChangeView: (next: WorkbenchView) => void;
 }): ReactElement {
   return (
-    <fieldset className="cw-seg" aria-label="Scope">
-      <button
-        type="button"
-        className="cw-seg-btn"
-        aria-pressed={props.effectiveView === "inbox"}
-        data-active={props.effectiveView === "inbox" ? "" : undefined}
-        onMouseDown={preventMouseFocusSteal}
-        onClick={() => props.onChangeView("inbox")}
-      >
-        <span>Inbox</span>
-        {props.inboxCount > 0 && <i className="cw-seg-n">{props.inboxCount}</i>}
-      </button>
-      <button
-        type="button"
-        className="cw-seg-btn"
-        aria-pressed={props.effectiveView === "everything"}
-        data-active={props.effectiveView === "everything" ? "" : undefined}
-        onMouseDown={preventMouseFocusSteal}
-        onClick={() => props.onChangeView("everything")}
-      >
-        <span>All</span>
-      </button>
-    </fieldset>
+    <div className="cw-tabs" role="tablist" aria-label="Workbench view">
+      <div className="cw-tabs-list">
+        <button
+          type="button"
+          role="tab"
+          className="cw-tab"
+          data-tab="inbox"
+          aria-selected={props.effectiveView === "inbox"}
+          data-active={props.effectiveView === "inbox" ? "" : undefined}
+          onMouseDown={preventMouseFocusSteal}
+          onClick={() => props.onChangeView("inbox")}
+        >
+          <span>Inbox</span>
+          {props.inboxCount > 0 && (
+            <i className="cw-tab-n">{props.inboxCount}</i>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="cw-tab"
+          data-tab="waiting"
+          aria-selected={props.effectiveView === "waiting"}
+          data-active={props.effectiveView === "waiting" ? "" : undefined}
+          onMouseDown={preventMouseFocusSteal}
+          onClick={() => props.onChangeView("waiting")}
+        >
+          <span>Waiting on agent</span>
+          {props.waitingCount > 0 && (
+            <i className="cw-tab-n is-muted">{props.waitingCount}</i>
+          )}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          className="cw-tab"
+          data-tab="search"
+          aria-selected={props.effectiveView === "search"}
+          data-active={props.effectiveView === "search" ? "" : undefined}
+          onMouseDown={preventMouseFocusSteal}
+          onClick={() => props.onChangeView("search")}
+        >
+          <span>Search</span>
+        </button>
+      </div>
+      <span className="cw-tabs-hint" aria-hidden="true">
+        [ ] or Ctrl+1–3
+      </span>
+    </div>
   );
 }
 
@@ -157,6 +189,17 @@ function handleNavigationKey(
   event: KeyboardEvent<HTMLInputElement>,
   props: WorkbenchSearchBarProps,
 ): void {
+  const nextTab = resolveTabSwitchForKey(
+    event,
+    props.effectiveView,
+    props.query.length === 0,
+  );
+  if (nextTab) {
+    event.preventDefault();
+    event.stopPropagation();
+    props.onChangeView(nextTab);
+    return;
+  }
   const moveDelta = listMoveDeltaForKey(event);
   if (moveDelta !== 0) {
     event.preventDefault();
@@ -300,6 +343,12 @@ function dispatchSearchInputKey(
   handleNavigationKey(ev, props);
 }
 
+const SEARCH_PLACEHOLDERS: Readonly<Record<WorkbenchView, string>> = {
+  inbox: "Filter inbox or type in:",
+  waiting: "Filter waiting on agent or type in:",
+  search: "Search everything or type in:",
+};
+
 export function WorkbenchSearchBar(
   props: WorkbenchSearchBarProps,
 ): ReactElement {
@@ -325,6 +374,7 @@ export function WorkbenchSearchBar(
   const activeMatch = props.menuOpen
     ? props.completion?.matches[clampedIdx]
     : undefined;
+  const placeholder = SEARCH_PLACEHOLDERS[props.effectiveView];
 
   return (
     <div className="cw-top">
@@ -333,6 +383,9 @@ export function WorkbenchSearchBar(
           <ChevronLeft size={16} aria-hidden="true" />
           <span>{props.backLabel}</span>
         </button>
+        <span className="ic cw-grip" aria-hidden="true" title="Drag to move">
+          <GripVertical size={14} />
+        </span>
         <span className="ic cw-hd-ic" aria-hidden="true">
           <Search size={15} />
         </span>
@@ -355,7 +408,7 @@ export function WorkbenchSearchBar(
             }
             autoComplete="off"
             spellCheck={false}
-            placeholder="Search or type in:"
+            placeholder={placeholder}
             value={props.query}
             onChange={(ev) => {
               const el = ev.currentTarget;
@@ -387,13 +440,6 @@ export function WorkbenchSearchBar(
             />
           )}
         </div>
-        <div className="cw-hd-seg">
-          <WorkbenchScopeToggle
-            effectiveView={props.effectiveView}
-            inboxCount={props.inboxCount}
-            onChangeView={props.onChangeView}
-          />
-        </div>
         <button
           type="button"
           className="icon-btn"
@@ -404,6 +450,12 @@ export function WorkbenchSearchBar(
           <X size={15} />
         </button>
       </header>
+      <WorkbenchTabs
+        effectiveView={props.effectiveView}
+        inboxCount={props.inboxCount}
+        waitingCount={props.waitingCount}
+        onChangeView={props.onChangeView}
+      />
     </div>
   );
 }

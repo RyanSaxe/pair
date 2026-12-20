@@ -680,6 +680,7 @@ function dispatchSingleKey(
     onToggleComment: () => void;
     onToggleCapture?: () => void;
     onToggleOutline?: () => void;
+    onToggleSwitcher?: () => void;
     onToggleBell?: () => void;
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
@@ -702,6 +703,7 @@ function dispatchSingleKey(
   if (!event.shiftKey) {
     const keyMap: Record<string, (() => void) | undefined> = {
       h: handlers.toggleFolded,
+      j: handlers.onToggleSwitcher,
       c: handlers.onToggleComment,
       s: handlers.onToggleCapture,
       g: handlers.onOpenGeneral,
@@ -734,6 +736,7 @@ export function useDockAndHotkeys(options: {
   onToggleComment: () => void;
   onToggleCapture?: () => void;
   onToggleOutline?: () => void;
+  onToggleSwitcher?: () => void;
   onToggleBell?: () => void;
   onToggleSettings?: () => void;
   onToggleSheet?: () => void;
@@ -812,6 +815,7 @@ export function useDockAndHotkeys(options: {
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
         onToggleOutline: cur.onToggleOutline,
+        onToggleSwitcher: cur.onToggleSwitcher,
         onToggleBell: cur.onToggleBell,
         onToggleSheet: cur.onToggleSheet,
         onToggleSettings: cur.onToggleSettings,

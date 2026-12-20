@@ -33,6 +33,7 @@ import { useCommandSheetData } from "./useCommandSheetData.ts";
 import { useHubSearch } from "./useHubSearch.ts";
 import {
   applyOptimisticRemotePatch,
+  isWaitingOnAgentItem,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
   parseRevisionFromHref,
@@ -67,7 +68,6 @@ export interface UseWorkbenchDataOptions {
   readonly onUpsertRemoteThread?: (thread: RemoteEnrichedThread) => void;
   readonly onRefreshRemoteThreads?: () => void;
   readonly view: WorkbenchView;
-  readonly searchScopeOverride?: WorkbenchView | null;
   readonly rawQuery: string;
   readonly caret: number;
   readonly stickyInboxKeys: ReadonlySet<string>;
@@ -83,6 +83,7 @@ export interface WorkbenchDataState {
   readonly visibleItems: readonly WorkbenchItem[];
   readonly allItems: readonly WorkbenchItem[];
   readonly inboxCount: number;
+  readonly waitingCount: number;
   readonly knownNamespaces: readonly string[];
   readonly effectiveView: WorkbenchView;
   readonly sendCrossTargetReply: (input: {
@@ -657,7 +658,6 @@ export function useWorkbenchData(
     onUpsertRemoteThread,
     onRefreshRemoteThreads,
     view,
-    searchScopeOverride = null,
     rawQuery,
     caret,
     stickyInboxKeys,
@@ -899,22 +899,27 @@ export function useWorkbenchData(
     [threadItems, notifications],
   );
 
+  const waitingCount = useMemo(
+    () => threadItems.filter(isWaitingOnAgentItem).length,
+    [threadItems],
+  );
+
   const isSearching =
     parsedQuery.searchText.length > 0 ||
     parsedQuery.activeNamespace !== null ||
     parsedQuery.unknownNamespace !== null;
-  const effectiveView: WorkbenchView = isSearching
-    ? (searchScopeOverride ?? "everything")
-    : view;
+  const effectiveView: WorkbenchView = view;
 
   const visibleItems = useMemo(() => {
     if (parsedQuery.unknownNamespace !== null) return [];
     const needle = parsedQuery.searchText.toLowerCase();
     const source = isSearching ? rawItems : allItems;
-    const scoped =
-      effectiveView === "inbox"
-        ? source.filter((item) => isInboxItem(item, stickyInboxKeys))
-        : source;
+    let scoped: readonly WorkbenchItem[] = source;
+    if (effectiveView === "inbox") {
+      scoped = source.filter((item) => isInboxItem(item, stickyInboxKeys));
+    } else if (effectiveView === "waiting") {
+      scoped = source.filter(isWaitingOnAgentItem);
+    }
     const filtered = scoped.filter(
       (item) =>
         matchesNamespaceFilter(item, parsedQuery.activeNamespace) &&
@@ -947,6 +952,7 @@ export function useWorkbenchData(
     visibleItems,
     allItems,
     inboxCount,
+    waitingCount,
     knownNamespaces,
     effectiveView,
     sendCrossTargetReply,

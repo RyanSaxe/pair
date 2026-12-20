@@ -304,6 +304,14 @@
   transform: scale(0.94);
 }
 
+.dock .pill.outline-btn.is-past {
+  color: var(--note);
+}
+
+.ov-root[data-theme="light"] .dock .pill.outline-btn.is-past {
+  color: #8a5400;
+}
+
 .dock .pill > .ic {
   --edge: min(0px, calc(var(--py) - var(--px)));
 }
@@ -324,20 +332,13 @@
   margin-inline: 6px 2px;
 }
 
-.dock .grip,
-.dock .dock-action-btn,
-.dock .outline-btn,
-.dock .comment-btn,
-.dock .capture-btn,
-.dock .general-btn,
-.dock .bell-btn,
-.dock .settings-btn,
-.dock .overflow-btn,
+.dock .pill:not(.primary),
 .dock.rail .pill {
   width: var(--dock-btn);
   height: var(--dock-btn);
   min-width: var(--dock-btn);
   padding: 0;
+  border: 0;
   justify-content: center;
 }
 
@@ -380,58 +381,25 @@
   transform: rotate(90deg);
 }
 
-.dock .dock-action-btn,
-.dock .outline-btn,
-.dock .comment-btn,
-.dock .capture-btn,
-.dock .general-btn,
-.dock .bell-btn,
-.dock .settings-btn,
-.dock .overflow-btn {
+.dock .pill:not(.primary):not(.grip) {
   color: var(--fg-2);
 }
 
-.dock .dock-action-btn.on,
-.dock .outline-btn.on,
-.dock .comment-btn.on,
-.dock .capture-btn.on,
-.dock .settings-btn.on,
-.dock .overflow-btn.on {
+.dock .pill:not(.primary).on {
   color: var(--accent);
 }
 
 @media (hover: hover) {
-  .dock .dock-action-btn:hover,
-  .dock .outline-btn:hover,
-  .dock .comment-btn:hover,
-  .dock .capture-btn:hover,
-  .dock .general-btn:hover,
-  .dock .bell-btn:hover,
-  .dock .settings-btn:hover,
-  .dock .overflow-btn:hover,
-  .dock .grip:hover {
+  .dock .pill:not(.primary):hover {
     color: var(--fg);
   }
 
-  .dock .dock-action-btn.on:hover,
-  .dock .outline-btn.on:hover,
-  .dock .comment-btn.on:hover,
-  .dock .capture-btn.on:hover,
-  .dock .settings-btn.on:hover,
-  .dock .overflow-btn.on:hover {
+  .dock .pill:not(.primary).on:hover {
     color: var(--accent);
   }
 }
 
-.dock .grip > *,
-.dock .dock-action-btn > *,
-.dock .outline-btn > *,
-.dock .comment-btn > *,
-.dock .capture-btn > *,
-.dock .general-btn > *,
-.dock .bell-btn > *,
-.dock .settings-btn > *,
-.dock .overflow-btn > *,
+.dock .pill:not(.primary) > *,
 .dock.rail .pill > * {
   margin: 0;
 }
@@ -858,27 +826,14 @@
     max-width: calc(100vw - 16px);
     gap: 1px;
   }
-  .dock:not(.rail):not(.min) .grip,
-  .dock:not(.rail):not(.min) .dock-action-btn,
-  .dock:not(.rail):not(.min) .outline-btn,
-  .dock:not(.rail):not(.min) .comment-btn,
-  .dock:not(.rail):not(.min) .capture-btn,
-  .dock:not(.rail):not(.min) .general-btn,
-  .dock:not(.rail):not(.min) .bell-btn,
-  .dock:not(.rail):not(.min) .settings-btn,
-  .dock:not(.rail):not(.min) .overflow-btn {
+  .dock:not(.rail):not(.min) .pill:not(.primary) {
     flex: 0 1 36px;
     width: 36px;
     min-width: 32px;
     height: var(--dock-btn);
     padding: 0;
   }
-  .dock:not(.rail):not(.min)
-    .pill:not(.grip):not(.dock-action-btn):not(.outline-btn):not(
-      .comment-btn
-    ):not(.capture-btn):not(.general-btn):not(.bell-btn):not(.settings-btn):not(
-      .overflow-btn
-    ) {
+  .dock:not(.rail):not(.min) .pill.primary {
     --px: 9px;
     flex: none;
     min-width: 44px;
@@ -910,25 +865,12 @@
     max-width: calc(100vw - 12px);
     gap: 1px;
   }
-  .dock:not(.rail):not(.min) .grip,
-  .dock:not(.rail):not(.min) .dock-action-btn,
-  .dock:not(.rail):not(.min) .outline-btn,
-  .dock:not(.rail):not(.min) .comment-btn,
-  .dock:not(.rail):not(.min) .capture-btn,
-  .dock:not(.rail):not(.min) .general-btn,
-  .dock:not(.rail):not(.min) .bell-btn,
-  .dock:not(.rail):not(.min) .settings-btn,
-  .dock:not(.rail):not(.min) .overflow-btn {
+  .dock:not(.rail):not(.min) .pill:not(.primary) {
     flex: 0 1 30px;
     width: 30px;
     min-width: 28px;
   }
-  .dock:not(.rail):not(.min)
-    .pill:not(.grip):not(.dock-action-btn):not(.outline-btn):not(
-      .comment-btn
-    ):not(.capture-btn):not(.general-btn):not(.bell-btn):not(.settings-btn):not(
-      .overflow-btn
-    ) {
+  .dock:not(.rail):not(.min) .pill.primary {
     --px: 7px;
     min-width: 36px;
     gap: 3px;

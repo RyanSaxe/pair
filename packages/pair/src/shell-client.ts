@@ -665,20 +665,25 @@ export function buildShellClientScript(
       document.title = data.documentTitle;
     }
     const href = opts.href || "";
-    const hashIdx = typeof href === "string" ? href.indexOf("#") : -1;
-    const destHash = hashIdx >= 0 ? href.slice(hashIdx) : "";
-    const targetUrl = data.route + destHash;
+    const parsedDestUrl =
+      typeof href === "string" && href
+        ? new URL(href, window.location.origin)
+        : null;
+    const destSearch = parsedDestUrl ? parsedDestUrl.search : "";
+    const destHash = parsedDestUrl ? parsedDestUrl.hash : "";
+    const targetUrl = data.route + destSearch + destHash;
     if (
       opts.pushState &&
       (window.location.pathname !== data.route ||
-        window.location.hash !== destHash ||
-        window.location.search !== "")
+        window.location.search !== destSearch ||
+        window.location.hash !== destHash)
     ) {
       displayedEntry = (window.history.state?.pairEntry ?? 0) + 1;
       window.history.pushState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
     } else if (
       opts.replaceState &&
       (window.location.pathname !== data.route ||
+        window.location.search !== destSearch ||
         window.location.hash !== destHash)
     ) {
       window.history.replaceState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
@@ -690,11 +695,19 @@ export function buildShellClientScript(
       setRailCollapsed(true, false);
     }
 
+    const isPastRev = Boolean(
+      data.outline &&
+        typeof data.outline.currentRevision === "number" &&
+        typeof data.outline.latestRevision === "number" &&
+        data.outline.currentRevision < data.outline.latestRevision,
+    );
+    const isReadOnly = isSnapshot || isPastRev;
     const cfg = window.__PAIR_OVERLAY_CONFIG__;
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
-      cfg.readOnlyNotes = isSnapshot;
+      cfg.readOnlyNotes = isReadOnly;
       cfg.suppressStatusPill = false;
+      cfg.outline = data.outline || undefined;
     }
     window.dispatchEvent(
       new CustomEvent("pair-overlay:route-changed", {
@@ -702,8 +715,9 @@ export function buildShellClientScript(
           route: data.route,
           round: data.round,
           isSnapshot,
-          readOnlyNotes: isSnapshot,
+          readOnlyNotes: isReadOnly,
           suppressStatusPill: false,
+          outline: data.outline || null,
         },
       }),
     );
@@ -724,6 +738,8 @@ export function buildShellClientScript(
     params.set("view", parsed.view);
     if (parsed.page) params.set("page", parsed.page);
     if (parsed.round) params.set("round", String(parsed.round));
+    const revParam = new URL(href, window.location.origin).searchParams.get("rev");
+    if (revParam) params.set("rev", revParam);
     const apiUrl =
       "/api/pair/sessions/" +
       encodeURIComponent(BOOT.sessionId) +
@@ -764,7 +780,7 @@ export function buildShellClientScript(
     const parsed = parseSameSessionRoute(window.location.pathname);
     if (parsed) {
       void navigateInPlace(
-        window.location.pathname + window.location.hash,
+        window.location.pathname + window.location.search + window.location.hash,
         parsed,
         "popstate",
       );
@@ -887,7 +903,7 @@ export function buildShellClientScript(
         if (parsed) {
           evt.preventDefault();
           closeAllPops();
-          void navigateInPlace(dest.pathname + dest.hash, parsed);
+          void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
           return;
         }
       }

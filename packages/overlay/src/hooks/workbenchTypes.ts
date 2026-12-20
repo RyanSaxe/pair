@@ -16,7 +16,7 @@ import {
   type UnifiedInboxThreadInput,
 } from "../state/notifications.ts";
 
-export type WorkbenchView = "inbox" | "everything";
+export type WorkbenchView = "inbox" | "waiting" | "search";
 
 export type WorkbenchItemTypeLabel =
   | "Ask"
@@ -620,6 +620,11 @@ export function isNeedsAnswerItem(item: WorkbenchItem): boolean {
   return item.messages.at(-1)?.author !== "reviewer";
 }
 
+export function isWaitingOnAgentItem(item: WorkbenchItem): boolean {
+  if (item.kind !== "thread" || item.resolved) return false;
+  return item.messages.at(-1)?.author === "reviewer";
+}
+
 export type WorkbenchSortMode = "default" | "inbox" | "search";
 
 function isStickyUnread(
@@ -784,7 +789,7 @@ function groupByDistance(
   };
   for (const item of items) {
     const bucketKey =
-      view === "everything" && isWorkbenchItemPinned(item)
+      view === "search" && isWorkbenchItemPinned(item)
         ? "pinned"
         : resolveItemDistance(item, ctx);
     buckets[bucketKey].push(item);
@@ -805,6 +810,9 @@ function groupLegacySections(
   view: WorkbenchView,
   stickyKeys?: ReadonlySet<string>,
 ): WorkbenchListSection[] {
+  if (view === "waiting") {
+    return [{ title: null, items }];
+  }
   if (view === "inbox") {
     const needsAnswer = items.filter(isNeedsAnswerItem);
     const otherInbox = items.filter((item) => !isNeedsAnswerItem(item));

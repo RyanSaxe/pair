@@ -13,6 +13,7 @@ import { z } from "zod";
 import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
+import { handleArchiveTarget } from "./overlay-archive.ts";
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
@@ -884,6 +885,7 @@ const OVERLAY_POST_HANDLERS: Readonly<
   "/submissions": handleCreateSubmission,
   "/submit": handleCreateSubmission,
   "/wake-retry": handleWakeRetry,
+  "/archive": handleArchiveTarget,
 };
 
 async function handleOverlayPost(

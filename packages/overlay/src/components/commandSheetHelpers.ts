@@ -317,6 +317,88 @@ function handleDialogListKey(
   }
 }
 
+export const WORKBENCH_TABS: readonly WorkbenchView[] = [
+  "inbox",
+  "waiting",
+  "search",
+];
+
+function cycleWorkbenchTab(
+  current: WorkbenchView,
+  delta: -1 | 1,
+): WorkbenchView {
+  const idx = WORKBENCH_TABS.indexOf(current);
+  const next =
+    ((idx < 0 ? 0 : idx) + delta + WORKBENCH_TABS.length) %
+    WORKBENCH_TABS.length;
+  return WORKBENCH_TABS[next] ?? "inbox";
+}
+
+const CTRL_TAB_KEYS: Readonly<Record<string, WorkbenchView>> = {
+  "1": "inbox",
+  "2": "waiting",
+  "3": "search",
+};
+
+const ALT_ARROW_DELTAS: Readonly<Record<string, -1 | 1>> = {
+  ArrowLeft: -1,
+  ArrowRight: 1,
+};
+
+const BRACKET_DELTAS: Readonly<Record<string, -1 | 1>> = {
+  "[": -1,
+  "]": 1,
+};
+
+function tabCycleDelta(
+  map: Readonly<Record<string, -1 | 1>>,
+  key: string,
+  current: WorkbenchView,
+): WorkbenchView | null {
+  const delta = map[key];
+  return delta ? cycleWorkbenchTab(current, delta) : null;
+}
+
+export function resolveTabSwitchForKey(
+  ev: {
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+  },
+  current: WorkbenchView,
+  allowBracketSwitch: boolean,
+): WorkbenchView | null {
+  if (ev.metaKey || ev.shiftKey) return null;
+  if (ev.ctrlKey) return ev.altKey ? null : (CTRL_TAB_KEYS[ev.key] ?? null);
+  if (ev.altKey) return tabCycleDelta(ALT_ARROW_DELTAS, ev.key, current);
+  return allowBracketSwitch
+    ? tabCycleDelta(BRACKET_DELTAS, ev.key, current)
+    : null;
+}
+
+function handleDialogTabSwitchKey(
+  ev: KeyboardEvent<HTMLDialogElement>,
+  ctx: {
+    currentView?: WorkbenchView;
+    isQueryEmpty?: boolean;
+    onChangeView?: (next: WorkbenchView) => void;
+  },
+): boolean {
+  if (!ctx.currentView || !ctx.onChangeView || isInsideTextArea(ev.target)) {
+    return false;
+  }
+  const allowBracket =
+    !isEditableElement(ev.target) || Boolean(ctx.isQueryEmpty);
+  const nextTab = resolveTabSwitchForKey(ev, ctx.currentView, allowBracket);
+  if (!nextTab) return false;
+  ev.preventDefault();
+  ev.stopPropagation();
+  ctx.onChangeView(nextTab);
+  return true;
+}
+
 export function handleWorkbenchDialogKeyDown(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
@@ -324,6 +406,9 @@ export function handleWorkbenchDialogKeyDown(
     draft: string;
     hasActiveToast: boolean;
     hasOpenFilterMenu?: boolean;
+    currentView?: WorkbenchView;
+    isQueryEmpty?: boolean;
+    onChangeView?: (next: WorkbenchView) => void;
     onUndo: () => void;
     onActivateSelected: () => void;
     onPickOption: (option: ThreadOption) => void;
@@ -334,6 +419,7 @@ export function handleWorkbenchDialogKeyDown(
   },
 ): void {
   if (ev.nativeEvent.isComposing || handleDialogShortcuts(ev, ctx)) return;
+  if (handleDialogTabSwitchKey(ev, ctx)) return;
   if (handlePaneFocusKeys(ev, ctx)) return;
   if (handleUnreadCycleKey(ev, ctx.onCycleUnread)) return;
   if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;
@@ -483,9 +569,9 @@ export function resolveInitialWorkbenchView(
   initialTab: SheetInitialTab | undefined,
   initialThreadId: string | undefined,
 ): WorkbenchView {
-  if (initialTab === "all") return "everything";
+  if (initialTab === "all") return "search";
   if (initialTab === "updates") return "inbox";
-  return initialThreadId ? "inbox" : "everything";
+  return initialThreadId ? "inbox" : "search";
 }
 
 export function resolveInitialMobileView(

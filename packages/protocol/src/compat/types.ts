@@ -273,6 +273,9 @@ export interface ArtifactIndexEntry {
   revision: number;
   unreadCount: number;
   draftCount: number;
+  archived?: boolean;
+  kindLabel?: string;
+  targetKind?: "artifact" | "collection";
 }
 
 export interface ArtifactSnapshot {

@@ -171,6 +171,9 @@ function RevisionTimeline(props: {
           page.current === true && rev.revision === outline.currentRevision;
         const isLatest = rev.revision === page.latestRevision;
         const meta = formatRevisionMeta(rev, isLatest);
+        const summary =
+          rev.summary?.trim() ||
+          (rev.revision === 1 ? "Initial revision" : undefined);
         return (
           <li
             key={rev.revision}
@@ -191,7 +194,8 @@ function RevisionTimeline(props: {
             >
               <span className="outline-ver-title">
                 <b>v{rev.revision}</b>
-                {rev.summary ? ` ${rev.summary}` : ""}
+                {summary ? ` ${summary}` : ""}
+                {isCurrent && <span className="outline-cur-tag">Current</span>}
               </span>
               {meta && <span className="outline-ver-meta">{meta}</span>}
             </a>
@@ -343,7 +347,14 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
       >
         <SheetGrabber control={sheetResize.grabber} />
         <div className="outline-hd" {...drag.handleProps}>
-          <span className="outline-title">{outline.title}</span>
+          <span className="outline-title">
+            <span>{outline.title}</span>
+            {outline.kind === "artifact" && (
+              <span className="outline-sub">
+                Revisions · {outline.latestRevision}
+              </span>
+            )}
+          </span>
           <button
             type="button"
             className="icon-btn outline-close"
