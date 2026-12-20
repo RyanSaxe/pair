@@ -830,6 +830,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           setPopoverError(null);
           openFeedbackItem(kind, id, { env, sync, openSeqRef });
         }}
+        onOpenGroup={(filterIds, filterLabel) => {
+          setPopoverError(null);
+          dispatch({
+            type: "set_surface",
+            next: { kind: "comments", filterIds, filterLabel },
+          });
+        }}
       />
       {visibleSel && !useDockSelection && (
         <SelectionBar

@@ -1,8 +1,8 @@
 /**
  * Renders borderless-at-rest comment marks (outline revealed on hover or active
- * selection), speech-bubble corner triggers showing comment counts, a floating
- * inline picker for grouped comments, compositor-locked inner-scroll clipping,
- * and 650ms Shadow DOM focus pulses — with zero host-page DOM mutations.
+ * selection), speech-bubble corner triggers showing comment counts,
+ * compositor-locked inner-scroll clipping, and 650ms Shadow DOM focus pulses —
+ * with zero host-page DOM mutations.
  */
 import type { MouseEvent, PointerEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -43,17 +43,8 @@ export interface PinsLayerProps {
   keyForId?: (id: string) => string;
   hidden: boolean;
   onSelect: (itemType: "note" | "thread", id: string) => void;
+  onOpenGroup?: (filterIds: readonly string[], filterLabel: string) => void;
   onHoverItem?: (id: string | null) => void;
-}
-
-interface OpenPickerState {
-  readonly clusterKey: string;
-  readonly anchorRect: {
-    readonly left: number;
-    readonly top: number;
-    readonly right: number;
-    readonly bottom: number;
-  };
 }
 
 function readHostDrawerOpenFromDom(): boolean {
@@ -114,11 +105,10 @@ export function swallowTrailingPinClick(): void {
 
 function handleTriggerPointerDown(
   event: PointerEvent<HTMLButtonElement>,
-  onActivate: (btn: HTMLButtonElement) => void,
+  onActivate: () => void,
 ): void {
   if (event.button !== 0) return;
   event.stopPropagation();
-  const button = event.currentTarget;
   const pointerId = event.pointerId;
   const startX = event.clientX;
   const startY = event.clientY;
@@ -132,7 +122,7 @@ function handleTriggerPointerDown(
     if (Math.hypot(ev.clientX - startX, ev.clientY - startY) >= 8) return;
     ev.stopPropagation();
     swallowTrailingPinClick();
-    onActivate(button);
+    onActivate();
   };
   const onCancel = (ev: globalThis.PointerEvent): void => {
     if (ev.pointerId !== pointerId) return;
@@ -144,24 +134,22 @@ function handleTriggerPointerDown(
 
 function handleTriggerKeyboardClick(
   event: MouseEvent<HTMLButtonElement>,
-  onActivate: (btn: HTMLButtonElement) => void,
+  onActivate: () => void,
 ): void {
   if (event.detail !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  onActivate(event.currentTarget);
+  onActivate();
 }
 
 function CornerTrigger(props: {
   readonly cluster: MarkCluster;
   readonly active: boolean;
   readonly hovered: boolean;
-  readonly pickerOpen: boolean;
-  readonly onActivate: (cluster: MarkCluster, btn: HTMLButtonElement) => void;
+  readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
-  const { cluster, active, hovered, pickerOpen, onActivate, onHoverItem } =
-    props;
+  const { cluster, active, hovered, onActivate, onHoverItem } = props;
   const primary = cluster.primary.item;
   const count = cluster.items.length;
   const countLabel = count > 99 ? "99+" : String(count);
@@ -179,21 +167,18 @@ function CornerTrigger(props: {
       data-kind={primary.anchor.kind}
       data-variant={cluster.variant}
       data-unread={cluster.isUnread ? "true" : undefined}
-      data-active={active || pickerOpen ? "true" : undefined}
+      data-active={active ? "true" : undefined}
       data-hovered={hovered ? "true" : undefined}
       aria-label={ariaLabel}
-      aria-haspopup={count > 1 ? "menu" : undefined}
-      aria-expanded={count > 1 ? pickerOpen : undefined}
+      aria-haspopup={count > 1 ? "dialog" : undefined}
       style={{
         left: `${cluster.corner.left - cluster.box.left}px`,
         top: `${cluster.corner.top - cluster.box.top}px`,
       }}
       onPointerDown={(e) =>
-        handleTriggerPointerDown(e, (btn) => onActivate(cluster, btn))
+        handleTriggerPointerDown(e, () => onActivate(cluster))
       }
-      onClick={(e) =>
-        handleTriggerKeyboardClick(e, (btn) => onActivate(cluster, btn))
-      }
+      onClick={(e) => handleTriggerKeyboardClick(e, () => onActivate(cluster))}
       onMouseEnter={() => onHoverItem?.(primary.id)}
       onMouseLeave={() => onHoverItem?.(null)}
     >
@@ -212,14 +197,13 @@ function ClusterMarkFrame(props: {
   readonly cluster: MarkCluster;
   readonly active: boolean;
   readonly hovered: boolean;
-  readonly pickerOpen: boolean;
   readonly keyId: string;
   readonly offsetLeft: number;
   readonly offsetTop: number;
-  readonly onActivate: (cluster: MarkCluster, btn: HTMLButtonElement) => void;
+  readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
-  const { cluster, active, hovered, pickerOpen, offsetLeft, offsetTop } = props;
+  const { cluster, active, hovered, offsetLeft, offsetTop } = props;
   const kind =
     cluster.primary.item.anchor.kind === "region" ? "region" : "element";
   const allIds =
@@ -236,7 +220,7 @@ function ClusterMarkFrame(props: {
       data-kind={kind}
       data-variant={cluster.variant}
       data-compact={cluster.compact ? "true" : undefined}
-      data-active={active || pickerOpen ? "true" : undefined}
+      data-active={active ? "true" : undefined}
       data-hovered={hovered ? "true" : undefined}
       style={{
         left: `${cluster.box.left - offsetLeft}px`,
@@ -249,7 +233,6 @@ function ClusterMarkFrame(props: {
         cluster={cluster}
         active={active}
         hovered={hovered}
-        pickerOpen={pickerOpen}
         onActivate={props.onActivate}
         onHoverItem={props.onHoverItem}
       />
@@ -294,11 +277,10 @@ function MarksLayerContent(props: {
   readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
-  readonly openPickerKey: string | null;
   readonly offsetLeft?: number;
   readonly offsetTop?: number;
   readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster, btn: HTMLButtonElement) => void;
+  readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
   const offsetLeft = props.offsetLeft ?? 0;
@@ -313,7 +295,6 @@ function MarksLayerContent(props: {
         const hovered = cluster.items.some(
           (item) => item.id === props.hoveredId,
         );
-        const pickerOpen = props.openPickerKey === cluster.key;
         return (
           <ClusterMarkFrame
             key={keyId}
@@ -321,7 +302,6 @@ function MarksLayerContent(props: {
             cluster={cluster}
             active={active}
             hovered={hovered}
-            pickerOpen={pickerOpen}
             offsetLeft={offsetLeft}
             offsetTop={offsetTop}
             onActivate={props.onActivate}
@@ -340,105 +320,6 @@ function MarksLayerContent(props: {
         />
       )}
     </>
-  );
-}
-
-function computePickerPosition(
-  anchorRect: OpenPickerState["anchorRect"],
-  itemCount: number,
-): { readonly left: number; readonly top: number } {
-  const pickerWidth = 264;
-  const estimatedHeight = Math.min(300, 34 + itemCount * 42);
-  const vw = typeof window === "undefined" ? 1280 : window.innerWidth;
-  const vh = typeof window === "undefined" ? 800 : window.innerHeight;
-  const pad = 8;
-  const left = Math.round(
-    Math.max(
-      pad,
-      Math.min(vw - pickerWidth - pad, anchorRect.right - pickerWidth),
-    ),
-  );
-  const below = anchorRect.bottom + 6;
-  const fitsBelow = below + estimatedHeight <= vh - pad;
-  const top = Math.round(
-    fitsBelow ? below : Math.max(pad, anchorRect.top - estimatedHeight - 6),
-  );
-  return { left, top };
-}
-
-function ClusterPicker(props: {
-  readonly cluster: MarkCluster;
-  readonly anchorRect: OpenPickerState["anchorRect"];
-  readonly onSelect: (itemType: "note" | "thread", id: string) => void;
-  readonly onHoverItem?: (id: string | null) => void;
-  readonly onClose: () => void;
-}): ReactElement {
-  const { cluster, anchorRect, onSelect, onHoverItem, onClose } = props;
-  const pickerRef = useRef<HTMLDivElement | null>(null);
-  const pos = computePickerPosition(anchorRect, cluster.items.length);
-
-  useEffect(() => {
-    const onKey = (ev: KeyboardEvent): void => {
-      if (ev.key === "Escape") {
-        ev.stopPropagation();
-        onClose();
-      }
-    };
-    const onPointerDown = (ev: globalThis.PointerEvent): void => {
-      const path = ev.composedPath();
-      if (pickerRef.current && path.includes(pickerRef.current)) return;
-      onClose();
-    };
-    const onScroll = (): void => onClose();
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", onPointerDown, true);
-    window.addEventListener("scroll", onScroll, {
-      passive: true,
-      capture: true,
-    });
-    return (): void => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", onPointerDown, true);
-      window.removeEventListener("scroll", onScroll, true);
-    };
-  }, [onClose]);
-
-  return (
-    <div
-      ref={pickerRef}
-      className="mark-group-picker"
-      role="menu"
-      aria-label={`${cluster.items.length} comments`}
-      style={{ left: `${pos.left}px`, top: `${pos.top}px` }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      <div className="mark-group-picker-hd">
-        {cluster.items.length} comments
-      </div>
-      <div className="mark-group-picker-list">
-        {cluster.items.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="menuitem"
-            className="mark-group-picker-row"
-            data-variant={item.variant}
-            data-unread={item.isUnread ? "true" : undefined}
-            onMouseEnter={() => onHoverItem?.(item.id)}
-            onMouseLeave={() => onHoverItem?.(null)}
-            onClick={(e) => {
-              e.stopPropagation();
-              onClose();
-              onSelect(item.itemType, item.id);
-            }}
-          >
-            <span className="mark-picker-dot" aria-hidden="true" />
-            <span className="mark-picker-text">{item.preview}</span>
-            <span className="mark-picker-tag">{item.statusTag}</span>
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -512,9 +393,8 @@ function ScrollSyncedGroup(props: {
   readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
-  readonly openPickerKey: string | null;
   readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster, btn: HTMLButtonElement) => void;
+  readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
   const clipRef = useRef<HTMLDivElement | null>(null);
@@ -558,7 +438,6 @@ function ScrollSyncedGroup(props: {
             pulseKey={props.pulseKey}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
-            openPickerKey={props.openPickerKey}
             offsetLeft={originDocLeft}
             offsetTop={originDocTop}
             keyForId={props.keyForId}
@@ -579,9 +458,8 @@ function WindowStickyClipGroup(props: {
   readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
-  readonly openPickerKey: string | null;
   readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster, btn: HTMLButtonElement) => void;
+  readonly onActivate: (cluster: MarkCluster) => void;
   readonly onHoverItem?: (id: string | null) => void;
 }): ReactElement {
   const clipRef = useRef<HTMLDivElement | null>(null);
@@ -615,7 +493,6 @@ function WindowStickyClipGroup(props: {
             pulseKey={props.pulseKey}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
-            openPickerKey={props.openPickerKey}
             offsetLeft={0}
             offsetTop={props.stickyTop}
             keyForId={props.keyForId}
@@ -659,46 +536,11 @@ function readWindowStickyTop(viewport: MarkViewport): number {
   return maxBottom;
 }
 
-function resolveActivePickerCluster(
-  layout: ReturnType<typeof computeMarksLayout>,
-  openPicker: OpenPickerState | null,
-): MarkCluster | undefined {
-  if (!openPicker) return undefined;
-  return [...layout.docMarks, ...layout.fixedMarks].find(
-    (c) => c.key === openPicker.clusterKey && c.items.length > 1,
-  );
-}
-
-function toggleClusterPicker(
-  prev: OpenPickerState | null,
-  cluster: MarkCluster,
-  btn: HTMLButtonElement,
-): OpenPickerState | null {
-  if (prev?.clusterKey === cluster.key) return null;
-  const rect = btn.getBoundingClientRect();
-  return {
-    clusterKey: cluster.key,
-    anchorRect: {
-      left: rect.left,
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-    },
-  };
-}
-
 function ActivePinsLayer(props: {
   readonly layerProps: PinsLayerProps;
   readonly items: readonly MarkItem[];
-  readonly openPicker: OpenPickerState | null;
-  readonly setOpenPicker: (
-    next:
-      | OpenPickerState
-      | null
-      | ((prev: OpenPickerState | null) => OpenPickerState | null),
-  ) => void;
 }): ReactElement {
-  const { layerProps, items, openPicker, setOpenPicker } = props;
+  const { layerProps, items } = props;
   const viewport = readMarkViewport(layerProps.safeBottom);
   const layout = computeMarksLayout(items, viewport);
   const pulse = resolvePulseLayer(items, layerProps.pulsedMark, viewport);
@@ -710,29 +552,24 @@ function ActivePinsLayer(props: {
     supportsScrollTimeline() &&
     docGroups.windowMarks.length + docGroups.windowPulses.length > 0;
 
-  const handleActivate = (
-    cluster: MarkCluster,
-    btn: HTMLButtonElement,
-  ): void => {
-    if (cluster.items.length <= 1) {
-      setOpenPicker(null);
+  const handleActivate = (cluster: MarkCluster): void => {
+    if (cluster.items.length <= 1 || !layerProps.onOpenGroup) {
       layerProps.onSelect(
         cluster.primary.item.itemType,
         cluster.primary.item.id,
       );
       return;
     }
-    setOpenPicker((prev) => toggleClusterPicker(prev, cluster, btn));
+    const ids = cluster.items.map((item) => item.id);
+    const label = cluster.primary.item.label.replace(/^Comment on /, "");
+    layerProps.onOpenGroup(ids, label);
   };
 
-  const activePickerCluster = resolveActivePickerCluster(layout, openPicker);
-  const openPickerKey = activePickerCluster?.key ?? null;
   const shared = {
     pulseItem: pulse.item,
     pulseKey: pulse.pulseKey,
     activeId: layerProps.activeId,
     hoveredId: layerProps.hoveredId,
-    openPickerKey,
     keyForId: layerProps.keyForId,
     onActivate: handleActivate,
     onHoverItem: layerProps.onHoverItem,
@@ -776,22 +613,12 @@ function ActivePinsLayer(props: {
           />
         </div>
       )}
-      {activePickerCluster && openPicker && (
-        <ClusterPicker
-          cluster={activePickerCluster}
-          anchorRect={openPicker.anchorRect}
-          onSelect={layerProps.onSelect}
-          onHoverItem={layerProps.onHoverItem}
-          onClose={() => setOpenPicker(null)}
-        />
-      )}
     </>
   );
 }
 
 export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   const hostDrawerOpen = useHostDrawerOpen();
-  const [openPicker, setOpenPicker] = useState<OpenPickerState | null>(null);
   const items = collectMarkItems({
     notes: props.notes,
     threads: props.threads,
@@ -812,12 +639,5 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   });
 
   if (!active) return null;
-  return (
-    <ActivePinsLayer
-      layerProps={props}
-      items={items}
-      openPicker={openPicker}
-      setOpenPicker={setOpenPicker}
-    />
-  );
+  return <ActivePinsLayer layerProps={props} items={items} />;
 }

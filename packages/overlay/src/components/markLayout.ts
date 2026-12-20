@@ -29,8 +29,6 @@ export interface MarkItem {
   readonly variant: "note" | "ask" | "done" | "draft";
   readonly isUnread: boolean;
   readonly label: string;
-  readonly preview: string;
-  readonly statusTag: "Unread" | "Thread" | "Draft" | "Note" | "Sent";
 }
 
 export interface MarkViewport {
@@ -320,23 +318,6 @@ function describeAnchor(anchor: Exclude<Anchor, { kind: "page" }>): string {
   return `Comment on ${anchor.label || "region"}`;
 }
 
-function clipPreview(text: string): string {
-  const clean = text.replace(/\s+/g, " ").trim();
-  if (!clean) return "Comment";
-  return clean.length > 72 ? `${clean.slice(0, 71)}…` : clean;
-}
-
-function resolveNoteStatusTag(note: Note): MarkItem["statusTag"] {
-  if (note.draft) return "Draft";
-  return note.submittedIn ? "Sent" : "Note";
-}
-
-function resolveThreadPreview(thread: Thread): string {
-  const last = thread.messages[thread.messages.length - 1];
-  const first = thread.messages[0];
-  return clipPreview(last?.markdown || first?.markdown || "Thread");
-}
-
 function toNoteMarkItem(
   note: Note,
   currentRoute?: string,
@@ -355,8 +336,6 @@ function toNoteMarkItem(
     variant: resolveNoteVariant(note),
     isUnread: false,
     label: describeAnchor(note.anchor),
-    preview: clipPreview(note.text),
-    statusTag: resolveNoteStatusTag(note),
   };
 }
 
@@ -384,8 +363,6 @@ function toThreadMarkItem(
     variant: "ask",
     isUnread,
     label: describeAnchor(thread.anchor),
-    preview: resolveThreadPreview(thread),
-    statusTag: isUnread ? "Unread" : "Thread",
   };
 }
 

@@ -250,10 +250,10 @@ async function assertAgentThreadReplyTracksOwnRun(
   assert.equal(ackRes.status, 200);
   const ackState = await fetchFeedbackStatus(url, targetId);
   assert.ok(ackState.status && ackState.runs);
-  assert.equal(ackState.status.state, "running");
-  assert.equal(ackState.status.text, "Replying to thread");
-  assert.equal(ackState.runs[threadRunId]?.state, "running");
+  assert.equal(ackState.runs[threadRunId]?.state, "done");
+  assert.equal(ackState.runs[threadRunId]?.steps.at(-1)?.text, "Acknowledged");
   assert.equal(ackState.runs.main?.state, "running");
+  assert.equal(ackState.status.state, "running");
 
   const replyRes = await fetch(
     `${url}/api/targets/${targetId}/threads/${threadId}/messages`,

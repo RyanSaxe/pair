@@ -472,23 +472,6 @@ function promoteOverlayHost(host: HTMLElement): void {
   });
 }
 
-function ensureRawHtmlBottomClearance(): void {
-  if (
-    !document.body ||
-    document.getElementById("__pair_clearance_style__") ||
-    document.querySelector(".pk-page")
-  ) {
-    return;
-  }
-  const cs = window.getComputedStyle(document.body);
-  if (cs.overflowY === "hidden" || cs.overflowY === "clip") return;
-  if (Number.parseFloat(cs.paddingBottom) >= 56) return;
-  const style = document.createElement("style");
-  style.id = "__pair_clearance_style__";
-  style.textContent = "body { padding-bottom: 64px; }";
-  (document.head ?? document.documentElement).append(style);
-}
-
 function isPlainPrimaryClick(event: MouseEvent): boolean {
   return (
     !event.defaultPrevented &&
@@ -604,8 +587,6 @@ function mountOverlay(): void {
   if (!el?.textContent) return;
   const config = parseOverlayConfig(el.textContent);
   if (!config) return;
-
-  ensureRawHtmlBottomClearance();
 
   const host = document.createElement("div");
   host.id = OVERLAY_HOST_ID;

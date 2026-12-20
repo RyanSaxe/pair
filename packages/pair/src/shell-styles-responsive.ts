@@ -231,7 +231,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     padding-bottom: max(16px, env(safe-area-inset-bottom));
   }
   .pair-doc {
-    padding: 14px 20px calc(112px + env(safe-area-inset-bottom, 0px));
+    padding: 14px 20px 36px;
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 32px;
@@ -275,7 +275,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     bottom: -15px;
   }
   .pair-doc {
-    padding: 14px 18px calc(112px + env(safe-area-inset-bottom, 0px));
+    padding: 14px 18px calc(96px + env(safe-area-inset-bottom, 0px));
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 24px;

@@ -257,8 +257,8 @@ function handleAgentThreadReplyEffects(
   }
   if (input.ack) {
     updateTargetStatus(ctx, targetId, {
-      text: "Replying to thread",
-      state: "running",
+      text: "Acknowledged",
+      state: "done",
       runId: formatThreadRunId(thread.id),
       threadId: thread.id,
     });

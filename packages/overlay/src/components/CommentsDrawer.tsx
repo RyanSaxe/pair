@@ -58,10 +58,13 @@ export interface CommentsDrawerProps {
   readonly currentRoute?: string;
   readonly artifactId?: string;
   readonly activeId: string | null;
+  readonly filterIds?: readonly string[];
+  readonly filterLabel?: string;
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
   readonly onHoverItem: (id: string | null) => void;
   readonly onJumpToItem: (kind: "note" | "thread", id: string) => void;
+  readonly onClearFilter?: () => void;
   readonly onClose: () => void;
 }
 
@@ -70,7 +73,7 @@ const DRAWER_DEFAULT_WIDTH = 348;
 
 const STATUS_LABEL: Readonly<Record<PageCommentStatus, string>> = {
   unread: "Unread",
-  draft: "Draft",
+  draft: "Note",
   open: "Open",
   sent: "Sent",
 };
@@ -267,6 +270,31 @@ function isMoveUpKey(event: KeyboardEvent): boolean {
   );
 }
 
+function resolveFilteredComments(
+  allEntries: readonly PageCommentEntry[],
+  filterIds?: readonly string[],
+): {
+  readonly entries: readonly PageCommentEntry[];
+  readonly isFiltered: boolean;
+} {
+  if (!filterIds || filterIds.length === 0) {
+    return { entries: allEntries, isFiltered: false };
+  }
+  const filterSet = new Set(filterIds);
+  return {
+    entries: allEntries.filter((entry) => filterSet.has(entry.id)),
+    isFiltered: true,
+  };
+}
+
+function resolveDrawerHeading(
+  isFiltered: boolean,
+  filterLabel?: string,
+): string {
+  if (!isFiltered) return "Comments on this page";
+  return filterLabel ? `Comments on ${filterLabel}` : "Comments on selection";
+}
+
 export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   const {
     notes,
@@ -275,10 +303,13 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     currentRoute,
     artifactId,
     activeId,
+    filterIds,
+    filterLabel,
     dockPlace,
     dockFolded,
     onHoverItem,
     onJumpToItem,
+    onClearFilter,
     onClose,
   } = props;
   const viewportTick = useViewportTick(true, {
@@ -286,13 +317,22 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     trackVisualViewport: true,
   });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const entries = collectPageComments({
+  const allEntries = collectPageComments({
     notes,
     threads,
     unreadThreadIds,
     currentRoute,
     artifactId,
   });
+  const { entries, isFiltered } = resolveFilteredComments(
+    allEntries,
+    filterIds,
+  );
+  const headingText = resolveDrawerHeading(isFiltered, filterLabel);
+  const showAllCount =
+    isFiltered && onClearFilter && allEntries.length > entries.length
+      ? allEntries.length
+      : null;
   const [selectedIndex, setSelectedIndex] = useState<number>(() =>
     entries.length > 0 ? 0 : -1,
   );
@@ -386,7 +426,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
           resize.resizing || sheetResize.dragging ? "true" : undefined
         }
         data-dragging={drag.draggingAttr}
-        aria-label="Comments on this page"
+        aria-label={headingText}
         style={dialogStyle}
         tabIndex={-1}
         onKeyDown={handleKeyDown}
@@ -395,19 +435,30 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
         <div className="cd-hd" {...drag.handleProps}>
           <span className="cd-hd-title">
             <MessageSquareText size={14} aria-hidden="true" />
-            <span>Comments on this page</span>
+            <span className="cd-hd-label">{headingText}</span>
             {entries.length > 0 && (
               <span className="cd-count">{entries.length}</span>
             )}
           </span>
-          <button
-            type="button"
-            className="icon-btn cd-close"
-            aria-label="Close page comments"
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
+          <span className="cd-hd-actions">
+            {showAllCount !== null && (
+              <button
+                type="button"
+                className="cd-show-all"
+                onClick={onClearFilter}
+              >
+                All ({showAllCount})
+              </button>
+            )}
+            <button
+              type="button"
+              className="icon-btn cd-close"
+              aria-label="Close page comments"
+              onClick={onClose}
+            >
+              <X size={15} />
+            </button>
+          </span>
         </div>
         {entries.length === 0 ? (
           <div className="cd-empty">

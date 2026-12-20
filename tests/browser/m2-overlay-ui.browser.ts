@@ -560,7 +560,7 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
   assert.equal(syncCheck.before, 0);
   assert.equal(syncCheck.afterFrame, 0);
 
-  // Clicking the grouped "3" bubble opens the floating inline picker with all 3 threads
+  // Clicking the grouped "3" bubble opens the standard CommentsDrawer filtered to #c2
   await page.evaluate(() => {
     const pane = document.getElementById("pane");
     if (pane) pane.scrollTop = 180;
@@ -571,22 +571,27 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
       `#__pair_overlay_host__ button.mark-corner-trigger[data-count="3"]`,
     )
     .click();
-  await page.waitForTimeout(100);
-  const pickerRows = await page.evaluate(() => {
+  await page.waitForTimeout(120);
+  const drawerInfo = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return Array.from(sr?.querySelectorAll(".mark-group-picker-row") ?? []).map(
+    const drawer = sr?.querySelector(".comments-drawer");
+    const rows = Array.from(drawer?.querySelectorAll(".cd-row") ?? []).map(
       (el) => el.textContent ?? "",
     );
+    const showAll = drawer?.querySelector(".cd-show-all")?.textContent ?? "";
+    return { open: Boolean(drawer), rows, showAll };
   });
-  assert.equal(pickerRows.length, 3);
-  const secondIdx = pickerRows.findIndex((text) =>
+  assert.equal(drawerInfo.open, true);
+  assert.equal(drawerInfo.rows.length, 3);
+  assert.equal(drawerInfo.showAll, "All (4)");
+  const secondIdx = drawerInfo.rows.findIndex((text) =>
     text.includes("Second thread on Card 2"),
   );
   assert.ok(secondIdx >= 0);
 
   // Selecting the "Second thread on Card 2" row opens that thread popover directly
   await page
-    .locator("#__pair_overlay_host__ .mark-group-picker-row")
+    .locator("#__pair_overlay_host__ .comments-drawer .cd-row")
     .nth(secondIdx)
     .click();
   await page.waitForTimeout(150);

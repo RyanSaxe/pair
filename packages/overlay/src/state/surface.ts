@@ -88,7 +88,12 @@ export type OverlaySurface =
     }
   | { kind: "send"; returnToMinimized?: PopoverSurface }
   | { kind: "outline"; returnToMinimized?: PopoverSurface }
-  | { kind: "comments"; returnToMinimized?: PopoverSurface }
+  | {
+      kind: "comments";
+      filterIds?: readonly string[];
+      filterLabel?: string;
+      returnToMinimized?: PopoverSurface;
+    }
   | { kind: "switcher"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | StageSurface

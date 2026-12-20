@@ -861,7 +861,7 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
   assert.equal(afterVerify.status.state, "done");
   assert.equal(afterVerify.status.text, "Replied to feedback");
 
-  // reply_thread ack keeps running; follow-up text reply marks done
+  // reply_thread ack marks done quietly; follow-up text reply marks done as Replied
   const thread = env.hub.store.createThread("milestone-art", {
     revision: 2,
     anchor: { type: "page" },
@@ -873,10 +873,9 @@ void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedba
     threadId: thread.id,
     ack: true,
   });
-  assert.equal(
-    buildFeedbackState(env.hub.store, "milestone-art").status?.state,
-    "running",
-  );
+  const afterAck = buildFeedbackState(env.hub.store, "milestone-art");
+  assert.equal(afterAck.status?.state, "done");
+  assert.equal(afterAck.status?.text, "Acknowledged");
   await handlers.reply_thread({
     targetId: "milestone-art",
     threadId: thread.id,

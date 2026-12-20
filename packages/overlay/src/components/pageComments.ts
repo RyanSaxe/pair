@@ -67,7 +67,7 @@ function formatAttachmentFallback(count: number, emptyLabel: string): string {
 function summarizeNoteSnippet(note: Note): string {
   const text = note.text.replaceAll(/\s+/g, " ").trim();
   if (text.length > 0) return text;
-  return formatAttachmentFallback(note.attachments.length, "Draft note");
+  return formatAttachmentFallback(note.attachments.length, "Note");
 }
 
 function pickThreadPreviewMessage(

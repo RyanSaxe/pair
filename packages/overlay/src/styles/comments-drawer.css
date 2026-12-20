@@ -81,6 +81,37 @@
   flex: none;
 }
 
+.cd-hd-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cd-hd-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.cd-show-all {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 0;
+  background: var(--wash);
+  color: var(--fg-2);
+  font: 550 11.5px/1 var(--sans);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cd-show-all:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
 .cd-count {
   display: inline-grid;
   place-items: center;

@@ -614,7 +614,10 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
   );
 }
 
-function renderCommentsDrawer(ctx: SurfaceRenderContext): ReactElement {
+function renderCommentsDrawer(
+  surface: Extract<OverlaySurface, { kind: "comments" }>,
+  ctx: SurfaceRenderContext,
+): ReactElement {
   return (
     <CommentsDrawer
       notes={ctx.sync.feedback.notes}
@@ -623,10 +626,15 @@ function renderCommentsDrawer(ctx: SurfaceRenderContext): ReactElement {
       currentRoute={ctx.currentRoute}
       artifactId={ctx.env.artifactId}
       activeId={ctx.activeMarkId}
+      filterIds={surface.filterIds}
+      filterLabel={surface.filterLabel}
       dockPlace={ctx.dockLayout.place}
       dockFolded={ctx.dockLayout.folded}
       onHoverItem={ctx.onHoverMark}
       onJumpToItem={ctx.onJumpPageComment}
+      onClearFilter={() =>
+        ctx.env.dispatch({ type: "set_surface", next: { kind: "comments" } })
+      }
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
@@ -712,7 +720,6 @@ const STATIC_SURFACE_RENDERERS: Readonly<
   idle: () => null,
   send: renderSendPopover,
   outline: renderOutlinePopover,
-  comments: renderCommentsDrawer,
   switcher: renderSwitcher,
   settings: renderSettings,
 };
@@ -723,6 +730,7 @@ export function renderOverlaySurface(
 ): ReactElement | null {
   const staticRenderer = STATIC_SURFACE_RENDERERS[surface.kind];
   if (staticRenderer) return staticRenderer(ctx);
+  if (surface.kind === "comments") return renderCommentsDrawer(surface, ctx);
   if (surface.kind === "popover") return renderPopover(surface, ctx);
   if (surface.kind === "sheet") return renderSheet(surface, ctx);
   if (surface.kind === "stage") return renderStage(surface, ctx);

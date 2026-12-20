@@ -635,8 +635,8 @@ function recordThreadReplyStatus(options: {
   }
   if (input.ack) {
     updateTargetStatus(hub, input.targetId, {
-      text: "Replying to thread",
-      state: "running",
+      text: "Acknowledged",
+      state: "done",
       runId: "main",
       threadId: input.threadId,
     });

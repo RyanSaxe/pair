@@ -796,7 +796,7 @@ button.pair-pop-row:hover {
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
-  padding: 14px 40px calc(96px + env(safe-area-inset-bottom, 0px));
+  padding: 14px 40px 36px;
   font-size: 14.5px;
   line-height: 1.6;
 }
