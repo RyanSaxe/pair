@@ -83,6 +83,89 @@ const CORNER_OFFSET_RIGHT_PX = 24;
 const CORNER_OFFSET_TOP_PX = 12;
 const CORNER_VIEWPORT_PAD_PX = 6;
 const CORNER_DEOVERLAP_STEP_PX = 24;
+const ELEMENT_OUTSET_X_PX = 7;
+const ELEMENT_OUTSET_Y_PX = 5;
+const ELEMENT_OUTSET_VIEWPORT_PAD_PX = 2;
+
+const FLUSH_ELEMENT_TAGS = new Set([
+  "BODY",
+  "BUTTON",
+  "CANVAS",
+  "HR",
+  "HTML",
+  "IFRAME",
+  "IMG",
+  "INPUT",
+  "MAIN",
+  "SELECT",
+  "SVG",
+  "TEXTAREA",
+  "VIDEO",
+]);
+
+function hasVisibleBoxChrome(cs: CSSStyleDeclaration): boolean {
+  const bg = cs.backgroundColor;
+  const hasBg =
+    Boolean(bg) &&
+    bg !== "transparent" &&
+    bg !== "rgba(0, 0, 0, 0)" &&
+    !/^rgba\([^)]*,\s*0(?:\.0+)?\)$/.test(bg);
+  if (hasBg) return true;
+  return (
+    Number.parseFloat(cs.borderTopWidth) >= 1 ||
+    Number.parseFloat(cs.borderRightWidth) >= 1 ||
+    Number.parseFloat(cs.borderBottomWidth) >= 1 ||
+    Number.parseFloat(cs.borderLeftWidth) >= 1
+  );
+}
+
+function sideOutset(rawPad: string, threshold: number, target: number): number {
+  const pad = Number.parseFloat(rawPad) || 0;
+  return pad < threshold ? Math.max(0, target - pad) : 0;
+}
+
+function expandTightElementRect(
+  el: Element | null,
+  rect: DOMRect,
+  viewWidth?: number,
+): DOMRect {
+  if (
+    !el ||
+    typeof window === "undefined" ||
+    FLUSH_ELEMENT_TAGS.has(el.tagName)
+  ) {
+    return rect;
+  }
+  const cs = window.getComputedStyle(el);
+  if (hasVisibleBoxChrome(cs)) return rect;
+  const addL = sideOutset(cs.paddingLeft, 6, ELEMENT_OUTSET_X_PX);
+  const addR = sideOutset(cs.paddingRight, 6, ELEMENT_OUTSET_X_PX);
+  const addT = sideOutset(cs.paddingTop, 4, ELEMENT_OUTSET_Y_PX);
+  const addB = sideOutset(cs.paddingBottom, 4, ELEMENT_OUTSET_Y_PX);
+  if (addL + addR + addT + addB === 0) return rect;
+  const minLeft = ELEMENT_OUTSET_VIEWPORT_PAD_PX;
+  const maxRight =
+    typeof viewWidth === "number" && viewWidth > 0
+      ? Math.max(minLeft, viewWidth - ELEMENT_OUTSET_VIEWPORT_PAD_PX)
+      : rect.right + addR;
+  const left = Math.max(minLeft, rect.left - addL);
+  const right = Math.min(maxRight, rect.right + addR);
+  return new DOMRect(
+    left,
+    rect.top - addT,
+    Math.max(0, right - left),
+    Math.max(0, rect.bottom + addB - (rect.top - addT)),
+  );
+}
+
+function resolveMarkRect(
+  item: MarkItem,
+  geom: { readonly el: Element | null; readonly rect: DOMRect },
+  viewWidth?: number,
+): DOMRect {
+  if (item.anchor.kind !== "element") return geom.rect;
+  return expandTightElementRect(geom.el, geom.rect, viewWidth);
+}
 
 function readSafeBottomInset(propSafeBottom?: number): number {
   let cssBarBottom = 0;
@@ -277,7 +360,7 @@ function deoverlapMarkCorners(
 
 function buildPositionedMark(
   item: MarkItem,
-  rect: DOMRect,
+  geom: { readonly el: Element | null; readonly rect: DOMRect },
   ctx: {
     readonly fixed: boolean;
     readonly scrollContainer: Element | null;
@@ -285,6 +368,7 @@ function buildPositionedMark(
   },
 ): PositionedMark | null {
   if (item.anchor.kind === "text") return null;
+  const rect = resolveMarkRect(item, geom, ctx.viewport.viewWidth);
   const box: PositionedBox = {
     left: ctx.fixed ? rect.left : rect.left + ctx.viewport.scrollX,
     top: ctx.fixed ? rect.top : rect.top + ctx.viewport.scrollY,
@@ -323,7 +407,7 @@ export function computeMarksLayout(
     if (!fixed && isHiddenBehindEdgeBar(el, rect, viewport)) continue;
     const scrollContainer = fixed ? null : findScrollContainer(el);
 
-    const mark = buildPositionedMark(item, rect, {
+    const mark = buildPositionedMark(item, geom, {
       fixed,
       scrollContainer,
       viewport,
@@ -359,12 +443,15 @@ export function resolvePulseBoxes(
   if (!geom) return [];
   const fixed = findStickyOrFixedAncestor(geom.el) !== null;
   const scrollContainer = fixed ? null : findScrollContainer(geom.el);
+  const viewWidth =
+    typeof window === "undefined" ? undefined : window.innerWidth;
+  const rect = resolveMarkRect(item, geom, viewWidth);
   return [
     {
-      left: fixed ? geom.rect.left : geom.rect.left + viewport.scrollX,
-      top: fixed ? geom.rect.top : geom.rect.top + viewport.scrollY,
-      width: geom.rect.width,
-      height: geom.rect.height,
+      left: fixed ? rect.left : rect.left + viewport.scrollX,
+      top: fixed ? rect.top : rect.top + viewport.scrollY,
+      width: rect.width,
+      height: rect.height,
       fixed,
       scrollContainer,
     },
