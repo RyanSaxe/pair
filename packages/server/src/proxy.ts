@@ -16,6 +16,7 @@ export interface ProxyUpstreamOptions {
   readonly res: ServerResponse;
   readonly upstreamUrl: string;
   readonly overlayScriptTag: string;
+  readonly mountPrefix?: string;
   readonly subPath?: string;
   readonly search?: string;
   readonly timeoutMs?: number;
@@ -48,16 +49,87 @@ export function injectOverlayBeforeBodyClose(
 function buildTargetUrl(options: ProxyUpstreamOptions): URL {
   const base = new URL(options.upstreamUrl);
   if (options.subPath && options.subPath.length > 0) {
-    const trimmedBase = base.pathname.replace(/\/$/, "");
-    const suffix = options.subPath.startsWith("/")
+    base.pathname = options.subPath.startsWith("/")
       ? options.subPath
       : `/${options.subPath}`;
-    base.pathname = `${trimmedBase}${suffix}`;
   }
   if (options.search && options.search.length > 0) {
     base.search = options.search;
   }
   return base;
+}
+
+function shouldSkipMountPrefix(urlPath: string, mountPrefix: string): boolean {
+  return (
+    urlPath.startsWith("//") ||
+    urlPath.startsWith("/__pair/") ||
+    urlPath === "/__pair" ||
+    urlPath.startsWith("/api/uploads/") ||
+    urlPath === mountPrefix ||
+    urlPath.startsWith(`${mountPrefix}/`)
+  );
+}
+
+function rewriteRedirectLocation(
+  rawLocation: string,
+  mountPrefix: string,
+  upstreamOrigin: string,
+): string {
+  const trimmed = rawLocation.trim();
+  if (trimmed.startsWith("/") && !shouldSkipMountPrefix(trimmed, mountPrefix)) {
+    return `${mountPrefix}${trimmed}`;
+  }
+  if (trimmed === upstreamOrigin || trimmed.startsWith(`${upstreamOrigin}/`)) {
+    try {
+      const parsed = new URL(trimmed);
+      return `${mountPrefix}${parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      return rawLocation;
+    }
+  }
+  return rawLocation;
+}
+
+function rewriteHtmlRootRelativeUrls(
+  html: string,
+  mountPrefix: string,
+): string {
+  return html.replace(
+    /(\b(?:href|src|action)=["'])(\/[^"']*)/gi,
+    (full, prefix: string, val: string) => {
+      if (shouldSkipMountPrefix(val, mountPrefix)) return full;
+      return `${prefix}${mountPrefix}${val}`;
+    },
+  );
+}
+
+function buildProxyRuntimeShim(mountPrefix: string): string {
+  const prefixJson = JSON.stringify(mountPrefix);
+  return `<script data-pair-proxy-shim="1">(function(){var P=${prefixJson};function rw(u){if(typeof u!=="string"||u.charAt(0)!=="/"||u.charAt(1)==="/")return u;if(u===P||u.indexOf(P+"/")===0||u.indexOf("/__pair/")===0||u.indexOf("/api/pair/")===0||u.indexOf("/api/uploads/")===0||u.indexOf("/api/threads")===0||u.indexOf("/api/search")===0)return u;return P+u;}if(typeof window.fetch==="function"){var f=window.fetch.bind(window);window.fetch=function(i,n){if(typeof i==="string")return f(rw(i),n);if(i instanceof URL&&i.origin===location.origin)return f(rw(i.pathname+i.search+i.hash),n);return f(i,n);};}if(typeof XMLHttpRequest==="function"){var o=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){var a=Array.prototype.slice.call(arguments);a[1]=rw(u);return o.apply(this,a);};}if(window.history){["pushState","replaceState"].forEach(function(k){var fn=history[k];if(typeof fn==="function"){history[k]=function(s,t,u){return fn.call(this,s,t,typeof u==="string"?rw(u):u);};}});}})();</script>`;
+}
+
+function injectHeadShim(html: string, shim: string): string {
+  const headMatch = /<head(?:\s[^>]*)?>/i.exec(html);
+  if (headMatch) {
+    const idx = headMatch.index + headMatch[0].length;
+    return `${html.slice(0, idx)}${shim}${html.slice(idx)}`;
+  }
+  return `${shim}${html}`;
+}
+
+function rewriteCssRootRelativeUrls(css: string, mountPrefix: string): string {
+  return css.replace(
+    /url\(\s*(["']?)(\/[^)"'\s]+)\1\s*\)/gi,
+    (full, quote: string, val: string) => {
+      if (shouldSkipMountPrefix(val, mountPrefix)) return full;
+      return `url(${quote}${mountPrefix}${val}${quote})`;
+    },
+  );
+}
+
+function isCssContentType(headers: IncomingHttpHeaders): boolean {
+  const raw = headers["content-type"];
+  return typeof raw === "string" && raw.toLowerCase().includes("text/css");
 }
 
 function filterRequestHeaders(
@@ -133,20 +205,58 @@ function sendBadGateway(res: ServerResponse, message: string): void {
   res.end(body);
 }
 
+function applyLocationRewrite(opts: {
+  readonly headers: OutgoingHttpHeaders;
+  readonly status: number;
+  readonly mountPrefix?: string;
+  readonly upstreamOrigin?: string;
+}): void {
+  const { headers, status, mountPrefix, upstreamOrigin } = opts;
+  if (!mountPrefix || !upstreamOrigin || status < 300 || status >= 400) {
+    return;
+  }
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() !== "location") continue;
+    const raw = headers[key];
+    if (typeof raw === "string") {
+      headers[key] = rewriteRedirectLocation(raw, mountPrefix, upstreamOrigin);
+    }
+  }
+}
+
 function handleUpstreamResponse(options: {
   upstreamRes: IncomingMessage;
   res: ServerResponse;
   overlayScriptTag: string;
+  mountPrefix?: string;
+  upstreamOrigin?: string;
 }): Promise<void> {
-  const { upstreamRes, res, overlayScriptTag } = options;
+  const { upstreamRes, res, overlayScriptTag, mountPrefix, upstreamOrigin } =
+    options;
   const status = upstreamRes.statusCode ?? 200;
   if (isHtmlContentType(upstreamRes.headers)) {
     return readStreamBuffer(upstreamRes).then((rawBuf) => {
-      const injected = injectOverlayBeforeBodyClose(
-        rawBuf.toString("utf8"),
-        overlayScriptTag,
-      );
+      let html = rawBuf.toString("utf8");
+      if (mountPrefix) {
+        html = rewriteHtmlRootRelativeUrls(html, mountPrefix);
+        html = injectHeadShim(html, buildProxyRuntimeShim(mountPrefix));
+      }
+      const injected = injectOverlayBeforeBodyClose(html, overlayScriptTag);
       const outBuf = Buffer.from(injected, "utf8");
+      const headers = filterResponseHeaders(upstreamRes.headers, true);
+      applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
+      headers["content-length"] = outBuf.length;
+      res.writeHead(status, headers);
+      res.end(outBuf);
+    });
+  }
+  if (mountPrefix && isCssContentType(upstreamRes.headers)) {
+    return readStreamBuffer(upstreamRes).then((rawBuf) => {
+      const rewritten = rewriteCssRootRelativeUrls(
+        rawBuf.toString("utf8"),
+        mountPrefix,
+      );
+      const outBuf = Buffer.from(rewritten, "utf8");
       const headers = filterResponseHeaders(upstreamRes.headers, true);
       headers["content-length"] = outBuf.length;
       res.writeHead(status, headers);
@@ -154,6 +264,7 @@ function handleUpstreamResponse(options: {
     });
   }
   const headers = filterResponseHeaders(upstreamRes.headers, false);
+  applyLocationRewrite({ headers, status, mountPrefix, upstreamOrigin });
   res.writeHead(status, headers);
   return new Promise((resolve, reject) => {
     upstreamRes.on("end", resolve);
@@ -185,6 +296,8 @@ export function proxyToUpstream(options: ProxyUpstreamOptions): Promise<void> {
           upstreamRes,
           res: options.res,
           overlayScriptTag: options.overlayScriptTag,
+          mountPrefix: options.mountPrefix,
+          upstreamOrigin: target.origin,
         })
           .catch(() => {
             sendBadGateway(options.res, "Failed to stream upstream response.");

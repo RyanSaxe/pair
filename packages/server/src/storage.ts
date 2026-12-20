@@ -74,7 +74,10 @@ import type {
   UpdateCollectionInput,
 } from "./storage-schemas.ts";
 
-import { extractIndexableText } from "./text-extract.ts";
+import {
+  extractIndexableText,
+  extractJsonIndexableText,
+} from "./text-extract.ts";
 import {
   applyPlainCollectionPageLink,
   buildCollectionSearchDoc,
@@ -900,10 +903,12 @@ export class PairStore {
     const rev = this.readRevision(artifact.id, artifact.currentRevision);
     let rawText = "";
     if (rev) {
-      rawText =
+      const contentText =
         rev.revision.kind === "url"
           ? rev.content.trim()
           : extractIndexableText(rev.content, rev.revision.kind);
+      const dataText = extractJsonIndexableText(rev.data);
+      rawText = [contentText, dataText].filter(Boolean).join(" ").trim();
     }
     const liveness = deriveLiveness({
       archived: artifact.archived,

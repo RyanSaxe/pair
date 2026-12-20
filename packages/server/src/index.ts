@@ -119,7 +119,13 @@ export {
   DEFAULT_OVERLAY_SCRIPT_URL,
   HttpError,
   buildOverlayInjectionHtml,
+  escapeHtml,
+  escapeJsonForScript,
   formatOverlayScriptTag,
+  readJsonBody,
+  sendError,
+  sendHtml,
+  sendJson,
 } from "./http-utils.ts";
 
 export {
@@ -130,6 +136,7 @@ export {
   renderEmptyRootHtml,
   renderInboxPageForTarget,
   renderInboxRootHtml,
+  resolveHtmlThemeAttrs,
   validateHtmlContent,
 } from "./html.ts";
 export type { RenderArtifactHtmlOptions } from "./html.ts";

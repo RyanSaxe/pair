@@ -396,7 +396,8 @@
 
 .st-drawer-agent-label {
   min-width: 0;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 55%;
   font: 620 13px/1.35 var(--sans);
   color: var(--fg);
   overflow: hidden;
@@ -416,7 +417,7 @@
 
 .st-drawer-agent-step {
   min-width: 0;
-  flex: 1 2 auto;
+  flex: 1 1 0;
   font: 400 13px/1.35 var(--sans);
   color: var(--fg-2);
   overflow: hidden;

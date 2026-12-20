@@ -19,6 +19,7 @@
     line-height: 1.2;
     letter-spacing: -0.025em;
     font-weight: 650;
+    overflow-wrap: anywhere;
   }
 
   .pk-page-sub {

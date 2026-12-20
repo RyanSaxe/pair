@@ -23,6 +23,7 @@ import { cx } from "./classNames.ts";
 export type { FormulaPart, FormulaTone };
 
 export interface FormulaProps {
+  id?: string;
   tex: string;
   inline?: boolean;
   caption?: string;
@@ -187,6 +188,7 @@ function FormulaFooter(props: {
 }
 
 function FormulaDisplay(props: {
+  id?: string;
   tex: string;
   caption?: string;
   copy?: boolean;
@@ -207,6 +209,7 @@ function FormulaDisplay(props: {
 
   return (
     <figure
+      id={props.id}
       className={cx("pk-formula", props.className)}
       data-formula-tex={cleanTex}
       data-annotated={annotated ? "" : undefined}
@@ -291,6 +294,7 @@ export function Formula(props: FormulaProps): ReactElement {
     const cleanTex = stripPartWrappers(safeTex);
     return rendered ? (
       <span
+        id={props.id}
         className={cx("pk-math", props.className)}
         data-formula-tex={cleanTex}
         style={props.style}
@@ -299,6 +303,7 @@ export function Formula(props: FormulaProps): ReactElement {
       />
     ) : (
       <span
+        id={props.id}
         className={cx("pk-math", props.className)}
         data-formula-tex={cleanTex}
         style={props.style}
@@ -310,6 +315,7 @@ export function Formula(props: FormulaProps): ReactElement {
 
   return (
     <FormulaDisplay
+      id={props.id}
       tex={safeTex}
       caption={caption}
       copy={copy}

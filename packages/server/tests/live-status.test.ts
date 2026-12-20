@@ -10,6 +10,7 @@ import {
   LiveRunSchema,
   StatusLineSchema,
   createPairServer,
+  updateTargetStatus,
 } from "../src/index.ts";
 import type { PairServerHandle } from "../src/index.ts";
 
@@ -595,4 +596,37 @@ void test("POST /api/targets/:id/threads and /messages record isolated thread:<i
   const offlineState = await fetchFeedbackStatus(env.url, "api-thread-offline");
   assert.equal(offlineState.status, undefined);
   assert.deepEqual(offlineState.runs ?? {}, {});
+});
+
+void test("completing a thread run while a parallel job is running never stamps the threadId onto the unrelated job status", async (t) => {
+  const env = await startTestServer(t);
+  env.server.store.createArtifact({
+    id: "parallel-ci-art",
+    title: "Parallel CI Artifact",
+    kind: "html",
+    content: "<p>diff</p>",
+  });
+  const thread = env.server.store.createThread("parallel-ci-art", {
+    anchor: { type: "page" },
+    text: "Check edge case",
+  });
+
+  updateTargetStatus(env.server, "parallel-ci-art", {
+    runId: "ci-lint",
+    label: "CI Lint",
+    state: "running",
+    text: "Checking overlay rules",
+  });
+  updateTargetStatus(env.server, "parallel-ci-art", {
+    runId: `thread:${thread.id}`,
+    threadId: thread.id,
+    state: "done",
+    text: "Replied to thread",
+  });
+
+  const live = await fetchFeedbackStatus(env.url, "parallel-ci-art");
+  assert.equal(live.status?.state, "running");
+  assert.equal(live.status?.text, "Checking overlay rules");
+  assert.equal(live.status?.targetId, "parallel-ci-art");
+  assert.notEqual(live.status?.targetId, thread.id);
 });

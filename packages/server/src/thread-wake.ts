@@ -120,9 +120,14 @@ export function formatSubmissionWakeMessage(options: {
 
 function leaseToFallbackIdentity(lease: AgentLease): AgentIdentity {
   const parsedCli = AgentCliSchema.safeParse(lease.cli);
+  const cli = parsedCli.success ? parsedCli.data : "generic";
+  const prefix = `${lease.cli}:`;
+  const id = lease.holderId.startsWith(prefix)
+    ? lease.holderId.slice(prefix.length)
+    : lease.holderId;
   return {
-    cli: parsedCli.success ? parsedCli.data : "generic",
-    id: lease.holderId,
+    cli,
+    id: id || lease.holderId,
     ...(lease.pid === undefined ? {} : { pid: lease.pid }),
   };
 }

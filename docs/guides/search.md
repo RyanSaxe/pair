@@ -13,20 +13,20 @@ artifact, note, and thread in a local SQLite FTS5 index (`cache/index.sqlite`).
 The floating dock has one unified Bell button (**Inbox & search · ⌘K**) that
 opens the Split Command Workbench. There is no separate search button on the
 dock. Selecting the Bell button opens **Inbox** when unread items exist, or
-**All** when Inbox is clear. You can also press <kbd>⌘K</kbd> (or
+**Search** when Inbox is clear. You can also press <kbd>⌘K</kbd> (or
 <kbd>Ctrl+K</kbd>) or <kbd>/</kbd> to search, or press <kbd>B</kbd> to open
 **Inbox** directly.
 
-- Switch views with the **Inbox** and **All** toggle in the header (or the strip
-  above the list on narrow viewports).
+- Switch views with the **Inbox**, **Waiting on agent**, and **Search** tabs in
+  the header.
 - Type a full-text query or filter by namespace inline with `in:<namespace>`
   (such as `in:billing` or `in:infra`) using the autocomplete menu.
 - Narrow results with the **Scope**, **Revision**, and **Kinds** filter
   dropdowns. **Scope** switches between all scopes, the current page or session,
   and known namespaces. **Revision** appears when multiple revisions or rounds
   exist. **Kinds** filters by item type.
-- In **Inbox**, items group under **Needs answer** and **Unread**. In **All**,
-  items group under **Pinned**, **Unread**, and **Recent**.
+- In **Inbox**, items group under **This page** and **Elsewhere**. In
+  **Search**, items group under **Pinned**, **Unread**, and **Recent**.
 - Use the arrow keys and <kbd>Enter</kbd> to move through results and read
   threads, reply inline, or answer `ask_user` questions in the detail pane.
 - Pin frequently referenced pages or threads so they stay under **Pinned**.

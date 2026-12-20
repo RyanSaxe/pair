@@ -470,6 +470,44 @@ function extractTsxText(raw: string): string {
   return new TsxTextScanner(withoutImports).run();
 }
 
+const MAX_JSON_INDEX_DEPTH = 8;
+const MAX_JSON_INDEX_CHARS = 8_000;
+
+function appendJsonString(
+  value: string,
+  out: { parts: string[]; len: number },
+): void {
+  const trimmed = value.trim();
+  if (!trimmed || /^data:image\//i.test(trimmed)) return;
+  out.parts.push(trimmed);
+  out.len += trimmed.length + 1;
+}
+
+function collectJsonStrings(
+  value: unknown,
+  depth: number,
+  out: { parts: string[]; len: number },
+): void {
+  if (depth > MAX_JSON_INDEX_DEPTH || out.len >= MAX_JSON_INDEX_CHARS) return;
+  if (typeof value === "string") {
+    appendJsonString(value, out);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const children = Array.isArray(value) ? value : Object.values(value);
+  for (const item of children) {
+    collectJsonStrings(item, depth + 1, out);
+    if (out.len >= MAX_JSON_INDEX_CHARS) break;
+  }
+}
+
+export function extractJsonIndexableText(data: unknown): string {
+  if (data === null || data === undefined) return "";
+  const out: { parts: string[]; len: number } = { parts: [], len: 0 };
+  collectJsonStrings(data, 0, out);
+  return out.parts.join(" ").slice(0, MAX_JSON_INDEX_CHARS);
+}
+
 export function extractIndexableText(
   content: string,
   kind: "html" | "tsx",

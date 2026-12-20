@@ -83,9 +83,22 @@ function resolveExternalThreadHref(thread: Thread): string {
   return `/?inbox=1&thread=${encodeURIComponent(thread.id)}`;
 }
 
+function isAlreadyTargetRooted(route: string, targetId?: string): boolean {
+  if (route.startsWith("/s/") || route.startsWith("/a/")) return true;
+  if (!targetId) return false;
+  const encoded = encodeURIComponent(targetId);
+  return (
+    route.includes(`/${encoded}/`) ||
+    route.endsWith(`/${encoded}`) ||
+    route.includes(`/${targetId}/`) ||
+    route.endsWith(`/${targetId}`)
+  );
+}
+
 function resolveAnchoredBaseHref(
   baseHref: string,
   route: string | undefined,
+  targetId?: string,
 ): string {
   const trimmed = route?.split("#", 1)[0]?.trim();
   if (!trimmed || trimmed === "/") return baseHref;
@@ -93,8 +106,7 @@ function resolveAnchoredBaseHref(
   if (
     trimmed === baseHref ||
     trimmed.startsWith(`${baseHref}/`) ||
-    trimmed.startsWith("/s/") ||
-    trimmed.startsWith("/a/")
+    isAlreadyTargetRooted(trimmed, targetId)
   ) {
     return trimmed;
   }
@@ -125,7 +137,11 @@ function resolveCollectionThreadMeta(
   const effectiveRoute =
     thread.anchor.route ??
     (pageId ? `${defaultBase}/p/${encodeURIComponent(pageId)}` : undefined);
-  const baseHref = resolveAnchoredBaseHref(defaultBase, effectiveRoute);
+  const baseHref = resolveAnchoredBaseHref(
+    defaultBase,
+    effectiveRoute,
+    collection.id,
+  );
   return {
     targetTitle: collection.title,
     namespace:
@@ -147,7 +163,11 @@ export function resolveThreadMeta(
   const artifact = store.getArtifact(thread.targetId);
   if (artifact) {
     const defaultBase = `/a/${encodeURIComponent(artifact.id)}`;
-    const baseHref = resolveAnchoredBaseHref(defaultBase, thread.anchor.route);
+    const baseHref = resolveAnchoredBaseHref(
+      defaultBase,
+      thread.anchor.route,
+      artifact.id,
+    );
     return {
       targetTitle: artifact.title,
       namespace:

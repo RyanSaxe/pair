@@ -280,20 +280,50 @@ function computeTerminalStatus(options: {
   return undefined;
 }
 
+function resolveActiveStatusTargetId(options: {
+  readonly targetId: string;
+  readonly threadId?: string;
+  readonly activeRuns: readonly LiveRun[];
+  readonly updatedRun?: LiveRun;
+}): string {
+  const { targetId, threadId, activeRuns, updatedRun } = options;
+  if (
+    threadId &&
+    updatedRun?.state === "running" &&
+    updatedRun.runId === formatThreadRunId(threadId)
+  ) {
+    return threadId;
+  }
+  const chosen =
+    updatedRun?.state === "running"
+      ? updatedRun
+      : activeRuns[activeRuns.length - 1];
+  if (chosen?.runId.startsWith("thread:")) {
+    return chosen.runId.slice("thread:".length);
+  }
+  return targetId;
+}
+
 function computeTopLevelStatus(options: {
-  readonly statusTargetId: string;
+  readonly targetId: string;
+  readonly threadId?: string;
   readonly runs: Readonly<Record<string, LiveRun>>;
   readonly updatedRun?: LiveRun;
   readonly transitionedState?: LiveRunState;
   readonly trimmedText: string;
   readonly now: string;
 }): StatusLine | undefined {
-  const { statusTargetId, runs, updatedRun, now } = options;
+  const { targetId, threadId, runs, updatedRun, now } = options;
   const allRuns = Object.values(runs);
   const activeRuns = allRuns.filter((r) => r.state === "running");
   if (activeRuns.length > 0) {
     return {
-      targetId: statusTargetId,
+      targetId: resolveActiveStatusTargetId({
+        targetId,
+        threadId,
+        activeRuns,
+        updatedRun,
+      }),
       text: pickActiveStatusText(activeRuns, updatedRun),
       updatedAt: now,
       startedAt: findEarliestStartedAt(activeRuns, now),
@@ -301,7 +331,7 @@ function computeTopLevelStatus(options: {
     };
   }
   return computeTerminalStatus({
-    statusTargetId,
+    statusTargetId: threadId ?? targetId,
     allRuns,
     updatedRun,
     transitionedState: options.transitionedState,
@@ -356,7 +386,8 @@ function clearTargetStatus(options: {
   const nextRuns: Record<string, LiveRun> = { ...sidecar.runs };
   delete nextRuns[input.runId];
   const status = computeTopLevelStatus({
-    statusTargetId: input.threadId ?? targetId,
+    targetId,
+    ...(input.threadId ? { threadId: input.threadId } : {}),
     runs: nextRuns,
     trimmedText: "",
     now,
@@ -449,7 +480,8 @@ export function updateTargetStatus(
     },
   );
   const status = computeTopLevelStatus({
-    statusTargetId: input.threadId ?? targetId,
+    targetId,
+    ...(input.threadId ? { threadId: input.threadId } : {}),
     runs: nextRuns,
     updatedRun: nextRun,
     transitionedState: nextRun.state,

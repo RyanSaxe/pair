@@ -16,6 +16,10 @@
     overflow-x: auto;
   }
 
+  .pk-figure-stage > figure {
+    margin: 0;
+  }
+
   .pk-figure-stage svg {
     max-width: 100%;
     height: auto;

@@ -338,6 +338,9 @@ function resolveDirectStatusText(
   if (status.state !== undefined && status.state !== "running") {
     return undefined;
   }
+  if (thread.messages.at(-1)?.author === "agent") {
+    return undefined;
+  }
   if (
     status.targetId === thread.id ||
     matchesArtifactRunningStatus(thread, status, artifactId)
@@ -357,6 +360,15 @@ function normalizeStatusContext(
 ): { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] } {
   if (typeof context === "string") return { artifactId: context };
   return context ?? {};
+}
+
+function isThreadStatusDone(
+  threadId: string,
+  status?: { targetId: string; state?: "running" | "done" | "error" },
+  runs?: FeedbackState["runs"],
+): boolean {
+  if (runs?.[`thread:${threadId}`]?.state === "done") return true;
+  return status?.targetId === threadId && status.state === "done";
 }
 
 export function activeThreadStatus(
@@ -381,11 +393,9 @@ export function activeThreadStatus(
   const { artifactId, runs } = normalizeStatusContext(context);
   const runText = resolveRunningThreadRunText(target.thread.id, runs);
   if (runText) return runText;
+  if (isThreadStatusDone(target.thread.id, status, runs)) return undefined;
   const directText = resolveDirectStatusText(target.thread, status, artifactId);
   if (directText) return directText;
-  if (status?.targetId === target.thread.id && status.state === "done") {
-    return undefined;
-  }
   return deliveredReviewerFallback(target.thread);
 }
 

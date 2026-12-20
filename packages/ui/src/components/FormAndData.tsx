@@ -261,6 +261,7 @@ export interface DataTableColumn<Row> {
 }
 
 export interface DataTableProps<Row extends object> {
+  id?: string;
   columns: readonly DataTableColumn<Row>[];
   rows: readonly Row[];
   rowKey?: string | ((row: Row, index: number) => string | number);
@@ -397,7 +398,7 @@ export function DataTable<Row extends object>(
   }, [columns, query, rows, sort]);
 
   return (
-    <div className={cx("pk-datatable", className)} style={style}>
+    <div id={props.id} className={cx("pk-datatable", className)} style={style}>
       {caption && (
         <div id={captionId} className="pk-dt-caption">
           {caption}

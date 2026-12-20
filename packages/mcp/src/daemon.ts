@@ -240,28 +240,32 @@ export function probePairHealth(
       settled = true;
       resolve(info);
     };
-    const req = http.get(`${baseUrl}/health`, { timeout: timeoutMs }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer | string) => {
-        chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-      });
-      res.on("end", () => {
-        if (res.statusCode !== 200) {
-          done(null);
-          return;
-        }
-        try {
-          const parsed: unknown = JSON.parse(
-            Buffer.concat(chunks).toString("utf8"),
-          );
-          const result = HealthResponseSchema.safeParse(parsed);
-          done(result.success ? result.data : null);
-        } catch {
-          done(null);
-        }
-      });
-      res.on("error", () => done(null));
-    });
+    const req = http.get(
+      `${baseUrl}/health`,
+      { timeout: timeoutMs, agent: false },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer | string) => {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
+        });
+        res.on("end", () => {
+          if (res.statusCode !== 200) {
+            done(null);
+            return;
+          }
+          try {
+            const parsed: unknown = JSON.parse(
+              Buffer.concat(chunks).toString("utf8"),
+            );
+            const result = HealthResponseSchema.safeParse(parsed);
+            done(result.success ? result.data : null);
+          } catch {
+            done(null);
+          }
+        });
+        res.on("error", () => done(null));
+      },
+    );
     req.on("timeout", () => {
       req.destroy();
       done(null);

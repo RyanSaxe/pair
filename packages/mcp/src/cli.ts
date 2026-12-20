@@ -555,9 +555,6 @@ function formatPluginAddValidationError(
 ): Error {
   const raw = error instanceof Error ? error.message : String(error);
   const removeHint = `Run "pair-mcp plugin remove ${specifier}" to disable it.`;
-  if (!raw.includes(removeHint)) {
-    return error instanceof Error ? error : new Error(raw);
-  }
   const cleaned = raw.replace(removeHint, "").trim();
   return new Error(
     `${cleaned} Plugin "${specifier}" failed validation and was not saved.`,
@@ -605,12 +602,37 @@ async function runPluginAdd(
   return 0;
 }
 
+async function resolveConfiguredPluginById(
+  pluginId: string,
+  io: ResolvedCliIo,
+): Promise<string | null> {
+  const settings = loadMcpSettings({ configDir: io.configDir, env: io.env });
+  if (settings.plugins.length === 0) return null;
+  const ctx = {
+    stateDir: io.stateDir ?? resolveStateDir(io.env),
+    configDir: io.configDir ?? resolveConfigDir(io.env),
+    env: io.env,
+  };
+  for (const configured of settings.plugins) {
+    try {
+      const loaded = await loadConfiguredPlugins({
+        specifiers: [configured],
+        ctx,
+      });
+      if (loaded[0]?.plugin.id === pluginId) return configured;
+    } catch {
+      // Ignore broken plugins when scanning for an ID match.
+    }
+  }
+  return null;
+}
+
 async function runPluginRemove(
   specifier: string | undefined,
   io: ResolvedCliIo,
 ): Promise<number> {
   if (!specifier?.trim()) {
-    io.stderr("Usage: pair-mcp plugin remove <specifier>");
+    io.stderr("Usage: pair-mcp plugin remove <specifier-or-id>");
     return 1;
   }
   const trimmed = specifier.trim();
@@ -626,6 +648,16 @@ async function runPluginRemove(
       configDir: io.configDir,
       env: io.env,
     }));
+  }
+  if (!removed) {
+    const matchedById = await resolveConfiguredPluginById(trimmed, io);
+    if (matchedById) {
+      target = matchedById;
+      ({ removed } = removePluginFromSettings(matchedById, {
+        configDir: io.configDir,
+        env: io.env,
+      }));
+    }
   }
   if (!removed) {
     io.stderr(`Plugin "${trimmed}" is not configured.`);

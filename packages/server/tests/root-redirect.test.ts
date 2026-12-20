@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -123,4 +124,78 @@ void test("GET / empty state and 302 redirect priority (unread live > pair-last 
   });
   assert.equal(unreadLive.status, 302);
   assert.equal(unreadLive.headers.get("location"), "/s/live-sess");
+});
+
+void test("attach_url reverse proxy rewrites 3xx Location redirects, root-relative HTML/CSS URLs, and injects proxy shim", async (t) => {
+  const upstream = http.createServer((req, res) => {
+    const reqUrl = req.url ?? "/";
+    if (reqUrl === "/") {
+      res.writeHead(302, { Location: "/overview" });
+      res.end();
+      return;
+    }
+    if (reqUrl === "/overview") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        '<!doctype html><html><head><link rel="stylesheet" href="/assets/app.css"></head><body><a href="/billing?plan=pro">Billing</a><img src="/assets/logo.svg"><form action="/submit"></form></body></html>',
+      );
+      return;
+    }
+    if (reqUrl === "/assets/app.css") {
+      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
+      res.end("body{background:url(/assets/bg.png)}");
+      return;
+    }
+    res.writeHead(404);
+    res.end("not found");
+  });
+  await new Promise<void>((resolve) =>
+    upstream.listen(0, "127.0.0.1", resolve),
+  );
+  t.after(
+    () => new Promise<void>((resolve) => upstream.close(() => resolve())),
+  );
+  const addr = upstream.address();
+  assert.ok(addr && typeof addr === "object");
+
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-proxy-rw-test-"));
+  const server = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(rootDir, "state"),
+    configDir: path.join(rootDir, "config"),
+    heartbeatMs: 0,
+  });
+  const bound = await server.listen();
+  t.after(async () => {
+    await server.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  server.store.createArtifact({
+    id: "proxy-app",
+    title: "Proxy App",
+    kind: "url",
+    upstreamUrl: `http://127.0.0.1:${addr.port}`,
+    content: `http://127.0.0.1:${addr.port}`,
+  });
+
+  const redirRes = await fetch(`${bound.url}/a/proxy-app`, {
+    redirect: "manual",
+  });
+  assert.equal(redirRes.status, 302);
+  assert.equal(redirRes.headers.get("location"), "/a/proxy-app/overview");
+
+  const htmlRes = await fetch(`${bound.url}/a/proxy-app/overview`);
+  assert.equal(htmlRes.status, 200);
+  const html = await htmlRes.text();
+  assert.match(html, /href="\/a\/proxy-app\/assets\/app\.css"/);
+  assert.match(html, /href="\/a\/proxy-app\/billing\?plan=pro"/);
+  assert.match(html, /src="\/a\/proxy-app\/assets\/logo\.svg"/);
+  assert.match(html, /action="\/a\/proxy-app\/submit"/);
+  assert.match(html, /data-pair-proxy-shim="1"/);
+
+  const cssRes = await fetch(`${bound.url}/a/proxy-app/assets/app.css`);
+  assert.equal(cssRes.status, 200);
+  assert.match(await cssRes.text(), /url\(\/a\/proxy-app\/assets\/bg\.png\)/);
 });

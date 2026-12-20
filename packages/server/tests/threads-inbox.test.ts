@@ -648,3 +648,32 @@ void test("marking a thread read preserves updatedAt and inbox order while resol
   assert.equal(afterResolve?.state, "resolved");
   assert.notEqual(afterResolve?.updatedAt, older.updatedAt);
 });
+
+void test("GET /api/threads preserves custom plugin route prefixes without /s/:id mangling", async (t) => {
+  const env = await startServer(t);
+  env.server.store.createCollection({
+    id: "pr-412",
+    title: "PR #412",
+    providerId: "code-review",
+    namespace: "code-review",
+    round: 1,
+    pages: [],
+  });
+  const thread = env.server.store.createThread("pr-412", {
+    anchor: {
+      type: "element",
+      selector: "#line-14",
+      route: "/r/pr-412/files/clipboard",
+    },
+    text: "Inline diff comment",
+  });
+  const res = await fetch(`${env.url}/api/threads`);
+  assert.equal(res.status, 200);
+  const body = z
+    .object({
+      threads: z.array(z.object({ id: z.string(), href: z.string() })),
+    })
+    .parse(await res.json());
+  const match = body.threads.find((item) => item.id === thread.id);
+  assert.equal(match?.href, `/r/pr-412/files/clipboard#thread=${thread.id}`);
+});

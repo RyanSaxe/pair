@@ -251,6 +251,7 @@ export async function renderStoredArtifactResponse(options: {
       res: ctx.res,
       upstreamUrl: result.artifact.upstreamUrl ?? result.content.trim(),
       overlayScriptTag,
+      mountPrefix: `/a/${encodeURIComponent(result.artifact.id)}`,
       subPath,
       search: ctx.url.search,
       timeoutMs: ctx.upstreamTimeoutMs,

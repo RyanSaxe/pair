@@ -421,6 +421,16 @@ function buildAttachUrlHandler(
   };
 }
 
+function findOwningCollectionId(
+  hub: CreateToolHandlersOptions["hub"],
+  artifactId: string,
+): string | null {
+  for (const col of hub.store.listCollections()) {
+    if (col.pages.some((p) => p.artifactId === artifactId)) return col.id;
+  }
+  return null;
+}
+
 function buildReadFeedbackHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -432,6 +442,10 @@ function buildReadFeedbackHandler(
     const input = ReadFeedbackToolInputSchema.parse(rawInput);
     const allBatches = hub.store.listFeedback(input.targetId);
     const pendingCount = allBatches.filter(isBatchPending).length;
+    const owningCollectionId =
+      allBatches.length === 0
+        ? findOwningCollectionId(hub, input.targetId)
+        : null;
     const selected = input.includeReplied
       ? allBatches
       : allBatches.filter(isBatchPending);
@@ -448,10 +462,13 @@ function buildReadFeedbackHandler(
         runId: "main",
       });
     }
-    const next =
-      pendingCount > 0
-        ? "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback."
-        : undefined;
+    let next: string | undefined;
+    if (pendingCount > 0) {
+      next =
+        "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback.";
+    } else if (owningCollectionId) {
+      next = `Note: "${input.targetId}" is a page inside collection "${owningCollectionId}". Feedback for collection pages is stored on the collection; call read_feedback({ targetId: "${owningCollectionId}" }).`;
+    }
     const guidance = await runPluginAfterTool({
       hub,
       tool: "read_feedback",
@@ -789,21 +806,43 @@ function buildListCollectionsHandler(
   };
 }
 
+function parseInlineNamespaceQuery(
+  rawText: string,
+  explicitNamespace?: string,
+): { readonly text: string; readonly namespace?: string } {
+  if (explicitNamespace) {
+    return { text: rawText, namespace: explicitNamespace };
+  }
+  const match = /(?:^|\s)in:([a-z0-9][a-z0-9._-]{0,63})(?=\s|$)/i.exec(rawText);
+  if (!match?.[1]) return { text: rawText };
+  const namespace = match[1].toLowerCase();
+  const stripped = rawText
+    .replace(/(?:^|\s)in:[a-z0-9][a-z0-9._-]{0,63}(?=\s|$)/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return { text: stripped, namespace };
+}
+
 function buildSearchAllHandler(
   options: CreateToolHandlersOptions,
 ): PairToolHandlers["search_all"] {
   const { hub } = options;
   return async (rawInput = {}) => {
     const input = SearchAllToolInputSchema.parse(rawInput);
+    const pluginDocs = await hub.plugins.collectSearchDocuments();
+    for (const doc of pluginDocs) {
+      hub.indexDb.upsertDocument(doc);
+    }
+    const parsed = parseInlineNamespaceQuery(input.text, input.namespace);
     const hits = hub.indexDb.search({
-      text: input.text,
-      namespace: input.namespace,
+      text: parsed.text,
+      namespace: parsed.namespace,
       includeExcluded: input.includeExcluded,
       limit: input.limit,
     });
     return {
-      query: input.text,
-      ...(input.namespace ? { namespace: input.namespace } : {}),
+      query: parsed.text,
+      ...(parsed.namespace ? { namespace: parsed.namespace } : {}),
       includeExcluded: input.includeExcluded,
       total: hits.length,
       hits,

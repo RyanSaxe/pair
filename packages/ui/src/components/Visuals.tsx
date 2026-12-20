@@ -15,6 +15,7 @@ import {
 import { cx } from "./classNames.ts";
 
 export interface DiagramProps {
+  id?: string;
   source: string;
   caption?: string;
   className?: string;
@@ -27,6 +28,7 @@ export function Diagram(props: DiagramProps): ReactElement {
 
   return (
     <figure
+      id={props.id}
       className={cx("pk-figure", props.className)}
       data-diagram="mermaid"
       data-mermaid-source={props.source}
@@ -41,6 +43,7 @@ export function Diagram(props: DiagramProps): ReactElement {
 }
 
 export interface ChartProps {
+  id?: string;
   option: echarts.EChartsOption;
   height?: number;
   caption?: string;
@@ -54,6 +57,7 @@ export function Chart(props: ChartProps): ReactElement {
 
   return (
     <figure
+      id={props.id}
       className={cx("pk-figure", props.className)}
       data-chart="echarts"
       style={props.style}
@@ -71,6 +75,7 @@ export function Chart(props: ChartProps): ReactElement {
 }
 
 export interface PlotProps {
+  id?: string;
   render: (
     plot: typeof ObservablePlot,
     width: number,
@@ -87,6 +92,7 @@ export function Plot(props: PlotProps): ReactElement {
 
   return (
     <figure
+      id={props.id}
       className={cx("pk-figure", props.className)}
       data-plot="observable"
       style={props.style}
