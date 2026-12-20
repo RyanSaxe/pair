@@ -279,16 +279,16 @@ export function buildShellClientScript(
     syncCollapsedRailProgress(collapsed);
   });
 
-  const scrollPaneEl = document.querySelector(".pair-scroll");
-  if (scrollPaneEl) {
-    scrollPaneEl.addEventListener(
-      "scroll",
-      () => {
-        closeProposalMenus(false);
-      },
-      { passive: true },
-    );
+  if ("scrollRestoration" in window.history) {
+    window.history.scrollRestoration = "manual";
   }
+  window.addEventListener(
+    "scroll",
+    () => {
+      closeProposalMenus(false);
+    },
+    { passive: true },
+  );
 
   ${SHELL_CLIENT_EDGES_SCRIPT}
 
@@ -609,13 +609,17 @@ export function buildShellClientScript(
     const pageData =
       data.data !== undefined && data.data !== null ? data.data : {};
 
-    const previousTop = scrollPaneEl?.scrollTop ?? 0;
+    const previousTop = window.scrollY;
     scrollPositions.set(displayedEntry, previousTop);
     if (opts.popstate) displayedEntry = window.history.state?.pairEntry ?? 0;
     function restoreScroll() {
-      if (!scrollPaneEl || opts.href.includes("#")) return;
-      if (opts.preserveScroll) scrollPaneEl.scrollTop = previousTop;
-      else scrollPaneEl.scrollTop = opts.popstate ? scrollPositions.get(displayedEntry) ?? 0 : 0;
+      if (opts.href.includes("#")) return;
+      const nextTop = opts.preserveScroll
+        ? previousTop
+        : opts.popstate
+          ? (scrollPositions.get(displayedEntry) ?? 0)
+          : 0;
+      window.scrollTo(0, nextTop);
     }
 
     unmountTsxRoot();

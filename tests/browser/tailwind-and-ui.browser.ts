@@ -496,7 +496,6 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto(url + "/s/spa-tw/p/p1");
-  const pane = page.locator(".pair-scroll");
   const goTo = (id: string) =>
     page.locator(`.pair-nav-item[data-page-id="${id}"]`).tap();
   const slow = Promise.withResolvers<void>();
@@ -509,9 +508,7 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
     await imports.promise;
     await route.continue();
   });
-  await pane.evaluate((el) => {
-    el.scrollTop = 620;
-  });
+  await page.evaluate(() => window.scrollTo(0, 620));
   await page.locator('[data-act="action:pair-sidebar"]').tap();
   const fetching = page.waitForRequest("**/view?*page=p2*");
   await goTo("p2");
@@ -523,28 +520,24 @@ void test("WebKit phone keeps the previous page during rapid switches and restor
   assert.ok(await page.locator("#spa-box-1").isVisible());
   imports.resolve();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await pane.evaluate((el) => el.scrollTop), 0);
-  await pane.evaluate((el) => {
-    el.scrollTop = 940;
-  });
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 0);
+  await page.evaluate(() => window.scrollTo(0, 940));
   await page.locator('[data-act="action:pair-sidebar"]').tap();
   await goTo("p1");
   await page.locator("#spa-box-1").waitFor();
-  await pane.evaluate((el) => {
-    el.scrollTop = 1280;
-  });
+  await page.evaluate(() => window.scrollTo(0, 1280));
   await page.goBack();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await pane.evaluate((el) => el.scrollTop), 940);
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 940);
   await page.goBack();
   await page.locator("#spa-box-1").waitFor();
-  assert.equal(await pane.evaluate((el) => el.scrollTop), 620);
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 620);
   await page.goForward();
   await page.locator("figure svg").first().waitFor();
-  assert.equal(await pane.evaluate((el) => el.scrollTop), 940);
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 940);
   await page.goForward();
   await page.locator("#spa-box-1").waitFor();
-  assert.equal(await pane.evaluate((el) => el.scrollTop), 1280);
+  assert.equal(await page.evaluate(() => Math.round(window.scrollY)), 1280);
   assert.deepEqual(errors, []);
 });
 

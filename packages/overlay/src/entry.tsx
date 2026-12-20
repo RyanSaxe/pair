@@ -325,11 +325,10 @@ function showHostPopover(host: HTMLElement): boolean {
 
 function isModalDialog(dialog: HTMLDialogElement): boolean {
   try {
-    if (dialog.matches(":modal")) return true;
+    return dialog.matches(":modal");
   } catch {
-    // Fallback to open attribute when :modal is unsupported
+    return dialog.open;
   }
-  return dialog.open;
 }
 
 function findTopmostModalDialog(host: HTMLElement): HTMLDialogElement | null {

@@ -84,13 +84,18 @@ export const PAIR_SHELL_CSS = `
 @layer components {
 :root {
   --page-width: 1160px;
-  --page-left: round(
-    down,
-    max(0px, calc((100vw - var(--page-width)) / 2)),
-    1px
-  );
+  --page-left: max(0px, calc((100vw - var(--page-width)) / 2));
   --sidebar-saved: 224px;
   --sidebar-width: var(--sidebar-saved);
+}
+@supports (margin-left: round(down, 1px, 1px)) {
+  :root {
+    --page-left: round(
+      down,
+      max(0px, calc((100vw - var(--page-width)) / 2)),
+      1px
+    );
+  }
 }
 @media (max-width: 1160px) {
   :root {
@@ -98,10 +103,12 @@ export const PAIR_SHELL_CSS = `
   }
 }
 html {
-  overflow: hidden;
+  overflow-x: clip;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-2) transparent;
 }
 html, body {
-  height: 100%;
+  min-height: 100%;
   margin: 0;
 }
 body.pair-shell-body {
@@ -109,7 +116,7 @@ body.pair-shell-body {
   color: var(--fg);
   background: var(--page);
   -webkit-font-smoothing: antialiased;
-  overflow: hidden;
+  overflow-x: clip;
 }
 .pair-shell-body [hidden] {
   display: none !important;
@@ -138,12 +145,12 @@ body.pair-shell-body {
   stroke-linejoin: round;
 }
 
-/* Bounded centered frame on desktop */
+/* Bounded centered frame on desktop (native window document scroll) */
 .pair-app {
   position: relative;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  min-height: 100dvh;
   width: 100%;
   max-width: var(--page-width, 1160px);
   margin: 0 auto;
@@ -162,13 +169,13 @@ body.pair-shell-body {
   flex: 1;
   min-height: 0;
   display: flex;
-  overflow: clip;
+  overflow-x: clip;
 }
 
-/* Draggable edge grips (desktop >= 1161px) */
+/* Draggable edge grips (desktop >= 1161px, viewport-pinned) */
 .pair-grip {
   display: none;
-  position: absolute;
+  position: fixed;
   top: 0;
   bottom: 0;
   width: 13px;
@@ -189,7 +196,7 @@ body.pair-shell-body {
   display: none;
 }
 .pair-grip.left {
-  left: -7px;
+  left: calc(var(--page-left) - 7px);
   clip-path: polygon(
     0 0,
     7px 0,
@@ -215,10 +222,10 @@ body.pair-shell-body {
   );
 }
 .pair-grip.right {
-  right: -7px;
+  left: calc(var(--page-left) + min(100vw, var(--page-width, 1160px)) - 6px);
 }
 .pair-grip.side {
-  left: calc(var(--sidebar-width) - 7px);
+  left: calc(var(--page-left) + var(--sidebar-width) - 7px);
 }
 .pair-grip::after {
   content: "";
@@ -265,6 +272,7 @@ body.pair-shell-body {
   clip-path: inset(var(--band-top) 0);
 }
 :root[data-page-full] .pair-grip.right {
+  left: auto;
   right: -1px;
   clip-path: inset(var(--band-top) 0);
 }
@@ -298,7 +306,7 @@ body.pair-shell-body {
   transition: none;
 }
 
-/* Quiet Left Rail: navigation only, zero rail bell, zero UI theme picker */
+/* Quiet Left Rail: sticky desktop rail, zero rail bell, zero UI theme picker */
 .pair-rail {
   width: var(--sidebar-width);
   flex: none;
@@ -307,7 +315,10 @@ body.pair-shell-body {
   background: var(--card);
   border-right: 1px solid var(--line);
   box-sizing: border-box;
-  position: relative;
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  height: 100dvh;
   z-index: 30;
   transition: margin-left 0.24s var(--ease);
 }
@@ -777,12 +788,8 @@ button.pair-pop-row:hover {
   @keyframes pair-view-progress { from { transform: scaleX(.1) } to { transform: scaleX(.95) } }
 }
 .pair-scroll {
-  position: absolute;
-  inset: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior-y: contain;
+  position: relative;
+  min-height: 100%;
 }
 .pair-doc {
   width: 100%;

@@ -49,9 +49,7 @@ export const SHELL_CLIENT_EDGES_SCRIPT = `
   }
 
   function keepPlace() {
-    const pane = document.querySelector(".pair-scroll");
-    if (!pane) return () => {};
-    const middle = pane.getBoundingClientRect().top + pane.clientHeight / 2;
+    const middle = window.innerHeight / 2;
     const tsxPage = document.querySelector("#__pair_tsx_root__ .pk-page");
     const blocks = tsxPage
       ? Array.from(tsxPage.children)
@@ -62,7 +60,7 @@ export const SHELL_CLIENT_EDGES_SCRIPT = `
     if (!block) return () => {};
     const top = block.getBoundingClientRect().top;
     return () => {
-      pane.scrollTop += block.getBoundingClientRect().top - top;
+      window.scrollBy(0, block.getBoundingClientRect().top - top);
     };
   }
 

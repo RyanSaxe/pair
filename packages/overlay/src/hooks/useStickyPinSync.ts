@@ -6,8 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { resolveAnchorGeometry } from "../anchors.ts";
-import { OVERLAY_HOST_ID } from "../chromeIgnore.ts";
+import { resolveUnclippedAnchorGeometry } from "../anchors.ts";
 import {
   collectTopStickyBars,
   findStickyOrFixedAncestor,
@@ -15,56 +14,40 @@ import {
   type StickyBar,
 } from "../sticky.ts";
 
-function readCssBottomBarInset(propSafeBottom = 0): number {
-  let cssBar = 0;
-  if (typeof document !== "undefined" && typeof window !== "undefined") {
-    const host = document.getElementById(OVERLAY_HOST_ID);
-    if (host) {
-      const raw = window
-        .getComputedStyle(host)
-        .getPropertyValue("--pair-bar-b");
-      const parsed = Number.parseFloat(raw);
-      if (Number.isFinite(parsed) && parsed > 0) cssBar = parsed;
-    }
-  }
-  return Math.max(propSafeBottom, cssBar);
-}
-
 function pinVisibilityToken(
   geom: { el: Element | null; rect: DOMRect },
   idx: number,
-  ctx: { bars: readonly StickyBar[]; safeBottom: number; bottomLimit: number },
+  bars: readonly StickyBar[],
 ): string {
   if (findStickyOrFixedAncestor(geom.el)) {
     return `f${idx}:${Math.round(geom.rect.left)},${Math.round(geom.rect.top)};`;
   }
-  if (ctx.bars.length === 0 && ctx.safeBottom <= 0) return "";
-  const topBar = stickyBottomForElement(ctx.bars, geom.el);
-  const topHidden = topBar > 0 && geom.rect.top < topBar;
-  const botHidden = ctx.safeBottom > 0 && geom.rect.top + 8 > ctx.bottomLimit;
-  return `h${idx}:${topHidden || botHidden ? 1 : 0};`;
+  if (bars.length === 0) return "";
+  const topBar = stickyBottomForElement(bars, geom.el);
+  const topHidden = topBar > 0 && geom.rect.bottom <= topBar + 4;
+  return `h${idx}:${topHidden ? 1 : 0};`;
 }
 
 function computeStickyFingerprint(
   notes: readonly Note[],
   threads: readonly Thread[],
-  propSafeBottom = 0,
 ): string {
   const bars = collectTopStickyBars();
-  const safeBottom = readCssBottomBarInset(propSafeBottom);
-  const bottomLimit =
-    safeBottom > 0 ? window.innerHeight - safeBottom : Infinity;
+  let maxStickyBottom = 0;
+  for (const bar of bars) {
+    maxStickyBottom = Math.max(maxStickyBottom, bar.bottom);
+  }
   let parts = "";
   let idx = 0;
   for (const item of [...notes, ...threads]) {
     idx += 1;
     if (item.anchor.kind === "text" || item.anchor.kind === "page") continue;
-    const geom = resolveAnchorGeometry(item.anchor);
+    const geom = resolveUnclippedAnchorGeometry(item.anchor);
     if (geom) {
-      parts += pinVisibilityToken(geom, idx, { bars, safeBottom, bottomLimit });
+      parts += pinVisibilityToken(geom, idx, bars);
     }
   }
-  return `${bars.length}|${Math.round(safeBottom)}|${parts}`;
+  return `${bars.length}|${Math.round(maxStickyBottom)}|${parts}`;
 }
 
 export function useStickyPinSync(options: {
@@ -73,15 +56,15 @@ export function useStickyPinSync(options: {
   threads: readonly Thread[];
   safeBottom?: number;
 }): number {
-  const { enabled, notes, threads, safeBottom = 0 } = options;
+  const { enabled, notes, threads } = options;
   const [tick, setTick] = useState(0);
-  const dataRef = useRef({ notes, threads, safeBottom });
+  const dataRef = useRef({ notes, threads });
   const lastFpRef = useRef<string | null>(null);
 
   useEffect(() => {
-    dataRef.current = { notes, threads, safeBottom };
+    dataRef.current = { notes, threads };
     lastFpRef.current = null;
-  }, [notes, threads, safeBottom]);
+  }, [notes, threads]);
 
   useEffect(() => {
     if (!enabled) return undefined;
@@ -90,16 +73,8 @@ export function useStickyPinSync(options: {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
-        const {
-          notes: curNotes,
-          threads: curThreads,
-          safeBottom: curBottom,
-        } = dataRef.current;
-        const nextFp = computeStickyFingerprint(
-          curNotes,
-          curThreads,
-          curBottom,
-        );
+        const { notes: curNotes, threads: curThreads } = dataRef.current;
+        const nextFp = computeStickyFingerprint(curNotes, curThreads);
         if (lastFpRef.current === null) {
           lastFpRef.current = nextFp;
           if (nextFp !== "0|0|") setTick((prev) => prev + 1);

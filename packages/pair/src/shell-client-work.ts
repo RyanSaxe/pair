@@ -143,9 +143,10 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     if (spaceBelow < menuHeight + bottomDockClear && rect.top >= menuHeight + 12) {
       menu.dataset.flip = "up";
     }
-    const scroller = toggleBtn.closest(".pair-scroll");
-    const scrollerLeft = scroller ? scroller.getBoundingClientRect().left : 0;
-    if (rect.right - scrollerLeft < menuWidth + 12) {
+    const canvas =
+      toggleBtn.closest(".pair-main") || toggleBtn.closest(".pair-scroll");
+    const canvasLeft = canvas ? canvas.getBoundingClientRect().left : 0;
+    if (rect.right - canvasLeft < menuWidth + 12) {
       menu.dataset.align = "start";
     }
     toggleBtn.setAttribute("aria-expanded", "true");

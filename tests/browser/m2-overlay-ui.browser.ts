@@ -411,3 +411,190 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
   assert.equal(hiddenInfo.aboveComposer, true);
   assert.deepEqual(errors, []);
 });
+
+void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped count bubble, and non-modal dialog", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-scroll-marks-"));
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+  });
+  await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const html = `<!doctype html><html><head><meta charset="utf-8"/><style>
+    *{box-sizing:border-box} html,body{height:100%;margin:0;overflow:hidden;font:14px/1.5 -apple-system,sans-serif}
+    .shell{display:grid;grid-template-rows:56px 1fr 44px;height:100vh}
+    .bar{background:#0f172a;color:#fff;display:flex;align-items:center;padding:0 16px}
+    #pane{overflow-y:auto;padding:24px 96px 240px}
+    .card{background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:18px;margin:0 0 24px;min-height:360px}
+  </style></head><body><div class="shell">
+    <header class="bar">Topbar (56px)</header>
+    <main id="pane">
+      <div id="c1" class="card"><h3>Card 1</h3></div>
+      <div id="c2" class="card"><h3>Card 2 (3 comments)</h3></div>
+      <div id="c3" class="card"><h3>Card 3 (below fold)</h3></div>
+    </main>
+    <footer class="bar">Bottombar (44px)</footer>
+    <dialog id="non-modal" open style="position:fixed;bottom:56px;left:16px">Non-modal notice</dialog>
+  </div></body></html>`;
+
+  const created = await fetch(`${hub.url}/api/artifacts`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      id: "scroll-marks-test",
+      title: "Scroll & Marks Test",
+      kind: "html",
+      content: html,
+      namespace: "artifact",
+    }),
+  });
+  assert.equal(created.status, 201);
+  const thr1 = hub.store.createThread("scroll-marks-test", {
+    anchor: { type: "element", selector: "#c2", label: "Card 2" },
+    text: "First thread on Card 2",
+  });
+  hub.store.createThread("scroll-marks-test", {
+    anchor: { type: "element", selector: "#c2", label: "Card 2" },
+    text: "Second thread on Card 2",
+  });
+  hub.store.createThread("scroll-marks-test", {
+    anchor: { type: "element", selector: "#c2", label: "Card 2" },
+    text: "Third thread on Card 2",
+  });
+  const thr3 = hub.store.createThread("scroll-marks-test", {
+    anchor: { type: "element", selector: "#c3", label: "Card 3" },
+    text: "Below fold thread on Card 3",
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  page.setDefaultTimeout(5000);
+  await page.goto(`${hub.url}/a/scroll-marks-test`, {
+    waitUntil: "networkidle",
+  });
+  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
+  await page
+    .locator("#__pair_overlay_host__ button.mark-corner-trigger")
+    .first()
+    .waitFor();
+
+  const clipInfo = await page.evaluate(() => {
+    const host = document.getElementById("__pair_overlay_host__");
+    const pane = document.getElementById("pane");
+    const clip = host?.shadowRoot?.querySelector(".pins-scroll-clip");
+    if (!host || !pane || !clip) return { ok: false };
+    return {
+      ok: true,
+      nonModalHijackedTopLayer: host.hasAttribute("popover"),
+      clipTop: Math.round(clip.getBoundingClientRect().top),
+      paneTop: Math.round(pane.getBoundingClientRect().top),
+      clipHeight: Math.round(clip.getBoundingClientRect().height),
+      paneClientHeight: pane.clientHeight,
+    };
+  });
+  assert.equal(clipInfo.ok, true);
+  assert.equal(clipInfo.nonModalHijackedTopLayer, false);
+  assert.equal(clipInfo.clipTop, clipInfo.paneTop);
+  assert.equal(clipInfo.clipHeight, clipInfo.paneClientHeight);
+
+  const markInfo = await page.evaluate(
+    ({ id2, id3 }) => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      const c2 = document.getElementById("c2");
+      const c3 = document.getElementById("c3");
+      const m2 = sr?.querySelector(`.mark-frame[data-mark-ids*="${id2}"]`);
+      const m3 = sr?.querySelector(`.mark-frame[data-mark-id="${id3}"]`);
+      const b2 = m2?.querySelector(".mark-corner-trigger");
+      if (!c2 || !c3 || !m2 || !m3 || !b2) return { ok: false };
+      return {
+        ok: true,
+        m2BoxShadow: window.getComputedStyle(m2).boxShadow,
+        m2Count: b2.getAttribute("data-count"),
+        m2DeltaHeight: Math.round(
+          m2.getBoundingClientRect().height - c2.getBoundingClientRect().height,
+        ),
+        m3DeltaHeight: Math.round(
+          m3.getBoundingClientRect().height - c3.getBoundingClientRect().height,
+        ),
+      };
+    },
+    { id2: thr1.id, id3: thr3.id },
+  );
+  assert.equal(markInfo.ok, true);
+  assert.equal(markInfo.m2BoxShadow, "none");
+  assert.equal(markInfo.m2Count, "3");
+  assert.equal(markInfo.m2DeltaHeight, 0);
+  assert.equal(markInfo.m3DeltaHeight, 0);
+
+  // Inner-scroll advance: ScrollTimeline locks to -220px on the compositor frame
+  const syncCheck = await page.evaluate(async (id2) => {
+    const pane = document.getElementById("pane");
+    const c2 = document.getElementById("c2");
+    const m2 = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector(`.mark-frame[data-mark-ids*="${id2}"]`);
+    if (!pane || !c2 || !m2) return { before: 999, afterFrame: 999 };
+    const before =
+      m2.getBoundingClientRect().top - c2.getBoundingClientRect().top;
+    pane.scrollTop = 220;
+    await new Promise((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(resolve)),
+    );
+    const afterFrame =
+      m2.getBoundingClientRect().top - c2.getBoundingClientRect().top;
+    return {
+      before: Math.round(before),
+      afterFrame: Math.round(afterFrame),
+    };
+  }, thr1.id);
+  assert.equal(syncCheck.before, 0);
+  assert.equal(syncCheck.afterFrame, 0);
+
+  // Clicking the grouped "3" bubble opens the floating inline picker with all 3 threads
+  await page.evaluate(() => {
+    const pane = document.getElementById("pane");
+    if (pane) pane.scrollTop = 180;
+  });
+  await page.waitForTimeout(100);
+  await page
+    .locator(
+      `#__pair_overlay_host__ button.mark-corner-trigger[data-count="3"]`,
+    )
+    .click();
+  await page.waitForTimeout(100);
+  const pickerRows = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    return Array.from(sr?.querySelectorAll(".mark-group-picker-row") ?? []).map(
+      (el) => el.textContent ?? "",
+    );
+  });
+  assert.equal(pickerRows.length, 3);
+  const secondIdx = pickerRows.findIndex((text) =>
+    text.includes("Second thread on Card 2"),
+  );
+  assert.ok(secondIdx >= 0);
+
+  // Selecting the "Second thread on Card 2" row opens that thread popover directly
+  await page
+    .locator("#__pair_overlay_host__ .mark-group-picker-row")
+    .nth(secondIdx)
+    .click();
+  await page.waitForTimeout(150);
+  const openedText = await page.evaluate(
+    () =>
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".popover")?.textContent ?? "",
+  );
+  assert.match(openedText, /Second thread on Card 2/);
+});

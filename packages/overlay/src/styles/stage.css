@@ -102,7 +102,30 @@
   );
 }
 
-.pins-scroll-group {
+.pins-scroll-clip {
+  position: absolute;
+  overflow: clip;
+  pointer-events: none;
+  transition: opacity 140ms ease-in;
+}
+
+.pins-scroll-clip[data-scrolling="true"] {
+  opacity: 0;
+  transition: opacity 90ms ease-out;
+}
+
+.pins-window-clip {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2147482970;
+  overflow: clip;
+  pointer-events: none;
+}
+
+.pins-scroll-group,
+.pins-scroll-group-x {
   position: absolute;
   top: 0;
   left: 0;
@@ -120,6 +143,7 @@
 }
 
 .ov-root[data-host-drawer-open="true"] .pins-layer,
+.ov-root[data-host-drawer-open="true"] .pins-window-clip,
 .ov-root[data-host-drawer-open="true"] .pins-fixed-layer {
   opacity: 0;
   visibility: hidden;

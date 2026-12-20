@@ -67,6 +67,31 @@ function attachVisualViewportListeners(
   };
 }
 
+function isSafeProbeNode(node: Node): boolean {
+  return node instanceof Element && node.hasAttribute("data-pair-safe-probe");
+}
+
+function isExternalMutation(
+  rec: MutationRecord,
+  host: HTMLElement | null,
+): boolean {
+  if (host && host.contains(rec.target)) return false;
+  if (isSafeProbeNode(rec.target)) return false;
+  if (rec.type === "childList") {
+    let sawNode = false;
+    for (const node of rec.addedNodes) {
+      sawNode = true;
+      if (!isSafeProbeNode(node)) return true;
+    }
+    for (const node of rec.removedNodes) {
+      sawNode = true;
+      if (!isSafeProbeNode(node)) return true;
+    }
+    if (sawNode) return false;
+  }
+  return true;
+}
+
 export function useViewportTick(
   enabled: boolean,
   options?: ViewportTickOptions,
@@ -93,7 +118,7 @@ export function useViewportTick(
     };
     const host = document.getElementById("__pair_overlay_host__");
     const observer = new MutationObserver((records) => {
-      if (records.some((rec) => !host || !host.contains(rec.target))) {
+      if (records.some((rec) => isExternalMutation(rec, host))) {
         scheduleBump();
       }
     });
