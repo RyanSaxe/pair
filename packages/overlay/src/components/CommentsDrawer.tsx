@@ -7,19 +7,8 @@
  */
 import type { CSSProperties, KeyboardEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import {
-  Crop,
-  FileText,
-  MessageSquareText,
-  Quote,
-  SquareDashed,
-  X,
-} from "lucide-react";
-import type {
-  Anchor,
-  Note,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import { MessageSquare, MessageSquareText, Sparkles, X } from "lucide-react";
+import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   computeFreeDockAnchoredStyle,
   readLiveDockMetrics,
@@ -65,15 +54,14 @@ export interface CommentsDrawerProps {
 const PHONE_BREAKPOINT_PX = 640;
 const DRAWER_DEFAULT_WIDTH = 348;
 
-function AnchorKindIcon(props: {
-  readonly kind: Anchor["kind"];
+function CommentTypeIcon(props: {
+  readonly itemType: "note" | "thread";
 }): ReactElement {
-  if (props.kind === "text") return <Quote size={13} aria-hidden="true" />;
-  if (props.kind === "element") {
-    return <SquareDashed size={13} aria-hidden="true" />;
-  }
-  if (props.kind === "region") return <Crop size={13} aria-hidden="true" />;
-  return <FileText size={13} aria-hidden="true" />;
+  return props.itemType === "thread" ? (
+    <Sparkles size={13} aria-hidden="true" />
+  ) : (
+    <MessageSquare size={13} aria-hidden="true" />
+  );
 }
 
 function applyDrawerSize(
@@ -220,7 +208,7 @@ function CommentDrawerRow(props: {
         onClick={props.onSelect}
       >
         <span className="cd-glyph" data-variant={entry.variant}>
-          <AnchorKindIcon kind={entry.anchorKind} />
+          <CommentTypeIcon itemType={entry.itemType} />
         </span>
         {isGeneral ? (
           <span className="cd-general-body">
