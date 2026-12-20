@@ -639,4 +639,89 @@ void test("B02 + B03 + B05 + B06 + B10 + B11 + B13 + B16: pair plugin end-to-end
     },
   });
   assert.equal(openIntoPlan.isError, true);
+
+  // Proposal check-in nudge: all steps done while state is still "here" prompts agent
+  const allStepsDone = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "vr1-ses",
+        metadata: {
+          proposals: [
+            {
+              id: "checkin-item",
+              title: "Check-in work item",
+              delivers: "Verifies step completion check-in guidance.",
+              state: "here",
+              steps: [
+                { id: "s1", label: "First step", status: "done" },
+                { id: "s2", label: "Second step", status: "done" },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.match(
+    String(allStepsDone.guidance),
+    /Work item "checkin-item" has all 2 steps marked done while its state is still "here"/,
+  );
+
+  // Adding a new queued step or flipping state to "done" clears the nudge
+  const addedStep = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "vr1-ses",
+        metadata: {
+          proposals: [
+            {
+              id: "checkin-item",
+              title: "Check-in work item",
+              delivers: "Verifies step completion check-in guidance.",
+              state: "here",
+              steps: [
+                { id: "s1", label: "First step", status: "done" },
+                { id: "s2", label: "Second step", status: "done" },
+                { id: "s3", label: "Follow-up step", status: "queued" },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.doesNotMatch(
+    String(addedStep.guidance),
+    /has all .* steps marked done/,
+  );
+
+  const markedDone = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "vr1-ses",
+        metadata: {
+          proposals: [
+            {
+              id: "checkin-item",
+              title: "Check-in work item",
+              delivers: "Verifies step completion check-in guidance.",
+              state: "done",
+              steps: [
+                { id: "s1", label: "First step", status: "done" },
+                { id: "s2", label: "Second step", status: "done" },
+                { id: "s3", label: "Follow-up step", status: "done" },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.doesNotMatch(
+    String(markedDone.guidance),
+    /has all .* steps marked done/,
+  );
 });

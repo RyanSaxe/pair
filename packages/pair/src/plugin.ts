@@ -638,10 +638,12 @@ export function createPairPlugin(
       return handlePairUpsertCollectionPage(collectionDeps, input);
     },
     afterTool(event) {
+      const session = state.sessions.getSession(event.targetId);
       return buildPairAfterToolGuidance({
         event,
         configDir: state.configDir,
         env: state.env,
+        proposals: session?.proposals,
       });
     },
     registerRoutes,

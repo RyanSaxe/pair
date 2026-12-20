@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PluginAfterToolEvent } from "@ryansaxe/pair-protocol";
 import { resolveConfigDir } from "@ryansaxe/pair-server";
+import type { PairProposal } from "./session-types.ts";
 
 const SAFE_MOMENT_RE = /^[a-z0-9-]+$/;
 
@@ -189,10 +190,38 @@ function readCustomMomentFile(
   }
 }
 
+const PROPOSAL_CHECKIN_TOOLS = new Set([
+  "update_collection",
+  "create_artifact",
+  "update_artifact",
+  "reply_feedback",
+]);
+
+function buildCompletedStepsCheckIn(
+  event: PluginAfterToolEvent,
+  proposals?: readonly PairProposal[],
+): string | null {
+  if (!proposals || !PROPOSAL_CHECKIN_TOOLS.has(event.tool)) return null;
+  const ready = proposals.filter(
+    (p) =>
+      p.state === "here" &&
+      p.steps.length > 0 &&
+      p.steps.every((step) => step.status === "done"),
+  );
+  if (ready.length === 0) return null;
+  if (ready.length === 1 && ready[0]) {
+    const p = ready[0];
+    return `Work item "${p.id}" has all ${p.steps.length} steps marked done while its state is still "here". If it is finished, set state: "done" via update_collection, or add the remaining steps.`;
+  }
+  const ids = ready.map((p) => `"${p.id}"`).join(", ");
+  return `Work items ${ids} have all steps marked done while their state is still "here". Set state: "done" via update_collection for any finished items, or add the remaining steps.`;
+}
+
 export function buildPairAfterToolGuidance(options: {
   readonly event: PluginAfterToolEvent;
   readonly configDir?: string;
   readonly env?: NodeJS.ProcessEnv;
+  readonly proposals?: readonly PairProposal[];
 }): string | undefined {
   const momentsDir = path.join(
     options.configDir ?? resolveConfigDir(options.env),
@@ -205,5 +234,7 @@ export function buildPairAfterToolGuidance(options: {
     if (base) texts.push(base);
     if (custom) texts.push(custom);
   }
+  const checkIn = buildCompletedStepsCheckIn(options.event, options.proposals);
+  if (checkIn) texts.push(checkIn);
   return texts.length > 0 ? texts.join("\n\n") : undefined;
 }
