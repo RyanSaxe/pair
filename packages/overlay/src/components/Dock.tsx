@@ -18,6 +18,8 @@ import {
   computeDefaultFreeCoord,
   deriveDockPlace,
   useDockDrag,
+  useSidebarReappear,
+  useSyncDockTranslate,
   useViewportSize,
 } from "../hooks/useDockDrag.ts";
 import {
@@ -30,7 +32,6 @@ import {
   subscribeDockOrientation,
   toggleDockOrientation,
   useDockHostEffects,
-  useSyncDockTranslate,
   writeActiveDockLayout,
   type DockCoord,
   type DockOrientation,
@@ -646,34 +647,6 @@ function useOverflowMenuState(
   };
 }
 
-const SIDEBAR_REAPPEAR_MS = 320;
-let dockHiddenBySidebar = false;
-
-function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
-  const [reappearing, setReappearing] = useState<boolean>(() => {
-    const prev = dockHiddenBySidebar;
-    dockHiddenBySidebar = false;
-    return prev;
-  });
-  useEffect(() => {
-    if (!reappearing) return undefined;
-    const id = window.setTimeout(
-      () => setReappearing(false),
-      SIDEBAR_REAPPEAR_MS,
-    );
-    return (): void => window.clearTimeout(id);
-  }, [reappearing]);
-  useEffect(
-    () => (): void => {
-      if (document.documentElement.hasAttribute("data-pair-sidebar-open")) {
-        dockHiddenBySidebar = true;
-      }
-    },
-    [],
-  );
-  return reappearing ? { attr: "true", pillClass: "sidebar-reappear" } : {};
-}
-
 function resolveExpandedSizeForOrientation(
   orientation: DockOrientation,
   compact: boolean,
@@ -880,7 +853,15 @@ export function Dock(props: DockProps): ReactElement {
     captureMode: props.captureMode,
     dragging: drag.dragging,
   });
-  useSyncDockTranslate(dockRef, { coord, dragging: drag.dragging });
+  useSyncDockTranslate(dockRef, {
+    coord,
+    dragging: drag.dragging,
+    orientation: effectiveOrientation,
+    place: derivedPlace,
+    size,
+    safe,
+    viewport,
+  });
 
   const showOverflowMenu = isOverflowMenuVisible({
     open: overflow.open,

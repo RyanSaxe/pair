@@ -567,6 +567,32 @@ function deoverlapByContainer(
   return result;
 }
 
+function clampDocBoxToPageBounds(
+  raw: {
+    readonly left: number;
+    readonly top: number;
+    readonly width: number;
+    readonly height: number;
+  },
+  viewport: MarkViewport,
+): { left: number; top: number; width: number; height: number } {
+  const maxDocX = Math.max(viewport.viewWidth, document.body?.scrollWidth ?? 0);
+  const maxDocY = Math.max(
+    viewport.viewHeight,
+    document.body?.scrollHeight ?? 0,
+  );
+  const left = Math.max(0, Math.min(raw.left, maxDocX));
+  const top = Math.max(0, Math.min(raw.top, maxDocY));
+  const right = Math.max(left, Math.min(raw.left + raw.width, maxDocX));
+  const bottom = Math.max(top, Math.min(raw.top + raw.height, maxDocY));
+  return {
+    left,
+    top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
 function buildPositionedMark(
   item: MarkItem,
   geom: { readonly el: Element | null; readonly rect: DOMRect },
@@ -578,11 +604,18 @@ function buildPositionedMark(
 ): PositionedMark | null {
   if (item.anchor.kind === "text") return null;
   const rect = resolveMarkRect(item, geom, ctx.viewport.viewWidth);
-  const box: PositionedBox = {
+  const raw = {
     left: ctx.fixed ? rect.left : rect.left + ctx.viewport.scrollX,
     top: ctx.fixed ? rect.top : rect.top + ctx.viewport.scrollY,
     width: rect.width,
     height: rect.height,
+  };
+  const clamped =
+    ctx.fixed || ctx.scrollContainer !== null
+      ? raw
+      : clampDocBoxToPageBounds(raw, ctx.viewport);
+  const box: PositionedBox = {
+    ...clamped,
     fixed: ctx.fixed,
     scrollContainer: ctx.scrollContainer,
   };

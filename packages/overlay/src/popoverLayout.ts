@@ -364,7 +364,7 @@ export function shouldFlipDesktopSide(
 }
 
 export function initialMobilePlaceAtTop(_target: PopoverTarget): boolean {
-  return false;
+  return true;
 }
 
 function bottomDockClearance(
@@ -406,6 +406,30 @@ export function isOverlayTextInputFocused(): boolean {
   );
 }
 
+function mobileTopAnchoredStyle(
+  base: CSSProperties,
+  opts: {
+    readonly vp: ReturnType<typeof readVisualBox>;
+    readonly safeTop: number;
+    readonly topDockClear: number;
+    readonly typingActive: boolean;
+    readonly maxHeight: number;
+  },
+): CSSProperties {
+  const visualTop = Math.max(0, Math.round(opts.vp.top));
+  const topPx =
+    visualTop + 8 + opts.safeTop + (opts.typingActive ? 0 : opts.topDockClear);
+  const availH = opts.typingActive
+    ? Math.max(140, Math.round(opts.vp.height - 16 - opts.safeTop))
+    : opts.maxHeight;
+  return {
+    ...base,
+    top: `${topPx}px`,
+    bottom: "auto",
+    maxHeight: `${availH}px`,
+  };
+}
+
 function mobilePopoverStyle(
   placement: PopoverPlacement,
   anchorHidden: boolean,
@@ -431,22 +455,14 @@ function mobilePopoverStyle(
     width: `${width}px`,
     maxHeight: `${maxHeight}px`,
   };
-  if (typingActive) {
-    const visualTop = Math.max(0, Math.round(vp.top));
-    const availH = Math.max(140, Math.round(vp.height - 16 - safe.top));
-    return {
-      ...base,
-      top: `${visualTop + 8 + safe.top}px`,
-      bottom: "auto",
-      maxHeight: `${availH}px`,
-    };
-  }
-  if (placement.mobilePlaceAtTop) {
-    return {
-      ...base,
-      top: `${Math.round(vp.top + 12 + safe.top + topDockClear)}px`,
-      bottom: "auto",
-    };
+  if (typingActive || placement.mobilePlaceAtTop) {
+    return mobileTopAnchoredStyle(base, {
+      vp,
+      safeTop: safe.top,
+      topDockClear,
+      typingActive,
+      maxHeight,
+    });
   }
   const bottom = Math.max(
     12,

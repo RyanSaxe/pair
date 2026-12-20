@@ -7,13 +7,7 @@
  * Cmd/Ctrl+,, Cmd/Ctrl+K, Cmd/Ctrl+Enter, and host dockAction shortcuts).
  */
 import type { RefObject } from "react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { isShortLandscapeTouchViewport } from "../viewport.ts";
 
@@ -414,23 +408,6 @@ export function writeActiveDockLayout(next: {
     orientation: next.orientation,
     place: next.place,
   });
-}
-
-export function useSyncDockTranslate(
-  dockRef: RefObject<HTMLDivElement | null>,
-  opts: {
-    readonly coord: DockCoord;
-    readonly dragging: boolean;
-  },
-): void {
-  const { coord, dragging } = opts;
-  useLayoutEffect(() => {
-    const el = dockRef.current;
-    if (!el || dragging) return;
-    el.style.top = "0px";
-    el.style.bottom = "auto";
-    el.style.translate = `${coord.x}px ${coord.y}px`;
-  }, [coord.x, coord.y, dockRef, dragging]);
 }
 
 const NON_TEXT_INPUT_TYPES = new Set([

@@ -386,3 +386,85 @@ export function useDockDrag(options: {
     onClickCapture,
   };
 }
+
+function resolveBottomAnchorOffset(opts: {
+  readonly orientation?: DockOrientation;
+  readonly place?: DockPlace;
+  readonly coord: DockCoord;
+  readonly size?: { readonly w: number; readonly h: number };
+  readonly safe?: SafeInsets;
+  readonly viewport?: { readonly w: number; readonly h: number };
+}): number | undefined {
+  if (
+    opts.orientation !== "horizontal" ||
+    !opts.place?.startsWith("b") ||
+    !opts.size ||
+    !opts.viewport
+  ) {
+    return undefined;
+  }
+  const safe = opts.safe ?? ZERO_INSETS;
+  const floor =
+    dockEdgeMargin(opts.viewport.w) + (safe.domBottom ?? safe.bottom);
+  return Math.max(
+    floor,
+    Math.round(opts.viewport.h - (opts.coord.y + opts.size.h)),
+  );
+}
+
+const SIDEBAR_REAPPEAR_MS = 320;
+let dockHiddenBySidebar = false;
+
+export function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
+  const [reappearing, setReappearing] = useState<boolean>(() => {
+    const prev = dockHiddenBySidebar;
+    dockHiddenBySidebar = false;
+    return prev;
+  });
+  useEffect(() => {
+    if (!reappearing) return undefined;
+    const id = window.setTimeout(
+      () => setReappearing(false),
+      SIDEBAR_REAPPEAR_MS,
+    );
+    return (): void => window.clearTimeout(id);
+  }, [reappearing]);
+  useEffect(
+    () => (): void => {
+      if (document.documentElement.hasAttribute("data-pair-sidebar-open")) {
+        dockHiddenBySidebar = true;
+      }
+    },
+    [],
+  );
+  return reappearing ? { attr: "true", pillClass: "sidebar-reappear" } : {};
+}
+
+export function useSyncDockTranslate(
+  dockRef: RefObject<HTMLDivElement | null>,
+  opts: {
+    readonly coord: DockCoord;
+    readonly dragging: boolean;
+    readonly orientation?: DockOrientation;
+    readonly place?: DockPlace;
+    readonly size?: { readonly w: number; readonly h: number };
+    readonly safe?: SafeInsets;
+    readonly viewport?: { readonly w: number; readonly h: number };
+  },
+): void {
+  const { coord, dragging } = opts;
+  const bottomAnchorOffset = resolveBottomAnchorOffset(opts);
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!el || dragging) return;
+    if (bottomAnchorOffset === undefined) {
+      el.style.top = "0px";
+      el.style.bottom = "auto";
+      el.style.translate = `${coord.x}px ${coord.y}px`;
+      return;
+    }
+    el.style.top = "auto";
+    el.style.bottom = `${bottomAnchorOffset}px`;
+    el.style.translate = `${coord.x}px 0px`;
+  }, [bottomAnchorOffset, coord.x, coord.y, dockRef, dragging]);
+}
