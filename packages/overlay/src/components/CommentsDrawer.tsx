@@ -43,11 +43,7 @@ import {
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import {
-  collectPageComments,
-  type PageCommentEntry,
-  type PageCommentStatus,
-} from "./pageComments.ts";
+import { collectPageComments, type PageCommentEntry } from "./pageComments.ts";
 import { ResizeHandles } from "./ResizeHandles.tsx";
 import { SheetGrabber } from "./SheetGrabber.tsx";
 
@@ -59,24 +55,15 @@ export interface CommentsDrawerProps {
   readonly artifactId?: string;
   readonly activeId: string | null;
   readonly filterIds?: readonly string[];
-  readonly filterLabel?: string;
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
   readonly onHoverItem: (id: string | null) => void;
   readonly onJumpToItem: (kind: "note" | "thread", id: string) => void;
-  readonly onClearFilter?: () => void;
   readonly onClose: () => void;
 }
 
 const PHONE_BREAKPOINT_PX = 640;
 const DRAWER_DEFAULT_WIDTH = 348;
-
-const STATUS_LABEL: Readonly<Record<PageCommentStatus, string>> = {
-  unread: "Unread",
-  draft: "Note",
-  open: "Open",
-  sent: "Sent",
-};
 
 function AnchorKindIcon(props: {
   readonly kind: Anchor["kind"];
@@ -202,8 +189,10 @@ function CommentDrawerRow(props: {
   readonly onFocusRow: () => void;
 }): ReactElement {
   const { entry, selected, active } = props;
+  const isGeneral = entry.anchorKind === "page";
   const cls = [
     "cd-row",
+    isGeneral ? "is-general" : "",
     selected ? "is-sel" : "",
     active ? "is-cur" : "",
     entry.isUnread ? "is-unread" : "",
@@ -233,18 +222,24 @@ function CommentDrawerRow(props: {
         <span className="cd-glyph" data-variant={entry.variant}>
           <AnchorKindIcon kind={entry.anchorKind} />
         </span>
-        <span className="cd-body">
-          <span className="cd-top">
-            <span className="cd-label">{entry.label}</span>
-            <span className="cd-status" data-status={entry.status}>
-              {(entry.status === "unread" || entry.status === "draft") && (
-                <span className="cd-dot" aria-hidden="true" />
-              )}
-              {STATUS_LABEL[entry.status]}
-            </span>
+        {isGeneral ? (
+          <span className="cd-general-body">
+            <span className="cd-general-text">{entry.snippet}</span>
+            {entry.isUnread && (
+              <span className="cd-unread-dot" aria-label="Unread reply" />
+            )}
           </span>
-          <span className="cd-snippet">{entry.snippet}</span>
-        </span>
+        ) : (
+          <span className="cd-body">
+            <span className="cd-top">
+              <span className="cd-label">{entry.label}</span>
+              {entry.isUnread && (
+                <span className="cd-unread-dot" aria-label="Unread reply" />
+              )}
+            </span>
+            <span className="cd-snippet">{entry.snippet}</span>
+          </span>
+        )}
       </button>
     </li>
   );
@@ -287,12 +282,59 @@ function resolveFilteredComments(
   };
 }
 
-function resolveDrawerHeading(
-  isFiltered: boolean,
-  filterLabel?: string,
-): string {
-  if (!isFiltered) return "Comments on this page";
-  return filterLabel ? `Comments on ${filterLabel}` : "Comments on selection";
+function CommentsDrawerList(props: {
+  readonly entries: readonly PageCommentEntry[];
+  readonly isFiltered: boolean;
+  readonly clampedIndex: number;
+  readonly activeId: string | null;
+  readonly onHoverItem: (id: string | null) => void;
+  readonly onFocusRow: (index: number) => void;
+  readonly onJumpToItem: (kind: "note" | "thread", id: string) => void;
+}): ReactElement {
+  const { entries, isFiltered, clampedIndex, activeId } = props;
+  const firstInlineIdx = entries.findIndex((e) => e.anchorKind !== "page");
+  const splitSections = !isFiltered && firstInlineIdx > 0;
+
+  const renderRow = (entry: PageCommentEntry, idx: number): ReactElement => (
+    <CommentDrawerRow
+      key={entry.id}
+      entry={entry}
+      selected={idx === clampedIndex}
+      active={activeId === entry.id}
+      onHover={props.onHoverItem}
+      onFocusRow={() => props.onFocusRow(idx)}
+      onSelect={() => {
+        props.onHoverItem(null);
+        props.onJumpToItem(entry.itemType, entry.id);
+      }}
+    />
+  );
+
+  if (!splitSections) {
+    return (
+      <ul className="cd-list">
+        {entries.map((entry, idx) => renderRow(entry, idx))}
+      </ul>
+    );
+  }
+
+  return (
+    <ul className="cd-list">
+      <li className="cd-sec-label" aria-hidden="true">
+        General
+      </li>
+      {entries
+        .slice(0, firstInlineIdx)
+        .map((entry, idx) => renderRow(entry, idx))}
+      <li className="cd-sec-div" aria-hidden="true" />
+      <li className="cd-sec-label" aria-hidden="true">
+        Inline
+      </li>
+      {entries
+        .slice(firstInlineIdx)
+        .map((entry, idx) => renderRow(entry, firstInlineIdx + idx))}
+    </ul>
+  );
 }
 
 export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
@@ -304,12 +346,10 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     artifactId,
     activeId,
     filterIds,
-    filterLabel,
     dockPlace,
     dockFolded,
     onHoverItem,
     onJumpToItem,
-    onClearFilter,
     onClose,
   } = props;
   const viewportTick = useViewportTick(true, {
@@ -328,11 +368,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     allEntries,
     filterIds,
   );
-  const headingText = resolveDrawerHeading(isFiltered, filterLabel);
-  const showAllCount =
-    isFiltered && onClearFilter && allEntries.length > entries.length
-      ? allEntries.length
-      : null;
+  const headingText = isFiltered ? "Comments" : "Comments on this page";
   const [selectedIndex, setSelectedIndex] = useState<number>(() =>
     entries.length > 0 ? 0 : -1,
   );
@@ -440,25 +476,14 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
               <span className="cd-count">{entries.length}</span>
             )}
           </span>
-          <span className="cd-hd-actions">
-            {showAllCount !== null && (
-              <button
-                type="button"
-                className="cd-show-all"
-                onClick={onClearFilter}
-              >
-                All ({showAllCount})
-              </button>
-            )}
-            <button
-              type="button"
-              className="icon-btn cd-close"
-              aria-label="Close page comments"
-              onClick={onClose}
-            >
-              <X size={15} />
-            </button>
-          </span>
+          <button
+            type="button"
+            className="icon-btn cd-close"
+            aria-label="Close page comments"
+            onClick={onClose}
+          >
+            <X size={15} />
+          </button>
         </div>
         {entries.length === 0 ? (
           <div className="cd-empty">
@@ -466,22 +491,15 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
             start one.
           </div>
         ) : (
-          <ul className="cd-list">
-            {entries.map((entry, idx) => (
-              <CommentDrawerRow
-                key={entry.id}
-                entry={entry}
-                selected={idx === clampedIndex}
-                active={activeId === entry.id}
-                onHover={onHoverItem}
-                onFocusRow={() => setSelectedIndex(idx)}
-                onSelect={() => {
-                  onHoverItem(null);
-                  onJumpToItem(entry.itemType, entry.id);
-                }}
-              />
-            ))}
-          </ul>
+          <CommentsDrawerList
+            entries={entries}
+            isFiltered={isFiltered}
+            clampedIndex={clampedIndex}
+            activeId={activeId}
+            onHoverItem={onHoverItem}
+            onFocusRow={setSelectedIndex}
+            onJumpToItem={onJumpToItem}
+          />
         )}
         <ResizeHandles control={resize.handles} />
       </dialog>

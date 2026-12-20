@@ -88,30 +88,6 @@
   white-space: nowrap;
 }
 
-.cd-hd-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-}
-
-.cd-show-all {
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 0;
-  background: var(--wash);
-  color: var(--fg-2);
-  font: 550 11.5px/1 var(--sans);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.cd-show-all:hover {
-  background: var(--wash-2);
-  color: var(--fg);
-}
-
 .cd-count {
   display: inline-grid;
   place-items: center;
@@ -157,6 +133,21 @@
 .cd-item {
   margin: 0;
   padding: 0;
+}
+
+.cd-sec-label {
+  padding: 6px 10px 3px;
+  font: 600 10.5px/1.2 var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+  user-select: none;
+}
+
+.cd-sec-div {
+  height: 1px;
+  margin: 5px 8px 2px;
+  background: var(--line);
 }
 
 .cd-row {
@@ -255,39 +246,44 @@
   text-overflow: ellipsis;
 }
 
-.cd-status {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: 999px;
-  font: 600 10.5px/1 var(--sans);
-  background: var(--wash-2);
-  color: var(--fg-2);
-}
-
-.cd-status[data-status="unread"] {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  color: var(--accent);
-}
-
-.cd-status[data-status="draft"] {
-  background: color-mix(in srgb, var(--note) 16%, transparent);
-  color: var(--note);
-}
-
-.ov-root[data-theme="light"] .cd-status[data-status="draft"] {
-  color: color-mix(in srgb, var(--note) 74%, #1c1917);
-}
-
-.cd-dot {
-  width: 5px;
-  height: 5px;
+.cd-unread-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--accent);
   flex: none;
+  margin-left: auto;
+}
+
+.cd-general-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.cd-general-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.38;
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cd-row.is-unread .cd-label {
+  font-weight: 650;
+}
+
+.cd-row.is-unread .cd-general-text {
+  font-weight: 550;
+  color: var(--fg);
 }
 
 .cd-snippet {

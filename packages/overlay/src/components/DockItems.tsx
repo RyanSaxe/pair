@@ -187,7 +187,9 @@ export function buildDockIconItems(
     props.bellUnreadCount > 0
       ? `Inbox & search (${props.bellUnreadCount} unread)`
       : "Inbox & search";
-  const generalLabel = props.readOnlyNotes ? "Ask about page" : "Page note";
+  const generalLabel = props.readOnlyNotes
+    ? "General question"
+    : "General comment";
   const coreItems: DockOverflowItem[] = [
     {
       id: "switcher",

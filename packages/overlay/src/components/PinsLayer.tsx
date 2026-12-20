@@ -43,7 +43,7 @@ export interface PinsLayerProps {
   keyForId?: (id: string) => string;
   hidden: boolean;
   onSelect: (itemType: "note" | "thread", id: string) => void;
-  onOpenGroup?: (filterIds: readonly string[], filterLabel: string) => void;
+  onOpenGroup?: (filterIds: readonly string[]) => void;
   onHoverItem?: (id: string | null) => void;
 }
 
@@ -561,8 +561,7 @@ function ActivePinsLayer(props: {
       return;
     }
     const ids = cluster.items.map((item) => item.id);
-    const label = cluster.primary.item.label.replace(/^Comment on /, "");
-    layerProps.onOpenGroup(ids, label);
+    layerProps.onOpenGroup(ids);
   };
 
   const shared = {

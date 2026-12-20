@@ -830,11 +830,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           setPopoverError(null);
           openFeedbackItem(kind, id, { env, sync, openSeqRef });
         }}
-        onOpenGroup={(filterIds, filterLabel) => {
+        onOpenGroup={(filterIds) => {
           setPopoverError(null);
           dispatch({
             type: "set_surface",
-            next: { kind: "comments", filterIds, filterLabel },
+            next: { kind: "comments", filterIds },
           });
         }}
       />

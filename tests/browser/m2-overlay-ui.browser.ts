@@ -578,12 +578,15 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
     const rows = Array.from(drawer?.querySelectorAll(".cd-row") ?? []).map(
       (el) => el.textContent ?? "",
     );
-    const showAll = drawer?.querySelector(".cd-show-all")?.textContent ?? "";
-    return { open: Boolean(drawer), rows, showAll };
+    const title = drawer?.querySelector(".cd-hd-label")?.textContent ?? "";
+    const pills =
+      drawer?.querySelectorAll(".cd-status, .cd-show-all").length ?? 0;
+    return { open: Boolean(drawer), rows, title, pills };
   });
   assert.equal(drawerInfo.open, true);
+  assert.equal(drawerInfo.title, "Comments");
   assert.equal(drawerInfo.rows.length, 3);
-  assert.equal(drawerInfo.showAll, "All (4)");
+  assert.equal(drawerInfo.pills, 0);
   const secondIdx = drawerInfo.rows.findIndex((text) =>
     text.includes("Second thread on Card 2"),
   );

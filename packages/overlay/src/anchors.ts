@@ -79,7 +79,7 @@ export function formatAnchorLabel(anchor: Anchor, includeLine = false): string {
     const quoted = `“${anchor.quote.trim()}”`;
     return includeLine && anchor.line ? `L${anchor.line} · ${quoted}` : quoted;
   }
-  if (anchor.kind === "page") return "Whole page";
+  if (anchor.kind === "page") return "General";
   if (anchor.kind === "element") return anchor.label || "Block";
   return anchor.label || "Region";
 }

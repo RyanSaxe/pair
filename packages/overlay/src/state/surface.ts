@@ -91,7 +91,6 @@ export type OverlaySurface =
   | {
       kind: "comments";
       filterIds?: readonly string[];
-      filterLabel?: string;
       returnToMinimized?: PopoverSurface;
     }
   | { kind: "switcher"; returnToMinimized?: PopoverSurface }

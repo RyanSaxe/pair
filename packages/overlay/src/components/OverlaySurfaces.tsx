@@ -627,14 +627,10 @@ function renderCommentsDrawer(
       artifactId={ctx.env.artifactId}
       activeId={ctx.activeMarkId}
       filterIds={surface.filterIds}
-      filterLabel={surface.filterLabel}
       dockPlace={ctx.dockLayout.place}
       dockFolded={ctx.dockLayout.folded}
       onHoverItem={ctx.onHoverMark}
       onJumpToItem={ctx.onJumpPageComment}
-      onClearFilter={() =>
-        ctx.env.dispatch({ type: "set_surface", next: { kind: "comments" } })
-      }
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
