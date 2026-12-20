@@ -4,23 +4,28 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   computeDiskBuildHash,
   computeHubFingerprint,
   computeRuntimeBuildHash,
+  createPairServer,
   getHubPackageVersion,
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { runPairMcpCli, startPairMcpCli } from "../src/cli.ts";
+import { COMPONENTS_RESOURCE_URI } from "../src/index.ts";
 import {
   ensureDaemonHub,
   getDaemonStatus,
@@ -348,4 +353,319 @@ void test("computeDiskBuildHash and computeRuntimeBuildHash detect dist/ asset c
   const hash3 = computeDiskBuildHash(entryJs);
   assert.match(hash3, /^[a-f0-9]{12}$/);
   assert.notEqual(hash3, hash2);
+});
+
+interface SseProbe {
+  readonly events: string[];
+  readonly waitForEvent: (name: string, timeoutMs?: number) => Promise<void>;
+  readonly close: () => void;
+}
+
+function connectSseProbe(baseUrl: string): Promise<SseProbe> {
+  return new Promise((resolve, reject) => {
+    const events: string[] = [];
+    const waiters: Array<{ name: string; done: () => void }> = [];
+    let buffer = "";
+    const req = http.get(`${baseUrl}/api/events`, (res) => {
+      if (res.statusCode !== 200) {
+        reject(
+          new Error(`Expected 200 from /api/events, got ${res.statusCode}`),
+        );
+        req.destroy();
+        return;
+      }
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => {
+        buffer += chunk;
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const match = /^event:\s*(\S+)/m.exec(frame);
+          if (!match?.[1]) continue;
+          const ev = match[1];
+          events.push(ev);
+          for (let i = waiters.length - 1; i >= 0; i -= 1) {
+            if (waiters[i]?.name === ev) {
+              waiters.splice(i, 1)[0]?.done();
+            }
+          }
+        }
+      });
+      resolve({
+        events,
+        waitForEvent: (name, timeoutMs = 4000) => {
+          if (events.includes(name)) return Promise.resolve();
+          return new Promise((done, fail) => {
+            const timer = setTimeout(() => {
+              fail(
+                new Error(
+                  `Timed out waiting for SSE "${name}" (seen: ${events.join(", ")})`,
+                ),
+              );
+            }, timeoutMs);
+            waiters.push({
+              name,
+              done: () => {
+                clearTimeout(timer);
+                done();
+              },
+            });
+          });
+        },
+        close: () => {
+          req.destroy();
+        },
+      });
+    });
+    req.on("error", reject);
+  });
+}
+
+const ToolTextContentSchema = z.object({
+  content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+});
+
+function readFirstTextBlock(result: unknown): string {
+  const parsed = ToolTextContentSchema.parse(result);
+  const first = parsed.content[0];
+  assert.equal(first?.type, "text");
+  assert.equal(typeof first.text, "string");
+  return first.text ?? "";
+}
+
+function parseFirstJsonBlock(result: unknown): unknown {
+  return JSON.parse(readFirstTextBlock(result));
+}
+
+const ArtifactLeaseResponseSchema = z.object({
+  artifact: z.object({
+    lease: z.object({ pid: z.number() }).nullish(),
+  }),
+});
+
+async function fetchArtifactLeasePid(
+  baseUrl: string,
+  artifactId: string,
+): Promise<number | undefined> {
+  const res = await fetch(`${baseUrl}/api/artifacts/${artifactId}`);
+  const parsed = ArtifactLeaseResponseSchema.parse(await res.json());
+  return parsed.artifact.lease?.pid;
+}
+
+void test("thin MCP proxy routes tools and resources through the daemon, preserves caller PID on leases, survives daemon restart with rotated rpcToken, and releases leases on close", async (t) => {
+  const ctx = await setupIsolatedDaemonEnv(t, "pair-daemon-rpc-");
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+
+  const mcpCli = await startPairMcpCli({
+    port: ctx.port,
+    host: "127.0.0.1",
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    env: ctx.env,
+    transport: serverTransport,
+    daemon: true,
+    daemonEntrypoint: CLI_ENTRYPOINT,
+    loadSettingsPlugins: false,
+  });
+  ctx.trackPid(mcpCli.pid);
+
+  const client = new Client({ name: "rpc-proxy-test", version: "1.0.0" });
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close().catch(() => undefined);
+    await mcpCli.close().catch(() => undefined);
+  });
+
+  const stateBefore = readHubStateFile(ctx.stateDir);
+  assert.ok(stateBefore?.rpcToken);
+  assert.ok(stateBefore.rpcToken.length >= 32);
+  if (process.platform !== "win32") {
+    const mode = statSync(path.join(ctx.stateDir, "hub.json")).mode & 0o777;
+    assert.equal(mode, 0o600);
+  }
+  const daemonPidBefore = stateBefore.pid;
+  const tokenBefore = stateBefore.rpcToken;
+  assert.notEqual(daemonPidBefore, process.pid);
+
+  const sse = await connectSseProbe(ctx.baseUrl);
+  t.after(() => sse.close());
+
+  const createRes = await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      id: "rpc-doc",
+      title: "RPC Doc",
+      kind: "html",
+      content: "<p>Rev 1 via daemon RPC</p>",
+    },
+  });
+  const created = z
+    .object({ id: z.string(), revision: z.number() })
+    .parse(parseFirstJsonBlock(createRes));
+  assert.equal(created.id, "rpc-doc");
+  assert.equal(created.revision, 1);
+
+  await sse.waitForEvent("artifact:updated");
+
+  const statusRes = await client.callTool({
+    name: "set_status",
+    arguments: {
+      targetId: "rpc-doc",
+      state: "running",
+      text: "Running through daemon",
+    },
+  });
+  assert.equal(statusRes.isError, undefined);
+  await sse.waitForEvent("progress:updated");
+
+  assert.equal(
+    await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"),
+    process.pid,
+  );
+
+  const refRes = await client.callTool({
+    name: "get_component_reference",
+    arguments: { component: "Card" },
+  });
+  assert.match(readFirstTextBlock(refRes), /Card/);
+
+  const resourceRes = await client.readResource({
+    uri: COMPONENTS_RESOURCE_URI,
+  });
+  const resourceText = resourceRes.contents[0];
+  assert.ok(resourceText && "text" in resourceText);
+  assert.match(resourceText.text, /@\/ui/);
+
+  // Restart daemon onto a new PID + rotated rpcToken while the SAME MCP client stays open
+  sse.close();
+  const restartCode = await runPairMcpCli(["restart"], {
+    env: ctx.env,
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    daemonEntrypoint: CLI_ENTRYPOINT,
+    stdout: () => undefined,
+    stderr: () => undefined,
+  });
+  assert.equal(restartCode, 0);
+
+  const stateAfter = readHubStateFile(ctx.stateDir);
+  assert.ok(stateAfter?.rpcToken);
+  ctx.trackPid(stateAfter.pid);
+  assert.notEqual(stateAfter.pid, daemonPidBefore);
+  assert.notEqual(stateAfter.rpcToken, tokenBefore);
+
+  // Existing lease survives daemon restart
+  assert.equal(
+    await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"),
+    process.pid,
+  );
+
+  // Already-connected MCP client transparently recovers on the rotated rpcToken + new daemon PID
+  const updateRes = await client.callTool({
+    name: "update_artifact",
+    arguments: {
+      id: "rpc-doc",
+      content: "<p>Rev 2 after daemon reload</p>",
+      summary: "Updated after daemon restart",
+    },
+  });
+  const updated = z
+    .object({ revision: z.number() })
+    .parse(parseFirstJsonBlock(updateRes));
+  assert.equal(updated.revision, 2);
+
+  // Closing the MCP client releases its lease on the daemon while keeping the daemon alive
+  await client.close();
+  await mcpCli.close();
+
+  const healthAfterClose = await probePairHealth(ctx.baseUrl);
+  assert.ok(healthAfterClose);
+  assert.equal(healthAfterClose.pid, stateAfter.pid);
+  assert.equal(await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"), undefined);
+});
+
+void test("POST /api/system/rpc rejects missing or invalid token, browser Origin headers, and hubs without RPC enabled", async (t) => {
+  const ctx = await setupIsolatedDaemonEnv(t, "pair-daemon-rpc-sec-");
+  const expectedFingerprint = computeHubFingerprint(
+    getHubPackageVersion(),
+    [],
+    computeRuntimeBuildHash(),
+  );
+  const started = await ensureDaemonHub({
+    baseUrl: ctx.baseUrl,
+    expectedFingerprint,
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    env: ctx.env,
+    entrypoint: CLI_ENTRYPOINT,
+  });
+  ctx.trackPid(started.pid);
+
+  const token = readHubStateFile(ctx.stateDir)?.rpcToken;
+  assert.ok(token);
+
+  const payload = JSON.stringify({ method: "mcp/unknown", params: {} });
+
+  const missingToken = await fetch(`${ctx.baseUrl}/api/system/rpc`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: payload,
+  });
+  assert.equal(missingToken.status, 401);
+
+  const wrongToken = await fetch(`${ctx.baseUrl}/api/system/rpc`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-pair-rpc-token": "wrong-token",
+    },
+    body: payload,
+  });
+  assert.equal(wrongToken.status, 401);
+
+  const browserOrigin = await fetch(`${ctx.baseUrl}/api/system/rpc`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-pair-rpc-token": token,
+      origin: "http://evil.example",
+    },
+    body: payload,
+  });
+  assert.equal(browserOrigin.status, 403);
+
+  const validTokenUnknownMethod = await fetch(`${ctx.baseUrl}/api/system/rpc`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-pair-rpc-token": token,
+    },
+    body: payload,
+  });
+  assert.equal(validTokenUnknownMethod.status, 400);
+
+  // Plain server without RPC handler returns 404
+  const plainHub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(ctx.rootDir, "plain-state"),
+    configDir: path.join(ctx.rootDir, "plain-config"),
+    heartbeatMs: 0,
+    env: ctx.env,
+  });
+  const bound = await plainHub.listen();
+  t.after(async () => {
+    await plainHub.close();
+  });
+
+  const disabledRes = await fetch(`${bound.url}/api/system/rpc`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-pair-rpc-token": token,
+    },
+    body: payload,
+  });
+  assert.equal(disabledRes.status, 404);
 });

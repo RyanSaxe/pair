@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -14,8 +13,6 @@ import type {
   Collection,
   FeedbackBatch,
   LivenessState,
-  PluginAfterToolEvent,
-  PluginAfterToolName,
   Thread,
 } from "@ryansaxe/pair-protocol";
 import {
@@ -31,6 +28,7 @@ import {
   registerAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
+import { isTestProcess } from "./tool-runtime.ts";
 import type {
   CreateToolHandlersOptions,
   McpImageContent,
@@ -178,30 +176,32 @@ function isPidAlive(pid: number): boolean {
 
 function isLeaseOwnedByLiveOtherProcess(
   lease: AgentLease | null | undefined,
+  selfPid: number,
 ): boolean {
-  if (!lease || lease.pid === undefined || lease.pid === process.pid) {
-    return false;
-  }
+  if (!lease || lease.pid === undefined || lease.pid === selfPid) return false;
   const expiresAtMs = Date.parse(lease.expiresAt);
-  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
-    return false;
-  }
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return false;
   return isPidAlive(lease.pid);
 }
 
 function canRefreshTargetLease(
   lease: AgentLease | null | undefined,
   holderId: string,
+  selfPid: number,
 ): boolean {
-  return lease?.holderId === holderId && !isLeaseOwnedByLiveOtherProcess(lease);
+  return (
+    lease?.holderId === holderId &&
+    !isLeaseOwnedByLiveOtherProcess(lease, selfPid)
+  );
 }
 
 function canReleaseTargetLease(
   lease: AgentLease | null | undefined,
   holderId: string,
+  selfPid: number,
 ): boolean {
   if (!lease || lease.holderId !== holderId) return false;
-  if (lease.pid === undefined || lease.pid === process.pid) return true;
+  if (lease.pid === undefined || lease.pid === selfPid) return true;
   return !isPidAlive(lease.pid);
 }
 
@@ -241,18 +241,20 @@ function applyCollectionLeaseBroadcast(
   });
 }
 
-function releaseSingleTargetLease(
-  hub: PairServerHandle,
-  targetId: string,
-  holderId: string,
-): void {
+function releaseSingleTargetLease(options: {
+  readonly hub: PairServerHandle;
+  readonly targetId: string;
+  readonly holderId: string;
+  readonly selfPid: number;
+}): void {
+  const { hub, targetId, holderId, selfPid } = options;
   const artifact = hub.store.getArtifact(targetId);
-  if (canReleaseTargetLease(artifact?.lease, holderId)) {
+  if (canReleaseTargetLease(artifact?.lease, holderId, selfPid)) {
     applyArtifactLeaseBroadcast(hub, targetId, null);
     return;
   }
   const collection = hub.store.getCollection(targetId);
-  if (canReleaseTargetLease(collection?.lease, holderId)) {
+  if (canReleaseTargetLease(collection?.lease, holderId, selfPid)) {
     applyCollectionLeaseBroadcast(hub, targetId, null);
   }
 }
@@ -269,6 +271,7 @@ function isLeaseLive(lease: AgentLease | null | undefined): boolean {
 interface ClaimSingleContext {
   readonly hub: PairServerHandle;
   readonly holderId: string;
+  readonly selfPid: number;
   readonly nextLease: AgentLease;
   readonly onlyIfDeadOrUnowned: boolean;
   readonly ownedTargetIds: Set<string>;
@@ -280,7 +283,7 @@ function shouldTransferLease(
 ): boolean {
   if (!existing || !isLeaseLive(existing)) return true;
   if (ctx.onlyIfDeadOrUnowned) return false;
-  return existing.holderId !== ctx.holderId || existing.pid !== process.pid;
+  return existing.holderId !== ctx.holderId || existing.pid !== ctx.selfPid;
 }
 
 function claimRecordLease(
@@ -290,7 +293,7 @@ function claimRecordLease(
 ): ClaimTargetResult {
   const existing = record.lease;
   if (!shouldTransferLease(ctx, existing)) {
-    if (canRefreshTargetLease(existing, ctx.holderId)) {
+    if (canRefreshTargetLease(existing, ctx.holderId, ctx.selfPid)) {
       ctx.ownedTargetIds.add(record.id);
     }
     return { lease: existing };
@@ -343,16 +346,17 @@ function upgradeSingleTargetLease(options: {
   readonly hub: PairServerHandle;
   readonly targetId: string;
   readonly previousHolderId: string;
+  readonly selfPid: number;
   readonly nextLease: AgentLease;
 }): void {
-  const { hub, targetId, previousHolderId, nextLease } = options;
+  const { hub, targetId, previousHolderId, selfPid, nextLease } = options;
   const artifact = hub.store.getArtifact(targetId);
-  if (canRefreshTargetLease(artifact?.lease, previousHolderId)) {
+  if (canRefreshTargetLease(artifact?.lease, previousHolderId, selfPid)) {
     applyArtifactLeaseBroadcast(hub, targetId, nextLease);
     return;
   }
   const collection = hub.store.getCollection(targetId);
-  if (canRefreshTargetLease(collection?.lease, previousHolderId)) {
+  if (canRefreshTargetLease(collection?.lease, previousHolderId, selfPid)) {
     applyCollectionLeaseBroadcast(hub, targetId, nextLease);
   }
 }
@@ -411,6 +415,8 @@ export function createLeaseSessionManager(
 ): LeaseSessionManager {
   const { hub } = options;
   const env = options.env ?? process.env;
+  const selfPid = options.callerPid ?? process.pid;
+  const callerCwd = options.callerCwd ?? process.cwd();
   const envDetected = detectCurrentAgent(env);
   const hasCompleteEnvIdentity = hasWakeableTransport(envDetected);
   let detected: AgentIdentity | null = envDetected;
@@ -429,7 +435,7 @@ export function createLeaseSessionManager(
   const buildLease = (): AgentLease => ({
     holderId,
     cli,
-    pid: process.pid,
+    pid: selfPid,
     startedAt,
     expiresAt: new Date(Date.now() + DEFAULT_LEASE_TTL_MS).toISOString(),
   });
@@ -439,12 +445,12 @@ export function createLeaseSessionManager(
     const nextLease = buildLease();
     for (const targetId of ownedTargetIds) {
       const artifact = hub.store.getArtifact(targetId);
-      if (canRefreshTargetLease(artifact?.lease, holderId)) {
+      if (canRefreshTargetLease(artifact?.lease, holderId, selfPid)) {
         hub.store.updateArtifact(targetId, { lease: nextLease });
         continue;
       }
       const collection = hub.store.getCollection(targetId);
-      if (canRefreshTargetLease(collection?.lease, holderId)) {
+      if (canRefreshTargetLease(collection?.lease, holderId, selfPid)) {
         hub.store.updateCollection(targetId, { lease: nextLease });
       }
     }
@@ -464,6 +470,7 @@ export function createLeaseSessionManager(
         hub,
         targetId,
         previousHolderId,
+        selfPid,
         nextLease,
       });
     }
@@ -480,7 +487,7 @@ export function createLeaseSessionManager(
       if (
         !target.archived &&
         target.lease?.holderId === holderId &&
-        !isLeaseOwnedByLiveOtherProcess(target.lease)
+        !isLeaseOwnedByLiveOtherProcess(target.lease, selfPid)
       ) {
         ownedTargetIds.add(target.id);
       }
@@ -517,7 +524,7 @@ export function createLeaseSessionManager(
     findAgentByAncestorPids(pids, {
       stateDir: hub.store.stateDir,
       env,
-      cwd: process.cwd(),
+      cwd: callerCwd,
       fallbackDefaultDir,
     }).catch(() => null);
 
@@ -620,6 +627,7 @@ export function createLeaseSessionManager(
       {
         hub,
         holderId,
+        selfPid,
         nextLease: buildLease(),
         onlyIfDeadOrUnowned: opts?.onlyIfDeadOrUnowned ?? false,
         ownedTargetIds,
@@ -667,7 +675,7 @@ export function createLeaseSessionManager(
         heartbeatTimer = null;
       }
       for (const targetId of ownedTargetIds) {
-        releaseSingleTargetLease(hub, targetId, holderId);
+        releaseSingleTargetLease({ hub, targetId, holderId, selfPid });
       }
       ownedTargetIds.clear();
     },
@@ -899,99 +907,8 @@ export async function computeArtifactLiveness(
   });
 }
 
-function isTestProcess(env: NodeJS.ProcessEnv): boolean {
-  return (
-    env.NODE_ENV === "test" ||
-    process.env.NODE_ENV === "test" ||
-    process.env.NODE_TEST_CONTEXT !== undefined
-  );
-}
-
-function resolveBrowserCommand(url: string): [string, readonly string[]] {
-  if (process.platform === "darwin") return ["open", [url]];
-  if (process.platform === "win32") return ["cmd", ["/c", "start", "", url]];
-  return ["xdg-open", [url]];
-}
-
-function defaultOpenBrowserUrl(url: string): void {
-  if (isTestProcess(process.env)) return;
-  const [command, args] = resolveBrowserCommand(url);
-  try {
-    const child = spawn(command, [...args], {
-      detached: true,
-      stdio: "ignore",
-    });
-    child.on("error", () => undefined);
-    child.unref();
-  } catch {
-    // Best-effort browser open; never fail if launcher is unavailable.
-  }
-}
-
-export function maybeOpenBrowser(options: {
-  readonly handlerOptions: CreateToolHandlersOptions;
-  readonly env: NodeJS.ProcessEnv;
-  readonly openBrowser: boolean;
-  readonly url: string;
-}): boolean {
-  const { handlerOptions, env, openBrowser, url } = options;
-  const wakeOff = (env.PAIR_WAKE ?? "").trim().toLowerCase() === "off";
-  if (!openBrowser || wakeOff || handlerOptions.hub.sse.clientCount() !== 0) {
-    return false;
-  }
-  const injected = handlerOptions.openBrowserUrl;
-  if (!injected && isTestProcess(env)) {
-    return false;
-  }
-  const opener = injected ?? defaultOpenBrowserUrl;
-  try {
-    opener(url);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const GENERIC_PROVIDERS = new Set(["artifact", "collection", "ask"]);
-
-export function resolveTargetProviderId(
-  hub: PairServerHandle,
-  targetId: string,
-): string | undefined {
-  const collection = hub.store.getCollection(targetId);
-  if (collection) return collection.providerId;
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) return artifact.providerId;
-  return undefined;
-}
-
-export async function runPluginAfterTool(options: {
-  readonly hub: PairServerHandle;
-  readonly tool: PluginAfterToolName;
-  readonly targetId: string;
-  readonly providerId?: string;
-  readonly input: Record<string, unknown>;
-  readonly result: Record<string, unknown>;
-}): Promise<string | undefined> {
-  const providerId =
-    options.providerId ??
-    resolveTargetProviderId(options.hub, options.targetId);
-  if (!providerId || GENERIC_PROVIDERS.has(providerId)) {
-    return undefined;
-  }
-  const plugin = options.hub.plugins.getPlugin(providerId);
-  if (!plugin?.afterTool) {
-    return undefined;
-  }
-  const event: PluginAfterToolEvent = {
-    tool: options.tool,
-    targetId: options.targetId,
-    providerId,
-    input: options.input,
-    result: options.result,
-  };
-  const raw = await plugin.afterTool(event);
-  if (typeof raw !== "string") return undefined;
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
+export {
+  maybeOpenBrowser,
+  resolveTargetProviderId,
+  runPluginAfterTool,
+} from "./tool-runtime.ts";

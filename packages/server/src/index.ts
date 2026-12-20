@@ -117,6 +117,7 @@ export { getHubPackageVersion } from "./routes-lifecycle.ts";
 
 export {
   DEFAULT_OVERLAY_SCRIPT_URL,
+  HttpError,
   buildOverlayInjectionHtml,
   formatOverlayScriptTag,
 } from "./http-utils.ts";
@@ -178,8 +179,14 @@ export {
   buildArtifactSnapshot,
   buildFeedbackState,
   buildSnapshotSummaries,
-  updateTargetStatus,
 } from "./overlay-store.ts";
+export {
+  formatThreadRunId,
+  pruneCompletedRuns,
+  readTargetLiveStatus,
+  resolveThreadRunLabel,
+  updateTargetStatus,
+} from "./live-status.ts";
 export type {
   LiveRunState,
   TargetStatusUpdateInput,
@@ -220,5 +227,10 @@ export type {
   PairServerHandle,
   PairServerOptions,
 } from "./server.ts";
+export type {
+  HubRpcHandler,
+  HubRpcRequest,
+  HubRpcResponse,
+} from "./routes-system.ts";
 
 export const PACKAGE_NAME = "@ryansaxe/pair-server";

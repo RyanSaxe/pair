@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,9 +67,86 @@ export function getHubPackageVersion(): string {
   return cachedHubVersion;
 }
 
+const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
+
 function isLoopbackRemoteAddress(addr: string | undefined): boolean {
   if (!addr) return false;
   return LOOPBACK_ADDRS.has(addr.trim());
+}
+
+function tokensEqual(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function authorizeSystemRpc(ctx: ServerRouteContext): boolean {
+  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
+    sendError(ctx.res, 403, "System RPC is only permitted from loopback.");
+    return false;
+  }
+  if (ctx.req.headers.origin !== undefined) {
+    sendError(ctx.res, 403, "Browser origins are not permitted for RPC.");
+    return false;
+  }
+  if (!ctx.rpcHandler) {
+    sendError(ctx.res, 404, "System RPC is not enabled on this hub.");
+    return false;
+  }
+  if (ctx.rpcToken) {
+    const rawHeader = ctx.req.headers["x-pair-rpc-token"];
+    const provided = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
+    if (!provided || !tokensEqual(provided, ctx.rpcToken)) {
+      sendError(ctx.res, 401, "Missing or invalid RPC token.");
+      return false;
+    }
+  }
+  return true;
+}
+
+async function handleSystemRpc(ctx: ServerRouteContext): Promise<boolean> {
+  if (!authorizeSystemRpc(ctx) || !ctx.rpcHandler) return true;
+  const body = await readJsonBody(ctx.req, MAX_RPC_BODY_BYTES);
+  const record = body && typeof body === "object" ? body : null;
+  const method = record ? Reflect.get(record, "method") : undefined;
+  if (typeof method !== "string" || method.trim().length === 0) {
+    sendError(ctx.res, 400, "RPC request requires a non-empty method string.");
+    return true;
+  }
+  const params = record ? Reflect.get(record, "params") : undefined;
+  const response = await ctx.rpcHandler({ method, params });
+  sendJson(ctx.res, response.statusCode ?? 200, response);
+  return true;
+}
+
+function handleHealthRoute(ctx: ServerRouteContext): boolean {
+  const version = getHubPackageVersion();
+  const buildHash = ctx.plugins.getBuildHash();
+  sendJson(ctx.res, 200, {
+    ok: true,
+    status: "ok",
+    pid: process.pid,
+    port: ctx.getPort(),
+    uptimeMs: Date.now() - ctx.startedAtMs,
+    version,
+    ...(buildHash ? { buildHash } : {}),
+    plugins: ctx.plugins.listPluginIds(),
+    fingerprint: ctx.plugins.computeFingerprint(version, buildHash),
+  });
+  return true;
+}
+
+function handleShutdownRoute(ctx: ServerRouteContext): boolean {
+  if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
+    sendError(ctx.res, 403, "Shutdown is only permitted from loopback.");
+    return true;
+  }
+  sendJson(ctx.res, 200, { ok: true, shuttingDown: true });
+  setImmediate(() => {
+    void ctx.requestShutdown();
+  });
+  return true;
 }
 
 async function handleBroadcastRelay(ctx: ServerRouteContext): Promise<boolean> {
@@ -94,44 +172,19 @@ async function handleBroadcastRelay(ctx: ServerRouteContext): Promise<boolean> {
 export function handleLifecycleRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> | boolean {
-  const { method, pathname, res } = ctx;
-
+  const { method, pathname } = ctx;
   if (method === "GET" && pathname === "/health") {
-    const version = getHubPackageVersion();
-    const buildHash = ctx.plugins.getBuildHash();
-    sendJson(res, 200, {
-      ok: true,
-      status: "ok",
-      pid: process.pid,
-      port: ctx.getPort(),
-      uptimeMs: Date.now() - ctx.startedAtMs,
-      version,
-      ...(buildHash ? { buildHash } : {}),
-      plugins: ctx.plugins.listPluginIds(),
-      fingerprint: ctx.plugins.computeFingerprint(version, buildHash),
-    });
-    return true;
+    return handleHealthRoute(ctx);
   }
-
-  if (method === "POST" && pathname === "/api/system/broadcast") {
-    return handleBroadcastRelay(ctx);
-  }
-
+  if (method !== "POST") return false;
+  if (pathname === "/api/system/broadcast") return handleBroadcastRelay(ctx);
+  if (pathname === "/api/system/rpc") return handleSystemRpc(ctx);
   if (
-    method === "POST" &&
-    (pathname === "/api/system/shutdown" || pathname === "/api/system/restart")
+    pathname === "/api/system/shutdown" ||
+    pathname === "/api/system/restart"
   ) {
-    if (!isLoopbackRemoteAddress(ctx.req.socket.remoteAddress)) {
-      sendError(res, 403, "Shutdown is only permitted from loopback.");
-      return true;
-    }
-    sendJson(res, 200, { ok: true, shuttingDown: true });
-    setImmediate(() => {
-      void ctx.requestShutdown();
-    });
-    return true;
+    return handleShutdownRoute(ctx);
   }
-
   return false;
 }
 

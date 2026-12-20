@@ -37,7 +37,7 @@ import {
   handleDiscoveryRoutes,
   handleSystemRoutes,
 } from "./routes-system.ts";
-import type { ServerRouteContext } from "./routes-system.ts";
+import type { HubRpcHandler, ServerRouteContext } from "./routes-system.ts";
 import { handleTargetApiRoutes } from "./routes-targets.ts";
 import { SseBroker } from "./sse.ts";
 import { PairStore } from "./storage.ts";
@@ -63,6 +63,8 @@ export interface PairServerOptions {
   readonly loadSettingsPlugins?: boolean;
   readonly buildHash?: string;
   readonly onShutdown?: () => void;
+  readonly rpcHandler?: HubRpcHandler;
+  readonly rpcToken?: string;
 }
 
 export type CreatePairServerOptions = PairServerOptions;
@@ -72,6 +74,10 @@ export interface PairServerHandle {
   readonly prepare: () => Promise<void>;
   readonly listen: () => Promise<{ url: string; port: number }>;
   readonly close: () => Promise<void>;
+  readonly setRpcHandler: (
+    handler: HubRpcHandler | undefined,
+    token?: string,
+  ) => void;
   readonly listening: boolean;
   readonly url: string;
   readonly port: number;
@@ -313,6 +319,8 @@ export function createPairServer(
   let boundPort = 0;
   let isListening = false;
   let pluginsPrepared = false;
+  let activeRpcHandler = options.rpcHandler;
+  let activeRpcToken = options.rpcToken;
   const markedReadIds = new Set<string>();
 
   const store = new PairStore(stateDir);
@@ -395,6 +403,8 @@ export function createPairServer(
         options.onShutdown?.();
       },
       markedReadIds,
+      rpcHandler: activeRpcHandler,
+      rpcToken: activeRpcToken,
     };
 
     await routeRequest(ctx);
@@ -459,6 +469,10 @@ export function createPairServer(
     prepare,
     listen,
     close,
+    setRpcHandler: (handler, token): void => {
+      activeRpcHandler = handler;
+      activeRpcToken = token;
+    },
     get listening(): boolean {
       return isListening;
     },

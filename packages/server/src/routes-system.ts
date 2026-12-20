@@ -45,6 +45,22 @@ import {
 } from "./storage.ts";
 import type { PairStore } from "./storage.ts";
 
+export interface HubRpcRequest {
+  readonly method: string;
+  readonly params?: unknown;
+}
+
+export interface HubRpcResponse {
+  readonly ok: boolean;
+  readonly result?: unknown;
+  readonly error?: string;
+  readonly statusCode?: number;
+}
+
+export type HubRpcHandler = (
+  request: HubRpcRequest,
+) => Promise<HubRpcResponse> | HubRpcResponse;
+
 export interface ServerRouteContext {
   readonly req: IncomingMessage;
   readonly res: ServerResponse;
@@ -70,6 +86,8 @@ export interface ServerRouteContext {
   readonly setConfig: (next: ServerConfig) => void;
   readonly requestShutdown: () => Promise<void>;
   readonly markedReadIds: Set<string>;
+  readonly rpcHandler?: HubRpcHandler;
+  readonly rpcToken?: string;
 }
 
 const CurationBodySchema = z.object({

@@ -233,6 +233,8 @@ export interface CreateToolHandlersOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly openBrowserUrl?: (url: string) => void;
   readonly ancestorPids?: readonly number[];
+  readonly callerPid?: number;
+  readonly callerCwd?: string;
   readonly allowDefaultAgentsFallback?: boolean;
 }
 

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import {
   closeSync,
   mkdirSync,
@@ -30,6 +30,7 @@ import type {
   PairServerHandle,
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import { createDaemonMcpRpcHandler } from "./daemon-rpc.ts";
 
 const LOCK_STALE_MS = 15_000;
 const LOCK_WAIT_MS = 16_000;
@@ -61,6 +62,7 @@ export const HubStateFileSchema = z.object({
   buildHash: z.string(),
   startedAt: z.string(),
   entrypoint: z.string(),
+  rpcToken: z.string().min(1).optional(),
 });
 
 export type HubStateFile = z.infer<typeof HubStateFileSchema>;
@@ -190,11 +192,18 @@ function isProcessAlive(pid: number): boolean {
   }
 }
 
-function writeJsonAtomic(filePath: string, value: unknown): void {
+function writeJsonAtomic(
+  filePath: string,
+  value: unknown,
+  mode?: number,
+): void {
   mkdirSync(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, "utf8");
+    writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, {
+      encoding: "utf8",
+      ...(mode === undefined ? {} : { mode }),
+    });
     renameSync(tmpPath, filePath);
   } catch (error) {
     rmSync(tmpPath, { force: true });
@@ -448,6 +457,7 @@ export async function runHubDaemon(
     void finalizeShutdown();
   };
 
+  const rpcToken = randomBytes(24).toString("hex");
   const hub = createPairServer({
     port: cfg.port,
     host: cfg.bindHost,
@@ -461,10 +471,13 @@ export async function runHubDaemon(
     loadSettingsPlugins: options.loadSettingsPlugins,
     onShutdown: onSignal,
   });
+  const rpcController = createDaemonMcpRpcHandler({ hub });
+  hub.setRpcHandler(rpcController.rpcHandler, rpcToken);
 
   finalizeShutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
+    rpcController.stop();
     if (idleTimer) {
       clearInterval(idleTimer);
       idleTimer = null;
@@ -491,8 +504,9 @@ export async function runHubDaemon(
     buildHash: hub.buildHash,
     startedAt: new Date().toISOString(),
     entrypoint: cfg.entrypoint,
+    rpcToken,
   };
-  writeJsonAtomic(path.join(cfg.stateDir, "hub.json"), stateFile);
+  writeJsonAtomic(path.join(cfg.stateDir, "hub.json"), stateFile, 0o600);
 
   if (options.registerSignals !== false) {
     process.once("SIGINT", onSignal);

@@ -31,6 +31,7 @@ import {
   formatHostForUrl,
   getDaemonStatus,
   probePairHealth,
+  readHubStateFile,
   requestHubShutdown,
   resolveEnvWithHubUrl,
   resolveRealPath,
@@ -38,6 +39,8 @@ import {
   stopDaemonHub,
 } from "./daemon.ts";
 import type { DaemonStatus } from "./daemon.ts";
+import { createDaemonProxyExecutor } from "./daemon-rpc.ts";
+import type { DaemonRpcExecutor } from "./daemon-rpc.ts";
 import { createPairMcpServer, getMcpPackageVersion } from "./server.ts";
 
 export {
@@ -351,6 +354,21 @@ function subscribeSseRelay(
   return null;
 }
 
+function buildOptionalDaemonProxy(options: {
+  readonly useDaemon: boolean;
+  readonly boot: DaemonBootResult;
+  readonly stateDir: string;
+  readonly env: NodeJS.ProcessEnv;
+}): DaemonRpcExecutor | undefined {
+  if (!options.useDaemon || !options.boot.ensureFreshDaemon) return undefined;
+  return createDaemonProxyExecutor({
+    baseUrl: options.boot.baseUrl,
+    env: options.env,
+    ensureFreshDaemon: options.boot.ensureFreshDaemon,
+    getRpcToken: () => readHubStateFile(options.stateDir)?.rpcToken,
+  });
+}
+
 export async function startPairMcpCli(
   options: StartPairMcpCliOptions = {},
 ): Promise<StartedPairMcpCli> {
@@ -402,13 +420,20 @@ export async function startPairMcpCli(
     initialBuildHash: hub.buildHash,
   });
 
-  const stopRelay = subscribeSseRelay(hub, boot);
+  const remoteExecutor = buildOptionalDaemonProxy({
+    useDaemon,
+    boot,
+    stateDir,
+    env,
+  });
+  const stopRelay = remoteExecutor ? null : subscribeSseRelay(hub, boot);
   const mcpServer = createPairMcpServer({
     hub,
     baseUrl: boot.baseUrl,
     referencesDir: options.referencesDir,
     env,
-    onBeforeToolCall: boot.ensureFreshDaemon,
+    onBeforeToolCall: remoteExecutor ? undefined : boot.ensureFreshDaemon,
+    remoteExecutor,
   });
 
   const transport = options.transport ?? new StdioServerTransport();

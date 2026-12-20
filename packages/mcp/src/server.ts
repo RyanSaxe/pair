@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { buildComponentReference } from "./component-reference.ts";
+import type { DaemonRpcExecutor } from "./daemon-rpc.ts";
 import {
   AskUserToolShape,
   AttachUrlToolShape,
@@ -54,6 +55,7 @@ export interface CreatePairMcpServerOptions {
   readonly ancestorPids?: readonly number[];
   readonly allowDefaultAgentsFallback?: boolean;
   readonly onBeforeToolCall?: () => Promise<void> | void;
+  readonly remoteExecutor?: DaemonRpcExecutor;
 }
 
 let cachedMcpVersion: string | null = null;
@@ -102,23 +104,39 @@ function toErrorToolResult(error: unknown): CallToolResult {
 
 type BeforeToolCallHook = () => Promise<void> | void;
 
-async function runJsonTool<T>(
-  task: () => Promise<T>,
-  onBeforeToolCall?: BeforeToolCallHook,
-): Promise<CallToolResult> {
-  try {
-    if (onBeforeToolCall) await onBeforeToolCall();
-    return toJsonToolResult(await task());
-  } catch (error) {
-    return toErrorToolResult(error);
-  }
+interface ToolRunner {
+  readonly run: (
+    tool: string,
+    args: unknown,
+    localTask: (handlers: PairToolHandlers) => Promise<CallToolResult>,
+  ) => Promise<CallToolResult>;
 }
 
-function registerArtifactTools(
-  server: McpServer,
-  handlers: PairToolHandlers,
-  onBeforeToolCall?: BeforeToolCallHook,
-): void {
+function createToolRunner(options: {
+  readonly handlers: PairToolHandlers | null;
+  readonly remoteExecutor?: DaemonRpcExecutor;
+  readonly onBeforeToolCall?: BeforeToolCallHook;
+}): ToolRunner {
+  const { handlers, remoteExecutor, onBeforeToolCall } = options;
+  return {
+    run: async (tool, args, localTask): Promise<CallToolResult> => {
+      try {
+        if (remoteExecutor) {
+          return await remoteExecutor.callTool(tool, args);
+        }
+        if (!handlers) {
+          throw new Error("Local tool handlers are unavailable.");
+        }
+        if (onBeforeToolCall) await onBeforeToolCall();
+        return await localTask(handlers);
+      } catch (error) {
+        return toErrorToolResult(error);
+      }
+    },
+  };
+}
+
+function registerArtifactTools(server: McpServer, runner: ToolRunner): void {
   server.registerTool(
     "create_artifact",
     {
@@ -128,7 +146,9 @@ function registerArtifactTools(
       inputSchema: CreateArtifactToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.create_artifact(args), onBeforeToolCall),
+      runner.run("create_artifact", args, async (h) =>
+        toJsonToolResult(await h.create_artifact(args)),
+      ),
   );
 
   server.registerTool(
@@ -139,7 +159,10 @@ function registerArtifactTools(
         "Read an existing artifact's metadata, stored HTML or TSX source, and optional revision JSON data (defaults to latest revision). Call before update_artifact to preserve existing code and imports.",
       inputSchema: ReadArtifactToolShape,
     },
-    (args) => runJsonTool(() => handlers.read_artifact(args), onBeforeToolCall),
+    (args) =>
+      runner.run("read_artifact", args, async (h) =>
+        toJsonToolResult(await h.read_artifact(args)),
+      ),
   );
 
   server.registerTool(
@@ -151,7 +174,9 @@ function registerArtifactTools(
       inputSchema: UpdateArtifactToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.update_artifact(args), onBeforeToolCall),
+      runner.run("update_artifact", args, async (h) =>
+        toJsonToolResult(await h.update_artifact(args)),
+      ),
   );
 
   server.registerTool(
@@ -163,7 +188,9 @@ function registerArtifactTools(
       inputSchema: CreateCollectionToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.create_collection(args), onBeforeToolCall),
+      runner.run("create_collection", args, async (h) =>
+        toJsonToolResult(await h.create_collection(args)),
+      ),
   );
 
   server.registerTool(
@@ -175,7 +202,9 @@ function registerArtifactTools(
       inputSchema: UpdateCollectionToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.update_collection(args), onBeforeToolCall),
+      runner.run("update_collection", args, async (h) =>
+        toJsonToolResult(await h.update_collection(args)),
+      ),
   );
 
   server.registerTool(
@@ -186,7 +215,10 @@ function registerArtifactTools(
         "Register a local loopback server URL behind the pair reverse proxy with overlay injection.",
       inputSchema: AttachUrlToolShape,
     },
-    (args) => runJsonTool(() => handlers.attach_url(args), onBeforeToolCall),
+    (args) =>
+      runner.run("attach_url", args, async (h) =>
+        toJsonToolResult(await h.attach_url(args)),
+      ),
   );
 
   server.registerTool(
@@ -198,14 +230,15 @@ function registerArtifactTools(
       inputSchema: ListArtifactsToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.list_artifacts(args), onBeforeToolCall),
+      runner.run("list_artifacts", args, async (h) =>
+        toJsonToolResult(await h.list_artifacts(args)),
+      ),
   );
 }
 
 function registerFeedbackAndThreadTools(
   server: McpServer,
-  handlers: PairToolHandlers,
-  onBeforeToolCall?: BeforeToolCallHook,
+  runner: ToolRunner,
 ): void {
   server.registerTool(
     "read_feedback",
@@ -215,15 +248,11 @@ function registerFeedbackAndThreadTools(
         "Read pending feedback batches for a target, including local disk paths for general file attachments and native MCP image blocks for images.",
       inputSchema: ReadFeedbackToolShape,
     },
-    async (args): Promise<CallToolResult> => {
-      try {
-        if (onBeforeToolCall) await onBeforeToolCall();
-        const result = await handlers.read_feedback(args);
+    (args) =>
+      runner.run("read_feedback", args, async (h) => {
+        const result = await h.read_feedback(args);
         return { content: [...result.content] };
-      } catch (error) {
-        return toErrorToolResult(error);
-      }
-    },
+      }),
   );
 
   server.registerTool(
@@ -235,7 +264,9 @@ function registerFeedbackAndThreadTools(
       inputSchema: ReplyFeedbackToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.reply_feedback(args), onBeforeToolCall),
+      runner.run("reply_feedback", args, async (h) =>
+        toJsonToolResult(await h.reply_feedback(args)),
+      ),
   );
 
   server.registerTool(
@@ -246,7 +277,10 @@ function registerFeedbackAndThreadTools(
         "Read one thread or all inline review threads for a target artifact or collection.",
       inputSchema: ReadThreadToolShape,
     },
-    (args) => runJsonTool(() => handlers.read_thread(args), onBeforeToolCall),
+    (args) =>
+      runner.run("read_thread", args, async (h) =>
+        toJsonToolResult(await h.read_thread(args)),
+      ),
   );
 
   server.registerTool(
@@ -257,7 +291,10 @@ function registerFeedbackAndThreadTools(
         "Post an agent reply on a review thread with ack, plain text, or arbitrary HTML or TSX.",
       inputSchema: ReplyThreadToolShape,
     },
-    (args) => runJsonTool(() => handlers.reply_thread(args), onBeforeToolCall),
+    (args) =>
+      runner.run("reply_thread", args, async (h) =>
+        toJsonToolResult(await h.reply_thread(args)),
+      ),
   );
 
   server.registerTool(
@@ -268,7 +305,10 @@ function registerFeedbackAndThreadTools(
         "Open an agent-started question thread with optional quick-pick options, external context, or a targetId. Wakes this agent on each reviewer reply and continues via read_thread and reply_thread.",
       inputSchema: AskUserToolShape,
     },
-    (args) => runJsonTool(() => handlers.ask_user(args), onBeforeToolCall),
+    (args) =>
+      runner.run("ask_user", args, async (h) =>
+        toJsonToolResult(await h.ask_user(args)),
+      ),
   );
 
   server.registerTool(
@@ -279,15 +319,14 @@ function registerFeedbackAndThreadTools(
         "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
       inputSchema: SetStatusToolShape,
     },
-    (args) => runJsonTool(() => handlers.set_status(args), onBeforeToolCall),
+    (args) =>
+      runner.run("set_status", args, async (h) =>
+        toJsonToolResult(await h.set_status(args)),
+      ),
   );
 }
 
-function registerDiscoveryTools(
-  server: McpServer,
-  handlers: PairToolHandlers,
-  onBeforeToolCall?: BeforeToolCallHook,
-): void {
+function registerDiscoveryTools(server: McpServer, runner: ToolRunner): void {
   server.registerTool(
     "search_all",
     {
@@ -296,7 +335,10 @@ function registerDiscoveryTools(
         "Search across indexed pair artifacts and collections with optional namespace and excluded filtering.",
       inputSchema: SearchAllToolShape,
     },
-    (args) => runJsonTool(() => handlers.search_all(args), onBeforeToolCall),
+    (args) =>
+      runner.run("search_all", args, async (h) =>
+        toJsonToolResult(await h.search_all(args)),
+      ),
   );
 
   server.registerTool(
@@ -308,14 +350,19 @@ function registerDiscoveryTools(
       inputSchema: ListCollectionsToolShape,
     },
     (args) =>
-      runJsonTool(() => handlers.list_collections(args), onBeforeToolCall),
+      runner.run("list_collections", args, async (h) =>
+        toJsonToolResult(await h.list_collections(args)),
+      ),
   );
 }
 
 function registerComponentReference(
   server: McpServer,
   referencesDir: string,
-  onBeforeToolCall?: BeforeToolCallHook,
+  options: {
+    readonly onBeforeToolCall?: BeforeToolCallHook;
+    readonly remoteExecutor?: DaemonRpcExecutor;
+  },
 ): void {
   const componentsPath = path.join(referencesDir, "components.md");
 
@@ -329,7 +376,12 @@ function registerComponentReference(
     },
     async ({ component }): Promise<CallToolResult> => {
       try {
-        if (onBeforeToolCall) await onBeforeToolCall();
+        if (options.remoteExecutor) {
+          const text =
+            await options.remoteExecutor.getComponentReference(component);
+          return { content: [{ type: "text", text }] };
+        }
+        if (options.onBeforeToolCall) await options.onBeforeToolCall();
         const markdown = readFileSync(componentsPath, "utf8");
         const text = buildComponentReference(markdown, component);
         return { content: [{ type: "text", text }] };
@@ -348,15 +400,20 @@ function registerComponentReference(
         "Reference for opt-in @ryansaxe/pair-ui components, theme tokens, and interactive artifact patterns.",
       mimeType: "text/markdown",
     },
-    (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "text/markdown",
-          text: readFileSync(componentsPath, "utf8"),
-        },
-      ],
-    }),
+    async (uri) => {
+      const text = options.remoteExecutor
+        ? await options.remoteExecutor.getComponentReference()
+        : readFileSync(componentsPath, "utf8");
+      return {
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "text/markdown",
+            text,
+          },
+        ],
+      };
+    },
   );
 }
 
@@ -373,29 +430,38 @@ export function createPairMcpServer(
       instructions: options.instructions ?? PAIR_MCP_INSTRUCTIONS,
     },
   );
-  const handlers = createToolHandlers({
-    hub: options.hub,
-    baseUrl: options.baseUrl,
-    phoneBaseUrl: options.phoneBaseUrl,
-    upstreamTimeoutMs: options.upstreamTimeoutMs,
-    env: options.env,
-    openBrowserUrl: options.openBrowserUrl,
-    ancestorPids: options.ancestorPids,
-    allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
+  const remoteExecutor = options.remoteExecutor;
+  const handlers = remoteExecutor
+    ? null
+    : createToolHandlers({
+        hub: options.hub,
+        baseUrl: options.baseUrl,
+        phoneBaseUrl: options.phoneBaseUrl,
+        upstreamTimeoutMs: options.upstreamTimeoutMs,
+        env: options.env,
+        openBrowserUrl: options.openBrowserUrl,
+        ancestorPids: options.ancestorPids,
+        allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
+      });
+  const runner = createToolRunner({
+    handlers,
+    remoteExecutor,
+    onBeforeToolCall: options.onBeforeToolCall,
   });
 
-  registerArtifactTools(server, handlers, options.onBeforeToolCall);
-  registerFeedbackAndThreadTools(server, handlers, options.onBeforeToolCall);
-  registerDiscoveryTools(server, handlers, options.onBeforeToolCall);
+  registerArtifactTools(server, runner);
+  registerFeedbackAndThreadTools(server, runner);
+  registerDiscoveryTools(server, runner);
   registerComponentReference(
     server,
     options.referencesDir ?? defaultReferencesDir(),
-    options.onBeforeToolCall,
+    { onBeforeToolCall: options.onBeforeToolCall, remoteExecutor },
   );
 
   const originalClose = server.close.bind(server);
   server.close = async (): Promise<void> => {
-    handlers.releaseLeases();
+    if (remoteExecutor) await remoteExecutor.close();
+    else handlers?.releaseLeases();
     await originalClose();
   };
 
