@@ -69,18 +69,30 @@ function DockActionIcon(props: { action: DockActionConfig }): ReactElement {
   );
 }
 
+function formatHostActionBadge(
+  badge: string | number | undefined,
+): string | undefined {
+  if (typeof badge === "number") return formatSendBadgeCount(badge);
+  if (typeof badge === "string") {
+    const trimmed = badge.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
 function buildHostIconItem(
   action: DockActionConfig,
   slot: "start" | "end",
   onTrigger?: (action: DockActionConfig) => void,
 ): DockOverflowItem {
+  const badge = formatHostActionBadge(action.badge);
   return {
     id: `action:${action.id}`,
     slot,
     priority: action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction,
     label: action.label,
     tip: formatActionTip(action.label, action.shortcut),
-    ariaLabel: action.label,
+    ariaLabel: badge ? `${action.label} (${badge})` : action.label,
     dataAct: `action:${action.id}`,
     className: action.active
       ? "pill dock-action-btn on"
@@ -88,6 +100,7 @@ function buildHostIconItem(
     active: action.active === true,
     ariaPressed: action.active === true,
     shortcut: action.shortcut,
+    badge,
     icon: <DockActionIcon action={action} />,
     onClick: () => onTrigger?.(action),
   };

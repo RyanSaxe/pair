@@ -456,15 +456,13 @@
   transition: none;
 }
 
-.dock [data-act="bell"] .ic,
-.dock [data-act="comments"] .ic {
+.dock .pill .ic {
   position: relative;
   overflow: visible;
 }
 
-/* Numeric unread notification count badge hugging the Bell icon shoulder */
-.dock [data-act="bell"] .bell-cnt,
-.dock [data-act="comments"] .bell-cnt {
+/* Numeric count badge hugging the dock icon shoulder (Bell, Comments, host actions) */
+.dock .pill .bell-cnt {
   position: absolute;
   top: -6px;
   right: -7px;
@@ -710,7 +708,6 @@
 
 .dock.dragging [data-tip]::after,
 .dock.folding [data-tip]::after,
-.dock.has-pill [data-tip]::after,
 .dock.no-tips [data-tip]::after {
   display: none;
 }

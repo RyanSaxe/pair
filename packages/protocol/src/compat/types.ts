@@ -314,6 +314,7 @@ export interface DockActionConfig {
   href?: string;
   shortcut?: string;
   priority?: number;
+  badge?: string | number;
 }
 
 export interface SettingsSelectOption {

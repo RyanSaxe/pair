@@ -16,7 +16,7 @@ import type {
   PopoverSurface,
   selectSurfaceFlags,
 } from "./state/surface.ts";
-import { isCompactViewport } from "./viewport.ts";
+import { isCoarsePointer } from "./viewport.ts";
 
 const STAGE_LOAD_ERROR =
   "Could not load drawing tool — reload the page to retry";
@@ -32,18 +32,24 @@ const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "settings",
 ]);
 
-const PICK_STATUS_PILL: OverlaySyncState["statusPill"] = {
-  tone: "accent",
-  text: "Tap anything to comment",
-  actionLabel: "Cancel",
-  action: { kind: "cancel_pick" },
-};
+function buildPickStatus(): OverlaySyncState["statusPill"] {
+  return {
+    tone: "accent",
+    text: isCoarsePointer()
+      ? "Tap anything to comment"
+      : "Click anything to comment",
+    actionLabel: "Cancel",
+    action: { kind: "cancel_pick" },
+    bypassSuppress: true,
+  };
+}
 
 const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
   tone: "accent",
   text: "Drag to capture region",
   actionLabel: "Cancel",
   action: { kind: "cancel_capture" },
+  bypassSuppress: true,
 };
 
 export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
@@ -54,18 +60,8 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "settings",
 ]);
 
-function shouldHideDockPill(surface: OverlaySurface): boolean {
-  if (
-    surface.kind === "send" ||
-    surface.kind === "outline" ||
-    surface.kind === "comments" ||
-    surface.kind === "switcher"
-  ) {
-    return true;
-  }
-  return (
-    surface.kind === "popover" && !surface.minimized && isCompactViewport()
-  );
+function shouldHideConsole(surface: OverlaySurface): boolean {
+  return surface.kind === "stage" || surface.kind === "lightbox";
 }
 
 function resolveLiveStatusText(
@@ -131,17 +127,31 @@ function buildPastRevisionStatusPill(
   };
 }
 
-function resolveDockStatusPill(input: {
+function resolveConsoleStatus(input: {
   pill: OverlaySyncState["statusPill"];
   pickMode: boolean;
   captureMode: boolean;
   outline?: OverlayOutlineConfig;
 }): OverlaySyncState["statusPill"] {
   if (input.captureMode) return CAPTURE_STATUS_PILL;
-  if (input.pickMode) return PICK_STATUS_PILL;
+  if (input.pickMode) return buildPickStatus();
   const pastPill = buildPastRevisionStatusPill(input.outline);
+  if (pastPill && input.pill?.busy) {
+    return {
+      ...input.pill,
+      bypassSuppress: true,
+      extraStates: [...(input.pill.extraStates ?? []), pastPill],
+    };
+  }
   if (pastPill) return pastPill;
   return input.pill;
+}
+
+function resolveBusyTone(
+  status: OverlaySyncState["statusPill"],
+): "warn" | "accent" | undefined {
+  if (!status?.busy) return undefined;
+  return status.tone === "warn" ? "warn" : "accent";
 }
 
 export function deriveOverlayPresentation(input: {
@@ -153,10 +163,10 @@ export function deriveOverlayPresentation(input: {
   suppressStatusPill: boolean;
   outline?: OverlayOutlineConfig;
 }): {
-  dockStatusPill: OverlaySyncState["statusPill"];
-  hideDockPill: boolean;
+  consoleStatus: OverlaySyncState["statusPill"];
+  consoleBusyTone: "warn" | "accent" | undefined;
+  hideConsole: boolean;
   hideDockTooltips: boolean;
-  dockHasStatusPill: boolean;
   outlineKind?: "artifact" | "collection";
   outlineIsPast: boolean;
   activeMinimized: PopoverSurface | undefined;
@@ -177,27 +187,27 @@ export function deriveOverlayPresentation(input: {
     outline,
   } = input;
   const pill = sync.statusPill;
-  const dockStatusPill = resolveDockStatusPill({
+  const consoleStatus = resolveConsoleStatus({
     pill,
     pickMode,
     captureMode,
     outline,
   });
-  const hideDockPill =
-    shouldHideDockPill(surface) ||
-    (suppressStatusPill && !dockStatusPill?.bypassSuppress);
+  const hideConsole =
+    shouldHideConsole(surface) ||
+    (suppressStatusPill && !consoleStatus?.bypassSuppress);
   return {
     ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
-    dockStatusPill,
-    hideDockPill,
+    consoleStatus,
+    consoleBusyTone: resolveBusyTone(consoleStatus),
+    hideConsole,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
-    dockHasStatusPill: !hideDockPill && dockStatusPill !== null,
     outlineKind: outline?.kind,
     outlineIsPast: Boolean(
       outline && outline.currentRevision < outline.latestRevision,
     ),
     liveStatusText: resolveLiveStatusText(
-      dockStatusPill?.text,
+      consoleStatus?.text,
       pickMode,
       captureMode,
     ),

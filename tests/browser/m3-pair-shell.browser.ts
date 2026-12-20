@@ -336,21 +336,21 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   });
   await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
   const offlineCheck = await page.evaluate(() => {
-    const pillText =
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector(".status-pill")?.textContent ?? "";
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const consoleText = sr?.querySelector(".tec")?.textContent ?? "";
     return {
       emptyText:
         document.body.textContent?.includes("No alignments recorded yet.") ??
         false,
-      hasOfflinePill:
-        pillText.includes("No live agent") &&
-        pillText.includes("Copy for agent"),
+      hasOfflineConsole:
+        consoleText.includes("No live agent") &&
+        consoleText.includes("Copy for agent"),
+      hasLegacyPill: Boolean(sr?.querySelector(".status-pill")),
     };
   });
   assert.equal(offlineCheck.emptyText, true);
-  assert.equal(offlineCheck.hasOfflinePill, true);
+  assert.equal(offlineCheck.hasOfflineConsole, true);
+  assert.equal(offlineCheck.hasLegacyPill, false);
 
   assert.deepEqual(errors, [], `Console/page errors: ${errors.join("; ")}`);
 });

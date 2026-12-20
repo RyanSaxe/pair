@@ -625,6 +625,7 @@ function formatHostStatusPill(msg: HostStatusMessage): StatusPillModel {
     tone,
     text: msg.text,
     busy: msg.kind === "activity",
+    ...(msg.bypassSuppress ? { bypassSuppress: true } : {}),
     ...(msg.actionLabel && msg.onAction
       ? {
           actionLabel: msg.actionLabel,
@@ -686,9 +687,15 @@ function selectHostPersistentState(
 ): StatusPillModel | null {
   const msg = input.hostStatus;
   if (!msg || msg.kind !== "state") return null;
-  const dismissKey = `state:host:${msg.key ?? ""}:${msg.text}`;
+  const dismissKey = msg.bypassSuppress
+    ? undefined
+    : `state:host:${msg.key ?? ""}:${msg.text}`;
   if (isStateDismissed(dismissKey, input)) return null;
-  return { ...formatHostStatusPill(msg), dismissKey, persistent: true };
+  return {
+    ...formatHostStatusPill(msg),
+    ...(dismissKey ? { dismissKey } : {}),
+    persistent: true,
+  };
 }
 
 function selectHostStatusByKind(
@@ -790,6 +797,18 @@ function selectImmediatePill(input: StatusPillInput): StatusPillModel | null {
   return selectUndoDeletePill(input.undoDelete);
 }
 
+function attachHostStateShelf(
+  liveStatus: StatusPillModel | null,
+  hostState: StatusPillModel | null,
+): StatusPillModel | null {
+  if (!liveStatus?.busy || !hostState) return null;
+  return {
+    ...liveStatus,
+    ...(hostState.bypassSuppress ? { bypassSuppress: true } : {}),
+    extraStates: [...(liveStatus.extraStates ?? []), hostState],
+  };
+}
+
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
@@ -804,6 +823,11 @@ export function selectStatusPill(
     unread,
     nowMs: input.nowMs ?? Date.now(),
   });
+  const stacked = attachHostStateShelf(
+    liveStatus,
+    selectHostPersistentState(input),
+  );
+  if (stacked) return stacked;
   if (!liveStatus?.busy) {
     const pendingRevision = selectPendingRevisionPill(input, {
       latestFailure,

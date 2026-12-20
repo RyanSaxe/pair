@@ -18,8 +18,9 @@ Each workspace package lives under `packages/` with its unit tests in
   `setup-codex`), and standalone multi-agent terminal commands (`spawn`,
   `agents`, `message`).
 - `packages/overlay` (`@ryansaxe/pair-overlay`): Preact Shadow DOM annotation
-  dock, dock-aware mobile selection pill, popovers, Bell inbox, Command Sheet,
-  live status drawer, region screenshots, and drawing stage.
+  dock, unified Top-Edge Console with expandable run list and ceiling
+  retraction, dock-aware mobile selection pill, popovers, Bell inbox, Command
+  Sheet, region screenshots, and drawing stage.
 - `packages/ui` (`@ryansaxe/pair-ui`): opt-in React TSX component library
   exposed to compiled pages as `@/ui` (`Page`, `Section`, `Card`, `Callout`,
   `Button`, `Input`, `Textarea`, `Table`, `DataTable`, `Progress`, `Separator`,

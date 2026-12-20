@@ -1,0 +1,505 @@
+/* Unified Top-Edge Console: visualViewport-pinned top status, shelves, and run drawer */
+
+.tec-stage {
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  display: flex;
+  justify-content: center;
+  padding: 0 10px;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: var(--z-status, 2147483015);
+}
+
+.tec {
+  --tec-ctl-h: 28px;
+  --tec-ctl-r: 7px;
+  pointer-events: auto;
+  width: 100%;
+  max-width: 540px;
+  color: var(--fg);
+  font: 500 13px/1.35 var(--sans);
+  background: color-mix(in srgb, var(--raise) 94%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  border: 1px solid var(--line-2);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  animation: tec-in 180ms var(--ease);
+}
+
+.ov-root[data-vv-coarse="true"] .tec,
+.ov-root[data-vv-narrow="true"] .tec {
+  --tec-ctl-h: 30px;
+}
+
+.tec.is-tucked {
+  width: auto;
+  max-width: 260px;
+  border-radius: 0 0 9px 9px;
+}
+
+@keyframes tec-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.tec-tuck-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  height: 22px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11.5px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.tec-tuck-btn:hover {
+  background: var(--wash);
+  color: var(--fg);
+}
+
+.tec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 8px 6px 12px;
+  box-sizing: border-box;
+}
+
+.tec-row.is-shelf {
+  min-height: 38px;
+  border-top: 1px solid var(--line);
+}
+
+.tec-row[data-tone="danger"] {
+  background: color-mix(in srgb, var(--err) 12%, transparent);
+}
+
+.tec-row[data-tone="warn"] {
+  background: color-mix(in srgb, var(--warn) 11%, transparent);
+}
+
+.tec-row[data-tone="ok"] {
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+.tec-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tec-left-trigger {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.tec-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+
+.tec-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--accent);
+}
+
+.tec-dot[data-tone="ok"] {
+  background: var(--ok);
+}
+
+.tec-dot[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.tec-dot[data-tone="danger"] {
+  background: var(--err);
+}
+
+.tec-dot[data-tone="neutral"] {
+  background: var(--fg-3);
+}
+
+.tec-dot.is-busy {
+  animation: tec-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes tec-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+}
+
+.tec-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tec-sub {
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.tec-time {
+  font: 500 11.5px/1 var(--mono);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+/* Single unified button and icon grammar across every console action */
+.tec-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--tec-ctl-h);
+  padding: 0 10px;
+  border-radius: var(--tec-ctl-r);
+  border: 1px solid var(--line-2);
+  background: var(--wash);
+  color: var(--fg);
+  font: 600 12px/1 var(--sans);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease,
+    opacity 120ms ease;
+}
+
+.tec-btn:hover {
+  background: var(--wash-2);
+}
+
+.tec-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tec-btn.is-primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.tec-btn.is-primary:hover {
+  opacity: 0.92;
+}
+
+.tec-btn.is-danger {
+  background: var(--err);
+  border-color: transparent;
+  color: var(--on-accent);
+}
+
+.tec-btn.is-danger:hover {
+  opacity: 0.92;
+}
+
+.tec-btn[data-copied="true"] {
+  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
+  color: var(--ok);
+}
+
+.tec-ic-btn {
+  appearance: none;
+  flex: none;
+  width: var(--tec-ctl-h);
+  height: var(--tec-ctl-h);
+  padding: 0;
+  border: 0;
+  border-radius: var(--tec-ctl-r);
+  background: transparent;
+  color: var(--fg-2);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.tec-ic-btn:hover {
+  background: var(--wash);
+  color: var(--fg);
+}
+
+.tec-ic-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.tec-ic-btn svg {
+  transition: transform 160ms var(--ease);
+}
+
+/* Expandable run drawer inside the same top-edge console */
+.tec-drawer {
+  border-top: 1px solid var(--line);
+  max-height: min(320px, calc(var(--vv-h, 100dvh) - 120px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px 8px 8px 12px;
+  display: grid;
+  gap: 4px;
+}
+
+.tec-run-group {
+  display: grid;
+  gap: 2px;
+}
+
+.tec-run-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 4px;
+  border-radius: 7px;
+}
+
+.tec-run-btn {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  padding: 4px 4px;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tec-run-btn:hover {
+  background: var(--wash);
+}
+
+.tec-run-check {
+  color: var(--ok);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+
+.tec-tl {
+  list-style: none;
+  margin: 2px 0 6px 14px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--line-2);
+  display: grid;
+  gap: 4px;
+}
+
+.tec-tl-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+
+.tec-tl-item[data-state="running"] {
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.tec-tl-item[data-state="error"] {
+  color: var(--err);
+}
+
+.tec-tl-time {
+  font: 500 11px/1.3 var(--mono);
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+
+.tec-tl-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tec-earlier-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--fg-3);
+  font: 600 11.5px/1.2 var(--sans);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  justify-self: start;
+}
+
+.tec-earlier-btn:hover {
+  color: var(--fg);
+  background: var(--wash);
+}
+
+.tec-drawer-empty {
+  margin: 4px 0;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+
+.tec-drawer-ft {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* Bottom 2px progress / drain hairline */
+.tec-rail {
+  height: 2px;
+  width: 100%;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.tec-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transform-origin: left center;
+}
+
+.tec-fill[data-tone="ok"] {
+  background: var(--ok);
+}
+
+.tec-fill[data-tone="warn"] {
+  background: var(--warn);
+}
+
+.tec-fill[data-tone="danger"] {
+  background: var(--err);
+}
+
+.tec-fill.is-busy {
+  width: 45%;
+  animation: tec-indeterminate 1.8s ease-in-out infinite;
+}
+
+.tec-fill.is-draining {
+  animation-name: tec-drain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+.tec:hover .tec-fill.is-draining {
+  animation-play-state: paused;
+}
+
+@keyframes tec-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
+
+@keyframes tec-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.ov-root[data-vv-narrow="true"] .tec-row.is-wrap {
+  flex-wrap: wrap;
+  row-gap: 6px;
+  padding-bottom: 8px;
+}
+
+.ov-root[data-vv-narrow="true"] .tec-row.is-wrap .tec-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tec,
+  .tec-dot.is-busy,
+  .tec-fill.is-busy,
+  .tec-fill.is-draining,
+  .tec-ic-btn svg {
+    animation: none;
+    transition: none;
+  }
+}

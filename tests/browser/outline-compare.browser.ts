@@ -232,16 +232,16 @@ async function verifyPastRevisionPillAndNav(
   });
   await waitForOverlayDock(page);
 
-  const pill = page.locator("#__pair_overlay_host__ .status-pill");
-  await pill.waitFor({ state: "visible" });
-  assert.match(await pill.innerText(), /Viewing v1 of 2 · Read only/);
+  const consoleEl = page.locator("#__pair_overlay_host__ .tec");
+  await consoleEl.waitFor({ state: "visible" });
+  assert.match(await consoleEl.innerText(), /Viewing v1 of 2 · Read only/);
   assert.equal(
-    await pill.getByRole("button", { name: "Compare" }).count(),
+    await consoleEl.getByRole("button", { name: "Compare" }).count(),
     0,
-    "Past-revision pill must not render a Compare button",
+    "Past-revision console must not render a Compare button",
   );
 
-  const latestBtn = pill.getByRole("button", { name: "Latest" });
+  const latestBtn = consoleEl.getByRole("button", { name: "Latest" });
   await latestBtn.waitFor({ state: "visible" });
   await latestBtn.click();
   await page.waitForURL(

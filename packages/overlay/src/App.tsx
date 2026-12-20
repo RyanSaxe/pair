@@ -28,6 +28,7 @@ import {
 import { countCurrentRouteComments } from "./components/pageComments.ts";
 import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
+import { TopEdgeConsole } from "./components/TopEdgeConsole.tsx";
 import {
   readVisualViewport,
   useSyncVisualViewportVars,
@@ -890,7 +891,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             dockLayout: {
               place: effectiveDockPlace,
               folded: dock.folded,
-              hasStatusPill: pres.dockHasStatusPill,
               safe: safeRect,
             },
             onJumpNotification: jumpToNotification,
@@ -914,6 +914,21 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           })}
         </Suspense>
       </ChunkErrorBoundary>
+      <TopEdgeConsole
+        status={pres.consoleStatus}
+        hidden={pres.hideConsole}
+        onStatusAction={(action) =>
+          handleStatusPillAction(action, {
+            env,
+            sync,
+            openSeqRef,
+            onCancelPick: () => setPickMode(false),
+            onCancelCapture: () => setCaptureMode(false),
+          })
+        }
+        onDismissWake={sync.dismissWake}
+        onRetryWake={sync.retryWake}
+      />
       {flags.dockVisible && !dockActions.dockHidden && (
         <Dock
           place={dock.place}
@@ -931,9 +946,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           switcherOpen={surface.kind === "switcher"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
-          hideStatusPill={pres.hideDockPill}
           hideTooltips={pres.hideDockTooltips}
-          statusPill={pres.dockStatusPill}
+          busyTone={pres.consoleBusyTone}
           dockActions={dockActions.actions}
           readOnlyNotes={readOnlyNotes}
           safe={safeRect}
@@ -973,17 +987,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             sel.clearSelection();
             window.getSelection()?.removeAllRanges();
           }}
-          onStatusAction={(action) =>
-            handleStatusPillAction(action, {
-              env,
-              sync,
-              openSeqRef,
-              onCancelPick: () => setPickMode(false),
-              onCancelCapture: () => setCaptureMode(false),
-            })
-          }
-          onDismissWake={sync.dismissWake}
-          onRetryWake={sync.retryWake}
         />
       )}
     </div>

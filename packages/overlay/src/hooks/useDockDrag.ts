@@ -432,7 +432,7 @@ function resolveBottomAnchorOffset(opts: {
 const SIDEBAR_REAPPEAR_MS = 320;
 let dockHiddenBySidebar = false;
 
-export function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
+export function useSidebarReappear(): { attr?: "true" } {
   const [reappearing, setReappearing] = useState<boolean>(() => {
     const prev = dockHiddenBySidebar;
     dockHiddenBySidebar = false;
@@ -454,7 +454,7 @@ export function useSidebarReappear(): { attr?: "true"; pillClass?: string } {
     },
     [],
   );
-  return reappearing ? { attr: "true", pillClass: "sidebar-reappear" } : {};
+  return reappearing ? { attr: "true" } : {};
 }
 
 export function useSyncDockTranslate(

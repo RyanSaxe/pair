@@ -243,7 +243,6 @@ export interface MinimizedChipLayoutOptions {
   dockPlace?: DockPlace;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
-  hasStatusPill?: boolean;
 }
 
 function compactMinimizedBottom(
@@ -252,14 +251,9 @@ function compactMinimizedBottom(
   metrics: { edge: number; viewportWidth: number },
 ): number {
   const dockPlace = options.dockPlace ?? "mr";
-  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
   if (dockSide(dockPlace) === "bottom") {
     const dockH = options.dockFolded || metrics.viewportWidth <= 480 ? 48 : 54;
-    const pillClear = showPillClear ? 40 : 0;
-    return metrics.edge + safe.bottom + dockH + 8 + pillClear;
-  }
-  if (showPillClear && (dockPlace === "mr" || dockPlace === "ml")) {
-    return 16 + safe.bottom + 40;
+    return metrics.edge + safe.bottom + dockH + 8;
   }
   return metrics.edge + safe.bottom;
 }
@@ -271,9 +265,8 @@ function desktopMinimizedChipStyle(
 ): CSSProperties {
   const dockPlace = options.dockPlace ?? "mr";
   const baseBottom = edge + safe.bottom;
-  const showPillClear = Boolean(options.hasStatusPill && !options.dockFolded);
   if (dockPlace === "bc") {
-    const clear = (options.dockFolded ? 40 : 50) + (showPillClear ? 38 : 0);
+    const clear = options.dockFolded ? 40 : 50;
     return {
       position: "fixed",
       left: "50%",
@@ -282,9 +275,7 @@ function desktopMinimizedChipStyle(
       translate: "-50% 0",
     };
   }
-  const maxWidth = showPillClear
-    ? "min(364px, calc(50vw - 24px))"
-    : "min(364px, calc(100vw - 28px))";
+  const maxWidth = "min(364px, calc(100vw - 28px))";
   const sidePos =
     dockPlace === "ml" || dockPlace === "bl"
       ? { right: `${edge + safe.right}px` }

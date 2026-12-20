@@ -21,6 +21,7 @@ export interface HostStatusMessage {
   text: string;
   actionLabel?: string;
   onAction?: () => void;
+  bypassSuppress?: boolean;
 }
 
 export interface PairOverlayApi {
@@ -29,6 +30,10 @@ export interface PairOverlayApi {
     onClick?: (id: string) => void,
   ): void;
   setDockActionActive(id: string, active: boolean): void;
+  setDockActionBadge(
+    id: string,
+    badge: string | number | null | undefined,
+  ): void;
   setDockHidden(hidden: boolean): void;
   pushStatus(msg: HostStatusMessage | null): void;
   registerSettingsSection(
@@ -48,6 +53,10 @@ export interface DockActionRegistry {
     onClick?: (id: string) => void,
   ): void;
   setDockActionActive(id: string, active: boolean): void;
+  setDockActionBadge(
+    id: string,
+    badge: string | number | null | undefined,
+  ): void;
   setDockHidden(hidden: boolean): void;
   pushStatus(msg: HostStatusMessage | null): void;
   triggerAction(action: DockActionConfig): void;
@@ -107,6 +116,17 @@ function parseSafeActionHref(raw: unknown): string | undefined {
   return undefined;
 }
 
+function normalizeDockBadge(raw: unknown): string | number | undefined {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : undefined;
+  }
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
 export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
   const rec = toRecord(raw);
   if (!rec) return null;
@@ -120,6 +140,7 @@ export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
   const shortcut = optionalTrimmed(rec.shortcut);
   const priority = optionalFiniteNumber(rec.priority);
   const href = parseSafeActionHref(rec.href);
+  const badge = normalizeDockBadge(rec.badge);
   const out: DockActionConfig = {
     id,
     label,
@@ -132,6 +153,7 @@ export function parseDockActionConfig(raw: unknown): DockActionConfig | null {
   if (href) out.href = href;
   if (shortcut) out.shortcut = shortcut;
   if (typeof priority === "number") out.priority = priority;
+  if (badge !== undefined) out.badge = badge;
   return out;
 }
 
@@ -306,6 +328,7 @@ function parseHostStatusMessage(raw: unknown): HostStatusMessage | null {
     text,
     actionLabel: optionalString(rec.actionLabel),
     onAction,
+    ...(rec.bypassSuppress === true ? { bypassSuppress: true } : {}),
   };
 }
 
@@ -399,6 +422,32 @@ export function createDockActionRegistry(
         if (item.id === id && item.active !== active) {
           changed = true;
           next.push({ ...item, active });
+        } else {
+          next.push(item);
+        }
+      }
+      if (changed) {
+        actions = next;
+        emit();
+      }
+    },
+    setDockActionBadge(
+      id: string,
+      rawBadge: string | number | null | undefined,
+    ): void {
+      const badge = normalizeDockBadge(rawBadge);
+      let changed = false;
+      const next: DockActionConfig[] = [];
+      for (const item of actions) {
+        if (item.id === id && item.badge !== badge) {
+          changed = true;
+          if (badge === undefined) {
+            const rest = { ...item };
+            delete rest.badge;
+            next.push(rest);
+          } else {
+            next.push({ ...item, badge });
+          }
         } else {
           next.push(item);
         }
@@ -511,6 +560,19 @@ export function createDockActionRegistry(
   };
 }
 
+function applyDockActionPatch(
+  id: string,
+  detail: Record<string, unknown>,
+  registry: DockActionRegistry,
+): void {
+  if (typeof detail.active === "boolean") {
+    registry.setDockActionActive(id, detail.active);
+  }
+  if ("badge" in detail) {
+    registry.setDockActionBadge(id, normalizeDockBadge(detail.badge));
+  }
+}
+
 function handleSetDockActionEvent(
   event: Event,
   registry: DockActionRegistry,
@@ -524,9 +586,7 @@ function handleSetDockActionEvent(
     return;
   }
   const id = typeof detail.id === "string" ? detail.id : "";
-  if (id && typeof detail.active === "boolean") {
-    registry.setDockActionActive(id, detail.active);
-  }
+  if (id) applyDockActionPatch(id, detail, registry);
 }
 
 function handleSetDockHiddenEvent(
@@ -567,6 +627,7 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
       registry.registerDockAction(action, onClick),
     setDockActionActive: (id, active) =>
       registry.setDockActionActive(id, active),
+    setDockActionBadge: (id, badge) => registry.setDockActionBadge(id, badge),
     setDockHidden: (hidden) => registry.setDockHidden(hidden),
     pushStatus: (msg) => registry.pushStatus(msg),
     registerSettingsSection: (section, onChange) =>
@@ -577,6 +638,7 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
     configurable: true,
     writable: true,
   });
+  window.dispatchEvent(new CustomEvent("pair-overlay:ready"));
   const onActionEvent = (event: Event): void => {
     handleSetDockActionEvent(event, registry);
   };

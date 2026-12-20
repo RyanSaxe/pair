@@ -36,7 +36,6 @@ export interface PopoverPlacement {
   dockPlace?: DockPlace;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
-  hasStatusPill?: boolean;
   currentRoute?: string;
   artifactId?: string;
   wide?: boolean;
@@ -508,7 +507,6 @@ function pageDockAnchoredStyle(
   const edge = dockEdgeMargin(window.innerWidth);
   const dockPlace = placement.dockPlace ?? "mr";
   const width = desktopPopoverWidth(target, placement);
-  const extraClear = placement.hasStatusPill && !placement.dockFolded ? 40 : 0;
   const liveDock = readLiveDockMetrics(dockPlace);
   if (liveDock) {
     return computeFreeDockAnchoredStyle({
@@ -516,7 +514,7 @@ function pageDockAnchoredStyle(
       width,
       safe,
       viewport: { w: window.innerWidth, h: window.innerHeight },
-      extraClear,
+      extraClear: 0,
     });
   }
   const side = dockSide(dockPlace);
@@ -525,7 +523,7 @@ function pageDockAnchoredStyle(
     width: `${width}px`,
     maxHeight: "min(520px, calc(var(--vv-h, 100dvh) - 104px))",
     ...sendHorizontalPos({ dockPlace, width, safe, edge }),
-    ...dockAnchoredVerticalPos({ side, safe, edge, extraClear }),
+    ...dockAnchoredVerticalPos({ side, safe, edge, extraClear: 0 }),
   };
 }
 
@@ -547,7 +545,6 @@ export interface LockedLayoutInput {
   dockPlace?: DockPlace;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
-  hasStatusPill?: boolean;
   currentRoute?: string;
   artifactId?: string;
   size?: SurfaceSize;

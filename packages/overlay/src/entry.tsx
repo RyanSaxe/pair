@@ -52,7 +52,7 @@ import sheetFiltersCss from "./styles/sheet-filters.css";
 import sheetResponsiveCss from "./styles/sheet-responsive.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
-import statusPillCss from "./styles/status-pill.css";
+import topEdgeConsoleCss from "./styles/top-edge-console.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
 import surfaceStageCss from "./styles/surface-stage.css";
 import tokensCss from "./styles/tokens.css";
@@ -635,7 +635,7 @@ function mountOverlay(): void {
     tokensCss,
     surfaceStageCss,
     dockCss,
-    statusPillCss,
+    topEdgeConsoleCss,
     panelsCss,
     reactionsCss,
     richCss,

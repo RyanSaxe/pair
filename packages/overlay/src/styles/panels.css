@@ -941,23 +941,12 @@
   .send-popover,
   .outline-popover,
   .comments-drawer,
-  .status-slot,
-  .status-pill,
-  .status-stack,
-  .status-drawer,
-  .st-drain,
-  .st-text,
-  .st-chev,
-  .st-dr-chev,
-  .st-drawer-dot,
-  .st-tl-item::before,
   .popover,
   .pop-chip,
   .seltool,
   .sel-dock-pill,
   .sheet,
   .working,
-  .st-dot,
   .status-dot {
     animation: none !important;
     transition: none !important;

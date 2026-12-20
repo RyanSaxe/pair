@@ -97,7 +97,6 @@ export interface PopoverProps {
   dockPlace?: DockPlace;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
-  hasStatusPill?: boolean;
   statusText?: string;
   errorMessage?: string | null;
   submitting?: boolean;
@@ -892,7 +891,6 @@ export function Popover(props: PopoverProps): ReactElement {
     dockPlace: props.dockPlace,
     dockFolded: props.dockFolded,
     dockSafe: props.dockSafe,
-    hasStatusPill: props.hasStatusPill,
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
     size: resize.size,
@@ -942,7 +940,6 @@ export function Popover(props: PopoverProps): ReactElement {
           style={minimizedChipStyle({
             dockPlace: props.dockPlace,
             dockFolded: props.dockFolded,
-            hasStatusPill: props.hasStatusPill,
           })}
           onExpand={handleExpand}
           onClose={props.onClose}

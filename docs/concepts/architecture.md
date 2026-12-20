@@ -74,6 +74,7 @@ plugin-specific MCP tools:
   reminders after tool calls on that plugin's targets. For `@ryansaxe/pair`,
   `afterTool` also appends custom markdown from
   `~/.config/pair/moments/<name>.md` when present.
-- A host shell passes `dockActions` and `suppressStatusPill` to
-  `@ryansaxe/pair-overlay` to add a sidebar toggle or hide the status pill on
-  dedicated status views like `/work`.
+- A host shell passes `dockActions` (with optional live count badges) and
+  `suppressStatusPill` to `@ryansaxe/pair-overlay` to add a sidebar toggle, push
+  host status rows (such as past-round read-only notices) into the Top-Edge
+  Console, or hide passive status on dedicated views like `/work`.

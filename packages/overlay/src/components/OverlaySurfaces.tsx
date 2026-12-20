@@ -63,7 +63,6 @@ const LazyLightbox = lazy(() =>
 export interface DockLayoutInfo {
   place: DockPlace;
   folded: boolean;
-  hasStatusPill: boolean;
   safe?: SafeInsets;
 }
 
@@ -222,7 +221,6 @@ function renderPopover(
       dockPlace={dockLayout.place}
       dockFolded={dockLayout.folded}
       dockSafe={dockLayout.safe}
-      hasStatusPill={dockLayout.hasStatusPill}
       apiBase={env.apiBase}
       theme={env.theme}
       autoFocusComposer={popover.autoFocusComposer}
