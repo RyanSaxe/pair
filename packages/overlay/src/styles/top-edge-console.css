@@ -1,4 +1,4 @@
-/* Unified Top-Edge Console: visualViewport-pinned top status, shelves, and run drawer */
+/* Unified Top-Edge Console: floating .ink sibling of the Pair dock */
 
 .tec-stage {
   position: fixed;
@@ -10,99 +10,158 @@
   padding: 0 10px;
   box-sizing: border-box;
   pointer-events: none;
-  z-index: var(--z-status, 2147483015);
+  z-index: var(--z-status, 2147483002);
+}
+
+.ov-root[data-sidebar-open="true"] .tec-stage {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .tec {
-  --tec-ctl-h: 28px;
-  --tec-ctl-r: 7px;
+  --tec-pad: 5px;
+  --tec-ctl: 28px;
+  --tec-chip-h: 26px;
+  --tec-r-bottom: 14px;
+  position: relative;
   pointer-events: auto;
-  width: 100%;
-  max-width: 540px;
+  width: fit-content;
+  min-width: min(260px, 100%);
+  max-width: min(460px, 100%);
   color: var(--fg);
   font: 500 13px/1.35 var(--sans);
-  background: color-mix(in srgb, var(--raise) 97%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  backdrop-filter: blur(18px) saturate(1.2);
-  border: 1px solid var(--line-2);
-  border-top: 0;
-  border-radius: 0 0 12px 12px;
-  box-shadow: var(--shadow-lg);
+  background: var(--ink);
+  border-radius: 0 0 var(--tec-r-bottom) var(--tec-r-bottom);
+  box-shadow: var(--shadow-ink);
   overflow: hidden;
-  animation: tec-in 180ms var(--ease);
+  transition:
+    width 220ms var(--ease),
+    border-radius 220ms var(--ease),
+    box-shadow 180ms ease,
+    background 180ms ease;
+  animation: tec-in 190ms var(--ease);
 }
 
-.ov-root[data-vv-coarse="true"] .tec,
-.ov-root[data-vv-narrow="true"] .tec {
-  --tec-ctl-h: 30px;
+.tec.is-card {
+  width: min(420px, 100%);
+  border-radius: 0 0 16px 16px;
+  box-shadow: var(--shadow-pop);
+}
+
+.tec[data-tone="danger"] {
+  background: color-mix(in srgb, var(--red) 7%, var(--ink));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--red) 42%, transparent),
+    var(--shadow-ink);
+}
+
+.ov-root[data-theme="light"] .tec[data-tone="danger"] {
+  background: color-mix(in srgb, var(--red) 4%, var(--ink));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--red) 36%, transparent),
+    var(--shadow-ink);
+}
+
+.tec.is-card[data-tone="danger"] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--red) 42%, transparent),
+    var(--shadow-pop);
+}
+
+.ov-root[data-theme="light"] .tec.is-card[data-tone="danger"] {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--red) 36%, transparent),
+    var(--shadow-pop);
 }
 
 .tec.is-tucked {
   width: auto;
-  max-width: 260px;
-  border-radius: 0 0 9px 9px;
+  min-width: 0;
+  max-width: 240px;
+  border-radius: 0 0 10px 10px;
+  box-shadow: var(--shadow-ink);
+}
+
+@media (hover: hover) {
+  .tec:not(.is-card):hover {
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      var(--shadow-ink);
+  }
+  .tec[data-tone="danger"]:not(.is-card):hover {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--red) 56%, transparent),
+      var(--shadow-ink);
+  }
+}
+
+.ov-root[data-vv-coarse="true"] .tec,
+.ov-root[data-vv-narrow="true"] .tec {
+  --tec-pad: 6px;
+  --tec-ctl: 32px;
+  --tec-chip-h: 28px;
 }
 
 @keyframes tec-in {
   from {
     opacity: 0;
-    transform: translateY(-6px);
+    transform: translateY(-6px) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateY(0) scale(1);
   }
 }
 
+/* Tucked / minimized micro-pill */
 .tec-tuck-btn {
   appearance: none;
   border: 0;
   background: transparent;
-  color: var(--fg-2);
-  height: 22px;
-  padding: 0 12px;
+  color: var(--fg);
+  height: 24px;
+  padding: 0 12px 0 10px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font: 600 11.5px/1 var(--sans);
+  gap: 7px;
+  font: 500 12px/1 var(--sans);
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
-  transition:
-    background 120ms ease,
-    color 120ms ease;
+  transition: background 120ms ease;
+}
+
+.ov-root[data-vv-coarse="true"] .tec-tuck-btn,
+.ov-root[data-vv-narrow="true"] .tec-tuck-btn {
+  height: 28px;
+  padding: 0 14px 0 12px;
 }
 
 .tec-tuck-btn:hover {
   background: var(--wash);
-  color: var(--fg);
 }
 
+.tec-tuck-meta {
+  color: var(--fg-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.tec-tuck-meta::before {
+  content: "·";
+  margin: 0 5px;
+  opacity: 0.65;
+}
+
+/* Primary status row — dot center at 17.5px (14px pad + 3.5px) */
 .tec-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  min-height: 40px;
-  padding: 6px 8px 6px 12px;
+  min-height: calc(var(--tec-ctl) + var(--tec-pad) * 2);
+  padding: var(--tec-pad) var(--tec-pad) var(--tec-pad) 14px;
   box-sizing: border-box;
-}
-
-.tec-row.is-shelf {
-  min-height: 38px;
-  border-top: 1px solid var(--line);
-}
-
-.tec-row[data-tone="danger"] {
-  background: color-mix(in srgb, var(--red) 12%, transparent);
-}
-
-.tec-row[data-tone="warn"] {
-  background: color-mix(in srgb, var(--note) 11%, transparent);
-}
-
-.tec-row[data-tone="ok"] {
-  background: color-mix(in srgb, var(--ok) 8%, transparent);
 }
 
 .tec-left {
@@ -117,8 +176,9 @@
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 0;
-  margin: 0;
+  padding: 4px 4px 4px 0;
+  margin: -4px 0;
+  border-radius: 10px;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -129,7 +189,7 @@
 .tec-actions {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex: none;
 }
 
@@ -165,7 +225,7 @@
 }
 
 .tec-dot.is-busy {
-  animation: tec-pulse 1.4s ease-in-out infinite;
+  animation: tec-pulse 1.5s ease-in-out infinite;
 }
 
 @keyframes tec-pulse {
@@ -175,103 +235,56 @@
     transform: scale(1);
   }
   50% {
-    opacity: 0.42;
+    opacity: 0.4;
     transform: scale(0.84);
   }
+}
+
+.tec-label-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .tec-title {
   font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.008em;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.tec-sub {
+.tec-meta {
   font-size: 12.5px;
   font-weight: 400;
-  color: var(--fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.tec-time {
-  font: 500 11.5px/1 var(--mono);
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex: none;
 }
 
-/* Single unified button and icon grammar across every console action */
-.tec-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: var(--tec-ctl-h);
-  padding: 0 10px;
-  border-radius: var(--tec-ctl-r);
-  border: 1px solid var(--line-2);
-  background: var(--wash);
-  color: var(--fg);
-  font: 600 12px/1 var(--sans);
-  white-space: nowrap;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition:
-    background 120ms ease,
-    border-color 120ms ease,
-    opacity 120ms ease;
+.tec-meta::before {
+  content: "·";
+  margin: 0 5px;
+  opacity: 0.7;
 }
 
-.tec-btn:hover {
-  background: var(--wash-2);
+.ov-root[data-vv-narrow="true"] .tec-meta[data-just-now="true"] {
+  display: none;
 }
 
-.tec-btn:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.tec-btn.is-primary {
-  background: var(--accent);
-  border-color: transparent;
-  color: var(--on-accent);
-}
-
-.tec-btn.is-primary:hover {
-  opacity: 0.92;
-}
-
-.tec-btn.is-danger {
-  background: var(--red);
-  border-color: transparent;
-  color: var(--on-accent);
-}
-
-.tec-btn.is-danger:hover {
-  opacity: 0.92;
-}
-
-.tec-btn[data-copied="true"] {
-  border-color: color-mix(in srgb, var(--ok) 45%, transparent);
-  color: var(--ok);
-}
-
+/* Circular icon buttons matching .dock .pill icon buttons */
 .tec-ic-btn {
   appearance: none;
   flex: none;
-  width: var(--tec-ctl-h);
-  height: var(--tec-ctl-h);
+  width: var(--tec-ctl);
+  height: var(--tec-ctl);
   padding: 0;
   border: 0;
-  border-radius: var(--tec-ctl-r);
+  border-radius: 999px;
   background: transparent;
   color: var(--fg-2);
   display: inline-grid;
@@ -279,13 +292,20 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background 120ms ease,
-    color 120ms ease;
+    background 130ms ease,
+    color 130ms ease,
+    transform 100ms ease;
 }
 
-.tec-ic-btn:hover {
-  background: var(--wash);
-  color: var(--fg);
+@media (hover: hover) {
+  .tec-ic-btn:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
+}
+
+.tec-ic-btn:active {
+  transform: scale(0.92);
 }
 
 .tec-ic-btn[aria-expanded="true"] {
@@ -293,77 +313,226 @@
   color: var(--fg);
 }
 
-.tec-ic-btn[aria-expanded="true"] svg {
-  transform: rotate(180deg);
+.tec-ic-btn svg {
+  transition: transform 180ms var(--ease);
 }
 
-.tec-ic-btn svg {
-  transition: transform 160ms var(--ease);
+.tec-ic-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 
 .tec-sep {
   width: 1px;
   height: 14px;
-  background: var(--line-2);
-  margin: 0 2px;
+  background: var(--line);
+  margin: 0 3px;
   flex: none;
 }
 
-/* Expandable run drawer inside the same top-edge console */
+/* Borderless pill action chips matching .dock .pill */
+.tec-chip {
+  appearance: none;
+  border: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--tec-chip-h);
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--wash);
+  color: var(--fg);
+  font: 600 12px/1 var(--sans);
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background 130ms ease,
+    color 130ms ease,
+    transform 100ms ease,
+    opacity 120ms ease;
+}
+
+.tec-chip:hover {
+  background: var(--wash-2);
+}
+
+.tec-chip:active {
+  transform: scale(0.95);
+}
+
+.tec-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.tec-chip.is-accent {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.tec-chip.is-accent:hover {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+}
+
+.tec-chip.is-warn {
+  background: color-mix(in srgb, var(--note) 16%, transparent);
+  color: var(--note-fg);
+}
+
+.tec-chip.is-warn:hover {
+  background: color-mix(in srgb, var(--note) 24%, transparent);
+}
+
+.tec-chip.is-ok {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+
+.tec-chip.is-ok:hover {
+  background: color-mix(in srgb, var(--ok) 24%, transparent);
+}
+
+.tec-chip.is-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.tec-chip.is-primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+}
+
+.tec-chip.is-danger {
+  background: var(--red);
+  color: var(--on-accent);
+}
+
+.tec-chip.is-danger:hover {
+  background: color-mix(in srgb, var(--red) 88%, var(--fg));
+}
+
+.tec-chip[data-copied="true"] {
+  background: var(--ok);
+  color: var(--on-accent);
+}
+
+/* Attached context shelves — seamless inside .ink */
+.tec-shelf {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 38px;
+  padding: 6px 6px 6px 14px;
+  border-top: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.ov-root[data-vv-coarse="true"] .tec-shelf,
+.ov-root[data-vv-narrow="true"] .tec-shelf {
+  min-height: 40px;
+  padding: 6px 7px 6px 14px;
+}
+
+.tec-shelf[data-tone="warn"] {
+  background: color-mix(in srgb, var(--note) 5.5%, transparent);
+}
+
+.tec-shelf[data-tone="accent"] {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.tec-shelf[data-tone="ok"] {
+  background: color-mix(in srgb, var(--ok) 5%, transparent);
+}
+
+.tec-shelf[data-tone="danger"] {
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+}
+
+.tec-shelf-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Expandable run drawer — concentric 6px pad + 12px row radius */
 .tec-drawer {
   border-top: 1px solid var(--line);
-  max-height: min(320px, calc(var(--vv-h, 100dvh) - 120px));
+  max-height: min(340px, calc(var(--vv-h, 100dvh) - 140px));
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 6px 12px 8px 12px;
+  padding: 6px;
   box-sizing: border-box;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  min-width: 0;
-}
-
-.tec-run-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   min-width: 0;
 }
 
-.tec-run-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.tec-run-group {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
-  min-height: 32px;
-  padding: 3px 2px;
-  border-radius: 7px;
 }
 
-.tec-run-btn {
+/* Single unified clickable run row — glyph center aligned to 17.5px axis */
+.tec-run-row {
   appearance: none;
-  flex: 1;
-  min-width: 0;
   border: 0;
   background: transparent;
-  padding: 5px 6px;
-  border-radius: 7px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 6px 8px 5px;
+  border-radius: 12px;
   color: inherit;
   font: inherit;
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
   text-align: left;
+  min-width: 0;
   cursor: pointer;
   touch-action: manipulation;
+  transition: background 120ms ease;
+}
+
+.tec-run-row.is-static {
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .tec-run-row:not(.is-static):hover {
+    background: var(--wash);
+  }
+  .tec-run-row.is-nav:hover .tec-row-pill {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--accent);
+  }
+}
+
+.tec-run-row:not(.is-static):active {
+  background: var(--wash-2);
 }
 
 .tec-run-glyph {
+  align-self: flex-start;
   height: 18px;
+  width: 13px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.tec-run-check {
+  color: var(--ok);
+  display: inline-grid;
+  place-items: center;
   flex: none;
 }
 
@@ -378,23 +547,38 @@
 .tec-run-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
   min-width: 0;
 }
 
-.tec-run-head .tec-title {
-  flex: 0 1 auto;
-  min-width: 0;
+.tec-run-title {
   font-size: 13px;
-  font-weight: 620;
-  letter-spacing: -0.005em;
+  font-weight: 600;
+  letter-spacing: -0.008em;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
-.tec-run-head .tec-time {
-  font-size: 11px;
+.tec-run-row.is-done .tec-run-title {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.tec-run-time {
+  font-size: 12px;
+  font-weight: 400;
   color: var(--fg-3);
-  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
+}
+
+.tec-run-time::before {
+  content: "·";
+  margin: 0 5px;
+  opacity: 0.65;
 }
 
 .tec-run-sub {
@@ -408,32 +592,65 @@
   min-width: 0;
 }
 
-.tec-run-btn:hover {
+.tec-row-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 999px;
   background: var(--wash);
+  color: var(--fg-2);
+  font: 600 11.5px/1 var(--sans);
+  white-space: nowrap;
+  flex: none;
+  transition:
+    background 130ms ease,
+    color 130ms ease;
 }
 
-.tec-run-check {
-  color: var(--ok);
+.tec-row-viewing {
+  font: 500 11.5px/1 var(--sans);
+  color: var(--fg-3);
+  padding: 0 6px;
+  white-space: nowrap;
+  flex: none;
+}
+
+.tec-row-chev {
+  color: var(--fg-3);
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
   display: inline-grid;
   place-items: center;
   flex: none;
 }
 
+.tec-row-chev svg {
+  transition: transform 160ms var(--ease);
+}
+
+.tec-run-row[aria-expanded="true"] .tec-row-chev svg {
+  transform: rotate(180deg);
+}
+
+/* Step timeline aligned to 17.5px glyph axis */
 .tec-tl {
   list-style: none;
-  margin: 2px 0 6px 14px;
-  padding: 0 0 0 12px;
-  border-left: 1px solid var(--line-2);
+  margin: 0 8px 6px 11px;
+  padding: 2px 0 4px 15px;
+  border-left: 1.5px solid var(--line);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 5px;
+  gap: 6px;
   min-width: 0;
 }
 
 .tec-tl-item {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 9px;
   min-width: 0;
   font-size: 12px;
   line-height: 1.4;
@@ -463,45 +680,102 @@
   overflow-wrap: break-word;
 }
 
+/* Hairline-separated Earlier disclosure */
+.tec-earlier {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
 .tec-earlier-btn {
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 4px;
-  border-radius: 6px;
-  color: var(--fg-3);
-  font: 600 11.5px/1.2 var(--sans);
-  display: inline-flex;
+  width: 100%;
+  display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  padding: 8px 8px;
+  border-radius: 10px;
+  color: var(--fg-3);
+  font: 500 12px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
-  justify-self: start;
+  touch-action: manipulation;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
 }
 
 .tec-earlier-btn:hover {
-  color: var(--fg);
   background: var(--wash);
+  color: var(--fg);
+}
+
+.tec-earlier-btn svg {
+  transition: transform 160ms var(--ease);
+}
+
+.tec-earlier-btn[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+.tec-offline-body {
+  padding: 8px 8px 6px;
+  display: grid;
+  gap: 10px;
 }
 
 .tec-drawer-empty {
-  margin: 4px 0;
+  margin: 0;
   font-size: 12.5px;
+  line-height: 1.48;
   color: var(--fg-2);
 }
 
 .tec-drawer-ft {
   display: flex;
   justify-content: flex-end;
-  padding-top: 6px;
-  border-top: 1px solid var(--line);
+  gap: 8px;
 }
 
-/* Bottom 2px progress / drain hairline */
-.tec-rail {
-  height: 2px;
+.tec-copy-fallback-area {
   width: 100%;
-  background: var(--line);
+  box-sizing: border-box;
+  font: 400 12px/1.4 var(--mono);
+  color: var(--fg);
+  background: var(--wash);
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .tec-copy-fallback-area {
+    font-size: 16px;
+  }
+}
+
+/* Inset bottom hairline — never clipped by rounded corners */
+.tec-rail {
+  position: absolute;
+  left: 18px;
+  right: 18px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
   overflow: hidden;
+  pointer-events: none;
+}
+
+.tec.is-tucked .tec-rail {
+  left: 14px;
+  right: 14px;
 }
 
 .tec-fill {
@@ -524,7 +798,7 @@
 }
 
 .tec-fill.is-busy {
-  width: 45%;
+  width: 42%;
   animation: tec-indeterminate 1.8s ease-in-out infinite;
 }
 
@@ -572,7 +846,9 @@
   .tec-dot.is-busy,
   .tec-fill.is-busy,
   .tec-fill.is-draining,
-  .tec-ic-btn svg {
+  .tec-ic-btn svg,
+  .tec-row-chev svg,
+  .tec-earlier-btn svg {
     animation: none;
     transition: none;
   }

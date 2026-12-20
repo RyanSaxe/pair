@@ -1,42 +1,30 @@
 /**
- * Unified Top-Edge Console pinned to the live visualViewport top edge.
- * Renders live agent runs (with expandable run list and step timelines),
- * attached hairline shelves (thread reply jump, past round/revision read-only
- * notice, stacked alerts), offline reconnect/copy fallback, delete undo drain,
- * and 22px ceiling retraction using one uniform button and icon grammar.
+ * Unified Top-Edge Console: floating .ink sibling of the Pair dock.
+ * Renders live agent runs (with unified single-click run rows and aligned step
+ * timelines), attached hairline shelves (thread reply jump, past round/revision
+ * read-only notice, stacked alerts), offline copy fallback, delete undo drain,
+ * and floating micro-pill minimization with zero host layout shift.
  */
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ArrowUpRight,
-  ArrowUpToLine,
-  Check,
-  ChevronDown,
-  Copy,
-  X,
-} from "lucide-react";
-import type {
-  DeliveryReceipt,
-  LiveRunStep,
-} from "@ryansaxe/pair-protocol/overlay-types";
-import { copyTextSafely } from "../clipboard.ts";
-import {
-  extractThreadIdFromRunId,
-  type CalmRunSummary,
-} from "../state/calmStatus.ts";
-import type {
-  StatusPillAction,
-  StatusPillModel,
-  StatusPillTone,
-} from "../state/status.ts";
+import { ChevronDown, Minus } from "lucide-react";
+import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
+import type { CalmRunSummary } from "../state/calmStatus.ts";
+import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-
-const INLINE_COPY_CONFIRM_MS = 1500;
-const PIP_TONES: readonly StatusPillTone[] = ["accent", "ok", "warn"];
+import {
+  CopyChip,
+  hasInlineChips,
+  RunRow,
+  runThreadId,
+  StatusActionButtons,
+  StatusPips,
+} from "./TopEdgeConsoleParts.tsx";
 
 export interface TopEdgeConsoleProps {
   readonly status: StatusPillModel | null;
   readonly hidden?: boolean;
+  readonly openThreadId?: string | null;
   readonly onStatusAction: (action: StatusPillAction) => void;
   readonly onDismissWake?: (key: string) => void;
   readonly onRetryWake: (
@@ -44,242 +32,19 @@ export interface TopEdgeConsoleProps {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
-function isRunNavigable(run: CalmRunSummary): boolean {
-  return Boolean(
-    run.threadId || extractThreadIdFromRunId(run.runId) || run.href,
-  );
-}
-
-function formatStepClock(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const d = new Date(ms);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-}
-
-function resolveStepState(
-  step: LiveRunStep,
-  isLast: boolean,
-  runState: CalmRunSummary["state"],
-): "running" | "done" | "error" {
-  if (step.status) return step.status;
-  if (runState === "done") return "done";
-  if (runState === "error" && isLast) return "error";
-  return isLast ? "running" : "done";
-}
-
-function resolveButtonClass(tone: StatusPillTone, primary?: boolean): string {
-  if (tone === "danger" && primary) return "tec-btn is-danger";
-  if (primary) return "tec-btn is-primary";
-  return "tec-btn";
-}
-
-function CopyButton(props: {
-  readonly text: string;
-  readonly label: string;
-  readonly tone: StatusPillTone;
-  readonly primary?: boolean;
-  readonly onFallback?: (text: string) => void;
-}): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
-  return (
-    <button
-      type="button"
-      className={resolveButtonClass(props.tone, props.primary)}
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.text).then((ok) => {
-          if (!ok) {
-            setCopied(false);
-            props.onFallback?.(props.text);
-            return;
-          }
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, INLINE_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied ? (
-        <Check size={12} aria-hidden="true" />
-      ) : (
-        <Copy size={12} aria-hidden="true" />
-      )}
-      <span>{copied ? "Copied" : props.label}</span>
-    </button>
-  );
-}
-
-function RetryButton(props: {
-  readonly target: WakeRetryRequest;
-  readonly tone: StatusPillTone;
-  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
-}): ReactElement {
-  const [retrying, setRetrying] = useState(false);
-  return (
-    <button
-      type="button"
-      className={resolveButtonClass(props.tone, true)}
-      disabled={retrying}
-      onClick={() => {
-        if (retrying) return;
-        setRetrying(true);
-        void Promise.resolve(props.onRetryWake(props.target))
-          .catch(() => undefined)
-          .finally(() => setRetrying(false));
-      }}
-    >
-      {retrying ? "Retrying…" : "Retry"}
-    </button>
-  );
-}
-
-function StatusPips(props: { readonly status: StatusPillModel }): ReactElement {
-  const runs = props.status.runs ?? [];
-  const active = runs.filter((r) => r.state === "running");
-  if (active.length > 1) {
-    const shown = active.slice(0, 3);
-    return (
-      <span className="tec-pips" aria-hidden="true">
-        {shown.map((run, idx) => (
-          <span
-            key={run.runId}
-            className="tec-dot is-busy"
-            data-tone={PIP_TONES[idx] ?? "accent"}
-          />
-        ))}
-      </span>
-    );
-  }
-  return (
-    <span
-      className={props.status.busy ? "tec-dot is-busy" : "tec-dot"}
-      data-tone={props.status.tone}
-      aria-hidden="true"
-    />
-  );
-}
-
-function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
-  const { run } = props;
-  const steps: readonly LiveRunStep[] =
-    run.recentSteps.length > 0
-      ? run.recentSteps
-      : [{ text: run.currentStep, at: run.updatedAt, status: run.state }];
-  return (
-    <ol className="tec-tl">
-      {steps.map((step, idx) => {
-        const isLast = idx === steps.length - 1;
-        const st = resolveStepState(step, isLast, run.state);
-        return (
-          <li
-            key={`${run.runId}:${step.at}:${step.text}`}
-            className="tec-tl-item"
-            data-state={st}
-          >
-            <time className="tec-tl-time">{formatStepClock(step.at)}</time>
-            <span className="tec-tl-text">{step.text}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function RunStateGlyph(props: {
-  readonly state: CalmRunSummary["state"];
-}): ReactElement {
-  if (props.state === "done") {
-    return (
-      <span className="tec-run-check" aria-hidden="true">
-        <Check size={12} strokeWidth={2.6} />
-      </span>
-    );
-  }
-  return (
-    <span
-      className={props.state === "running" ? "tec-dot is-busy" : "tec-dot"}
-      data-tone={props.state === "error" ? "danger" : "accent"}
-      aria-hidden="true"
-    />
-  );
-}
-
-function RunRow(props: {
-  readonly run: CalmRunSummary;
-  readonly expanded: boolean;
-  readonly onToggle: () => void;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
-}): ReactElement {
-  const { run, expanded, onOpenRun } = props;
-  const navigable = isRunNavigable(run);
-  const showStepPreview = Boolean(run.currentStep && (!expanded || navigable));
-  return (
-    <div className="tec-run-group">
-      <div className="tec-run-row">
-        <button
-          type="button"
-          className="tec-run-btn"
-          aria-expanded={navigable ? undefined : expanded}
-          onClick={() => {
-            if (navigable) onOpenRun(run);
-            else props.onToggle();
-          }}
-        >
-          <span className="tec-run-glyph" aria-hidden="true">
-            <RunStateGlyph state={run.state} />
-          </span>
-          <span className="tec-run-copy">
-            <span className="tec-run-head">
-              <span className="tec-title">{run.label}</span>
-              <span className="tec-time">{run.elapsed.text}</span>
-            </span>
-            {showStepPreview && (
-              <span className="tec-run-sub">{run.currentStep}</span>
-            )}
-          </span>
-        </button>
-        {navigable && (
-          <button
-            type="button"
-            className="tec-btn"
-            onClick={() => onOpenRun(run)}
-          >
-            <span>Jump</span>
-            <ArrowUpRight size={12} aria-hidden="true" />
-          </button>
-        )}
-      </div>
-      {!navigable && expanded && <RunTimeline run={run} />}
-    </div>
-  );
-}
-
 function OfflineDrawerBody(props: {
   readonly copyText?: string;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
   return (
-    <>
+    <div className="tec-offline-body">
       <p className="tec-drawer-empty">
         No live agent is connected. Your comments stay saved as drafts until an
         agent reconnects or you paste a handoff.
       </p>
       {props.copyText && (
         <div className="tec-drawer-ft">
-          <CopyButton
+          <CopyChip
             text={props.copyText}
             label="Copy for agent"
             tone="danger"
@@ -288,22 +53,25 @@ function OfflineDrawerBody(props: {
           />
         </div>
       )}
-    </>
+    </div>
   );
 }
 
 function PrimaryRunsBody(props: {
   readonly runs: readonly CalmRunSummary[];
   readonly expandedId: string | null;
+  readonly openThreadId?: string | null;
   readonly onToggle: (id: string) => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
 }): ReactElement {
-  const { runs, expandedId, onToggle, onOpenRun } = props;
+  const { runs, expandedId, openThreadId, onToggle, onOpenRun } = props;
   if (runs.length === 1 && runs[0]) {
     return (
       <RunRow
         run={runs[0]}
         expanded
+        canToggle={false}
+        openThreadId={openThreadId}
         onToggle={() => undefined}
         onOpenRun={onOpenRun}
       />
@@ -316,6 +84,8 @@ function PrimaryRunsBody(props: {
           key={run.runId}
           run={run}
           expanded={expandedId === run.runId}
+          canToggle
+          openThreadId={openThreadId}
           onToggle={() => onToggle(run.runId)}
           onOpenRun={onOpenRun}
         />
@@ -326,6 +96,7 @@ function PrimaryRunsBody(props: {
 
 function RunDrawer(props: {
   readonly status: StatusPillModel;
+  readonly openThreadId?: string | null;
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
@@ -354,20 +125,21 @@ function RunDrawer(props: {
         <PrimaryRunsBody
           runs={primary}
           expandedId={expandedId}
+          openThreadId={props.openThreadId}
           onToggle={toggle}
           onOpenRun={props.onOpenRun}
         />
       )}
       {earlier.length > 0 && (
-        <>
+        <div className="tec-earlier">
           <button
             type="button"
             className="tec-earlier-btn"
             aria-expanded={showEarlier}
             onClick={() => setShowEarlier((prev) => !prev)}
           >
-            <span>Earlier ({earlier.length})</span>
-            <ChevronDown size={12} aria-hidden="true" />
+            <span>Earlier · {earlier.length}</span>
+            <ChevronDown size={13} aria-hidden="true" />
           </button>
           {showEarlier &&
             earlier.map((run) => (
@@ -375,75 +147,15 @@ function RunDrawer(props: {
                 key={run.runId}
                 run={run}
                 expanded={expandedId === run.runId}
+                canToggle
+                openThreadId={props.openThreadId}
                 onToggle={() => toggle(run.runId)}
                 onOpenRun={props.onOpenRun}
               />
             ))}
-        </>
+        </div>
       )}
     </section>
-  );
-}
-
-function ActionTrigger(props: {
-  readonly item: StatusPillModel;
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-}): ReactElement | null {
-  const { item, onStatusAction } = props;
-  if (!item.actionLabel || !item.action) return null;
-  const action = item.action;
-  const isPrimary = item.actionTone === "accent" && item.tone === "danger";
-  return (
-    <button
-      type="button"
-      className={resolveButtonClass(item.tone, isPrimary)}
-      onClick={() => onStatusAction(action)}
-    >
-      {item.actionLabel}
-    </button>
-  );
-}
-
-function StatusActionButtons(props: {
-  readonly item: StatusPillModel;
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
-  readonly onCopyFallback: (text: string) => void;
-}): ReactElement {
-  const { item, onStatusAction, onDismissWake, onRetryWake, onCopyFallback } =
-    props;
-  const dismissKey = onDismissWake ? item.dismissKey : undefined;
-  return (
-    <>
-      {item.retryTarget && (
-        <RetryButton
-          target={item.retryTarget}
-          tone={item.tone}
-          onRetryWake={onRetryWake}
-        />
-      )}
-      {item.copyText && (
-        <CopyButton
-          text={item.copyText}
-          label={item.copyLabel ?? "Copy"}
-          tone={item.tone}
-          primary={item.tone === "danger"}
-          onFallback={item.copyFallback ? onCopyFallback : undefined}
-        />
-      )}
-      <ActionTrigger item={item} onStatusAction={onStatusAction} />
-      {dismissKey && onDismissWake && (
-        <button
-          type="button"
-          className="tec-ic-btn"
-          aria-label="Dismiss notice"
-          onClick={() => onDismissWake(dismissKey)}
-        >
-          <X size={14} aria-hidden="true" />
-        </button>
-      )}
-    </>
   );
 }
 
@@ -456,14 +168,14 @@ function ShelfRow(props: {
 }): ReactElement {
   const { item } = props;
   return (
-    <div className="tec-row is-shelf" data-tone={item.tone}>
+    <div className="tec-shelf" data-tone={item.tone}>
       <div className="tec-left">
         <span
           className={item.busy ? "tec-dot is-busy" : "tec-dot"}
           data-tone={item.tone}
           aria-hidden="true"
         />
-        <span className="tec-title">{item.text}</span>
+        <span className="tec-shelf-title">{item.text}</span>
       </div>
       <div className="tec-actions">
         <StatusActionButtons
@@ -484,15 +196,15 @@ function SecondaryReplyShelf(props: {
   readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
 }): ReactElement {
   return (
-    <div className="tec-row is-shelf" data-tone="warn">
+    <div className="tec-shelf" data-tone="accent">
       <div className="tec-left">
-        <span className="tec-dot" data-tone="warn" aria-hidden="true" />
-        <span className="tec-title">Agent replied</span>
+        <span className="tec-dot" data-tone="accent" aria-hidden="true" />
+        <span className="tec-shelf-title">Agent replied</span>
       </div>
       <div className="tec-actions">
         <button
           type="button"
-          className="tec-btn"
+          className="tec-chip is-accent"
           onClick={() => props.onStatusAction(props.action)}
         >
           {props.label}
@@ -508,62 +220,99 @@ function CopyFallbackPanel(props: {
 }): ReactElement {
   return (
     <section className="tec-drawer" aria-label="Copy fallback">
-      <p className="tec-drawer-empty">
-        Clipboard access is unavailable on this origin. Select and copy:
-      </p>
-      <textarea
-        readOnly
-        rows={3}
-        value={props.text}
-        onFocus={(ev) => ev.currentTarget.select()}
-        style={{
-          width: "100%",
-          font: "400 12px/1.4 var(--mono)",
-          color: "var(--fg)",
-          background: "var(--wash)",
-          border: "1px solid var(--line-2)",
-          borderRadius: "7px",
-          padding: "6px 8px",
-        }}
-      />
-      <div className="tec-drawer-ft">
-        <button type="button" className="tec-btn" onClick={props.onClose}>
-          Close
-        </button>
+      <div className="tec-offline-body">
+        <p className="tec-drawer-empty">
+          Clipboard access is unavailable on this origin. Select and copy:
+        </p>
+        <textarea
+          readOnly
+          rows={3}
+          className="tec-copy-fallback-area"
+          value={props.text}
+          onFocus={(ev) => ev.currentTarget.select()}
+        />
+        <div className="tec-drawer-ft">
+          <button type="button" className="tec-chip" onClick={props.onClose}>
+            Close
+          </button>
+        </div>
       </div>
     </section>
   );
 }
 
 function canRetractStatus(status: StatusPillModel): boolean {
+  if (status.dismissKey) return false;
   if (status.action?.kind === "cancel_pick") return false;
   if (status.action?.kind === "cancel_capture") return false;
   if (status.action?.kind === "undo_delete") return false;
   return true;
 }
 
-function formatTuckLabel(status: StatusPillModel): string {
-  if (status.calmLabel) {
-    return status.elapsedText
-      ? `${status.calmLabel} · ${status.elapsedText}`
-      : status.calmLabel;
-  }
-  return status.shortText ?? status.text;
+function hasStatusDrawer(status: StatusPillModel): boolean {
+  if (!status.drawerEnabled) return false;
+  return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
+}
+
+function hasShelves(status: StatusPillModel): boolean {
+  return Boolean(
+    (status.secondaryLabel && status.secondaryAction) ||
+    (status.extraStates && status.extraStates.length > 0),
+  );
+}
+
+function isUrgentStatus(status: StatusPillModel): boolean {
+  if (status.tone === "danger" || status.tone === "warn") return true;
+  const kind = status.action?.kind;
+  return kind === "reload_revision" || kind === "open_thread";
+}
+
+function statusAttentionKey(status: StatusPillModel | null): string {
+  if (!status) return "idle";
+  const shelfKey = (status.extraStates ?? [])
+    .map((item) => item.dismissKey ?? `${item.tone}:${item.text}`)
+    .join("|");
+  const secondaryKey = status.secondaryLabel ?? "";
+  const urgentKey = isUrgentStatus(status)
+    ? `${status.tone}:${status.text}:${status.action?.kind ?? ""}`
+    : "calm";
+  return `${urgentKey}#${secondaryKey}#${shelfKey}`;
+}
+
+function resolveCalmMeta(
+  status: StatusPillModel,
+  drawerOpen: boolean,
+): string | null {
+  if (drawerOpen) return null;
+  return status.elapsedText ?? null;
 }
 
 function PrimaryLabel(props: {
   readonly status: StatusPillModel;
+  readonly drawerOpen: boolean;
 }): ReactElement {
-  const { status } = props;
-  if (status.calmLabel && status.elapsedText) {
+  const { status, drawerOpen } = props;
+  if (status.calmLabel) {
+    const meta = resolveCalmMeta(status, drawerOpen);
     return (
-      <>
+      <span className="tec-label-wrap">
         <span className="tec-title">{status.calmLabel}</span>
-        <span className="tec-time">{status.elapsedText}</span>
-      </>
+        {meta && (
+          <span
+            className="tec-meta"
+            data-just-now={status.elapsedIsJustNow ? "true" : undefined}
+          >
+            {meta}
+          </span>
+        )}
+      </span>
     );
   }
-  return <span className="tec-title">{status.text}</span>;
+  return (
+    <span className="tec-label-wrap">
+      <span className="tec-title">{status.shortText ?? status.text}</span>
+    </span>
+  );
 }
 
 function renderConsoleHairline(status: StatusPillModel): ReactElement | null {
@@ -605,12 +354,10 @@ function PrimaryRow(props: {
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
   const { status, hasDrawer, drawerOpen, retractable } = props;
-  const wrapRow = status.tone === "danger" && Boolean(status.copyText);
+  const showWindowControls = hasDrawer || retractable;
+  const showChipSep = hasInlineChips(status) && showWindowControls;
   return (
-    <div
-      className={wrapRow ? "tec-row is-wrap" : "tec-row"}
-      data-tone={status.tone}
-    >
+    <div className="tec-row" data-tone={status.tone}>
       {hasDrawer ? (
         <button
           type="button"
@@ -619,12 +366,12 @@ function PrimaryRow(props: {
           onClick={props.onToggleDrawer}
         >
           <StatusPips status={status} />
-          <PrimaryLabel status={status} />
+          <PrimaryLabel status={status} drawerOpen={drawerOpen} />
         </button>
       ) : (
         <div className="tec-left">
           <StatusPips status={status} />
-          <PrimaryLabel status={status} />
+          <PrimaryLabel status={status} drawerOpen={false} />
         </div>
       )}
 
@@ -636,6 +383,7 @@ function PrimaryRow(props: {
           onRetryWake={props.onRetryWake}
           onCopyFallback={props.onCopyFallback}
         />
+        {showChipSep && <span className="tec-sep" aria-hidden="true" />}
         {hasDrawer && (
           <button
             type="button"
@@ -647,9 +395,6 @@ function PrimaryRow(props: {
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         )}
-        {hasDrawer && retractable && (
-          <span className="tec-sep" aria-hidden="true" />
-        )}
         {retractable && (
           <button
             type="button"
@@ -657,7 +402,7 @@ function PrimaryRow(props: {
             aria-label="Retract status console"
             onClick={props.onTuck}
           >
-            <ArrowUpToLine size={14} aria-hidden="true" />
+            <Minus size={14} aria-hidden="true" />
           </button>
         )}
       </div>
@@ -665,15 +410,13 @@ function PrimaryRow(props: {
   );
 }
 
-function hasStatusDrawer(status: StatusPillModel): boolean {
-  if (!status.drawerEnabled) return false;
-  return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
-}
-
 function ConsoleTuckedBar(props: {
   readonly status: StatusPillModel;
   readonly onExpand: () => void;
 }): ReactElement {
+  const label =
+    props.status.calmLabel ?? props.status.shortText ?? props.status.text;
+  const meta = props.status.calmLabel ? props.status.elapsedText : undefined;
   return (
     <div className="tec-stage" data-pair-ignore="1">
       <output className="tec is-tucked" aria-live="polite">
@@ -684,7 +427,10 @@ function ConsoleTuckedBar(props: {
           onClick={props.onExpand}
         >
           <StatusPips status={props.status} />
-          <span>{formatTuckLabel(props.status)}</span>
+          <span className="tec-label-wrap">
+            <span>{label}</span>
+            {meta && <span className="tec-tuck-meta">{meta}</span>}
+          </span>
         </button>
         {renderConsoleHairline(props.status)}
       </output>
@@ -724,10 +470,61 @@ function ConsoleShelves(props: {
   );
 }
 
+function swallowNextOutsideClick(): void {
+  let timerId: number | null = null;
+  const stopClick = (ev: MouseEvent): void => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+    cleanup();
+  };
+  const cleanup = (): void => {
+    window.removeEventListener("click", stopClick, true);
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+  window.addEventListener("click", stopClick, true);
+  timerId = window.setTimeout(cleanup, 400);
+}
+
+function useConsoleDismiss(
+  active: boolean,
+  consoleRef: { current: HTMLOutputElement | null },
+  onDismiss: () => void,
+): void {
+  useEffect(() => {
+    if (!active) return undefined;
+    const onPointerDown = (ev: PointerEvent): void => {
+      const node = consoleRef.current;
+      if (!node) return;
+      if (!ev.composedPath().includes(node)) {
+        swallowNextOutsideClick();
+        onDismiss();
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent): void => {
+      if (ev.key !== "Escape") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      onDismiss();
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return (): void => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [active, consoleRef, onDismiss]);
+}
+
 function ConsoleExpanded(props: {
   readonly status: StatusPillModel;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
+  readonly openThreadId?: string | null;
+  readonly consoleRef: { current: HTMLOutputElement | null };
   readonly onToggleDrawer: () => void;
   readonly onTuck: () => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
@@ -739,10 +536,15 @@ function ConsoleExpanded(props: {
   const { status, drawerOpen, copyFallbackText } = props;
   const hasDrawer = hasStatusDrawer(status);
   const retractable = canRetractStatus(status);
+  const isCard =
+    (drawerOpen && hasDrawer) ||
+    Boolean(copyFallbackText) ||
+    hasShelves(status);
   return (
     <div className="tec-stage" data-pair-ignore="1">
       <output
-        className="tec"
+        ref={props.consoleRef}
+        className={isCard ? "tec is-card" : "tec"}
         aria-live="polite"
         data-tone={status.tone}
         data-busy={status.busy ? "true" : undefined}
@@ -769,6 +571,7 @@ function ConsoleExpanded(props: {
         {drawerOpen && hasDrawer && (
           <RunDrawer
             status={status}
+            openThreadId={props.openThreadId}
             onOpenRun={props.onOpenRun}
             onCopyFallback={(text) => props.onCopyFallback(text)}
           />
@@ -785,24 +588,80 @@ function ConsoleExpanded(props: {
   );
 }
 
+interface ConsoleDerivedState {
+  readonly attentionKey: string;
+  readonly drawerOpen: boolean;
+  readonly tucked: boolean;
+  readonly copyFallbackText: string | null;
+}
+
+function deriveConsoleUiState(
+  status: StatusPillModel | null,
+  keys: {
+    drawerOpenForKey: string | null;
+    tuckedForKey: string | null;
+    copyFallback: { key: string; text: string } | null;
+  },
+): ConsoleDerivedState {
+  const attentionKey = statusAttentionKey(status);
+  if (!status) {
+    return {
+      attentionKey,
+      drawerOpen: false,
+      tucked: false,
+      copyFallbackText: null,
+    };
+  }
+  return {
+    attentionKey,
+    drawerOpen:
+      hasStatusDrawer(status) && keys.drawerOpenForKey === attentionKey,
+    tucked: canRetractStatus(status) && keys.tuckedForKey === attentionKey,
+    copyFallbackText:
+      keys.copyFallback?.key === attentionKey ? keys.copyFallback.text : null,
+  };
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
-  const { status, hidden, onStatusAction, onDismissWake, onRetryWake } = props;
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [tucked, setTucked] = useState(false);
-  const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
+  const { status, hidden, openThreadId, onStatusAction } = props;
+  const [drawerOpenForKey, setDrawerOpenForKey] = useState<string | null>(null);
+  const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
+  const [copyFallback, setCopyFallback] = useState<{
+    key: string;
+    text: string;
+  } | null>(null);
+  const consoleRef = useRef<HTMLOutputElement | null>(null);
+  const ui = deriveConsoleUiState(status, {
+    drawerOpenForKey,
+    tuckedForKey,
+    copyFallback,
+  });
+
+  const collapseOverlayPanels = useCallback((): void => {
+    setDrawerOpenForKey(null);
+    setCopyFallback(null);
+  }, []);
+
+  useConsoleDismiss(
+    Boolean(
+      status && !hidden && !ui.tucked && (ui.drawerOpen || ui.copyFallbackText),
+    ),
+    consoleRef,
+    collapseOverlayPanels,
+  );
 
   const handleOpenRun = useCallback(
     (run: CalmRunSummary): void => {
-      const threadId = run.threadId ?? extractThreadIdFromRunId(run.runId);
+      const threadId = runThreadId(run);
       if (threadId) {
-        setDrawerOpen(false);
+        setDrawerOpenForKey(null);
         onStatusAction({ kind: "open_thread", threadId });
         return;
       }
       if (run.href) {
-        setDrawerOpen(false);
+        setDrawerOpenForKey(null);
         onStatusAction({ kind: "navigate_href", href: run.href });
       }
     },
@@ -810,28 +669,39 @@ export function TopEdgeConsole(
   );
 
   if (!status || hidden) return null;
-
-  if (tucked && canRetractStatus(status)) {
+  if (ui.tucked) {
     return (
-      <ConsoleTuckedBar status={status} onExpand={() => setTucked(false)} />
+      <ConsoleTuckedBar
+        status={status}
+        onExpand={() => setTuckedForKey(null)}
+      />
     );
   }
 
   return (
     <ConsoleExpanded
       status={status}
-      drawerOpen={drawerOpen}
-      copyFallbackText={copyFallbackText}
-      onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
+      drawerOpen={ui.drawerOpen}
+      copyFallbackText={ui.copyFallbackText}
+      openThreadId={openThreadId}
+      consoleRef={consoleRef}
+      onToggleDrawer={() =>
+        setDrawerOpenForKey((prev) =>
+          prev === ui.attentionKey ? null : ui.attentionKey,
+        )
+      }
       onTuck={() => {
-        setDrawerOpen(false);
-        setTucked(true);
+        setDrawerOpenForKey(null);
+        setCopyFallback(null);
+        setTuckedForKey(ui.attentionKey);
       }}
       onOpenRun={handleOpenRun}
-      onCopyFallback={setCopyFallbackText}
+      onCopyFallback={(text) =>
+        setCopyFallback(text ? { key: ui.attentionKey, text } : null)
+      }
       onStatusAction={onStatusAction}
-      onDismissWake={onDismissWake}
-      onRetryWake={onRetryWake}
+      onDismissWake={props.onDismissWake}
+      onRetryWake={props.onRetryWake}
     />
   );
 }
