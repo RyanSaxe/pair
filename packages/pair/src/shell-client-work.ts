@@ -913,18 +913,10 @@ export const SHELL_CLIENT_KEYS_SCRIPT = `
     void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
   }
 
-  function shouldReloadForShellVersion(nextVersion) {
-    if (!nextVersion || !BOOT.shellVersion || nextVersion === BOOT.shellVersion) {
-      return false;
-    }
-    const active = document.activeElement;
-    if (isEditableElement(active)) return false;
-    const host = document.getElementById("__pair_overlay_host__");
-    if (isEditableElement(host && host.shadowRoot ? host.shadowRoot.activeElement : null)) {
-      return false;
-    }
-    window.location.reload();
-    return true;
+  function hasNewShellVersion(nextVersion) {
+    return Boolean(
+      nextVersion && BOOT.shellVersion && nextVersion !== BOOT.shellVersion,
+    );
   }
 
   document.addEventListener("keydown", (evt) => {

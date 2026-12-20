@@ -593,7 +593,10 @@ export function buildShellClientScript(
   }
 
   async function applyViewFragment(data, parsed, opts) {
-    if (shouldReloadForShellVersion(data.shellVersion)) return false;
+    if (opts.pushState && hasNewShellVersion(data.shellVersion)) {
+      window.location.assign(opts.href);
+      return true;
+    }
     let modules;
     if (data.tsxModuleUrl && !data.tsxCompileError) {
       modules = await Promise.all([
@@ -786,6 +789,7 @@ export function buildShellClientScript(
       }
     }
     if (controller.signal.aborted) return false;
+    if (mode === "refresh") return false;
     if (pushState) window.location.assign(href);
     else window.location.reload();
     return false;
