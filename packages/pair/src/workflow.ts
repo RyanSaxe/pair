@@ -42,7 +42,7 @@ const PHASE_INTENTS: Readonly<
     {
       id: "build",
       label: "Build",
-      description: "Start building what Agreed describes now.",
+      description: "Build the current agreed scope and apply your notes.",
       isDefault: false,
     },
   ],

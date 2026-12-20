@@ -85,11 +85,13 @@ alignment.
 
 ## Keep Agreed current
 
-Write each alignment as it stands now, and keep the list short enough to read.
+Agreed holds the currently aligned contract and active scope, not a
+chronological log of every past round. Write each alignment as it stands now,
+and keep the list focused on what still governs the work.
 
 - Merge alignments that have become parts of one decision. Keep one `id` and
   every exact detail.
-- Remove an alignment that no longer holds, and say on the round's page what
-  replaced it.
+- Remove an alignment that is superseded or no longer active scope, and say on
+  the round's page what replaced it.
 - Leave out progress, plans for the next round, and anything the reviewer did
   not decide.

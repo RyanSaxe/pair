@@ -513,10 +513,29 @@ export const PAIR_CARDS_CSS = `
 .pair-round-progress[open] > .pair-round-progress-head::after {
   content: "▴";
 }
-.pair-round-progress[open] > .pair-prog-list {
+.pair-round-progress[open] > .pair-prog-list:first-of-type {
   margin-top: 10px;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+.pair-prog-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 4px;
+  font: 600 10.5px/1 var(--sans);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+.pair-prog-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.pair-prog-list.pair-prog-threads {
+  margin-top: 2px;
 }
 .pair-prog-ic {
   width: 16px;

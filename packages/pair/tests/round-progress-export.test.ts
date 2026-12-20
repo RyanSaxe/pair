@@ -723,3 +723,35 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
     /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
   );
 });
+
+void test("Work live activity card separates round runs from thread runs with a Threads divider", async (t) => {
+  const harness = await startPairHarness(t);
+  await harness.tools.create_collection({
+    id: "work-div",
+    title: "Work Divider",
+    providerId: "pair",
+    lease: makeActiveLease("Claude Code"),
+    pages: [
+      { id: "p1", title: "Page 1", kind: "html", content: "<p>Done</p>" },
+    ],
+  });
+  await harness.tools.set_status({
+    targetId: "work-div",
+    runId: "main",
+    state: "running",
+    text: "Building Round 2",
+  });
+  await harness.tools.set_status({
+    targetId: "work-div",
+    runId: "thread:thr-abc",
+    label: "Thread #12",
+    state: "running",
+    text: "Checking details",
+  });
+
+  const workHtml = await (await fetch(`${harness.url}/s/work-div/work`)).text();
+  assert.match(
+    workHtml,
+    /Building Round 2[\s\S]*?<div class="pair-prog-divider"><span>Threads<\/span><\/div><ul class="pair-prog-list pair-prog-threads">[\s\S]*?Thread #12/,
+  );
+});

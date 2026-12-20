@@ -296,18 +296,34 @@ function buildPendingFeedbackFallbackItem(
   };
 }
 
+function isThreadLiveRun(run: LiveRun): boolean {
+  return run.runId.startsWith("thread:");
+}
+
 function buildLiveRunProgressItems(
   runs: readonly LiveRun[],
   latestBatch?: FeedbackBatch,
-): RoundProgressItem[] {
-  const onlyRun = runs.length === 1 ? runs[0] : undefined;
-  if (onlyRun && onlyRun.runId === "main" && onlyRun.steps.length > 0) {
-    return mapMainStepsToProgressItems(onlyRun);
+): {
+  readonly items: RoundProgressItem[];
+  readonly threadItems: RoundProgressItem[];
+} {
+  const nonThread = runs.filter((run) => !isThreadLiveRun(run));
+  const threadRuns = runs.filter(isThreadLiveRun);
+  const threadItems = threadRuns.map(mapRunToProgressItem);
+  const onlyMain = nonThread.length === 1 ? nonThread[0] : undefined;
+  if (onlyMain && onlyMain.runId === "main" && onlyMain.steps.length > 0) {
+    return { items: mapMainStepsToProgressItems(onlyMain), threadItems };
   }
-  if (runs.length > 0) {
-    return runs.map(mapRunToProgressItem);
+  if (nonThread.length > 0) {
+    return { items: nonThread.map(mapRunToProgressItem), threadItems };
   }
-  return [buildPendingFeedbackFallbackItem(latestBatch)];
+  if (threadItems.length > 0 && !latestBatch) {
+    return { items: [], threadItems };
+  }
+  return {
+    items: [buildPendingFeedbackFallbackItem(latestBatch)],
+    threadItems,
+  };
 }
 
 function selectActiveCardRuns(
@@ -352,12 +368,17 @@ function renderActiveLiveWorkCard(
 ): string {
   const latestBatch = live.pendingFeedback?.at(-1);
   const runs = selectActiveCardRuns(live.liveRuns, latestBatch);
-  const items = buildLiveRunProgressItems(runs, latestBatch);
+  const { items, threadItems } = buildLiveRunProgressItems(runs, latestBatch);
   const startedAt = findCardStartedAt(runs, latestBatch, live.liveStatus);
+  const title =
+    !latestBatch && items.length === 0 && threadItems.length > 0
+      ? "Replying to threads"
+      : resolveFeedbackCardTitle(round.number, latestBatch);
   return renderRoundProgressCard({
-    title: resolveFeedbackCardTitle(round.number, latestBatch),
+    title,
     startedAt,
     items,
+    threadItems,
   });
 }
 

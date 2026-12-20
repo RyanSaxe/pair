@@ -58,6 +58,7 @@ export interface RoundProgressCardInput {
   readonly title?: string;
   readonly startedAt?: string;
   readonly items: readonly RoundProgressItem[];
+  readonly threadItems?: readonly RoundProgressItem[];
   readonly nowMs?: number;
 }
 
@@ -545,25 +546,48 @@ function resolveRoundProgressTitle(input: RoundProgressCardInput): string {
   return "Building round";
 }
 
+function renderThreadProgressSection(
+  threadItems: readonly RoundProgressItem[],
+  hasPrimaryItems: boolean,
+  nowMs: number,
+): string {
+  if (threadItems.length === 0) return "";
+  const rows = threadItems
+    .map((item) => renderRoundProgressRow(item, nowMs))
+    .join("\n");
+  const divider = hasPrimaryItems
+    ? '<div class="pair-prog-divider"><span>Threads</span></div>'
+    : "";
+  return `${divider}<ul class="pair-prog-list pair-prog-threads">${rows}</ul>`;
+}
+
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   const nowMs = input.nowMs ?? Date.now();
   const title = resolveRoundProgressTitle(input);
+  const threadItems = input.threadItems ?? [];
+  const allItems = [...input.items, ...threadItems];
   const startedMs = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
   const elapsedTag =
     input.startedAt && Number.isFinite(startedMs)
       ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`
       : "";
-  const hasRunning = input.items.some((item) => item.state === "now");
+  const hasRunning = allItems.some((item) => item.state === "now");
   const statusIcon = hasRunning
     ? '<span class="pk-pulse" aria-hidden="true"></span>'
     : '<span class="pair-prog-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
   const countMeta =
-    input.items.length > 1
-      ? `<span class="pair-round-progress-count">${input.items.length} items</span>`
+    allItems.length > 1
+      ? `<span class="pair-round-progress-count">${allItems.length} items</span>`
       : "";
-  const rows = input.items
-    .map((item) => renderRoundProgressRow(item, nowMs))
-    .join("\n");
+  const primaryList =
+    input.items.length > 0
+      ? `<ul class="pair-prog-list">${input.items.map((item) => renderRoundProgressRow(item, nowMs)).join("\n")}</ul>`
+      : "";
+  const threadSection = renderThreadProgressSection(
+    threadItems,
+    input.items.length > 0,
+    nowMs,
+  );
 
   return `<details class="pair-card pair-round-progress" data-round-progress="active">
   <summary class="pair-round-progress-head">
@@ -572,7 +596,7 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     ${countMeta}
     ${elapsedTag}
   </summary>
-  <ul class="pair-prog-list">${rows}</ul>
+  ${primaryList}${threadSection}
 </details>`;
 }
 

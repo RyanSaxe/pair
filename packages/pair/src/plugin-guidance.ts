@@ -47,6 +47,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     "- Pass an object for metadata.agreed. Use items for the list of settled decisions. Never use alignments as a key.",
     "- Open every attachment, and read each thread about a decision with read_thread.",
     "- Compare every note with the alignments on Agreed. Record only what the reviewer settled, with sourceLabel and their exact words in sourceQuote.",
+    "- Treat Agreed as the live contract, not a round-by-round log: merge related alignments, rewrite changed ones in place, and remove items that are superseded or no longer active scope.",
     "- A decision with no chosen option and a question with no answer are still open. A recommendation without a comment is settled only when everythingElseLooksGood is true.",
     "- When the reviewer asks you to decide, take the option you recommended, and say in the alignment's detail that you chose it.",
     `- When a note asks for other work, include ${proposalShape} in metadata unless a proposal already covers it. Always pass delivers. Use state: "open" for new proposals.`,
