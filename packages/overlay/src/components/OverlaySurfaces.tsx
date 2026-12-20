@@ -42,6 +42,7 @@ import {
 } from "../state/surface.ts";
 import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
+import { CommentsDrawer } from "./CommentsDrawer.tsx";
 import { HubSwitcher } from "./HubSwitcher.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
@@ -109,6 +110,9 @@ export interface SurfaceRenderContext {
   onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
   onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
+  onJumpPageComment: (kind: "note" | "thread", id: string) => void;
+  onHoverMark: (id: string | null) => void;
+  activeMarkId: string | null;
 }
 
 function openLightboxSurface(
@@ -610,6 +614,26 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
   );
 }
 
+function renderCommentsDrawer(ctx: SurfaceRenderContext): ReactElement {
+  return (
+    <CommentsDrawer
+      notes={ctx.sync.feedback.notes}
+      threads={ctx.sync.feedback.threads}
+      unreadThreadIds={ctx.sync.unreadThreadIds}
+      currentRoute={ctx.currentRoute}
+      artifactId={ctx.env.artifactId}
+      activeId={ctx.activeMarkId}
+      dockPlace={ctx.dockLayout.place}
+      dockFolded={ctx.dockLayout.folded}
+      onHoverItem={ctx.onHoverMark}
+      onJumpToItem={ctx.onJumpPageComment}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+    />
+  );
+}
+
 function renderSwitcher(ctx: SurfaceRenderContext): ReactElement {
   return (
     <HubSwitcher
@@ -677,32 +701,31 @@ export function OverlayInteractionBoxes(props: {
   );
 }
 
+const STATIC_SURFACE_RENDERERS: Readonly<
+  Partial<
+    Record<
+      OverlaySurface["kind"],
+      (ctx: SurfaceRenderContext) => ReactElement | null
+    >
+  >
+> = {
+  idle: () => null,
+  send: renderSendPopover,
+  outline: renderOutlinePopover,
+  comments: renderCommentsDrawer,
+  switcher: renderSwitcher,
+  settings: renderSettings,
+};
+
 export function renderOverlaySurface(
   surface: OverlaySurface,
   ctx: SurfaceRenderContext,
 ): ReactElement | null {
-  switch (surface.kind) {
-    case "idle":
-      return null;
-    case "popover":
-      return renderPopover(surface, ctx);
-    case "send":
-      return renderSendPopover(ctx);
-    case "outline":
-      return renderOutlinePopover(ctx);
-    case "switcher":
-      return renderSwitcher(ctx);
-    case "sheet":
-      return renderSheet(surface, ctx);
-    case "settings":
-      return renderSettings(ctx);
-    case "stage":
-      return renderStage(surface, ctx);
-    case "lightbox":
-      return renderLightbox(surface, ctx);
-    default: {
-      const exhaustive: never = surface;
-      return exhaustive;
-    }
-  }
+  const staticRenderer = STATIC_SURFACE_RENDERERS[surface.kind];
+  if (staticRenderer) return staticRenderer(ctx);
+  if (surface.kind === "popover") return renderPopover(surface, ctx);
+  if (surface.kind === "sheet") return renderSheet(surface, ctx);
+  if (surface.kind === "stage") return renderStage(surface, ctx);
+  if (surface.kind === "lightbox") return renderLightbox(surface, ctx);
+  return null;
 }

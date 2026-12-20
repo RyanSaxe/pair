@@ -742,7 +742,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     if (!sr) return { ariaLabel: "", inboxTabText: "", desc: "" };
     const sheet = sr.querySelector(".sheet.cw");
-    const inboxTab = sr.querySelector(".cw-seg button");
+    const inboxTab = sr.querySelector('.cw-tab[data-tab="inbox"]');
     const descEl = sr.querySelector(".cw-pick-desc");
     return {
       ariaLabel: sheet?.getAttribute("aria-label") ?? "",
@@ -792,7 +792,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   await recent.getByRole("button", { name: "🚀" }).click();
   await chip.waitFor({ state: "hidden" });
   await trigger.waitFor();
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("tab", { name: "Search", exact: true }).click();
   await page
     .locator(".cw-row")
     .filter({ hasText: "Confirm spacing on target card" })
@@ -950,7 +950,7 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
   assert.equal(note.status, 201);
   await page.goto(env.hubUrl + "/s/" + env.sessionId + "/p/page-two");
   await page.locator('[data-act="bell"]').click();
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  await page.getByRole("tab", { name: "Search", exact: true }).click();
   const row = page
     .locator(".cw-row")
     .filter({ hasText: "Check baseline grid" });

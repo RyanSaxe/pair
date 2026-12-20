@@ -38,7 +38,6 @@ import {
   type PopoverTarget,
 } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
-import { syncActiveElementTarget } from "../highlights.ts";
 import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
 import {
   composeSurfaceTranslate,
@@ -806,21 +805,10 @@ function NewTargetBoxes(props: {
   currentRoute?: string;
   artifactId?: string;
 }): ReactElement | null {
-  const newElementAnchor =
-    !props.anchorHidden &&
-    props.target.kind === "new" &&
-    props.target.anchor.kind === "element"
-      ? props.target.anchor
-      : null;
-  useEffect(
-    () => syncActiveElementTarget(newElementAnchor, props.mode),
-    [newElementAnchor, props.mode],
-  );
   if (
     props.anchorHidden ||
     props.target.kind !== "new" ||
-    props.target.anchor.kind === "page" ||
-    props.target.anchor.kind === "element"
+    props.target.anchor.kind === "page"
   ) {
     return null;
   }

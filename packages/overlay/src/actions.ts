@@ -18,7 +18,10 @@ import type {
   Submission,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { resolveAnchorGeometry } from "./anchors.ts";
+import {
+  resolveAnchorGeometry,
+  resolveUnclippedAnchorGeometry,
+} from "./anchors.ts";
 import type { ExcalidrawScene, SceneElement } from "./drawing/scene.ts";
 import type { BoxRect } from "./hooks/commentTargeting.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";
@@ -94,7 +97,8 @@ function scrollRectInContainer(container: HTMLElement, rect: DOMRect): void {
 }
 
 function scrollAnchorGeometry(anchor: Anchor): boolean {
-  const geom = resolveAnchorGeometry(anchor);
+  const geom =
+    resolveAnchorGeometry(anchor) ?? resolveUnclippedAnchorGeometry(anchor);
   if (!geom) return false;
   const { el, rect } = geom;
   const container = findScrollContainer(el?.parentElement ?? null);
@@ -118,6 +122,72 @@ function scrollAnchorGeometry(anchor: Anchor): boolean {
     syncTopLayerScrollVars();
   }
   return true;
+}
+
+function resolveScrollBehavior(requested: ScrollBehavior): ScrollBehavior {
+  if (
+    requested === "smooth" &&
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  ) {
+    return "instant";
+  }
+  return requested;
+}
+
+export function scrollAnchorToCenter(
+  anchor: Anchor,
+  requestedBehavior: ScrollBehavior = "smooth",
+): { moved: boolean; container: HTMLElement | null } {
+  const geom = resolveUnclippedAnchorGeometry(anchor);
+  if (!geom) return { moved: false, container: null };
+  const behavior = resolveScrollBehavior(requestedBehavior);
+  const { el, rect } = geom;
+  const container = findScrollContainer(el?.parentElement ?? null);
+  if (container) {
+    const cRect = container.getBoundingClientRect();
+    const relTop = rect.top - cRect.top;
+    const focusH = Math.min(rect.height, cRect.height * 0.44);
+    const desiredTop = Math.max(24, Math.round((cRect.height - focusH) / 2));
+    const maxScroll = Math.max(
+      0,
+      container.scrollHeight - container.clientHeight,
+    );
+    const targetTop = Math.max(
+      0,
+      Math.min(
+        maxScroll,
+        Math.round(container.scrollTop + relTop - desiredTop),
+      ),
+    );
+    const moved = Math.abs(targetTop - container.scrollTop) >= 8;
+    if (moved) {
+      container.scrollTo({ top: targetTop, behavior });
+      syncTopLayerScrollVars();
+    }
+    return { moved, container };
+  }
+  const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
+  const safeTop = Math.max(24, stickyBottom + 20);
+  const focusH = Math.min(rect.height, window.innerHeight * 0.44);
+  const desiredTop = Math.max(
+    safeTop,
+    Math.round((window.innerHeight - focusH) / 2),
+  );
+  const maxScroll = Math.max(
+    0,
+    document.documentElement.scrollHeight - window.innerHeight,
+  );
+  const targetTop = Math.max(
+    0,
+    Math.min(maxScroll, Math.round(window.scrollY + rect.top - desiredTop)),
+  );
+  const moved = Math.abs(targetTop - window.scrollY) >= 8;
+  if (moved) {
+    window.scrollTo({ top: targetTop, behavior });
+    syncTopLayerScrollVars();
+  }
+  return { moved, container: null };
 }
 
 export function scrollAnchorIfOffscreen(anchor: Anchor): void {
@@ -607,7 +677,12 @@ function claimThreadReadAck(
 export function openFeedbackSelection(
   kind: "note" | "thread",
   id: string,
-  ctx: { notes: Note[]; threads: Thread[]; transport: OverlayTransport },
+  ctx: {
+    notes: Note[];
+    threads: Thread[];
+    transport: OverlayTransport;
+    skipScroll?: boolean;
+  },
 ): {
   selection: ActiveSelection;
   draft: { text: string; attachments: Attachment[] };
@@ -615,14 +690,14 @@ export function openFeedbackSelection(
   if (kind === "note") {
     const note = ctx.notes.find((item) => item.id === id);
     if (!note) return null;
-    scrollAnchorIfOffscreen(note.anchor);
+    if (!ctx.skipScroll) scrollAnchorIfOffscreen(note.anchor);
     return {
       selection: { kind: "note", noteId: id },
       draft: { text: note.text, attachments: note.attachments },
     };
   }
   const thread = ctx.threads.find((item) => item.id === id);
-  if (thread) scrollAnchorIfOffscreen(thread.anchor);
+  if (thread && !ctx.skipScroll) scrollAnchorIfOffscreen(thread.anchor);
   if (claimThreadReadAck(ctx.transport, thread)) {
     void ctx.transport
       .send({

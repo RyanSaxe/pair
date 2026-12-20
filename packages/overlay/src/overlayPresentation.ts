@@ -26,6 +26,7 @@ const LIGHTBOX_LOAD_ERROR =
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
+  "comments",
   "switcher",
   "sheet",
   "settings",
@@ -57,6 +58,7 @@ function shouldHideDockPill(surface: OverlaySurface): boolean {
   if (
     surface.kind === "send" ||
     surface.kind === "outline" ||
+    surface.kind === "comments" ||
     surface.kind === "switcher"
   ) {
     return true;

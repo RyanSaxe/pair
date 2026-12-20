@@ -7,6 +7,7 @@ import {
   Home,
   Layers,
   Menu,
+  MessageSquareText,
   MousePointerClick,
   PanelLeft,
   Plus,
@@ -23,12 +24,14 @@ import type { DockOverflowItem } from "./DockOverflow.tsx";
 export interface DockIconItemsInput {
   readonly dockActions?: readonly DockActionConfig[];
   readonly bellUnreadCount: number;
+  readonly pageCommentCount?: number;
   readonly commentMode: boolean;
   readonly captureMode?: boolean;
   readonly showOutline?: boolean;
   readonly outlineOpen?: boolean;
   readonly outlineKind?: "artifact" | "collection";
   readonly outlineIsPast?: boolean;
+  readonly commentsOpen?: boolean;
   readonly switcherOpen?: boolean;
   readonly settingsOpen?: boolean;
   readonly readOnlyNotes?: boolean;
@@ -36,6 +39,7 @@ export interface DockIconItemsInput {
   readonly onToggleComment: () => void;
   readonly onToggleCapture?: () => void;
   readonly onToggleOutline?: () => void;
+  readonly onToggleComments?: () => void;
   readonly onToggleSwitcher?: () => void;
   readonly onOpenGeneral: () => void;
   readonly onOpenBell: () => void;
@@ -142,6 +146,31 @@ function buildOutlineIconItem(
   };
 }
 
+function buildCommentsIconItem(props: DockIconItemsInput): DockOverflowItem {
+  const pageCount = props.pageCommentCount ?? 0;
+  const open = props.commentsOpen === true;
+  const label =
+    pageCount > 0
+      ? `Comments on this page (${pageCount})`
+      : "Comments on this page";
+  return {
+    id: "comments",
+    slot: "core",
+    priority: DOCK_ICON_PRIORITIES.comments,
+    label: "Comments on this page",
+    tip: "Page comments · M",
+    ariaLabel: label,
+    dataAct: "comments",
+    className: open ? "pill comments-btn on" : "pill comments-btn",
+    active: open,
+    ariaExpanded: open,
+    shortcut: "M",
+    badge: formatSendBadgeCount(pageCount),
+    icon: <MessageSquareText size={16} />,
+    onClick: () => props.onToggleComments?.(),
+  };
+}
+
 export function buildDockIconItems(
   props: DockIconItemsInput,
 ): DockOverflowItem[] {
@@ -158,7 +187,7 @@ export function buildDockIconItems(
     props.bellUnreadCount > 0
       ? `Inbox & search (${props.bellUnreadCount} unread)`
       : "Inbox & search";
-  const generalLabel = props.readOnlyNotes ? "Ask about page" : "General note";
+  const generalLabel = props.readOnlyNotes ? "Ask about page" : "Page note";
   const coreItems: DockOverflowItem[] = [
     {
       id: "switcher",
@@ -192,6 +221,7 @@ export function buildDockIconItems(
       icon: <MousePointerClick size={16} />,
       onClick: props.onToggleComment,
     },
+    buildCommentsIconItem(props),
     {
       id: "capture",
       slot: "core",

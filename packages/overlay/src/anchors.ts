@@ -753,6 +753,26 @@ export function isAnchorVisibleInDom(anchor: Anchor): boolean {
   return isElementVisible(raw.el) && !isInsideClosedDisclosure(raw.el);
 }
 
+/**
+ * Resolves the unclipped DOM bounding rect for any visible anchor, even when
+ * scrolled outside an overflow scroll pane such as `.pair-scroll`.
+ */
+export function resolveUnclippedAnchorGeometry(
+  anchor: Anchor,
+): { el: Element | null; rect: DOMRect } | null {
+  const raw = resolveRawAnchor(anchor);
+  if (!raw || raw.rawRect.width < 1 || raw.rawRect.height < 1) {
+    return null;
+  }
+  if (
+    raw.el &&
+    (!isElementVisible(raw.el) || isInsideClosedDisclosure(raw.el))
+  ) {
+    return null;
+  }
+  return { el: raw.el, rect: raw.rawRect };
+}
+
 export function resolveAnchorRect(anchor: Anchor): DOMRect | null {
   return resolveAnchorGeometry(anchor)?.rect ?? null;
 }

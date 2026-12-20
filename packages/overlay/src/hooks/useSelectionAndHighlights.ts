@@ -189,6 +189,8 @@ export function useSelectionAndHighlights(options: {
   notes: Note[];
   threads: Thread[];
   activeId: string | null;
+  hoveredId?: string | null;
+  pulsedId?: string | null;
   currentRoute?: string;
   artifactId?: string;
   dismissOutsideEnabled: boolean;
@@ -208,6 +210,8 @@ export function useSelectionAndHighlights(options: {
     notes,
     threads,
     activeId,
+    hoveredId = null,
+    pulsedId = null,
     currentRoute,
     artifactId,
     dismissOutsideEnabled,
@@ -260,6 +264,8 @@ export function useSelectionAndHighlights(options: {
         notes,
         threads,
         activeId,
+        hoveredId,
+        pulsedId,
         currentRoute,
         artifactId,
       });
@@ -290,7 +296,16 @@ export function useSelectionAndHighlights(options: {
       observer.disconnect();
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
     };
-  }, [hostElement, notes, threads, activeId, currentRoute, artifactId]);
+  }, [
+    hostElement,
+    notes,
+    threads,
+    activeId,
+    hoveredId,
+    pulsedId,
+    currentRoute,
+    artifactId,
+  ]);
 
   useEffect(() => {
     const isTargetIgnored = (target: EventTarget | null): boolean =>

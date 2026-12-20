@@ -61,6 +61,7 @@ export function Section(props: SectionProps): ReactElement {
 }
 
 export interface CardProps {
+  id?: string;
   title?: string;
   subtitle?: string;
   children?: ReactNode;
@@ -70,7 +71,11 @@ export interface CardProps {
 
 export function Card(props: CardProps): ReactElement {
   return (
-    <div className={cx("pk-card", props.className)} style={props.style}>
+    <div
+      id={props.id}
+      className={cx("pk-card", props.className)}
+      style={props.style}
+    >
       {props.title && <h3 className="pk-card-title">{props.title}</h3>}
       {props.subtitle && <p className="pk-card-sub">{props.subtitle}</p>}
       {props.children}

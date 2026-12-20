@@ -366,7 +366,7 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
   });
   await page.waitForTimeout(150);
   await page
-    .locator('#__pair_overlay_host__ button[aria-label^="Pin "]')
+    .locator("#__pair_overlay_host__ button.mark-corner-trigger")
     .first()
     .click();
   await page.waitForTimeout(150);

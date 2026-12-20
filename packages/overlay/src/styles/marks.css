@@ -1,0 +1,295 @@
+/* Direct in-place comment marks (element frames, region frames, uniform
+ * top-right corner speech-bubble triggers, and 650ms focus pulses). All
+ * rendered strictly inside the overlay Shadow DOM. */
+
+.mark-frame {
+  --mark-tone: var(--note);
+  position: absolute;
+  box-sizing: border-box;
+  border-radius: 12px;
+  transition:
+    background-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.mark-frame[data-variant="ask"] {
+  --mark-tone: var(--accent);
+}
+
+.mark-frame[data-variant="done"] {
+  --mark-tone: var(--fg-3);
+}
+
+.mark-frame[data-compact="true"] {
+  border-radius: 7px;
+}
+
+/* Soft direct element/card highlight (interior stays interactive) */
+.mark-element {
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--mark-tone) 54%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 5.5%, transparent);
+}
+
+.ov-root[data-theme="dark"] .mark-element {
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--mark-tone) 48%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 6.5%, transparent);
+}
+
+.mark-element[data-hovered="true"],
+.mark-element[data-active="true"] {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 88%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 10.5%, transparent);
+}
+
+/* Quiet non-intrusive clickable edge hit zones around element borders */
+.mark-edge {
+  position: absolute;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.mark-edge:focus-visible {
+  outline: 2px solid var(--mark-tone);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mark-edge-top {
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 10px;
+}
+
+.mark-edge-bottom {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 10px;
+}
+
+.mark-edge-left {
+  top: 10px;
+  bottom: 10px;
+  left: 0;
+  width: 10px;
+}
+
+.mark-edge-right {
+  top: 10px;
+  bottom: 10px;
+  right: 0;
+  width: 10px;
+}
+
+/* Direct region highlight frame (interior click/tap opens popover) */
+.mark-region {
+  pointer-events: none;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--mark-tone) 62%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 5.5%, transparent);
+}
+
+.ov-root[data-theme="dark"] .mark-region {
+  box-shadow: inset 0 0 0 1.5px
+    color-mix(in srgb, var(--mark-tone) 56%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 7%, transparent);
+}
+
+.mark-region[data-hovered="true"],
+.mark-region[data-active="true"] {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 92%, transparent),
+    0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
+  background: color-mix(in srgb, var(--mark-tone) 11%, transparent);
+}
+
+.mark-region-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+
+/* Uniform top-right corner speech-bubble trigger on element & region marks */
+.mark-corner-trigger {
+  --mark-tone: var(--note);
+  position: absolute;
+  z-index: 2;
+  pointer-events: auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--mark-tone) 13%, var(--raise));
+  color: var(--mark-tone);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mark-tone) 42%, transparent),
+    0 1px 4px color-mix(in srgb, var(--fg) 14%, transparent);
+  cursor: pointer;
+  transition:
+    transform 140ms var(--ease),
+    background-color 140ms ease,
+    box-shadow 140ms ease,
+    color 140ms ease;
+}
+
+.ov-root[data-theme="light"] .mark-corner-trigger[data-variant="note"],
+.ov-root[data-theme="light"] .mark-corner-trigger[data-variant="draft"] {
+  color: color-mix(in srgb, var(--note) 76%, #1c1917);
+  background: color-mix(in srgb, var(--note) 15%, var(--raise));
+}
+
+.ov-root[data-theme="dark"] .mark-corner-trigger {
+  background: color-mix(in srgb, var(--mark-tone) 15%, var(--raise));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--mark-tone) 44%, transparent),
+    0 2px 6px rgba(0, 0, 0, 0.38);
+}
+
+.mark-corner-trigger[data-variant="ask"] {
+  --mark-tone: var(--accent);
+}
+
+.mark-corner-trigger[data-variant="done"] {
+  --mark-tone: var(--fg-3);
+}
+
+.mark-corner-trigger svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (hover: hover) {
+  .mark-corner-trigger:hover {
+    z-index: 3;
+    transform: scale(1.08);
+    background: color-mix(in srgb, var(--mark-tone) 22%, var(--raise));
+    box-shadow:
+      inset 0 0 0 1.5px color-mix(in srgb, var(--mark-tone) 76%, transparent),
+      0 3px 10px color-mix(in srgb, var(--mark-tone) 22%, transparent);
+  }
+}
+
+.mark-corner-trigger[data-hovered="true"],
+.mark-corner-trigger[data-active="true"] {
+  z-index: 3;
+  transform: scale(1.08);
+  background: color-mix(in srgb, var(--mark-tone) 22%, var(--raise));
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--mark-tone) 80%, transparent),
+    0 3px 10px color-mix(in srgb, var(--mark-tone) 24%, transparent);
+}
+
+.mark-corner-trigger:active {
+  transform: scale(0.95);
+}
+
+.mark-corner-trigger:focus-visible {
+  outline: 2px solid var(--mark-tone);
+  outline-offset: 2px;
+}
+
+.mark-corner-trigger .mark-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--raise);
+  pointer-events: none;
+}
+
+@media (pointer: coarse) {
+  .mark-corner-trigger::after {
+    content: "";
+    position: absolute;
+    top: -10px;
+    bottom: -10px;
+    left: -14px;
+    right: -6px;
+    border-radius: 999px;
+  }
+}
+
+/* Brief 650ms Shadow DOM focus pulse when jumping to a mark */
+.mark-pulse {
+  --mark-tone: var(--note);
+  position: absolute;
+  pointer-events: none;
+  border-radius: 12px;
+  z-index: 2;
+  animation: mark-focus-pulse 650ms var(--ease) both;
+}
+
+.mark-pulse[data-variant="ask"] {
+  --mark-tone: var(--accent);
+}
+
+.mark-pulse[data-kind="text"] {
+  border-radius: 4px;
+}
+
+.mark-pulse[data-kind="region"] {
+  border-radius: 10px;
+}
+
+@keyframes mark-focus-pulse {
+  0% {
+    box-shadow:
+      0 0 0 0 color-mix(in srgb, var(--mark-tone) 78%, transparent),
+      0 0 0 0 color-mix(in srgb, var(--mark-tone) 34%, transparent);
+    background: color-mix(in srgb, var(--mark-tone) 26%, transparent);
+  }
+  45% {
+    box-shadow:
+      0 0 0 2px color-mix(in srgb, var(--mark-tone) 82%, transparent),
+      0 0 0 8px color-mix(in srgb, var(--mark-tone) 18%, transparent);
+    background: color-mix(in srgb, var(--mark-tone) 16%, transparent);
+  }
+  100% {
+    box-shadow:
+      0 0 0 2px transparent,
+      0 0 0 12px transparent;
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mark-frame,
+  .mark-corner-trigger {
+    transition: none !important;
+  }
+  .mark-pulse {
+    animation: none !important;
+    box-shadow: 0 0 0 2px var(--mark-tone);
+  }
+}

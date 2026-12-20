@@ -37,9 +37,11 @@ import {
   writeStoredOverlayTheme,
 } from "./overlayPresentation.ts";
 import { resolveHubBase } from "./state/notifications.ts";
+import commentsDrawerCss from "./styles/comments-drawer.css";
 import dockCss from "./styles/dock.css";
 import hubSwitcherCss from "./styles/hub-switcher.css";
 import inboxCss from "./styles/inbox.css";
+import marksCss from "./styles/marks.css";
 import outlineCss from "./styles/outline.css";
 import reactionsCss from "./styles/reactions.css";
 import panelsCss from "./styles/panels.css";
@@ -632,10 +634,12 @@ function mountOverlay(): void {
     sheetFiltersCss,
     sendSheetCss,
     outlineCss,
+    commentsDrawerCss,
     settingsCss,
     surfaceResizeCss,
     hubSwitcherCss,
     inboxCss,
+    marksCss,
     stageCss,
   ];
   style.textContent = cssBlocks.join("\n");

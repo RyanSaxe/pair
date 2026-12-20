@@ -455,13 +455,15 @@
   transition: none;
 }
 
-.dock [data-act="bell"] .ic {
+.dock [data-act="bell"] .ic,
+.dock [data-act="comments"] .ic {
   position: relative;
   overflow: visible;
 }
 
 /* Numeric unread notification count badge hugging the Bell icon shoulder */
-.dock [data-act="bell"] .bell-cnt {
+.dock [data-act="bell"] .bell-cnt,
+.dock [data-act="comments"] .bell-cnt {
   position: absolute;
   top: -6px;
   right: -7px;
@@ -478,6 +480,20 @@
   font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
+}
+
+.dock [data-act="comments"] .bell-cnt {
+  background: var(--raise);
+  color: var(--fg);
+  box-shadow:
+    inset 0 0 0 1px var(--line-2),
+    0 0 0 2px var(--ink);
+}
+
+.dock [data-act="comments"].on .bell-cnt {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--ink);
 }
 
 .dock [data-act="send"] {

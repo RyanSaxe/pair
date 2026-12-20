@@ -661,10 +661,6 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
     },
     ...coreIcons,
   ];
-  const eightHostedIcons = [
-    ...fullHostedIcons,
-    { id: "extra", slot: "end" as const, priority: 30 },
-  ];
 
   // Landscape 844x390 desktop vertical rail: 6 and 7 icons fit with ZERO overflow
   const landscapeRailLimit = computeDockVisibleLimit(sixHostedIcons, {
@@ -737,31 +733,66 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
     0,
   );
 
-  // 390px phone with 8 icons reserves 1 slot for `...` -> 6 visible, 2 overflow
-  const phoneEightLimit = computeDockVisibleLimit(eightHostedIcons, {
+  // 390px phone with 8 real session icons reserves 1 slot for `...` -> 6 visible, 2 overflow:
+  // Settings overflows first, then Pick element (C), keeping Sidebar, Page comments (M),
+  // Screenshot (S), Bell, Page note (G), and Switch hub (J) on the bar.
+  const pairSessionKeys = [
+    "switcher",
+    "comment",
+    "comments",
+    "capture",
+    "general",
+    "bell",
+    "settings",
+  ] as const;
+  const pairSessionIcons = [
+    { id: "sidebar", slot: "start" as const, priority: 90 },
+    ...pairSessionKeys.map((id) => ({
+      id,
+      slot: "core" as const,
+      priority: DOCK_ICON_PRIORITIES[id],
+    })),
+  ];
+  const phoneEightLimit = computeDockVisibleLimit(pairSessionIcons, {
     place: "bc",
     viewport: { w: 390, h: 844 },
     compact: true,
     edge: 8,
   });
   assert.equal(phoneEightLimit, 6);
+  assert.deepEqual(
+    partitionByPriority(pairSessionIcons, 7).overflow.map((i) => i.id),
+    ["settings"],
+  );
+  const phoneEightPartition = partitionByPriority(
+    pairSessionIcons,
+    phoneEightLimit,
+  );
+  assert.deepEqual(
+    phoneEightPartition.visible.map((i) => i.id),
+    ["sidebar", "switcher", "comments", "capture", "general", "bell"],
+  );
+  assert.deepEqual(
+    phoneEightPartition.overflow.map((i) => i.id),
+    ["comment", "settings"],
+  );
 
-  // 320px ultra-narrow phone overflows gracefully: 4 visible icons + `...` with zero clip
-  const narrowLimit = computeDockVisibleLimit(fullHostedIcons, {
+  // 320px ultra-narrow phone keeps Sidebar, Page comments (M), Screenshot (S), and Bell
+  const narrowLimit = computeDockVisibleLimit(pairSessionIcons, {
     place: "bc",
     viewport: { w: 320, h: 568 },
     compact: true,
     edge: 6,
   });
   assert.equal(narrowLimit, 4);
-  const narrowPartition = partitionByPriority(fullHostedIcons, narrowLimit);
+  const narrowPartition = partitionByPriority(pairSessionIcons, narrowLimit);
   assert.deepEqual(
     narrowPartition.visible.map((i) => i.id),
-    ["sidebar", "outline", "comment", "bell"],
+    ["sidebar", "comments", "capture", "bell"],
   );
   assert.deepEqual(
     narrowPartition.overflow.map((i) => i.id),
-    ["general", "settings", "capture"],
+    ["general", "switcher", "comment", "settings"],
   );
 
   // Ultra-tiny 260px viewport still preserves CORE_DOCK_VISIBLE_ICONS floor
@@ -779,15 +810,15 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
   assert.equal(resolveEffectiveDockPlace("mr", 800, 1280), "mr");
   assert.equal(resolveEffectiveDockPlace("tc", 844, 390), "tc");
 
-  // Explicit maxVisible keeps backwards-compatible priority partitioning
+  // Explicit maxVisible keeps priority partitioning with Capture/General/Bell over Comment/Settings
   const explicit = partitionByPriority(coreIcons, 3);
   assert.deepEqual(
     explicit.visible.map((i) => i.id),
-    ["comment", "general", "bell"],
+    ["capture", "general", "bell"],
   );
   assert.deepEqual(
     explicit.overflow.map((i) => i.id),
-    ["settings", "capture"],
+    ["comment", "settings"],
   );
 });
 

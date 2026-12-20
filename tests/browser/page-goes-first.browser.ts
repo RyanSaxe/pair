@@ -366,13 +366,20 @@ void test("Playwright WebKit (375px touch): <div onClick>, <p>, and open Radix S
   await page.waitForTimeout(100);
   assert.equal(await hasPopover(page), false);
 
-  // 3. Open Radix Select -> tap dock Pick element -> menu stays open -> tap Rose Pine
+  // 3. Open Radix Select -> open dock overflow -> tap Pick element -> menu stays open -> tap Rose Pine
   await page.locator('[role="combobox"]').tap();
   await page.waitForSelector('[role="option"]', { timeout: 3_000 });
-  await page
+  const directCommentBtn = page
     .locator("#__pair_overlay_host__")
-    .locator('[data-act="comment"]')
-    .tap();
+    .locator('[data-act="comment"]');
+  if ((await directCommentBtn.count()) === 0) {
+    await page
+      .locator("#__pair_overlay_host__")
+      .locator('[data-act="more"]')
+      .tap();
+    await page.waitForTimeout(80);
+  }
+  await directCommentBtn.tap();
   await page.waitForTimeout(100);
   assert.equal(
     await page.locator('[role="option"]', { hasText: "Rose Pine" }).isVisible(),

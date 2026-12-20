@@ -20,7 +20,8 @@ export type ResizableSurfaceKey =
   | "sheet"
   | "send"
   | "settings"
-  | "outline";
+  | "outline"
+  | "comments";
 
 export type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 
@@ -70,6 +71,11 @@ const SURFACE_LIMITS: Readonly<Record<ResizableSurfaceKey, SurfaceLimits>> = {
   outline: {
     width: { min: 260, max: 560 },
     height: { min: 200, max: 760 },
+    viewportPad: 12,
+  },
+  comments: {
+    width: { min: 280, max: 520 },
+    height: { min: 180, max: 720 },
     viewportPad: 12,
   },
 };

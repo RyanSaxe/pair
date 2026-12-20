@@ -615,9 +615,9 @@ function dispatchCycleKey(
 }
 
 const OPEN_OVERLAY_SURFACE_SELECTOR =
-  ".popover, .send-popover, .outline-popover, .sheet, .settings-modal";
+  ".popover, .send-popover, .outline-popover, .comments-drawer, .sheet, .settings-modal";
 const NON_OUTLINE_SURFACE_SELECTOR =
-  ".popover, .send-popover, .sheet, .settings-modal";
+  ".popover, .send-popover, .comments-drawer, .sheet, .settings-modal";
 
 function hasOpenOverlaySurface(hostElement?: HTMLElement): boolean {
   return Boolean(
@@ -680,6 +680,7 @@ function dispatchSingleKey(
     onToggleComment: () => void;
     onToggleCapture?: () => void;
     onToggleOutline?: () => void;
+    onToggleComments?: () => void;
     onToggleSwitcher?: () => void;
     onToggleBell?: () => void;
     onToggleSheet?: () => void;
@@ -706,6 +707,7 @@ function dispatchSingleKey(
       j: handlers.onToggleSwitcher,
       c: handlers.onToggleComment,
       s: handlers.onToggleCapture,
+      m: handlers.onToggleComments,
       g: handlers.onOpenGeneral,
       b: handlers.onToggleBell,
       "/": handlers.onToggleSheet,
@@ -736,6 +738,7 @@ export function useDockAndHotkeys(options: {
   onToggleComment: () => void;
   onToggleCapture?: () => void;
   onToggleOutline?: () => void;
+  onToggleComments?: () => void;
   onToggleSwitcher?: () => void;
   onToggleBell?: () => void;
   onToggleSettings?: () => void;
@@ -815,6 +818,7 @@ export function useDockAndHotkeys(options: {
         onToggleComment: cur.onToggleComment,
         onToggleCapture: cur.onToggleCapture,
         onToggleOutline: cur.onToggleOutline,
+        onToggleComments: cur.onToggleComments,
         onToggleSwitcher: cur.onToggleSwitcher,
         onToggleBell: cur.onToggleBell,
         onToggleSheet: cur.onToggleSheet,

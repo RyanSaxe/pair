@@ -240,9 +240,9 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
   await searchInput.click();
   await searchInput.fill("hello");
   assert.equal(await searchInput.inputValue(), "hello");
-  const allBtn = sheet.locator(".cw-hd .cw-seg-btn", { hasText: "All" });
-  await allBtn.click();
-  assert.equal(await allBtn.getAttribute("aria-pressed"), "true");
+  const searchTab = sheet.getByRole("tab", { name: "Search", exact: true });
+  await searchTab.click();
+  assert.equal(await searchTab.getAttribute("aria-selected"), "true");
   const sheetAfterControls = await settledBox(sheet);
   assertNear(sheetAfterControls.x, sheetMoved.x, "sheet x after controls");
 

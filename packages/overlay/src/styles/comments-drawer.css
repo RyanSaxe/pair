@@ -1,0 +1,361 @@
+/* Floating "Comments on this page" jump drawer (desktop anchored beside/above
+ * the dock, phone bottom sheet cleanly above the bottom dock). */
+
+.cd-scrim {
+  display: none;
+}
+
+.comments-drawer {
+  position: fixed;
+  z-index: 2147483025;
+  pointer-events: auto;
+  margin: 0;
+  border: 0;
+  padding: 8px;
+  width: 348px;
+  max-width: calc(100vw - 24px);
+  max-height: min(480px, calc(100vh - 116px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: var(--raise);
+  color: var(--fg);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  font: 400 13px/1.4 var(--sans);
+  animation: cd-rise 160ms var(--ease);
+}
+
+@keyframes cd-rise {
+  from {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 6px;
+  }
+}
+
+.comments-drawer:focus,
+.comments-drawer:focus-visible {
+  outline: none;
+}
+
+.comments-drawer:not([data-resizing]):not([data-dragging]) {
+  transition:
+    top 240ms var(--ease),
+    right 240ms var(--ease),
+    bottom 240ms var(--ease),
+    left 240ms var(--ease),
+    translate 240ms var(--ease),
+    opacity 180ms ease;
+}
+
+.ov-root[data-sidebar-open="true"] .comments-drawer {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cd-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 2px 6px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.cd-hd-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.cd-hd-title svg {
+  color: var(--fg-2);
+  flex: none;
+}
+
+.cd-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--wash-2);
+  color: var(--fg-2);
+  font: 600 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.cd-close {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.cd-empty {
+  padding: 18px 12px;
+  text-align: center;
+  color: var(--fg-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.cd-list {
+  list-style: none;
+  margin: 0;
+  padding: 2px 0 4px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cd-item {
+  margin: 0;
+  padding: 0;
+}
+
+.cd-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  text-align: left;
+  color: var(--fg);
+  transition:
+    background-color 120ms ease,
+    box-shadow 120ms ease;
+}
+
+@media (hover: hover) {
+  .cd-row:hover {
+    background: var(--wash);
+  }
+}
+
+.cd-row.is-sel {
+  background: var(--wash);
+}
+
+.cd-row.is-cur {
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+}
+
+.cd-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cd-glyph {
+  --glyph-tone: var(--note);
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin-top: 1px;
+  background: color-mix(in srgb, var(--glyph-tone) 14%, transparent);
+  color: var(--glyph-tone);
+}
+
+.ov-root[data-theme="light"] .cd-glyph[data-variant="note"],
+.ov-root[data-theme="light"] .cd-glyph[data-variant="draft"] {
+  color: color-mix(in srgb, var(--note) 74%, #1c1917);
+}
+
+.cd-glyph[data-variant="ask"] {
+  --glyph-tone: var(--accent);
+}
+
+.cd-glyph[data-variant="done"] {
+  --glyph-tone: var(--fg-3);
+}
+
+.cd-glyph svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cd-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cd-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cd-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cd-status {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font: 600 10.5px/1 var(--sans);
+  background: var(--wash-2);
+  color: var(--fg-2);
+}
+
+.cd-status[data-status="unread"] {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+
+.cd-status[data-status="draft"] {
+  background: color-mix(in srgb, var(--note) 16%, transparent);
+  color: var(--note);
+}
+
+.ov-root[data-theme="light"] .cd-status[data-status="draft"] {
+  color: color-mix(in srgb, var(--note) 74%, #1c1917);
+}
+
+.cd-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.cd-snippet {
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.cd-row.is-unread .cd-snippet {
+  color: var(--fg);
+}
+
+/* Mobile bottom drawer (<= 640px) floating cleanly above the dock */
+@media (max-width: 640px) {
+  .cd-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 2147483024;
+    pointer-events: auto;
+    background: var(--scrim);
+    animation: cd-fade 160ms ease;
+  }
+
+  .comments-drawer {
+    left: 10px;
+    right: 10px;
+    top: auto;
+    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    translate: none;
+    border-radius: 20px;
+    max-height: min(
+      76vh,
+      calc(100dvh - 88px - env(safe-area-inset-bottom, 0px))
+    );
+    padding: 10px 10px 10px;
+    font-size: 14px;
+    animation: cd-sheet-up 220ms var(--ease);
+  }
+
+  .cd-hd {
+    padding: 4px 2px 8px 8px;
+  }
+
+  .cd-hd-title {
+    font-size: 14.5px;
+  }
+
+  .cd-close {
+    width: 34px;
+    height: 34px;
+  }
+
+  .cd-row {
+    min-height: 44px;
+    padding: 8px 10px;
+    gap: 10px;
+    border-radius: 12px;
+  }
+
+  .cd-glyph {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+
+  .cd-label {
+    font-size: 13.5px;
+  }
+
+  .cd-snippet {
+    font-size: 12.5px;
+    line-height: 1.35;
+  }
+}
+
+@keyframes cd-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes cd-sheet-up {
+  from {
+    transform: translateY(36%);
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comments-drawer,
+  .cd-scrim {
+    animation-duration: 0.01ms !important;
+    transition: none !important;
+  }
+}

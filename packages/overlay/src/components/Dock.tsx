@@ -60,12 +60,14 @@ export interface DockProps {
   folded: boolean;
   reviewCount: number;
   bellUnreadCount: number;
+  pageCommentCount?: number;
   commentMode: boolean;
   captureMode?: boolean;
   showOutline?: boolean;
   outlineOpen?: boolean;
   outlineKind?: "artifact" | "collection";
   outlineIsPast?: boolean;
+  commentsOpen?: boolean;
   switcherOpen?: boolean;
   settingsOpen?: boolean;
   selectionMode?: boolean;
@@ -82,6 +84,7 @@ export interface DockProps {
   onToggleComment: () => void;
   onToggleCapture?: () => void;
   onToggleOutline?: () => void;
+  onToggleComments?: () => void;
   onToggleSwitcher?: () => void;
   onOpenGeneral: () => void;
   onOpenBell: () => void;

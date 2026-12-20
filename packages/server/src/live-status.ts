@@ -147,7 +147,7 @@ function buildUpdatedLiveRun(options: {
       runId,
       threadId: input.threadId,
       requested: input.label,
-      existing,
+      existing: preserveRun ? existing : undefined,
     }),
     state: nextState,
     startedAt: preserveRun ? existing.startedAt : now,

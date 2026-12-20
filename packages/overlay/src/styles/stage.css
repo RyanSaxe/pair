@@ -102,6 +102,16 @@
   );
 }
 
+.pins-scroll-group {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
 .pins-fixed-layer {
   position: fixed;
   inset: 0;
@@ -114,61 +124,6 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-}
-
-.pin {
-  position: absolute;
-  pointer-events: auto;
-  translate: -50% -50%;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
-  border-radius: 11px 11px 11px 3px;
-  display: grid;
-  place-items: center;
-  font: 650 11px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
-  background: var(--note);
-  color: #1e1e2e;
-  box-shadow:
-    0 0 0 2px var(--card),
-    0 3px 8px rgba(0, 0, 0, 0.25);
-  cursor: grab;
-  touch-action: none;
-  transition: scale 0.15s var(--ease);
-}
-
-.ov-root[data-theme="light"] .pin:not(.ask):not(.done):not(.draft) {
-  background: color-mix(in srgb, var(--note) 60%, #1c1917);
-  color: #ffffff;
-}
-
-.pin.ask {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.pin.done {
-  background: var(--fg-3);
-  color: var(--card);
-}
-
-.ov-root .pin.draft {
-  background: var(--card);
-  color: var(--fg);
-  outline: 1.5px dashed var(--fg-2);
-  outline-offset: -1.5px;
-}
-
-.pin:hover,
-.pin.active {
-  scale: 1.15;
-}
-
-.pin.dragging {
-  cursor: grabbing;
-  scale: 1.15;
-  transition: none;
 }
 
 /* Expandable drawing stage */

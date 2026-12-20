@@ -8,11 +8,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
-import {
-  isAnchorVisibleInDom,
-  resolveAnchorElement,
-  resolveTextAnchor,
-} from "./anchors.ts";
+import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
 
 export interface PaintedRange {
@@ -287,44 +283,15 @@ a[href][data-pair-active-target="ask"],
   if (!existing) document.head.append(style);
 }
 
-const ACTIVE_CONTROL_SELECTOR = [
-  "button",
-  "a[href]",
-  "input",
-  "select",
-  "summary",
-  '[role="button"]',
-  '[role="link"]',
-  '[role="tab"]',
-  '[role="switch"]',
-  '[role="menuitem"]',
-  '[role="option"]',
-].join(", ");
-
 /**
- * Applies a compositor-locked CSS outline directly on an active element target
- * so scrolling inside window or inner scroll panes never causes border drift.
+ * Kept as a no-op so element targets are highlighted strictly inside the
+ * overlay Shadow DOM without mutating host page DOM attributes.
  */
 export function syncActiveElementTarget(
-  anchor: Anchor | null,
-  mode: "note" | "ask" | null,
+  _anchor: Anchor | null,
+  _mode: "note" | "ask" | null,
 ): () => void {
-  if (!anchor || anchor.kind !== "element" || !mode) {
-    return () => undefined;
-  }
-  const el = resolveAnchorElement(anchor);
-  if (!(el instanceof HTMLElement)) {
-    return () => undefined;
-  }
-  const isControl = el.matches(ACTIVE_CONTROL_SELECTOR);
-  el.dataset.pairActiveTarget = mode;
-  if (isControl) el.dataset.pairActiveControl = "true";
-  return () => {
-    if (el.dataset.pairActiveTarget === mode) {
-      delete el.dataset.pairActiveTarget;
-      delete el.dataset.pairActiveControl;
-    }
-  };
+  return () => undefined;
 }
 
 interface PaintBuckets {
@@ -362,12 +329,28 @@ export function splitCodeViewRanges(range: Range): Range[] {
   return parts.length > 0 ? parts : [range];
 }
 
+function isEmphasized(
+  id: string,
+  ctx: {
+    activeId: string | null;
+    hoveredId?: string | null;
+    pulsedId?: string | null;
+  },
+): boolean {
+  return id === ctx.activeId || id === ctx.hoveredId || id === ctx.pulsedId;
+}
+
 function classifyNote(
   note: Note,
   ranges: readonly Range[],
-  ctx: { activeId: string | null; buckets: PaintBuckets },
+  ctx: {
+    activeId: string | null;
+    hoveredId?: string | null;
+    pulsedId?: string | null;
+    buckets: PaintBuckets;
+  },
 ): void {
-  if (note.id === ctx.activeId) ctx.buckets.activeNote.push(...ranges);
+  if (isEmphasized(note.id, ctx)) ctx.buckets.activeNote.push(...ranges);
   else if (note.draft) ctx.buckets.draft.push(...ranges);
   else if (note.submittedIn) ctx.buckets.done.push(...ranges);
   else ctx.buckets.note.push(...ranges);
@@ -376,9 +359,14 @@ function classifyNote(
 function classifyThread(
   thread: Thread,
   ranges: readonly Range[],
-  ctx: { activeId: string | null; buckets: PaintBuckets },
+  ctx: {
+    activeId: string | null;
+    hoveredId?: string | null;
+    pulsedId?: string | null;
+    buckets: PaintBuckets;
+  },
 ): void {
-  if (thread.id === ctx.activeId) ctx.buckets.activeAsk.push(...ranges);
+  if (isEmphasized(thread.id, ctx)) ctx.buckets.activeAsk.push(...ranges);
   else if (thread.resolved) ctx.buckets.done.push(...ranges);
   else ctx.buckets.ask.push(...ranges);
 }
@@ -436,6 +424,8 @@ export function paintHighlights(options: {
   notes: Note[];
   threads: Thread[];
   activeId: string | null;
+  hoveredId?: string | null;
+  pulsedId?: string | null;
   currentRoute?: string;
   artifactId?: string;
 }): PaintedRange[] {
@@ -448,7 +438,12 @@ export function paintHighlights(options: {
     draft: [],
   };
   const painted: PaintedRange[] = [];
-  const ctx = { activeId: options.activeId, buckets };
+  const ctx = {
+    activeId: options.activeId,
+    hoveredId: options.hoveredId,
+    pulsedId: options.pulsedId,
+    buckets,
+  };
 
   for (const note of options.notes) {
     const subRanges = resolveItemRanges(

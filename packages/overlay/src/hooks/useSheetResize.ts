@@ -14,7 +14,12 @@ import {
 import { isCompactViewport, readVisualBox } from "../viewport.ts";
 import { readSafeInsets } from "./useDockPosition.ts";
 
-export type SheetResizeKey = "popover" | "thread" | "send" | "outline";
+export type SheetResizeKey =
+  | "popover"
+  | "thread"
+  | "send"
+  | "outline"
+  | "comments";
 
 export type SheetDetent = "compact" | "medium" | "expanded";
 

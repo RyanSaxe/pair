@@ -88,6 +88,7 @@ export type OverlaySurface =
     }
   | { kind: "send"; returnToMinimized?: PopoverSurface }
   | { kind: "outline"; returnToMinimized?: PopoverSurface }
+  | { kind: "comments"; returnToMinimized?: PopoverSurface }
   | { kind: "switcher"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | StageSurface
@@ -139,6 +140,7 @@ export type EscapeAction =
   | { kind: "close_sheet" }
   | { kind: "close_send" }
   | { kind: "close_outline" }
+  | { kind: "close_comments" }
   | { kind: "close_switcher" }
   | { kind: "close_settings" }
   | { kind: "close_popover"; popover: PopoverSurface };
@@ -155,6 +157,7 @@ export const UPDATES_SHEET_SURFACE: OverlaySurface = {
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
+export const COMMENTS_SURFACE: OverlaySurface = { kind: "comments" };
 export const SWITCHER_SURFACE: OverlaySurface = { kind: "switcher" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 
@@ -366,6 +369,7 @@ function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
   if (
     surface.kind === "send" ||
     surface.kind === "outline" ||
+    surface.kind === "comments" ||
     surface.kind === "switcher" ||
     surface.kind === "sheet" ||
     surface.kind === "settings"
@@ -390,6 +394,7 @@ function attachReturnToMinimized(
   if (
     next.kind === "send" ||
     next.kind === "outline" ||
+    next.kind === "comments" ||
     next.kind === "switcher" ||
     next.kind === "sheet" ||
     next.kind === "settings" ||
@@ -488,6 +493,11 @@ const STATIC_SURFACE_FLAGS: Readonly<
     selectionDisabled: true,
     dismissOutsideEnabled: true,
   },
+  comments: {
+    ...BASE_FLAGS,
+    selectionDisabled: true,
+    dismissOutsideEnabled: true,
+  },
   switcher: {
     ...BASE_FLAGS,
     selectionDisabled: true,
@@ -527,6 +537,7 @@ const STATIC_ESCAPE_ACTIONS: Readonly<
   sheet: { kind: "close_sheet" },
   send: { kind: "close_send" },
   outline: { kind: "close_outline" },
+  comments: { kind: "close_comments" },
   switcher: { kind: "close_switcher" },
   settings: { kind: "close_settings" },
   lightbox: { kind: "close_lightbox" },

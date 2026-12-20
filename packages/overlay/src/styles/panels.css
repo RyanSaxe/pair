@@ -883,19 +883,6 @@
 
 /* Prevent iOS Safari auto-zoom on input focus (< 16px triggers page zoom)
  * and enforce comfortable touch targets on coarse-pointer / narrow screens. */
-@media (pointer: coarse) {
-  .pin::after {
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 50%;
-    width: 44px;
-    height: 44px;
-    translate: -50% -50%;
-    border-radius: 50%;
-  }
-}
-
 @media (pointer: coarse), (max-width: 768px) {
   .composer textarea,
   .popover input,
@@ -971,6 +958,7 @@
   .dock-overflow-menu,
   .send-popover,
   .outline-popover,
+  .comments-drawer,
   .status-slot,
   .status-pill,
   .status-stack,

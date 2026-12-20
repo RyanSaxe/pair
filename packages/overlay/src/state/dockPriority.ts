@@ -22,13 +22,14 @@ const TOUCH_BAR_STRIDE_PX = 40;
 const COMPACT_BAR_STRIDE_PX = 38;
 
 export const DOCK_ICON_PRIORITIES = {
-  comment: 100,
   outline: 95,
-  switcher: 92,
-  bell: 80,
-  general: 60,
-  settings: 45,
-  capture: 40,
+  bell: 88,
+  comments: 86,
+  capture: 84,
+  general: 70,
+  switcher: 65,
+  comment: 45,
+  settings: 35,
   defaultHostAction: 50,
 } as const;
 

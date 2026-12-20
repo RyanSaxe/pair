@@ -4,7 +4,7 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Anchor,
@@ -14,7 +14,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
-import { resolveAnchorGeometry, resolveAnchorRect } from "./anchors.ts";
+import { resolveAnchorRect } from "./anchors.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
@@ -156,12 +156,14 @@ function mountItemPopover(options: {
   id: string;
   env: StageEnv;
   autoFocusComposer?: boolean;
+  skipScroll?: boolean;
 }): void {
-  const { kind, id, env, autoFocusComposer } = options;
+  const { kind, id, env, autoFocusComposer, skipScroll } = options;
   const next = actions.openFeedbackSelection(kind, id, {
     notes: env.feedback.notes,
     threads: env.feedback.threads,
     transport: env.transport,
+    skipScroll,
   });
   if (next) {
     env.dispatch({
@@ -204,9 +206,10 @@ export function openItemSurface(
     env: StageEnv;
     openSeqRef: { current: number };
     autoFocusComposer?: boolean;
+    skipScroll?: boolean;
   },
 ): void {
-  const { env, openSeqRef, autoFocusComposer } = ctx;
+  const { env, openSeqRef, autoFocusComposer, skipScroll } = ctx;
   openSeqRef.current += 1;
   const seq = openSeqRef.current;
   const anchor =
@@ -231,7 +234,7 @@ export function openItemSurface(
     );
     return;
   }
-  mountItemPopover({ kind, id, env, autoFocusComposer });
+  mountItemPopover({ kind, id, env, autoFocusComposer, skipScroll });
 }
 
 function attachmentsDiffer(
@@ -411,6 +414,7 @@ export function openFeedbackItem(
     sync: OverlaySyncState;
     openSeqRef: { current: number };
     autoFocusComposer?: boolean;
+    skipScroll?: boolean;
   },
 ): void {
   if (kind === "thread") ctx.sync.markThreadSeen(id);
@@ -418,7 +422,86 @@ export function openFeedbackItem(
     env: ctx.env,
     openSeqRef: ctx.openSeqRef,
     autoFocusComposer: ctx.autoFocusComposer,
+    skipScroll: ctx.skipScroll,
   });
+}
+
+export function useMarkPulse(durationMs = 650): {
+  readonly pulsedMark: { readonly id: string; readonly seq: number } | null;
+  readonly triggerPulse: (id: string) => void;
+} {
+  const [pulsedMark, setPulsedMark] = useState<{
+    readonly id: string;
+    readonly seq: number;
+  } | null>(null);
+  const seqRef = useRef(0);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(
+    () => (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  const triggerPulse = useCallback(
+    (id: string): void => {
+      seqRef.current += 1;
+      const nextSeq = seqRef.current;
+      setPulsedMark({ id, seq: nextSeq });
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setPulsedMark((cur) => (cur?.seq === nextSeq ? null : cur));
+      }, durationMs);
+    },
+    [durationMs],
+  );
+
+  return { pulsedMark, triggerPulse };
+}
+
+export function smoothJumpToFeedbackItem(
+  kind: "note" | "thread",
+  id: string,
+  ctx: {
+    env: StageEnv;
+    sync: OverlaySyncState;
+    openSeqRef: { current: number };
+    onPulseMark: (id: string) => void;
+  },
+): void {
+  const anchor =
+    kind === "note"
+      ? ctx.env.feedback.notes.find((item) => item.id === id)?.anchor
+      : ctx.env.feedback.threads.find((item) => item.id === id)?.anchor;
+  if (!anchor || anchor.kind === "page") {
+    openFeedbackItem(kind, id, ctx);
+    return;
+  }
+  ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+  const { moved, container } = actions.scrollAnchorToCenter(anchor, "smooth");
+  if (!moved) {
+    ctx.onPulseMark(id);
+    openFeedbackItem(kind, id, { ...ctx, skipScroll: true });
+    return;
+  }
+  const jumpSeq = ctx.openSeqRef.current + 1;
+  ctx.openSeqRef.current = jumpSeq;
+  const scrollTarget: EventTarget = container ?? window;
+  let settled = false;
+  const finish = (): void => {
+    if (settled) return;
+    settled = true;
+    window.clearTimeout(fallbackTimer);
+    scrollTarget.removeEventListener("scrollend", finish);
+    if (ctx.openSeqRef.current !== jumpSeq) return;
+    window.dispatchEvent(new Event("resize"));
+    ctx.onPulseMark(id);
+    openFeedbackItem(kind, id, { ...ctx, skipScroll: true });
+  };
+  const fallbackTimer = window.setTimeout(finish, 340);
+  scrollTarget.addEventListener("scrollend", finish, { once: true });
 }
 
 export function openReviewSheet(ctx: {
@@ -431,51 +514,16 @@ export function openReviewSheet(ctx: {
   ctx.env.dispatch({ type: "set_surface", next: SHEET_SURFACE });
 }
 
-const JUMP_PULSE_STYLE_ID = "__pair_jump_pulse_style__";
-const JUMP_PULSE_CSS = [
-  "@keyframes pair-jump-pulse { 0% { outline: 2px solid #1e66f5; outline-offset: 4px; box-shadow: 0 0 0 6px rgba(30, 102, 245, 0.22); } 100% { outline: 2px solid transparent; outline-offset: 8px; box-shadow: 0 0 0 0 transparent; } }",
-  ".pair-jump-pulse { animation: pair-jump-pulse 1.1s ease-out; }",
-  "@media (prefers-reduced-motion: reduce) { .pair-jump-pulse { animation: none !important; outline: 2px solid #1e66f5; outline-offset: 3px; } }",
-].join("\n");
-
-function ensureJumpPulseStyle(): void {
-  if (document.getElementById(JUMP_PULSE_STYLE_ID)) return;
-  const style = document.createElement("style");
-  style.id = JUMP_PULSE_STYLE_ID;
-  style.textContent = JUMP_PULSE_CSS;
-  (document.head ?? document.documentElement).append(style);
+/**
+ * Kept as a no-op so jump pulses render strictly inside the Shadow DOM
+ * without mutating host page elements or injecting host-document styles.
+ */
+export function pulseTargetElement(_el: Element | null): void {
+  // Handled inside Shadow DOM via PinsLayer mark-pulse
 }
 
-export function pulseTargetElement(el: Element | null): void {
-  if (!el) return;
-  ensureJumpPulseStyle();
-  el.classList.remove("pair-jump-pulse");
-  void el.getBoundingClientRect();
-  el.classList.add("pair-jump-pulse");
-  window.setTimeout(() => {
-    el.classList.remove("pair-jump-pulse");
-  }, 1200);
-}
-
-export function pulseAnchorElement(anchor: Anchor | undefined): void {
-  if (!anchor || anchor.kind === "page") return;
-  const geom = resolveAnchorGeometry(anchor);
-  if (geom) {
-    pulseTargetElement(geom.el);
-    return;
-  }
-  let framesLeft = 10;
-  const retry = (): void => {
-    framesLeft -= 1;
-    const next = resolveAnchorGeometry(anchor);
-    if (next) {
-      actions.scrollAnchorIfOffscreen(anchor);
-      pulseTargetElement(next.el);
-      return;
-    }
-    if (framesLeft > 0) window.requestAnimationFrame(retry);
-  };
-  window.requestAnimationFrame(retry);
+export function pulseAnchorElement(_anchor: Anchor | undefined): void {
+  // Handled inside Shadow DOM via PinsLayer mark-pulse
 }
 
 export function navigateToNotification(item: NotificationItem): void {

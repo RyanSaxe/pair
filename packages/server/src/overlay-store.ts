@@ -681,9 +681,11 @@ export function buildArtifactIndexEntries(
 ): ArtifactIndexEntry[] {
   const collections = store.listCollections();
   const backingPageIds = new Set<string>();
+  const collectionPrefixes: string[] = [];
   const entries: ArtifactIndexEntry[] = [];
 
   for (const collection of collections) {
+    collectionPrefixes.push(`${collection.id}--`);
     for (const page of collection.pages) {
       backingPageIds.add(page.artifactId);
       backingPageIds.add(`${collection.id}--${page.id}`);
@@ -708,7 +710,12 @@ export function buildArtifactIndexEntries(
   }
 
   for (const artifact of store.listArtifacts()) {
-    if (backingPageIds.has(artifact.id)) continue;
+    if (
+      backingPageIds.has(artifact.id) ||
+      collectionPrefixes.some((prefix) => artifact.id.startsWith(prefix))
+    ) {
+      continue;
+    }
     const sidecar = readOverlaySidecar(store, artifact.id);
     const threads = store.listThreads(artifact.id);
     const unreadCount = threads.filter((t) => t.state === "unread").length;

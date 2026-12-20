@@ -25,6 +25,7 @@ import {
   OverlayInteractionBoxes,
   renderOverlaySurface,
 } from "./components/OverlaySurfaces.tsx";
+import { countCurrentRouteComments } from "./components/pageComments.ts";
 import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
 import {
   isMobileOrCoarseViewport,
@@ -67,8 +68,8 @@ import {
   notificationMatchesThread,
   resolveHubBase,
 } from "./state/notifications.ts";
-import { OPTIMISTIC_ID_PREFIX } from "./state/optimistic.ts";
 import {
+  COMMENTS_SURFACE,
   IDLE_SURFACE,
   OUTLINE_SURFACE,
   overlayReducer,
@@ -91,9 +92,10 @@ import {
   openFeedbackItem,
   openNewPopoverSurface,
   openReviewSheet,
-  pulseAnchorElement,
   resolveInitialOverlaySurface,
   runStageOps,
+  smoothJumpToFeedbackItem,
+  useMarkPulse,
   useOverlayShortcuts,
   useStagePersistDispatch,
 } from "./surfaceActions.ts";
@@ -170,6 +172,20 @@ function toDataFlag(active: boolean): "true" | undefined {
   return active ? "true" : undefined;
 }
 
+function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
+  return kind === "send" || kind === "outline" || kind === "comments";
+}
+
+function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
+  return readOnlyNotes ? "ask" : "note";
+}
+
+function resolvePulsedId(
+  mark: { readonly id: string; readonly seq: number } | null,
+): string | null {
+  return mark ? mark.id : null;
+}
+
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [surface, dispatch] = useReducer(
     overlayReducer,
@@ -182,6 +198,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const popoverSubmittingRef = useRef(false);
   const [popoverError, setPopoverError] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
+  const [hoveredMarkId, setHoveredMarkId] = useState<string | null>(null);
+  const markPulse = useMarkPulse(650);
   const ignoreDismissUntilRef = useRef(0);
   const guardPageClickUntilRef = useRef(0);
   const openSeqRef = useRef(0);
@@ -202,7 +220,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   }, []);
   const { readOnlyNotes, suppressStatusPill, loadedRevision, outline } =
     useOverlayRouteConfig(props.config, handleReadOnlyEnabled);
-  const defaultNewMode = readOnlyNotes ? "ask" : "note";
+  const defaultNewMode = resolveDefaultMode(readOnlyNotes);
   const safeRect = useSafeRect();
   const sidebarOpenAttr = useSidebarOpenAttr();
   const hostDrawerOpen = useHostDrawerOpen();
@@ -281,51 +299,55 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     setCaptureMode(false);
   };
 
-  const togglePickMode = (): void => {
+  const closeOpenPopoverOrDockPanel = (): void => {
+    if (surface.kind === "popover" && !surface.minimized) {
+      closePopoverDraft(surface, env, sync);
+    } else if (isDockPopoverSurface(surface.kind)) {
+      dispatch({ type: "set_surface", next: IDLE_SURFACE });
+    }
+  };
+
+  const toggleShieldMode = (mode: "pick" | "capture"): void => {
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
     setPopoverError(null);
     setSheetError(null);
-    setCaptureMode(false);
+    if (mode === "pick") setCaptureMode(false);
+    else setPickMode(false);
     if (popoverSubmittingRef.current) return;
-    if (surface.kind === "popover") {
-      closePopoverDraft(surface, env, sync);
-    } else if (surface.kind === "send" || surface.kind === "outline") {
-      dispatch({ type: "set_surface", next: IDLE_SURFACE });
-    }
-    setPickMode((prev) => !prev);
+    closeOpenPopoverOrDockPanel();
+    if (mode === "pick") setPickMode((prev) => !prev);
+    else setCaptureMode((prev) => !prev);
   };
 
-  const toggleCaptureMode = (): void => {
-    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-    setPopoverError(null);
-    setSheetError(null);
-    setPickMode(false);
-    if (popoverSubmittingRef.current) return;
-    if (surface.kind === "popover") {
-      closePopoverDraft(surface, env, sync);
-    } else if (surface.kind === "send" || surface.kind === "outline") {
-      dispatch({ type: "set_surface", next: IDLE_SURFACE });
-    }
-    setCaptureMode((prev) => !prev);
-  };
+  const togglePickMode = (): void => toggleShieldMode("pick");
+  const toggleCaptureMode = (): void => toggleShieldMode("capture");
 
-  const toggleOutline = (): void => {
-    if (
-      !showOutlineTrigger ||
-      surface.kind === "stage" ||
-      surface.kind === "lightbox"
-    ) {
-      return;
-    }
+  const toggleDockPanel = (
+    targetKind: "comments" | "outline" | "send" | "switcher",
+    targetSurface: OverlaySurface,
+  ): void => {
+    if (surface.kind === "stage" || surface.kind === "lightbox") return;
     clearShieldModes();
     setSheetError(null);
+    setHoveredMarkId(null);
     if (surface.kind === "popover" && !surface.minimized) {
       closePopoverDraft(surface, env, sync);
     }
     dispatch({
       type: "set_surface",
-      next: surface.kind === "outline" ? IDLE_SURFACE : OUTLINE_SURFACE,
+      next: surface.kind === targetKind ? IDLE_SURFACE : targetSurface,
     });
+  };
+
+  const toggleComments = (): void =>
+    toggleDockPanel("comments", COMMENTS_SURFACE);
+  const toggleOutline = (): void => {
+    if (showOutlineTrigger) toggleDockPanel("outline", OUTLINE_SURFACE);
+  };
+  const toggleSwitcher = (): void =>
+    toggleDockPanel("switcher", SWITCHER_SURFACE);
+  const toggleSend = (): void => {
+    if (!readOnlyNotes) toggleDockPanel("send", SEND_SURFACE);
   };
 
   const toggleSheet = (): void => {
@@ -360,38 +382,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     dispatch({
       type: "set_surface",
       next: surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
-    });
-  };
-
-  const toggleSwitcher = (): void => {
-    if (surface.kind === "stage" || surface.kind === "lightbox") return;
-    clearShieldModes();
-    setSheetError(null);
-    if (surface.kind === "popover" && !surface.minimized) {
-      closePopoverDraft(surface, env, sync);
-    }
-    dispatch({
-      type: "set_surface",
-      next: surface.kind === "switcher" ? IDLE_SURFACE : SWITCHER_SURFACE,
-    });
-  };
-
-  const toggleSend = (): void => {
-    if (
-      readOnlyNotes ||
-      surface.kind === "stage" ||
-      surface.kind === "lightbox"
-    ) {
-      return;
-    }
-    clearShieldModes();
-    setSheetError(null);
-    if (surface.kind === "popover" && !surface.minimized) {
-      closePopoverDraft(surface, env, sync);
-    }
-    dispatch({
-      type: "set_surface",
-      next: surface.kind === "send" ? IDLE_SURFACE : SEND_SURFACE,
     });
   };
 
@@ -472,7 +462,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       openSeqRef,
       autoFocusComposer: false,
     });
-    pulseAnchorElement(nextThread.anchor);
+    markPulse.triggerPulse(nextThread.id);
   };
 
   const cycleThread = (delta: 1 | -1): void => {
@@ -494,7 +484,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       openSeqRef,
       autoFocusComposer: false,
     });
-    pulseAnchorElement(next.anchor);
+    markPulse.triggerPulse(next.id);
   };
 
   const pres = deriveOverlayPresentation({
@@ -559,11 +549,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     currentRoute,
     feedback: sync.feedback,
     hydrated: sync.hydrated,
-    onOpenItem: (kind, id, anchor) => {
+    onOpenItem: (kind, id) => {
       clearShieldModes();
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
-      pulseAnchorElement(anchor);
+      markPulse.triggerPulse(id);
     },
     onOpenWorkbenchThread: (threadId) => {
       clearShieldModes();
@@ -629,6 +619,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     },
     onToggleCapture: toggleCaptureMode,
     onToggleOutline: showOutlineTrigger ? toggleOutline : undefined,
+    onToggleComments: toggleComments,
     onToggleSwitcher: toggleSwitcher,
     onToggleBell: toggleBell,
     onToggleSettings: toggleSettings,
@@ -655,8 +646,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const dismissOpenPopover = (): void => {
-    if (surface.kind === "send" || surface.kind === "outline") {
+    if (isDockPopoverSurface(surface.kind)) {
       setSheetError(null);
+      setHoveredMarkId(null);
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
       return;
     }
@@ -676,6 +668,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     notes: sync.feedback.notes,
     threads: sync.feedback.threads,
     activeId: flags.activeId,
+    hoveredId: hoveredMarkId,
+    pulsedId: resolvePulsedId(markPulse.pulsedMark),
     currentRoute,
     artifactId: props.config.artifactId,
     dismissOutsideEnabled: flags.dismissOutsideEnabled,
@@ -755,6 +749,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     dock.folded,
     safeRect.bottom,
   );
+  const pageCommentCount = countCurrentRouteComments({
+    notes: sync.feedback.notes,
+    threads: sync.feedback.threads,
+    currentRoute,
+    artifactId: props.config.artifactId,
+  });
   const sendDraftCount = actions.countSendItems(
     sync.feedback,
     sendUploads.attachments.length,
@@ -816,23 +816,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       <PinsLayer
         notes={sync.feedback.notes}
         threads={sync.feedback.threads}
+        unreadThreadIds={sync.unreadThreadIds}
         activeId={flags.activeId}
+        hoveredId={hoveredMarkId}
+        pulsedMark={markPulse.pulsedMark}
         currentRoute={currentRoute}
         artifactId={props.config.artifactId}
         safeBottom={safeRect.bottom}
         keyForId={actions.stableItemKey}
         hidden={flags.pinsHidden}
+        onHoverItem={setHoveredMarkId}
         onSelect={(kind, id) => {
           setPopoverError(null);
           openFeedbackItem(kind, id, { env, sync, openSeqRef });
-        }}
-        onMovePin={(kind, id, offset) => {
-          const resolved = actions.resolveAliasedId(id);
-          if (resolved.startsWith(OPTIMISTIC_ID_PREFIX)) {
-            actions.deferPinMove(kind, resolved, offset);
-            return;
-          }
-          sync.movePin(kind, resolved, offset);
         }}
       />
       {visibleSel && !useDockSelection && (
@@ -894,12 +890,19 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
             onOpenFeedbackItem: (kind, id) => {
               openFeedbackItem(kind, id, { env, sync, openSeqRef });
-              const anchor =
-                kind === "note"
-                  ? sync.feedback.notes.find((n) => n.id === id)?.anchor
-                  : sync.feedback.threads.find((t) => t.id === id)?.anchor;
-              pulseAnchorElement(anchor);
+              markPulse.triggerPulse(id);
             },
+            onJumpPageComment: (kind, id) => {
+              setPopoverError(null);
+              smoothJumpToFeedbackItem(kind, id, {
+                env,
+                sync,
+                openSeqRef,
+                onPulseMark: markPulse.triggerPulse,
+              });
+            },
+            onHoverMark: setHoveredMarkId,
+            activeMarkId: flags.activeId,
           })}
         </Suspense>
       </ChunkErrorBoundary>
@@ -909,12 +912,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           folded={dock.folded}
           reviewCount={sendDraftCount}
           bellUnreadCount={bellUnreadCount}
+          pageCommentCount={pageCommentCount}
           commentMode={pickMode}
           captureMode={captureMode}
           showOutline={showOutlineTrigger}
           outlineOpen={surface.kind === "outline"}
           outlineKind={pres.outlineKind}
           outlineIsPast={pres.outlineIsPast}
+          commentsOpen={surface.kind === "comments"}
           switcherOpen={surface.kind === "switcher"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
@@ -933,6 +938,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onToggleComment={togglePickMode}
           onToggleCapture={toggleCaptureMode}
           onToggleOutline={toggleOutline}
+          onToggleComments={toggleComments}
           onToggleSwitcher={toggleSwitcher}
           onOpenGeneral={openGeneralComposer}
           onOpenBell={() => {
