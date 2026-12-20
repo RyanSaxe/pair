@@ -38,9 +38,13 @@ import {
   type PopoverTarget,
 } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
-import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
 import {
-  composeSurfaceTranslate,
+  dockSide,
+  readSafeInsets,
+  type DockPlace,
+  type SafeInsets,
+} from "../hooks/useDockPosition.ts";
+import {
   surfaceSizeKey,
   useDraggableSurface,
   type DragHandleProps,
@@ -56,13 +60,10 @@ import {
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
-  initialMobilePlaceAtTop,
-  isOverlayTextInputFocused,
   isTargetAnchorHidden,
   minimizedChipStyle,
   popoverMeta,
   resolveLockedPopoverLayout,
-  resolveMobilePopoverBottomPad,
   resolveTargetLineRects,
   type LockedDesktopLayout,
   type PopoverMeta,
@@ -79,10 +80,8 @@ import {
 } from "../route.ts";
 import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
-import { isCompactViewport, readVisualBox } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
-import { ResizeHandles } from "./ResizeHandles.tsx";
-import { SheetGrabber } from "./SheetGrabber.tsx";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
 export interface PopoverProps {
@@ -697,6 +696,18 @@ function HiddenAnchorStrip(props: {
   );
 }
 
+function resolvePopoverSheetClear(
+  dockPlace: DockPlace | undefined,
+  dockFolded: boolean | undefined,
+): { topClear: number; bottomClear: number } {
+  const side = dockSide(dockPlace ?? "mr");
+  if (side === "top") return { topClear: 58, bottomClear: 0 };
+  if (side === "bottom") {
+    return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
+  }
+  return { topClear: 0, bottomClear: 0 };
+}
+
 function ExpandedPopover(props: {
   p: PopoverProps;
   idKey: string;
@@ -704,14 +715,12 @@ function ExpandedPopover(props: {
   anchorText: string;
   anchorHidden: boolean;
   wide: boolean;
-  placeAtTop: boolean;
-  typingActive: boolean;
   style: CSSProperties;
   resize: ResizableSurface;
   sheetResize: SheetResizeState;
   prevExternalFocus: HTMLElement | null;
 }): ReactElement {
-  const { p, meta, wide, placeAtTop, style, resize, sheetResize } = props;
+  const { p, meta, wide, style, resize, sheetResize } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
@@ -739,35 +748,40 @@ function ExpandedPopover(props: {
 
   const offlineAskNotice = shouldShowOfflineAskNotice(p, meta, thread);
   const fillComposer = shouldFillComposer(thread, resize, sheetResize);
+  const isDocAnchored = style.position === "absolute";
   const dialogAttrs = resolveDialogAttrs({
     mode: meta.mode,
     hasThread: Boolean(thread),
     wide,
-    anchoredDoc: style.position === "absolute",
+    anchoredDoc: isDocAnchored,
     resizing: resize.resizing || sheetResize.dragging,
     dragging: drag.dragging,
   });
+  const { topClear, bottomClear } = resolvePopoverSheetClear(
+    p.dockPlace,
+    p.dockFolded,
+  );
 
-  const showSheetGrabber = p.target.kind !== "new";
   return (
-    <dialog
-      ref={dialogRef}
-      open
-      tabIndex={-1}
+    <OverlaySurface
+      dialogRef={dialogRef}
       className="popover"
-      {...dialogAttrs}
-      style={{
-        ...style,
-        ...(props.typingActive ? undefined : sheetResize.style),
-        translate: composeSurfaceTranslate({
-          resize: resize.shift,
-          drag: drag.offset,
-        }),
-      }}
+      stageZIndex="var(--z-popover, 2147483020)"
+      placement={isDocAnchored ? "doc" : "sheet-top"}
+      scrim="none"
+      stageTopClear={topClear}
+      stageBottomClear={bottomClear}
+      floatingStyle={style}
+      sheetStyle={sheetResize.style}
+      dialogAttrs={dialogAttrs}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing || sheetResize.dragging}
+      sheetGrabber={p.target.kind === "new" ? undefined : sheetResize.grabber}
+      sheetGrabberEdge={p.target.kind === "new" ? "none" : "bottom"}
+      modalFocus={false}
     >
-      {showSheetGrabber && !placeAtTop && (
-        <SheetGrabber control={sheetResize.grabber} />
-      )}
       <PopoverWhisperHeader
         target={p.target}
         mode={meta.mode}
@@ -795,11 +809,7 @@ function ExpandedPopover(props: {
           fill={fillComposer}
         />
       )}
-      {showSheetGrabber && placeAtTop && (
-        <SheetGrabber control={sheetResize.grabber} />
-      )}
-      <ResizeHandles control={resize.handles} />
-    </dialog>
+    </OverlaySurface>
   );
 }
 
@@ -845,22 +855,13 @@ function NewTargetBoxes(props: {
   );
 }
 
-function isMobileTypingActive(compact: boolean): boolean {
-  return (
-    compact && (readVisualBox().keyboardOpen || isOverlayTextInputFocused())
-  );
-}
-
 export function Popover(props: PopoverProps): ReactElement {
-  const compact = isCompactViewport();
   useViewportTick(true, {
     trackPageScroll: false,
-    trackVisualViewport: compact,
   });
   const [prevExternalFocus] = useState<HTMLElement | null>(
     captureExternalFocus,
   );
-  const [placeAtTop] = useState(() => initialMobilePlaceAtTop(props.target));
   const idKey = props.instanceKey ?? popoverTargetIdentity(props.target);
   const wide = threadNeedsWideWidth(
     props.target.kind === "thread" ? props.target.thread : null,
@@ -872,19 +873,15 @@ export function Popover(props: PopoverProps): ReactElement {
     props.currentRoute,
     props.artifactId,
   );
-  const mobileBottomPad = resolveMobilePopoverBottomPad(
-    {
-      mobilePlaceAtTop: placeAtTop,
-      dockPlace: props.dockPlace,
-      dockFolded: props.dockFolded,
-      hasStatusPill: props.hasStatusPill,
-    },
-    anchorHidden,
+  const safe = props.dockSafe ?? readSafeInsets();
+  const { bottomClear } = resolvePopoverSheetClear(
+    props.dockPlace,
+    props.dockFolded,
   );
   const sheetResize = useSheetResize({
     key: surfaceKey,
-    edge: placeAtTop ? "bottom" : "top",
-    bottomPad: mobileBottomPad,
+    edge: "bottom",
+    bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: () => props.onEdit({ kind: "set_minimized", minimized: true }),
   });
   const layoutInput = {
@@ -892,7 +889,6 @@ export function Popover(props: PopoverProps): ReactElement {
     idKey,
     minimized: props.minimized,
     wide,
-    mobilePlaceAtTop: placeAtTop,
     dockPlace: props.dockPlace,
     dockFolded: props.dockFolded,
     dockSafe: props.dockSafe,
@@ -900,7 +896,6 @@ export function Popover(props: PopoverProps): ReactElement {
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
     size: resize.size,
-    sheetExpanded: sheetResize.detent === "expanded" || sheetResize.dragging,
   };
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
@@ -960,8 +955,6 @@ export function Popover(props: PopoverProps): ReactElement {
           anchorText={anchorText}
           anchorHidden={anchorHidden}
           wide={wide}
-          placeAtTop={placeAtTop}
-          typingActive={isMobileTypingActive(compact)}
           style={expandedStyle}
           resize={resize}
           sheetResize={sheetResize}

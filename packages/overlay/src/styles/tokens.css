@@ -27,8 +27,8 @@
 :host([popover]) {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100dvh;
+  width: auto;
+  height: auto;
   margin: 0;
   padding: 0;
   border: 0;
@@ -60,9 +60,9 @@
   --accent: #1e66f5;
   --on-accent: #ffffff;
   --note: #df8e1d;
+  --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
   --ok: #40a02b;
   --red: #d20f39;
-  --blue: var(--accent);
   --ink: #fdfdfe;
   --pop-ring: color-mix(in srgb, var(--fg) 22%, transparent);
   --sel-pill-ring: color-mix(in srgb, var(--fg) 26%, transparent);
@@ -92,9 +92,9 @@
   --accent: #89b4fa;
   --on-accent: #1e1e2e;
   --note: #f9e2af;
+  --note-fg: var(--note);
   --ok: #a6e3a1;
   --red: #f38ba8;
-  --blue: var(--accent);
   --ink: #2b2c3d;
   --pop-ring: color-mix(in srgb, var(--fg) 32%, transparent);
   --sel-pill-ring: color-mix(in srgb, var(--fg) 34%, transparent);
@@ -123,6 +123,23 @@
   direction: ltr;
   unicode-bidi: isolate;
   --ov-ink: var(--fg);
+  --z-pins: 2147482970;
+  --z-pins-fixed: 2147482971;
+  --z-pick-shield: 2147482975;
+  --z-inspect: 2147482980;
+  --z-capture: 2147482985;
+  --z-dock: 2147483000;
+  --z-status: 2147483002;
+  --z-seltool: 2147483010;
+  --z-sel-dock: 2147483015;
+  --z-dock-overflow: 2147483018;
+  --z-popover: 2147483020;
+  --z-panel: 2147483024;
+  --z-switcher: 2147483028;
+  --z-sheet: 2147483030;
+  --z-settings: 2147483032;
+  --z-stage: 2147483040;
+  --z-lightbox: 2147483050;
   --line: color-mix(in srgb, var(--fg) 13%, transparent);
   --line-2: color-mix(in srgb, var(--fg) 22%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
@@ -185,6 +202,11 @@
   background: none;
   padding: 0;
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+:where(.ov-root a) {
+  touch-action: manipulation;
 }
 
 .ov-root :focus-visible {

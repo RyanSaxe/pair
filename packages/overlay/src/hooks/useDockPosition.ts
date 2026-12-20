@@ -9,7 +9,11 @@
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { isShortLandscapeTouchViewport } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  isShortLandscapeTouchViewport,
+  readVisualViewport,
+} from "../viewport.ts";
 
 export type DockPlace = "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
 
@@ -43,6 +47,15 @@ const MOBILE_BREAKPOINT_PX = 640;
 const DOCK_ORIENTATION_EVENT = "pair-overlay:dock-orientation-changed";
 const GLOBAL_DOCK_ORIENTATION_KEY = "pair-mcp:dock:orientation";
 
+const VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX = 420;
+
+function isTooShortForVerticalTouchRail(viewportHeight?: number): boolean {
+  if (typeof window === "undefined") return false;
+  if (!isCoarsePointer()) return false;
+  const h = viewportHeight ?? readVisualViewport().height;
+  return h <= VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX;
+}
+
 export function defaultDockPlace(
   viewportWidth?: number,
   viewportHeight?: number,
@@ -51,9 +64,9 @@ export function defaultDockPlace(
     viewportWidth ??
     (typeof window === "undefined"
       ? MOBILE_BREAKPOINT_PX + 1
-      : window.innerWidth);
+      : readVisualViewport().width);
   if (width <= MOBILE_BREAKPOINT_PX) return DEFAULT_MOBILE_PLACE;
-  if (isShortLandscapeTouchViewport(viewportHeight)) {
+  if (isTooShortForVerticalTouchRail(viewportHeight)) {
     return DEFAULT_MOBILE_PLACE;
   }
   return DEFAULT_DESKTOP_PLACE;
@@ -78,10 +91,10 @@ export function resolveEffectiveOrientation(
     viewportWidth ??
     (typeof window === "undefined"
       ? MOBILE_BREAKPOINT_PX + 1
-      : window.innerWidth);
+      : readVisualViewport().width);
   if (
     width <= MOBILE_BREAKPOINT_PX ||
-    isShortLandscapeTouchViewport(viewportHeight)
+    isTooShortForVerticalTouchRail(viewportHeight)
   ) {
     return "horizontal";
   }
@@ -98,10 +111,10 @@ export function resolveEffectiveDockPlace(
     viewportWidth ??
     (typeof window === "undefined"
       ? MOBILE_BREAKPOINT_PX + 1
-      : window.innerWidth);
+      : readVisualViewport().width);
   if (
     width <= MOBILE_BREAKPOINT_PX ||
-    isShortLandscapeTouchViewport(viewportHeight)
+    isTooShortForVerticalTouchRail(viewportHeight)
   ) {
     return DEFAULT_MOBILE_PLACE;
   }

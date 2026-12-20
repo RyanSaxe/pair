@@ -17,7 +17,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { isCompactViewport } from "../viewport.ts";
+import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import { ZERO_INSETS, type SafeInsets } from "./useDockPosition.ts";
 import type { SurfaceSize } from "./useResizableSurface.ts";
 import { measureSafeRect } from "./useSafeRect.ts";
@@ -124,10 +124,11 @@ function readDragViewport(): DragViewport {
   if (typeof window === "undefined") {
     return { width: 0, height: 0, enabled: false };
   }
+  const vp = readVisualViewport();
   return {
-    width: window.innerWidth,
-    height: window.innerHeight,
-    enabled: !isCompactViewport(),
+    width: vp.width,
+    height: vp.height,
+    enabled: vp.surfaceMode === "floating",
   };
 }
 
@@ -317,13 +318,7 @@ export function useDraggableSurface(
         setDragState({ key: resetKey, offset: NO_OFFSET });
       }
     };
-    const pointerQuery = window.matchMedia("(pointer: coarse)");
-    window.addEventListener("resize", sync);
-    pointerQuery.addEventListener("change", sync);
-    return (): void => {
-      window.removeEventListener("resize", sync);
-      pointerQuery.removeEventListener("change", sync);
-    };
+    return subscribeVisualViewport(sync);
   }, [finishDrag, resetKey]);
 
   useEffect(() => {

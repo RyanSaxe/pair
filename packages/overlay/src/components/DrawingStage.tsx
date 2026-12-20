@@ -340,7 +340,6 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       role="presentation"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) {
-          e.preventDefault();
           scrimDownRef.current = { x: e.clientX, y: e.clientY };
         } else {
           scrimDownRef.current = null;
@@ -350,7 +349,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
         const down = scrimDownRef.current;
         scrimDownRef.current = null;
         if (e.target !== e.currentTarget || !down) return;
-        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) return;
+        if (Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 14) return;
         finishFromScrim();
       }}
       onKeyDown={onScrimKeyDown}
@@ -448,7 +447,13 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               return (
                 <input
                   ref={(el) => {
-                    if (el && document.activeElement !== el) el.focus();
+                    if (!el) return;
+                    const root = el.getRootNode();
+                    const active =
+                      root instanceof ShadowRoot
+                        ? root.activeElement
+                        : document.activeElement;
+                    if (active !== el) el.focus({ preventScroll: true });
                   }}
                   className="stage-text-input"
                   style={{
@@ -492,7 +497,11 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               onPointerDown={(e) => {
                 commitText();
                 e.stopPropagation();
-                e.currentTarget.setPointerCapture(e.pointerId);
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // Ignore capture failures
+                }
                 setInteraction({
                   kind: "resizing",
                   handle: h,
@@ -514,6 +523,8 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
                 }
               }}
               onPointerUp={() => setInteraction(IDLE)}
+              onPointerCancel={() => setInteraction(IDLE)}
+              onLostPointerCapture={() => setInteraction(IDLE)}
             />
           ))}
         </div>

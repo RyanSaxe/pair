@@ -17,8 +17,10 @@ import {
   clampFreeDockCoord,
   computeDefaultFreeCoord,
   deriveDockPlace,
+  resolveRotatedCoord,
   useDockDrag,
   useSidebarReappear,
+  useSyncDockClearanceVars,
   useSyncDockTranslate,
   useViewportSize,
 } from "../hooks/useDockDrag.ts";
@@ -669,7 +671,7 @@ function resolveSelectionHandler(
 
 function isDockRotateTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
-  return target.closest(".pill:not(.grip)") === null;
+  return target.closest(".pill") === null;
 }
 
 export function Dock(props: DockProps): ReactElement {
@@ -757,6 +759,7 @@ export function Dock(props: DockProps): ReactElement {
 
   const latestRef = useRef({
     coord,
+    size,
     compact,
     settled,
     safe,
@@ -767,6 +770,7 @@ export function Dock(props: DockProps): ReactElement {
   useEffect(() => {
     latestRef.current = {
       coord,
+      size,
       compact,
       settled,
       safe,
@@ -774,6 +778,13 @@ export function Dock(props: DockProps): ReactElement {
       folded: effectiveFolded,
       onPlaceChange: props.onPlaceChange,
     };
+  });
+
+  useSyncDockClearanceVars({
+    orientation: effectiveOrientation,
+    coord,
+    size,
+    viewport,
   });
 
   useEffect(
@@ -797,7 +808,11 @@ export function Dock(props: DockProps): ReactElement {
               cur.compact,
               cur.settled,
             );
-        const clamped = clampFreeDockCoord(cur.coord, nextSize, {
+        const clamped = resolveRotatedCoord({
+          currentCoord: cur.coord,
+          currentSize: cur.size,
+          nextSize,
+          nextOrientation: effNext,
           safe: cur.safe,
           viewport: cur.viewport,
         });

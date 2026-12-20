@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
+  SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 
 const HUB_VISIT_STORAGE_KEY = "pair-overlay:hub-visit";
@@ -87,6 +88,27 @@ function applyRouteOutlineDetail(
   }
 }
 
+function isSendIntentOption(raw: unknown): raw is SendIntentOption {
+  if (typeof raw !== "object" || raw === null) return false;
+  return (
+    typeof Reflect.get(raw, "id") === "string" &&
+    typeof Reflect.get(raw, "label") === "string"
+  );
+}
+
+function applyRouteSendIntentsDetail(
+  detail: object,
+  setSendIntents: (next: readonly SendIntentOption[] | undefined) => void,
+): void {
+  const nextIntents: unknown = Reflect.get(detail, "sendIntents");
+  if (nextIntents === null) {
+    setSendIntents(undefined);
+  } else if (Array.isArray(nextIntents)) {
+    const valid = nextIntents.filter(isSendIntentOption);
+    setSendIntents(valid.length > 0 ? valid : undefined);
+  }
+}
+
 export function useOverlayRouteConfig(
   config: OverlayConfig,
   onReadOnlyEnabled: () => void,
@@ -95,6 +117,7 @@ export function useOverlayRouteConfig(
   readonly suppressStatusPill: boolean;
   readonly loadedRevision: number;
   readonly outline: OverlayOutlineConfig | undefined;
+  readonly sendIntents: readonly SendIntentOption[] | undefined;
 } {
   const [readOnlyNotes, setReadOnlyNotes] = useState(
     () => config.readOnlyNotes === true,
@@ -106,6 +129,9 @@ export function useOverlayRouteConfig(
   const [outline, setOutline] = useState<OverlayOutlineConfig | undefined>(
     () => config.outline,
   );
+  const [sendIntents, setSendIntents] = useState<
+    readonly SendIntentOption[] | undefined
+  >(() => config.sendIntents);
 
   useEffect(() => {
     recordHubVisit(config.artifactId);
@@ -130,6 +156,7 @@ export function useOverlayRouteConfig(
         setLoadedRevision(nextRound);
       }
       applyRouteOutlineDetail(detail, setOutline);
+      applyRouteSendIntentsDetail(detail, setSendIntents);
     };
     window.addEventListener("pair-overlay:route-changed", onRouteChange);
     return (): void => {
@@ -137,5 +164,38 @@ export function useOverlayRouteConfig(
     };
   }, [onReadOnlyEnabled]);
 
-  return { readOnlyNotes, suppressStatusPill, loadedRevision, outline };
+  return {
+    readOnlyNotes,
+    suppressStatusPill,
+    loadedRevision,
+    outline,
+    sendIntents,
+  };
+}
+
+function readSidebarOpenFromDom(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.hasAttribute("data-pair-sidebar-open")
+  );
+}
+
+export function useSidebarOpenAttr(): "true" | undefined {
+  const [open, setOpen] = useState(readSidebarOpenFromDom);
+  useEffect(() => {
+    const onToggle = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      const next: unknown =
+        typeof detail === "object" && detail !== null
+          ? Reflect.get(detail, "open")
+          : undefined;
+      setOpen(typeof next === "boolean" ? next : readSidebarOpenFromDom());
+    };
+    window.addEventListener("pair-overlay:sidebar-toggled", onToggle);
+    return (): void => {
+      window.removeEventListener("pair-overlay:sidebar-toggled", onToggle);
+    };
+  }, []);
+  return open ? "true" : undefined;
 }

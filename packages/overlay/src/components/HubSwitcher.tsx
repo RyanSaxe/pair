@@ -16,11 +16,11 @@ import {
   X,
 } from "lucide-react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { readLastVisitedHubId } from "../state/hubHistory.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { listMoveDeltaForKey } from "./commandSheetHelpers.ts";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 
 export interface HubSwitcherProps {
   readonly currentArtifactId: string;
@@ -28,8 +28,6 @@ export interface HubSwitcherProps {
   readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
   readonly onClose: () => void;
 }
-
-const SCRIM_DISMISS_GUARD_MS = 220;
 
 function toRecord(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -349,7 +347,6 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
   const { currentArtifactId, hubBase, onClose } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const scrimDownRef = useRef(false);
 
   const [hubs, setHubs] = useState<ArtifactIndexEntry[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -363,11 +360,6 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
     () => readLastVisitedHubId(currentArtifactId),
     [currentArtifactId],
   );
-
-  const openedAtRef = useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer(),
-    restoreSelector: '[data-act="switcher"]',
-  });
 
   useEffect(() => {
     let active = true;
@@ -508,97 +500,85 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
     archivedOpen || (needle.length > 0 && filteredArchived.length > 0);
 
   return (
-    <div
-      className="hs-scrim"
-      role="presentation"
-      onPointerDown={(ev) => {
-        scrimDownRef.current = ev.target === ev.currentTarget;
+    <OverlaySurface
+      dialogRef={dialogRef}
+      className="hs-dialog"
+      stageClassName="hs-scrim"
+      stageZIndex="var(--z-switcher, 2147483028)"
+      placement="spotlight"
+      scrim="always"
+      ariaLabel="Switch hub"
+      ariaModal
+      modalFocus={{
+        autoFocus: !isCoarsePointer(),
+        restoreSelector: '[data-act="switcher"]',
       }}
-      onClick={(ev) => {
-        const started = scrimDownRef.current;
-        scrimDownRef.current = false;
-        if (
-          started &&
-          ev.target === ev.currentTarget &&
-          performance.now() - openedAtRef.current >= SCRIM_DISMISS_GUARD_MS
-        ) {
-          onClose();
-        }
-      }}
+      onDismiss={onClose}
+      onKeyDown={handleKeyDown}
     >
-      <dialog
-        ref={dialogRef}
-        open
-        className="hs-dialog"
-        aria-modal="true"
-        aria-label="Switch hub"
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
-      >
-        <div className="hs-hd">
-          <span className="ic hs-hd-ic" aria-hidden="true">
-            <Search size={14} />
-          </span>
-          <input
-            ref={inputRef}
-            type="text"
-            className="hs-input"
-            aria-label="Filter hubs"
-            placeholder="Switch hub…"
-            autoComplete="off"
-            spellCheck={false}
-            value={query}
-            onChange={(ev) => {
-              setQuery(ev.currentTarget.value);
-              setConfirmArchiveId(null);
-            }}
-          />
-          <button
-            type="button"
-            className="icon-btn hs-close"
-            aria-label="Close switcher"
-            onClick={onClose}
-          >
-            <X size={14} />
-          </button>
-        </div>
+      <div className="hs-hd">
+        <span className="ic hs-hd-ic" aria-hidden="true">
+          <Search size={14} />
+        </span>
+        <input
+          ref={inputRef}
+          type="text"
+          className="hs-input"
+          aria-label="Filter hubs"
+          placeholder="Switch hub…"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(ev) => {
+            setQuery(ev.currentTarget.value);
+            setConfirmArchiveId(null);
+          }}
+        />
+        <button
+          type="button"
+          className="icon-btn hs-close"
+          aria-label="Close switcher"
+          onClick={onClose}
+        >
+          <X size={14} />
+        </button>
+      </div>
 
-        <div className="hs-body">
-          {filteredLive.length > 0 ? (
-            <ul className="hs-list" aria-label="Live hubs">
-              {filteredLive.map((item) => (
-                <LiveHubRow
-                  key={item.artifactId}
-                  item={item}
-                  isCurrent={item.artifactId === currentArtifactId}
-                  isLastVisited={item.artifactId === lastVisitedId}
-                  selected={item.artifactId === activeSelectedId}
-                  confirming={confirmArchiveId === item.artifactId}
-                  busy={busyId === item.artifactId}
-                  onHover={() => setSelectedId(item.artifactId)}
-                  onOpen={() => openHub(item)}
-                  onStartArchive={() => setConfirmArchiveId(item.artifactId)}
-                  onCancelArchive={() => setConfirmArchiveId(null)}
-                  onConfirmArchive={() => void updateArchiveState(item, true)}
-                />
-              ))}
-            </ul>
-          ) : (
-            <div className="hs-empty">
-              {loaded ? "No matching hubs." : "Loading hubs…"}
-            </div>
-          )}
+      <div className="hs-body">
+        {filteredLive.length > 0 ? (
+          <ul className="hs-list" aria-label="Live hubs">
+            {filteredLive.map((item) => (
+              <LiveHubRow
+                key={item.artifactId}
+                item={item}
+                isCurrent={item.artifactId === currentArtifactId}
+                isLastVisited={item.artifactId === lastVisitedId}
+                selected={item.artifactId === activeSelectedId}
+                confirming={confirmArchiveId === item.artifactId}
+                busy={busyId === item.artifactId}
+                onHover={() => setSelectedId(item.artifactId)}
+                onOpen={() => openHub(item)}
+                onStartArchive={() => setConfirmArchiveId(item.artifactId)}
+                onCancelArchive={() => setConfirmArchiveId(null)}
+                onConfirmArchive={() => void updateArchiveState(item, true)}
+              />
+            ))}
+          </ul>
+        ) : (
+          <div className="hs-empty">
+            {loaded ? "No matching hubs." : "Loading hubs…"}
+          </div>
+        )}
 
-          <ArchivedHubSection
-            items={filteredArchived}
-            expanded={showArchivedExpanded}
-            busyId={busyId}
-            onToggle={() => setArchivedOpen((prev) => !prev)}
-            onOpen={openHub}
-            onRestore={(item) => void updateArchiveState(item, false)}
-          />
-        </div>
-      </dialog>
-    </div>
+        <ArchivedHubSection
+          items={filteredArchived}
+          expanded={showArchivedExpanded}
+          busyId={busyId}
+          onToggle={() => setArchivedOpen((prev) => !prev)}
+          onOpen={openHub}
+          onRestore={(item) => void updateArchiveState(item, false)}
+        />
+      </div>
+    </OverlaySurface>
   );
 }

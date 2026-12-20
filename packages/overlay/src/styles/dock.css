@@ -59,7 +59,12 @@
     opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.dock.min .dock-items,
+.dock.min .dock-items {
+  overflow: hidden;
+  pointer-events: none;
+  visibility: hidden;
+}
+
 .dock.folding .dock-items {
   overflow: hidden;
   pointer-events: none;
@@ -76,16 +81,12 @@
   transition: none;
 }
 
-.dock[data-popup-overlap="true"],
-.dock[data-hidden-by-sidebar="true"],
-.dock[data-sidebar-hidden="true"] {
+.dock[data-popup-overlap="true"] {
   opacity: 0;
   pointer-events: none;
 }
 
-.dock[data-sidebar-reappear="true"],
-.dock[data-hidden-by-sidebar="false"],
-.dock[data-sidebar-hidden="false"] {
+.dock[data-sidebar-reappear="true"] {
   animation: dock-sidebar-in 180ms cubic-bezier(0.22, 1, 0.36, 1) 110ms
     backwards;
 }
@@ -374,7 +375,7 @@
 }
 
 .dock.rail .grip .ic svg {
-  transform: rotate(-90deg);
+  transform: rotate(270deg);
 }
 
 .dock.rail.min .grip .ic svg {
@@ -519,8 +520,8 @@
 
 .dock.rail [data-act="send"] .send-cnt {
   position: absolute;
-  top: 0;
-  right: 0;
+  top: -4px;
+  right: -4px;
   z-index: 1;
   min-width: 15px;
   height: 15px;
@@ -709,20 +710,14 @@
 
 .dock.dragging [data-tip]::after,
 .dock.folding [data-tip]::after,
-.dock:not(.rail).has-pill [data-tip]::after,
+.dock.has-pill [data-tip]::after,
 .dock.no-tips [data-tip]::after {
   display: none;
 }
 
-/* Directional entrance & companion transitions for dock overflow popover */
+/* Directional entrance for dock overflow popover (no coordinate slide jump) */
 .dock-overflow-menu[data-side] {
-  transition:
-    top 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    right 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    bottom 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    left 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease;
-  animation: dock-overflow-enter-up 190ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: dock-overflow-enter-up 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dock-overflow-menu[data-side="top"] {
@@ -820,16 +815,29 @@
   }
 }
 
-@media (pointer: coarse) and (max-height: 500px) {
-  .dock:not(.rail):not(.min) {
+@media (pointer: coarse) and (max-height: 580px) {
+  .dock:not(.min) {
     --dock-pad: 4px;
     --dock-btn: 40px;
-    max-width: calc(100vw - 16px);
+    max-width: calc(var(--vv-w, 100vw) - 16px);
+    max-height: calc(var(--vv-h, 100dvh) - 16px);
   }
   .dock.min {
     --dock-pad: 2px;
     --dock-btn: 40px;
   }
+}
+
+.ov-root[data-vv-coarse="true"][data-vv-short="true"] .dock:not(.min) {
+  --dock-pad: 3px;
+  --dock-btn: 36px;
+  max-width: calc(var(--vv-w, 100vw) - 16px);
+  max-height: calc(var(--vv-h, 100dvh) - 16px);
+}
+
+.ov-root[data-vv-coarse="true"][data-vv-short="true"] .dock.min {
+  --dock-pad: 2px;
+  --dock-btn: 36px;
 }
 
 @media (max-width: 480px) {

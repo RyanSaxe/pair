@@ -82,6 +82,7 @@ export function ensureWindowGuard(hostId: string): PairOverlayGuard {
   );
 
   for (const type of SHIELD_BLOCKED_EVENTS) {
+    const needsNonPassive = type === "touchstart" || type === "touchmove";
     window.addEventListener(
       type,
       (event: Event) => {
@@ -91,7 +92,7 @@ export function ensureWindowGuard(hostId: string): PairOverlayGuard {
         event.stopPropagation();
         event.stopImmediatePropagation();
       },
-      true,
+      needsNonPassive ? { capture: true, passive: false } : true,
     );
   }
 

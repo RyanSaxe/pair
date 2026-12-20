@@ -23,6 +23,7 @@ export function SheetGrabber(props: {
       onPointerMove={control.onPointerMove}
       onPointerUp={control.onPointerUp}
       onPointerCancel={control.onPointerCancel}
+      onLostPointerCapture={control.onPointerCancel}
       onClick={control.onClick}
     >
       <span className="sheet-grabber-bar" aria-hidden="true" />

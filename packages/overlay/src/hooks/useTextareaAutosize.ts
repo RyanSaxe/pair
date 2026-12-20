@@ -1,9 +1,28 @@
 /**
- * Keeps the composer textarea focused on open (including on mobile WebKit)
- * and auto-sized to its content (36px single line up to 132px max) whenever
- * its value changes, unless the composer fills a resized popover.
+ * Keeps the composer textarea focused on open and auto-sized to its content
+ * (36px single line up to 132px max) synchronously before paint whenever its
+ * value or container width changes, unless the composer fills a resized popover.
  */
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, type RefObject } from "react";
+
+const MIN_TEXTAREA_HEIGHT_PX = 36;
+const MAX_TEXTAREA_HEIGHT_PX = 132;
+
+function measureTextareaHeight(el: HTMLTextAreaElement, value: string): number {
+  const cs = window.getComputedStyle(el);
+  const lineH = Number.parseFloat(cs.lineHeight) || 20;
+  const padY =
+    (Number.parseFloat(cs.paddingTop) || 0) +
+    (Number.parseFloat(cs.paddingBottom) || 0);
+  const lines = value.split("\n").length;
+  const minForLines = Math.max(
+    MIN_TEXTAREA_HEIGHT_PX,
+    Math.ceil(lines * lineH + padY),
+  );
+  el.style.height = "auto";
+  const measured = el.scrollHeight;
+  return Math.min(MAX_TEXTAREA_HEIGHT_PX, Math.max(minForLines, measured));
+}
 
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
@@ -11,7 +30,7 @@ export function useTextareaAutosize(
   options: { autoFocus: boolean; fill?: boolean },
 ): void {
   const { autoFocus, fill } = options;
-  const prevLenRef = useRef(value.length);
+
   useEffect(() => {
     const el = ref.current;
     if (!el || !autoFocus) return undefined;
@@ -37,26 +56,28 @@ export function useTextareaAutosize(
     return (): void => window.cancelAnimationFrame(rafId);
   }, [ref, autoFocus]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
-    if (!el) return;
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = value.length;
-    if (fill) {
-      if (el.style.height !== "auto") el.style.height = "auto";
-      return;
-    }
-    const lines = value.split("\n").length;
-    const minForLines = Math.max(36, lines * 20 + 16);
-    const currentHeight = Number.parseFloat(el.style.height) || 36;
-    let measured = el.scrollHeight;
-    if (value.length < prevLen && currentHeight > 36) {
-      el.style.height = "auto";
-      measured = el.scrollHeight;
-    }
-    const nextCss = `${Math.min(132, Math.max(minForLines, measured))}px`;
-    if (el.style.height !== nextCss) {
-      el.style.height = nextCss;
-    }
+    if (!el) return undefined;
+    const apply = (): void => {
+      if (fill) {
+        if (el.style.height !== "auto") el.style.height = "auto";
+        return;
+      }
+      const nextCss = `${measureTextareaHeight(el, value)}px`;
+      if (el.style.height !== nextCss) {
+        el.style.height = nextCss;
+      }
+    };
+    apply();
+    if (typeof ResizeObserver === "undefined") return undefined;
+    let lastW = el.clientWidth;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === lastW) return;
+      lastW = el.clientWidth;
+      apply();
+    });
+    ro.observe(el);
+    return (): void => ro.disconnect();
   }, [ref, value, fill]);
 }

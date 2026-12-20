@@ -246,10 +246,10 @@ function NamespaceMenu(props: {
             role="menuitem"
             data-active={idx === activeIdx ? "" : undefined}
             onMouseEnter={() => props.onHover(idx)}
-            onPointerDown={(ev) => {
+            onMouseDown={(ev) => {
               ev.preventDefault();
-              props.onSelect(ns);
             }}
+            onClick={() => props.onSelect(ns)}
           >
             {ns}
           </button>

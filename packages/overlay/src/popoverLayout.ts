@@ -14,7 +14,6 @@ import {
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 import {
   computeFreeDockAnchoredStyle,
-  readHostBottomBarPx,
   readLiveDockMetrics,
 } from "./dockAnchorLayout.ts";
 import { splitCodeViewRanges } from "./highlights.ts";
@@ -22,19 +21,17 @@ import type { BoxRect } from "./hooks/useCommentMode.ts";
 import {
   dockEdgeMargin,
   dockSide,
-  estimateDockSize,
   readSafeInsets,
   type DockPlace,
   type SafeInsets,
 } from "./hooks/useDockPosition.ts";
 import type { SurfaceSize } from "./hooks/useResizableSurface.ts";
 import { anchorMatchesRoute } from "./route.ts";
-import { isCompactViewport, readVisualBox } from "./viewport.ts";
+import { readVisualViewport } from "./viewport.ts";
 
 export type DesktopPlacementSide = "above" | "below";
 
 export interface PopoverPlacement {
-  mobilePlaceAtTop: boolean;
   desktopSide?: DesktopPlacementSide;
   dockPlace?: DockPlace;
   dockFolded?: boolean;
@@ -44,7 +41,6 @@ export interface PopoverPlacement {
   artifactId?: string;
   wide?: boolean;
   size?: SurfaceSize;
-  sheetExpanded?: boolean;
 }
 
 export {
@@ -363,120 +359,6 @@ export function shouldFlipDesktopSide(
   return above < minCardHeight(target, placement.size) && below > above;
 }
 
-export function initialMobilePlaceAtTop(_target: PopoverTarget): boolean {
-  return true;
-}
-
-function bottomDockClearance(
-  dockFolded: boolean | undefined,
-  isShortLandscape: boolean,
-): number {
-  if (isShortLandscape) return dockFolded ? 56 : 64;
-  return dockFolded ? 70 : 78;
-}
-
-function mobileBottomPad(
-  placement: PopoverPlacement,
-  anchorHidden: boolean,
-  safe: SafeInsets,
-): number {
-  const base = safe.bottom + readHostBottomBarPx();
-  const isShort = readVisualBox().height <= 460 && isCompactViewport();
-  if (isShort && placement.sheetExpanded) return 12 + base;
-  if (anchorHidden) return (isShort ? 64 : HIDDEN_SAFE_BOTTOM) + base;
-  if (dockSide(placement.dockPlace ?? "mr") === "bottom") {
-    return bottomDockClearance(placement.dockFolded, isShort) + base;
-  }
-  return (placement.hasStatusPill ? 58 : 18) + base;
-}
-
-export function resolveMobilePopoverBottomPad(
-  placement: PopoverPlacement,
-  anchorHidden: boolean,
-): number {
-  return mobileBottomPad(placement, anchorHidden, readSafeInsets());
-}
-
-export function isOverlayTextInputFocused(): boolean {
-  const host = document.getElementById("__pair_overlay_host__");
-  const active = host?.shadowRoot?.activeElement ?? document.activeElement;
-  return (
-    active instanceof HTMLTextAreaElement ||
-    (active instanceof HTMLInputElement && active.type !== "checkbox")
-  );
-}
-
-function mobileTopAnchoredStyle(
-  base: CSSProperties,
-  opts: {
-    readonly vp: ReturnType<typeof readVisualBox>;
-    readonly safeTop: number;
-    readonly topDockClear: number;
-    readonly typingActive: boolean;
-    readonly maxHeight: number;
-  },
-): CSSProperties {
-  const visualTop = Math.max(0, Math.round(opts.vp.top));
-  const topPx =
-    visualTop + 8 + opts.safeTop + (opts.typingActive ? 0 : opts.topDockClear);
-  const availH = opts.typingActive
-    ? Math.max(140, Math.round(opts.vp.height - 16 - opts.safeTop))
-    : opts.maxHeight;
-  return {
-    ...base,
-    top: `${topPx}px`,
-    bottom: "auto",
-    maxHeight: `${availH}px`,
-  };
-}
-
-function mobilePopoverStyle(
-  placement: PopoverPlacement,
-  anchorHidden: boolean,
-): CSSProperties {
-  const vp = readVisualBox();
-  const safe = readSafeInsets();
-  const dockPlace = placement.dockPlace ?? "mr";
-  const width =
-    placement.size?.width ?? Math.min(420, Math.max(240, vp.width - 24));
-  const left = Math.round(vp.left + (vp.width - width) / 2);
-  const typingActive = vp.keyboardOpen || isOverlayTextInputFocused();
-  const bottomPad = typingActive
-    ? 12
-    : mobileBottomPad(placement, anchorHidden, safe);
-  const topDockClear = dockSide(dockPlace) === "top" ? 58 : 0;
-  const maxHeight = Math.max(
-    180,
-    Math.round(vp.height - bottomPad - 12 - safe.top - topDockClear),
-  );
-  const base: CSSProperties = {
-    position: "fixed",
-    left: `${left}px`,
-    width: `${width}px`,
-    maxHeight: `${maxHeight}px`,
-  };
-  if (typingActive || placement.mobilePlaceAtTop) {
-    return mobileTopAnchoredStyle(base, {
-      vp,
-      safeTop: safe.top,
-      topDockClear,
-      typingActive,
-      maxHeight,
-    });
-  }
-  const bottom = Math.max(
-    12,
-    Math.round(window.innerHeight - (vp.top + vp.height) + bottomPad),
-  );
-  const clampedMaxH = `min(${maxHeight}px, calc(100dvh - ${bottom + 12 + safe.top + topDockClear}px))`;
-  return {
-    ...base,
-    top: "auto",
-    bottom: `${bottom}px`,
-    maxHeight: clampedMaxH,
-  };
-}
-
 function resolveBelowTop(
   target: PopoverTarget,
   rawRect: BoxRect,
@@ -641,7 +523,7 @@ function pageDockAnchoredStyle(
   return {
     position: "fixed",
     width: `${width}px`,
-    maxHeight: "min(520px, calc(100vh - 104px))",
+    maxHeight: "min(520px, calc(var(--vv-h, 100dvh) - 104px))",
     ...sendHorizontalPos({ dockPlace, width, safe, edge }),
     ...dockAnchoredVerticalPos({ side, safe, edge, extraClear }),
   };
@@ -662,7 +544,6 @@ export interface LockedLayoutInput {
   idKey: string;
   minimized: boolean;
   wide: boolean;
-  mobilePlaceAtTop: boolean;
   dockPlace?: DockPlace;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
@@ -670,7 +551,6 @@ export interface LockedLayoutInput {
   currentRoute?: string;
   artifactId?: string;
   size?: SurfaceSize;
-  sheetExpanded?: boolean;
 }
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
@@ -709,7 +589,7 @@ export function resolveLockedPopoverLayout(
     input.currentRoute,
     input.artifactId,
   );
-  if (isCompactViewport() || !anchorRect) {
+  if (readVisualViewport().surfaceMode === "sheet" || !anchorRect) {
     return { style: popoverStyle(input.target, input), nextLocked: null };
   }
   const fingerprint = buildDesktopFingerprint(input);
@@ -745,16 +625,8 @@ export function popoverStyle(
     placement.currentRoute,
     placement.artifactId,
   );
-  if (isCompactViewport()) {
-    const anchorHidden = isTargetAnchorHidden(
-      target,
-      placement.currentRoute,
-      placement.artifactId,
-    );
-    return fitFixedStyle(
-      mobilePopoverStyle(placement, anchorHidden),
-      placement.size,
-    );
+  if (readVisualViewport().surfaceMode === "sheet") {
+    return {};
   }
   if (anchorOfTarget(target).kind === "page") {
     return fitFixedStyle(
@@ -806,124 +678,17 @@ function sendHorizontalPos(opts: {
   return { left: "auto", right: `${edge + safe.right + rail}px` };
 }
 
-function compactSendDockClear(
-  dockFolded: boolean,
-  isShortLandscape: boolean,
-  sheetExpanded?: boolean,
-): number {
-  if (isShortLandscape && sheetExpanded) return 0;
-  if (dockFolded || window.innerWidth <= 480) return 56;
-  return isShortLandscape ? 54 : 64;
-}
-
-interface CompactSendOptions {
-  dockPlace: DockPlace;
-  dockFolded: boolean;
-  safe: SafeInsets;
-  edge: number;
-  sheetExpanded?: boolean;
-}
-
-function compactSendHorizontalInsets(
-  options: CompactSendOptions,
-  side: "top" | "bottom" | "left" | "right",
-): { left: number; right: number } {
-  const baseLeft = 10 + options.safe.left;
-  const baseRight = 10 + options.safe.right;
-  if (side !== "left" && side !== "right") {
-    return { left: baseLeft, right: baseRight };
-  }
-  const railW = Math.round(
-    readLiveDockRect()?.width ??
-      estimateDockSize(options.dockPlace, options.dockFolded, true).w,
-  );
-  const railInset = options.edge + railW + 10;
-  return side === "left"
-    ? { left: railInset + options.safe.left, right: baseRight }
-    : { left: baseLeft, right: railInset + options.safe.right };
-}
-
-function compactSendPopoverStyle(options: CompactSendOptions): CSSProperties {
-  const vp = readVisualBox();
-  const isShortLandscape = vp.height <= 460 && vp.width > 500;
-  const side = dockSide(options.dockPlace);
-  const dockClear = compactSendDockClear(
-    options.dockFolded,
-    isShortLandscape,
-    options.sheetExpanded,
-  );
-  const kbOffset = Math.max(
-    0,
-    Math.round(window.innerHeight - (vp.top + vp.height)),
-  );
-  const bottom = vp.keyboardOpen
-    ? kbOffset + 10
-    : options.edge + options.safe.bottom + (side === "bottom" ? dockClear : 0);
-  const topInset =
-    side === "top"
-      ? options.edge + options.safe.top + dockClear
-      : 10 + options.safe.top;
-  const availH = Math.max(
-    180,
-    Math.round(vp.height - (bottom - kbOffset) - topInset),
-  );
-  const insets = compactSendHorizontalInsets(options, side);
-  const base: CSSProperties = {
-    position: "fixed",
-    top: "auto",
-    bottom: `${bottom}px`,
-  };
-  if (isShortLandscape) {
-    const availW = Math.max(
-      240,
-      Math.round(vp.width - insets.left - insets.right),
-    );
-    const width = Math.min(440, availW);
-    const left = Math.round(vp.left + insets.left + (availW - width) / 2);
-    return {
-      ...base,
-      left: `${left}px`,
-      right: "auto",
-      width: `${width}px`,
-      maxHeight: `${availH}px`,
-    };
-  }
-  return {
-    ...base,
-    left: `${insets.left}px`,
-    right: `${insets.right}px`,
-    width: "auto",
-    maxHeight: `${Math.min(Math.round(vp.height * 0.72), availH)}px`,
-  };
-}
-
-export function resolveCompactSendBottomPad(dockFolded: boolean): number {
-  const safe = readSafeInsets();
-  const vp = readVisualBox();
-  const isShortLandscape = vp.height <= 460 && vp.width > 500;
-  return (
-    dockEdgeMargin(window.innerWidth) +
-    safe.bottom +
-    compactSendDockClear(dockFolded, isShortLandscape)
-  );
-}
-
 export function sendPopoverStyle(options: {
   dockPlace: DockPlace;
   dockFolded: boolean;
   dockSafe?: SafeInsets;
   size?: SurfaceSize;
-  sheetExpanded?: boolean;
 }): CSSProperties {
+  const vp = readVisualViewport();
+  if (vp.surfaceMode === "sheet") return {};
   const safe = options.dockSafe ?? readSafeInsets();
-  const edge = dockEdgeMargin(window.innerWidth);
-  if (isCompactViewport()) {
-    return fitFixedStyle(
-      compactSendPopoverStyle({ ...options, safe, edge }),
-      options.size,
-    );
-  }
-  const width = options.size?.width ?? Math.min(360, window.innerWidth - 24);
+  const edge = dockEdgeMargin(vp.width);
+  const width = options.size?.width ?? Math.min(360, vp.width - 24);
   const liveDock = readLiveDockMetrics(options.dockPlace);
   if (liveDock) {
     return fitFixedStyle(
@@ -931,7 +696,7 @@ export function sendPopoverStyle(options: {
         dock: liveDock,
         width,
         safe,
-        viewport: { w: window.innerWidth, h: window.innerHeight },
+        viewport: { w: vp.width, h: vp.height },
       }),
       options.size,
     );
@@ -941,7 +706,7 @@ export function sendPopoverStyle(options: {
     {
       position: "fixed",
       width: `${width}px`,
-      maxHeight: "min(520px, calc(100dvh - 96px))",
+      maxHeight: "min(520px, calc(var(--vv-h, 100dvh) - 96px))",
       ...sendHorizontalPos({ dockPlace: options.dockPlace, width, safe, edge }),
       ...dockAnchoredVerticalPos({ side, safe, edge }),
     },

@@ -114,7 +114,10 @@ function attachScrollTimelines(opts: {
   const ro =
     typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
   ro?.observe(source);
-  if (source.firstElementChild) ro?.observe(source.firstElementChild);
+  const isDocRoot =
+    source === document.scrollingElement || source === document.documentElement;
+  const contentChild = isDocRoot ? document.body : source.firstElementChild;
+  if (contentChild) ro?.observe(contentChild);
   window.addEventListener("resize", sync, { passive: true });
   return {
     sync,

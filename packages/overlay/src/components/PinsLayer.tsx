@@ -7,10 +7,7 @@
 import type { MouseEvent, PointerEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  supportsScrollTimeline,
-  useScrollContainerSync,
-} from "../hooks/useScrollContainerSync.ts";
+import { useScrollContainerSync } from "../hooks/useScrollContainerSync.ts";
 import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import {
@@ -549,7 +546,6 @@ function ActivePinsLayer(props: {
   const windowStickyTop = readWindowStickyTop(viewport);
   const useWindowStickyClip =
     windowStickyTop > 0 &&
-    supportsScrollTimeline() &&
     docGroups.windowMarks.length + docGroups.windowPulses.length > 0;
 
   const handleActivate = (cluster: MarkCluster): void => {

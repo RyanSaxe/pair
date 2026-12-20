@@ -1,21 +1,11 @@
 /* Focused 388px Cross-Hub Switcher (.hs-scrim / .hs-dialog). */
 
 .hs-scrim {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100dvh;
-  z-index: 2147483025;
-  pointer-events: auto;
   background: color-mix(in srgb, var(--fg) 10%, transparent);
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: min(14vh, 96px) 12px 16px;
 }
 
 .ov-root[data-theme="dark"] .hs-scrim {
-  background: rgba(8, 8, 14, 0.36);
+  background: color-mix(in srgb, var(--page) 56%, transparent);
 }
 
 .hs-dialog {
@@ -24,8 +14,8 @@
   position: relative;
   margin: 0;
   padding: 0;
-  width: min(388px, calc(100vw - 24px));
-  max-height: min(480px, calc(100dvh - 140px));
+  width: min(388px, 100%);
+  max-height: min(480px, 100%);
   border: 1px solid var(--line-2);
   border-radius: 12px;
   background: var(--raise);
@@ -341,29 +331,30 @@
   }
 }
 
-@media (pointer: coarse), (max-width: 640px) {
-  .hs-scrim {
-    padding: max(16px, env(safe-area-inset-top, 0px)) 12px 16px;
-  }
+.ov-root[data-vv-coarse="true"] .hs-row-main {
+  padding-right: 44px;
+}
 
+.ov-root[data-vv-coarse="true"] .hs-row-act {
+  opacity: 0.72;
+  pointer-events: auto;
+  width: 36px;
+  height: 36px;
+}
+
+.ov-root[data-vv-coarse="true"] .hs-close {
+  width: 36px;
+  height: 36px;
+}
+
+.ov-root[data-vv-coarse="true"] .hs-restore-btn {
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+@media (pointer: coarse) {
   .hs-input {
     font-size: 16px;
-  }
-
-  .hs-row-main {
-    padding-right: 44px;
-  }
-
-  .hs-row-act {
-    opacity: 0.72;
-    pointer-events: auto;
-    width: 34px;
-    height: 34px;
-  }
-
-  .hs-restore-btn {
-    height: 30px;
-    padding: 0 10px;
   }
 }
 

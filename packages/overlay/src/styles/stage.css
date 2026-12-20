@@ -153,8 +153,11 @@
 /* Expandable drawing stage */
 .stage-scrim {
   position: fixed;
-  inset: 0;
-  z-index: 2147483040;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  height: var(--vv-h, 100dvh);
+  z-index: var(--z-stage, 2147483040);
   pointer-events: auto;
   background: var(--scrim);
   display: grid;
@@ -175,8 +178,8 @@
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 24px);
+  max-width: calc(var(--vv-w, 100vw) - 16px);
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
 }
 
 .stage-error {
@@ -185,7 +188,7 @@
   justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
-  max-width: calc(100vw - 24px);
+  max-width: calc(var(--vv-w, 100vw) - 24px);
   padding: 6px 12px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--red) 18%, var(--ink));
@@ -196,8 +199,8 @@
 
 .stage-frame {
   position: relative;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 120px);
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  max-height: calc(var(--vv-h, 100dvh) - 120px);
   border-radius: 10px;
   background: var(--page) radial-gradient(var(--line-2) 1px, transparent 1px)
     8px 8px / 16px 16px;
@@ -296,7 +299,7 @@
 .swatch[aria-pressed="true"] i {
   box-shadow:
     0 0 0 2px var(--ink),
-    0 0 0 3.5px #ffffff;
+    0 0 0 3.5px var(--fg);
 }
 
 .stage-bar .pill[aria-pressed="true"] {
@@ -392,13 +395,17 @@
 /* Lightbox */
 .lightbox-scrim {
   position: fixed;
-  inset: 0;
-  z-index: 2147483050;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  height: var(--vv-h, 100dvh);
+  z-index: var(--z-lightbox, 2147483050);
   pointer-events: auto;
   background: var(--scrim);
   display: grid;
   place-items: center;
   padding: 24px;
+  touch-action: none;
 }
 
 .lightbox-box {
@@ -408,8 +415,8 @@
   border: 0;
   background: transparent;
   color: inherit;
-  max-width: calc(100vw - 48px);
-  max-height: calc(100vh - 96px);
+  max-width: calc(var(--vv-w, 100vw) - 48px);
+  max-height: calc(var(--vv-h, 100dvh) - 96px);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -418,7 +425,7 @@
 
 .lightbox-box img {
   max-width: 100%;
-  max-height: calc(100vh - 150px);
+  max-height: calc(var(--vv-h, 100dvh) - 150px);
   border-radius: 12px;
   background: var(--card);
   box-shadow: var(--shadow-pop);
@@ -474,8 +481,7 @@
  * 16px text input font-size to prevent iOS Safari auto-zoom on focus. */
 @media (max-width: 720px), (pointer: coarse) {
   .stage-frame {
-    max-height: calc(100vh - 190px);
-    max-height: calc(100dvh - 190px);
+    max-height: calc(var(--vv-h, 100dvh) - 190px);
   }
 
   .stage-bar {

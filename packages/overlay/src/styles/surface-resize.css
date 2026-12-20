@@ -1,22 +1,7 @@
-/* Drag-resize handles shared by the popover, sheet, Send, and settings. */
+/* Drag-resize handles shared by all `.ov-surface` dialogs. */
 
-.popover,
-.send-popover,
-.outline-popover,
-.settings-modal,
-.sheet.cw {
+.ov-surface {
   --rz-radius: 16px;
-}
-
-@media (min-width: 721px) and (pointer: fine) {
-  .popover,
-  .send-popover,
-  .outline-popover,
-  .settings-modal,
-  .sheet.cw {
-    /* Lets handles straddle the border and menus extend past a small surface */
-    overflow: visible;
-  }
 }
 
 .sheet.cw {
@@ -27,16 +12,8 @@
   --rz-radius: 18px;
 }
 
-.popover[data-resizing],
-.send-popover[data-resizing],
-.outline-popover[data-resizing],
-.settings-modal[data-resizing],
-.sheet.cw[data-resizing],
-.popover[data-dragging],
-.send-popover[data-dragging],
-.outline-popover[data-dragging],
-.settings-modal[data-dragging],
-.sheet.cw[data-dragging] {
+.ov-surface[data-resizing],
+.ov-surface[data-dragging] {
   transition: none;
 }
 
@@ -57,11 +34,7 @@
   cursor: text;
 }
 
-.popover[data-dragging],
-.send-popover[data-dragging],
-.outline-popover[data-dragging],
-.settings-modal[data-dragging],
-.sheet.cw[data-dragging] {
+.ov-surface[data-dragging] {
   user-select: none;
   -webkit-user-select: none;
 }
@@ -71,13 +44,13 @@
   cursor: grabbing;
 }
 
-/* Native iOS bottom-sheet drag grabber (compact visual height with wider touch hit zone) */
+/* Native iOS bottom-sheet drag grabber with real in-flow touch hit zone */
 .sheet-grabber {
   position: relative;
   flex: none;
   width: 100%;
-  height: 12px;
-  min-height: 12px;
+  height: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
   background: none;
@@ -89,20 +62,6 @@
   align-items: center;
   justify-content: center;
   -webkit-tap-highlight-color: transparent;
-}
-
-.sheet-grabber::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -10px;
-  bottom: 0;
-}
-
-.sheet-grabber[data-edge="bottom"]::before {
-  top: 0;
-  bottom: -10px;
 }
 
 .sheet-grabber-bar {
@@ -137,58 +96,43 @@
   padding-top: 0;
 }
 
-@media (max-height: 460px) and (pointer: coarse),
-  (max-height: 460px) and (max-width: 720px) {
-  .sheet-grabber {
-    height: 14px;
-    min-height: 14px;
-  }
+.ov-root[data-vv-short="true"] .sheet-grabber {
+  height: 20px;
+  min-height: 20px;
+}
 
-  .popover {
-    padding: 6px 8px;
-  }
+.ov-root[data-vv-short="true"] .popover {
+  padding: 6px 8px;
+}
 
-  .popover:has(> .sheet-grabber[data-edge="top"]) {
-    padding-top: 0;
-  }
+.ov-root[data-vv-short="true"] .popover:has(> .sheet-grabber[data-edge="top"]) {
+  padding-top: 0;
+}
 
+.ov-root[data-vv-short="true"]
   .popover:has(> .sheet-grabber[data-edge="bottom"]) {
-    padding-bottom: 0;
-  }
+  padding-bottom: 0;
+}
 
-  .pop-whisper-hd .icon-btn {
-    width: 34px;
-    height: 34px;
-    min-width: 34px;
-    min-height: 34px;
-  }
+.ov-root[data-vv-short="true"] .thread {
+  margin-top: 6px;
+  padding-top: 6px;
+  gap: 8px;
+}
 
-  .thread {
-    margin-top: 6px;
-    padding-top: 8px;
-    gap: 8px;
-  }
+.ov-root[data-vv-short="true"] .composer {
+  margin-top: 6px;
+}
 
-  .composer {
-    margin-top: 6px;
-  }
+.ov-root[data-vv-short="true"] .composer textarea {
+  min-height: 34px;
+  max-height: 72px;
+  padding: 6px 4px 6px 10px;
+}
 
-  .composer textarea {
-    min-height: 34px;
-    max-height: 72px;
-    padding: 6px 4px 6px 10px;
-  }
-
-  .strip {
-    padding-top: 2px;
-    min-height: 30px;
-  }
-
-  .strip .icon-btn,
-  .enter {
-    width: 32px;
-    height: 32px;
-  }
+.ov-root[data-vv-short="true"] .strip {
+  padding-top: 2px;
+  min-height: 30px;
 }
 
 .rz {
@@ -237,8 +181,8 @@
 .rz[data-edge="nw"],
 .rz[data-edge="se"],
 .rz[data-edge="sw"] {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
 }
 
 .rz[data-edge="nw"],
@@ -252,19 +196,19 @@
 }
 
 .rz:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) {
-  top: -3px;
+  top: -5px;
 }
 
 .rz:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) {
-  bottom: -3px;
+  bottom: -5px;
 }
 
 .rz:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) {
-  left: -3px;
+  left: -5px;
 }
 
 .rz:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) {
-  right: -3px;
+  right: -5px;
 }
 
 .rz[data-edge="n"]::after,
@@ -338,10 +282,8 @@
   overscroll-behavior: contain;
 }
 
-@media (min-width: 641px) {
-  .sheet.cw .cw-pane {
-    border-bottom-right-radius: 13px;
-  }
+.ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-pane {
+  border-bottom-right-radius: 13px;
 }
 
 /* A taller Note or Ask gives its extra height to the textarea */

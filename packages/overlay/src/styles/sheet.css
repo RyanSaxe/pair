@@ -1,25 +1,8 @@
 /* Linear-grade Split Command Workbench (.sheet.cw). */
 
 .sheet-scrim {
-  position: fixed;
-  inset: 0;
-  width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  box-sizing: border-box;
-  z-index: 2147483030;
-  pointer-events: auto;
-  background: var(--scrim);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: max(16px, env(safe-area-inset-top, 0px))
-    max(16px, env(safe-area-inset-right, 0px))
-    calc(max(16px, env(safe-area-inset-bottom, 0px)) + var(--kb, 0px))
-    max(16px, env(safe-area-inset-left, 0px));
-  touch-action: none;
 }
 
 .sheet.cw {
@@ -187,7 +170,9 @@
 
 .cw-menu {
   position: absolute;
-  z-index: 5;
+  top: 34px;
+  left: var(--tok-x, 0px);
+  z-index: 20;
   min-width: 180px;
   max-height: 176px;
   margin: 0;
@@ -197,12 +182,6 @@
   border-radius: 8px;
   background: var(--raise);
   box-shadow: var(--shadow-pop);
-}
-
-.cw-menu {
-  top: 34px;
-  left: var(--tok-x, 0px);
-  z-index: 20;
 }
 
 .cw-opt {

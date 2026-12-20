@@ -2,11 +2,11 @@
 .popover {
   --pop-cue: var(--accent);
   position: fixed;
-  z-index: 2147483020;
+  z-index: var(--z-popover, 2147483020);
   pointer-events: auto;
   width: 376px;
-  max-width: calc(100vw - 24px);
-  max-height: calc(100vh - 96px);
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  max-height: calc(var(--vv-h, 100dvh) - 96px);
   margin: 0;
   border: 0;
   color: var(--fg);
@@ -47,7 +47,7 @@
 }
 
 .popover[data-wide="true"] {
-  width: min(540px, calc(100vw - 24px));
+  width: min(540px, calc(var(--vv-w, 100vw) - 24px));
 }
 
 .popover[data-anchored="doc"] {
@@ -882,8 +882,8 @@
 }
 
 /* Prevent iOS Safari auto-zoom on input focus (< 16px triggers page zoom)
- * and enforce comfortable touch targets on coarse-pointer / narrow screens. */
-@media (pointer: coarse), (max-width: 768px) {
+ * and enforce comfortable touch targets on coarse-pointer / sheet surfaces. */
+@media (pointer: coarse) {
   .composer textarea,
   .popover input,
   .popover textarea,
@@ -893,56 +893,39 @@
   }
 }
 
-@media (pointer: coarse), (max-width: 720px) {
-  .popover {
-    padding: 6px 10px 8px;
-    animation: none;
-  }
-  .thread {
-    margin-top: 6px;
-    padding-top: 8px;
-    overscroll-behavior: auto;
-  }
-  .enter {
-    width: 36px;
-    height: 36px;
-  }
-  .strip .icon-btn {
-    width: 36px;
-    height: 36px;
-  }
-  .inline-warn-btn {
-    height: 32px;
-    padding: 0 10px;
-  }
-  .pop-chip {
-    padding: 3px 4px 3px 6px;
-  }
-  .pop-chip-main {
-    min-height: 32px;
-  }
-  .pop-chip .icon-btn {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-    min-height: 32px;
-  }
-  .pop-whisper-hd .icon-btn {
-    width: 30px;
-    height: 30px;
-    min-width: 30px;
-    min-height: 30px;
-  }
+.ov-root[data-surface-mode="sheet"] .popover {
+  padding: 6px 10px 8px;
+  animation: none;
 }
 
-@media (max-width: 600px) {
-  .popover {
-    left: 10px !important;
-    right: 10px !important;
-    width: auto !important;
-    max-width: 420px;
-    margin-inline: auto;
-  }
+.ov-root[data-surface-mode="sheet"] .thread {
+  margin-top: 6px;
+  padding-top: 8px;
+  overscroll-behavior: auto;
+}
+
+.ov-root[data-vv-coarse="true"] .mode-pill {
+  min-height: 36px;
+  padding: 0 11px;
+}
+
+.ov-root[data-vv-coarse="true"] .enter,
+.ov-root[data-vv-coarse="true"] .strip .icon-btn,
+.ov-root[data-vv-coarse="true"] .pop-whisper-hd .icon-btn,
+.ov-root[data-vv-coarse="true"] .pop-chip .icon-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.ov-root[data-vv-coarse="true"] .inline-warn-btn,
+.ov-root[data-vv-coarse="true"] .pop-chip-main {
+  min-height: 36px;
+}
+
+.ov-root[data-vv-coarse="true"] .pop-chip {
+  padding: 3px 4px 3px 6px;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -954,7 +937,6 @@
   .dock-items-inner,
   .dock [data-act="bell"] .ic::after,
   .dock.min::after,
-  .snap-ghost,
   .dock-overflow-menu,
   .send-popover,
   .outline-popover,

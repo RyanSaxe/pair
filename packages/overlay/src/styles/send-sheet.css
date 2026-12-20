@@ -1,7 +1,7 @@
 /* Compact anchored SendPopover */
 .send-popover {
   position: fixed;
-  z-index: 2147483025;
+  z-index: var(--z-panel, 2147483024);
   pointer-events: auto;
   margin: 0;
   border: 0;
@@ -10,7 +10,7 @@
   border-radius: 16px;
   background: var(--raise);
   box-shadow: var(--shadow-pop);
-  max-height: calc(100dvh - 24px - var(--kb, 0px));
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -514,44 +514,42 @@ a.source-chip:hover {
   overscroll-behavior: contain;
 }
 
-@media (pointer: coarse), (max-width: 768px) {
+@media (pointer: coarse) {
   .summary-field textarea {
     font-size: 16px;
     line-height: 22px;
   }
-
-  .send-popover {
-    margin-bottom: var(--pair-bar-b, 0px);
-  }
-
-  .send-hd .icon-btn,
-  .send-row .icon-btn,
-  .send-ft .icon-btn {
-    min-width: 36px;
-    min-height: 36px;
-  }
 }
 
-@media (max-height: 500px) {
-  .send-hd {
-    padding: 6px 8px 6px 12px;
-  }
+.ov-root[data-vv-coarse="true"] .send-hd .icon-btn,
+.ov-root[data-vv-coarse="true"] .send-row .icon-btn,
+.ov-root[data-vv-coarse="true"] .send-ft .icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+}
 
-  .send-body {
-    padding: 6px 10px;
-    gap: 6px;
-  }
+.ov-root[data-vv-short="true"] .send-hd {
+  padding: 6px 8px 6px 12px;
+}
 
-  .send-compose {
-    padding: 6px 10px 8px;
-    gap: 6px;
-  }
+.ov-root[data-vv-short="true"] .send-body {
+  padding: 6px 10px;
+  gap: 6px;
+}
 
-  .send-msg-bar {
-    padding: 4px 10px 6px;
-  }
+.ov-root[data-vv-short="true"] .send-compose {
+  padding: 6px 10px 8px;
+  gap: 6px;
+}
 
-  .send-ft {
-    padding: 6px 10px;
-  }
+.ov-root[data-vv-short="true"] .send-msg-bar {
+  padding: 2px 10px 4px;
+}
+
+.ov-root[data-vv-short="true"] .send-ft {
+  padding: 4px 10px;
+}
+
+.ov-root[data-vv-kb="true"] .send-msg-bar .summary-field textarea {
+  max-height: 44px;
 }

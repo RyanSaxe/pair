@@ -11,11 +11,12 @@ import type {
   SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import { computeDockSelectionPillPlacement } from "../selectionLayout.ts";
+import { readVisualViewport } from "../viewport.ts";
 
-function preventNonTouchPointerDown(
+function preventMousePointerDown(
   event: ReactPointerEvent<HTMLButtonElement>,
 ): void {
-  if (event.pointerType !== "touch") event.preventDefault();
+  if (event.pointerType === "mouse") event.preventDefault();
 }
 
 export interface DockSelectionPillProps {
@@ -30,14 +31,15 @@ export interface DockSelectionPillProps {
 }
 
 export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
+  const vp = readVisualViewport();
   const { style, direction } = computeDockSelectionPillPlacement({
     place: props.place,
     folded: props.folded,
     coord: props.coord,
     size: props.size,
     safe: props.safe,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
+    viewportWidth: vp.width,
+    viewportHeight: vp.height,
   });
 
   return (
@@ -54,7 +56,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
             type="button"
             className="sel-dock-btn"
             data-act="sel-note"
-            onPointerDown={preventNonTouchPointerDown}
+            onPointerDown={preventMousePointerDown}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => props.onChoose("note")}
           >
@@ -70,7 +72,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
         type="button"
         className="sel-dock-btn"
         data-act="sel-ask"
-        onPointerDown={preventNonTouchPointerDown}
+        onPointerDown={preventMousePointerDown}
         onMouseDown={(e) => e.preventDefault()}
         onClick={() => props.onChoose("ask")}
       >
@@ -84,7 +86,7 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
         type="button"
         className="sel-dock-x"
         aria-label="Clear selection"
-        onPointerDown={preventNonTouchPointerDown}
+        onPointerDown={preventMousePointerDown}
         onMouseDown={(e) => e.preventDefault()}
         onClick={props.onCancel}
       >

@@ -17,6 +17,7 @@ import {
   computeOverflowMenuPosition,
   formatShortcutBadge,
 } from "../state/dockPriority.ts";
+import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 
 export interface DockOverflowItem {
   readonly id: string;
@@ -55,6 +56,7 @@ function readMenuMeasurement(
 ): MenuMeasurement {
   const menuRect = menuEl?.getBoundingClientRect();
   const triggerRect = triggerEl?.getBoundingClientRect();
+  const vp = readVisualViewport();
   return {
     menuW:
       menuRect && menuRect.width > 0
@@ -68,8 +70,8 @@ function readMenuMeasurement(
       triggerRect && triggerRect.height > 0
         ? Math.round(triggerRect.top)
         : undefined,
-    vw: window.innerWidth,
-    vh: window.innerHeight,
+    vw: vp.width,
+    vh: vp.height,
   };
 }
 
@@ -119,13 +121,16 @@ export function DockOverflowMenu(props: {
 }): ReactElement {
   const { triggerRef, onClose } = props;
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [measured, setMeasured] = useState<MenuMeasurement>(() => ({
-    menuW: DEFAULT_MENU_WIDTH_PX,
-    menuH: props.items.length * ESTIMATED_ITEM_HEIGHT_PX + MENU_PADDING_PX,
-    triggerTop: undefined,
-    vw: window.innerWidth,
-    vh: window.innerHeight,
-  }));
+  const [measured, setMeasured] = useState<MenuMeasurement>(() => {
+    const vp = readVisualViewport();
+    return {
+      menuW: DEFAULT_MENU_WIDTH_PX,
+      menuH: props.items.length * ESTIMATED_ITEM_HEIGHT_PX + MENU_PADDING_PX,
+      triggerTop: undefined,
+      vw: vp.width,
+      vh: vp.height,
+    };
+  });
 
   useLayoutEffect(() => {
     const sync = (): void => {
@@ -137,12 +142,7 @@ export function DockOverflowMenu(props: {
       setMeasured((prev) => (sameMeasurement(prev, next) ? prev : next));
     };
     sync();
-    window.addEventListener("resize", sync, { passive: true });
-    window.visualViewport?.addEventListener("resize", sync, { passive: true });
-    return (): void => {
-      window.removeEventListener("resize", sync);
-      window.visualViewport?.removeEventListener("resize", sync);
-    };
+    return subscribeVisualViewport(sync);
   }, [props.items.length, triggerRef]);
 
   useEffect(() => {

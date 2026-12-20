@@ -397,6 +397,50 @@ function isHiddenBehindEdgeBar(
   return stickyBottom > 0 && rect.bottom <= stickyBottom + 4;
 }
 
+function isTopModalDialog(dlg: Element, host: Element | null): boolean {
+  if (host?.contains(dlg)) return false;
+  try {
+    return dlg.matches(":modal");
+  } catch {
+    return true;
+  }
+}
+
+function isVisibleAriaModal(el: Element, host: Element | null): boolean {
+  if (host?.contains(el) || !(el instanceof HTMLElement)) return false;
+  if (el.hidden || el.getAttribute("aria-hidden") === "true") return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0;
+}
+
+function findActiveHostModal(): Element | null {
+  const host = document.getElementById("__pair_overlay_host__");
+  let topmost: Element | null = null;
+  for (const dlg of document.querySelectorAll("dialog[open]")) {
+    if (isTopModalDialog(dlg, host)) topmost = dlg;
+  }
+  if (topmost) return topmost;
+  for (const el of document.querySelectorAll('[aria-modal="true"]')) {
+    if (isVisibleAriaModal(el, host)) topmost = el;
+  }
+  return topmost;
+}
+
+function isHiddenByModalOrEdgeBar(
+  resolved: ResolvedMarkGeometry,
+  activeModal: Element | null,
+  viewport: MarkViewport,
+): boolean {
+  if (activeModal && (!resolved.el || !activeModal.contains(resolved.el))) {
+    return true;
+  }
+  return (
+    !resolved.fixed &&
+    !resolved.scrollContainer &&
+    isHiddenBehindEdgeBar(resolved.el, resolved.rect, viewport)
+  );
+}
+
 function computeCornerPosition(
   rect: DOMRect,
   ctx: {
@@ -406,10 +450,11 @@ function computeCornerPosition(
   },
 ): PositionedCorner {
   const { fixed, scrollContainer, viewport } = ctx;
-  const minViewX = CORNER_VIEWPORT_PAD_PX;
+  const pad = Math.max(CORNER_VIEWPORT_PAD_PX, 10);
+  const minViewX = pad;
   const maxViewX = Math.max(
     minViewX,
-    viewport.viewWidth - CORNER_TRIGGER_SIZE_PX - CORNER_VIEWPORT_PAD_PX,
+    viewport.viewWidth - CORNER_TRIGGER_SIZE_PX - pad,
   );
   const clampedViewX = Math.round(
     Math.max(minViewX, Math.min(maxViewX, rect.right - CORNER_OFFSET_RIGHT_PX)),
@@ -576,10 +621,18 @@ function clampDocBoxToPageBounds(
   },
   viewport: MarkViewport,
 ): { left: number; top: number; width: number; height: number } {
-  const maxDocX = Math.max(viewport.viewWidth, document.body?.scrollWidth ?? 0);
+  // Keep document-layer frames inside the live viewport/document width with a
+  // 2px margin for borders so Shadow DOM frames never inflate scrollWidth or
+  // trigger mobile Chromium viewport auto-zoom-out.
+  const maxDocX = Math.max(
+    0,
+    Math.max(viewport.viewWidth, document.documentElement?.clientWidth ?? 0) -
+      2,
+  );
   const maxDocY = Math.max(
     viewport.viewHeight,
     document.body?.scrollHeight ?? 0,
+    document.documentElement?.scrollHeight ?? 0,
   );
   const left = Math.max(0, Math.min(raw.left, maxDocX));
   const top = Math.max(0, Math.min(raw.top, maxDocY));
@@ -661,16 +714,13 @@ export function computeMarksLayout(
 ): ComputedMarksLayout {
   const docMarks: PositionedMark[] = [];
   const fixedMarks: PositionedMark[] = [];
+  const activeModal = findActiveHostModal();
 
   for (const item of items) {
     if (item.anchor.kind === "text") continue;
     const resolved = resolvePositionedGeometry(item.anchor);
     if (!resolved) continue;
-    if (
-      !resolved.fixed &&
-      !resolved.scrollContainer &&
-      isHiddenBehindEdgeBar(resolved.el, resolved.rect, viewport)
-    ) {
+    if (isHiddenByModalOrEdgeBar(resolved, activeModal, viewport)) {
       continue;
     }
     const mark = buildPositionedMark(item, resolved, {

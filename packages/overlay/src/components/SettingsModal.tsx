@@ -35,18 +35,16 @@ import {
   type DockOrientation,
 } from "../hooks/useDockPosition.ts";
 import {
-  composeSurfaceTranslate,
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import {
   applyOverlayThemeToDom,
   parseThemeConfigResponse,
   readInitialOverlayTheme,
 } from "../overlayPresentation.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
   getDesktopNotifPermission,
   readDesktopNotifEnabled,
@@ -56,9 +54,10 @@ import {
   writeNotifSoundEnabled,
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
-import { ResizeHandles } from "./ResizeHandles.tsx";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 
-const SCRIM_DISMISS_GUARD_MS = 250;
+const selectNarrowViewport = (snap: { readonly narrow: boolean }): boolean =>
+  snap.narrow;
 
 const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   catppuccin: "Catppuccin",
@@ -84,6 +83,7 @@ export interface SettingsModalProps {
 function AppearanceTab(props: {
   preset: ThemePresetId;
   mode: ThemeMode;
+  narrowViewport: boolean;
   dockOrientation: DockOrientation;
   resolvedTheme: PageTheme;
   saving: boolean;
@@ -202,20 +202,33 @@ function AppearanceTab(props: {
           className="settings-seg settings-seg-2"
           aria-label="Dock layout"
         >
-          {dockOptions.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className="settings-seg-btn"
-              data-dock-orientation={opt.id}
-              aria-pressed={props.dockOrientation === opt.id}
-              onClick={() => props.onSelectDockOrientation(opt.id)}
-            >
-              {opt.icon}
-              <span>{opt.label}</span>
-            </button>
-          ))}
+          {dockOptions.map((opt) => {
+            const verticalLocked =
+              props.narrowViewport && opt.id === "vertical";
+            const active = props.narrowViewport
+              ? opt.id === "horizontal"
+              : props.dockOrientation === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className="settings-seg-btn"
+                data-dock-orientation={opt.id}
+                aria-pressed={active}
+                disabled={verticalLocked}
+                onClick={() => props.onSelectDockOrientation(opt.id)}
+              >
+                {opt.icon}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
         </fieldset>
+        {props.narrowViewport && (
+          <p className="settings-hint">
+            Dock stays horizontal on narrow screens.
+          </p>
+        )}
       </div>
     </>
   );
@@ -513,6 +526,7 @@ function useThemeConfigSync(options: {
 
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const narrowViewport = useVisualViewportSelect(selectNarrowViewport);
   const [activeTab, setActiveTab] = useState<string>("appearance");
   const [dockOrientation, setDockOrientationState] =
     useState<DockOrientation>(readDockOrientation);
@@ -521,11 +535,6 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     surfaceRef: dialogRef,
     clampKey: surfaceSizeKey(resize.size),
     pauseClamp: resize.resizing,
-  });
-  const openedAtRef = useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer(),
-    focusContainer: true,
-    restoreSelector: '[data-act="settings"], [data-act="more"]',
   });
   const themeSync = useThemeConfigSync({
     hubBase: props.hubBase,
@@ -548,118 +557,111 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       : "appearance";
 
   return (
-    <div
-      className="settings-scrim"
-      onPointerDown={(e) => {
-        if (e.target !== e.currentTarget) return;
-        if (performance.now() - openedAtRef.current < SCRIM_DISMISS_GUARD_MS) {
-          return;
-        }
-        props.onClose();
+    <OverlaySurface
+      dialogRef={dialogRef}
+      className="settings-modal"
+      stageClassName="settings-scrim"
+      stageZIndex="var(--z-settings, 2147483032)"
+      placement="center"
+      scrim="always"
+      ariaLabel="Settings"
+      ariaModal
+      floatingStyle={{ ...resize.size, outline: "none" }}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing}
+      modalFocus={{
+        autoFocus: !isCoarsePointer(),
+        focusContainer: true,
+        restoreSelector: '[data-act="settings"], [data-act="more"]',
       }}
+      onDismiss={props.onClose}
     >
-      <dialog
-        ref={dialogRef}
-        open
-        className="settings-modal"
-        data-resizing={resize.resizing ? "true" : undefined}
-        data-dragging={drag.draggingAttr}
-        aria-label="Settings"
-        tabIndex={-1}
-        style={{
-          ...resize.size,
-          outline: "none",
-          translate: composeSurfaceTranslate({
-            resize: resize.shift,
-            drag: drag.offset,
-          }),
-        }}
-      >
-        <div className="settings-hd" {...drag.handleProps}>
-          <span className="settings-title">Settings</span>
+      <div className="settings-hd" {...drag.handleProps}>
+        <span className="settings-title">Settings</span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Close settings"
+          onClick={props.onClose}
+        >
+          <X size={15} />
+        </button>
+      </div>
+      <div className="settings-layout">
+        <div
+          className="settings-rail"
+          role="tablist"
+          aria-label="Settings categories"
+        >
           <button
             type="button"
-            className="icon-btn"
-            aria-label="Close settings"
-            onClick={props.onClose}
+            role="tab"
+            className="settings-tab"
+            aria-selected={currentTabId === "appearance"}
+            onClick={() => setActiveTab("appearance")}
           >
-            <X size={15} />
+            <span className="settings-tab-ic" aria-hidden="true">
+              <Palette size={14} />
+            </span>
+            <span>Appearance</span>
           </button>
-        </div>
-        <div className="settings-layout">
-          <div
-            className="settings-rail"
-            role="tablist"
-            aria-label="Settings categories"
+          <button
+            type="button"
+            role="tab"
+            className="settings-tab"
+            aria-selected={currentTabId === "notifications"}
+            onClick={() => setActiveTab("notifications")}
           >
+            <span className="settings-tab-ic" aria-hidden="true">
+              <Bell size={14} />
+            </span>
+            <span>Notifications</span>
+          </button>
+          {props.sections.map((section) => (
             <button
+              key={section.id}
               type="button"
               role="tab"
               className="settings-tab"
-              aria-selected={currentTabId === "appearance"}
-              onClick={() => setActiveTab("appearance")}
+              aria-selected={currentTabId === section.id}
+              onClick={() => setActiveTab(section.id)}
             >
               <span className="settings-tab-ic" aria-hidden="true">
-                <Palette size={14} />
+                <SlidersHorizontal size={14} />
               </span>
-              <span>Appearance</span>
+              <span>{section.label}</span>
             </button>
-            <button
-              type="button"
-              role="tab"
-              className="settings-tab"
-              aria-selected={currentTabId === "notifications"}
-              onClick={() => setActiveTab("notifications")}
-            >
-              <span className="settings-tab-ic" aria-hidden="true">
-                <Bell size={14} />
-              </span>
-              <span>Notifications</span>
-            </button>
-            {props.sections.map((section) => (
-              <button
-                key={section.id}
-                type="button"
-                role="tab"
-                className="settings-tab"
-                aria-selected={currentTabId === section.id}
-                onClick={() => setActiveTab(section.id)}
-              >
-                <span className="settings-tab-ic" aria-hidden="true">
-                  <SlidersHorizontal size={14} />
-                </span>
-                <span>{section.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="settings-pane" role="tabpanel">
-            {currentTabId === "appearance" && (
-              <AppearanceTab
-                preset={themeSync.preset}
-                mode={themeSync.mode}
-                dockOrientation={dockOrientation}
-                resolvedTheme={props.theme}
-                saving={themeSync.saving}
-                error={themeSync.error}
-                onSelectMode={(mode) => themeSync.patchTheme({ mode })}
-                onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
-                onSelectDockOrientation={handleSelectDockOrientation}
-              />
-            )}
-            {currentTabId === "notifications" && <NotificationsTab />}
-            {activeExtension && (
-              <ExtensionSectionTab
-                section={activeExtension}
-                onSettingChange={(fieldId, value) =>
-                  props.onSettingChange(activeExtension, fieldId, value)
-                }
-              />
-            )}
-          </div>
+          ))}
         </div>
-        <ResizeHandles control={resize.handles} />
-      </dialog>
-    </div>
+
+        <div className="settings-pane" role="tabpanel">
+          {currentTabId === "appearance" && (
+            <AppearanceTab
+              preset={themeSync.preset}
+              mode={themeSync.mode}
+              narrowViewport={narrowViewport}
+              dockOrientation={dockOrientation}
+              resolvedTheme={props.theme}
+              saving={themeSync.saving}
+              error={themeSync.error}
+              onSelectMode={(mode) => themeSync.patchTheme({ mode })}
+              onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
+              onSelectDockOrientation={handleSelectDockOrientation}
+            />
+          )}
+          {currentTabId === "notifications" && <NotificationsTab />}
+          {activeExtension && (
+            <ExtensionSectionTab
+              section={activeExtension}
+              onSettingChange={(fieldId, value) =>
+                props.onSettingChange(activeExtension, fieldId, value)
+              }
+            />
+          )}
+        </div>
+      </div>
+    </OverlaySurface>
   );
 }

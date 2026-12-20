@@ -12,13 +12,19 @@ export const MAX_DOCK_VISIBLE_ICONS = 16;
 export const HIGH_PRIORITY_HOST_THRESHOLD = 80;
 
 const DESKTOP_RAIL_CHROME_PX = 96;
-const TOUCH_RAIL_CHROME_PX = 104;
+const TOUCH_RAIL_CHROME_PX = 116;
+const MEDIUM_TOUCH_RAIL_CHROME_PX = 100;
+const SHORT_TOUCH_RAIL_CHROME_PX = 88;
 const DESKTOP_RAIL_STRIDE_PX = 34;
-const TOUCH_RAIL_STRIDE_PX = 40;
+const TOUCH_RAIL_STRIDE_PX = 46;
+const MEDIUM_TOUCH_RAIL_STRIDE_PX = 42;
+const SHORT_TOUCH_RAIL_STRIDE_PX = 38;
+const MEDIUM_TOUCH_RAIL_MAX_HEIGHT_PX = 580;
+const SHORT_TOUCH_RAIL_MAX_HEIGHT_PX = 460;
 const BAR_CHROME_PX = 158;
 const COMPACT_BAR_CHROME_PX = 104;
 const DESKTOP_BAR_STRIDE_PX = 36;
-const TOUCH_BAR_STRIDE_PX = 40;
+const TOUCH_BAR_STRIDE_PX = 46;
 const COMPACT_BAR_STRIDE_PX = 38;
 
 export const DOCK_ICON_PRIORITIES = {
@@ -91,6 +97,31 @@ function resolveBarMetrics(
   };
 }
 
+function resolveRailMetrics(
+  viewportHeight: number,
+  compact: boolean,
+): { chromePx: number; stridePx: number } {
+  if (!compact) {
+    return {
+      chromePx: DESKTOP_RAIL_CHROME_PX,
+      stridePx: DESKTOP_RAIL_STRIDE_PX,
+    };
+  }
+  if (viewportHeight <= SHORT_TOUCH_RAIL_MAX_HEIGHT_PX) {
+    return {
+      chromePx: SHORT_TOUCH_RAIL_CHROME_PX,
+      stridePx: SHORT_TOUCH_RAIL_STRIDE_PX,
+    };
+  }
+  if (viewportHeight <= MEDIUM_TOUCH_RAIL_MAX_HEIGHT_PX) {
+    return {
+      chromePx: MEDIUM_TOUCH_RAIL_CHROME_PX,
+      stridePx: MEDIUM_TOUCH_RAIL_STRIDE_PX,
+    };
+  }
+  return { chromePx: TOUCH_RAIL_CHROME_PX, stridePx: TOUCH_RAIL_STRIDE_PX };
+}
+
 function computeRawDockSlots(capacity: DockVisibleCapacityInput): number {
   const safe = capacity.safe ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const edge = resolveEdgeMargin(capacity.viewport.w, capacity.edge);
@@ -98,8 +129,10 @@ function computeRawDockSlots(capacity: DockVisibleCapacityInput): number {
   const isRail = capacity.place === "ml" || capacity.place === "mr";
 
   if (isRail) {
-    const chromePx = compact ? TOUCH_RAIL_CHROME_PX : DESKTOP_RAIL_CHROME_PX;
-    const stridePx = compact ? TOUCH_RAIL_STRIDE_PX : DESKTOP_RAIL_STRIDE_PX;
+    const { chromePx, stridePx } = resolveRailMetrics(
+      capacity.viewport.h,
+      compact,
+    );
     const availablePx =
       capacity.viewport.h - safe.top - safe.bottom - edge * 2 - chromePx;
     return Math.max(

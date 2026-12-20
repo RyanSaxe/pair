@@ -11,7 +11,11 @@ import {
   type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { isCompactViewport, readVisualBox } from "../viewport.ts";
+import {
+  readVisualViewport,
+  SHORT_VIEWPORT_MAX_PX,
+  subscribeVisualViewport,
+} from "../viewport.ts";
 import { readSafeInsets } from "./useDockPosition.ts";
 
 export type SheetResizeKey =
@@ -38,7 +42,7 @@ export interface SheetGrabberControl {
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
-  readonly onPointerCancel: () => void;
+  readonly onPointerCancel: (event?: ReactPointerEvent<HTMLElement>) => void;
   readonly onClick: () => void;
 }
 
@@ -137,10 +141,10 @@ function readSheetMetrics(): SheetViewportMetrics {
       keyboardOpen: false,
     };
   }
-  const vp = readVisualBox();
+  const vp = readVisualViewport();
   const safe = readSafeInsets();
   return {
-    enabled: isCompactViewport(),
+    enabled: vp.surfaceMode === "sheet",
     vpHeight: vp.height,
     safeTop: safe.top,
     safeBottom: safe.bottom,
@@ -148,7 +152,7 @@ function readSheetMetrics(): SheetViewportMetrics {
   };
 }
 
-const SHORT_LANDSCAPE_MAX_HEIGHT_PX = 460;
+const SHORT_LANDSCAPE_MAX_HEIGHT_PX = SHORT_VIEWPORT_MAX_PX;
 
 function computeAvailableHeight(
   metrics: SheetViewportMetrics,
@@ -284,30 +288,28 @@ function buildSheetStyle(params: {
 
 function resolveSheetStyle(params: {
   metrics: SheetViewportMetrics;
-  bottomPad: number | undefined;
   dragHeight: number | null;
   targetHeight: number;
+  availHeight: number;
   explicitHeight: boolean;
+  stored: boolean;
 }): CSSProperties | undefined {
   const { metrics } = params;
-  if (metrics.keyboardOpen) {
-    const kbCap = Math.max(140, Math.round(metrics.vpHeight - 16));
-    return buildSheetStyle({
-      enabled: metrics.enabled,
-      dragHeight: null,
-      targetHeight: kbCap,
-      explicitHeight: false,
-      maxViewportHeight: `${kbCap}px`,
-    });
+  // When keyboard is open, `.ov-stage` already tracks live `--vv-h` and bounds
+  // the surface via `max-height: 100%`. Returning undefined avoids fighting it.
+  if (!metrics.enabled || metrics.keyboardOpen) return undefined;
+  const cap = `${Math.max(MIN_AVAIL_HEIGHT_PX, Math.round(params.availHeight))}px`;
+  if (!params.stored && !params.explicitHeight && params.dragHeight === null) {
+    return {
+      maxHeight: `min(${Math.round(params.availHeight * 0.92)}px, 100%)`,
+    };
   }
-  const effectiveBottom = params.bottomPad ?? 12 + metrics.safeBottom;
-  const maxViewportHeight = `calc(100dvh - ${Math.round(effectiveBottom + metrics.safeTop + 12)}px)`;
   return buildSheetStyle({
     enabled: metrics.enabled,
     dragHeight: params.dragHeight,
     targetHeight: params.targetHeight,
     explicitHeight: params.explicitHeight,
-    maxViewportHeight,
+    maxViewportHeight: `min(${cap}, 100%)`,
   });
 }
 
@@ -321,7 +323,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     useState<SheetViewportMetrics>(readSheetMetrics);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const dragRef = useRef<ActiveSheetDrag | null>(null);
-  const skipNextClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const onCollapseRef = useRef(options.onCollapse);
 
   useEffect(() => {
@@ -340,19 +342,20 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
           ? prev
           : next,
       );
+      if (!next.enabled) {
+        dragRef.current = null;
+        setDragHeight(null);
+      }
     };
-    const vv = window.visualViewport;
-    const pointerQuery =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(pointer: coarse)")
-        : null;
-    window.addEventListener("resize", sync, { passive: true });
-    vv?.addEventListener("resize", sync);
-    pointerQuery?.addEventListener("change", sync);
+    const onBlur = (): void => {
+      dragRef.current = null;
+      setDragHeight(null);
+    };
+    const unsubscribe = subscribeVisualViewport(sync);
+    window.addEventListener("blur", onBlur);
     return (): void => {
-      window.removeEventListener("resize", sync);
-      vv?.removeEventListener("resize", sync);
-      pointerQuery?.removeEventListener("change", sync);
+      unsubscribe();
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -384,10 +387,14 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
-    if (!metrics.enabled || event.button !== 0) return;
+    if (!metrics.enabled || event.button !== 0 || !event.isPrimary) return;
     const sheet = findSheetContainer(event.currentTarget);
     if (!sheet) return;
-    event.currentTarget.setPointerCapture(event.pointerId);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Capture may fail on synthetic or canceled pointers
+    }
     const now = event.timeStamp || performance.now();
     dragRef.current = {
       pointerId: event.pointerId,
@@ -428,14 +435,11 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     dragRef.current = null;
     releaseCaptureSafely(event.currentTarget, event.pointerId);
     setDragHeight(null);
-    skipNextClickRef.current = true;
-    window.setTimeout(() => {
-      skipNextClickRef.current = false;
-    }, 0);
     if (!drag.moved) {
-      cycleDetent();
+      // Let native `onClick` cycle the detent once (avoids WebKit 0ms timer double-cycle).
       return;
     }
+    suppressClickUntilRef.current = performance.now() + 400;
     const collapseTravel = (event.clientY - drag.startY) * -dir;
     const outcome = resolveDragRelease({
       detent,
@@ -448,15 +452,20 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     else commitDetent(outcome);
   };
 
-  const onPointerCancel = (): void => {
+  const onPointerCancel = (event?: ReactPointerEvent<HTMLElement>): void => {
+    const drag = dragRef.current;
+    if (event && drag && drag.pointerId !== event.pointerId) return;
+    if (event && drag) {
+      releaseCaptureSafely(event.currentTarget, drag.pointerId);
+    }
     dragRef.current = null;
     setDragHeight(null);
   };
 
   const onClick = (): void => {
     if (!metrics.enabled) return;
-    if (skipNextClickRef.current) {
-      skipNextClickRef.current = false;
+    if (performance.now() < suppressClickUntilRef.current) {
+      suppressClickUntilRef.current = 0;
       return;
     }
     cycleDetent();
@@ -464,10 +473,11 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
 
   const style = resolveSheetStyle({
     metrics,
-    bottomPad: options.bottomPad,
     dragHeight,
     targetHeight,
+    availHeight,
     explicitHeight,
+    stored: initial.stored,
   });
 
   return {

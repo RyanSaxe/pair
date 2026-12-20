@@ -65,6 +65,7 @@ export function ResizeHandles(props: {
           onPointerMove={control.onPointerMove}
           onPointerUp={control.onPointerUp}
           onPointerCancel={control.onPointerCancel}
+          onLostPointerCapture={control.onPointerCancel}
           onDoubleClick={(event) => {
             control.onReset();
             event.currentTarget.parentElement?.dispatchEvent(

@@ -20,21 +20,21 @@ import {
   type DockPlace,
 } from "../hooks/useDockPosition.ts";
 import {
-  composeSurfaceTranslate,
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import {
   useResizableSurface,
   type SurfaceSize,
 } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
-import { useViewportTick } from "../hooks/useViewportTick.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 import { collectPageComments, type PageCommentEntry } from "./pageComments.ts";
-import { ResizeHandles } from "./ResizeHandles.tsx";
-import { SheetGrabber } from "./SheetGrabber.tsx";
+
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
 
 export interface CommentsDrawerProps {
   readonly notes: readonly Note[];
@@ -51,8 +51,15 @@ export interface CommentsDrawerProps {
   readonly onClose: () => void;
 }
 
-const PHONE_BREAKPOINT_PX = 640;
 const DRAWER_DEFAULT_WIDTH = 348;
+
+function resolveDrawerSheetBottomClear(
+  dockPlace: DockPlace,
+  dockFolded: boolean,
+): number {
+  if (dockSide(dockPlace) !== "bottom") return 0;
+  return dockFolded ? 56 : 68;
+}
 
 function CommentTypeIcon(props: {
   readonly itemType: "note" | "thread";
@@ -143,29 +150,6 @@ function desktopDrawerPosition(
     return applyDrawerSize(base, size);
   }
   return applyDrawerSize(desktopDrawerFallback(dockPlace, dockFolded), size);
-}
-
-function buildDrawerStyle(opts: {
-  readonly isPhone: boolean;
-  readonly dockPlace: DockPlace;
-  readonly dockFolded: boolean;
-  readonly size: SurfaceSize | undefined;
-  readonly resizeShift: { readonly x: number; readonly y: number };
-  readonly sheetStyle: CSSProperties | undefined;
-  readonly dragOffset: { readonly x: number; readonly y: number };
-}): CSSProperties | undefined {
-  const baseStyle = opts.isPhone
-    ? undefined
-    : desktopDrawerPosition(opts.dockPlace, opts.dockFolded, opts.size);
-  const baseTranslate =
-    typeof baseStyle?.translate === "string" ? baseStyle.translate : undefined;
-  const translate = composeSurfaceTranslate({
-    base: baseTranslate,
-    resize: opts.resizeShift,
-    drag: opts.dragOffset,
-  });
-  if (!baseStyle && !opts.sheetStyle && !translate) return undefined;
-  return { ...baseStyle, ...opts.sheetStyle, translate };
 }
 
 function CommentDrawerRow(props: {
@@ -340,10 +324,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     onJumpToItem,
     onClose,
   } = props;
-  const viewportTick = useViewportTick(true, {
-    trackPageScroll: false,
-    trackVisualViewport: true,
-  });
+  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const allEntries = collectPageComments({
     notes,
@@ -364,25 +345,19 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     entries.length === 0
       ? -1
       : Math.max(0, Math.min(selectedIndex, entries.length - 1));
-  const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
   const safe = readSafeInsets();
+  const bottomClear = resolveDrawerSheetBottomClear(dockPlace, dockFolded);
   const resize = useResizableSurface("comments");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: `${entries.length}:${surfaceSizeKey(resize.size)}:${viewportTick}`,
+    clampKey: `${entries.length}:${surfaceSizeKey(resize.size)}`,
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
     key: "comments",
     edge: "top",
-    bottomPad: 68 + safe.bottom,
+    bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: onClose,
-  });
-  useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer(),
-    focusContainer: !isCoarsePointer(),
-    restoreSelector: '[data-act="comments"]',
-    lockScroll: isPhone,
   });
 
   useEffect(() => () => onHoverItem(null), [onHoverItem]);
@@ -429,68 +404,74 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     }
   };
 
-  const dialogStyle = buildDrawerStyle({
-    isPhone,
-    dockPlace,
-    dockFolded,
-    size: resize.size,
-    resizeShift: resize.shift,
-    sheetStyle: sheetResize.style,
-    dragOffset: drag.offset,
-  });
+  const floatingRaw = desktopDrawerPosition(dockPlace, dockFolded, resize.size);
+  const floatingBaseTranslate =
+    typeof floatingRaw.translate === "string"
+      ? floatingRaw.translate
+      : undefined;
+  const { translate: _unusedTranslate, ...floatingStyle } = floatingRaw;
 
   return (
-    <>
-      <div className="cd-scrim" aria-hidden="true" onClick={onClose} />
-      <dialog
-        ref={dialogRef}
-        open
-        className="comments-drawer"
-        data-resizing={
-          resize.resizing || sheetResize.dragging ? "true" : undefined
-        }
-        data-dragging={drag.draggingAttr}
-        aria-label={headingText}
-        style={dialogStyle}
-        tabIndex={-1}
-        onKeyDown={handleKeyDown}
-      >
-        <SheetGrabber control={sheetResize.grabber} />
-        <div className="cd-hd" {...drag.handleProps}>
-          <span className="cd-hd-title">
-            <MessageSquareText size={14} aria-hidden="true" />
-            <span className="cd-hd-label">{headingText}</span>
-            {entries.length > 0 && (
-              <span className="cd-count">{entries.length}</span>
-            )}
-          </span>
-          <button
-            type="button"
-            className="icon-btn cd-close"
-            aria-label="Close page comments"
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
+    <OverlaySurface
+      dialogRef={dialogRef}
+      className="comments-drawer"
+      stageClassName="cd-scrim"
+      stageZIndex="var(--z-panel, 2147483024)"
+      placement="sheet-bottom"
+      scrim="sheet"
+      stageBottomClear={bottomClear}
+      floatingStyle={floatingStyle}
+      floatingBaseTranslate={floatingBaseTranslate}
+      sheetStyle={sheetResize.style}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing || sheetResize.dragging}
+      sheetGrabber={sheetResize.grabber}
+      sheetGrabberEdge="top"
+      ariaLabel={headingText}
+      modalFocus={{
+        autoFocus: !isCoarsePointer(),
+        focusContainer: !isCoarsePointer(),
+        restoreSelector: '[data-act="comments"]',
+        lockScroll: surfaceMode === "sheet",
+      }}
+      onDismiss={onClose}
+      onKeyDown={handleKeyDown}
+    >
+      <div className="cd-hd" {...drag.handleProps}>
+        <span className="cd-hd-title">
+          <MessageSquareText size={14} aria-hidden="true" />
+          <span className="cd-hd-label">{headingText}</span>
+          {entries.length > 0 && (
+            <span className="cd-count">{entries.length}</span>
+          )}
+        </span>
+        <button
+          type="button"
+          className="icon-btn cd-close"
+          aria-label="Close page comments"
+          onClick={onClose}
+        >
+          <X size={15} />
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <div className="cd-empty">
+          No comments on this page yet. Highlight text or pick an element to
+          start one.
         </div>
-        {entries.length === 0 ? (
-          <div className="cd-empty">
-            No comments on this page yet. Highlight text or pick an element to
-            start one.
-          </div>
-        ) : (
-          <CommentsDrawerList
-            entries={entries}
-            isFiltered={isFiltered}
-            clampedIndex={clampedIndex}
-            activeId={activeId}
-            onHoverItem={onHoverItem}
-            onFocusRow={setSelectedIndex}
-            onJumpToItem={onJumpToItem}
-          />
-        )}
-        <ResizeHandles control={resize.handles} />
-      </dialog>
-    </>
+      ) : (
+        <CommentsDrawerList
+          entries={entries}
+          isFiltered={isFiltered}
+          clampedIndex={clampedIndex}
+          activeId={activeId}
+          onHoverItem={onHoverItem}
+          onFocusRow={setSelectedIndex}
+          onJumpToItem={onJumpToItem}
+        />
+      )}
+    </OverlaySurface>
   );
 }

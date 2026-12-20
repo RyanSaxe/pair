@@ -27,10 +27,12 @@ import {
 } from "./components/OverlaySurfaces.tsx";
 import { countCurrentRouteComments } from "./components/pageComments.ts";
 import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
+import { SelectionBar } from "./components/SelectionBar.tsx";
 import {
-  isMobileOrCoarseViewport,
-  SelectionBar,
-} from "./components/SelectionBar.tsx";
+  readVisualViewport,
+  useSyncVisualViewportVars,
+  useVisualViewportSelect,
+} from "./viewport.ts";
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
@@ -61,7 +63,10 @@ import {
 } from "./overlayPresentation.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
 import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
-import { useOverlayRouteConfig } from "./state/hubHistory.ts";
+import {
+  useOverlayRouteConfig,
+  useSidebarOpenAttr,
+} from "./state/hubHistory.ts";
 import {
   countUnifiedInboxItems,
   cycleUnreadNotification,
@@ -100,7 +105,6 @@ import {
   useStagePersistDispatch,
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
-import { isCompactViewport } from "./viewport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
 
 export interface OverlayAppProps {
@@ -131,41 +135,14 @@ function computeSelectionDockTop(
   folded: boolean,
   safeBottom: number,
 ): number {
-  const vh = window.innerHeight;
-  if (dockSide(place) !== "bottom") return vh - safeBottom;
-  const dockH = estimateDockSize(place, folded, isCompactViewport()).h;
-  return vh - dockEdgeMargin() - safeBottom - dockH;
+  const vp = readVisualViewport();
+  if (dockSide(place) !== "bottom") return vp.height - safeBottom;
+  const dockH = estimateDockSize(place, folded, vp.surfaceMode === "sheet").h;
+  return vp.height - dockEdgeMargin() - safeBottom - dockH;
 }
 
 function nowTimestampMs(): number {
   return performance.now();
-}
-
-function readSidebarOpenFromDom(): boolean {
-  return (
-    typeof document !== "undefined" &&
-    document.documentElement.hasAttribute("data-pair-sidebar-open")
-  );
-}
-
-function useSidebarOpenAttr(): "true" | undefined {
-  const [open, setOpen] = useState(readSidebarOpenFromDom);
-  useEffect(() => {
-    const onToggle = (event: Event): void => {
-      const detail: unknown =
-        event instanceof CustomEvent ? event.detail : null;
-      const next: unknown =
-        typeof detail === "object" && detail !== null
-          ? Reflect.get(detail, "open")
-          : undefined;
-      setOpen(typeof next === "boolean" ? next : readSidebarOpenFromDom());
-    };
-    window.addEventListener("pair-overlay:sidebar-toggled", onToggle);
-    return (): void => {
-      window.removeEventListener("pair-overlay:sidebar-toggled", onToggle);
-    };
-  }, []);
-  return open ? "true" : undefined;
 }
 
 function toDataFlag(active: boolean): "true" | undefined {
@@ -186,7 +163,23 @@ function resolvePulsedId(
   return mark ? mark.id : null;
 }
 
+const selectSheetMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): boolean => snap.surfaceMode === "sheet";
+
+const selectViewportLayoutKey = (snap: {
+  readonly width: number;
+  readonly height: number;
+  readonly coarse: boolean;
+  readonly keyboardOpen: boolean;
+}): string =>
+  `${snap.width}x${snap.height}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
+
 export function OverlayApp(props: OverlayAppProps): ReactElement {
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useSyncVisualViewportVars(rootRef);
+  const isSheetMode = useVisualViewportSelect(selectSheetMode);
+  useVisualViewportSelect(selectViewportLayoutKey);
   const [surface, dispatch] = useReducer(
     overlayReducer,
     undefined,
@@ -218,8 +211,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const handleReadOnlyEnabled = useCallback((): void => {
     dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true });
   }, []);
-  const { readOnlyNotes, suppressStatusPill, loadedRevision, outline } =
-    useOverlayRouteConfig(props.config, handleReadOnlyEnabled);
+  const {
+    readOnlyNotes,
+    suppressStatusPill,
+    loadedRevision,
+    outline,
+    sendIntents,
+  } = useOverlayRouteConfig(props.config, handleReadOnlyEnabled);
   const defaultNewMode = resolveDefaultMode(readOnlyNotes);
   const safeRect = useSafeRect();
   const sidebarOpenAttr = useSidebarOpenAttr();
@@ -499,6 +497,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const openGeneralComposer = (): void => {
     clearShieldModes();
+    sel.clearSelection();
+    window.getSelection()?.removeAllRanges();
     setPopoverError(null);
     const route = currentNormalizedRoute(props.config.artifactId);
     openNewPopoverSurface(
@@ -794,10 +794,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     );
   };
 
-  const useDockSelection = Boolean(visibleSel && isMobileOrCoarseViewport());
+  const useDockSelection = Boolean(visibleSel && isSheetMode);
 
   return (
     <div
+      ref={rootRef}
       className="ov-root"
       data-theme={sync.theme}
       data-sidebar-open={sidebarOpenAttr}
@@ -875,7 +876,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             settingsSections: dockActions.settingsSections,
             onSettingChange: dockActions.triggerSettingChange,
             sendState: {
-              sendIntents: props.config.sendIntents,
+              sendIntents,
               liveness: props.config.liveness,
               handoffText,
               attachments: sendUploads.attachments,

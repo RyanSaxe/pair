@@ -309,7 +309,7 @@
   pointer-events: auto;
   width: min(372px, 100%);
   max-width: 100%;
-  max-height: min(430px, 60vh);
+  max-height: min(430px, calc(var(--vv-h, 100dvh) * 0.6));
   background: var(--raise);
   color: var(--fg);
   border-radius: 14px;

@@ -15,12 +15,9 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import {
-  composeSurfaceTranslate,
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import { useKeyboardInsetVar } from "../hooks/useCommandSheetData.ts";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
 import {
@@ -82,7 +79,7 @@ import {
   WorkbenchFilterBar,
   type OpenFilterMenu,
 } from "./WorkbenchFilterBar.tsx";
-import { ResizeHandles } from "./ResizeHandles.tsx";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
 import { WorkbenchSearchBar } from "./WorkbenchSearchBar.tsx";
@@ -142,8 +139,6 @@ export interface CommandSheetProps {
   ) => void;
   readonly onPreviewAttachment: (req: SheetLightboxRequest) => void;
 }
-
-const SCRIM_DISMISS_GUARD_MS = 250;
 
 function useDelayedSendController(
   commitFn: (
@@ -254,8 +249,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const [openFilterMenu, setOpenFilterMenu] = useState<OpenFilterMenu>(null);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
 
-  const scrimRef = useRef<HTMLDivElement | null>(null);
-  const scrimPointerDownRef = useRef(false);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const paneRef = useRef<HTMLElement | null>(null);
@@ -265,12 +258,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
     clampKey: surfaceSizeKey(resize.size),
+    pauseClamp: resize.resizing,
   });
-  const openedAtRef = useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer() && !props.initialThreadId,
-    restoreSelector: '[data-act="bell"]',
-  });
-  useKeyboardInsetVar(scrimRef, dialogRef, isPhoneViewport);
 
   const data = useWorkbenchData({
     artifactId: props.artifactId,
@@ -695,254 +684,238 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const backLabel = resolveBackLabel(isSearching, data.effectiveView);
 
   return (
-    <div
-      ref={scrimRef}
-      className="sheet-scrim"
-      role="presentation"
-      onPointerDown={(ev) => {
-        scrimPointerDownRef.current = ev.target === ev.currentTarget;
+    <OverlaySurface
+      dialogRef={dialogRef}
+      className="sheet cw"
+      stageClassName="sheet-scrim"
+      stageZIndex="var(--z-sheet, 2147483030)"
+      placement="center"
+      scrim="always"
+      fullBleedOnNarrow
+      ariaLabel="Inbox and search"
+      ariaModal
+      dialogAttrs={{ "data-view": mobileView }}
+      floatingStyle={resize.size}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing}
+      modalFocus={{
+        autoFocus: !isCoarsePointer() && !props.initialThreadId,
+        restoreSelector: '[data-act="bell"]',
       }}
-      onClick={(ev) => {
-        const startedOnScrim = scrimPointerDownRef.current;
-        scrimPointerDownRef.current = false;
-        if (
-          startedOnScrim &&
-          ev.target === ev.currentTarget &&
-          performance.now() - openedAtRef.current >= SCRIM_DISMISS_GUARD_MS
-        ) {
-          handleClose();
-        }
-      }}
-    >
-      <dialog
-        ref={dialogRef}
-        open
-        className="sheet cw"
-        data-view={mobileView}
-        data-dragging={drag.draggingAttr}
-        aria-modal="true"
-        aria-label="Inbox and search"
-        tabIndex={-1}
-        style={{
-          ...resize.size,
-          translate: composeSurfaceTranslate({
-            resize: resize.shift,
-            drag: drag.offset,
-          }),
-        }}
-        onKeyDown={(ev) =>
-          handleWorkbenchDialogKeyDown(ev, {
-            selected,
-            draft: draftCtrl.currentDraft,
-            hasActiveToast: delayed.activeToast !== null,
-            hasOpenFilterMenu: openFilterMenu !== null,
-            currentView: data.effectiveView,
-            isQueryEmpty: query.length === 0,
-            onChangeView: handleChangeView,
-            onUndo: () => handleUndo(),
-            onActivateSelected: () => activateItem(selected),
-            onPickOption: (opt) => {
-              if (selected?.kind === "thread") {
-                scheduleThreadSend(selected, opt.label, {
-                  selectedOption: opt,
-                });
-              }
-            },
-            onMoveList: moveList,
-            onCycleUnread: cycleUnreadInWorkbench,
-            onEnterPane: enterRightPane,
-            onFocusSearch: focusSearchNow,
-          })
-        }
-      >
-        <WorkbenchSearchBar
-          inputRef={searchRef}
-          query={query}
-          parsed={data.parsedQuery}
-          completion={completion}
-          menuOpen={menuOpen}
-          effectiveView={data.effectiveView}
-          inboxCount={data.inboxCount}
-          waitingCount={data.waitingCount}
-          backLabel={backLabel}
-          onQueryChange={(next, nextCaret) => {
-            if (hasNamespaceToken(next)) filters.setLocalOnly(false);
-            setQuery(next);
-            setCaret(nextCaret);
-            setCompletionDismissed(false);
-          }}
-          onCaretChange={(nextCaret) => setCaret(nextCaret)}
-          onCompleteNamespace={(ns) => {
-            if (!completion) return;
-            const applied = applyNamespaceCompletion({
-              raw: query,
-              tokenStart: completion.tokenStart,
-              tokenEnd: completion.tokenEnd,
-              namespace: ns,
-            });
-            filters.setLocalOnly(false);
-            setQuery(applied.query);
-            setCaret(applied.caret);
-            setCompletionDismissed(true);
-            queueMicrotask(() => {
-              const el = searchRef.current;
-              if (!el) return;
-              el.focus({ preventScroll: true });
-              el.setSelectionRange(applied.caret, applied.caret);
-            });
-          }}
-          onDismissMenu={() => setCompletionDismissed(true)}
-          onChangeView={handleChangeView}
-          onMoveList={moveList}
-          onEnterPane={enterRightPane}
-          onActivateSelected={() => activateItem(selected)}
-          onBack={() => {
-            void delayed.queue.flushAll();
-            setMobileView("list");
-          }}
-          onClose={handleClose}
-          dragHandleProps={drag.handleProps}
-        />
-
-        <WorkbenchFilterBar
-          scopeLabel={props.scopeLabel}
-          localOnly={filters.localOnly}
-          activeNamespace={data.parsedQuery.activeNamespace}
-          knownNamespaces={data.knownNamespaces}
-          kindCounts={filters.kindCounts}
-          totalScopedCount={filters.totalScopedCount}
-          selectedKinds={filters.selectedKinds}
-          openMenu={openFilterMenu}
-          onOpenMenuChange={setOpenFilterMenu}
-          onSelectScope={(next) => {
-            filters.setLocalOnly(next.localOnly);
-            const updated = setNamespaceInQuery(query, next.namespace);
-            setQuery(updated);
-            setCaret(updated.length);
-            setCompletionDismissed(true);
-            focusSearchHome();
-          }}
-          onToggleKind={filters.toggleKind}
-          onReturnFocus={focusSearchHome}
-        />
-
-        <WorkbenchList
-          items={visibleItems}
-          sections={frozenSections}
-          selectedKey={selected?.key ?? null}
-          effectiveView={data.effectiveView}
-          isSearching={isFiltered}
-          searchText={data.parsedQuery.searchText}
-          scopedNamespace={data.parsedQuery.activeNamespace}
-          unknownNamespace={data.parsedQuery.unknownNamespace}
-          stickyKeys={stickyKeys}
-          artifactId={props.artifactId}
-          currentRoute={props.currentRoute}
-          scopeLabel={props.scopeLabel}
-          revisionLabel={props.revisionLabel}
-          currentRevision={props.revision}
-          onSelectItem={(item, fromPointer) => {
-            const alreadySelected = selectedKey === item.key;
-            if (!alreadySelected) void delayed.queue.flushAll();
-            setSelectedKey(item.key);
-            setOpenFilterMenu(null);
-            draftCtrl.clearUploadError();
-            if (fromPointer && isPhoneViewport()) setMobileView("detail");
-            markItemRead(item);
-            if (fromPointer && !isPhoneViewport()) focusSearchNow();
-          }}
-          onActivateItem={(item) => activateItem(item)}
-        />
-
-        <WorkbenchPane
-          paneRef={paneRef}
-          composerRef={composerRef}
-          apiBase={props.apiBase}
-          artifactId={props.artifactId}
-          feedbackStatus={props.feedback.status}
-          feedbackRuns={props.feedback.runs}
-          localThreads={props.feedback.threads}
-          item={selected}
-          openNavigates={
-            selected !== null &&
-            resolveRowDestination(selected, {
-              artifactId: props.artifactId,
-              currentRoute: props.currentRoute,
-              revisionLabel: props.revisionLabel,
-              currentRevision: props.revision,
-            }).navigates
-          }
-          hasVisibleItems={visibleItems.length > 0}
-          isSearching={isFiltered}
-          effectiveView={data.effectiveView}
-          scopedNamespace={data.parsedQuery.activeNamespace}
-          searchText={data.parsedQuery.searchText}
-          draft={draftCtrl.currentDraft}
-          attachments={draftCtrl.currentAttachments}
-          uploading={draftCtrl.uploading}
-          uploadError={draftCtrl.uploadError}
-          pendingForItem={pendingForSelected}
-          activeToast={visibleToast}
-          revision={props.revision}
-          hasPrevious={props.hasPrevious}
-          revisionHrefTemplate={props.revisionHrefTemplate}
-          visible={!isPhoneViewport() || mobileView === "detail"}
-          hideRevisionFooter={props.hideRevisionFooter}
-          onDraftChange={draftCtrl.setDraftForSelected}
-          onUploadFiles={draftCtrl.uploadFiles}
-          onRemoveAttachment={draftCtrl.removeAttachment}
-          onPreviewAttachment={(att, editable) => {
-            const payload = draftCtrl.buildLightboxPayload(att, editable, {
-              initialTab: currentSheetTab,
-              artifactId: props.artifactId,
-            });
-            if (payload) props.onPreviewAttachment(payload);
-          }}
-          onEditDrawing={(att) => {
-            const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
-            if (origin) props.onEditDrawing(att, origin);
-          }}
-          onOpenDraw={() => {
-            const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
-            if (origin) props.onOpenDraw(origin);
-          }}
-          onSubmitReply={() => {
-            if (selected?.kind !== "thread") return;
-            const trimmed = draftCtrl.currentDraft.trim();
-            if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
-            scheduleThreadSend(selected, trimmed, {
-              attachments: draftCtrl.currentAttachments,
-            });
-          }}
-          onPickOption={(opt) => {
+      onDismiss={handleClose}
+      onKeyDown={(ev) =>
+        handleWorkbenchDialogKeyDown(ev, {
+          selected,
+          draft: draftCtrl.currentDraft,
+          hasActiveToast: delayed.activeToast !== null,
+          hasOpenFilterMenu: openFilterMenu !== null,
+          currentView: data.effectiveView,
+          isQueryEmpty: query.length === 0,
+          onChangeView: handleChangeView,
+          onUndo: () => handleUndo(),
+          onActivateSelected: () => activateItem(selected),
+          onPickOption: (opt) => {
             if (selected?.kind === "thread") {
-              scheduleThreadSend(selected, opt.label, { selectedOption: opt });
-            }
-          }}
-          onUndoSend={handleUndo}
-          onRetrySend={(id) => {
-            void delayed.queue.retry(id);
-          }}
-          onOpenItem={handleOpenItem}
-          onResolveThread={(item) => {
-            if (item.isLocal) {
-              props.onResolveThread(item.threadId, !item.resolved);
-            } else {
-              void data.patchCrossTargetThread({
-                targetId: item.targetId,
-                threadId: item.threadId,
-                resolved: !item.resolved,
+              scheduleThreadSend(selected, opt.label, {
+                selectedOption: opt,
               });
             }
-          }}
-          onReaction={handleReaction}
-          undoDelete={props.undoDelete}
-          onDeleteNote={props.onDeleteNote}
-          onTogglePin={data.togglePinByDocId}
-          onReturnToSearch={focusSearchNow}
-        />
-        <ResizeHandles control={resize.handles} />
-      </dialog>
-    </div>
+          },
+          onMoveList: moveList,
+          onCycleUnread: cycleUnreadInWorkbench,
+          onEnterPane: enterRightPane,
+          onFocusSearch: focusSearchNow,
+        })
+      }
+    >
+      <WorkbenchSearchBar
+        inputRef={searchRef}
+        query={query}
+        parsed={data.parsedQuery}
+        completion={completion}
+        menuOpen={menuOpen}
+        effectiveView={data.effectiveView}
+        inboxCount={data.inboxCount}
+        waitingCount={data.waitingCount}
+        backLabel={backLabel}
+        onQueryChange={(next, nextCaret) => {
+          if (hasNamespaceToken(next)) filters.setLocalOnly(false);
+          setQuery(next);
+          setCaret(nextCaret);
+          setCompletionDismissed(false);
+        }}
+        onCaretChange={(nextCaret) => setCaret(nextCaret)}
+        onCompleteNamespace={(ns) => {
+          if (!completion) return;
+          const applied = applyNamespaceCompletion({
+            raw: query,
+            tokenStart: completion.tokenStart,
+            tokenEnd: completion.tokenEnd,
+            namespace: ns,
+          });
+          filters.setLocalOnly(false);
+          setQuery(applied.query);
+          setCaret(applied.caret);
+          setCompletionDismissed(true);
+          queueMicrotask(() => {
+            const el = searchRef.current;
+            if (!el) return;
+            el.focus({ preventScroll: true });
+            el.setSelectionRange(applied.caret, applied.caret);
+          });
+        }}
+        onDismissMenu={() => setCompletionDismissed(true)}
+        onChangeView={handleChangeView}
+        onMoveList={moveList}
+        onEnterPane={enterRightPane}
+        onActivateSelected={() => activateItem(selected)}
+        onBack={() => {
+          void delayed.queue.flushAll();
+          setMobileView("list");
+        }}
+        onClose={handleClose}
+        dragHandleProps={drag.handleProps}
+      />
+
+      <WorkbenchFilterBar
+        scopeLabel={props.scopeLabel}
+        localOnly={filters.localOnly}
+        activeNamespace={data.parsedQuery.activeNamespace}
+        knownNamespaces={data.knownNamespaces}
+        kindCounts={filters.kindCounts}
+        totalScopedCount={filters.totalScopedCount}
+        selectedKinds={filters.selectedKinds}
+        openMenu={openFilterMenu}
+        onOpenMenuChange={setOpenFilterMenu}
+        onSelectScope={(next) => {
+          filters.setLocalOnly(next.localOnly);
+          const updated = setNamespaceInQuery(query, next.namespace);
+          setQuery(updated);
+          setCaret(updated.length);
+          setCompletionDismissed(true);
+          focusSearchHome();
+        }}
+        onToggleKind={filters.toggleKind}
+        onReturnFocus={focusSearchHome}
+      />
+
+      <WorkbenchList
+        items={visibleItems}
+        sections={frozenSections}
+        selectedKey={selected?.key ?? null}
+        effectiveView={data.effectiveView}
+        isSearching={isFiltered}
+        searchText={data.parsedQuery.searchText}
+        scopedNamespace={data.parsedQuery.activeNamespace}
+        unknownNamespace={data.parsedQuery.unknownNamespace}
+        stickyKeys={stickyKeys}
+        artifactId={props.artifactId}
+        currentRoute={props.currentRoute}
+        scopeLabel={props.scopeLabel}
+        revisionLabel={props.revisionLabel}
+        currentRevision={props.revision}
+        onSelectItem={(item, fromPointer) => {
+          const alreadySelected = selectedKey === item.key;
+          if (!alreadySelected) void delayed.queue.flushAll();
+          setSelectedKey(item.key);
+          setOpenFilterMenu(null);
+          draftCtrl.clearUploadError();
+          if (fromPointer && isPhoneViewport()) setMobileView("detail");
+          markItemRead(item);
+          if (fromPointer && !isPhoneViewport()) focusSearchNow();
+        }}
+        onActivateItem={(item) => activateItem(item)}
+      />
+
+      <WorkbenchPane
+        paneRef={paneRef}
+        composerRef={composerRef}
+        apiBase={props.apiBase}
+        artifactId={props.artifactId}
+        feedbackStatus={props.feedback.status}
+        feedbackRuns={props.feedback.runs}
+        localThreads={props.feedback.threads}
+        item={selected}
+        openNavigates={
+          selected !== null &&
+          resolveRowDestination(selected, {
+            artifactId: props.artifactId,
+            currentRoute: props.currentRoute,
+            revisionLabel: props.revisionLabel,
+            currentRevision: props.revision,
+          }).navigates
+        }
+        hasVisibleItems={visibleItems.length > 0}
+        isSearching={isFiltered}
+        effectiveView={data.effectiveView}
+        scopedNamespace={data.parsedQuery.activeNamespace}
+        searchText={data.parsedQuery.searchText}
+        draft={draftCtrl.currentDraft}
+        attachments={draftCtrl.currentAttachments}
+        uploading={draftCtrl.uploading}
+        uploadError={draftCtrl.uploadError}
+        pendingForItem={pendingForSelected}
+        activeToast={visibleToast}
+        revision={props.revision}
+        hasPrevious={props.hasPrevious}
+        revisionHrefTemplate={props.revisionHrefTemplate}
+        visible={!isPhoneViewport() || mobileView === "detail"}
+        hideRevisionFooter={props.hideRevisionFooter}
+        onDraftChange={draftCtrl.setDraftForSelected}
+        onUploadFiles={draftCtrl.uploadFiles}
+        onRemoveAttachment={draftCtrl.removeAttachment}
+        onPreviewAttachment={(att, editable) => {
+          const payload = draftCtrl.buildLightboxPayload(att, editable, {
+            initialTab: currentSheetTab,
+            artifactId: props.artifactId,
+          });
+          if (payload) props.onPreviewAttachment(payload);
+        }}
+        onEditDrawing={(att) => {
+          const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+          if (origin) props.onEditDrawing(att, origin);
+        }}
+        onOpenDraw={() => {
+          const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+          if (origin) props.onOpenDraw(origin);
+        }}
+        onSubmitReply={() => {
+          if (selected?.kind !== "thread") return;
+          const trimmed = draftCtrl.currentDraft.trim();
+          if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
+          scheduleThreadSend(selected, trimmed, {
+            attachments: draftCtrl.currentAttachments,
+          });
+        }}
+        onPickOption={(opt) => {
+          if (selected?.kind === "thread") {
+            scheduleThreadSend(selected, opt.label, { selectedOption: opt });
+          }
+        }}
+        onUndoSend={handleUndo}
+        onRetrySend={(id) => {
+          void delayed.queue.retry(id);
+        }}
+        onOpenItem={handleOpenItem}
+        onResolveThread={(item) => {
+          if (item.isLocal) {
+            props.onResolveThread(item.threadId, !item.resolved);
+          } else {
+            void data.patchCrossTargetThread({
+              targetId: item.targetId,
+              threadId: item.threadId,
+              resolved: !item.resolved,
+            });
+          }
+        }}
+        onReaction={handleReaction}
+        undoDelete={props.undoDelete}
+        onDeleteNote={props.onDeleteNote}
+        onTogglePin={data.togglePinByDocId}
+        onReturnToSearch={focusSearchNow}
+      />
+    </OverlaySurface>
   );
 }

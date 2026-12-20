@@ -5,6 +5,7 @@
  * coarse pointers and phone-width viewports.
  */
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -12,7 +13,7 @@ import {
   useState,
   type PointerEvent,
 } from "react";
-import { isCompactViewport } from "../viewport.ts";
+import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 
 export type ResizableSurfaceKey =
   | "popover"
@@ -114,8 +115,8 @@ export interface ResizeHandleControl {
     event: PointerEvent<HTMLElement>,
   ) => void;
   readonly onPointerMove: (event: PointerEvent<HTMLElement>) => void;
-  readonly onPointerUp: () => void;
-  readonly onPointerCancel: () => void;
+  readonly onPointerUp: (event?: PointerEvent<HTMLElement>) => void;
+  readonly onPointerCancel: (event?: PointerEvent<HTMLElement>) => void;
   readonly onReset: () => void;
 }
 
@@ -169,11 +170,31 @@ function writeStoredSize(
 }
 
 function readResizeViewport(): ResizeViewport {
+  const vp = readVisualViewport();
   return {
-    width: window.innerWidth,
-    height: window.innerHeight,
-    enabled: !isCompactViewport(),
+    width: vp.width,
+    height: vp.height,
+    enabled: vp.surfaceMode === "floating",
   };
+}
+
+function tryCapturePointer(el: HTMLElement, pointerId: number): boolean {
+  try {
+    el.setPointerCapture(pointerId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function tryReleasePointer(el: HTMLElement, pointerId: number): void {
+  try {
+    if (el.hasPointerCapture(pointerId)) {
+      el.releasePointerCapture(pointerId);
+    }
+  } catch {
+    // Capture already released
+  }
 }
 
 function clampExtent(value: number, limits: AxisLimits, room: number): number {
@@ -280,19 +301,37 @@ export function useResizableSurface(
     [preferred, limits, viewport],
   );
 
+  const finishDrag = useCallback((): ActiveDrag | null => {
+    const drag = dragRef.current;
+    dragRef.current = null;
+    drag?.surface.removeAttribute("data-resizing");
+    setActiveEdge(null);
+    return drag;
+  }, []);
+
   useEffect(() => {
     const sync = (): void => {
-      setViewport(readResizeViewport());
+      const next = readResizeViewport();
+      setViewport(next);
       setShift(NO_SHIFT);
+      if (!next.enabled) finishDrag();
     };
-    const pointerQuery = window.matchMedia("(pointer: coarse)");
-    window.addEventListener("resize", sync);
-    pointerQuery.addEventListener("change", sync);
+    return subscribeVisualViewport(sync);
+  }, [finishDrag]);
+
+  useEffect(() => {
+    const onBlur = (): void => {
+      if (dragRef.current) finishDrag();
+    };
+    window.addEventListener("blur", onBlur);
     return (): void => {
-      window.removeEventListener("resize", sync);
-      pointerQuery.removeEventListener("change", sync);
+      window.removeEventListener("blur", onBlur);
+      if (dragRef.current) {
+        dragRef.current.surface.removeAttribute("data-resizing");
+        dragRef.current = null;
+      }
     };
-  }, []);
+  }, [finishDrag]);
 
   useLayoutEffect(() => {
     const surface = dragRef.current?.surface;
@@ -307,21 +346,13 @@ export function useResizableSurface(
     }));
   }, [dragged]);
 
-  const finishDrag = (): ActiveDrag | null => {
-    const drag = dragRef.current;
-    dragRef.current = null;
-    drag?.surface.removeAttribute("data-resizing");
-    setActiveEdge(null);
-    return drag;
-  };
-
   const handles: ResizeHandleControl = {
     enabled: viewport.enabled,
     activeEdge,
     onPointerDown: (edge, event) => {
       const surface = event.currentTarget.parentElement;
-      if (event.button !== 0 || !surface) return;
-      event.currentTarget.setPointerCapture(event.pointerId);
+      if (event.button !== 0 || !surface || !viewport.enabled) return;
+      tryCapturePointer(event.currentTarget, event.pointerId);
       surface.setAttribute("data-resizing", "true");
       dragRef.current = {
         pointerId: event.pointerId,
@@ -345,14 +376,24 @@ export function useResizableSurface(
       setPreferred(drag.next.size);
       setDragged(drag.next);
     },
-    onPointerUp: () => {
-      const drag = finishDrag();
-      if (drag?.next) writeStoredSize(key, drag.next.size);
+    onPointerUp: (event?: PointerEvent<HTMLElement>) => {
+      const drag = dragRef.current;
+      if (event && drag && drag.pointerId !== event.pointerId) return;
+      if (event && drag) {
+        tryReleasePointer(event.currentTarget, drag.pointerId);
+      }
+      const done = finishDrag();
+      if (done?.next) writeStoredSize(key, done.next.size);
     },
-    onPointerCancel: () => {
-      const drag = finishDrag();
-      if (!drag?.next) return;
-      setPreferred(drag.startSize);
+    onPointerCancel: (event?: PointerEvent<HTMLElement>) => {
+      const drag = dragRef.current;
+      if (event && drag && drag.pointerId !== event.pointerId) return;
+      if (event && drag) {
+        tryReleasePointer(event.currentTarget, drag.pointerId);
+      }
+      const done = finishDrag();
+      if (!done?.next) return;
+      setPreferred(done.startSize);
       setDragged(null);
       setShift(NO_SHIFT);
     },

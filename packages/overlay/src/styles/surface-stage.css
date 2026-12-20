@@ -1,0 +1,126 @@
+/* Unified visualViewport-bounded stage shared by all overlay surfaces.
+ * `.ov-stage` tracks the live visualViewport box (`--vv-top`, `--vv-left`,
+ * `--vv-w`, `--vv-h`) so no modal, sheet, or popover can clip off-screen or
+ * hide behind an on-screen keyboard on any device geometry. */
+
+.ov-stage {
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  height: var(--vv-h, 100dvh);
+  box-sizing: border-box;
+  display: flex;
+  pointer-events: none;
+  z-index: var(--stage-z, var(--z-panel, 2147483024));
+  padding: max(12px, env(safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px))
+    max(12px, env(safe-area-inset-left, 0px));
+}
+
+.ov-stage[data-scrim="true"] {
+  pointer-events: auto;
+  background: var(--scrim);
+  touch-action: none;
+  animation: fade-in 150ms var(--ease);
+}
+
+.ov-stage[data-placement="center"] {
+  align-items: center;
+  justify-content: center;
+}
+
+.ov-stage[data-placement="spotlight"] {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(14%, 96px);
+}
+
+.ov-stage[data-placement="sheet-bottom"] {
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(
+    max(10px, env(safe-area-inset-bottom, 0px)) + var(--stage-bottom-clear, 0px)
+  );
+}
+
+.ov-stage[data-placement="sheet-top"] {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: calc(
+    max(10px, env(safe-area-inset-top, 0px)) + var(--stage-top-clear, 0px)
+  );
+  padding-bottom: calc(
+    max(10px, env(safe-area-inset-bottom, 0px)) + var(--stage-bottom-clear, 0px)
+  );
+}
+
+/* Short live visualViewport (landscape phone OR keyboard-shrunk foldable/tablet) */
+.ov-root[data-vv-short="true"] .ov-stage,
+.ov-root[data-vv-kb="true"] .ov-stage {
+  padding: max(8px, env(safe-area-inset-top, 0px))
+    max(10px, env(safe-area-inset-right, 0px)) 8px
+    max(10px, env(safe-area-inset-left, 0px));
+}
+
+.ov-root[data-vv-short="true"] .ov-stage[data-placement="spotlight"],
+.ov-root[data-vv-kb="true"] .ov-stage[data-placement="spotlight"] {
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+}
+
+/* Keyboard open: stage bottom IS the keyboard top, so drop dock bottom clearance
+ * and hide the sheet grabber so compact controls (e.g. Send submit) always fit. */
+.ov-root[data-vv-kb="true"] .ov-stage[data-placement="sheet-bottom"],
+.ov-root[data-vv-kb="true"] .ov-stage[data-placement="sheet-top"] {
+  padding-bottom: 8px;
+}
+
+.ov-root[data-vv-kb="true"] .sheet-grabber {
+  display: none;
+}
+
+.ov-stage > .ov-surface {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+
+/* Sheet mode: capped comfortable width on tablets/foldables, full width on narrow viewports */
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface,
+.ov-root[data-surface-mode="sheet"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface {
+  width: min(440px, 100%);
+  border-radius: 14px;
+}
+
+.ov-root[data-vv-narrow="true"] .ov-stage[data-full-bleed="true"] {
+  padding: 0;
+}
+
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-full-bleed="true"]
+  > .ov-surface {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.ov-root[data-surface-mode="floating"] .ov-stage {
+  overflow: visible;
+}
+
+.ov-root[data-surface-mode="floating"] .ov-surface[data-resizable="true"] {
+  overflow: visible;
+}

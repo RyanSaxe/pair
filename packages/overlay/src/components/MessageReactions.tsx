@@ -2,7 +2,11 @@ import type { ReactElement, RefObject } from "react";
 import { useRef, useState, useLayoutEffect } from "react";
 import { Check, Search, SmilePlus } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
-import { isCoarsePointer, readVisualBox } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  readVisualBox,
+  subscribeVisualViewport,
+} from "../viewport.ts";
 import { categories, recentEmojis, rememberEmoji } from "./emoji.ts";
 
 interface ReactionProps {
@@ -32,12 +36,16 @@ export function MessageReactions(props: ReactionProps): ReactElement {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = (restore: boolean): void => {
-    setOpen(false);
-    if (restore) trigger.current?.focus({ preventScroll: true });
+    setOpen((wasOpen) => {
+      if (wasOpen && restore) {
+        trigger.current?.focus({ preventScroll: true });
+      }
+      return false;
+    });
   };
   useMenuDismiss(open, root, close);
   const toggle = (emoji: string): void => {
-    close(true);
+    close(open);
     props.onReaction(props.message.id, emoji);
   };
   return (
@@ -81,13 +89,32 @@ function EmojiPicker(props: {
   useLayoutEffect(() => {
     const panel = picker.current;
     const anchor = props.anchor.current;
-    if (!panel || !anchor) return;
-    panel.showPopover();
+    if (!panel || !anchor) return undefined;
+    const showSafely = (): void => {
+      try {
+        if (typeof panel.showPopover === "function") panel.showPopover();
+      } catch {
+        // Fallback when Popover API is unavailable
+      }
+    };
+    const hideSafely = (): void => {
+      try {
+        if (
+          typeof panel.hidePopover === "function" &&
+          panel.matches(":popover-open")
+        ) {
+          panel.hidePopover();
+        }
+      } catch {
+        // Ignore already-closed popover
+      }
+    };
+    showSafely();
     const position = (): void => {
       const box = readVisualBox();
       const rect = anchor.getBoundingClientRect();
-      panel.style.maxHeight = `${box.height - 16}px`;
-      panel.style.maxWidth = `${box.width - 16}px`;
+      panel.style.maxHeight = `${Math.max(120, box.height - 16)}px`;
+      panel.style.maxWidth = `${Math.max(160, box.width - 16)}px`;
       const left =
         Math.min(rect.right, box.left + box.width - 8) - panel.offsetWidth;
       const bottom = box.top + box.height - 8 - panel.offsetHeight;
@@ -101,16 +128,17 @@ function EmojiPicker(props: {
       panel.querySelector("input")?.focus({ preventScroll: true });
     }
     const root = panel.getRootNode();
-    const viewport = window.visualViewport;
+    const unsubVv = subscribeVisualViewport(position);
     root.addEventListener("scroll", position, true);
-    window.addEventListener("resize", position);
-    viewport?.addEventListener("resize", position);
-    viewport?.addEventListener("scroll", position);
+    window.addEventListener("scroll", position, {
+      capture: true,
+      passive: true,
+    });
     return () => {
+      unsubVv();
       root.removeEventListener("scroll", position, true);
-      window.removeEventListener("resize", position);
-      viewport?.removeEventListener("resize", position);
-      viewport?.removeEventListener("scroll", position);
+      window.removeEventListener("scroll", position, true);
+      hideSafely();
     };
   }, [props.anchor]);
   const button = (emoji: string): ReactElement => (

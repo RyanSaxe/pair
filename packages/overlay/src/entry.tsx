@@ -54,6 +54,7 @@ import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import statusPillCss from "./styles/status-pill.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
+import surfaceStageCss from "./styles/surface-stage.css";
 import tokensCss from "./styles/tokens.css";
 import { createHttpTransport } from "./transport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
@@ -295,6 +296,7 @@ const ISOLATED_SHADOW_EVENTS = [
   "mousedown",
   "pointerdown",
   "click",
+  "contextmenu",
   "focusin",
 ] as const;
 
@@ -310,7 +312,13 @@ const FALLBACK_HOST_STYLE =
   "all: initial !important; position: absolute !important; top: 0 !important; left: 0 !important; width: 0 !important; height: 0 !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important; pointer-events: none !important;";
 
 const TOP_LAYER_HOST_STYLE =
-  "all: initial !important; position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100dvh !important; border: none !important; padding: 0 !important; margin: 0 !important; background: transparent !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important;";
+  "all: initial !important; position: fixed !important; inset: 0 !important; width: auto !important; height: auto !important; border: none !important; padding: 0 !important; margin: 0 !important; background: transparent !important; overflow: visible !important; pointer-events: none !important; z-index: 2147483647 !important; direction: ltr !important; unicode-bidi: isolate !important;";
+
+function applyHostLayerStyle(host: HTMLElement, cssText: string): void {
+  const prevBarBottom = host.style.getPropertyValue("--pair-bar-b");
+  host.style.cssText = cssText;
+  if (prevBarBottom) host.style.setProperty("--pair-bar-b", prevBarBottom);
+}
 
 function showHostPopover(host: HTMLElement): boolean {
   if (typeof host.showPopover !== "function") return false;
@@ -387,7 +395,7 @@ function promoteOverlayHost(host: HTMLElement): void {
       // Ignore browsers without :popover-open or popover support
     }
     host.removeAttribute("popover");
-    host.style.cssText = FALLBACK_HOST_STYLE;
+    applyHostLayerStyle(host, FALLBACK_HOST_STYLE);
     host.style.setProperty("--pair-scroll-x", "0px");
     host.style.setProperty("--pair-scroll-y", "0px");
     inTopLayer = false;
@@ -398,7 +406,7 @@ function promoteOverlayHost(host: HTMLElement): void {
       return;
     }
     host.setAttribute("popover", "manual");
-    host.style.cssText = TOP_LAYER_HOST_STYLE;
+    applyHostLayerStyle(host, TOP_LAYER_HOST_STYLE);
     if (showHostPopover(host)) {
       inTopLayer = true;
       syncScrollVars();
@@ -581,8 +589,29 @@ function bootstrapOverlayTheme(
   return themeStyle;
 }
 
+function isNestedInsidePairFrame(): boolean {
+  try {
+    if (window.self === window.top) return false;
+    let cur: Window = window;
+    while (cur !== cur.parent) {
+      cur = cur.parent;
+      const doc = cur.document;
+      if (
+        doc.getElementById(OVERLAY_HOST_ID) ||
+        doc.getElementById("__pair_config__")
+      ) {
+        return true;
+      }
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
+  if (isNestedInsidePairFrame()) return;
   const el = document.getElementById("__pair_config__");
   if (!el?.textContent) return;
   const config = parseOverlayConfig(el.textContent);
@@ -604,6 +633,7 @@ function mountOverlay(): void {
   const style = document.createElement("style");
   const cssBlocks = [
     tokensCss,
+    surfaceStageCss,
     dockCss,
     statusPillCss,
     panelsCss,

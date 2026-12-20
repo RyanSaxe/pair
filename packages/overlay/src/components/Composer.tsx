@@ -173,6 +173,7 @@ function ModeToggle(props: {
     <fieldset className="mode-inline" aria-label="Annotation mode">
       <button
         type="button"
+        tabIndex={-1}
         className={props.mode === "note" ? "mode-pill on note" : "mode-pill"}
         aria-pressed={props.mode === "note"}
         data-tip={props.mode === "note" ? undefined : "Note · Shift+Tab"}
@@ -185,6 +186,7 @@ function ModeToggle(props: {
       </button>
       <button
         type="button"
+        tabIndex={-1}
         className={props.mode === "ask" ? "mode-pill on ask" : "mode-pill"}
         aria-pressed={props.mode === "ask"}
         data-tip={props.mode === "ask" ? undefined : "Ask · Shift+Tab"}

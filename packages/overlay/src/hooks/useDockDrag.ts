@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   dockEdgeMargin,
   ZERO_INSETS,
@@ -185,28 +186,52 @@ function applyFreeDragMove(
 }
 
 export function useViewportSize(): { w: number; h: number } {
-  const [size, setSize] = useState<{ w: number; h: number }>(() => ({
-    w: window.innerWidth,
-    h: window.innerHeight,
-  }));
+  const [size, setSize] = useState<{ w: number; h: number }>(() => {
+    const vp = readVisualViewport();
+    return { w: vp.width, h: vp.height };
+  });
 
   useEffect(() => {
     const sync = (): void => {
-      const w = window.innerWidth;
-      const h = window.innerHeight;
-      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      const vp = readVisualViewport();
+      setSize((prev) =>
+        prev.w === vp.width && prev.h === vp.height
+          ? prev
+          : { w: vp.width, h: vp.height },
+      );
     };
-    window.addEventListener("resize", sync, { passive: true });
-    window.addEventListener("orientationchange", sync, { passive: true });
-    window.visualViewport?.addEventListener("resize", sync, { passive: true });
-    return (): void => {
-      window.removeEventListener("resize", sync);
-      window.removeEventListener("orientationchange", sync);
-      window.visualViewport?.removeEventListener("resize", sync);
-    };
+    sync();
+    return subscribeVisualViewport(sync);
   }, []);
 
   return size;
+}
+
+function buildInitialDragState(opts: {
+  readonly event: ReactPointerEvent<HTMLDivElement>;
+  readonly rect: DOMRect | undefined;
+  readonly coord: DockCoord;
+  readonly size: { w: number; h: number };
+  readonly safe: SafeInsets;
+}): DragState {
+  const { event, rect, coord, size, safe } = opts;
+  const origX = rect ? Math.round(rect.left) : coord.x;
+  const origY = rect ? Math.round(rect.top) : coord.y;
+  return {
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    origX,
+    origY,
+    lastX: origX,
+    lastY: origY,
+    size: rect
+      ? { w: Math.round(rect.width), h: Math.round(rect.height) }
+      : size,
+    safe,
+    moved: false,
+    captured: false,
+  };
 }
 
 export function useDockDrag(options: {
@@ -229,7 +254,7 @@ export function useDockDrag(options: {
   } = options;
   const dragRef = useRef<DragState | null>(null);
   const onCommitRef = useRef(onPositionCommit);
-  const suppressClickRef = useRef(false);
+  const suppressClickUntilRef = useRef(0);
   const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
 
@@ -245,10 +270,7 @@ export function useDockDrag(options: {
       tryReleaseDockPointer(el, drag);
       setDragging(false);
       if (!drag?.moved) return;
-      suppressClickRef.current = true;
-      window.setTimeout(() => {
-        suppressClickRef.current = false;
-      }, 0);
+      suppressClickUntilRef.current = performance.now() + 400;
       if (commit) {
         onCommitRef.current({
           x: Math.round(drag.lastX),
@@ -302,8 +324,13 @@ export function useDockDrag(options: {
       finishDrag(true);
     };
 
-    const onCancel = (): void => {
-      if (dragRef.current) finishDrag(false);
+    const onCancel = (event?: Event): void => {
+      const drag = dragRef.current;
+      if (!drag) return;
+      if (event instanceof PointerEvent && event.pointerId !== drag.pointerId) {
+        return;
+      }
+      finishDrag(false);
     };
 
     const onDragStart = (event: DragEvent): void => {
@@ -328,36 +355,26 @@ export function useDockDrag(options: {
 
   const onPointerDown = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>): void => {
-      if (
-        !isGripEventTarget(event.target) &&
-        guardUntilRef &&
-        performance.now() < guardUntilRef.current
-      ) {
+      const guarded =
+        guardUntilRef !== undefined &&
+        performance.now() < guardUntilRef.current &&
+        !isGripEventTarget(event.target);
+      if (guarded) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
-      if (event.button !== 0) return;
-      const rect = dockRef.current?.getBoundingClientRect();
-      const origX = rect ? Math.round(rect.left) : coord.x;
-      const origY = rect ? Math.round(rect.top) : coord.y;
-      dragRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        origX,
-        origY,
-        lastX: origX,
-        lastY: origY,
-        size: rect
-          ? { w: Math.round(rect.width), h: Math.round(rect.height) }
-          : size,
+      if (event.button !== 0 || !event.isPrimary || dragRef.current) return;
+      suppressClickUntilRef.current = 0;
+      dragRef.current = buildInitialDragState({
+        event,
+        rect: dockRef.current?.getBoundingClientRect(),
+        coord,
+        size,
         safe,
-        moved: false,
-        captured: false,
-      };
+      });
     },
-    [coord.x, coord.y, dockRef, guardUntilRef, safe, size],
+    [coord, dockRef, guardUntilRef, safe, size],
   );
 
   const onClickCapture = useCallback(
@@ -371,8 +388,8 @@ export function useDockDrag(options: {
         event.stopPropagation();
         return;
       }
-      if (!suppressClickRef.current) return;
-      suppressClickRef.current = false;
+      if (performance.now() >= suppressClickUntilRef.current) return;
+      suppressClickUntilRef.current = 0;
       event.preventDefault();
       event.stopPropagation();
     },
@@ -467,4 +484,92 @@ export function useSyncDockTranslate(
     el.style.bottom = `${bottomAnchorOffset}px`;
     el.style.translate = `${coord.x}px 0px`;
   }, [bottomAnchorOffset, coord.x, coord.y, dockRef, dragging]);
+}
+
+const EDGE_CLEARANCE_PROXIMITY_PX = 40;
+
+/**
+ * Publishes live dock edge footprints (`--pair-dock-right`, `--pair-dock-left`,
+ * `--pair-dock-bottom`) on `document.documentElement` so host shells can clear
+ * the floating dock geometrically without hardcoded viewport width media queries.
+ */
+export function resolveRotatedCoord(opts: {
+  readonly currentCoord: DockCoord;
+  readonly currentSize: { readonly w: number; readonly h: number };
+  readonly nextSize: { readonly w: number; readonly h: number };
+  readonly nextOrientation: DockOrientation;
+  readonly safe: SafeInsets;
+  readonly viewport: { readonly w: number; readonly h: number };
+}): DockCoord {
+  const {
+    currentCoord,
+    currentSize,
+    nextSize,
+    nextOrientation,
+    safe,
+    viewport,
+  } = opts;
+  const edge = dockEdgeMargin(viewport.w);
+  if (nextOrientation === "vertical") {
+    const centerX = currentCoord.x + currentSize.w / 2;
+    const snapRight = centerX >= viewport.w / 2;
+    const targetX = snapRight
+      ? viewport.w - nextSize.w - edge - safe.right
+      : edge + safe.left;
+    return clampFreeDockCoord({ x: targetX, y: currentCoord.y }, nextSize, {
+      safe,
+      viewport,
+    });
+  }
+  return clampFreeDockCoord(currentCoord, nextSize, { safe, viewport });
+}
+
+export function useSyncDockClearanceVars(opts: {
+  readonly orientation: DockOrientation;
+  readonly coord: DockCoord;
+  readonly size: { readonly w: number; readonly h: number };
+  readonly viewport: { readonly w: number; readonly h: number };
+}): void {
+  const { orientation, coord, size, viewport } = opts;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    let rightPx = 0;
+    let leftPx = 0;
+    let bottomPx = 0;
+    if (orientation === "vertical") {
+      const rightGap = viewport.w - (coord.x + size.w);
+      if (rightGap <= EDGE_CLEARANCE_PROXIMITY_PX) {
+        rightPx = Math.min(
+          size.w + 24,
+          Math.max(0, Math.round(viewport.w - coord.x)),
+        );
+      } else if (coord.x <= EDGE_CLEARANCE_PROXIMITY_PX) {
+        leftPx = Math.min(
+          size.w + 24,
+          Math.max(0, Math.round(coord.x + size.w)),
+        );
+      }
+    } else {
+      const bottomGap = viewport.h - (coord.y + size.h);
+      if (bottomGap <= EDGE_CLEARANCE_PROXIMITY_PX) {
+        bottomPx = Math.min(
+          size.h + 24,
+          Math.max(0, Math.round(viewport.h - coord.y)),
+        );
+      }
+    }
+    root.style.setProperty("--pair-dock-right", `${rightPx}px`);
+    root.style.setProperty("--pair-dock-left", `${leftPx}px`);
+    root.style.setProperty("--pair-dock-bottom", `${bottomPx}px`);
+  }, [orientation, coord.x, coord.y, size.w, size.h, viewport.w, viewport.h]);
+
+  useEffect(
+    () => (): void => {
+      const root = document.documentElement;
+      root.style.removeProperty("--pair-dock-right");
+      root.style.removeProperty("--pair-dock-left");
+      root.style.removeProperty("--pair-dock-bottom");
+    },
+    [],
+  );
 }

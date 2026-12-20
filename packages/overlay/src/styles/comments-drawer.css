@@ -1,20 +1,16 @@
 /* Floating "Comments on this page" jump drawer (desktop anchored beside/above
  * the dock, phone bottom sheet cleanly above the bottom dock). */
 
-.cd-scrim {
-  display: none;
-}
-
 .comments-drawer {
   position: fixed;
-  z-index: 2147483025;
+  z-index: var(--z-panel, 2147483024);
   pointer-events: auto;
   margin: 0;
   border: 0;
   padding: 8px;
   width: 348px;
-  max-width: calc(100vw - 24px);
-  max-height: min(480px, calc(100vh - 116px));
+  max-width: calc(var(--vv-w, 100vw) - 24px);
+  max-height: min(480px, calc(var(--vv-h, 100dvh) - 116px));
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -300,70 +296,47 @@
   color: var(--fg);
 }
 
-/* Mobile bottom drawer (<= 640px) floating cleanly above the dock */
-@media (max-width: 640px) {
-  .cd-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 2147483024;
-    pointer-events: auto;
-    background: var(--scrim);
-    animation: cd-fade 160ms ease;
-  }
+/* Sheet mode (coarse pointer or narrow viewport) inside .ov-stage */
+.ov-root[data-surface-mode="sheet"] .comments-drawer {
+  border-radius: 18px;
+  padding: 10px;
+  font-size: 14px;
+  animation: cd-sheet-up 220ms var(--ease);
+}
 
-  .comments-drawer {
-    left: 10px;
-    right: 10px;
-    top: auto;
-    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-    width: auto;
-    max-width: none;
-    translate: none;
-    border-radius: 20px;
-    max-height: min(
-      76vh,
-      calc(100dvh - 88px - env(safe-area-inset-bottom, 0px))
-    );
-    padding: 10px 10px 10px;
-    font-size: 14px;
-    animation: cd-sheet-up 220ms var(--ease);
-  }
+.ov-root[data-surface-mode="sheet"] .cd-hd {
+  padding: 4px 2px 8px 8px;
+}
 
-  .cd-hd {
-    padding: 4px 2px 8px 8px;
-  }
+.ov-root[data-surface-mode="sheet"] .cd-hd-title {
+  font-size: 14.5px;
+}
 
-  .cd-hd-title {
-    font-size: 14.5px;
-  }
+.ov-root[data-vv-coarse="true"] .cd-close {
+  width: 36px;
+  height: 36px;
+}
 
-  .cd-close {
-    width: 34px;
-    height: 34px;
-  }
+.ov-root[data-vv-coarse="true"] .cd-row {
+  min-height: 44px;
+  padding: 8px 10px;
+  gap: 10px;
+  border-radius: 12px;
+}
 
-  .cd-row {
-    min-height: 44px;
-    padding: 8px 10px;
-    gap: 10px;
-    border-radius: 12px;
-  }
+.ov-root[data-vv-coarse="true"] .cd-glyph {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+}
 
-  .cd-glyph {
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-  }
+.ov-root[data-vv-coarse="true"] .cd-label {
+  font-size: 13.5px;
+}
 
-  .cd-label {
-    font-size: 13.5px;
-  }
-
-  .cd-snippet {
-    font-size: 12.5px;
-    line-height: 1.35;
-  }
+.ov-root[data-vv-coarse="true"] .cd-snippet {
+  font-size: 12.5px;
+  line-height: 1.35;
 }
 
 @keyframes cd-fade {

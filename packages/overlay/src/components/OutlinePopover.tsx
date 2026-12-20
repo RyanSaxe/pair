@@ -23,20 +23,20 @@ import {
   type DockPlace,
 } from "../hooks/useDockPosition.ts";
 import {
-  composeSurfaceTranslate,
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import {
   useResizableSurface,
   type SurfaceSize,
 } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
-import { useViewportTick } from "../hooks/useViewportTick.ts";
-import { isCoarsePointer } from "../viewport.ts";
-import { ResizeHandles } from "./ResizeHandles.tsx";
-import { SheetGrabber } from "./SheetGrabber.tsx";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { OverlaySurface } from "./OverlaySurface.tsx";
+
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
 
 export interface OutlinePopoverProps {
   readonly outline: OverlayOutlineConfig;
@@ -44,8 +44,6 @@ export interface OutlinePopoverProps {
   readonly dockFolded: boolean;
   readonly onClose: () => void;
 }
-
-const PHONE_BREAKPOINT_PX = 640;
 
 function formatRelativeTime(iso: string): string {
   const ts = Date.parse(iso);
@@ -65,15 +63,8 @@ function formatRelativeTime(iso: string): string {
   }
 }
 
-function formatRevisionMeta(
-  rev: OverlayRevisionEntry,
-  isLatest: boolean,
-): string {
-  const rel = formatRelativeTime(rev.createdAt);
-  if (isLatest) {
-    return rel ? `${rel}, latest` : "Latest";
-  }
-  return rel;
+function formatRevisionMeta(rev: OverlayRevisionEntry): string {
+  return formatRelativeTime(rev.createdAt);
 }
 
 function desktopOutlineHorizontal(
@@ -169,8 +160,7 @@ function RevisionTimeline(props: {
       {revisions.map((rev) => {
         const isCurrent =
           page.current === true && rev.revision === outline.currentRevision;
-        const isLatest = rev.revision === page.latestRevision;
-        const meta = formatRevisionMeta(rev, isLatest);
+        const meta = formatRevisionMeta(rev);
         const summary =
           rev.summary?.trim() ||
           (rev.revision === 1 ? "Initial revision" : undefined);
@@ -195,7 +185,6 @@ function RevisionTimeline(props: {
               <span className="outline-ver-title">
                 <b>v{rev.revision}</b>
                 {summary ? ` ${summary}` : ""}
-                {isCurrent && <span className="outline-cur-tag">Current</span>}
               </span>
               {meta && <span className="outline-ver-meta">{meta}</span>}
             </a>
@@ -265,129 +254,111 @@ function initialExpandedPageId(outline: OverlayOutlineConfig): string | null {
   return null;
 }
 
-function buildOutlineDialogStyle(opts: {
-  readonly isPhone: boolean;
-  readonly dockPlace: DockPlace;
-  readonly dockFolded: boolean;
-  readonly size: SurfaceSize | undefined;
-  readonly resizeShift: { readonly x: number; readonly y: number };
-  readonly sheetStyle: CSSProperties | undefined;
-  readonly dragOffset: { readonly x: number; readonly y: number };
-}): CSSProperties | undefined {
-  const baseStyle = opts.isPhone
-    ? undefined
-    : desktopOutlinePosition(opts.dockPlace, opts.dockFolded, opts.size);
-  const baseTranslate =
-    typeof baseStyle?.translate === "string" ? baseStyle.translate : undefined;
-  const translate = composeSurfaceTranslate({
-    base: baseTranslate,
-    resize: opts.resizeShift,
-    drag: opts.dragOffset,
-  });
-  if (!baseStyle && !opts.sheetStyle && !translate) return undefined;
-  return { ...baseStyle, ...opts.sheetStyle, translate };
+function resolveSheetBottomClear(
+  dockPlace: DockPlace,
+  dockFolded: boolean,
+): number {
+  if (dockSide(dockPlace) !== "bottom") return 0;
+  return dockFolded ? 56 : 64;
 }
 
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const { outline, dockPlace, dockFolded, onClose } = props;
-  const viewportTick = useViewportTick(true, {
-    trackPageScroll: false,
-    trackVisualViewport: true,
-  });
+  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const [expandedPageId, setExpandedPageId] = useState<string | null>(() =>
     initialExpandedPageId(outline),
   );
-  const isPhone = window.innerWidth <= PHONE_BREAKPOINT_PX;
   const safe = readSafeInsets();
+  const bottomClear = resolveSheetBottomClear(dockPlace, dockFolded);
   const resize = useResizableSurface("outline");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: `${expandedPageId ?? ""}:${surfaceSizeKey(resize.size)}:${viewportTick}`,
+    clampKey: `${expandedPageId ?? ""}:${surfaceSizeKey(resize.size)}`,
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
     key: "outline",
     edge: "top",
-    bottomPad: 64 + safe.bottom,
+    bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: onClose,
   });
-  useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer(),
-    focusContainer: !isCoarsePointer(),
-    restoreSelector: '[data-act="outline"]',
-    lockScroll: isPhone,
-  });
 
-  const dialogStyle = buildOutlineDialogStyle({
-    isPhone,
+  const floatingRaw = desktopOutlinePosition(
     dockPlace,
     dockFolded,
-    size: resize.size,
-    resizeShift: resize.shift,
-    sheetStyle: sheetResize.style,
-    dragOffset: drag.offset,
-  });
+    resize.size,
+  );
+  const floatingBaseTranslate =
+    typeof floatingRaw.translate === "string"
+      ? floatingRaw.translate
+      : undefined;
+  const { translate: _unusedTranslate, ...floatingStyle } = floatingRaw;
   const soloPage = outline.pages[0];
 
   return (
-    <>
-      <div className="outline-scrim" aria-hidden="true" onClick={onClose} />
-      <dialog
-        ref={dialogRef}
-        open
-        className="outline-popover"
-        data-resizing={
-          resize.resizing || sheetResize.dragging ? "true" : undefined
-        }
-        data-dragging={drag.draggingAttr}
-        aria-label="Pages and history"
-        style={dialogStyle}
-        tabIndex={-1}
-      >
-        <SheetGrabber control={sheetResize.grabber} />
-        <div className="outline-hd" {...drag.handleProps}>
-          <span className="outline-title">
-            <span>{outline.title}</span>
-            {outline.kind === "artifact" && (
-              <span className="outline-sub">
-                Revisions · {outline.latestRevision}
-              </span>
-            )}
-          </span>
-          <button
-            type="button"
-            className="icon-btn outline-close"
-            aria-label="Close outline"
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
-        </div>
-        {outline.kind === "artifact" && soloPage ? (
-          <RevisionTimeline
-            page={soloPage}
-            outline={outline}
-            onClose={onClose}
-          />
-        ) : (
-          <ul className="outline-pages">
-            {outline.pages.map((page) => (
-              <CollectionPageRow
-                key={page.id}
-                page={page}
-                outline={outline}
-                expanded={expandedPageId === page.id}
-                onToggleExpand={(id) =>
-                  setExpandedPageId((prev) => (prev === id ? null : id))
-                }
-                onClose={onClose}
-              />
-            ))}
-          </ul>
-        )}
-        <ResizeHandles control={resize.handles} />
-      </dialog>
-    </>
+    <OverlaySurface
+      dialogRef={dialogRef}
+      className="outline-popover"
+      stageClassName="outline-scrim"
+      stageZIndex="var(--z-panel, 2147483024)"
+      placement="sheet-bottom"
+      scrim="sheet"
+      stageBottomClear={bottomClear}
+      floatingStyle={floatingStyle}
+      floatingBaseTranslate={floatingBaseTranslate}
+      sheetStyle={sheetResize.style}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing || sheetResize.dragging}
+      sheetGrabber={sheetResize.grabber}
+      sheetGrabberEdge="top"
+      ariaLabel="Pages and history"
+      modalFocus={{
+        autoFocus: !isCoarsePointer(),
+        focusContainer: !isCoarsePointer(),
+        restoreSelector: '[data-act="outline"]',
+        lockScroll: surfaceMode === "sheet",
+      }}
+      onDismiss={onClose}
+    >
+      <div className="outline-hd" {...drag.handleProps}>
+        <span className="outline-title">
+          <span>{outline.title}</span>
+          {outline.kind === "artifact" && (
+            <span className="outline-sub">
+              Revisions · {outline.latestRevision}
+            </span>
+          )}
+        </span>
+        <button
+          type="button"
+          className="icon-btn outline-close"
+          aria-label="Close outline"
+          onClick={onClose}
+        >
+          <X size={15} />
+        </button>
+      </div>
+      {outline.kind === "artifact" && soloPage ? (
+        <RevisionTimeline page={soloPage} outline={outline} onClose={onClose} />
+      ) : (
+        <ul className="outline-pages">
+          {outline.pages.map((page) => (
+            <CollectionPageRow
+              key={page.id}
+              page={page}
+              outline={outline}
+              expanded={expandedPageId === page.id}
+              onToggleExpand={(id) =>
+                setExpandedPageId((prev) => (prev === id ? null : id))
+              }
+              onClose={onClose}
+            />
+          ))}
+        </ul>
+      )}
+    </OverlaySurface>
   );
 }

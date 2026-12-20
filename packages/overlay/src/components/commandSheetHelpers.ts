@@ -26,12 +26,12 @@ import {
   isStandaloneArtifactPage,
 } from "../state/workbenchFilters.ts";
 
-export const PHONE_BREAKPOINT_PX = 640;
+import { NARROW_VIEWPORT_MAX_PX, readVisualViewport } from "../viewport.ts";
+
+export const PHONE_BREAKPOINT_PX = NARROW_VIEWPORT_MAX_PX;
 
 export function isPhoneViewport(): boolean {
-  return (
-    typeof window !== "undefined" && window.innerWidth <= PHONE_BREAKPOINT_PX
-  );
+  return readVisualViewport().narrow;
 }
 
 function isEditableElement(target: EventTarget | null): boolean {

@@ -9,14 +9,14 @@ import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { MessageSquare, Sparkles } from "lucide-react";
 import {
   computeSelectionBarPosition,
-  MOBILE_SELECTION_BREAKPOINT_PX,
   type SelectionBarRect,
 } from "../selectionLayout.ts";
+import { readVisualViewport } from "../viewport.ts";
 
-function preventNonTouchPointerDown(
+function preventMousePointerDown(
   event: ReactPointerEvent<HTMLButtonElement>,
 ): void {
-  if (event.pointerType !== "touch") event.preventDefault();
+  if (event.pointerType === "mouse") event.preventDefault();
 }
 
 export interface SelectionBarProps {
@@ -27,27 +27,20 @@ export interface SelectionBarProps {
 }
 
 export function isMobileOrCoarseViewport(): boolean {
-  if (typeof window === "undefined") return false;
-  if (window.innerWidth <= MOBILE_SELECTION_BREAKPOINT_PX) return true;
-  return (
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(pointer: coarse)").matches
-  );
+  return readVisualViewport().surfaceMode === "sheet";
 }
 
 export function SelectionBar(props: SelectionBarProps): ReactElement {
-  const docWidth = Math.max(
-    window.innerWidth,
-    document.documentElement.scrollWidth,
-  );
+  const vp = readVisualViewport();
+  const docWidth = Math.max(vp.width, document.documentElement.scrollWidth);
   const pos = computeSelectionBarPosition({
     rect: props.rect,
-    viewportWidth: window.innerWidth,
-    viewportHeight: window.innerHeight,
+    viewportWidth: vp.width,
+    viewportHeight: vp.height,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     docWidth,
-    isMobileOrCoarse: isMobileOrCoarseViewport(),
+    isMobileOrCoarse: vp.surfaceMode === "sheet",
     readOnlyNotes: props.readOnlyNotes,
     dockTop: props.dockTop,
   });
@@ -69,7 +62,7 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
         <button
           type="button"
           className="pill sm"
-          onPointerDown={preventNonTouchPointerDown}
+          onPointerDown={preventMousePointerDown}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => props.onChoose("note")}
         >
@@ -82,7 +75,7 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
       <button
         type="button"
         className="pill sm"
-        onPointerDown={preventNonTouchPointerDown}
+        onPointerDown={preventMousePointerDown}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => props.onChoose("ask")}
       >

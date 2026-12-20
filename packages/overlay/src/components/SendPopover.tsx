@@ -5,13 +5,8 @@
  * host-supplied sendIntents radio options when configured, provides an optional
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
-import type {
-  ChangeEvent,
-  CSSProperties,
-  ReactElement,
-  RefObject,
-} from "react";
-import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent, ReactElement, RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, FileText, Paperclip, Plus, X } from "lucide-react";
 import type {
   Attachment,
@@ -22,21 +17,20 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import { copyTextSafely } from "../clipboard.ts";
-import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
 import {
-  composeSurfaceTranslate,
+  dockSide,
+  readSafeInsets,
+  type DockPlace,
+  type SafeInsets,
+} from "../hooks/useDockPosition.ts";
+import {
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import { useModalFocus } from "../hooks/useModalFocus.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
-import { useViewportTick } from "../hooks/useViewportTick.ts";
-import {
-  resolveCompactSendBottomPad,
-  sendPopoverStyle,
-} from "../popoverLayout.ts";
+import { sendPopoverStyle } from "../popoverLayout.ts";
 import {
   UNDO_DELETE_DURATION_MS,
   latestWakeFailure,
@@ -45,9 +39,8 @@ import {
 } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer } from "../viewport.ts";
-import { ResizeHandles } from "./ResizeHandles.tsx";
+import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SendQueueSections } from "./SendPopoverSections.tsx";
-import { SheetGrabber } from "./SheetGrabber.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
@@ -424,11 +417,18 @@ function OptionalMessageField(props: {
   onChangeSummary: (value: string) => void;
 }): ReactElement {
   const [expanded, setExpanded] = useState(() => props.summary.length > 0);
+  const pendingFocusRef = useRef(false);
   const summaryRef = useRef<HTMLTextAreaElement | null>(null);
   const showField = expanded || props.summary.length > 0;
   useTextareaAutosize(summaryRef, props.summary, {
-    autoFocus: showField && !isCoarsePointer(),
+    autoFocus: false,
   });
+
+  useLayoutEffect(() => {
+    if (!showField || !pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    summaryRef.current?.focus({ preventScroll: true });
+  }, [showField]);
 
   if (!showField) {
     return (
@@ -436,8 +436,8 @@ function OptionalMessageField(props: {
         type="button"
         className="send-msg-toggle"
         onClick={() => {
+          pendingFocusRef.current = true;
           setExpanded(true);
-          queueMicrotask(() => summaryRef.current?.focus());
         }}
       >
         <Plus size={13} aria-hidden="true" />
@@ -687,63 +687,39 @@ function deriveSendState(
   };
 }
 
-function useSendKeyboardInset(
-  dialogRef: RefObject<HTMLDialogElement | null>,
-): void {
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return undefined;
-    const sync = (): void => {
-      const dlg = dialogRef.current;
-      if (!dlg) return;
-      const kb = Math.max(
-        0,
-        Math.round(window.innerHeight - vv.height - vv.offsetTop),
-      );
-      dlg.style.setProperty("--kb", `${kb}px`);
-    };
-    sync();
-    vv.addEventListener("resize", sync);
-    vv.addEventListener("scroll", sync);
-    return (): void => {
-      vv.removeEventListener("resize", sync);
-      vv.removeEventListener("scroll", sync);
-    };
-  }, [dialogRef]);
+function resolveSendSheetBottomClear(
+  dockPlace: DockPlace,
+  dockFolded: boolean,
+): number {
+  if (dockSide(dockPlace) !== "bottom") return 0;
+  return dockFolded ? 56 : 64;
 }
 
-function buildSendDialogLayout(
-  props: SendPopoverProps,
-  surfaces: {
-    resize: ReturnType<typeof useResizableSurface>;
-    sheetResize: ReturnType<typeof useSheetResize>;
-    drag: ReturnType<typeof useDraggableSurface>;
-  },
-): {
-  style: CSSProperties;
-  resizing: "true" | undefined;
-  dragging: "true" | undefined;
-} {
-  const { resize, sheetResize, drag } = surfaces;
-  return {
-    style: {
-      ...sendPopoverStyle({
-        dockPlace: props.dockPlace,
-        dockFolded: props.dockFolded,
-        dockSafe: props.dockSafe,
-        size: resize.size,
-        sheetExpanded:
-          sheetResize.detent === "expanded" || sheetResize.dragging,
-      }),
-      ...sheetResize.style,
-      translate: composeSurfaceTranslate({
-        resize: resize.shift,
-        drag: drag.offset,
-      }),
-    },
-    resizing: resize.resizing || sheetResize.dragging ? "true" : undefined,
-    dragging: drag.draggingAttr,
-  };
+function computeSendBodyFlags(opts: {
+  attachments: readonly unknown[];
+  summary: string;
+  effectiveIntent: string | undefined;
+  notes: readonly unknown[];
+  threads: readonly unknown[];
+  filledInputs: readonly unknown[];
+  resolvedThreads: readonly unknown[];
+}): { hasOtherPayload: boolean; showQueueBody: boolean } {
+  const hasOtherPayload =
+    opts.attachments.length > 0 ||
+    opts.summary.trim().length > 0 ||
+    Boolean(opts.effectiveIntent);
+  const hasListItems =
+    hasSendQueueItems(opts.notes, opts.threads, opts.filledInputs) ||
+    opts.resolvedThreads.length > 0;
+  return { hasOtherPayload, showQueueBody: hasListItems || !hasOtherPayload };
+}
+
+function isSubmitShortcut(event: {
+  metaKey: boolean;
+  ctrlKey: boolean;
+  key: string;
+}): boolean {
+  return (event.metaKey || event.ctrlKey) && event.key === "Enter";
 }
 
 function hasSendQueueItems(
@@ -786,34 +762,28 @@ function updateManualThreadInclude(
 }
 
 export function SendPopover(props: SendPopoverProps): ReactElement {
-  const viewportTick = useViewportTick(true, {
-    trackPageScroll: false,
-    trackVisualViewport: true,
-  });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  useSendKeyboardInset(dialogRef);
+  const safe = props.dockSafe ?? readSafeInsets();
+  const bottomClear = resolveSendSheetBottomClear(
+    props.dockPlace,
+    props.dockFolded,
+  );
   const resize = useResizableSurface("send");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: `${surfaceSizeKey(resize.size)}:${viewportTick}`,
+    clampKey: surfaceSizeKey(resize.size),
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
     key: "send",
     edge: "top",
-    bottomPad: resolveCompactSendBottomPad(props.dockFolded),
+    bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: props.onClose,
   });
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
   const [, setOptimisticRev] = useState(0);
-  useModalFocus(dialogRef, {
-    autoFocus: !isCoarsePointer(),
-    focusContainer: !isCoarsePointer(),
-    restoreSelector: '[data-act="send"]',
-    lockScroll: false,
-  });
 
   const effectiveFeedback = applyOptimisticSentState(props.feedback);
   const {
@@ -871,19 +841,20 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     };
   }, [submitHandlerRef, submitRef]);
 
-  const hasOtherPayload =
-    props.attachments.length > 0 ||
-    props.summary.trim().length > 0 ||
-    Boolean(effectiveIntent);
-
-  const hasListItems =
-    hasSendQueueItems(notes, threads, filledInputs) ||
-    resolvedThreads.length > 0;
-  const showQueueBody = hasListItems || !hasOtherPayload;
-  const dialogLayout = buildSendDialogLayout(props, {
-    resize,
-    sheetResize,
-    drag,
+  const { hasOtherPayload, showQueueBody } = computeSendBodyFlags({
+    attachments: props.attachments,
+    summary: props.summary,
+    effectiveIntent,
+    notes,
+    threads,
+    filledInputs,
+    resolvedThreads,
+  });
+  const floatingStyle = sendPopoverStyle({
+    dockPlace: props.dockPlace,
+    dockFolded: props.dockFolded,
+    dockSafe: props.dockSafe,
+    size: resize.size,
   });
 
   const handleToggleThreadInclude = (
@@ -896,28 +867,36 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   };
 
   return (
-    <dialog
-      ref={dialogRef}
-      open
+    <OverlaySurface
+      dialogRef={dialogRef}
       className="send-popover"
-      data-resizing={dialogLayout.resizing}
-      data-dragging={dialogLayout.dragging}
-      aria-label="Send feedback"
-      style={dialogLayout.style}
-      tabIndex={-1}
+      stageZIndex="var(--z-panel, 2147483024)"
+      placement="sheet-bottom"
+      scrim="none"
+      stageBottomClear={bottomClear}
+      floatingStyle={floatingStyle}
+      sheetStyle={sheetResize.style}
+      drag={drag}
+      resizeShift={resize.shift}
+      resizeHandles={resize.handles}
+      resizing={resize.resizing || sheetResize.dragging}
+      sheetGrabber={sheetResize.grabber}
+      sheetGrabberEdge="top"
+      ariaLabel="Send feedback"
+      modalFocus={{
+        autoFocus: !isCoarsePointer(),
+        focusContainer: !isCoarsePointer(),
+        restoreSelector: '[data-act="send"]',
+        lockScroll: false,
+      }}
       onKeyDown={(event) => {
-        if (
-          (event.metaKey || event.ctrlKey) &&
-          event.key === "Enter" &&
-          canSend
-        ) {
+        if (isSubmitShortcut(event) && canSend) {
           event.preventDefault();
           event.stopPropagation();
           submit();
         }
       }}
     >
-      <SheetGrabber control={sheetResize.grabber} />
       <div className="send-hd" {...drag.handleProps}>
         <span className="send-title">
           {isOffline ? "Feedback drafts" : "Send to agent"}
@@ -987,7 +966,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         onUploadFiles={props.onUploadFiles}
         onSubmit={submit}
       />
-      <ResizeHandles control={resize.handles} />
-    </dialog>
+    </OverlaySurface>
   );
 }

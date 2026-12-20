@@ -32,9 +32,10 @@
   inset: auto;
   margin: 0;
   padding: 8px 12px 0;
-  width: 280px;
-  height: 380px;
-  overflow: auto;
+  width: min(280px, calc(var(--vv-w, 100vw) - 16px));
+  height: auto;
+  max-height: min(380px, calc(var(--vv-h, 100dvh) - 16px));
+  overflow: hidden;
   overscroll-behavior: contain;
   background: var(--raise);
   color: var(--fg);

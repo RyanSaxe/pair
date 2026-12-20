@@ -1,14 +1,13 @@
 /**
  * Re-triggers layout measurements on window resize, external host DOM changes
- * (such as async TSX mounts or Wrap toggles), inner container scroll, and
- * optional page scroll or visualViewport resize (keyboard open/close).
+ * (such as async TSX mounts or Wrap toggles), and optional inner/page scroll.
+ * visualViewport tracking is owned centrally by `viewport.ts`.
  */
 import { useEffect, useState } from "react";
 
 export interface ViewportTickOptions {
   trackPageScroll?: boolean;
   trackInnerScroll?: boolean;
-  trackVisualViewport?: boolean;
 }
 
 function isInnerScrollEvent(event: Event): boolean {
@@ -18,53 +17,6 @@ function isInnerScrollEvent(event: Event): boolean {
     target !== document.documentElement &&
     target !== document.body
   );
-}
-
-function attachVisualViewportListeners(
-  host: HTMLElement | null,
-  scheduleBump: () => void,
-): () => void {
-  const vv = window.visualViewport;
-  const focusTimers: number[] = [];
-  let lastOffsetTop = vv?.offsetTop ?? 0;
-  const onVisualScroll = (): void => {
-    if (!vv) return;
-    const nextOffsetTop = vv.offsetTop;
-    const offsetChanged = Math.abs(nextOffsetTop - lastOffsetTop) > 1;
-    lastOffsetTop = nextOffsetTop;
-    if (
-      window.innerHeight - vv.height > 100 ||
-      nextOffsetTop > 1 ||
-      offsetChanged
-    ) {
-      scheduleBump();
-    }
-  };
-  const onOverlayFocusChange = (event: Event): void => {
-    const target = event.target;
-    if (
-      !(target instanceof HTMLTextAreaElement) &&
-      !(target instanceof HTMLInputElement)
-    ) {
-      return;
-    }
-    scheduleBump();
-    focusTimers.push(window.setTimeout(scheduleBump, 60));
-    focusTimers.push(window.setTimeout(scheduleBump, 180));
-    focusTimers.push(window.setTimeout(scheduleBump, 380));
-  };
-  vv?.addEventListener("resize", scheduleBump, { passive: true });
-  vv?.addEventListener("scroll", onVisualScroll, { passive: true });
-  const shadowRoot = host?.shadowRoot ?? null;
-  shadowRoot?.addEventListener("focusin", onOverlayFocusChange);
-  shadowRoot?.addEventListener("focusout", onOverlayFocusChange);
-  return (): void => {
-    for (const timer of focusTimers) window.clearTimeout(timer);
-    vv?.removeEventListener("resize", scheduleBump);
-    vv?.removeEventListener("scroll", onVisualScroll);
-    shadowRoot?.removeEventListener("focusin", onOverlayFocusChange);
-    shadowRoot?.removeEventListener("focusout", onOverlayFocusChange);
-  };
 }
 
 function isSafeProbeNode(node: Node): boolean {
@@ -98,7 +50,6 @@ export function useViewportTick(
 ): number {
   const trackPageScroll = options?.trackPageScroll ?? false;
   const trackInnerScroll = options?.trackInnerScroll ?? true;
-  const trackVisualViewport = options?.trackVisualViewport ?? false;
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -143,17 +94,13 @@ export function useViewportTick(
       capture: true,
     });
     window.addEventListener("resize", scheduleBump, { passive: true });
-    const detachVv = trackVisualViewport
-      ? attachVisualViewportListeners(host, scheduleBump)
-      : undefined;
     return (): void => {
       observer.disconnect();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("resize", scheduleBump);
-      detachVv?.();
     };
-  }, [enabled, trackPageScroll, trackInnerScroll, trackVisualViewport]);
+  }, [enabled, trackPageScroll, trackInnerScroll]);
 
   return tick;
 }

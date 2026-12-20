@@ -203,12 +203,13 @@ async function verifyCollectionOutline(
     "v1-only page renders only its title",
   );
 
-  // Expanded Overview timeline shows v2 (latest + summary) and v1 with no Compare button
+  // Expanded Overview timeline shows v2 (newest first, summary, quiet timestamp, no redundant Current/latest badge) and v1
   const verItems = overviewItem.locator(".outline-ver-item");
   assert.equal(await verItems.count(), 2);
-  assert.match(await verItems.nth(0).innerText(), /v2/);
-  assert.match(await verItems.nth(0).innerText(), /Switch to sliding window/);
-  assert.match(await verItems.nth(0).innerText(), /latest/i);
+  const firstVerText = await verItems.nth(0).innerText();
+  assert.match(firstVerText, /v2/);
+  assert.match(firstVerText, /Switch to sliding window/);
+  assert.doesNotMatch(firstVerText, /\bCurrent\b/);
   assert.equal(await verItems.nth(0).locator(".outline-cmp-btn").count(), 0);
   assert.match(await verItems.nth(1).innerText(), /v1/);
   assert.equal(await verItems.nth(1).locator(".outline-cmp-btn").count(), 0);

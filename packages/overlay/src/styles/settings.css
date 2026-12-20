@@ -2,17 +2,7 @@
  * narrow-screen dock overflow popover menu. */
 
 .settings-scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 2147483032;
-  pointer-events: auto;
-  background: var(--scrim);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
   overscroll-behavior: contain;
-  animation: settings-scrim-in 0.14s var(--ease);
 }
 
 .settings-modal {
@@ -21,10 +11,10 @@
   border: 0;
   padding: 0;
   color: var(--fg);
-  width: min(620px, calc(100vw - 24px));
-  height: min(520px, calc(100dvh - 32px));
-  max-width: calc(100vw - 24px);
-  max-height: calc(100dvh - 32px);
+  width: min(620px, 100%);
+  height: min(520px, 100%);
+  max-width: 100%;
+  max-height: 100%;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -340,12 +330,15 @@
 .settings-row-warn {
   font-size: 11.5px;
   font-weight: 500;
-  color: #8a4f00;
+  color: var(--note-fg);
   line-height: 1.4;
 }
 
-.ov-root[data-theme="dark"] .settings-row-warn {
-  color: var(--note);
+.settings-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--fg-3);
+  line-height: 1.4;
 }
 
 /* Accessible toggle switch */
@@ -382,6 +375,7 @@
 
 .settings-switch[aria-checked="true"] .settings-switch-thumb {
   transform: translateX(16px);
+  background: var(--on-accent);
 }
 
 .settings-select {
@@ -455,49 +449,62 @@
   font-size: 12px;
 }
 
-@media (max-width: 640px) {
-  .settings-modal {
-    height: min(540px, calc(100dvh - 24px));
-    max-height: calc(100dvh - 24px);
-  }
-
-  .settings-layout {
-    flex-direction: column;
-  }
-
-  .settings-rail {
-    width: auto;
-    flex-direction: row;
-    gap: 4px;
-    padding: 8px 10px;
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-  }
-
-  .settings-rail::-webkit-scrollbar {
-    display: none;
-  }
-
-  .settings-tab {
-    width: auto;
-    flex: none;
-    min-height: 40px;
-    padding: 8px 12px;
-  }
-
-  .settings-pane {
-    padding: 14px;
-  }
-
-  .settings-presets {
-    grid-template-columns: 1fr;
-  }
+.ov-root[data-vv-narrow="true"] .settings-layout {
+  flex-direction: column;
 }
 
-@media (pointer: coarse), (max-width: 768px) {
+.ov-root[data-vv-narrow="true"] .settings-rail {
+  width: auto;
+  flex-direction: row;
+  gap: 4px;
+  padding: 8px 10px;
+  border-right: 0;
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-tab {
+  width: auto;
+  flex: none;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-pane {
+  padding: 14px;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-presets {
+  grid-template-columns: 1fr;
+}
+
+.ov-root[data-vv-coarse="true"] .settings-tab,
+.ov-root[data-vv-coarse="true"] .settings-seg-btn,
+.ov-root[data-vv-coarse="true"] .settings-select,
+.ov-root[data-vv-coarse="true"] .settings-btn {
+  min-height: 40px;
+}
+
+.ov-root[data-vv-coarse="true"] .settings-hd .icon-btn {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.ov-root[data-vv-short="true"] .settings-hd {
+  padding: 8px 12px;
+}
+
+.ov-root[data-vv-short="true"] .settings-pane {
+  padding: 12px;
+}
+
+@media (pointer: coarse) {
   .settings-select,
   .settings-modal input,
   .settings-modal textarea,
@@ -506,33 +513,21 @@
   }
 }
 
-@media (max-width: 560px) {
-  .settings-rail {
-    padding: 8px 10px;
-    gap: 2px;
-  }
-
-  .settings-tab {
-    min-height: 40px;
-    padding: 0 9px;
-    gap: 5px;
-    font-size: 13px;
-  }
-}
-
 /* Dock overflow menu popover (desktop side rails and horizontal bars) */
 .dock-overflow-menu {
   position: fixed;
-  z-index: 2147483026;
+  z-index: var(--z-dock-overflow, 2147483018);
   pointer-events: auto;
   min-width: 196px;
-  max-width: min(260px, calc(100vw - 24px));
+  max-width: min(260px, calc(var(--vv-w, 100vw) - 24px));
+  max-height: calc(var(--vv-h, 100dvh) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border-radius: 14px;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  animation: pop-in 150ms var(--ease);
 }
 
 .dock-overflow-item {
