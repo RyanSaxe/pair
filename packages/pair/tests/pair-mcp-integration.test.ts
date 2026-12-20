@@ -183,7 +183,14 @@ void test("pair-on-pair-mcp end-to-end: create_collection, create_artifact(colle
     }),
   );
   assert.equal(fbRead.pendingCount, 1);
-  assert.match(String(fbRead.guidance), /Update Agreed first/i);
+  assert.match(
+    String(fbRead.guidance),
+    /call update_collection with round set one higher/i,
+  );
+  assert.match(
+    String(fbRead.guidance),
+    /Publish each page with create_artifact as soon as it is ready/i,
+  );
   assert.match(String(fbRead.guidance), /em dashes/i);
   assert.match(
     String(fbRead.guidance),

@@ -60,15 +60,18 @@ Cover what the reviewer can judge in one sitting. Put the decisions that matter
 most first, with anything they depend on. Give each topic its own page. Do not
 add a summary page, because Agreed is the summary.
 
-1. Call `update_collection` once with the new `round` number,
-   `metadata: { agreed: { task, items } }`, and `pages`. Set `status: "pending"`
-   on each page you will write. Number each round one higher than the last, and
-   do not overwrite pages the reviewer already answered.
-2. Call `set_status` with `targetId: collectionId` and a short `text` when you
-   start something, and at least every five minutes until the round is finished.
-   Report only work that is happening now.
+1. Before you research, build, or write anything, call `update_collection` once
+   with the new `round` number, `metadata: { agreed: { task, items } }`, and
+   `pages`. Set `status: "started"` on the first page you begin immediately and
+   `status: "pending"` on each remaining page. Number each round one higher than
+   the last, and do not overwrite pages the reviewer already answered.
+2. Call `set_status` with `targetId: collectionId`, `runId` set to the active
+   page ID, and a short `text` when you start each page, and update at least
+   every five minutes until the round is finished. Report only work that is
+   happening now.
 3. Publish each page with `create_artifact` as soon as it is finished and
-   checked against `writing.md`.
+   checked against `writing.md`, instead of holding completed pages back until
+   the whole round finishes.
 4. After the last page, call `set_status` with `state: "done"`, say in the chat
    what changed, and end your turn.
 
