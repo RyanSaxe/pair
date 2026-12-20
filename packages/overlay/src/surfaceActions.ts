@@ -372,6 +372,14 @@ export function closePopoverDraft(
 ): void {
   saveNewDraftSilently(popover, env);
   saveReopenedDraftSilently(popover, env, sync);
+  if (popover.minimized) {
+    env.dispatch({
+      type: "set_surface",
+      next: IDLE_SURFACE,
+      force: true,
+    });
+    return;
+  }
   env.dispatch({
     type: "set_surface",
     next: popover.returnToMinimized ?? IDLE_SURFACE,

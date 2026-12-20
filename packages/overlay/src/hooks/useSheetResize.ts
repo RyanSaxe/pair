@@ -220,7 +220,7 @@ function snapToNearestDetent(
   return best;
 }
 
-function resolveDragRelease(params: {
+export function resolveDragRelease(params: {
   readonly detent: SheetDetent;
   readonly finalHeight: number;
   readonly collapseTravel: number;
@@ -228,14 +228,14 @@ function resolveDragRelease(params: {
   readonly detentHeights: Readonly<Record<SheetDetent, number>>;
 }): SheetDetent | "collapse" {
   const fastCollapse = params.collapseVelocity > COLLAPSE_VELOCITY_PX_MS;
-  if (
-    params.finalHeight < COLLAPSE_HEIGHT_PX ||
-    (fastCollapse &&
-      (params.collapseTravel >= MIN_FLING_COLLAPSE_PX ||
-        params.detent === "compact"))
-  ) {
-    return "collapse";
-  }
+  const draggedBelowCollapse =
+    params.collapseTravel > 0 && params.finalHeight < COLLAPSE_HEIGHT_PX;
+  const flungToCollapse =
+    fastCollapse &&
+    (params.collapseTravel >= MIN_FLING_COLLAPSE_PX ||
+      (params.detent === "compact" &&
+        params.collapseTravel >= MIN_FLING_STEP_PX));
+  if (draggedBelowCollapse || flungToCollapse) return "collapse";
   if (fastCollapse && params.collapseTravel >= MIN_FLING_STEP_PX) {
     const stepped = stepDownDetent(params.detent);
     if (stepped) return stepped;

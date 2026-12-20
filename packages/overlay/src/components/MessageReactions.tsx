@@ -13,20 +13,11 @@ interface ReactionProps {
   message: { id: string; reactions?: readonly string[] };
   onReaction: (messageId: string, emoji: string) => void;
 }
-export function Acknowledgment(props: {
-  message: ReactionProps["message"];
-  onReaction?: ReactionProps["onReaction"];
-}): ReactElement {
+export function Acknowledgment(): ReactElement {
   return (
     <div className="msg-ack">
       <Check size={12} aria-hidden="true" />
       <span>Acknowledged</span>
-      {props.onReaction && (
-        <MessageReactions
-          message={props.message}
-          onReaction={props.onReaction}
-        />
-      )}
     </div>
   );
 }

@@ -26,6 +26,10 @@ import type {
   DelayedSendTimers,
   TimerHandle,
 } from "../src/state/delayedSend.ts";
+import {
+  notificationMatchesThread,
+  reconcileMarkedReadNotifications,
+} from "../src/state/notifications.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 import { shouldSendThreadReadAck } from "../src/state/syncHelpers.ts";
 import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
@@ -787,4 +791,127 @@ void test("parseEnrichedThread, legacy agreement on reopen, revision parsing, no
     pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, -1)?.key,
     u1.key,
   );
+});
+
+void test("notificationMatchesThread uses exact thread IDs, reconcileMarkedReadNotifications preserves optimistic reads, and openFeedbackSelection retries after failed ack", async () => {
+  const threadIds = new Set(["thr-1"]);
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-10", href: "/s/pair-1/p/overview#thread=thr-10" },
+      threadIds,
+    ),
+    false,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-10q", href: "/?inbox=1&thread=thr-10" },
+      threadIds,
+    ),
+    false,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-1h", href: "/s/pair-1/p/overview#thread=thr-1" },
+      threadIds,
+    ),
+    true,
+  );
+  assert.equal(
+    notificationMatchesThread(
+      { id: "n-1q", href: "/?inbox=1&thread=thr-1" },
+      threadIds,
+    ),
+    true,
+  );
+
+  const markedRead = new Set(["n-1"]);
+  const baseItem: {
+    id: string;
+    providerId: string;
+    namespace: string;
+    targetId: string;
+    title: string;
+    summary: string;
+    category: "reply";
+    href: string;
+    fallbackHref: string;
+    createdAt: string;
+  } = {
+    id: "n-1",
+    providerId: "pair",
+    namespace: "pair",
+    targetId: "art-1",
+    title: "Reply",
+    summary: "Updated",
+    category: "reply",
+    href: "/a/art-1#thread=thr-1",
+    fallbackHref: "/a/art-1",
+    createdAt: "2026-12-20T00:00:00Z",
+  };
+  const staleRes = reconcileMarkedReadNotifications(
+    [{ ...baseItem, unread: true }],
+    markedRead,
+  );
+  assert.equal(staleRes[0]?.unread, false);
+  assert.equal(markedRead.has("n-1"), true);
+
+  const confirmedRes = reconcileMarkedReadNotifications(
+    [{ ...baseItem, unread: false }],
+    markedRead,
+  );
+  assert.equal(confirmedRes[0]?.unread, false);
+  assert.equal(markedRead.has("n-1"), false);
+
+  let attempts = 0;
+  const retryTransport: OverlayTransport = {
+    send: async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("network down");
+      return {};
+    },
+    subscribe: () => () => undefined,
+    fetchFeedback: async () => ({
+      artifactId: "art-1",
+      lastEventId: 1,
+      notes: [],
+      threads: [],
+      submissions: [],
+      inputs: {},
+    }),
+    retryWake: async () => ({
+      state: "delivered",
+      updatedAt: "2026-12-20T00:00:00Z",
+    }),
+  };
+  const unreadThread: FeedbackState["threads"][number] = {
+    id: "thr-retry",
+    anchor: { kind: "page" },
+    messages: [
+      {
+        id: "m-1",
+        author: "agent",
+        markdown: "Reply",
+        attachments: [],
+        createdAt: "2026-12-20T00:00:00Z",
+      },
+    ],
+    includeInReview: true,
+    resolved: false,
+    unread: true,
+    createdAt: "2026-12-20T00:00:00Z",
+    updatedAt: "2026-12-20T00:00:00Z",
+  };
+  openFeedbackSelection("thread", "thr-retry", {
+    notes: [],
+    threads: [unreadThread],
+    transport: retryTransport,
+  });
+  await Promise.resolve();
+  await Promise.resolve();
+  openFeedbackSelection("thread", "thr-retry", {
+    notes: [],
+    threads: [unreadThread],
+    transport: retryTransport,
+  });
+  assert.equal(attempts, 2);
 });

@@ -20,6 +20,7 @@ export interface LightboxProps {
 
 export function Lightbox(props: LightboxProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const scrimDownRef = useRef(false);
   useModalFocus(dialogRef, {
     autoFocus: true,
     restoreSelector: '.popover .att-open, .sheet .att-open, [data-act="send"]',
@@ -33,8 +34,14 @@ export function Lightbox(props: LightboxProps): ReactElement {
     <div
       className="lightbox-scrim"
       role="presentation"
+      onPointerDown={(event) => {
+        scrimDownRef.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) props.onClose();
+        const valid =
+          scrimDownRef.current && event.target === event.currentTarget;
+        scrimDownRef.current = false;
+        if (valid) props.onClose();
       }}
     >
       <dialog

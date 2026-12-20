@@ -940,6 +940,7 @@ export function Popover(props: PopoverProps): ReactElement {
           style={minimizedChipStyle({
             dockPlace: props.dockPlace,
             dockFolded: props.dockFolded,
+            dockSafe: props.dockSafe,
           })}
           onExpand={handleExpand}
           onClose={props.onClose}

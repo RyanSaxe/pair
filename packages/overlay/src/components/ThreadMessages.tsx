@@ -514,7 +514,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       {props.messages.map((msg, idx) => {
         const isLast = idx === lastIndex;
         if (isPureAckMessage(msg)) {
-          return <Acknowledgment key={msg.id} message={msg} />;
+          return <Acknowledgment key={msg.id} />;
         }
         const isLastReviewer = isLast && msg.author === "reviewer";
         const acknowledged =

@@ -41,15 +41,35 @@ export interface UnifiedInboxThreadInput {
 }
 
 function notifHrefMatchesThreadId(href: string, id: string): boolean {
-  const encoded = encodeURIComponent(id);
-  return (
-    href.endsWith(`#${id}`) ||
-    href.endsWith(`#${encoded}`) ||
-    href.includes(`#thread=${id}`) ||
-    href.includes(`#thread=${encoded}`) ||
-    href.includes(`thread=${id}`) ||
-    href.includes(`thread=${encoded}`)
-  );
+  try {
+    const parsed = new URL(href, "http://127.0.0.1");
+    if (parsed.searchParams.get("thread") === id) return true;
+    const hash = parsed.hash;
+    const encoded = encodeURIComponent(id);
+    return (
+      hash === `#${id}` ||
+      hash === `#${encoded}` ||
+      hash === `#thread=${id}` ||
+      hash === `#thread=${encoded}`
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function reconcileMarkedReadNotifications(
+  items: readonly NotificationItem[],
+  markedReadIds: Set<string>,
+): NotificationItem[] {
+  if (markedReadIds.size === 0) return [...items];
+  return items.map((item) => {
+    if (!markedReadIds.has(item.id)) return item;
+    if (!item.unread) {
+      markedReadIds.delete(item.id);
+      return item;
+    }
+    return { ...item, unread: false };
+  });
 }
 
 export function notificationMatchesThread(

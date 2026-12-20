@@ -38,7 +38,7 @@ import {
   type WakeFailureSummary,
 } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SendQueueSections } from "./SendPopoverSections.tsx";
 
@@ -761,8 +761,23 @@ function updateManualThreadInclude(
   else manual.delete(threadId);
 }
 
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
+
 export function SendPopover(props: SendPopoverProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
+  const onClearUploadErrorRef = useRef(props.onClearUploadError);
+  useEffect(() => {
+    onClearUploadErrorRef.current = props.onClearUploadError;
+  });
+  useEffect(
+    () => (): void => {
+      onClearUploadErrorRef.current?.();
+    },
+    [],
+  );
   const safe = props.dockSafe ?? readSafeInsets();
   const bottomClear = resolveSendSheetBottomClear(
     props.dockPlace,
@@ -872,7 +887,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       className="send-popover"
       stageZIndex="var(--z-panel, 2147483024)"
       placement="sheet-bottom"
-      scrim="none"
+      scrim="sheet"
       stageBottomClear={bottomClear}
       floatingStyle={floatingStyle}
       sheetStyle={sheetResize.style}
@@ -887,8 +902,9 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         autoFocus: !isCoarsePointer(),
         focusContainer: !isCoarsePointer(),
         restoreSelector: '[data-act="send"]',
-        lockScroll: false,
+        lockScroll: surfaceMode === "sheet",
       }}
+      onDismiss={props.onClose}
       onKeyDown={(event) => {
         if (isSubmitShortcut(event) && canSend) {
           event.preventDefault();

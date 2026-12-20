@@ -112,6 +112,7 @@ export interface SurfaceRenderContext {
   onJumpPageComment: (kind: "note" | "thread", id: string) => void;
   onHoverMark: (id: string | null) => void;
   activeMarkId: string | null;
+  onActiveThreadChange?: (threadId: string | null) => void;
 }
 
 function openLightboxSurface(
@@ -257,6 +258,7 @@ function renderPopover(
           env.dispatch({
             type: "set_surface",
             next: popover.returnToMinimized ?? IDLE_SURFACE,
+            force: popover.minimized,
           });
           return;
         }
@@ -396,12 +398,8 @@ function renderSheet(
       onDeleteNote={ctx.readOnlyNotes ? undefined : sync.deleteNote}
       onResolveThread={sync.resolveThread}
       onReaction={sync.toggleReaction}
-      onMarkThreadRead={(threadId) => {
-        sync.markThreadSeen(threadId);
-        void env.transport
-          .send({ type: "update_thread", threadId, unread: false })
-          .catch(() => undefined);
-      }}
+      onMarkThreadRead={sync.markThreadSeen}
+      onActiveThreadChange={ctx.onActiveThreadChange}
       onReplyThread={(threadId, markdown, attachments) =>
         submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
       }

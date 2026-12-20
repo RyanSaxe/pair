@@ -309,7 +309,13 @@ function deriveDoneSummary(
   if (completedAtMs === null) return null;
   const sinceDone = Math.max(0, nowMs - completedAtMs);
   if (sinceDone >= DONE_PILL_DRAIN_MS) return null;
-  const startMs = earliestStartMs(runs) ?? completedAtMs;
+  const recentRuns = runs.filter((run) => {
+    const updated = parseTimestampMs(run.updatedAt);
+    return updated !== null && completedAtMs - updated <= DONE_PILL_DRAIN_MS;
+  });
+  const activeWave = recentRuns.length > 0 ? recentRuns : runs.slice(0, 1);
+  if (activeWave.every((run) => Boolean(run.threadId))) return null;
+  const startMs = earliestStartMs(activeWave) ?? completedAtMs;
   const elapsed = formatCalmElapsed(Math.max(0, completedAtMs - startMs));
   return {
     kind: "done",
@@ -317,8 +323,8 @@ function deriveDoneSummary(
     mobileLabel: "Done",
     elapsed,
     drainRemainingMs: DONE_PILL_DRAIN_MS - sinceDone,
-    runs,
-    hasDrawer: runs.length > 0,
+    runs: activeWave,
+    hasDrawer: activeWave.length > 0,
   };
 }
 

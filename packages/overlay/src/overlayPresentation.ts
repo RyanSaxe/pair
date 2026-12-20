@@ -60,8 +60,21 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "settings",
 ]);
 
-function shouldHideConsole(surface: OverlaySurface): boolean {
-  return surface.kind === "stage" || surface.kind === "lightbox";
+function shouldHideConsole(
+  surface: OverlaySurface,
+  sidebarOpen?: boolean,
+  isSheetMode?: boolean,
+): boolean {
+  if (sidebarOpen) return true;
+  if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return true;
+  if (isSheetMode && surface.kind === "popover" && !surface.minimized) {
+    return true;
+  }
+  return (
+    surface.kind === "comments" ||
+    surface.kind === "outline" ||
+    surface.kind === "send"
+  );
 }
 
 function resolveLiveStatusText(
@@ -161,6 +174,8 @@ export function deriveOverlayPresentation(input: {
   pickMode: boolean;
   captureMode: boolean;
   suppressStatusPill: boolean;
+  sidebarOpen?: boolean;
+  isSheetMode?: boolean;
   outline?: OverlayOutlineConfig;
 }): {
   consoleStatus: OverlaySyncState["statusPill"];
@@ -194,7 +209,7 @@ export function deriveOverlayPresentation(input: {
     outline,
   });
   const hideConsole =
-    shouldHideConsole(surface) ||
+    shouldHideConsole(surface, input.sidebarOpen, input.isSheetMode) ||
     (suppressStatusPill && !consoleStatus?.bypassSuppress);
   return {
     ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
@@ -431,6 +446,49 @@ export function applyOverlayThemeToDom(
     new CustomEvent(OVERLAY_THEME_CHANGED_EVENT, {
       detail: { preset: payload.preset, mode: payload.mode },
     }),
+  );
+}
+
+export function toDataFlag(active: boolean): "true" | undefined {
+  return active ? "true" : undefined;
+}
+
+export function resolveActiveOpenThreadId(
+  popoverThreadId: string | null,
+  surfaceKind: OverlaySurface["kind"],
+  workbenchThreadId: string | null,
+): string | null {
+  if (popoverThreadId) return popoverThreadId;
+  return surfaceKind === "sheet" ? workbenchThreadId : null;
+}
+
+export function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
+  return kind === "send" || kind === "outline" || kind === "comments";
+}
+
+export function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
+  return readOnlyNotes ? "ask" : "note";
+}
+
+export function resolvePulsedId(
+  mark: { readonly id: string; readonly seq: number } | null,
+): string | null {
+  return mark ? mark.id : null;
+}
+
+export function isEscapeBlockedByNestedControl(
+  hostElement: HTMLElement,
+  surface: OverlaySurface,
+): boolean {
+  const sr = hostElement.shadowRoot;
+  if (sr?.querySelector(".reaction-picker, .dock-overflow-menu, .tec-drawer")) {
+    return true;
+  }
+  const active = sr?.activeElement;
+  return (
+    surface.kind === "stage" &&
+    active instanceof HTMLInputElement &&
+    active.classList.contains("stage-text-input")
   );
 }
 

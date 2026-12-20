@@ -7,7 +7,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
-import { parseNotificationListPayload } from "../state/notifications.ts";
+import {
+  parseNotificationListPayload,
+  reconcileMarkedReadNotifications,
+} from "../state/notifications.ts";
 import {
   parseEnrichedThreadsPayload,
   type RemoteEnrichedThread,
@@ -154,6 +157,7 @@ export function useNotifications(options: {
     [],
   );
   const mountedRef = useRef(true);
+  const markedReadIdsRef = useRef<Set<string>>(new Set());
   const pollRef = useRef<PollDedupState>({
     key: `${hubBase}\0${artifactId}`,
     inFlight: null,
@@ -177,7 +181,11 @@ export function useNotifications(options: {
       artifactId,
       key: `${hubBase}\0${artifactId}`,
       isMounted: () => mountedRef.current,
-      onItems: setNotifications,
+      onItems: (items) => {
+        setNotifications(
+          reconcileMarkedReadNotifications(items, markedReadIdsRef.current),
+        );
+      },
       onThreads: setRemoteThreads,
     });
   }, [hubBase, artifactId]);
@@ -189,13 +197,20 @@ export function useNotifications(options: {
 
   const markRead = useCallback(
     (id: string): void => {
+      markedReadIdsRef.current.add(id);
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === id && item.unread ? { ...item, unread: false } : item,
         ),
       );
       const url = `${hubBase}/api/notifications/${encodeURIComponent(id)}/read`;
-      void fetch(url, { method: "POST" }).catch(() => undefined);
+      void fetch(url, { method: "POST" })
+        .then((res) => {
+          if (!res.ok) markedReadIdsRef.current.delete(id);
+        })
+        .catch(() => {
+          markedReadIdsRef.current.delete(id);
+        });
     },
     [hubBase],
   );

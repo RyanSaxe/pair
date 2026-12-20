@@ -391,6 +391,7 @@ interface UnreadReplySummary {
   threadId: string;
   number: number;
   count: number;
+  latestKey: string;
 }
 
 function hasAgentReplyAfterReviewer(thread: Thread): boolean {
@@ -412,6 +413,7 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const first = unreadThreads[0];
   if (!first) return null;
+  const latestKey = threadLatestAgentReplyKey(first) ?? first.updatedAt;
   const numbers = computeItemNumbers(
     input.feedback.notes,
     input.feedback.threads,
@@ -421,6 +423,7 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
     threadId: first.id,
     number: numbers.get(first.id) ?? 1,
     count: unreadThreads.length,
+    latestKey,
   };
 }
 
@@ -480,7 +483,10 @@ function selectLiveStatusPill(
   const summary = deriveCalmLiveStatus(feedback, ctx.nowMs);
   if (!summary) return null;
   const pill = buildCalmStatusPill(summary);
-  if (ctx.unread && ctx.unread.threadId !== feedback.status?.targetId) {
+  const suppressedByRunningStatus =
+    feedback.status?.state === "running" &&
+    ctx.unread?.threadId === feedback.status.targetId;
+  if (ctx.unread && !suppressedByRunningStatus) {
     pill.secondaryLabel = `#${ctx.unread.number} replied ↗`;
     pill.secondaryAction = {
       kind: "open_thread",
@@ -735,6 +741,36 @@ function collectPersistentStates(
   return { urgent, passive };
 }
 
+function selectUnreadReplyCue(
+  input: StatusPillInput,
+  unread: UnreadReplySummary | null,
+): StatusPillModel | null {
+  if (!unread) return null;
+  const dismissKey = `unread:${unread.threadId}:${unread.latestKey}`;
+  if (isStateDismissed(dismissKey, input)) return null;
+  const countSuffix = unread.count > 1 ? ` (${unread.count} unread)` : "";
+  return {
+    tone: "accent",
+    text: `Thread #${unread.number} replied${countSuffix}`,
+    actionLabel: "Open ↗",
+    actionTone: "accent",
+    action: { kind: "open_thread", threadId: unread.threadId },
+    dismissKey,
+    persistent: true,
+  };
+}
+
+function shouldSuppressWaiting(
+  input: StatusPillInput,
+  latestFailure: PendingTarget | null,
+): boolean {
+  return (
+    input.liveness === "offline" ||
+    input.liveness === "archived" ||
+    latestFailure?.receipt?.state === "wake_unavailable"
+  );
+}
+
 function selectAfterLiveStatus(
   input: StatusPillInput,
   pendingTargets: readonly PendingTarget[],
@@ -752,12 +788,14 @@ function selectAfterLiveStatus(
   if (urgent.length > 0) {
     return combinePersistentStates([...urgent, ...passive]);
   }
-  const suppressWaiting =
-    input.liveness === "offline" ||
-    input.liveness === "archived" ||
-    ctx.latestFailure?.receipt?.state === "wake_unavailable";
-  const waiting = suppressWaiting ? null : selectWaitingPill(pendingTargets);
-  return waiting ?? combinePersistentStates(passive);
+  const waiting = shouldSuppressWaiting(input, ctx.latestFailure)
+    ? null
+    : selectWaitingPill(pendingTargets);
+  return (
+    waiting ??
+    combinePersistentStates(passive) ??
+    selectUnreadReplyCue(input, ctx.unread)
+  );
 }
 
 function selectFeedbackSentPill(
@@ -809,6 +847,19 @@ function attachHostStateShelf(
   };
 }
 
+function selectNonBusyPriorityPill(
+  input: StatusPillInput,
+  ctx: {
+    latestFailure: PendingTarget | null;
+    unread: UnreadReplySummary | null;
+  },
+): StatusPillModel | null {
+  return (
+    selectPendingRevisionPill(input, ctx) ??
+    selectVisibleTransientBanner(input, ctx.unread)
+  );
+}
+
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
@@ -829,11 +880,11 @@ export function selectStatusPill(
   );
   if (stacked) return stacked;
   if (!liveStatus?.busy) {
-    const pendingRevision = selectPendingRevisionPill(input, {
+    const priority = selectNonBusyPriorityPill(input, {
       latestFailure,
       unread,
     });
-    if (pendingRevision) return pendingRevision;
+    if (priority) return priority;
   }
 
   return (

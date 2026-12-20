@@ -266,7 +266,7 @@ function desktopMinimizedChipStyle(
   const dockPlace = options.dockPlace ?? "mr";
   const baseBottom = edge + safe.bottom;
   if (dockPlace === "bc") {
-    const clear = options.dockFolded ? 40 : 50;
+    const clear = 52;
     return {
       position: "fixed",
       left: "50%",
@@ -293,7 +293,7 @@ export function minimizedChipStyle(
   options: MinimizedChipLayoutOptions = {},
 ): CSSProperties {
   const vp = readVisualBox();
-  const safe = readSafeInsets();
+  const safe = options.dockSafe ?? readSafeInsets();
   const edge = dockEdgeMargin(vp.width);
   if (!isCompactViewport()) {
     return desktopMinimizedChipStyle(options, safe, edge);

@@ -60,11 +60,13 @@ import {
   filterPendingNotes,
   flushPendingDeletesOnUnload,
   hasNewFeedbackContent,
+  isDocumentVisible,
   isNothingToSubmitError,
   latestPendingToast,
   maskOpenThreadUnread,
   readStoredSummary,
   reconcilePendingDeletes,
+  removeSetItems,
   resolveStatusBanner,
   resyncFeedback,
   sameInputDescriptor,
@@ -127,14 +129,47 @@ export interface OverlaySyncState {
   retryWake: (req: WakeRetryRequest) => Promise<DeliveryReceipt | undefined>;
 }
 
-function collectRawUnreadThreads(
-  threads: readonly Thread[],
-): Map<string, boolean> {
-  const map = new Map<string, boolean>();
-  for (const thread of threads) {
-    map.set(thread.id, thread.unread);
-  }
-  return map;
+function isStaleFeedback(prev: FeedbackState, raw: FeedbackState): boolean {
+  return (
+    raw.artifactId === prev.artifactId && raw.lastEventId < prev.lastEventId
+  );
+}
+
+function clearBannerIf(
+  prev: RawBanner | null,
+  match: boolean,
+  timerRef: { current: number | null },
+): RawBanner | null {
+  if (!match) return prev;
+  clearTimer(timerRef);
+  return null;
+}
+
+function sendThreadReadAckIfNeeded(opts: {
+  threadId: string;
+  threads: readonly Thread[];
+  rawUnread: ReadonlyMap<string, boolean>;
+  ackedByThread: Map<string, string>;
+  transport: OverlayTransport;
+  explicitMessageId?: string;
+}): void {
+  const thread = opts.threads.find((t) => t.id === opts.threadId);
+  const isUnread =
+    opts.rawUnread.get(opts.threadId) === true || thread?.unread === true;
+  const messageId =
+    opts.explicitMessageId ??
+    thread?.messages.at(-1)?.id ??
+    thread?.updatedAt ??
+    "unread";
+  if (!shouldSendThreadReadAck({ ...opts, messageId, isUnread })) return;
+  opts.ackedByThread.set(opts.threadId, messageId);
+  void opts.transport
+    .send({ type: "update_thread", threadId: opts.threadId, unread: false })
+    .catch(() => {
+      if (opts.ackedByThread.get(opts.threadId) === messageId) {
+        opts.ackedByThread.delete(opts.threadId);
+      }
+    });
 }
 
 function seedSeenAgentReplyIds(
@@ -155,34 +190,31 @@ function computeCalmWakeupMs(
   const minuteDelay = nextRunsMinuteBoundaryMs(feedback, nowMs);
   if (minuteDelay !== null) return minuteDelay;
   const summary = deriveCalmLiveStatus(feedback, nowMs);
-  if (summary?.kind === "done") return summary.drainRemainingMs ?? null;
-  return null;
+  return summary?.kind === "done" ? (summary.drainRemainingMs ?? null) : null;
 }
 
-function filterStaleRevisionBanner(
-  banner: RawBanner | null,
-  loadedRevision: number,
-): RawBanner | null {
-  if (banner?.kind === "revision_ready" && banner.revision <= loadedRevision) {
-    return null;
-  }
-  return banner;
-}
-
-function resolveOfflineHandoffText(
-  config: OverlayConfig,
-  feedback: FeedbackState,
-  summary: string,
-): string | undefined {
-  if (config.liveness !== "offline" && config.liveness !== "archived") {
-    return undefined;
-  }
-  return buildOfflineHandoffText({
-    title: config.title,
-    handoffPrompt: config.handoffPrompt,
-    feedback,
-    summary,
-  });
+function deriveBannerAndHandoff(opts: {
+  config: OverlayConfig;
+  feedback: FeedbackState;
+  summary: string;
+  banner: RawBanner | null;
+  loadedRevision: number;
+}): { handoffText: string | undefined; effectiveBanner: RawBanner | null } {
+  const { config, feedback, summary, banner, loadedRevision } = opts;
+  const handoffText =
+    config.liveness === "offline" || config.liveness === "archived"
+      ? buildOfflineHandoffText({
+          title: config.title,
+          handoffPrompt: config.handoffPrompt,
+          feedback,
+          summary,
+        })
+      : undefined;
+  const effectiveBanner =
+    banner?.kind === "revision_ready" && banner.revision <= loadedRevision
+      ? null
+      : banner;
+  return { handoffText, effectiveBanner };
 }
 
 function useCalmStatusClock(feedback: FeedbackState): number {
@@ -194,9 +226,7 @@ function useCalmStatusClock(feedback: FeedbackState): number {
     if (delayMs === null && !staleClock) return undefined;
     const waitMs = staleClock ? 0 : Math.max(50, (delayMs ?? 0) + 50);
     const timerId = window.setTimeout(() => setNowMs(Date.now()), waitMs);
-    return (): void => {
-      window.clearTimeout(timerId);
-    };
+    return (): void => window.clearTimeout(timerId);
   }, [feedback, nowMs]);
   return nowMs;
 }
@@ -253,6 +283,7 @@ export function useOverlaySync(options: {
     readSeenState(config.artifactId),
   );
   const [inboxSeq, setInboxSeq] = useState(0);
+  const [docVisible, setDocVisible] = useState<boolean>(isDocumentVisible);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
   const [summary, setSummaryState] = useState(() =>
     readStoredSummary(config.artifactId),
@@ -295,16 +326,25 @@ export function useOverlaySync(options: {
     }, ACTION_ERROR_MS);
   }, []);
 
-  const markSubmissionReplySeen = useCallback(
-    (replyId: string): void => {
+  const commitSeenReplies = useCallback(
+    (updater: (prev: SeenRepliesState) => SeenRepliesState): void => {
       setSeenReplies((prev) => {
-        if (prev.submissionReplyId === replyId) return prev;
-        const next: SeenRepliesState = { ...prev, submissionReplyId: replyId };
-        writeSeenState(config.artifactId, next);
+        const next = updater(prev);
+        if (next !== prev) writeSeenState(config.artifactId, next);
         return next;
       });
     },
     [config.artifactId],
+  );
+
+  const markSubmissionReplySeen = useCallback(
+    (replyId: string): void =>
+      commitSeenReplies((prev) =>
+        prev.submissionReplyId === replyId
+          ? prev
+          : { ...prev, submissionReplyId: replyId },
+      ),
+    [commitSeenReplies],
   );
 
   const recordThreadReplySeen = useCallback(
@@ -312,41 +352,57 @@ export function useOverlaySync(options: {
       const thread = threads.find((t) => t.id === threadId);
       const replyKey = thread ? threadLatestAgentReplyKey(thread) : null;
       if (!replyKey) return;
-      setSeenReplies((prev) => {
-        if (prev.threads[threadId] === replyKey) return prev;
-        const next: SeenRepliesState = {
-          ...prev,
-          threads: { ...prev.threads, [threadId]: replyKey },
-        };
-        writeSeenState(config.artifactId, next);
-        return next;
-      });
+      commitSeenReplies((prev) =>
+        prev.threads[threadId] === replyKey
+          ? prev
+          : { ...prev, threads: { ...prev.threads, [threadId]: replyKey } },
+      );
     },
-    [config.artifactId],
+    [commitSeenReplies],
+  );
+
+  const ackThreadRead = useCallback(
+    (
+      threadId: string,
+      threads: readonly Thread[],
+      explicitMessageId?: string,
+    ): void =>
+      sendThreadReadAckIfNeeded({
+        threadId,
+        threads,
+        rawUnread: rawUnreadByThreadRef.current,
+        ackedByThread: ackedReadByThreadRef.current,
+        transport,
+        explicitMessageId,
+      }),
+    [transport],
   );
 
   const markThreadSeen = useCallback(
     (threadId: string): void => {
-      setBanner((prev) => {
-        if (prev?.kind === "thread_reply" && prev.threadId === threadId) {
-          clearTimer(replyTimerRef);
-          return null;
-        }
-        return prev;
-      });
-      recordThreadReplySeen(threadId, feedbackRef.current.threads);
+      setBanner((prev) =>
+        clearBannerIf(
+          prev,
+          prev?.kind === "thread_reply" && prev.threadId === threadId,
+          replyTimerRef,
+        ),
+      );
+      const threads = feedbackRef.current.threads;
+      recordThreadReplySeen(threadId, threads);
+      ackThreadRead(threadId, threads);
+      setFeedback((prev) =>
+        prev.threads.some((t) => t.id === threadId && t.unread)
+          ? maskOpenThreadUnread(prev, threadId)
+          : prev,
+      );
     },
-    [recordThreadReplySeen],
+    [recordThreadReplySeen, ackThreadRead],
   );
 
   const markSheetOpened = useCallback((): void => {
-    setBanner((prev) => {
-      if (prev?.kind === "submission_reply") {
-        clearTimer(replyTimerRef);
-        return null;
-      }
-      return prev;
-    });
+    setBanner((prev) =>
+      clearBannerIf(prev, prev?.kind === "submission_reply", replyTimerRef),
+    );
     const latestId = latestSubmissionReplyId(feedbackRef.current);
     if (latestId) markSubmissionReplySeen(latestId);
   }, [markSubmissionReplySeen]);
@@ -360,6 +416,24 @@ export function useOverlaySync(options: {
   }, [feedback, openThreadId, sheetOpen, revision, loadedRevision]);
 
   useEffect(() => {
+    const syncVisibility = (): void => {
+      const visible = isDocumentVisible();
+      setDocVisible(visible);
+      if (!visible || !openThreadId) return;
+      const isUnread =
+        rawUnreadByThreadRef.current.get(openThreadId) === true ||
+        feedbackRef.current.threads.some(
+          (t) => t.id === openThreadId && t.unread,
+        );
+      if (isUnread) markThreadSeen(openThreadId);
+    };
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return (): void =>
+      document.removeEventListener("visibilitychange", syncVisibility);
+  }, [openThreadId, markThreadSeen]);
+
+  useEffect(() => {
     inputsRef.current = feedback.inputs;
     window.dispatchEvent(
       new CustomEvent("__pair_inputs__", { detail: feedback.inputs }),
@@ -368,15 +442,12 @@ export function useOverlaySync(options: {
 
   useEffect(() => {
     const pending = pendingDeletesRef.current;
-    const onBeforeUnload = (): void => {
+    const onBeforeUnload = (): void =>
       flushPendingDeletesOnUnload(pending, config.apiBase);
-    };
     window.addEventListener("beforeunload", onBeforeUnload);
     return (): void => {
       window.removeEventListener("beforeunload", onBeforeUnload);
-      for (const entry of pending.values()) {
-        window.clearTimeout(entry.timerId);
-      }
+      for (const entry of pending.values()) window.clearTimeout(entry.timerId);
       pending.clear();
       clearTimer(errorTimerRef);
       clearTimer(sendingPillTimerRef);
@@ -387,52 +458,40 @@ export function useOverlaySync(options: {
   const applyIncomingFeedback = useCallback(
     (rawFeedback: FeedbackState, clearToastOnNew: boolean): void => {
       const prev = feedbackRef.current;
-      if (
-        rawFeedback.artifactId === prev.artifactId &&
-        rawFeedback.lastEventId < prev.lastEventId
-      ) {
-        return;
-      }
-      rawUnreadByThreadRef.current = collectRawUnreadThreads(
-        rawFeedback.threads,
+      if (isStaleFeedback(prev, rawFeedback)) return;
+      rawUnreadByThreadRef.current = new Map(
+        rawFeedback.threads.map((t) => [t.id, t.unread]),
       );
-      const sanitized = maskOpenThreadUnread(
-        rawFeedback,
-        openThreadRef.current,
-      );
+      const visibleOpenId = isDocumentVisible() ? openThreadRef.current : null;
+      const sanitized = maskOpenThreadUnread(rawFeedback, visibleOpenId);
       reconcileOptimisticAliases(prev, sanitized, getOptimisticState());
       feedbackRef.current = sanitized;
       hydratedRef.current = true;
       setFeedback(sanitized);
       setHydrated(true);
-      if (openThreadRef.current) {
-        recordThreadReplySeen(openThreadRef.current, sanitized.threads);
+      if (visibleOpenId) {
+        recordThreadReplySeen(visibleOpenId, sanitized.threads);
+        ackThreadRead(visibleOpenId, rawFeedback.threads);
       }
-      setBanner((prevBanner) => {
-        if (prevBanner?.kind !== "thread_reply") return prevBanner;
-        const target = sanitized.threads.find(
-          (t) => t.id === prevBanner.threadId,
-        );
-        if (!target || !target.unread) {
-          clearTimer(replyTimerRef);
-          return null;
-        }
-        return prevBanner;
-      });
-      if (sheetOpenRef.current) {
-        const latestId = latestSubmissionReplyId(sanitized);
-        if (latestId) markSubmissionReplySeen(latestId);
-      }
+      setBanner((prevBanner) =>
+        clearBannerIf(
+          prevBanner,
+          prevBanner?.kind === "thread_reply" &&
+            !sanitized.threads.find((t) => t.id === prevBanner.threadId)
+              ?.unread,
+          replyTimerRef,
+        ),
+      );
+      const latestId = sheetOpenRef.current
+        ? latestSubmissionReplyId(sanitized)
+        : null;
+      if (latestId) markSubmissionReplySeen(latestId);
       const cancelled = reconcilePendingDeletes(
         pendingDeletesRef.current,
         sanitized,
       );
       if (cancelled.length > 0) {
-        setPendingDeleteIds((ids) => {
-          const next = new Set(ids);
-          for (const id of cancelled) next.delete(id);
-          return next;
-        });
+        setPendingDeleteIds((ids) => removeSetItems(ids, cancelled));
         setUndoDelete(latestPendingToast(pendingDeletesRef.current));
       }
       if (
@@ -448,7 +507,12 @@ export function useOverlaySync(options: {
         setUndoDelete(null);
       }
     },
-    [recordThreadReplySeen, markSubmissionReplySeen, getOptimisticState],
+    [
+      recordThreadReplySeen,
+      ackThreadRead,
+      markSubmissionReplySeen,
+      getOptimisticState,
+    ],
   );
 
   useEffect(() => {
@@ -485,25 +549,8 @@ export function useOverlaySync(options: {
         body: replyPreview.slice(0, 140),
         tag: `pair-thread-${threadId}`,
       });
-      if (openThreadRef.current === threadId) {
-        const isUnread = rawUnreadByThreadRef.current.get(threadId) === true;
-        if (
-          shouldSendThreadReadAck({
-            threadId,
-            messageId: message.id,
-            isUnread,
-            ackedByThread: ackedReadByThreadRef.current,
-          })
-        ) {
-          ackedReadByThreadRef.current.set(threadId, message.id);
-          void transport
-            .send({
-              type: "update_thread",
-              threadId,
-              unread: false,
-            })
-            .catch(() => undefined);
-        }
+      if (openThreadRef.current === threadId && isDocumentVisible()) {
+        ackThreadRead(threadId, feedbackRef.current.threads, message.id);
         return;
       }
       setBanner({ kind: "thread_reply", threadId });
@@ -558,10 +605,10 @@ export function useOverlaySync(options: {
     const handleUpdated = (
       event: Extract<ServerEvent, { type: "updated" }>,
     ): void => {
-      clearTimer(replyTimerRef);
       setRevision(event.revision);
       setHasPrevious(event.hasPrevious);
       if (event.revision > loadedRevisionRef.current) {
+        clearTimer(replyTimerRef);
         setUndoDelete(null);
         setFeedback((prev) => ({ ...prev, status: undefined }));
         setBanner({ kind: "revision_ready", revision: event.revision });
@@ -571,43 +618,33 @@ export function useOverlaySync(options: {
     const handleEvent = (event: ServerEvent): void => {
       switch (event.type) {
         case "snapshot":
-          handleSnapshot(event.snapshot);
-          return;
+          return handleSnapshot(event.snapshot);
         case "feedback":
-          applyIncomingFeedback(event.feedback, true);
-          return;
+          return applyIncomingFeedback(event.feedback, true);
         case "status":
-          setFeedback((prev) => ({
+          return setFeedback((prev) => ({
             ...prev,
             status: event.status,
             ...(event.runs === undefined ? {} : { runs: event.runs }),
           }));
-          return;
         case "updated":
-          handleUpdated(event);
-          return;
+          return handleUpdated(event);
         case "thread_reply":
-          handleThreadReply(event.threadId, event.message);
-          return;
+          return handleThreadReply(event.threadId, event.message);
         case "reply_feedback":
-          handleReplyFeedback(event.reply);
-          return;
-        case "delivery":
-          setFeedback((prev) =>
+          return handleReplyFeedback(event.reply);
+        case "delivery": {
+          const { targetKind, targetId, messageId, receipt } = event;
+          return setFeedback((prev) =>
             applyDeliveryEvent(
               prev,
-              {
-                targetKind: event.targetKind,
-                targetId: event.targetId,
-                messageId: event.messageId,
-              },
-              event.receipt,
+              { targetKind, targetId, messageId },
+              receipt,
             ),
           );
-          return;
+        }
         case "inbox_changed":
-          setInboxSeq((n) => n + 1);
-          return;
+          return setInboxSeq((n) => n + 1);
       }
     };
 
@@ -616,8 +653,8 @@ export function useOverlaySync(options: {
       onConnectionChange: setConnectionState,
       onReconnect: () => {
         if (!disposed) setInboxSeq((n) => n + 1);
-        void resyncFeedback(transport, openThreadRef, (sanitized) => {
-          if (!disposed) applyIncomingFeedback(sanitized, false);
+        void resyncFeedback(transport, { current: null }, (raw) => {
+          if (!disposed) applyIncomingFeedback(raw, false);
         });
       },
     });
@@ -632,6 +669,7 @@ export function useOverlaySync(options: {
     onAnnotate,
     applyIncomingFeedback,
     markSubmissionReplySeen,
+    ackThreadRead,
   ]);
 
   useEffect(() => subscribeDocumentTheme(setTheme), []);
@@ -645,10 +683,11 @@ export function useOverlaySync(options: {
     resolveAliasedId,
   );
 
+  const visibleOpenThreadId = docVisible ? openThreadId : null;
   const unreadThreadIds = computeUnreadThreadIds(
     visibleFeedback,
     seenReplies.threads,
-    openThreadId,
+    visibleOpenThreadId,
   );
   const latestReplyId = latestSubmissionReplyId(visibleFeedback);
   const hasUnreadSubmissionReply =
@@ -662,14 +701,8 @@ export function useOverlaySync(options: {
     writeStoredSummary(config.artifactId, value);
   };
 
-  const removePendingDeleteId = (noteId: string): void => {
-    setPendingDeleteIds((prev) => {
-      if (!prev.has(noteId)) return prev;
-      const next = new Set(prev);
-      next.delete(noteId);
-      return next;
-    });
-  };
+  const removePendingDeleteId = (noteId: string): void =>
+    setPendingDeleteIds((prev) => removeSetItems(prev, [noteId]));
 
   const executeDeleteNote = (noteId: string): Promise<void> => {
     const existing = inFlightDeletesRef.current.get(noteId);
@@ -682,9 +715,7 @@ export function useOverlaySync(options: {
     }
     const task = transport
       .send({ type: "delete_note", noteId })
-      .then(() => {
-        removePendingDeleteId(noteId);
-      })
+      .then(() => removePendingDeleteId(noteId))
       .catch((err: unknown) => {
         removePendingDeleteId(noteId);
         if (err instanceof Error && err.message.includes("(404)")) return;
@@ -782,8 +813,8 @@ export function useOverlaySync(options: {
       return "sent";
     } catch (err: unknown) {
       if (isNothingToSubmitError(err)) {
-        await resyncFeedback(transport, openThreadRef, (sanitized) => {
-          applyIncomingFeedback(sanitized, false);
+        await resyncFeedback(transport, { current: null }, (raw) => {
+          applyIncomingFeedback(raw, false);
         });
         return "nothing_new";
       }
@@ -841,13 +872,14 @@ export function useOverlaySync(options: {
     );
   };
 
-  const handoffText = resolveOfflineHandoffText(
+  const { handoffText, effectiveBanner } = deriveBannerAndHandoff({
     config,
-    visibleFeedback,
+    feedback: visibleFeedback,
     summary,
-  );
+    banner,
+    loadedRevision,
+  });
   const calmNowMs = useCalmStatusClock(visibleFeedback);
-  const effectiveBanner = filterStaleRevisionBanner(banner, loadedRevision);
 
   const statusPill = selectStatusPill({
     connectionState,
@@ -855,7 +887,7 @@ export function useOverlaySync(options: {
     feedback: visibleFeedback,
     revision,
     loadedRevision,
-    openThreadId,
+    openThreadId: visibleOpenThreadId,
     seenThreadReplyKeys: seenReplies.threads,
     errorMessage: actionError,
     banner: resolveStatusBanner(effectiveBanner, visibleFeedback),
@@ -867,6 +899,27 @@ export function useOverlaySync(options: {
     hostStatus,
     nowMs: calmNowMs,
   });
+
+  const patchThreadFlag = (
+    threadId: string,
+    field: "resolved" | "includeInReview",
+    value: boolean,
+  ): void => {
+    const apply = (next: boolean): void =>
+      setFeedback((prev) => ({
+        ...prev,
+        threads: prev.threads.map((t) =>
+          t.id === threadId ? { ...t, [field]: next } : t,
+        ),
+      }));
+    apply(value);
+    void transport
+      .send({ type: "update_thread", threadId, [field]: value })
+      .catch(() => {
+        apply(!value);
+        reportError("Could not update thread. Check connection.");
+      });
+  };
 
   return {
     feedback: visibleFeedback,
@@ -889,41 +942,17 @@ export function useOverlaySync(options: {
     setSummary,
     dismissStatus: (): void => setBanner(null),
     dismissWake: (key: string): void =>
-      setDismissedStates((prev) => {
-        if (prev.has(key)) return prev;
-        const next = new Set(prev);
-        next.add(key);
-        return next;
-      }),
+      setDismissedStates((prev) =>
+        prev.has(key) ? prev : new Set(prev).add(key),
+      ),
     markThreadSeen,
     markSheetOpened,
     optimistic,
     deleteNote,
     cancelPendingDelete,
-    resolveThread: (threadId: string, resolved: boolean): void => {
-      setFeedback((prev) => ({
-        ...prev,
-        threads: prev.threads.map((t) =>
-          t.id === threadId ? { ...t, resolved } : t,
-        ),
-      }));
-      void transport
-        .send({ type: "update_thread", threadId, resolved })
-        .catch(() => {
-          setFeedback((prev) => ({
-            ...prev,
-            threads: prev.threads.map((t) =>
-              t.id === threadId ? { ...t, resolved: !resolved } : t,
-            ),
-          }));
-          reportError("Could not update thread. Check connection.");
-        });
-    },
-    toggleReaction: (
-      threadId: string,
-      messageId: string,
-      emoji: string,
-    ): void => {
+    resolveThread: (threadId: string, resolved: boolean): void =>
+      patchThreadFlag(threadId, "resolved", resolved),
+    toggleReaction: (threadId, messageId, emoji): void => {
       void transport
         .send({
           type: "update_thread",
@@ -934,27 +963,8 @@ export function useOverlaySync(options: {
           reportError("Could not update reaction. Check connection."),
         );
     },
-    toggleThreadInclude: (threadId: string, includeInReview: boolean): void => {
-      setFeedback((prev) => ({
-        ...prev,
-        threads: prev.threads.map((t) =>
-          t.id === threadId ? { ...t, includeInReview } : t,
-        ),
-      }));
-      void transport
-        .send({ type: "update_thread", threadId, includeInReview })
-        .catch(() => {
-          setFeedback((prev) => ({
-            ...prev,
-            threads: prev.threads.map((t) =>
-              t.id === threadId
-                ? { ...t, includeInReview: !includeInReview }
-                : t,
-            ),
-          }));
-          reportError("Could not update thread. Check connection.");
-        });
-    },
+    toggleThreadInclude: (threadId: string, includeInReview: boolean): void =>
+      patchThreadFlag(threadId, "includeInReview", includeInReview),
     movePin: (kind, id, pinOffset): void => {
       const key = `${kind}:${id}`;
       pinMoveSeqRef.current += 1;

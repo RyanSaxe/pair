@@ -1,14 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
-import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  Attachment,
+  FeedbackState,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { partitionReviewQueue } from "../src/actions.ts";
 import { resolveRowDestination } from "../src/components/commandSheetHelpers.ts";
 import { computeFreeDockAnchoredStyle } from "../src/dockAnchorLayout.ts";
+import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
 import {
   clampFreeDockCoord,
   computeDefaultFreeCoord,
 } from "../src/hooks/useDockDrag.ts";
+import { resolveDragRelease } from "../src/hooks/useSheetResize.ts";
+import { selectStatusPill } from "../src/state/status.ts";
+import {
+  overlayReducer,
+  SEND_SURFACE,
+  type PopoverSurface,
+} from "../src/state/surface.ts";
 import type {
   WorkbenchItem,
   WorkbenchPageItem,
@@ -611,4 +622,251 @@ void test("partitionReviewQueue scopes Send to active threads with new activity 
     ["t-newly-resolved"],
   );
   assert.equal(q.canSend, true);
+});
+
+void test("overlayReducer clears returnToMinimized on minimize and preserves non-empty popover drafts on same-selection reopen", () => {
+  const firstMinimized: PopoverSurface = {
+    kind: "popover",
+    selection: { kind: "thread", threadId: "th-1" },
+    draft: { text: "Unsent reply on th-1", attachments: [] },
+    minimized: true,
+  };
+  const secondOpen = overlayReducer(firstMinimized, {
+    type: "set_surface",
+    next: {
+      kind: "popover",
+      selection: { kind: "thread", threadId: "th-2" },
+      draft: { text: "Draft on th-2", attachments: [] },
+      minimized: false,
+    },
+  });
+  assert.equal(secondOpen.kind, "popover");
+  assert.deepEqual(secondOpen.returnToMinimized, firstMinimized);
+
+  // Minimizing the second popover clears stale returnToMinimized
+  const secondMinimized = overlayReducer(secondOpen, {
+    type: "popover_edit",
+    edit: { kind: "set_minimized", minimized: true },
+  });
+  assert.equal(secondMinimized.kind, "popover");
+  assert.equal(secondMinimized.minimized, true);
+  assert.equal(secondMinimized.returnToMinimized, undefined);
+
+  // Reopening the same thread preserves its unsaved draft and expands
+  const reopenedDirect = overlayReducer(secondMinimized, {
+    type: "set_surface",
+    next: {
+      kind: "popover",
+      selection: { kind: "thread", threadId: "th-2" },
+      draft: { text: "", attachments: [] },
+      minimized: false,
+    },
+  });
+  assert.equal(reopenedDirect.kind, "popover");
+  assert.equal(reopenedDirect.minimized, false);
+  assert.equal(reopenedDirect.draft.text, "Draft on th-2");
+
+  // Reopening the same thread from SendPopover (carrying returnToMinimized) also preserves its draft
+  const viaSend = overlayReducer(secondMinimized, {
+    type: "set_surface",
+    next: SEND_SURFACE,
+  });
+  const reopenedFromSend = overlayReducer(viaSend, {
+    type: "set_surface",
+    next: {
+      kind: "popover",
+      selection: { kind: "thread", threadId: "th-2" },
+      draft: { text: "", attachments: [] },
+      minimized: false,
+    },
+  });
+  assert.equal(reopenedFromSend.kind, "popover");
+  assert.equal(reopenedFromSend.minimized, false);
+  assert.equal(reopenedFromSend.draft.text, "Draft on th-2");
+});
+
+void test("resolveDragRelease never collapses when dragging a short sheet up and ignores compact micro-jitter", () => {
+  const detentHeights = { compact: 220, medium: 420, expanded: 640 };
+
+  // Short sheet (120px) dragged UP by 30px to 150px (< 160px collapse threshold) must NOT collapse
+  assert.equal(
+    resolveDragRelease({
+      detent: "compact",
+      finalHeight: 150,
+      collapseTravel: -30,
+      collapseVelocity: -0.4,
+      detentHeights,
+    }),
+    "compact",
+  );
+
+  // Dragging DOWN below 160px collapses cleanly
+  assert.equal(
+    resolveDragRelease({
+      detent: "compact",
+      finalHeight: 135,
+      collapseTravel: 25,
+      collapseVelocity: 0.2,
+      detentHeights,
+    }),
+    "collapse",
+  );
+
+  // Fast downward micro-jitter (< 24px) on compact detent must NOT collapse
+  assert.equal(
+    resolveDragRelease({
+      detent: "compact",
+      finalHeight: 210,
+      collapseTravel: 10,
+      collapseVelocity: 1.2,
+      detentHeights,
+    }),
+    "compact",
+  );
+
+  // Real downward fling (>= 24px) on compact detent collapses
+  assert.equal(
+    resolveDragRelease({
+      detent: "compact",
+      finalHeight: 190,
+      collapseTravel: 30,
+      collapseVelocity: 1.2,
+      detentHeights,
+    }),
+    "collapse",
+  );
+});
+
+void test("selectStatusPill keeps reply shelf on done status and surfaces dismissible idle unread reply cue", () => {
+  const ts = "2026-12-20T10:00:00Z";
+  const replyTs = "2026-12-20T10:00:05Z";
+  const feedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 2,
+    notes: [],
+    submissions: [],
+    inputs: {},
+    status: {
+      targetId: "th-1",
+      text: "Replied to thread",
+      state: "done",
+      startedAt: ts,
+      updatedAt: replyTs,
+    },
+    threads: [
+      {
+        id: "th-1",
+        seq: 1,
+        anchor: { kind: "page" },
+        messages: [
+          {
+            id: "m1",
+            author: "reviewer",
+            markdown: "Question?",
+            attachments: [],
+            createdAt: ts,
+          },
+          {
+            id: "m2",
+            author: "agent",
+            markdown: "Answer.",
+            attachments: [],
+            createdAt: replyTs,
+          },
+        ],
+        includeInReview: true,
+        resolved: false,
+        unread: true,
+        createdAt: ts,
+        updatedAt: replyTs,
+      },
+    ],
+  };
+
+  // Done status on the same thread alongside a finished artifact run must NOT suppress its #1 replied shelf
+  const doneWithShelf = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: {
+      ...feedback,
+      runs: {
+        main: {
+          runId: "main",
+          label: "Agent",
+          state: "done",
+          startedAt: ts,
+          updatedAt: replyTs,
+          steps: [{ text: "Updated artifact", at: replyTs, status: "done" }],
+        },
+      },
+    },
+    nowMs: Date.parse(replyTs) + 1_000,
+  });
+  assert.ok(doneWithShelf);
+  assert.equal(doneWithShelf.secondaryLabel, "#1 replied ↗");
+  assert.deepEqual(doneWithShelf.secondaryAction, {
+    kind: "open_thread",
+    threadId: "th-1",
+  });
+
+  // Running status on the same thread still suppresses redundant shelf
+  const runningSameThread = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: {
+      ...feedback,
+      status: {
+        targetId: "th-1",
+        text: "Thinking…",
+        state: "running",
+        startedAt: ts,
+        updatedAt: replyTs,
+      },
+    },
+    nowMs: Date.parse(replyTs) + 1_000,
+  });
+  assert.ok(runningSameThread);
+  assert.equal(runningSameThread.secondaryLabel, undefined);
+
+  // After Done drains, idle state surfaces a dismissible Thread #1 replied cue
+  const idleCue = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback,
+    nowMs: Date.parse(replyTs) + 15_000,
+  });
+  assert.ok(idleCue);
+  assert.equal(idleCue.text, "Thread #1 replied");
+  assert.equal(idleCue.actionLabel, "Open ↗");
+  assert.deepEqual(idleCue.action, { kind: "open_thread", threadId: "th-1" });
+  assert.equal(idleCue.dismissKey, `unread:th-1:1:m2:${replyTs}`);
+
+  // Dismissing the cue hides it until a newer reply arrives
+  assert.equal(
+    selectStatusPill({
+      connectionState: "connected",
+      sending: false,
+      feedback,
+      dismissedStates: new Set([idleCue.dismissKey]),
+      nowMs: Date.parse(replyTs) + 15_000,
+    }),
+    null,
+  );
+});
+
+void test("computeDockSelectionPillPlacement lifts above the software keyboard", () => {
+  const lifted = computeDockSelectionPillPlacement({
+    place: "bc",
+    folded: false,
+    coord: { x: 32, y: 780 },
+    size: { w: 326, h: 48 },
+    safe: { top: 0, right: 0, bottom: 0, left: 0 },
+    viewportWidth: 390,
+    viewportHeight: 540,
+    keyboardOpen: true,
+    kb: 304,
+  });
+  assert.equal(lifted.direction, "above");
+  assert.equal(lifted.style.bottom, "316px");
+  assert.equal(lifted.style.marginInline, "auto");
 });

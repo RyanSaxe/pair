@@ -111,6 +111,8 @@ export interface DockSelectionPillLayoutInput {
   safe: SafeInsets;
   viewportWidth: number;
   viewportHeight: number;
+  keyboardOpen?: boolean;
+  kb?: number;
 }
 
 export interface DockSelectionPillStyle {
@@ -167,6 +169,15 @@ export function computeDockSelectionPillPlacement(
   input: DockSelectionPillLayoutInput,
 ): { style: DockSelectionPillStyle; direction: "above" | "below" } {
   const edge = dockEdgeMargin(input.viewportWidth);
+  if (input.keyboardOpen && (input.kb ?? 0) > 0) {
+    return {
+      style: {
+        bottom: `${Math.round((input.kb ?? 0) + 12)}px`,
+        ...centeredSafeAnchor(edge, input.safe),
+      },
+      direction: "above",
+    };
+  }
   const side = dockSide(input.place);
   if (input.folded) {
     const bottom =

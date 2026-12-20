@@ -52,7 +52,7 @@ import {
   hasNamespaceToken,
   setNamespaceInQuery,
 } from "../state/workbenchFilters.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
   addKeyToSet,
   buildOrderEpochKey,
@@ -123,6 +123,7 @@ export interface CommandSheetProps {
     emoji: string,
   ) => void;
   readonly onMarkThreadRead: (threadId: string) => void;
+  readonly onActiveThreadChange?: (threadId: string | null) => void;
   readonly onReplyThread: (
     threadId: string,
     markdown: string,
@@ -233,7 +234,64 @@ function resolveVisibleToast(
   return null;
 }
 
+const selectIsNarrow = (snap: { readonly narrow: boolean }): boolean =>
+  snap.narrow;
+
+function useActivePaneSync(opts: {
+  readonly paneVisible: boolean;
+  readonly selected: WorkbenchItem | null;
+  readonly markItemRead: (item: WorkbenchItem) => void;
+  readonly onActiveThreadChange?: (threadId: string | null) => void;
+}): void {
+  const { paneVisible, selected, markItemRead, onActiveThreadChange } = opts;
+  const selectedRef = useRef(selected);
+  const markItemReadRef = useRef(markItemRead);
+  const onActiveThreadChangeRef = useRef(onActiveThreadChange);
+  useEffect(() => {
+    selectedRef.current = selected;
+    markItemReadRef.current = markItemRead;
+    onActiveThreadChangeRef.current = onActiveThreadChange;
+  });
+
+  const selectedItemKey = selected?.key ?? null;
+  const shouldAutoMarkRead =
+    paneVisible &&
+    selected !== null &&
+    selected.unread &&
+    !isNeedsAnswerItem(selected);
+  const activePaneThreadId =
+    paneVisible && selected?.kind === "thread" ? selected.threadId : null;
+
+  useEffect(() => {
+    if (!shouldAutoMarkRead || !selectedItemKey) return undefined;
+    const markIfVisible = (): void => {
+      if (document.visibilityState !== "visible") return;
+      const item = selectedRef.current;
+      if (item && item.key === selectedItemKey) {
+        markItemReadRef.current(item);
+      }
+    };
+    markIfVisible();
+    document.addEventListener("visibilitychange", markIfVisible);
+    return (): void => {
+      document.removeEventListener("visibilitychange", markIfVisible);
+    };
+  }, [shouldAutoMarkRead, selectedItemKey]);
+
+  useEffect(() => {
+    onActiveThreadChangeRef.current?.(activePaneThreadId);
+  }, [activePaneThreadId]);
+
+  useEffect(
+    () => (): void => {
+      onActiveThreadChangeRef.current?.(null);
+    },
+    [],
+  );
+}
+
 export function CommandSheet(props: CommandSheetProps): ReactElement {
+  const isNarrow = useVisualViewportSelect(selectIsNarrow);
   const [view, setView] = useState<WorkbenchView>(() =>
     resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
   );
@@ -488,6 +546,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     },
     [data, props],
   );
+
+  const paneVisible = !isNarrow || mobileView === "detail";
+  useActivePaneSync({
+    paneVisible,
+    selected,
+    markItemRead,
+    onActiveThreadChange: props.onActiveThreadChange,
+  });
 
   const handleReaction = (
     item: WorkbenchThreadItem,
@@ -861,7 +927,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         revision={props.revision}
         hasPrevious={props.hasPrevious}
         revisionHrefTemplate={props.revisionHrefTemplate}
-        visible={!isPhoneViewport() || mobileView === "detail"}
+        visible={paneVisible}
         hideRevisionFooter={props.hideRevisionFooter}
         onDraftChange={draftCtrl.setDraftForSelected}
         onUploadFiles={draftCtrl.uploadFiles}

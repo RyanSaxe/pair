@@ -11,7 +11,7 @@ import type {
   SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import { computeDockSelectionPillPlacement } from "../selectionLayout.ts";
-import { readVisualViewport } from "../viewport.ts";
+import { useVisualViewport } from "../viewport.ts";
 
 function preventMousePointerDown(
   event: ReactPointerEvent<HTMLButtonElement>,
@@ -31,7 +31,7 @@ export interface DockSelectionPillProps {
 }
 
 export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
-  const vp = readVisualViewport();
+  const vp = useVisualViewport();
   const { style, direction } = computeDockSelectionPillPlacement({
     place: props.place,
     folded: props.folded,
@@ -40,6 +40,8 @@ export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
     safe: props.safe,
     viewportWidth: vp.width,
     viewportHeight: vp.height,
+    keyboardOpen: vp.keyboardOpen,
+    kb: vp.kb,
   });
 
   return (

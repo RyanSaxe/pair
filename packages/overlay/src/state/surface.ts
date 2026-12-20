@@ -203,6 +203,15 @@ function remapThreadSelection(
   return { ...surface, selection: { kind: "thread", threadId: toId } };
 }
 
+function setPopoverMinimized(
+  surface: PopoverSurface,
+  minimized: boolean,
+): PopoverSurface {
+  if (!minimized) return { ...surface, minimized: false };
+  const { returnToMinimized: _dropped, ...rest } = surface;
+  return { ...rest, minimized: true };
+}
+
 function applyPopoverEdit(
   surface: OverlaySurface,
   edit: PopoverEdit,
@@ -234,7 +243,7 @@ function applyPopoverEdit(
         },
       };
     case "set_minimized":
-      return { ...surface, minimized: edit.minimized };
+      return setPopoverMinimized(surface, edit.minimized);
     case "clear_draft":
       return { ...surface, draft: EMPTY_DRAFT };
     case "restore_draft":
@@ -390,24 +399,58 @@ function activeMinimizedForNext(
   return carriedMinimized(surface);
 }
 
+function sameSelectionIdentity(
+  a: ActiveSelection,
+  b: ActiveSelection,
+): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "thread" && b.kind === "thread") {
+    return a.threadId === b.threadId;
+  }
+  if (a.kind === "note" && b.kind === "note") {
+    return a.noteId === b.noteId;
+  }
+  return false;
+}
+
+function shouldAttachMinimizedToPopover(
+  next: PopoverSurface,
+  minimized: PopoverSurface,
+): boolean {
+  if (next.minimized || next.returnToMinimized) return false;
+  return !sameSelectionIdentity(next.selection, minimized.selection);
+}
+
+function attachToNonPopoverSurface(
+  next: Exclude<OverlaySurface, PopoverSurface>,
+  minimized: PopoverSurface,
+): OverlaySurface {
+  switch (next.kind) {
+    case "send":
+    case "outline":
+    case "comments":
+    case "switcher":
+    case "sheet":
+    case "settings":
+      return next.returnToMinimized
+        ? next
+        : { ...next, returnToMinimized: minimized };
+    default:
+      return next;
+  }
+}
+
 function attachReturnToMinimized(
   next: OverlaySurface,
   minimized: PopoverSurface | undefined,
 ): OverlaySurface {
   if (!minimized) return next;
-  if (
-    next.kind === "send" ||
-    next.kind === "outline" ||
-    next.kind === "comments" ||
-    next.kind === "switcher" ||
-    next.kind === "sheet" ||
-    next.kind === "settings" ||
-    next.kind === "popover"
-  ) {
-    if (next.returnToMinimized) return next;
-    return { ...next, returnToMinimized: minimized };
+  if (next.kind === "popover") {
+    return shouldAttachMinimizedToPopover(next, minimized)
+      ? { ...next, returnToMinimized: minimized }
+      : next;
   }
-  return next;
+  return attachToNonPopoverSurface(next, minimized);
 }
 
 function matchesRestoreGuard(
@@ -426,6 +469,30 @@ function matchesRestoreGuard(
   return false;
 }
 
+function hasDraftContent(draft: PopoverDraft): boolean {
+  return draft.text.trim().length > 0 || draft.attachments.length > 0;
+}
+
+function mergePreservedPopoverDraft(
+  surface: OverlaySurface,
+  next: OverlaySurface,
+): OverlaySurface {
+  if (next.kind !== "popover") return next;
+  const candidate =
+    surface.kind === "popover" &&
+    sameSelectionIdentity(surface.selection, next.selection)
+      ? surface
+      : activeMinimizedForNext(surface);
+  if (
+    !candidate ||
+    !sameSelectionIdentity(candidate.selection, next.selection) ||
+    !hasDraftContent(candidate.draft)
+  ) {
+    return next;
+  }
+  return { ...next, draft: candidate.draft, minimized: false };
+}
+
 function applySetSurface(
   surface: OverlaySurface,
   action: {
@@ -441,7 +508,8 @@ function applySetSurface(
   if (action.next.kind === "idle") {
     return carriedMinimized(surface) ?? action.next;
   }
-  return attachReturnToMinimized(action.next, activeMinimizedForNext(surface));
+  const next = mergePreservedPopoverDraft(surface, action.next);
+  return attachReturnToMinimized(next, activeMinimizedForNext(surface));
 }
 
 function dismissEscape(surface: OverlaySurface): OverlaySurface {
@@ -516,11 +584,13 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
   const staticFlags = STATIC_SURFACE_FLAGS[surface.kind];
   if (staticFlags) return staticFlags;
   if (surface.kind === "popover") {
+    const ids = selectionIds(surface.selection);
     return {
       ...BASE_FLAGS,
       selectionBarAllowed: true,
       dismissOutsideEnabled: !surface.minimized,
-      ...selectionIds(surface.selection),
+      activeId: ids.activeId,
+      openThreadId: surface.minimized ? null : ids.openThreadId,
     };
   }
   if (surface.kind === "lightbox") {

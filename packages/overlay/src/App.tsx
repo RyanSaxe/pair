@@ -59,8 +59,14 @@ import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts"
 import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
 import {
   deriveOverlayPresentation,
+  isDockPopoverSurface,
+  isEscapeBlockedByNestedControl,
   MODAL_BLOCKED_SURFACES,
+  resolveActiveOpenThreadId,
+  resolveDefaultMode,
+  resolvePulsedId,
   shouldShowOutlineTrigger,
+  toDataFlag,
 } from "./overlayPresentation.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
 import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
@@ -115,22 +121,6 @@ export interface OverlayAppProps {
   dockActionRegistry?: DockActionRegistry;
 }
 
-function isStageTextInputFocused(hostElement: HTMLElement): boolean {
-  const active = hostElement.shadowRoot?.activeElement;
-  return (
-    active instanceof HTMLInputElement &&
-    active.classList.contains("stage-text-input")
-  );
-}
-
-function isEscapeBlockedByNestedControl(
-  hostElement: HTMLElement,
-  surface: OverlaySurface,
-): boolean {
-  if (hostElement.shadowRoot?.querySelector(".reaction-picker")) return true;
-  return surface.kind === "stage" && isStageTextInputFocused(hostElement);
-}
-
 function computeSelectionDockTop(
   place: DockPlace,
   folded: boolean,
@@ -146,24 +136,6 @@ function nowTimestampMs(): number {
   return performance.now();
 }
 
-function toDataFlag(active: boolean): "true" | undefined {
-  return active ? "true" : undefined;
-}
-
-function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
-  return kind === "send" || kind === "outline" || kind === "comments";
-}
-
-function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
-  return readOnlyNotes ? "ask" : "note";
-}
-
-function resolvePulsedId(
-  mark: { readonly id: string; readonly seq: number } | null,
-): string | null {
-  return mark ? mark.id : null;
-}
-
 const selectSheetMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
 }): boolean => snap.surfaceMode === "sheet";
@@ -171,10 +143,12 @@ const selectSheetMode = (snap: {
 const selectViewportLayoutKey = (snap: {
   readonly width: number;
   readonly height: number;
+  readonly top: number;
+  readonly left: number;
   readonly coarse: boolean;
   readonly keyboardOpen: boolean;
 }): string =>
-  `${snap.width}x${snap.height}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
+  `${snap.width}x${snap.height}@${snap.left},${snap.top}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
 
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -193,6 +167,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [popoverError, setPopoverError] = useState<string | null>(null);
   const [sheetError, setSheetError] = useState<string | null>(null);
   const [hoveredMarkId, setHoveredMarkId] = useState<string | null>(null);
+  const [activeWorkbenchThreadId, setActiveWorkbenchThreadId] = useState<
+    string | null
+  >(null);
   const markPulse = useMarkPulse(650);
   const ignoreDismissUntilRef = useRef(0);
   const guardPageClickUntilRef = useRef(0);
@@ -203,6 +180,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const currentRoute = useRoutePath(props.config.artifactId);
   const hubBase = resolveHubBase(props.config);
   const flags = selectSurfaceFlags(surface);
+  const effectiveOpenThreadId = resolveActiveOpenThreadId(
+    flags.openThreadId,
+    surface.kind,
+    activeWorkbenchThreadId,
+  );
   const dockActions = useDockActionsState(
     props.config.dockActions,
     props.config.settingsSections,
@@ -246,7 +228,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const sync = useOverlaySync({
     config: props.config,
     transport: props.transport,
-    openThreadId: flags.openThreadId,
+    openThreadId: effectiveOpenThreadId,
     sheetOpen: surface.kind === "sheet",
     readOnlyNotes,
     loadedRevision,
@@ -493,8 +475,28 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     pickMode,
     captureMode,
     suppressStatusPill,
+    sidebarOpen: sidebarOpenAttr === "true",
+    isSheetMode,
     outline,
   });
+
+  const prevRouteRef = useRef(currentRoute);
+  useEffect(() => {
+    if (prevRouteRef.current === currentRoute) return;
+    prevRouteRef.current = currentRoute;
+    if (isDockPopoverSurface(surface.kind)) {
+      dispatch({ type: "set_surface", next: IDLE_SURFACE });
+    }
+  }, [currentRoute, surface.kind]);
+
+  const triggerDockAction = (
+    action: (typeof dockActions.actions)[number],
+  ): void => {
+    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
+    clearShieldModes();
+    closeOpenPopoverOrDockPanel();
+    dockActions.trigger(action);
+  };
 
   const openGeneralComposer = (): void => {
     clearShieldModes();
@@ -609,10 +611,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     artifactId: props.config.artifactId,
     hostElement: props.hostElement,
     dockActions: dockActions.actions,
-    onTriggerDockAction: (action) => {
-      if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-      dockActions.trigger(action);
-    },
+    onTriggerDockAction: triggerDockAction,
     onEscape: handleOverlayEscape,
     onToggleComment: () => {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
@@ -911,12 +910,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             },
             onHoverMark: setHoveredMarkId,
             activeMarkId: flags.activeId,
+            onActiveThreadChange: setActiveWorkbenchThreadId,
           })}
         </Suspense>
       </ChunkErrorBoundary>
       <TopEdgeConsole
         status={pres.consoleStatus}
         hidden={pres.hideConsole}
+        openThreadId={effectiveOpenThreadId}
         onStatusAction={(action) =>
           handleStatusPillAction(action, {
             env,
@@ -956,7 +957,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onGuardPageClick={(ms) => {
             guardPageClickUntilRef.current = performance.now() + ms;
           }}
-          onTriggerDockAction={dockActions.trigger}
+          onTriggerDockAction={triggerDockAction}
           onToggleComment={togglePickMode}
           onToggleCapture={toggleCaptureMode}
           onToggleOutline={toggleOutline}

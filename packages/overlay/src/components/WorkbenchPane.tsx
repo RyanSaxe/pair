@@ -505,11 +505,7 @@ function ThreadReadingDoc(props: {
       <div className="cw-thread">
         {restMessages.map((msg) =>
           isPureAckWorkbenchMessage(msg) ? (
-            <Acknowledgment
-              key={msg.id}
-              message={msg}
-              onReaction={props.onReaction}
-            />
+            <Acknowledgment key={msg.id} />
           ) : (
             renderMessage(msg)
           ),

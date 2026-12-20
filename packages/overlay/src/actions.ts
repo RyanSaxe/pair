@@ -693,17 +693,26 @@ const sentThreadReadAcks = new WeakMap<OverlayTransport, Map<string, string>>();
 function claimThreadReadAck(
   transport: OverlayTransport,
   thread: Thread | undefined,
-): boolean {
-  if (!thread || !thread.unread) return false;
+): string | null {
+  if (!thread || !thread.unread) return null;
   let acked = sentThreadReadAcks.get(transport);
   if (!acked) {
     acked = new Map();
     sentThreadReadAcks.set(transport, acked);
   }
   const key = thread.messages.at(-1)?.id ?? thread.updatedAt ?? "unread";
-  if (acked.get(thread.id) === key) return false;
+  if (acked.get(thread.id) === key) return null;
   acked.set(thread.id, key);
-  return true;
+  return key;
+}
+
+function rollbackThreadReadAck(
+  transport: OverlayTransport,
+  threadId: string,
+  key: string,
+): void {
+  const acked = sentThreadReadAcks.get(transport);
+  if (acked?.get(threadId) === key) acked.delete(threadId);
 }
 
 export function openFeedbackSelection(
@@ -730,14 +739,15 @@ export function openFeedbackSelection(
   }
   const thread = ctx.threads.find((item) => item.id === id);
   if (thread && !ctx.skipScroll) scrollAnchorIfOffscreen(thread.anchor);
-  if (claimThreadReadAck(ctx.transport, thread)) {
+  const ackKey = claimThreadReadAck(ctx.transport, thread);
+  if (ackKey !== null) {
     void ctx.transport
       .send({
         type: "update_thread",
         threadId: id,
         unread: false,
       })
-      .catch(() => undefined);
+      .catch(() => rollbackThreadReadAck(ctx.transport, id, ackKey));
   }
   return {
     selection: { kind: "thread", threadId: id },

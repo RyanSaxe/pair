@@ -87,6 +87,22 @@ export function reconcilePendingDeletes(
   return cancelled;
 }
 
+export function isDocumentVisible(): boolean {
+  return (
+    typeof document === "undefined" || document.visibilityState === "visible"
+  );
+}
+
+export function removeSetItems(
+  prev: ReadonlySet<string>,
+  ids: readonly string[],
+): ReadonlySet<string> {
+  if (!ids.some((id) => prev.has(id))) return prev;
+  const next = new Set(prev);
+  for (const id of ids) next.delete(id);
+  return next;
+}
+
 export function shouldSendThreadReadAck(options: {
   readonly threadId: string;
   readonly messageId: string;
