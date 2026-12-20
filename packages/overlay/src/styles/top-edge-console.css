@@ -94,11 +94,11 @@
 }
 
 .tec-row[data-tone="danger"] {
-  background: color-mix(in srgb, var(--err) 12%, transparent);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
 }
 
 .tec-row[data-tone="warn"] {
-  background: color-mix(in srgb, var(--warn) 11%, transparent);
+  background: color-mix(in srgb, var(--note) 11%, transparent);
 }
 
 .tec-row[data-tone="ok"] {
@@ -153,11 +153,11 @@
 }
 
 .tec-dot[data-tone="warn"] {
-  background: var(--warn);
+  background: var(--note);
 }
 
 .tec-dot[data-tone="danger"] {
-  background: var(--err);
+  background: var(--red);
 }
 
 .tec-dot[data-tone="neutral"] {
@@ -250,7 +250,7 @@
 }
 
 .tec-btn.is-danger {
-  background: var(--err);
+  background: var(--red);
   border-color: transparent;
   color: var(--on-accent);
 }
@@ -399,7 +399,7 @@
 }
 
 .tec-tl-item[data-state="error"] {
-  color: var(--err);
+  color: var(--red);
 }
 
 .tec-tl-time {
@@ -469,11 +469,11 @@
 }
 
 .tec-fill[data-tone="warn"] {
-  background: var(--warn);
+  background: var(--note);
 }
 
 .tec-fill[data-tone="danger"] {
-  background: var(--err);
+  background: var(--red);
 }
 
 .tec-fill.is-busy {
