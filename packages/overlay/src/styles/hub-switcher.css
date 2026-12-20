@@ -5,7 +5,11 @@
 }
 
 .ov-root[data-theme="dark"] .hs-scrim {
-  background: color-mix(in srgb, var(--page) 56%, transparent);
+  background: rgba(8, 8, 14, 0.36);
+}
+
+.ov-root[data-surface-mode="sheet"] .hs-scrim {
+  padding-top: max(16px, env(safe-area-inset-top, 0px));
 }
 
 .hs-dialog {

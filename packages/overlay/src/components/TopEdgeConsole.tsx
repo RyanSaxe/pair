@@ -238,12 +238,18 @@ function RunRow(props: {
             else props.onToggle();
           }}
         >
-          <RunStateGlyph state={run.state} />
-          <span className="tec-title">{run.label}</span>
-          {showStepPreview && (
-            <span className="tec-sub">{run.currentStep}</span>
-          )}
-          <span className="tec-time">{run.elapsed.text}</span>
+          <span className="tec-run-glyph" aria-hidden="true">
+            <RunStateGlyph state={run.state} />
+          </span>
+          <span className="tec-run-copy">
+            <span className="tec-run-head">
+              <span className="tec-title">{run.label}</span>
+              <span className="tec-time">{run.elapsed.text}</span>
+            </span>
+            {showStepPreview && (
+              <span className="tec-run-sub">{run.currentStep}</span>
+            )}
+          </span>
         </button>
         {navigable && (
           <button
@@ -641,6 +647,9 @@ function PrimaryRow(props: {
             <ChevronDown size={14} aria-hidden="true" />
           </button>
         )}
+        {hasDrawer && retractable && (
+          <span className="tec-sep" aria-hidden="true" />
+        )}
         {retractable && (
           <button
             type="button"
@@ -661,50 +670,13 @@ function hasStatusDrawer(status: StatusPillModel): boolean {
   return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
 }
 
-function computeConsoleRestingHeight(el: HTMLElement): number {
-  let drawerHeight = 0;
-  for (const drawer of el.querySelectorAll<HTMLElement>(".tec-drawer")) {
-    drawerHeight += drawer.offsetHeight;
-  }
-  return Math.max(0, Math.round(el.offsetHeight - drawerHeight));
-}
-
-function useTopEdgeInset(node: HTMLOutputElement | null): void {
-  useEffect(() => {
-    const root = document.documentElement;
-    if (!node) {
-      root.style.removeProperty("--pair-top-inset");
-      return (): void => {
-        root.style.removeProperty("--pair-top-inset");
-      };
-    }
-    const sync = (): void => {
-      const resting = computeConsoleRestingHeight(node);
-      if (resting > 0) {
-        root.style.setProperty("--pair-top-inset", `${resting}px`);
-      } else {
-        root.style.removeProperty("--pair-top-inset");
-      }
-    };
-    sync();
-    const ro =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(sync);
-    ro?.observe(node);
-    return (): void => {
-      ro?.disconnect();
-      root.style.removeProperty("--pair-top-inset");
-    };
-  }, [node]);
-}
-
 function ConsoleTuckedBar(props: {
   readonly status: StatusPillModel;
-  readonly onNode: (el: HTMLOutputElement | null) => void;
   readonly onExpand: () => void;
 }): ReactElement {
   return (
     <div className="tec-stage" data-pair-ignore="1">
-      <output ref={props.onNode} className="tec is-tucked" aria-live="polite">
+      <output className="tec is-tucked" aria-live="polite">
         <button
           type="button"
           className="tec-tuck-btn"
@@ -756,7 +728,6 @@ function ConsoleExpanded(props: {
   readonly status: StatusPillModel;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
-  readonly onNode: (el: HTMLOutputElement | null) => void;
   readonly onToggleDrawer: () => void;
   readonly onTuck: () => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
@@ -771,7 +742,6 @@ function ConsoleExpanded(props: {
   return (
     <div className="tec-stage" data-pair-ignore="1">
       <output
-        ref={props.onNode}
         className="tec"
         aria-live="polite"
         data-tone={status.tone}
@@ -822,10 +792,6 @@ export function TopEdgeConsole(
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tucked, setTucked] = useState(false);
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
-  const [consoleNode, setConsoleNode] = useState<HTMLOutputElement | null>(
-    null,
-  );
-  useTopEdgeInset(status && !hidden ? consoleNode : null);
 
   const handleOpenRun = useCallback(
     (run: CalmRunSummary): void => {
@@ -847,11 +813,7 @@ export function TopEdgeConsole(
 
   if (tucked && canRetractStatus(status)) {
     return (
-      <ConsoleTuckedBar
-        status={status}
-        onNode={setConsoleNode}
-        onExpand={() => setTucked(false)}
-      />
+      <ConsoleTuckedBar status={status} onExpand={() => setTucked(false)} />
     );
   }
 
@@ -860,7 +822,6 @@ export function TopEdgeConsole(
       status={status}
       drawerOpen={drawerOpen}
       copyFallbackText={copyFallbackText}
-      onNode={setConsoleNode}
       onToggleDrawer={() => setDrawerOpen((prev) => !prev)}
       onTuck={() => {
         setDrawerOpen(false);

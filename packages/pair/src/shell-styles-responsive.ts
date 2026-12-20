@@ -188,7 +188,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     );
   }
   .pair-doc:not(:has(> .pg-strip)) {
-    padding-top: max(32px, calc(var(--pair-top-inset, 0px) + 16px));
+    padding-top: 32px;
   }
 }
 
@@ -229,7 +229,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     --doc-pad-x: 18px;
   }
   .pair-doc:not(:has(> .pg-strip)) {
-    padding-top: max(24px, calc(var(--pair-top-inset, 0px) + 14px));
+    padding-top: 24px;
   }
   :where(.pair-main table:not(.pk-table)) {
     display: block;
