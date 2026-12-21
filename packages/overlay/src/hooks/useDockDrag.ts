@@ -247,6 +247,8 @@ function applyFreeDragMove(
   drag.lastX = next.x;
   drag.lastY = next.y;
   if (el) {
+    el.style.left = "0px";
+    el.style.right = "auto";
     el.style.top = "0px";
     el.style.bottom = "auto";
     el.style.translate = `${next.x}px ${next.y}px`;
@@ -536,6 +538,44 @@ function resolveBottomAnchorOffset(opts: {
   );
 }
 
+function resolveRightAnchorOffset(opts: {
+  readonly orientation?: DockOrientation;
+  readonly edgeFlush?: DockEdgeFlush;
+  readonly safe?: SafeInsets;
+}): number | undefined {
+  if (opts.orientation !== "vertical" || opts.edgeFlush !== "right") {
+    return undefined;
+  }
+  return Math.max(0, Math.round(opts.safe?.right ?? 0));
+}
+
+function applyDockEdgeStyle(
+  el: HTMLDivElement,
+  pos: {
+    readonly coord: DockCoord;
+    readonly rightOffset: number | undefined;
+    readonly bottomOffset: number | undefined;
+  },
+): void {
+  const tx = pos.rightOffset === undefined ? pos.coord.x : 0;
+  const ty = pos.bottomOffset === undefined ? pos.coord.y : 0;
+  if (pos.rightOffset === undefined) {
+    el.style.left = "0px";
+    el.style.right = "auto";
+  } else {
+    el.style.left = "auto";
+    el.style.right = `${pos.rightOffset}px`;
+  }
+  if (pos.bottomOffset === undefined) {
+    el.style.top = "0px";
+    el.style.bottom = "auto";
+  } else {
+    el.style.top = "auto";
+    el.style.bottom = `${pos.bottomOffset}px`;
+  }
+  el.style.translate = `${tx}px ${ty}px`;
+}
+
 const SIDEBAR_REAPPEAR_MS = 320;
 let dockHiddenBySidebar = false;
 
@@ -576,16 +616,11 @@ export function applyDockTranslate(
     readonly viewport?: { readonly w: number; readonly h: number };
   },
 ): void {
-  const bottomAnchorOffset = resolveBottomAnchorOffset(opts);
-  if (bottomAnchorOffset === undefined) {
-    el.style.top = "0px";
-    el.style.bottom = "auto";
-    el.style.translate = `${opts.coord.x}px ${opts.coord.y}px`;
-    return;
-  }
-  el.style.top = "auto";
-  el.style.bottom = `${bottomAnchorOffset}px`;
-  el.style.translate = `${opts.coord.x}px 0px`;
+  applyDockEdgeStyle(el, {
+    coord: opts.coord,
+    rightOffset: resolveRightAnchorOffset(opts),
+    bottomOffset: resolveBottomAnchorOffset(opts),
+  });
 }
 
 export function useSyncDockTranslate(
@@ -602,20 +637,13 @@ export function useSyncDockTranslate(
   },
 ): void {
   const { coord, dragging } = opts;
-  const bottomAnchorOffset = resolveBottomAnchorOffset(opts);
+  const rightOffset = resolveRightAnchorOffset(opts);
+  const bottomOffset = resolveBottomAnchorOffset(opts);
   useLayoutEffect(() => {
     const el = dockRef.current;
     if (!el || dragging || el.dataset.morphing === "true") return;
-    if (bottomAnchorOffset === undefined) {
-      el.style.top = "0px";
-      el.style.bottom = "auto";
-      el.style.translate = `${coord.x}px ${coord.y}px`;
-      return;
-    }
-    el.style.top = "auto";
-    el.style.bottom = `${bottomAnchorOffset}px`;
-    el.style.translate = `${coord.x}px 0px`;
-  }, [bottomAnchorOffset, coord.x, coord.y, dockRef, dragging]);
+    applyDockEdgeStyle(el, { coord, rightOffset, bottomOffset });
+  }, [bottomOffset, coord, dockRef, dragging, rightOffset]);
 }
 
 const EDGE_CLEARANCE_PROXIMITY_PX = 40;
@@ -712,6 +740,7 @@ const DOCK_MORPH_TRANSITION = [
   `width ${DOCK_MORPH_EASING}`,
   `height ${DOCK_MORPH_EASING}`,
   `margin-left ${DOCK_MORPH_EASING}`,
+  `margin-right ${DOCK_MORPH_EASING}`,
   `margin-top ${DOCK_MORPH_EASING}`,
   `margin-bottom ${DOCK_MORPH_EASING}`,
   `border-radius ${DOCK_MORPH_EASING}`,
@@ -720,6 +749,7 @@ const DOCK_MORPH_TRANSITION = [
 
 interface MorphRect {
   readonly left: number;
+  readonly right: number;
   readonly top: number;
   readonly bottom: number;
   readonly w: number;
@@ -738,6 +768,7 @@ function clearMorphInlineStyles(el: HTMLDivElement): void {
   el.style.width = "";
   el.style.height = "";
   el.style.marginLeft = "";
+  el.style.marginRight = "";
   el.style.marginTop = "";
   el.style.marginBottom = "";
   el.style.overflow = "";
@@ -763,8 +794,11 @@ function startDockFlipMorph(
   },
 ): () => void {
   const { prev, next, onMorphEnd } = opts;
+  const isRightAnchored = el.style.right !== "" && el.style.right !== "auto";
   const isBottomAnchored = el.style.bottom !== "" && el.style.bottom !== "auto";
-  const dx = Math.round(prev.left - next.left);
+  const dx = isRightAnchored
+    ? Math.round(next.right - prev.right)
+    : Math.round(prev.left - next.left);
   const dy = isBottomAnchored
     ? Math.round(prev.bottom - next.bottom)
     : Math.round(prev.top - next.top);
@@ -773,7 +807,11 @@ function startDockFlipMorph(
   el.style.overflow = "hidden";
   el.style.width = `${Math.round(prev.w)}px`;
   el.style.height = `${Math.round(prev.h)}px`;
-  el.style.marginLeft = `${dx}px`;
+  if (isRightAnchored) {
+    el.style.marginRight = `${dx}px`;
+  } else {
+    el.style.marginLeft = `${dx}px`;
+  }
   if (isBottomAnchored) {
     el.style.marginBottom = `${-dy}px`;
   } else {
@@ -784,6 +822,7 @@ function startDockFlipMorph(
   el.style.width = `${next.w}px`;
   el.style.height = `${next.h}px`;
   el.style.marginLeft = "0px";
+  el.style.marginRight = "0px";
   el.style.marginTop = "0px";
   el.style.marginBottom = "0px";
 
@@ -803,6 +842,7 @@ function startDockFlipMorph(
       (ev.propertyName === "width" ||
         ev.propertyName === "height" ||
         ev.propertyName === "margin-left" ||
+        ev.propertyName === "margin-right" ||
         ev.propertyName === "margin-top")
     ) {
       finish();
@@ -832,6 +872,7 @@ function measureMorphTargetRect(
   const target = el.getBoundingClientRect();
   return {
     left: target.left,
+    right: target.right,
     top: target.top,
     bottom: target.bottom,
     w: nextSize.w,
@@ -883,6 +924,7 @@ export function useDockMorph(
     if (rect.width > 0 && rect.height > 0) {
       prevRectRef.current = {
         left: rect.left,
+        right: rect.right,
         top: rect.top,
         bottom: rect.bottom,
         w: rect.width,

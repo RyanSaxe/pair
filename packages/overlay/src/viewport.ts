@@ -137,6 +137,23 @@ export function normalizeVisualViewportOffsets(raw: {
   return { top: rawTop, left: rawLeft, keyboardOpen };
 }
 
+function readLayoutDimensions(coarse: boolean): {
+  readonly layoutWidth: number;
+  readonly layoutHeight: number;
+} {
+  const rawW = Math.max(1, Math.round(window.innerWidth));
+  const rawH = Math.max(1, Math.round(window.innerHeight));
+  if (coarse || typeof document === "undefined") {
+    return { layoutWidth: rawW, layoutHeight: rawH };
+  }
+  const clientW = document.documentElement?.clientWidth ?? 0;
+  const clientH = document.documentElement?.clientHeight ?? 0;
+  return {
+    layoutWidth: clientW > 0 ? Math.min(rawW, clientW) : rawW,
+    layoutHeight: clientH > 0 ? Math.min(rawH, clientH) : rawH,
+  };
+}
+
 function readRawVisualMetrics(coarse: boolean): {
   layoutWidth: number;
   layoutHeight: number;
@@ -146,8 +163,7 @@ function readRawVisualMetrics(coarse: boolean): {
   height: number;
   keyboardOpen: boolean;
 } {
-  const layoutWidth = Math.max(1, Math.round(window.innerWidth));
-  const layoutHeight = Math.max(1, Math.round(window.innerHeight));
+  const { layoutWidth, layoutHeight } = readLayoutDimensions(coarse);
   const vv = window.visualViewport;
   if (!vv) {
     return {
@@ -160,8 +176,11 @@ function readRawVisualMetrics(coarse: boolean): {
       keyboardOpen: false,
     };
   }
-  const width = Math.max(1, Math.round(vv.width));
-  const height = Math.max(1, Math.round(vv.height));
+  const zoomed = (vv.scale ?? 1) > 1.01;
+  const vvW = Math.max(1, Math.round(vv.width));
+  const vvH = Math.max(1, Math.round(vv.height));
+  const width = !coarse && !zoomed ? Math.min(vvW, layoutWidth) : vvW;
+  const height = vvH;
   const { top, left, keyboardOpen } = normalizeVisualViewportOffsets({
     layoutWidth,
     layoutHeight,
@@ -279,20 +298,28 @@ function handleFocusOut(): void {
   }, FOCUS_BLUR_GRACE_MS + 40);
 }
 
+function attachDocumentSync(): () => void {
+  if (typeof document === "undefined") return () => undefined;
+  document.addEventListener("visibilitychange", scheduleSync, {
+    passive: true,
+  });
+  return (): void => {
+    document.removeEventListener("visibilitychange", scheduleSync);
+  };
+}
+
 function attachGlobalListeners(): () => void {
   const vv = window.visualViewport;
   const coarseMql =
     typeof window.matchMedia === "function"
       ? window.matchMedia("(pointer: coarse)")
       : null;
+  const detachDoc = attachDocumentSync();
 
   window.addEventListener("resize", notifyIfChanged, { passive: true });
   window.addEventListener("scroll", scheduleSync, { passive: true });
   window.addEventListener("orientationchange", scheduleSync, { passive: true });
   window.addEventListener("focus", scheduleSync, { passive: true });
-  document.addEventListener("visibilitychange", scheduleSync, {
-    passive: true,
-  });
   window.addEventListener("focusin", handleFocusIn, true);
   window.addEventListener("focusout", handleFocusOut, true);
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
@@ -301,6 +328,7 @@ function attachGlobalListeners(): () => void {
 
   return (): void => {
     blurGraceUntilMs = 0;
+    detachDoc();
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
       rafId = null;
@@ -317,7 +345,6 @@ function attachGlobalListeners(): () => void {
     window.removeEventListener("scroll", scheduleSync);
     window.removeEventListener("orientationchange", scheduleSync);
     window.removeEventListener("focus", scheduleSync);
-    document.removeEventListener("visibilitychange", scheduleSync);
     window.removeEventListener("focusin", handleFocusIn, true);
     window.removeEventListener("focusout", handleFocusOut, true);
     vv?.removeEventListener("resize", notifyIfChanged);

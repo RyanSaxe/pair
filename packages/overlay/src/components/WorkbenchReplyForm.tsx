@@ -7,12 +7,13 @@
 import type {
   ChangeEvent,
   ClipboardEvent,
+  DragEvent,
   FormEvent,
   KeyboardEvent,
   ReactElement,
   RefObject,
 } from "react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { CornerDownLeft, FileText, Paperclip, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
@@ -173,6 +174,7 @@ export function WorkbenchReplyForm(
   props: WorkbenchReplyFormProps,
 ): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const [draggingOver, setDraggingOver] = useState(false);
   const { composerRef, draft } = props;
   const canSend =
     !props.uploading &&
@@ -203,6 +205,30 @@ export function WorkbenchReplyForm(
     props.onUploadFiles(images);
   };
 
+  const handleDragOver = (ev: DragEvent<HTMLDivElement>): void => {
+    if (!ev.dataTransfer?.types.includes("Files")) return;
+    ev.preventDefault();
+    setDraggingOver(true);
+  };
+
+  const handleDragLeave = (ev: DragEvent<HTMLDivElement>): void => {
+    const related = ev.relatedTarget;
+    if (related instanceof Node && ev.currentTarget.contains(related)) return;
+    setDraggingOver(false);
+  };
+
+  const handleDrop = (ev: DragEvent<HTMLDivElement>): void => {
+    const files = Array.from(ev.dataTransfer?.files ?? []);
+    if (files.length === 0) {
+      setDraggingOver(false);
+      return;
+    }
+    ev.preventDefault();
+    setDraggingOver(false);
+    props.onUploadFiles(files);
+    composerRef.current?.focus({ preventScroll: true });
+  };
+
   const handleFileChange = (ev: ChangeEvent<HTMLInputElement>): void => {
     const files = Array.from(ev.target.files ?? []);
     if (files.length > 0) props.onUploadFiles(files);
@@ -220,7 +246,16 @@ export function WorkbenchReplyForm(
           {props.uploadError ?? "Uploading…"}
         </div>
       )}
-      <div className="composer cw-reply-card">
+      <div
+        className={
+          draggingOver
+            ? "composer cw-reply-card drop"
+            : "composer cw-reply-card"
+        }
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
         {props.attachments.length > 0 && (
           <div className="composer-atts-shelf">
             <PendingAttachmentChips
