@@ -477,7 +477,7 @@
 .ov-root[data-vv-coarse="true"] .settings-tab,
 .ov-root[data-vv-coarse="true"] .settings-seg-btn,
 .ov-root[data-vv-coarse="true"] .settings-select,
-.ov-root[data-vv-coarse="true"] .settings-btn {
+.ov-root[data-vv-coarse="true"] .settings-modal .settings-btn {
   min-height: 40px;
 }
 
@@ -519,6 +519,10 @@
   max-width: 248px;
   height: 118px;
   overflow: hidden;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-slot-frame {
+  max-width: none;
 }
 
 .settings-slot-tec {

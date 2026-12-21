@@ -500,6 +500,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       onRetryWake={sync.retryWake}
       onSend={async (text, intent) => {
         ui.setSheetError(null);
+        const sentFromPath = window.location.pathname;
         try {
           const outcome = await sync.sendReview(text, {
             intent,
@@ -512,11 +513,16 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
               next: IDLE_SURFACE,
               onlyIfKind: "send",
             });
-            window.dispatchEvent(
-              new CustomEvent("pair-overlay:feedback-sent", {
-                detail: { artifactId: env.artifactId, intent },
-              }),
+            const hasOpenPopover = Boolean(
+              ctx.hostElement.shadowRoot?.querySelector(".popover"),
             );
+            if (window.location.pathname === sentFromPath && !hasOpenPopover) {
+              window.dispatchEvent(
+                new CustomEvent("pair-overlay:feedback-sent", {
+                  detail: { artifactId: env.artifactId, intent },
+                }),
+              );
+            }
           }
         } catch {
           ui.setSheetError(SAVE_ERROR_TEXT);

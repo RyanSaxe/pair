@@ -10,13 +10,30 @@ import type {
   OverlayOutlineConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
+import {
+  dockEdgeMargin,
+  dockSide,
+  estimateDockSize,
+  type DockPlace,
+} from "./hooks/useDockPosition.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
 import type {
   OverlaySurface,
   PopoverSurface,
   selectSurfaceFlags,
 } from "./state/surface.ts";
-import { isCoarsePointer } from "./viewport.ts";
+import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
+
+export function computeSelectionDockTop(
+  place: DockPlace,
+  folded: boolean,
+  safeBottom: number,
+): number {
+  const vp = readVisualViewport();
+  if (dockSide(place) !== "bottom") return vp.height - safeBottom;
+  const dockH = estimateDockSize(place, folded, vp.surfaceMode === "sheet").h;
+  return vp.height - dockEdgeMargin() - safeBottom - dockH;
+}
 
 const STAGE_LOAD_ERROR =
   "Could not load drawing tool — reload the page to retry";

@@ -114,6 +114,7 @@ function sendSessionHtml(
 function sendJs(res: ServerResponse, statusCode: number, code: string): void {
   const buf = Buffer.from(code, "utf8");
   res.writeHead(statusCode, {
+    "Access-Control-Allow-Origin": "*",
     "Content-Type": "application/javascript; charset=utf-8",
     "Content-Length": buf.length,
     "Cache-Control": "no-store",

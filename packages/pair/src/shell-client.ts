@@ -273,7 +273,11 @@ export function buildShellClientScript(
     syncCollapsedRailProgress(collapsed);
   }
 
-  const initialCollapsed = isMobileViewport() ? true : readStoredSidebarClosed();
+  const isPreviewEmbed =
+    window.self !== window.top &&
+    new URLSearchParams(window.location.search).get("__pair_preview") === "1";
+  const initialCollapsed =
+    isPreviewEmbed || isMobileViewport() ? true : readStoredSidebarClosed();
   setRailCollapsed(initialCollapsed, false);
 
   document.addEventListener("DOMContentLoaded", () => {

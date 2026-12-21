@@ -557,7 +557,12 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
 
   /* Live SSE updates for rounds, Agreed, Work, and page mutations */
   function installLiveSessionEvents() {
-    if (typeof EventSource !== "function") return;
+    if (
+      typeof EventSource !== "function" ||
+      new URLSearchParams(window.location.search).get("__pair_preview") === "1"
+    ) {
+      return;
+    }
     let source = null;
     let refreshTimer = null;
     let resumeTimer = null;

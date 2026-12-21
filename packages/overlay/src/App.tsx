@@ -31,7 +31,6 @@ import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
 import { TopEdgeConsole } from "./components/TopEdgeConsole.tsx";
 import {
-  readVisualViewport,
   useSyncVisualViewportVars,
   useVisualViewportSelect,
 } from "./viewport.ts";
@@ -39,12 +38,8 @@ import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
 import {
-  dockEdgeMargin,
-  dockSide,
-  estimateDockSize,
   resolveEffectiveDockPlace,
   useDockAndHotkeys,
-  type DockPlace,
 } from "./hooks/useDockPosition.ts";
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
@@ -59,6 +54,7 @@ import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
 import {
+  computeSelectionDockTop,
   deriveOverlayPresentation,
   isDockPopoverSurface,
   isEscapeBlockedByNestedControl,
@@ -123,17 +119,6 @@ export interface OverlayAppProps {
   transport: OverlayTransport;
   hostElement: HTMLElement;
   dockActionRegistry?: DockActionRegistry;
-}
-
-function computeSelectionDockTop(
-  place: DockPlace,
-  folded: boolean,
-  safeBottom: number,
-): number {
-  const vp = readVisualViewport();
-  if (dockSide(place) !== "bottom") return vp.height - safeBottom;
-  const dockH = estimateDockSize(place, folded, vp.surfaceMode === "sheet").h;
-  return vp.height - dockEdgeMargin() - safeBottom - dockH;
 }
 
 function nowTimestampMs(): number {
@@ -573,7 +558,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         },
       });
     },
-    onFindText: (q) => scrollAndPulseFindQuery(q, props.hostElement),
+    onFindText: (q) => {
+      dispatch({
+        type: "set_surface",
+        next: IDLE_SURFACE,
+        onlyIfKind: "sheet",
+      });
+      scrollAndPulseFindQuery(q, props.hostElement);
+    },
   });
 
   const handleOverlayEscape = (): boolean => {

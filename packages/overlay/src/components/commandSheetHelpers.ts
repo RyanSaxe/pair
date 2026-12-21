@@ -530,22 +530,26 @@ function resolveCrossRouteThreadHref(item: WorkbenchThreadItem): string | null {
 
 function openWorkbenchThreadAction(
   item: WorkbenchThreadItem,
-  onSelectThread: (threadId: string) => void,
+  handlers: {
+    readonly onSelectThread: (threadId: string) => void;
+    readonly onClose?: () => void;
+  },
   flushAll: () => Promise<void>,
 ): void {
   if (item.isLocal && !item.isExternal && item.isOnCurrentRoute) {
     void flushAll();
-    onSelectThread(item.threadId);
+    handlers.onSelectThread(item.threadId);
     return;
   }
   const dest = resolveCrossRouteThreadHref(item);
   if (dest) {
+    handlers.onClose?.();
     flushThenRun(flushAll, () => navigateToHref(dest));
     return;
   }
   if (item.isLocal && !item.isExternal) {
     void flushAll();
-    onSelectThread(item.threadId);
+    handlers.onSelectThread(item.threadId);
   }
 }
 
@@ -561,12 +565,14 @@ export function openWorkbenchItemAction(
     readonly onSelectNote: (noteId: string) => void;
     readonly onJumpNotification: (item: NotificationItem) => void;
     readonly onSelectThread: (threadId: string) => void;
+    readonly onClose?: () => void;
     readonly searchText?: string;
   },
   flushAll: () => Promise<void>,
 ): void {
   if (item.kind === "page") {
     const dest = appendFindHash(item.href, handlers.searchText);
+    handlers.onClose?.();
     flushThenRun(flushAll, () => navigateToHref(dest));
     return;
   }
@@ -581,7 +587,7 @@ export function openWorkbenchItemAction(
     );
     return;
   }
-  openWorkbenchThreadAction(item, handlers.onSelectThread, flushAll);
+  openWorkbenchThreadAction(item, handlers, flushAll);
 }
 
 export function includeInitialThread(options: {
