@@ -1,94 +1,288 @@
 /**
- * Three-tier priority thread cycling for N / Shift+N:
- * 1. Unread threads (agent replied since last viewed)
- * 2. Agent last responded (reviewer has not given thumbs-up on that reply)
- * 3. Reviewer last responded, or reviewer gave thumbs-up on the latest agent reply
- * Within each tier, newest updatedAt comes first.
+ * Pure U (global) and Shift+U (current target) thread/notification jump
+ * selector:
+ * 1. Strictly unread items first (unread threads + standalone unread
+ *    notifications), newest first.
+ * 2. When no unread items exist in scope, cycles open threads where the last
+ *    message is from the agent (not a bare ack) and has no emoji reaction.
  */
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { anchorMatchesRoute } from "../route.ts";
+import type { RemoteEnrichedThread } from "../hooks/workbenchTypes.ts";
+import { notificationMatchesThread } from "./notifications.ts";
 
-export type ThreadPriorityTier = 1 | 2 | 3;
+export type UnreadJumpScope = "global" | "target";
 
-export function threadPriorityTier(
-  thread: Thread,
-  unreadThreadIds: ReadonlySet<string>,
-): ThreadPriorityTier {
-  if (unreadThreadIds.has(thread.id) || thread.unread) return 1;
-  const last = thread.messages.at(-1);
-  if (last?.author === "agent" && thread.agreedMessageId !== last.id) {
-    return 2;
-  }
-  return 3;
+export interface WaitingOnYouMessageLike {
+  readonly id: string;
+  readonly author: "reviewer" | "agent";
+  readonly ack?: boolean;
+  readonly reactions?: readonly string[];
 }
 
-export function sortThreadsByPriority(
-  threads: readonly Thread[],
-  unreadThreadIds: ReadonlySet<string>,
-): Thread[] {
-  const open = threads.filter((t) => !t.resolved);
-  return open.toSorted((a, b) => {
-    const ta = threadPriorityTier(a, unreadThreadIds);
-    const tb = threadPriorityTier(b, unreadThreadIds);
-    if (ta !== tb) return ta - tb;
-    const byUpdated = b.updatedAt.localeCompare(a.updatedAt);
-    if (byUpdated !== 0) return byUpdated;
-    return b.id.localeCompare(a.id);
-  });
-}
-
-function shouldJumpToUnread(
-  first: Thread,
-  current: Thread,
-  unreadThreadIds: ReadonlySet<string>,
+export function isWaitingOnYouMessages(
+  messages: readonly WaitingOnYouMessageLike[],
+  agreedMessageId?: string,
 ): boolean {
-  if (first.id === current.id) return false;
-  return (
-    threadPriorityTier(first, unreadThreadIds) === 1 &&
-    threadPriorityTier(current, unreadThreadIds) > 1
-  );
+  const last = messages.at(-1);
+  if (!last || last.author !== "agent") return false;
+  if (last.ack === true) return false;
+  if (agreedMessageId && agreedMessageId === last.id) return false;
+  return !last.reactions || last.reactions.length === 0;
 }
 
-function scopeThreadsToRoute(
-  threads: readonly Thread[],
-  currentRoute?: string,
-  artifactId?: string,
-): readonly Thread[] {
-  if (currentRoute === undefined) return threads;
-  return threads.filter((t) =>
-    anchorMatchesRoute(t.anchor, currentRoute, artifactId),
-  );
+export type UnreadJumpPick =
+  | { readonly kind: "notification"; readonly notification: NotificationItem }
+  | {
+      readonly kind: "thread";
+      readonly threadId: string;
+      readonly targetId: string;
+      readonly href: string | null;
+      readonly isLocal: boolean;
+      readonly isExternal: boolean;
+      readonly unread: boolean;
+    };
+
+interface UnifiedCandidateThread {
+  readonly id: string;
+  readonly targetId: string;
+  readonly href: string | null;
+  readonly isLocal: boolean;
+  readonly isExternal: boolean;
+  readonly unread: boolean;
+  readonly waitingOnYou: boolean;
+  readonly updatedAt: string;
 }
 
-export function pickNextPriorityThread(options: {
-  threads: readonly Thread[];
-  unreadThreadIds: ReadonlySet<string>;
-  currentThreadId: string | null;
-  delta: 1 | -1;
-  currentRoute?: string;
-  artifactId?: string;
-}): Thread | null {
-  const scoped = scopeThreadsToRoute(
-    options.threads,
-    options.currentRoute,
-    options.artifactId,
-  );
-  const ordered = sortThreadsByPriority(scoped, options.unreadThreadIds);
-  const first = ordered[0];
-  if (!first) return null;
-  const idx = options.currentThreadId
-    ? ordered.findIndex((t) => t.id === options.currentThreadId)
-    : -1;
-  if (idx < 0) return options.delta > 0 ? first : (ordered.at(-1) ?? first);
-  const current = ordered[idx];
-  if (
-    options.delta > 0 &&
-    current &&
-    shouldJumpToUnread(first, current, options.unreadThreadIds)
-  ) {
-    return first;
+function compareNewestFirst(
+  a: { readonly updatedAt: string; readonly id: string },
+  b: { readonly updatedAt: string; readonly id: string },
+): number {
+  const byTime = b.updatedAt.localeCompare(a.updatedAt);
+  if (byTime !== 0) return byTime;
+  return b.id.localeCompare(a.id);
+}
+
+function buildRemoteCandidate(
+  remote: RemoteEnrichedThread,
+  local: Thread | undefined,
+  ctx: {
+    readonly currentTargetId: string;
+    readonly unreadThreadIds: ReadonlySet<string>;
+  },
+): UnifiedCandidateThread | null {
+  const resolved = local ? local.resolved : remote.state === "resolved";
+  if (resolved) return null;
+  const isLocal = remote.targetId === ctx.currentTargetId;
+  const unread = local
+    ? ctx.unreadThreadIds.has(local.id)
+    : remote.state === "unread";
+  const messages = local ? local.messages : remote.messages;
+  const agreedId = local?.agreedMessageId ?? remote.agreedMessageId;
+  return {
+    id: remote.id,
+    targetId: remote.targetId,
+    href: remote.href || null,
+    isLocal,
+    isExternal: remote.anchorType === "external",
+    unread,
+    waitingOnYou: isWaitingOnYouMessages(messages, agreedId),
+    updatedAt: local?.updatedAt ?? remote.updatedAt,
+  };
+}
+
+function buildLocalCandidate(
+  local: Thread,
+  ctx: {
+    readonly currentTargetId: string;
+    readonly unreadThreadIds: ReadonlySet<string>;
+  },
+): UnifiedCandidateThread | null {
+  if (local.resolved) return null;
+  return {
+    id: local.id,
+    targetId: ctx.currentTargetId,
+    href: null,
+    isLocal: true,
+    isExternal: false,
+    unread: ctx.unreadThreadIds.has(local.id),
+    waitingOnYou: isWaitingOnYouMessages(local.messages, local.agreedMessageId),
+    updatedAt: local.updatedAt,
+  };
+}
+
+function collectOpenThreads(options: {
+  readonly remoteThreads: readonly RemoteEnrichedThread[];
+  readonly localThreads: readonly Thread[];
+  readonly unreadThreadIds: ReadonlySet<string>;
+  readonly currentTargetId: string;
+}): {
+  readonly threads: UnifiedCandidateThread[];
+  readonly allThreadIds: Set<string>;
+} {
+  const localById = new Map(options.localThreads.map((t) => [t.id, t]));
+  const seenKeys = new Set<string>();
+  const allThreadIds = new Set<string>();
+  const threads: UnifiedCandidateThread[] = [];
+  const ctx = {
+    currentTargetId: options.currentTargetId,
+    unreadThreadIds: options.unreadThreadIds,
+  };
+
+  for (const remote of options.remoteThreads) {
+    seenKeys.add(`${remote.targetId}:${remote.id}`);
+    allThreadIds.add(remote.id);
+    const local =
+      remote.targetId === options.currentTargetId
+        ? localById.get(remote.id)
+        : undefined;
+    const candidate = buildRemoteCandidate(remote, local, ctx);
+    if (candidate) threads.push(candidate);
   }
-  const len = ordered.length;
-  const nextIdx = (((idx + options.delta) % len) + len) % len;
-  return ordered[nextIdx] ?? first;
+
+  for (const local of options.localThreads) {
+    allThreadIds.add(local.id);
+    const key = `${options.currentTargetId}:${local.id}`;
+    if (seenKeys.has(key)) continue;
+    const candidate = buildLocalCandidate(local, ctx);
+    if (candidate) threads.push(candidate);
+  }
+
+  return { threads, allThreadIds };
+}
+
+function matchesScope(
+  targetId: string,
+  currentTargetId: string,
+  scope: UnreadJumpScope,
+): boolean {
+  return scope === "global" || targetId === currentTargetId;
+}
+
+function threadToPick(thread: UnifiedCandidateThread): UnreadJumpPick {
+  return {
+    kind: "thread",
+    threadId: thread.id,
+    targetId: thread.targetId,
+    href: thread.href,
+    isLocal: thread.isLocal,
+    isExternal: thread.isExternal,
+    unread: thread.unread,
+  };
+}
+
+interface RankedUnreadEntry {
+  readonly id: string;
+  readonly updatedAt: string;
+  readonly pick: UnreadJumpPick;
+}
+
+function collectUnreadThreadEntries(
+  threads: readonly UnifiedCandidateThread[],
+  currentTargetId: string,
+  scope: UnreadJumpScope,
+): RankedUnreadEntry[] {
+  return threads
+    .filter(
+      (thread) =>
+        thread.unread && matchesScope(thread.targetId, currentTargetId, scope),
+    )
+    .map((thread) => ({
+      id: thread.id,
+      updatedAt: thread.updatedAt,
+      pick: threadToPick(thread),
+    }));
+}
+
+function collectUnreadNotificationEntries(options: {
+  readonly notifications: readonly NotificationItem[];
+  readonly allThreadIds: ReadonlySet<string>;
+  readonly currentTargetId: string;
+  readonly scope: UnreadJumpScope;
+}): RankedUnreadEntry[] {
+  return options.notifications
+    .filter(
+      (notif) =>
+        notif.unread &&
+        !notificationMatchesThread(notif, options.allThreadIds) &&
+        matchesScope(notif.targetId, options.currentTargetId, options.scope),
+    )
+    .map((notif) => ({
+      id: notif.id,
+      updatedAt: notif.createdAt,
+      pick: { kind: "notification", notification: notif },
+    }));
+}
+
+function pickMostRecentUnread(options: {
+  readonly threads: readonly UnifiedCandidateThread[];
+  readonly notifications: readonly NotificationItem[];
+  readonly allThreadIds: ReadonlySet<string>;
+  readonly currentTargetId: string;
+  readonly currentThreadId: string | null;
+  readonly scope: UnreadJumpScope;
+}): UnreadJumpPick | null {
+  const entries = [
+    ...collectUnreadThreadEntries(
+      options.threads,
+      options.currentTargetId,
+      options.scope,
+    ),
+    ...collectUnreadNotificationEntries(options),
+  ];
+  if (entries.length === 0) return null;
+  const sorted = entries.toSorted(compareNewestFirst);
+  const other = options.currentThreadId
+    ? sorted.find((entry) => entry.id !== options.currentThreadId)
+    : undefined;
+  return (other ?? sorted[0])?.pick ?? null;
+}
+
+function cycleWaitingOnYouThread(options: {
+  readonly threads: readonly UnifiedCandidateThread[];
+  readonly currentTargetId: string;
+  readonly currentThreadId: string | null;
+  readonly scope: UnreadJumpScope;
+}): UnreadJumpPick | null {
+  const waiting = options.threads
+    .filter(
+      (thread) =>
+        thread.waitingOnYou &&
+        matchesScope(thread.targetId, options.currentTargetId, options.scope),
+    )
+    .toSorted(compareNewestFirst);
+  const first = waiting[0];
+  if (!first) return null;
+  if (!options.currentThreadId) return threadToPick(first);
+  const curIdx = waiting.findIndex((t) => t.id === options.currentThreadId);
+  if (curIdx < 0) return threadToPick(first);
+  const next = waiting[(curIdx + 1) % waiting.length] ?? first;
+  return threadToPick(next);
+}
+
+export function pickNextUnreadOrWaitingTarget(options: {
+  readonly remoteThreads: readonly RemoteEnrichedThread[];
+  readonly localThreads: readonly Thread[];
+  readonly unreadThreadIds: ReadonlySet<string>;
+  readonly notifications: readonly NotificationItem[];
+  readonly currentTargetId: string;
+  readonly currentThreadId: string | null;
+  readonly scope: UnreadJumpScope;
+}): UnreadJumpPick | null {
+  const { threads, allThreadIds } = collectOpenThreads(options);
+  const unreadPick = pickMostRecentUnread({
+    threads,
+    notifications: options.notifications,
+    allThreadIds,
+    currentTargetId: options.currentTargetId,
+    currentThreadId: options.currentThreadId,
+    scope: options.scope,
+  });
+  if (unreadPick) return unreadPick;
+  return cycleWaitingOnYouThread({
+    threads,
+    currentTargetId: options.currentTargetId,
+    currentThreadId: options.currentThreadId,
+    scope: options.scope,
+  });
 }

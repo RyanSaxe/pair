@@ -15,6 +15,7 @@ import {
   isOriginRelativeHref,
   type UnifiedInboxThreadInput,
 } from "../state/notifications.ts";
+import { isWaitingOnYouMessages } from "../state/threadCycle.ts";
 
 export type WorkbenchView = "inbox" | "waiting" | "hubs" | "search";
 
@@ -620,6 +621,11 @@ export function isNeedsAnswerItem(item: WorkbenchItem): boolean {
   return item.messages.at(-1)?.author !== "reviewer";
 }
 
+export function isWaitingOnYouItem(item: WorkbenchItem): boolean {
+  if (item.kind !== "thread" || item.resolved) return false;
+  return isWaitingOnYouMessages(item.messages, item.agreedMessageId);
+}
+
 export function isWaitingOnAgentItem(item: WorkbenchItem): boolean {
   if (item.kind !== "thread" || item.resolved) return false;
   return item.messages.at(-1)?.author === "reviewer";
@@ -666,20 +672,28 @@ function compareDefaultItems(
   return b.updatedAt.localeCompare(a.updatedAt);
 }
 
+function inboxBucketRank(
+  item: WorkbenchItem,
+  stickyKeys?: ReadonlySet<string>,
+): number {
+  if (isNeedsAnswerItem(item)) return 0;
+  if (item.unread) return 1;
+  if (stickyKeys?.has(item.key) && !isWaitingOnYouItem(item)) return 2;
+  if (isWaitingOnYouItem(item)) return 3;
+  return 4;
+}
+
 function compareInboxItems(
   a: WorkbenchItem,
   b: WorkbenchItem,
   stickyKeys?: ReadonlySet<string>,
 ): number {
-  const askA = isNeedsAnswerItem(a) ? 0 : 1;
-  const askB = isNeedsAnswerItem(b) ? 0 : 1;
-  if (askA !== askB) return askA - askB;
+  const rankA = inboxBucketRank(a, stickyKeys);
+  const rankB = inboxBucketRank(b, stickyKeys);
+  if (rankA !== rankB) return rankA - rankB;
   const pinA = isWorkbenchItemPinned(a) ? 0 : 1;
   const pinB = isWorkbenchItemPinned(b) ? 0 : 1;
   if (pinA !== pinB) return pinA - pinB;
-  const unA = isStickyUnread(a, stickyKeys) ? 0 : 1;
-  const unB = isStickyUnread(b, stickyKeys) ? 0 : 1;
-  if (unA !== unB) return unA - unB;
   return b.updatedAt.localeCompare(a.updatedAt);
 }
 
@@ -805,6 +819,23 @@ function groupByDistance(
     .map(([title, list]) => ({ title, items: list }));
 }
 
+function groupInboxSections(
+  items: readonly WorkbenchItem[],
+): WorkbenchListSection[] {
+  const unread = items.filter(
+    (item) => item.unread || !isWaitingOnYouItem(item),
+  );
+  const waitingOnYou = items.filter(
+    (item) => !item.unread && isWaitingOnYouItem(item),
+  );
+  const sections: WorkbenchListSection[] = [];
+  if (unread.length > 0) sections.push({ title: "Unread", items: unread });
+  if (waitingOnYou.length > 0) {
+    sections.push({ title: "Waiting on you", items: waitingOnYou });
+  }
+  return sections;
+}
+
 function groupLegacySections(
   items: readonly WorkbenchItem[],
   view: WorkbenchView,
@@ -814,16 +845,7 @@ function groupLegacySections(
     return [{ title: null, items }];
   }
   if (view === "inbox") {
-    const needsAnswer = items.filter(isNeedsAnswerItem);
-    const otherInbox = items.filter((item) => !isNeedsAnswerItem(item));
-    if (needsAnswer.length === 0) return [{ title: null, items }];
-    if (otherInbox.length === 0) {
-      return [{ title: "Needs answer", items: needsAnswer }];
-    }
-    return [
-      { title: "Needs answer", items: needsAnswer },
-      { title: "Unread", items: otherInbox },
-    ];
+    return groupInboxSections(items);
   }
   const isUnreadSlot = (item: WorkbenchItem): boolean =>
     item.unread || Boolean(stickyKeys?.has(item.key));
@@ -856,6 +878,7 @@ export function groupWorkbenchListSections(
 ): WorkbenchListSection[] {
   if (items.length === 0) return [];
   if (options.isSearching) return [{ title: null, items }];
+  if (options.view === "inbox") return groupInboxSections(items);
   if (options.distance) {
     return groupByDistance(items, options.view, options.distance);
   }

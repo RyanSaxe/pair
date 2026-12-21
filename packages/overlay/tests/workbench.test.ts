@@ -752,13 +752,31 @@ void test("sortWorkbenchItems and groupWorkbenchListSections keep Needs answer, 
     updatedAt: "2026-12-12T13:00:00Z",
   });
 
-  // Inbox view groups Needs answer before Unread
-  const inboxSorted = sortWorkbenchItems([unreadNotif, unreadAsk], {
-    mode: "inbox",
+  const waitingThread = makeThreadItem({
+    targetId: "ask-1",
+    threadId: "th-waiting",
+    title: "Ready for review?",
+    unread: false,
+    updatedAt: "2026-12-12T11:00:00Z",
+    messages: [
+      {
+        id: "m-w1",
+        author: "agent",
+        text: "Looks good?",
+        attachments: [],
+        createdAt: "2026-12-12T11:00:00Z",
+      },
+    ],
   });
+
+  // Inbox view groups Unread ahead of Waiting on you (keeping unread Asks first inside Unread)
+  const inboxSorted = sortWorkbenchItems(
+    [waitingThread, unreadNotif, unreadAsk],
+    { mode: "inbox" },
+  );
   assert.deepEqual(
     inboxSorted.map((item) => item.key),
-    [unreadAsk.key, unreadNotif.key],
+    [unreadAsk.key, unreadNotif.key, waitingThread.key],
   );
   const inboxSections = groupWorkbenchListSections(inboxSorted, {
     view: "inbox",
@@ -766,7 +784,7 @@ void test("sortWorkbenchItems and groupWorkbenchListSections keep Needs answer, 
   });
   assert.deepEqual(
     inboxSections.map((s) => s.title),
-    ["Needs answer", "Unread"],
+    ["Unread", "Waiting on you"],
   );
 
   // All view sorts Pinned -> Unread (Asks first) -> Recent (newest first)

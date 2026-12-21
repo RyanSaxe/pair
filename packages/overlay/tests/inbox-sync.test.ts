@@ -776,20 +776,32 @@ void test("parseEnrichedThread, legacy agreement on reopen, revision parsing, no
   };
   const u2 = makeAsk("t2", true);
   assert.equal(
-    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, 1)?.key,
+    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, {
+      scope: "global",
+      currentTargetId: "ask",
+    })?.key,
     u2.key,
   );
   assert.equal(
-    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, -1)?.key,
-    u2.key,
-  );
-  assert.equal(
-    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, 1)?.key,
-    u2.key,
-  );
-  assert.equal(
-    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, -1)?.key,
+    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, {
+      scope: "global",
+      currentTargetId: "other",
+    })?.key,
     u1.key,
+  );
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], s1.key, {
+      scope: "target",
+      currentTargetId: "other",
+    }),
+    null,
+  );
+  assert.equal(
+    pickNextUnreadWorkbenchItem([u1, s1, u2], u1.key, {
+      scope: "target",
+      currentTargetId: "ask",
+    })?.key,
+    u2.key,
   );
 });
 

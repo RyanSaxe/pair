@@ -604,22 +604,6 @@ function isPopupTypeaheadActive(
   return hasVisibleOpenPopup(hostElement);
 }
 
-function dispatchCycleKey(
-  event: KeyboardEvent,
-  handlers: {
-    onCycleThread?: (delta: 1 | -1) => void;
-    onCycleUnread?: (delta: 1 | -1) => void;
-  },
-): boolean {
-  const lower = event.key.toLowerCase();
-  const fn = lower === "u" ? handlers.onCycleUnread : handlers.onCycleThread;
-  if ((lower !== "n" && lower !== "u") || !fn) return false;
-  event.preventDefault();
-  event.stopPropagation();
-  fn(event.shiftKey ? -1 : 1);
-  return true;
-}
-
 const OPEN_OVERLAY_SURFACE_SELECTOR =
   ".popover, .send-popover, .outline-popover, .comments-drawer, .sheet, .settings-modal";
 const NON_OUTLINE_SURFACE_SELECTOR =
@@ -709,15 +693,12 @@ function dispatchSingleKey(
     onToggleSheet?: () => void;
     onToggleSettings?: () => void;
     onOpenGeneral?: () => void;
-    onCycleThread?: (delta: 1 | -1) => void;
-    onCycleUnread?: (delta: 1 | -1) => void;
     dockActions?: readonly DockActionConfig[];
     onTriggerDockAction?: (action: DockActionConfig) => void;
   },
 ): void {
   if (dispatchOutlineHotkey(event, handlers)) return;
   if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
-  if (dispatchCycleKey(event, handlers)) return;
   if (dispatchShiftSingleKey(event)) return;
   if (!event.shiftKey) {
     const keyMap: Record<string, (() => void) | undefined> = {
@@ -764,8 +745,6 @@ export function useDockAndHotkeys(options: {
   onToggleSheet?: () => void;
   onSendHotkey: () => void;
   onOpenGeneral?: () => void;
-  onCycleThread?: (delta: 1 | -1) => void;
-  onCycleUnread?: (delta: 1 | -1) => void;
 }): {
   place: DockPlace;
   folded: boolean;
@@ -843,8 +822,6 @@ export function useDockAndHotkeys(options: {
         onToggleSheet: cur.onToggleSheet,
         onToggleSettings: cur.onToggleSettings,
         onOpenGeneral: cur.onOpenGeneral,
-        onCycleThread: cur.onCycleThread,
-        onCycleUnread: cur.onCycleUnread,
         dockActions: cur.dockActions,
         onTriggerDockAction: cur.onTriggerDockAction,
       });

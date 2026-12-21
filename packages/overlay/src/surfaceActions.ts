@@ -47,6 +47,7 @@ import {
   type StageOrigin,
   type SurfaceAction,
 } from "./state/surface.ts";
+import type { UnreadJumpScope } from "./state/threadCycle.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 
@@ -785,22 +786,16 @@ function handleCycleShortcut(
   event: KeyboardEvent,
   opts: {
     surface: OverlaySurface;
-    onCycleThread: (delta: 1 | -1) => void;
-    onCycleUnread: (delta: 1 | -1) => void;
+    onCycleUnread: (scope: UnreadJumpScope) => void;
   },
 ): boolean {
   const lower = event.key.toLowerCase();
-  if (
-    (lower !== "n" && lower !== "u") ||
-    !isCycleAllowedSurface(opts.surface)
-  ) {
+  if (lower !== "u" || !isCycleAllowedSurface(opts.surface)) {
     return false;
   }
   event.preventDefault();
   event.stopPropagation();
-  const delta: 1 | -1 = event.shiftKey ? -1 : 1;
-  if (lower === "u") opts.onCycleUnread(delta);
-  else opts.onCycleThread(delta);
+  opts.onCycleUnread(event.shiftKey ? "target" : "global");
   return true;
 }
 
@@ -832,8 +827,7 @@ export function handleOverlayShortcutKey(
     hostElement: HTMLElement;
     onToggleSheet: () => void;
     onToggleFolded: () => void;
-    onCycleThread: (delta: 1 | -1) => void;
-    onCycleUnread: (delta: 1 | -1) => void;
+    onCycleUnread: (scope: UnreadJumpScope) => void;
   },
 ): void {
   if (event.isComposing || handleSearchModifierKey(event, opts)) return;
@@ -885,8 +879,7 @@ export function useOverlayShortcuts(opts: {
   hostElement: HTMLElement;
   onToggleSheet: () => void;
   onToggleFolded: () => void;
-  onCycleThread: (delta: 1 | -1) => void;
-  onCycleUnread: (delta: 1 | -1) => void;
+  onCycleUnread: (scope: UnreadJumpScope) => void;
 }): void {
   const ref = useRef(opts);
   useEffect(() => {

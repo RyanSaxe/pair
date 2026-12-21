@@ -6,6 +6,7 @@ import type { KeyboardEvent } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { ThreadOption } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  isWaitingOnYouItem,
   parseRevisionFromHref,
   resolveItemDistance,
   type WorkbenchItem,
@@ -22,6 +23,7 @@ import {
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import type { SheetInitialTab } from "../state/surface.ts";
+import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import {
   isAttachedUrlPage,
   isStandaloneArtifactPage,
@@ -116,29 +118,62 @@ function handlePaneDigitPick(
   return true;
 }
 
+function itemTargetId(item: WorkbenchItem): string | null {
+  if (item.kind === "thread" || item.kind === "page") return item.targetId;
+  if (item.kind === "notification") return item.notification.targetId;
+  return null;
+}
+
+function itemMatchesScope(
+  item: WorkbenchItem,
+  currentTargetId: string | undefined,
+  scope: UnreadJumpScope,
+): boolean {
+  if (scope === "global" || !currentTargetId) return true;
+  return itemTargetId(item) === currentTargetId;
+}
+
+function pickNextInWaitingList(
+  waiting: readonly WorkbenchItem[],
+  selectedKey: string | null,
+): WorkbenchItem | null {
+  const first = waiting[0];
+  if (!first) return null;
+  if (!selectedKey) return first;
+  const curIdx = waiting.findIndex((item) => item.key === selectedKey);
+  if (curIdx < 0) return first;
+  return waiting[(curIdx + 1) % waiting.length] ?? first;
+}
+
 export function pickNextUnreadWorkbenchItem(
   items: readonly WorkbenchItem[],
   selectedKey: string | null,
-  delta: 1 | -1,
+  options: {
+    readonly scope: UnreadJumpScope;
+    readonly currentTargetId?: string;
+  },
 ): WorkbenchItem | null {
-  const len = items.length;
-  if (len === 0) return null;
-  const curIdx = selectedKey
-    ? items.findIndex((item) => item.key === selectedKey)
-    : -1;
-  let start = curIdx + delta;
-  if (curIdx < 0) start = delta > 0 ? 0 : len - 1;
-  for (let offset = 0; offset < len; offset += 1) {
-    const idx = (((start + offset * delta) % len) + len) % len;
-    const candidate = items[idx];
-    if (candidate?.unread) return candidate;
+  const scoped = items.filter((item) =>
+    itemMatchesScope(item, options.currentTargetId, options.scope),
+  );
+  const unread = scoped
+    .filter((item) => item.unread)
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  if (unread.length > 0) {
+    const other = selectedKey
+      ? unread.find((item) => item.key !== selectedKey)
+      : undefined;
+    return other ?? unread[0] ?? null;
   }
-  return null;
+  const waiting = scoped
+    .filter(isWaitingOnYouItem)
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return pickNextInWaitingList(waiting, selectedKey);
 }
 
 function handleUnreadCycleKey(
   ev: KeyboardEvent<HTMLDialogElement>,
-  onCycleUnread?: (delta: 1 | -1) => void,
+  onCycleUnread?: (scope: UnreadJumpScope) => void,
 ): boolean {
   if (!onCycleUnread || ev.metaKey || ev.ctrlKey || ev.altKey) return false;
   if (ev.key.toLowerCase() !== "u" || isEditableElement(ev.target)) {
@@ -146,7 +181,7 @@ function handleUnreadCycleKey(
   }
   ev.preventDefault();
   ev.stopPropagation();
-  onCycleUnread(ev.shiftKey ? -1 : 1);
+  onCycleUnread(ev.shiftKey ? "target" : "global");
   return true;
 }
 
@@ -418,7 +453,7 @@ export function handleWorkbenchDialogKeyDown(
     onActivateSelected: () => void;
     onPickOption: (option: ThreadOption) => void;
     onMoveList: (delta: number) => void;
-    onCycleUnread?: (delta: 1 | -1) => void;
+    onCycleUnread?: (scope: UnreadJumpScope) => void;
     onEnterPane?: () => void;
     onFocusSearch?: () => void;
   },

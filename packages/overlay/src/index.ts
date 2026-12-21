@@ -70,11 +70,16 @@ export {
 } from "./state/workbenchQuery.ts";
 export { sortWorkbenchItems } from "./hooks/useWorkbenchData.ts";
 export {
+  isWaitingOnYouMessages,
+  pickNextUnreadOrWaitingTarget,
+} from "./state/threadCycle.ts";
+export {
   buildRowSubline,
   formatCompactAge,
   getWorkbenchItemPinDocId,
   groupWorkbenchListSections,
   isNeedsAnswerItem,
+  isWaitingOnYouItem,
   isWorkbenchItemPinned,
   resolveNotificationTypeLabel,
   resolveThreadTypeLabel,

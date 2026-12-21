@@ -34,6 +34,7 @@ import { useHubSearch } from "./useHubSearch.ts";
 import {
   applyOptimisticRemotePatch,
   isWaitingOnAgentItem,
+  isWaitingOnYouItem,
   parseEnrichedThread,
   parseEnrichedThreadsPayload,
   parseRevisionFromHref,
@@ -557,7 +558,7 @@ function isInboxItem(
   if (item.kind === "thread" && item.resolved) return false;
   if (stickyKeys.has(item.key)) return true;
   if (item.kind === "thread") {
-    return item.unread;
+    return item.unread || isWaitingOnYouItem(item);
   }
   if (item.kind === "notification") return item.unread;
   return false;

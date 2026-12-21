@@ -17,7 +17,7 @@ import {
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
-import { isNeedsAnswerItem, type WorkbenchItem } from "./workbenchTypes.ts";
+import type { WorkbenchItem } from "./workbenchTypes.ts";
 
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
@@ -195,10 +195,7 @@ export function useActivePaneSync(opts: {
 
   const selectedItemKey = selected?.key ?? null;
   const shouldAutoMarkRead =
-    paneVisible &&
-    selected !== null &&
-    selected.unread &&
-    !isNeedsAnswerItem(selected);
+    paneVisible && selected !== null && selected.unread;
   const activePaneThreadId =
     paneVisible && selected?.kind === "thread" ? selected.threadId : null;
 

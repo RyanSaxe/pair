@@ -31,13 +31,14 @@ import {
 } from "../hooks/useWorkbenchDrafts.ts";
 import {
   groupWorkbenchListSections,
-  isNeedsAnswerItem,
   type RemoteEnrichedThread,
   type WorkbenchItem,
   type WorkbenchListSection,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
+import { notificationMatchesThread } from "../state/notifications.ts";
+import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import {
   type DelayedSendCommitOptions,
   type DelayedSendEntry,
@@ -497,13 +498,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const markItemRead = useCallback(
     (item: WorkbenchItem): void => {
-      if (!item.unread || isNeedsAnswerItem(item)) return;
+      if (!item.unread) return;
       setStickyKeys((prev) => addKeyToSet(prev, item.key));
       if (item.kind === "notification") {
         props.onMarkNotificationRead(item.notification.id);
         return;
       }
       if (item.kind !== "thread") return;
+      const threadIds = new Set([item.threadId]);
+      for (const notif of props.notifications) {
+        if (notif.unread && notificationMatchesThread(notif, threadIds)) {
+          props.onMarkNotificationRead(notif.id);
+        }
+      }
       if (item.isLocal) {
         props.onMarkThreadRead(item.threadId);
       } else {
@@ -605,19 +612,16 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   );
 
   const cycleUnreadInWorkbench = useCallback(
-    (delta: 1 | -1): void => {
+    (scope: UnreadJumpScope): void => {
+      const opts = { scope, currentTargetId: props.artifactId };
       const inVisible = pickNextUnreadWorkbenchItem(
         visibleItems,
         selected?.key ?? null,
-        delta,
+        opts,
       );
       const next =
         inVisible ??
-        pickNextUnreadWorkbenchItem(
-          data.allItems,
-          selected?.key ?? null,
-          delta,
-        );
+        pickNextUnreadWorkbenchItem(data.allItems, selected?.key ?? null, opts);
       if (!next) return;
       if (!inVisible) {
         setView("inbox");
@@ -629,6 +633,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       markItemRead(next);
     },
     [
+      props.artifactId,
       visibleItems,
       data.allItems,
       selected,
@@ -646,11 +651,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     const onCycle = (event: Event): void => {
       const detail: unknown =
         event instanceof CustomEvent ? event.detail : null;
-      const rawDelta =
+      const rawScope =
         typeof detail === "object" && detail !== null
-          ? Reflect.get(detail, "delta")
-          : 1;
-      cycleUnreadRef.current(rawDelta === -1 ? -1 : 1);
+          ? Reflect.get(detail, "scope")
+          : "global";
+      cycleUnreadRef.current(rawScope === "target" ? "target" : "global");
     };
     window.addEventListener("pair-overlay:workbench-cycle-unread", onCycle);
     return (): void => {

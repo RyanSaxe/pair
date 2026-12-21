@@ -749,11 +749,9 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
       desc: descEl?.textContent ?? "",
     };
   });
+  assert.equal(bellCountText, "1");
   assert.equal(sheetInfo.ariaLabel, "Inbox, hubs and search");
-  assert.equal(
-    sheetInfo.inboxTabText.replaceAll(/\s+/g, ""),
-    `Inbox(${bellCountText})`,
-  );
+  assert.equal(sheetInfo.inboxTabText.replaceAll(/\s+/g, ""), "Inbox(0)");
   assert.equal(
     sheetInfo.desc,
     "Matches Stripe retry window with minimal storage",
@@ -885,44 +883,22 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
 
   // 3. Enter one-shot Pick mode (`C`) and press `G` -> Pick mode cancels cleanly and General composer opens
   await page.keyboard.press("c");
-  await page.waitForFunction(
-    () =>
-      document
-        .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector('[data-act="comment"]')
-        ?.getAttribute("aria-pressed") === "true",
-    undefined,
-    { timeout: 5_000 },
-  );
+  await page.locator('[data-act="comment"][aria-pressed="true"]').waitFor();
   await page.keyboard.press("g");
-  await page.waitForFunction(
-    () => {
-      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-      return (
-        Boolean(sr?.querySelector(".popover")) &&
-        sr
-          ?.querySelector('[data-act="comment"]')
-          ?.getAttribute("aria-pressed") === "false"
-      );
-    },
-    undefined,
-    { timeout: 5_000 },
-  );
+  await page.locator(".popover").waitFor();
+  await page.locator('[data-act="comment"][aria-pressed="false"]').waitFor();
   await page.keyboard.press("Escape");
   await page.waitForTimeout(100);
 
-  // 4. Press `U` -> Unread thread popover opens WITHOUT trapping focus in textarea
-  await page.keyboard.press("u");
-  await page.waitForFunction(
-    () =>
-      Boolean(
-        document
-          .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector(".popover"),
-      ),
-    undefined,
-    { timeout: 5_000 },
-  );
+  // 4. Agent replies on local thread -> Press `Shift+U` -> Current-target thread popover opens WITHOUT trapping focus in textarea
+  await env.tools.reply_thread({
+    targetId: env.sessionId,
+    threadId: env.pageTwoThreadId,
+    text: "Spacing looks clean.",
+  });
+  await page.locator('[data-act="bell"] .bell-cnt').waitFor();
+  await page.keyboard.press("Shift+U");
+  await page.locator(".popover").waitFor();
   const activeTagAfterU = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return sr?.activeElement?.tagName.toLowerCase() ?? "";

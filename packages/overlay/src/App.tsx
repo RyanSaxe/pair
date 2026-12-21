@@ -67,14 +67,18 @@ import {
   toDataFlag,
 } from "./overlayPresentation.ts";
 import type { SubmitUiState } from "./popoverSubmit.ts";
-import { attachRouteToAnchor, currentNormalizedRoute } from "./route.ts";
+import {
+  attachRouteToAnchor,
+  currentNormalizedRoute,
+  navigateHostOrAssign,
+} from "./route.ts";
 import {
   useOverlayRouteConfig,
   useSidebarOpenAttr,
 } from "./state/hubHistory.ts";
 import {
   countUnifiedInboxItems,
-  cycleUnreadNotification,
+  isOriginRelativeHref,
   notificationMatchesThread,
   resolveHubBase,
 } from "./state/notifications.ts";
@@ -90,11 +94,13 @@ import {
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
 } from "./state/surface.ts";
-import { pickNextPriorityThread } from "./state/threadCycle.ts";
+import {
+  pickNextUnreadOrWaitingTarget,
+  type UnreadJumpScope,
+} from "./state/threadCycle.ts";
 import {
   buildOfflineHandoffText,
   closePopoverDraft,
-  filterCurrentPageNotifications,
   handleEscapeAction,
   handleStatusPillAction,
   jumpOnCurrentPage,
@@ -161,7 +167,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const ignoreDismissUntilRef = useRef(0);
   const guardPageClickUntilRef = useRef(0);
   const openSeqRef = useRef(0);
-  const lastUnreadNotifIdRef = useRef<string | null>(null);
   const sendSubmitRef = useRef<(() => void) | null>(null);
   const sheetEscapeRef = useRef<(() => boolean) | null>(null);
   const currentRoute = useRoutePath(props.config.artifactId);
@@ -352,22 +357,20 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
     );
 
+  const markMatchingNotificationsRead = (threadId: string): void => {
+    const ids = new Set([threadId]);
+    for (const notif of notifications.notifications) {
+      if (notif.unread && notificationMatchesThread(notif, ids)) {
+        notifications.markRead(notif.id);
+      }
+    }
+  };
+
   const jumpToNotification = (
     item: NotificationItem,
     opts?: { autoFocusComposer?: boolean },
   ): void => {
-    lastUnreadNotifIdRef.current = item.id;
-    const unansweredAskIds = new Set(
-      notifications.remoteThreads
-        .filter(
-          (t) =>
-            t.state === "unread" &&
-            (t.options.length > 0 || t.messages[0]?.author === "agent") &&
-            t.messages.at(-1)?.author !== "reviewer",
-        )
-        .map((t) => t.id),
-    );
-    if (item.unread && !notificationMatchesThread(item, unansweredAskIds)) {
+    if (item.unread) {
       notifications.markRead(item.id);
     }
     if (item.targetId === props.config.artifactId) {
@@ -382,76 +385,61 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     navigateToNotification(item);
   };
 
-  const cycleUnread = (delta: 1 | -1): void => {
+  const cycleUnread = (scope: UnreadJumpScope): void => {
     if (surface.kind === "sheet") {
       window.dispatchEvent(
         new CustomEvent("pair-overlay:workbench-cycle-unread", {
-          detail: { delta },
+          detail: { scope },
         }),
       );
       return;
     }
     if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-    const pageNotifs = filterCurrentPageNotifications(
-      notifications.notifications,
-      {
-        artifactId: props.config.artifactId,
-        currentRoute,
-        notes: sync.feedback.notes,
-        threads: sync.feedback.threads,
-      },
-    );
-    const picked = cycleUnreadNotification(
-      pageNotifs,
-      lastUnreadNotifIdRef.current,
-      { direction: delta > 0 ? "next" : "prev" },
-    );
-    if (picked) {
-      setCaptureMode(false);
-      setPopoverError(null);
-      jumpToNotification(picked, { autoFocusComposer: false });
-      return;
-    }
-    const nextThread = pickNextPriorityThread({
-      threads: sync.feedback.threads,
+    const picked = pickNextUnreadOrWaitingTarget({
+      remoteThreads: notifications.remoteThreads,
+      localThreads: sync.feedback.threads,
       unreadThreadIds: sync.unreadThreadIds,
+      notifications: notifications.notifications,
+      currentTargetId: props.config.artifactId,
       currentThreadId: flags.openThreadId,
-      delta,
-      currentRoute,
-      artifactId: props.config.artifactId,
+      scope,
     });
-    if (!nextThread) return;
-    setCaptureMode(false);
-    setPopoverError(null);
-    openFeedbackItem("thread", nextThread.id, {
-      env,
-      sync,
-      openSeqRef,
-      autoFocusComposer: false,
-    });
-    markPulse.triggerPulse(nextThread.id);
-  };
-
-  const cycleThread = (delta: 1 | -1): void => {
-    if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return;
-    const next = pickNextPriorityThread({
-      threads: sync.feedback.threads,
-      unreadThreadIds: sync.unreadThreadIds,
-      currentThreadId: flags.openThreadId,
-      delta,
-      currentRoute,
-      artifactId: props.config.artifactId,
-    });
-    if (!next) return;
+    if (!picked) return;
     clearShieldModes();
     setPopoverError(null);
-    openFeedbackItem("thread", next.id, {
-      env,
-      sync,
-      openSeqRef,
-      autoFocusComposer: false,
+    if (picked.kind === "notification") {
+      jumpToNotification(picked.notification, { autoFocusComposer: false });
+      return;
+    }
+    markMatchingNotificationsRead(picked.threadId);
+    if (picked.isLocal && !picked.isExternal) {
+      openFeedbackItem("thread", picked.threadId, {
+        env,
+        sync,
+        openSeqRef,
+        autoFocusComposer: false,
+      });
+      markPulse.triggerPulse(picked.threadId);
+      return;
+    }
+    if (
+      picked.href &&
+      isOriginRelativeHref(picked.href) &&
+      !picked.href.startsWith("/?inbox=1")
+    ) {
+      navigateHostOrAssign(picked.href);
+      return;
+    }
+    notifications.refresh();
+    sync.markSheetOpened();
+    dispatch({
+      type: "set_surface",
+      next: {
+        kind: "sheet",
+        initialTab: "updates",
+        initialThreadId: picked.threadId,
+      },
     });
-    markPulse.triggerPulse(next.id);
   };
 
   const pres = deriveOverlayPresentation({
@@ -632,7 +620,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hostElement: props.hostElement,
     onToggleSheet: toggleSheet,
     onToggleFolded: dock.toggleFolded,
-    onCycleThread: cycleThread,
     onCycleUnread: cycleUnread,
   });
 
@@ -820,6 +807,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         onHoverItem={setHoveredMarkId}
         onSelect={(kind, id) => {
           setPopoverError(null);
+          if (kind === "thread") markMatchingNotificationsRead(id);
           openFeedbackItem(kind, id, { env, sync, openSeqRef });
         }}
         onOpenGroup={(filterIds) => {
@@ -888,6 +876,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
             onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
             onOpenFeedbackItem: (kind, id) => {
+              if (kind === "thread") markMatchingNotificationsRead(id);
               openFeedbackItem(kind, id, { env, sync, openSeqRef });
               markPulse.triggerPulse(id);
             },
