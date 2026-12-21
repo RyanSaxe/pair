@@ -806,12 +806,12 @@
   }
 }
 
-/* Full-width progress hairline clipped cleanly by .tec border-radius */
+/* Full-width progress hairline along the flat browser-connected edge */
 .tec-rail {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
+  top: 0;
   height: 2.5px;
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   overflow: hidden;
@@ -821,8 +821,8 @@
 }
 
 .tec[data-edge="bottom"] .tec-rail {
-  top: 0;
-  bottom: auto;
+  top: auto;
+  bottom: 0;
 }
 
 .tec-rail.is-active {

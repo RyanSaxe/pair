@@ -217,7 +217,6 @@ function renderPopover(
       instanceKey={instanceKey}
       target={target}
       draft={popover.draft}
-      minimized={popover.minimized}
       submissions={sync.feedback.submissions}
       artifactId={env.artifactId}
       currentRoute={currentRoute}
@@ -259,8 +258,7 @@ function renderPopover(
         if (ui.popoverSubmittingRef.current) {
           env.dispatch({
             type: "set_surface",
-            next: popover.returnToMinimized ?? IDLE_SURFACE,
-            force: popover.minimized,
+            next: IDLE_SURFACE,
           });
           return;
         }
@@ -271,7 +269,7 @@ function renderPopover(
         if (target.kind === "note") sync.deleteNote(target.note.id);
         env.dispatch({
           type: "set_surface",
-          next: popover.returnToMinimized ?? IDLE_SURFACE,
+          next: IDLE_SURFACE,
         });
       }}
       onPickOption={

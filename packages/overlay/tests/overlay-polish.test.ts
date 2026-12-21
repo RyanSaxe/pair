@@ -16,8 +16,8 @@ import {
 } from "../src/hooks/useDockDrag.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 import {
+  IDLE_SURFACE,
   overlayReducer,
-  SEND_SURFACE,
   type PopoverSurface,
 } from "../src/state/surface.ts";
 import type {
@@ -624,65 +624,28 @@ void test("partitionReviewQueue scopes Send to active threads with new activity 
   assert.equal(q.canSend, true);
 });
 
-void test("overlayReducer clears returnToMinimized on minimize and preserves non-empty popover drafts on same-selection reopen", () => {
-  const firstMinimized: PopoverSurface = {
+void test("overlayReducer preserves non-empty popover drafts on same-selection reopen and closes cleanly on Escape", () => {
+  const openThread: PopoverSurface = {
     kind: "popover",
-    selection: { kind: "thread", threadId: "th-1" },
-    draft: { text: "Unsent reply on th-1", attachments: [] },
-    minimized: true,
+    selection: { kind: "thread", threadId: "th-2" },
+    draft: { text: "Draft on th-2", attachments: [] },
   };
-  const secondOpen = overlayReducer(firstMinimized, {
-    type: "set_surface",
-    next: {
-      kind: "popover",
-      selection: { kind: "thread", threadId: "th-2" },
-      draft: { text: "Draft on th-2", attachments: [] },
-      minimized: false,
-    },
-  });
-  assert.equal(secondOpen.kind, "popover");
-  assert.deepEqual(secondOpen.returnToMinimized, firstMinimized);
 
-  // Minimizing the second popover clears stale returnToMinimized
-  const secondMinimized = overlayReducer(secondOpen, {
-    type: "popover_edit",
-    edit: { kind: "set_minimized", minimized: true },
-  });
-  assert.equal(secondMinimized.kind, "popover");
-  assert.equal(secondMinimized.minimized, true);
-  assert.equal(secondMinimized.returnToMinimized, undefined);
-
-  // Reopening the same thread preserves its unsaved draft and expands
-  const reopenedDirect = overlayReducer(secondMinimized, {
+  // Reopening the same thread preserves its unsaved draft
+  const reopenedDirect = overlayReducer(openThread, {
     type: "set_surface",
     next: {
       kind: "popover",
       selection: { kind: "thread", threadId: "th-2" },
       draft: { text: "", attachments: [] },
-      minimized: false,
     },
   });
   assert.equal(reopenedDirect.kind, "popover");
-  assert.equal(reopenedDirect.minimized, false);
   assert.equal(reopenedDirect.draft.text, "Draft on th-2");
 
-  // Reopening the same thread from SendPopover (carrying returnToMinimized) also preserves its draft
-  const viaSend = overlayReducer(secondMinimized, {
-    type: "set_surface",
-    next: SEND_SURFACE,
-  });
-  const reopenedFromSend = overlayReducer(viaSend, {
-    type: "set_surface",
-    next: {
-      kind: "popover",
-      selection: { kind: "thread", threadId: "th-2" },
-      draft: { text: "", attachments: [] },
-      minimized: false,
-    },
-  });
-  assert.equal(reopenedFromSend.kind, "popover");
-  assert.equal(reopenedFromSend.minimized, false);
-  assert.equal(reopenedFromSend.draft.text, "Draft on th-2");
+  // Escape closes the popover cleanly to idle
+  const afterEsc = overlayReducer(reopenedDirect, { type: "dismiss_escape" });
+  assert.deepEqual(afterEsc, IDLE_SURFACE);
 });
 
 void test("selectStatusPill keeps reply shelf on done status and surfaces dismissible idle unread reply cue", () => {

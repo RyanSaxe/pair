@@ -17,11 +17,7 @@ import {
   type DockPlace,
 } from "./hooks/useDockPosition.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
-import type {
-  OverlaySurface,
-  PopoverSurface,
-  selectSurfaceFlags,
-} from "./state/surface.ts";
+import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
 
@@ -84,7 +80,7 @@ function shouldHideConsole(
 ): boolean {
   if (sidebarOpen) return true;
   if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return true;
-  if (isSheetMode && surface.kind === "popover" && !surface.minimized) {
+  if (isSheetMode && surface.kind === "popover") {
     return true;
   }
   return (
@@ -110,20 +106,15 @@ function deriveInteractionFlags(input: {
   pickMode: boolean;
   captureMode: boolean;
 }): {
-  activeMinimized: PopoverSurface | undefined;
   commentActive: boolean;
   allowShiftCapture: boolean;
   selectionDisabled: boolean;
   allowSelectionBar: boolean;
 } {
   const { surface, flags, pickMode, captureMode } = input;
-  const activeMinimized =
-    surface.kind === "popover" && surface.minimized ? surface : undefined;
-  const canComment = surface.kind === "idle" || activeMinimized !== undefined;
   const shieldActive = pickMode || captureMode;
   return {
-    activeMinimized,
-    commentActive: canComment,
+    commentActive: surface.kind === "idle",
     allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
     selectionDisabled: flags.selectionDisabled || shieldActive,
     allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
@@ -193,7 +184,6 @@ export function deriveOverlayPresentation(input: {
   hideDockTooltips: boolean;
   outlineKind?: "artifact" | "collection";
   outlineIsPast: boolean;
-  activeMinimized: PopoverSurface | undefined;
   commentActive: boolean;
   allowShiftCapture: boolean;
   selectionDisabled: boolean;

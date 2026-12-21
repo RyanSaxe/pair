@@ -31,11 +31,8 @@ import {
 } from "../src/state/status.ts";
 import { resolveRouteDisplayTitle } from "../src/state/syncHelpers.ts";
 import {
-  IDLE_SURFACE,
-  overlayReducer,
   selectEscapeAction,
   selectSurfaceFlags,
-  SEND_SURFACE,
   SETTINGS_SURFACE,
   type PopoverSurface,
 } from "../src/state/surface.ts";
@@ -230,7 +227,7 @@ void test("cycleUnreadNotification handles U and Shift+U wrapping", () => {
   );
 });
 
-void test("uncommitted draft notes are excluded from Send, activeThreadStatus ignores done status, minimized drafts survive Send, feedback_sent toast bypasses suppress, and route titles resolve cleanly", () => {
+void test("uncommitted draft notes are excluded from Send, activeThreadStatus ignores done status, feedback_sent toast bypasses suppress, and route titles resolve cleanly", () => {
   const draftOnlyFeedback: FeedbackState = {
     artifactId: "art-1",
     lastEventId: 1,
@@ -273,36 +270,6 @@ void test("uncommitted draft notes are excluded from Send, activeThreadStatus ig
     }),
     undefined,
   );
-
-  const minimizedNote: PopoverSurface = {
-    kind: "popover",
-    selection: {
-      kind: "new",
-      mode: "note",
-      anchor: { kind: "page" },
-      rect: { left: 0, top: 0, width: 0, height: 0 },
-    },
-    draft: { text: "Keep this minimized draft", attachments: [] },
-    minimized: true,
-  };
-  const sendOpened = overlayReducer(minimizedNote, {
-    type: "set_surface",
-    next: SEND_SURFACE,
-  });
-  assert.equal(sendOpened.kind, "send");
-  const afterEsc = overlayReducer(sendOpened, { type: "dismiss_escape" });
-  assert.deepEqual(afterEsc, minimizedNote);
-  const afterCloseSend = overlayReducer(sendOpened, {
-    type: "set_surface",
-    next: IDLE_SURFACE,
-  });
-  assert.deepEqual(afterCloseSend, minimizedNote);
-  const forcedIdle = overlayReducer(sendOpened, {
-    type: "set_surface",
-    next: IDLE_SURFACE,
-    force: true,
-  });
-  assert.deepEqual(forcedIdle, IDLE_SURFACE);
 
   const sentPill = selectStatusPill({
     connectionState: "connected",
@@ -935,7 +902,6 @@ void test("closePopoverDraft persists edits to reopened draft notes without touc
     kind: "popover",
     selection: { kind: "note", noteId: "n-draft" },
     draft: { text: "Updated draft text", attachments: [] },
-    minimized: false,
   };
   closePopoverDraft(reopenedDraft, env);
   assert.equal(sent.length, 1);
@@ -951,7 +917,6 @@ void test("closePopoverDraft persists edits to reopened draft notes without touc
     kind: "popover",
     selection: { kind: "note", noteId: "n-saved" },
     draft: { text: "Cancelled edit", attachments: [] },
-    minimized: false,
   };
   closePopoverDraft(reopenedSaved, env);
   assert.equal(sent.length, 1);

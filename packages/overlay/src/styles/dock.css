@@ -94,7 +94,8 @@
   transition: none;
 }
 
-.dock[data-popup-overlap="true"] {
+.dock[data-popup-overlap="true"],
+.ov-root[data-vv-coarse="true"][data-vv-kb="true"] .dock {
   opacity: 0;
   pointer-events: none;
 }
@@ -557,10 +558,10 @@
   min-width: 19px;
   height: auto;
   min-height: 28px;
-  padding: 4px 0;
+  padding: 5px 0;
   border-radius: 6px;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   color: var(--fg);
 }
 
@@ -572,28 +573,30 @@
   transition: color 140ms ease;
 }
 
-.dock.rail.min .pill.grip.is-v-tab .gc,
-.dock.rail.min .pill.grip.is-v-tab .gc-send {
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 3px;
-  border-radius: 5px;
+.dock-v-chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  color: var(--fg-2);
   font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-.dock.rail.min .pill.grip.is-v-tab .gc {
-  background: var(--accent);
-  color: var(--on-accent);
+.dock-v-chip[data-tone="accent"] {
+  color: var(--accent);
 }
 
-.dock.rail.min .pill.grip.is-v-tab .gc-send {
-  background: var(--wash-2);
+.dock-v-chip[data-tone="send"] {
   color: var(--fg);
-  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.dock-v-sep {
+  width: 12px;
+  height: 1px;
+  background: var(--line);
+  pointer-events: none;
 }
 
 /* Slim 26px/28px flush bottom tab mirroring .tec-tuck-btn + 44px upward hit area */

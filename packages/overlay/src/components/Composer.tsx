@@ -290,7 +290,7 @@ export function Composer(props: ComposerProps): ReactElement {
   useTextareaAutosize(textareaRef, props.value, {
     autoFocus: props.focusOnOpen !== false,
     fill: props.fill,
-    uncapped: true,
+    maxHeight: 168,
   });
 
   const captureTextareaFocus = (): void => {

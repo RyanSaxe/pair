@@ -7,12 +7,9 @@ import type { CSSProperties } from "react";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 import {
   dockEdgeMargin,
-  dockSide,
-  readSafeInsets,
   type DockPlace,
   type SafeInsets,
 } from "./hooks/useDockPosition.ts";
-import { isCompactViewport, readVisualBox } from "./viewport.ts";
 
 export interface LiveDockMetrics {
   readonly rect: {
@@ -237,77 +234,4 @@ export function computeFreeDockAnchoredStyle(
   return opts.dock.isVertical
     ? computeVerticalDockStyle(opts)
     : computeHorizontalDockStyle(opts);
-}
-
-export interface MinimizedChipLayoutOptions {
-  dockPlace?: DockPlace;
-  dockFolded?: boolean;
-  dockSafe?: SafeInsets;
-}
-
-function compactMinimizedBottom(
-  options: MinimizedChipLayoutOptions,
-  safe: SafeInsets,
-  metrics: { edge: number; viewportWidth: number },
-): number {
-  const dockPlace = options.dockPlace ?? "mr";
-  if (dockSide(dockPlace) === "bottom") {
-    const dockH = options.dockFolded || metrics.viewportWidth <= 480 ? 48 : 54;
-    return metrics.edge + safe.bottom + dockH + 8;
-  }
-  return metrics.edge + safe.bottom;
-}
-
-function desktopMinimizedChipStyle(
-  options: MinimizedChipLayoutOptions,
-  safe: SafeInsets,
-  edge: number,
-): CSSProperties {
-  const dockPlace = options.dockPlace ?? "mr";
-  const baseBottom = edge + safe.bottom;
-  if (dockPlace === "bc") {
-    const clear = 52;
-    return {
-      position: "fixed",
-      left: "50%",
-      top: "auto",
-      bottom: `${baseBottom + clear}px`,
-      translate: "-50% 0",
-    };
-  }
-  const maxWidth = "min(364px, calc(100vw - 28px))";
-  const sidePos =
-    dockPlace === "ml" || dockPlace === "bl"
-      ? { right: `${edge + safe.right}px` }
-      : { left: `${edge + safe.left}px` };
-  return {
-    position: "fixed",
-    ...sidePos,
-    top: "auto",
-    bottom: `${baseBottom}px`,
-    maxWidth,
-  };
-}
-
-export function minimizedChipStyle(
-  options: MinimizedChipLayoutOptions = {},
-): CSSProperties {
-  const vp = readVisualBox();
-  const safe = options.dockSafe ?? readSafeInsets();
-  const edge = dockEdgeMargin(vp.width);
-  if (!isCompactViewport()) {
-    return desktopMinimizedChipStyle(options, safe, edge);
-  }
-  const kb = Math.max(0, window.innerHeight - (vp.top + vp.height));
-  const bottom = vp.keyboardOpen
-    ? kb + 12
-    : compactMinimizedBottom(options, safe, { edge, viewportWidth: vp.width });
-  return {
-    position: "fixed",
-    left: "50%",
-    top: "auto",
-    bottom: `${Math.round(bottom)}px`,
-    translate: "-50% 0",
-    maxWidth: `min(364px, calc(100vw - ${edge * 2 + safe.left + safe.right}px))`,
-  };
 }

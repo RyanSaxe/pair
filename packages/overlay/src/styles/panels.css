@@ -150,21 +150,7 @@
   gap: 2px;
 }
 
-/* Dark-ink minimized popover chip & dock-coordinated companion transitions */
-.pop-chip {
-  position: fixed;
-  z-index: 2147483020;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: min(364px, calc(100vw - 24px));
-  padding: 5px 6px 5px 7px;
-  border-radius: 999px;
-  animation: pop-chip-enter 200ms var(--ease);
-}
-
-.pop-chip,
+/* Dock-coordinated companion transitions */
 .send-popover:not([data-resizing]):not([data-dragging]),
 .outline-popover:not([data-resizing]):not([data-dragging]) {
   transition:
@@ -177,16 +163,9 @@
     opacity 200ms ease;
 }
 
-.ov-root:has(.sel-dock-pill, .dock-overflow-menu) .pop-chip {
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(6px);
-}
-
 .ov-root[data-sidebar-open="true"]
   :is(
     .popover,
-    .pop-chip,
     .send-popover,
     .outline-popover,
     .target-box,
@@ -229,74 +208,6 @@
   50% {
     opacity: 0.35;
   }
-}
-
-@keyframes pop-chip-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.97);
-  }
-}
-
-.pop-chip-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  flex: 1 1 auto;
-  padding-right: 4px;
-  text-align: left;
-}
-
-.pop-chip-badge {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-
-.pop-chip[data-mode="note"] .pop-chip-badge {
-  background: color-mix(in srgb, var(--note) 22%, transparent);
-  color: var(--note);
-}
-
-.pop-chip[data-mode="ask"] .pop-chip-badge {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent);
-}
-
-.pop-chip-title {
-  flex: none;
-  font: 600 12.5px/1.25 var(--sans);
-  color: var(--fg);
-  white-space: nowrap;
-}
-
-.pop-chip-sep {
-  flex: none;
-  color: var(--fg-3);
-}
-
-.pop-chip-preview {
-  min-width: 0;
-  flex: 1 1 auto;
-  font-size: 12px;
-  color: var(--fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pop-chip .icon-btn {
-  border-radius: 50%;
-  color: var(--fg-2);
-}
-
-.pop-chip .icon-btn:hover {
-  background: var(--wash-2);
-  color: var(--fg);
 }
 
 .ctx {

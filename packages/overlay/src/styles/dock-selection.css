@@ -87,11 +87,6 @@
   color: var(--fg);
 }
 
-.dock.rail.min .pill.grip.is-v-tab .gc[data-tone="muted"] {
-  background: var(--wash-2);
-  color: var(--fg-2);
-}
-
 /* Dock-aware mobile selection pill: matching 12px architectural squircle */
 .sel-dock-pill {
   position: fixed;

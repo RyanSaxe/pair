@@ -88,7 +88,7 @@ function submitOptimisticNewNote(
       ctx.env.dispatch({
         type: "set_surface",
         onlyIfIdleOrThreadId: tempId,
-        next: { ...input.popover, draft: input.draft, minimized: false },
+        next: { ...input.popover, draft: input.draft },
       });
     });
 }
@@ -131,11 +131,7 @@ function submitOptimisticNewAsk(
       kind: "popover",
       selection: { kind: "thread", threadId: tempThreadId },
       draft: EMPTY_DRAFT,
-      minimized: false,
       mountKey: input.mountKey,
-      ...(input.popover.returnToMinimized
-        ? { returnToMinimized: input.popover.returnToMinimized }
-        : {}),
     },
   });
 
@@ -172,7 +168,6 @@ function submitOptimisticNewAsk(
         next: {
           ...input.popover,
           draft: input.draft,
-          minimized: false,
           mountKey: input.mountKey,
         },
       });
@@ -203,7 +198,7 @@ function submitOptimisticEditNote(
       ctx.env.dispatch({
         type: "set_surface",
         onlyIfIdleOrThreadId: input.note.id,
-        next: { ...input.popover, draft: input.draft, minimized: false },
+        next: { ...input.popover, draft: input.draft },
       });
     });
 }

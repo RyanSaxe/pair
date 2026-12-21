@@ -180,7 +180,7 @@ export function WorkbenchReplyForm(
 
   useTextareaAutosize(composerRef, draft, {
     autoFocus: false,
-    uncapped: true,
+    maxHeight: 168,
   });
 
   const handleSubmit = (ev: FormEvent<HTMLFormElement>): void => {

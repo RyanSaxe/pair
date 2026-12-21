@@ -4,7 +4,7 @@
  * notifications, Send queue count, and current-page comment count with zero
  * host-specific coupling and no static "Tools" filler label.
  */
-import type { MouseEvent, ReactElement } from "react";
+import { Fragment, type MouseEvent, type ReactElement } from "react";
 import {
   ArrowUp,
   Bell,
@@ -203,15 +203,18 @@ export function DockTuckedTab(props: {
           {renderQuietChevron(orientation, edgeFlush)}
         </span>
       ) : (
-        chips.map((chip) => (
-          <span
-            key={chip.id}
-            className={chip.tone === "send" ? "gc-send" : "gc"}
-            data-tone={chip.tone}
-            aria-hidden="true"
-          >
-            {chip.badge}
-          </span>
+        chips.map((chip, idx) => (
+          <Fragment key={chip.id}>
+            {idx > 0 && <span className="dock-v-sep" aria-hidden="true" />}
+            <span
+              className="dock-v-chip"
+              data-tone={chip.tone}
+              aria-hidden="true"
+            >
+              {renderSummaryIcon(chip.icon)}
+              <span className="dock-v-n">{chip.badge}</span>
+            </span>
+          </Fragment>
         ))
       )}
     </button>

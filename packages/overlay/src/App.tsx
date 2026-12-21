@@ -273,7 +273,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const closeOpenPopoverOrDockPanel = (): void => {
-    if (surface.kind === "popover" && !surface.minimized) {
+    if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync);
     } else if (isDockPopoverSurface(surface.kind)) {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
@@ -300,7 +300,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     clearShieldModes();
     setSheetError(null);
     setHoveredMarkId(null);
-    if (surface.kind === "popover" && !surface.minimized) {
+    if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync);
     }
     dispatch({ type: "set_surface", next });
@@ -486,7 +486,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         ),
         rect: { left: 0, top: 0, width: 0, height: 0 },
         mode: resolveDefaultMode(readOnlyNotes),
-        returnToMinimized: pres.activeMinimized,
       },
       dispatch,
     );
@@ -515,7 +514,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             rect: pending.rect,
           },
           draft: pending.draft,
-          minimized: false,
         },
       });
     },
@@ -630,11 +628,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       dispatch({ type: "set_surface", next: IDLE_SURFACE });
       return;
     }
-    if (
-      surface.kind === "popover" &&
-      !surface.minimized &&
-      !popoverSubmittingRef.current
-    ) {
+    if (surface.kind === "popover" && !popoverSubmittingRef.current) {
       setPopoverError(null);
       closePopoverDraft(surface, env, sync);
     }
@@ -665,13 +659,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (
         surface.kind === "popover" &&
         surface.selection.kind === "new" &&
-        !surface.minimized &&
         surface.draft.text.trim() === "" &&
         surface.draft.attachments.length === 0
       ) {
         dispatch({
           type: "set_surface",
-          next: surface.returnToMinimized ?? IDLE_SURFACE,
+          next: IDLE_SURFACE,
         });
       }
     },
@@ -696,7 +689,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           anchor: attachRouteToAnchor(anchor, routeCtx),
           rect,
           mode: resolveDefaultMode(readOnlyNotes),
-          returnToMinimized: pres.activeMinimized,
         },
         dispatch,
       );
@@ -708,7 +700,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     },
     onPickRegion: (info) => {
       setCaptureMode(false);
-      if (surface.kind === "popover" && !surface.minimized) {
+      if (surface.kind === "popover") {
         closePopoverDraft(surface, env, sync);
       }
       runStageOps(sync.reportError, (ops) => {
@@ -756,7 +748,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const chooseSelection = (mode: "note" | "ask"): void => {
     if (!visibleSel) return;
     setPopoverError(null);
-    if (surface.kind === "popover" && !surface.minimized) {
+    if (surface.kind === "popover") {
       closePopoverDraft(surface, env, sync);
     }
     sel.clearSelection();
@@ -766,7 +758,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         anchor: attachRouteToAnchor(visibleSel.anchor, routeCtx),
         rect: visibleSel.rect,
         mode: readOnlyNotes ? "ask" : mode,
-        returnToMinimized: pres.activeMinimized,
       },
       dispatch,
     );

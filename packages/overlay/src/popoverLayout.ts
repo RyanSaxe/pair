@@ -1,4 +1,4 @@
-/** Popover, Send drawer, and minimized chip placement across desktop and mobile. */
+/** Popover and Send drawer placement across desktop and mobile. */
 import type { CSSProperties } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PopoverTarget } from "./actions.ts";
@@ -41,11 +41,6 @@ export interface PopoverPlacement {
   wide?: boolean;
   size?: SurfaceSize;
 }
-
-export {
-  minimizedChipStyle,
-  type MinimizedChipLayoutOptions,
-} from "./dockAnchorLayout.ts";
 
 export interface PopoverMeta {
   mode: "note" | "ask";
@@ -540,7 +535,6 @@ export interface LockedDesktopLayout {
 export interface LockedLayoutInput {
   target: PopoverTarget;
   idKey: string;
-  minimized: boolean;
   wide: boolean;
   dockPlace?: DockPlace;
   dockFolded?: boolean;
@@ -553,7 +547,6 @@ export interface LockedLayoutInput {
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
   return [
     input.idKey,
-    input.minimized ? 1 : 0,
     input.wide ? 1 : 0,
     input.dockPlace ?? "",
     input.dockFolded ? 1 : 0,

@@ -2,8 +2,7 @@
  * Document-anchored Note / Ask / Thread popover with whisper-quiet header
  * chrome, Claude-style hairline Composer, adaptive wide thread sizing (up to
  * 512px for tables/code), inline submitted-note outcome cards above folded
- * original notes, dark-ink minimize chip with live agent status, and per-line
- * text target highlights.
+ * original notes, and per-line text target highlights.
  */
 import type { CSSProperties, MouseEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -11,13 +10,10 @@ import {
   Check,
   EyeOff,
   FileText,
-  Maximize2,
   MessageSquare,
-  Minus,
   RotateCcw,
   Sparkles,
   Trash2,
-  X,
 } from "lucide-react";
 import type {
   Attachment,
@@ -62,7 +58,6 @@ import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
   isTargetAnchorHidden,
-  minimizedChipStyle,
   popoverMeta,
   resolveLockedPopoverLayout,
   resolveTargetLineRects,
@@ -90,7 +85,6 @@ export interface PopoverProps {
   target: PopoverTarget;
   instanceKey?: string;
   draft: PopoverDraft;
-  minimized: boolean;
   apiBase: string;
   theme?: "light" | "dark";
   submissions?: readonly Submission[];
@@ -121,16 +115,6 @@ export interface PopoverProps {
   onRetryWake?: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
-}
-
-function minimizedChipTitle(
-  target: PopoverTarget,
-  metaTitle: string,
-  hasDraftText: boolean,
-): string {
-  if (target.kind !== "new") return metaTitle;
-  const prefix = hasDraftText ? "Draft" : "New";
-  return `${prefix} ${target.mode}`;
 }
 
 function threadNeedsWideWidth(thread: Thread | null): boolean {
@@ -166,7 +150,6 @@ function PopoverWhisperHeader(props: {
   readOnlyNotes?: boolean;
   dragHandleProps: DragHandleProps;
   sheetHandle?: SheetHeaderHandle;
-  onEdit: (edit: PopoverEdit) => void;
   onToggleResolve?: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -194,15 +177,6 @@ function PopoverWhisperHeader(props: {
           <Trash2 size={14} />
         </button>
       )}
-      <button
-        type="button"
-        className="icon-btn"
-        data-tip="Minimize"
-        aria-label="Minimize popover"
-        onClick={() => props.onEdit({ kind: "set_minimized", minimized: true })}
-      >
-        <Minus size={15} />
-      </button>
     </>
   );
   return (
@@ -365,64 +339,6 @@ function PopoverNotices(props: {
         </div>
       )}
     </>
-  );
-}
-
-function MinimizedPopover(props: {
-  meta: PopoverMeta;
-  title: string;
-  preview: string;
-  busy?: boolean;
-  style: CSSProperties;
-  onExpand: () => void;
-  onClose: () => void;
-}): ReactElement {
-  return (
-    <section
-      className="pop-chip ink"
-      data-mode={props.meta.mode}
-      data-busy={props.busy ? "true" : undefined}
-      aria-label={
-        props.meta.mode === "ask" ? "Minimized ask" : "Minimized note"
-      }
-      style={props.style}
-    >
-      <button type="button" className="pop-chip-main" onClick={props.onExpand}>
-        <span className="pop-chip-badge" aria-hidden="true">
-          {props.meta.mode === "ask" ? (
-            <Sparkles size={13} />
-          ) : (
-            <MessageSquare size={13} />
-          )}
-        </span>
-        <span className="pop-chip-title">{props.title}</span>
-        <span className="pop-chip-sep" aria-hidden="true">
-          ·
-        </span>
-        {props.busy && (
-          <span className="status-dot is-accent is-pulse" aria-hidden="true" />
-        )}
-        <span className="pop-chip-preview">{props.preview}</span>
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        data-tip="Expand"
-        aria-label="Expand popover"
-        onClick={props.onExpand}
-      >
-        <Maximize2 size={14} />
-      </button>
-      <button
-        type="button"
-        className="icon-btn"
-        data-tip="Close"
-        aria-label="Close"
-        onClick={props.onClose}
-      >
-        <X size={15} />
-      </button>
-    </section>
   );
 }
 
@@ -786,7 +702,6 @@ function ExpandedPopover(props: {
         anchorText={props.anchorText}
         readOnlyNotes={p.readOnlyNotes}
         dragHandleProps={drag.handleProps}
-        onEdit={p.onEdit}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}
         onClose={p.onClose}
@@ -885,12 +800,11 @@ export function Popover(props: PopoverProps): ReactElement {
   const sheetResize = useSheetResize({
     key: surfaceKey,
     bottomPad: bottomClear + safe.bottom + 12,
-    onCollapse: () => props.onEdit({ kind: "set_minimized", minimized: true }),
+    onCollapse: props.onClose,
   });
   const layoutInput = {
     target: props.target,
     idKey,
-    minimized: props.minimized,
     wide,
     dockPlace: props.dockPlace,
     dockFolded: props.dockFolded,
@@ -916,11 +830,6 @@ export function Popover(props: PopoverProps): ReactElement {
     prevHiddenRef.current = anchorHidden;
   }, [anchorHidden, meta.anchor]);
   const anchorText = formatAnchorLabel(meta.anchor, true);
-  const trimmedDraft = props.draft.text.trim();
-  const handleExpand = (): void => {
-    scrollAnchorIfOffscreen(meta.anchor);
-    props.onEdit({ kind: "set_minimized", minimized: false });
-  };
 
   return (
     <>
@@ -931,38 +840,18 @@ export function Popover(props: PopoverProps): ReactElement {
         currentRoute={props.currentRoute}
         artifactId={props.artifactId}
       />
-      {props.minimized ? (
-        <MinimizedPopover
-          meta={meta}
-          title={minimizedChipTitle(
-            props.target,
-            meta.title,
-            trimmedDraft.length > 0,
-          )}
-          preview={props.statusText || trimmedDraft || anchorText}
-          busy={Boolean(props.statusText)}
-          style={minimizedChipStyle({
-            dockPlace: props.dockPlace,
-            dockFolded: props.dockFolded,
-            dockSafe: props.dockSafe,
-          })}
-          onExpand={handleExpand}
-          onClose={props.onClose}
-        />
-      ) : (
-        <ExpandedPopover
-          p={props}
-          idKey={idKey}
-          meta={meta}
-          anchorText={anchorText}
-          anchorHidden={anchorHidden}
-          wide={wide}
-          style={expandedStyle}
-          resize={resize}
-          sheetResize={sheetResize}
-          prevExternalFocus={prevExternalFocus}
-        />
-      )}
+      <ExpandedPopover
+        p={props}
+        idKey={idKey}
+        meta={meta}
+        anchorText={anchorText}
+        anchorHidden={anchorHidden}
+        wide={wide}
+        style={expandedStyle}
+        resize={resize}
+        sheetResize={sheetResize}
+        prevExternalFocus={prevExternalFocus}
+      />
     </>
   );
 }

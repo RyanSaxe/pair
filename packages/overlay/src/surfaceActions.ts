@@ -191,7 +191,6 @@ export function openNewPopoverSurface(
     anchor: Anchor;
     rect: BoxRect;
     mode?: "note" | "ask";
-    returnToMinimized?: PopoverSurface;
   },
   dispatch: Dispatch<SurfaceAction>,
 ): void {
@@ -206,8 +205,6 @@ export function openNewPopoverSurface(
         rect: options.rect,
       },
       draft: EMPTY_DRAFT,
-      minimized: false,
-      returnToMinimized: options.returnToMinimized,
     },
   });
 }
@@ -232,7 +229,6 @@ function mountItemPopover(options: {
       next: {
         kind: "popover",
         ...next,
-        minimized: false,
         ...(autoFocusComposer === undefined ? {} : { autoFocusComposer }),
       },
     });
@@ -438,17 +434,9 @@ export function closePopoverDraft(
 ): void {
   saveNewDraftSilently(popover, env);
   saveReopenedDraftSilently(popover, env, sync);
-  if (popover.minimized) {
-    env.dispatch({
-      type: "set_surface",
-      next: IDLE_SURFACE,
-      force: true,
-    });
-    return;
-  }
   env.dispatch({
     type: "set_surface",
-    next: popover.returnToMinimized ?? IDLE_SURFACE,
+    next: IDLE_SURFACE,
   });
 }
 
@@ -756,12 +744,6 @@ function isCycleAllowedSurface(surface: OverlaySurface): boolean {
   return surface.kind === "idle" || surface.kind === "popover";
 }
 
-function isIdleOrMinimizedSurface(surface: OverlaySurface): boolean {
-  return (
-    surface.kind === "idle" || (surface.kind === "popover" && surface.minimized)
-  );
-}
-
 function handleSearchModifierKey(
   event: KeyboardEvent,
   opts: {
@@ -807,7 +789,7 @@ function handleIdleSingleKeyShortcut(
     onToggleFolded: () => void;
   },
 ): void {
-  if (!isIdleOrMinimizedSurface(opts.surface)) return;
+  if (opts.surface.kind !== "idle") return;
   const lower = event.key.toLowerCase();
   if (lower === "h" && event.shiftKey) {
     event.preventDefault();
