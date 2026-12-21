@@ -549,7 +549,6 @@ export function buildShellClientScript(
     markPageSeen(initialRoute.page, BOOT.latestRound);
   }
   syncNavNewBadges();
-  ensureMobileRailCloseButton();
   syncPastRoundStatus(
     BOOT.round !== BOOT.latestRound,
     BOOT.round,
@@ -899,10 +898,7 @@ export function buildShellClientScript(
       return;
     }
 
-    if (
-      (target.closest(".pair-scrim") || target.closest(".pair-rail-close")) &&
-      app
-    ) {
+    if (target.closest(".pair-scrim") && app) {
       setRailCollapsed(true, false);
       return;
     }

@@ -644,7 +644,9 @@ async function verifyGeometry(
         drawer.navHeight >= 120 && drawer.items >= 2,
         `${geo.id}: open sidebar nav collapsed (${JSON.stringify(drawer)})`,
       );
-      await page.click(".pair-rail-close");
+      await page.click(".pair-scrim", {
+        position: { x: geo.width - 20, y: 20 },
+      });
       await waitSettle(page, 200);
     }
 

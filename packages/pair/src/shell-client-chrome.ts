@@ -1,22 +1,4 @@
 export const SHELL_CLIENT_CHROME_SCRIPT = `
-  function ensureMobileRailCloseButton() {
-    const railTop = document.querySelector(".pair-rail-top");
-    if (!railTop || document.getElementById("pairRailClose")) return;
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.id = "pairRailClose";
-    closeBtn.className = "pair-rail-close";
-    closeBtn.setAttribute("aria-label", "Close sidebar");
-    closeBtn.innerHTML =
-      '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
-    const sessionPop = document.getElementById("pairSessionPop");
-    if (sessionPop && sessionPop.parentElement === railTop) {
-      railTop.insertBefore(closeBtn, sessionPop);
-    } else {
-      railTop.appendChild(closeBtn);
-    }
-  }
-
   function resolveLatestRoundHref() {
     const sid = encodeURIComponent(BOOT.sessionId);
     const agreedHref = "/s/" + sid + "/agreed";

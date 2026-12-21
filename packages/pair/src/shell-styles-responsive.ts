@@ -61,41 +61,8 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   overflow-wrap: anywhere;
 }
 
-/* Mobile sidebar close button (shown only when rail is a mobile drawer) */
-.pair-rail-close {
-  display: none;
-}
-
 /* Phones, narrow windows (<= 820px), and short coarse-pointer landscapes */
 @media (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
-  .pair-rail-close {
-    display: inline-grid;
-    place-items: center;
-    flex: none;
-    width: 44px;
-    height: 44px;
-    border-radius: 8px;
-    color: var(--fg-2);
-    padding: 0;
-  }
-  .pair-rail-close:hover,
-  .pair-rail-close:active {
-    background: var(--wash);
-    color: var(--fg);
-  }
-  .pair-rail-close:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: -2px;
-  }
-  .pair-rail-close svg {
-    width: 16px;
-    height: 16px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.85;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
   .pair-app {
     border-left: 0;
     border-right: 0;
@@ -112,8 +79,8 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
     max-width: 84vw;
     z-index: 50;
     margin-left: 0;
-    border-right: 0;
-    border-radius: 0 16px 16px 0;
+    border-right: 1px solid var(--line);
+    border-radius: 0;
     background: var(--raise);
     box-shadow: none;
     will-change: transform;
