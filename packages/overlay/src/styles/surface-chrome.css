@@ -206,7 +206,8 @@
 }
 
 .ov-root[data-vv-short="true"] .pop-body {
-  padding: 6px 10px 8px;
+  --ov-pad-x: 10px;
+  padding: 6px var(--ov-pad-x) 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

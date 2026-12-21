@@ -190,7 +190,9 @@ function measureVisualViewport(): VisualViewportSnapshot {
   const raw = readRawVisualMetrics(coarse);
   const kb = Math.max(0, Math.round(raw.layoutHeight - (raw.top + raw.height)));
   const narrow = raw.width <= NARROW_VIEWPORT_MAX_PX;
-  const short = raw.height <= SHORT_VIEWPORT_MAX_PX;
+  // Base short-viewport density on layout height so opening a portrait soft
+  // keyboard never collapses header/composer padding mid-interaction.
+  const short = raw.layoutHeight <= SHORT_VIEWPORT_MAX_PX;
   const surfaceMode: SurfaceMode = !coarse && !narrow ? "floating" : "sheet";
   return {
     ...raw,

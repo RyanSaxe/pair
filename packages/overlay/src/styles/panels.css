@@ -247,8 +247,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: 0;
-  padding: 2px 6px 6px 0;
+  margin: 0 calc(var(--ov-pad-x, 14px) * -1);
+  padding: 2px var(--ov-pad-x, 14px) 6px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;

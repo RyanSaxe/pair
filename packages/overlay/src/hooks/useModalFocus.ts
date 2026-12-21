@@ -103,7 +103,38 @@ function canConsumeTouchScrollInContainer(
 
 const TOUCH_TAP_SLOP_PX = 8;
 
+let rootOverflowLockCount = 0;
+let savedRootOverflow = "";
+
+function acquireRootOverflowLock(): () => void {
+  const docEl = document.documentElement;
+  if (rootOverflowLockCount === 0) {
+    // Only lock root overflow when the viewport uses overlay scrollbars
+    // (mobile Safari/WebKit, macOS), avoiding any horizontal shift from classic
+    // desktop scrollbars while preventing iOS's root scroll indicator from
+    // painting over an open modal sheet.
+    const classicScrollbarWidth = Math.max(
+      0,
+      window.innerWidth - docEl.clientWidth,
+    );
+    if (classicScrollbarWidth > 1) return (): void => {};
+    savedRootOverflow = docEl.style.overflow;
+    docEl.style.overflow = "hidden";
+  }
+  rootOverflowLockCount += 1;
+  let released = false;
+  return (): void => {
+    if (released) return;
+    released = true;
+    rootOverflowLockCount = Math.max(0, rootOverflowLockCount - 1);
+    if (rootOverflowLockCount === 0) {
+      docEl.style.overflow = savedRootOverflow;
+    }
+  };
+}
+
 function attachModalScrollLock(container: HTMLElement): () => void {
+  const releaseRootOverflow = acquireRootOverflowLock();
   let touchStart: {
     x: number;
     y: number;
@@ -178,6 +209,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     window.removeEventListener("touchend", onTouchEnd, true);
     window.removeEventListener("touchcancel", onTouchEnd, true);
     window.removeEventListener("touchmove", onTouchMove, true);
+    releaseRootOverflow();
   };
 }
 

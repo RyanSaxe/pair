@@ -50,6 +50,15 @@
   padding: var(--dock-pad);
 }
 
+.ov-root[data-theme="dark"] .dock,
+.ov-root[data-theme="dark"] .dock.min {
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--fg) 22%, transparent),
+    0 -4px 12px -2px rgba(0, 0, 0, 0.36),
+    0 4px 12px -2px rgba(0, 0, 0, 0.52),
+    0 16px 36px -8px rgba(0, 0, 0, 0.78);
+}
+
 @media (hover: hover) {
   .dock:not(.dragging):not(.min):hover {
     box-shadow:
@@ -79,19 +88,13 @@
 }
 
 .dock.folding .dock-items {
-  overflow: hidden;
+  overflow: visible;
   pointer-events: none;
 }
 
 .dock.min .bell-cnt,
 .dock.min .send-cnt {
   display: none;
-}
-
-.dock.folding .bell-cnt,
-.dock.folding .send-cnt {
-  opacity: 0;
-  transition: none;
 }
 
 .dock[data-popup-overlap="true"],
@@ -137,8 +140,8 @@
   pointer-events: none;
 }
 
-.dock.folding .dock-items .pill,
-.dock.folding .dock-items .pill:hover {
+.dock.folding .dock-items .pill:not(.primary),
+.dock.folding .dock-items .pill:not(.primary):hover {
   background: transparent;
   box-shadow: none;
   transition: none;

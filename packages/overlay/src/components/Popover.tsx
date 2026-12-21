@@ -55,6 +55,7 @@ import {
   type SheetResizeState,
 } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
+import { useVisualViewportSelect } from "../viewport.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
 import {
   isTargetAnchorHidden,
@@ -674,6 +675,7 @@ function ExpandedPopover(props: {
     resizing: resize.resizing || sheetResize.dragging,
     dragging: drag.dragging,
   });
+  const surfaceMode = useVisualViewportSelect((v) => v.surfaceMode);
   const { topClear, bottomClear } = resolvePopoverSheetClear(
     p.dockPlace,
     p.dockFolded,
@@ -694,7 +696,11 @@ function ExpandedPopover(props: {
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing}
-      modalFocus={false}
+      modalFocus={
+        surfaceMode === "sheet"
+          ? { autoFocus: false, focusContainer: false, lockScroll: true }
+          : false
+      }
     >
       <PopoverWhisperHeader
         target={p.target}

@@ -112,7 +112,6 @@
     0 6px 14px -2px rgba(0, 0, 0, 0.42), 0 24px 48px -10px rgba(0, 0, 0, 0.68);
   --shadow-ink:
     0 0 0 1px color-mix(in srgb, var(--fg) 30%, transparent),
-    inset 0 1px 0 color-mix(in srgb, var(--fg) 12%, transparent),
     0 4px 12px -2px rgba(0, 0, 0, 0.52), 0 16px 36px -8px rgba(0, 0, 0, 0.78);
   --scrim: rgba(10, 10, 16, 0.55);
   --tip-bg: var(--raise);
@@ -407,14 +406,16 @@ kbd.k {
     color 0.15s;
 }
 
-.icon-btn:hover {
-  background: var(--wash-2);
-  color: var(--fg);
-}
+@media (hover: hover) {
+  .icon-btn:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
 
-.icon-btn.danger:hover {
-  color: var(--red);
-  background: color-mix(in srgb, var(--red) 12%, transparent);
+  .icon-btn.danger:hover {
+    color: var(--red);
+    background: color-mix(in srgb, var(--red) 12%, transparent);
+  }
 }
 
 [data-tip]::after {
