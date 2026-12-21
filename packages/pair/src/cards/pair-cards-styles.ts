@@ -12,7 +12,7 @@ export const PAIR_CARDS_CSS = `
 .pair-card {
   background: var(--raise);
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: 16px;
   padding: 18px 20px;
   min-width: 0;
 }
@@ -186,10 +186,10 @@ export const PAIR_CARDS_CSS = `
   flex-wrap: wrap;
   gap: 8px 12px;
   margin: 16px -20px -18px;
-  padding: 10px 12px 10px 20px;
+  padding: 8px 8px 8px 20px;
   border-top: 1px solid var(--line);
   background: none;
-  border-radius: 0 0 11px 11px;
+  border-radius: 0 0 15px 15px;
 }
 .pair-prop-actions {
   display: flex;
@@ -681,7 +681,7 @@ export const PAIR_CARDS_CSS = `
   }
   .pair-prop-foot {
     margin: 14px -16px -16px;
-    padding: 10px 12px 10px 16px;
+    padding: 8px 8px 8px 16px;
     gap: 8px;
   }
   .pair-prop-foot .pair-check {

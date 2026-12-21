@@ -82,7 +82,7 @@
   color: var(--fg-3);
   background: var(--wash);
   border: 1px solid var(--line-2);
-  border-radius: 9px;
+  border-radius: 8px;
 }
 .reaction-search:focus-within {
   border-color: var(--accent);

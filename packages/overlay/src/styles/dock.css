@@ -2,8 +2,8 @@
 .dock {
   --dock-pad: 5px;
   --dock-btn: 32px;
-  --dock-r: 14px;
   --dock-btn-r: 9px;
+  --dock-r: calc(var(--dock-btn-r) + var(--dock-pad));
   position: fixed;
   left: 0;
   top: 0;
@@ -462,12 +462,12 @@
   pointer-events: none;
 }
 
-/* Horizontal Send button: compact, flush, balanced inside the horizontal row */
+/* Horizontal Send button: concentric height and radius inside the horizontal row */
 .dock:not(.rail) [data-act="send"] {
-  height: 30px;
-  min-height: 30px;
+  height: var(--dock-btn);
+  min-height: var(--dock-btn);
   padding: 0 10px;
-  border-radius: 9px;
+  border-radius: var(--dock-btn-r);
   gap: 5px;
   font-size: 12px;
   line-height: 1;
@@ -708,8 +708,6 @@
     min-width: 32px;
   }
   .dock:not(.rail):not(.min) [data-act="send"] {
-    height: 34px;
-    min-height: 34px;
     padding: 0 10px;
     font-size: 12px;
   }
@@ -750,7 +748,6 @@
   .dock:not(.rail):not(.min) {
     --dock-pad: 4px;
     --dock-btn: 36px;
-    --dock-r: 14px;
     --dock-btn-r: 9px;
     max-width: calc(100vw - 16px);
     gap: 2px;
@@ -773,8 +770,6 @@
   .dock:not(.rail):not(.min) [data-act="send"] {
     flex: none;
     min-width: 48px;
-    height: 32px;
-    min-height: 32px;
     padding: 0 10px;
     gap: 5px;
     font-size: 12px;
@@ -811,8 +806,6 @@
   .dock:not(.rail):not(.min) [data-act="send"] {
     padding: 0 8px;
     min-width: 40px;
-    height: 30px;
-    min-height: 30px;
     gap: 3px;
     font-size: 11.5px;
   }
