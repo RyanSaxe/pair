@@ -177,13 +177,6 @@ function resolveConsoleStatus(input: {
   return input.pill;
 }
 
-function resolveBusyTone(
-  status: OverlaySyncState["statusPill"],
-): "warn" | "accent" | undefined {
-  if (!status?.busy) return undefined;
-  return status.tone === "warn" ? "warn" : "accent";
-}
-
 export function deriveOverlayPresentation(input: {
   surface: OverlaySurface;
   sync: OverlaySyncState;
@@ -196,7 +189,6 @@ export function deriveOverlayPresentation(input: {
   outline?: OverlayOutlineConfig;
 }): {
   consoleStatus: OverlaySyncState["statusPill"];
-  consoleBusyTone: "warn" | "accent" | undefined;
   hideConsole: boolean;
   hideDockTooltips: boolean;
   outlineKind?: "artifact" | "collection";
@@ -231,7 +223,6 @@ export function deriveOverlayPresentation(input: {
   return {
     ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
     consoleStatus,
-    consoleBusyTone: resolveBusyTone(consoleStatus),
     hideConsole,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     outlineKind: outline?.kind,

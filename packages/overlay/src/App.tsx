@@ -931,7 +931,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideTooltips={pres.hideDockTooltips}
-          busyTone={pres.consoleBusyTone}
           dockActions={dockActions.actions}
           readOnlyNotes={readOnlyNotes}
           safe={safeRect}

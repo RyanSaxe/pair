@@ -43,16 +43,15 @@ import {
   slotToDockPlace,
   slotToEdgeFlush,
   slotToOrientation,
+  type DockEdgeFlush,
   type DockSlot,
 } from "../state/dockSlots.ts";
 import {
   readActiveDockSlot,
-  readOverlayPrefs,
   resolveLayoutBucket,
   setBarPlacementSlot,
   subscribeOverlayPrefs,
   toggleDockSlotEdge,
-  type ActivityBarMode,
 } from "../state/overlayPrefs.ts";
 import { isCoarsePointer, isCompactViewport } from "../viewport.ts";
 import { buildDockIconItems } from "./DockItems.tsx";
@@ -65,9 +64,9 @@ import {
   type DockSummaryChip,
 } from "./DockTuckedTab.tsx";
 
-const FOLD_CLICK_GUARD_MS = 240;
-const FOLD_ANIM_MS = 340;
-const POST_FOLD_TIP_SUPPRESS_MS = 360;
+const FOLD_CLICK_GUARD_MS = 220;
+const FOLD_ANIM_MS = 210;
+const POST_FOLD_TIP_SUPPRESS_MS = 240;
 
 export interface DockProps {
   place: DockPlace;
@@ -86,7 +85,6 @@ export interface DockProps {
   settingsOpen?: boolean;
   selectionMode?: boolean;
   hideTooltips?: boolean;
-  busyTone?: "warn" | "accent";
   dockActions?: readonly DockActionConfig[];
   readOnlyNotes?: boolean;
   safe?: SafeInsets;
@@ -125,7 +123,6 @@ function buildDockClass(
     [motion.still, "still"],
     [props.reviewCount > 0 && props.readOnlyNotes !== true, "has"],
     [props.bellUnreadCount > 0, "unread"],
-    [props.busyTone !== undefined, "busy"],
     [props.hideTooltips === true || props.suppressTips, "no-tips"],
     [motion.dragging, "dragging"],
   ];
@@ -269,16 +266,16 @@ function DockIconButton(props: {
 function DockGripButton(props: {
   folded: boolean;
   orientation: DockOrientation;
+  edgeFlush: DockEdgeFlush;
   summaryChips: readonly DockSummaryChip[];
-  busyTone?: "warn" | "accent";
   onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
   if (props.folded) {
     return (
       <DockTuckedTab
         orientation={props.orientation}
+        edgeFlush={props.edgeFlush}
         chips={props.summaryChips}
-        busyTone={props.busyTone}
         onFoldClick={props.onFoldClick}
       />
     );
@@ -296,30 +293,6 @@ function DockGripButton(props: {
         <Minus size={14} aria-hidden="true" />
       </span>
     </button>
-  );
-}
-
-function DockEdgeRail(props: {
-  folded: boolean;
-  busyTone?: "warn" | "accent";
-  hasDrafts: boolean;
-  activityBar: ActivityBarMode;
-}): ReactElement | null {
-  if (!props.folded) return null;
-  const active =
-    props.activityBar !== "off" &&
-    (props.busyTone !== undefined || props.hasDrafts);
-  const tone = props.busyTone ?? "accent";
-  const railClass = props.busyTone
-    ? `dock-edge-rail is-busy is-${props.activityBar}`
-    : "dock-edge-rail";
-  return (
-    <div
-      className={active ? "dock-chrome-clip is-active" : "dock-chrome-clip"}
-      aria-hidden="true"
-    >
-      <div className={railClass} data-tone={tone} />
-    </div>
   );
 }
 
@@ -357,8 +330,8 @@ function DockSendButton(props: {
 function DockDefaultButtons(
   props: DockProps & {
     orientation: DockOrientation;
+    edgeFlush: DockEdgeFlush;
     summaryChips: readonly DockSummaryChip[];
-    activityBar: ActivityBarMode;
     visibleItems: readonly DockOverflowItem[];
     hasOverflow: boolean;
     overflowOpen: boolean;
@@ -369,25 +342,18 @@ function DockDefaultButtons(
 ): ReactElement {
   const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
   const endItems = props.visibleItems.filter((item) => item.slot === "end");
-  const hasDrafts = props.reviewCount > 0 && props.readOnlyNotes !== true;
   const grip = (
     <DockGripButton
       folded={props.folded}
       orientation={props.orientation}
+      edgeFlush={props.edgeFlush}
       summaryChips={props.summaryChips}
-      busyTone={props.busyTone}
       onFoldClick={props.onFoldClick}
     />
   );
 
   return (
     <>
-      <DockEdgeRail
-        folded={props.folded}
-        busyTone={props.busyTone}
-        hasDrafts={hasDrafts}
-        activityBar={props.activityBar}
-      />
       {grip}
       {!props.folded && <span className="dock-cap-sep" aria-hidden="true" />}
       <div
@@ -502,6 +468,7 @@ function useFoldTransition(options: {
   foldGuardUntilRef: RefObject<number>;
   animatingFold: boolean;
   suppressTips: boolean;
+  finishFoldAnim: () => void;
   handleFoldClick: (event: MouseEvent<HTMLButtonElement>) => void;
 } {
   const foldGuardUntilRef = useRef(0);
@@ -542,7 +509,13 @@ function useFoldTransition(options: {
     options.onToggleFold();
   };
 
-  return { foldGuardUntilRef, animatingFold, suppressTips, handleFoldClick };
+  return {
+    foldGuardUntilRef,
+    animatingFold,
+    suppressTips,
+    finishFoldAnim: () => setAnimatingFold(false),
+    handleFoldClick,
+  };
 }
 
 function isOverflowMenuVisible(opts: {
@@ -603,7 +576,6 @@ function useDockLayoutPrefs(
 ): {
   readonly bucket: "desktop" | "compact";
   readonly effectiveSlot: DockSlot;
-  readonly activityBar: ActivityBarMode;
 } {
   const [, setPrefsTick] = useState(0);
   useEffect(
@@ -631,7 +603,6 @@ function useDockLayoutPrefs(
   return {
     bucket,
     effectiveSlot: resolveEffectiveDockSlot(slot, viewport.w, viewport.h),
-    activityBar: readOverlayPrefs().activityBar,
   };
 }
 
@@ -665,7 +636,7 @@ export function Dock(props: DockProps): ReactElement {
   const compact = isCompactViewport();
   const sidebarReappear = useSidebarReappear();
   const morphCaptureRef = useRef<() => void>(() => undefined);
-  const { bucket, effectiveSlot, activityBar } = useDockLayoutPrefs(
+  const { bucket, effectiveSlot } = useDockLayoutPrefs(
     viewport,
     morphCaptureRef,
   );
@@ -789,9 +760,12 @@ export function Dock(props: DockProps): ReactElement {
     effectiveFolded,
     summaryKey,
   );
+  const liveRectKey = `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewport.w}:${viewport.h}`;
   const morph = useDockMorph(dockRef, {
     morphKey,
+    liveRectKey,
     disabled: drag.dragging || drag.still,
+    onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {
       const exactCoord = computeSlotCoord({
         slot: effectiveSlot,
@@ -888,7 +862,6 @@ export function Dock(props: DockProps): ReactElement {
         data-slot={effectiveSlot}
         data-orientation={effectiveOrientation}
         data-edge-flush={edgeFlush}
-        data-busy-tone={props.busyTone}
         data-popup-overlap={hostFx.overlapAttr}
         data-sidebar-reappear={sidebarReappear.attr}
         role="toolbar"
@@ -901,8 +874,8 @@ export function Dock(props: DockProps): ReactElement {
         <DockDefaultButtons
           {...props}
           orientation={effectiveOrientation}
+          edgeFlush={edgeFlush}
           summaryChips={summaryChips}
-          activityBar={activityBar}
           place={derivedPlace}
           visibleItems={visibleIconItems}
           hasOverflow={overflowItems.length > 0}

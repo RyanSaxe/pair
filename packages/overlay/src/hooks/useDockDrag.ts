@@ -706,7 +706,8 @@ export function useSyncDockClearanceVars(opts: {
   );
 }
 
-const DOCK_MORPH_EASING = "300ms cubic-bezier(0.22, 1, 0.36, 1)";
+const DOCK_MORPH_EASING = "170ms cubic-bezier(0.2, 0.9, 0.3, 1)";
+const DOCK_MORPH_FALLBACK_MS = 200;
 const DOCK_MORPH_TRANSITION = [
   `width ${DOCK_MORPH_EASING}`,
   `height ${DOCK_MORPH_EASING}`,
@@ -714,7 +715,7 @@ const DOCK_MORPH_TRANSITION = [
   `margin-top ${DOCK_MORPH_EASING}`,
   `margin-bottom ${DOCK_MORPH_EASING}`,
   `border-radius ${DOCK_MORPH_EASING}`,
-  "box-shadow 200ms ease",
+  "box-shadow 170ms ease",
 ].join(", ");
 
 interface MorphRect {
@@ -755,9 +756,13 @@ function isNegligibleMorph(prev: MorphRect, next: MorphRect): boolean {
 
 function startDockFlipMorph(
   el: HTMLDivElement,
-  prev: MorphRect,
-  next: MorphRect,
+  opts: {
+    readonly prev: MorphRect;
+    readonly next: MorphRect;
+    readonly onMorphEnd?: () => void;
+  },
 ): () => void {
+  const { prev, next, onMorphEnd } = opts;
   const isBottomAnchored = el.style.bottom !== "" && el.style.bottom !== "auto";
   const dx = Math.round(prev.left - next.left);
   const dy = isBottomAnchored
@@ -790,6 +795,7 @@ function startDockFlipMorph(
     el.removeEventListener("transitionend", onEnd);
     if (timerId !== null) window.clearTimeout(timerId);
     clearMorphInlineStyles(el);
+    onMorphEnd?.();
   };
   const onEnd = (ev: TransitionEvent): void => {
     if (
@@ -803,7 +809,7 @@ function startDockFlipMorph(
     }
   };
   el.addEventListener("transitionend", onEnd);
-  timerId = window.setTimeout(finish, 340);
+  timerId = window.setTimeout(finish, DOCK_MORPH_FALLBACK_MS);
   return finish;
 }
 
@@ -835,26 +841,30 @@ function measureMorphTargetRect(
 
 /**
  * Full-rect FLIP morph (left/top or bottom-anchored + width/height with
- * clipped overflow) for dock minimize/expand transitions, matching
- * TopEdgeConsole's 300ms ease-out-quart retraction curve with zero snap.
+ * clipped overflow) for dock minimize/expand transitions.
  */
 export function useDockMorph(
   dockRef: RefObject<HTMLDivElement | null>,
   opts: {
     readonly morphKey: string;
+    readonly liveRectKey?: string;
     readonly disabled: boolean;
+    readonly onMorphEnd?: () => void;
     readonly resolveTargetPosition?: (
       el: HTMLDivElement,
       naturalSize: { readonly w: number; readonly h: number },
     ) => void;
   },
 ): { captureRect: () => void } {
-  const { morphKey, disabled, resolveTargetPosition } = opts;
+  const { morphKey, liveRectKey, disabled, onMorphEnd, resolveTargetPosition } =
+    opts;
   const prevRectRef = useRef<MorphRect | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const resolveTargetRef = useRef(resolveTargetPosition);
+  const onMorphEndRef = useRef(onMorphEnd);
   useLayoutEffect(() => {
     resolveTargetRef.current = resolveTargetPosition;
+    onMorphEndRef.current = onMorphEnd;
   });
 
   const captureRect = useCallback((): void => {
@@ -884,12 +894,27 @@ export function useDockMorph(
     const prev = prevRectRef.current;
     prevRectRef.current = next;
     if (!prev || prefersReducedMotion() || isNegligibleMorph(prev, next)) {
+      onMorphEndRef.current?.();
       return undefined;
     }
-    const finish = startDockFlipMorph(el, prev, next);
+    const finish = startDockFlipMorph(el, {
+      prev,
+      next,
+      onMorphEnd: () => {
+        onMorphEndRef.current?.();
+      },
+    });
     cleanupRef.current = finish;
     return finish;
   }, [disabled, dockRef, morphKey]);
+
+  useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (!liveRectKey || !el || disabled || el.dataset.morphing === "true") {
+      return;
+    }
+    captureRect();
+  }, [captureRect, disabled, dockRef, liveRectKey]);
 
   return { captureRect };
 }

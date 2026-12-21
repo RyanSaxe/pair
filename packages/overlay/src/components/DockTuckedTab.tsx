@@ -8,6 +8,10 @@ import type { MouseEvent, ReactElement } from "react";
 import {
   ArrowUp,
   Bell,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
   Home,
   Layers,
   Menu,
@@ -18,6 +22,7 @@ import {
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import type { DockOrientation } from "../hooks/useDockPosition.ts";
+import type { DockEdgeFlush } from "../state/dockSlots.ts";
 
 export interface DockSummaryChip {
   readonly id: string;
@@ -120,15 +125,22 @@ function renderSummaryIcon(icon: DockSummaryChip["icon"]): ReactElement {
   }
 }
 
-function resolveFoldDotTone(
-  busyTone: "warn" | "accent" | undefined,
-  chips: readonly DockSummaryChip[],
-): "warn" | "accent" | "neutral" {
-  if (busyTone) return busyTone;
-  if (chips.some((c) => c.tone === "accent" || c.tone === "send")) {
-    return "accent";
+function renderQuietChevron(
+  orientation: DockOrientation,
+  edgeFlush: DockEdgeFlush,
+): ReactElement {
+  if (orientation === "horizontal") {
+    return edgeFlush === "top" ? (
+      <ChevronDown size={13} aria-hidden="true" />
+    ) : (
+      <ChevronUp size={13} aria-hidden="true" />
+    );
   }
-  return "neutral";
+  return edgeFlush === "left" ? (
+    <ChevronRight size={13} aria-hidden="true" />
+  ) : (
+    <ChevronLeft size={13} aria-hidden="true" />
+  );
 }
 
 function resolveExpandAriaLabel(chips: readonly DockSummaryChip[]): string {
@@ -138,13 +150,12 @@ function resolveExpandAriaLabel(chips: readonly DockSummaryChip[]): string {
 
 export function DockTuckedTab(props: {
   readonly orientation: DockOrientation;
+  readonly edgeFlush: DockEdgeFlush;
   readonly chips: readonly DockSummaryChip[];
-  readonly busyTone?: "warn" | "accent";
   readonly onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
-  const { orientation, chips, busyTone, onFoldClick } = props;
+  const { orientation, edgeFlush, chips, onFoldClick } = props;
   const ariaLabel = resolveExpandAriaLabel(chips);
-  const dotTone = resolveFoldDotTone(busyTone, chips);
 
   if (orientation === "horizontal") {
     return (
@@ -157,14 +168,9 @@ export function DockTuckedTab(props: {
         onClick={onFoldClick}
       >
         {chips.length === 0 ? (
-          <>
-            <span
-              className={busyTone ? "dock-fold-dot is-busy" : "dock-fold-dot"}
-              data-tone={dotTone}
-              aria-hidden="true"
-            />
-            <span className="dock-tuck-handle is-horiz" aria-hidden="true" />
-          </>
+          <span className="dock-quiet-chev" aria-hidden="true">
+            {renderQuietChevron(orientation, edgeFlush)}
+          </span>
         ) : (
           <span className="dock-summary-row" aria-hidden="true">
             {chips.map((chip) => (
@@ -192,17 +198,22 @@ export function DockTuckedTab(props: {
       onMouseDown={(event) => event.preventDefault()}
       onClick={onFoldClick}
     >
-      <span className="dock-tuck-handle" aria-hidden="true" />
-      {chips.map((chip) => (
-        <span
-          key={chip.id}
-          className={chip.tone === "send" ? "gc-send" : "gc"}
-          data-tone={chip.tone}
-          aria-hidden="true"
-        >
-          {chip.badge}
+      {chips.length === 0 ? (
+        <span className="dock-quiet-chev" aria-hidden="true">
+          {renderQuietChevron(orientation, edgeFlush)}
         </span>
-      ))}
+      ) : (
+        chips.map((chip) => (
+          <span
+            key={chip.id}
+            className={chip.tone === "send" ? "gc-send" : "gc"}
+            data-tone={chip.tone}
+            aria-hidden="true"
+          >
+            {chip.badge}
+          </span>
+        ))
+      )}
     </button>
   );
 }

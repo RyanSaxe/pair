@@ -128,7 +128,8 @@ export function resolveEffectiveDockPlace(
   }
   return place;
 }
-const DESKTOP_FOLDED_SIZE = { w: 26, h: 48 };
+const DESKTOP_FOLDED_RAIL_SIZE = { w: 27, h: 48 };
+const DESKTOP_FOLDED_BAR_SIZE = { w: 80, h: 26 };
 const DESKTOP_RAIL_SIZE = { w: 44, h: 382 };
 const DESKTOP_BAR_SIZE = { w: 344, h: 40 };
 const TOUCH_FOLDED_SIZE = { w: 96, h: 28 };
@@ -163,21 +164,27 @@ export function dockSide(
   return "bottom";
 }
 
+function estimateFoldedDockSize(
+  isRail: boolean,
+  compact: boolean,
+): { w: number; h: number } {
+  if (compact) return TOUCH_FOLDED_SIZE;
+  return isRail ? DESKTOP_FOLDED_RAIL_SIZE : DESKTOP_FOLDED_BAR_SIZE;
+}
+
 export function estimateDockSize(
   place: DockPlace,
   folded: boolean,
   compact = false,
 ): { w: number; h: number } {
-  if (folded) return compact ? TOUCH_FOLDED_SIZE : DESKTOP_FOLDED_SIZE;
   const isRail = place === "ml" || place === "mr";
-  if (compact) {
-    if (isRail) return TOUCH_RAIL_SIZE;
-    if (typeof window !== "undefined" && window.innerWidth <= 360) {
-      return NARROW_TOUCH_BAR_SIZE;
-    }
-    return TOUCH_BAR_SIZE;
+  if (folded) return estimateFoldedDockSize(isRail, compact);
+  if (!compact) return isRail ? DESKTOP_RAIL_SIZE : DESKTOP_BAR_SIZE;
+  if (isRail) return TOUCH_RAIL_SIZE;
+  if (typeof window !== "undefined" && window.innerWidth <= 360) {
+    return NARROW_TOUCH_BAR_SIZE;
   }
-  return isRail ? DESKTOP_RAIL_SIZE : DESKTOP_BAR_SIZE;
+  return TOUCH_BAR_SIZE;
 }
 
 export function readSafeInsets(): SafeInsets {

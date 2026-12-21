@@ -22,10 +22,8 @@
   transition:
     transform 220ms var(--ease),
     box-shadow 200ms ease,
-    padding 220ms var(--ease),
-    gap 220ms var(--ease),
-    border-radius 220ms var(--ease),
-    opacity 220ms var(--ease);
+    border-radius 170ms var(--ease),
+    opacity 200ms var(--ease);
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -62,110 +60,9 @@
 
 .dock.folding {
   transition:
-    box-shadow 200ms ease,
-    border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 220ms var(--ease);
-}
-
-/* Clipped chrome wrapper for the 2.5px status rail on minimized tabs */
-.dock-chrome-clip {
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  transition: opacity 380ms var(--ease);
-}
-
-.dock-chrome-clip.is-active {
-  opacity: 1;
-}
-
-.dock-edge-rail {
-  --dock-rail-color: var(--accent);
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2.5px;
-  background: var(--dock-rail-color);
-  opacity: 0.9;
-  pointer-events: none;
-}
-
-.dock-edge-rail[data-tone="warn"] {
-  --dock-rail-color: var(--note);
-}
-
-.dock.rail .dock-edge-rail {
-  left: auto;
-  right: 0;
-  top: 0;
-  bottom: 0;
-  width: 2.5px;
-  height: auto;
-}
-
-.dock.rail[data-at="left"] .dock-edge-rail {
-  left: 0;
-  right: auto;
-}
-
-.dock:not(.rail) .dock-edge-rail.is-busy.is-sweep {
-  width: 44%;
-  right: auto;
-  opacity: 1;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    var(--dock-rail-color) 20%,
-    var(--dock-rail-color) 80%,
-    transparent 100%
-  );
-  animation: dock-rail-h 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.dock.rail .dock-edge-rail.is-busy.is-sweep {
-  height: 36%;
-  bottom: auto;
-  opacity: 1;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    var(--dock-rail-color) 20%,
-    var(--dock-rail-color) 80%,
-    transparent 100%
-  );
-  animation: dock-rail-v 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-@keyframes dock-rail-h {
-  0% {
-    transform: translateX(-105%);
-  }
-  100% {
-    transform: translateX(235%);
-  }
-}
-
-@keyframes dock-rail-v {
-  0% {
-    transform: translateY(-105%);
-  }
-  100% {
-    transform: translateY(290%);
-  }
-}
-
-@keyframes dock-fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+    box-shadow 170ms ease,
+    border-radius 170ms cubic-bezier(0.2, 0.9, 0.3, 1),
+    opacity 170ms var(--ease);
 }
 
 .dock-items {
@@ -175,7 +72,6 @@
   align-items: center;
   opacity: 1;
   overflow: visible;
-  animation: dock-fade-in 180ms var(--ease);
 }
 
 .dock.min .dock-items {
@@ -626,12 +522,12 @@
 
 .dock.min[data-edge-flush="right"] {
   border-radius: 10px 0 0 10px;
-  padding: 4px 4px 4px 3px;
+  padding: 4px;
 }
 
 .dock.min[data-edge-flush="left"] {
   border-radius: 0 10px 10px 0;
-  padding: 4px 3px 4px 4px;
+  padding: 4px;
 }
 
 .dock.min[data-edge-flush="top"] {
@@ -650,40 +546,30 @@
       0 0 0 1px var(--line-2),
       var(--shadow-ink);
   }
-  .dock.rail.min[data-edge-flush="right"]:hover {
-    padding-left: 5px;
-  }
-  .dock.rail.min[data-edge-flush="left"]:hover {
-    padding-right: 5px;
-  }
-  .dock.rail.min:hover .dock-tuck-handle {
-    background: var(--fg);
-    height: 22px;
+  .dock.min:hover .dock-quiet-chev {
+    color: var(--fg);
   }
 }
 
-/* Slim ~26px desktop side edge tab */
+/* Slim ~27px desktop side edge tab */
 .dock.rail.min .pill.grip.is-v-tab {
   width: 19px;
   min-width: 19px;
   height: auto;
-  min-height: 36px;
-  padding: 6px 0;
+  min-height: 28px;
+  padding: 4px 0;
   border-radius: 6px;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   color: var(--fg);
-  animation: dock-fade-in 180ms var(--ease);
 }
 
-.dock-tuck-handle {
-  width: 3px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--fg-3);
-  transition:
-    background 140ms ease,
-    height 160ms var(--ease);
+.dock-quiet-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--fg-3);
+  transition: color 140ms ease;
 }
 
 .dock.rail.min .pill.grip.is-v-tab .gc,
@@ -717,7 +603,6 @@
   min-width: 0;
   height: 26px;
   min-height: 26px;
-  animation: dock-fade-in 180ms var(--ease);
   padding: 0 12px 0 10px;
   border-radius: 10px 10px 0 0;
   gap: 6px;
@@ -733,32 +618,6 @@
   top: -16px;
   bottom: 0;
   pointer-events: auto;
-}
-
-.dock-fold-dot {
-  width: 6.5px;
-  height: 6.5px;
-  border-radius: 50%;
-  flex: none;
-  background: var(--fg-3);
-}
-
-.dock-fold-dot[data-tone="accent"] {
-  background: var(--accent);
-}
-
-.dock-fold-dot[data-tone="warn"] {
-  background: var(--note);
-}
-
-.dock-fold-dot.is-busy {
-  animation: dock-dot-pulse 1.6s ease-in-out infinite;
-}
-
-@keyframes dock-dot-pulse {
-  50% {
-    opacity: 0.4;
-  }
 }
 
 .dock-fold-label {
@@ -969,9 +828,7 @@
   .dock-items-inner,
   .dock .pill,
   .dock .grip,
-  .dock-tuck-handle,
-  .dock-edge-rail.is-busy,
-  .dock-fold-dot.is-busy {
+  .dock-quiet-chev {
     animation: none !important;
     transition: none !important;
   }
