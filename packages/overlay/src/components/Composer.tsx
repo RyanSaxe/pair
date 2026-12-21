@@ -350,6 +350,7 @@ export function Composer(props: ComposerProps): ReactElement {
     const files = extractImageFiles(event.dataTransfer?.files);
     if (files.length > 0 && props.onUploadImage) {
       for (const file of files) props.onUploadImage(file);
+      textareaRef.current?.focus({ preventScroll: true });
     }
   };
 
