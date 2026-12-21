@@ -54,6 +54,52 @@ export function isCoarsePointer(): boolean {
   );
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "button",
+  "checkbox",
+  "color",
+  "file",
+  "hidden",
+  "image",
+  "radio",
+  "range",
+  "reset",
+  "submit",
+]);
+
+function deepActiveElement(): Element | null {
+  if (typeof document === "undefined") return null;
+  let active: Element | null = document.activeElement;
+  while (active?.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement;
+  }
+  return active;
+}
+
+function isEditableElementFocused(): boolean {
+  const active = deepActiveElement();
+  if (!active) return false;
+  if (active.tagName === "TEXTAREA") return true;
+  if (active.tagName === "INPUT") {
+    const type = (active.getAttribute("type") ?? "text").toLowerCase();
+    return !NON_TEXT_INPUT_TYPES.has(type);
+  }
+  return active instanceof HTMLElement && active.isContentEditable;
+}
+
+function isKeyboardViewportOpen(raw: {
+  readonly layoutHeight: number;
+  readonly height: number;
+  readonly rawTop: number;
+  readonly editableFocused: boolean;
+  readonly coarse: boolean;
+}): boolean {
+  const delta = raw.layoutHeight - raw.height;
+  if (delta > KEYBOARD_OPEN_DELTA_PX) return true;
+  if (!raw.editableFocused || !raw.coarse) return false;
+  return raw.rawTop > 0 || delta > 40;
+}
+
 export function normalizeVisualViewportOffsets(raw: {
   readonly layoutWidth: number;
   readonly layoutHeight: number;
@@ -62,31 +108,35 @@ export function normalizeVisualViewportOffsets(raw: {
   readonly offsetTop: number;
   readonly offsetLeft: number;
   readonly scale?: number;
+  readonly editableFocused?: boolean;
+  readonly coarse?: boolean;
 }): {
   readonly top: number;
   readonly left: number;
   readonly keyboardOpen: boolean;
 } {
-  const keyboardOpen = raw.layoutHeight - raw.height > KEYBOARD_OPEN_DELTA_PX;
   const zoomed = (raw.scale ?? 1) > 1.01;
-  if (!zoomed && !keyboardOpen) {
-    return { top: 0, left: 0, keyboardOpen };
-  }
   const rawTop = Math.max(0, Math.round(raw.offsetTop));
   const rawLeft = Math.max(0, Math.round(raw.offsetLeft));
-  if (zoomed) {
-    return { top: rawTop, left: rawLeft, keyboardOpen };
+  const editableFocused = raw.editableFocused ?? false;
+  // iOS Chrome (WKWebView) often shrinks `window.innerHeight` alongside
+  // `visualViewport.height` while shifting `visualViewport.offsetTop` down to
+  // keep the focused textarea above the keyboard. Never zero out `offsetTop`
+  // while an editable input is focused or a keyboard delta is active.
+  const keyboardOpen = isKeyboardViewportOpen({
+    layoutHeight: raw.layoutHeight,
+    height: raw.height,
+    rawTop,
+    editableFocused,
+    coarse: raw.coarse ?? false,
+  });
+  if (!zoomed && !keyboardOpen && !editableFocused) {
+    return { top: 0, left: 0, keyboardOpen: false };
   }
-  const maxTop = Math.max(0, raw.layoutHeight - raw.height);
-  const maxLeft = Math.max(0, raw.layoutWidth - raw.width);
-  return {
-    top: Math.min(rawTop, maxTop),
-    left: Math.min(rawLeft, maxLeft),
-    keyboardOpen,
-  };
+  return { top: rawTop, left: rawLeft, keyboardOpen };
 }
 
-function readRawVisualMetrics(): {
+function readRawVisualMetrics(coarse: boolean): {
   layoutWidth: number;
   layoutHeight: number;
   top: number;
@@ -119,6 +169,8 @@ function readRawVisualMetrics(): {
     offsetTop: vv.offsetTop,
     offsetLeft: vv.offsetLeft,
     scale: vv.scale,
+    editableFocused: isEditableElementFocused(),
+    coarse,
   });
   return {
     layoutWidth,
@@ -133,9 +185,9 @@ function readRawVisualMetrics(): {
 
 function measureVisualViewport(): VisualViewportSnapshot {
   if (typeof window === "undefined") return SSR_SNAPSHOT;
-  const raw = readRawVisualMetrics();
-  const kb = Math.max(0, Math.round(raw.layoutHeight - (raw.top + raw.height)));
   const coarse = isCoarsePointer();
+  const raw = readRawVisualMetrics(coarse);
+  const kb = Math.max(0, Math.round(raw.layoutHeight - (raw.top + raw.height)));
   const narrow = raw.width <= NARROW_VIEWPORT_MAX_PX;
   const short = raw.height <= SHORT_VIEWPORT_MAX_PX;
   const surfaceMode: SurfaceMode = !coarse && !narrow ? "floating" : "sheet";
@@ -160,6 +212,7 @@ let currentSnapshot: VisualViewportSnapshot | null = null;
 let currentSnapshotKey = "";
 let detachGlobal: (() => void) | null = null;
 let rafId: number | null = null;
+let settleEarlyTimerId: number | null = null;
 let settleTimerId: number | null = null;
 
 function notifyIfChanged(): void {
@@ -185,11 +238,16 @@ function scheduleSync(): void {
 function scheduleKeyboardSettle(): void {
   scheduleSync();
   if (typeof window === "undefined") return;
+  if (settleEarlyTimerId !== null) window.clearTimeout(settleEarlyTimerId);
   if (settleTimerId !== null) window.clearTimeout(settleTimerId);
+  settleEarlyTimerId = window.setTimeout(() => {
+    settleEarlyTimerId = null;
+    notifyIfChanged();
+  }, 120);
   settleTimerId = window.setTimeout(() => {
     settleTimerId = null;
     notifyIfChanged();
-  }, 350);
+  }, 360);
 }
 
 function attachGlobalListeners(): () => void {
@@ -202,6 +260,7 @@ function attachGlobalListeners(): () => void {
   window.addEventListener("resize", notifyIfChanged, { passive: true });
   window.addEventListener("scroll", scheduleSync, { passive: true });
   window.addEventListener("orientationchange", scheduleSync, { passive: true });
+  window.addEventListener("focusin", scheduleKeyboardSettle, true);
   window.addEventListener("focusout", scheduleKeyboardSettle, true);
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
   vv?.addEventListener("scroll", notifyIfChanged, { passive: true });
@@ -212,6 +271,10 @@ function attachGlobalListeners(): () => void {
       window.cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (settleEarlyTimerId !== null) {
+      window.clearTimeout(settleEarlyTimerId);
+      settleEarlyTimerId = null;
+    }
     if (settleTimerId !== null) {
       window.clearTimeout(settleTimerId);
       settleTimerId = null;
@@ -219,6 +282,7 @@ function attachGlobalListeners(): () => void {
     window.removeEventListener("resize", notifyIfChanged);
     window.removeEventListener("scroll", scheduleSync);
     window.removeEventListener("orientationchange", scheduleSync);
+    window.removeEventListener("focusin", scheduleKeyboardSettle, true);
     window.removeEventListener("focusout", scheduleKeyboardSettle, true);
     vv?.removeEventListener("resize", notifyIfChanged);
     vv?.removeEventListener("scroll", notifyIfChanged);

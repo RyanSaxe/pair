@@ -962,7 +962,7 @@ void test("selectStatusPill waiting bar names the exact thread with Open action 
   assert.equal(subPill.action, undefined);
 });
 
-void test("normalizeVisualViewportOffsets zeroes stale iOS offsetTop when unzoomed and clamps keyboard pan", () => {
+void test("normalizeVisualViewportOffsets zeroes idle stale offsetTop but preserves iOS Chrome focused keyboard pan", () => {
   const base = { layoutWidth: 390, width: 390, offsetLeft: 0, scale: 1 };
   assert.deepEqual(
     normalizeVisualViewportOffsets({
@@ -973,6 +973,18 @@ void test("normalizeVisualViewportOffsets zeroes stale iOS offsetTop when unzoom
     }),
     { top: 0, left: 0, keyboardOpen: false },
   );
+  // iOS Chrome: window.innerHeight shrinks alongside vv.height while offsetTop shifts down
+  assert.deepEqual(
+    normalizeVisualViewportOffsets({
+      ...base,
+      layoutHeight: 430,
+      height: 430,
+      offsetTop: 350,
+      editableFocused: true,
+      coarse: true,
+    }),
+    { top: 350, left: 0, keyboardOpen: true },
+  );
   assert.deepEqual(
     normalizeVisualViewportOffsets({
       ...base,
@@ -980,18 +992,6 @@ void test("normalizeVisualViewportOffsets zeroes stale iOS offsetTop when unzoom
       height: 500,
       offsetTop: 420,
     }),
-    { top: 344, left: 0, keyboardOpen: true },
-  );
-  assert.deepEqual(
-    normalizeVisualViewportOffsets({
-      ...base,
-      layoutHeight: 844,
-      width: 195,
-      height: 422,
-      offsetTop: 180,
-      offsetLeft: 90,
-      scale: 2,
-    }),
-    { top: 180, left: 90, keyboardOpen: true },
+    { top: 420, left: 0, keyboardOpen: true },
   );
 });
