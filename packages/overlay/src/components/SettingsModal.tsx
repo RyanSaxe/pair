@@ -40,11 +40,13 @@ import {
   setBarPlacementSlot,
   setDefaultCommentMode,
   setQuickReactions,
+  setStatusVisibility,
   subscribeOverlayPrefs,
   type ActivityBarMode,
   type DefaultCommentMode,
   type LayoutBucket,
   type PlacementTarget,
+  type StatusVisibility,
 } from "../state/overlayPrefs.ts";
 import {
   surfaceSizeKey,
@@ -70,6 +72,7 @@ import {
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { QuickReactionsSetting } from "./QuickReactionsSetting.tsx";
 import { SettingsShortcutsTab } from "./SettingsShortcutsTab.tsx";
+import { StatusVisibilitySetting } from "./StatusVisibilitySetting.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const selectViewportKey = (snap: {
@@ -272,6 +275,8 @@ function AppearanceTab(props: {
   bucket: LayoutBucket;
   dockSlot: DockSlot;
   statusSlot: StatusSlot;
+  desktopStatusVisibility: StatusVisibility;
+  compactStatusVisibility: StatusVisibility;
   activityBar: ActivityBarMode;
   defaultCommentMode: DefaultCommentMode;
   quickReactions: readonly string[];
@@ -281,6 +286,10 @@ function AppearanceTab(props: {
   onSelectMode: (mode: ThemeMode) => void;
   onSelectPreset: (preset: ThemePresetId) => void;
   onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
+  onSelectStatusVisibility: (
+    bucket: LayoutBucket,
+    value: StatusVisibility,
+  ) => void;
   onSelectActivityBar: (mode: ActivityBarMode) => void;
   onSelectCommentMode: (mode: DefaultCommentMode) => void;
   onSelectQuickReactions: (emojis: readonly string[]) => void;
@@ -374,6 +383,12 @@ function AppearanceTab(props: {
         statusSlot={props.statusSlot}
         bucket={props.bucket}
         onSelectSlot={props.onSelectSlot}
+      />
+
+      <StatusVisibilitySetting
+        desktop={props.desktopStatusVisibility}
+        compact={props.compactStatusVisibility}
+        onChange={props.onSelectStatusVisibility}
       />
 
       <div className="settings-group">
@@ -707,10 +722,16 @@ function useSettingsOverlayPrefs(): {
   readonly bucket: LayoutBucket;
   readonly dockSlot: DockSlot;
   readonly statusSlot: StatusSlot;
+  readonly desktopStatusVisibility: StatusVisibility;
+  readonly compactStatusVisibility: StatusVisibility;
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
   readonly quickReactions: readonly string[];
   readonly selectSlot: (target: PlacementTarget, next: DockSlot) => void;
+  readonly selectStatusVisibility: (
+    targetBucket: LayoutBucket,
+    value: StatusVisibility,
+  ) => void;
   readonly selectActivityBar: (mode: ActivityBarMode) => void;
   readonly selectCommentMode: (mode: DefaultCommentMode) => void;
   readonly selectQuickReactions: (emojis: readonly string[]) => void;
@@ -731,11 +752,15 @@ function useSettingsOverlayPrefs(): {
     bucket,
     dockSlot: active.dockSlot,
     statusSlot: active.statusSlot,
+    desktopStatusVisibility: prefs.desktop.statusVisibility,
+    compactStatusVisibility: prefs.compact.statusVisibility,
     activityBar: prefs.activityBar,
     defaultCommentMode: prefs.defaultCommentMode,
     quickReactions: prefs.quickReactions,
     selectSlot: (target, next) =>
       setPrefs(setBarPlacementSlot({ bucket, target, slot: next })),
+    selectStatusVisibility: (targetBucket, value) =>
+      setPrefs(setStatusVisibility(targetBucket, value)),
     selectActivityBar: (mode) => setPrefs(setActivityBarMode(mode)),
     selectCommentMode: (mode) => setPrefs(setDefaultCommentMode(mode)),
     selectQuickReactions: (emojis) => setPrefs(setQuickReactions(emojis)),
@@ -884,6 +909,8 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               bucket={overlayPrefs.bucket}
               dockSlot={overlayPrefs.dockSlot}
               statusSlot={overlayPrefs.statusSlot}
+              desktopStatusVisibility={overlayPrefs.desktopStatusVisibility}
+              compactStatusVisibility={overlayPrefs.compactStatusVisibility}
               activityBar={overlayPrefs.activityBar}
               defaultCommentMode={overlayPrefs.defaultCommentMode}
               quickReactions={overlayPrefs.quickReactions}
@@ -893,6 +920,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               onSelectMode={(mode) => themeSync.patchTheme({ mode })}
               onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
               onSelectSlot={overlayPrefs.selectSlot}
+              onSelectStatusVisibility={overlayPrefs.selectStatusVisibility}
               onSelectActivityBar={overlayPrefs.selectActivityBar}
               onSelectCommentMode={overlayPrefs.selectCommentMode}
               onSelectQuickReactions={overlayPrefs.selectQuickReactions}

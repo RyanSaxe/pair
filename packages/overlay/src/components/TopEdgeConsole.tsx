@@ -13,9 +13,11 @@ import type { CalmRunSummary } from "../state/calmStatus.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import {
   readActiveStatusSlot,
+  readActiveStatusVisibility,
   readOverlayPrefs,
   subscribeOverlayPrefs,
   type ActivityBarMode,
+  type StatusVisibility,
 } from "../state/overlayPrefs.ts";
 import type { StatusSlot } from "../state/dockSlots.ts";
 import type { WakeRetryRequest } from "../transport.ts";
@@ -23,10 +25,13 @@ import { useConsoleMorph } from "../hooks/useConsoleMorph.ts";
 import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import {
-  CopyChip,
+  CopyFallbackPanel,
   hasInlineChips,
+  OfflineDrawerBody,
   RunRow,
   runThreadId,
+  SecondaryReplyShelf,
+  ShelfRow,
   StatusActionButtons,
   StatusPips,
 } from "./TopEdgeConsoleParts.tsx";
@@ -40,30 +45,6 @@ export interface TopEdgeConsoleProps {
   readonly onRetryWake: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
-}
-
-function OfflineDrawerBody(props: {
-  readonly copyText?: string;
-  readonly onCopyFallback: (text: string) => void;
-}): ReactElement {
-  return (
-    <div className="tec-offline-body">
-      <p className="tec-drawer-empty">
-        Copy your notes to hand off to an agent.
-      </p>
-      {props.copyText && (
-        <div className="tec-drawer-ft">
-          <CopyChip
-            text={props.copyText}
-            label="Copy for agent"
-            tone="danger"
-            primary
-            onFallback={props.onCopyFallback}
-          />
-        </div>
-      )}
-    </div>
-  );
 }
 
 function PrimaryRunsBody(props: {
@@ -169,88 +150,6 @@ function RunDrawer(props: {
             ))}
         </div>
       )}
-    </section>
-  );
-}
-
-function ShelfRow(props: {
-  readonly item: StatusPillModel;
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
-  readonly onCopyFallback: (text: string) => void;
-}): ReactElement {
-  const { item } = props;
-  return (
-    <div className="tec-shelf" data-tone={item.tone}>
-      <div className="tec-left">
-        <span
-          className={item.busy ? "tec-dot is-busy" : "tec-dot"}
-          data-tone={item.tone}
-          aria-hidden="true"
-        />
-        <span className="tec-shelf-title">{item.text}</span>
-      </div>
-      <div className="tec-actions">
-        <StatusActionButtons
-          item={item}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={props.onCopyFallback}
-        />
-      </div>
-    </div>
-  );
-}
-
-function SecondaryReplyShelf(props: {
-  readonly label: string;
-  readonly action: StatusPillAction;
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-}): ReactElement {
-  return (
-    <div className="tec-shelf" data-tone="accent">
-      <div className="tec-left">
-        <span className="tec-dot" data-tone="accent" aria-hidden="true" />
-        <span className="tec-shelf-title">Agent replied</span>
-      </div>
-      <div className="tec-actions">
-        <button
-          type="button"
-          className="tec-chip is-accent"
-          onClick={() => props.onStatusAction(props.action)}
-        >
-          {props.label}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function CopyFallbackPanel(props: {
-  readonly text: string;
-  readonly onClose: () => void;
-}): ReactElement {
-  return (
-    <section className="tec-drawer" aria-label="Copy fallback">
-      <div className="tec-offline-body">
-        <p className="tec-drawer-empty">
-          Clipboard access is unavailable on this origin. Select and copy:
-        </p>
-        <textarea
-          readOnly
-          rows={3}
-          className="tec-copy-fallback-area"
-          value={props.text}
-          onFocus={(ev) => ev.currentTarget.select()}
-        />
-        <div className="tec-drawer-ft">
-          <button type="button" className="tec-chip" onClick={props.onClose}>
-            Close
-          </button>
-        </div>
-      </div>
     </section>
   );
 }
@@ -751,6 +650,8 @@ function deriveConsoleUiState(
   keys: {
     drawerOpen: boolean;
     tuckedForKey: string | null;
+    expandedForKey: string | null;
+    statusVisibility: StatusVisibility;
     copyFallback: { key: string; text: string } | null;
   },
 ): ConsoleDerivedState {
@@ -763,10 +664,16 @@ function deriveConsoleUiState(
       copyFallbackText: null,
     };
   }
+  const retractable = canRetractStatus(status);
+  const tucked =
+    retractable &&
+    (keys.statusVisibility === "tucked"
+      ? keys.expandedForKey !== attentionKey
+      : keys.tuckedForKey === attentionKey);
   return {
     attentionKey,
     drawerOpen: hasStatusDrawer(status) && keys.drawerOpen,
-    tucked: canRetractStatus(status) && keys.tuckedForKey === attentionKey,
+    tucked,
     copyFallbackText:
       keys.copyFallback?.key === attentionKey ? keys.copyFallback.text : null,
   };
@@ -779,6 +686,7 @@ const selectViewportSizeKey = (snap: {
 
 function useConsolePreferences(): {
   readonly statusSlot: StatusSlot;
+  readonly statusVisibility: StatusVisibility;
   readonly activityBar: ActivityBarMode;
 } {
   const vpKey = useVisualViewportSelect(selectViewportSizeKey);
@@ -789,6 +697,7 @@ function useConsolePreferences(): {
   const vh = Number(vhStr) || undefined;
   return {
     statusSlot: readActiveStatusSlot(vw, vh),
+    statusVisibility: readActiveStatusVisibility(vw, vh),
     activityBar: readOverlayPrefs().activityBar,
   };
 }
@@ -859,25 +768,44 @@ function useShownStatus(
   return { shown, visible };
 }
 
+function isConsoleHidden(
+  status: StatusPillModel | null,
+  hidden: boolean | undefined,
+  statusVisibility: StatusVisibility,
+): boolean {
+  if (hidden) return true;
+  return (
+    status !== null && statusVisibility === "hidden" && canRetractStatus(status)
+  );
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
   const { status, hidden, openThreadId, onStatusAction } = props;
-  const { statusSlot, activityBar } = useConsolePreferences();
+  const { statusSlot, statusVisibility, activityBar } = useConsolePreferences();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
+  const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
   const [drawerMorphTick, setDrawerMorphTick] = useState(0);
   const [copyFallback, setCopyFallback] = useState<{
     key: string;
     text: string;
   } | null>(null);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
-  const { shown, visible } = useShownStatus(status, hidden, consoleRef);
-  const canOpenDrawer = Boolean(shown && hasStatusDrawer(shown));
+  const { shown, visible } = useShownStatus(
+    status,
+    isConsoleHidden(status, hidden, statusVisibility),
+    consoleRef,
+  );
+  const canOpenDrawer = shown !== null && hasStatusDrawer(shown);
+  const canTuck = shown !== null && canRetractStatus(shown);
   if (drawerOpen && !canOpenDrawer) setDrawerOpen(false);
   const ui = deriveConsoleUiState(shown, {
     drawerOpen,
     tuckedForKey,
+    expandedForKey,
+    statusVisibility,
     copyFallback,
   });
   const morphKey = buildMorphKey({
@@ -902,7 +830,8 @@ export function TopEdgeConsole(
   const handleExpand = useCallback((): void => {
     captureRect();
     setTuckedForKey(null);
-  }, [captureRect]);
+    setExpandedForKey(ui.attentionKey);
+  }, [captureRect, ui.attentionKey]);
 
   const handleToggleDrawer = useCallback((): void => {
     captureRect();
@@ -914,18 +843,20 @@ export function TopEdgeConsole(
     setDrawerOpen(false);
     setCopyFallback(null);
     setTuckedForKey(ui.attentionKey);
+    setExpandedForKey(null);
   }, [captureRect, ui.attentionKey]);
 
   const handleUntuckAndOpen = useCallback((): void => {
     captureRect();
     setTuckedForKey(null);
+    setExpandedForKey(ui.attentionKey);
     if (shown && hasStatusDrawer(shown)) setDrawerOpen(true);
-  }, [captureRect, shown]);
+  }, [captureRect, shown, ui.attentionKey]);
 
   useConsoleShortcuts({
     visible,
-    canDrawer: Boolean(shown && hasStatusDrawer(shown)),
-    canTuck: Boolean(shown && canRetractStatus(shown)),
+    canDrawer: canOpenDrawer,
+    canTuck,
     tucked: ui.tucked,
     onToggleDrawer: handleToggleDrawer,
     onUntuckAndOpen: handleUntuckAndOpen,

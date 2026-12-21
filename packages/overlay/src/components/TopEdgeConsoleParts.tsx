@@ -407,3 +407,111 @@ export function StatusActionButtons(props: {
     </>
   );
 }
+
+export function OfflineDrawerBody(props: {
+  readonly copyText?: string;
+  readonly onCopyFallback: (text: string) => void;
+}): ReactElement {
+  return (
+    <div className="tec-offline-body">
+      <p className="tec-drawer-empty">
+        Copy your notes to hand off to an agent.
+      </p>
+      {props.copyText && (
+        <div className="tec-drawer-ft">
+          <CopyChip
+            text={props.copyText}
+            label="Copy for agent"
+            tone="danger"
+            primary
+            onFallback={props.onCopyFallback}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ShelfRow(props: {
+  readonly item: StatusPillModel;
+  readonly onStatusAction: (action: StatusPillAction) => void;
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly onCopyFallback: (text: string) => void;
+}): ReactElement {
+  const { item } = props;
+  return (
+    <div className="tec-shelf" data-tone={item.tone}>
+      <div className="tec-left">
+        <span
+          className={item.busy ? "tec-dot is-busy" : "tec-dot"}
+          data-tone={item.tone}
+          aria-hidden="true"
+        />
+        <span className="tec-shelf-title">{item.text}</span>
+      </div>
+      <div className="tec-actions">
+        <StatusActionButtons
+          item={item}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onRetryWake={props.onRetryWake}
+          onCopyFallback={props.onCopyFallback}
+        />
+      </div>
+    </div>
+  );
+}
+
+export function SecondaryReplyShelf(props: {
+  readonly label: string;
+  readonly action: StatusPillAction;
+  readonly onStatusAction: (action: StatusPillAction) => void;
+}): ReactElement {
+  return (
+    <div className="tec-shelf" data-tone="accent">
+      <div className="tec-left">
+        <span className="tec-dot" data-tone="accent" aria-hidden="true" />
+        <span className="tec-shelf-title">Agent replied</span>
+      </div>
+      <div className="tec-actions">
+        <button
+          type="button"
+          className="tec-chip is-accent"
+          onClick={() => props.onStatusAction(props.action)}
+        >
+          {props.label}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function CopyFallbackPanel(props: {
+  readonly text: string;
+  readonly onClose: () => void;
+}): ReactElement {
+  return (
+    <section className="tec-drawer" aria-label="Copy fallback">
+      <div className="tec-offline-body">
+        <p className="tec-drawer-empty">
+          Clipboard access is unavailable on this origin. Select and copy:
+        </p>
+        <textarea
+          readOnly
+          rows={3}
+          className="tec-copy-fallback-area"
+          value={props.text}
+          onFocus={(ev) => ev.currentTarget.select()}
+        />
+        <div className="tec-drawer-ft">
+          <button type="button" className="tec-chip" onClick={props.onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

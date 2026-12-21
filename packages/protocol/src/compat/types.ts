@@ -452,6 +452,7 @@ export type OverlayDockSlot =
 
 export type OverlayStatusSlot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
 export type OverlayCompactSlot = "tc" | "bc";
+export type OverlayStatusVisibility = "visible" | "tucked" | "hidden";
 export type OverlayActivityBarMode = "sweep" | "pulse" | "calm" | "off";
 export type OverlayCommentMode = "note" | "ask";
 
@@ -459,10 +460,12 @@ export interface OverlayPreferences {
   desktop?: {
     dockSlot?: OverlayDockSlot;
     statusSlot?: OverlayStatusSlot;
+    statusVisibility?: OverlayStatusVisibility;
   };
   compact?: {
     dockSlot?: OverlayCompactSlot;
     statusSlot?: OverlayCompactSlot;
+    statusVisibility?: OverlayStatusVisibility;
   };
   activityBar?: OverlayActivityBarMode;
   defaultCommentMode?: OverlayCommentMode;

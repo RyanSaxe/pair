@@ -48,6 +48,12 @@ export const OverlayActivityBarModeSchema = z.enum([
   "off",
 ]);
 
+export const OverlayStatusVisibilitySchema = z.enum([
+  "visible",
+  "tucked",
+  "hidden",
+]);
+
 export const OverlayCommentModeSchema = z.enum(["note", "ask"]);
 
 export const OverlayPreferencesSchema = z.object({
@@ -55,12 +61,14 @@ export const OverlayPreferencesSchema = z.object({
     .object({
       dockSlot: OverlayDockSlotSchema.optional(),
       statusSlot: OverlayStatusSlotSchema.optional(),
+      statusVisibility: OverlayStatusVisibilitySchema.optional(),
     })
     .optional(),
   compact: z
     .object({
       dockSlot: OverlayCompactSlotSchema.optional(),
       statusSlot: OverlayCompactSlotSchema.optional(),
+      statusVisibility: OverlayStatusVisibilitySchema.optional(),
     })
     .optional(),
   activityBar: OverlayActivityBarModeSchema.optional(),

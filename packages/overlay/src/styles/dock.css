@@ -832,6 +832,51 @@
   }
 }
 
+/* Directional entrance for dock overflow popover */
+.dock-overflow-menu[data-side] {
+  animation: dock-overflow-enter-up 170ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="top"] {
+  animation: dock-overflow-enter-down 180ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="right"] {
+  animation: dock-overflow-enter-left 180ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="left"] {
+  animation: dock-overflow-enter-right 180ms var(--ease);
+}
+
+@keyframes dock-overflow-enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.97);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .dock,
   .dock.folding,
@@ -841,7 +886,9 @@
   .dock-items-inner,
   .dock .pill,
   .dock .grip,
-  .dock-quiet-chev {
+  .dock-quiet-chev,
+  .dock-overflow-menu,
+  .dock-overflow-menu[data-side] {
     animation: none !important;
     transition: none !important;
   }

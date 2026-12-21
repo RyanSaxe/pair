@@ -7,8 +7,8 @@
  */
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-const MIN_TEXTAREA_HEIGHT_PX = 36;
-const MAX_TEXTAREA_HEIGHT_PX = 132;
+const MIN_TEXTAREA_HEIGHT_PX = 56;
+const MAX_TEXTAREA_HEIGHT_PX = 152;
 
 function resolveEffectiveMaxHeight(
   cs: CSSStyleDeclaration,

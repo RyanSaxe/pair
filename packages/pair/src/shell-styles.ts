@@ -825,20 +825,20 @@ button.pair-pop-row:hover {
 }
 .pair-doc {
   --doc-pad-x: 40px;
-  --doc-pad-b: 88px;
+  --doc-pad-b: 32px;
   width: 100%;
   max-width: none;
   box-sizing: border-box;
   margin: 0 auto;
   padding-top: 14px;
   padding-right: var(--doc-pad-x, 40px);
-  padding-bottom: calc(var(--doc-pad-b, 88px) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--doc-pad-b, 32px) + var(--pair-dock-bottom, 0px) + env(safe-area-inset-bottom, 0px));
   padding-left: var(--doc-pad-x, 40px);
   font-size: 14.5px;
   line-height: 1.6;
 }
 .pair-doc:not(:has(> .pg-strip)) {
-  padding-top: 40px;
+  padding-top: 24px;
 }
 .pair-doc .pk-page {
   max-width: none;

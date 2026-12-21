@@ -40,6 +40,10 @@
 
 .ov-root[data-vv-short="true"] .composer-scroll {
   max-height: 84px;
+  padding: 0;
+}
+
+.ov-root[data-vv-short="true"] .composer textarea {
   padding: 7px 10px 4px;
 }
 
