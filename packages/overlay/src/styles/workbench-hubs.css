@@ -489,10 +489,101 @@
   color: var(--fg-3);
 }
 
-.cw-page-preview-wrap {
-  margin-top: 14px;
+/* Warm 1:1 live page preview in CommandSheet / Search */
+.cw-scroll.is-live-preview {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.ov-root[data-vv-narrow="true"] .cw-page-preview-wrap {
-  display: none;
+.cw-live-preview {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  background: var(--page);
+  overflow: hidden;
+}
+
+.cw-preview-progress {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 5;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.cw-live-preview[data-loading="true"] .cw-preview-progress {
+  opacity: 1;
+}
+
+.cw-preview-progress::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--accent) 45%,
+    transparent
+  );
+  animation: cw-preview-sweep 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes cw-preview-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+.cw-live-preview-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--page);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 1;
+  transition: opacity 120ms ease;
+}
+
+.cw-live-preview-frame[data-active="true"] {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 2;
+}
+
+.cw-preview-versions-ft {
+  flex: none;
+  padding: 8px 16px 10px;
+  border-top: 1px solid var(--cw-line);
+  background: var(--raise);
+  max-height: 132px;
+  overflow-y: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cw-preview-progress::before {
+    animation: none;
+    width: 100%;
+    background: var(--accent);
+    opacity: 0.55;
+  }
+  .cw-live-preview-frame {
+    transition: none;
+  }
 }

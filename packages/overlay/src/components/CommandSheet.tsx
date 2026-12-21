@@ -803,6 +803,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         inboxCount={data.inboxCount}
         waitingCount={data.waitingCount}
         hubsLiveCount={hubsCtrl.liveCount}
+        searchMatchCount={visibleItems.length}
         backLabel={backLabel}
         onQueryChange={(next, nextCaret) => {
           if (hasNamespaceToken(next)) filters.setLocalOnly(false);

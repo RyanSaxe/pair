@@ -71,6 +71,23 @@
   color: var(--fg-2);
 }
 
+.cw-tabs-sep {
+  width: 1px;
+  height: 14px;
+  align-self: center;
+  background: var(--cw-line);
+  flex: none;
+}
+
+.cw-tab-ic {
+  flex: none;
+  opacity: 0.78;
+}
+
+.cw-tab[data-active] .cw-tab-ic {
+  opacity: 1;
+}
+
 .cw-tabs-hint {
   font: 400 11px/1 var(--sans);
   color: var(--fg-3);

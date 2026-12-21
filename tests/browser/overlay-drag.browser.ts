@@ -239,7 +239,7 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
   await searchInput.click();
   await searchInput.fill("hello");
   assert.equal(await searchInput.inputValue(), "hello");
-  const searchTab = sheet.getByRole("tab", { name: "Search", exact: true });
+  const searchTab = sheet.getByRole("tab", { name: /^Search(?:\s+\(\d+\))?$/ });
   await searchTab.click();
   assert.equal(await searchTab.getAttribute("aria-selected"), "true");
   const sheetAfterControls = await settledBox(sheet);

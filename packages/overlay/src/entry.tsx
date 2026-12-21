@@ -37,6 +37,7 @@ import {
   SHADOW_THEME_STYLE_ID,
   writeStoredOverlayTheme,
 } from "./overlayPresentation.ts";
+import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import commentsDrawerCss from "./styles/comments-drawer.css";
 import composerCss from "./styles/composer.css";
@@ -627,7 +628,11 @@ function isPreviewEmbedFrame(): boolean {
 
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
-  if (isPreviewEmbedFrame() || isNestedInsidePairFrame()) return;
+  if (isPreviewEmbedFrame()) {
+    installPreviewMatchBridge();
+    return;
+  }
+  if (isNestedInsidePairFrame()) return;
   const el = document.getElementById("__pair_config__");
   if (!el?.textContent) return;
   const config = parseOverlayConfig(el.textContent);

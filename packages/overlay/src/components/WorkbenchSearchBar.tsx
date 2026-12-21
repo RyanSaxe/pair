@@ -33,6 +33,7 @@ export interface WorkbenchSearchBarProps {
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsLiveCount?: number;
+  readonly searchMatchCount?: number;
   readonly backLabel: string;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
@@ -57,6 +58,7 @@ function WorkbenchTabButton(props: {
   readonly label: string;
   readonly active: boolean;
   readonly count?: number;
+  readonly icon?: ReactElement;
   readonly onSelect: (next: WorkbenchView) => void;
 }): ReactElement {
   return (
@@ -70,6 +72,7 @@ function WorkbenchTabButton(props: {
       onMouseDown={preventMouseFocusSteal}
       onClick={() => props.onSelect(props.view)}
     >
+      {props.icon}
       <span>{props.label}</span>
       {props.count !== undefined && (
         <span className="cw-tab-n">({props.count})</span>
@@ -83,8 +86,14 @@ export function WorkbenchTabs(props: {
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsLiveCount?: number;
+  readonly searchMatchCount?: number;
+  readonly query?: string;
   readonly onChangeView: (next: WorkbenchView) => void;
 }): ReactElement {
+  const activeSearchCount =
+    props.effectiveView === "search" && (props.query?.trim().length ?? 0) > 0
+      ? props.searchMatchCount
+      : undefined;
   return (
     <div className="cw-tabs" role="tablist" aria-label="Workbench view">
       <div className="cw-tabs-list">
@@ -109,10 +118,13 @@ export function WorkbenchTabs(props: {
           count={props.hubsLiveCount ?? 0}
           onSelect={props.onChangeView}
         />
+        <span className="cw-tabs-sep" aria-hidden="true" />
         <WorkbenchTabButton
           view="search"
           label="Search"
+          icon={<Search size={13} className="cw-tab-ic" aria-hidden="true" />}
           active={props.effectiveView === "search"}
+          count={activeSearchCount}
           onSelect={props.onChangeView}
         />
       </div>
@@ -470,6 +482,8 @@ export function WorkbenchSearchBar(
         inboxCount={props.inboxCount}
         waitingCount={props.waitingCount}
         hubsLiveCount={props.hubsLiveCount}
+        searchMatchCount={props.searchMatchCount}
+        query={props.query}
         onChangeView={props.onChangeView}
       />
     </div>

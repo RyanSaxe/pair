@@ -1,4 +1,5 @@
 import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
+import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
 /**
  * Right live reading & reply pane of the Split Command Workbench (`.cw-pane`,
  * the ONLY `--raise` surface): editorial Ask/Thread view with bare numbered
@@ -8,7 +9,7 @@ import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import {
   detectDocumentTheme,
   subscribeDocumentTheme,
@@ -586,52 +587,9 @@ function NoteReadingDoc(props: {
   );
 }
 
-function buildPagePreviewHref(href: string): string {
-  const [base = href, hash] = href.split("#", 2);
-  const sep = base.includes("?") ? "&" : "?";
-  return `${base}${sep}__pair_preview=1${hash ? `#${hash}` : ""}`;
-}
-
-function PageLivePreview(props: {
-  readonly item: WorkbenchPageItem;
-  readonly searchText: string;
-  readonly onOpenItem: (item: WorkbenchItem) => void;
-}): ReactElement | null {
-  const { item } = props;
-  if (!isOriginRelativeHref(item.href)) return null;
-  const previewSrc = buildPagePreviewHref(item.href);
-  return (
-    <div className="cw-page-preview-wrap">
-      <button
-        type="button"
-        className="cw-hub-preview-btn"
-        aria-label={`Open ${item.title}`}
-        onClick={() => props.onOpenItem(item)}
-      >
-        <span className="cw-hub-preview-stage" aria-hidden="true">
-          <iframe
-            key={previewSrc}
-            src={previewSrc}
-            title={`${item.title} preview`}
-            className="cw-hub-preview-frame"
-            sandbox="allow-scripts"
-            tabIndex={-1}
-            loading="lazy"
-          />
-        </span>
-        <span className="cw-hub-preview-badge" aria-hidden="true">
-          <span>{props.searchText ? "Jump to match" : "Open"}</span>
-          <ArrowUpRight size={12} />
-        </span>
-      </button>
-    </div>
-  );
-}
-
 function PageReadingDoc(props: {
   readonly item: WorkbenchPageItem;
   readonly searchText: string;
-  readonly onOpenItem: (item: WorkbenchItem) => void;
 }): ReactElement {
   const { item } = props;
   const cleanedSnippet = cleanPagePreviewSnippet(item.snippet, item.title);
@@ -646,11 +604,6 @@ function PageReadingDoc(props: {
       <h2 className="cw-h">{item.title}</h2>
       {showSubtitle && <p className="cw-meta">{subtitle}</p>}
       {body && <HighlightedProse text={body} query={props.searchText} />}
-      <PageLivePreview
-        item={item}
-        searchText={props.searchText}
-        onOpenItem={props.onOpenItem}
-      />
     </article>
   );
 }
@@ -714,16 +667,30 @@ function PaneReadingContent(
     );
   }
   if (item.kind === "page") {
+    const showVersions = !item.isCurrent || !props.hideRevisionFooter;
+    if (isOriginRelativeHref(item.href)) {
+      return (
+        <>
+          <WorkbenchPagePreview
+            href={item.href}
+            title={item.title}
+            theme={props.theme}
+            searchText={props.searchText}
+            snippet={cleanPagePreviewSnippet(item.snippet, item.title)}
+            onReturnToSearch={props.onReturnToSearch}
+          />
+          {showVersions && (
+            <div className="cw-preview-versions-ft">
+              <PageVersions key={item.key} {...props} item={item} />
+            </div>
+          )}
+        </>
+      );
+    }
     return (
       <>
-        <PageReadingDoc
-          item={item}
-          searchText={props.searchText}
-          onOpenItem={props.onOpenItem}
-        />
-        {(!item.isCurrent || !props.hideRevisionFooter) && (
-          <PageVersions key={item.key} {...props} item={item} />
-        )}
+        <PageReadingDoc item={item} searchText={props.searchText} />
+        {showVersions && <PageVersions key={item.key} {...props} item={item} />}
       </>
     );
   }
@@ -881,7 +848,14 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           />
         </div>
       )}
-      <div ref={scrollRef} className="cw-scroll">
+      <div
+        ref={scrollRef}
+        className={
+          props.item?.kind === "page" && isOriginRelativeHref(props.item.href)
+            ? "cw-scroll is-live-preview"
+            : "cw-scroll"
+        }
+      >
         <PaneReadingContent
           {...props}
           targetApiBase={targetApiBase}
