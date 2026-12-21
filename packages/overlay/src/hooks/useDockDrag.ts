@@ -564,6 +564,30 @@ export function useSidebarReappear(): { attr?: "true" } {
   return reappearing ? { attr: "true" } : {};
 }
 
+export function applyDockTranslate(
+  el: HTMLDivElement,
+  opts: {
+    readonly coord: DockCoord;
+    readonly orientation?: DockOrientation;
+    readonly place?: DockPlace;
+    readonly edgeFlush?: DockEdgeFlush;
+    readonly size?: { readonly w: number; readonly h: number };
+    readonly safe?: SafeInsets;
+    readonly viewport?: { readonly w: number; readonly h: number };
+  },
+): void {
+  const bottomAnchorOffset = resolveBottomAnchorOffset(opts);
+  if (bottomAnchorOffset === undefined) {
+    el.style.top = "0px";
+    el.style.bottom = "auto";
+    el.style.translate = `${opts.coord.x}px ${opts.coord.y}px`;
+    return;
+  }
+  el.style.top = "auto";
+  el.style.bottom = `${bottomAnchorOffset}px`;
+  el.style.translate = `${opts.coord.x}px 0px`;
+}
+
 export function useSyncDockTranslate(
   dockRef: RefObject<HTMLDivElement | null>,
   opts: {
@@ -581,7 +605,7 @@ export function useSyncDockTranslate(
   const bottomAnchorOffset = resolveBottomAnchorOffset(opts);
   useLayoutEffect(() => {
     const el = dockRef.current;
-    if (!el || dragging) return;
+    if (!el || dragging || el.dataset.morphing === "true") return;
     if (bottomAnchorOffset === undefined) {
       el.style.top = "0px";
       el.style.bottom = "auto";
@@ -686,10 +710,20 @@ const DOCK_MORPH_EASING = "300ms cubic-bezier(0.22, 1, 0.36, 1)";
 const DOCK_MORPH_TRANSITION = [
   `width ${DOCK_MORPH_EASING}`,
   `height ${DOCK_MORPH_EASING}`,
-  `translate ${DOCK_MORPH_EASING}`,
+  `margin-left ${DOCK_MORPH_EASING}`,
+  `margin-top ${DOCK_MORPH_EASING}`,
+  `margin-bottom ${DOCK_MORPH_EASING}`,
   `border-radius ${DOCK_MORPH_EASING}`,
   "box-shadow 200ms ease",
 ].join(", ");
+
+interface MorphRect {
+  readonly left: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly w: number;
+  readonly h: number;
+}
 
 function prefersReducedMotion(): boolean {
   return (
@@ -699,24 +733,142 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function clearMorphInlineStyles(el: HTMLDivElement): void {
+  el.style.width = "";
+  el.style.height = "";
+  el.style.marginLeft = "";
+  el.style.marginTop = "";
+  el.style.marginBottom = "";
+  el.style.overflow = "";
+  el.style.transition = "";
+  delete el.dataset.morphing;
+}
+
+function isNegligibleMorph(prev: MorphRect, next: MorphRect): boolean {
+  return (
+    Math.abs(prev.w - next.w) <= 1 &&
+    Math.abs(prev.h - next.h) <= 1 &&
+    Math.abs(prev.left - next.left) <= 1 &&
+    Math.abs(prev.top - next.top) <= 1
+  );
+}
+
+function startDockFlipMorph(
+  el: HTMLDivElement,
+  prev: MorphRect,
+  next: MorphRect,
+): () => void {
+  const isBottomAnchored = el.style.bottom !== "" && el.style.bottom !== "auto";
+  const dx = Math.round(prev.left - next.left);
+  const dy = isBottomAnchored
+    ? Math.round(prev.bottom - next.bottom)
+    : Math.round(prev.top - next.top);
+  el.dataset.morphing = "true";
+  el.style.transition = "none";
+  el.style.overflow = "hidden";
+  el.style.width = `${Math.round(prev.w)}px`;
+  el.style.height = `${Math.round(prev.h)}px`;
+  el.style.marginLeft = `${dx}px`;
+  if (isBottomAnchored) {
+    el.style.marginBottom = `${-dy}px`;
+  } else {
+    el.style.marginTop = `${dy}px`;
+  }
+  el.getBoundingClientRect();
+  el.style.transition = DOCK_MORPH_TRANSITION;
+  el.style.width = `${next.w}px`;
+  el.style.height = `${next.h}px`;
+  el.style.marginLeft = "0px";
+  el.style.marginTop = "0px";
+  el.style.marginBottom = "0px";
+
+  let finished = false;
+  let timerId: number | null = null;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    el.removeEventListener("transitionend", onEnd);
+    if (timerId !== null) window.clearTimeout(timerId);
+    clearMorphInlineStyles(el);
+  };
+  const onEnd = (ev: TransitionEvent): void => {
+    if (
+      ev.target === el &&
+      (ev.propertyName === "width" ||
+        ev.propertyName === "height" ||
+        ev.propertyName === "margin-left" ||
+        ev.propertyName === "margin-top")
+    ) {
+      finish();
+    }
+  };
+  el.addEventListener("transitionend", onEnd);
+  timerId = window.setTimeout(finish, 340);
+  return finish;
+}
+
+function measureMorphTargetRect(
+  el: HTMLDivElement,
+  resolveTargetPosition?: (
+    el: HTMLDivElement,
+    naturalSize: { readonly w: number; readonly h: number },
+  ) => void,
+): MorphRect {
+  clearMorphInlineStyles(el);
+  const natural = el.getBoundingClientRect();
+  const nextSize = {
+    w: Math.round(natural.width),
+    h: Math.round(natural.height),
+  };
+  if (nextSize.w > 0 && nextSize.h > 0) {
+    resolveTargetPosition?.(el, nextSize);
+  }
+  const target = el.getBoundingClientRect();
+  return {
+    left: target.left,
+    top: target.top,
+    bottom: target.bottom,
+    w: nextSize.w,
+    h: nextSize.h,
+  };
+}
+
 /**
- * FLIP width/height morph for dock minimize/expand transitions, matching
- * TopEdgeConsole's 300ms ease-out-quart ceiling retraction curve.
+ * Full-rect FLIP morph (left/top or bottom-anchored + width/height with
+ * clipped overflow) for dock minimize/expand transitions, matching
+ * TopEdgeConsole's 300ms ease-out-quart retraction curve with zero snap.
  */
 export function useDockMorph(
   dockRef: RefObject<HTMLDivElement | null>,
-  morphKey: string,
-  disabled: boolean,
+  opts: {
+    readonly morphKey: string;
+    readonly disabled: boolean;
+    readonly resolveTargetPosition?: (
+      el: HTMLDivElement,
+      naturalSize: { readonly w: number; readonly h: number },
+    ) => void;
+  },
 ): { captureRect: () => void } {
-  const prevRectRef = useRef<{ w: number; h: number } | null>(null);
+  const { morphKey, disabled, resolveTargetPosition } = opts;
+  const prevRectRef = useRef<MorphRect | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
+  const resolveTargetRef = useRef(resolveTargetPosition);
+  useLayoutEffect(() => {
+    resolveTargetRef.current = resolveTargetPosition;
+  });
 
   const captureRect = useCallback((): void => {
     const el = dockRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     if (rect.width > 0 && rect.height > 0) {
-      prevRectRef.current = { w: rect.width, h: rect.height };
+      prevRectRef.current = {
+        left: rect.left,
+        top: rect.top,
+        bottom: rect.bottom,
+        w: rect.width,
+        h: rect.height,
+      };
     }
   }, [dockRef]);
 
@@ -728,52 +880,15 @@ export function useDockMorph(
       prevRectRef.current = null;
       return undefined;
     }
-    el.style.width = "";
-    el.style.height = "";
-    el.style.transition = "";
-    const target = el.getBoundingClientRect();
-    const nextW = Math.round(target.width);
-    const nextH = Math.round(target.height);
+    const next = measureMorphTargetRect(el, resolveTargetRef.current);
     const prev = prevRectRef.current;
-    prevRectRef.current = { w: nextW, h: nextH };
-    if (
-      !prev ||
-      prefersReducedMotion() ||
-      (Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1)
-    ) {
+    prevRectRef.current = next;
+    if (!prev || prefersReducedMotion() || isNegligibleMorph(prev, next)) {
       return undefined;
     }
-    el.style.transition = "none";
-    el.style.width = `${Math.round(prev.w)}px`;
-    el.style.height = `${Math.round(prev.h)}px`;
-    el.getBoundingClientRect();
-    el.style.transition = DOCK_MORPH_TRANSITION;
-    el.style.width = `${nextW}px`;
-    el.style.height = `${nextH}px`;
-
-    let finished = false;
-    let timerId: number | null = null;
-    const clearStyles = (): void => {
-      if (finished) return;
-      finished = true;
-      el.removeEventListener("transitionend", onEnd);
-      if (timerId !== null) window.clearTimeout(timerId);
-      el.style.width = "";
-      el.style.height = "";
-      el.style.transition = "";
-    };
-    const onEnd = (ev: TransitionEvent): void => {
-      if (
-        ev.target === el &&
-        (ev.propertyName === "width" || ev.propertyName === "height")
-      ) {
-        clearStyles();
-      }
-    };
-    el.addEventListener("transitionend", onEnd);
-    timerId = window.setTimeout(clearStyles, 340);
-    cleanupRef.current = clearStyles;
-    return clearStyles;
+    const finish = startDockFlipMorph(el, prev, next);
+    cleanupRef.current = finish;
+    return finish;
   }, [disabled, dockRef, morphKey]);
 
   return { captureRect };

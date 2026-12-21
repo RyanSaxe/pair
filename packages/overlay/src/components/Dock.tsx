@@ -12,6 +12,7 @@ import { ArrowUp, Minus, MoreHorizontal } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import {
+  applyDockTranslate,
   useDockDrag,
   useDockMorph,
   useSidebarReappear,
@@ -54,8 +55,8 @@ import { DockOverflowMenu, type DockOverflowItem } from "./DockOverflow.tsx";
 import { DockSelectionPill } from "./DockSelectionPill.tsx";
 
 const FOLD_CLICK_GUARD_MS = 240;
-const FOLD_ANIM_MS = 300;
-const POST_FOLD_TIP_SUPPRESS_MS = 320;
+const FOLD_ANIM_MS = 340;
+const POST_FOLD_TIP_SUPPRESS_MS = 360;
 
 export interface DockProps {
   place: DockPlace;
@@ -787,15 +788,6 @@ export function Dock(props: DockProps): ReactElement {
     onSlotCommit: handleSlotCommit,
   });
 
-  const morph = useDockMorph(
-    dockRef,
-    `${effectiveSlot}:${String(effectiveFolded)}`,
-    drag.dragging || drag.still,
-  );
-  useEffect(() => {
-    morphCaptureRef.current = morph.captureRect;
-  }, [morph.captureRect]);
-
   const edgeFlush = drag.dragging ? "none" : slotToEdgeFlush(effectiveSlot);
   const overflowKey = `${effectiveSlot}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
   const overflow = useOverflowMenuState(overflowKey, props.onOpenOverflow);
@@ -814,6 +806,31 @@ export function Dock(props: DockProps): ReactElement {
     safe,
     viewport,
   });
+
+  const morph = useDockMorph(dockRef, {
+    morphKey: `${effectiveSlot}:${String(effectiveFolded)}`,
+    disabled: drag.dragging || drag.still,
+    resolveTargetPosition: (el, naturalSize) => {
+      const exactCoord = computeSlotCoord({
+        slot: effectiveSlot,
+        size: naturalSize,
+        viewport,
+        safe,
+      });
+      applyDockTranslate(el, {
+        coord: exactCoord,
+        orientation: effectiveOrientation,
+        place: derivedPlace,
+        edgeFlush,
+        size: naturalSize,
+        safe,
+        viewport,
+      });
+    },
+  });
+  useEffect(() => {
+    morphCaptureRef.current = morph.captureRect;
+  }, [morph.captureRect]);
 
   const showOverflowMenu = isOverflowMenuVisible({
     open: overflow.open,

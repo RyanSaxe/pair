@@ -11,6 +11,7 @@
   pointer-events: auto;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   padding: var(--dock-pad);
   border-radius: var(--dock-r);
@@ -43,8 +44,7 @@
 
 .dock[data-edge-flush="bottom"] {
   border-radius: var(--dock-r) var(--dock-r) 0 0;
-  padding: var(--dock-pad) var(--dock-pad)
-    calc(var(--dock-pad) + min(env(safe-area-inset-bottom, 0px), 6px));
+  padding: var(--dock-pad);
 }
 
 @media (hover: hover) {
@@ -57,12 +57,8 @@
 
 .dock.folding {
   transition:
-    translate 300ms var(--ease),
-    transform 220ms var(--ease),
     box-shadow 200ms ease,
-    padding 240ms var(--ease),
-    gap 240ms var(--ease),
-    border-radius 240ms var(--ease),
+    border-radius 300ms cubic-bezier(0.22, 1, 0.36, 1),
     opacity 220ms var(--ease);
 }
 
@@ -152,25 +148,27 @@
   }
 }
 
+@keyframes dock-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 .dock-items {
   position: relative;
   z-index: 1;
-  display: grid;
-  grid-template-columns: 1fr;
+  display: flex;
+  align-items: center;
   opacity: 1;
   overflow: visible;
-  transition:
-    grid-template-columns 260ms var(--ease),
-    opacity 170ms var(--ease);
+  animation: dock-fade-in 180ms var(--ease);
 }
 
 .dock.min .dock-items {
-  overflow: hidden;
-  pointer-events: none;
-  visibility: hidden;
-  width: 0;
-  height: 0;
-  grid-template-columns: 0fr;
+  display: none;
 }
 
 .dock.folding .dock-items {
@@ -207,6 +205,7 @@
 .dock-items-inner {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   min-width: 0;
   min-height: 0;
@@ -596,19 +595,11 @@
 }
 
 .dock.rail .dock-items {
-  grid-template-columns: none;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows 260ms var(--ease),
-    opacity 170ms var(--ease);
+  flex-direction: column;
 }
 
 .dock.rail .dock-items-inner {
   flex-direction: column;
-}
-
-.dock.rail.min .dock-items {
-  grid-template-rows: 0fr;
 }
 
 .dock.rail .lb {
@@ -666,6 +657,7 @@
   flex-direction: column;
   gap: 5px;
   color: var(--fg);
+  animation: dock-fade-in 180ms var(--ease);
 }
 
 .dock-tuck-handle {
@@ -709,6 +701,7 @@
   min-width: 0;
   height: 26px;
   min-height: 26px;
+  animation: dock-fade-in 180ms var(--ease);
   padding: 0 12px 0 10px;
   border-radius: 10px 10px 0 0;
   gap: 6px;
