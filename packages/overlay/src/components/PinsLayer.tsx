@@ -625,6 +625,7 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
   useViewportTick(active, {
     trackPageScroll: false,
     trackInnerScroll: false,
+    trackMotion: true,
   });
   useStickyPinSync({
     enabled: active,

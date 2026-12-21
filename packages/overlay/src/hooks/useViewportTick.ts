@@ -1,14 +1,22 @@
 /**
  * Re-triggers layout measurements on window resize, external host DOM changes
- * (such as async TSX mounts or Wrap toggles), and optional inner/page scroll.
+ * (such as async TSX mounts or Wrap toggles), optional inner/page scroll, and
+ * active host CSS/WAAPI layout animations so anchored marks track moving
+ * elements smoothly at 60fps across arbitrary HTML with zero CPU at rest.
  * visualViewport tracking is owned centrally by `viewport.ts`.
  */
 import { useEffect, useState } from "react";
+import { prefersReducedMotion } from "./usePresencePhase.ts";
 
 export interface ViewportTickOptions {
   trackPageScroll?: boolean;
   trackInnerScroll?: boolean;
+  trackMotion?: boolean;
 }
+
+const MOTION_BURST_MS = 320;
+const MOTION_EXTEND_MS = 180;
+const MAX_MOTION_SPAN_MS = 1500;
 
 function isInnerScrollEvent(event: Event): boolean {
   const target = event.target;
@@ -21,6 +29,12 @@ function isInnerScrollEvent(event: Event): boolean {
 
 function isSafeProbeNode(node: Node): boolean {
   return node instanceof Element && node.hasAttribute("data-pair-safe-probe");
+}
+
+function isHostOverlayEvent(event: Event, host: HTMLElement | null): boolean {
+  if (!host) return false;
+  const target = event.target;
+  return target instanceof Node && host.contains(target);
 }
 
 function isExternalMutation(
@@ -44,34 +58,121 @@ function isExternalMutation(
   return true;
 }
 
+function createMotionTicker(onTick: () => void): {
+  readonly bumpOnce: () => void;
+  readonly pulseMotion: (durationMs?: number, resetSpan?: boolean) => void;
+  readonly stop: () => void;
+} {
+  let rafId: number | null = null;
+  let trackUntilMs = 0;
+  let spanStartMs = 0;
+  let lastBodyHeight = 0;
+
+  const step = (now: number): void => {
+    rafId = null;
+    onTick();
+    const bodyHeight = document.body?.scrollHeight ?? 0;
+    if (lastBodyHeight > 0 && bodyHeight !== lastBodyHeight) {
+      trackUntilMs = Math.max(trackUntilMs, now + MOTION_EXTEND_MS);
+    }
+    lastBodyHeight = bodyHeight;
+    if (now < trackUntilMs && now - spanStartMs < MAX_MOTION_SPAN_MS) {
+      rafId = window.requestAnimationFrame(step);
+    } else {
+      trackUntilMs = 0;
+      spanStartMs = 0;
+      lastBodyHeight = 0;
+    }
+  };
+
+  const ensureScheduled = (): void => {
+    if (rafId !== null) return;
+    rafId = window.requestAnimationFrame(step);
+  };
+
+  const bumpOnce = (): void => {
+    ensureScheduled();
+  };
+
+  const pulseMotion = (
+    durationMs = MOTION_BURST_MS,
+    resetSpan = true,
+  ): void => {
+    if (prefersReducedMotion()) {
+      ensureScheduled();
+      return;
+    }
+    const now = performance.now();
+    if (resetSpan || spanStartMs === 0 || now >= trackUntilMs) {
+      spanStartMs = now;
+      lastBodyHeight = document.body?.scrollHeight ?? 0;
+    }
+    trackUntilMs = Math.max(trackUntilMs, now + durationMs);
+    ensureScheduled();
+  };
+
+  const stop = (): void => {
+    trackUntilMs = 0;
+    spanStartMs = 0;
+    lastBodyHeight = 0;
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  return { bumpOnce, pulseMotion, stop };
+}
+
+function attachMotionWatchers(
+  host: HTMLElement | null,
+  ticker: ReturnType<typeof createMotionTicker>,
+): () => void {
+  const onHostInteraction = (event: Event): void => {
+    if (isHostOverlayEvent(event, host)) return;
+    ticker.pulseMotion(MOTION_BURST_MS, true);
+  };
+  const onTransitionFinish = (event: Event): void => {
+    if (isHostOverlayEvent(event, host)) return;
+    ticker.bumpOnce();
+  };
+
+  document.addEventListener("click", onHostInteraction, true);
+  document.addEventListener("transitionrun", onHostInteraction, true);
+  document.addEventListener("animationstart", onHostInteraction, true);
+  document.addEventListener("transitionend", onTransitionFinish, true);
+  document.addEventListener("animationend", onTransitionFinish, true);
+  return (): void => {
+    document.removeEventListener("click", onHostInteraction, true);
+    document.removeEventListener("transitionrun", onHostInteraction, true);
+    document.removeEventListener("animationstart", onHostInteraction, true);
+    document.removeEventListener("transitionend", onTransitionFinish, true);
+    document.removeEventListener("animationend", onTransitionFinish, true);
+  };
+}
+
 export function useViewportTick(
   enabled: boolean,
   options?: ViewportTickOptions,
 ): number {
   const trackPageScroll = options?.trackPageScroll ?? false;
   const trackInnerScroll = options?.trackInnerScroll ?? true;
+  const trackMotion = options?.trackMotion ?? false;
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
     if (!enabled) return undefined;
-    let rafId: number | null = null;
-    const scheduleBump = (): void => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        setTick((prev) => prev + 1);
-      });
-    };
+    const ticker = createMotionTicker(() => setTick((prev) => prev + 1));
     const onScroll = (event: Event): void => {
       if (trackPageScroll || (trackInnerScroll && isInnerScrollEvent(event))) {
-        scheduleBump();
+        ticker.bumpOnce();
       }
     };
     const host = document.getElementById("__pair_overlay_host__");
     const observer = new MutationObserver((records) => {
-      if (records.some((rec) => isExternalMutation(rec, host))) {
-        scheduleBump();
-      }
+      if (!records.some((rec) => isExternalMutation(rec, host))) return;
+      if (trackMotion) ticker.pulseMotion(MOTION_BURST_MS, true);
+      else ticker.bumpOnce();
     });
     if (document.body) {
       observer.observe(document.body, {
@@ -89,18 +190,22 @@ export function useViewportTick(
         ],
       });
     }
+    const detachMotion = trackMotion
+      ? attachMotionWatchers(host, ticker)
+      : null;
     window.addEventListener("scroll", onScroll, {
       passive: true,
       capture: true,
     });
-    window.addEventListener("resize", scheduleBump, { passive: true });
+    window.addEventListener("resize", ticker.bumpOnce, { passive: true });
     return (): void => {
+      detachMotion?.();
       observer.disconnect();
-      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ticker.stop();
       window.removeEventListener("scroll", onScroll, true);
-      window.removeEventListener("resize", scheduleBump);
+      window.removeEventListener("resize", ticker.bumpOnce);
     };
-  }, [enabled, trackPageScroll, trackInnerScroll]);
+  }, [enabled, trackPageScroll, trackInnerScroll, trackMotion]);
 
   return tick;
 }
