@@ -217,7 +217,14 @@ function recordRuleSelectors(rule, state) {
   }
 }
 
+const PACKAGE_SRC_CSS_RE = /^packages\/[^/]+\/src\/.*\.css$/;
+
 export function checkCssTextForIosZoom(filePath, rawCss) {
+  const norm = path
+    .relative(process.cwd(), path.resolve(filePath))
+    .split(path.sep)
+    .join("/");
+  if (!PACKAGE_SRC_CSS_RE.test(norm)) return [];
   const clean = stripCommentsPreserveLines(rawCss);
   const rules = [];
   parseRules(clean, { baseOffset: 0, media: [], out: rules });

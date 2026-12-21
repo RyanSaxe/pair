@@ -60,8 +60,11 @@ function isSelectorCheckContext(clean, offset) {
   return QUERY_SELECTOR_RE.test(before);
 }
 
+const PACKAGE_SRC_RE = /^packages\/[^/]+\/src\//;
+
 export function checkSourceForBespokeDialogs(filePath, rawSource) {
   const norm = normalizeRepoPath(filePath);
+  if (!PACKAGE_SRC_RE.test(norm)) return [];
   if (ALLOWED_DIALOG_FILES.has(norm)) return [];
   const clean = stripLineAndBlockComments(rawSource);
   const violations = [];

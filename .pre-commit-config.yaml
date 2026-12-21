@@ -51,11 +51,11 @@ repos:
         files: \.[cm]?[jt]sx?$
       - id: no-ios-input-zoom
         name: no-ios-input-zoom
-        entry: node scripts/check-ios-input-zoom.mjs
+        entry: node .byor/scripts/no-ios-input-zoom.mjs
         language: system
         files: ^packages/[^/]+/src/.*\.css$
       - id: no-bespoke-dialogs
         name: no-bespoke-dialogs
-        entry: node scripts/check-no-bespoke-dialogs.mjs
+        entry: node .byor/scripts/no-bespoke-dialogs.mjs
         language: system
         files: ^packages/[^/]+/src/.*\.([cm]?[jt]sx?|html)$

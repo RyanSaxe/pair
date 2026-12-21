@@ -8,4 +8,16 @@ paths:
   personal_global_rules: .byor/rules/personal/global
   personal_packages_rules: .byor/rules/personal/packages
   command_rules: .byor/commands
-checks: []
+checks:
+  - name: no-bespoke-dialogs
+    extensions: [ts, tsx, js, jsx, mjs, cjs, html]
+    run: .byor/scripts/no-bespoke-dialogs.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-ios-input-zoom
+    extensions: [css]
+    run: .byor/scripts/no-ios-input-zoom.mjs
+    tags:
+      - lint
+      - ui
