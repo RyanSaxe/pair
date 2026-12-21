@@ -6,7 +6,13 @@
  * and floating micro-pill minimization with zero host layout shift.
  */
 import type { ReactElement } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
@@ -97,6 +103,7 @@ function PrimaryRunsBody(props: {
 function RunDrawer(props: {
   readonly status: StatusPillModel;
   readonly openThreadId?: string | null;
+  readonly onBeforeLayoutChange: () => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
@@ -111,6 +118,7 @@ function RunDrawer(props: {
   const [showEarlier, setShowEarlier] = useState(false);
 
   const toggle = (id: string): void => {
+    props.onBeforeLayoutChange();
     setExpandedId((prev) => (prev === id ? null : id));
   };
 
@@ -136,7 +144,10 @@ function RunDrawer(props: {
             type="button"
             className="tec-earlier-btn"
             aria-expanded={showEarlier}
-            onClick={() => setShowEarlier((prev) => !prev)}
+            onClick={() => {
+              props.onBeforeLayoutChange();
+              setShowEarlier((prev) => !prev);
+            }}
           >
             <span>Earlier · {earlier.length}</span>
             <ChevronDown size={13} aria-hidden="true" />
@@ -410,7 +421,7 @@ function PrimaryRow(props: {
   );
 }
 
-function ConsoleTuckedBar(props: {
+function ConsoleTuckedContent(props: {
   readonly status: StatusPillModel;
   readonly onExpand: () => void;
 }): ReactElement {
@@ -418,23 +429,18 @@ function ConsoleTuckedBar(props: {
     props.status.calmLabel ?? props.status.shortText ?? props.status.text;
   const meta = props.status.calmLabel ? props.status.elapsedText : undefined;
   return (
-    <div className="tec-stage" data-pair-ignore="1">
-      <output className="tec is-tucked" aria-live="polite">
-        <button
-          type="button"
-          className="tec-tuck-btn"
-          aria-label="Expand status console"
-          onClick={props.onExpand}
-        >
-          <StatusPips status={props.status} />
-          <span className="tec-label-wrap">
-            <span>{label}</span>
-            {meta && <span className="tec-tuck-meta">{meta}</span>}
-          </span>
-        </button>
-        {renderConsoleHairline(props.status)}
-      </output>
-    </div>
+    <button
+      type="button"
+      className="tec-tuck-btn"
+      aria-label="Expand status console"
+      onClick={props.onExpand}
+    >
+      <StatusPips status={props.status} />
+      <span className="tec-label-wrap">
+        <span>{label}</span>
+        {meta && <span className="tec-tuck-meta">{meta}</span>}
+      </span>
+    </button>
   );
 }
 
@@ -519,67 +525,226 @@ function useConsoleDismiss(
   }, [active, consoleRef, onDismiss]);
 }
 
-function ConsoleExpanded(props: {
+const MORPH_EASING = "300ms cubic-bezier(0.22, 1, 0.36, 1)";
+const MORPH_TRANSITION = `width ${MORPH_EASING}, height ${MORPH_EASING}, border-radius ${MORPH_EASING}, box-shadow 220ms ease, background 220ms ease`;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function resolveShellClass(tucked: boolean, isCard: boolean): string {
+  if (tucked) return "tec is-tucked";
+  return isCard ? "tec is-card" : "tec";
+}
+
+function buildMorphKey(opts: {
+  readonly status: StatusPillModel | null;
+  readonly ui: ConsoleDerivedState;
+  readonly visible: boolean;
+  readonly drawerMorphTick: number;
+}): string {
+  if (!opts.visible || !opts.status) return "hidden";
+  return [
+    opts.ui.tucked ? "1" : "0",
+    opts.ui.drawerOpen ? "1" : "0",
+    opts.ui.copyFallbackText ? "1" : "0",
+    String(opts.status.extraStates?.length ?? 0),
+    opts.status.secondaryLabel ? "1" : "0",
+    String(opts.drawerMorphTick),
+  ].join(":");
+}
+
+function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
+  const threadId = runThreadId(run);
+  if (threadId) return { kind: "open_thread", threadId };
+  if (run.href) return { kind: "navigate_href", href: run.href };
+  return null;
+}
+
+function useConsoleMorph(
+  consoleRef: { current: HTMLOutputElement | null },
+  morphKey: string,
+): { captureRect: () => void } {
+  const prevRectRef = useRef<{ w: number; h: number } | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  const captureRect = useCallback((): void => {
+    const el = consoleRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      prevRectRef.current = { w: rect.width, h: rect.height };
+    }
+  }, [consoleRef]);
+
+  useLayoutEffect(() => {
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    if (morphKey === "hidden") {
+      prevRectRef.current = null;
+      return undefined;
+    }
+    const el = consoleRef.current;
+    if (!el) return undefined;
+    el.style.width = "";
+    el.style.height = "";
+    el.style.transition = "";
+    const target = el.getBoundingClientRect();
+    const nextW = Math.round(target.width);
+    const nextH = Math.round(target.height);
+    const prev = prevRectRef.current;
+    prevRectRef.current = { w: nextW, h: nextH };
+    if (
+      !prev ||
+      prefersReducedMotion() ||
+      (Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1)
+    ) {
+      return undefined;
+    }
+    el.style.transition = "none";
+    el.style.width = `${Math.round(prev.w)}px`;
+    el.style.height = `${Math.round(prev.h)}px`;
+    el.getBoundingClientRect();
+    el.style.transition = MORPH_TRANSITION;
+    el.style.width = `${nextW}px`;
+    el.style.height = `${nextH}px`;
+
+    let finished = false;
+    let timerId: number | null = null;
+    const clearStyles = (): void => {
+      if (finished) return;
+      finished = true;
+      el.removeEventListener("transitionend", onEnd);
+      if (timerId !== null) window.clearTimeout(timerId);
+      el.style.width = "";
+      el.style.height = "";
+      el.style.transition = "";
+    };
+    const onEnd = (ev: TransitionEvent): void => {
+      if (
+        ev.target === el &&
+        (ev.propertyName === "width" || ev.propertyName === "height")
+      ) {
+        clearStyles();
+      }
+    };
+    el.addEventListener("transitionend", onEnd);
+    timerId = window.setTimeout(clearStyles, 340);
+    cleanupRef.current = clearStyles;
+    return clearStyles;
+  }, [consoleRef, morphKey]);
+
+  return { captureRect };
+}
+
+function ConsoleExpandedBody(props: {
   readonly status: StatusPillModel;
+  readonly hasDrawer: boolean;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
   readonly openThreadId?: string | null;
-  readonly consoleRef: { current: HTMLOutputElement | null };
   readonly onToggleDrawer: () => void;
   readonly onTuck: () => void;
+  readonly onBeforeLayoutChange: () => void;
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onCopyFallback: (text: string | null) => void;
   readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
   readonly onDismissWake?: (key: string) => void;
   readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
 }): ReactElement {
-  const { status, drawerOpen, copyFallbackText } = props;
+  const { status, hasDrawer, drawerOpen, copyFallbackText } = props;
+  return (
+    <>
+      <PrimaryRow
+        status={status}
+        hasDrawer={hasDrawer}
+        drawerOpen={drawerOpen}
+        retractable={canRetractStatus(status)}
+        onToggleDrawer={props.onToggleDrawer}
+        onTuck={props.onTuck}
+        onStatusAction={props.onStatusAction}
+        onDismissWake={props.onDismissWake}
+        onRetryWake={props.onRetryWake}
+        onCopyFallback={(text) => props.onCopyFallback(text)}
+      />
+      <ConsoleShelves
+        status={status}
+        onStatusAction={props.onStatusAction}
+        onDismissWake={props.onDismissWake}
+        onRetryWake={props.onRetryWake}
+        onCopyFallback={(text) => props.onCopyFallback(text)}
+      />
+      {drawerOpen && (
+        <RunDrawer
+          status={status}
+          openThreadId={props.openThreadId}
+          onBeforeLayoutChange={props.onBeforeLayoutChange}
+          onOpenRun={props.onOpenRun}
+          onCopyFallback={(text) => props.onCopyFallback(text)}
+        />
+      )}
+      {copyFallbackText && (
+        <CopyFallbackPanel
+          text={copyFallbackText}
+          onClose={() => props.onCopyFallback(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function ConsoleShell(props: {
+  readonly status: StatusPillModel;
+  readonly tucked: boolean;
+  readonly drawerOpen: boolean;
+  readonly copyFallbackText: string | null;
+  readonly openThreadId?: string | null;
+  readonly consoleRef: { current: HTMLOutputElement | null };
+  readonly onExpand: () => void;
+  readonly onToggleDrawer: () => void;
+  readonly onTuck: () => void;
+  readonly onBeforeLayoutChange: () => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onCopyFallback: (text: string | null) => void;
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
+}): ReactElement {
+  const { status, tucked, drawerOpen, copyFallbackText } = props;
   const hasDrawer = hasStatusDrawer(status);
-  const retractable = canRetractStatus(status);
+  const showDrawer = drawerOpen && hasDrawer;
   const isCard =
-    (drawerOpen && hasDrawer) ||
-    Boolean(copyFallbackText) ||
-    hasShelves(status);
+    !tucked && (showDrawer || Boolean(copyFallbackText) || hasShelves(status));
   return (
     <div className="tec-stage" data-pair-ignore="1">
       <output
         ref={props.consoleRef}
-        className={isCard ? "tec is-card" : "tec"}
+        className={resolveShellClass(tucked, isCard)}
         aria-live="polite"
         data-tone={status.tone}
         data-busy={status.busy ? "true" : undefined}
       >
-        <PrimaryRow
-          status={status}
-          hasDrawer={hasDrawer}
-          drawerOpen={drawerOpen && hasDrawer}
-          retractable={retractable}
-          onToggleDrawer={props.onToggleDrawer}
-          onTuck={props.onTuck}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={(text) => props.onCopyFallback(text)}
-        />
-        <ConsoleShelves
-          status={status}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={(text) => props.onCopyFallback(text)}
-        />
-        {drawerOpen && hasDrawer && (
-          <RunDrawer
+        {tucked ? (
+          <ConsoleTuckedContent status={status} onExpand={props.onExpand} />
+        ) : (
+          <ConsoleExpandedBody
             status={status}
+            hasDrawer={hasDrawer}
+            drawerOpen={showDrawer}
+            copyFallbackText={copyFallbackText}
             openThreadId={props.openThreadId}
+            onToggleDrawer={props.onToggleDrawer}
+            onTuck={props.onTuck}
+            onBeforeLayoutChange={props.onBeforeLayoutChange}
             onOpenRun={props.onOpenRun}
-            onCopyFallback={(text) => props.onCopyFallback(text)}
-          />
-        )}
-        {copyFallbackText && (
-          <CopyFallbackPanel
-            text={copyFallbackText}
-            onClose={() => props.onCopyFallback(null)}
+            onCopyFallback={props.onCopyFallback}
+            onStatusAction={props.onStatusAction}
+            onDismissWake={props.onDismissWake}
+            onRetryWake={props.onRetryWake}
           />
         )}
         {renderConsoleHairline(status)}
@@ -628,6 +793,7 @@ export function TopEdgeConsole(
   const { status, hidden, openThreadId, onStatusAction } = props;
   const [drawerOpenForKey, setDrawerOpenForKey] = useState<string | null>(null);
   const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
+  const [drawerMorphTick, setDrawerMorphTick] = useState(0);
   const [copyFallback, setCopyFallback] = useState<{
     key: string;
     text: string;
@@ -639,66 +805,68 @@ export function TopEdgeConsole(
     copyFallback,
   });
 
+  const visible = Boolean(status && !hidden);
+  const morphKey = buildMorphKey({ status, ui, visible, drawerMorphTick });
+  const { captureRect } = useConsoleMorph(consoleRef, morphKey);
+
+  const bumpDrawerMorph = useCallback((): void => {
+    captureRect();
+    setDrawerMorphTick((n) => n + 1);
+  }, [captureRect]);
+
   const collapseOverlayPanels = useCallback((): void => {
+    captureRect();
     setDrawerOpenForKey(null);
     setCopyFallback(null);
-  }, []);
+  }, [captureRect]);
 
-  useConsoleDismiss(
-    Boolean(
-      status && !hidden && !ui.tucked && (ui.drawerOpen || ui.copyFallbackText),
-    ),
-    consoleRef,
-    collapseOverlayPanels,
-  );
+  const dismissActive =
+    visible && !ui.tucked && (ui.drawerOpen || Boolean(ui.copyFallbackText));
+  useConsoleDismiss(dismissActive, consoleRef, collapseOverlayPanels);
 
   const handleOpenRun = useCallback(
     (run: CalmRunSummary): void => {
-      const threadId = runThreadId(run);
-      if (threadId) {
-        setDrawerOpenForKey(null);
-        onStatusAction({ kind: "open_thread", threadId });
-        return;
-      }
-      if (run.href) {
-        setDrawerOpenForKey(null);
-        onStatusAction({ kind: "navigate_href", href: run.href });
-      }
+      const action = resolveRunAction(run);
+      if (!action) return;
+      captureRect();
+      setDrawerOpenForKey(null);
+      onStatusAction(action);
     },
-    [onStatusAction],
+    [captureRect, onStatusAction],
   );
 
   if (!status || hidden) return null;
-  if (ui.tucked) {
-    return (
-      <ConsoleTuckedBar
-        status={status}
-        onExpand={() => setTuckedForKey(null)}
-      />
-    );
-  }
 
   return (
-    <ConsoleExpanded
+    <ConsoleShell
       status={status}
+      tucked={ui.tucked}
       drawerOpen={ui.drawerOpen}
       copyFallbackText={ui.copyFallbackText}
       openThreadId={openThreadId}
       consoleRef={consoleRef}
-      onToggleDrawer={() =>
+      onExpand={() => {
+        captureRect();
+        setTuckedForKey(null);
+      }}
+      onToggleDrawer={() => {
+        captureRect();
         setDrawerOpenForKey((prev) =>
           prev === ui.attentionKey ? null : ui.attentionKey,
-        )
-      }
+        );
+      }}
       onTuck={() => {
+        captureRect();
         setDrawerOpenForKey(null);
         setCopyFallback(null);
         setTuckedForKey(ui.attentionKey);
       }}
+      onBeforeLayoutChange={bumpDrawerMorph}
       onOpenRun={handleOpenRun}
-      onCopyFallback={(text) =>
-        setCopyFallback(text ? { key: ui.attentionKey, text } : null)
-      }
+      onCopyFallback={(text) => {
+        captureRect();
+        setCopyFallback(text ? { key: ui.attentionKey, text } : null);
+      }}
       onStatusAction={onStatusAction}
       onDismissWake={props.onDismissWake}
       onRetryWake={props.onRetryWake}
