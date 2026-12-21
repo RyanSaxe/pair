@@ -4,6 +4,7 @@ import type {
   StatusLine,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  renderIdleWorkProgressCard,
   renderRoundProgressCard,
   renderRoundTimingSummary,
 } from "./cards/pair-cards.ts";
@@ -382,6 +383,33 @@ function renderActiveLiveWorkCard(
   });
 }
 
+function selectRecentDoneItems(
+  live: ShellLiveContext | undefined,
+): RoundProgressItem[] {
+  const runs = live?.liveRuns ? Object.values(live.liveRuns) : [];
+  const doneRuns = runs
+    .filter((run) => run.state === "done")
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    .slice(0, 6);
+  return doneRuns.map((run): RoundProgressItem => {
+    const lastStep = run.steps.at(-1)?.text;
+    const item: {
+      id: string;
+      title: string;
+      state: "done";
+      note?: string;
+      updatedAt?: string;
+    } = {
+      id: run.runId,
+      title: run.label || "Agent run",
+      state: "done",
+      updatedAt: run.updatedAt,
+    };
+    if (lastStep && lastStep !== run.label) item.note = lastStep;
+    return item;
+  });
+}
+
 export function renderWorkProgressSection(
   session: PairSession,
   round: PairRound,
@@ -400,6 +428,10 @@ export function renderWorkProgressSection(
   const blocks: string[] = [];
   if (live && hasActiveLiveWork(live)) {
     blocks.push(renderActiveLiveWorkCard(round, live));
+  } else {
+    blocks.push(
+      renderIdleWorkProgressCard({ recentItems: selectRecentDoneItems(live) }),
+    );
   }
   const allPublished =
     round.pages.length > 0 &&

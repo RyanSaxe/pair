@@ -145,10 +145,16 @@ function assertGlides(
   let steps = 0;
   for (let i = 1; i < values.length; i += 1) {
     const delta = ((values[i] ?? 0) - (values[i - 1] ?? 0)) * direction;
-    assert.ok(delta > -0.5, `${label}: reversed at frame ${i}: ${values}`);
+    assert.ok(
+      delta > -0.5,
+      `${label}: reversed at frame ${i}: ${values.join(",")}`,
+    );
     if (delta > 0.01) steps += 1;
   }
-  assert.ok(steps >= 4, `${label}: jumped in ${steps} steps: ${values}`);
+  assert.ok(
+    steps >= 4,
+    `${label}: jumped in ${steps} steps: ${values.join(",")}`,
+  );
 }
 
 async function openPage(
@@ -264,6 +270,63 @@ void test("a desktop modal fades in and out without changing size, and the conso
       -1,
     );
     assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
+
+    // Expanding the working status console must clip the drawer during morphing so no transient scrollbar shifts rows.
+    await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
+    const expandFrames = await page.evaluate(
+      ({ hostSel, consoleSel, ms }) =>
+        new Promise<
+          Array<{ morphing: boolean; overflowY: string; rowW: number }>
+        >((resolve) => {
+          const samples: Array<{
+            morphing: boolean;
+            overflowY: string;
+            rowW: number;
+          }> = [];
+          let done = false;
+          const sample = (): void => {
+            if (done) return;
+            const root = document.querySelector(hostSel)?.shadowRoot;
+            const tec = root?.querySelector(consoleSel);
+            const drawer = root?.querySelector(".tec-drawer");
+            const row = root?.querySelector(".tec-run-row");
+            if (tec && drawer && row) {
+              samples.push({
+                morphing: tec.getAttribute("data-morphing") === "true",
+                overflowY: getComputedStyle(drawer).overflowY,
+                rowW: row.getBoundingClientRect().width,
+              });
+            }
+            requestAnimationFrame(sample);
+          };
+          requestAnimationFrame(sample);
+          const root = document.querySelector(hostSel)?.shadowRoot;
+          const toggle = root?.querySelector<HTMLButtonElement>(
+            `${consoleSel} button[aria-expanded]`,
+          );
+          toggle?.click();
+          setTimeout(() => {
+            done = true;
+            resolve(samples);
+          }, ms);
+        }),
+      { hostSel: HOST, consoleSel: CONSOLE, ms: RECORD_MS },
+    );
+    assert.ok(expandFrames.length > 0, "console drawer expanded with rows");
+    const baseW = expandFrames[0]?.rowW ?? 0;
+    for (const frame of expandFrames) {
+      if (frame.morphing) {
+        assert.equal(
+          frame.overflowY,
+          "hidden",
+          "drawer hides overflow during morph so no transient scrollbar appears",
+        );
+      }
+      assert.ok(
+        Math.abs(frame.rowW - baseW) < 0.5,
+        `console row width shifted during expand: ${baseW} -> ${frame.rowW}`,
+      );
+    }
   } finally {
     await session.close();
     await close();

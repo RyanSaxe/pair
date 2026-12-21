@@ -521,6 +521,10 @@
   animation: tec-drawer-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.tec[data-morphing="true"] .tec-drawer {
+  overflow-y: hidden;
+}
+
 .tec-run-group {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

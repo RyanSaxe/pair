@@ -490,6 +490,23 @@ export const PAIR_CARDS_CSS = `
   list-style: none;
   min-width: 0;
 }
+.pair-round-progress-head.is-idle {
+  cursor: default;
+}
+.pair-round-progress-head.is-idle::after {
+  content: none;
+}
+.pair-round-progress-title.is-idle {
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.pair-prog-ic.idle {
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  background: var(--fg-3);
+  opacity: 0.45;
+}
 .pair-round-progress-head::-webkit-details-marker {
   display: none;
 }

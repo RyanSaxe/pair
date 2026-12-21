@@ -548,6 +548,35 @@ function renderThreadProgressSection(
   return `${divider}<ul class="pair-prog-list pair-prog-threads">${rows}</ul>`;
 }
 
+export function renderIdleWorkProgressCard(input?: {
+  readonly recentItems?: readonly RoundProgressItem[];
+  readonly nowMs?: number;
+}): string {
+  const recent = input?.recentItems ?? [];
+  const nowMs = input?.nowMs ?? Date.now();
+  const dot = '<span class="pair-prog-ic idle" aria-hidden="true"></span>';
+  if (recent.length === 0) {
+    return `<div class="pair-card pair-round-progress is-idle" data-round-progress="idle">
+  <div class="pair-round-progress-head is-idle">
+    ${dot}
+    <span class="pair-round-progress-title is-idle">No agents currently working</span>
+  </div>
+</div>`;
+  }
+  const countMeta = `<span class="pair-round-progress-count">${recent.length} recent</span>`;
+  const rows = recent
+    .map((item) => renderRoundProgressRow(item, nowMs))
+    .join("\n");
+  return `<details class="pair-card pair-round-progress is-idle" data-round-progress="idle">
+  <summary class="pair-round-progress-head">
+    ${dot}
+    <span class="pair-round-progress-title is-idle">No agents currently working</span>
+    ${countMeta}
+  </summary>
+  <ul class="pair-prog-list">${rows}</ul>
+</details>`;
+}
+
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   const nowMs = input.nowMs ?? Date.now();
   const title = resolveRoundProgressTitle(input);

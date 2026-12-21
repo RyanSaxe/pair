@@ -19,6 +19,7 @@ function clearMorphStyles(el: HTMLElement): void {
   el.style.height = "";
   el.style.maxWidth = "";
   el.style.transition = "";
+  delete el.dataset.morphing;
 }
 
 function isSameSize(a: BoxSize, b: BoxSize): boolean {
@@ -26,6 +27,7 @@ function isSameSize(a: BoxSize, b: BoxSize): boolean {
 }
 
 function runMorph(el: HTMLElement, from: BoxSize, to: BoxSize): () => void {
+  el.dataset.morphing = "true";
   el.style.transition = "none";
   // The tucked pill caps its width, which would clamp the starting size.
   el.style.maxWidth = "none";
