@@ -1,4 +1,4 @@
-/* Pair Bezel: edge-anchored architectural dock sibling of .tec Top-Edge Console */
+/* Pair Bezel: flush edge-anchored architectural dock sibling of .tec Top-Edge Console */
 .dock {
   --dock-pad: 5px;
   --dock-btn: 32px;
@@ -30,19 +30,21 @@
   cursor: grab;
 }
 
-/* Flush edge silhouettes matching .tec (0 0 14px 14px) */
+/* Flush perimeter edge silhouettes matching .tec (0 0 14px 14px) */
 .dock[data-edge-flush="right"] {
   border-radius: var(--dock-r) 0 0 var(--dock-r);
-  padding: var(--dock-pad) 7px var(--dock-pad) var(--dock-pad);
+  padding: var(--dock-pad) 6px var(--dock-pad) var(--dock-pad);
 }
 
 .dock[data-edge-flush="left"] {
   border-radius: 0 var(--dock-r) var(--dock-r) 0;
-  padding: var(--dock-pad) var(--dock-pad) var(--dock-pad) 7px;
+  padding: var(--dock-pad) var(--dock-pad) var(--dock-pad) 6px;
 }
 
-.dock[data-edge-flush="top"] {
-  border-radius: 0 0 var(--dock-r) var(--dock-r);
+.dock[data-edge-flush="bottom"] {
+  border-radius: var(--dock-r) var(--dock-r) 0 0;
+  padding: var(--dock-pad) var(--dock-pad)
+    calc(var(--dock-pad) + env(safe-area-inset-bottom, 0px));
 }
 
 @media (hover: hover) {
@@ -55,16 +57,16 @@
 
 .dock.folding {
   transition:
-    translate 260ms var(--ease),
+    translate 300ms var(--ease),
     transform 220ms var(--ease),
     box-shadow 200ms ease,
-    padding 220ms var(--ease),
-    gap 220ms var(--ease),
-    border-radius 220ms var(--ease),
+    padding 240ms var(--ease),
+    gap 240ms var(--ease),
+    border-radius 240ms var(--ease),
     opacity 220ms var(--ease);
 }
 
-/* Clipped chrome wrapper for the 2.5px edge status hairline (never clips tooltips) */
+/* Clipped chrome wrapper for the 2.5px status rail on minimized tabs */
 .dock-chrome-clip {
   position: absolute;
   inset: 0;
@@ -79,19 +81,15 @@
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 0;
+  top: 0;
   height: 2.5px;
   background: var(--dock-rail-color);
-  opacity: 0.7;
+  opacity: 0.9;
   pointer-events: none;
 }
 
 .dock-edge-rail[data-tone="warn"] {
   --dock-rail-color: var(--note);
-}
-
-.dock.min .dock-edge-rail {
-  opacity: 0.92;
 }
 
 .dock.rail .dock-edge-rail {
@@ -162,7 +160,7 @@
   opacity: 1;
   overflow: visible;
   transition:
-    grid-template-columns 250ms var(--ease),
+    grid-template-columns 260ms var(--ease),
     opacity 170ms var(--ease);
 }
 
@@ -170,6 +168,8 @@
   overflow: hidden;
   pointer-events: none;
   visibility: hidden;
+  width: 0;
+  height: 0;
   grid-template-columns: 0fr;
 }
 
@@ -213,7 +213,7 @@
   opacity: 1;
   transform: scale(1);
   transition:
-    opacity 170ms var(--ease) 0ms,
+    opacity 170ms var(--ease),
     transform 210ms var(--ease);
 }
 
@@ -222,8 +222,8 @@
   transform: scale(0.94);
   pointer-events: none;
   transition:
-    opacity 150ms var(--ease),
-    transform 170ms var(--ease);
+    opacity 140ms var(--ease),
+    transform 160ms var(--ease);
 }
 
 .dock.folding .dock-items-inner {
@@ -243,25 +243,21 @@
   transition: none;
 }
 
-.dock.folding .dock-items .pill.primary,
-.dock.folding .dock-items .pill.primary:hover {
+.dock.folding .dock-items .pill.primary.has-drafts,
+.dock.folding .dock-items .pill.primary.has-drafts:hover {
   background: var(--accent);
   transition: none;
 }
 
-.dock.still {
-  transition: none;
-}
-
+.dock.still,
 .dock.still .dock-items,
 .dock.still .dock-items-inner,
-.dock.still .grip,
-.dock.still .grip .ic svg {
+.dock.still .grip {
   transition: none;
 }
 
 .dock.dragging {
-  transform: scale(1.03);
+  transform: scale(1.025);
   border-radius: var(--dock-r);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 36%, var(--line-2)),
@@ -325,12 +321,12 @@
 .dock.rail:not(.min) .pill:not(.primary):not(.grip).on::before {
   top: 7px;
   bottom: 7px;
-  right: -6px;
+  right: -5px;
   width: 2.5px;
 }
 
 .dock.rail[data-at="left"]:not(.min) .pill:not(.primary):not(.grip).on::before {
-  left: -6px;
+  left: -5px;
   right: auto;
 }
 
@@ -350,11 +346,6 @@
   .dock .pill:not(.primary).on:hover {
     background: color-mix(in srgb, var(--accent) 24%, transparent);
     color: var(--accent);
-  }
-
-  .dock .pill.primary:hover {
-    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-    color: var(--on-accent);
   }
 }
 
@@ -428,33 +419,24 @@
   margin: 4px auto;
 }
 
-/* Fold / handle cap button */
+/* Quiet Minus minimize button (matching .tec-ic-btn) */
 .dock .grip {
   color: var(--fg-3);
   overflow: visible;
   transition:
-    width 220ms var(--ease),
-    height 220ms var(--ease),
-    min-width 220ms var(--ease),
-    min-height 220ms var(--ease),
-    padding 220ms var(--ease),
     background 130ms ease,
     color 130ms ease,
     transform 110ms var(--ease);
 }
 
 .dock.rail:not(.min) .grip {
-  height: 26px;
-  min-height: 26px;
+  height: 24px;
+  min-height: 24px;
 }
 
 .dock:not(.rail):not(.min) .grip {
   width: 26px;
   min-width: 26px;
-}
-
-.dock .grip .ic svg {
-  transition: transform 240ms var(--ease);
 }
 
 @media (hover: hover) {
@@ -463,40 +445,7 @@
   }
 }
 
-/* Directional chevron pointing toward edge of retraction */
-.dock.rail[data-at="right"] .grip .ic svg {
-  transform: rotate(0deg);
-}
-
-.dock.rail.min[data-at="right"] .grip .ic svg {
-  transform: rotate(180deg);
-}
-
-.dock.rail[data-at="left"] .grip .ic svg {
-  transform: rotate(180deg);
-}
-
-.dock.rail.min[data-at="left"] .grip .ic svg {
-  transform: rotate(0deg);
-}
-
-.dock:not(.rail)[data-at="bottom"] .grip .ic svg {
-  transform: rotate(90deg);
-}
-
-.dock:not(.rail).min[data-at="bottom"] .grip .ic svg {
-  transform: rotate(-90deg);
-}
-
-.dock:not(.rail)[data-at="top"] .grip .ic svg {
-  transform: rotate(-90deg);
-}
-
-.dock:not(.rail).min[data-at="top"] .grip .ic svg {
-  transform: rotate(90deg);
-}
-
-/* Badges: high-contrast tabular chips with crisp --ink knockout */
+/* Icon shoulder count badges (Bell, Comments, host actions) */
 .dock .pill .ic {
   position: relative;
   overflow: visible;
@@ -535,27 +484,87 @@
   box-shadow: 0 0 0 2px var(--ink);
 }
 
-/* Primary Send CTA */
+/* Polished Send button: calm accent tint when idle, crisp solid var(--accent) when queued */
 .dock [data-act="send"] {
   position: relative;
   overflow: visible;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
+  font-weight: 600;
+}
+
+.dock [data-act="send"].has-drafts {
+  background: var(--accent);
+  color: var(--on-accent);
   box-shadow: inset 0 1px 0 color-mix(in srgb, #ffffff 22%, transparent);
 }
 
+@media (hover: hover) {
+  .dock [data-act="send"]:hover {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--accent);
+  }
+
+  .dock [data-act="send"].has-drafts:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    color: var(--on-accent);
+  }
+}
+
+/* Desktop vertical Send cell: zero overhanging corner badge; integrated vertical keycap */
 .dock.rail [data-act="send"] {
-  height: 34px;
-  min-height: 34px;
+  width: var(--dock-btn);
+  height: var(--dock-btn);
+  min-height: var(--dock-btn);
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  padding: 0;
+}
+
+.dock.rail [data-act="send"].has-drafts {
+  height: 42px;
+  min-height: 42px;
+  padding: 3px 0;
+}
+
+.dock.rail [data-act="send"] .ic {
+  width: 14px;
+  height: 14px;
 }
 
 .dock.rail [data-act="send"] .ic svg {
-  stroke-width: 2.15;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.2;
 }
 
+.dock.rail [data-act="send"] .send-cnt {
+  display: block;
+  min-width: 0;
+  height: auto;
+  padding: 0;
+  margin: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--on-accent);
+  font: 700 10.5px/1.05 var(--sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  pointer-events: none;
+}
+
+/* Horizontal Send button: compact, flush, balanced inside the horizontal row */
 .dock:not(.rail) [data-act="send"] {
-  padding: 0 12px;
-  height: var(--dock-btn);
-  font-size: 12.5px;
-  letter-spacing: -0.006em;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 9px;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: -0.008em;
 }
 
 .dock:not(.rail) [data-act="send"] .ic {
@@ -566,13 +575,12 @@
   margin-inline: 0;
 }
 
-/* Inline Send count chip on horizontal bar (crisp inverted contrast) */
-.dock [data-act="send"] .send-cnt {
+.dock:not(.rail) [data-act="send"] .send-cnt {
   display: inline-grid;
   place-items: center;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4.5px;
   margin-left: 1px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--on-accent) 92%, transparent);
@@ -580,32 +588,6 @@
   font: 700 10px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
-}
-
-/* Corner Send badge on vertical bezel (stays safely inside 7px flush pad) */
-.dock.rail [data-act="send"] .send-cnt {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  z-index: 2;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  margin-left: 0;
-  background: var(--raise);
-  color: var(--fg);
-  box-shadow:
-    inset 0 0 0 1px var(--line-2),
-    0 0 0 2px var(--ink);
-  font-size: 9.5px;
-}
-
-.ov-root[data-theme="dark"] .dock.rail [data-act="send"] .send-cnt {
-  background: color-mix(in srgb, var(--fg) 14%, var(--ink));
-  color: var(--fg);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--fg) 26%, transparent),
-    0 0 0 2px var(--ink);
 }
 
 /* Side rail layout */
@@ -617,7 +599,7 @@
   grid-template-columns: none;
   grid-template-rows: 1fr;
   transition:
-    grid-template-rows 250ms var(--ease),
+    grid-template-rows 260ms var(--ease),
     opacity 170ms var(--ease);
 }
 
@@ -633,94 +615,120 @@
   display: none;
 }
 
-/* Folded state: flush vertical edge blade + centered horizontal micro-tab */
+/* Minimized state: whisper-thin flush edge tabs mirroring .tec.is-tucked */
 .dock.min {
   gap: 0;
   border-radius: 10px;
-  box-shadow:
-    0 0 0 1px var(--line-2),
-    var(--shadow-ink);
+  box-shadow: var(--shadow-ink);
 }
 
 .dock.min[data-edge-flush="right"] {
   border-radius: 10px 0 0 10px;
-  padding: 5px 5px 5px 4px;
+  padding: 4px 4px 4px 3px;
 }
 
 .dock.min[data-edge-flush="left"] {
   border-radius: 0 10px 10px 0;
-  padding: 5px 4px 5px 5px;
+  padding: 4px 3px 4px 4px;
 }
 
-.dock.min[data-edge-flush="top"] {
-  border-radius: 0 0 10px 10px;
+.dock.min[data-edge-flush="bottom"] {
+  border-radius: 10px 10px 0 0;
+  padding: 0;
 }
 
-.dock.rail.min .pill.grip {
-  width: 26px;
-  min-width: 26px;
+@media (hover: hover) {
+  .dock.min:hover {
+    box-shadow:
+      0 0 0 1px var(--line-2),
+      var(--shadow-ink);
+  }
+  .dock.rail.min[data-edge-flush="right"]:hover {
+    padding-left: 5px;
+  }
+  .dock.rail.min[data-edge-flush="left"]:hover {
+    padding-right: 5px;
+  }
+  .dock.rail.min:hover .dock-tuck-handle {
+    background: var(--fg);
+    height: 22px;
+  }
+}
+
+/* Slim ~26px desktop side edge tab */
+.dock.rail.min .pill.grip.is-v-tab {
+  width: 19px;
+  min-width: 19px;
   height: auto;
-  min-height: 40px;
+  min-height: 36px;
   padding: 6px 0;
-  border-radius: 7px;
+  border-radius: 6px;
   flex-direction: column;
   gap: 5px;
   color: var(--fg);
 }
 
-.dock.rail.min .grip .gc,
-.dock.rail.min .grip .gc-send {
+.dock-tuck-handle {
+  width: 3px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--fg-3);
+  transition:
+    background 140ms ease,
+    height 160ms var(--ease);
+}
+
+.dock.rail.min .pill.grip.is-v-tab .gc,
+.dock.rail.min .pill.grip.is-v-tab .gc-send {
   display: inline-grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 6px;
-  font: 700 10px/1 var(--sans);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 5px;
+  font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
-.dock.rail.min .grip .gc {
+.dock.rail.min .pill.grip.is-v-tab .gc {
   background: var(--accent);
   color: var(--on-accent);
 }
 
-.dock.rail.min .grip .gc-send {
+.dock.rail.min .pill.grip.is-v-tab .gc-send {
   background: var(--wash-2);
   color: var(--fg);
   box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
-@media (hover: hover) {
-  .dock.rail.min[data-edge-flush="right"]:hover {
-    padding-left: 7px;
-  }
-  .dock.rail.min[data-edge-flush="left"]:hover {
-    padding-right: 7px;
-  }
-}
-
-/* Folded horizontal micro-tab (mirrors .tec.is-tucked at top edge) */
-.dock:not(.rail).min {
-  padding: 3px;
-}
-
+/* Slim 26px/28px flush bottom tab mirroring .tec-tuck-btn + 44px upward hit area */
 .dock:not(.rail).min .pill.grip.is-h-tab {
+  position: relative;
   width: auto;
   min-width: 0;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 9px 0 11px;
-  border-radius: 7px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 12px 0 10px;
+  border-radius: 10px 10px 0 0;
   gap: 6px;
   color: var(--fg);
-  font: 600 12px/1 var(--sans);
+  font: 500 12px/1 var(--sans);
+}
+
+.dock:not(.rail).min .pill.grip.is-h-tab::before {
+  content: "";
+  position: absolute;
+  left: -10px;
+  right: -10px;
+  top: -16px;
+  bottom: 0;
+  pointer-events: auto;
 }
 
 .dock-fold-dot {
-  width: 7px;
-  height: 7px;
+  width: 6.5px;
+  height: 6.5px;
   border-radius: 50%;
   flex: none;
   background: var(--fg-3);
@@ -745,7 +753,7 @@
 }
 
 .dock-fold-label {
-  font: 600 12px/1 var(--sans);
+  font: 500 12px/1 var(--sans);
   letter-spacing: -0.008em;
   color: var(--fg);
   white-space: nowrap;
@@ -755,11 +763,11 @@
 .dock .grip.is-h-tab .gc-send.is-inline {
   display: inline-grid;
   place-items: center;
-  min-width: 17px;
-  height: 17px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4.5px;
   border-radius: 999px;
-  font: 700 10px/1 var(--sans);
+  font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -774,18 +782,7 @@
   box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
-.dock .grip.is-h-tab .ic {
-  width: 14px;
-  height: 14px;
-  color: var(--fg-3);
-}
-
 /* Tooltips positioned cleanly inward from flush edges */
-.dock[data-at="top"] [data-tip]::after {
-  bottom: auto;
-  top: calc(100% + 10px);
-}
-
 .dock[data-at="left"] [data-tip]::after,
 .dock[data-at="right"] [data-tip]::after {
   bottom: auto;
@@ -802,22 +799,19 @@
   right: calc(100% + 12px);
 }
 
-.dock[data-place="br"] .grip[data-tip]::after,
-.dock[data-place="tr"] .grip[data-tip]::after {
+.dock[data-place="br"] .grip[data-tip]::after {
   left: auto;
   right: 0;
   translate: 0 2px;
 }
 
-.dock.min[data-place="tl"] .grip[data-tip]::after,
 .dock.min[data-place="bl"] .grip[data-tip]::after {
   left: 0;
   right: auto;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .dock[data-place="br"] .grip[data-tip]:hover::after,
-  .dock[data-place="tr"] .grip[data-tip]:hover::after {
+  .dock[data-place="br"] .grip[data-tip]:hover::after {
     translate: 0 0;
   }
 }
@@ -831,24 +825,27 @@
 /* Touch / coarse pointer ergonomics */
 @media (pointer: coarse), (max-width: 720px) {
   .dock {
-    --dock-btn: 40px;
-    --dock-btn-r: 10px;
+    --dock-btn: 36px;
+    --dock-btn-r: 9px;
   }
-  .dock .pill {
+  .dock .pill:not(.primary) {
     min-width: var(--dock-btn);
     justify-content: center;
   }
   .dock:not(.rail):not(.min) .grip {
-    width: 34px;
-    min-width: 34px;
+    width: 32px;
+    min-width: 32px;
   }
-  .dock:not(.rail).min {
-    padding: 3px;
+  .dock:not(.rail):not(.min) [data-act="send"] {
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    font-size: 12px;
   }
   .dock:not(.rail).min .pill.grip.is-h-tab {
-    height: 32px;
-    min-height: 32px;
-    padding: 0 10px 0 11px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 14px 0 12px;
     font-size: 12px;
   }
 }
@@ -862,7 +859,7 @@
 @media (pointer: coarse) and (max-height: 580px) {
   .dock:not(.min) {
     --dock-pad: 4px;
-    --dock-btn: 38px;
+    --dock-btn: 34px;
     max-width: calc(var(--vv-w, 100vw) - 16px);
     max-height: calc(var(--vv-h, 100dvh) - 16px);
   }
@@ -870,7 +867,7 @@
 
 .ov-root[data-vv-coarse="true"][data-vv-short="true"] .dock:not(.min) {
   --dock-pad: 3px;
-  --dock-btn: 36px;
+  --dock-btn: 34px;
   max-width: calc(var(--vv-w, 100vw) - 16px);
   max-height: calc(var(--vv-h, 100dvh) - 16px);
 }
@@ -881,9 +878,9 @@
   }
   .dock:not(.rail):not(.min) {
     --dock-pad: 4px;
-    --dock-btn: 40px;
+    --dock-btn: 36px;
     --dock-r: 14px;
-    --dock-btn-r: 10px;
+    --dock-btn-r: 9px;
     max-width: calc(100vw - 16px);
     gap: 2px;
   }
@@ -902,31 +899,32 @@
     min-width: 30px;
     height: var(--dock-btn);
   }
-  .dock:not(.rail):not(.min) .pill.primary {
+  .dock:not(.rail):not(.min) [data-act="send"] {
     flex: none;
     min-width: 48px;
-    height: var(--dock-btn);
+    height: 32px;
+    min-height: 32px;
     padding: 0 10px;
     gap: 5px;
-    font-size: 12.5px;
+    font-size: 12px;
   }
   .dock:not(.rail):not(.min) .dock-cap-sep,
   .dock:not(.rail):not(.min) .dock-sep {
     margin-inline: 1px;
   }
   .dock:not(.rail):not(.min) .dock-sep:has(+ .primary) {
-    margin-inline: 2px 3px;
+    margin-inline: 2px 4px;
   }
   .dock:not(.rail):not(.min) .pill.primary + .dock-sep {
-    margin-inline: 3px 2px;
+    margin-inline: 4px 2px;
   }
 }
 
 @media (max-width: 360px) {
   .dock:not(.rail):not(.min) {
     --dock-pad: 3px;
-    --dock-btn: 36px;
-    --dock-btn-r: 9px;
+    --dock-btn: 34px;
+    --dock-btn-r: 8px;
     max-width: calc(100vw - 12px);
     gap: 1px;
   }
@@ -939,9 +937,11 @@
     width: 26px;
     min-width: 26px;
   }
-  .dock:not(.rail):not(.min) .pill.primary {
+  .dock:not(.rail):not(.min) [data-act="send"] {
     padding: 0 8px;
     min-width: 40px;
+    height: 30px;
+    min-height: 30px;
     gap: 3px;
     font-size: 11.5px;
   }
@@ -955,11 +955,12 @@
   .dock,
   .dock.folding,
   .dock.dragging,
+  .dock-snap-ghost,
   .dock-items,
   .dock-items-inner,
   .dock .pill,
   .dock .grip,
-  .dock .grip .ic svg,
+  .dock-tuck-handle,
   .dock-edge-rail.is-busy,
   .dock-fold-dot.is-busy {
     animation: none !important;

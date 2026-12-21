@@ -1,3 +1,49 @@
+/* Subtle edge-slot snap preview ghost shown while dragging */
+.dock-snap-ghost {
+  position: fixed;
+  z-index: calc(var(--z-dock, 2147483000) - 1);
+  pointer-events: none;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 58%, transparent);
+  box-sizing: border-box;
+  animation: dock-ghost-in 140ms var(--ease);
+}
+
+.dock-snap-ghost[data-edge-flush="right"] {
+  border-radius: 14px 0 0 14px;
+  border-right: 0;
+}
+
+.dock-snap-ghost[data-edge-flush="left"] {
+  border-radius: 0 14px 14px 0;
+  border-left: 0;
+}
+
+.dock-snap-ghost[data-edge-flush="bottom"] {
+  border-radius: 14px 14px 0 0;
+  border-bottom: 0;
+}
+
+.dock-snap-ghost.is-min[data-edge-flush="right"] {
+  border-radius: 10px 0 0 10px;
+}
+
+.dock-snap-ghost.is-min[data-edge-flush="left"] {
+  border-radius: 0 10px 10px 0;
+}
+
+.dock-snap-ghost.is-min[data-edge-flush="bottom"] {
+  border-radius: 10px 10px 0 0;
+}
+
+@keyframes dock-ghost-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
 /* Dock-aware mobile selection pill: matching 12px architectural squircle */
 .sel-dock-pill {
   position: fixed;

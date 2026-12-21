@@ -14,6 +14,11 @@ import {
   useRef,
   useState,
 } from "react";
+import {
+  resolveNearestDockSlot,
+  type DockEdgeFlush,
+  type DockSlot,
+} from "../state/dockSlots.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   dockEdgeMargin,
@@ -27,7 +32,7 @@ import {
 const FLOATING_DOCK_DEFAULT_ENV_BOTTOM_CAP_PX = 18;
 const EDGE_FLUSH_SNAP_PX = 20;
 
-export type DockEdgeFlush = "right" | "left" | "top" | "none";
+export type { DockEdgeFlush };
 
 function resolveDockBottomFloor(safe: SafeInsets, edge: number): number {
   const bottomBar = safe.domBottom ?? safe.bottom;
@@ -110,7 +115,10 @@ export function resolveDockEdgeFlush(input: {
     if (input.coord.x <= input.safe.left + 2) return "left";
     return "none";
   }
-  if (input.coord.y <= input.safe.top + 2) return "top";
+  const bottomFloor = Math.max(0, input.safe.domBottom ?? 0);
+  if (input.coord.y + input.size.h >= input.viewport.h - bottomFloor - 2) {
+    return "bottom";
+  }
   return "none";
 }
 
@@ -171,6 +179,8 @@ interface DragState {
   size: { w: number; h: number };
   safe: SafeInsets;
   flushX: boolean;
+  allowVertical: boolean;
+  previewSlot: DockSlot | null;
   moved: boolean;
   captured: boolean;
 }
@@ -178,6 +188,7 @@ interface DragState {
 export interface DockDragController {
   still: boolean;
   dragging: boolean;
+  previewSlot: DockSlot | null;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
@@ -271,8 +282,9 @@ function buildInitialDragState(opts: {
   readonly size: { w: number; h: number };
   readonly safe: SafeInsets;
   readonly flushX: boolean;
+  readonly allowVertical: boolean;
 }): DragState {
-  const { event, rect, coord, size, safe, flushX } = opts;
+  const { event, rect, coord, size, safe, flushX, allowVertical } = opts;
   const origX = rect ? Math.round(rect.left) : coord.x;
   const origY = rect ? Math.round(rect.top) : coord.y;
   return {
@@ -288,6 +300,8 @@ function buildInitialDragState(opts: {
       : size,
     safe,
     flushX,
+    allowVertical,
+    previewSlot: null,
     moved: false,
     captured: false,
   };
@@ -297,30 +311,37 @@ export function useDockDrag(options: {
   dockRef: RefObject<HTMLDivElement | null>;
   folded: boolean;
   flushX?: boolean;
+  allowVertical?: boolean;
   safe: SafeInsets;
   size: { w: number; h: number };
   coord: DockCoord;
   guardUntilRef?: { current: number };
-  onPositionCommit: (coord: DockCoord) => void;
+  onPositionCommit?: (coord: DockCoord) => void;
+  onSlotCommit?: (slot: DockSlot) => void;
 }): DockDragController {
   const {
     dockRef,
     folded,
     flushX = false,
+    allowVertical = true,
     safe,
     size,
     coord,
     guardUntilRef,
     onPositionCommit,
+    onSlotCommit,
   } = options;
   const dragRef = useRef<DragState | null>(null);
   const onCommitRef = useRef(onPositionCommit);
+  const onSlotCommitRef = useRef(onSlotCommit);
   const suppressClickUntilRef = useRef(0);
   const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
+  const [previewSlot, setPreviewSlot] = useState<DockSlot | null>(null);
 
   useEffect(() => {
     onCommitRef.current = onPositionCommit;
+    onSlotCommitRef.current = onSlotCommit;
   });
 
   const finishDrag = useCallback(
@@ -330,9 +351,14 @@ export function useDockDrag(options: {
       const el = dockRef.current;
       tryReleaseDockPointer(el, drag);
       setDragging(false);
+      setPreviewSlot(null);
       if (!drag?.moved) return;
       suppressClickUntilRef.current = performance.now() + 400;
-      if (commit) {
+      if (commit && drag.previewSlot && onSlotCommitRef.current) {
+        onSlotCommitRef.current(drag.previewSlot);
+        return;
+      }
+      if (commit && onCommitRef.current) {
         onCommitRef.current({
           x: Math.round(drag.lastX),
           y: Math.round(drag.lastY),
@@ -376,6 +402,19 @@ export function useDockDrag(options: {
         setDragging(true);
       }
       applyFreeDragMove(drag, event, dockRef.current);
+      if (onSlotCommitRef.current) {
+        const vp = readVisualViewport();
+        const nextSlot = resolveNearestDockSlot({
+          pointerX: event.clientX,
+          pointerY: event.clientY,
+          viewport: { w: vp.width, h: vp.height },
+          allowVertical: drag.allowVertical,
+        });
+        if (drag.previewSlot !== nextSlot) {
+          drag.previewSlot = nextSlot;
+          setPreviewSlot(nextSlot);
+        }
+      }
     };
 
     const onUp = (event: PointerEvent): void => {
@@ -434,9 +473,10 @@ export function useDockDrag(options: {
         size,
         safe,
         flushX,
+        allowVertical,
       });
     },
-    [coord, dockRef, flushX, guardUntilRef, safe, size],
+    [allowVertical, coord, dockRef, flushX, guardUntilRef, safe, size],
   );
 
   const onClickCapture = useCallback(
@@ -461,6 +501,7 @@ export function useDockDrag(options: {
   return {
     still,
     dragging,
+    previewSlot,
     onPointerDown,
     onClickCapture,
   };
@@ -469,6 +510,7 @@ export function useDockDrag(options: {
 function resolveBottomAnchorOffset(opts: {
   readonly orientation?: DockOrientation;
   readonly place?: DockPlace;
+  readonly edgeFlush?: DockEdgeFlush;
   readonly coord: DockCoord;
   readonly size?: { readonly w: number; readonly h: number };
   readonly safe?: SafeInsets;
@@ -483,6 +525,9 @@ function resolveBottomAnchorOffset(opts: {
     return undefined;
   }
   const safe = opts.safe ?? ZERO_INSETS;
+  if (opts.edgeFlush === "bottom") {
+    return Math.max(0, safe.domBottom ?? 0);
+  }
   const floor =
     dockEdgeMargin(opts.viewport.w) + (safe.domBottom ?? safe.bottom);
   return Math.max(
@@ -526,6 +571,7 @@ export function useSyncDockTranslate(
     readonly dragging: boolean;
     readonly orientation?: DockOrientation;
     readonly place?: DockPlace;
+    readonly edgeFlush?: DockEdgeFlush;
     readonly size?: { readonly w: number; readonly h: number };
     readonly safe?: SafeInsets;
     readonly viewport?: { readonly w: number; readonly h: number };
@@ -634,4 +680,101 @@ export function useSyncDockClearanceVars(opts: {
     },
     [],
   );
+}
+
+const DOCK_MORPH_EASING = "300ms cubic-bezier(0.22, 1, 0.36, 1)";
+const DOCK_MORPH_TRANSITION = [
+  `width ${DOCK_MORPH_EASING}`,
+  `height ${DOCK_MORPH_EASING}`,
+  `translate ${DOCK_MORPH_EASING}`,
+  `border-radius ${DOCK_MORPH_EASING}`,
+  "box-shadow 200ms ease",
+].join(", ");
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/**
+ * FLIP width/height morph for dock minimize/expand transitions, matching
+ * TopEdgeConsole's 300ms ease-out-quart ceiling retraction curve.
+ */
+export function useDockMorph(
+  dockRef: RefObject<HTMLDivElement | null>,
+  morphKey: string,
+  disabled: boolean,
+): { captureRect: () => void } {
+  const prevRectRef = useRef<{ w: number; h: number } | null>(null);
+  const cleanupRef = useRef<(() => void) | null>(null);
+
+  const captureRect = useCallback((): void => {
+    const el = dockRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) {
+      prevRectRef.current = { w: rect.width, h: rect.height };
+    }
+  }, [dockRef]);
+
+  useLayoutEffect(() => {
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+    const el = dockRef.current;
+    if (!morphKey || !el || disabled) {
+      prevRectRef.current = null;
+      return undefined;
+    }
+    el.style.width = "";
+    el.style.height = "";
+    el.style.transition = "";
+    const target = el.getBoundingClientRect();
+    const nextW = Math.round(target.width);
+    const nextH = Math.round(target.height);
+    const prev = prevRectRef.current;
+    prevRectRef.current = { w: nextW, h: nextH };
+    if (
+      !prev ||
+      prefersReducedMotion() ||
+      (Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1)
+    ) {
+      return undefined;
+    }
+    el.style.transition = "none";
+    el.style.width = `${Math.round(prev.w)}px`;
+    el.style.height = `${Math.round(prev.h)}px`;
+    el.getBoundingClientRect();
+    el.style.transition = DOCK_MORPH_TRANSITION;
+    el.style.width = `${nextW}px`;
+    el.style.height = `${nextH}px`;
+
+    let finished = false;
+    let timerId: number | null = null;
+    const clearStyles = (): void => {
+      if (finished) return;
+      finished = true;
+      el.removeEventListener("transitionend", onEnd);
+      if (timerId !== null) window.clearTimeout(timerId);
+      el.style.width = "";
+      el.style.height = "";
+      el.style.transition = "";
+    };
+    const onEnd = (ev: TransitionEvent): void => {
+      if (
+        ev.target === el &&
+        (ev.propertyName === "width" || ev.propertyName === "height")
+      ) {
+        clearStyles();
+      }
+    };
+    el.addEventListener("transitionend", onEnd);
+    timerId = window.setTimeout(clearStyles, 340);
+    cleanupRef.current = clearStyles;
+    return clearStyles;
+  }, [disabled, dockRef, morphKey]);
+
+  return { captureRect };
 }

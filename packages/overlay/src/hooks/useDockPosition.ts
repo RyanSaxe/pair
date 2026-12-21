@@ -56,20 +56,28 @@ function isTooShortForVerticalTouchRail(viewportHeight?: number): boolean {
   return h <= VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX;
 }
 
-export function defaultDockPlace(
+export function isCoarseOrNarrowHorizontalOnly(
   viewportWidth?: number,
   viewportHeight?: number,
-): DockPlace {
+): boolean {
   const width =
     viewportWidth ??
     (typeof window === "undefined"
       ? MOBILE_BREAKPOINT_PX + 1
       : readVisualViewport().width);
-  if (width <= MOBILE_BREAKPOINT_PX) return DEFAULT_MOBILE_PLACE;
-  if (isTooShortForVerticalTouchRail(viewportHeight)) {
-    return DEFAULT_MOBILE_PLACE;
-  }
-  return DEFAULT_DESKTOP_PLACE;
+  return (
+    width <= MOBILE_BREAKPOINT_PX ||
+    isTooShortForVerticalTouchRail(viewportHeight)
+  );
+}
+
+export function defaultDockPlace(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): DockPlace {
+  return isCoarseOrNarrowHorizontalOnly(viewportWidth, viewportHeight)
+    ? DEFAULT_MOBILE_PLACE
+    : DEFAULT_DESKTOP_PLACE;
 }
 
 export function defaultDockOrientation(
@@ -120,13 +128,13 @@ export function resolveEffectiveDockPlace(
   }
   return place;
 }
-const DESKTOP_FOLDED_SIZE = { w: 34, h: 52 };
-const DESKTOP_RAIL_SIZE = { w: 44, h: 368 };
-const DESKTOP_BAR_SIZE = { w: 340, h: 42 };
-const TOUCH_FOLDED_SIZE = { w: 108, h: 36 };
+const DESKTOP_FOLDED_SIZE = { w: 26, h: 48 };
+const DESKTOP_RAIL_SIZE = { w: 44, h: 382 };
+const DESKTOP_BAR_SIZE = { w: 344, h: 40 };
+const TOUCH_FOLDED_SIZE = { w: 96, h: 28 };
 const TOUCH_RAIL_SIZE = { w: 54, h: 312 };
-const TOUCH_BAR_SIZE = { w: 344, h: 48 };
-const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 42 };
+const TOUCH_BAR_SIZE = { w: 368, h: 44 };
+const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 40 };
 
 const PLACES: readonly DockPlace[] = [
   "tl",
