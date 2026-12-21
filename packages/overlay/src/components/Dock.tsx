@@ -256,7 +256,12 @@ function DockIconButton(props: {
       <span className="ic">
         {item.icon}
         {!folded && item.badge && (
-          <span className="bell-cnt">{item.badge}</span>
+          <span
+            className="bell-cnt"
+            data-wide={item.badge.length > 1 ? "true" : undefined}
+          >
+            {item.badge}
+          </span>
         )}
       </span>
     </button>

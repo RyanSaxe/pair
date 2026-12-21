@@ -380,12 +380,20 @@
   pointer-events: none;
 }
 
+.dock .pill .bell-cnt[data-wide="true"] {
+  top: -6px;
+  right: -9px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  font-size: 8.5px;
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
 .dock [data-act="comments"] .bell-cnt {
-  background: var(--raise);
-  color: var(--fg);
-  box-shadow:
-    inset 0 0 0 1px var(--line-2),
-    0 0 0 2px var(--ink);
+  background: var(--fg-2);
+  color: var(--ink);
+  box-shadow: 0 0 0 1.5px var(--ink);
 }
 
 .dock [data-act="comments"].on .bell-cnt {
