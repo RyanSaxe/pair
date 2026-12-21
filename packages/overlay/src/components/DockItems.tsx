@@ -89,6 +89,7 @@ function buildHostIconItem(
   return {
     id: `action:${action.id}`,
     slot,
+    group: slot === "start" ? "nav" : "meta",
     priority: action.priority ?? DOCK_ICON_PRIORITIES.defaultHostAction,
     label: action.label,
     tip: formatActionTip(action.label, action.shortcut),
@@ -145,6 +146,7 @@ function buildOutlineIconItem(
   return {
     id: "outline",
     slot: "start",
+    group: "nav",
     priority: DOCK_ICON_PRIORITIES.outline,
     label,
     tip,
@@ -169,6 +171,7 @@ function buildCommentsIconItem(props: DockIconItemsInput): DockOverflowItem {
   return {
     id: "comments",
     slot: "core",
+    group: "tools",
     priority: DOCK_ICON_PRIORITIES.comments,
     label: "Comments on this page",
     tip: "Page comments · M",
@@ -207,6 +210,7 @@ export function buildDockIconItems(
     {
       id: "switcher",
       slot: "core",
+      group: "nav",
       priority: DOCK_ICON_PRIORITIES.switcher,
       label: "Switch hub",
       tip: "Switch hub · J",
@@ -224,6 +228,7 @@ export function buildDockIconItems(
     {
       id: "comment",
       slot: "core",
+      group: "tools",
       priority: DOCK_ICON_PRIORITIES.comment,
       label: "Pick element",
       tip: "Pick element · C (or ⌥+Click)",
@@ -240,6 +245,7 @@ export function buildDockIconItems(
     {
       id: "capture",
       slot: "core",
+      group: "tools",
       priority: DOCK_ICON_PRIORITIES.capture,
       label: "Screenshot",
       tip: "Screenshot · S",
@@ -255,6 +261,7 @@ export function buildDockIconItems(
     {
       id: "general",
       slot: "core",
+      group: "tools",
       priority: DOCK_ICON_PRIORITIES.general,
       label: generalLabel,
       tip: `${generalLabel} · G`,
@@ -268,6 +275,7 @@ export function buildDockIconItems(
     {
       id: "bell",
       slot: "core",
+      group: "meta",
       priority: DOCK_ICON_PRIORITIES.bell,
       label: "Inbox & search",
       tip: "Inbox & search · ⌘K",
@@ -282,6 +290,7 @@ export function buildDockIconItems(
     {
       id: "settings",
       slot: "core",
+      group: "meta",
       priority: DOCK_ICON_PRIORITIES.settings,
       label: "Settings",
       tip: "Settings · ,",

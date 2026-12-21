@@ -120,12 +120,12 @@ export function resolveEffectiveDockPlace(
   }
   return place;
 }
-const DESKTOP_FOLDED_SIZE = { w: 42, h: 42 };
-const DESKTOP_RAIL_SIZE = { w: 42, h: 292 };
-const DESKTOP_BAR_SIZE = { w: 324, h: 42 };
-const TOUCH_FOLDED_SIZE = { w: 48, h: 48 };
-const TOUCH_RAIL_SIZE = { w: 54, h: 298 };
-const TOUCH_BAR_SIZE = { w: 344, h: 54 };
+const DESKTOP_FOLDED_SIZE = { w: 34, h: 52 };
+const DESKTOP_RAIL_SIZE = { w: 44, h: 368 };
+const DESKTOP_BAR_SIZE = { w: 340, h: 42 };
+const TOUCH_FOLDED_SIZE = { w: 108, h: 36 };
+const TOUCH_RAIL_SIZE = { w: 54, h: 312 };
+const TOUCH_BAR_SIZE = { w: 344, h: 48 };
 const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 42 };
 
 const PLACES: readonly DockPlace[] = [

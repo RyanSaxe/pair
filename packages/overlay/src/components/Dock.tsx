@@ -1,12 +1,14 @@
 /**
- * Free-placement floating dock with Vertical/Horizontal orientation toggle,
- * concentric pill geometry, stationary-anchor fold/expand (0px jump), folded
- * pending Send badge, host-supplied dockActions, one-shot Pick element button,
- * unified Bell inbox & search button with unread indicator, Send with draft
- * count badge, compact touch selection bar, and status pill.
+ * Edge-anchored architectural dock ("Pair Bezel"): flush sibling of the .ink
+ * Top-Edge Console with magnetic edge docking (flush right/left bezel on
+ * desktop, floating squircle when dragged interior, bottom-anchored instrument
+ * bar on mobile), concentric 14px/9px radii, semantic tool grouping, edge
+ * status hairline, sleek folded edge tabs (vertical side blade + centered
+ * mobile micro-tab), host-supplied dockActions, priority overflow menu, and
+ * dock-aware mobile selection pill.
  */
 import type { MouseEvent, ReactElement, RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ArrowUp, ChevronRight, MoreHorizontal } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
@@ -14,7 +16,9 @@ import {
   clampFreeDockCoord,
   computeDefaultFreeCoord,
   deriveDockPlace,
+  resolveDockEdgeFlush,
   resolveRotatedCoord,
+  snapFreeDockCoord,
   useDockDrag,
   useSidebarReappear,
   useSyncDockClearanceVars,
@@ -198,7 +202,7 @@ function isStaleMeasurement(
 ): boolean {
   if (mode.isBar) return measured.w < 120;
   if (mode.isRail) return measured.w > 80 || measured.h < 120;
-  return mode.folded && (measured.w > 64 || measured.h > 64);
+  return mode.folded && (measured.w > 220 || measured.h > 108);
 }
 
 function resolvedDockSize(
@@ -249,14 +253,78 @@ function DockIconButton(props: {
   );
 }
 
-function DockGripButton(props: {
-  folded: boolean;
-  unreadCount: number;
-  reviewCount: number;
+function HorizontalFoldedTab(props: {
+  unreadBadge: string | undefined;
+  sendBadge: string | undefined;
+  dotTone: "warn" | "accent" | "neutral";
+  busy: boolean;
   onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
-  const unreadBadge = formatSendBadgeCount(props.unreadCount);
-  const sendBadge = formatSendBadgeCount(props.reviewCount);
+  return (
+    <button
+      type="button"
+      className="pill grip is-h-tab"
+      data-tip="Expand · H"
+      aria-label="Expand dock"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={props.onFoldClick}
+    >
+      <span
+        className={props.busy ? "dock-fold-dot is-busy" : "dock-fold-dot"}
+        data-tone={props.dotTone}
+        aria-hidden="true"
+      />
+      <span className="dock-fold-label">Tools</span>
+      {props.unreadBadge && (
+        <span className="gc is-inline" aria-hidden="true">
+          {props.unreadBadge}
+        </span>
+      )}
+      {props.sendBadge && (
+        <span className="gc-send is-inline" aria-hidden="true">
+          {props.sendBadge}
+        </span>
+      )}
+      <span className="ic">
+        <ChevronRight size={14} />
+      </span>
+    </button>
+  );
+}
+
+function resolveFoldDotTone(
+  busyTone: "warn" | "accent" | undefined,
+  reviewCount: number,
+): "warn" | "accent" | "neutral" {
+  if (busyTone) return busyTone;
+  return reviewCount > 0 ? "accent" : "neutral";
+}
+
+function DockGripButton(props: {
+  folded: boolean;
+  orientation: DockOrientation;
+  unreadCount: number;
+  reviewCount: number;
+  busyTone?: "warn" | "accent";
+  onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
+}): ReactElement {
+  const unreadBadge = props.folded
+    ? formatSendBadgeCount(props.unreadCount)
+    : undefined;
+  const sendBadge = props.folded
+    ? formatSendBadgeCount(props.reviewCount)
+    : undefined;
+  if (props.folded && props.orientation === "horizontal") {
+    return (
+      <HorizontalFoldedTab
+        unreadBadge={unreadBadge}
+        sendBadge={sendBadge}
+        dotTone={resolveFoldDotTone(props.busyTone, props.reviewCount)}
+        busy={props.busyTone !== undefined}
+        onFoldClick={props.onFoldClick}
+      />
+    );
+  }
   return (
     <button
       type="button"
@@ -267,15 +335,32 @@ function DockGripButton(props: {
       onClick={props.onFoldClick}
     >
       <span className="ic">
-        <ChevronRight size={16} />
+        <ChevronRight size={15} />
       </span>
-      <span className="gc">{unreadBadge}</span>
-      {props.folded && sendBadge && (
+      {unreadBadge && <span className="gc">{unreadBadge}</span>}
+      {sendBadge && (
         <span className="gc-send" aria-hidden="true">
           {sendBadge}
         </span>
       )}
     </button>
+  );
+}
+
+function DockEdgeRail(props: {
+  folded: boolean;
+  busyTone?: "warn" | "accent";
+  hasDrafts: boolean;
+}): ReactElement | null {
+  if (!props.folded || (!props.busyTone && !props.hasDrafts)) return null;
+  const tone = props.busyTone ?? "accent";
+  return (
+    <div className="dock-chrome-clip" aria-hidden="true">
+      <div
+        className={props.busyTone ? "dock-edge-rail is-busy" : "dock-edge-rail"}
+        data-tone={tone}
+      />
+    </div>
   );
 }
 
@@ -311,6 +396,7 @@ function DockSendButton(props: {
 
 function DockDefaultButtons(
   props: DockProps & {
+    orientation: DockOrientation;
     visibleItems: readonly DockOverflowItem[];
     hasOverflow: boolean;
     overflowOpen: boolean;
@@ -321,27 +407,49 @@ function DockDefaultButtons(
 ): ReactElement {
   const startAndCore = props.visibleItems.filter((item) => item.slot !== "end");
   const endItems = props.visibleItems.filter((item) => item.slot === "end");
+  const hasDrafts = props.reviewCount > 0 && props.readOnlyNotes !== true;
   const grip = (
     <DockGripButton
       folded={props.folded}
+      orientation={props.orientation}
       unreadCount={props.bellUnreadCount}
       reviewCount={props.readOnlyNotes ? 0 : props.reviewCount}
+      busyTone={props.busyTone}
       onFoldClick={props.onFoldClick}
     />
   );
 
   return (
     <>
+      <DockEdgeRail
+        folded={props.folded}
+        busyTone={props.busyTone}
+        hasDrafts={hasDrafts}
+      />
       {grip}
+      {!props.folded && <span className="dock-cap-sep" aria-hidden="true" />}
       <div
         className="dock-items"
         aria-hidden={props.folded || undefined}
         inert={props.folded || undefined}
       >
         <div className="dock-items-inner">
-          {startAndCore.map((item) => (
-            <DockIconButton key={item.id} item={item} folded={props.folded} />
-          ))}
+          {startAndCore.map((item, idx) => {
+            const prev = idx > 0 ? startAndCore[idx - 1] : undefined;
+            const showGroupSep =
+              prev !== undefined &&
+              prev.group !== undefined &&
+              item.group !== undefined &&
+              prev.group !== item.group;
+            return (
+              <Fragment key={item.id}>
+                {showGroupSep && (
+                  <span className="dock-group-sep" aria-hidden="true" />
+                )}
+                <DockIconButton item={item} folded={props.folded} />
+              </Fragment>
+            );
+          })}
           {props.hasOverflow && (
             <button
               ref={props.overflowTriggerRef}
@@ -364,7 +472,7 @@ function DockDefaultButtons(
               </span>
             </button>
           )}
-          <span className="dock-sep" />
+          <span className="dock-sep" aria-hidden="true" />
           <DockSendButton
             reviewCount={props.reviewCount}
             folded={props.folded}
@@ -490,6 +598,59 @@ function resolveSelectionHandler(
   return motion.dragging ? undefined : chooseSelection;
 }
 
+function resolveActiveDockCoord(opts: {
+  readonly savedCoord: DockCoord | null;
+  readonly orientation: DockOrientation;
+  readonly folded: boolean;
+  readonly size: { readonly w: number; readonly h: number };
+  readonly expandedSize: { readonly w: number; readonly h: number };
+  readonly safe: SafeInsets;
+  readonly viewport: { readonly w: number; readonly h: number };
+}): DockCoord {
+  const {
+    savedCoord,
+    orientation,
+    folded,
+    size,
+    expandedSize,
+    safe,
+    viewport,
+  } = opts;
+  const flushX = orientation === "vertical";
+  if (!savedCoord) {
+    if (orientation === "vertical") {
+      const def = computeDefaultFreeCoord("vertical", expandedSize, {
+        safe,
+        viewport,
+      });
+      return clampFreeDockCoord(
+        { x: viewport.w - size.w - safe.right, y: def.y },
+        size,
+        { safe, viewport, flushX: true },
+      );
+    }
+    return computeDefaultFreeCoord("horizontal", size, { safe, viewport });
+  }
+  if (orientation === "vertical" && folded) {
+    const rightEdge = viewport.w - safe.right;
+    if (savedCoord.x + expandedSize.w >= rightEdge - 20) {
+      return clampFreeDockCoord(
+        { x: rightEdge - size.w, y: savedCoord.y },
+        size,
+        { safe, viewport, flushX: true },
+      );
+    }
+    if (savedCoord.x <= safe.left + 20) {
+      return clampFreeDockCoord({ x: safe.left, y: savedCoord.y }, size, {
+        safe,
+        viewport,
+        flushX: true,
+      });
+    }
+  }
+  return clampFreeDockCoord(savedCoord, size, { safe, viewport, flushX });
+}
+
 function isDockRotateTarget(target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   return target.closest(".pill") === null;
@@ -565,12 +726,15 @@ export function Dock(props: DockProps): ReactElement {
     compact,
     settled,
   );
-  const coord = savedCoord
-    ? clampFreeDockCoord(savedCoord, size, { safe, viewport })
-    : computeDefaultFreeCoord(effectiveOrientation, expandedSize, {
-        safe,
-        viewport,
-      });
+  const coord = resolveActiveDockCoord({
+    savedCoord,
+    orientation: effectiveOrientation,
+    folded: effectiveFolded,
+    size,
+    expandedSize,
+    safe,
+    viewport,
+  });
   const derivedPlace = deriveDockPlace({
     coord,
     size,
@@ -656,17 +820,23 @@ export function Dock(props: DockProps): ReactElement {
   );
 
   const handlePositionCommit = (nextCoord: DockCoord): void => {
-    const clamped = clampFreeDockCoord(nextCoord, size, { safe, viewport });
+    const snapped = snapFreeDockCoord({
+      coord: nextCoord,
+      size,
+      orientation: effectiveOrientation,
+      safe,
+      viewport,
+    });
     const nextPlace = deriveDockPlace({
-      coord: clamped,
+      coord: snapped,
       size,
       orientation: effectiveOrientation,
       viewport,
     });
-    setSavedCoord(clamped);
+    setSavedCoord(snapped);
     writeActiveDockLayout({
-      x: clamped.x,
-      y: clamped.y,
+      x: snapped.x,
+      y: snapped.y,
       orientation,
       place: nextPlace,
     });
@@ -676,6 +846,7 @@ export function Dock(props: DockProps): ReactElement {
   const drag = useDockDrag({
     dockRef,
     folded: effectiveFolded,
+    flushX: effectiveOrientation === "vertical",
     safe,
     size,
     coord,
@@ -707,6 +878,14 @@ export function Dock(props: DockProps): ReactElement {
     dragging: drag.dragging,
   });
   const side = dockSide(derivedPlace);
+  const edgeFlush = resolveDockEdgeFlush({
+    coord,
+    size,
+    orientation: effectiveOrientation,
+    safe,
+    viewport,
+    dragging: drag.dragging,
+  });
   const selectionHandler = resolveSelectionHandler(chooseSelection, drag);
 
   const handleDockDoubleClick = (event: MouseEvent<HTMLDivElement>): void => {
@@ -760,6 +939,7 @@ export function Dock(props: DockProps): ReactElement {
         data-at={side}
         data-place={derivedPlace}
         data-orientation={effectiveOrientation}
+        data-edge-flush={edgeFlush}
         data-busy-tone={props.busyTone}
         data-popup-overlap={hostFx.overlapAttr}
         data-sidebar-reappear={sidebarReappear.attr}
@@ -772,6 +952,7 @@ export function Dock(props: DockProps): ReactElement {
       >
         <DockDefaultButtons
           {...props}
+          orientation={effectiveOrientation}
           place={derivedPlace}
           visibleItems={visibleIconItems}
           hasOverflow={overflowItems.length > 0}

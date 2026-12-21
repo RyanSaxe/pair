@@ -1,0 +1,122 @@
+/* Dock-aware mobile selection pill: matching 12px architectural squircle */
+.sel-dock-pill {
+  position: fixed;
+  z-index: var(--z-sel-dock, 2147483015);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 4px;
+  border-radius: 12px;
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--accent) 40%, var(--sel-pill-ring)),
+    var(--shadow-ink);
+  animation: sel-rise-up 170ms var(--ease);
+}
+
+.sel-dock-pill[data-direction="below"] {
+  animation: sel-rise-down 170ms var(--ease);
+}
+
+@keyframes sel-rise-up {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 6px;
+  }
+}
+
+@keyframes sel-rise-down {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -6px;
+  }
+}
+
+.sel-dock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: var(--fg);
+  font: 500 12.5px/1 var(--sans);
+  white-space: nowrap;
+  transition:
+    background 120ms ease,
+    transform 100ms ease;
+}
+
+.sel-dock-btn:active {
+  transform: scale(0.95);
+}
+
+@media (hover: hover) {
+  .sel-dock-btn:hover,
+  .sel-dock-x:hover {
+    background: var(--wash-2);
+  }
+}
+
+.sel-dock-btn[data-act="sel-note"] .ic {
+  color: var(--note);
+}
+
+.sel-dock-btn[data-act="sel-ask"] .ic {
+  color: var(--accent);
+}
+
+.sel-dock-sep {
+  width: 1px;
+  height: 15px;
+  background: var(--line);
+  flex: none;
+}
+
+.sel-dock-x {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-2);
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.sel-dock-x:hover {
+  color: var(--fg);
+}
+
+@media (pointer: coarse), (max-width: 720px) {
+  .sel-dock-pill {
+    height: 44px;
+    padding: 0 5px;
+  }
+  .sel-dock-btn {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 13px;
+  }
+  .sel-dock-x {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sel-dock-pill,
+  .sel-dock-btn {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sel-dock-btn:active {
+    transform: none !important;
+  }
+}
