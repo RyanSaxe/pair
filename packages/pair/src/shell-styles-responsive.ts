@@ -149,10 +149,6 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   }
   .pair-doc {
     --doc-pad-x: 20px;
-    padding-left: max(
-      var(--doc-pad-x, 20px),
-      calc(var(--pair-dock-left, 0px) + 12px - max(0px, (100vw - var(--page-width, 1160px)) / 2))
-    );
   }
   .pair-doc:not(:has(> .pg-strip)) {
     padding-top: 32px;

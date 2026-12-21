@@ -685,7 +685,7 @@ interface WorkClearanceSpec {
   readonly workUrl: string;
 }
 
-async function verifyWorkDockClearance(
+async function verifyWorkDockNoPageShift(
   browser: Browser,
   spec: WorkClearanceSpec,
 ): Promise<void> {
@@ -697,32 +697,31 @@ async function verifyWorkDockClearance(
   try {
     const page = await ctx.newPage();
     await gotoOverlayPage(page, spec.workUrl);
-    const overlap = await page.evaluate(() => {
-      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-      const dock = sr?.querySelector(".dock")?.getBoundingClientRect();
-      if (!dock) return { ok: false, reason: "missing dock" };
-      const cards = [
-        ...document.querySelectorAll(".pair-prop, .pair-prop-more"),
-      ];
-      const hits: string[] = [];
-      for (const el of cards) {
-        const r = el.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        const x = Math.min(dock.right, r.right) - Math.max(dock.left, r.left);
-        const y = Math.min(dock.bottom, r.bottom) - Math.max(dock.top, r.top);
-        if (x > 2 && y > 2) {
-          hits.push(
-            `${el.className}(overlap=${Math.round(x)}x${Math.round(y)})`,
-          );
-        }
-      }
-      return { ok: hits.length === 0, hits };
+    const readDoc = (): Promise<string> =>
+      page.evaluate(() => {
+        const doc = document.querySelector(".pair-doc");
+        if (!doc) throw new Error("missing .pair-doc");
+        const r = doc.getBoundingClientRect();
+        const cs = getComputedStyle(doc);
+        return `${Math.round(r.width)}:${Math.round(r.left)}:${cs.paddingLeft}:${cs.paddingRight}:${cs.paddingBottom}`;
+      });
+    const before = await readDoc();
+    await page.evaluate(() => {
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector<HTMLButtonElement>(".dock .grip")
+        ?.click();
     });
-    assert.equal(
-      overlap.ok,
-      true,
-      `${spec.label}: dock overlaps Work elements: ${JSON.stringify(overlap)}`,
-    );
+    await page.waitForTimeout(260);
+    assert.equal(await readDoc(), before, `${spec.label}: fold shifted doc`);
+    await page.evaluate(() => {
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector<HTMLElement>(".dock.min button, .dock.min")
+        ?.click();
+    });
+    await page.waitForTimeout(260);
+    assert.equal(await readDoc(), before, `${spec.label}: unfold shifted doc`);
   } finally {
     await ctx.close();
   }
@@ -771,13 +770,13 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
     const workUrl = `${hubUrl}/s/${sessionId}/work`;
     const overviewUrl = `${hubUrl}/s/${sessionId}/p/overview`;
 
-    await verifyWorkDockClearance(browsers.chromium, {
+    await verifyWorkDockNoPageShift(browsers.chromium, {
       label: "foldable-720x540",
       width: 720,
       height: 540,
       workUrl,
     });
-    await verifyWorkDockClearance(browsers.webkit, {
+    await verifyWorkDockNoPageShift(browsers.webkit, {
       label: "ipad-1024x768",
       width: 1024,
       height: 768,

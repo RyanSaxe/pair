@@ -476,12 +476,15 @@ export const PAIR_CARDS_CSS = `
   flex: none;
 }
 .pair-round-progress {
-  padding: 10px 14px;
+  padding: 0;
 }
 .pair-round-progress-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  box-sizing: border-box;
   cursor: pointer;
   list-style: none;
   min-width: 0;
@@ -514,9 +517,15 @@ export const PAIR_CARDS_CSS = `
   content: "▴";
 }
 .pair-round-progress[open] > .pair-prog-list:first-of-type {
-  margin-top: 10px;
+  margin-top: 0;
   padding-top: 8px;
   border-top: 1px solid var(--line);
+}
+.pair-round-progress > .pair-prog-list {
+  padding: 0 14px 10px;
+}
+.pair-round-progress > .pair-prog-divider {
+  padding: 0 14px;
 }
 .pair-prog-divider {
   display: flex;
@@ -624,12 +633,15 @@ export const PAIR_CARDS_CSS = `
   background: var(--raise);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 0;
 }
 .pair-round-summary-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+  box-sizing: border-box;
   cursor: pointer;
   list-style: none;
   font-size: 13px;
@@ -653,8 +665,8 @@ export const PAIR_CARDS_CSS = `
 }
 .pair-round-summary-list {
   list-style: none;
-  margin: 8px 0 0;
-  padding: 8px 0 0;
+  margin: 0;
+  padding: 8px 14px 10px;
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -675,6 +687,21 @@ export const PAIR_CARDS_CSS = `
 @media (max-width: 560px) {
   .pair-card {
     padding: 16px;
+  }
+  .pair-card.pair-round-progress {
+    padding: 0;
+  }
+  .pair-round-progress-head,
+  .pair-round-summary-head {
+    padding: 10px 16px;
+  }
+  .pair-round-progress > .pair-prog-list,
+  .pair-round-summary-list {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .pair-round-progress > .pair-prog-divider {
+    padding: 0 16px;
   }
   .pair-agreed-list {
     padding: 6px 16px;
