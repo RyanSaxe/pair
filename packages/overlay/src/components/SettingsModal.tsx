@@ -11,8 +11,6 @@ import {
   Monitor,
   Moon,
   Palette,
-  RectangleHorizontal,
-  RectangleVertical,
   SlidersHorizontal,
   Sun,
   X,
@@ -29,11 +27,12 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
-  readDockOrientation,
-  setDockOrientation,
-  subscribeDockOrientation,
-  type DockOrientation,
-} from "../hooks/useDockPosition.ts";
+  DOCK_SLOT_META,
+  readDockSlot,
+  setDockSlot,
+  subscribeDockSlot,
+  type DockSlot,
+} from "../state/dockSlots.ts";
 import {
   surfaceSizeKey,
   useDraggableSurface,
@@ -80,17 +79,94 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
+const LEFT_DOCK_SLOTS: readonly DockSlot[] = ["lt", "lm", "lb"];
+const RIGHT_DOCK_SLOTS: readonly DockSlot[] = ["rt", "rm", "rb"];
+const BOTTOM_DOCK_SLOTS: readonly DockSlot[] = ["bl", "bc", "br"];
+
+function DockSlotPicker(props: {
+  dockSlot: DockSlot;
+  narrowViewport: boolean;
+  onSelectDockSlot: (slot: DockSlot) => void;
+}): ReactElement {
+  const effectiveSlot: DockSlot = props.narrowViewport ? "bc" : props.dockSlot;
+  const activeMeta = DOCK_SLOT_META[effectiveSlot];
+
+  const renderSlotBtn = (
+    slotId: DockSlot,
+    sideLocked: boolean,
+  ): ReactElement => {
+    const meta = DOCK_SLOT_META[slotId];
+    const active = effectiveSlot === slotId;
+    return (
+      <button
+        key={slotId}
+        type="button"
+        className={
+          meta.orientation === "vertical"
+            ? "settings-slot-btn is-vert"
+            : "settings-slot-btn is-horiz"
+        }
+        data-dock-slot={slotId}
+        aria-label={`Dock at ${meta.shortLabel}`}
+        aria-pressed={active}
+        disabled={sideLocked}
+        onClick={() => props.onSelectDockSlot(slotId)}
+      />
+    );
+  };
+
+  return (
+    <div className="settings-group">
+      <div className="settings-slot-hd">
+        <span className="settings-group-label">Dock position</span>
+        <span className="settings-slot-readout">
+          {activeMeta.label} ·{" "}
+          {activeMeta.orientation === "vertical" ? "Vertical" : "Horizontal"}
+        </span>
+      </div>
+      <fieldset
+        className="settings-slot-frame"
+        aria-label="Dock position on viewport edge"
+      >
+        <span
+          className="settings-slot-tec"
+          title="Top-Edge Console"
+          aria-hidden="true"
+        />
+        <div className="settings-slot-rail is-left">
+          {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id, props.narrowViewport))}
+        </div>
+        <div className="settings-slot-rail is-right">
+          {RIGHT_DOCK_SLOTS.map((id) =>
+            renderSlotBtn(id, props.narrowViewport),
+          )}
+        </div>
+        <div className="settings-slot-bottom">
+          {BOTTOM_DOCK_SLOTS.map((id) =>
+            renderSlotBtn(id, props.narrowViewport && id !== "bc"),
+          )}
+        </div>
+      </fieldset>
+      {props.narrowViewport && (
+        <p className="settings-hint">
+          Dock stays anchored at bottom center on narrow screens.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function AppearanceTab(props: {
   preset: ThemePresetId;
   mode: ThemeMode;
   narrowViewport: boolean;
-  dockOrientation: DockOrientation;
+  dockSlot: DockSlot;
   resolvedTheme: PageTheme;
   saving: boolean;
   error: string | null;
   onSelectMode: (mode: ThemeMode) => void;
   onSelectPreset: (preset: ThemePresetId) => void;
-  onSelectDockOrientation: (orientation: DockOrientation) => void;
+  onSelectDockSlot: (slot: DockSlot) => void;
 }): ReactElement {
   const modeOptions: ReadonlyArray<{
     id: ThemeMode;
@@ -100,22 +176,6 @@ function AppearanceTab(props: {
     { id: "system", label: "System", icon: <Monitor size={14} /> },
     { id: "light", label: "Light", icon: <Sun size={14} /> },
     { id: "dark", label: "Dark", icon: <Moon size={14} /> },
-  ];
-  const dockOptions: ReadonlyArray<{
-    id: DockOrientation;
-    label: string;
-    icon: ReactElement;
-  }> = [
-    {
-      id: "vertical",
-      label: "Vertical",
-      icon: <RectangleVertical size={14} />,
-    },
-    {
-      id: "horizontal",
-      label: "Horizontal",
-      icon: <RectangleHorizontal size={14} />,
-    },
   ];
   const previewPaletteKey: "light" | "dark" =
     props.mode === "system" ? props.resolvedTheme : props.mode;
@@ -196,40 +256,11 @@ function AppearanceTab(props: {
         </fieldset>
       </div>
 
-      <div className="settings-group">
-        <span className="settings-group-label">Dock layout</span>
-        <fieldset
-          className="settings-seg settings-seg-2"
-          aria-label="Dock layout"
-        >
-          {dockOptions.map((opt) => {
-            const verticalLocked =
-              props.narrowViewport && opt.id === "vertical";
-            const active = props.narrowViewport
-              ? opt.id === "horizontal"
-              : props.dockOrientation === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                className="settings-seg-btn"
-                data-dock-orientation={opt.id}
-                aria-pressed={active}
-                disabled={verticalLocked}
-                onClick={() => props.onSelectDockOrientation(opt.id)}
-              >
-                {opt.icon}
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </fieldset>
-        {props.narrowViewport && (
-          <p className="settings-hint">
-            Dock stays horizontal on narrow screens.
-          </p>
-        )}
-      </div>
+      <DockSlotPicker
+        dockSlot={props.dockSlot}
+        narrowViewport={props.narrowViewport}
+        onSelectDockSlot={props.onSelectDockSlot}
+      />
     </>
   );
 }
@@ -528,8 +559,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const narrowViewport = useVisualViewportSelect(selectNarrowViewport);
   const [activeTab, setActiveTab] = useState<string>("appearance");
-  const [dockOrientation, setDockOrientationState] =
-    useState<DockOrientation>(readDockOrientation);
+  const [dockSlot, setDockSlotState] = useState<DockSlot>(readDockSlot);
   const resize = useResizableSurface("settings");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
@@ -541,11 +571,11 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     hostElement: props.hostElement,
   });
 
-  useEffect(() => subscribeDockOrientation(setDockOrientationState), []);
+  useEffect(() => subscribeDockSlot(setDockSlotState), []);
 
-  const handleSelectDockOrientation = (next: DockOrientation): void => {
-    setDockOrientationState(next);
-    setDockOrientation(next);
+  const handleSelectDockSlot = (next: DockSlot): void => {
+    setDockSlotState(next);
+    setDockSlot(next);
   };
 
   const activeExtension = props.sections.find((s) => s.id === activeTab);
@@ -642,13 +672,13 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               preset={themeSync.preset}
               mode={themeSync.mode}
               narrowViewport={narrowViewport}
-              dockOrientation={dockOrientation}
+              dockSlot={dockSlot}
               resolvedTheme={props.theme}
               saving={themeSync.saving}
               error={themeSync.error}
               onSelectMode={(mode) => themeSync.patchTheme({ mode })}
               onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
-              onSelectDockOrientation={handleSelectDockOrientation}
+              onSelectDockSlot={handleSelectDockSlot}
             />
           )}
           {currentTabId === "notifications" && <NotificationsTab />}

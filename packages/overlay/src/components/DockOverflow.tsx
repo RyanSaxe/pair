@@ -19,9 +19,12 @@ import {
 } from "../state/dockPriority.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 
+export type DockItemGroup = "nav" | "tools" | "meta";
+
 export interface DockOverflowItem {
   readonly id: string;
   readonly slot: "start" | "core" | "end";
+  readonly group?: DockItemGroup;
   readonly priority: number;
   readonly label: string;
   readonly tip: string;
@@ -204,6 +207,11 @@ export function DockOverflowMenu(props: {
             {item.icon}
           </span>
           <span className="dock-overflow-label">{item.label}</span>
+          {item.badge && (
+            <span className="dock-overflow-badge" aria-hidden="true">
+              {item.badge}
+            </span>
+          )}
           {item.shortcut && (
             <kbd className="dock-overflow-kbd">
               {formatShortcutBadge(item.shortcut)}

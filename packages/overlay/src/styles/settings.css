@@ -513,18 +513,130 @@
   }
 }
 
-/* Dock overflow menu popover (desktop side rails and horizontal bars) */
+/* Dock edge-slot perimeter picker */
+.settings-slot-hd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-slot-readout {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.settings-slot-frame {
+  position: relative;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: var(--wash);
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 248px;
+  height: 118px;
+  overflow: hidden;
+}
+
+.settings-slot-tec {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 54px;
+  height: 7px;
+  border-radius: 0 0 5px 5px;
+  background: var(--line-2);
+  pointer-events: none;
+}
+
+.settings-slot-rail {
+  position: absolute;
+  top: 14px;
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.settings-slot-rail.is-left {
+  left: 0;
+}
+
+.settings-slot-rail.is-right {
+  right: 0;
+}
+
+.settings-slot-bottom {
+  position: absolute;
+  left: 22px;
+  right: 22px;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-slot-btn {
+  appearance: none;
+  border: 0;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  transition:
+    background 130ms ease,
+    transform 120ms ease;
+}
+
+.settings-slot-btn.is-vert {
+  width: 12px;
+  height: 24px;
+}
+
+.settings-slot-rail.is-left .settings-slot-btn.is-vert {
+  border-radius: 0 5px 5px 0;
+}
+
+.settings-slot-rail.is-right .settings-slot-btn.is-vert {
+  border-radius: 5px 0 0 5px;
+}
+
+.settings-slot-btn.is-horiz {
+  width: 44px;
+  height: 11px;
+  border-radius: 5px 5px 0 0;
+}
+
+@media (hover: hover) {
+  .settings-slot-btn:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+}
+
+.settings-slot-btn[aria-pressed="true"] {
+  background: var(--accent);
+}
+
+.settings-slot-btn:disabled {
+  opacity: 0.25;
+  cursor: not-allowed;
+}
+
+/* Dock overflow menu popover — sibling of .tec-drawer */
 .dock-overflow-menu {
   position: fixed;
   z-index: var(--z-dock-overflow, 2147483018);
   pointer-events: auto;
-  min-width: 196px;
-  max-width: min(260px, calc(var(--vv-w, 100vw) - 24px));
+  min-width: 204px;
+  max-width: min(264px, calc(var(--vv-w, 100vw) - 24px));
   max-height: calc(var(--vv-h, 100dvh) - 24px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 5px;
   border-radius: 14px;
+  box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -537,7 +649,7 @@
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
-  border-radius: 10px;
+  border-radius: 9px;
   font-size: 13px;
   font-weight: 500;
   color: var(--fg);
@@ -547,15 +659,27 @@
     color 0.12s;
 }
 
+.dock-overflow-item .ic {
+  color: var(--fg-2);
+}
+
+.dock-overflow-item.on .ic {
+  color: var(--accent);
+}
+
 @media (hover: hover) {
   .dock-overflow-item:hover {
     background: var(--wash-2);
+  }
+  .dock-overflow-item:hover .ic {
+    color: var(--fg);
   }
 }
 
 .dock-overflow-item.on {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
 }
 
 .dock-overflow-label {
@@ -566,10 +690,24 @@
   white-space: nowrap;
 }
 
+.dock-overflow-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 700 10.5px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+
 .dock-overflow-kbd {
   flex: none;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: 6px;
   background: var(--wash-2);
   color: var(--fg-3);
   font: 500 11px/1.2 var(--mono);
@@ -581,10 +719,56 @@
   }
 }
 
+/* Directional entrance for dock overflow popover */
+.dock-overflow-menu[data-side] {
+  animation: dock-overflow-enter-up 170ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="top"] {
+  animation: dock-overflow-enter-down 180ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="right"] {
+  animation: dock-overflow-enter-left 180ms var(--ease);
+}
+
+.dock-overflow-menu[data-side="left"] {
+  animation: dock-overflow-enter-right 180ms var(--ease);
+}
+
+@keyframes dock-overflow-enter-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-down {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-left {
+  from {
+    opacity: 0;
+    transform: translateX(8px) scale(0.97);
+  }
+}
+
+@keyframes dock-overflow-enter-right {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.97);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .settings-scrim,
   .settings-modal,
-  .dock-overflow-menu {
+  .dock-overflow-menu,
+  .dock-overflow-menu[data-side] {
     animation-duration: 0.01ms !important;
   }
 }
