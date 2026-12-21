@@ -9,6 +9,7 @@ import { partitionReviewQueue } from "../src/actions.ts";
 import { resolveRowDestination } from "../src/components/commandSheetHelpers.ts";
 import { computeFreeDockAnchoredStyle } from "../src/dockAnchorLayout.ts";
 import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
+import { normalizeVisualViewportOffsets } from "../src/viewport.ts";
 import {
   clampFreeDockCoord,
   computeDefaultFreeCoord,
@@ -959,4 +960,38 @@ void test("selectStatusPill waiting bar names the exact thread with Open action 
   assert.ok(subPill);
   assert.equal(subPill.shortText, "Waiting on agent · Review");
   assert.equal(subPill.action, undefined);
+});
+
+void test("normalizeVisualViewportOffsets zeroes stale iOS offsetTop when unzoomed and clamps keyboard pan", () => {
+  const base = { layoutWidth: 390, width: 390, offsetLeft: 0, scale: 1 };
+  assert.deepEqual(
+    normalizeVisualViewportOffsets({
+      ...base,
+      layoutHeight: 706,
+      height: 670,
+      offsetTop: 36,
+    }),
+    { top: 0, left: 0, keyboardOpen: false },
+  );
+  assert.deepEqual(
+    normalizeVisualViewportOffsets({
+      ...base,
+      layoutHeight: 844,
+      height: 500,
+      offsetTop: 420,
+    }),
+    { top: 344, left: 0, keyboardOpen: true },
+  );
+  assert.deepEqual(
+    normalizeVisualViewportOffsets({
+      ...base,
+      layoutHeight: 844,
+      width: 195,
+      height: 422,
+      offsetTop: 180,
+      offsetLeft: 90,
+      scale: 2,
+    }),
+    { top: 180, left: 90, keyboardOpen: true },
+  );
 });

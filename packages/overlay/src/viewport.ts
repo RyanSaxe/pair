@@ -54,6 +54,38 @@ export function isCoarsePointer(): boolean {
   );
 }
 
+export function normalizeVisualViewportOffsets(raw: {
+  readonly layoutWidth: number;
+  readonly layoutHeight: number;
+  readonly width: number;
+  readonly height: number;
+  readonly offsetTop: number;
+  readonly offsetLeft: number;
+  readonly scale?: number;
+}): {
+  readonly top: number;
+  readonly left: number;
+  readonly keyboardOpen: boolean;
+} {
+  const keyboardOpen = raw.layoutHeight - raw.height > KEYBOARD_OPEN_DELTA_PX;
+  const zoomed = (raw.scale ?? 1) > 1.01;
+  if (!zoomed && !keyboardOpen) {
+    return { top: 0, left: 0, keyboardOpen };
+  }
+  const rawTop = Math.max(0, Math.round(raw.offsetTop));
+  const rawLeft = Math.max(0, Math.round(raw.offsetLeft));
+  if (zoomed) {
+    return { top: rawTop, left: rawLeft, keyboardOpen };
+  }
+  const maxTop = Math.max(0, raw.layoutHeight - raw.height);
+  const maxLeft = Math.max(0, raw.layoutWidth - raw.width);
+  return {
+    top: Math.min(rawTop, maxTop),
+    left: Math.min(rawLeft, maxLeft),
+    keyboardOpen,
+  };
+}
+
 function readRawVisualMetrics(): {
   layoutWidth: number;
   layoutHeight: number;
@@ -61,6 +93,7 @@ function readRawVisualMetrics(): {
   left: number;
   width: number;
   height: number;
+  keyboardOpen: boolean;
 } {
   const layoutWidth = Math.max(1, Math.round(window.innerWidth));
   const layoutHeight = Math.max(1, Math.round(window.innerHeight));
@@ -73,15 +106,28 @@ function readRawVisualMetrics(): {
       left: 0,
       width: layoutWidth,
       height: layoutHeight,
+      keyboardOpen: false,
     };
   }
+  const width = Math.max(1, Math.round(vv.width));
+  const height = Math.max(1, Math.round(vv.height));
+  const { top, left, keyboardOpen } = normalizeVisualViewportOffsets({
+    layoutWidth,
+    layoutHeight,
+    width,
+    height,
+    offsetTop: vv.offsetTop,
+    offsetLeft: vv.offsetLeft,
+    scale: vv.scale,
+  });
   return {
     layoutWidth,
     layoutHeight,
-    top: Math.max(0, Math.round(vv.offsetTop)),
-    left: Math.max(0, Math.round(vv.offsetLeft)),
-    width: Math.max(1, Math.round(vv.width)),
-    height: Math.max(1, Math.round(vv.height)),
+    top,
+    left,
+    width,
+    height,
+    keyboardOpen,
   };
 }
 
@@ -89,7 +135,6 @@ function measureVisualViewport(): VisualViewportSnapshot {
   if (typeof window === "undefined") return SSR_SNAPSHOT;
   const raw = readRawVisualMetrics();
   const kb = Math.max(0, Math.round(raw.layoutHeight - (raw.top + raw.height)));
-  const keyboardOpen = raw.layoutHeight - raw.height > KEYBOARD_OPEN_DELTA_PX;
   const coarse = isCoarsePointer();
   const narrow = raw.width <= NARROW_VIEWPORT_MAX_PX;
   const short = raw.height <= SHORT_VIEWPORT_MAX_PX;
@@ -97,7 +142,6 @@ function measureVisualViewport(): VisualViewportSnapshot {
   return {
     ...raw,
     kb,
-    keyboardOpen,
     coarse,
     narrow,
     short,
@@ -116,6 +160,7 @@ let currentSnapshot: VisualViewportSnapshot | null = null;
 let currentSnapshotKey = "";
 let detachGlobal: (() => void) | null = null;
 let rafId: number | null = null;
+let settleTimerId: number | null = null;
 
 function notifyIfChanged(): void {
   const next = measureVisualViewport();
@@ -137,6 +182,16 @@ function scheduleSync(): void {
   });
 }
 
+function scheduleKeyboardSettle(): void {
+  scheduleSync();
+  if (typeof window === "undefined") return;
+  if (settleTimerId !== null) window.clearTimeout(settleTimerId);
+  settleTimerId = window.setTimeout(() => {
+    settleTimerId = null;
+    notifyIfChanged();
+  }, 350);
+}
+
 function attachGlobalListeners(): () => void {
   const vv = window.visualViewport;
   const coarseMql =
@@ -145,7 +200,9 @@ function attachGlobalListeners(): () => void {
       : null;
 
   window.addEventListener("resize", notifyIfChanged, { passive: true });
+  window.addEventListener("scroll", scheduleSync, { passive: true });
   window.addEventListener("orientationchange", scheduleSync, { passive: true });
+  window.addEventListener("focusout", scheduleKeyboardSettle, true);
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
   vv?.addEventListener("scroll", notifyIfChanged, { passive: true });
   coarseMql?.addEventListener("change", notifyIfChanged);
@@ -155,8 +212,14 @@ function attachGlobalListeners(): () => void {
       window.cancelAnimationFrame(rafId);
       rafId = null;
     }
+    if (settleTimerId !== null) {
+      window.clearTimeout(settleTimerId);
+      settleTimerId = null;
+    }
     window.removeEventListener("resize", notifyIfChanged);
+    window.removeEventListener("scroll", scheduleSync);
     window.removeEventListener("orientationchange", scheduleSync);
+    window.removeEventListener("focusout", scheduleKeyboardSettle, true);
     vv?.removeEventListener("resize", notifyIfChanged);
     vv?.removeEventListener("scroll", notifyIfChanged);
     coarseMql?.removeEventListener("change", notifyIfChanged);
