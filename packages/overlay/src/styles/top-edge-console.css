@@ -25,9 +25,9 @@
   --tec-r-bottom: 14px;
   position: relative;
   pointer-events: auto;
-  width: fit-content;
-  min-width: min(260px, 100%);
-  max-width: min(460px, 100%);
+  width: min(380px, 100%);
+  min-width: 0;
+  max-width: 100%;
   color: var(--fg);
   font: 500 13px/1.35 var(--sans);
   background: var(--ink);
@@ -43,7 +43,7 @@
 }
 
 .tec.is-card {
-  width: min(420px, 100%);
+  width: min(380px, 100%);
   border-radius: 0 0 16px 16px;
   box-shadow: var(--shadow-pop);
 }
@@ -217,13 +217,6 @@
   flex: none;
 }
 
-.tec-pips {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-}
-
 .tec-dot {
   width: 7px;
   height: 7px;
@@ -246,22 +239,6 @@
 
 .tec-dot[data-tone="neutral"] {
   background: var(--fg-3);
-}
-
-.tec-dot.is-busy {
-  animation: tec-pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes tec-pulse {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.4;
-    transform: scale(0.84);
-  }
 }
 
 .tec-label-wrap {
@@ -873,7 +850,6 @@
   .tec-tuck-btn,
   .tec-row,
   .tec-drawer,
-  .tec-dot.is-busy,
   .tec-fill.is-busy,
   .tec-fill.is-draining,
   .tec-ic-btn svg,

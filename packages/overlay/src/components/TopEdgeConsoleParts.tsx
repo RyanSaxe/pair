@@ -21,7 +21,6 @@ import type {
 import type { WakeRetryRequest } from "../transport.ts";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
-const PIP_TONES: readonly StatusPillTone[] = ["accent", "ok", "warn"];
 
 const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
   accent: "tec-chip is-accent",
@@ -164,22 +163,11 @@ export function RetryChip(props: {
 
 export function StatusPips(props: {
   readonly status: StatusPillModel;
-}): ReactElement {
-  const runningCount =
-    props.status.runs?.filter((r) => r.state === "running").length ?? 0;
-  if (props.status.busy && runningCount > 1) {
-    const pipCount = Math.min(3, runningCount);
-    return (
-      <span className="tec-pips" aria-hidden="true">
-        {PIP_TONES.slice(0, pipCount).map((tone) => (
-          <span key={tone} className="tec-dot is-busy" data-tone={tone} />
-        ))}
-      </span>
-    );
-  }
+}): ReactElement | null {
+  if (props.status.busy) return null;
   return (
     <span
-      className={props.status.busy ? "tec-dot is-busy" : "tec-dot"}
+      className="tec-dot"
       data-tone={props.status.tone}
       aria-hidden="true"
     />
@@ -225,7 +213,7 @@ function RunStateGlyph(props: {
   }
   return (
     <span
-      className={props.state === "running" ? "tec-dot is-busy" : "tec-dot"}
+      className="tec-dot"
       data-tone={props.state === "error" ? "danger" : "accent"}
       aria-hidden="true"
     />

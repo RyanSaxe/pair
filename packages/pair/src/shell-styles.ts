@@ -352,10 +352,9 @@ body.pair-shell-body {
 .pair-ses-btn {
   flex: 1;
   min-width: 0;
-  display: grid;
-  grid-template-columns: 8px 1fr 16px;
+  display: flex;
   align-items: center;
-  gap: 0 9px;
+  gap: 8px;
   padding: 7px 8px;
   border-radius: 8px;
   color: inherit;
@@ -367,6 +366,8 @@ body.pair-shell-body {
   background: var(--wash);
 }
 .pair-ses-name {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   font-size: 13.5px;
   white-space: nowrap;

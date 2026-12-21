@@ -14,11 +14,6 @@ export interface PageVersionEntry {
 export interface ShellNavRenderDeps {
   readonly escapeHtml: (text: string) => string;
   readonly renderDownIcon: () => string;
-  readonly hasActiveWork: (
-    session: PairSession,
-    round: PairRound,
-    isLive: boolean,
-  ) => boolean;
 }
 
 export function formatRoundMeta(
@@ -337,11 +332,10 @@ export function renderOutlineNavList(options: {
     | { readonly kind: "agreed" }
     | { readonly kind: "work" }
     | { readonly kind: "page"; readonly page: PairPage };
-  readonly isLive: boolean;
   readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
   readonly deps: ShellNavRenderDeps;
 }): string {
-  const { session, round, activeView, isLive, pageRevisions, deps } = options;
+  const { session, round, activeView, pageRevisions, deps } = options;
   const isLatest = round.number === session.round;
   const sid = encodeURIComponent(session.id);
   const versionHistory = buildPageVersionHistory(session);
@@ -370,15 +364,12 @@ export function renderOutlineNavList(options: {
     .join("");
 
   const workCurrent = activeView.kind === "work" ? ' aria-current="page"' : "";
-  const workPulse = deps.hasActiveWork(session, round, isLive)
-    ? '<span class="pk-pulse" title="Work is running"></span>'
-    : "";
   const proposedCount = countProposedWorkItems(session.proposals);
   const workBadge =
     proposedCount > 0
       ? `<span class="pair-nav-count" data-work-proposed-count="${proposedCount}" title="${proposedCount} proposed">${proposedCount}</span>`
       : "";
-  const workLink = `<div class="pair-nav-sep"></div><a class="pair-nav-item" href="/s/${sid}/work"${workCurrent}><span>Work</span>${workPulse}${workBadge}</a>`;
+  const workLink = `<div class="pair-nav-sep"></div><a class="pair-nav-item" href="/s/${sid}/work"${workCurrent}><span>Work</span>${workBadge}</a>`;
 
   return `${agreedLink}${pageLinks}${workLink}`;
 }

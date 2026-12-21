@@ -28,8 +28,6 @@ import {
 } from "./shell-nav.ts";
 import {
   computeRoundProgressSummary,
-  hasActiveLiveWork,
-  hasActiveRoundBuild,
   renderWorkProgressSection,
   resolveLivePageCardInput,
 } from "./shell-work.ts";
@@ -184,13 +182,13 @@ function renderSessionGroup(options: {
   if (options.items.length === 0) return "";
   const rows = options.items
     .map((item) => {
-      const dotCls = options.isLive ? "pair-dot live" : "pair-dot";
+      const dot = options.isLive ? "" : '<span class="pair-dot"></span>';
       const sub = options.isLive
         ? ""
         : `<div class="pair-s">${item.archived ? "Archived" : "Offline"} · Round ${item.round}</div>`;
       const chk =
         item.id === options.currentId ? renderIcon("check", "chk") : "";
-      return `<a class="pair-pop-row" href="/s/${encodeURIComponent(item.id)}"><span class="${dotCls}"></span><span class="pair-grow"><div class="pair-t">${escapeHtml(item.title)}</div>${sub}</span>${chk}</a>`;
+      return `<a class="pair-pop-row" href="/s/${encodeURIComponent(item.id)}">${dot}<span class="pair-grow"><div class="pair-t">${escapeHtml(item.title)}</div>${sub}</span>${chk}</a>`;
     })
     .join("");
   return `<div class="pair-pop-h">${escapeHtml(options.label)}</div>${rows}`;
@@ -266,31 +264,20 @@ function renderRoundPopover(session: PairSession, activeRound: number): string {
   return `${latestRow}${rows}${exportRow}`;
 }
 
-function hasActiveProposalWork(session: PairSession): boolean {
-  return session.proposals.some((p) => p.state === "here");
-}
-
 function renderNavList(options: {
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
-  readonly isLive: boolean;
-  readonly live?: ShellLiveContext;
   readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }): string {
   return renderOutlineNavList({
     session: options.session,
     round: options.round,
     activeView: options.view,
-    isLive: options.isLive,
     pageRevisions: options.pageRevisions,
     deps: {
       escapeHtml,
       renderDownIcon: () => renderIcon("down"),
-      hasActiveWork: (session, round, isLive) =>
-        (isLive && hasActiveProposalWork(session)) ||
-        hasActiveRoundBuild(session, round, options.live) ||
-        hasActiveLiveWork(options.live),
     },
   });
 }
@@ -604,7 +591,6 @@ export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
   const { session, round, view } = options;
-  const isLive = sessionLiveness(session) === "live";
   const isSnapshot = round.number !== session.round;
   return {
     title: viewShortTitle(view),
@@ -629,8 +615,6 @@ export function renderPairViewFragment(
       session,
       round,
       view,
-      isLive,
-      live: options.live,
       pageRevisions: options.pageRevisions,
     }),
     roundPopHtml: renderRoundPopover(session, round.number),
@@ -850,7 +834,7 @@ ${importMapTag}
     <aside class="pair-rail" data-pair-ignore="1" aria-label="Session navigation">
       <div class="pair-rail-top">
         <button type="button" class="pair-ses-btn" data-open="session" aria-haspopup="true">
-          <span class="pair-dot${isLive ? " live" : ""}"></span>
+          ${isLive ? "" : '<span class="pair-dot" title="Offline"></span>'}
           <span class="pair-ses-name">${escapeHtml(session.title)}</span>
           ${renderIcon("updown")}
         </button>
@@ -865,7 +849,7 @@ ${importMapTag}
         <div class="pair-pop" id="pairRoundPop" hidden>${renderRoundPopover(session, round.number)}</div>
       </div>
       <div class="pair-rail-label">Pages</div>
-      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, isLive, live: options.live, pageRevisions: options.pageRevisions })}</nav>
+      <nav class="pair-nav" id="pairNav" aria-label="Pages">${renderNavList({ session, round, view, pageRevisions: options.pageRevisions })}</nav>
     </aside>
     <div class="pair-grip side" data-pair-ignore="1" aria-hidden="true"></div>
     <div class="pair-scrim" data-pair-ignore="1"></div>
