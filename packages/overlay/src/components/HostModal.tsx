@@ -263,6 +263,16 @@ function ComposerFieldRow(props: {
         )}
       </div>
       <div className="hm-composer">
+        {props.attachments.length > 0 && (
+          <div className="composer-atts-shelf">
+            <AttachmentThumbStrip
+              attachments={props.attachments}
+              apiBase={props.apiBase}
+              onPreview={props.onPreviewAttachment}
+              onRemove={props.onRemoveAttachment}
+            />
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           id={inputId}
@@ -283,12 +293,6 @@ function ComposerFieldRow(props: {
           onOpenDraw={props.onOpenDraw}
         />
       </div>
-      <AttachmentThumbStrip
-        attachments={props.attachments}
-        apiBase={props.apiBase}
-        onPreview={props.onPreviewAttachment}
-        onRemove={props.onRemoveAttachment}
-      />
     </div>
   );
 }

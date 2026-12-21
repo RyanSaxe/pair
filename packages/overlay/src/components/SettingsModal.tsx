@@ -181,49 +181,79 @@ function DockSlotPicker(props: {
     );
   };
 
+  const dockMeta = DOCK_SLOT_META[props.dockSlot];
+  const statusMeta = DOCK_SLOT_META[props.statusSlot];
+
   return (
     <div className="settings-group">
-      <div className="settings-slot-hd">
-        <span className="settings-group-label">Bar placement</span>
+      <span className="settings-group-label">Bar placement</span>
+      <div className="settings-slot-stage">
         <fieldset
-          className="settings-slot-target-seg"
-          aria-label="Bar to position"
+          className="settings-slot-frame"
+          aria-label={`${targetLabel} position on viewport edge`}
         >
-          <button
-            type="button"
-            className="settings-slot-target-btn"
-            aria-pressed={target === "dock"}
-            onClick={() => setTarget("dock")}
-          >
-            Dock
-          </button>
-          <button
-            type="button"
-            className="settings-slot-target-btn"
-            aria-pressed={target === "status"}
-            onClick={() => setTarget("status")}
-          >
-            Status bar
-          </button>
+          <span className="settings-slot-preview-lines" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+          <div className="settings-slot-top">
+            {TOP_SLOTS.map((id) => renderSlotBtn(id, true))}
+          </div>
+          <div className="settings-slot-rail is-left">
+            {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
+          </div>
+          <div className="settings-slot-rail is-right">
+            {RIGHT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
+          </div>
+          <div className="settings-slot-bottom">
+            {BOTTOM_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
+          </div>
         </fieldset>
+        <div className="settings-slot-side">
+          <fieldset
+            className="settings-slot-target-seg"
+            aria-label="Bar to position"
+          >
+            <button
+              type="button"
+              className="settings-slot-target-btn"
+              aria-pressed={target === "dock"}
+              onClick={() => setTarget("dock")}
+            >
+              Dock
+            </button>
+            <button
+              type="button"
+              className="settings-slot-target-btn"
+              aria-pressed={target === "status"}
+              onClick={() => setTarget("status")}
+            >
+              Status bar
+            </button>
+          </fieldset>
+          <div className="settings-slot-meta">
+            <div
+              className="settings-slot-meta-row"
+              data-active={target === "dock" ? "true" : undefined}
+            >
+              <span className="settings-slot-meta-k">Dock</span>
+              <span className="settings-slot-meta-v">
+                {dockMeta.shortLabel}
+              </span>
+            </div>
+            <div
+              className="settings-slot-meta-row"
+              data-active={target === "status" ? "true" : undefined}
+            >
+              <span className="settings-slot-meta-k">Status bar</span>
+              <span className="settings-slot-meta-v">
+                {statusMeta.shortLabel}
+              </span>
+            </div>
+          </div>
+        </div>
       </div>
-      <fieldset
-        className="settings-slot-frame"
-        aria-label={`${targetLabel} position on viewport edge`}
-      >
-        <div className="settings-slot-top">
-          {TOP_SLOTS.map((id) => renderSlotBtn(id, true))}
-        </div>
-        <div className="settings-slot-rail is-left">
-          {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-        </div>
-        <div className="settings-slot-rail is-right">
-          {RIGHT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-        </div>
-        <div className="settings-slot-bottom">
-          {BOTTOM_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
-        </div>
-      </fieldset>
     </div>
   );
 }

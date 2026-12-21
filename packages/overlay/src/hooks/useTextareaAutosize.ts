@@ -40,6 +40,20 @@ function measureShrinkingHeight(
   return next;
 }
 
+function syncTextareaOverflowFade(el: HTMLTextAreaElement): void {
+  const overflowing = el.scrollHeight > el.clientHeight + 2;
+  if (!overflowing) {
+    delete el.dataset.fade;
+    return;
+  }
+  const hasAbove = el.scrollTop > 2;
+  const hasBelow = el.scrollTop + el.clientHeight < el.scrollHeight - 2;
+  if (hasAbove && hasBelow) el.dataset.fade = "both";
+  else if (hasAbove) el.dataset.fade = "top";
+  else if (hasBelow) el.dataset.fade = "bottom";
+  else delete el.dataset.fade;
+}
+
 function measureTextareaHeight(
   el: HTMLTextAreaElement,
   value: string,
@@ -110,15 +124,25 @@ export function useTextareaAutosize(
     const apply = (shrinkCheck: boolean): void => {
       if (fill) {
         if (el.style.height !== "auto") el.style.height = "auto";
+        syncTextareaOverflowFade(el);
         return;
       }
       const nextCss = `${measureTextareaHeight(el, value, { maxHeight, shrinkCheck })}px`;
       if (el.style.height !== nextCss) {
         el.style.height = nextCss;
       }
+      syncTextareaOverflowFade(el);
     };
+    const onScroll = (): void => {
+      syncTextareaOverflowFade(el);
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
     apply(value.length < prevLen || value.length === 0);
-    if (typeof ResizeObserver === "undefined") return undefined;
+    if (typeof ResizeObserver === "undefined") {
+      return (): void => {
+        el.removeEventListener("scroll", onScroll);
+      };
+    }
     let lastW = el.clientWidth;
     const ro = new ResizeObserver(() => {
       if (el.clientWidth === lastW) return;
@@ -126,6 +150,9 @@ export function useTextareaAutosize(
       apply(true);
     });
     ro.observe(el);
-    return (): void => ro.disconnect();
+    return (): void => {
+      el.removeEventListener("scroll", onScroll);
+      ro.disconnect();
+    };
   }, [ref, value, fill, maxHeight]);
 }

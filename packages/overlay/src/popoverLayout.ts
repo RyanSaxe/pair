@@ -52,7 +52,8 @@ export interface PopoverMeta {
 
 const HIDDEN_SAFE_BOTTOM = 112;
 const MIN_COMPOSER_CARD_HEIGHT = 220;
-const MIN_THREAD_CARD_HEIGHT = 320;
+const MIN_THREAD_CARD_HEIGHT = 380;
+const THREAD_MAX_HEIGHT = 640;
 const VIEWPORT_PAD = 12;
 
 function isNonEmptyRect(rect: BoxRect | null): rect is BoxRect {
@@ -383,6 +384,9 @@ function desktopPopoverWidth(
   if (target.kind === "thread" && placement.wide) {
     return Math.min(540, maxW);
   }
+  if (target.kind === "thread") {
+    return Math.min(460, maxW);
+  }
   return Math.min(376, maxW);
 }
 
@@ -468,7 +472,10 @@ function sideRailVerticalPos(opts: {
   const dockRect = readLiveDockRect();
   const rawBottom = dockRect ? Math.round(vh - dockRect.bottom) : minBottom;
   const bottom = Math.max(minBottom, Math.min(maxBottom, rawBottom));
-  const maxHeight = Math.min(520, Math.max(180, vh - bottom - minTop));
+  const maxHeight = Math.min(
+    THREAD_MAX_HEIGHT,
+    Math.max(180, vh - bottom - minTop),
+  );
   return { top: "auto", bottom: `${bottom}px`, maxHeight: `${maxHeight}px` };
 }
 
@@ -503,6 +510,7 @@ function pageDockAnchoredStyle(
   const dockPlace = placement.dockPlace ?? "mr";
   const width = desktopPopoverWidth(target, placement);
   const liveDock = readLiveDockMetrics(dockPlace);
+  const maxHeightCap = target.kind === "thread" ? THREAD_MAX_HEIGHT : 520;
   if (liveDock) {
     return computeFreeDockAnchoredStyle({
       dock: liveDock,
@@ -510,13 +518,14 @@ function pageDockAnchoredStyle(
       safe,
       viewport: { w: window.innerWidth, h: window.innerHeight },
       extraClear: 0,
+      maxHeightCap,
     });
   }
   const side = dockSide(dockPlace);
   return {
     position: "fixed",
     width: `${width}px`,
-    maxHeight: "min(520px, calc(var(--vv-h, 100dvh) - 104px))",
+    maxHeight: `min(${maxHeightCap}px, calc(var(--vv-h, 100dvh) - 104px))`,
     ...sendHorizontalPos({ dockPlace, width, safe, edge }),
     ...dockAnchoredVerticalPos({ side, safe, edge, extraClear: 0 }),
   };

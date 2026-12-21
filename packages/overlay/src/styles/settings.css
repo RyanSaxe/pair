@@ -139,16 +139,13 @@
   margin: 0;
   border: 0;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
   background: var(--wash);
   box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.settings-seg.settings-seg-2 {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .settings-seg-btn {
@@ -482,64 +479,128 @@
   }
 }
 
-/* Dock & Status edge-slot perimeter picker */
-.settings-slot-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+/* Dock & Status edge-slot perimeter picker (S1 split stage) */
+.settings-slot-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+}
+
+.ov-root[data-vv-narrow="true"] .settings-slot-stage {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .settings-slot-frame {
   position: relative;
   border: 1px solid var(--line-2);
   border-radius: 12px;
-  background: var(--wash);
+  background: var(--card);
   margin: 0;
   padding: 0;
   width: 100%;
-  max-width: 248px;
-  height: 118px;
+  height: 112px;
   overflow: hidden;
 }
 
-.ov-root[data-vv-narrow="true"] .settings-slot-frame {
-  max-width: none;
+.settings-slot-preview-lines {
+  position: absolute;
+  inset: 26px 30px;
+  display: grid;
+  gap: 6px;
+  align-content: center;
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+.settings-slot-preview-lines span {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line-2);
+}
+
+.settings-slot-preview-lines span:last-child {
+  width: 65%;
+}
+
+.settings-slot-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
 }
 
 .settings-slot-target-seg {
   border: 0;
   margin: 0;
-  display: inline-grid;
+  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px;
-  padding: 2px;
-  border-radius: 8px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
   background: var(--wash);
   box-shadow: inset 0 0 0 1px var(--line);
-  width: fit-content;
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .settings-slot-target-btn {
   appearance: none;
   border: 0;
   border-radius: 6px;
-  padding: 4px 12px;
-  font: 500 12px/1.2 var(--sans);
+  height: 28px;
+  padding: 0 8px;
+  font: 500 12px/1 var(--sans);
   color: var(--fg-2);
   background: transparent;
   cursor: pointer;
+  white-space: nowrap;
   transition:
     background 120ms ease,
     color 120ms ease;
 }
 
 .settings-slot-target-btn[aria-pressed="true"] {
-  background: var(--card);
+  background: var(--raise);
   color: var(--fg);
+  font-weight: 600;
   box-shadow:
-    0 0 0 1px var(--line),
-    0 1px 2px rgba(0, 0, 0, 0.08);
+    0 1px 2px rgba(0, 0, 0, 0.1),
+    0 0 0 1px var(--line);
+}
+
+.settings-slot-meta {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.settings-slot-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font: 500 11.5px/1.35 var(--sans);
+  color: var(--fg-3);
+}
+
+.settings-slot-meta-row[data-active="true"] {
+  color: var(--fg-2);
+}
+
+.settings-slot-meta-v {
+  color: var(--fg-2);
+  font-weight: 500;
+}
+
+.settings-slot-meta-row[data-active="true"] .settings-slot-meta-v {
+  color: var(--fg);
+  font-weight: 600;
 }
 
 .settings-slot-top {

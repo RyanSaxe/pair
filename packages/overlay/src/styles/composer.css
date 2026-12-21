@@ -9,7 +9,13 @@
 }
 
 .popover[data-has-thread="true"] .composer-wrap {
-  flex-shrink: 0;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 62%;
+}
+
+.popover[data-has-thread="true"] .composer {
+  max-height: 100%;
 }
 
 .composer {
@@ -41,13 +47,23 @@
   background: color-mix(in srgb, var(--accent) 8%, var(--page));
 }
 
+.composer-atts-shelf {
+  flex: none;
+  padding: 8px 10px 7px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--wash) 55%, transparent);
+}
+
+.composer-atts-shelf .atts,
+.composer-atts-shelf .hm-att-row {
+  padding: 0;
+  margin: 0;
+}
+
 .composer-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 240px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   padding: 10px 12px 6px;
   display: flex;
   flex-direction: column;
@@ -60,7 +76,7 @@
 
 .composer textarea {
   display: block;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   width: 100%;
   min-width: 0;
   min-height: 20px;
@@ -76,6 +92,49 @@
   font-size: 13px;
   line-height: 20px;
   color: var(--fg);
+}
+
+/* T1 soft edge fade when a composer textarea overflows and scrolls */
+.ov-root textarea[data-fade="top"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 100%
+  );
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 100%);
+}
+
+.ov-root textarea[data-fade="bottom"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
+}
+
+.ov-root textarea[data-fade="both"] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 12px,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
 }
 
 .composer textarea:focus-visible {

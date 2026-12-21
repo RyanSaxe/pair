@@ -429,14 +429,18 @@ export function Composer(props: ComposerProps): ReactElement {
       onDrop={handleDrop}
     >
       <div className={draggingOver ? "composer drop" : "composer"}>
+        {props.attachments.length > 0 && (
+          <div className="composer-atts-shelf">
+            <ComposerAttachments
+              attachments={props.attachments}
+              apiBase={props.apiBase}
+              onPreviewAttachment={props.onPreviewAttachment}
+              onEditDrawing={props.onEditDrawing}
+              onRemoveAttachment={props.onRemoveAttachment}
+            />
+          </div>
+        )}
         <div className="composer-scroll">
-          <ComposerAttachments
-            attachments={props.attachments}
-            apiBase={props.apiBase}
-            onPreviewAttachment={props.onPreviewAttachment}
-            onEditDrawing={props.onEditDrawing}
-            onRemoveAttachment={props.onRemoveAttachment}
-          />
           <textarea
             ref={textareaRef}
             rows={1}

@@ -30,7 +30,7 @@
 }
 
 .popover[data-has-thread="true"] {
-  width: 376px;
+  width: min(460px, calc(var(--vv-w, 100vw) - 24px));
 }
 
 .popover[data-wide="true"] {
@@ -50,6 +50,7 @@
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+  overflow: hidden;
   padding: 10px var(--ov-pad-x, 14px) 10px;
 }
 

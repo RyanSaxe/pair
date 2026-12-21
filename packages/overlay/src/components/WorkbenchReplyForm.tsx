@@ -221,14 +221,18 @@ export function WorkbenchReplyForm(
         </div>
       )}
       <div className="composer cw-reply-card">
+        {props.attachments.length > 0 && (
+          <div className="composer-atts-shelf">
+            <PendingAttachmentChips
+              attachments={props.attachments}
+              targetApiBase={props.targetApiBase}
+              onPreviewAttachment={props.onPreviewAttachment}
+              onEditDrawing={props.onEditDrawing}
+              onRemoveAttachment={props.onRemoveAttachment}
+            />
+          </div>
+        )}
         <div className="composer-scroll cw-reply-scroll">
-          <PendingAttachmentChips
-            attachments={props.attachments}
-            targetApiBase={props.targetApiBase}
-            onPreviewAttachment={props.onPreviewAttachment}
-            onEditDrawing={props.onEditDrawing}
-            onRemoveAttachment={props.onRemoveAttachment}
-          />
           <textarea
             ref={props.composerRef}
             rows={1}

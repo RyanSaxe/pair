@@ -764,12 +764,9 @@
   color: var(--red);
 }
 
-.cw-reply-scroll {
-  max-height: 148px;
-}
-
 .cw-reply textarea {
   font: 400 13.5px/20px var(--sans);
+  max-height: 140px;
 }
 
 .cw-reply textarea::placeholder {
