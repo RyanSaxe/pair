@@ -8,28 +8,31 @@ import { useEffect, useLayoutEffect, type RefObject } from "react";
 const MIN_TEXTAREA_HEIGHT_PX = 36;
 const MAX_TEXTAREA_HEIGHT_PX = 132;
 
-function measureTextareaHeight(el: HTMLTextAreaElement, value: string): number {
+function measureTextareaHeight(
+  el: HTMLTextAreaElement,
+  value: string,
+  uncapped: boolean,
+): number {
   const cs = window.getComputedStyle(el);
   const lineH = Number.parseFloat(cs.lineHeight) || 20;
   const padY =
     (Number.parseFloat(cs.paddingTop) || 0) +
     (Number.parseFloat(cs.paddingBottom) || 0);
   const lines = value.split("\n").length;
-  const minForLines = Math.max(
-    MIN_TEXTAREA_HEIGHT_PX,
-    Math.ceil(lines * lineH + padY),
-  );
+  const baseMin = uncapped ? Math.ceil(lineH + padY) : MIN_TEXTAREA_HEIGHT_PX;
+  const minForLines = Math.max(baseMin, Math.ceil(lines * lineH + padY));
   el.style.height = "auto";
   const measured = el.scrollHeight;
-  return Math.min(MAX_TEXTAREA_HEIGHT_PX, Math.max(minForLines, measured));
+  const natural = Math.max(minForLines, measured);
+  return uncapped ? natural : Math.min(MAX_TEXTAREA_HEIGHT_PX, natural);
 }
 
 export function useTextareaAutosize(
   ref: RefObject<HTMLTextAreaElement | null>,
   value: string,
-  options: { autoFocus: boolean; fill?: boolean },
+  options: { autoFocus: boolean; fill?: boolean; uncapped?: boolean },
 ): void {
-  const { autoFocus, fill } = options;
+  const { autoFocus, fill, uncapped = false } = options;
 
   useEffect(() => {
     const el = ref.current;
@@ -64,7 +67,7 @@ export function useTextareaAutosize(
         if (el.style.height !== "auto") el.style.height = "auto";
         return;
       }
-      const nextCss = `${measureTextareaHeight(el, value)}px`;
+      const nextCss = `${measureTextareaHeight(el, value, uncapped)}px`;
       if (el.style.height !== nextCss) {
         el.style.height = nextCss;
       }
@@ -79,5 +82,5 @@ export function useTextareaAutosize(
     });
     ro.observe(el);
     return (): void => ro.disconnect();
-  }, [ref, value, fill]);
+  }, [ref, value, fill, uncapped]);
 }

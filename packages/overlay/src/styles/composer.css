@@ -1,0 +1,163 @@
+/* Unified scroll composer card shared across New Comment, Draft Note,
+ * Live Thread Popover, and Workbench / Search Reply. */
+
+.composer-wrap {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+.popover[data-has-thread="true"] .composer-wrap {
+  flex-shrink: 0;
+}
+
+.composer {
+  margin-top: 0;
+  border-radius: 12px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow 0.15s;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.thread + .composer-wrap .composer,
+.pop-offline-note + .composer-wrap .composer,
+.inline-error + .composer-wrap .composer {
+  margin-top: 8px;
+}
+
+.composer:focus-within {
+  box-shadow: inset 0 0 0 1px
+    color-mix(in srgb, var(--pop-cue, var(--accent)) 46%, transparent);
+}
+
+/* Composer drag-over drop state */
+.composer.drop {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--page));
+}
+
+.composer-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 168px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.composer-scroll .atts {
+  padding: 0;
+}
+
+.composer textarea {
+  display: block;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow: hidden;
+  background: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--fg);
+}
+
+.composer textarea:focus-visible {
+  outline: 0;
+}
+
+.composer textarea::placeholder {
+  color: var(--fg-2);
+  opacity: 0.75;
+}
+
+.composer-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 6px 8px;
+}
+
+.composer-bar .grow {
+  flex: 1;
+}
+
+.composer-bar .icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.enter {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--on-accent);
+  background: var(--note);
+  transition:
+    background 0.15s,
+    color 0.15s,
+    opacity 0.15s;
+}
+
+[data-mode="ask"] .enter {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.enter:hover {
+  filter: brightness(1.08);
+}
+
+.enter[disabled] {
+  background: transparent;
+  color: var(--fg-3);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+.enter[data-tip]::after {
+  left: auto;
+  right: 0;
+  translate: 0 3px;
+}
+
+.enter[data-tip]:hover::after,
+.enter[data-tip]:focus-visible::after {
+  translate: 0 0;
+}
+
+.composer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 0 0;
+  flex-shrink: 0;
+}
+
+@media (pointer: coarse) {
+  .composer textarea {
+    font-size: 16px;
+    line-height: 22px;
+    min-height: 22px;
+  }
+}

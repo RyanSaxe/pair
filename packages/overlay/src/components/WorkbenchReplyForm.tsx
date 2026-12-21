@@ -12,9 +12,10 @@ import type {
   ReactElement,
   RefObject,
 } from "react";
-import { useLayoutEffect, useRef } from "react";
+import { useRef } from "react";
 import { CornerDownLeft, FileText, Paperclip, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { attachmentUrl } from "../transport.ts";
 
 const REPLY_FILE_ACCEPT = "image/*,.pdf,.txt,.md,.json,.csv";
@@ -57,26 +58,6 @@ function extractPastedImages(data: DataTransfer | null): File[] {
   const fromFiles = Array.from(data.files ?? []).filter(isImageFile);
   if (fromFiles.length > 0) return fromFiles;
   return extractImagesFromItems(data.items);
-}
-
-function syncComposerHeight(
-  el: HTMLTextAreaElement | null,
-  draft: string,
-  shrank: boolean,
-): void {
-  if (!el) return;
-  const currentHeight = Number.parseFloat(el.style.height) || 0;
-  if (draft.length === 0) {
-    if (el.style.height !== "") el.style.height = "";
-    return;
-  }
-  if (shrank && currentHeight > 28) {
-    el.style.height = "auto";
-  }
-  const nextCss = `${Math.min(84, Math.max(28, el.scrollHeight))}px`;
-  if (el.style.height !== nextCss) {
-    el.style.height = nextCss;
-  }
 }
 
 export function WorkbenchMessageAttachments(props: {
@@ -192,17 +173,15 @@ export function WorkbenchReplyForm(
   props: WorkbenchReplyFormProps,
 ): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const prevDraftLenRef = useRef(props.draft.length);
   const { composerRef, draft } = props;
   const canSend =
     !props.uploading &&
     (draft.trim().length > 0 || props.attachments.length > 0);
 
-  useLayoutEffect(() => {
-    const shrank = draft.length < prevDraftLenRef.current;
-    prevDraftLenRef.current = draft.length;
-    syncComposerHeight(composerRef.current, draft, shrank);
-  }, [composerRef, draft]);
+  useTextareaAutosize(composerRef, draft, {
+    autoFocus: false,
+    uncapped: true,
+  });
 
   const handleSubmit = (ev: FormEvent<HTMLFormElement>): void => {
     ev.preventDefault();
@@ -231,14 +210,7 @@ export function WorkbenchReplyForm(
   };
 
   return (
-    <form className="cw-reply" onSubmit={handleSubmit}>
-      <PendingAttachmentChips
-        attachments={props.attachments}
-        targetApiBase={props.targetApiBase}
-        onPreviewAttachment={props.onPreviewAttachment}
-        onEditDrawing={props.onEditDrawing}
-        onRemoveAttachment={props.onRemoveAttachment}
-      />
+    <form className="cw-reply" data-mode="ask" onSubmit={handleSubmit}>
       {(props.uploading || props.uploadError) && (
         <div
           className={
@@ -248,52 +220,64 @@ export function WorkbenchReplyForm(
           {props.uploadError ?? "Uploading…"}
         </div>
       )}
-      <div className="cw-reply-bar">
-        <textarea
-          ref={props.composerRef}
-          rows={1}
-          placeholder="Reply…"
-          aria-label="Reply"
-          value={props.draft}
-          onChange={(ev) => props.onDraftChange(ev.currentTarget.value)}
-          onKeyDown={handleKeyDown}
-          onPaste={handlePaste}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          accept={REPLY_FILE_ACCEPT}
-          hidden
-          onChange={handleFileChange}
-        />
-        <div className="cw-reply-tools">
-          <button
-            type="button"
-            className="icon-btn cw-reply-tool"
-            aria-label="Attach image or file"
-            data-tip="Attach"
-            onClick={() => fileRef.current?.click()}
-          >
-            <Paperclip size={14} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            className="icon-btn cw-reply-tool"
-            aria-label="Draw or sketch"
-            data-tip="Draw"
-            onClick={props.onOpenDraw}
-          >
-            <Pencil size={14} aria-hidden="true" />
-          </button>
+      <div className="composer cw-reply-card">
+        <div className="composer-scroll cw-reply-scroll">
+          <PendingAttachmentChips
+            attachments={props.attachments}
+            targetApiBase={props.targetApiBase}
+            onPreviewAttachment={props.onPreviewAttachment}
+            onEditDrawing={props.onEditDrawing}
+            onRemoveAttachment={props.onRemoveAttachment}
+          />
+          <textarea
+            ref={props.composerRef}
+            rows={1}
+            placeholder="Reply…"
+            aria-label="Reply"
+            value={props.draft}
+            onChange={(ev) => props.onDraftChange(ev.currentTarget.value)}
+            onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
+          />
+        </div>
+        <div className="composer-bar cw-reply-bar">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            accept={REPLY_FILE_ACCEPT}
+            hidden
+            onChange={handleFileChange}
+          />
+          <span className="strip-tools">
+            <button
+              type="button"
+              className="icon-btn cw-reply-tool"
+              aria-label="Attach image or file"
+              data-tip="Attach"
+              onClick={() => fileRef.current?.click()}
+            >
+              <Paperclip size={15} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn cw-reply-tool"
+              aria-label="Draw or sketch"
+              data-tip="Draw"
+              onClick={props.onOpenDraw}
+            >
+              <Pencil size={15} aria-hidden="true" />
+            </button>
+          </span>
+          <span className="grow" />
           <button
             type="submit"
-            className="cw-send"
+            className="enter cw-send"
             data-ready={canSend ? "" : undefined}
             disabled={!canSend}
             aria-label="Send reply"
           >
-            <CornerDownLeft size={14} aria-hidden="true" />
+            <CornerDownLeft size={15} aria-hidden="true" />
           </button>
         </div>
       </div>

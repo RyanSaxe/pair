@@ -144,9 +144,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
+  height: 28px;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: 7px;
   font: 500 12px/1 var(--sans);
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, transparent);

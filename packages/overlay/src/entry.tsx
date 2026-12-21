@@ -39,6 +39,7 @@ import {
 } from "./overlayPresentation.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import commentsDrawerCss from "./styles/comments-drawer.css";
+import composerCss from "./styles/composer.css";
 import dockCss from "./styles/dock.css";
 import dockSelectionCss from "./styles/dock-selection.css";
 import hostModalCss from "./styles/host-modal.css";
@@ -655,6 +656,7 @@ function mountOverlay(): void {
     dockSelectionCss,
     topEdgeConsoleCss,
     panelsCss,
+    composerCss,
     reactionsCss,
     richCss,
     sheetCss,

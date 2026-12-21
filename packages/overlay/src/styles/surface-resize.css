@@ -43,15 +43,13 @@
   margin-top: 4px;
 }
 
-.ov-root[data-vv-short="true"] .composer textarea {
-  min-height: 34px;
-  max-height: 72px;
-  padding: 6px 4px 6px 10px;
+.ov-root[data-vv-short="true"] .composer-scroll {
+  max-height: 84px;
+  padding: 7px 10px 4px;
 }
 
-.ov-root[data-vv-short="true"] .strip {
-  padding-top: 2px;
-  min-height: 30px;
+.ov-root[data-vv-short="true"] .composer-bar {
+  padding: 3px 5px 4px 6px;
 }
 
 .rz {
@@ -226,12 +224,11 @@
   flex-direction: column;
 }
 
-.composer-wrap[data-fill] .field {
-  flex: 1 1 auto;
-  min-height: 36px;
+.composer-wrap[data-fill] .composer-scroll {
+  max-height: none;
 }
 
 .composer-wrap[data-fill] .composer textarea {
-  align-self: stretch;
-  max-height: none;
+  flex: 1 1 auto;
+  min-height: 40px;
 }

@@ -209,6 +209,56 @@ function isTextareaElementFocused(el: HTMLTextAreaElement | null): boolean {
   return active === el;
 }
 
+function ComposerSubmitButton(props: {
+  canSubmit: boolean;
+  useCheckIcon: boolean;
+  label: string;
+  onSubmit: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="enter"
+      disabled={!props.canSubmit}
+      data-ready={props.canSubmit ? "true" : undefined}
+      data-tip={props.label}
+      aria-label={props.label}
+      onClick={props.onSubmit}
+    >
+      <span className="ic">
+        {props.useCheckIcon ? (
+          <Check size={15} strokeWidth={2.4} />
+        ) : (
+          <CornerDownLeft size={15} />
+        )}
+      </span>
+    </button>
+  );
+}
+
+function IncludeInReviewFooter(props: {
+  checked: boolean;
+  onToggle?: () => void;
+}): ReactElement | null {
+  if (!props.onToggle) return null;
+  return (
+    <div className="composer-meta">
+      <label className="check" data-checked={props.checked ? "true" : "false"}>
+        <input
+          type="checkbox"
+          checked={props.checked}
+          onChange={props.onToggle}
+          style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}
+        />
+        <i>
+          <Check size={10} strokeWidth={3} />
+        </i>
+        <span>Include in review</span>
+      </label>
+    </div>
+  );
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -221,6 +271,7 @@ export function Composer(props: ComposerProps): ReactElement {
   useTextareaAutosize(textareaRef, props.value, {
     autoFocus: props.focusOnOpen !== false,
     fill: props.fill,
+    uncapped: true,
   });
 
   const captureTextareaFocus = (): void => {
@@ -332,6 +383,19 @@ export function Composer(props: ComposerProps): ReactElement {
     </span>
   );
 
+  const submitButton = (
+    <ComposerSubmitButton
+      canSubmit={canSubmit}
+      useCheckIcon={
+        props.mode === "note" &&
+        !props.onModeChange &&
+        !props.onToggleIncludeInReview
+      }
+      label={props.submitLabel}
+      onSubmit={props.onSubmit}
+    />
+  );
+
   return (
     <div
       className="composer-wrap"
@@ -346,14 +410,14 @@ export function Composer(props: ComposerProps): ReactElement {
       onDrop={handleDrop}
     >
       <div className={draggingOver ? "composer drop" : "composer"}>
-        <ComposerAttachments
-          attachments={props.attachments}
-          apiBase={props.apiBase}
-          onPreviewAttachment={props.onPreviewAttachment}
-          onEditDrawing={props.onEditDrawing}
-          onRemoveAttachment={props.onRemoveAttachment}
-        />
-        <div className="field">
+        <div className="composer-scroll">
+          <ComposerAttachments
+            attachments={props.attachments}
+            apiBase={props.apiBase}
+            onPreviewAttachment={props.onPreviewAttachment}
+            onEditDrawing={props.onEditDrawing}
+            onRemoveAttachment={props.onRemoveAttachment}
+          />
           <textarea
             ref={textareaRef}
             rows={1}
@@ -364,62 +428,35 @@ export function Composer(props: ComposerProps): ReactElement {
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
           />
-          <button
-            type="button"
-            className="enter"
-            disabled={!canSubmit}
-            data-tip={props.submitLabel}
-            aria-label={props.submitLabel}
-            onClick={props.onSubmit}
-          >
-            <span className="ic">
-              <CornerDownLeft size={16} />
-            </span>
-          </button>
+        </div>
+        <div className="composer-bar">
+          {props.onModeChange ? (
+            <>
+              <ModeToggle
+                mode={props.mode}
+                onModeChange={props.onModeChange}
+                onCaptureFocus={captureTextareaFocus}
+                onRestoreFocus={restoreTextareaFocus}
+              />
+              <span className="grow" />
+              {tools}
+              {submitButton}
+            </>
+          ) : (
+            <>
+              {tools}
+              <span className="grow" />
+              {props.rightSlot}
+              {submitButton}
+            </>
+          )}
         </div>
       </div>
 
-      <div className="strip">
-        {props.onModeChange ? (
-          <>
-            <ModeToggle
-              mode={props.mode}
-              onModeChange={props.onModeChange}
-              onCaptureFocus={captureTextareaFocus}
-              onRestoreFocus={restoreTextareaFocus}
-            />
-            <span className="grow" />
-            {tools}
-          </>
-        ) : (
-          <>
-            {tools}
-            <span className="grow" />
-            {props.rightSlot}
-            {props.onToggleIncludeInReview && (
-              <label
-                className="check"
-                data-checked={props.includeInReview === true ? "true" : "false"}
-              >
-                <input
-                  type="checkbox"
-                  checked={props.includeInReview === true}
-                  onChange={props.onToggleIncludeInReview}
-                  style={{
-                    position: "absolute",
-                    opacity: 0,
-                    pointerEvents: "none",
-                  }}
-                />
-                <i>
-                  <Check size={10} strokeWidth={3} />
-                </i>
-                <span>Include in review</span>
-              </label>
-            )}
-          </>
-        )}
-      </div>
+      <IncludeInReviewFooter
+        checked={props.includeInReview === true}
+        onToggle={props.onToggleIncludeInReview}
+      />
     </div>
   );
 }

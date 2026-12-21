@@ -743,13 +743,13 @@
   border-radius: 2px;
 }
 
-/* Reply composer with attachment chips, Paperclip, Pencil, Send */
+/* Reply composer using the unified .composer scroll card */
 .cw-reply {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 8px 12px 10px 24px;
+  padding: 10px 16px 12px;
   border-top: 1px solid var(--cw-line);
 }
 
@@ -772,81 +772,32 @@
   color: var(--red);
 }
 
-.cw-reply-bar {
-  display: flex;
-  align-items: flex-end;
-  gap: 6px;
+.cw-reply-scroll {
+  max-height: 148px;
 }
 
 .cw-reply textarea {
-  flex: 1 1 auto;
-  min-width: 0;
-  margin: 0;
-  box-sizing: border-box;
-  min-height: 28px;
-  max-height: 84px;
-  padding: 3.5px 0;
-  border: 0;
-  outline: 0;
-  resize: none;
-  background: none;
-  font: 400 13.5px/21px var(--sans);
-  color: var(--fg);
-}
-
-.cw-reply textarea:focus-visible {
-  outline: 0;
+  font: 400 13.5px/20px var(--sans);
 }
 
 .cw-reply textarea::placeholder {
   color: var(--fg-3);
-}
-
-.cw-reply-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
+  opacity: 1;
 }
 
 .cw-reply-tool {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  color: var(--fg-3);
+  color: var(--fg-2);
 }
 
-.cw-reply-tools [data-tip]::after {
+.cw-reply-bar [data-tip]::after {
   left: auto;
   right: 0;
   translate: 0 3px;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .cw-reply-tools [data-tip]:hover::after {
+  .cw-reply-bar [data-tip]:hover::after {
     translate: 0 0;
-  }
-}
-
-.cw-send {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  color: var(--fg-3);
-  opacity: 0.45;
-  flex: none;
-}
-
-.cw-send[data-ready] {
-  opacity: 1;
-  color: var(--fg);
-}
-
-@media (hover: hover) {
-  .cw-send[data-ready]:hover {
-    background: var(--wash-2);
   }
 }
 

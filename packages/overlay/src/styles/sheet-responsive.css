@@ -39,11 +39,11 @@
 }
 
 .ov-root[data-vv-short="true"] .cw-reply {
-  padding: 6px 10px 6px 16px;
+  padding: 6px 10px 6px 12px;
 }
 
-.ov-root[data-vv-short="true"] .cw-reply textarea {
-  max-height: 52px;
+.ov-root[data-vv-short="true"] .cw-reply-scroll {
+  max-height: 68px;
 }
 
 .ov-root[data-vv-short="true"] .cw-toast {
@@ -156,16 +156,11 @@
 }
 
 .ov-root[data-vv-narrow="true"] .cw-reply {
-  padding: 8px 11px calc(8px + env(safe-area-inset-bottom, 0px)) 16px;
+  padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
 }
 
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cw-reply {
   padding-bottom: 8px;
-}
-
-.ov-root[data-vv-narrow="true"] .cw-reply textarea {
-  min-height: 38px;
-  padding: 8px 0;
 }
 
 .ov-root[data-vv-narrow="true"] .cw-back {
