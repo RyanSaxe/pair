@@ -106,26 +106,26 @@
   color: var(--fg-3);
 }
 
-.hm-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+.ov-root .hm-input:focus,
+.ov-root .hm-input:focus-visible {
+  outline: 0;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
 .hm-composer {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--line-2);
-  border-radius: 9px;
-  background: var(--card);
+  border: 0;
+  border-radius: 12px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line);
   overflow: hidden;
-  transition:
-    border-color 0.14s var(--ease),
-    box-shadow 0.14s var(--ease);
+  transition: box-shadow 0.15s;
 }
 
 .hm-composer:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 46%, transparent);
 }
 
 .hm-textarea {
@@ -133,19 +133,26 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+  outline: 0;
   resize: none;
   min-height: 84px;
   max-height: 220px;
+  padding: 10px 12px 6px;
   overflow-x: hidden;
   overflow-y: auto;
+}
+
+.ov-root .hm-textarea:focus,
+.ov-root .hm-textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
 }
 
 .hm-composer-bar {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 8px 6px;
-  border-top: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  padding: 4px 6px 6px 8px;
 }
 
 .hm-tool-btn {
