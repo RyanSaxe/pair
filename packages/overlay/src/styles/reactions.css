@@ -28,14 +28,17 @@
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .msg-reactions .reaction-quick {
-  opacity: 0.62;
+  opacity: 0.56;
+  filter: grayscale(1);
   transition:
     opacity 120ms ease,
+    filter 120ms ease,
     background 120ms ease;
 }
 .msg-reactions .reaction-quick:hover,
 .msg-reactions .reaction-quick:focus-visible {
   opacity: 1;
+  filter: grayscale(0);
 }
 .reaction-picker {
   position: fixed;
