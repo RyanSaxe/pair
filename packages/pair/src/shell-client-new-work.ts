@@ -177,8 +177,20 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       return;
     }
     newWorkPanelOpen = open;
-    panel.hidden = !open;
+    if (panel instanceof HTMLDialogElement) {
+      if (open) {
+        if (!panel.open) {
+          if (typeof panel.showModal === "function") panel.showModal();
+          else panel.setAttribute("open", "");
+        }
+      } else if (panel.open) {
+        panel.close();
+      }
+    } else {
+      panel.hidden = !open;
+    }
     if (toggle) toggle.setAttribute("aria-expanded", String(open));
+    if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
     if (open) {
       applyDraftToNewWorkForm(panel, readNewWorkDraft());
       setNewWorkError(panel, "");
@@ -264,6 +276,79 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     }
   }
 
+  function parseProposalHashId(rawHash) {
+    if (typeof rawHash !== "string" || !rawHash) return null;
+    const clean = rawHash.startsWith("#") ? rawHash.slice(1) : rawHash;
+    if (clean.startsWith("proposal=")) {
+      try {
+        return decodeURIComponent(clean.slice("proposal=".length));
+      } catch {
+        return clean.slice("proposal=".length);
+      }
+    }
+    if (clean.startsWith("proposal-")) {
+      try {
+        return decodeURIComponent(clean.slice("proposal-".length));
+      } catch {
+        return clean.slice("proposal-".length);
+      }
+    }
+    return null;
+  }
+
+  function focusProposalFromHash(rawHash) {
+    const propId = parseProposalHashId(rawHash);
+    if (!propId) return false;
+    const cardsEl = document.querySelector("[data-work-cards]");
+    if (!(cardsEl instanceof HTMLElement)) return false;
+    let targetCard = null;
+    for (const child of cardsEl.children) {
+      if (
+        child instanceof HTMLElement &&
+        child.getAttribute("data-proposal") === propId
+      ) {
+        targetCard = child;
+        break;
+      }
+    }
+    if (!targetCard) return false;
+    const cardTab = targetCard.getAttribute("data-work-tab");
+    if (cardTab && WORK_TAB_ORDER.includes(cardTab)) {
+      selectedWorkTab = cardTab;
+      syncWorkTabDom();
+    }
+    targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    targetCard.classList.remove("pair-prop-flash");
+    targetCard.getBoundingClientRect();
+    targetCard.classList.add("pair-prop-flash");
+    window.setTimeout(() => {
+      targetCard.classList.remove("pair-prop-flash");
+    }, 2000);
+    return true;
+  }
+
+  function bindNewWorkDialogEvents() {
+    const panel = document.querySelector("[data-new-work-panel]");
+    if (!(panel instanceof HTMLDialogElement)) return;
+    if (panel.dataset.pairDialogBound === "1") return;
+    panel.dataset.pairDialogBound = "1";
+    panel.addEventListener("close", () => {
+      if (!newWorkPanelOpen) return;
+      newWorkPanelOpen = false;
+      const toggle = document.querySelector("[data-work-new-toggle]");
+      if (toggle) toggle.setAttribute("aria-expanded", "false");
+      if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
+      if (typeof flushDeferredSseRefresh === "function") {
+        flushDeferredSseRefresh();
+      }
+    });
+    panel.addEventListener("click", (ev) => {
+      if (ev.target === panel) {
+        setNewWorkPanelOpen(false, false);
+      }
+    });
+  }
+
   function initWorkView(opts) {
     const fresh = Boolean(opts && opts.fresh);
     const wrap = document.querySelector("[data-work-tabs-wrap]");
@@ -275,6 +360,7 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       }
       return;
     }
+    bindNewWorkDialogEvents();
     if (fresh) {
       selectedWorkTab = wrap.getAttribute("data-work-active-tab") || "proposed";
       stayingProposalIds.clear();
@@ -284,7 +370,12 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     if (newWorkPanelOpen) {
       setNewWorkPanelOpen(true, false);
     }
+    focusProposalFromHash(window.location.hash);
   }
+
+  window.addEventListener("hashchange", () => {
+    focusProposalFromHash(window.location.hash);
+  });
 
   async function uploadNewWorkImages(panel, files) {
     if (!files || files.length === 0) return;

@@ -689,10 +689,10 @@ export const PAIR_CARDS_CSS = `
     white-space: nowrap;
   }
   .pair-prop-foot .pair-prop-actions {
-    gap: 4px;
+    gap: 6px;
   }
-  .pair-prop-foot .pk-btn.pair-btn-ghost {
-    padding: 0 8px;
+  .pair-prop-foot .pair-prop-actions > .pk-btn {
+    padding: 0 10px;
   }
   .pair-card .pk-btn.pair-prop-split-main {
     padding: 0 10px 0 12px;

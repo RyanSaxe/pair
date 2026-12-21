@@ -373,8 +373,8 @@ function renderProposalFooter(options: {
     return `<button type="button" class="pair-pop-row" role="menuitemradio" aria-checked="${String(isPrimary)}" data-proposal-action="${item.action}"><span class="pair-prop-menu-check" aria-hidden="true">${MENU_CHECK_SVG}</span><span class="pair-grow"><span class="pair-t">${title}</span><span class="pair-s">${description}</span></span></button>`;
   }).join("");
   const secondaryBtn = options.savedDraft
-    ? '<button type="button" class="pk-btn pair-btn-ghost" data-proposal-delete="1">Delete</button>'
-    : '<button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline</button>';
+    ? '<button type="button" class="pk-btn" data-proposal-delete="1">Delete</button>'
+    : '<button type="button" class="pk-btn" data-proposal-action="decline">Decline</button>';
   return `<div class="pair-prop-foot">
   ${planCheck}
   <div class="pair-prop-actions">

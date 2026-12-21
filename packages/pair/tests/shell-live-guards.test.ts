@@ -692,7 +692,7 @@ void test("new agent proposals broadcast notification:created over SSE without d
     .parse(createdNotifs[0]);
   assert.equal(notif.category, "proposal");
   assert.equal(notif.targetId, "prop-sse");
-  assert.equal(notif.href, "/s/prop-sse/work");
+  assert.equal(notif.href, "/s/prop-sse/work#proposal=prop-cache");
   assert.equal(notif.unread, true);
   assert.match(notif.title, /Add query cache/);
 

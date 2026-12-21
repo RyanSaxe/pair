@@ -659,7 +659,37 @@ export function buildShellClientScript(
     if (pageId) docEl.setAttribute("data-pair-page-id", pageId);
     else docEl.removeAttribute("data-pair-page-id");
 
+    function snapshotOpenDetails(root) {
+      const openKeys = new Set();
+      let idx = 0;
+      for (const el of root.querySelectorAll("details")) {
+        const key =
+          el.getAttribute("data-round-progress") ||
+          el.closest("[data-proposal]")?.getAttribute("data-proposal") ||
+          "idx:" + String(idx);
+        if (el.open) openKeys.add(key);
+        idx += 1;
+      }
+      return openKeys;
+    }
+
+    function restoreOpenDetails(root, openKeys) {
+      if (!openKeys || openKeys.size === 0) return;
+      let idx = 0;
+      for (const el of root.querySelectorAll("details")) {
+        const key =
+          el.getAttribute("data-round-progress") ||
+          el.closest("[data-proposal]")?.getAttribute("data-proposal") ||
+          "idx:" + String(idx);
+        if (openKeys.has(key)) el.open = true;
+        idx += 1;
+      }
+    }
+
+    const preservedDetails =
+      opts.fromSse || opts.preserveScroll ? snapshotOpenDetails(docEl) : null;
     docEl.innerHTML = data.html;
+    restoreOpenDetails(docEl, preservedDetails);
     lastFragmentHtml = typeof data.html === "string" ? data.html : null;
     pendingDeferredSseRefresh = false;
     syncHostDrawerPins();
@@ -724,6 +754,9 @@ export function buildShellClientScript(
       window.history.replaceState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
     }
 
+    if (destHash) {
+      focusProposalFromHash(destHash);
+    }
     if (!modules) restoreScroll();
 
     if (!opts.fromSse && isMobileViewport() && !isRailCollapsed()) {

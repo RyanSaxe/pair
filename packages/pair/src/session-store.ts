@@ -658,7 +658,7 @@ export class PairSessionStore {
       title: `Proposal: ${proposal.title}`,
       summary: proposal.delivers,
       category: "proposal",
-      href: `/s/${session.id}/work`,
+      href: `/s/${session.id}/work#proposal=${encodeURIComponent(proposal.id)}`,
       fallbackHref: `/s/${session.id}/work`,
     });
     const updated = this.saveSession({

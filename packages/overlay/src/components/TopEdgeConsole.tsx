@@ -763,7 +763,7 @@ interface ConsoleDerivedState {
 function deriveConsoleUiState(
   status: StatusPillModel | null,
   keys: {
-    drawerOpenForKey: string | null;
+    drawerOpen: boolean;
     tuckedForKey: string | null;
     copyFallback: { key: string; text: string } | null;
   },
@@ -779,8 +779,7 @@ function deriveConsoleUiState(
   }
   return {
     attentionKey,
-    drawerOpen:
-      hasStatusDrawer(status) && keys.drawerOpenForKey === attentionKey,
+    drawerOpen: hasStatusDrawer(status) && keys.drawerOpen,
     tucked: canRetractStatus(status) && keys.tuckedForKey === attentionKey,
     copyFallbackText:
       keys.copyFallback?.key === attentionKey ? keys.copyFallback.text : null,
@@ -791,7 +790,7 @@ export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
   const { status, hidden, openThreadId, onStatusAction } = props;
-  const [drawerOpenForKey, setDrawerOpenForKey] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
   const [drawerMorphTick, setDrawerMorphTick] = useState(0);
   const [copyFallback, setCopyFallback] = useState<{
@@ -800,7 +799,7 @@ export function TopEdgeConsole(
   } | null>(null);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
   const ui = deriveConsoleUiState(status, {
-    drawerOpenForKey,
+    drawerOpen,
     tuckedForKey,
     copyFallback,
   });
@@ -816,7 +815,7 @@ export function TopEdgeConsole(
 
   const collapseOverlayPanels = useCallback((): void => {
     captureRect();
-    setDrawerOpenForKey(null);
+    setDrawerOpen(false);
     setCopyFallback(null);
   }, [captureRect]);
 
@@ -829,7 +828,7 @@ export function TopEdgeConsole(
       const action = resolveRunAction(run);
       if (!action) return;
       captureRect();
-      setDrawerOpenForKey(null);
+      setDrawerOpen(false);
       onStatusAction(action);
     },
     [captureRect, onStatusAction],
@@ -851,13 +850,11 @@ export function TopEdgeConsole(
       }}
       onToggleDrawer={() => {
         captureRect();
-        setDrawerOpenForKey((prev) =>
-          prev === ui.attentionKey ? null : ui.attentionKey,
-        );
+        setDrawerOpen((prev) => !prev);
       }}
       onTuck={() => {
         captureRect();
-        setDrawerOpenForKey(null);
+        setDrawerOpen(false);
         setCopyFallback(null);
         setTuckedForKey(ui.attentionKey);
       }}

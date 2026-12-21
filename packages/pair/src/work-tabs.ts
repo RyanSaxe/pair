@@ -80,6 +80,8 @@ const PLUS_ICON_SVG =
   '<svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>';
 const PAPERCLIP_ICON_SVG =
   '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>';
+const CLOSE_ICON_SVG =
+  '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
 
 const PLACE_OPTIONS = [
   {
@@ -111,48 +113,53 @@ export function renderNewWorkItemForm(): string {
 </label>`;
   }).join("\n");
 
-  return `<section id="pairNewWorkPanel" class="pair-card pair-new-work-panel" data-new-work-panel="1" hidden>
+  return `<dialog id="pairNewWorkPanel" class="pair-new-work-panel pair-new-work-dialog" data-new-work-panel="1" data-pair-ignore="1" aria-labelledby="pairNewWorkDialogTitle">
   <form class="pair-new-work-form" data-new-work-form="1" novalidate>
-    <div class="pair-new-work-field">
-      <label class="pair-new-work-label" for="pairNewWorkTitle">Title</label>
-      <input id="pairNewWorkTitle" type="text" class="pair-new-work-input" name="title" maxlength="240" required autocomplete="off" placeholder="Short title for the work" data-new-work-title="1" />
+    <div class="pair-new-work-hd">
+      <h2 id="pairNewWorkDialogTitle" class="pair-new-work-title">New work item</h2>
+      <button type="button" class="pair-new-work-close" data-new-work-cancel="1" aria-label="Close">${CLOSE_ICON_SVG}</button>
     </div>
-    <div class="pair-new-work-field">
-      <div class="pair-new-work-label-row">
-        <label class="pair-new-work-label" for="pairNewWorkDesc">Description</label>
-        <span class="pair-new-work-counter" data-new-work-counter="1">0 / 4,000</span>
+    <div class="pair-new-work-body">
+      <div class="pair-new-work-field">
+        <label class="pair-new-work-label" for="pairNewWorkTitle">Title</label>
+        <input id="pairNewWorkTitle" type="text" class="pair-new-work-input" name="title" maxlength="240" required autocomplete="off" placeholder="Short title for the work" data-new-work-title="1" />
       </div>
-      <textarea id="pairNewWorkDesc" class="pair-new-work-textarea" name="delivers" rows="4" maxlength="${MAX_WORK_DESCRIPTION_CHARS}" placeholder="What this work should deliver" data-new-work-desc="1"></textarea>
-    </div>
-    <div class="pair-new-work-attach-row">
-      <input type="file" accept="image/*" multiple hidden data-new-work-file-input="1" />
-      <button type="button" class="pk-btn pair-new-work-attach-btn" data-new-work-attach="1">${PAPERCLIP_ICON_SVG}<span>Attach images</span></button>
-      <span class="pair-new-work-upload-status" data-new-work-upload-status="1" hidden></span>
-    </div>
-    <div class="pair-new-work-thumbs" data-new-work-thumbs="1" hidden></div>
-    <fieldset class="pair-new-work-places">
-      <legend class="pair-new-work-label">Where it runs</legend>
-      <div class="pair-new-work-place-grid" role="radiogroup" aria-label="Where it runs">
-        ${placeRows}
+      <div class="pair-new-work-field">
+        <div class="pair-new-work-label-row">
+          <label class="pair-new-work-label" for="pairNewWorkDesc">Description</label>
+          <span class="pair-new-work-counter" data-new-work-counter="1">0 / 4,000</span>
+        </div>
+        <div class="pair-new-work-desc-box">
+          <textarea id="pairNewWorkDesc" class="pair-new-work-textarea" name="delivers" rows="4" maxlength="${MAX_WORK_DESCRIPTION_CHARS}" placeholder="What this work should deliver" data-new-work-desc="1"></textarea>
+          <div class="pair-new-work-desc-bar">
+            <input type="file" accept="image/*" multiple hidden data-new-work-file-input="1" />
+            <span class="pair-new-work-upload-status" data-new-work-upload-status="1" hidden></span>
+            <button type="button" class="pair-new-work-icon-btn" data-new-work-attach="1" aria-label="Attach images" title="Attach images">${PAPERCLIP_ICON_SVG}</button>
+          </div>
+        </div>
       </div>
-    </fieldset>
-    <div class="pair-new-work-plan-row">
+      <div class="pair-new-work-thumbs" data-new-work-thumbs="1" hidden></div>
+      <fieldset class="pair-new-work-places">
+        <legend class="pair-new-work-label">Where it runs</legend>
+        <div class="pair-new-work-place-grid" role="radiogroup" aria-label="Where it runs">
+          ${placeRows}
+        </div>
+      </fieldset>
+      <p class="pair-new-work-error" data-new-work-error="1" role="alert" hidden></p>
+    </div>
+    <div class="pair-new-work-actions">
       <label class="pair-check">
         <input type="checkbox" data-new-work-plan-first="1" />
         <span class="pair-check-box" aria-hidden="true">${CHECKBOX_MARK_SVG}</span>
         <span class="pair-check-label">Plan it first</span>
       </label>
-    </div>
-    <p class="pair-new-work-error" data-new-work-error="1" role="alert" hidden></p>
-    <div class="pair-new-work-actions">
-      <button type="button" class="pk-btn pair-btn-ghost" data-new-work-cancel="1">Cancel</button>
       <div class="pair-new-work-submit-group">
         <button type="button" class="pk-btn" data-new-work-submit="save">Save for later</button>
         <button type="submit" class="pk-btn primary" data-new-work-submit="start">Start</button>
       </div>
     </div>
   </form>
-</section>`;
+</dialog>`;
 }
 
 function renderProposalForWorkList(

@@ -388,7 +388,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     openWorkHtml,
-    /class="pk-btn pair-btn-ghost" data-proposal-action="decline">Decline<\/button>/,
+    /class="pk-btn" data-proposal-action="decline">Decline<\/button>/,
   );
   assert.match(
     openWorkHtml,
