@@ -768,6 +768,15 @@ function useShownStatus(
   return { shown, visible };
 }
 
+function isInteractiveToolStatus(status: StatusPillModel): boolean {
+  const kind = status.action?.kind;
+  return (
+    kind === "cancel_pick" ||
+    kind === "cancel_capture" ||
+    kind === "undo_delete"
+  );
+}
+
 function isConsoleHidden(
   status: StatusPillModel | null,
   hidden: boolean | undefined,
@@ -775,7 +784,9 @@ function isConsoleHidden(
 ): boolean {
   if (hidden) return true;
   return (
-    status !== null && statusVisibility === "hidden" && canRetractStatus(status)
+    status !== null &&
+    statusVisibility === "hidden" &&
+    !isInteractiveToolStatus(status)
   );
 }
 

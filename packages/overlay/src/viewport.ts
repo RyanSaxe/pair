@@ -289,6 +289,10 @@ function attachGlobalListeners(): () => void {
   window.addEventListener("resize", notifyIfChanged, { passive: true });
   window.addEventListener("scroll", scheduleSync, { passive: true });
   window.addEventListener("orientationchange", scheduleSync, { passive: true });
+  window.addEventListener("focus", scheduleSync, { passive: true });
+  document.addEventListener("visibilitychange", scheduleSync, {
+    passive: true,
+  });
   window.addEventListener("focusin", handleFocusIn, true);
   window.addEventListener("focusout", handleFocusOut, true);
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
@@ -312,6 +316,8 @@ function attachGlobalListeners(): () => void {
     window.removeEventListener("resize", notifyIfChanged);
     window.removeEventListener("scroll", scheduleSync);
     window.removeEventListener("orientationchange", scheduleSync);
+    window.removeEventListener("focus", scheduleSync);
+    document.removeEventListener("visibilitychange", scheduleSync);
     window.removeEventListener("focusin", handleFocusIn, true);
     window.removeEventListener("focusout", handleFocusOut, true);
     vv?.removeEventListener("resize", notifyIfChanged);

@@ -15,8 +15,16 @@
 }
 
 .tec-stage[data-edge="bottom"] {
-  height: var(--vv-h, 100dvh);
+  top: auto;
+  bottom: 0;
+  height: auto;
   align-items: flex-end;
+}
+
+.ov-root[data-vv-kb="true"] .tec-stage[data-edge="bottom"] {
+  top: var(--vv-top, 0px);
+  bottom: auto;
+  height: var(--vv-h, 100dvh);
 }
 
 .tec-stage[data-align="left"] {
