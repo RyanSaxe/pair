@@ -11,6 +11,7 @@ import {
 } from "../actions.ts";
 import type { ExcalidrawScene } from "../drawing/scene.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
+import type { HostModalSpec } from "../hostModalTypes.ts";
 import { readDefaultCommentMode } from "./overlayPrefs.ts";
 
 export interface PopoverDraft {
@@ -34,10 +35,28 @@ export interface SheetPendingReplyDraft {
   readonly attachments: Attachment[];
 }
 
+export interface HostModalSurface {
+  kind: "host-modal";
+  spec: HostModalSpec;
+  values: Record<string, string | boolean>;
+  attachments: Attachment[];
+  returnToMinimized?: PopoverSurface;
+}
+
+export type HostModalEdit =
+  | { kind: "set_value"; fieldId: string; value: string | boolean }
+  | { kind: "add_attachment"; attachment: Attachment }
+  | { kind: "remove_attachment"; id: string };
+
 export type StageOrigin =
   | { kind: "region"; anchor: Anchor; rect: BoxRect; mode?: "note" | "ask" }
   | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string }
   | { kind: "send"; replaceAttachmentId?: string }
+  | {
+      kind: "host-modal";
+      modal: HostModalSurface;
+      replaceAttachmentId?: string;
+    }
   | {
       kind: "sheet";
       initialTab?: SheetInitialTab;
@@ -63,6 +82,7 @@ export type SheetInitialTab = "all" | "updates" | "hubs";
 
 export type LightboxReturn =
   | { kind: "popover"; popover: PopoverSurface; editable: boolean }
+  | { kind: "host-modal"; modal: HostModalSurface; editable: boolean }
   | {
       kind: "sheet";
       initialTab?: SheetInitialTab;
@@ -97,6 +117,7 @@ export type OverlaySurface =
     }
   | { kind: "switcher"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
+  | HostModalSurface
   | StageSurface
   | LightboxSurface;
 
@@ -123,6 +144,7 @@ export type SurfaceAction =
       onlyIfKind?: OverlaySurface["kind"];
     }
   | { type: "popover_edit"; edit: PopoverEdit }
+  | { type: "host_modal_edit"; edit: HostModalEdit }
   | { type: "remap_thread_id"; fromId: string; toId: string }
   | { type: "stage_edit"; edit: StageEdit }
   | { type: "stage_attached"; origin: StageOrigin; attachment: Attachment }
@@ -150,6 +172,7 @@ export type EscapeAction =
   | { kind: "close_comments" }
   | { kind: "close_switcher" }
   | { kind: "close_settings" }
+  | { kind: "close_host_modal"; modal: HostModalSurface }
   | { kind: "close_popover"; popover: PopoverSurface };
 
 export const EMPTY_DRAFT: PopoverDraft = { text: "", attachments: [] };
@@ -262,9 +285,38 @@ function applyPopoverEdit(
   }
 }
 
+function applyHostModalEdit(
+  surface: OverlaySurface,
+  edit: HostModalEdit,
+): OverlaySurface {
+  if (surface.kind !== "host-modal") return surface;
+  switch (edit.kind) {
+    case "set_value":
+      return {
+        ...surface,
+        values: { ...surface.values, [edit.fieldId]: edit.value },
+      };
+    case "add_attachment":
+      return {
+        ...surface,
+        attachments: [...surface.attachments, edit.attachment],
+      };
+    case "remove_attachment":
+      return {
+        ...surface,
+        attachments: surface.attachments.filter((a) => a.id !== edit.id),
+      };
+    default: {
+      const exhaustive: never = edit;
+      return exhaustive;
+    }
+  }
+}
+
 function cancelStageOrigin(origin: StageOrigin): OverlaySurface {
   if (origin.kind === "popover") return origin.popover;
   if (origin.kind === "send") return SEND_SURFACE;
+  if (origin.kind === "host-modal") return origin.modal;
   if (origin.kind === "sheet") {
     return {
       kind: "sheet",
@@ -344,6 +396,16 @@ function applyStageAttached(
   if (origin.kind === "send") {
     return SEND_SURFACE;
   }
+  if (origin.kind === "host-modal") {
+    return {
+      ...origin.modal,
+      attachments: upsertAttachment(
+        origin.modal.attachments,
+        attachment,
+        origin.replaceAttachmentId,
+      ),
+    };
+  }
   if (origin.kind === "sheet") {
     return {
       kind: "sheet",
@@ -377,6 +439,7 @@ function applyStageAttached(
 function closeLightbox(surface: OverlaySurface): OverlaySurface {
   if (surface.kind !== "lightbox") return surface;
   if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
+  if (surface.returnTo.kind === "host-modal") return surface.returnTo.modal;
   return {
     kind: "sheet",
     initialTab: surface.returnTo.initialTab ?? "all",
@@ -396,7 +459,8 @@ function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
     surface.kind === "comments" ||
     surface.kind === "switcher" ||
     surface.kind === "sheet" ||
-    surface.kind === "settings"
+    surface.kind === "settings" ||
+    surface.kind === "host-modal"
   ) {
     return surface.returnToMinimized;
   }
@@ -443,6 +507,7 @@ function attachToNonPopoverSurface(
     case "switcher":
     case "sheet":
     case "settings":
+    case "host-modal":
       return next.returnToMinimized
         ? next
         : { ...next, returnToMinimized: minimized };
@@ -544,6 +609,8 @@ export function overlayReducer(
       return applySetSurface(surface, action);
     case "popover_edit":
       return applyPopoverEdit(surface, action.edit);
+    case "host_modal_edit":
+      return applyHostModalEdit(surface, action.edit);
     case "remap_thread_id":
       return remapThreadSelection(surface, action.fromId, action.toId);
     case "stage_edit":
@@ -592,6 +659,7 @@ const STATIC_SURFACE_FLAGS: Readonly<
   },
   sheet: MODAL_FLAGS,
   settings: MODAL_FLAGS,
+  "host-modal": MODAL_FLAGS,
   stage: MODAL_FLAGS,
 };
 
@@ -609,7 +677,12 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
     };
   }
   if (surface.kind === "lightbox") {
-    if (surface.returnTo.kind === "sheet") return MODAL_FLAGS;
+    if (
+      surface.returnTo.kind === "sheet" ||
+      surface.returnTo.kind === "host-modal"
+    ) {
+      return MODAL_FLAGS;
+    }
     return {
       ...BASE_FLAGS,
       selectionDisabled: true,
@@ -637,6 +710,9 @@ export function selectEscapeAction(surface: OverlaySurface): EscapeAction {
   if (staticAction) return staticAction;
   if (surface.kind === "popover") {
     return { kind: "close_popover", popover: surface };
+  }
+  if (surface.kind === "host-modal") {
+    return { kind: "close_host_modal", modal: surface };
   }
   if (surface.kind === "stage") {
     return surface.scene.elements.length > 0

@@ -41,6 +41,7 @@ import { resolveHubBase } from "./state/notifications.ts";
 import commentsDrawerCss from "./styles/comments-drawer.css";
 import dockCss from "./styles/dock.css";
 import dockSelectionCss from "./styles/dock-selection.css";
+import hostModalCss from "./styles/host-modal.css";
 import hubSwitcherCss from "./styles/hub-switcher.css";
 import inboxCss from "./styles/inbox.css";
 import marksCss from "./styles/marks.css";
@@ -663,6 +664,7 @@ function mountOverlay(): void {
     outlineCss,
     commentsDrawerCss,
     settingsCss,
+    hostModalCss,
     surfaceResizeCss,
     hubSwitcherCss,
     workbenchHubsCss,

@@ -29,6 +29,7 @@ export type SheetResizeKey =
   | "outline"
   | "comments"
   | "settings"
+  | "host-modal"
   | "sheet";
 
 export type SheetDetent = "fit" | "expanded";

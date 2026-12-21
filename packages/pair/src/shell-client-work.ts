@@ -667,10 +667,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
           docEl.contains(document.activeElement) &&
           isEditableElement(document.activeElement),
       );
-      const newWorkOpen = Boolean(
-        newWorkPanelOpen ||
-          document.querySelector("#pairNewWorkPanel:not([hidden])"),
-      );
+      const newWorkOpen = Boolean(newWorkPanelOpen);
       const deferDomReplace =
         newWorkUploading ||
         newWorkOpen ||

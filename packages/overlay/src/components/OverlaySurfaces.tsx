@@ -32,6 +32,7 @@ import {
 import { OPTIMISTIC_ID_PREFIX } from "../state/optimistic.ts";
 import {
   IDLE_SURFACE,
+  type HostModalSurface,
   type LightboxReturn,
   type OverlaySurface,
   type PopoverSurface,
@@ -43,6 +44,7 @@ import {
 import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
+import { HostModal } from "./HostModal.tsx";
 import { HubSwitcher } from "./HubSwitcher.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
@@ -572,6 +574,14 @@ function buildLightboxEditHandler(
       });
     };
   }
+  if (returnTo.kind === "host-modal" && returnTo.editable) {
+    const modal = returnTo.modal;
+    return (att: Attachment): void => {
+      ctx.onRunStageOps((ops) => {
+        ops.launchEditHostModalDrawingStage(att, modal, env);
+      });
+    };
+  }
   if (
     returnTo.kind === "sheet" &&
     returnTo.editable &&
@@ -673,6 +683,55 @@ function renderSwitcher(ctx: SurfaceRenderContext): ReactElement {
   );
 }
 
+function renderHostModal(
+  surface: HostModalSurface,
+  ctx: SurfaceRenderContext,
+): ReactElement {
+  const { env } = ctx;
+  const closeModal = (): void => {
+    surface.spec.onClose?.();
+    env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+  };
+  return (
+    <HostModal
+      spec={surface.spec}
+      values={surface.values}
+      attachments={surface.attachments}
+      apiBase={env.apiBase}
+      onEdit={(edit) => env.dispatch({ type: "host_modal_edit", edit })}
+      onUploadFiles={async (files) => {
+        for (const file of files) {
+          const uploaded = await uploadBinaryFile({
+            file,
+            hubBase: ctx.hubBase,
+            artifactId: env.artifactId,
+            transport: env.transport,
+          });
+          if (uploaded) {
+            env.dispatch({
+              type: "host_modal_edit",
+              edit: { kind: "add_attachment", attachment: uploaded },
+            });
+          }
+        }
+      }}
+      onOpenDraw={() => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchHostModalDrawingStage(surface, env.dispatch);
+        });
+      }}
+      onPreviewAttachment={(att, editable) =>
+        openLightboxSurface(
+          att,
+          { kind: "host-modal", modal: surface, editable },
+          env.dispatch,
+        )
+      }
+      onClose={closeModal}
+    />
+  );
+}
+
 function renderSettings(ctx: SurfaceRenderContext): ReactElement {
   return (
     <SettingsModal
@@ -750,6 +809,7 @@ export function renderOverlaySurface(
   if (staticRenderer) return staticRenderer(ctx);
   if (surface.kind === "comments") return renderCommentsDrawer(surface, ctx);
   if (surface.kind === "popover") return renderPopover(surface, ctx);
+  if (surface.kind === "host-modal") return renderHostModal(surface, ctx);
   if (surface.kind === "sheet") return renderSheet(surface, ctx);
   if (surface.kind === "stage") return renderStage(surface, ctx);
   if (surface.kind === "lightbox") return renderLightbox(surface, ctx);

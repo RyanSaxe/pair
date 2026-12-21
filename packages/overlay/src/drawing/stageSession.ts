@@ -10,10 +10,11 @@ import type {
   Attachment,
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { resolvePopoverTarget } from "../actions.ts";
+import { resolvePopoverTarget, upsertAttachment } from "../actions.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
 import {
   IDLE_SURFACE,
+  type HostModalSurface,
   type PopoverSurface,
   type StageMode,
   type StageOrigin,
@@ -344,6 +345,49 @@ export function launchEditDrawingStage(
   });
 }
 
+export function launchHostModalDrawingStage(
+  modal: HostModalSurface,
+  dispatch: Dispatch<SurfaceAction>,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  const blank = createBlankScene({ width: 520, height: 320 });
+  dispatch({
+    type: "set_surface",
+    next: {
+      kind: "stage",
+      mode: "blank",
+      scene: blank,
+      scenes: { blank },
+      origin: { kind: "host-modal", modal },
+    },
+  });
+}
+
+export function launchEditHostModalDrawingStage(
+  attachment: Attachment,
+  modal: HostModalSurface,
+  env: StageEnv,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  void loadEditableDrawingScene(attachment, env.apiBase).then((scene) => {
+    const mode = classifyEditableSceneMode(scene);
+    env.dispatch({
+      type: "set_surface",
+      next: {
+        kind: "stage",
+        mode,
+        scene,
+        scenes: { [mode]: scene },
+        origin: {
+          kind: "host-modal",
+          modal,
+          replaceAttachmentId: attachment.id,
+        },
+      },
+    });
+  });
+}
+
 export function launchSendDrawingStage(
   dispatch: Dispatch<SurfaceAction>,
 ): void {
@@ -520,6 +564,18 @@ export function attachStageAndUpload(
       setStageAttachStatus({ kind: "idle" });
       if (stage.origin.kind === "send") {
         env.onSendAttached?.(attachment, stage.origin.replaceAttachmentId);
+      } else if (stage.origin.kind === "host-modal") {
+        const nextAttachments = upsertAttachment(
+          stage.origin.modal.attachments,
+          attachment,
+          stage.origin.replaceAttachmentId,
+        );
+        stage.origin.modal.spec.onDraftChange?.({
+          values: stage.origin.modal.values,
+          attachments: nextAttachments.map((att) =>
+            Object.assign({}, att, { url: attachmentUrl(att, env.apiBase) }),
+          ),
+        });
       }
       env.dispatch({
         type: "stage_attached",

@@ -76,6 +76,7 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "sheet",
   "switcher",
   "settings",
+  "host-modal",
 ]);
 
 function shouldHideConsole(

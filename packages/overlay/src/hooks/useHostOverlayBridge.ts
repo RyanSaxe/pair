@@ -3,7 +3,7 @@
  * (dockActions, settingsSections, dockHidden, hostStatus) and manages binary
  * file uploads queued in the Send popover.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type Dispatch } from "react";
 import type {
   Attachment,
   DockActionConfig,
@@ -14,6 +14,8 @@ import {
   type DockActionRegistry,
   type HostStatusMessage,
 } from "../dockActions.ts";
+import { createInitialHostModalValues } from "../hostModalTypes.ts";
+import { IDLE_SURFACE, type SurfaceAction } from "../state/surface.ts";
 import { uploadBinaryFile, type OverlayTransport } from "../transport.ts";
 
 export function useDockActionsState(
@@ -81,6 +83,36 @@ export function useDockActionsState(
     trigger,
     triggerSettingChange,
   };
+}
+
+export function useHostModalCommands(
+  registry: DockActionRegistry | undefined,
+  dispatch: Dispatch<SurfaceAction>,
+): void {
+  useEffect(() => {
+    if (!registry) return undefined;
+    return registry.subscribeModalCommands((cmd) => {
+      if (cmd.kind === "close") {
+        dispatch({
+          type: "set_surface",
+          next: IDLE_SURFACE,
+          onlyIfKind: "host-modal",
+        });
+        return;
+      }
+      dispatch({
+        type: "set_surface",
+        next: {
+          kind: "host-modal",
+          spec: cmd.spec,
+          values: createInitialHostModalValues(cmd.spec),
+          attachments: cmd.spec.initialAttachments
+            ? [...cmd.spec.initialAttachments]
+            : [],
+        },
+      });
+    });
+  }, [registry, dispatch]);
 }
 
 export function useSendFileUploads(options: {

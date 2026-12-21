@@ -21,6 +21,7 @@ export type ResizableSurfaceKey =
   | "sheet"
   | "send"
   | "settings"
+  | "host-modal"
   | "outline"
   | "comments";
 
@@ -67,6 +68,11 @@ const SURFACE_LIMITS: Readonly<Record<ResizableSurfaceKey, SurfaceLimits>> = {
   settings: {
     width: { min: 460, max: 1000 },
     height: { min: 360, max: 900 },
+    viewportPad: 16,
+  },
+  "host-modal": {
+    width: { min: 400, max: 960 },
+    height: { min: 320, max: 900 },
     viewportPad: 16,
   },
   outline: {

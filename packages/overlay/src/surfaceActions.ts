@@ -473,6 +473,9 @@ export function handleEscapeAction(
     });
   } else if (esc.kind === "close_popover") {
     closePopoverDraft(esc.popover, env, sync);
+  } else if (esc.kind === "close_host_modal") {
+    esc.modal.spec.onClose?.();
+    env.dispatch({ type: "dismiss_escape" });
   } else {
     env.dispatch({ type: "dismiss_escape" });
   }

@@ -1,5 +1,5 @@
 export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
-  /* Work 3-tab view (Running / Proposed / Done), sticky cards & New work item form */
+  /* Work 3-tab view (Running / Proposed / Done), sticky cards & unified overlay HostModal for New work item */
   const WORK_TAB_ORDER = ["running", "proposed", "done"];
   const WORK_EMPTY_MESSAGES = {
     running: "No work is running in this session.",
@@ -45,6 +45,8 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
           name: item.name,
           mimeType: item.mimeType,
           url: item.url,
+          ...(item.kind === "drawing" ? { kind: "drawing" } : {}),
+          ...(item.scene !== undefined ? { scene: item.scene } : {}),
         });
       }
     }
@@ -93,116 +95,229 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     } catch {}
   }
 
-  function updateNewWorkCounter(panel, text) {
-    const counter = panel.querySelector("[data-new-work-counter]");
-    if (counter) {
-      counter.textContent = text.length.toLocaleString() + " / 4,000";
+  function modalAttachmentsToDraftImages(attachments) {
+    if (!Array.isArray(attachments)) return [];
+    const mapped = [];
+    for (const att of attachments) {
+      if (!att || typeof att !== "object" || typeof att.id !== "string") continue;
+      const href =
+        typeof att.url === "string" && att.url.startsWith("/")
+          ? att.url
+          : typeof att.filePath === "string" && att.filePath.startsWith("/")
+            ? att.filePath
+            : "";
+      if (!href || href.startsWith("//")) continue;
+      mapped.push({
+        id: att.id,
+        name:
+          typeof att.fileName === "string" && att.fileName
+            ? att.fileName
+            : "image",
+        mimeType:
+          typeof att.mimeType === "string" && att.mimeType
+            ? att.mimeType
+            : "image/png",
+        url: href,
+        ...(att.kind === "drawing" ? { kind: "drawing" } : {}),
+        ...(att.scene !== undefined ? { scene: att.scene } : {}),
+      });
     }
+    return mapped.slice(0, 12);
   }
 
-  function renderNewWorkThumbs(panel, images) {
-    const box = panel.querySelector("[data-new-work-thumbs]");
-    if (!(box instanceof HTMLElement)) return;
-    box.replaceChildren();
-    if (!images || images.length === 0) {
-      box.hidden = true;
-      return;
-    }
-    box.hidden = false;
-    for (const img of images) {
-      const item = document.createElement("div");
-      item.className = "pair-new-work-thumb";
-      const imageEl = document.createElement("img");
-      imageEl.src = img.url;
-      imageEl.alt = img.name;
-      const removeBtn = document.createElement("button");
-      removeBtn.type = "button";
-      removeBtn.className = "pair-new-work-thumb-remove";
-      removeBtn.setAttribute("data-new-work-remove-img", img.id);
-      removeBtn.setAttribute("aria-label", "Remove " + img.name);
-      removeBtn.textContent = "×";
-      item.append(imageEl, removeBtn);
-      box.appendChild(item);
-    }
-  }
-
-  function applyDraftToNewWorkForm(panel, draft) {
-    const titleEl = panel.querySelector("[data-new-work-title]");
-    if (titleEl instanceof HTMLInputElement) titleEl.value = draft.title;
-    const descEl = panel.querySelector("[data-new-work-desc]");
-    if (descEl instanceof HTMLTextAreaElement) descEl.value = draft.delivers;
-    updateNewWorkCounter(panel, draft.delivers);
-    for (const radio of panel.querySelectorAll("[data-new-work-place]")) {
-      if (radio instanceof HTMLInputElement) {
-        radio.checked = radio.value === draft.place;
-      }
-    }
-    const planEl = panel.querySelector("[data-new-work-plan-first]");
-    if (planEl instanceof HTMLInputElement) planEl.checked = draft.planItFirst;
-    renderNewWorkThumbs(panel, draft.images);
-  }
-
-  function readDraftFromNewWorkForm(panel) {
-    const saved = readNewWorkDraft();
-    const titleEl = panel.querySelector("[data-new-work-title]");
-    const descEl = panel.querySelector("[data-new-work-desc]");
-    const planEl = panel.querySelector("[data-new-work-plan-first]");
-    const checkedPlace = panel.querySelector("[data-new-work-place]:checked");
+  function modalStateToDraft(state) {
+    const vals = state && state.values && typeof state.values === "object" ? state.values : {};
+    const rawPlace = vals.place;
     const place =
-      checkedPlace instanceof HTMLInputElement &&
-      (checkedPlace.value === "sub" || checkedPlace.value === "agent")
-        ? checkedPlace.value
-        : "here";
+      rawPlace === "sub" || rawPlace === "agent" ? rawPlace : "here";
     return {
-      title: titleEl instanceof HTMLInputElement ? titleEl.value : "",
-      delivers: descEl instanceof HTMLTextAreaElement ? descEl.value : "",
+      title: typeof vals.title === "string" ? vals.title : "",
+      delivers: typeof vals.delivers === "string" ? vals.delivers : "",
       place,
-      planItFirst: planEl instanceof HTMLInputElement ? planEl.checked : false,
-      images: saved.images,
+      planItFirst: vals.planItFirst === true,
+      images: modalAttachmentsToDraftImages(state ? state.attachments : []),
     };
   }
 
-  function setNewWorkError(panel, message) {
-    const errEl = panel.querySelector("[data-new-work-error]");
-    if (!(errEl instanceof HTMLElement)) return;
-    errEl.textContent = message || "";
-    errEl.hidden = !message;
+  function syncNewWorkToggleExpanded() {
+    const toggle = document.querySelector("[data-work-new-toggle]");
+    if (toggle) toggle.setAttribute("aria-expanded", String(newWorkPanelOpen));
   }
 
-  function setNewWorkPanelOpen(open, focusTitle) {
-    const panel = document.querySelector("[data-new-work-panel]");
-    const toggle = document.querySelector("[data-work-new-toggle]");
-    if (!(panel instanceof HTMLElement)) {
-      newWorkPanelOpen = false;
-      return;
-    }
-    newWorkPanelOpen = open;
-    if (panel instanceof HTMLDialogElement) {
-      if (open) {
-        if (!panel.open) {
-          if (typeof panel.showModal === "function") panel.showModal();
-          else panel.setAttribute("open", "");
-        }
-      } else if (panel.open) {
-        panel.close();
-      }
-    } else {
-      panel.hidden = !open;
-    }
-    if (toggle) toggle.setAttribute("aria-expanded", String(open));
+  function handleNewWorkModalClosed() {
+    if (!newWorkPanelOpen) return;
+    newWorkPanelOpen = false;
+    syncNewWorkToggleExpanded();
     if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
-    if (open) {
-      applyDraftToNewWorkForm(panel, readNewWorkDraft());
-      setNewWorkError(panel, "");
-      const isCoarsePointer =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(pointer: coarse)").matches;
-      if (focusTitle && !isCoarsePointer) {
-        const titleEl = panel.querySelector("[data-new-work-title]");
-        if (titleEl instanceof HTMLInputElement) titleEl.focus();
-      }
-    } else if (typeof flushDeferredSseRefresh === "function") {
+    if (typeof flushDeferredSseRefresh === "function") {
       flushDeferredSseRefresh();
+    }
+  }
+
+  async function submitNewWorkItem(actionId, state) {
+    const mode = actionId === "start" ? "start" : "save";
+    const draft = modalStateToDraft(state);
+    const title = draft.title.trim();
+    const delivers = draft.delivers.trim();
+    if (!title) {
+      return { close: false, error: "Title is required." };
+    }
+    if (delivers.length > 4000) {
+      return {
+        close: false,
+        error: "Description must be 4,000 characters or fewer.",
+      };
+    }
+    const payloadImages = draft.images.map((img) => ({
+      id: img.id,
+      name: img.name,
+      mimeType: img.mimeType,
+      url: img.url,
+    }));
+    try {
+      const res = await fetch(
+        "/api/pair/sessions/" +
+          encodeURIComponent(BOOT.sessionId) +
+          "/work-items",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title,
+            delivers,
+            place: draft.place,
+            planItFirst: draft.planItFirst,
+            mode,
+            images: payloadImages,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return {
+          close: false,
+          error:
+            typeof data.error === "string"
+              ? data.error
+              : "Could not save work item.",
+        };
+      }
+      clearNewWorkDraft();
+      newWorkPanelOpen = false;
+      syncNewWorkToggleExpanded();
+      stayingProposalIds.clear();
+      selectedWorkTab =
+        mode === "save"
+          ? "proposed"
+          : draft.place === "here"
+            ? "running"
+            : "done";
+      const parsed =
+        parseSameSessionRoute(window.location.pathname) || { view: "work" };
+      void navigateInPlace(window.location.pathname, parsed, "refresh");
+      return { close: true };
+    } catch {
+      return { close: false, error: "Could not save work item." };
+    }
+  }
+
+  function buildNewWorkModalSpec(draft) {
+    return {
+      id: "new-work-item",
+      title: "New work item",
+      restoreSelector: "[data-work-new-toggle]",
+      fields: [
+        {
+          kind: "text",
+          id: "title",
+          label: "Title",
+          placeholder: "Short title for the work",
+          maxLength: 240,
+          required: true,
+        },
+        {
+          kind: "composer",
+          id: "delivers",
+          label: "Description",
+          placeholder: "What this work should deliver",
+          maxLength: 4000,
+          counterThreshold: 3000,
+          allowAttach: true,
+          accept: "image/*",
+          allowDraw: true,
+          maxAttachments: 12,
+        },
+        {
+          kind: "radio-cards",
+          id: "place",
+          label: "Where it runs",
+          options: [
+            {
+              value: "here",
+              title: "Here",
+              description: "This agent builds it in this session.",
+            },
+            {
+              value: "sub",
+              title: "Sub-session",
+              description: "A child agent builds it separately.",
+            },
+            {
+              value: "agent",
+              title: "New agent",
+              description: "A fresh agent builds it on its own.",
+            },
+          ],
+        },
+      ],
+      footerToggle: { id: "planItFirst", label: "Plan it first" },
+      actions: [
+        { id: "save", label: "Save for later" },
+        { id: "start", label: "Start", primary: true, submit: true },
+      ],
+      initialValues: {
+        title: draft.title,
+        delivers: draft.delivers,
+        place: draft.place,
+        planItFirst: draft.planItFirst,
+      },
+      initialAttachments: draft.images.map((img) => ({
+        id: img.id,
+        kind: img.kind === "drawing" ? "drawing" : "image",
+        fileName: img.name,
+        mimeType: img.mimeType,
+        filePath: img.url,
+        ...(img.scene !== undefined ? { scene: img.scene } : {}),
+      })),
+      onDraftChange: (state) => {
+        writeNewWorkDraft(modalStateToDraft(state));
+      },
+      onSubmit: (actionId, state) => submitNewWorkItem(actionId, state),
+      onClose: handleNewWorkModalClosed,
+    };
+  }
+
+  function setNewWorkPanelOpen(open) {
+    const api = window.__PAIR_OVERLAY_API__;
+    if (open) {
+      if (!api || typeof api.openModal !== "function") return;
+      newWorkPanelOpen = true;
+      syncNewWorkToggleExpanded();
+      if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
+      api.openModal(buildNewWorkModalSpec(readNewWorkDraft()));
+    } else {
+      const wasOpen = newWorkPanelOpen;
+      newWorkPanelOpen = false;
+      syncNewWorkToggleExpanded();
+      if (api && typeof api.closeModal === "function") {
+        api.closeModal("new-work-item");
+      }
+      if (wasOpen) {
+        if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
+        if (typeof flushDeferredSseRefresh === "function") {
+          flushDeferredSseRefresh();
+        }
+      }
     }
   }
 
@@ -327,28 +442,6 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     return true;
   }
 
-  function bindNewWorkDialogEvents() {
-    const panel = document.querySelector("[data-new-work-panel]");
-    if (!(panel instanceof HTMLDialogElement)) return;
-    if (panel.dataset.pairDialogBound === "1") return;
-    panel.dataset.pairDialogBound = "1";
-    panel.addEventListener("close", () => {
-      if (!newWorkPanelOpen) return;
-      newWorkPanelOpen = false;
-      const toggle = document.querySelector("[data-work-new-toggle]");
-      if (toggle) toggle.setAttribute("aria-expanded", "false");
-      if (typeof syncHostDrawerPins === "function") syncHostDrawerPins();
-      if (typeof flushDeferredSseRefresh === "function") {
-        flushDeferredSseRefresh();
-      }
-    });
-    panel.addEventListener("click", (ev) => {
-      if (ev.target === panel) {
-        setNewWorkPanelOpen(false, false);
-      }
-    });
-  }
-
   function initWorkView(opts) {
     const fresh = Boolean(opts && opts.fresh);
     const wrap = document.querySelector("[data-work-tabs-wrap]");
@@ -356,149 +449,23 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       if (fresh) {
         selectedWorkTab = null;
         stayingProposalIds.clear();
-        newWorkPanelOpen = false;
+        if (newWorkPanelOpen) setNewWorkPanelOpen(false);
       }
       return;
     }
-    bindNewWorkDialogEvents();
     if (fresh) {
       selectedWorkTab = wrap.getAttribute("data-work-active-tab") || "proposed";
       stayingProposalIds.clear();
-      newWorkPanelOpen = false;
+      if (newWorkPanelOpen) setNewWorkPanelOpen(false);
     }
     syncWorkTabDom();
-    if (newWorkPanelOpen) {
-      setNewWorkPanelOpen(true, false);
-    }
+    syncNewWorkToggleExpanded();
     focusProposalFromHash(window.location.hash);
   }
 
   window.addEventListener("hashchange", () => {
     focusProposalFromHash(window.location.hash);
   });
-
-  async function uploadNewWorkImages(panel, files) {
-    if (!files || files.length === 0) return;
-    const statusEl = panel.querySelector("[data-new-work-upload-status]");
-    const draft = readDraftFromNewWorkForm(panel);
-    const remaining = Math.max(0, 12 - draft.images.length);
-    const queue = Array.from(files).slice(0, remaining);
-    if (queue.length === 0) {
-      setNewWorkError(panel, "Up to 12 images can be attached to a work item.");
-      return;
-    }
-    newWorkUploading = true;
-    setNewWorkError(panel, "");
-    if (statusEl instanceof HTMLElement) {
-      statusEl.textContent = "Uploading images...";
-      statusEl.hidden = false;
-    }
-    try {
-      for (const file of queue) {
-        const res = await fetch(
-          "/api/targets/" + encodeURIComponent(BOOT.sessionId) + "/uploads",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": file.type || "image/png",
-              "X-Filename": encodeURIComponent(file.name || "image.png"),
-            },
-            body: file,
-          },
-        );
-        if (!res.ok) throw new Error("Upload failed");
-        const data = await res.json();
-        const att = data && data.attachment;
-        const url = data && typeof data.url === "string" ? data.url : "";
-        if (att && typeof att.id === "string" && url) {
-          draft.images.push({
-            id: att.id,
-            name: att.name || file.name || "image",
-            mimeType: att.mimeType || file.type || "image/png",
-            url,
-          });
-        }
-      }
-      writeNewWorkDraft(draft);
-      renderNewWorkThumbs(panel, draft.images);
-    } catch {
-      setNewWorkError(panel, "Could not upload image. Try again.");
-    } finally {
-      newWorkUploading = false;
-      if (statusEl instanceof HTMLElement) {
-        statusEl.textContent = "";
-        statusEl.hidden = true;
-      }
-    }
-  }
-
-  async function submitNewWorkItem(panel, mode) {
-    if (newWorkUploading) return;
-    const draft = readDraftFromNewWorkForm(panel);
-    const title = draft.title.trim();
-    const delivers = draft.delivers.trim();
-    if (!title) {
-      setNewWorkError(panel, "Title is required.");
-      const titleEl = panel.querySelector("[data-new-work-title]");
-      if (titleEl instanceof HTMLInputElement) titleEl.focus();
-      return;
-    }
-    if (delivers.length > 4000) {
-      setNewWorkError(panel, "Description must be 4,000 characters or fewer.");
-      return;
-    }
-    setNewWorkError(panel, "");
-    const buttons = Array.from(
-      panel.querySelectorAll("[data-new-work-submit]"),
-    ).filter((el) => el instanceof HTMLButtonElement);
-    for (const btn of buttons) btn.disabled = true;
-
-    try {
-      const res = await fetch(
-        "/api/pair/sessions/" +
-          encodeURIComponent(BOOT.sessionId) +
-          "/work-items",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            title,
-            delivers,
-            place: draft.place,
-            planItFirst: draft.planItFirst,
-            mode,
-            images: draft.images,
-          }),
-        },
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setNewWorkError(
-          panel,
-          typeof data.error === "string"
-            ? data.error
-            : "Could not save work item.",
-        );
-        return;
-      }
-      clearNewWorkDraft();
-      newWorkPanelOpen = false;
-      stayingProposalIds.clear();
-      selectedWorkTab =
-        mode === "save"
-          ? "proposed"
-          : draft.place === "here"
-            ? "running"
-            : "done";
-      const parsed =
-        parseSameSessionRoute(window.location.pathname) || { view: "work" };
-      await navigateInPlace(window.location.pathname, parsed, "refresh");
-    } catch {
-      setNewWorkError(panel, "Could not save work item.");
-    } finally {
-      for (const btn of buttons) btn.disabled = false;
-    }
-  }
 
   async function deleteSavedWorkItem(card) {
     const propId = card.getAttribute("data-proposal");
@@ -523,47 +490,6 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       pushOverlayStatus("proposal-error", "warn", "Could not delete draft");
     }
   }
-
-  document.addEventListener("input", (evt) => {
-    const target = evt.target;
-    if (!(target instanceof Element)) return;
-    const panel = target.closest("[data-new-work-panel]");
-    if (!(panel instanceof HTMLElement)) return;
-    const draft = readDraftFromNewWorkForm(panel);
-    updateNewWorkCounter(panel, draft.delivers);
-    writeNewWorkDraft(draft);
-    if (draft.title.trim()) setNewWorkError(panel, "");
-  });
-
-  document.addEventListener("change", (evt) => {
-    const target = evt.target;
-    if (!(target instanceof Element)) return;
-    const panel = target.closest("[data-new-work-panel]");
-    if (!(panel instanceof HTMLElement)) return;
-    if (target.hasAttribute("data-new-work-file-input")) {
-      if (target instanceof HTMLInputElement && target.files) {
-        void uploadNewWorkImages(panel, target.files);
-        target.value = "";
-      }
-      return;
-    }
-    writeNewWorkDraft(readDraftFromNewWorkForm(panel));
-  });
-
-  document.addEventListener("submit", (evt) => {
-    const form = evt.target;
-    if (
-      !(form instanceof HTMLFormElement) ||
-      !form.hasAttribute("data-new-work-form")
-    ) {
-      return;
-    }
-    evt.preventDefault();
-    const panel = form.closest("[data-new-work-panel]");
-    if (panel instanceof HTMLElement) {
-      void submitNewWorkItem(panel, "start");
-    }
-  });
 
   document.addEventListener("keydown", (evt) => {
     const active = document.activeElement;
@@ -602,41 +528,7 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     const newToggle = target.closest("[data-work-new-toggle]");
     if (newToggle instanceof HTMLButtonElement) {
       closeAllPops();
-      setNewWorkPanelOpen(!newWorkPanelOpen, !newWorkPanelOpen);
-      return true;
-    }
-    const cancelBtn = target.closest("[data-new-work-cancel]");
-    if (cancelBtn instanceof HTMLButtonElement) {
-      setNewWorkPanelOpen(false, false);
-      return true;
-    }
-    const attachBtn = target.closest("[data-new-work-attach]");
-    if (attachBtn instanceof HTMLButtonElement) {
-      const panel = attachBtn.closest("[data-new-work-panel]");
-      const fileInput = panel
-        ? panel.querySelector("[data-new-work-file-input]")
-        : null;
-      if (fileInput instanceof HTMLInputElement) fileInput.click();
-      return true;
-    }
-    const removeImgBtn = target.closest("[data-new-work-remove-img]");
-    if (removeImgBtn instanceof HTMLButtonElement) {
-      const panel = removeImgBtn.closest("[data-new-work-panel]");
-      const imgId = removeImgBtn.getAttribute("data-new-work-remove-img");
-      if (panel instanceof HTMLElement && imgId) {
-        const draft = readDraftFromNewWorkForm(panel);
-        draft.images = draft.images.filter((item) => item.id !== imgId);
-        writeNewWorkDraft(draft);
-        renderNewWorkThumbs(panel, draft.images);
-      }
-      return true;
-    }
-    const saveBtn = target.closest('[data-new-work-submit="save"]');
-    if (saveBtn instanceof HTMLButtonElement) {
-      const panel = saveBtn.closest("[data-new-work-panel]");
-      if (panel instanceof HTMLElement) {
-        void submitNewWorkItem(panel, "save");
-      }
+      setNewWorkPanelOpen(!newWorkPanelOpen);
       return true;
     }
     const deleteBtn = target.closest("[data-proposal-delete]");

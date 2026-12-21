@@ -10,6 +10,11 @@ import type {
   SettingsSectionConfig,
   SettingsSelectOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  parseHostModalSpec,
+  type HostModalCommand,
+  type HostModalSpec,
+} from "./hostModalTypes.ts";
 
 export type HostStatusKind = "state" | "activity" | "event";
 export type HostStatusTone = "neutral" | "accent" | "ok" | "warn" | "danger";
@@ -40,6 +45,8 @@ export interface PairOverlayApi {
     section: SettingsSectionConfig,
     onChange?: (fieldId: string, value: unknown) => void,
   ): void;
+  openModal(spec: HostModalSpec): void;
+  closeModal(id?: string): void;
 }
 
 export interface DockActionRegistry {
@@ -69,6 +76,9 @@ export interface DockActionRegistry {
     fieldId: string,
     value: unknown,
   ): void;
+  openModal(spec: HostModalSpec): void;
+  closeModal(id?: string): void;
+  subscribeModalCommands(listener: (cmd: HostModalCommand) => void): () => void;
 }
 
 const VALID_ICONS = new Set<DockActionConfig["icon"]>([
@@ -379,6 +389,11 @@ export function createDockActionRegistry(
     (fieldId: string, value: unknown) => void
   >();
   const listeners = new Set<() => void>();
+  const modalListeners = new Set<(cmd: HostModalCommand) => void>();
+
+  const emitModalCommand = (cmd: HostModalCommand): void => {
+    for (const listener of modalListeners) listener(cmd);
+  };
 
   const emit = (): void => {
     for (const listener of listeners) listener();
@@ -557,6 +572,21 @@ export function createDockActionRegistry(
       }
       settingCallbacks.get(section.id)?.(fieldId, value);
     },
+    openModal(spec: HostModalSpec): void {
+      const parsed = parseHostModalSpec(spec);
+      if (parsed) emitModalCommand({ kind: "open", spec: parsed });
+    },
+    closeModal(id?: string): void {
+      emitModalCommand({ kind: "close", ...(id ? { id } : {}) });
+    },
+    subscribeModalCommands(
+      listener: (cmd: HostModalCommand) => void,
+    ): () => void {
+      modalListeners.add(listener);
+      return (): void => {
+        modalListeners.delete(listener);
+      };
+    },
   };
 }
 
@@ -621,6 +651,25 @@ function handleRegisterSettingsEvent(
   if (parsed) registry.registerSettingsSection(parsed);
 }
 
+function handleOpenModalEvent(
+  event: Event,
+  registry: DockActionRegistry,
+): void {
+  if (!(event instanceof CustomEvent)) return;
+  const parsed = parseHostModalSpec(event.detail);
+  if (parsed) registry.openModal(parsed);
+}
+
+function handleCloseModalEvent(
+  event: Event,
+  registry: DockActionRegistry,
+): void {
+  if (!(event instanceof CustomEvent)) return;
+  const detail = toRecord(event.detail);
+  const id = detail ? optionalTrimmed(detail.id) : undefined;
+  registry.closeModal(id);
+}
+
 export function installOverlayApi(registry: DockActionRegistry): () => void {
   const api: PairOverlayApi = {
     registerDockAction: (action, onClick) =>
@@ -632,6 +681,8 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
     pushStatus: (msg) => registry.pushStatus(msg),
     registerSettingsSection: (section, onChange) =>
       registry.registerSettingsSection(section, onChange),
+    openModal: (spec) => registry.openModal(spec),
+    closeModal: (id) => registry.closeModal(id),
   };
   Object.defineProperty(window, "__PAIR_OVERLAY_API__", {
     value: api,
@@ -651,6 +702,12 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
   const onSettingsEvent = (event: Event): void => {
     handleRegisterSettingsEvent(event, registry);
   };
+  const onOpenModal = (event: Event): void => {
+    handleOpenModalEvent(event, registry);
+  };
+  const onCloseModal = (event: Event): void => {
+    handleCloseModalEvent(event, registry);
+  };
   window.addEventListener("pair-overlay:set-dock-action", onActionEvent);
   window.addEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
   window.addEventListener("pair-overlay:push-status", onStatusEvent);
@@ -658,6 +715,8 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
     "pair-overlay:register-settings-section",
     onSettingsEvent,
   );
+  window.addEventListener("pair-overlay:open-modal", onOpenModal);
+  window.addEventListener("pair-overlay:close-modal", onCloseModal);
   return (): void => {
     window.removeEventListener("pair-overlay:set-dock-action", onActionEvent);
     window.removeEventListener("pair-overlay:set-dock-hidden", onHiddenEvent);
@@ -666,5 +725,7 @@ export function installOverlayApi(registry: DockActionRegistry): () => void {
       "pair-overlay:register-settings-section",
       onSettingsEvent,
     );
+    window.removeEventListener("pair-overlay:open-modal", onOpenModal);
+    window.removeEventListener("pair-overlay:close-modal", onCloseModal);
   };
 }

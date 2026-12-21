@@ -44,6 +44,7 @@ import {
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
   useDockActionsState,
+  useHostModalCommands,
   useSendFileUploads,
 } from "./hooks/useHostOverlayBridge.ts";
 import { useNotifications } from "./hooks/useNotifications.ts";
@@ -179,6 +180,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     props.config.settingsSections,
     props.dockActionRegistry,
   );
+  useHostModalCommands(props.dockActionRegistry, dispatch);
 
   const handleReadOnlyEnabled = useCallback((): void => {
     dispatch({ type: "set_surface", next: IDLE_SURFACE, force: true });
