@@ -14,7 +14,6 @@ import {
   clampFreeDockCoord,
   computeDefaultFreeCoord,
 } from "../src/hooks/useDockDrag.ts";
-import { resolveDragRelease } from "../src/hooks/useSheetResize.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 import {
   overlayReducer,
@@ -684,58 +683,6 @@ void test("overlayReducer clears returnToMinimized on minimize and preserves non
   assert.equal(reopenedFromSend.kind, "popover");
   assert.equal(reopenedFromSend.minimized, false);
   assert.equal(reopenedFromSend.draft.text, "Draft on th-2");
-});
-
-void test("resolveDragRelease never collapses when dragging a short sheet up and ignores compact micro-jitter", () => {
-  const detentHeights = { compact: 220, medium: 420, expanded: 640 };
-
-  // Short sheet (120px) dragged UP by 30px to 150px (< 160px collapse threshold) must NOT collapse
-  assert.equal(
-    resolveDragRelease({
-      detent: "compact",
-      finalHeight: 150,
-      collapseTravel: -30,
-      collapseVelocity: -0.4,
-      detentHeights,
-    }),
-    "compact",
-  );
-
-  // Dragging DOWN below 160px collapses cleanly
-  assert.equal(
-    resolveDragRelease({
-      detent: "compact",
-      finalHeight: 135,
-      collapseTravel: 25,
-      collapseVelocity: 0.2,
-      detentHeights,
-    }),
-    "collapse",
-  );
-
-  // Fast downward micro-jitter (< 24px) on compact detent must NOT collapse
-  assert.equal(
-    resolveDragRelease({
-      detent: "compact",
-      finalHeight: 210,
-      collapseTravel: 10,
-      collapseVelocity: 1.2,
-      detentHeights,
-    }),
-    "compact",
-  );
-
-  // Real downward fling (>= 24px) on compact detent collapses
-  assert.equal(
-    resolveDragRelease({
-      detent: "compact",
-      finalHeight: 190,
-      collapseTravel: 30,
-      collapseVelocity: 1.2,
-      detentHeights,
-    }),
-    "collapse",
-  );
 });
 
 void test("selectStatusPill keeps reply shelf on done status and surfaces dismissible idle unread reply cue", () => {

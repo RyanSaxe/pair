@@ -651,14 +651,15 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
         mode: pop?.getAttribute("data-mode"),
         focused: sr?.activeElement === ta,
         top: rect ? Math.round(rect.top) : -1,
+        bottom: rect ? Math.round(rect.bottom) : -1,
       };
     });
 
   const before = await readState();
   assert.equal(before.focused, true);
   assert.ok(
-    before.top < 120,
-    `Expected top typing placement, got ${before.top}`,
+    before.bottom >= 842 && before.bottom <= 845 && before.top > 400,
+    `Expected bottom-anchored tray placement, got top=${before.top} bottom=${before.bottom}`,
   );
 
   const askBtn = page.locator(
@@ -669,7 +670,7 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   const afterAsk = await readState();
   assert.equal(afterAsk.mode, "ask");
   assert.equal(afterAsk.focused, true);
-  assert.equal(afterAsk.top, before.top);
+  assert.equal(afterAsk.bottom, before.bottom);
 
   const noteBtn = page.locator(
     "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(1)",
@@ -679,5 +680,6 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   const afterNote = await readState();
   assert.equal(afterNote.mode, "note");
   assert.equal(afterNote.focused, true);
+  assert.equal(afterNote.bottom, before.bottom);
   assert.equal(afterNote.top, before.top);
 });

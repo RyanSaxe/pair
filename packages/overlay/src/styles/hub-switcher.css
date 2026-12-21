@@ -20,11 +20,7 @@
   padding: 0;
   width: min(388px, 100%);
   max-height: min(480px, 100%);
-  border: 1px solid var(--line-2);
-  border-radius: 12px;
-  background: var(--raise);
   color: var(--fg);
-  box-shadow: var(--shadow-pop);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -52,9 +48,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 44px;
-  padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--hs-line);
+  height: var(--ov-hd-h, 44px);
+  padding: 0 8px 0 var(--ov-pad-x, 14px);
+  background: var(--ov-hd-bg, var(--ink));
+  border-bottom: 1px solid var(--line);
+  border-radius: calc(var(--ov-radius, 16px) - 1px)
+    calc(var(--ov-radius, 16px) - 1px) 0 0;
 }
 
 .hs-hd-ic {

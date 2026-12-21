@@ -13,7 +13,6 @@ import {
   Palette,
   SlidersHorizontal,
   Sun,
-  X,
 } from "lucide-react";
 import {
   THEME_PRESETS,
@@ -38,6 +37,7 @@ import {
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
+import { useSheetResize } from "../hooks/useSheetResize.ts";
 import {
   applyOverlayThemeToDom,
   parseThemeConfigResponse,
@@ -54,9 +54,14 @@ import {
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const selectNarrowViewport = (snap: { readonly narrow: boolean }): boolean =>
   snap.narrow;
+
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
 
 const PRESET_DISPLAY_LABELS: Readonly<Record<ThemePresetId, string>> = {
   catppuccin: "Catppuccin",
@@ -558,6 +563,7 @@ function useThemeConfigSync(options: {
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const narrowViewport = useVisualViewportSelect(selectNarrowViewport);
+  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const [activeTab, setActiveTab] = useState<string>("appearance");
   const [dockSlot, setDockSlotState] = useState<DockSlot>(readDockSlot);
   const resize = useResizableSurface("settings");
@@ -565,6 +571,11 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     surfaceRef: dialogRef,
     clampKey: surfaceSizeKey(resize.size),
     pauseClamp: resize.resizing,
+  });
+  const sheetResize = useSheetResize({
+    key: "settings",
+    tall: true,
+    onCollapse: props.onClose,
   });
   const themeSync = useThemeConfigSync({
     hubBase: props.hubBase,
@@ -592,15 +603,17 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       className="settings-modal"
       stageClassName="settings-scrim"
       stageZIndex="var(--z-settings, 2147483032)"
-      placement="center"
+      placement={surfaceMode === "sheet" ? "sheet-bottom" : "center"}
       scrim="always"
       ariaLabel="Settings"
       ariaModal
+      dialogAttrs={{ "data-tray-tall": "true" }}
       floatingStyle={{ ...resize.size, outline: "none" }}
+      sheetStyle={sheetResize.style}
       drag={drag}
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
-      resizing={resize.resizing}
+      resizing={resize.resizing || sheetResize.dragging}
       modalFocus={{
         autoFocus: !isCoarsePointer(),
         focusContainer: true,
@@ -608,17 +621,14 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       }}
       onDismiss={props.onClose}
     >
-      <div className="settings-hd" {...drag.handleProps}>
-        <span className="settings-title">Settings</span>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close settings"
-          onClick={props.onClose}
-        >
-          <X size={15} />
-        </button>
-      </div>
+      <SurfaceHeader
+        className="settings-hd"
+        title={<span className="settings-title">Settings</span>}
+        closeLabel="Close settings"
+        dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
+        onClose={props.onClose}
+      />
       <div className="settings-layout">
         <div
           className="settings-rail"

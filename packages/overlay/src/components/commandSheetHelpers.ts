@@ -898,6 +898,19 @@ function resolveElsewhereDestinationLabel(
   return "Other";
 }
 
+export function resolveWorkbenchPlacement(
+  surfaceMode: "floating" | "sheet",
+): "sheet-bottom" | "center" {
+  return surfaceMode === "sheet" ? "sheet-bottom" : "center";
+}
+
+export function isWorkbenchBusyResizing(
+  resizing: boolean,
+  sheetDragging: boolean,
+): boolean {
+  return resizing || sheetDragging;
+}
+
 export function resolveRowDestination(
   item: WorkbenchItem,
   ctx: RowDestinationContext,

@@ -6,8 +6,7 @@
   z-index: var(--z-panel, 2147483024);
   pointer-events: auto;
   margin: 0;
-  border: 0;
-  padding: 8px;
+  padding: 0;
   width: 348px;
   max-width: calc(var(--vv-w, 100vw) - 24px);
   max-height: min(480px, calc(var(--vv-h, 100dvh) - 116px));
@@ -15,10 +14,7 @@
   flex-direction: column;
   overflow: hidden;
   overscroll-behavior: contain;
-  background: var(--raise);
   color: var(--fg);
-  border-radius: 14px;
-  box-shadow: var(--shadow-pop);
   font: 400 13px/1.4 var(--sans);
   animation: cd-rise 160ms var(--ease);
 }
@@ -49,17 +45,6 @@
 .ov-root[data-sidebar-open="true"] .comments-drawer {
   opacity: 0;
   pointer-events: none;
-}
-
-.cd-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 3px 2px 6px 8px;
-  flex-shrink: 0;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 4px;
 }
 
 .cd-hd-title {
@@ -97,14 +82,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.cd-close {
-  width: 28px;
-  height: 28px;
-  flex: none;
-}
-
 .cd-empty {
-  padding: 18px 12px;
+  padding: 20px var(--ov-pad-x);
   text-align: center;
   color: var(--fg-2);
   font-size: 12.5px;
@@ -114,7 +93,7 @@
 .cd-list {
   list-style: none;
   margin: 0;
-  padding: 2px 0 4px;
+  padding: 6px 8px 8px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -124,6 +103,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  border-radius: 0 0 calc(var(--ov-radius, 16px) - 1px)
+    calc(var(--ov-radius, 16px) - 1px);
 }
 
 .cd-item {
@@ -298,23 +279,29 @@
 
 /* Sheet mode (coarse pointer or narrow viewport) inside .ov-stage */
 .ov-root[data-surface-mode="sheet"] .comments-drawer {
-  border-radius: 18px;
-  padding: 10px;
   font-size: 14px;
   animation: cd-sheet-up 220ms var(--ease);
 }
 
-.ov-root[data-surface-mode="sheet"] .cd-hd {
-  padding: 4px 2px 8px 8px;
-}
-
 .ov-root[data-surface-mode="sheet"] .cd-hd-title {
-  font-size: 14.5px;
+  font-size: 14px;
 }
 
-.ov-root[data-vv-coarse="true"] .cd-close {
-  width: 36px;
-  height: 36px;
+.ov-root[data-vv-narrow="true"] .cd-list {
+  padding: 6px 8px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-radius: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .cd-empty {
+  padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+}
+
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cd-list {
+  padding-bottom: 8px;
+}
+
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cd-empty {
+  padding-bottom: 16px;
 }
 
 .ov-root[data-vv-coarse="true"] .cd-row {

@@ -6,8 +6,9 @@
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, GripVertical, Search, X } from "lucide-react";
+import { ChevronLeft, GripVertical, Search } from "lucide-react";
 import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
+import type { SheetHeaderHandle } from "../hooks/useSheetResize.ts";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
   MirrorSegment,
@@ -20,6 +21,7 @@ import {
   listMoveDeltaForKey,
   resolveTabSwitchForKey,
 } from "./commandSheetHelpers.ts";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 export interface WorkbenchSearchBarProps {
   readonly inputRef: RefObject<HTMLInputElement | null>;
@@ -42,6 +44,7 @@ export interface WorkbenchSearchBarProps {
   readonly onBack: () => void;
   readonly onClose: () => void;
   readonly dragHandleProps?: DragHandleProps;
+  readonly sheetHandle?: SheetHeaderHandle;
 }
 
 function preventMouseFocusSteal(ev: { preventDefault: () => void }): void {
@@ -378,7 +381,14 @@ export function WorkbenchSearchBar(
 
   return (
     <div className="cw-top">
-      <header className="cw-hd" {...props.dragHandleProps}>
+      <SurfaceHeader
+        className="cw-hd"
+        closeLabel="Close"
+        closeTip="Close"
+        dragHandleProps={props.dragHandleProps}
+        sheetHandle={props.sheetHandle}
+        onClose={props.onClose}
+      >
         <button type="button" className="cw-back" onClick={props.onBack}>
           <ChevronLeft size={16} aria-hidden="true" />
           <span>{props.backLabel}</span>
@@ -440,16 +450,7 @@ export function WorkbenchSearchBar(
             />
           )}
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close"
-          data-tip="Close"
-          onClick={props.onClose}
-        >
-          <X size={15} />
-        </button>
-      </header>
+      </SurfaceHeader>
       <WorkbenchTabs
         effectiveView={props.effectiveView}
         inboxCount={props.inboxCount}

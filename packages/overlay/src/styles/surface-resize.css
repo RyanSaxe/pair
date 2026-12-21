@@ -1,17 +1,5 @@
 /* Drag-resize handles shared by all `.ov-surface` dialogs. */
 
-.ov-surface {
-  --rz-radius: 16px;
-}
-
-.sheet.cw {
-  --rz-radius: 14px;
-}
-
-.settings-modal {
-  --rz-radius: 18px;
-}
-
 .ov-surface[data-resizing],
 .ov-surface[data-dragging] {
   transition: none;
@@ -44,86 +32,15 @@
   cursor: grabbing;
 }
 
-/* Clean in-flow bottom-sheet drag grabber */
-.sheet-grabber {
-  position: relative;
-  flex: none;
-  width: 100%;
-  height: 20px;
-  min-height: 20px;
-  padding: 0;
-  border: 0;
-  background: none;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-  cursor: ns-resize;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.sheet-grabber-bar {
-  width: 34px;
-  height: 3.5px;
-  border-radius: 999px;
-  background: var(--line-2);
-  transition:
-    background 0.14s var(--ease),
-    width 0.14s var(--ease);
-}
-
-.sheet-grabber[data-dragging="true"] .sheet-grabber-bar {
-  width: 44px;
-  background: var(--fg-3);
-}
-
-.popover:has(> .sheet-grabber[data-edge="top"]),
-.outline-popover:has(> .sheet-grabber),
-.comments-drawer:has(> .sheet-grabber) {
-  padding-top: 0;
-}
-
-.popover:has(> .sheet-grabber[data-edge="bottom"]) {
-  padding-bottom: 0;
-}
-
-.sheet-grabber + .send-hd,
-.sheet-grabber + .outline-hd,
-.sheet-grabber + .cd-hd,
-.ov-root[data-surface-mode="sheet"] .sheet-grabber + .send-hd,
-.ov-root[data-surface-mode="sheet"] .sheet-grabber + .outline-hd,
-.ov-root[data-surface-mode="sheet"] .sheet-grabber + .cd-hd {
-  padding-top: 0;
-}
-
-.ov-root[data-vv-short="true"] .sheet-grabber {
-  height: 16px;
-  min-height: 16px;
-}
-
-.ov-root[data-vv-short="true"] .popover {
-  padding: 6px 8px;
-}
-
-.ov-root[data-vv-short="true"] .popover:has(> .sheet-grabber[data-edge="top"]) {
-  padding-top: 0;
-}
-
-.ov-root[data-vv-short="true"]
-  .popover:has(> .sheet-grabber[data-edge="bottom"]) {
-  padding-bottom: 0;
-}
-
+/* Short viewport popover density */
 .ov-root[data-vv-short="true"] .thread {
-  margin-top: 6px;
-  padding-top: 6px;
+  margin-top: 4px;
+  padding-top: 4px;
   gap: 8px;
 }
 
 .ov-root[data-vv-short="true"] .composer {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .ov-root[data-vv-short="true"] .composer textarea {
@@ -273,9 +190,14 @@
   border-bottom-left-radius: calc(var(--rz-radius) + 1px);
 }
 
-/* With visible overflow, each surface's own children round and scroll */
+/* With visible overflow in floating mode, each surface's own children round cleanly */
 .settings-layout {
-  border-radius: 0 0 18px 18px;
+  border-radius: 0 0 calc(var(--ov-radius, 16px) - 1px)
+    calc(var(--ov-radius, 16px) - 1px);
+}
+
+.ov-root[data-vv-narrow="true"] .settings-layout {
+  border-radius: 0;
 }
 
 .popover .submitted-note-body {
@@ -285,7 +207,11 @@
 }
 
 .ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-pane {
-  border-bottom-right-radius: 13px;
+  border-bottom-right-radius: calc(var(--ov-radius, 16px) - 1px);
+}
+
+.ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-list {
+  border-bottom-left-radius: calc(var(--ov-radius, 16px) - 1px);
 }
 
 /* A taller Note or Ask gives its extra height to the textarea */

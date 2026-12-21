@@ -1,14 +1,18 @@
 /**
- * Native iOS touch bottom-sheet drag-to-resize with 3 detents (compact ~38%,
- * medium ~60% default, expanded ~92%), velocity/threshold collapse, tap-to-cycle
- * accessibility, visualViewport clamping, and per-surface localStorage ratio
- * persistence. Active only on compact/coarse-pointer viewports.
+ * Unified bottom-anchored editorial tray drag-to-resize & swipe-down-to-dismiss
+ * attached directly to `.ov-hd` (SurfaceHeader) in sheet mode.
+ *
+ * Supports 2 clean detents (`fit` = auto-fit up to 62% of `--vv-h`,
+ * `expanded` = 92% of `--vv-h`) plus tall-tray dismiss-only mode (`Settings` &
+ * `CommandSheet` at 94% of `--vv-h`), staying active even when the on-screen
+ * keyboard is open.
  */
 import {
   useEffect,
   useRef,
   useState,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -23,27 +27,29 @@ export type SheetResizeKey =
   | "thread"
   | "send"
   | "outline"
-  | "comments";
+  | "comments"
+  | "settings"
+  | "sheet";
 
-export type SheetDetent = "compact" | "medium" | "expanded";
+export type SheetDetent = "fit" | "expanded";
 
 export interface SheetResizeOptions {
   readonly key: SheetResizeKey;
-  readonly edge?: "top" | "bottom";
+  /** Tall tray mode (Settings & CommandSheet): opens tall (94% of --vv-h) with swipe-down-to-dismiss. */
+  readonly tall?: boolean;
   readonly bottomPad?: number;
   readonly onCollapse: () => void;
 }
 
-export interface SheetGrabberControl {
+export interface SheetHeaderHandle {
   readonly enabled: boolean;
   readonly dragging: boolean;
   readonly detent: SheetDetent;
-  readonly edge: "top" | "bottom";
   readonly onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerUp: (event: ReactPointerEvent<HTMLElement>) => void;
   readonly onPointerCancel: (event?: ReactPointerEvent<HTMLElement>) => void;
-  readonly onClick: () => void;
+  readonly onClick: (event: ReactMouseEvent<HTMLElement>) => void;
 }
 
 export interface SheetResizeState {
@@ -53,27 +59,49 @@ export interface SheetResizeState {
   readonly ratio: number;
   readonly style: CSSProperties | undefined;
   readonly hasExplicitHeight: boolean;
-  readonly grabber: SheetGrabberControl;
+  readonly handle: SheetHeaderHandle;
 }
 
-const COMPACT_RATIO = 0.38;
-const MEDIUM_RATIO = 0.6;
+const FIT_RATIO = 0.62;
+const SHORT_FIT_RATIO = 0.88;
 const EXPANDED_RATIO = 0.92;
-const MIN_COMPACT_HEIGHT_PX = 220;
-const MIN_AVAIL_HEIGHT_PX = 180;
+const MIN_AVAIL_HEIGHT_PX = 160;
 const MIN_DRAG_PREVIEW_PX = 100;
 const COLLAPSE_HEIGHT_PX = 160;
+const DISMISS_TRAVEL_PX = 110;
 const COLLAPSE_VELOCITY_PX_MS = 0.6;
+const MIN_FLING_COLLAPSE_PX = 90;
+const MIN_FLING_STEP_PX = 24;
 const TAP_SLOP_PX = 6;
 
 const DETENT_RATIOS: Readonly<Record<SheetDetent, number>> = {
-  compact: COMPACT_RATIO,
-  medium: MEDIUM_RATIO,
+  fit: FIT_RATIO,
   expanded: EXPANDED_RATIO,
 };
 
+const INTERACTIVE_HEADER_SELECTOR = [
+  "button",
+  "a",
+  "input",
+  "textarea",
+  "select",
+  "option",
+  "label",
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="menu"]',
+  '[role="combobox"]',
+  '[contenteditable="true"]',
+  ".pop-whisper-actions",
+  ".icon-btn",
+  ".cw-q",
+  ".cw-menu",
+].join(", ");
+
 interface SheetViewportMetrics {
   readonly enabled: boolean;
+  readonly narrow: boolean;
   readonly vpHeight: number;
   readonly safeTop: number;
   readonly safeBottom: number;
@@ -90,30 +118,33 @@ interface ActiveSheetDrag {
   moved: boolean;
 }
 
+function isInteractiveHandleTarget(
+  target: EventTarget | null,
+  header: HTMLElement,
+): boolean {
+  if (!(target instanceof Element)) return false;
+  const hit = target.closest(INTERACTIVE_HEADER_SELECTOR);
+  return hit !== null && header.contains(hit);
+}
+
 function storageKey(key: SheetResizeKey): string {
   return `pair-overlay:sheet-height:${key}`;
 }
 
 function ratioToDetent(ratio: number): SheetDetent {
-  if (ratio <= 0.49) return "compact";
-  if (ratio >= 0.76) return "expanded";
-  return "medium";
+  return ratio >= 0.77 ? "expanded" : "fit";
 }
 
-function readStoredDetent(key: SheetResizeKey): {
-  detent: SheetDetent;
-  stored: boolean;
-} {
+function readStoredDetent(key: SheetResizeKey, tall: boolean): SheetDetent {
+  if (tall) return "expanded";
   try {
     const raw = window.localStorage.getItem(storageKey(key));
-    if (raw === null) return { detent: "medium", stored: false };
+    if (raw === null) return "fit";
     const parsed = Number.parseFloat(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) {
-      return { detent: "medium", stored: false };
-    }
-    return { detent: ratioToDetent(parsed), stored: true };
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) return "fit";
+    return ratioToDetent(parsed);
   } catch {
-    return { detent: "medium", stored: false };
+    return "fit";
   }
 }
 
@@ -125,16 +156,11 @@ function writeStoredRatio(key: SheetResizeKey, ratio: number): void {
   }
 }
 
-function nextCycleDetent(detent: SheetDetent): SheetDetent {
-  if (detent === "medium") return "expanded";
-  if (detent === "expanded") return "compact";
-  return "medium";
-}
-
 function readSheetMetrics(): SheetViewportMetrics {
   if (typeof window === "undefined") {
     return {
       enabled: false,
+      narrow: false,
       vpHeight: 800,
       safeTop: 0,
       safeBottom: 0,
@@ -145,6 +171,7 @@ function readSheetMetrics(): SheetViewportMetrics {
   const safe = readSafeInsets();
   return {
     enabled: vp.surfaceMode === "sheet",
+    narrow: vp.narrow,
     vpHeight: vp.height,
     safeTop: safe.top,
     safeBottom: safe.bottom,
@@ -152,95 +179,81 @@ function readSheetMetrics(): SheetViewportMetrics {
   };
 }
 
-const SHORT_LANDSCAPE_MAX_HEIGHT_PX = SHORT_VIEWPORT_MAX_PX;
-
 function computeAvailableHeight(
   metrics: SheetViewportMetrics,
   bottomPad: number | undefined,
-  allowLandscapeExpand: boolean,
 ): number {
-  const isShortLandscape = metrics.vpHeight <= SHORT_LANDSCAPE_MAX_HEIGHT_PX;
-  let effectiveBottom = bottomPad ?? 12 + metrics.safeBottom;
-  if (metrics.keyboardOpen) {
-    effectiveBottom = 12;
-  } else if (isShortLandscape && allowLandscapeExpand) {
-    effectiveBottom = 12 + metrics.safeBottom;
+  const topPad = Math.max(8, metrics.safeTop);
+  let effectiveBottom = 0;
+  if (!metrics.narrow) {
+    effectiveBottom = metrics.keyboardOpen
+      ? 8
+      : (bottomPad ?? 10 + metrics.safeBottom);
   }
-  const raw = metrics.vpHeight - metrics.safeTop - effectiveBottom - 12;
+  const raw = metrics.vpHeight - topPad - effectiveBottom;
   return Math.max(MIN_AVAIL_HEIGHT_PX, Math.round(raw));
-}
-
-const SHORT_LANDSCAPE_MEDIUM_RATIO = 0.85;
-const MIN_FLING_COLLAPSE_PX = 90;
-const MIN_FLING_STEP_PX = 24;
-
-function stepDownDetent(current: SheetDetent): SheetDetent | null {
-  if (current === "expanded") return "medium";
-  if (current === "medium") return "compact";
-  return null;
 }
 
 function resolveDetentHeights(
   availHeight: number,
-  vpHeight: number,
+  metrics: SheetViewportMetrics,
 ): Readonly<Record<SheetDetent, number>> {
-  const isShortLandscape = vpHeight <= SHORT_LANDSCAPE_MAX_HEIGHT_PX;
-  const compact = Math.min(
+  const isCompactHeight =
+    metrics.vpHeight <= SHORT_VIEWPORT_MAX_PX || metrics.keyboardOpen;
+  const fitRatio = isCompactHeight ? SHORT_FIT_RATIO : FIT_RATIO;
+  const fit = Math.min(
     availHeight,
-    Math.max(MIN_COMPACT_HEIGHT_PX, Math.round(availHeight * COMPACT_RATIO)),
-  );
-  const mediumRatio = isShortLandscape
-    ? SHORT_LANDSCAPE_MEDIUM_RATIO
-    : MEDIUM_RATIO;
-  const medium = Math.min(
-    availHeight,
-    Math.max(compact, Math.round(availHeight * mediumRatio)),
+    Math.max(MIN_AVAIL_HEIGHT_PX, Math.round(metrics.vpHeight * fitRatio)),
   );
   const expanded = Math.min(
     availHeight,
-    Math.max(medium, Math.round(vpHeight * EXPANDED_RATIO)),
+    Math.max(fit, Math.round(metrics.vpHeight * EXPANDED_RATIO)),
   );
-  return { compact, medium, expanded };
+  return { fit, expanded };
 }
 
-function snapToNearestDetent(
-  height: number,
-  heights: Readonly<Record<SheetDetent, number>>,
-): SheetDetent {
-  const candidates: readonly SheetDetent[] = ["compact", "medium", "expanded"];
-  let best: SheetDetent = "medium";
-  let bestDist = Number.POSITIVE_INFINITY;
-  for (const detent of candidates) {
-    const dist = Math.abs(height - heights[detent]);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = detent;
-    }
-  }
-  return best;
-}
-
-export function resolveDragRelease(params: {
+interface DragReleaseParams {
   readonly detent: SheetDetent;
   readonly finalHeight: number;
   readonly collapseTravel: number;
   readonly collapseVelocity: number;
   readonly detentHeights: Readonly<Record<SheetDetent, number>>;
-}): SheetDetent | "collapse" {
-  const fastCollapse = params.collapseVelocity > COLLAPSE_VELOCITY_PX_MS;
-  const draggedBelowCollapse =
-    params.collapseTravel > 0 && params.finalHeight < COLLAPSE_HEIGHT_PX;
-  const flungToCollapse =
-    fastCollapse &&
-    (params.collapseTravel >= MIN_FLING_COLLAPSE_PX ||
-      (params.detent === "compact" &&
-        params.collapseTravel >= MIN_FLING_STEP_PX));
-  if (draggedBelowCollapse || flungToCollapse) return "collapse";
-  if (fastCollapse && params.collapseTravel >= MIN_FLING_STEP_PX) {
-    const stepped = stepDownDetent(params.detent);
-    if (stepped) return stepped;
+  readonly tall?: boolean;
+}
+
+function shouldCollapseDrag(params: DragReleaseParams): boolean {
+  const isBaseDetent = Boolean(params.tall) || params.detent === "fit";
+  if (params.collapseTravel > 0 && params.finalHeight < COLLAPSE_HEIGHT_PX) {
+    return true;
   }
-  return snapToNearestDetent(params.finalHeight, params.detentHeights);
+  if (isBaseDetent && params.collapseTravel >= DISMISS_TRAVEL_PX) return true;
+  if (params.collapseVelocity <= COLLAPSE_VELOCITY_PX_MS) return false;
+  const flingThreshold = isBaseDetent
+    ? MIN_FLING_STEP_PX
+    : MIN_FLING_COLLAPSE_PX;
+  return params.collapseTravel >= flingThreshold;
+}
+
+export function resolveDragRelease(
+  params: DragReleaseParams,
+): SheetDetent | "collapse" {
+  if (shouldCollapseDrag(params)) return "collapse";
+  if (params.tall) return "expanded";
+  if (
+    params.collapseVelocity > COLLAPSE_VELOCITY_PX_MS &&
+    params.collapseTravel >= MIN_FLING_STEP_PX
+  ) {
+    return "fit";
+  }
+  if (
+    params.collapseVelocity < -COLLAPSE_VELOCITY_PX_MS &&
+    params.collapseTravel <= -MIN_FLING_STEP_PX
+  ) {
+    return "expanded";
+  }
+  const fitDist = Math.abs(params.finalHeight - params.detentHeights.fit);
+  const expDist = Math.abs(params.finalHeight - params.detentHeights.expanded);
+  return expDist < fitDist ? "expanded" : "fit";
 }
 
 function findSheetContainer(el: HTMLElement): HTMLElement | null {
@@ -259,71 +272,41 @@ function releaseCaptureSafely(el: HTMLElement, pointerId: number): void {
   }
 }
 
-function buildSheetStyle(params: {
-  enabled: boolean;
+function resolveSheetStyle(params: {
+  metrics: SheetViewportMetrics;
+  tall: boolean;
+  detent: SheetDetent;
   dragHeight: number | null;
-  targetHeight: number;
-  explicitHeight: boolean;
-  maxViewportHeight: string;
+  detentHeights: Readonly<Record<SheetDetent, number>>;
+  availHeight: number;
 }): CSSProperties | undefined {
-  if (!params.enabled) return undefined;
+  if (!params.metrics.enabled) return undefined;
+  const maxCap = `min(${params.availHeight}px, 100%)`;
   if (params.dragHeight !== null) {
-    const cap = `min(${params.dragHeight}px, ${params.maxViewportHeight})`;
-    return {
-      height: cap,
-      maxHeight: cap,
-    };
+    const cap = `min(${params.dragHeight}px, ${maxCap})`;
+    return { height: cap, maxHeight: cap };
   }
-  if (params.explicitHeight) {
-    const cap = `min(${params.targetHeight}px, ${params.maxViewportHeight})`;
-    return {
-      height: cap,
-      maxHeight: cap,
-    };
+  if (params.tall) return undefined;
+  if (params.detent === "expanded") {
+    const cap = `min(${params.detentHeights.expanded}px, ${maxCap})`;
+    return { height: cap, maxHeight: cap };
   }
   return {
-    maxHeight: `min(${params.targetHeight}px, ${params.maxViewportHeight})`,
+    maxHeight: `min(${params.detentHeights.fit}px, ${maxCap})`,
   };
 }
 
-function resolveSheetStyle(params: {
-  metrics: SheetViewportMetrics;
-  dragHeight: number | null;
-  targetHeight: number;
-  availHeight: number;
-  explicitHeight: boolean;
-  stored: boolean;
-}): CSSProperties | undefined {
-  const { metrics } = params;
-  // When keyboard is open, `.ov-stage` already tracks live `--vv-h` and bounds
-  // the surface via `max-height: 100%`. Returning undefined avoids fighting it.
-  if (!metrics.enabled || metrics.keyboardOpen) return undefined;
-  const cap = `${Math.max(MIN_AVAIL_HEIGHT_PX, Math.round(params.availHeight))}px`;
-  if (!params.stored && !params.explicitHeight && params.dragHeight === null) {
-    return {
-      maxHeight: `min(${Math.round(params.availHeight * 0.92)}px, 100%)`,
-    };
-  }
-  return buildSheetStyle({
-    enabled: metrics.enabled,
-    dragHeight: params.dragHeight,
-    targetHeight: params.targetHeight,
-    explicitHeight: params.explicitHeight,
-    maxViewportHeight: `min(${cap}, 100%)`,
-  });
-}
-
 export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
-  const edge = options.edge ?? "top";
-  const dir = edge === "bottom" ? 1 : -1;
-  const [initial] = useState(() => readStoredDetent(options.key));
-  const [detent, setDetent] = useState<SheetDetent>(initial.detent);
-  const [explicitHeight, setExplicitHeight] = useState(false);
+  const tall = options.tall === true;
+  const [detent, setDetent] = useState<SheetDetent>(() =>
+    readStoredDetent(options.key, tall),
+  );
   const [metrics, setMetrics] =
     useState<SheetViewportMetrics>(readSheetMetrics);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const dragRef = useRef<ActiveSheetDrag | null>(null);
-  const suppressClickUntilRef = useRef(0);
+  const suppressClickRef = useRef(false);
+  const suppressTimerRef = useRef<number | null>(null);
   const onCollapseRef = useRef(options.onCollapse);
 
   useEffect(() => {
@@ -335,6 +318,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
       const next = readSheetMetrics();
       setMetrics((prev) =>
         prev.enabled === next.enabled &&
+        prev.narrow === next.narrow &&
         prev.vpHeight === next.vpHeight &&
         prev.safeTop === next.safeTop &&
         prev.safeBottom === next.safeBottom &&
@@ -356,38 +340,25 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     return (): void => {
       unsubscribe();
       window.removeEventListener("blur", onBlur);
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+        suppressTimerRef.current = null;
+      }
     };
   }, []);
 
   const dragging = dragHeight !== null;
-  const availHeight = computeAvailableHeight(
-    metrics,
-    options.bottomPad,
-    detent === "expanded" || dragging,
-  );
-  const maxExpandAvail = computeAvailableHeight(
-    metrics,
-    options.bottomPad,
-    true,
-  );
-  const detentHeights = resolveDetentHeights(maxExpandAvail, metrics.vpHeight);
-  const targetHeight =
-    detent === "expanded"
-      ? detentHeights.expanded
-      : resolveDetentHeights(availHeight, metrics.vpHeight)[detent];
+  const availHeight = computeAvailableHeight(metrics, options.bottomPad);
+  const detentHeights = resolveDetentHeights(availHeight, metrics);
 
   const commitDetent = (next: SheetDetent): void => {
     setDetent(next);
-    setExplicitHeight(true);
-    writeStoredRatio(options.key, DETENT_RATIOS[next]);
-  };
-
-  const cycleDetent = (): void => {
-    commitDetent(nextCycleDetent(detent));
+    if (!tall) writeStoredRatio(options.key, DETENT_RATIOS[next]);
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>): void => {
     if (!metrics.enabled || event.button !== 0 || !event.isPrimary) return;
+    if (isInteractiveHandleTarget(event.target, event.currentTarget)) return;
     const sheet = findSheetContainer(event.currentTarget);
     if (!sheet) return;
     try {
@@ -421,10 +392,11 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     }
     drag.lastY = event.clientY;
     drag.lastTime = now;
-    const raw = drag.startHeight + deltaY * dir;
+    const maxHeight = tall ? Math.round(availHeight * 0.96) : availHeight;
+    const raw = drag.startHeight - deltaY;
     const clamped = Math.max(
       MIN_DRAG_PREVIEW_PX,
-      Math.min(maxExpandAvail, Math.round(raw)),
+      Math.min(maxHeight, Math.round(raw)),
     );
     setDragHeight(clamped);
   };
@@ -435,18 +407,23 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     dragRef.current = null;
     releaseCaptureSafely(event.currentTarget, event.pointerId);
     setDragHeight(null);
-    if (!drag.moved) {
-      // Let native `onClick` cycle the detent once (avoids WebKit 0ms timer double-cycle).
-      return;
+    if (!drag.moved) return;
+    suppressClickRef.current = true;
+    if (suppressTimerRef.current !== null) {
+      window.clearTimeout(suppressTimerRef.current);
     }
-    suppressClickUntilRef.current = performance.now() + 400;
-    const collapseTravel = (event.clientY - drag.startY) * -dir;
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressTimerRef.current = null;
+      suppressClickRef.current = false;
+    }, 400);
+    const collapseTravel = event.clientY - drag.startY;
     const outcome = resolveDragRelease({
       detent,
       finalHeight: drag.startHeight - collapseTravel,
       collapseTravel,
-      collapseVelocity: drag.velocityY * -dir,
+      collapseVelocity: drag.velocityY,
       detentHeights,
+      tall,
     });
     if (outcome === "collapse") onCollapseRef.current();
     else commitDetent(outcome);
@@ -462,22 +439,23 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     setDragHeight(null);
   };
 
-  const onClick = (): void => {
-    if (!metrics.enabled) return;
-    if (performance.now() < suppressClickUntilRef.current) {
-      suppressClickUntilRef.current = 0;
+  const onClick = (event: ReactMouseEvent<HTMLElement>): void => {
+    if (!metrics.enabled || tall) return;
+    if (isInteractiveHandleTarget(event.target, event.currentTarget)) return;
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
       return;
     }
-    cycleDetent();
+    commitDetent(detent === "expanded" ? "fit" : "expanded");
   };
 
   const style = resolveSheetStyle({
     metrics,
+    tall,
+    detent,
     dragHeight,
-    targetHeight,
+    detentHeights,
     availHeight,
-    explicitHeight,
-    stored: initial.stored,
   });
 
   return {
@@ -486,12 +464,11 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     detent,
     ratio: DETENT_RATIOS[detent],
     style,
-    hasExplicitHeight: explicitHeight || dragging,
-    grabber: {
+    hasExplicitHeight: (!tall && detent === "expanded") || dragging,
+    handle: {
       enabled: metrics.enabled,
       dragging,
       detent,
-      edge,
       onPointerDown,
       onPointerMove,
       onPointerUp,

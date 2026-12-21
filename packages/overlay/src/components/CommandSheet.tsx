@@ -19,6 +19,7 @@ import {
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
 import { useResizableSurface } from "../hooks/useResizableSurface.ts";
+import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
 import {
   useWorkbenchDrafts,
@@ -68,11 +69,13 @@ import {
   pickNextUnreadWorkbenchItem,
   projectFrozenWorkbenchSections,
   reconcileFrozenOrderState,
+  isWorkbenchBusyResizing,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
   resolveReplyToastLabel,
   resolveRowDestination,
   resolveSelectedWorkbenchItem,
+  resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
 import {
   useWorkbenchFilters,
@@ -236,6 +239,9 @@ function resolveVisibleToast(
 
 const selectIsNarrow = (snap: { readonly narrow: boolean }): boolean =>
   snap.narrow;
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
 
 function useActivePaneSync(opts: {
   readonly paneVisible: boolean;
@@ -292,6 +298,7 @@ function useActivePaneSync(opts: {
 
 export function CommandSheet(props: CommandSheetProps): ReactElement {
   const isNarrow = useVisualViewportSelect(selectIsNarrow);
+  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const [view, setView] = useState<WorkbenchView>(() =>
     resolveInitialWorkbenchView(props.initialTab, props.initialThreadId),
   );
@@ -462,6 +469,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     void delayed.queue.flushAll({ keepalive: true });
     props.onClose();
   }, [delayed.queue, props]);
+  const sheetResize = useSheetResize({
+    key: "sheet",
+    tall: true,
+    onCollapse: handleClose,
+  });
 
   const handleOpenItem = useCallback(
     (item: WorkbenchItem): void => {
@@ -755,17 +767,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       className="sheet cw"
       stageClassName="sheet-scrim"
       stageZIndex="var(--z-sheet, 2147483030)"
-      placement="center"
+      placement={resolveWorkbenchPlacement(surfaceMode)}
       scrim="always"
-      fullBleedOnNarrow
       ariaLabel="Inbox and search"
       ariaModal
-      dialogAttrs={{ "data-view": mobileView }}
+      dialogAttrs={{ "data-view": mobileView, "data-tray-tall": "true" }}
       floatingStyle={resize.size}
+      sheetStyle={sheetResize.style}
       drag={drag}
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
-      resizing={resize.resizing}
+      resizing={isWorkbenchBusyResizing(resize.resizing, sheetResize.dragging)}
       modalFocus={{
         autoFocus: !isCoarsePointer() && !props.initialThreadId,
         restoreSelector: '[data-act="bell"]',
@@ -843,6 +855,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         }}
         onClose={handleClose}
         dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
       />
 
       <WorkbenchFilterBar

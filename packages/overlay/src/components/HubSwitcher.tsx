@@ -536,11 +536,11 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
         />
         <button
           type="button"
-          className="icon-btn hs-close"
+          className="icon-btn ov-close hs-close"
           aria-label="Close switcher"
           onClick={onClose}
         >
-          <X size={14} />
+          <X size={15} />
         </button>
       </div>
 

@@ -55,6 +55,7 @@ import {
 } from "../hooks/useResizableSurface.ts";
 import {
   useSheetResize,
+  type SheetHeaderHandle,
   type SheetResizeState,
 } from "../hooks/useSheetResize.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
@@ -82,6 +83,7 @@ import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { Composer } from "./Composer.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
 export interface PopoverProps {
@@ -163,6 +165,7 @@ function PopoverWhisperHeader(props: {
   anchorText: string;
   readOnlyNotes?: boolean;
   dragHandleProps: DragHandleProps;
+  sheetHandle: SheetHeaderHandle;
   onEdit: (edit: PopoverEdit) => void;
   onToggleResolve?: () => void;
   onDelete: () => void;
@@ -172,8 +175,46 @@ function PopoverWhisperHeader(props: {
   const thread = target.kind === "thread" ? target.thread : null;
   const isEditableNote =
     target.kind === "note" && !target.note.submittedIn && !props.readOnlyNotes;
+  const extraActions = (
+    <>
+      {thread && props.onToggleResolve && (
+        <PopoverResolveButton
+          resolved={thread.resolved}
+          onToggleResolve={props.onToggleResolve}
+        />
+      )}
+      {isEditableNote && (
+        <button
+          type="button"
+          className="icon-btn danger"
+          data-tip="Delete note"
+          aria-label="Delete note"
+          onClick={props.onDelete}
+        >
+          <Trash2 size={14} />
+        </button>
+      )}
+      <button
+        type="button"
+        className="icon-btn"
+        data-tip="Minimize"
+        aria-label="Minimize popover"
+        onClick={() => props.onEdit({ kind: "set_minimized", minimized: true })}
+      >
+        <Minus size={15} />
+      </button>
+    </>
+  );
   return (
-    <div className="pop-whisper-hd" {...props.dragHandleProps}>
+    <SurfaceHeader
+      className="pop-whisper-hd"
+      actionsClassName="pop-whisper-actions"
+      actions={extraActions}
+      closeLabel="Close"
+      dragHandleProps={props.dragHandleProps}
+      sheetHandle={props.sheetHandle}
+      onClose={props.onClose}
+    >
       <span className="ctx pop-whisper-quote">
         {mode === "ask" ? (
           <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
@@ -187,45 +228,7 @@ function PopoverWhisperHeader(props: {
         <q>{props.anchorText}</q>
       </span>
       {thread?.resolved && <span className="pop-resolved-badge">Resolved</span>}
-      <span className="pop-whisper-actions">
-        {thread && props.onToggleResolve && (
-          <PopoverResolveButton
-            resolved={thread.resolved}
-            onToggleResolve={props.onToggleResolve}
-          />
-        )}
-        {isEditableNote && (
-          <button
-            type="button"
-            className="icon-btn danger"
-            data-tip="Delete note"
-            aria-label="Delete note"
-            onClick={props.onDelete}
-          >
-            <Trash2 size={14} />
-          </button>
-        )}
-        <button
-          type="button"
-          className="icon-btn"
-          data-tip="Minimize"
-          aria-label="Minimize popover"
-          onClick={() =>
-            props.onEdit({ kind: "set_minimized", minimized: true })
-          }
-        >
-          <Minus size={15} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close"
-          onClick={props.onClose}
-        >
-          <X size={15} />
-        </button>
-      </span>
-    </div>
+    </SurfaceHeader>
   );
 }
 
@@ -766,7 +769,7 @@ function ExpandedPopover(props: {
       dialogRef={dialogRef}
       className="popover"
       stageZIndex="var(--z-popover, 2147483020)"
-      placement={isDocAnchored ? "doc" : "sheet-top"}
+      placement={isDocAnchored ? "doc" : "sheet-bottom"}
       scrim="none"
       stageTopClear={topClear}
       stageBottomClear={bottomClear}
@@ -777,8 +780,6 @@ function ExpandedPopover(props: {
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing || sheetResize.dragging}
-      sheetGrabber={p.target.kind === "new" ? undefined : sheetResize.grabber}
-      sheetGrabberEdge={p.target.kind === "new" ? "none" : "bottom"}
       modalFocus={false}
     >
       <PopoverWhisperHeader
@@ -787,27 +788,34 @@ function ExpandedPopover(props: {
         anchorText={props.anchorText}
         readOnlyNotes={p.readOnlyNotes}
         dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
         onEdit={p.onEdit}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}
         onClose={p.onClose}
       />
       {props.anchorHidden && <HiddenAnchorStrip p={p} meta={meta} />}
-      <PopoverBodyContent p={p} thread={thread} submittedNote={submittedNote} />
-      <PopoverNotices
-        offlineAskNotice={offlineAskNotice}
-        errorMessage={p.errorMessage}
-        submitting={p.submitting}
-        onRetry={p.onSubmit}
-      />
-      {canCompose && (
-        <PopoverComposerSlot
+      <div className="pop-body">
+        <PopoverBodyContent
           p={p}
-          meta={meta}
           thread={thread}
-          fill={fillComposer}
+          submittedNote={submittedNote}
         />
-      )}
+        <PopoverNotices
+          offlineAskNotice={offlineAskNotice}
+          errorMessage={p.errorMessage}
+          submitting={p.submitting}
+          onRetry={p.onSubmit}
+        />
+        {canCompose && (
+          <PopoverComposerSlot
+            p={p}
+            meta={meta}
+            thread={thread}
+            fill={fillComposer}
+          />
+        )}
+      </div>
     </OverlaySurface>
   );
 }
@@ -879,7 +887,6 @@ export function Popover(props: PopoverProps): ReactElement {
   );
   const sheetResize = useSheetResize({
     key: surfaceKey,
-    edge: "bottom",
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: () => props.onEdit({ kind: "set_minimized", minimized: true }),
   });

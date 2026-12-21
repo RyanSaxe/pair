@@ -6,7 +6,7 @@
  */
 import type { CSSProperties, ReactElement } from "react";
 import { useRef, useState } from "react";
-import { ChevronDown, X } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import type {
   OverlayOutlineConfig,
   OverlayOutlinePage,
@@ -33,6 +33,7 @@ import {
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
@@ -279,7 +280,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   });
   const sheetResize = useSheetResize({
     key: "outline",
-    edge: "top",
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: onClose,
   });
@@ -312,8 +312,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing || sheetResize.dragging}
-      sheetGrabber={sheetResize.grabber}
-      sheetGrabberEdge="top"
       ariaLabel="Pages and history"
       modalFocus={{
         autoFocus: !isCoarsePointer(),
@@ -323,24 +321,24 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
       }}
       onDismiss={onClose}
     >
-      <div className="outline-hd" {...drag.handleProps}>
-        <span className="outline-title">
-          <span>{outline.title}</span>
-          {outline.kind === "artifact" && (
-            <span className="outline-sub">
-              Revisions · {outline.latestRevision}
-            </span>
-          )}
-        </span>
-        <button
-          type="button"
-          className="icon-btn outline-close"
-          aria-label="Close outline"
-          onClick={onClose}
-        >
-          <X size={15} />
-        </button>
-      </div>
+      <SurfaceHeader
+        className="outline-hd"
+        title={
+          <span className="outline-title">
+            <span className="outline-title-text">{outline.title}</span>
+            {outline.kind === "artifact" && (
+              <span className="outline-sub">
+                Revisions · {outline.latestRevision}
+              </span>
+            )}
+          </span>
+        }
+        closeLabel="Close outline"
+        closeClassName="outline-close"
+        dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
+        onClose={onClose}
+      />
       {outline.kind === "artifact" && soloPage ? (
         <RevisionTimeline page={soloPage} outline={outline} onClose={onClose} />
       ) : (

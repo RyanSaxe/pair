@@ -1,16 +1,10 @@
 /* Linear-grade Split Command Workbench (.sheet.cw). */
 
-.sheet-scrim {
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-}
-
 .sheet.cw {
   --cw-line: color-mix(in srgb, var(--fg) 8%, transparent);
   --cw-sel: color-mix(in srgb, var(--accent) 12%, transparent);
   position: relative;
   margin: 0;
-  border: 1px solid var(--line-2);
   box-sizing: border-box;
   padding: 0;
   color: var(--fg);
@@ -19,9 +13,7 @@
   max-width: 100%;
   max-height: 100%;
   flex-shrink: 0;
-  border-radius: 14px;
-  background: var(--card);
-  box-shadow: var(--shadow-pop);
+  background: var(--ov-surface-recess, var(--card));
   display: grid;
   grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr);
   overflow: hidden;
@@ -57,18 +49,7 @@
 }
 
 .cw-hd {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 44px;
   padding: 0 10px 0 12px;
-  min-width: 0;
-  cursor: grab;
-}
-
-.cw-hd:active {
-  cursor: grabbing;
 }
 
 .cw-grip {

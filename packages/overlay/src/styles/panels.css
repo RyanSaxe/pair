@@ -8,17 +8,15 @@
   max-width: calc(var(--vv-w, 100vw) - 24px);
   max-height: calc(var(--vv-h, 100dvh) - 96px);
   margin: 0;
-  border: 0;
+  padding: 0;
   color: var(--fg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 10px 10px 8px;
-  border-radius: 16px;
-  background: var(--raise);
+  border-color: color-mix(in srgb, var(--pop-cue) 46%, var(--pop-ring));
   box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--pop-cue) 46%, var(--pop-ring)),
-    var(--shadow-pop);
+    0 0 0 1px color-mix(in srgb, var(--pop-cue) 26%, transparent),
+    var(--ov-surface-shadow, var(--shadow-pop));
   transition:
     width 0.16s var(--ease),
     box-shadow 0.16s var(--ease),
@@ -58,14 +56,12 @@
   );
 }
 
-.pop-whisper-hd {
+.pop-body {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  min-height: 24px;
-  padding: 0 0 0 2px;
-  flex-shrink: 0;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 10px var(--ov-pad-x, 14px) 10px;
 }
 
 .whisper-ic.ask {
@@ -79,16 +75,13 @@
 }
 
 .pop-whisper-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex: none;
+  gap: 2px;
 }
 
 .pop-whisper-actions .icon-btn {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
+  width: var(--ov-close-size, 28px);
+  height: var(--ov-close-size, 28px);
+  border-radius: 7px;
 }
 
 .pop-whisper-actions [data-tip]::after {
@@ -188,14 +181,17 @@
   transform: translateY(6px);
 }
 
-.ov-root[data-sidebar-open="true"] .popover,
-.ov-root[data-sidebar-open="true"] .pop-chip,
-.ov-root[data-sidebar-open="true"] .send-popover,
-.ov-root[data-sidebar-open="true"] .outline-popover,
-.ov-root[data-sidebar-open="true"] .target-box,
-.ov-root[data-sidebar-open="true"] .seltool,
-.ov-root[data-sidebar-open="true"] .sel-dock-pill,
-.ov-root[data-sidebar-open="true"] .dock-overflow-menu {
+.ov-root[data-sidebar-open="true"]
+  :is(
+    .popover,
+    .pop-chip,
+    .send-popover,
+    .outline-popover,
+    .target-box,
+    .seltool,
+    .sel-dock-pill,
+    .dock-overflow-menu
+  ) {
   opacity: 0;
   pointer-events: none;
 }
@@ -354,9 +350,8 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: 10px -8px 0;
-  padding: 12px 10px 4px;
-  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 2px 0 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -545,7 +540,7 @@
 }
 
 .composer {
-  margin-top: 10px;
+  margin-top: 0;
   border-radius: 12px;
   background: var(--page);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -554,6 +549,12 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.thread + .composer-wrap .composer,
+.pop-offline-note + .composer-wrap .composer,
+.inline-error + .composer-wrap .composer {
+  margin-top: 8px;
 }
 
 .composer:focus-within {
@@ -797,20 +798,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 6px -10px 0;
-  padding: 5px 12px;
-  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 5px var(--ov-pad-x, 14px);
   border-bottom: 1px solid var(--line);
   background: var(--wash);
   color: var(--fg-3);
   font-size: 11px;
   line-height: 1.3;
   flex-shrink: 0;
-}
-
-.pop-hidden-strip + .thread {
-  margin-top: 0;
-  border-top: 0;
 }
 
 .pop-offline-note {
@@ -930,17 +925,6 @@
   }
 }
 
-.ov-root[data-surface-mode="sheet"] .popover {
-  padding: 6px 10px 8px;
-  animation: none;
-}
-
-.ov-root[data-surface-mode="sheet"] .thread {
-  margin-top: 6px;
-  padding-top: 8px;
-  overscroll-behavior: contain;
-}
-
 .ov-root[data-vv-coarse="true"] .mode-pill {
   min-height: 36px;
   padding: 0 11px;
@@ -948,7 +932,6 @@
 
 .ov-root[data-vv-coarse="true"] .enter,
 .ov-root[data-vv-coarse="true"] .strip .icon-btn,
-.ov-root[data-vv-coarse="true"] .pop-whisper-hd .icon-btn,
 .ov-root[data-vv-coarse="true"] .pop-chip .icon-btn {
   width: 36px;
   height: 36px;
@@ -966,25 +949,28 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dock,
-  .dock .grip,
-  .dock .grip .ic svg,
-  .dock .pill,
-  .dock-items,
-  .dock-items-inner,
-  .dock [data-act="bell"] .ic::after,
-  .dock.min::after,
-  .dock-overflow-menu,
-  .send-popover,
-  .outline-popover,
-  .comments-drawer,
-  .popover,
-  .pop-chip,
-  .seltool,
-  .sel-dock-pill,
-  .sheet,
-  .working,
-  .status-dot {
+  .ov-root
+    :is(
+      .dock,
+      .dock .grip,
+      .dock .grip .ic svg,
+      .dock .pill,
+      .dock-items,
+      .dock-items-inner,
+      .dock [data-act="bell"] .ic::after,
+      .dock.min::after,
+      .dock-overflow-menu,
+      .send-popover,
+      .outline-popover,
+      .comments-drawer,
+      .popover,
+      .pop-chip,
+      .seltool,
+      .sel-dock-pill,
+      .sheet,
+      .working,
+      .status-dot
+    ) {
     animation: none !important;
     transition: none !important;
   }

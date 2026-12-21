@@ -7,7 +7,7 @@
  */
 import type { CSSProperties, KeyboardEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { MessageSquare, MessageSquareText, Sparkles, X } from "lucide-react";
+import { MessageSquare, MessageSquareText, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   computeFreeDockAnchoredStyle,
@@ -30,6 +30,7 @@ import {
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 import { collectPageComments, type PageCommentEntry } from "./pageComments.ts";
 
 const selectSurfaceMode = (snap: {
@@ -355,7 +356,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   });
   const sheetResize = useSheetResize({
     key: "comments",
-    edge: "top",
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: onClose,
   });
@@ -427,8 +427,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing || sheetResize.dragging}
-      sheetGrabber={sheetResize.grabber}
-      sheetGrabberEdge="top"
       ariaLabel={headingText}
       modalFocus={{
         autoFocus: !isCoarsePointer(),
@@ -439,23 +437,23 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       onDismiss={onClose}
       onKeyDown={handleKeyDown}
     >
-      <div className="cd-hd" {...drag.handleProps}>
-        <span className="cd-hd-title">
-          <MessageSquareText size={14} aria-hidden="true" />
-          <span className="cd-hd-label">{headingText}</span>
-          {entries.length > 0 && (
-            <span className="cd-count">{entries.length}</span>
-          )}
-        </span>
-        <button
-          type="button"
-          className="icon-btn cd-close"
-          aria-label="Close page comments"
-          onClick={onClose}
-        >
-          <X size={15} />
-        </button>
-      </div>
+      <SurfaceHeader
+        className="cd-hd"
+        title={
+          <span className="cd-hd-title">
+            <MessageSquareText size={14} aria-hidden="true" />
+            <span className="cd-hd-label">{headingText}</span>
+            {entries.length > 0 && (
+              <span className="cd-count">{entries.length}</span>
+            )}
+          </span>
+        }
+        closeLabel="Close page comments"
+        closeClassName="cd-close"
+        dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
+        onClose={onClose}
+      />
       {entries.length === 0 ? (
         <div className="cd-empty">
           No comments on this page yet. Highlight text or pick an element to

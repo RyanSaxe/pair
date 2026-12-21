@@ -41,6 +41,7 @@ import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SendQueueSections } from "./SendPopoverSections.tsx";
+import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 
@@ -791,7 +792,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   });
   const sheetResize = useSheetResize({
     key: "send",
-    edge: "top",
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: props.onClose,
   });
@@ -895,8 +895,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing || sheetResize.dragging}
-      sheetGrabber={sheetResize.grabber}
-      sheetGrabberEdge="top"
       ariaLabel="Send feedback"
       modalFocus={{
         autoFocus: !isCoarsePointer(),
@@ -913,19 +911,18 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         }
       }}
     >
-      <div className="send-hd" {...drag.handleProps}>
-        <span className="send-title">
-          {isOffline ? "Feedback drafts" : "Send to agent"}
-        </span>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Close send popover"
-          onClick={props.onClose}
-        >
-          <X size={15} />
-        </button>
-      </div>
+      <SurfaceHeader
+        className="send-hd"
+        title={
+          <span className="send-title">
+            {isOffline ? "Feedback drafts" : "Send to agent"}
+          </span>
+        }
+        closeLabel="Close send popover"
+        dragHandleProps={drag.handleProps}
+        sheetHandle={sheetResize.handle}
+        onClose={props.onClose}
+      />
       <div className="send-scroll">
         {showQueueBody && (
           <div className="send-body">

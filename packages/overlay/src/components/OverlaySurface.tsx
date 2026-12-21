@@ -4,8 +4,8 @@
  * `OutlinePopover`, `CommentsDrawer`, and `Popover`).
  *
  * Unifies scrim dismissal (pointerdown + click parity with zero click-through),
- * modal focus trap, desktop drag/resize, and mobile sheet grabber sizing from
- * the single `useVisualViewport()` source of truth.
+ * modal focus trap, desktop drag/resize, and bottom-anchored editorial tray
+ * positioning from the single `useVisualViewport()` source of truth.
  */
 import {
   useRef,
@@ -28,10 +28,8 @@ import {
   type ModalFocusOptions,
 } from "../hooks/useModalFocus.ts";
 import type { ResizeHandleControl } from "../hooks/useResizableSurface.ts";
-import type { SheetGrabberControl } from "../hooks/useSheetResize.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import { ResizeHandles } from "./ResizeHandles.tsx";
-import { SheetGrabber } from "./SheetGrabber.tsx";
 
 const NO_MODAL_FOCUS: ModalFocusOptions = {
   autoFocus: false,
@@ -42,7 +40,6 @@ export type OverlaySurfacePlacement =
   | "center"
   | "spotlight"
   | "sheet-bottom"
-  | "sheet-top"
   | "doc";
 
 export type OverlaySurfaceScrim = "always" | "sheet" | "none";
@@ -56,7 +53,6 @@ export interface OverlaySurfaceProps {
   readonly ariaModal?: boolean;
   readonly placement: OverlaySurfacePlacement;
   readonly scrim: OverlaySurfaceScrim;
-  readonly fullBleedOnNarrow?: boolean;
   readonly stageZIndex?: string;
   readonly stageTopClear?: number;
   readonly stageBottomClear?: number;
@@ -71,8 +67,6 @@ export interface OverlaySurfaceProps {
   readonly resizeShift?: SurfaceOffset;
   readonly resizeHandles?: ResizeHandleControl;
   readonly resizing?: boolean;
-  readonly sheetGrabber?: SheetGrabberControl;
-  readonly sheetGrabberEdge?: "top" | "bottom" | "none";
   readonly modalFocus?: ModalFocusOptions | false;
   readonly onDismiss?: () => void;
   readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLDialogElement>) => void;
@@ -121,16 +115,6 @@ function resolveDialogStyle(
   };
 }
 
-function resolveGrabberEdge(
-  isFloating: boolean,
-  props: OverlaySurfaceProps,
-): "top" | "bottom" | "none" {
-  if (isFloating || !props.sheetGrabber || props.sheetGrabberEdge === "none") {
-    return "none";
-  }
-  return props.sheetGrabberEdge ?? props.sheetGrabber.edge;
-}
-
 function resolveSurfaceDialogAttrs(
   isFloating: boolean,
   surfaceMode: "floating" | "sheet",
@@ -166,8 +150,6 @@ function SurfaceDialog(opts: {
   readonly isFloating: boolean;
 }): ReactElement {
   const { surface, dialogRef, surfaceMode, isFloating } = opts;
-  const grabberEdge = resolveGrabberEdge(isFloating, surface);
-  const grabber = surface.sheetGrabber;
   const attrs = resolveSurfaceDialogAttrs(isFloating, surfaceMode, surface);
 
   return (
@@ -183,11 +165,7 @@ function SurfaceDialog(opts: {
       style={resolveDialogStyle(isFloating, surface)}
       onKeyDown={surface.onKeyDown}
     >
-      {grabberEdge === "top" && grabber && <SheetGrabber control={grabber} />}
       {renderDialogContent(surface, surfaceMode, isFloating)}
-      {grabberEdge === "bottom" && grabber && (
-        <SheetGrabber control={grabber} />
-      )}
       {isFloating && surface.resizeHandles && (
         <ResizeHandles control={surface.resizeHandles} />
       )}
@@ -250,7 +228,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   };
 
   const stagePlacement =
-    props.placement === "doc" ? "sheet-top" : props.placement;
+    props.placement === "doc" ? "sheet-bottom" : props.placement;
   const stageClass = props.stageClassName
     ? `ov-stage ${props.stageClassName}`
     : "ov-stage";
@@ -261,7 +239,6 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
       role="presentation"
       data-placement={stagePlacement}
       data-scrim={showScrim ? "true" : "false"}
-      data-full-bleed={props.fullBleedOnNarrow ? "true" : undefined}
       style={buildStageStyle(
         props.stageZIndex,
         props.stageTopClear,

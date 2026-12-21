@@ -55,6 +55,7 @@ import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import topEdgeConsoleCss from "./styles/top-edge-console.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
+import surfaceChromeCss from "./styles/surface-chrome.css";
 import surfaceStageCss from "./styles/surface-stage.css";
 import tokensCss from "./styles/tokens.css";
 import { createHttpTransport } from "./transport.ts";
@@ -635,6 +636,7 @@ function mountOverlay(): void {
   const cssBlocks = [
     tokensCss,
     surfaceStageCss,
+    surfaceChromeCss,
     dockCss,
     dockSelectionCss,
     topEdgeConsoleCss,

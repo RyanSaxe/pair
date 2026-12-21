@@ -8,7 +8,6 @@
 .settings-modal {
   position: relative;
   margin: 0;
-  border: 0;
   padding: 0;
   color: var(--fg);
   width: min(620px, 100%);
@@ -18,9 +17,6 @@
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
-  border-radius: 18px;
-  background: var(--raise);
-  box-shadow: var(--shadow-pop);
   overflow: hidden;
   overscroll-behavior: contain;
   animation: settings-in 0.14s var(--ease);
@@ -39,18 +35,8 @@
   }
 }
 
-.settings-hd {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 12px 12px 12px 18px;
-  border-bottom: 1px solid var(--line);
-  flex-shrink: 0;
-}
-
 .settings-title {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--fg);
 }
@@ -477,7 +463,11 @@
 }
 
 .ov-root[data-vv-narrow="true"] .settings-pane {
-  padding: 14px;
+  padding: 14px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .settings-pane {
+  padding-bottom: 14px;
 }
 
 .ov-root[data-vv-narrow="true"] .settings-presets {
@@ -489,15 +479,6 @@
 .ov-root[data-vv-coarse="true"] .settings-select,
 .ov-root[data-vv-coarse="true"] .settings-btn {
   min-height: 40px;
-}
-
-.ov-root[data-vv-coarse="true"] .settings-hd .icon-btn {
-  min-width: 36px;
-  min-height: 36px;
-}
-
-.ov-root[data-vv-short="true"] .settings-hd {
-  padding: 8px 12px;
 }
 
 .ov-root[data-vv-short="true"] .settings-pane {
