@@ -29,8 +29,8 @@
 
 /* Short viewport popover density */
 .ov-root[data-vv-short="true"] .thread {
-  margin-top: 4px;
-  padding-top: 4px;
+  margin-top: 0;
+  padding-top: 8px;
   gap: 8px;
 }
 

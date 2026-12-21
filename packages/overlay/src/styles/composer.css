@@ -12,11 +12,20 @@
   flex: 0 0 auto;
   min-height: 0;
   max-height: 62%;
+  margin: 0 calc(var(--ov-pad-x, 14px) * -1);
+  padding: 10px var(--ov-pad-x, 14px) 10px;
+  border-top: 1px solid var(--line);
 }
 
 .popover[data-has-thread="true"] .composer {
   flex: 0 1 auto;
   max-height: 100%;
+}
+
+.popover[data-has-thread="true"] .thread + .composer-wrap .composer,
+.popover[data-has-thread="true"] .pop-offline-note + .composer-wrap .composer,
+.popover[data-has-thread="true"] .inline-error + .composer-wrap .composer {
+  margin-top: 0;
 }
 
 .composer {

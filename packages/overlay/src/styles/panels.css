@@ -45,6 +45,20 @@
   );
 }
 
+.popover[data-has-thread="true"] .pop-body {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.popover[data-has-thread="true"] .thread {
+  padding: 12px var(--ov-pad-x, 14px) 12px;
+}
+
+.popover[data-has-thread="true"] .pop-offline-note,
+.popover[data-has-thread="true"] .inline-error {
+  margin-bottom: 8px;
+}
+
 .pop-body {
   display: flex;
   flex-direction: column;
