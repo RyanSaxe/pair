@@ -104,15 +104,23 @@ function EmojiPicker(props: {
     const position = (): void => {
       const box = readVisualBox();
       const rect = anchor.getBoundingClientRect();
-      panel.style.maxHeight = `${Math.max(120, box.height - 16)}px`;
+      const maxH = Math.min(296, Math.max(160, box.height - 16));
+      panel.style.maxHeight = `${maxH}px`;
       panel.style.maxWidth = `${Math.max(160, box.width - 16)}px`;
-      const left =
-        Math.min(rect.right, box.left + box.width - 8) - panel.offsetWidth;
-      const bottom = box.top + box.height - 8 - panel.offsetHeight;
-      const above = rect.top - panel.offsetHeight - 6;
-      const top = rect.bottom + 6 <= bottom ? rect.bottom + 6 : above;
-      panel.style.left = `${Math.max(box.left + 8, left)}px`;
-      panel.style.top = `${Math.max(box.top + 8, Math.min(top, bottom))}px`;
+      const panelW = panel.offsetWidth;
+      const panelH = Math.min(panel.offsetHeight, maxH);
+      const maxLeft = box.left + box.width - 8 - panelW;
+      const left = Math.max(
+        box.left + 8,
+        Math.min(rect.right - panelW, maxLeft),
+      );
+      const spaceBelow = box.top + box.height - 8 - (rect.bottom + 6);
+      const spaceAbove = rect.top - 6 - (box.top + 8);
+      const openBelow = spaceBelow >= panelH || spaceBelow >= spaceAbove;
+      const rawTop = openBelow ? rect.bottom + 6 : rect.top - panelH - 6;
+      const maxTop = box.top + box.height - 8 - panelH;
+      panel.style.left = `${left}px`;
+      panel.style.top = `${Math.max(box.top + 8, Math.min(rawTop, maxTop))}px`;
     };
     position();
     if (!isCoarsePointer()) {
