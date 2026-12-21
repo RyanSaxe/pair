@@ -7,6 +7,7 @@ import {
   checkUpstreamReachable,
   formatThreadRunId,
   isLoopbackUrl,
+  readTargetLiveStatus,
   shouldIndexThread,
   updateTargetStatus,
   validateHtmlContent,
@@ -577,6 +578,23 @@ function buildReplyFeedbackHandler(
   };
 }
 
+function advanceRunningThreadReadMilestone(
+  hub: PairServerHandle,
+  targetId: string,
+  threadId: string,
+): void {
+  const runId = formatThreadRunId(threadId);
+  const existing = readTargetLiveStatus(hub.store, targetId).runs[runId];
+  if (!existing || existing.state !== "running") return;
+  if (existing.steps.at(-1)?.text !== "Sent to agent") return;
+  updateTargetStatus(hub, targetId, {
+    text: "Reading thread",
+    state: "running",
+    runId,
+    threadId,
+  });
+}
+
 function buildReadThreadHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -593,6 +611,7 @@ function buildReadThreadHandler(
           `Thread "${input.threadId}" not found for target "${input.targetId}".`,
         );
       }
+      advanceRunningThreadReadMilestone(hub, input.targetId, input.threadId);
       const baseResult = {
         targetId: input.targetId,
         thread,

@@ -8,7 +8,7 @@ import type { TestContext } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { NotificationItemSchema, ThreadSchema } from "@ryansaxe/pair-protocol";
-import { createPairServer } from "@ryansaxe/pair-server";
+import { buildFeedbackState, createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { listenSocket } from "@ryansaxe/pair-wake";
 import { z } from "zod";
@@ -458,4 +458,54 @@ void test("ask_user preserves explicit namespace in GET /api/threads when contex
   const match = body.threads.find((item) => item.id === asked.threadId);
   assert.ok(match);
   assert.equal(match.namespace, "payments");
+});
+
+void test("read_thread advances a running Sent to agent run to Reading thread and set_status(threadId) updates it in place", async (t) => {
+  const env = await startTestHub(t, { PAIR_WAKE: "off" });
+  const handlers = createToolHandlers({ hub: env.hub });
+  await handlers.create_artifact({
+    id: "thread-ms-art",
+    title: "Thread Milestone Artifact",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+  const thread = env.hub.store.createThread("thread-ms-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Check spacing",
+  });
+  const lastStep = (): string | undefined =>
+    buildFeedbackState(env.hub.store, "thread-ms-art").runs?.[
+      `thread:${thread.id}`
+    ]?.steps.at(-1)?.text;
+
+  // Reading an idle thread does not create a spurious running spinner
+  await handlers.read_thread({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+  });
+  assert.equal(lastStep(), undefined);
+
+  // Reading a thread whose run is sitting at "Sent to agent" advances it to "Reading thread"
+  await handlers.set_status({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+    text: "Sent to agent",
+    state: "running",
+  });
+  await handlers.read_thread({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+  });
+  assert.equal(lastStep(), "Reading thread");
+
+  // Calling set_status with threadId updates that same thread:<id> run in place
+  await handlers.set_status({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+    text: "Editing styles",
+    state: "running",
+  });
+  assert.equal(lastStep(), "Editing styles");
 });

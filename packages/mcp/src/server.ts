@@ -38,7 +38,7 @@ export const PAIR_MCP_INSTRUCTIONS = [
   "Always call read_artifact to fetch existing source and data before calling update_artifact.",
   "Call ask_user to ask the user a standalone or target-attached question with optional quick-pick options, and continue replies with read_thread and reply_thread.",
   "Call read_feedback or read_thread to inspect reviewer input, publish revisions with update_artifact or update_collection, and close batches with reply_feedback.",
-  "When starting multi-step work that takes more than a few seconds, call set_status with `text` set to a short phase update (skip it for trivial edits) using an existing target ID or the same custom id passed to create_artifact, update `text` at each major phase, and set state to done when finished. Pass runId to track parallel workers.",
+  "When starting multi-step work that takes more than a few seconds, call set_status with `text` set to a short phase update (skip it for trivial edits) using an existing target ID or the same custom id passed to create_artifact, update `text` at each major phase, and set state to done when finished. Pass threadId when updating progress on a thread so updates land on that thread's run, or pass runId to track parallel workers.",
 ].join(" ");
 
 export interface CreatePairMcpServerOptions {
@@ -316,7 +316,7 @@ function registerFeedbackAndThreadTools(
     {
       title: "Set Live Status",
       description:
-        "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass runId to track parallel runs.",
+        "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass threadId to update a thread's own run directly, or pass runId to track parallel runs.",
       inputSchema: SetStatusToolShape,
     },
     (args) =>

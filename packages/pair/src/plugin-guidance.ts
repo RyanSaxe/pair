@@ -81,12 +81,13 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     "- Answer the question they asked in a few sentences. Leave out background and alternatives they did not ask for, and explain each new term in plain words.",
     "- When showing visual or UI options in a thread, pass html or tsx to reply_thread to render them directly in the thread instead of listing visual choices in prose.",
     "- Pass ack: true when a message asks for nothing and you have nothing to add. Do not reply to a message of yours with agreed: true, because it is settled.",
+    "- When work for a thread takes more than a few seconds, call set_status with targetId, threadId, and a short text update at each phase (for example, editing, running tests, or verifying).",
     "- When the answer needs a decision or more than a few blocks, say what you will show, and put it on a page in the next round.",
     "- When the thread settles a decision, record it on Agreed with the thread in sourceLabel and the reviewer's words in sourceQuote.",
     `- When the reviewer asks for other work, record a proposal via update_collection with metadata.proposals, as ${guide("proposals.md")} describes.`,
   ].join("\n"),
   reply:
-    "If your reply promised a change or a page, start it now and call set_status.",
+    "If your reply promised a change or a page, start it now and call set_status (pass threadId when working on that thread).",
   proposals: [
     `The proposals are updated. ${guide("proposals.md")} has the fields and states.`,
     "- Do not build a proposal until the reviewer starts it or asks for it in their own words.",
