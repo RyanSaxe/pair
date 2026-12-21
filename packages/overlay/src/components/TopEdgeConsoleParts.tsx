@@ -261,6 +261,25 @@ function buildRunRowClasses(opts: {
     .join(" ");
 }
 
+function RunTimelineFold(props: {
+  readonly run: CalmRunSummary;
+  readonly visible: boolean;
+  readonly open: boolean;
+}): ReactElement | null {
+  if (!props.visible) return null;
+  return (
+    <div
+      className="tec-timeline-fold"
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open}
+    >
+      <div className="tec-timeline-fold-inner">
+        <RunTimeline run={props.run} />
+      </div>
+    </div>
+  );
+}
+
 export function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
@@ -273,7 +292,8 @@ export function RunRow(props: {
   const jumpable = isRunJumpable(run, openThreadId);
   const currentlyOpen = isRunCurrentlyOpen(run, openThreadId);
   const interactive = jumpable || canToggle;
-  const showTimeline = !jumpable && expanded && run.recentSteps.length > 0;
+  const hasTimeline = !jumpable && run.recentSteps.length > 0;
+  const showTimeline = hasTimeline && expanded;
   const rowClasses = buildRunRowClasses({
     jumpable,
     done: run.state === "done",
@@ -316,7 +336,7 @@ export function RunRow(props: {
       ) : (
         <div className={rowClasses}>{inner}</div>
       )}
-      {showTimeline && <RunTimeline run={run} />}
+      <RunTimelineFold run={run} visible={hasTimeline} open={showTimeline} />
     </div>
   );
 }

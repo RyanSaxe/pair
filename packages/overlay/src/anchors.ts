@@ -663,6 +663,26 @@ export function clipRectToAncestors(
   );
 }
 
+function resolveRegionBoxRect(
+  hr: DOMRect,
+  relBox: Extract<Anchor, { kind: "region" }>["relBox"],
+): DOMRect {
+  const top =
+    typeof relBox.offsetY === "number"
+      ? hr.top + relBox.offsetY
+      : hr.top + relBox.y * hr.height;
+  const height =
+    typeof relBox.pxHeight === "number"
+      ? relBox.pxHeight
+      : relBox.h * hr.height;
+  return new DOMRect(
+    hr.left + relBox.x * hr.width,
+    top,
+    relBox.w * hr.width,
+    height,
+  );
+}
+
 function resolveRawAnchor(
   anchor: Anchor,
 ): { el: Element | null; rawRect: DOMRect } | null {
@@ -683,13 +703,7 @@ function resolveRawAnchor(
   if (!host) return null;
   const hr = host.getBoundingClientRect();
   if (hr.width === 0 && hr.height === 0) return null;
-  const rawRect = new DOMRect(
-    hr.left + anchor.relBox.x * hr.width,
-    hr.top + anchor.relBox.y * hr.height,
-    anchor.relBox.w * hr.width,
-    anchor.relBox.h * hr.height,
-  );
-  return { el: host, rawRect };
+  return { el: host, rawRect: resolveRegionBoxRect(hr, anchor.relBox) };
 }
 
 export function resolveAnchorGeometry(

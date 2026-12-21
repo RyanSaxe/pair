@@ -17,6 +17,8 @@ export interface RelBox {
   y: number;
   w: number;
   h: number;
+  offsetY?: number;
+  pxHeight?: number;
 }
 
 export type Anchor =

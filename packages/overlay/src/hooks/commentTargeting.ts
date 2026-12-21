@@ -816,6 +816,8 @@ export function buildRegionAnchor(
         y: (dragRect.top - hostRect.top) / h,
         w: dragRect.width / w,
         h: dragRect.height / h,
+        offsetY: Math.round(dragRect.top - hostRect.top),
+        pxHeight: Math.round(dragRect.height),
       },
       scrollY: Math.max(0, Math.round(window.scrollY)),
     },

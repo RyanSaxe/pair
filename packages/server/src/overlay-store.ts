@@ -40,6 +40,8 @@ export const RelBoxSchema = z.object({
   y: z.number(),
   w: z.number(),
   h: z.number(),
+  offsetY: z.number().optional(),
+  pxHeight: z.number().nonnegative().optional(),
 });
 
 export const OverlayAnchorSchema = z.discriminatedUnion("kind", [
@@ -274,6 +276,12 @@ export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
         y: anchor.relBox.y,
         width: anchor.relBox.w,
         height: anchor.relBox.h,
+        ...(typeof anchor.relBox.offsetY === "number"
+          ? { offsetY: anchor.relBox.offsetY }
+          : {}),
+        ...(typeof anchor.relBox.pxHeight === "number"
+          ? { pxHeight: anchor.relBox.pxHeight }
+          : {}),
       },
       ...shared,
     };
@@ -296,6 +304,25 @@ function protocolAnchorExtras(
   };
 }
 
+function protocolRectToRelBox(rect: ProtocolAnchor["rect"]): {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  offsetY?: number;
+  pxHeight?: number;
+} {
+  const safe = rect ?? { x: 0, y: 0, width: 0, height: 0 };
+  return {
+    x: safe.x,
+    y: safe.y,
+    w: safe.width,
+    h: safe.height,
+    ...(typeof safe.offsetY === "number" ? { offsetY: safe.offsetY } : {}),
+    ...(typeof safe.pxHeight === "number" ? { pxHeight: safe.pxHeight } : {}),
+  };
+}
+
 function protocolTextOrRegionToOverlay(
   anchor: ProtocolAnchor,
   shared: { route?: string; pageId?: string },
@@ -312,11 +339,10 @@ function protocolTextOrRegionToOverlay(
     };
   }
   if (anchor.type === "region") {
-    const rect = anchor.rect ?? { x: 0, y: 0, width: 0, height: 0 };
     return {
       kind: "region",
       hostSelector: anchor.selector ?? "",
-      relBox: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+      relBox: protocolRectToRelBox(anchor.rect),
       ...shared,
     };
   }

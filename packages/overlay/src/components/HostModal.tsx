@@ -166,7 +166,7 @@ function ComposerToolbar(props: {
     event.target.value = "";
   };
   return (
-    <div className="hm-composer-bar">
+    <div className="composer-bar hm-composer-bar">
       {props.field.allowAttach && (
         <>
           <input
@@ -262,7 +262,7 @@ function ComposerFieldRow(props: {
           </span>
         )}
       </div>
-      <div className="hm-composer">
+      <div className="composer hm-composer">
         {props.attachments.length > 0 && (
           <div className="composer-atts-shelf">
             <AttachmentThumbStrip
@@ -273,18 +273,20 @@ function ComposerFieldRow(props: {
             />
           </div>
         )}
-        <textarea
-          ref={textareaRef}
-          id={inputId}
-          className="hm-textarea"
-          data-hm-field={props.field.id}
-          rows={3}
-          value={props.value}
-          maxLength={maxLen}
-          placeholder={props.field.placeholder}
-          onInput={(e) => props.onChange(e.currentTarget.value)}
-          onKeyDown={handleKeyDown}
-        />
+        <div className="composer-scroll hm-composer-scroll">
+          <textarea
+            ref={textareaRef}
+            id={inputId}
+            className="hm-textarea"
+            data-hm-field={props.field.id}
+            rows={3}
+            value={props.value}
+            maxLength={maxLen}
+            placeholder={props.field.placeholder}
+            onInput={(e) => props.onChange(e.currentTarget.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </div>
         <ComposerToolbar
           field={props.field}
           uploading={props.uploading}

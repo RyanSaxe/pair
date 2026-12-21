@@ -117,6 +117,12 @@ these interaction rules:
   (`820x600` and `1024x768` coarse pointer with active keyboard), checking
   visibility inside `visualViewport`, zero overflow, stable dock slots, and
   working focus/input flows.
+- **Smooth, motion-safe layout transitions:** Animate any disclosure, drawer,
+  modal, version list, or expandable card that shifts surrounding layout so the
+  page never snaps abruptly on open or close. Keep animations short (around
+  180-220ms with an ease-out curve), handle rapid re-toggles by cancelling
+  in-flight animations cleanly, and disable motion under
+  `prefers-reduced-motion: reduce`.
 - **Anti-slop page craft:** Never stack decorative `<Badge>` pill strips above
   page headings, never present UI or UX choices as walls of prose or fake stubs
   (show real screenshots or clickable prototypes instead), and never leak raw

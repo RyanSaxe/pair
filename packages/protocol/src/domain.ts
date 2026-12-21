@@ -40,6 +40,8 @@ export const AnchorRectSchema = z.object({
   y: z.number(),
   width: z.number().nonnegative(),
   height: z.number().nonnegative(),
+  offsetY: z.number().optional(),
+  pxHeight: z.number().nonnegative().optional(),
 });
 
 export const AnchorSchema = z.object({

@@ -527,6 +527,39 @@
   min-width: 0;
 }
 
+.tec-timeline-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease,
+    visibility 0ms linear 200ms;
+}
+
+.tec-timeline-fold[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease,
+    visibility 0ms linear 0ms;
+}
+
+.tec-timeline-fold-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tec-timeline-fold,
+  .tec-timeline-fold[data-open="true"] {
+    transition: none;
+  }
+}
+
 /* Single unified clickable run row — glyph center aligned to 17.5px axis */
 .tec-run-row {
   appearance: none;

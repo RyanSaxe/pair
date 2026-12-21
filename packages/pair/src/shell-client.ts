@@ -883,27 +883,6 @@ export function buildShellClientScript(
     handleProposalChange(evt.target);
   });
 
-  function toggleNavVersionList(verBtn) {
-    if (!navEl) return;
-    const controlsId = verBtn.getAttribute("aria-controls") || "";
-    const group = verBtn.closest(".pair-nav-group");
-    const list =
-      (controlsId ? document.getElementById(controlsId) : null) ||
-      (group ? group.querySelector(".pair-nav-vers") : null);
-    if (!list) return;
-    const nextExpanded = verBtn.getAttribute("aria-expanded") !== "true";
-    for (const btn of navEl.querySelectorAll(".pair-nav-ver")) {
-      btn.setAttribute("aria-expanded", "false");
-    }
-    for (const ol of navEl.querySelectorAll(".pair-nav-vers")) {
-      ol.hidden = true;
-    }
-    if (nextExpanded) {
-      verBtn.setAttribute("aria-expanded", "true");
-      list.hidden = false;
-    }
-  }
-
   document.addEventListener("click", (evt) => {
     const target = evt.target instanceof Element ? evt.target : null;
     if (!target) return;

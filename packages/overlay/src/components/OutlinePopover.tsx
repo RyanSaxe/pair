@@ -242,8 +242,16 @@ function CollectionPageRow(props: {
           </button>
         )}
       </div>
-      {hasHistory && expanded && (
-        <RevisionTimeline page={page} outline={outline} onClose={onClose} />
+      {hasHistory && (
+        <div
+          className="outline-revs-fold"
+          data-open={expanded ? "true" : "false"}
+          aria-hidden={!expanded}
+        >
+          <div className="outline-revs-fold-inner">
+            <RevisionTimeline page={page} outline={outline} onClose={onClose} />
+          </div>
+        </div>
       )}
     </li>
   );

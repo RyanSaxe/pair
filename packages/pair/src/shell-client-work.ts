@@ -819,6 +819,82 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     });
   }
 
+  /* Smooth disclosure height animation for sidebar page version lists */
+  const navVersionAnims = new WeakMap();
+  function animateNavVersionList(list, open) {
+    const prev = navVersionAnims.get(list);
+    if (prev) {
+      prev.onfinish = null;
+      prev.cancel();
+      navVersionAnims.delete(list);
+    }
+    const reduced =
+      typeof list.animate !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      list.hidden = !open;
+      list.style.overflow = "";
+      return;
+    }
+    if (open) {
+      list.hidden = false;
+      const endH = list.scrollHeight;
+      list.style.overflow = "hidden";
+      const anim = list.animate(
+        [
+          { height: "0px", opacity: 0 },
+          { height: endH + "px", opacity: 1 },
+        ],
+        { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+      navVersionAnims.set(list, anim);
+      anim.onfinish = () => {
+        if (navVersionAnims.get(list) !== anim) return;
+        navVersionAnims.delete(list);
+        list.style.overflow = "";
+      };
+      return;
+    }
+    if (list.hidden) return;
+    const startH = list.getBoundingClientRect().height;
+    list.style.overflow = "hidden";
+    const anim = list.animate(
+      [
+        { height: startH + "px", opacity: 1 },
+        { height: "0px", opacity: 0 },
+      ],
+      { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    navVersionAnims.set(list, anim);
+    anim.onfinish = () => {
+      if (navVersionAnims.get(list) !== anim) return;
+      navVersionAnims.delete(list);
+      list.hidden = true;
+      list.style.overflow = "";
+    };
+  }
+
+  function toggleNavVersionList(verBtn) {
+    if (!navEl) return;
+    const controlsId = verBtn.getAttribute("aria-controls") || "";
+    const group = verBtn.closest(".pair-nav-group");
+    const list =
+      (controlsId ? document.getElementById(controlsId) : null) ||
+      (group ? group.querySelector(".pair-nav-vers") : null);
+    if (!(list instanceof HTMLElement)) return;
+    const nextExpanded = verBtn.getAttribute("aria-expanded") !== "true";
+    for (const btn of navEl.querySelectorAll(".pair-nav-ver")) {
+      btn.setAttribute("aria-expanded", "false");
+    }
+    for (const ol of navEl.querySelectorAll(".pair-nav-vers")) {
+      if (ol instanceof HTMLElement && ol !== list) {
+        animateNavVersionList(ol, false);
+      }
+    }
+    verBtn.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
+    animateNavVersionList(list, nextExpanded);
+  }
+
   /* Smooth disclosure height animation for Work activity and round summary cards */
   const workDetailsAnims = new WeakMap();
   document.addEventListener("click", (evt) => {
