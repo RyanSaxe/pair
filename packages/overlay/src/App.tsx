@@ -92,6 +92,7 @@ import {
   selectSurfaceFlags,
   SEND_SURFACE,
   SETTINGS_SURFACE,
+  SHORTCUTS_SETTINGS_SURFACE,
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
 } from "./state/surface.ts";
@@ -358,6 +359,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
     );
 
+  const toggleShortcuts = (): void =>
+    switchToSurface(
+      surface.kind === "settings" && surface.initialTab === "shortcuts"
+        ? IDLE_SURFACE
+        : SHORTCUTS_SETTINGS_SURFACE,
+    );
+
   const markMatchingNotificationsRead = (threadId: string): void => {
     const ids = new Set([threadId]);
     for (const notif of notifications.notifications) {
@@ -619,6 +627,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hostElement: props.hostElement,
     onToggleSheet: toggleSheet,
     onToggleFolded: dock.toggleFolded,
+    onToggleShortcuts: toggleShortcuts,
     onCycleUnread: cycleUnread,
   });
 
@@ -846,6 +855,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               sendSubmitRef,
               sheetEscapeRef,
               settingsSections: dockActions.settingsSections,
+              dockActions: dockActions.actions,
+              hostOwnsNavigation: props.config.hostOwnsNavigation,
               onSettingChange: dockActions.triggerSettingChange,
               sendState: {
                 sendIntents,

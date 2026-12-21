@@ -8,6 +8,7 @@ import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
+  Keyboard,
   Monitor,
   Moon,
   Palette,
@@ -21,6 +22,7 @@ import {
   type ThemePresetId,
 } from "@ryansaxe/pair-protocol";
 import type {
+  DockActionConfig,
   SettingsFieldConfig,
   SettingsSectionConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -65,6 +67,7 @@ import {
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { SettingsShortcutsTab } from "./SettingsShortcutsTab.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const selectViewportKey = (snap: {
@@ -89,6 +92,9 @@ export interface SettingsModalProps {
   theme: PageTheme;
   hostElement: HTMLElement;
   sections: readonly SettingsSectionConfig[];
+  initialTab?: string;
+  dockActions?: readonly DockActionConfig[];
+  hostOwnsNavigation?: boolean;
   onSettingChange: (
     section: SettingsSectionConfig,
     fieldId: string,
@@ -723,10 +729,29 @@ function useSettingsOverlayPrefs(): {
   };
 }
 
+function resolveSettingsTabId(
+  tab: string,
+  sections: readonly SettingsSectionConfig[],
+): string {
+  if (tab === "appearance" || tab === "notifications" || tab === "shortcuts") {
+    return tab;
+  }
+  return sections.some((s) => s.id === tab) ? tab : "appearance";
+}
+
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
-  const [activeTab, setActiveTab] = useState<string>("appearance");
+  const [tabPick, setTabPick] = useState<{
+    readonly base: string | undefined;
+    readonly tab: string;
+  }>(() => ({ base: props.initialTab, tab: props.initialTab ?? "appearance" }));
+  const activeTab =
+    tabPick.base === props.initialTab
+      ? tabPick.tab
+      : (props.initialTab ?? "appearance");
+  const selectTab = (next: string): void =>
+    setTabPick({ base: props.initialTab, tab: next });
   const overlayPrefs = useSettingsOverlayPrefs();
   const resize = useResizableSurface("settings");
   const drag = useDraggableSurface({
@@ -744,13 +769,8 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     hostElement: props.hostElement,
   });
 
-  const activeExtension = props.sections.find((s) => s.id === activeTab);
-  const currentTabId =
-    activeTab === "appearance" ||
-    activeTab === "notifications" ||
-    activeExtension
-      ? activeTab
-      : "appearance";
+  const currentTabId = resolveSettingsTabId(activeTab, props.sections);
+  const activeExtension = props.sections.find((s) => s.id === currentTabId);
 
   return (
     <OverlaySurface
@@ -795,7 +815,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
             role="tab"
             className="settings-tab"
             aria-selected={currentTabId === "appearance"}
-            onClick={() => setActiveTab("appearance")}
+            onClick={() => selectTab("appearance")}
           >
             <span className="settings-tab-ic" aria-hidden="true">
               <Palette size={14} />
@@ -807,12 +827,24 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
             role="tab"
             className="settings-tab"
             aria-selected={currentTabId === "notifications"}
-            onClick={() => setActiveTab("notifications")}
+            onClick={() => selectTab("notifications")}
           >
             <span className="settings-tab-ic" aria-hidden="true">
               <Bell size={14} />
             </span>
             <span>Notifications</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            className="settings-tab"
+            aria-selected={currentTabId === "shortcuts"}
+            onClick={() => selectTab("shortcuts")}
+          >
+            <span className="settings-tab-ic" aria-hidden="true">
+              <Keyboard size={14} />
+            </span>
+            <span>Shortcuts</span>
           </button>
           {props.sections.map((section) => (
             <button
@@ -821,7 +853,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               role="tab"
               className="settings-tab"
               aria-selected={currentTabId === section.id}
-              onClick={() => setActiveTab(section.id)}
+              onClick={() => selectTab(section.id)}
             >
               <span className="settings-tab-ic" aria-hidden="true">
                 <SlidersHorizontal size={14} />
@@ -852,6 +884,12 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
             />
           )}
           {currentTabId === "notifications" && <NotificationsTab />}
+          {currentTabId === "shortcuts" && (
+            <SettingsShortcutsTab
+              dockActions={props.dockActions ?? []}
+              hostOwnsNavigation={Boolean(props.hostOwnsNavigation)}
+            />
+          )}
           {activeExtension && (
             <ExtensionSectionTab
               section={activeExtension}

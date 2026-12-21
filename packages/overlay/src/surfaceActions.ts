@@ -787,8 +787,17 @@ function handleIdleSingleKeyShortcut(
     surface: OverlaySurface;
     onToggleSheet: () => void;
     onToggleFolded: () => void;
+    onToggleShortcuts?: () => void;
   },
 ): void {
+  if (event.key === "?" && opts.onToggleShortcuts) {
+    if (opts.surface.kind === "idle" || opts.surface.kind === "settings") {
+      event.preventDefault();
+      event.stopPropagation();
+      opts.onToggleShortcuts();
+    }
+    return;
+  }
   if (opts.surface.kind !== "idle") return;
   const lower = event.key.toLowerCase();
   if (lower === "h" && event.shiftKey) {
@@ -809,6 +818,7 @@ export function handleOverlayShortcutKey(
     hostElement: HTMLElement;
     onToggleSheet: () => void;
     onToggleFolded: () => void;
+    onToggleShortcuts?: () => void;
     onCycleUnread: (scope: UnreadJumpScope) => void;
   },
 ): void {
@@ -861,6 +871,7 @@ export function useOverlayShortcuts(opts: {
   hostElement: HTMLElement;
   onToggleSheet: () => void;
   onToggleFolded: () => void;
+  onToggleShortcuts?: () => void;
   onCycleUnread: (scope: UnreadJumpScope) => void;
 }): void {
   const ref = useRef(opts);

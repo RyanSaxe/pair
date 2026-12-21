@@ -110,7 +110,7 @@ export type OverlaySurface =
       kind: "comments";
       filterIds?: readonly string[];
     }
-  | { kind: "settings" }
+  | { kind: "settings"; initialTab?: string }
   | HostModalSurface
   | StageSurface
   | LightboxSurface;
@@ -185,6 +185,10 @@ export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
 export const COMMENTS_SURFACE: OverlaySurface = { kind: "comments" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
+export const SHORTCUTS_SETTINGS_SURFACE: OverlaySurface = {
+  kind: "settings",
+  initialTab: "shortcuts",
+};
 
 const BASE_FLAGS: SurfaceFlags = {
   selectionDisabled: false,

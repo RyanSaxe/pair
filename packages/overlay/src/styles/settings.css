@@ -1,3 +1,71 @@
+/* Keyboard shortcuts reference tab */
+.settings-kbd-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  overflow: hidden;
+}
+
+.settings-kbd-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 11px;
+  border-top: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+.settings-kbd-row:first-child {
+  border-top: 0;
+}
+
+.settings-kbd-label {
+  min-width: 0;
+  color: var(--fg);
+}
+
+.settings-kbd-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: none;
+}
+
+.settings-kbd-chord,
+.settings-kbd-alt {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.settings-kbd-plus,
+.settings-kbd-sep {
+  font-size: 10.5px;
+  color: var(--fg-3);
+}
+
+.settings-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 21px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--raise);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 1px 0 var(--line);
+  font: 600 11px/1 var(--mono);
+  color: var(--fg);
+  white-space: nowrap;
+}
+
 /* Extensible Settings modal (fixed-height tab rail) and
  * narrow-screen dock overflow popover menu. */
 

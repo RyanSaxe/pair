@@ -8,6 +8,7 @@ import { lazy } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
+  DockActionConfig,
   OverlayOutlineConfig,
   SendIntentOption,
   SettingsSectionConfig,
@@ -102,6 +103,8 @@ export interface SurfaceRenderContext {
   sendSubmitRef: RefObject<(() => void) | null>;
   sheetEscapeRef: RefObject<(() => boolean) | null>;
   settingsSections: readonly SettingsSectionConfig[];
+  dockActions?: readonly DockActionConfig[];
+  hostOwnsNavigation?: boolean;
   onSettingChange: (
     section: SettingsSectionConfig,
     fieldId: string,
@@ -714,13 +717,19 @@ function renderHostModal(
   );
 }
 
-function renderSettings(ctx: SurfaceRenderContext): ReactElement {
+function renderSettings(
+  surface: Extract<OverlaySurface, { kind: "settings" }>,
+  ctx: SurfaceRenderContext,
+): ReactElement {
   return (
     <SettingsModal
       hubBase={ctx.hubBase}
       theme={ctx.env.theme}
       hostElement={ctx.hostElement}
       sections={ctx.settingsSections}
+      initialTab={surface.initialTab}
+      dockActions={ctx.dockActions}
+      hostOwnsNavigation={ctx.hostOwnsNavigation}
       onSettingChange={ctx.onSettingChange}
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
@@ -779,7 +788,6 @@ const STATIC_SURFACE_RENDERERS: Readonly<
   idle: () => null,
   send: renderSendPopover,
   outline: renderOutlinePopover,
-  settings: renderSettings,
 };
 
 export function renderOverlaySurface(
@@ -788,6 +796,7 @@ export function renderOverlaySurface(
 ): ReactElement | null {
   const staticRenderer = STATIC_SURFACE_RENDERERS[surface.kind];
   if (staticRenderer) return staticRenderer(ctx);
+  if (surface.kind === "settings") return renderSettings(surface, ctx);
   if (surface.kind === "comments") return renderCommentsDrawer(surface, ctx);
   if (surface.kind === "popover") return renderPopover(surface, ctx);
   if (surface.kind === "host-modal") return renderHostModal(surface, ctx);
