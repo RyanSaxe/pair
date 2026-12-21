@@ -14,6 +14,7 @@ import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import { handleArchiveTarget } from "./overlay-archive.ts";
+import { buildArtifactIndexEntries } from "./overlay-index.ts";
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
@@ -23,7 +24,6 @@ import {
   PinOffsetSchema,
   applyPinOffsetToAnchor,
   buildAgreedExtraPatch,
-  buildArtifactIndexEntries,
   buildArtifactSnapshot,
   buildFeedbackState,
   buildSnapshotSummaries,
@@ -830,7 +830,9 @@ const OVERLAY_GET_HANDLERS: Readonly<
 > = {
   "/artifacts": (ctx) => {
     sendJson(ctx.res, 200, {
-      artifacts: buildArtifactIndexEntries(ctx.store),
+      artifacts: buildArtifactIndexEntries(ctx.store, {
+        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
+      }),
     });
   },
   "/state": (ctx, targetId) => {
@@ -954,7 +956,9 @@ async function handleGlobalOverlayRoute(
 ): Promise<boolean> {
   if (ctx.method === "GET" && ctx.pathname === "/__pair/api/artifacts") {
     sendJson(ctx.res, 200, {
-      artifacts: buildArtifactIndexEntries(ctx.store),
+      artifacts: buildArtifactIndexEntries(ctx.store, {
+        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
+      }),
     });
     return true;
   }

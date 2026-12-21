@@ -72,6 +72,10 @@
   color: var(--fg-3);
 }
 
+.cw-tab-n.is-live {
+  color: var(--ok);
+}
+
 .cw-tab[data-active] .cw-tab-n.is-muted {
   color: var(--fg-2);
 }
@@ -86,6 +90,10 @@
 
 .sheet.cw {
   grid-template: auto auto minmax(0, 1fr) / 300px minmax(0, 1fr);
+}
+
+.sheet.cw[data-hubs="true"] {
+  grid-template: auto minmax(0, 1fr) / 340px minmax(0, 1fr);
 }
 
 .cw-filters {
@@ -228,6 +236,11 @@
   grid-template: auto auto minmax(0, 1fr) / 248px minmax(0, 1fr);
 }
 
+.ov-root[data-vv-short="true"]:not([data-vv-narrow="true"])
+  .sheet.cw[data-hubs="true"] {
+  grid-template: auto minmax(0, 1fr) / 256px minmax(0, 1fr);
+}
+
 .ov-root[data-vv-short="true"] .cw-filters {
   padding: 0 10px 6px 12px;
 }
@@ -259,6 +272,7 @@
   grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 
+.ov-root[data-vv-narrow="true"] .sheet.cw[data-hubs="true"],
 .ov-root[data-vv-narrow="true"] .sheet.cw[data-view="detail"] {
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }

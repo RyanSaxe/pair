@@ -57,7 +57,7 @@ export interface StageSurface {
   origin: StageOrigin;
 }
 
-export type SheetInitialTab = "all" | "updates";
+export type SheetInitialTab = "all" | "updates" | "hubs";
 
 export type LightboxReturn =
   | { kind: "popover"; popover: PopoverSurface; editable: boolean }
@@ -158,6 +158,10 @@ export const SHEET_SURFACE: OverlaySurface = {
 export const UPDATES_SHEET_SURFACE: OverlaySurface = {
   kind: "sheet",
   initialTab: "updates",
+};
+export const HUBS_SHEET_SURFACE: OverlaySurface = {
+  kind: "sheet",
+  initialTab: "hubs",
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };

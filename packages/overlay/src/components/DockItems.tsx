@@ -33,6 +33,7 @@ export interface DockIconItemsInput {
   readonly outlineIsPast?: boolean;
   readonly commentsOpen?: boolean;
   readonly switcherOpen?: boolean;
+  readonly hideSwitcherButton?: boolean;
   readonly settingsOpen?: boolean;
   readonly readOnlyNotes?: boolean;
   readonly onTriggerDockAction?: (action: DockActionConfig) => void;
@@ -187,6 +188,29 @@ function buildCommentsIconItem(props: DockIconItemsInput): DockOverflowItem {
   };
 }
 
+function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
+  if (props.hideSwitcherButton) return [];
+  const open = props.switcherOpen === true;
+  return [
+    {
+      id: "switcher",
+      slot: "core",
+      group: "nav",
+      priority: DOCK_ICON_PRIORITIES.switcher,
+      label: "Switch hub",
+      tip: "Switch hub · J",
+      ariaLabel: "Switch hub",
+      dataAct: "switcher",
+      className: open ? "pill switcher-btn on" : "pill switcher-btn",
+      active: open,
+      ariaExpanded: open,
+      shortcut: "J",
+      icon: <ArrowLeftRight size={16} />,
+      onClick: () => props.onToggleSwitcher?.(),
+    },
+  ];
+}
+
 export function buildDockIconItems(
   props: DockIconItemsInput,
 ): DockOverflowItem[] {
@@ -199,32 +223,18 @@ export function buildDockIconItems(
   const endItems = actions
     .filter((a) => a.position === "end")
     .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
+  const bellTitle = props.hideSwitcherButton
+    ? "Inbox, hubs & search"
+    : "Inbox & search";
   const bellLabel =
     props.bellUnreadCount > 0
-      ? `Inbox & search (${props.bellUnreadCount} unread)`
-      : "Inbox & search";
+      ? `${bellTitle} (${props.bellUnreadCount} unread)`
+      : bellTitle;
   const generalLabel = props.readOnlyNotes
     ? "General question"
     : "General comment";
   const coreItems: DockOverflowItem[] = [
-    {
-      id: "switcher",
-      slot: "core",
-      group: "nav",
-      priority: DOCK_ICON_PRIORITIES.switcher,
-      label: "Switch hub",
-      tip: "Switch hub · J",
-      ariaLabel: "Switch hub",
-      dataAct: "switcher",
-      className: props.switcherOpen
-        ? "pill switcher-btn on"
-        : "pill switcher-btn",
-      active: props.switcherOpen === true,
-      ariaExpanded: props.switcherOpen === true,
-      shortcut: "J",
-      icon: <ArrowLeftRight size={16} />,
-      onClick: () => props.onToggleSwitcher?.(),
-    },
+    ...buildSwitcherIconItems(props),
     {
       id: "comment",
       slot: "core",
@@ -277,8 +287,8 @@ export function buildDockIconItems(
       slot: "core",
       group: "meta",
       priority: DOCK_ICON_PRIORITIES.bell,
-      label: "Inbox & search",
-      tip: "Inbox & search · ⌘K",
+      label: bellTitle,
+      tip: `${bellTitle} · ⌘K`,
       ariaLabel: bellLabel,
       dataAct: "bell",
       className: "pill bell-btn",

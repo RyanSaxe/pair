@@ -16,7 +16,7 @@ import {
   type UnifiedInboxThreadInput,
 } from "../state/notifications.ts";
 
-export type WorkbenchView = "inbox" | "waiting" | "search";
+export type WorkbenchView = "inbox" | "waiting" | "hubs" | "search";
 
 export type WorkbenchItemTypeLabel =
   | "Ask"

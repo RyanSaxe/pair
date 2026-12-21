@@ -179,6 +179,7 @@ export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
   readonly namespace?: string;
+  readonly kindLabel?: string;
   register(context: PairPluginContext): Promise<void> | void;
   onCreateCollection?(
     input: PluginCreateCollectionInput,

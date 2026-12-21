@@ -88,6 +88,7 @@ export interface SurfaceRenderContext {
   revisionLabel?: string;
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
+  enableHubsTab?: boolean;
   readOnlyNotes?: boolean;
   outline?: OverlayOutlineConfig;
   env: StageEnv;
@@ -353,6 +354,7 @@ function renderSheet(
       revisionLabel={ctx.revisionLabel}
       revisionHrefTemplate={ctx.revisionHrefTemplate}
       hideRevisionFooter={ctx.hideRevisionFooter}
+      enableHubsTab={ctx.enableHubsTab}
       initialTab={initialTab}
       initialThreadId={surface.initialThreadId}
       pendingReplyDraft={surface.pendingReplyDraft}

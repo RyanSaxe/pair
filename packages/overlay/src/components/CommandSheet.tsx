@@ -15,6 +15,10 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import {
+  useActivePaneSync,
+  useDelayedSendController,
+} from "../hooks/useCommandSheetData.ts";
+import {
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
@@ -35,11 +39,8 @@ import {
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import {
-  attachDelayedSendUnloadFlush,
-  createDelayedSendQueue,
   type DelayedSendCommitOptions,
   type DelayedSendEntry,
-  type DelayedSendQueue,
 } from "../state/delayedSend.ts";
 import type {
   SheetInitialTab,
@@ -82,6 +83,10 @@ import {
   WorkbenchFilterBar,
   type OpenFilterMenu,
 } from "./WorkbenchFilterBar.tsx";
+import {
+  useWorkbenchHubsController,
+  WorkbenchHubsSplit,
+} from "./WorkbenchHubs.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { WorkbenchList } from "./WorkbenchList.tsx";
 import { WorkbenchPane } from "./WorkbenchPane.tsx";
@@ -99,6 +104,7 @@ export interface CommandSheetProps {
   readonly revisionLabel?: string;
   readonly revisionHrefTemplate?: string;
   readonly hideRevisionFooter?: boolean;
+  readonly enableHubsTab?: boolean;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
   readonly pendingReplyDraft?: SheetPendingReplyDraft;
@@ -144,48 +150,6 @@ export interface CommandSheetProps {
   readonly onPreviewAttachment: (req: SheetLightboxRequest) => void;
 }
 
-function useDelayedSendController(
-  commitFn: (
-    entry: DelayedSendEntry,
-    opts?: DelayedSendCommitOptions,
-  ) => Promise<boolean>,
-): {
-  readonly queue: DelayedSendQueue;
-  readonly entries: readonly DelayedSendEntry[];
-  readonly activeToast: DelayedSendEntry | null;
-} {
-  const [snapshot, setSnapshot] = useState<{
-    entries: readonly DelayedSendEntry[];
-    activeToast: DelayedSendEntry | null;
-  }>({ entries: [], activeToast: null });
-
-  const [queue] = useState<DelayedSendQueue>(() => {
-    const created = createDelayedSendQueue({
-      delayMs: 0,
-      onCommit: async () => false,
-      onChange: () => {
-        setSnapshot({
-          entries: created.getEntries(),
-          activeToast: null,
-        });
-      },
-    });
-    return created;
-  });
-
-  useEffect(() => {
-    queue.setCommitHandler(commitFn);
-  }, [queue, commitFn]);
-
-  useEffect(() => attachDelayedSendUnloadFlush(queue), [queue]);
-
-  return {
-    queue,
-    entries: snapshot.entries,
-    activeToast: snapshot.activeToast,
-  };
-}
-
 function isSearchOrRowFocused(
   dialog: HTMLDialogElement | null,
   searchInput: HTMLInputElement | null,
@@ -205,6 +169,7 @@ function resolveBackLabel(
   isSearching: boolean,
   effectiveView: WorkbenchView,
 ): string {
+  if (effectiveView === "hubs") return "Hubs";
   if (isSearching) return "Results";
   if (effectiveView === "waiting") return "Waiting";
   return effectiveView === "search" ? "Search" : "Inbox";
@@ -243,57 +208,55 @@ const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
 }): "floating" | "sheet" => snap.surfaceMode;
 
-function useActivePaneSync(opts: {
-  readonly paneVisible: boolean;
+function resolveSheetModeMeta(opts: {
+  readonly enableHubsTab?: boolean;
+  readonly effectiveView: WorkbenchView;
+  readonly isNarrow: boolean;
+  readonly mobileView: "list" | "detail";
+  readonly initialThreadId?: string;
+  readonly completion: ReturnType<typeof detectNamespaceCompletion>;
+  readonly menuOpen: boolean;
   readonly selected: WorkbenchItem | null;
-  readonly markItemRead: (item: WorkbenchItem) => void;
-  readonly onActiveThreadChange?: (threadId: string | null) => void;
-}): void {
-  const { paneVisible, selected, markItemRead, onActiveThreadChange } = opts;
-  const selectedRef = useRef(selected);
-  const markItemReadRef = useRef(markItemRead);
-  const onActiveThreadChangeRef = useRef(onActiveThreadChange);
-  useEffect(() => {
-    selectedRef.current = selected;
-    markItemReadRef.current = markItemRead;
-    onActiveThreadChangeRef.current = onActiveThreadChange;
-  });
-
-  const selectedItemKey = selected?.key ?? null;
-  const shouldAutoMarkRead =
-    paneVisible &&
-    selected !== null &&
-    selected.unread &&
-    !isNeedsAnswerItem(selected);
-  const activePaneThreadId =
-    paneVisible && selected?.kind === "thread" ? selected.threadId : null;
-
-  useEffect(() => {
-    if (!shouldAutoMarkRead || !selectedItemKey) return undefined;
-    const markIfVisible = (): void => {
-      if (document.visibilityState !== "visible") return;
-      const item = selectedRef.current;
-      if (item && item.key === selectedItemKey) {
-        markItemReadRef.current(item);
-      }
-    };
-    markIfVisible();
-    document.addEventListener("visibilitychange", markIfVisible);
-    return (): void => {
-      document.removeEventListener("visibilitychange", markIfVisible);
-    };
-  }, [shouldAutoMarkRead, selectedItemKey]);
-
-  useEffect(() => {
-    onActiveThreadChangeRef.current?.(activePaneThreadId);
-  }, [activePaneThreadId]);
-
-  useEffect(
-    () => (): void => {
-      onActiveThreadChangeRef.current?.(null);
-    },
-    [],
+  readonly props: CommandSheetProps;
+}): {
+  readonly isHubsView: boolean;
+  readonly paneVisible: boolean;
+  readonly dialogLabel: string;
+  readonly dialogAttrs: Record<string, string | undefined>;
+  readonly modalAutoFocus: boolean;
+  readonly activeCompletion: ReturnType<typeof detectNamespaceCompletion>;
+  readonly activeMenuOpen: boolean;
+  readonly openNavigates: boolean;
+} {
+  const isHubsView = Boolean(
+    opts.enableHubsTab && opts.effectiveView === "hubs",
   );
+  const paneVisible =
+    (!opts.isNarrow || opts.mobileView === "detail") && !isHubsView;
+  const openNavigates =
+    opts.selected !== null &&
+    resolveRowDestination(opts.selected, {
+      artifactId: opts.props.artifactId,
+      currentRoute: opts.props.currentRoute,
+      revisionLabel: opts.props.revisionLabel,
+      currentRevision: opts.props.revision,
+    }).navigates;
+  return {
+    isHubsView,
+    paneVisible,
+    dialogLabel: opts.enableHubsTab
+      ? "Inbox, hubs and search"
+      : "Inbox and search",
+    dialogAttrs: {
+      "data-view": opts.mobileView,
+      "data-tray-tall": "true",
+      "data-hubs": isHubsView ? "true" : undefined,
+    },
+    modalAutoFocus: !isCoarsePointer() && !opts.initialThreadId,
+    activeCompletion: isHubsView ? null : opts.completion,
+    activeMenuOpen: !isHubsView && opts.menuOpen,
+    openNavigates,
+  };
 }
 
 export function CommandSheet(props: CommandSheetProps): ReactElement {
@@ -559,9 +522,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [data, props],
   );
 
-  const paneVisible = !isNarrow || mobileView === "detail";
+  const modeMeta = resolveSheetModeMeta({
+    enableHubsTab: props.enableHubsTab,
+    effectiveView: data.effectiveView,
+    isNarrow,
+    mobileView,
+    initialThreadId: props.initialThreadId,
+    completion,
+    menuOpen,
+    selected,
+    props,
+  });
   useActivePaneSync({
-    paneVisible,
+    paneVisible: modeMeta.paneVisible,
     selected,
     markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,
@@ -758,6 +731,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     focusSearchHome();
   };
 
+  const hubsCtrl = useWorkbenchHubsController({
+    enabled: Boolean(props.enableHubsTab),
+    hubBase: props.hubBase ?? "",
+    currentArtifactId: props.artifactId,
+    query,
+    onClose: props.onClose,
+  });
+  const handleMoveActiveList = (delta: number): void =>
+    modeMeta.isHubsView ? hubsCtrl.moveSelection(delta) : moveList(delta);
+  const handleActivateActive = (): void =>
+    modeMeta.isHubsView
+      ? hubsCtrl.openHub(hubsCtrl.selectedHub)
+      : activateItem(selected);
   const visibleToast = resolveVisibleToast(delayed.activeToast, selected);
   const backLabel = resolveBackLabel(isSearching, data.effectiveView);
 
@@ -769,9 +755,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       stageZIndex="var(--z-sheet, 2147483030)"
       placement={resolveWorkbenchPlacement(surfaceMode)}
       scrim="always"
-      ariaLabel="Inbox and search"
+      ariaLabel={modeMeta.dialogLabel}
       ariaModal
-      dialogAttrs={{ "data-view": mobileView, "data-tray-tall": "true" }}
+      dialogAttrs={modeMeta.dialogAttrs}
       floatingStyle={resize.size}
       sheetStyle={sheetResize.style}
       drag={drag}
@@ -779,7 +765,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       resizeHandles={resize.handles}
       resizing={isWorkbenchBusyResizing(resize.resizing, sheetResize.dragging)}
       modalFocus={{
-        autoFocus: !isCoarsePointer() && !props.initialThreadId,
+        autoFocus: modeMeta.modalAutoFocus,
         restoreSelector: '[data-act="bell"]',
       }}
       onDismiss={handleClose}
@@ -790,18 +776,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           hasActiveToast: delayed.activeToast !== null,
           hasOpenFilterMenu: openFilterMenu !== null,
           currentView: data.effectiveView,
+          enableHubsTab: props.enableHubsTab,
           isQueryEmpty: query.length === 0,
           onChangeView: handleChangeView,
           onUndo: () => handleUndo(),
-          onActivateSelected: () => activateItem(selected),
+          onActivateSelected: handleActivateActive,
           onPickOption: (opt) => {
-            if (selected?.kind === "thread") {
+            if (!modeMeta.isHubsView && selected?.kind === "thread") {
               scheduleThreadSend(selected, opt.label, {
                 selectedOption: opt,
               });
             }
           },
-          onMoveList: moveList,
+          onMoveList: handleMoveActiveList,
           onCycleUnread: cycleUnreadInWorkbench,
           onEnterPane: enterRightPane,
           onFocusSearch: focusSearchNow,
@@ -812,11 +799,13 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         inputRef={searchRef}
         query={query}
         parsed={data.parsedQuery}
-        completion={completion}
-        menuOpen={menuOpen}
+        completion={modeMeta.activeCompletion}
+        menuOpen={modeMeta.activeMenuOpen}
         effectiveView={data.effectiveView}
+        enableHubsTab={props.enableHubsTab}
         inboxCount={data.inboxCount}
         waitingCount={data.waitingCount}
+        hubsLiveCount={hubsCtrl.liveCount}
         backLabel={backLabel}
         onQueryChange={(next, nextCaret) => {
           if (hasNamespaceToken(next)) filters.setLocalOnly(false);
@@ -846,9 +835,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         }}
         onDismissMenu={() => setCompletionDismissed(true)}
         onChangeView={handleChangeView}
-        onMoveList={moveList}
+        onMoveList={handleMoveActiveList}
         onEnterPane={enterRightPane}
-        onActivateSelected={() => activateItem(selected)}
+        onActivateSelected={handleActivateActive}
         onBack={() => {
           void delayed.queue.flushAll();
           setMobileView("list");
@@ -858,143 +847,151 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         sheetHandle={sheetResize.handle}
       />
 
-      <WorkbenchFilterBar
-        scopeLabel={props.scopeLabel}
-        localOnly={filters.localOnly}
-        activeNamespace={data.parsedQuery.activeNamespace}
-        knownNamespaces={data.knownNamespaces}
-        kindCounts={filters.kindCounts}
-        totalScopedCount={filters.totalScopedCount}
-        selectedKinds={filters.selectedKinds}
-        openMenu={openFilterMenu}
-        onOpenMenuChange={setOpenFilterMenu}
-        onSelectScope={(next) => {
-          filters.setLocalOnly(next.localOnly);
-          const updated = setNamespaceInQuery(query, next.namespace);
-          setQuery(updated);
-          setCaret(updated.length);
-          setCompletionDismissed(true);
-          focusSearchHome();
-        }}
-        onToggleKind={filters.toggleKind}
-        onReturnFocus={focusSearchHome}
-      />
+      {modeMeta.isHubsView ? (
+        <WorkbenchHubsSplit
+          hubsCtrl={hubsCtrl}
+          artifactId={props.artifactId}
+          query={query}
+          paneRef={paneRef}
+          isPhone={isPhoneViewport}
+          onMobileDetail={() => setMobileView("detail")}
+          onFocusSearch={focusSearchNow}
+        />
+      ) : (
+        <>
+          <WorkbenchFilterBar
+            scopeLabel={props.scopeLabel}
+            localOnly={filters.localOnly}
+            activeNamespace={data.parsedQuery.activeNamespace}
+            knownNamespaces={data.knownNamespaces}
+            kindCounts={filters.kindCounts}
+            totalScopedCount={filters.totalScopedCount}
+            selectedKinds={filters.selectedKinds}
+            openMenu={openFilterMenu}
+            onOpenMenuChange={setOpenFilterMenu}
+            onSelectScope={(next) => {
+              filters.setLocalOnly(next.localOnly);
+              const updated = setNamespaceInQuery(query, next.namespace);
+              setQuery(updated);
+              setCaret(updated.length);
+              setCompletionDismissed(true);
+              focusSearchHome();
+            }}
+            onToggleKind={filters.toggleKind}
+            onReturnFocus={focusSearchHome}
+          />
 
-      <WorkbenchList
-        items={visibleItems}
-        sections={frozenSections}
-        selectedKey={selected?.key ?? null}
-        effectiveView={data.effectiveView}
-        isSearching={isFiltered}
-        searchText={data.parsedQuery.searchText}
-        scopedNamespace={data.parsedQuery.activeNamespace}
-        unknownNamespace={data.parsedQuery.unknownNamespace}
-        stickyKeys={stickyKeys}
-        artifactId={props.artifactId}
-        currentRoute={props.currentRoute}
-        scopeLabel={props.scopeLabel}
-        revisionLabel={props.revisionLabel}
-        currentRevision={props.revision}
-        onSelectItem={(item, fromPointer) => {
-          const alreadySelected = selectedKey === item.key;
-          if (!alreadySelected) void delayed.queue.flushAll();
-          setSelectedKey(item.key);
-          setOpenFilterMenu(null);
-          draftCtrl.clearUploadError();
-          if (fromPointer && isPhoneViewport()) setMobileView("detail");
-          markItemRead(item);
-          if (fromPointer && !isPhoneViewport()) focusSearchNow();
-        }}
-        onActivateItem={(item) => activateItem(item)}
-      />
+          <WorkbenchList
+            items={visibleItems}
+            sections={frozenSections}
+            selectedKey={selected?.key ?? null}
+            effectiveView={data.effectiveView}
+            isSearching={isFiltered}
+            searchText={data.parsedQuery.searchText}
+            scopedNamespace={data.parsedQuery.activeNamespace}
+            unknownNamespace={data.parsedQuery.unknownNamespace}
+            stickyKeys={stickyKeys}
+            artifactId={props.artifactId}
+            currentRoute={props.currentRoute}
+            scopeLabel={props.scopeLabel}
+            revisionLabel={props.revisionLabel}
+            currentRevision={props.revision}
+            onSelectItem={(item, fromPointer) => {
+              const alreadySelected = selectedKey === item.key;
+              if (!alreadySelected) void delayed.queue.flushAll();
+              setSelectedKey(item.key);
+              setOpenFilterMenu(null);
+              draftCtrl.clearUploadError();
+              if (fromPointer && isPhoneViewport()) setMobileView("detail");
+              markItemRead(item);
+              if (fromPointer && !isPhoneViewport()) focusSearchNow();
+            }}
+            onActivateItem={(item) => activateItem(item)}
+          />
 
-      <WorkbenchPane
-        paneRef={paneRef}
-        composerRef={composerRef}
-        apiBase={props.apiBase}
-        artifactId={props.artifactId}
-        feedbackStatus={props.feedback.status}
-        feedbackRuns={props.feedback.runs}
-        localThreads={props.feedback.threads}
-        item={selected}
-        openNavigates={
-          selected !== null &&
-          resolveRowDestination(selected, {
-            artifactId: props.artifactId,
-            currentRoute: props.currentRoute,
-            revisionLabel: props.revisionLabel,
-            currentRevision: props.revision,
-          }).navigates
-        }
-        hasVisibleItems={visibleItems.length > 0}
-        isSearching={isFiltered}
-        effectiveView={data.effectiveView}
-        scopedNamespace={data.parsedQuery.activeNamespace}
-        searchText={data.parsedQuery.searchText}
-        draft={draftCtrl.currentDraft}
-        attachments={draftCtrl.currentAttachments}
-        uploading={draftCtrl.uploading}
-        uploadError={draftCtrl.uploadError}
-        pendingForItem={pendingForSelected}
-        activeToast={visibleToast}
-        revision={props.revision}
-        hasPrevious={props.hasPrevious}
-        revisionHrefTemplate={props.revisionHrefTemplate}
-        visible={paneVisible}
-        hideRevisionFooter={props.hideRevisionFooter}
-        onDraftChange={draftCtrl.setDraftForSelected}
-        onUploadFiles={draftCtrl.uploadFiles}
-        onRemoveAttachment={draftCtrl.removeAttachment}
-        onPreviewAttachment={(att, editable) => {
-          const payload = draftCtrl.buildLightboxPayload(att, editable, {
-            initialTab: currentSheetTab,
-            artifactId: props.artifactId,
-          });
-          if (payload) props.onPreviewAttachment(payload);
-        }}
-        onEditDrawing={(att) => {
-          const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
-          if (origin) props.onEditDrawing(att, origin);
-        }}
-        onOpenDraw={() => {
-          const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
-          if (origin) props.onOpenDraw(origin);
-        }}
-        onSubmitReply={() => {
-          if (selected?.kind !== "thread") return;
-          const trimmed = draftCtrl.currentDraft.trim();
-          if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
-          scheduleThreadSend(selected, trimmed, {
-            attachments: draftCtrl.currentAttachments,
-          });
-        }}
-        onPickOption={(opt) => {
-          if (selected?.kind === "thread") {
-            scheduleThreadSend(selected, opt.label, { selectedOption: opt });
-          }
-        }}
-        onUndoSend={handleUndo}
-        onRetrySend={(id) => {
-          void delayed.queue.retry(id);
-        }}
-        onOpenItem={handleOpenItem}
-        onResolveThread={(item) => {
-          if (item.isLocal) {
-            props.onResolveThread(item.threadId, !item.resolved);
-          } else {
-            void data.patchCrossTargetThread({
-              targetId: item.targetId,
-              threadId: item.threadId,
-              resolved: !item.resolved,
-            });
-          }
-        }}
-        onReaction={handleReaction}
-        undoDelete={props.undoDelete}
-        onDeleteNote={props.onDeleteNote}
-        onTogglePin={data.togglePinByDocId}
-        onReturnToSearch={focusSearchNow}
-      />
+          <WorkbenchPane
+            paneRef={paneRef}
+            composerRef={composerRef}
+            apiBase={props.apiBase}
+            artifactId={props.artifactId}
+            feedbackStatus={props.feedback.status}
+            feedbackRuns={props.feedback.runs}
+            localThreads={props.feedback.threads}
+            item={selected}
+            openNavigates={modeMeta.openNavigates}
+            hasVisibleItems={visibleItems.length > 0}
+            isSearching={isFiltered}
+            effectiveView={data.effectiveView}
+            scopedNamespace={data.parsedQuery.activeNamespace}
+            searchText={data.parsedQuery.searchText}
+            draft={draftCtrl.currentDraft}
+            attachments={draftCtrl.currentAttachments}
+            uploading={draftCtrl.uploading}
+            uploadError={draftCtrl.uploadError}
+            pendingForItem={pendingForSelected}
+            activeToast={visibleToast}
+            revision={props.revision}
+            hasPrevious={props.hasPrevious}
+            revisionHrefTemplate={props.revisionHrefTemplate}
+            visible={modeMeta.paneVisible}
+            hideRevisionFooter={props.hideRevisionFooter}
+            onDraftChange={draftCtrl.setDraftForSelected}
+            onUploadFiles={draftCtrl.uploadFiles}
+            onRemoveAttachment={draftCtrl.removeAttachment}
+            onPreviewAttachment={(att, editable) => {
+              const payload = draftCtrl.buildLightboxPayload(att, editable, {
+                initialTab: currentSheetTab,
+                artifactId: props.artifactId,
+              });
+              if (payload) props.onPreviewAttachment(payload);
+            }}
+            onEditDrawing={(att) => {
+              const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+              if (origin) props.onEditDrawing(att, origin);
+            }}
+            onOpenDraw={() => {
+              const origin = draftCtrl.buildDrawOrigin(currentSheetTab);
+              if (origin) props.onOpenDraw(origin);
+            }}
+            onSubmitReply={() => {
+              if (selected?.kind !== "thread") return;
+              const trimmed = draftCtrl.currentDraft.trim();
+              if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
+              scheduleThreadSend(selected, trimmed, {
+                attachments: draftCtrl.currentAttachments,
+              });
+            }}
+            onPickOption={(opt) => {
+              if (selected?.kind === "thread") {
+                scheduleThreadSend(selected, opt.label, {
+                  selectedOption: opt,
+                });
+              }
+            }}
+            onUndoSend={handleUndo}
+            onRetrySend={(id) => {
+              void delayed.queue.retry(id);
+            }}
+            onOpenItem={handleOpenItem}
+            onResolveThread={(item) => {
+              if (item.isLocal) {
+                props.onResolveThread(item.threadId, !item.resolved);
+              } else {
+                void data.patchCrossTargetThread({
+                  targetId: item.targetId,
+                  threadId: item.threadId,
+                  resolved: !item.resolved,
+                });
+              }
+            }}
+            onReaction={handleReaction}
+            undoDelete={props.undoDelete}
+            onDeleteNote={props.onDeleteNote}
+            onTogglePin={data.togglePinByDocId}
+            onReturnToSearch={focusSearchNow}
+          />
+        </>
+      )}
     </OverlaySurface>
   );
 }

@@ -1,9 +1,10 @@
 /**
- * Focused 388px Cross-Hub Switcher (`J` shortcut or fixed Switch dock slot).
- * Lists live hubs from `/__pair/api/artifacts`, shows a crisp `Current` check,
- * preselects `Last visited` for 2-keystroke J -> Enter toggling, omits unread
- * counts on rows, supports inline Archive confirmation (zero native confirm),
- * and provides a collapsible `Archived (N)` section with one-click Restore.
+ * Option A: Upgraded Hub Command Palette (`J` shortcut or fixed Switch dock slot).
+ * Lists hubs from `/__pair/api/artifacts` grouped cleanly by Live, Offline, and
+ * Archived (zero raw URL clutter), showing kind, round/page count or revision,
+ * working status when live, real unread/draft counts, relative updated time,
+ * Current / Last visited markers, full keyboard navigation, and inline
+ * Archive confirmation / one-click Restore.
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +17,15 @@ import {
   X,
 } from "lucide-react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
-import { readLastVisitedHubId } from "../state/hubHistory.ts";
+import {
+  formatHubSubtitle,
+  formatRelativeAge,
+  groupHubEntries,
+  isHubWorking,
+  pickInitialHubSelection,
+  resolveHubLiveness,
+  useHubIndex,
+} from "../hooks/useHubIndex.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import { listMoveDeltaForKey } from "./commandSheetHelpers.ts";
@@ -29,136 +38,6 @@ export interface HubSwitcherProps {
   readonly onClose: () => void;
 }
 
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? { ...value }
-    : null;
-}
-
-function strField(rec: Record<string, unknown>, key: string): string | null {
-  const val = rec[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
-function parseHubFormat(raw: unknown): ArtifactIndexEntry["format"] {
-  if (raw === "tsx" || raw === "proxy") return raw;
-  return "html";
-}
-
-function parseHubTargetKind(raw: unknown): ArtifactIndexEntry["targetKind"] {
-  return raw === "collection" || raw === "artifact" ? raw : undefined;
-}
-
-function parseHubEntry(raw: unknown): ArtifactIndexEntry | null {
-  const rec = toRecord(raw);
-  if (!rec) return null;
-  const artifactId = strField(rec, "artifactId");
-  const title = strField(rec, "title");
-  const url = strField(rec, "url");
-  const updatedAt = strField(rec, "updatedAt");
-  if (!artifactId || !title || !url || !updatedAt) return null;
-  return {
-    artifactId,
-    title,
-    format: parseHubFormat(rec.format),
-    url: isOriginRelativeHref(url) ? url : "/",
-    updatedAt,
-    revision: typeof rec.revision === "number" ? rec.revision : 1,
-    unreadCount: 0,
-    draftCount: 0,
-    archived: rec.archived === true,
-    kindLabel: strField(rec, "kindLabel") ?? undefined,
-    targetKind: parseHubTargetKind(rec.targetKind),
-  };
-}
-
-function formatHubKindLabel(item: ArtifactIndexEntry): string {
-  if (item.kindLabel) return item.kindLabel;
-  if (item.url.startsWith("/s/")) return "Collection";
-  if (item.format === "tsx") return "TSX";
-  if (item.format === "proxy") return "URL";
-  return "HTML";
-}
-
-function formatHubSubtitle(item: ArtifactIndexEntry): string {
-  return `${formatHubKindLabel(item)} · ${item.url}`;
-}
-
-function matchesHubQuery(item: ArtifactIndexEntry, needle: string): boolean {
-  if (!needle) return true;
-  const kind = formatHubKindLabel(item).toLowerCase();
-  return (
-    item.title.toLowerCase().includes(needle) ||
-    item.url.toLowerCase().includes(needle) ||
-    item.artifactId.toLowerCase().includes(needle) ||
-    kind.includes(needle)
-  );
-}
-
-function pickInitialSelection(
-  liveItems: readonly ArtifactIndexEntry[],
-  currentArtifactId: string,
-  lastVisitedId: string | null,
-): string | null {
-  if (lastVisitedId) {
-    const last = liveItems.find((item) => item.artifactId === lastVisitedId);
-    if (last) return last.artifactId;
-  }
-  const other = liveItems.find((item) => item.artifactId !== currentArtifactId);
-  return other?.artifactId ?? liveItems[0]?.artifactId ?? null;
-}
-
-function orderLiveHubs(
-  items: readonly ArtifactIndexEntry[],
-  lastVisitedId: string | null,
-): ArtifactIndexEntry[] {
-  if (!lastVisitedId) return [...items];
-  const last = items.find((item) => item.artifactId === lastVisitedId);
-  if (!last) return [...items];
-  return [last, ...items.filter((item) => item.artifactId !== lastVisitedId)];
-}
-
-function extractArtifactList(parsed: unknown): unknown[] {
-  if (Array.isArray(parsed)) return parsed;
-  const rec = toRecord(parsed);
-  return rec && Array.isArray(rec.artifacts) ? rec.artifacts : [];
-}
-
-async function fetchHubIndex(hubBase: string): Promise<ArtifactIndexEntry[]> {
-  try {
-    const res = await fetch(`${hubBase}/__pair/api/artifacts`, {
-      cache: "no-store",
-    });
-    if (!res.ok) return [];
-    const parsed: unknown = await res.json();
-    return extractArtifactList(parsed)
-      .map(parseHubEntry)
-      .filter((entry): entry is ArtifactIndexEntry => entry !== null);
-  } catch {
-    return [];
-  }
-}
-
-async function postHubArchive(
-  hubBase: string,
-  artifactId: string,
-  archived: boolean,
-): Promise<boolean> {
-  try {
-    const res = await fetch(
-      `${hubBase}/__pair/api/artifacts/${encodeURIComponent(artifactId)}/archive`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ archived }),
-      },
-    );
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 function isPlainEnter(ev: KeyboardEvent<HTMLDialogElement>): boolean {
   return (
     ev.key === "Enter" &&
@@ -169,14 +48,43 @@ function isPlainEnter(ev: KeyboardEvent<HTMLDialogElement>): boolean {
   );
 }
 
-function HubRowBadge(props: {
+function preventFinePointerFocus(ev: { preventDefault: () => void }): void {
+  if (!isCoarsePointer()) ev.preventDefault();
+}
+
+function resolveHubDotClass(item: ArtifactIndexEntry): string {
+  if (isHubWorking(item)) return "hs-dot is-working";
+  return resolveHubLiveness(item) === "live"
+    ? "hs-dot is-live"
+    : "hs-dot is-offline";
+}
+
+function HubStatusGlyph(props: {
+  readonly item: ArtifactIndexEntry;
+}): ReactElement {
+  const liveness = resolveHubLiveness(props.item);
+  if (liveness === "archived") {
+    return (
+      <span className="hs-status-ic is-archived" aria-hidden="true">
+        <Archive size={13} />
+      </span>
+    );
+  }
+  return (
+    <span className="hs-status-ic" aria-hidden="true">
+      <span className={resolveHubDotClass(props.item)} />
+    </span>
+  );
+}
+
+function HubRowContextBadge(props: {
   readonly isCurrent: boolean;
   readonly isLastVisited: boolean;
 }): ReactElement | null {
   if (props.isCurrent) {
     return (
       <span className="hs-badge is-current">
-        <Check size={12} aria-hidden="true" />
+        <Check size={11} aria-hidden="true" />
         <span>Current</span>
       </span>
     );
@@ -187,11 +95,162 @@ function HubRowBadge(props: {
   return null;
 }
 
-function preventFinePointerFocus(ev: { preventDefault: () => void }): void {
-  if (!isCoarsePointer()) ev.preventDefault();
+function HubActivityMeta(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly working: boolean;
+}): ReactElement | null {
+  const { item, working } = props;
+  if (!working && item.unreadCount === 0 && item.draftCount === 0) return null;
+  return (
+    <span className="hs-row-metrics">
+      {working && (
+        <span className="hs-metric is-working">
+          <span className="hs-pulse" aria-hidden="true" />
+          <span>Working</span>
+        </span>
+      )}
+      {item.unreadCount > 0 && (
+        <span className="hs-metric is-unread">
+          <span className="hs-metric-dot" aria-hidden="true" />
+          <span>{item.unreadCount} unread</span>
+        </span>
+      )}
+      {item.draftCount > 0 && (
+        <span className="hs-metric is-draft">
+          {item.draftCount === 1 ? "1 draft" : `${item.draftCount} drafts`}
+        </span>
+      )}
+    </span>
+  );
 }
 
-function LiveHubRow(props: {
+function HubRowAction(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly isArchived: boolean;
+  readonly isCurrent: boolean;
+  readonly busy: boolean;
+  readonly onStartArchive: () => void;
+  readonly onRestore: () => void;
+}): ReactElement | null {
+  if (props.isArchived) {
+    return (
+      <button
+        type="button"
+        className="hs-restore-btn"
+        disabled={props.busy}
+        onMouseDown={preventFinePointerFocus}
+        onClick={(ev) => {
+          ev.stopPropagation();
+          props.onRestore();
+        }}
+      >
+        <RotateCcw size={12} aria-hidden="true" />
+        <span>Restore</span>
+      </button>
+    );
+  }
+  if (props.isCurrent) return null;
+  return (
+    <button
+      type="button"
+      className="hs-row-act"
+      aria-label={`Archive ${props.item.title}`}
+      data-tip="Archive"
+      onMouseDown={preventFinePointerFocus}
+      onClick={(ev) => {
+        ev.stopPropagation();
+        props.onStartArchive();
+      }}
+    >
+      <Archive size={13} aria-hidden="true" />
+    </button>
+  );
+}
+
+function HubRowConfirm(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly selected: boolean;
+  readonly busy: boolean;
+  readonly onCancel: () => void;
+  readonly onConfirm: () => void;
+}): ReactElement {
+  return (
+    <li
+      className="hs-row is-confirming"
+      data-selected={props.selected ? "" : undefined}
+      data-hub-id={props.item.artifactId}
+    >
+      <span className="hs-confirm-text">
+        Archive <b>{props.item.title}</b>?
+      </span>
+      <span className="hs-confirm-actions">
+        <button
+          type="button"
+          className="hs-confirm-btn is-danger"
+          disabled={props.busy}
+          onClick={props.onConfirm}
+        >
+          Archive
+        </button>
+        <button
+          type="button"
+          className="hs-confirm-btn"
+          disabled={props.busy}
+          onClick={props.onCancel}
+        >
+          Cancel
+        </button>
+      </span>
+    </li>
+  );
+}
+
+function HubRowMain(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly isCurrent: boolean;
+  readonly isLastVisited: boolean;
+  readonly isArchived: boolean;
+  readonly onHover: () => void;
+  readonly onOpen: () => void;
+}): ReactElement {
+  const { item, isArchived } = props;
+  const working = isHubWorking(item);
+  const age = formatRelativeAge(item.updatedAt);
+  const subtitle = formatHubSubtitle(item);
+  const statusSuffix =
+    working && item.statusText ? ` · ${item.statusText}` : "";
+  return (
+    <button
+      type="button"
+      className="hs-row-main"
+      aria-current={props.isCurrent ? "page" : undefined}
+      onMouseEnter={props.onHover}
+      onMouseDown={preventFinePointerFocus}
+      onClick={props.onOpen}
+    >
+      <span className="hs-row-top">
+        <HubStatusGlyph item={item} />
+        <span className="hs-row-title">{item.title}</span>
+        <HubRowContextBadge
+          isCurrent={props.isCurrent}
+          isLastVisited={props.isLastVisited}
+        />
+        {age && <span className="hs-age">{age}</span>}
+      </span>
+      <span className="hs-row-bottom">
+        <span className="hs-row-sub">
+          {subtitle}
+          {statusSuffix && (
+            <span className="hs-row-status">{statusSuffix}</span>
+          )}
+        </span>
+        {!isArchived && <HubActivityMeta item={item} working={working} />}
+      </span>
+    </button>
+  );
+}
+
+function HubRow(props: {
   readonly item: ArtifactIndexEntry;
   readonly isCurrent: boolean;
   readonly isLastVisited: boolean;
@@ -203,203 +262,163 @@ function LiveHubRow(props: {
   readonly onStartArchive: () => void;
   readonly onCancelArchive: () => void;
   readonly onConfirmArchive: () => void;
+  readonly onRestore: () => void;
 }): ReactElement {
   const { item } = props;
   if (props.confirming) {
     return (
-      <li
-        className="hs-row is-confirming"
-        data-selected={props.selected ? "" : undefined}
-        data-hub-id={item.artifactId}
-      >
-        <span className="hs-confirm-text">
-          Archive <b>{item.title}</b>?
-        </span>
-        <span className="hs-confirm-actions">
-          <button
-            type="button"
-            className="hs-confirm-btn is-danger"
-            disabled={props.busy}
-            onClick={props.onConfirmArchive}
-          >
-            Confirm
-          </button>
-          <button
-            type="button"
-            className="hs-confirm-btn"
-            disabled={props.busy}
-            onClick={props.onCancelArchive}
-          >
-            Cancel
-          </button>
-        </span>
-      </li>
+      <HubRowConfirm
+        item={item}
+        selected={props.selected}
+        busy={props.busy}
+        onCancel={props.onCancelArchive}
+        onConfirm={props.onConfirmArchive}
+      />
     );
   }
+  const liveness = resolveHubLiveness(item);
+  const isArchived = liveness === "archived";
 
   return (
     <li
-      className="hs-row"
+      className={isArchived ? "hs-row is-archived" : "hs-row"}
       data-selected={props.selected ? "" : undefined}
       data-current={props.isCurrent ? "" : undefined}
       data-last-visited={props.isLastVisited ? "" : undefined}
+      data-liveness={liveness}
       data-hub-id={item.artifactId}
     >
-      <button
-        type="button"
-        className="hs-row-main"
-        aria-current={props.isCurrent ? "page" : undefined}
-        onMouseEnter={props.onHover}
-        onMouseDown={preventFinePointerFocus}
-        onClick={props.onOpen}
-      >
-        <span className="hs-row-top">
-          <span className="hs-row-title">{item.title}</span>
-          <HubRowBadge
-            isCurrent={props.isCurrent}
-            isLastVisited={props.isLastVisited}
-          />
-        </span>
-        <span className="hs-row-sub">{formatHubSubtitle(item)}</span>
-      </button>
-      {!props.isCurrent && (
-        <button
-          type="button"
-          className="hs-row-act"
-          aria-label={`Archive ${item.title}`}
-          data-tip="Archive"
-          onMouseDown={preventFinePointerFocus}
-          onClick={(ev) => {
-            ev.stopPropagation();
-            props.onStartArchive();
-          }}
-        >
-          <Archive size={13} aria-hidden="true" />
-        </button>
-      )}
+      <HubRowMain
+        item={item}
+        isCurrent={props.isCurrent}
+        isLastVisited={props.isLastVisited}
+        isArchived={isArchived}
+        onHover={props.onHover}
+        onOpen={props.onOpen}
+      />
+      <HubRowAction
+        item={item}
+        isArchived={isArchived}
+        isCurrent={props.isCurrent}
+        busy={props.busy}
+        onStartArchive={props.onStartArchive}
+        onRestore={props.onRestore}
+      />
     </li>
   );
 }
 
-function ArchivedHubSection(props: {
+function HubGroupList(props: {
+  readonly label: string;
   readonly items: readonly ArtifactIndexEntry[];
-  readonly expanded: boolean;
+  readonly currentArtifactId: string;
+  readonly lastVisitedId: string | null;
+  readonly activeSelectedId: string | null;
+  readonly confirmArchiveId: string | null;
   readonly busyId: string | null;
-  readonly onToggle: () => void;
+  readonly onHover: (id: string) => void;
   readonly onOpen: (item: ArtifactIndexEntry) => void;
+  readonly onStartArchive: (id: string) => void;
+  readonly onCancelArchive: () => void;
+  readonly onConfirmArchive: (item: ArtifactIndexEntry) => void;
   readonly onRestore: (item: ArtifactIndexEntry) => void;
 }): ReactElement | null {
   if (props.items.length === 0) return null;
   return (
-    <div className="hs-archived">
-      <button
-        type="button"
-        className="hs-arch-toggle"
-        aria-expanded={props.expanded}
-        onMouseDown={(ev) => {
-          if (!isCoarsePointer()) ev.preventDefault();
-        }}
-        onClick={props.onToggle}
-      >
-        <ChevronRight
-          size={13}
-          className={props.expanded ? "hs-arch-chev is-open" : "hs-arch-chev"}
-          aria-hidden="true"
-        />
-        <span>Archived ({props.items.length})</span>
-      </button>
-      {props.expanded && (
-        <div className="hs-arch-list">
-          {props.items.map((item) => (
-            <div
-              key={item.artifactId}
-              className="hs-row is-archived"
-              data-hub-id={item.artifactId}
-            >
-              <button
-                type="button"
-                className="hs-row-main"
-                onClick={() => props.onOpen(item)}
-              >
-                <span className="hs-row-top">
-                  <span className="hs-row-title">{item.title}</span>
-                </span>
-                <span className="hs-row-sub">{formatHubSubtitle(item)}</span>
-              </button>
-              <button
-                type="button"
-                className="hs-restore-btn"
-                disabled={props.busyId === item.artifactId}
-                onClick={() => props.onRestore(item)}
-              >
-                <RotateCcw size={11} aria-hidden="true" />
-                <span>Restore</span>
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <section className="hs-group" aria-label={`${props.label} hubs`}>
+      <div className="hs-sec">
+        <span>{props.label}</span>
+        <span className="hs-sec-count">{props.items.length}</span>
+      </div>
+      <ul className="hs-list">
+        {props.items.map((item) => (
+          <HubRow
+            key={item.artifactId}
+            item={item}
+            isCurrent={item.artifactId === props.currentArtifactId}
+            isLastVisited={item.artifactId === props.lastVisitedId}
+            selected={item.artifactId === props.activeSelectedId}
+            confirming={props.confirmArchiveId === item.artifactId}
+            busy={props.busyId === item.artifactId}
+            onHover={() => props.onHover(item.artifactId)}
+            onOpen={() => props.onOpen(item)}
+            onStartArchive={() => props.onStartArchive(item.artifactId)}
+            onCancelArchive={props.onCancelArchive}
+            onConfirmArchive={() => props.onConfirmArchive(item)}
+            onRestore={() => props.onRestore(item)}
+          />
+        ))}
+      </ul>
+    </section>
   );
+}
+
+function formatFooterSummary(counts: {
+  live: number;
+  offline: number;
+  archived: number;
+}): string {
+  const parts: string[] = [];
+  if (counts.live > 0) parts.push(`${counts.live} live`);
+  if (counts.offline > 0) parts.push(`${counts.offline} offline`);
+  if (counts.archived > 0) parts.push(`${counts.archived} archived`);
+  return parts.join(" · ");
 }
 
 export function HubSwitcher(props: HubSwitcherProps): ReactElement {
   const { currentArtifactId, hubBase, onClose } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
-  const [hubs, setHubs] = useState<ArtifactIndexEntry[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const hubIndex = useHubIndex(hubBase, currentArtifactId);
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [confirmArchiveId, setConfirmArchiveId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-
-  const lastVisitedId = useMemo(
-    () => readLastVisitedHubId(currentArtifactId),
-    [currentArtifactId],
-  );
-
-  useEffect(() => {
-    let active = true;
-    void fetchHubIndex(hubBase).then((entries) => {
-      if (!active) return;
-      setHubs(entries);
-      setLoaded(true);
-      const live = entries.filter((item) => !item.archived);
-      setSelectedId(
-        (prev) =>
-          prev ?? pickInitialSelection(live, currentArtifactId, lastVisitedId),
-      );
-    });
-    return (): void => {
-      active = false;
-    };
-  }, [hubBase, currentArtifactId, lastVisitedId]);
+  const [archivedToggled, setArchivedToggled] = useState<boolean | null>(null);
 
   const needle = query.trim().toLowerCase();
-  const filteredLive = useMemo(() => {
-    const live = hubs.filter(
-      (item) => !item.archived && matchesHubQuery(item, needle),
-    );
-    return orderLiveHubs(live, needle ? null : lastVisitedId);
-  }, [hubs, needle, lastVisitedId]);
+  const groups = useMemo(
+    () =>
+      groupHubEntries(hubIndex.hubs, {
+        needle,
+        lastVisitedId: hubIndex.lastVisitedId,
+      }),
+    [hubIndex.hubs, needle, hubIndex.lastVisitedId],
+  );
 
-  const filteredArchived = useMemo(
-    () => hubs.filter((item) => item.archived && matchesHubQuery(item, needle)),
-    [hubs, needle],
+  const showArchivedExpanded =
+    archivedToggled === null
+      ? needle.length > 0 || groups.archived.length <= 3
+      : archivedToggled;
+
+  const navigableItems = useMemo(
+    () => (showArchivedExpanded ? groups.allOrdered : groups.activeOrdered),
+    [showArchivedExpanded, groups.allOrdered, groups.activeOrdered],
   );
 
   const activeSelectedId = useMemo(() => {
     if (
       selectedId &&
-      filteredLive.some((item) => item.artifactId === selectedId)
+      navigableItems.some((item) => item.artifactId === selectedId)
     ) {
       return selectedId;
     }
-    return pickInitialSelection(filteredLive, currentArtifactId, lastVisitedId);
-  }, [selectedId, filteredLive, currentArtifactId, lastVisitedId]);
+    return pickInitialHubSelection(
+      navigableItems,
+      currentArtifactId,
+      hubIndex.lastVisitedId,
+    );
+  }, [selectedId, navigableItems, currentArtifactId, hubIndex.lastVisitedId]);
+
+  useEffect(() => {
+    const box = bodyRef.current;
+    if (!box || !activeSelectedId) return;
+    const row = box.querySelector("[data-selected]");
+    if (row instanceof HTMLElement) {
+      row.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeSelectedId]);
 
   const openHub = useCallback(
     (item: ArtifactIndexEntry): void => {
@@ -414,36 +433,30 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
     [currentArtifactId, onClose],
   );
 
-  const updateArchiveState = useCallback(
+  const handleArchiveChange = useCallback(
     async (item: ArtifactIndexEntry, archived: boolean): Promise<void> => {
-      setBusyId(item.artifactId);
-      const ok = await postHubArchive(hubBase, item.artifactId, archived);
-      setBusyId(null);
-      if (!ok) return;
-      setConfirmArchiveId(null);
-      setHubs((prev) =>
-        prev.map((entry) =>
-          entry.artifactId === item.artifactId ? { ...entry, archived } : entry,
-        ),
-      );
+      const ok = await hubIndex.setArchived(item, archived);
+      if (ok) setConfirmArchiveId(null);
     },
-    [hubBase],
+    [hubIndex],
   );
 
   const moveSelection = useCallback(
     (delta: number): void => {
-      if (filteredLive.length === 0) return;
+      if (navigableItems.length === 0) return;
       const curIdx = activeSelectedId
-        ? filteredLive.findIndex((item) => item.artifactId === activeSelectedId)
+        ? navigableItems.findIndex(
+            (item) => item.artifactId === activeSelectedId,
+          )
         : -1;
       const nextIdx =
         curIdx < 0
           ? 0
-          : (curIdx + delta + filteredLive.length) % filteredLive.length;
-      const next = filteredLive[nextIdx];
+          : (curIdx + delta + navigableItems.length) % navigableItems.length;
+      const next = navigableItems[nextIdx];
       if (next) setSelectedId(next.artifactId);
     },
-    [filteredLive, activeSelectedId],
+    [navigableItems, activeSelectedId],
   );
 
   const handleEscapeKey = useCallback((): boolean => {
@@ -480,7 +493,7 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
       return;
     }
     if (isPlainEnter(ev) && !confirmArchiveId) {
-      const chosen = filteredLive.find(
+      const chosen = navigableItems.find(
         (item) => item.artifactId === activeSelectedId,
       );
       if (!chosen) return;
@@ -496,8 +509,12 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
     }
   };
 
-  const showArchivedExpanded =
-    archivedOpen || (needle.length > 0 && filteredArchived.length > 0);
+  const hasAnyMatches = groups.allOrdered.length > 0;
+  const footerSummary = formatFooterSummary({
+    live: hubIndex.liveCount,
+    offline: hubIndex.offlineCount,
+    archived: hubIndex.archivedCount,
+  });
 
   return (
     <OverlaySurface
@@ -518,14 +535,14 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
     >
       <div className="hs-hd">
         <span className="ic hs-hd-ic" aria-hidden="true">
-          <Search size={14} />
+          <Search size={15} />
         </span>
         <input
           ref={inputRef}
           type="text"
           className="hs-input"
           aria-label="Filter hubs"
-          placeholder="Switch hub…"
+          placeholder="Switch hub by name, kind, or status…"
           autoComplete="off"
           spellCheck={false}
           value={query}
@@ -534,6 +551,9 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
             setConfirmArchiveId(null);
           }}
         />
+        <kbd className="hs-hd-kbd" aria-hidden="true">
+          J
+        </kbd>
         <button
           type="button"
           className="icon-btn ov-close hs-close"
@@ -544,41 +564,111 @@ export function HubSwitcher(props: HubSwitcherProps): ReactElement {
         </button>
       </div>
 
-      <div className="hs-body">
-        {filteredLive.length > 0 ? (
-          <ul className="hs-list" aria-label="Live hubs">
-            {filteredLive.map((item) => (
-              <LiveHubRow
-                key={item.artifactId}
-                item={item}
-                isCurrent={item.artifactId === currentArtifactId}
-                isLastVisited={item.artifactId === lastVisitedId}
-                selected={item.artifactId === activeSelectedId}
-                confirming={confirmArchiveId === item.artifactId}
-                busy={busyId === item.artifactId}
-                onHover={() => setSelectedId(item.artifactId)}
-                onOpen={() => openHub(item)}
-                onStartArchive={() => setConfirmArchiveId(item.artifactId)}
-                onCancelArchive={() => setConfirmArchiveId(null)}
-                onConfirmArchive={() => void updateArchiveState(item, true)}
-              />
-            ))}
-          </ul>
+      <div ref={bodyRef} className="hs-body">
+        {hasAnyMatches ? (
+          <>
+            <HubGroupList
+              label="Live"
+              items={groups.live}
+              currentArtifactId={currentArtifactId}
+              lastVisitedId={hubIndex.lastVisitedId}
+              activeSelectedId={activeSelectedId}
+              confirmArchiveId={confirmArchiveId}
+              busyId={hubIndex.busyId}
+              onHover={setSelectedId}
+              onOpen={openHub}
+              onStartArchive={setConfirmArchiveId}
+              onCancelArchive={() => setConfirmArchiveId(null)}
+              onConfirmArchive={(item) => void handleArchiveChange(item, true)}
+              onRestore={(item) => void handleArchiveChange(item, false)}
+            />
+            <HubGroupList
+              label="Offline"
+              items={groups.offline}
+              currentArtifactId={currentArtifactId}
+              lastVisitedId={hubIndex.lastVisitedId}
+              activeSelectedId={activeSelectedId}
+              confirmArchiveId={confirmArchiveId}
+              busyId={hubIndex.busyId}
+              onHover={setSelectedId}
+              onOpen={openHub}
+              onStartArchive={setConfirmArchiveId}
+              onCancelArchive={() => setConfirmArchiveId(null)}
+              onConfirmArchive={(item) => void handleArchiveChange(item, true)}
+              onRestore={(item) => void handleArchiveChange(item, false)}
+            />
+            {groups.archived.length > 0 && (
+              <section className="hs-archived" aria-label="Archived hubs">
+                <button
+                  type="button"
+                  className="hs-arch-toggle"
+                  aria-expanded={showArchivedExpanded}
+                  onMouseDown={preventFinePointerFocus}
+                  onClick={() => setArchivedToggled(!showArchivedExpanded)}
+                >
+                  <ChevronRight
+                    size={13}
+                    className={
+                      showArchivedExpanded
+                        ? "hs-arch-chev is-open"
+                        : "hs-arch-chev"
+                    }
+                    aria-hidden="true"
+                  />
+                  <span>Archived</span>
+                  <span className="hs-sec-count">{groups.archived.length}</span>
+                </button>
+                {showArchivedExpanded && (
+                  <ul className="hs-list hs-arch-list">
+                    {groups.archived.map((item) => (
+                      <HubRow
+                        key={item.artifactId}
+                        item={item}
+                        isCurrent={item.artifactId === currentArtifactId}
+                        isLastVisited={
+                          item.artifactId === hubIndex.lastVisitedId
+                        }
+                        selected={item.artifactId === activeSelectedId}
+                        confirming={confirmArchiveId === item.artifactId}
+                        busy={hubIndex.busyId === item.artifactId}
+                        onHover={() => setSelectedId(item.artifactId)}
+                        onOpen={() => openHub(item)}
+                        onStartArchive={() =>
+                          setConfirmArchiveId(item.artifactId)
+                        }
+                        onCancelArchive={() => setConfirmArchiveId(null)}
+                        onConfirmArchive={() =>
+                          void handleArchiveChange(item, true)
+                        }
+                        onRestore={() => void handleArchiveChange(item, false)}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
+          </>
         ) : (
           <div className="hs-empty">
-            {loaded ? "No matching hubs." : "Loading hubs…"}
+            {hubIndex.loaded ? "No matching hubs." : "Loading hubs…"}
           </div>
         )}
-
-        <ArchivedHubSection
-          items={filteredArchived}
-          expanded={showArchivedExpanded}
-          busyId={busyId}
-          onToggle={() => setArchivedOpen((prev) => !prev)}
-          onOpen={openHub}
-          onRestore={(item) => void updateArchiveState(item, false)}
-        />
       </div>
+
+      <footer className="hs-ft" aria-hidden="true">
+        <span className="hs-ft-keys">
+          <span>
+            <kbd>↑↓</kbd> Navigate
+          </span>
+          <span>
+            <kbd>↵</kbd> Open
+          </span>
+          <span>
+            <kbd>Esc</kbd> Close
+          </span>
+        </span>
+        {footerSummary && <span className="hs-ft-sum">{footerSummary}</span>}
+      </footer>
     </OverlaySurface>
   );
 }

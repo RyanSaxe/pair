@@ -3,13 +3,21 @@
  * and revision snapshot summaries (gracefully handling 404/offline servers),
  * and dismissing floating footer menus on outside pointerdown or Escape.
  */
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import type {
   ArtifactFormat,
   ArtifactIndexEntry,
   SnapshotSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  attachDelayedSendUnloadFlush,
+  createDelayedSendQueue,
+  type DelayedSendCommitOptions,
+  type DelayedSendEntry,
+  type DelayedSendQueue,
+} from "../state/delayedSend.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
+import { isNeedsAnswerItem, type WorkbenchItem } from "./workbenchTypes.ts";
 
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
@@ -167,4 +175,99 @@ export function useMenuDismiss(
       window.removeEventListener("keydown", handleKeyDown, true);
     };
   }, [open, containerRef, onDismiss]);
+}
+
+export function useActivePaneSync(opts: {
+  readonly paneVisible: boolean;
+  readonly selected: WorkbenchItem | null;
+  readonly markItemRead: (item: WorkbenchItem) => void;
+  readonly onActiveThreadChange?: (threadId: string | null) => void;
+}): void {
+  const { paneVisible, selected, markItemRead, onActiveThreadChange } = opts;
+  const selectedRef = useRef(selected);
+  const markItemReadRef = useRef(markItemRead);
+  const onActiveThreadChangeRef = useRef(onActiveThreadChange);
+  useEffect(() => {
+    selectedRef.current = selected;
+    markItemReadRef.current = markItemRead;
+    onActiveThreadChangeRef.current = onActiveThreadChange;
+  });
+
+  const selectedItemKey = selected?.key ?? null;
+  const shouldAutoMarkRead =
+    paneVisible &&
+    selected !== null &&
+    selected.unread &&
+    !isNeedsAnswerItem(selected);
+  const activePaneThreadId =
+    paneVisible && selected?.kind === "thread" ? selected.threadId : null;
+
+  useEffect(() => {
+    if (!shouldAutoMarkRead || !selectedItemKey) return undefined;
+    const markIfVisible = (): void => {
+      if (document.visibilityState !== "visible") return;
+      const item = selectedRef.current;
+      if (item && item.key === selectedItemKey) {
+        markItemReadRef.current(item);
+      }
+    };
+    markIfVisible();
+    document.addEventListener("visibilitychange", markIfVisible);
+    return (): void => {
+      document.removeEventListener("visibilitychange", markIfVisible);
+    };
+  }, [shouldAutoMarkRead, selectedItemKey]);
+
+  useEffect(() => {
+    onActiveThreadChangeRef.current?.(activePaneThreadId);
+  }, [activePaneThreadId]);
+
+  useEffect(
+    () => (): void => {
+      onActiveThreadChangeRef.current?.(null);
+    },
+    [],
+  );
+}
+
+export function useDelayedSendController(
+  commitFn: (
+    entry: DelayedSendEntry,
+    opts?: DelayedSendCommitOptions,
+  ) => Promise<boolean>,
+): {
+  readonly queue: DelayedSendQueue;
+  readonly entries: readonly DelayedSendEntry[];
+  readonly activeToast: DelayedSendEntry | null;
+} {
+  const [snapshot, setSnapshot] = useState<{
+    entries: readonly DelayedSendEntry[];
+    activeToast: DelayedSendEntry | null;
+  }>({ entries: [], activeToast: null });
+
+  const [queue] = useState<DelayedSendQueue>(() => {
+    const created = createDelayedSendQueue({
+      delayMs: 0,
+      onCommit: async () => false,
+      onChange: () => {
+        setSnapshot({
+          entries: created.getEntries(),
+          activeToast: null,
+        });
+      },
+    });
+    return created;
+  });
+
+  useEffect(() => {
+    queue.setCommitHandler(commitFn);
+  }, [queue, commitFn]);
+
+  useEffect(() => attachDelayedSendUnloadFlush(queue), [queue]);
+
+  return {
+    queue,
+    entries: snapshot.entries,
+    activeToast: snapshot.activeToast,
+  };
 }

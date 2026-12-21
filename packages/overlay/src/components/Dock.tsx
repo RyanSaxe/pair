@@ -71,6 +71,7 @@ export interface DockProps {
   outlineIsPast?: boolean;
   commentsOpen?: boolean;
   switcherOpen?: boolean;
+  hideSwitcherButton?: boolean;
   settingsOpen?: boolean;
   selectionMode?: boolean;
   hideTooltips?: boolean;

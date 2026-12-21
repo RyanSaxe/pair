@@ -300,6 +300,7 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   const VIEW_LABELS: Record<WorkbenchView, string> = {
     inbox: "Inbox",
     waiting: "Waiting on agent",
+    hubs: "Hubs",
     search: "Search",
   };
   const label = VIEW_LABELS[props.effectiveView];

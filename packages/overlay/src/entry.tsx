@@ -54,6 +54,7 @@ import sheetResponsiveCss from "./styles/sheet-responsive.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import topEdgeConsoleCss from "./styles/top-edge-console.css";
+import workbenchHubsCss from "./styles/workbench-hubs.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
 import surfaceChromeCss from "./styles/surface-chrome.css";
 import surfaceStageCss from "./styles/surface-stage.css";
@@ -611,9 +612,20 @@ function isNestedInsidePairFrame(): boolean {
   }
 }
 
+function isPreviewEmbedFrame(): boolean {
+  try {
+    return (
+      window.self !== window.top &&
+      new URLSearchParams(window.location.search).get("__pair_preview") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
-  if (isNestedInsidePairFrame()) return;
+  if (isPreviewEmbedFrame() || isNestedInsidePairFrame()) return;
   const el = document.getElementById("__pair_config__");
   if (!el?.textContent) return;
   const config = parseOverlayConfig(el.textContent);
@@ -652,6 +664,7 @@ function mountOverlay(): void {
     settingsCss,
     surfaceResizeCss,
     hubSwitcherCss,
+    workbenchHubsCss,
     inboxCss,
     marksCss,
     stageCss,

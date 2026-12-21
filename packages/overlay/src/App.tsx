@@ -81,6 +81,10 @@ import {
   resolveHubBase,
 } from "./state/notifications.ts";
 import {
+  readHubSwitcherMode,
+  resolveSwitcherNextSurface,
+} from "./state/hubMode.ts";
+import {
   COMMENTS_SURFACE,
   IDLE_SURFACE,
   OUTLINE_SURFACE,
@@ -88,7 +92,6 @@ import {
   selectSurfaceFlags,
   SEND_SURFACE,
   SETTINGS_SURFACE,
-  SWITCHER_SURFACE,
   UPDATES_SHEET_SURFACE,
   type OverlaySurface,
 } from "./state/surface.ts";
@@ -303,10 +306,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const togglePickMode = (): void => toggleShieldMode("pick");
   const toggleCaptureMode = (): void => toggleShieldMode("capture");
 
-  const toggleDockPanel = (
-    targetKind: "comments" | "outline" | "send" | "switcher",
-    targetSurface: OverlaySurface,
-  ): void => {
+  const [hubMode] = useState(readHubSwitcherMode);
+  const switchToSurface = (next: OverlaySurface): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
     clearShieldModes();
     setSheetError(null);
@@ -314,19 +315,23 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (surface.kind === "popover" && !surface.minimized) {
       closePopoverDraft(surface, env, sync);
     }
-    dispatch({
-      type: "set_surface",
-      next: surface.kind === targetKind ? IDLE_SURFACE : targetSurface,
-    });
+    dispatch({ type: "set_surface", next });
   };
-
+  const toggleDockPanel = (
+    targetKind: "comments" | "outline" | "send",
+    targetSurface: OverlaySurface,
+  ): void =>
+    switchToSurface(surface.kind === targetKind ? IDLE_SURFACE : targetSurface);
   const toggleComments = (): void =>
     toggleDockPanel("comments", COMMENTS_SURFACE);
   const toggleOutline = (): void => {
     if (showOutlineTrigger) toggleDockPanel("outline", OUTLINE_SURFACE);
   };
-  const toggleSwitcher = (): void =>
-    toggleDockPanel("switcher", SWITCHER_SURFACE);
+  const toggleSwitcher = (): void => {
+    const next = resolveSwitcherNextSurface(surface, hubMode);
+    if (next.kind === "sheet") notifications.refresh();
+    switchToSurface(next);
+  };
   const toggleSend = (): void => {
     if (!readOnlyNotes) toggleDockPanel("send", SEND_SURFACE);
   };
@@ -356,15 +361,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     dispatch({ type: "set_surface", next: UPDATES_SHEET_SURFACE });
   };
 
-  const toggleSettings = (): void => {
-    if (surface.kind === "stage" || surface.kind === "lightbox") return;
-    clearShieldModes();
-    setSheetError(null);
-    dispatch({
-      type: "set_surface",
-      next: surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
-    });
-  };
+  const toggleSettings = (): void =>
+    switchToSurface(
+      surface.kind === "settings" ? IDLE_SURFACE : SETTINGS_SURFACE,
+    );
 
   const jumpToNotification = (
     item: NotificationItem,
@@ -864,6 +864,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             revisionLabel: props.config.revisionLabel,
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
+            enableHubsTab: hubMode === "workbench",
             readOnlyNotes,
             outline,
             env,
@@ -945,6 +946,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           outlineIsPast={pres.outlineIsPast}
           commentsOpen={surface.kind === "comments"}
           switcherOpen={surface.kind === "switcher"}
+          hideSwitcherButton={hubMode === "workbench"}
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideTooltips={pres.hideDockTooltips}
@@ -965,17 +967,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onToggleSwitcher={toggleSwitcher}
           onOpenGeneral={openGeneralComposer}
           onOpenBell={() => {
-            if (surface.kind === "stage" || surface.kind === "lightbox") return;
-            clearShieldModes();
-            setSheetError(null);
             if (surface.kind === "sheet") {
-              dispatch({ type: "set_surface", next: IDLE_SURFACE });
+              switchToSurface(IDLE_SURFACE);
               return;
             }
             notifications.refresh();
             if (bellUnreadCount > 0) {
               sync.markSheetOpened();
-              dispatch({ type: "set_surface", next: UPDATES_SHEET_SURFACE });
+              switchToSurface(UPDATES_SHEET_SURFACE);
             } else {
               openReviewSheet({ env, sync, setSheetError });
             }

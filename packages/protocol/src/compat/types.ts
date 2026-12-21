@@ -266,6 +266,27 @@ export interface SnapshotSummary {
   title: string;
 }
 
+export interface ArtifactIndexPageSummary {
+  id: string;
+  title: string;
+  href: string;
+}
+
+export interface ArtifactIndexThreadSummary {
+  id: string;
+  title: string;
+  state: "unread" | "replying" | "waiting" | "resolved";
+  updatedAt: string;
+  author?: "reviewer" | "agent";
+  excerpt?: string;
+}
+
+export interface ArtifactIndexDraftSummary {
+  id: string;
+  text: string;
+  updatedAt: string;
+}
+
 export interface ArtifactIndexEntry {
   artifactId: string;
   title: string;
@@ -278,6 +299,17 @@ export interface ArtifactIndexEntry {
   archived?: boolean;
   kindLabel?: string;
   targetKind?: "artifact" | "collection";
+  liveness?: "live" | "offline" | "archived";
+  proxyTarget?: string;
+  revisionSummary?: string;
+  round?: number;
+  pageCount?: number;
+  openThreadCount?: number;
+  activeRunCount?: number;
+  statusText?: string;
+  pages?: ArtifactIndexPageSummary[];
+  recentThreads?: ArtifactIndexThreadSummary[];
+  drafts?: ArtifactIndexDraftSummary[];
 }
 
 export interface ArtifactSnapshot {

@@ -626,6 +626,7 @@ export function createPairPlugin(
 
   return {
     id: "pair",
+    kindLabel: "Pair session",
     version: getPairPackageVersion(),
     namespace: "pair",
     register(context: PairPluginContext): void {

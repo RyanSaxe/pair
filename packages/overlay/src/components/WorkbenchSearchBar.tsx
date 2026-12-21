@@ -30,8 +30,10 @@ export interface WorkbenchSearchBarProps {
   readonly completion: NamespaceCompletionState | null;
   readonly menuOpen: boolean;
   readonly effectiveView: WorkbenchView;
+  readonly enableHubsTab?: boolean;
   readonly inboxCount: number;
   readonly waitingCount: number;
+  readonly hubsLiveCount?: number;
   readonly backLabel: string;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
@@ -51,60 +53,86 @@ function preventMouseFocusSteal(ev: { preventDefault: () => void }): void {
   if (!isCoarsePointer()) ev.preventDefault();
 }
 
+function WorkbenchTabButton(props: {
+  readonly view: WorkbenchView;
+  readonly label: string;
+  readonly active: boolean;
+  readonly count?: number;
+  readonly countClassName?: string;
+  readonly onSelect: (next: WorkbenchView) => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      role="tab"
+      className="cw-tab"
+      data-tab={props.view}
+      aria-selected={props.active}
+      data-active={props.active ? "" : undefined}
+      onMouseDown={preventMouseFocusSteal}
+      onClick={() => props.onSelect(props.view)}
+    >
+      <span>{props.label}</span>
+      {(props.count ?? 0) > 0 && (
+        <i
+          className={
+            props.countClassName
+              ? `cw-tab-n ${props.countClassName}`
+              : "cw-tab-n"
+          }
+        >
+          {props.count}
+        </i>
+      )}
+    </button>
+  );
+}
+
 export function WorkbenchTabs(props: {
   readonly effectiveView: WorkbenchView;
+  readonly enableHubsTab?: boolean;
   readonly inboxCount: number;
   readonly waitingCount: number;
+  readonly hubsLiveCount?: number;
   readonly onChangeView: (next: WorkbenchView) => void;
 }): ReactElement {
   return (
     <div className="cw-tabs" role="tablist" aria-label="Workbench view">
       <div className="cw-tabs-list">
-        <button
-          type="button"
-          role="tab"
-          className="cw-tab"
-          data-tab="inbox"
-          aria-selected={props.effectiveView === "inbox"}
-          data-active={props.effectiveView === "inbox" ? "" : undefined}
-          onMouseDown={preventMouseFocusSteal}
-          onClick={() => props.onChangeView("inbox")}
-        >
-          <span>Inbox</span>
-          {props.inboxCount > 0 && (
-            <i className="cw-tab-n">{props.inboxCount}</i>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="cw-tab"
-          data-tab="waiting"
-          aria-selected={props.effectiveView === "waiting"}
-          data-active={props.effectiveView === "waiting" ? "" : undefined}
-          onMouseDown={preventMouseFocusSteal}
-          onClick={() => props.onChangeView("waiting")}
-        >
-          <span>Waiting on agent</span>
-          {props.waitingCount > 0 && (
-            <i className="cw-tab-n is-muted">{props.waitingCount}</i>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          className="cw-tab"
-          data-tab="search"
-          aria-selected={props.effectiveView === "search"}
-          data-active={props.effectiveView === "search" ? "" : undefined}
-          onMouseDown={preventMouseFocusSteal}
-          onClick={() => props.onChangeView("search")}
-        >
-          <span>Search</span>
-        </button>
+        <WorkbenchTabButton
+          view="inbox"
+          label="Inbox"
+          active={props.effectiveView === "inbox"}
+          count={props.inboxCount}
+          onSelect={props.onChangeView}
+        />
+        <WorkbenchTabButton
+          view="waiting"
+          label="Waiting on agent"
+          active={props.effectiveView === "waiting"}
+          count={props.waitingCount}
+          countClassName="is-muted"
+          onSelect={props.onChangeView}
+        />
+        {props.enableHubsTab && (
+          <WorkbenchTabButton
+            view="hubs"
+            label="Hubs"
+            active={props.effectiveView === "hubs"}
+            count={props.hubsLiveCount}
+            countClassName="is-live"
+            onSelect={props.onChangeView}
+          />
+        )}
+        <WorkbenchTabButton
+          view="search"
+          label="Search"
+          active={props.effectiveView === "search"}
+          onSelect={props.onChangeView}
+        />
       </div>
       <span className="cw-tabs-hint" aria-hidden="true">
-        [ ] or Ctrl+1–3
+        {props.enableHubsTab ? "[ ] or Ctrl+1–4" : "[ ] or Ctrl+1–3"}
       </span>
     </div>
   );
@@ -192,11 +220,10 @@ function handleNavigationKey(
   event: KeyboardEvent<HTMLInputElement>,
   props: WorkbenchSearchBarProps,
 ): void {
-  const nextTab = resolveTabSwitchForKey(
-    event,
-    props.effectiveView,
-    props.query.length === 0,
-  );
+  const nextTab = resolveTabSwitchForKey(event, props.effectiveView, {
+    allowBracket: props.query.length === 0,
+    enableHubsTab: props.enableHubsTab,
+  });
   if (nextTab) {
     event.preventDefault();
     event.stopPropagation();
@@ -349,6 +376,7 @@ function dispatchSearchInputKey(
 const SEARCH_PLACEHOLDERS: Readonly<Record<WorkbenchView, string>> = {
   inbox: "Filter inbox or type in:",
   waiting: "Filter waiting on agent or type in:",
+  hubs: "Filter hubs by name, kind, or status…",
   search: "Search everything or type in:",
 };
 
@@ -453,8 +481,10 @@ export function WorkbenchSearchBar(
       </SurfaceHeader>
       <WorkbenchTabs
         effectiveView={props.effectiveView}
+        enableHubsTab={props.enableHubsTab}
         inboxCount={props.inboxCount}
         waitingCount={props.waitingCount}
+        hubsLiveCount={props.hubsLiveCount}
         onChangeView={props.onChangeView}
       />
     </div>

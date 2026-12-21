@@ -10,7 +10,6 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import type {
   Anchor as OverlayAnchor,
-  ArtifactIndexEntry,
   ArtifactMeta,
   ArtifactSnapshot,
   Attachment as OverlayAttachment,
@@ -879,80 +878,6 @@ export function buildArtifactSnapshot(
     store.getCollection(targetId),
   );
   return { meta: resolved.meta, feedback, url: resolved.url };
-}
-
-function formatProviderKindLabel(providerId: string): string {
-  const trimmed = providerId.trim();
-  if (!trimmed || trimmed.toLowerCase() === "collection") return "Collection";
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
-function formatArtifactKindLabel(kind: "html" | "tsx" | "url"): string {
-  if (kind === "tsx") return "TSX";
-  if (kind === "url") return "URL";
-  return "HTML";
-}
-
-export function buildArtifactIndexEntries(
-  store: PairStore,
-): ArtifactIndexEntry[] {
-  const collections = store.listCollections();
-  const backingPageIds = new Set<string>();
-  const collectionPrefixes: string[] = [];
-  const entries: ArtifactIndexEntry[] = [];
-
-  for (const collection of collections) {
-    collectionPrefixes.push(`${collection.id}--`);
-    for (const page of collection.pages) {
-      backingPageIds.add(page.artifactId);
-      backingPageIds.add(`${collection.id}--${page.id}`);
-    }
-    const sidecar = readOverlaySidecar(store, collection.id);
-    const threads = store.listThreads(collection.id);
-    const unreadCount = threads.filter((t) => t.state === "unread").length;
-    const draftCount = sidecar.notes.filter((n) => !n.submittedIn).length;
-    entries.push({
-      artifactId: collection.id,
-      title: collection.title,
-      format: "html",
-      url: collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
-      updatedAt: collection.updatedAt,
-      revision: collection.round,
-      unreadCount,
-      draftCount,
-      archived: collection.archived,
-      kindLabel: formatProviderKindLabel(collection.providerId),
-      targetKind: "collection",
-    });
-  }
-
-  for (const artifact of store.listArtifacts()) {
-    if (
-      backingPageIds.has(artifact.id) ||
-      collectionPrefixes.some((prefix) => artifact.id.startsWith(prefix))
-    ) {
-      continue;
-    }
-    const sidecar = readOverlaySidecar(store, artifact.id);
-    const threads = store.listThreads(artifact.id);
-    const unreadCount = threads.filter((t) => t.state === "unread").length;
-    const draftCount = sidecar.notes.filter((n) => !n.submittedIn).length;
-    entries.push({
-      artifactId: artifact.id,
-      title: artifact.title,
-      format: artifact.kind === "url" ? "proxy" : artifact.kind,
-      url: `/a/${encodeURIComponent(artifact.id)}`,
-      updatedAt: artifact.updatedAt,
-      revision: artifact.currentRevision,
-      unreadCount,
-      draftCount,
-      archived: artifact.archived,
-      kindLabel: formatArtifactKindLabel(artifact.kind),
-      targetKind: "artifact",
-    });
-  }
-
-  return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export function buildSnapshotSummaries(

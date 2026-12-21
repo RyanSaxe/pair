@@ -177,13 +177,13 @@ export { normalizeReplyTheme } from "./compiler/reply-render.ts";
 export type { ReplyTheme } from "./compiler/reply-render.ts";
 
 export { buildArtifactRevisionEntries } from "./routes-artifact-views.ts";
+export { buildArtifactIndexEntries } from "./overlay-index.ts";
 export {
   LiveRunSchema,
   LiveRunStateSchema,
   LiveRunStepSchema,
   StatusLineSchema,
   TargetStatusUpdateInputSchema,
-  buildArtifactIndexEntries,
   buildArtifactSnapshot,
   buildFeedbackState,
   buildSnapshotSummaries,
