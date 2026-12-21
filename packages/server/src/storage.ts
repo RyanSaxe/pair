@@ -142,7 +142,7 @@ function deriveNextThreadState(
   }
   if (input.state) return input.state;
   if (input.ack) {
-    return "replying";
+    return "waiting";
   }
   return "unread";
 }

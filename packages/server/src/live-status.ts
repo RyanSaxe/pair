@@ -51,11 +51,12 @@ export function resolveThreadRunLabel(options: {
   readonly sidecar?: OverlaySidecar;
 }): string {
   const { store, targetId, threadId, sidecar } = options;
+  const snippet = extractThreadSnippet(store, targetId, threadId);
+  if (snippet) return snippet;
   const effectiveSidecar = sidecar ?? readOverlaySidecar(store, targetId);
   const seq = effectiveSidecar.threadExtras[threadId]?.seq;
   if (seq !== undefined) return `Thread #${seq}`;
-  const snippet = extractThreadSnippet(store, targetId, threadId);
-  return snippet ? `Thread: ${snippet}` : "Thread";
+  return "Thread";
 }
 
 function lastStepText(run?: LiveRun): string | undefined {

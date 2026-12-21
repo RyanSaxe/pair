@@ -236,18 +236,37 @@ function ComposerSubmitButton(props: {
   );
 }
 
-function IncludeInReviewFooter(props: {
-  checked: boolean;
-  onToggle?: () => void;
+function ComposerFooterMeta(props: {
+  mode: "note" | "ask";
+  onModeChange?: (mode: "note" | "ask") => void;
+  onCaptureFocus: () => void;
+  onRestoreFocus: () => void;
+  includeInReview: boolean;
+  onToggleIncludeInReview?: () => void;
 }): ReactElement | null {
-  if (!props.onToggle) return null;
+  if (props.onModeChange) {
+    return (
+      <div className="composer-meta">
+        <ModeToggle
+          mode={props.mode}
+          onModeChange={props.onModeChange}
+          onCaptureFocus={props.onCaptureFocus}
+          onRestoreFocus={props.onRestoreFocus}
+        />
+      </div>
+    );
+  }
+  if (!props.onToggleIncludeInReview) return null;
   return (
     <div className="composer-meta">
-      <label className="check" data-checked={props.checked ? "true" : "false"}>
+      <label
+        className="check"
+        data-checked={props.includeInReview ? "true" : "false"}
+      >
         <input
           type="checkbox"
-          checked={props.checked}
-          onChange={props.onToggle}
+          checked={props.includeInReview}
+          onChange={props.onToggleIncludeInReview}
           style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}
         />
         <i>
@@ -430,32 +449,20 @@ export function Composer(props: ComposerProps): ReactElement {
           />
         </div>
         <div className="composer-bar">
-          {props.onModeChange ? (
-            <>
-              <ModeToggle
-                mode={props.mode}
-                onModeChange={props.onModeChange}
-                onCaptureFocus={captureTextareaFocus}
-                onRestoreFocus={restoreTextareaFocus}
-              />
-              <span className="grow" />
-              {tools}
-              {submitButton}
-            </>
-          ) : (
-            <>
-              {tools}
-              <span className="grow" />
-              {props.rightSlot}
-              {submitButton}
-            </>
-          )}
+          {tools}
+          <span className="grow" />
+          {props.rightSlot}
+          {submitButton}
         </div>
       </div>
 
-      <IncludeInReviewFooter
-        checked={props.includeInReview === true}
-        onToggle={props.onToggleIncludeInReview}
+      <ComposerFooterMeta
+        mode={props.mode}
+        onModeChange={props.onModeChange}
+        onCaptureFocus={captureTextareaFocus}
+        onRestoreFocus={restoreTextareaFocus}
+        includeInReview={props.includeInReview === true}
+        onToggleIncludeInReview={props.onToggleIncludeInReview}
       />
     </div>
   );

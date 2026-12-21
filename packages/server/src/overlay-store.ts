@@ -419,7 +419,11 @@ function resolveAckMessageId(
   extra?: ThreadExtra,
 ): string | undefined {
   if (extra?.acknowledgedMessageId) return extra.acknowledgedMessageId;
-  if (thread.state === "replying") {
+  const last = thread.messages.at(-1);
+  if (
+    thread.state === "replying" ||
+    (last?.author === "agent" && last.ack === true)
+  ) {
     return findLastReviewerMessageId(thread.messages);
   }
   return undefined;

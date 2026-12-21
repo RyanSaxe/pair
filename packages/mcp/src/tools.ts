@@ -5,6 +5,7 @@ import type { Artifact, FeedbackBatch } from "@ryansaxe/pair-protocol";
 import {
   buildThreadSearchDocument,
   checkUpstreamReachable,
+  formatThreadRunId,
   isLoopbackUrl,
   shouldIndexThread,
   updateTargetStatus,
@@ -630,7 +631,7 @@ function recordThreadReplyStatus(options: {
     updateTargetStatus(hub, input.targetId, {
       text: "Replied to thread",
       state: "done",
-      runId: "main",
+      runId: formatThreadRunId(input.threadId),
       threadId: input.threadId,
     });
     saveAgentReplyNotification({
@@ -645,8 +646,8 @@ function recordThreadReplyStatus(options: {
   if (input.ack) {
     updateTargetStatus(hub, input.targetId, {
       text: "Acknowledged",
-      state: "running",
-      runId: "main",
+      state: "done",
+      runId: formatThreadRunId(input.threadId),
       threadId: input.threadId,
     });
   }

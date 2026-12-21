@@ -251,7 +251,7 @@ async function assertAgentThreadReplyTracksOwnRun(
   assert.equal(ackRes.status, 200);
   const ackState = await fetchFeedbackStatus(url, targetId);
   assert.ok(ackState.status && ackState.runs);
-  assert.equal(ackState.runs[threadRunId]?.state, "running");
+  assert.equal(ackState.runs[threadRunId]?.state, "done");
   assert.equal(ackState.runs[threadRunId]?.steps.at(-1)?.text, "Acknowledged");
   assert.equal(ackState.runs.main?.state, "running");
   assert.equal(ackState.status.state, "running");
@@ -455,7 +455,7 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
   assert.equal(runs1.main, undefined);
   assert.deepEqual(
     [runs1[`thread:${t1}`]?.label, runs1[`thread:${t2}`]?.label],
-    ["Thread #1", "Thread #2"],
+    ["First question", "Second question"],
   );
 
   await fetch(`${env.url}/api/targets/multi-thread/threads/${t1}/messages`, {
@@ -477,6 +477,14 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
   assert.equal(runs3.main?.state, "running");
   assert.equal(runs3[`thread:${t1}`], undefined);
   assert.equal(runs3[`thread:${t2}`]?.state, "running");
+
+  await fetch(`${env.url}/api/targets/multi-thread/threads/${t2}/messages`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ author: "agent", ack: true }),
+  });
+  const runsAfterAck = await fetchFeedbackRuns(env.url, "multi-thread");
+  assert.equal(runsAfterAck[`thread:${t2}`]?.state, "done");
 
   for (let i = 1; i <= 8; i += 1) {
     await postStatus(env.url, "multi-thread", {
@@ -529,7 +537,7 @@ async function assertIsolatedThreadRunRunning(
   const run = state.runs[runId];
   assert.ok(run);
   assert.equal(run.state, "running");
-  assert.match(run.label, /^Thread:/);
+  assert.equal(run.label, "Can we tighten the retry cap?");
 }
 
 void test("POST /api/targets/:id/threads and /messages record isolated thread:<id> live runs for reviewer messages", async (t) => {

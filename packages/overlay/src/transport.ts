@@ -136,6 +136,7 @@ const VALID_DELIVERY_STATES = new Set([
 
 const OFFLINE_ERROR_THRESHOLD = 3;
 const RECONNECT_BACKOFF_MS = [1000, 2000, 5000] as const;
+const RECONNECT_GRACE_MS = 1500;
 const RESUME_RECONNECT_DEBOUNCE_MS = 800;
 
 function isServerEvent(value: unknown): value is ServerEvent {
@@ -278,6 +279,7 @@ function subscribeSse(
   let source: EventSource | null = null;
   let detachCurrent: (() => void) | null = null;
   let reconnectTimer: number | null = null;
+  let reconnectGraceTimer: number | null = null;
   let lastResumeReconnectAt = 0;
 
   const setState = (next: ConnectionState): void => {
@@ -286,6 +288,23 @@ function subscribeSse(
     options?.onConnectionChange?.(next);
   };
   options?.onConnectionChange?.(state);
+
+  const clearReconnectGraceTimer = (): void => {
+    if (reconnectGraceTimer !== null) {
+      window.clearTimeout(reconnectGraceTimer);
+      reconnectGraceTimer = null;
+    }
+  };
+
+  const scheduleReconnectingState = (): void => {
+    if (closed || state !== "connected" || reconnectGraceTimer !== null) return;
+    reconnectGraceTimer = window.setTimeout(() => {
+      reconnectGraceTimer = null;
+      if (!closed && consecutiveErrors > 0 && state === "connected") {
+        setState("reconnecting");
+      }
+    }, RECONNECT_GRACE_MS);
+  };
 
   const clearReconnectTimer = (): void => {
     if (reconnectTimer !== null) {
@@ -321,9 +340,10 @@ function subscribeSse(
     const onMessage = (msg: Event): void => {
       if (closed || source !== next) return;
       const parsed = parseSseEvent(msg);
+      clearReconnectGraceTimer();
+      consecutiveErrors = 0;
+      backoffIndex = 0;
       if (state !== "connected") {
-        consecutiveErrors = 0;
-        backoffIndex = 0;
         setState("connected");
       }
       if (parsed) listener(parsed);
@@ -331,6 +351,7 @@ function subscribeSse(
     const onOpen = (): void => {
       if (closed || source !== next) return;
       clearReconnectTimer();
+      clearReconnectGraceTimer();
       backoffIndex = 0;
       const recovering = state === "reconnecting" || state === "offline";
       consecutiveErrors = 0;
@@ -342,7 +363,12 @@ function subscribeSse(
       consecutiveErrors += 1;
       const offline =
         !navigator.onLine || consecutiveErrors >= OFFLINE_ERROR_THRESHOLD;
-      setState(offline ? "offline" : "reconnecting");
+      if (offline) {
+        clearReconnectGraceTimer();
+        setState("offline");
+      } else {
+        scheduleReconnectingState();
+      }
       if (next.readyState === EventSource.CLOSED) scheduleReconnect();
     };
 
@@ -417,6 +443,7 @@ function subscribeSse(
   return (): void => {
     closed = true;
     clearReconnectTimer();
+    clearReconnectGraceTimer();
     closeCurrentSource();
     window.removeEventListener("offline", onNetworkChange);
     window.removeEventListener("online", onNetworkChange);

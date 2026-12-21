@@ -563,7 +563,7 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
   assert.equal(threadRes.status, 201);
   assert.equal(threadRes.data.thread.state, "waiting");
 
-  // Agent ack -> replying, then reply -> unread, then agree -> resolved
+  // Agent ack -> waiting (quiet receipt), then reply -> unread, then agree -> resolved
   const ackRes = await fetchJson(
     `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/messages`,
     threadSchema,
@@ -573,7 +573,7 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
       body: JSON.stringify({ author: "agent", ack: true }),
     },
   );
-  assert.equal(ackRes.data.thread.state, "replying");
+  assert.equal(ackRes.data.thread.state, "waiting");
 
   const replyRes = await fetchJson(
     `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/messages`,

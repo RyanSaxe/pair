@@ -402,7 +402,7 @@ void test("ask_user -> reviewer reply with selectedOptionId wakes thread.lease o
   assert.equal(ackRes.isError, undefined);
   assert.equal(
     env.hub.store.getThread(askPayload.targetId, askPayload.threadId)?.state,
-    "replying",
+    "waiting",
   );
 
   const followUpRes = await client.callTool({
