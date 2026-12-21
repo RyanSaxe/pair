@@ -753,7 +753,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   assert.equal(sheetInfo.ariaLabel, "Inbox, hubs and search");
   assert.equal(
     sheetInfo.inboxTabText.replaceAll(/\s+/g, ""),
-    `Inbox${bellCountText}`,
+    `Inbox(${bellCountText})`,
   );
   assert.equal(
     sheetInfo.desc,

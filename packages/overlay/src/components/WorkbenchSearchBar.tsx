@@ -58,7 +58,6 @@ function WorkbenchTabButton(props: {
   readonly label: string;
   readonly active: boolean;
   readonly count?: number;
-  readonly countClassName?: string;
   readonly onSelect: (next: WorkbenchView) => void;
 }): ReactElement {
   return (
@@ -73,16 +72,8 @@ function WorkbenchTabButton(props: {
       onClick={() => props.onSelect(props.view)}
     >
       <span>{props.label}</span>
-      {(props.count ?? 0) > 0 && (
-        <i
-          className={
-            props.countClassName
-              ? `cw-tab-n ${props.countClassName}`
-              : "cw-tab-n"
-          }
-        >
-          {props.count}
-        </i>
+      {props.count !== undefined && (
+        <span className="cw-tab-n">({props.count})</span>
       )}
     </button>
   );
@@ -111,7 +102,6 @@ export function WorkbenchTabs(props: {
           label="Waiting on agent"
           active={props.effectiveView === "waiting"}
           count={props.waitingCount}
-          countClassName="is-muted"
           onSelect={props.onChangeView}
         />
         {props.enableHubsTab && (
@@ -119,8 +109,7 @@ export function WorkbenchTabs(props: {
             view="hubs"
             label="Hubs"
             active={props.effectiveView === "hubs"}
-            count={props.hubsLiveCount}
-            countClassName="is-live"
+            count={props.hubsLiveCount ?? 0}
             onSelect={props.onChangeView}
           />
         )}
