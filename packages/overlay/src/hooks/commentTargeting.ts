@@ -751,6 +751,40 @@ export function resolveTargetUnderPoint(
   return resolvePickFromDeepest(deepest, hostElement, ignoreSelectors);
 }
 
+function rectEncloses(outer: DOMRect, inner: BoxRect, tol = 4): boolean {
+  return (
+    outer.left <= inner.left + tol &&
+    outer.right >= inner.left + inner.width - tol &&
+    outer.top <= inner.top + tol &&
+    outer.bottom >= inner.top + inner.height - tol
+  );
+}
+
+function resolveRegionHost(
+  centerEl: Element,
+  dragRect: BoxRect,
+  hostElement: HTMLElement,
+): Element {
+  let cur: Element = centerEl;
+  while (cur !== document.body && cur !== document.documentElement) {
+    const parent = cur.parentElement;
+    if (
+      !parent ||
+      parent === document.documentElement ||
+      parent === hostElement
+    ) {
+      break;
+    }
+    const rect = cur.getBoundingClientRect();
+    const isCollapsible = cur.tagName === "DETAILS";
+    if (!isCollapsible && rectEncloses(rect, dragRect)) {
+      return cur;
+    }
+    cur = parent;
+  }
+  return cur === document.documentElement ? document.body : cur;
+}
+
 export function buildRegionAnchor(
   dragRect: BoxRect,
   hostElement: HTMLElement,
@@ -765,7 +799,8 @@ export function buildRegionAnchor(
       hostElement,
       ignoreSelectors,
     ) ?? document.body;
-  const hostRect = centerEl.getBoundingClientRect();
+  const hostEl = resolveRegionHost(centerEl, dragRect, hostElement);
+  const hostRect = hostEl.getBoundingClientRect();
   const w = Math.max(1, hostRect.width);
   const h = Math.max(1, hostRect.height);
   const diagramEl = centerEl.closest("[data-mermaid-source]");
@@ -774,7 +809,7 @@ export function buildRegionAnchor(
   return {
     anchor: {
       kind: "region",
-      hostSelector: computeStableSelector(centerEl),
+      hostSelector: computeStableSelector(hostEl),
       label: `Region · ${labelForElement(centerEl)}`,
       relBox: {
         x: (dragRect.left - hostRect.left) / w,

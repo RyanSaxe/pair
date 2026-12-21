@@ -12,6 +12,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolvePopoverTarget, upsertAttachment } from "../actions.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
+import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   IDLE_SURFACE,
   type HostModalSurface,
@@ -219,7 +220,7 @@ export function launchRegionStage(
           kind: "region",
           anchor: info.anchor,
           rect: info.rect,
-          mode: env.readOnlyNotes ? "ask" : "note",
+          mode: env.readOnlyNotes ? "ask" : readDefaultCommentMode(),
         },
       },
     });

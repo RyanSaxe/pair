@@ -476,6 +476,7 @@ export const PAIR_CARDS_CSS = `
   flex: none;
 }
 .pair-round-progress {
+  box-sizing: border-box;
   padding: 0;
 }
 .pair-round-progress-head {
@@ -512,9 +513,10 @@ export const PAIR_CARDS_CSS = `
   color: var(--fg-3);
   font-size: 11.5px;
   flex: none;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.pair-round-progress[open] > .pair-round-progress-head::after {
-  content: "▴";
+.pair-round-progress[open]:not([data-animating="closing"]) > .pair-round-progress-head::after {
+  transform: rotate(180deg);
 }
 .pair-round-progress[open] > .pair-prog-list:first-of-type {
   margin-top: 0;
@@ -630,6 +632,7 @@ export const PAIR_CARDS_CSS = `
   overflow-wrap: anywhere;
 }
 .pair-round-summary {
+  box-sizing: border-box;
   background: var(--raise);
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -659,9 +662,10 @@ export const PAIR_CARDS_CSS = `
   content: "▾";
   color: var(--fg-3);
   font-size: 11.5px;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.pair-round-summary[open] > .pair-round-summary-head::after {
-  content: "▴";
+.pair-round-summary[open]:not([data-animating="closing"]) > .pair-round-summary-head::after {
+  transform: rotate(180deg);
 }
 .pair-round-summary-list {
   list-style: none;

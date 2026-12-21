@@ -819,5 +819,71 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     });
   }
 
+  /* Smooth disclosure height animation for Work activity and round summary cards */
+  const workDetailsAnims = new WeakMap();
+  document.addEventListener("click", (evt) => {
+    if (evt.defaultPrevented || evt.metaKey || evt.ctrlKey || evt.shiftKey || evt.altKey) {
+      return;
+    }
+    const target = evt.target;
+    if (!(target instanceof Element)) return;
+    const summary = target.closest(".pair-round-progress-head, .pair-round-summary-head");
+    if (!(summary instanceof HTMLElement)) return;
+    const details = summary.parentElement;
+    if (!(details instanceof HTMLDetailsElement)) return;
+    if (
+      typeof details.animate !== "function" ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    evt.preventDefault();
+    const prev = workDetailsAnims.get(details);
+    const startH = details.getBoundingClientRect().height;
+    const wasClosing = details.dataset.animating === "closing";
+    const wasOpening = details.dataset.animating === "opening";
+    if (prev) {
+      prev.onfinish = null;
+      prev.cancel();
+      workDetailsAnims.delete(details);
+    }
+    const shouldOpen = wasClosing ? true : wasOpening ? false : !details.open;
+    const cs = getComputedStyle(details);
+    const borderY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0);
+    if (shouldOpen) {
+      details.style.overflow = "hidden";
+      details.open = true;
+      details.dataset.animating = "opening";
+      const endH = details.getBoundingClientRect().height;
+      const anim = details.animate(
+        [{ height: startH + "px" }, { height: endH + "px" }],
+        { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      );
+      workDetailsAnims.set(details, anim);
+      anim.onfinish = () => {
+        if (workDetailsAnims.get(details) !== anim) return;
+        workDetailsAnims.delete(details);
+        details.style.overflow = "";
+        delete details.dataset.animating;
+      };
+      return;
+    }
+    const endH = summary.getBoundingClientRect().height + borderY;
+    details.style.overflow = "hidden";
+    details.dataset.animating = "closing";
+    const anim = details.animate(
+      [{ height: startH + "px" }, { height: endH + "px" }],
+      { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    workDetailsAnims.set(details, anim);
+    anim.onfinish = () => {
+      if (workDetailsAnims.get(details) !== anim) return;
+      workDetailsAnims.delete(details);
+      details.open = false;
+      details.style.overflow = "";
+      delete details.dataset.animating;
+    };
+  });
+
   installLiveSessionEvents();
 `.trim();
