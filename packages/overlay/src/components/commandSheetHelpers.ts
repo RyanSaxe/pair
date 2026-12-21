@@ -20,6 +20,7 @@ import {
   resolveAnchorRoute,
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
+import { navigateHostOrAssign } from "../route.ts";
 import type { SheetInitialTab } from "../state/surface.ts";
 import {
   isAttachedUrlPage,
@@ -72,7 +73,7 @@ export function focusElementInsidePane(
 }
 
 function navigateToHref(href: string): void {
-  window.location.assign(isOriginRelativeHref(href) ? href : "/");
+  navigateHostOrAssign(isOriginRelativeHref(href) ? href : "/");
 }
 
 function isUndoShortcut(ev: KeyboardEvent<HTMLDialogElement>): boolean {

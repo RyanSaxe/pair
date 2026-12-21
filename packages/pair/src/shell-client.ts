@@ -848,6 +848,18 @@ export function buildShellClientScript(
     return false;
   }
 
+  window.addEventListener("pair-overlay:navigate", (evt) => {
+    const href = evt?.detail?.href;
+    if (typeof href !== "string" || !href) return;
+    const dest = new URL(href, window.location.origin);
+    if (dest.origin !== window.location.origin) return;
+    const parsed = parseSameSessionRoute(dest.pathname);
+    if (!parsed) return;
+    evt.preventDefault();
+    closeAllPops();
+    void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
+  });
+
   window.addEventListener("popstate", () => {
     const parsed = parseSameSessionRoute(window.location.pathname);
     if (parsed) {

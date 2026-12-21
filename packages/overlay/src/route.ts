@@ -216,6 +216,22 @@ export function buildArtifactRouteUrl(
   return `${base}${normalized}`;
 }
 
+export function tryHostNavigate(href: string): boolean {
+  if (typeof window === "undefined") return false;
+  const evt = new CustomEvent("pair-overlay:navigate", {
+    detail: { href },
+    cancelable: true,
+  });
+  return !window.dispatchEvent(evt);
+}
+
+export function navigateHostOrAssign(href: string): void {
+  if (typeof window === "undefined") return;
+  if (!tryHostNavigate(href)) {
+    window.location.assign(href);
+  }
+}
+
 export function reloadLatestRevision(): void {
   const { pathname } = window.location;
   const artMatch = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(pathname);

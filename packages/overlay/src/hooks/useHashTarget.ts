@@ -12,6 +12,7 @@ import type {
 import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
+  navigateHostOrAssign,
   parseOverlayHashTarget,
   resolveAnchorRoute,
 } from "../route.ts";
@@ -45,7 +46,7 @@ function openOrRedirectAnchoredItem(options: {
   const targetRoute = resolveAnchorRoute(anchor, artifactId);
   if (targetRoute && !anchorMatchesRoute(anchor, currentRoute, artifactId)) {
     const dest = buildArtifactRouteUrl(artifactId, targetRoute);
-    window.location.assign(`${dest}#${kind}=${encodeURIComponent(id)}`);
+    navigateHostOrAssign(`${dest}#${kind}=${encodeURIComponent(id)}`);
     return;
   }
   clearOverlayHash();

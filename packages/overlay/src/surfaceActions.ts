@@ -23,11 +23,13 @@ import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
   currentNormalizedRoute,
+  navigateHostOrAssign,
   normalizeRoutePath,
   parseOverlayHashTarget,
   reloadLatestRevision,
   resolveAnchorRoute,
   savePendingOpen,
+  tryHostNavigate,
 } from "./route.ts";
 import { isOriginRelativeHref } from "./state/notifications.ts";
 import type { StatusPillAction } from "./state/status.ts";
@@ -110,19 +112,72 @@ function waitForAnchorThenRun(
   isStale: () => boolean,
   onReady: () => void,
 ): void {
-  let framesLeft = 8;
-  const step = (): void => {
+  let done = false;
+  let observer: MutationObserver | null = null;
+  let timerId: number | null = null;
+  let rafId: number | null = null;
+  let revealedTab = false;
+
+  const cleanup = (): void => {
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+    if (rafId !== null) {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  };
+
+  const finish = (): void => {
+    if (done) return;
+    done = true;
+    cleanup();
     if (isStale()) return;
-    framesLeft -= 1;
-    if (resolveAnchorRect(anchor) !== null || framesLeft <= 0) {
-      actions.scrollAnchorIfOffscreen(anchor);
-      window.dispatchEvent(new Event("resize"));
-      onReady();
+    actions.scrollAnchorIfOffscreen(anchor);
+    window.dispatchEvent(new Event("resize"));
+    onReady();
+  };
+
+  const check = (): void => {
+    if (done || isStale()) {
+      cleanup();
       return;
     }
-    window.requestAnimationFrame(step);
+    if (resolveAnchorRect(anchor) !== null) {
+      finish();
+      return;
+    }
+    if (!revealedTab) {
+      const hiddenTab = findHiddenTabDetail(anchor);
+      if (hiddenTab) {
+        revealedTab = true;
+        window.dispatchEvent(
+          new CustomEvent("pair:reveal-anchor", { detail: hiddenTab }),
+        );
+      }
+    }
   };
-  window.requestAnimationFrame(step);
+
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    observer = new MutationObserver(() => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        check();
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  timerId = window.setTimeout(finish, 900);
+  rafId = window.requestAnimationFrame(() => {
+    rafId = null;
+    check();
+  });
 }
 
 export function openNewPopoverSurface(
@@ -193,9 +248,12 @@ function redirectIfDifferentRoute(options: {
   ) {
     return false;
   }
-  savePendingOpen(artifactId, { kind, id });
   const dest = buildArtifactRouteUrl(artifactId, targetRoute);
-  window.location.assign(`${dest}#${kind}=${encodeURIComponent(id)}`);
+  const href = `${dest}#${kind}=${encodeURIComponent(id)}`;
+  if (!tryHostNavigate(href)) {
+    savePendingOpen(artifactId, { kind, id });
+    window.location.assign(href);
+  }
   return true;
 }
 
@@ -221,12 +279,14 @@ export function openItemSurface(
   ) {
     return;
   }
-  const hiddenTab = anchor ? findHiddenTabDetail(anchor) : null;
-  if (anchor && hiddenTab) {
+  if (anchor && anchor.kind !== "page" && resolveAnchorRect(anchor) === null) {
     env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
-    window.dispatchEvent(
-      new CustomEvent("pair:reveal-anchor", { detail: hiddenTab }),
-    );
+    const hiddenTab = findHiddenTabDetail(anchor);
+    if (hiddenTab) {
+      window.dispatchEvent(
+        new CustomEvent("pair:reveal-anchor", { detail: hiddenTab }),
+      );
+    }
     waitForAnchorThenRun(
       anchor,
       () => openSeqRef.current !== seq,
@@ -538,7 +598,7 @@ export function navigateToNotification(item: NotificationItem): void {
   const target = isOriginRelativeHref(item.href)
     ? item.href
     : item.fallbackHref;
-  if (isOriginRelativeHref(target)) window.location.assign(target);
+  if (isOriginRelativeHref(target)) navigateHostOrAssign(target);
 }
 
 function jumpToHashElement(id: string): void {
@@ -618,7 +678,7 @@ function handleModeStatusAction(
     return;
   }
   if (isOriginRelativeHref(action.href)) {
-    window.location.assign(action.href);
+    navigateHostOrAssign(action.href);
   }
 }
 
