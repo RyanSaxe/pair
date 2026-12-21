@@ -58,6 +58,7 @@
   flex: 1 1 auto;
   min-height: 0;
   padding: 6px 8px 8px;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -247,7 +248,6 @@
 /* Sheet mode (coarse pointer or narrow viewport) inside .ov-stage */
 .ov-root[data-surface-mode="sheet"] .outline-popover {
   font-size: 14.5px;
-  animation: outline-sheet-up 220ms var(--ease);
 }
 
 .ov-root[data-vv-narrow="true"] .outline-pages,
@@ -300,13 +300,6 @@
 @keyframes outline-fade {
   from {
     opacity: 0;
-  }
-}
-
-@keyframes outline-sheet-up {
-  from {
-    transform: translateY(50%);
-    opacity: 0.4;
   }
 }
 

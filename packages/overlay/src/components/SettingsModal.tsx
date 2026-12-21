@@ -27,11 +27,22 @@ import type {
 import type { PageTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
   DOCK_SLOT_META,
-  readDockSlot,
-  setDockSlot,
-  subscribeDockSlot,
+  isStatusSlot,
   type DockSlot,
+  type StatusSlot,
 } from "../state/dockSlots.ts";
+import {
+  readOverlayPrefs,
+  resolveLayoutBucket,
+  setActivityBarMode,
+  setBarPlacementSlot,
+  setDefaultCommentMode,
+  subscribeOverlayPrefs,
+  type ActivityBarMode,
+  type DefaultCommentMode,
+  type LayoutBucket,
+  type PlacementTarget,
+} from "../state/overlayPrefs.ts";
 import {
   surfaceSizeKey,
   useDraggableSurface,
@@ -56,8 +67,10 @@ import {
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
-const selectNarrowViewport = (snap: { readonly narrow: boolean }): boolean =>
-  snap.narrow;
+const selectViewportKey = (snap: {
+  readonly width: number;
+  readonly height: number;
+}): string => `${Math.round(snap.width)}x${Math.round(snap.height)}`;
 
 const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
@@ -84,38 +97,86 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
+const TOP_SLOTS: readonly DockSlot[] = ["tl", "tc", "tr"];
 const LEFT_DOCK_SLOTS: readonly DockSlot[] = ["lt", "lm", "lb"];
 const RIGHT_DOCK_SLOTS: readonly DockSlot[] = ["rt", "rm", "rb"];
 const BOTTOM_DOCK_SLOTS: readonly DockSlot[] = ["bl", "bc", "br"];
 
+const ACTIVITY_BAR_OPTIONS: ReadonlyArray<{
+  readonly id: ActivityBarMode;
+  readonly label: string;
+}> = [
+  { id: "sweep", label: "Sweep" },
+  { id: "pulse", label: "Pulse" },
+  { id: "calm", label: "Calm" },
+  { id: "off", label: "Off" },
+];
+
+const COMMENT_MODE_OPTIONS: ReadonlyArray<{
+  readonly id: DefaultCommentMode;
+  readonly label: string;
+}> = [
+  { id: "note", label: "Note" },
+  { id: "ask", label: "Ask" },
+];
+
+function isSlotAllowedForTarget(
+  slotId: DockSlot,
+  target: PlacementTarget,
+  bucket: LayoutBucket,
+): boolean {
+  if (bucket === "compact") return slotId === "tc" || slotId === "bc";
+  if (target === "status") return isStatusSlot(slotId);
+  return true;
+}
+
+function resolveSlotButtonClass(
+  orientation: "vertical" | "horizontal",
+  isTop: boolean,
+): string {
+  if (orientation === "vertical") return "settings-slot-btn is-vert";
+  return isTop
+    ? "settings-slot-btn is-horiz is-top"
+    : "settings-slot-btn is-horiz";
+}
+
 function DockSlotPicker(props: {
   dockSlot: DockSlot;
-  narrowViewport: boolean;
-  onSelectDockSlot: (slot: DockSlot) => void;
+  statusSlot: StatusSlot;
+  bucket: LayoutBucket;
+  onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
 }): ReactElement {
-  const effectiveSlot: DockSlot = props.narrowViewport ? "bc" : props.dockSlot;
-  const activeMeta = DOCK_SLOT_META[effectiveSlot];
+  const [target, setTarget] = useState<PlacementTarget>("dock");
+  const activeSlot: DockSlot =
+    target === "dock" ? props.dockSlot : props.statusSlot;
+  const otherSlot: DockSlot =
+    target === "dock" ? props.statusSlot : props.dockSlot;
+  const targetLabel = target === "dock" ? "Dock" : "Status bar";
+  const otherLabel = target === "dock" ? "Status bar" : "Dock";
 
-  const renderSlotBtn = (
-    slotId: DockSlot,
-    sideLocked: boolean,
-  ): ReactElement => {
+  const renderSlotBtn = (slotId: DockSlot, isTop = false): ReactElement => {
     const meta = DOCK_SLOT_META[slotId];
-    const active = effectiveSlot === slotId;
+    const active = activeSlot === slotId;
+    const isOther = otherSlot === slotId;
+    const allowed = isSlotAllowedForTarget(slotId, target, props.bucket);
+    const shapeClass = resolveSlotButtonClass(meta.orientation, isTop);
     return (
       <button
         key={slotId}
         type="button"
-        className={
-          meta.orientation === "vertical"
-            ? "settings-slot-btn is-vert"
-            : "settings-slot-btn is-horiz"
+        className={shapeClass}
+        data-dock-slot={target === "dock" ? slotId : undefined}
+        data-status-slot={target === "status" ? slotId : undefined}
+        data-other-bar={isOther ? "true" : undefined}
+        title={
+          isOther
+            ? `${otherLabel} is here · Click to swap`
+            : `${targetLabel} at ${meta.shortLabel}`
         }
-        data-dock-slot={slotId}
-        aria-label={`Dock at ${meta.shortLabel}`}
+        aria-label={`${targetLabel} at ${meta.shortLabel}${isOther ? ` (currently ${otherLabel})` : ""}`}
         aria-pressed={active}
-        disabled={sideLocked}
-        onClick={() => props.onSelectDockSlot(slotId)}
+        disabled={!allowed}
+        onClick={() => props.onSelectSlot(target, slotId)}
       />
     );
   };
@@ -123,40 +184,46 @@ function DockSlotPicker(props: {
   return (
     <div className="settings-group">
       <div className="settings-slot-hd">
-        <span className="settings-group-label">Dock position</span>
-        <span className="settings-slot-readout">
-          {activeMeta.label} ·{" "}
-          {activeMeta.orientation === "vertical" ? "Vertical" : "Horizontal"}
-        </span>
+        <span className="settings-group-label">Bar placement</span>
+        <fieldset
+          className="settings-slot-target-seg"
+          aria-label="Bar to position"
+        >
+          <button
+            type="button"
+            className="settings-slot-target-btn"
+            aria-pressed={target === "dock"}
+            onClick={() => setTarget("dock")}
+          >
+            Dock
+          </button>
+          <button
+            type="button"
+            className="settings-slot-target-btn"
+            aria-pressed={target === "status"}
+            onClick={() => setTarget("status")}
+          >
+            Status bar
+          </button>
+        </fieldset>
       </div>
       <fieldset
         className="settings-slot-frame"
-        aria-label="Dock position on viewport edge"
+        aria-label={`${targetLabel} position on viewport edge`}
       >
-        <span
-          className="settings-slot-tec"
-          title="Top-Edge Console"
-          aria-hidden="true"
-        />
+        <div className="settings-slot-top">
+          {TOP_SLOTS.map((id) => renderSlotBtn(id, true))}
+        </div>
         <div className="settings-slot-rail is-left">
-          {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id, props.narrowViewport))}
+          {LEFT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
         </div>
         <div className="settings-slot-rail is-right">
-          {RIGHT_DOCK_SLOTS.map((id) =>
-            renderSlotBtn(id, props.narrowViewport),
-          )}
+          {RIGHT_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
         </div>
         <div className="settings-slot-bottom">
-          {BOTTOM_DOCK_SLOTS.map((id) =>
-            renderSlotBtn(id, props.narrowViewport && id !== "bc"),
-          )}
+          {BOTTOM_DOCK_SLOTS.map((id) => renderSlotBtn(id))}
         </div>
       </fieldset>
-      {props.narrowViewport && (
-        <p className="settings-hint">
-          Dock stays anchored at bottom center on narrow screens.
-        </p>
-      )}
     </div>
   );
 }
@@ -164,14 +231,19 @@ function DockSlotPicker(props: {
 function AppearanceTab(props: {
   preset: ThemePresetId;
   mode: ThemeMode;
-  narrowViewport: boolean;
+  bucket: LayoutBucket;
   dockSlot: DockSlot;
+  statusSlot: StatusSlot;
+  activityBar: ActivityBarMode;
+  defaultCommentMode: DefaultCommentMode;
   resolvedTheme: PageTheme;
   saving: boolean;
   error: string | null;
   onSelectMode: (mode: ThemeMode) => void;
   onSelectPreset: (preset: ThemePresetId) => void;
-  onSelectDockSlot: (slot: DockSlot) => void;
+  onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
+  onSelectActivityBar: (mode: ActivityBarMode) => void;
+  onSelectCommentMode: (mode: DefaultCommentMode) => void;
 }): ReactElement {
   const modeOptions: ReadonlyArray<{
     id: ThemeMode;
@@ -263,9 +335,46 @@ function AppearanceTab(props: {
 
       <DockSlotPicker
         dockSlot={props.dockSlot}
-        narrowViewport={props.narrowViewport}
-        onSelectDockSlot={props.onSelectDockSlot}
+        statusSlot={props.statusSlot}
+        bucket={props.bucket}
+        onSelectSlot={props.onSelectSlot}
       />
+
+      <div className="settings-group">
+        <span className="settings-group-label">Activity bar</span>
+        <fieldset className="settings-seg" aria-label="Activity bar style">
+          {ACTIVITY_BAR_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="settings-seg-btn"
+              data-activity-bar-opt={opt.id}
+              aria-pressed={props.activityBar === opt.id}
+              onClick={() => props.onSelectActivityBar(opt.id)}
+            >
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </fieldset>
+      </div>
+
+      <div className="settings-group">
+        <span className="settings-group-label">Default comment mode</span>
+        <fieldset className="settings-seg" aria-label="Default comment mode">
+          {COMMENT_MODE_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className="settings-seg-btn"
+              data-comment-mode-opt={opt.id}
+              aria-pressed={props.defaultCommentMode === opt.id}
+              onClick={() => props.onSelectCommentMode(opt.id)}
+            >
+              <span>{opt.label}</span>
+            </button>
+          ))}
+        </fieldset>
+      </div>
     </>
   );
 }
@@ -560,12 +669,46 @@ function useThemeConfigSync(options: {
   };
 }
 
+function useSettingsOverlayPrefs(): {
+  readonly bucket: LayoutBucket;
+  readonly dockSlot: DockSlot;
+  readonly statusSlot: StatusSlot;
+  readonly activityBar: ActivityBarMode;
+  readonly defaultCommentMode: DefaultCommentMode;
+  readonly selectSlot: (target: PlacementTarget, next: DockSlot) => void;
+  readonly selectActivityBar: (mode: ActivityBarMode) => void;
+  readonly selectCommentMode: (mode: DefaultCommentMode) => void;
+} {
+  const vpKey = useVisualViewportSelect(selectViewportKey);
+  const [prefs, setPrefs] = useState(readOverlayPrefs);
+  useEffect(
+    () => subscribeOverlayPrefs(() => setPrefs(readOverlayPrefs())),
+    [],
+  );
+  const [vwStr, vhStr] = vpKey.split("x");
+  const bucket = resolveLayoutBucket(
+    Number(vwStr) || undefined,
+    Number(vhStr) || undefined,
+  );
+  const active = bucket === "compact" ? prefs.compact : prefs.desktop;
+  return {
+    bucket,
+    dockSlot: active.dockSlot,
+    statusSlot: active.statusSlot,
+    activityBar: prefs.activityBar,
+    defaultCommentMode: prefs.defaultCommentMode,
+    selectSlot: (target, next) =>
+      setPrefs(setBarPlacementSlot({ bucket, target, slot: next })),
+    selectActivityBar: (mode) => setPrefs(setActivityBarMode(mode)),
+    selectCommentMode: (mode) => setPrefs(setDefaultCommentMode(mode)),
+  };
+}
+
 export function SettingsModal(props: SettingsModalProps): ReactElement {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const narrowViewport = useVisualViewportSelect(selectNarrowViewport);
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const [activeTab, setActiveTab] = useState<string>("appearance");
-  const [dockSlot, setDockSlotState] = useState<DockSlot>(readDockSlot);
+  const overlayPrefs = useSettingsOverlayPrefs();
   const resize = useResizableSurface("settings");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
@@ -581,13 +724,6 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
     hubBase: props.hubBase,
     hostElement: props.hostElement,
   });
-
-  useEffect(() => subscribeDockSlot(setDockSlotState), []);
-
-  const handleSelectDockSlot = (next: DockSlot): void => {
-    setDockSlotState(next);
-    setDockSlot(next);
-  };
 
   const activeExtension = props.sections.find((s) => s.id === activeTab);
   const currentTabId =
@@ -681,14 +817,19 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
             <AppearanceTab
               preset={themeSync.preset}
               mode={themeSync.mode}
-              narrowViewport={narrowViewport}
-              dockSlot={dockSlot}
+              bucket={overlayPrefs.bucket}
+              dockSlot={overlayPrefs.dockSlot}
+              statusSlot={overlayPrefs.statusSlot}
+              activityBar={overlayPrefs.activityBar}
+              defaultCommentMode={overlayPrefs.defaultCommentMode}
               resolvedTheme={props.theme}
               saving={themeSync.saving}
               error={themeSync.error}
               onSelectMode={(mode) => themeSync.patchTheme({ mode })}
               onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
-              onSelectDockSlot={handleSelectDockSlot}
+              onSelectSlot={overlayPrefs.selectSlot}
+              onSelectActivityBar={overlayPrefs.selectActivityBar}
+              onSelectCommentMode={overlayPrefs.selectCommentMode}
             />
           )}
           {currentTabId === "notifications" && <NotificationsTab />}

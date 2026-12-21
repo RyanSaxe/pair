@@ -147,6 +147,7 @@
   min-width: 184px;
   max-width: calc(100vw - 24px);
   max-height: 240px;
+  overflow-x: hidden;
   overflow-y: auto;
   padding: 4px;
   border-radius: 10px;

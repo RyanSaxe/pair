@@ -14,6 +14,10 @@ import type {
   PinOffset,
   ServerEvent,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  applyServerOverlayPrefs,
+  parseOverlayPrefsFromConfigPayload,
+} from "./state/overlayPrefs.ts";
 
 export type OverlayAction =
   | {
@@ -342,11 +346,25 @@ function subscribeSse(
       if (next.readyState === EventSource.CLOSED) scheduleReconnect();
     };
 
+    const onConfigUpdated = (msg: Event): void => {
+      if (closed || source !== next || !(msg instanceof MessageEvent)) return;
+      if (typeof msg.data !== "string") return;
+      try {
+        const parsed: unknown = JSON.parse(msg.data);
+        const overlay = parseOverlayPrefsFromConfigPayload(parsed);
+        if (overlay) applyServerOverlayPrefs(overlay);
+      } catch {
+        // Ignore malformed config event
+      }
+    };
+
     next.addEventListener("message", onMessage);
+    next.addEventListener("config:updated", onConfigUpdated);
     next.addEventListener("open", onOpen);
     next.addEventListener("error", onError);
     detachCurrent = (): void => {
       next.removeEventListener("message", onMessage);
+      next.removeEventListener("config:updated", onConfigUpdated);
       next.removeEventListener("open", onOpen);
       next.removeEventListener("error", onError);
       next.close();

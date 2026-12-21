@@ -28,12 +28,11 @@
 .send-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-2) transparent;
   display: flex;
   flex-direction: column;
   padding-bottom: 16px;

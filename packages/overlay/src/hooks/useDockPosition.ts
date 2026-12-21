@@ -678,6 +678,23 @@ function shouldIgnoreSingleKey(
   );
 }
 
+function emitConsoleShortcut(action: "toggle_drawer" | "toggle_tuck"): void {
+  window.dispatchEvent(
+    new CustomEvent("pair-overlay:console-shortcut", { detail: { action } }),
+  );
+}
+
+function dispatchShiftSingleKey(event: KeyboardEvent): boolean {
+  if (!event.shiftKey) return false;
+  const k = event.key.toLowerCase();
+  if (k !== "o" && k !== "w") return false;
+  event.preventDefault();
+  event.stopPropagation();
+  if (k === "o") toggleDockOrientation();
+  else emitConsoleShortcut("toggle_tuck");
+  return true;
+}
+
 function dispatchSingleKey(
   event: KeyboardEvent,
   handlers: {
@@ -701,15 +718,11 @@ function dispatchSingleKey(
   if (dispatchOutlineHotkey(event, handlers)) return;
   if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
   if (dispatchCycleKey(event, handlers)) return;
-  if (event.shiftKey && event.key.toLowerCase() === "o") {
-    event.preventDefault();
-    event.stopPropagation();
-    toggleDockOrientation();
-    return;
-  }
+  if (dispatchShiftSingleKey(event)) return;
   if (!event.shiftKey) {
     const keyMap: Record<string, (() => void) | undefined> = {
       h: handlers.toggleFolded,
+      w: () => emitConsoleShortcut("toggle_drawer"),
       j: handlers.onToggleSwitcher,
       c: handlers.onToggleComment,
       s: handlers.onToggleCapture,

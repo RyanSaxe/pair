@@ -11,6 +11,7 @@ import {
 } from "../actions.ts";
 import type { ExcalidrawScene } from "../drawing/scene.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
+import { readDefaultCommentMode } from "./overlayPrefs.ts";
 
 export interface PopoverDraft {
   text: string;
@@ -332,7 +333,7 @@ function applyStageAttached(
       kind: "popover",
       selection: {
         kind: "new",
-        mode: origin.mode ?? "note",
+        mode: origin.mode ?? readDefaultCommentMode(),
         anchor: origin.anchor,
         rect: origin.rect,
       },

@@ -313,8 +313,10 @@ export function renderInboxPageForTarget(options: {
     readonly targetId: string;
   }[];
   readonly overlayScriptUrl: string;
+  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
 }): string {
-  const { theme, overlayScriptUrl, threadId, listAllThreads } = options;
+  const { theme, overlayScriptUrl, overlayPrefs, threadId, listAllThreads } =
+    options;
   const matched =
     threadId && listAllThreads
       ? listAllThreads().find((t) => t.id === threadId)
@@ -334,6 +336,7 @@ export function renderInboxPageForTarget(options: {
   };
   const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: overlayScriptUrl,
+    overlayPrefs,
   });
   return renderInboxRootHtml(theme, overlayScriptTag);
 }

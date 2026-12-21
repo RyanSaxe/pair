@@ -35,10 +35,17 @@ export const OVERLAY_EARLY_GUARD_JS = `(function(){if(window.pairOverlayGuard)re
 
 export function buildOverlayInjectionHtml(
   config: OverlayConfig,
-  options?: { readonly scriptUrl?: string },
+  options?: {
+    readonly scriptUrl?: string;
+    readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
+  },
 ): string {
   const scriptUrl = options?.scriptUrl ?? DEFAULT_OVERLAY_SCRIPT_URL;
-  const configJson = escapeJsonForScript(config);
+  const resolvedConfig =
+    options?.overlayPrefs && !config.overlayPrefs
+      ? { ...config, overlayPrefs: options.overlayPrefs }
+      : config;
+  const configJson = escapeJsonForScript(resolvedConfig);
   const scriptTag = formatOverlayScriptTag({
     scriptUrl,
     targetId: config.artifactId,

@@ -244,11 +244,14 @@ async function verifyViewportInputs(options: {
     { timeout: 5_000 },
   );
 
-  // Verify Workbench modal fits 100% inside viewport
-  const bounds = await page.evaluate(() => {
+  // Verify Workbench modal fits 100% inside viewport after sheet slide-in settles
+  const bounds = await page.evaluate(async () => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const dlg = sr?.querySelector(".sheet.cw");
     if (!(dlg instanceof HTMLElement)) return null;
+    await Promise.all(
+      dlg.getAnimations().map((a) => a.finished.catch(() => {})),
+    );
     const r = dlg.getBoundingClientRect();
     return {
       top: Math.round(r.top),
@@ -651,20 +654,16 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
     { timeout: 5_000 },
   );
 
-  const sendGeom = await page.evaluate(() => {
+  const sendGeom = await page.evaluate(async () => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const pop = sr?.querySelector(".send-popover");
     const hd = sr?.querySelector(".send-hd");
     const ft = sr?.querySelector(".send-ft");
     const scroll = sr?.querySelector(".send-scroll");
-    if (
-      !(pop instanceof HTMLElement) ||
-      !(hd instanceof HTMLElement) ||
-      !(ft instanceof HTMLElement) ||
-      !(scroll instanceof HTMLElement)
-    ) {
-      return null;
-    }
+    if (!pop || !hd || !ft || !scroll) return null;
+    await Promise.all(
+      pop.getAnimations().map((a) => a.finished.catch(() => {})),
+    );
     const pr = pop.getBoundingClientRect();
     const hr = hd.getBoundingClientRect();
     const fr = ft.getBoundingClientRect();

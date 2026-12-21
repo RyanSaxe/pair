@@ -22,6 +22,7 @@ import type {
   PopoverSurface,
   selectSurfaceFlags,
 } from "./state/surface.ts";
+import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
 
 export function computeSelectionDockTop(
@@ -484,7 +485,7 @@ export function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
 }
 
 export function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
-  return readOnlyNotes ? "ask" : "note";
+  return readOnlyNotes ? "ask" : readDefaultCommentMode();
 }
 
 export function resolvePulsedId(

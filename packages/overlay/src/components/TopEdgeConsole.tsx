@@ -17,7 +17,15 @@ import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
 import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
+import {
+  readActiveStatusSlot,
+  readOverlayPrefs,
+  subscribeOverlayPrefs,
+  type ActivityBarMode,
+} from "../state/overlayPrefs.ts";
+import type { StatusSlot } from "../state/dockSlots.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import { useVisualViewportSelect } from "../viewport.ts";
 import {
   CopyChip,
   hasInlineChips,
@@ -329,10 +337,13 @@ function PrimaryLabel(props: {
   );
 }
 
-function renderConsoleHairline(status: StatusPillModel): ReactElement | null {
+function renderConsoleHairline(
+  status: StatusPillModel,
+  activityBar: ActivityBarMode,
+): ReactElement {
   if (status.drainDurationMs) {
     return (
-      <div className="tec-rail" aria-hidden="true">
+      <div className="tec-rail is-draining is-active" aria-hidden="true">
         <div
           key={`${status.tone}:${status.text}:${status.drainDurationMs}`}
           className="tec-fill is-draining"
@@ -342,17 +353,19 @@ function renderConsoleHairline(status: StatusPillModel): ReactElement | null {
       </div>
     );
   }
-  if (status.busy || status.tone === "danger") {
-    return (
-      <div className="tec-rail" aria-hidden="true">
-        <div
-          className={status.busy ? "tec-fill is-busy" : "tec-fill"}
-          data-tone={status.tone}
-        />
-      </div>
-    );
-  }
-  return null;
+  const active =
+    activityBar !== "off" && (status.busy || status.tone === "danger");
+  const fillClass = status.busy
+    ? `tec-fill is-busy is-${activityBar}`
+    : "tec-fill";
+  return (
+    <div
+      className={active ? "tec-rail is-active" : "tec-rail"}
+      aria-hidden="true"
+    >
+      <div className={fillClass} data-tone={status.tone} />
+    </div>
+  );
 }
 
 function PrimaryRow(props: {
@@ -403,6 +416,7 @@ function PrimaryRow(props: {
             type="button"
             className="tec-ic-btn"
             aria-label="Toggle run list"
+            title="Toggle run list · W"
             aria-expanded={drawerOpen}
             onClick={props.onToggleDrawer}
           >
@@ -414,6 +428,7 @@ function PrimaryRow(props: {
             type="button"
             className="tec-ic-btn"
             aria-label="Retract status console"
+            title="Minimize status bar · Shift+W"
             onClick={props.onTuck}
           >
             <Minus size={14} aria-hidden="true" />
@@ -479,25 +494,6 @@ function ConsoleShelves(props: {
   );
 }
 
-function swallowNextOutsideClick(): void {
-  let timerId: number | null = null;
-  const stopClick = (ev: MouseEvent): void => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    ev.stopImmediatePropagation();
-    cleanup();
-  };
-  const cleanup = (): void => {
-    window.removeEventListener("click", stopClick, true);
-    if (timerId !== null) {
-      window.clearTimeout(timerId);
-      timerId = null;
-    }
-  };
-  window.addEventListener("click", stopClick, true);
-  timerId = window.setTimeout(cleanup, 400);
-}
-
 function useConsoleDismiss(
   active: boolean,
   consoleRef: { current: HTMLOutputElement | null },
@@ -509,7 +505,6 @@ function useConsoleDismiss(
       const node = consoleRef.current;
       if (!node) return;
       if (!ev.composedPath().includes(node)) {
-        swallowNextOutsideClick();
         onDismiss();
       }
     };
@@ -700,12 +695,24 @@ function ConsoleExpandedBody(props: {
   );
 }
 
+function resolveStatusSlotAttrs(slot: StatusSlot): {
+  readonly edge: "top" | "bottom";
+  readonly align: "left" | "center" | "right";
+} {
+  const edge = slot.startsWith("b") ? "bottom" : "top";
+  if (slot.endsWith("l")) return { edge, align: "left" };
+  if (slot.endsWith("r")) return { edge, align: "right" };
+  return { edge, align: "center" };
+}
+
 function ConsoleShell(props: {
   readonly status: StatusPillModel;
   readonly tucked: boolean;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
   readonly openThreadId?: string | null;
+  readonly statusSlot: StatusSlot;
+  readonly activityBar: ActivityBarMode;
   readonly consoleRef: { current: HTMLOutputElement | null };
   readonly onExpand: () => void;
   readonly onToggleDrawer: () => void;
@@ -722,13 +729,21 @@ function ConsoleShell(props: {
   const showDrawer = drawerOpen && hasDrawer;
   const isCard =
     !tucked && (showDrawer || Boolean(copyFallbackText) || hasShelves(status));
+  const { edge, align } = resolveStatusSlotAttrs(props.statusSlot);
   return (
-    <div className="tec-stage" data-pair-ignore="1">
+    <div
+      className="tec-stage"
+      data-pair-ignore="1"
+      data-edge={edge}
+      data-align={align}
+    >
       <output
         ref={props.consoleRef}
         className={resolveShellClass(tucked, isCard)}
         aria-live="polite"
         data-tone={status.tone}
+        data-edge={edge}
+        data-activity-bar={props.activityBar}
         data-busy={status.busy ? "true" : undefined}
       >
         {tucked ? (
@@ -750,7 +765,7 @@ function ConsoleShell(props: {
             onRetryWake={props.onRetryWake}
           />
         )}
-        {renderConsoleHairline(status)}
+        {renderConsoleHairline(status, props.activityBar)}
       </output>
     </div>
   );
@@ -789,10 +804,77 @@ function deriveConsoleUiState(
   };
 }
 
+const selectViewportSizeKey = (snap: {
+  readonly width: number;
+  readonly height: number;
+}): string => `${Math.round(snap.width)}x${Math.round(snap.height)}`;
+
+function useConsolePreferences(): {
+  readonly statusSlot: StatusSlot;
+  readonly activityBar: ActivityBarMode;
+} {
+  const vpKey = useVisualViewportSelect(selectViewportSizeKey);
+  const [, setPrefsTick] = useState(0);
+  useEffect(() => subscribeOverlayPrefs(() => setPrefsTick((n) => n + 1)), []);
+  const [vwStr, vhStr] = vpKey.split("x");
+  const vw = Number(vwStr) || undefined;
+  const vh = Number(vhStr) || undefined;
+  return {
+    statusSlot: readActiveStatusSlot(vw, vh),
+    activityBar: readOverlayPrefs().activityBar,
+  };
+}
+
+function readConsoleShortcutAction(event: Event): string | null {
+  const detail: unknown = event instanceof CustomEvent ? event.detail : null;
+  const action =
+    typeof detail === "object" && detail !== null
+      ? Reflect.get(detail, "action")
+      : null;
+  return typeof action === "string" ? action : null;
+}
+
+function useConsoleShortcuts(opts: {
+  readonly visible: boolean;
+  readonly canDrawer: boolean;
+  readonly canTuck: boolean;
+  readonly tucked: boolean;
+  readonly onToggleDrawer: () => void;
+  readonly onUntuckAndOpen: () => void;
+  readonly onTuck: () => void;
+  readonly onExpand: () => void;
+}): void {
+  const optsRef = useRef(opts);
+  useEffect(() => {
+    optsRef.current = opts;
+  });
+  useEffect(() => {
+    const onShortcut = (event: Event): void => {
+      const cur = optsRef.current;
+      if (!cur.visible) return;
+      const action = readConsoleShortcutAction(event);
+      if (action === "toggle_tuck") {
+        if (cur.tucked) cur.onExpand();
+        else if (cur.canTuck) cur.onTuck();
+        return;
+      }
+      if (action === "toggle_drawer") {
+        if (cur.tucked) cur.onUntuckAndOpen();
+        else if (cur.canDrawer) cur.onToggleDrawer();
+      }
+    };
+    window.addEventListener("pair-overlay:console-shortcut", onShortcut);
+    return (): void => {
+      window.removeEventListener("pair-overlay:console-shortcut", onShortcut);
+    };
+  }, []);
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
   const { status, hidden, openThreadId, onStatusAction } = props;
+  const { statusSlot, activityBar } = useConsolePreferences();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
   const [drawerMorphTick, setDrawerMorphTick] = useState(0);
@@ -822,6 +904,40 @@ export function TopEdgeConsole(
     setCopyFallback(null);
   }, [captureRect]);
 
+  const handleExpand = useCallback((): void => {
+    captureRect();
+    setTuckedForKey(null);
+  }, [captureRect]);
+
+  const handleToggleDrawer = useCallback((): void => {
+    captureRect();
+    setDrawerOpen((prev) => !prev);
+  }, [captureRect]);
+
+  const handleTuck = useCallback((): void => {
+    captureRect();
+    setDrawerOpen(false);
+    setCopyFallback(null);
+    setTuckedForKey(ui.attentionKey);
+  }, [captureRect, ui.attentionKey]);
+
+  const handleUntuckAndOpen = useCallback((): void => {
+    captureRect();
+    setTuckedForKey(null);
+    if (status && hasStatusDrawer(status)) setDrawerOpen(true);
+  }, [captureRect, status]);
+
+  useConsoleShortcuts({
+    visible,
+    canDrawer: Boolean(status && hasStatusDrawer(status)),
+    canTuck: Boolean(status && canRetractStatus(status)),
+    tucked: ui.tucked,
+    onToggleDrawer: handleToggleDrawer,
+    onUntuckAndOpen: handleUntuckAndOpen,
+    onTuck: handleTuck,
+    onExpand: handleExpand,
+  });
+
   const dismissActive =
     visible && !ui.tucked && (ui.drawerOpen || Boolean(ui.copyFallbackText));
   useConsoleDismiss(dismissActive, consoleRef, collapseOverlayPanels);
@@ -846,21 +962,12 @@ export function TopEdgeConsole(
       drawerOpen={ui.drawerOpen}
       copyFallbackText={ui.copyFallbackText}
       openThreadId={openThreadId}
+      statusSlot={statusSlot}
+      activityBar={activityBar}
       consoleRef={consoleRef}
-      onExpand={() => {
-        captureRect();
-        setTuckedForKey(null);
-      }}
-      onToggleDrawer={() => {
-        captureRect();
-        setDrawerOpen((prev) => !prev);
-      }}
-      onTuck={() => {
-        captureRect();
-        setDrawerOpen(false);
-        setCopyFallback(null);
-        setTuckedForKey(ui.attentionKey);
-      }}
+      onExpand={handleExpand}
+      onToggleDrawer={handleToggleDrawer}
+      onTuck={handleTuck}
       onBeforeLayoutChange={bumpDrawerMorph}
       onOpenRun={handleOpenRun}
       onCopyFallback={(text) => {

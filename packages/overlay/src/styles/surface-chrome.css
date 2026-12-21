@@ -188,7 +188,6 @@
 /* Popover sheet cue edge & safe-area rhythm */
 .ov-root[data-surface-mode="sheet"] .popover {
   padding: 0;
-  animation: none;
 }
 
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"] .popover {

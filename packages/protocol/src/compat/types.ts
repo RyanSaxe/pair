@@ -434,6 +434,38 @@ export interface OverlayOutlineConfig {
   pages: readonly OverlayOutlinePage[];
 }
 
+export type OverlayDockSlot =
+  | "tl"
+  | "tc"
+  | "tr"
+  | "lt"
+  | "lm"
+  | "lb"
+  | "rt"
+  | "rm"
+  | "rb"
+  | "bl"
+  | "bc"
+  | "br";
+
+export type OverlayStatusSlot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
+export type OverlayCompactSlot = "tc" | "bc";
+export type OverlayActivityBarMode = "sweep" | "pulse" | "calm" | "off";
+export type OverlayCommentMode = "note" | "ask";
+
+export interface OverlayPreferences {
+  desktop?: {
+    dockSlot?: OverlayDockSlot;
+    statusSlot?: OverlayStatusSlot;
+  };
+  compact?: {
+    dockSlot?: OverlayCompactSlot;
+    statusSlot?: OverlayCompactSlot;
+  };
+  activityBar?: OverlayActivityBarMode;
+  defaultCommentMode?: OverlayCommentMode;
+}
+
 export interface OverlayConfig {
   artifactId: string;
   title: string;
@@ -459,4 +491,5 @@ export interface OverlayConfig {
   suppressStatusPill?: boolean;
   hostOwnsNavigation?: boolean;
   outline?: OverlayOutlineConfig;
+  overlayPrefs?: OverlayPreferences;
 }

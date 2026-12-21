@@ -15,10 +15,65 @@ export const WakeConfigSchema = z.object({
 });
 export type WakeConfig = z.infer<typeof WakeConfigSchema>;
 
+export const OverlayDockSlotSchema = z.enum([
+  "tl",
+  "tc",
+  "tr",
+  "lt",
+  "lm",
+  "lb",
+  "rt",
+  "rm",
+  "rb",
+  "bl",
+  "bc",
+  "br",
+]);
+
+export const OverlayStatusSlotSchema = z.enum([
+  "tl",
+  "tc",
+  "tr",
+  "bl",
+  "bc",
+  "br",
+]);
+
+export const OverlayCompactSlotSchema = z.enum(["tc", "bc"]);
+
+export const OverlayActivityBarModeSchema = z.enum([
+  "sweep",
+  "pulse",
+  "calm",
+  "off",
+]);
+
+export const OverlayCommentModeSchema = z.enum(["note", "ask"]);
+
+export const OverlayPreferencesSchema = z.object({
+  desktop: z
+    .object({
+      dockSlot: OverlayDockSlotSchema.optional(),
+      statusSlot: OverlayStatusSlotSchema.optional(),
+    })
+    .optional(),
+  compact: z
+    .object({
+      dockSlot: OverlayCompactSlotSchema.optional(),
+      statusSlot: OverlayCompactSlotSchema.optional(),
+    })
+    .optional(),
+  activityBar: OverlayActivityBarModeSchema.optional(),
+  defaultCommentMode: OverlayCommentModeSchema.optional(),
+});
+
+export type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;
+
 export const ServerConfigSchema = z.object({
   theme: ThemeConfigSchema.default({}),
   host: z.string().min(1).optional(),
   wake: WakeConfigSchema.optional(),
+  overlay: OverlayPreferencesSchema.optional(),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
@@ -39,6 +94,7 @@ export const ServerConfigPatchSchema = z.object({
   theme: ThemePatchSchema.optional(),
   host: z.string().min(1).nullable().optional(),
   wake: WakePatchSchema.nullable().optional(),
+  overlay: OverlayPreferencesSchema.nullable().optional(),
 });
 
 export type ServerConfigPatch = z.infer<typeof ServerConfigPatchSchema>;
@@ -124,6 +180,39 @@ function mergeWakeConfig(
   return nextProvider ? { provider: nextProvider } : undefined;
 }
 
+function mergeDesktopSlots(
+  current: OverlayPreferencesConfig["desktop"],
+  patch: OverlayPreferencesConfig["desktop"],
+): OverlayPreferencesConfig["desktop"] {
+  if (!current && !patch) return undefined;
+  return { ...current, ...patch };
+}
+
+function mergeCompactSlots(
+  current: OverlayPreferencesConfig["compact"],
+  patch: OverlayPreferencesConfig["compact"],
+): OverlayPreferencesConfig["compact"] {
+  if (!current && !patch) return undefined;
+  return { ...current, ...patch };
+}
+
+function mergeOverlayPreferences(
+  current: OverlayPreferencesConfig | undefined,
+  patch: OverlayPreferencesConfig | null | undefined,
+): OverlayPreferencesConfig | undefined {
+  if (patch === undefined) return current;
+  if (patch === null) return undefined;
+  const parsed = OverlayPreferencesSchema.parse({
+    desktop: mergeDesktopSlots(current?.desktop, patch.desktop),
+    compact: mergeCompactSlots(current?.compact, patch.compact),
+    activityBar: patch.activityBar ?? current?.activityBar,
+    defaultCommentMode: patch.defaultCommentMode ?? current?.defaultCommentMode,
+  });
+  return Object.values(parsed).some((v) => v !== undefined)
+    ? parsed
+    : undefined;
+}
+
 export function saveConfig(
   patch: ServerConfigPatch,
   configDir?: string,
@@ -140,10 +229,15 @@ export function saveConfig(
     nextHost = parsedPatch.host;
   }
   const nextWake = mergeWakeConfig(current.wake, parsedPatch.wake);
+  const nextOverlay = mergeOverlayPreferences(
+    current.overlay,
+    parsedPatch.overlay,
+  );
   const nextConfig = ServerConfigSchema.parse({
     theme: nextTheme,
     ...(nextHost ? { host: nextHost } : {}),
     ...(nextWake ? { wake: nextWake } : {}),
+    ...(nextOverlay ? { overlay: nextOverlay } : {}),
   });
   writeJsonAtomic(configFilePath(configDir), nextConfig);
   return nextConfig;

@@ -14,6 +14,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
+import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
@@ -199,7 +200,7 @@ export function openNewPopoverSurface(
       kind: "popover",
       selection: {
         kind: "new",
-        mode: options.mode ?? "note",
+        mode: options.mode ?? readDefaultCommentMode(),
         anchor: options.anchor,
         rect: options.rect,
       },

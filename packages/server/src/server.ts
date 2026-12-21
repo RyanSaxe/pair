@@ -352,6 +352,7 @@ export function createPairServer(
     buildOverlayHtml: (config, opts) =>
       buildOverlayInjectionHtml(config, {
         scriptUrl: opts?.scriptUrl ?? overlayScriptUrl,
+        overlayPrefs: currentConfig.overlay,
       }),
   });
 

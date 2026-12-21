@@ -98,16 +98,18 @@ function desktopDrawerFallback(
     return {
       left: "auto",
       right: `${railOffset + safe.right}px`,
-      top: "auto",
-      bottom: `${edge + safe.bottom + 8}px`,
+      top: "50%",
+      bottom: "auto",
+      transform: "translateY(-50%)",
     };
   }
   if (side === "left") {
     return {
       left: `${railOffset + safe.left}px`,
       right: "auto",
-      top: "auto",
-      bottom: `${edge + safe.bottom + 8}px`,
+      top: "50%",
+      bottom: "auto",
+      transform: "translateY(-50%)",
     };
   }
   const width = Math.min(DRAWER_DEFAULT_WIDTH, window.innerWidth - 24);
@@ -133,7 +135,6 @@ function desktopDrawerPosition(
   size?: SurfaceSize,
 ): CSSProperties {
   const safe = readSafeInsets();
-  const edge = dockEdgeMargin(window.innerWidth);
   const width =
     size?.width ?? Math.min(DRAWER_DEFAULT_WIDTH, window.innerWidth - 24);
   const liveDock = readLiveDockMetrics(dockPlace);
@@ -145,10 +146,7 @@ function desktopDrawerPosition(
       viewport: { w: window.innerWidth, h: window.innerHeight },
       maxHeightCap: 440,
     });
-    const base = liveDock.isVertical
-      ? { ...anchored, top: "auto", bottom: `${edge + safe.bottom + 4}px` }
-      : anchored;
-    return applyDrawerSize(base, size);
+    return applyDrawerSize(anchored, size);
   }
   return applyDrawerSize(desktopDrawerFallback(dockPlace, dockFolded), size);
 }

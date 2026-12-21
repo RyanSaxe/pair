@@ -20,6 +20,11 @@
   border-left: 0;
 }
 
+.dock-snap-ghost[data-edge-flush="top"] {
+  border-radius: 0 0 14px 14px;
+  border-top: 0;
+}
+
 .dock-snap-ghost[data-edge-flush="bottom"] {
   border-radius: 14px 14px 0 0;
   border-bottom: 0;
@@ -33,6 +38,10 @@
   border-radius: 0 10px 10px 0;
 }
 
+.dock-snap-ghost.is-min[data-edge-flush="top"] {
+  border-radius: 0 0 10px 10px;
+}
+
 .dock-snap-ghost.is-min[data-edge-flush="bottom"] {
   border-radius: 10px 10px 0 0;
 }
@@ -42,6 +51,73 @@
     opacity: 0;
     transform: scale(0.96);
   }
+}
+
+/* Top-flush minimized rail & hit area + live summary chips */
+.dock[data-edge-flush="top"] .dock-edge-rail {
+  top: auto;
+  bottom: 0;
+}
+
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab {
+  border-radius: 0 0 10px 10px;
+}
+
+.dock[data-edge-flush="top"].min .pill.grip.is-h-tab::before {
+  top: 0;
+  bottom: -16px;
+}
+
+.dock-edge-rail.is-busy.is-pulse {
+  animation: dock-rail-pulse 2.4s ease-in-out infinite;
+}
+
+.dock-edge-rail.is-busy.is-calm {
+  opacity: 0.58;
+}
+
+@keyframes dock-rail-pulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.85;
+  }
+}
+
+.dock-tuck-handle.is-horiz {
+  width: 18px;
+  height: 3px;
+}
+
+.dock-summary-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.dock-sum-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font: 600 11px/1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-2);
+}
+
+.dock-sum-chip[data-tone="accent"] {
+  color: var(--accent);
+}
+
+.dock-sum-chip[data-tone="send"] {
+  color: var(--fg);
+}
+
+.dock.rail.min .pill.grip.is-v-tab .gc[data-tone="muted"] {
+  background: var(--wash-2);
+  color: var(--fg-2);
 }
 
 /* Dock-aware mobile selection pill: matching 12px architectural squircle */

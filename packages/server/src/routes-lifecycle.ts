@@ -313,6 +313,7 @@ async function renderEmptyCollectionHtml(
   });
   const overlayScriptTag = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,
+    overlayPrefs: ctx.getConfig().overlay,
   });
   const html = renderArtifactHtml({
     content,

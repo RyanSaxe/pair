@@ -1,0 +1,343 @@
+/**
+ * Persistent overlay preferences (Dock slot, Working status-bar slot for both
+ * desktop and compact viewports, and Activity bar mode) backed by the hub's
+ * `~/.config/pair/config.json` via `GET/PATCH /api/config` and live SSE sync.
+ */
+import type {
+  OverlayActivityBarMode,
+  OverlayCommentMode,
+  OverlayPreferences,
+} from "@ryansaxe/pair-protocol/overlay-types";
+import { isCoarseOrNarrowHorizontalOnly } from "../hooks/useDockPosition.ts";
+import {
+  DOCK_SLOT_META,
+  isCompactSlot,
+  isDockSlot,
+  isStatusSlot,
+  type CompactSlot,
+  type DockSlot,
+  type StatusSlot,
+} from "./dockSlots.ts";
+
+export type ActivityBarMode = OverlayActivityBarMode;
+export type DefaultCommentMode = OverlayCommentMode;
+export type LayoutBucket = "desktop" | "compact";
+export type PlacementTarget = "dock" | "status";
+
+export interface ResolvedOverlayPrefs {
+  readonly desktop: {
+    readonly dockSlot: DockSlot;
+    readonly statusSlot: StatusSlot;
+  };
+  readonly compact: {
+    readonly dockSlot: CompactSlot;
+    readonly statusSlot: CompactSlot;
+  };
+  readonly activityBar: ActivityBarMode;
+  readonly defaultCommentMode: DefaultCommentMode;
+}
+
+const DEFAULT_PREFS: ResolvedOverlayPrefs = {
+  desktop: { dockSlot: "rm", statusSlot: "tc" },
+  compact: { dockSlot: "bc", statusSlot: "tc" },
+  activityBar: "sweep",
+  defaultCommentMode: "note",
+};
+
+function isActivityBarMode(raw: unknown): raw is ActivityBarMode {
+  return raw === "sweep" || raw === "pulse" || raw === "calm" || raw === "off";
+}
+
+function isCommentMode(raw: unknown): raw is DefaultCommentMode {
+  return raw === "note" || raw === "ask";
+}
+
+function oppositeCompact(slot: CompactSlot): CompactSlot {
+  return slot === "tc" ? "bc" : "tc";
+}
+
+function normalizeDesktopPair(raw: OverlayPreferences["desktop"]): {
+  readonly dockSlot: DockSlot;
+  readonly statusSlot: StatusSlot;
+} {
+  const dockSlot = isDockSlot(raw?.dockSlot)
+    ? raw.dockSlot
+    : DEFAULT_PREFS.desktop.dockSlot;
+  const statusSlot = isStatusSlot(raw?.statusSlot)
+    ? raw.statusSlot
+    : DEFAULT_PREFS.desktop.statusSlot;
+  if (dockSlot !== statusSlot) return { dockSlot, statusSlot };
+  return {
+    dockSlot,
+    statusSlot: dockSlot.startsWith("t") ? "bc" : "tc",
+  };
+}
+
+function normalizeCompactPair(raw: OverlayPreferences["compact"]): {
+  readonly dockSlot: CompactSlot;
+  readonly statusSlot: CompactSlot;
+} {
+  const dockSlot = isCompactSlot(raw?.dockSlot)
+    ? raw.dockSlot
+    : DEFAULT_PREFS.compact.dockSlot;
+  const statusSlot = isCompactSlot(raw?.statusSlot)
+    ? raw.statusSlot
+    : DEFAULT_PREFS.compact.statusSlot;
+  if (dockSlot !== statusSlot) return { dockSlot, statusSlot };
+  return { dockSlot, statusSlot: oppositeCompact(dockSlot) };
+}
+
+export function normalizeOverlayPrefs(
+  raw: OverlayPreferences | undefined | null,
+): ResolvedOverlayPrefs {
+  const activityBar = isActivityBarMode(raw?.activityBar)
+    ? raw.activityBar
+    : DEFAULT_PREFS.activityBar;
+  const defaultCommentMode = isCommentMode(raw?.defaultCommentMode)
+    ? raw.defaultCommentMode
+    : DEFAULT_PREFS.defaultCommentMode;
+  return {
+    desktop: normalizeDesktopPair(raw?.desktop),
+    compact: normalizeCompactPair(raw?.compact),
+    activityBar,
+    defaultCommentMode,
+  };
+}
+
+function readRecordProp(obj: unknown, key: string): unknown {
+  if (typeof obj !== "object" || obj === null) return undefined;
+  return Reflect.get(obj, key);
+}
+
+function parseDesktopBucket(raw: unknown): OverlayPreferences["desktop"] {
+  const dockSlot = readRecordProp(raw, "dockSlot");
+  const statusSlot = readRecordProp(raw, "statusSlot");
+  const out: NonNullable<OverlayPreferences["desktop"]> = {};
+  if (isDockSlot(dockSlot)) out.dockSlot = dockSlot;
+  if (isStatusSlot(statusSlot)) out.statusSlot = statusSlot;
+  return out.dockSlot || out.statusSlot ? out : undefined;
+}
+
+function parseCompactBucket(raw: unknown): OverlayPreferences["compact"] {
+  const dockSlot = readRecordProp(raw, "dockSlot");
+  const statusSlot = readRecordProp(raw, "statusSlot");
+  const out: NonNullable<OverlayPreferences["compact"]> = {};
+  if (isCompactSlot(dockSlot)) out.dockSlot = dockSlot;
+  if (isCompactSlot(statusSlot)) out.statusSlot = statusSlot;
+  return out.dockSlot || out.statusSlot ? out : undefined;
+}
+
+export function parseOverlayPrefsFromConfigPayload(
+  raw: unknown,
+): OverlayPreferences | null {
+  const configObj = readRecordProp(raw, "config");
+  const source =
+    typeof configObj === "object" && configObj !== null ? configObj : raw;
+  const overlay = readRecordProp(source, "overlay");
+  if (typeof overlay !== "object" || overlay === null) return null;
+  const activityBar = readRecordProp(overlay, "activityBar");
+  const defaultCommentMode = readRecordProp(overlay, "defaultCommentMode");
+  return {
+    desktop: parseDesktopBucket(readRecordProp(overlay, "desktop")),
+    compact: parseCompactBucket(readRecordProp(overlay, "compact")),
+    ...(isActivityBarMode(activityBar) ? { activityBar } : {}),
+    ...(isCommentMode(defaultCommentMode) ? { defaultCommentMode } : {}),
+  };
+}
+
+export function resolveNextDesktopSlots(
+  cur: ResolvedOverlayPrefs["desktop"],
+  target: PlacementTarget,
+  nextSlot: DockSlot,
+): ResolvedOverlayPrefs["desktop"] {
+  if (target === "status") {
+    if (!isStatusSlot(nextSlot)) return cur;
+    if (nextSlot !== cur.dockSlot) {
+      return { dockSlot: cur.dockSlot, statusSlot: nextSlot };
+    }
+    return { dockSlot: cur.statusSlot, statusSlot: nextSlot };
+  }
+  if (nextSlot !== cur.statusSlot) {
+    return { dockSlot: nextSlot, statusSlot: cur.statusSlot };
+  }
+  if (isStatusSlot(cur.dockSlot)) {
+    return { dockSlot: nextSlot, statusSlot: cur.dockSlot };
+  }
+  return {
+    dockSlot: nextSlot,
+    statusSlot: nextSlot.startsWith("t") ? "bc" : "tc",
+  };
+}
+
+export function resolveNextCompactSlots(
+  target: PlacementTarget,
+  nextSlot: CompactSlot,
+): ResolvedOverlayPrefs["compact"] {
+  if (target === "status") {
+    return { dockSlot: oppositeCompact(nextSlot), statusSlot: nextSlot };
+  }
+  return { dockSlot: nextSlot, statusSlot: oppositeCompact(nextSlot) };
+}
+
+export function resolveLayoutBucket(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): LayoutBucket {
+  return isCoarseOrNarrowHorizontalOnly(viewportWidth, viewportHeight)
+    ? "compact"
+    : "desktop";
+}
+
+let currentPrefs: ResolvedOverlayPrefs = DEFAULT_PREFS;
+let activeHubBase = "";
+const listeners = new Set<() => void>();
+
+function emitChange(): void {
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function persistPatchToHub(patch: OverlayPreferences): void {
+  if (typeof fetch !== "function") return;
+  const url = `${activeHubBase}/api/config`;
+  void fetch(url, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ overlay: patch }),
+  }).catch(() => {
+    // Non-fatal in offline/static test pages
+  });
+}
+
+export function initOverlayPrefs(options: {
+  readonly initial?: OverlayPreferences;
+  readonly hubBase?: string;
+}): void {
+  activeHubBase = options.hubBase ?? "";
+  if (options.initial) {
+    currentPrefs = normalizeOverlayPrefs(options.initial);
+    emitChange();
+    return;
+  }
+  if (typeof fetch !== "function") return;
+  void fetch(`${activeHubBase}/api/config`, {
+    headers: { Accept: "application/json" },
+  })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((raw: unknown) => {
+      const parsed = parseOverlayPrefsFromConfigPayload(raw);
+      if (!parsed) return;
+      currentPrefs = normalizeOverlayPrefs(parsed);
+      emitChange();
+    })
+    .catch(() => {
+      // Offline or standalone harness without /api/config
+    });
+}
+
+export function applyServerOverlayPrefs(
+  overlay: OverlayPreferences | undefined | null,
+): void {
+  currentPrefs = normalizeOverlayPrefs(overlay);
+  emitChange();
+}
+
+export function readOverlayPrefs(): ResolvedOverlayPrefs {
+  return currentPrefs;
+}
+
+export function subscribeOverlayPrefs(listener: () => void): () => void {
+  listeners.add(listener);
+  return (): void => {
+    listeners.delete(listener);
+  };
+}
+
+export function readActiveDockSlot(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): DockSlot {
+  const bucket = resolveLayoutBucket(viewportWidth, viewportHeight);
+  return bucket === "compact"
+    ? currentPrefs.compact.dockSlot
+    : currentPrefs.desktop.dockSlot;
+}
+
+export function readActiveStatusSlot(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): StatusSlot {
+  const bucket = resolveLayoutBucket(viewportWidth, viewportHeight);
+  return bucket === "compact"
+    ? currentPrefs.compact.statusSlot
+    : currentPrefs.desktop.statusSlot;
+}
+
+export function setBarPlacementSlot(options: {
+  readonly bucket: LayoutBucket;
+  readonly target: PlacementTarget;
+  readonly slot: DockSlot;
+}): ResolvedOverlayPrefs {
+  const { bucket, target, slot } = options;
+  if (bucket === "compact") {
+    const compactSlot: CompactSlot = slot.startsWith("t") ? "tc" : "bc";
+    const nextCompact = resolveNextCompactSlots(target, compactSlot);
+    currentPrefs = { ...currentPrefs, compact: nextCompact };
+    emitChange();
+    persistPatchToHub({ compact: { ...nextCompact } });
+    return currentPrefs;
+  }
+  const nextDesktop = resolveNextDesktopSlots(
+    currentPrefs.desktop,
+    target,
+    slot,
+  );
+  currentPrefs = { ...currentPrefs, desktop: nextDesktop };
+  emitChange();
+  persistPatchToHub({ desktop: { ...nextDesktop } });
+  return currentPrefs;
+}
+
+export function setActivityBarMode(
+  mode: ActivityBarMode,
+): ResolvedOverlayPrefs {
+  currentPrefs = { ...currentPrefs, activityBar: mode };
+  emitChange();
+  persistPatchToHub({ activityBar: mode });
+  return currentPrefs;
+}
+
+export function setDefaultCommentMode(
+  mode: DefaultCommentMode,
+): ResolvedOverlayPrefs {
+  currentPrefs = { ...currentPrefs, defaultCommentMode: mode };
+  emitChange();
+  persistPatchToHub({ defaultCommentMode: mode });
+  return currentPrefs;
+}
+
+export function readDefaultCommentMode(): DefaultCommentMode {
+  return currentPrefs.defaultCommentMode;
+}
+
+export function toggleDockSlotEdge(
+  viewportWidth?: number,
+  viewportHeight?: number,
+): DockSlot {
+  const bucket = resolveLayoutBucket(viewportWidth, viewportHeight);
+  if (bucket === "compact") {
+    const next: CompactSlot =
+      currentPrefs.compact.dockSlot === "bc" ? "tc" : "bc";
+    setBarPlacementSlot({ bucket: "compact", target: "dock", slot: next });
+    return next;
+  }
+  const cur = currentPrefs.desktop.dockSlot;
+  const next: DockSlot =
+    DOCK_SLOT_META[cur].orientation === "horizontal" ? "rm" : "bc";
+  setBarPlacementSlot({ bucket: "desktop", target: "dock", slot: next });
+  return next;
+}

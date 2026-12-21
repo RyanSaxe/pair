@@ -18,6 +18,7 @@ import type {
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { OverlayApp } from "./App.tsx";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import { initOverlayPrefs } from "./state/overlayPrefs.ts";
 import {
   createDockActionRegistry,
   installOverlayApi,
@@ -680,6 +681,8 @@ function mountOverlay(): void {
   );
   installOverlayApi(dockActionRegistry);
 
+  const hubBase = resolveHubBase(config);
+  initOverlayPrefs({ initial: config.overlayPrefs, hubBase });
   const transport = createHttpTransport(config);
   const root = createRoot(container);
   root.render(

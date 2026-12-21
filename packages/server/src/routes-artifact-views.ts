@@ -226,6 +226,7 @@ function buildArtifactOverlayScriptTag(options: {
     });
   return buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: ctx.overlayScriptUrl,
+    overlayPrefs: ctx.getConfig().overlay,
   });
 }
 

@@ -353,15 +353,14 @@
   flex-direction: column;
   gap: 12px;
   margin: 0;
-  padding: 2px 0 6px;
+  padding: 2px 6px 6px 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
   flex: 1 1 auto;
   min-height: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-2) transparent;
 }
 
 .msg {

@@ -322,13 +322,15 @@ async function handleRootRequest(ctx: ServerRouteContext): Promise<void> {
     ctx.res.end();
     return;
   }
-  const theme = ctx.getConfig().theme;
+  const cfg = ctx.getConfig();
+  const theme = cfg.theme;
   const html = isInbox
     ? renderInboxPageForTarget({
         theme,
         threadId: ctx.url.searchParams.get("thread"),
         listAllThreads: () => ctx.store.listAllThreads(),
         overlayScriptUrl: ctx.overlayScriptUrl,
+        overlayPrefs: cfg.overlay,
       })
     : renderEmptyRootHtml(theme);
   sendHtml(ctx.res, 200, html);

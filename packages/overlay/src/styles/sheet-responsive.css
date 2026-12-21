@@ -87,7 +87,6 @@
 /* Narrow viewport (<= 640px): single-column list/detail tall bottom editorial tray */
 .ov-root[data-vv-narrow="true"] .sheet.cw {
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  animation: none;
 }
 
 .ov-root[data-vv-narrow="true"] .cw-hd {

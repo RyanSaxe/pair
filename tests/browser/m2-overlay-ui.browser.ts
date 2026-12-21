@@ -642,10 +642,15 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   await textarea.fill("Drafting a comment");
 
   const readState = async () =>
-    page.evaluate(() => {
+    page.evaluate(async () => {
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
       const pop = sr?.querySelector(".popover");
       const ta = sr?.querySelector(".popover textarea");
+      if (pop instanceof HTMLElement) {
+        await Promise.all(
+          pop.getAnimations().map((a) => a.finished.catch(() => {})),
+        );
+      }
       const rect = pop?.getBoundingClientRect();
       return {
         mode: pop?.getAttribute("data-mode"),

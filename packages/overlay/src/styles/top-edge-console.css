@@ -6,11 +6,27 @@
   left: var(--vv-left, 0px);
   width: var(--vv-w, 100vw);
   display: flex;
+  align-items: flex-start;
   justify-content: center;
   padding: 0 10px;
   box-sizing: border-box;
   pointer-events: none;
   z-index: var(--z-status, 2147483002);
+}
+
+.tec-stage[data-edge="bottom"] {
+  height: var(--vv-h, 100dvh);
+  align-items: flex-end;
+}
+
+.tec-stage[data-align="left"] {
+  justify-content: flex-start;
+  padding: 0 14px;
+}
+
+.tec-stage[data-align="right"] {
+  justify-content: flex-end;
+  padding: 0 14px;
 }
 
 .ov-root[data-sidebar-open="true"] .tec-stage {
@@ -80,6 +96,33 @@
   max-width: 240px;
   border-radius: 0 0 10px 10px;
   box-shadow: var(--shadow-ink);
+}
+
+.tec[data-edge="bottom"] {
+  display: flex;
+  flex-direction: column-reverse;
+  border-radius: var(--tec-r-bottom) var(--tec-r-bottom) 0 0;
+}
+
+.tec[data-edge="bottom"].is-card {
+  border-radius: 16px 16px 0 0;
+}
+
+.tec[data-edge="bottom"].is-tucked {
+  border-radius: 10px 10px 0 0;
+}
+
+.tec[data-edge="bottom"] .tec-drawer {
+  border-top: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.tec[data-edge="bottom"] .tec-ic-btn[aria-expanded="false"] svg {
+  transform: rotate(180deg);
+}
+
+.tec[data-edge="bottom"] .tec-ic-btn[aria-expanded="true"] svg {
+  transform: rotate(0deg);
 }
 
 @media (hover: hover) {
@@ -763,7 +806,7 @@
   }
 }
 
-/* Full-width bottom progress hairline clipped cleanly by .tec border-radius */
+/* Full-width progress hairline clipped cleanly by .tec border-radius */
 .tec-rail {
   position: absolute;
   left: 0;
@@ -773,6 +816,17 @@
   background: color-mix(in srgb, var(--fg) 8%, transparent);
   overflow: hidden;
   pointer-events: none;
+  opacity: 0;
+  transition: opacity 380ms var(--ease);
+}
+
+.tec[data-edge="bottom"] .tec-rail {
+  top: 0;
+  bottom: auto;
+}
+
+.tec-rail.is-active {
+  opacity: 1;
 }
 
 .tec-fill {
@@ -795,7 +849,7 @@
   --tec-fill-color: var(--red);
 }
 
-.tec-fill.is-busy {
+.tec-fill.is-busy.is-sweep {
   width: 44%;
   background: linear-gradient(
     90deg,
@@ -805,6 +859,17 @@
     transparent 100%
   );
   animation: tec-indeterminate 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.tec-fill.is-busy.is-pulse {
+  width: 100%;
+  background: var(--tec-fill-color);
+  animation: tec-pulse 2.4s ease-in-out infinite;
+}
+
+.tec-fill.is-busy.is-calm {
+  width: 100%;
+  background: color-mix(in srgb, var(--tec-fill-color) 62%, transparent);
 }
 
 .tec-fill.is-draining {
@@ -823,6 +888,16 @@
   }
   100% {
     transform: translateX(235%);
+  }
+}
+
+@keyframes tec-pulse {
+  0%,
+  100% {
+    opacity: 0.24;
+  }
+  50% {
+    opacity: 0.85;
   }
 }
 

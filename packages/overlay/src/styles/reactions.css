@@ -101,9 +101,9 @@
   outline: none;
 }
 .reaction-results {
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
   padding-bottom: 8px;
 }
 .msg-reactions button:hover,

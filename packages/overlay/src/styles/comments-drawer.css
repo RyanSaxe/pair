@@ -96,6 +96,7 @@
   padding: 6px 8px 8px;
   flex: 1 1 auto;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -280,7 +281,6 @@
 /* Sheet mode (coarse pointer or narrow viewport) inside .ov-stage */
 .ov-root[data-surface-mode="sheet"] .comments-drawer {
   font-size: 14px;
-  animation: cd-sheet-up 220ms var(--ease);
 }
 
 .ov-root[data-surface-mode="sheet"] .cd-hd-title {
@@ -329,13 +329,6 @@
 @keyframes cd-fade {
   from {
     opacity: 0;
-  }
-}
-
-@keyframes cd-sheet-up {
-  from {
-    transform: translateY(36%);
-    opacity: 0.4;
   }
 }
 

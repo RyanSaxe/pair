@@ -190,7 +190,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     outline,
     sendIntents,
   } = useOverlayRouteConfig(props.config, handleReadOnlyEnabled);
-  const defaultNewMode = resolveDefaultMode(readOnlyNotes);
   const safeRect = useSafeRect();
   const sidebarOpenAttr = useSidebarOpenAttr();
   const hostDrawerOpen = useHostDrawerOpen();
@@ -207,12 +206,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             { currentRoute: route, isProxy: route !== "/" },
           ),
           rect: measureSelectorBox(selector),
-          mode: defaultNewMode,
+          mode: resolveDefaultMode(readOnlyNotes),
         },
         dispatch,
       );
     },
-    [props.config.artifactId, defaultNewMode, setPopoverError],
+    [props.config.artifactId, readOnlyNotes, setPopoverError],
   );
   const sync = useOverlaySync({
     config: props.config,
@@ -497,7 +496,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           { currentRoute: route, isProxy: sync.isProxy },
         ),
         rect: { left: 0, top: 0, width: 0, height: 0 },
-        mode: defaultNewMode,
+        mode: resolveDefaultMode(readOnlyNotes),
         returnToMinimized: pres.activeMinimized,
       },
       dispatch,
@@ -711,7 +710,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         {
           anchor: attachRouteToAnchor(anchor, routeCtx),
           rect,
-          mode: defaultNewMode,
+          mode: resolveDefaultMode(readOnlyNotes),
           returnToMinimized: pres.activeMinimized,
         },
         dispatch,

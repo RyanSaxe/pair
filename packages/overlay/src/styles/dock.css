@@ -42,6 +42,11 @@
   padding: var(--dock-pad) var(--dock-pad) var(--dock-pad) 6px;
 }
 
+.dock[data-edge-flush="top"] {
+  border-radius: 0 0 var(--dock-r) var(--dock-r);
+  padding: var(--dock-pad);
+}
+
 .dock[data-edge-flush="bottom"] {
   border-radius: var(--dock-r) var(--dock-r) 0 0;
   padding: var(--dock-pad);
@@ -70,6 +75,12 @@
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+  opacity: 0;
+  transition: opacity 380ms var(--ease);
+}
+
+.dock-chrome-clip.is-active {
+  opacity: 1;
 }
 
 .dock-edge-rail {
@@ -102,7 +113,7 @@
   right: auto;
 }
 
-.dock:not(.rail) .dock-edge-rail.is-busy {
+.dock:not(.rail) .dock-edge-rail.is-busy.is-sweep {
   width: 44%;
   right: auto;
   opacity: 1;
@@ -116,7 +127,7 @@
   animation: dock-rail-h 1.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.dock.rail .dock-edge-rail.is-busy {
+.dock.rail .dock-edge-rail.is-busy.is-sweep {
   height: 36%;
   bottom: auto;
   opacity: 1;
@@ -621,6 +632,11 @@
 .dock.min[data-edge-flush="left"] {
   border-radius: 0 10px 10px 0;
   padding: 4px 3px 4px 4px;
+}
+
+.dock.min[data-edge-flush="top"] {
+  border-radius: 0 0 10px 10px;
+  padding: 0;
 }
 
 .dock.min[data-edge-flush="bottom"] {

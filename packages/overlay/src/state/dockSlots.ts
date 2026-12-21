@@ -1,9 +1,13 @@
 /**
  * Perimeter edge-slot model for Pair Bezel: keeps the flush dock snapped
- * cleanly to left, right, or bottom viewport edges (avoiding Top Center where
- * the Top-Edge Console lives), with automatic vertical/horizontal orientation,
- * nearest-slot drag targeting, and synchronized global/per-artifact storage.
+ * cleanly to all 12 perimeter viewport edge slots (top, right, left, bottom),
+ * with automatic vertical/horizontal orientation and nearest-slot drag targeting.
  */
+import type {
+  OverlayCompactSlot,
+  OverlayDockSlot,
+  OverlayStatusSlot,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import type {
   DockCoord,
   DockOrientation,
@@ -16,28 +20,24 @@ import {
   ZERO_INSETS,
 } from "../hooks/useDockPosition.ts";
 
-export type DockSlot =
-  | "rt"
-  | "rm"
-  | "rb"
-  | "lt"
-  | "lm"
-  | "lb"
-  | "bl"
-  | "bc"
-  | "br";
+export type DockSlot = OverlayDockSlot;
+export type StatusSlot = OverlayStatusSlot;
+export type CompactSlot = OverlayCompactSlot;
 
-export type DockEdgeFlush = "right" | "left" | "bottom" | "none";
+export type DockEdgeFlush = "top" | "right" | "left" | "bottom" | "none";
 
 export interface DockSlotMeta {
   readonly id: DockSlot;
-  readonly edge: "right" | "left" | "bottom";
+  readonly edge: "top" | "right" | "left" | "bottom";
   readonly label: string;
   readonly shortLabel: string;
   readonly orientation: DockOrientation;
 }
 
 export const DOCK_SLOTS: readonly DockSlot[] = [
+  "tl",
+  "tc",
+  "tr",
   "lt",
   "lm",
   "lb",
@@ -49,7 +49,37 @@ export const DOCK_SLOTS: readonly DockSlot[] = [
   "br",
 ];
 
+export const STATUS_SLOTS: readonly StatusSlot[] = [
+  "tl",
+  "tc",
+  "tr",
+  "bl",
+  "bc",
+  "br",
+];
+
 export const DOCK_SLOT_META: Readonly<Record<DockSlot, DockSlotMeta>> = {
+  tl: {
+    id: "tl",
+    edge: "top",
+    label: "Top · Left",
+    shortLabel: "Top left",
+    orientation: "horizontal",
+  },
+  tc: {
+    id: "tc",
+    edge: "top",
+    label: "Top · Center",
+    shortLabel: "Top center",
+    orientation: "horizontal",
+  },
+  tr: {
+    id: "tr",
+    edge: "top",
+    label: "Top · Right",
+    shortLabel: "Top right",
+    orientation: "horizontal",
+  },
   lt: {
     id: "lt",
     edge: "left",
@@ -115,13 +145,26 @@ export const DOCK_SLOT_META: Readonly<Record<DockSlot, DockSlotMeta>> = {
   },
 };
 
-const GLOBAL_DOCK_SLOT_KEY = "pair-mcp:dock:slot";
-const DOCK_SLOT_EVENT = "pair-overlay:dock-slot-changed";
 const TOP_SLOT_CLEARANCE_PX = 56;
 const BOTTOM_SLOT_RAIL_PAD_PX = 20;
 
 export function isDockSlot(raw: unknown): raw is DockSlot {
   return typeof raw === "string" && raw in DOCK_SLOT_META;
+}
+
+export function isStatusSlot(raw: unknown): raw is StatusSlot {
+  return (
+    raw === "tl" ||
+    raw === "tc" ||
+    raw === "tr" ||
+    raw === "bl" ||
+    raw === "bc" ||
+    raw === "br"
+  );
+}
+
+export function isCompactSlot(raw: unknown): raw is CompactSlot {
+  return raw === "tc" || raw === "bc";
 }
 
 export function slotToOrientation(slot: DockSlot): DockOrientation {
@@ -133,15 +176,24 @@ export function slotToEdgeFlush(slot: DockSlot): DockEdgeFlush {
 }
 
 export function slotToDockPlace(slot: DockSlot): DockPlace {
-  if (slot === "bl" || slot === "bc" || slot === "br") return slot;
+  if (
+    slot === "tl" ||
+    slot === "tc" ||
+    slot === "tr" ||
+    slot === "bl" ||
+    slot === "bc" ||
+    slot === "br"
+  ) {
+    return slot;
+  }
   return DOCK_SLOT_META[slot].edge === "left" ? "ml" : "mr";
 }
 
 export function placeToDefaultSlot(place: DockPlace): DockSlot {
-  if (place === "ml" || place === "tl") return "lm";
-  if (place === "mr" || place === "tr") return "rm";
-  if (place === "bl") return "bl";
-  if (place === "br") return "br";
+  if (place === "ml") return "lm";
+  if (place === "mr") return "rm";
+  if (place === "tl" || place === "tc" || place === "tr") return place;
+  if (place === "bl" || place === "br") return place;
   return "bc";
 }
 
@@ -162,14 +214,39 @@ export function resolveEffectiveDockSlot(
   if (!isCoarseOrNarrowHorizontalOnly(viewportWidth, viewportHeight)) {
     return slot;
   }
-  const vw =
-    viewportWidth ?? (typeof window === "undefined" ? 1280 : window.innerWidth);
-  if (vw <= 640) return "bc";
-  return DOCK_SLOT_META[slot].edge === "bottom" ? slot : "bc";
+  const edge = DOCK_SLOT_META[slot].edge;
+  return edge === "top" ? "tc" : "bc";
 }
 
 function resolveBottomFlushOffset(safe: SafeInsets): number {
   return Math.max(0, safe.domBottom ?? 0);
+}
+
+function computeHorizontalSlotCoord(input: {
+  readonly slot: DockSlot;
+  readonly edge: "top" | "bottom";
+  readonly size: { readonly w: number; readonly h: number };
+  readonly viewport: { readonly w: number; readonly h: number };
+  readonly safe: SafeInsets;
+}): DockCoord {
+  const { slot, edge, size, viewport, safe } = input;
+  const margin = dockEdgeMargin(viewport.w);
+  const minX = margin + safe.left;
+  const maxX = Math.max(minX, viewport.w - size.w - margin - safe.right);
+  let x = Math.round((viewport.w - size.w) / 2);
+  if (slot === "bl" || slot === "tl") x = minX;
+  if (slot === "br" || slot === "tr") x = maxX;
+  const y =
+    edge === "top"
+      ? Math.max(0, safe.top)
+      : Math.max(
+          margin + safe.top,
+          viewport.h - size.h - resolveBottomFlushOffset(safe),
+        );
+  return {
+    x: Math.round(Math.max(minX, Math.min(maxX, x))),
+    y: Math.round(y),
+  };
 }
 
 export function computeSlotCoord(input: {
@@ -185,17 +262,14 @@ export function computeSlotCoord(input: {
   const bottomFlush = resolveBottomFlushOffset(safe);
   const meta = DOCK_SLOT_META[input.slot];
 
-  if (meta.edge === "bottom") {
-    const minX = edge + safe.left;
-    const maxX = Math.max(minX, vw - w - edge - safe.right);
-    let x = Math.round((vw - w) / 2);
-    if (input.slot === "bl") x = minX;
-    if (input.slot === "br") x = maxX;
-    const y = Math.max(edge + safe.top, vh - h - bottomFlush);
-    return {
-      x: Math.round(Math.max(minX, Math.min(maxX, x))),
-      y: Math.round(y),
-    };
+  if (meta.edge === "bottom" || meta.edge === "top") {
+    return computeHorizontalSlotCoord({
+      slot: input.slot,
+      edge: meta.edge,
+      size: input.size,
+      viewport: input.viewport,
+      safe,
+    });
   }
 
   const x = meta.edge === "right" ? vw - w - safe.right : safe.left;
@@ -216,6 +290,9 @@ export function computeSlotCoord(input: {
 const SLOT_ANCHOR_FACTORS: Readonly<
   Record<DockSlot, { readonly fx: number; readonly fy: number }>
 > = {
+  tl: { fx: 0.2, fy: 0 },
+  tc: { fx: 0.5, fy: 0 },
+  tr: { fx: 0.8, fy: 0 },
   lt: { fx: 0, fy: 0.2 },
   lm: { fx: 0, fy: 0.5 },
   lb: { fx: 0, fy: 0.8 },
@@ -244,10 +321,7 @@ export function resolveNearestDockSlot(input: {
 }): DockSlot {
   const { pointerX, pointerY, viewport, allowVertical } = input;
   if (!allowVertical) {
-    if (viewport.w <= 640) return "bc";
-    if (pointerX < viewport.w * 0.33) return "bl";
-    if (pointerX > viewport.w * 0.67) return "br";
-    return "bc";
+    return pointerY < viewport.h * 0.45 ? "tc" : "bc";
   }
 
   let best: DockSlot = "rm";
@@ -263,56 +337,4 @@ export function resolveNearestDockSlot(input: {
     }
   }
   return best;
-}
-
-export function readDockSlot(): DockSlot {
-  try {
-    const raw = window.localStorage.getItem(GLOBAL_DOCK_SLOT_KEY);
-    if (isDockSlot(raw)) return raw;
-  } catch {
-    // Ignore restricted storage frames
-  }
-  return defaultDockSlot();
-}
-
-export function writeDockSlot(slot: DockSlot): void {
-  try {
-    window.localStorage.setItem(GLOBAL_DOCK_SLOT_KEY, slot);
-  } catch {
-    // Ignore restricted storage frames
-  }
-}
-
-export function setDockSlot(next: DockSlot): void {
-  writeDockSlot(next);
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent(DOCK_SLOT_EVENT, { detail: { slot: next } }),
-    );
-  }
-}
-
-export function toggleDockSlotEdge(): DockSlot {
-  const cur = readDockSlot();
-  const next: DockSlot = DOCK_SLOT_META[cur].edge === "bottom" ? "rm" : "bc";
-  setDockSlot(next);
-  return next;
-}
-
-export function subscribeDockSlot(
-  onChange: (next: DockSlot) => void,
-): () => void {
-  if (typeof window === "undefined") return () => undefined;
-  const handler = (event: Event): void => {
-    const detail: unknown = event instanceof CustomEvent ? event.detail : null;
-    const raw: unknown =
-      typeof detail === "object" && detail !== null
-        ? Reflect.get(detail, "slot")
-        : undefined;
-    if (isDockSlot(raw)) onChange(raw);
-  };
-  window.addEventListener(DOCK_SLOT_EVENT, handler);
-  return (): void => {
-    window.removeEventListener(DOCK_SLOT_EVENT, handler);
-  };
 }
