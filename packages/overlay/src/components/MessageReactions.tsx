@@ -1,7 +1,11 @@
 import type { ReactElement, RefObject } from "react";
-import { useRef, useState, useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Search, SmilePlus } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import {
+  readQuickReactions,
+  subscribeOverlayPrefs,
+} from "../state/overlayPrefs.ts";
 import {
   isCoarsePointer,
   readVisualBox,
@@ -12,6 +16,18 @@ import { categories, recentEmojis, rememberEmoji } from "./emoji.ts";
 interface ReactionProps {
   message: { id: string; reactions?: readonly string[] };
   onReaction: (messageId: string, emoji: string) => void;
+}
+
+function useQuickReactions(): readonly string[] {
+  const [quick, setQuick] = useState<readonly string[]>(() =>
+    readQuickReactions(),
+  );
+  useEffect(() => {
+    const sync = (): void => setQuick(readQuickReactions());
+    sync();
+    return subscribeOverlayPrefs(sync);
+  }, []);
+  return quick;
 }
 export function Acknowledgment(): ReactElement {
   return (
@@ -24,6 +40,7 @@ export function Acknowledgment(): ReactElement {
 
 export function MessageReactions(props: ReactionProps): ReactElement {
   const [open, setOpen] = useState(false);
+  const quickReactions = useQuickReactions();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = (restore: boolean): void => {
@@ -39,6 +56,10 @@ export function MessageReactions(props: ReactionProps): ReactElement {
     close(open);
     props.onReaction(props.message.id, emoji);
   };
+  const activeSet = new Set(props.message.reactions ?? []);
+  const availableQuick = quickReactions.filter(
+    (emoji) => !activeSet.has(emoji),
+  );
   return (
     <div className="msg-reactions" ref={root}>
       {props.message.reactions?.map((emoji) => (
@@ -46,7 +67,20 @@ export function MessageReactions(props: ReactionProps): ReactElement {
           type="button"
           key={emoji}
           className="reaction-chip"
+          aria-pressed="true"
           aria-label={`Remove ${emoji} reaction`}
+          onClick={() => toggle(emoji)}
+        >
+          {emoji}
+        </button>
+      ))}
+      {availableQuick.map((emoji) => (
+        <button
+          type="button"
+          key={emoji}
+          className="reaction-quick"
+          aria-pressed="false"
+          aria-label={`React with ${emoji}`}
           onClick={() => toggle(emoji)}
         >
           {emoji}
@@ -63,15 +97,19 @@ export function MessageReactions(props: ReactionProps): ReactElement {
         <SmilePlus size={15} />
       </button>
       {open && (
-        <EmojiPicker message={props.message} onPick={toggle} anchor={trigger} />
+        <EmojiPickerPopover
+          selected={props.message.reactions}
+          onPick={toggle}
+          anchor={trigger}
+        />
       )}
     </div>
   );
 }
 
-function EmojiPicker(props: {
+export function EmojiPickerPopover(props: {
   anchor: RefObject<HTMLButtonElement | null>;
-  message: ReactionProps["message"];
+  selected?: readonly string[];
   onPick: (emoji: string) => void;
 }): ReactElement {
   const picker = useRef<HTMLDialogElement>(null);
@@ -144,7 +182,7 @@ function EmojiPicker(props: {
     <button
       type="button"
       key={emoji}
-      aria-pressed={props.message.reactions?.includes(emoji) ?? false}
+      aria-pressed={props.selected?.includes(emoji) ?? false}
       onClick={() => {
         rememberEmoji(emoji);
         props.onPick(emoji);

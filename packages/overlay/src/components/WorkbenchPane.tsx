@@ -263,6 +263,21 @@ function MessageRichFrames(props: {
   );
 }
 
+function AgentMessageReactions(props: {
+  readonly isAgent: boolean;
+  readonly messageId?: string;
+  readonly reactions?: string[];
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+}): ReactElement | null {
+  if (!props.isAgent || !props.messageId || !props.onReaction) return null;
+  return (
+    <MessageReactions
+      message={{ id: props.messageId, reactions: props.reactions }}
+      onReaction={props.onReaction}
+    />
+  );
+}
+
 function MessageEntry(props: {
   readonly author: "reviewer" | "agent";
   readonly text: string;
@@ -303,12 +318,12 @@ function MessageEntry(props: {
             {timeLabel}
           </time>
         )}
-        {props.messageId && props.onReaction && (
-          <MessageReactions
-            message={{ id: props.messageId, reactions: props.reactions }}
-            onReaction={props.onReaction}
-          />
-        )}
+        <AgentMessageReactions
+          isAgent={isAgent}
+          messageId={props.messageId}
+          reactions={props.reactions}
+          onReaction={props.onReaction}
+        />
       </div>
       <div className="cw-msg-body">
         <EditorialProse text={props.text} />

@@ -39,6 +39,7 @@ import {
   setActivityBarMode,
   setBarPlacementSlot,
   setDefaultCommentMode,
+  setQuickReactions,
   subscribeOverlayPrefs,
   type ActivityBarMode,
   type DefaultCommentMode,
@@ -67,6 +68,7 @@ import {
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
+import { QuickReactionsSetting } from "./QuickReactionsSetting.tsx";
 import { SettingsShortcutsTab } from "./SettingsShortcutsTab.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
@@ -272,6 +274,7 @@ function AppearanceTab(props: {
   statusSlot: StatusSlot;
   activityBar: ActivityBarMode;
   defaultCommentMode: DefaultCommentMode;
+  quickReactions: readonly string[];
   resolvedTheme: PageTheme;
   saving: boolean;
   error: string | null;
@@ -280,6 +283,7 @@ function AppearanceTab(props: {
   onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
   onSelectActivityBar: (mode: ActivityBarMode) => void;
   onSelectCommentMode: (mode: DefaultCommentMode) => void;
+  onSelectQuickReactions: (emojis: readonly string[]) => void;
 }): ReactElement {
   const modeOptions: ReadonlyArray<{
     id: ThemeMode;
@@ -407,6 +411,11 @@ function AppearanceTab(props: {
           ))}
         </fieldset>
       </div>
+
+      <QuickReactionsSetting
+        quickReactions={props.quickReactions}
+        onChange={props.onSelectQuickReactions}
+      />
     </>
   );
 }
@@ -700,9 +709,11 @@ function useSettingsOverlayPrefs(): {
   readonly statusSlot: StatusSlot;
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
+  readonly quickReactions: readonly string[];
   readonly selectSlot: (target: PlacementTarget, next: DockSlot) => void;
   readonly selectActivityBar: (mode: ActivityBarMode) => void;
   readonly selectCommentMode: (mode: DefaultCommentMode) => void;
+  readonly selectQuickReactions: (emojis: readonly string[]) => void;
 } {
   const vpKey = useVisualViewportSelect(selectViewportKey);
   const [prefs, setPrefs] = useState(readOverlayPrefs);
@@ -722,10 +733,12 @@ function useSettingsOverlayPrefs(): {
     statusSlot: active.statusSlot,
     activityBar: prefs.activityBar,
     defaultCommentMode: prefs.defaultCommentMode,
+    quickReactions: prefs.quickReactions,
     selectSlot: (target, next) =>
       setPrefs(setBarPlacementSlot({ bucket, target, slot: next })),
     selectActivityBar: (mode) => setPrefs(setActivityBarMode(mode)),
     selectCommentMode: (mode) => setPrefs(setDefaultCommentMode(mode)),
+    selectQuickReactions: (emojis) => setPrefs(setQuickReactions(emojis)),
   };
 }
 
@@ -873,6 +886,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               statusSlot={overlayPrefs.statusSlot}
               activityBar={overlayPrefs.activityBar}
               defaultCommentMode={overlayPrefs.defaultCommentMode}
+              quickReactions={overlayPrefs.quickReactions}
               resolvedTheme={props.theme}
               saving={themeSync.saving}
               error={themeSync.error}
@@ -881,6 +895,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               onSelectSlot={overlayPrefs.selectSlot}
               onSelectActivityBar={overlayPrefs.selectActivityBar}
               onSelectCommentMode={overlayPrefs.selectCommentMode}
+              onSelectQuickReactions={overlayPrefs.selectQuickReactions}
             />
           )}
           {currentTabId === "notifications" && <NotificationsTab />}

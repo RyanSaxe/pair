@@ -922,6 +922,11 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
     }),
   });
   assert.equal(note.status, 201);
+  await env.tools.reply_thread({
+    targetId: env.sessionId,
+    threadId: env.pageTwoThreadId,
+    text: "Spacing looks clean.",
+  });
   await page.goto(env.hubUrl + "/s/" + env.sessionId + "/p/page-two");
   await page.locator('[data-act="bell"]').click();
   await page.getByRole("tab", { name: "Search", exact: true }).click();
@@ -938,12 +943,13 @@ void test("Search and inline reactions keep the reply editable, and deleting a n
     .locator(".cw-row")
     .filter({ hasText: "Confirm spacing on target card" })
     .click();
+  assert.equal(await pane.locator(".cw-msg.is-you .msg-reactions").count(), 0);
   await pane.locator("textarea").fill("draft");
-  for (const emoji of ["👍", "👀"]) {
-    await pane.getByRole("button", { name: "Add reaction" }).click();
-    await pane.getByLabel("Recent").getByText(emoji).click();
-    await pane.getByLabel(`Remove ${emoji} reaction`).waitFor();
-  }
+  await pane.getByRole("button", { name: "React with 👍" }).click();
+  await pane.getByLabel("Remove 👍 reaction").waitFor();
+  await pane.getByRole("button", { name: "Add reaction" }).click();
+  await pane.getByLabel("Recent").getByText("👀").click();
+  await pane.getByLabel("Remove 👀 reaction").waitFor();
   assert.equal(await pane.locator("textarea").inputValue(), "draft");
   await pane.getByRole("button", { name: "Open" }).click();
   const inline = page.locator(".thread");

@@ -383,7 +383,7 @@ function ThreadMessageItem(props: {
             <MessageTimestamp createdAt={msg.createdAt} />
           </>
         )}
-        {props.onReaction && (
+        {msg.author === "agent" && props.onReaction && (
           <MessageReactions message={msg} onReaction={props.onReaction} />
         )}
       </div>

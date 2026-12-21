@@ -35,14 +35,31 @@ export interface ResolvedOverlayPrefs {
   };
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
+  readonly quickReactions: readonly string[];
 }
+
+const DEFAULT_QUICK_REACTIONS: readonly string[] = ["👍"];
 
 const DEFAULT_PREFS: ResolvedOverlayPrefs = {
   desktop: { dockSlot: "rm", statusSlot: "tc" },
   compact: { dockSlot: "bc", statusSlot: "tc" },
   activityBar: "sweep",
   defaultCommentMode: "note",
+  quickReactions: DEFAULT_QUICK_REACTIONS,
 };
+
+function normalizeQuickReactions(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || trimmed.length > 16 || out.includes(trimmed)) continue;
+    out.push(trimmed);
+    if (out.length >= 2) break;
+  }
+  return out;
+}
 
 function isActivityBarMode(raw: unknown): raw is ActivityBarMode {
   return raw === "sweep" || raw === "pulse" || raw === "calm" || raw === "off";
@@ -96,11 +113,15 @@ export function normalizeOverlayPrefs(
   const defaultCommentMode = isCommentMode(raw?.defaultCommentMode)
     ? raw.defaultCommentMode
     : DEFAULT_PREFS.defaultCommentMode;
+  const quickReactions =
+    normalizeQuickReactions(raw?.quickReactions) ??
+    DEFAULT_PREFS.quickReactions;
   return {
     desktop: normalizeDesktopPair(raw?.desktop),
     compact: normalizeCompactPair(raw?.compact),
     activityBar,
     defaultCommentMode,
+    quickReactions,
   };
 }
 
@@ -137,11 +158,15 @@ export function parseOverlayPrefsFromConfigPayload(
   if (typeof overlay !== "object" || overlay === null) return null;
   const activityBar = readRecordProp(overlay, "activityBar");
   const defaultCommentMode = readRecordProp(overlay, "defaultCommentMode");
+  const quickReactions = normalizeQuickReactions(
+    readRecordProp(overlay, "quickReactions"),
+  );
   return {
     desktop: parseDesktopBucket(readRecordProp(overlay, "desktop")),
     compact: parseCompactBucket(readRecordProp(overlay, "compact")),
     ...(isActivityBarMode(activityBar) ? { activityBar } : {}),
     ...(isCommentMode(defaultCommentMode) ? { defaultCommentMode } : {}),
+    ...(Array.isArray(quickReactions) ? { quickReactions } : {}),
   };
 }
 
@@ -322,6 +347,20 @@ export function setDefaultCommentMode(
 
 export function readDefaultCommentMode(): DefaultCommentMode {
   return currentPrefs.defaultCommentMode;
+}
+
+export function setQuickReactions(
+  emojis: readonly string[],
+): ResolvedOverlayPrefs {
+  const next = normalizeQuickReactions(emojis) ?? [];
+  currentPrefs = { ...currentPrefs, quickReactions: next };
+  emitChange();
+  persistPatchToHub({ quickReactions: next });
+  return currentPrefs;
+}
+
+export function readQuickReactions(): readonly string[] {
+  return currentPrefs.quickReactions;
 }
 
 export function toggleDockSlotEdge(

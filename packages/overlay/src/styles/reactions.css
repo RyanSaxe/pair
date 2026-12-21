@@ -27,6 +27,16 @@
 .reaction-picker [aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
+.msg-reactions .reaction-quick {
+  opacity: 0.62;
+  transition:
+    opacity 120ms ease,
+    background 120ms ease;
+}
+.msg-reactions .reaction-quick:hover,
+.msg-reactions .reaction-quick:focus-visible {
+  opacity: 1;
+}
 .reaction-picker {
   position: fixed;
   inset: auto;

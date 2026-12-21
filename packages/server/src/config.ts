@@ -65,6 +65,7 @@ export const OverlayPreferencesSchema = z.object({
     .optional(),
   activityBar: OverlayActivityBarModeSchema.optional(),
   defaultCommentMode: OverlayCommentModeSchema.optional(),
+  quickReactions: z.array(z.string().trim().min(1).max(16)).max(2).optional(),
 });
 
 export type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;
@@ -202,11 +203,12 @@ function mergeOverlayPreferences(
 ): OverlayPreferencesConfig | undefined {
   if (patch === undefined) return current;
   if (patch === null) return undefined;
+  const base = current ?? {};
   const parsed = OverlayPreferencesSchema.parse({
-    desktop: mergeDesktopSlots(current?.desktop, patch.desktop),
-    compact: mergeCompactSlots(current?.compact, patch.compact),
-    activityBar: patch.activityBar ?? current?.activityBar,
-    defaultCommentMode: patch.defaultCommentMode ?? current?.defaultCommentMode,
+    ...base,
+    ...patch,
+    desktop: mergeDesktopSlots(base.desktop, patch.desktop),
+    compact: mergeCompactSlots(base.compact, patch.compact),
   });
   return Object.values(parsed).some((v) => v !== undefined)
     ? parsed

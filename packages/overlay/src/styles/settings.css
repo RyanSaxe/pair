@@ -1,3 +1,71 @@
+/* Quick-reaction emoji slot controls */
+.settings-qr-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.settings-qr-slot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.settings-qr-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--fg);
+  touch-action: manipulation;
+  transition: background 120ms ease;
+}
+
+@media (hover: hover) {
+  .settings-qr-btn:hover,
+  .settings-qr-clear:hover {
+    background: var(--wash-2);
+  }
+}
+
+.settings-qr-emoji {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.settings-qr-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-3);
+  font-size: 12px;
+}
+
+.settings-qr-clear {
+  flex: none;
+  width: 30px;
+  height: 36px;
+  border-left: 1px solid var(--line);
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-3);
+}
+
+.settings-group-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg-3);
+}
+
 /* Keyboard shortcuts reference tab */
 .settings-kbd-list {
   display: flex;

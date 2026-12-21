@@ -466,6 +466,7 @@ export interface OverlayPreferences {
   };
   activityBar?: OverlayActivityBarMode;
   defaultCommentMode?: OverlayCommentMode;
+  quickReactions?: readonly string[];
 }
 
 export interface OverlayConfig {
