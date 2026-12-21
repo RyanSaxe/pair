@@ -870,3 +870,93 @@ void test("computeDockSelectionPillPlacement lifts above the software keyboard",
   assert.equal(lifted.style.bottom, "316px");
   assert.equal(lifted.style.marginInline, "auto");
 });
+
+void test("selectStatusPill waiting bar names the exact thread with Open action or Review for submissions", () => {
+  const ts = "2026-12-20T12:00:00.000Z";
+  const threadFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 1,
+    notes: [],
+    submissions: [],
+    inputs: {},
+    threads: [
+      {
+        id: "th-1",
+        seq: 1,
+        anchor: { kind: "page" },
+        messages: [
+          {
+            id: "m1",
+            author: "reviewer",
+            markdown: "Any update?",
+            attachments: [],
+            createdAt: ts,
+            delivery: {
+              state: "delivered",
+              harness: "antigravity",
+              updatedAt: ts,
+            },
+          },
+        ],
+        includeInReview: true,
+        unread: false,
+        resolved: false,
+        createdAt: ts,
+        updatedAt: ts,
+      },
+    ],
+  };
+
+  const pill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: threadFeedback,
+  });
+  assert.ok(pill);
+  assert.equal(pill.shortText, "Waiting on agent · #1");
+  assert.equal(pill.actionLabel, "Open ↗");
+  assert.deepEqual(pill.action, { kind: "open_thread", threadId: "th-1" });
+
+  // Already viewing that thread omits the redundant Open button
+  const openPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: threadFeedback,
+    openThreadId: "th-1",
+  });
+  assert.ok(openPill);
+  assert.equal(openPill.shortText, "Waiting on agent · #1");
+  assert.equal(openPill.actionLabel, undefined);
+
+  // Pending feedback submission names Review
+  const subPill = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: {
+      artifactId: "art-1",
+      lastEventId: 2,
+      notes: [],
+      threads: [],
+      inputs: {},
+      submissions: [
+        {
+          id: "sub-1",
+          eventId: "ev-2",
+          summary: "Check this",
+          noteIds: [],
+          threadIds: [],
+          inputs: {},
+          createdAt: ts,
+          delivery: {
+            state: "delivered",
+            harness: "antigravity",
+            updatedAt: ts,
+          },
+        },
+      ],
+    },
+  });
+  assert.ok(subPill);
+  assert.equal(subPill.shortText, "Waiting on agent · Review");
+  assert.equal(subPill.action, undefined);
+});

@@ -557,14 +557,49 @@ function isWaitingTarget(target: PendingTarget): boolean {
 
 function selectWaitingPill(
   targets: readonly PendingTarget[],
+  input: StatusPillInput,
 ): StatusPillModel | null {
   const latest = pickLatest(targets.filter(isWaitingTarget));
   if (!latest) return null;
   const harness = latest.receipt?.harness;
+  if (latest.kind === "thread") {
+    const threadId = latest.retryTarget.targetId;
+    const numbers = computeItemNumbers(
+      input.feedback.notes,
+      input.feedback.threads,
+      input.feedback.artifactId,
+    );
+    const num = numbers.get(threadId);
+    const shortText =
+      num === undefined ? "Waiting on agent" : `Waiting on agent · #${num}`;
+    const text = harness
+      ? `Sent to ${formatHarness(harness)} · Waiting on #${num ?? "thread"}`
+      : shortText;
+    const openAction =
+      input.openThreadId === threadId
+        ? {}
+        : {
+            actionLabel: "Open ↗",
+            actionTone: "accent" as const,
+            action: { kind: "open_thread" as const, threadId },
+          };
+    return {
+      tone: "accent",
+      text,
+      shortText,
+      busy: true,
+      ...openAction,
+    };
+  }
   const text = harness
     ? `Sent to ${formatHarness(harness)} · Waiting for reply…`
-    : "Sent · Waiting for reply…";
-  return { tone: "accent", text, shortText: "Waiting", busy: true };
+    : "Waiting on agent · Review";
+  return {
+    tone: "accent",
+    text,
+    shortText: "Waiting on agent · Review",
+    busy: true,
+  };
 }
 
 function selectTransientBannerPill(
@@ -790,7 +825,7 @@ function selectAfterLiveStatus(
   }
   const waiting = shouldSuppressWaiting(input, ctx.latestFailure)
     ? null
-    : selectWaitingPill(pendingTargets);
+    : selectWaitingPill(pendingTargets, input);
   return (
     waiting ??
     combinePersistentStates(passive) ??
