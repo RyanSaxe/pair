@@ -549,17 +549,25 @@ function openWorkbenchThreadAction(
   }
 }
 
+function appendFindHash(href: string, searchText: string | undefined): string {
+  const q = searchText?.trim();
+  if (!q || href.includes("#")) return href;
+  return `${href}#find=${encodeURIComponent(q)}`;
+}
+
 export function openWorkbenchItemAction(
   item: WorkbenchItem,
   handlers: {
     readonly onSelectNote: (noteId: string) => void;
     readonly onJumpNotification: (item: NotificationItem) => void;
     readonly onSelectThread: (threadId: string) => void;
+    readonly searchText?: string;
   },
   flushAll: () => Promise<void>,
 ): void {
   if (item.kind === "page") {
-    flushThenRun(flushAll, () => navigateToHref(item.href));
+    const dest = appendFindHash(item.href, handlers.searchText);
+    flushThenRun(flushAll, () => navigateToHref(dest));
     return;
   }
   if (item.kind === "note") {

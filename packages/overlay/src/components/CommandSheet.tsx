@@ -440,11 +440,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const handleOpenItem = useCallback(
     (item: WorkbenchItem): void => {
-      openWorkbenchItemAction(item, props, () =>
+      const searchText = data.parsedQuery.searchText;
+      openWorkbenchItemAction(item, { ...props, searchText }, () =>
         delayed.queue.flushAll({ keepalive: true }),
       );
     },
-    [delayed.queue, props],
+    [delayed.queue, props, data.parsedQuery.searchText],
   );
 
   const scheduleThreadSend = useCallback(

@@ -74,6 +74,7 @@ export interface SendSurfaceState {
   uploadState: { fileName: string; progress: number } | null;
   uploadError: string | null;
   onUploadFiles: (files: readonly File[]) => void;
+  onUpsertAttachment: (attachment: Attachment, replaceId?: string) => void;
   onRemoveAttachment: (id: string) => void;
   onClearAttachments: () => void;
   onClearUploadError: () => void;
@@ -468,6 +469,16 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
         sync.setSummary(val);
       }}
       onUploadFiles={sendState.onUploadFiles}
+      onOpenDraw={() => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchSendDrawingStage(env.dispatch);
+        });
+      }}
+      onEditDrawing={(att) => {
+        ctx.onRunStageOps((ops) => {
+          ops.launchEditSendDrawingStage(att, env);
+        });
+      }}
       onRemoveAttachment={sendState.onRemoveAttachment}
       onClearUploadError={sendState.onClearUploadError}
       onUndoDelete={sync.cancelPendingDelete}
@@ -496,7 +507,11 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
           });
           if (outcome === "sent") {
             sendState.onClearAttachments();
-            env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+            env.dispatch({
+              type: "set_surface",
+              next: IDLE_SURFACE,
+              onlyIfKind: "send",
+            });
             window.dispatchEvent(
               new CustomEvent("pair-overlay:feedback-sent", {
                 detail: { artifactId: env.artifactId, intent },
@@ -528,7 +543,10 @@ function renderStage(
       onEdit={(edit) => env.dispatch({ type: "stage_edit", edit })}
       onAttach={(scene) => {
         ctx.onRunStageOps((ops) => {
-          ops.attachStageAndUpload(surface, scene, env);
+          ops.attachStageAndUpload(surface, scene, {
+            ...env,
+            onSendAttached: ctx.sendState.onUpsertAttachment,
+          });
         });
       }}
     />

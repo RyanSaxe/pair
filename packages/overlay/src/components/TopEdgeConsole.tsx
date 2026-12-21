@@ -273,7 +273,10 @@ function hasShelves(status: StatusPillModel): boolean {
 }
 
 function isUrgentStatus(status: StatusPillModel): boolean {
-  if (status.tone === "danger" || status.tone === "warn") return true;
+  if (status.tone === "danger") return true;
+  // Transient reconnect (`Reconnecting…`) is busy+warn; keep a tucked console
+  // tucked instead of popping open during brief SSE drops.
+  if (status.tone === "warn" && !status.busy) return true;
   const kind = status.action?.kind;
   return kind === "reload_revision" || kind === "open_thread";
 }

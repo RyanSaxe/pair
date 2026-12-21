@@ -182,6 +182,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  height: calc(var(--tec-ctl) + var(--tec-pad) * 2);
   min-height: calc(var(--tec-ctl) + var(--tec-pad) * 2);
   padding: var(--tec-pad) var(--tec-pad) var(--tec-pad) 14px;
   box-sizing: border-box;

@@ -81,6 +81,13 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
+::highlight(ov-find) {
+  background-color: color-mix(in srgb, ${lightAsk} 34%, transparent);
+  text-decoration: underline;
+  text-decoration-color: ${lightAsk};
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
 ::highlight(ov-done) {
   text-decoration: underline dotted;
   text-decoration-color: #7c7f93;

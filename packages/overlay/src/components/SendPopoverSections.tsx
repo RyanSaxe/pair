@@ -4,9 +4,18 @@
  * multiple routes, item click-to-jump, note deletion, and thread inclusion
  * toggles.
  */
-import type { ReactElement, ReactNode } from "react";
-import { useState } from "react";
-import { Check, ChevronRight, FileText, Plus, Trash2 } from "lucide-react";
+import type { ChangeEvent, ReactElement, ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  FileText,
+  Paperclip,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import type {
   Attachment,
   FeedbackState,
@@ -14,6 +23,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { cleanInputKey, formatInputEntry } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
+import { copyTextSafely } from "../clipboard.ts";
 import {
   countDistinctItemRoutes,
   groupItemsByRoute,
@@ -450,5 +460,108 @@ export function SendQueueSections(props: {
         </CollapsibleSendSection>
       )}
     </>
+  );
+}
+
+const SEND_COPY_CONFIRM_MS = 1500;
+
+function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className="btn lg primary send-submit-btn"
+      data-copied={copied ? "true" : undefined}
+      onClick={() => {
+        void copyTextSafely(props.handoffText).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setCopied(false);
+          }, SEND_COPY_CONFIRM_MS);
+        });
+      }}
+    >
+      {copied ? (
+        <Check size={13} aria-hidden="true" />
+      ) : (
+        <Copy size={13} aria-hidden="true" />
+      )}
+      <span>{copied ? "Copied" : "Copy for agent"}</span>
+    </button>
+  );
+}
+
+export function SendFooterBar(props: {
+  uploading: boolean;
+  sending: boolean;
+  canSend: boolean;
+  isOffline: boolean;
+  readOnlyNotes?: boolean;
+  handoffText: string;
+  onUploadFiles: (files: readonly File[]) => void;
+  onOpenDraw?: () => void;
+  onSubmit: () => void;
+}): ReactElement {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    if (files.length > 0) props.onUploadFiles(files);
+    event.target.value = "";
+  };
+  return (
+    <div className="send-ft">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={handleFileChange}
+      />
+      <div className="send-ft-tools">
+        <button
+          type="button"
+          className="icon-btn"
+          data-tip="Attach file"
+          aria-label="Attach file"
+          disabled={props.uploading}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip size={15} />
+        </button>
+        {props.onOpenDraw && !props.readOnlyNotes && (
+          <button
+            type="button"
+            className="icon-btn"
+            data-tip="Draw"
+            aria-label="Draw"
+            disabled={props.uploading || props.sending}
+            onClick={props.onOpenDraw}
+          >
+            <Pencil size={15} />
+          </button>
+        )}
+      </div>
+      {props.isOffline ? (
+        <OfflineCopyActionButton handoffText={props.handoffText} />
+      ) : (
+        <button
+          type="button"
+          className="btn lg primary send-submit-btn"
+          disabled={!props.canSend}
+          onClick={props.onSubmit}
+        >
+          {props.sending ? "Sending…" : "Send to agent"}
+        </button>
+      )}
+    </div>
   );
 }

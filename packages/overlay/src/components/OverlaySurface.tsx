@@ -40,6 +40,7 @@ export type OverlaySurfacePlacement =
   | "center"
   | "spotlight"
   | "sheet-bottom"
+  | "sheet-top"
   | "doc";
 
 export type OverlaySurfaceScrim = "always" | "sheet" | "none";
@@ -186,7 +187,10 @@ function shouldBypassStage(
   showScrim: boolean,
 ): boolean {
   if (!isFloating) return false;
-  return placement === "doc" || (placement === "sheet-bottom" && !showScrim);
+  return (
+    placement === "doc" ||
+    ((placement === "sheet-bottom" || placement === "sheet-top") && !showScrim)
+  );
 }
 
 export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
@@ -228,7 +232,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   };
 
   const stagePlacement =
-    props.placement === "doc" ? "sheet-bottom" : props.placement;
+    props.placement === "doc" ? "sheet-top" : props.placement;
   const stageClass = props.stageClassName
     ? `ov-stage ${props.stageClassName}`
     : "ov-stage";

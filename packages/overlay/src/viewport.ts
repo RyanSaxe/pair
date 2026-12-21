@@ -10,6 +10,7 @@ export const NARROW_VIEWPORT_MAX_PX = 640;
 export const SHORT_VIEWPORT_MAX_PX = 460;
 export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const KEYBOARD_OPEN_DELTA_PX = 100;
+const FOCUS_BLUR_GRACE_MS = 280;
 
 export type SurfaceMode = "floating" | "sheet";
 
@@ -169,7 +170,7 @@ function readRawVisualMetrics(coarse: boolean): {
     offsetTop: vv.offsetTop,
     offsetLeft: vv.offsetLeft,
     scale: vv.scale,
-    editableFocused: isEditableElementFocused(),
+    editableFocused: isEditableFocusActive(),
     coarse,
   });
   return {
@@ -214,6 +215,12 @@ let detachGlobal: (() => void) | null = null;
 let rafId: number | null = null;
 let settleEarlyTimerId: number | null = null;
 let settleTimerId: number | null = null;
+let blurGraceUntilMs = 0;
+
+function isEditableFocusActive(): boolean {
+  if (isEditableElementFocused()) return true;
+  return Date.now() < blurGraceUntilMs;
+}
 
 function notifyIfChanged(): void {
   const next = measureVisualViewport();
@@ -250,6 +257,26 @@ function scheduleKeyboardSettle(): void {
   }, 360);
 }
 
+function handleFocusIn(): void {
+  blurGraceUntilMs = 0;
+  scheduleKeyboardSettle();
+}
+
+function handleFocusOut(): void {
+  // Hold the active-keyboard visualViewport offset briefly across pointerdown ->
+  // blur -> click on mobile so tapping a row or tab while a search/composer
+  // input is focused does not teleport the sheet out from under the tap.
+  blurGraceUntilMs = Date.now() + FOCUS_BLUR_GRACE_MS;
+  if (typeof window === "undefined") return;
+  if (settleEarlyTimerId !== null) window.clearTimeout(settleEarlyTimerId);
+  if (settleTimerId !== null) window.clearTimeout(settleTimerId);
+  settleTimerId = window.setTimeout(() => {
+    settleTimerId = null;
+    blurGraceUntilMs = 0;
+    notifyIfChanged();
+  }, FOCUS_BLUR_GRACE_MS + 40);
+}
+
 function attachGlobalListeners(): () => void {
   const vv = window.visualViewport;
   const coarseMql =
@@ -260,13 +287,14 @@ function attachGlobalListeners(): () => void {
   window.addEventListener("resize", notifyIfChanged, { passive: true });
   window.addEventListener("scroll", scheduleSync, { passive: true });
   window.addEventListener("orientationchange", scheduleSync, { passive: true });
-  window.addEventListener("focusin", scheduleKeyboardSettle, true);
-  window.addEventListener("focusout", scheduleKeyboardSettle, true);
+  window.addEventListener("focusin", handleFocusIn, true);
+  window.addEventListener("focusout", handleFocusOut, true);
   vv?.addEventListener("resize", notifyIfChanged, { passive: true });
   vv?.addEventListener("scroll", notifyIfChanged, { passive: true });
   coarseMql?.addEventListener("change", notifyIfChanged);
 
   return (): void => {
+    blurGraceUntilMs = 0;
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
       rafId = null;
@@ -282,8 +310,8 @@ function attachGlobalListeners(): () => void {
     window.removeEventListener("resize", notifyIfChanged);
     window.removeEventListener("scroll", scheduleSync);
     window.removeEventListener("orientationchange", scheduleSync);
-    window.removeEventListener("focusin", scheduleKeyboardSettle, true);
-    window.removeEventListener("focusout", scheduleKeyboardSettle, true);
+    window.removeEventListener("focusin", handleFocusIn, true);
+    window.removeEventListener("focusout", handleFocusOut, true);
     vv?.removeEventListener("resize", notifyIfChanged);
     vv?.removeEventListener("scroll", notifyIfChanged);
     coarseMql?.removeEventListener("change", notifyIfChanged);

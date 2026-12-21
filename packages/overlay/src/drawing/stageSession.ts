@@ -50,6 +50,10 @@ export interface StageEnv {
   transport: OverlayTransport;
   dispatch: Dispatch<SurfaceAction>;
   readOnlyNotes?: boolean;
+  onSendAttached?: (
+    attachment: Attachment,
+    replaceAttachmentId?: string,
+  ) => void;
 }
 
 export async function prepareRegionStage(
@@ -340,6 +344,43 @@ export function launchEditDrawingStage(
   });
 }
 
+export function launchSendDrawingStage(
+  dispatch: Dispatch<SurfaceAction>,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  const blank = createBlankScene({ width: 520, height: 320 });
+  dispatch({
+    type: "set_surface",
+    next: {
+      kind: "stage",
+      mode: "blank",
+      scene: blank,
+      scenes: { blank },
+      origin: { kind: "send" },
+    },
+  });
+}
+
+export function launchEditSendDrawingStage(
+  attachment: Attachment,
+  env: StageEnv,
+): void {
+  setStageAttachStatus({ kind: "idle" });
+  void loadEditableDrawingScene(attachment, env.apiBase).then((scene) => {
+    const mode = classifyEditableSceneMode(scene);
+    env.dispatch({
+      type: "set_surface",
+      next: {
+        kind: "stage",
+        mode,
+        scene,
+        scenes: { [mode]: scene },
+        origin: { kind: "send", replaceAttachmentId: attachment.id },
+      },
+    });
+  });
+}
+
 export type SheetStageOriginInput = Omit<
   Extract<StageOrigin, { kind: "sheet" }>,
   "kind"
@@ -477,6 +518,9 @@ export function attachStageAndUpload(
         return;
       }
       setStageAttachStatus({ kind: "idle" });
+      if (stage.origin.kind === "send") {
+        env.onSendAttached?.(attachment, stage.origin.replaceAttachmentId);
+      }
       env.dispatch({
         type: "stage_attached",
         origin: stage.origin,

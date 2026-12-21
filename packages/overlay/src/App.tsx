@@ -18,6 +18,7 @@ import {
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
+import { scrollAndPulseFindQuery } from "./findJump.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
@@ -572,6 +573,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         },
       });
     },
+    onFindText: (q) => scrollAndPulseFindQuery(q, props.hostElement),
   });
 
   const handleOverlayEscape = (): boolean => {
@@ -884,6 +886,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               uploadState: sendUploads.uploadState,
               uploadError: sendUploads.uploadError,
               onUploadFiles: sendUploads.uploadFiles,
+              onUpsertAttachment: sendUploads.upsertAttachment,
               onRemoveAttachment: sendUploads.removeAttachment,
               onClearAttachments: sendUploads.clearAttachments,
               onClearUploadError: sendUploads.clearUploadError,

@@ -5,9 +5,9 @@
  * host-supplied sendIntents radio options when configured, provides an optional
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
-import type { ChangeEvent, ReactElement, RefObject } from "react";
+import type { ReactElement, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Copy, FileText, Paperclip, Plus, X } from "lucide-react";
+import { Check, FileText, Pencil, Plus, X } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -40,7 +40,7 @@ import {
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SendQueueSections } from "./SendPopoverSections.tsx";
+import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
@@ -162,6 +162,8 @@ export interface SendPopoverProps {
   submitHandlerRef?: RefObject<(() => void) | null>;
   onChangeSummary: (value: string) => void;
   onUploadFiles: (files: readonly File[]) => void;
+  onOpenDraw?: () => void;
+  onEditDrawing?: (att: Attachment) => void;
   onRemoveAttachment: (id: string) => void;
   onClearUploadError?: () => void;
   onUndoDelete?: (noteId: string) => void;
@@ -262,6 +264,7 @@ function WakeOfflineNotice(props: {
 
 function SendAttachmentChips(props: {
   attachments: readonly Attachment[];
+  onEditDrawing?: (att: Attachment) => void;
   onRemoveAttachment: (id: string) => void;
 }): ReactElement | null {
   if (props.attachments.length === 0) return null;
@@ -269,17 +272,43 @@ function SendAttachmentChips(props: {
     <div className="send-att-chips" aria-label="Attached files">
       {props.attachments.map((att) => {
         const sizeText = formatBytes(att.bytes);
+        const label =
+          att.fileName ||
+          (att.kind === "drawing" ? "Drawing.png" : "Attachment");
+        const isEditableDrawing =
+          att.kind === "drawing" && Boolean(props.onEditDrawing);
         return (
           <span key={att.id} className="att-file-chip send-att-chip">
-            <FileText size={13} className="send-file-ic" aria-hidden="true" />
-            <span>
-              {att.fileName}
-              {sizeText ? ` · ${sizeText}` : ""}
-            </span>
+            {isEditableDrawing ? (
+              <button
+                type="button"
+                className="send-att-open"
+                aria-label={`Edit ${label}`}
+                onClick={() => props.onEditDrawing?.(att)}
+              >
+                <Pencil size={12} className="send-file-ic" aria-hidden="true" />
+                <span>
+                  {label}
+                  {sizeText ? ` · ${sizeText}` : ""}
+                </span>
+              </button>
+            ) : (
+              <>
+                <FileText
+                  size={13}
+                  className="send-file-ic"
+                  aria-hidden="true"
+                />
+                <span>
+                  {label}
+                  {sizeText ? ` · ${sizeText}` : ""}
+                </span>
+              </>
+            )}
             <button
               type="button"
               className="att-file-rm"
-              aria-label={`Remove ${att.fileName}`}
+              aria-label={`Remove ${label}`}
               onClick={() => props.onRemoveAttachment(att.id)}
             >
               <X size={11} />
@@ -325,91 +354,6 @@ function SendIntentsFieldset(props: {
         );
       })}
     </fieldset>
-  );
-}
-
-function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-  return (
-    <button
-      type="button"
-      className="btn lg primary send-submit-btn"
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.handoffText).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, INLINE_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied ? (
-        <Check size={13} aria-hidden="true" />
-      ) : (
-        <Copy size={13} aria-hidden="true" />
-      )}
-      <span>{copied ? "Copied" : "Copy for agent"}</span>
-    </button>
-  );
-}
-
-function SendFooterBar(props: {
-  uploading: boolean;
-  sending: boolean;
-  canSend: boolean;
-  isOffline: boolean;
-  handoffText: string;
-  onUploadFiles: (files: readonly File[]) => void;
-  onSubmit: () => void;
-}): ReactElement {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    if (files.length > 0) props.onUploadFiles(files);
-    event.target.value = "";
-  };
-  return (
-    <div className="send-ft">
-      <input
-        ref={fileInputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={handleFileChange}
-      />
-      <button
-        type="button"
-        className="icon-btn"
-        data-tip="Attach file"
-        aria-label="Attach file"
-        disabled={props.uploading}
-        onClick={() => fileInputRef.current?.click()}
-      >
-        <Paperclip size={15} />
-      </button>
-      {props.isOffline ? (
-        <OfflineCopyActionButton handoffText={props.handoffText} />
-      ) : (
-        <button
-          type="button"
-          className="btn lg primary send-submit-btn"
-          disabled={!props.canSend}
-          onClick={props.onSubmit}
-        >
-          {props.sending ? "Sending…" : "Send to agent"}
-        </button>
-      )}
-    </div>
   );
 }
 
@@ -588,6 +532,7 @@ function SendComposeSection(props: {
   wakeFailure: WakeFailureSummary | null;
   errorMessage?: string | null;
   onSelectIntent: (id: string) => void;
+  onEditDrawing?: (att: Attachment) => void;
   onRemoveAttachment: (id: string) => void;
   onClearUploadError?: () => void;
   onUndoDelete?: (noteId: string) => void;
@@ -624,6 +569,7 @@ function SendComposeSection(props: {
       )}
       <SendAttachmentChips
         attachments={props.attachments}
+        onEditDrawing={props.onEditDrawing}
         onRemoveAttachment={props.onRemoveAttachment}
       />
       <SendComposeBanners
@@ -955,6 +901,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           wakeFailure={latestWakeFailure(props.feedback)}
           errorMessage={props.errorMessage}
           onSelectIntent={setSelectedIntent}
+          onEditDrawing={props.onEditDrawing}
           onRemoveAttachment={props.onRemoveAttachment}
           onClearUploadError={props.onClearUploadError}
           onUndoDelete={props.onUndoDelete}
@@ -975,8 +922,10 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         sending={props.sending}
         canSend={canSend}
         isOffline={isOffline}
+        readOnlyNotes={props.readOnlyNotes}
         handoffText={props.handoffText ?? ""}
         onUploadFiles={props.onUploadFiles}
+        onOpenDraw={props.onOpenDraw}
         onSubmit={submit}
       />
     </OverlaySurface>

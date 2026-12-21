@@ -353,13 +353,31 @@
 .send-ft {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 10px;
   padding: 8px var(--ov-pad-x, 14px) 10px;
   border-top: 1px solid var(--line);
   border-radius: 0 0 calc(var(--ov-radius, 16px) - 1px)
     calc(var(--ov-radius, 16px) - 1px);
   flex-shrink: 0;
+}
+
+.send-ft-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.send-att-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
 }
 
 .send-submit-btn {

@@ -101,12 +101,14 @@ export interface WorkbenchHubListProps {
   readonly currentArtifactId: string;
   readonly lastVisitedId: string | null;
   readonly selectedHubId: string | null;
+  readonly busyId: string | null;
   readonly isSearching: boolean;
   readonly onSelectHub: (
     item: ArtifactIndexEntry,
     fromPointer: boolean,
   ) => void;
   readonly onOpenHub: (item: ArtifactIndexEntry) => void;
+  readonly onArchiveHub: (item: ArtifactIndexEntry, archived: boolean) => void;
 }
 
 function resolvePrimaryHubTag(props: {
@@ -146,59 +148,76 @@ function WorkbenchHubRow(props: {
   readonly isCurrent: boolean;
   readonly isLastVisited: boolean;
   readonly selected: boolean;
+  readonly busy: boolean;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
+  readonly onArchive: (archived: boolean) => void;
 }): ReactElement {
   const { item } = props;
   const liveness = resolveHubLiveness(item);
+  const isArchived = liveness === "archived";
   const working = isHubWorking(item);
   const age = formatRelativeAge(item.updatedAt);
   const subtitle = formatHubSubtitle(item);
+  const showPhoneAction = isArchived || !props.isCurrent;
 
   return (
-    <button
-      type="button"
-      role="tab"
-      className={
-        liveness === "archived"
-          ? "cw-row cw-hub-row is-archived"
-          : "cw-row cw-hub-row"
-      }
-      aria-selected={props.selected}
-      data-unread={item.unreadCount > 0 ? "" : undefined}
-      data-hub-id={item.artifactId}
-      title={item.title}
-      onMouseDown={preventFinePointerFocus}
-      onClick={props.onSelect}
-      onDoubleClick={props.onOpen}
-    >
-      <span className="cw-row-top">
-        <HubDot item={item} />
-        <span className="cw-row-t">{item.title}</span>
-        <span className="cw-row-end">
-          {item.unreadCount > 0 && (
-            <span className="cw-hub-unread-pill">{item.unreadCount}</span>
-          )}
-          {props.isCurrent && (
-            <Check
-              size={12}
-              className="cw-hub-cur-ic"
-              aria-label="Current hub"
-            />
-          )}
-          {age && <span className="cw-row-age">{age}</span>}
+    <div className="cw-hub-row-wrap">
+      <button
+        type="button"
+        role="tab"
+        className={
+          isArchived ? "cw-row cw-hub-row is-archived" : "cw-row cw-hub-row"
+        }
+        aria-selected={props.selected}
+        data-unread={item.unreadCount > 0 ? "" : undefined}
+        data-hub-id={item.artifactId}
+        title={item.title}
+        onMouseDown={preventFinePointerFocus}
+        onClick={props.onSelect}
+        onDoubleClick={props.onOpen}
+      >
+        <span className="cw-row-top">
+          <HubDot item={item} />
+          <span className="cw-row-t">{item.title}</span>
+          <span className="cw-row-end">
+            {item.unreadCount > 0 && (
+              <span className="cw-hub-unread-pill">{item.unreadCount}</span>
+            )}
+            {props.isCurrent && (
+              <Check
+                size={12}
+                className="cw-hub-cur-ic"
+                aria-label="Current hub"
+              />
+            )}
+            {age && <span className="cw-row-age">{age}</span>}
+          </span>
         </span>
-      </span>
-      <span className="cw-row-bottom cw-hub-row-bottom">
-        <span className="cw-row-sub">{subtitle}</span>
-        <HubRowTags
-          working={working}
-          isCurrent={props.isCurrent}
-          isLastVisited={props.isLastVisited}
-          draftCount={item.draftCount}
-        />
-      </span>
-    </button>
+        <span className="cw-row-bottom cw-hub-row-bottom">
+          <span className="cw-row-sub">{subtitle}</span>
+          <HubRowTags
+            working={working}
+            isCurrent={props.isCurrent}
+            isLastVisited={props.isLastVisited}
+            draftCount={item.draftCount}
+          />
+        </span>
+      </button>
+      {showPhoneAction && (
+        <button
+          type="button"
+          className="icon-btn cw-hub-phone-act"
+          disabled={props.busy}
+          aria-label={
+            isArchived ? `Restore ${item.title}` : `Archive ${item.title}`
+          }
+          onClick={() => props.onArchive(!isArchived)}
+        >
+          {isArchived ? <RotateCcw size={15} /> : <Archive size={15} />}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -251,8 +270,10 @@ export function WorkbenchHubList(props: WorkbenchHubListProps): ReactElement {
                   isCurrent={item.artifactId === props.currentArtifactId}
                   isLastVisited={item.artifactId === props.lastVisitedId}
                   selected={item.artifactId === props.selectedHubId}
+                  busy={props.busyId === item.artifactId}
                   onSelect={() => props.onSelectHub(item, true)}
                   onOpen={() => props.onOpenHub(item)}
+                  onArchive={(archived) => props.onArchiveHub(item, archived)}
                 />
               ))}
             </Fragment>
@@ -822,13 +843,18 @@ export function WorkbenchHubsSplit(props: {
         currentArtifactId={artifactId}
         lastVisitedId={hubsCtrl.lastVisitedId}
         selectedHubId={selectedHub?.artifactId ?? null}
+        busyId={hubsCtrl.busyId}
         isSearching={props.query.trim().length > 0}
         onSelectHub={(item, fromPointer) => {
+          if (fromPointer && props.isPhone()) {
+            hubsCtrl.openHub(item);
+            return;
+          }
           hubsCtrl.selectHub(item);
-          if (fromPointer && props.isPhone()) props.onMobileDetail();
           if (fromPointer && !props.isPhone()) props.onFocusSearch();
         }}
         onOpenHub={(item) => hubsCtrl.openHub(item)}
+        onArchiveHub={hubsCtrl.setArchived}
       />
       <WorkbenchHubPane
         paneRef={props.paneRef}

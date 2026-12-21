@@ -480,7 +480,7 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
     };
   });
   assert.equal(dockCheck.hasBell, true);
-  assert.equal(dockCheck.bellTip, "Inbox & search · ⌘K");
+  assert.equal(dockCheck.bellTip, "Inbox, hubs & search · ⌘K");
   assert.equal(dockCheck.hasReview, false);
 
   // Press `/` to open Workbench on All view, verify NO mute bell button in header, verify typeLabel & sections
@@ -750,7 +750,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
       desc: descEl?.textContent ?? "",
     };
   });
-  assert.equal(sheetInfo.ariaLabel, "Inbox and search");
+  assert.equal(sheetInfo.ariaLabel, "Inbox, hubs and search");
   assert.equal(
     sheetInfo.inboxTabText.replaceAll(/\s+/g, ""),
     `Inbox${bellCountText}`,

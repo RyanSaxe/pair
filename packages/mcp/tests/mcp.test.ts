@@ -792,6 +792,27 @@ void test("set_status MCP tool updates concurrent runs and clears cleanly over M
     buildFeedbackState(env.hub.store, "status-art").status,
     undefined,
   );
+
+  const unknownField = await client.callTool({
+    name: "set_status",
+    arguments: {
+      targetId: "status-art",
+      runId: "builder",
+      state: "running",
+      detail: "Wrong parameter name",
+    },
+  });
+  assert.equal(unknownField.isError, true);
+
+  const runningWithoutText = await client.callTool({
+    name: "set_status",
+    arguments: {
+      targetId: "status-art",
+      runId: "builder",
+      state: "running",
+    },
+  });
+  assert.equal(runningWithoutText.isError, true);
 });
 
 void test("Layer 1 milestones track read_feedback, update_artifact, reply_feedback, reply_thread, and never reopen spinner when pendingCount is 0", async (t) => {

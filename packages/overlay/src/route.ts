@@ -129,6 +129,7 @@ export interface PendingOpenItem {
 export type OverlayHashTarget =
   | { readonly kind: "thread"; readonly id: string }
   | { readonly kind: "note"; readonly id: string }
+  | { readonly kind: "find"; readonly query: string }
   | { readonly kind: "element"; readonly id: string };
 
 function safeDecodeFragment(raw: string): string {
@@ -153,6 +154,10 @@ export function parseOverlayHashTarget(
   if (trimmed.startsWith("note=")) {
     const id = safeDecodeFragment(trimmed.slice("note=".length)).trim();
     return id ? { kind: "note", id } : null;
+  }
+  if (trimmed.startsWith("find=")) {
+    const query = safeDecodeFragment(trimmed.slice("find=".length)).trim();
+    return query ? { kind: "find", query } : null;
   }
   const id = safeDecodeFragment(trimmed).trim();
   return id ? { kind: "element", id } : null;

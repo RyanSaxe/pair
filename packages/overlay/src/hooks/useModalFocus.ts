@@ -100,25 +100,68 @@ function hasScrollableAncestorInContainer(
   return false;
 }
 
+const TOUCH_TAP_SLOP_PX = 8;
+
 function attachModalScrollLock(container: HTMLElement): () => void {
+  let touchStart: { x: number; y: number; insideContainer: boolean } | null =
+    null;
   const onWheel = (event: WheelEvent): void => {
     if (!canConsumeWheelInContainer(event, container)) {
       event.preventDefault();
     }
   };
+  const onTouchStart = (event: TouchEvent): void => {
+    const first = event.touches[0];
+    if (event.touches.length !== 1 || !first) {
+      touchStart = null;
+      return;
+    }
+    touchStart = {
+      x: first.clientX,
+      y: first.clientY,
+      insideContainer: event.composedPath().includes(container),
+    };
+  };
+  const onTouchEnd = (): void => {
+    touchStart = null;
+  };
   const onTouchMove = (event: TouchEvent): void => {
     if (event.touches.length !== 1) return;
+    const first = event.touches[0];
+    if (
+      first &&
+      touchStart?.insideContainer &&
+      Math.hypot(first.clientX - touchStart.x, first.clientY - touchStart.y) <
+        TOUCH_TAP_SLOP_PX
+    ) {
+      return;
+    }
     if (!hasScrollableAncestorInContainer(event, container)) {
       event.preventDefault();
     }
   };
   window.addEventListener("wheel", onWheel, { passive: false, capture: true });
+  window.addEventListener("touchstart", onTouchStart, {
+    passive: true,
+    capture: true,
+  });
+  window.addEventListener("touchend", onTouchEnd, {
+    passive: true,
+    capture: true,
+  });
+  window.addEventListener("touchcancel", onTouchEnd, {
+    passive: true,
+    capture: true,
+  });
   window.addEventListener("touchmove", onTouchMove, {
     passive: false,
     capture: true,
   });
   return (): void => {
     window.removeEventListener("wheel", onWheel, true);
+    window.removeEventListener("touchstart", onTouchStart, true);
+    window.removeEventListener("touchend", onTouchEnd, true);
+    window.removeEventListener("touchcancel", onTouchEnd, true);
     window.removeEventListener("touchmove", onTouchMove, true);
   };
 }

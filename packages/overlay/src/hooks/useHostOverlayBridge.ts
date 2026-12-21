@@ -92,6 +92,7 @@ export function useSendFileUploads(options: {
   uploadState: { fileName: string; progress: number } | null;
   uploadError: string | null;
   uploadFiles: (files: readonly File[]) => void;
+  upsertAttachment: (attachment: Attachment, replaceId?: string) => void;
   removeAttachment: (id: string) => void;
   clearAttachments: () => void;
   clearUploadError: () => void;
@@ -130,6 +131,18 @@ export function useSendFileUploads(options: {
     [hubBase, artifactId, transport],
   );
 
+  const upsertAttachment = useCallback(
+    (attachment: Attachment, replaceId?: string): void => {
+      setAttachments((prev) => {
+        if (!replaceId) return [...prev, attachment];
+        const idx = prev.findIndex((item) => item.id === replaceId);
+        if (idx < 0) return [...prev, attachment];
+        return prev.map((item, i) => (i === idx ? attachment : item));
+      });
+    },
+    [],
+  );
+
   const removeAttachment = useCallback((id: string): void => {
     setAttachments((prev) => prev.filter((item) => item.id !== id));
   }, []);
@@ -148,6 +161,7 @@ export function useSendFileUploads(options: {
     uploadState,
     uploadError,
     uploadFiles,
+    upsertAttachment,
     removeAttachment,
     clearAttachments,
     clearUploadError,

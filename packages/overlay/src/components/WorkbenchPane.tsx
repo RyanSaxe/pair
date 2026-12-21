@@ -8,7 +8,7 @@ import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, Sparkles } from "lucide-react";
 import {
   detectDocumentTheme,
   subscribeDocumentTheme,
@@ -35,6 +35,7 @@ import {
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
+import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
@@ -585,9 +586,52 @@ function NoteReadingDoc(props: {
   );
 }
 
+function buildPagePreviewHref(href: string): string {
+  const [base = href, hash] = href.split("#", 2);
+  const sep = base.includes("?") ? "&" : "?";
+  return `${base}${sep}__pair_preview=1${hash ? `#${hash}` : ""}`;
+}
+
+function PageLivePreview(props: {
+  readonly item: WorkbenchPageItem;
+  readonly searchText: string;
+  readonly onOpenItem: (item: WorkbenchItem) => void;
+}): ReactElement | null {
+  const { item } = props;
+  if (!isOriginRelativeHref(item.href)) return null;
+  const previewSrc = buildPagePreviewHref(item.href);
+  return (
+    <div className="cw-page-preview-wrap">
+      <button
+        type="button"
+        className="cw-hub-preview-btn"
+        aria-label={`Open ${item.title}`}
+        onClick={() => props.onOpenItem(item)}
+      >
+        <span className="cw-hub-preview-stage" aria-hidden="true">
+          <iframe
+            key={previewSrc}
+            src={previewSrc}
+            title={`${item.title} preview`}
+            className="cw-hub-preview-frame"
+            sandbox="allow-scripts"
+            tabIndex={-1}
+            loading="lazy"
+          />
+        </span>
+        <span className="cw-hub-preview-badge" aria-hidden="true">
+          <span>{props.searchText ? "Jump to match" : "Open"}</span>
+          <ArrowUpRight size={12} />
+        </span>
+      </button>
+    </div>
+  );
+}
+
 function PageReadingDoc(props: {
   readonly item: WorkbenchPageItem;
   readonly searchText: string;
+  readonly onOpenItem: (item: WorkbenchItem) => void;
 }): ReactElement {
   const { item } = props;
   const cleanedSnippet = cleanPagePreviewSnippet(item.snippet, item.title);
@@ -602,6 +646,11 @@ function PageReadingDoc(props: {
       <h2 className="cw-h">{item.title}</h2>
       {showSubtitle && <p className="cw-meta">{subtitle}</p>}
       {body && <HighlightedProse text={body} query={props.searchText} />}
+      <PageLivePreview
+        item={item}
+        searchText={props.searchText}
+        onOpenItem={props.onOpenItem}
+      />
     </article>
   );
 }
@@ -683,7 +732,11 @@ function PaneReadingContent(
   if (item.kind === "page") {
     return (
       <>
-        <PageReadingDoc item={item} searchText={props.searchText} />
+        <PageReadingDoc
+          item={item}
+          searchText={props.searchText}
+          onOpenItem={props.onOpenItem}
+        />
         {(!item.isCurrent || !props.hideRevisionFooter) && (
           <PageVersions key={item.key} {...props} item={item} />
         )}

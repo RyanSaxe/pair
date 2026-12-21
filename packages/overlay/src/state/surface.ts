@@ -36,6 +36,7 @@ export interface SheetPendingReplyDraft {
 export type StageOrigin =
   | { kind: "region"; anchor: Anchor; rect: BoxRect; mode?: "note" | "ask" }
   | { kind: "popover"; popover: PopoverSurface; replaceAttachmentId?: string }
+  | { kind: "send"; replaceAttachmentId?: string }
   | {
       kind: "sheet";
       initialTab?: SheetInitialTab;
@@ -118,6 +119,7 @@ export type SurfaceAction =
       next: OverlaySurface;
       force?: boolean;
       onlyIfIdleOrThreadId?: string;
+      onlyIfKind?: OverlaySurface["kind"];
     }
   | { type: "popover_edit"; edit: PopoverEdit }
   | { type: "remap_thread_id"; fromId: string; toId: string }
@@ -261,6 +263,7 @@ function applyPopoverEdit(
 
 function cancelStageOrigin(origin: StageOrigin): OverlaySurface {
   if (origin.kind === "popover") return origin.popover;
+  if (origin.kind === "send") return SEND_SURFACE;
   if (origin.kind === "sheet") {
     return {
       kind: "sheet",
@@ -336,6 +339,9 @@ function applyStageAttached(
       draft: { text: "", attachments: [attachment] },
       minimized: false,
     };
+  }
+  if (origin.kind === "send") {
+    return SEND_SURFACE;
   }
   if (origin.kind === "sheet") {
     return {
@@ -503,8 +509,12 @@ function applySetSurface(
     next: OverlaySurface;
     force?: boolean;
     onlyIfIdleOrThreadId?: string;
+    onlyIfKind?: OverlaySurface["kind"];
   },
 ): OverlaySurface {
+  if (action.onlyIfKind && surface.kind !== action.onlyIfKind) {
+    return surface;
+  }
   if (!matchesRestoreGuard(surface, action.onlyIfIdleOrThreadId)) {
     return surface;
   }

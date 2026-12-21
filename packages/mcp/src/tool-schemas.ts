@@ -224,7 +224,23 @@ export const SetStatusToolShape = {
   state: z.enum(["running", "done", "error"]).optional(),
   threadId: z.string().min(1).optional(),
 };
-export const SetStatusToolInputSchema = z.object(SetStatusToolShape);
+export const SetStatusToolInputSchema = z
+  .object(SetStatusToolShape)
+  .strict()
+  .superRefine((val, ctx) => {
+    if (
+      val.state === "running" &&
+      (val.text === undefined ||
+        (typeof val.text === "string" && val.text.trim().length === 0))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["text"],
+        message:
+          'Provide a short non-empty `text` progress update when setting state to "running".',
+      });
+    }
+  });
 export type SetStatusToolInput = z.input<typeof SetStatusToolInputSchema>;
 
 export interface CreateToolHandlersOptions {

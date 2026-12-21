@@ -44,7 +44,7 @@
 .dock[data-edge-flush="bottom"] {
   border-radius: var(--dock-r) var(--dock-r) 0 0;
   padding: var(--dock-pad) var(--dock-pad)
-    calc(var(--dock-pad) + env(safe-area-inset-bottom, 0px));
+    calc(var(--dock-pad) + min(env(safe-area-inset-bottom, 0px), 6px));
 }
 
 @media (hover: hover) {

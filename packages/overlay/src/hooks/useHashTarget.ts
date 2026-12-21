@@ -12,6 +12,7 @@ import type {
 import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
+  currentNormalizedRoute,
   navigateHostOrAssign,
   parseOverlayHashTarget,
   resolveAnchorRoute,
@@ -53,6 +54,16 @@ function openOrRedirectAnchoredItem(options: {
   onOpenItem(kind, id, anchor);
 }
 
+function findMatchedFeedbackItem(
+  notes: FeedbackState["notes"],
+  threads: FeedbackState["threads"],
+  target: { readonly kind: "note" | "thread"; readonly id: string },
+): { readonly id: string; readonly anchor: Anchor } | undefined {
+  return target.kind === "note"
+    ? notes.find((n) => n.id === target.id)
+    : threads.find((t) => t.id === target.id);
+}
+
 export function useHashTarget(options: {
   readonly artifactId: string;
   readonly currentRoute: string;
@@ -64,6 +75,7 @@ export function useHashTarget(options: {
     anchor: Anchor,
   ) => void;
   readonly onOpenWorkbenchThread: (threadId: string) => void;
+  readonly onFindText?: (query: string) => void;
 }): void {
   const { artifactId, currentRoute, feedback, hydrated } = options;
   const [hashState, setHashState] = useState<{ hash: string; seq: number }>(
@@ -73,14 +85,16 @@ export function useHashTarget(options: {
   const callbacksRef = useRef({
     onOpenItem: options.onOpenItem,
     onOpenWorkbenchThread: options.onOpenWorkbenchThread,
+    onFindText: options.onFindText,
   });
 
   useEffect(() => {
     callbacksRef.current = {
       onOpenItem: options.onOpenItem,
       onOpenWorkbenchThread: options.onOpenWorkbenchThread,
+      onFindText: options.onFindText,
     };
-  }, [options.onOpenItem, options.onOpenWorkbenchThread]);
+  }, [options.onOpenItem, options.onOpenWorkbenchThread, options.onFindText]);
 
   useEffect(() => {
     const bump = (): void => {
@@ -100,13 +114,22 @@ export function useHashTarget(options: {
     const target = parseOverlayHashTarget(hashState.hash);
     if (!target || target.kind === "element") return;
 
-    const handlingKey = `${currentRoute}|${hashState.hash}|${hashState.seq}`;
+    const liveRoute = currentNormalizedRoute(artifactId) || currentRoute;
+    const handlingKey = `${liveRoute}|${hashState.hash}|${hashState.seq}`;
     if (handledKeyRef.current === handlingKey) return;
 
-    const matched =
-      target.kind === "note"
-        ? feedback.notes.find((n) => n.id === target.id)
-        : feedback.threads.find((t) => t.id === target.id);
+    if (target.kind === "find") {
+      handledKeyRef.current = handlingKey;
+      clearOverlayHash();
+      callbacksRef.current.onFindText?.(target.query);
+      return;
+    }
+
+    const matched = findMatchedFeedbackItem(
+      feedback.notes,
+      feedback.threads,
+      target,
+    );
     if (matched) {
       handledKeyRef.current = handlingKey;
       openOrRedirectAnchoredItem({
@@ -114,7 +137,7 @@ export function useHashTarget(options: {
         id: matched.id,
         anchor: matched.anchor,
         artifactId,
-        currentRoute,
+        currentRoute: liveRoute,
         onOpenItem: callbacksRef.current.onOpenItem,
       });
       return;

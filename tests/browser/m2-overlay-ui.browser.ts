@@ -658,8 +658,8 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   const before = await readState();
   assert.equal(before.focused, true);
   assert.ok(
-    before.bottom >= 842 && before.bottom <= 845 && before.top > 400,
-    `Expected bottom-anchored tray placement, got top=${before.top} bottom=${before.bottom}`,
+    before.top >= 0 && before.top <= 2 && before.bottom < 320,
+    `Expected top-docked sheet placement, got top=${before.top} bottom=${before.bottom}`,
   );
 
   const askBtn = page.locator(
@@ -670,7 +670,7 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   const afterAsk = await readState();
   assert.equal(afterAsk.mode, "ask");
   assert.equal(afterAsk.focused, true);
-  assert.equal(afterAsk.bottom, before.bottom);
+  assert.equal(afterAsk.top, before.top);
 
   const noteBtn = page.locator(
     "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(1)",

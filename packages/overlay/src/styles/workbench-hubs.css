@@ -400,3 +400,40 @@
 .ov-root[data-vv-narrow="true"] .cw-hub-thread-row {
   padding: 11px 4px;
 }
+
+.cw-hub-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+}
+
+.cw-hub-row-wrap > .cw-hub-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.cw-hub-phone-act {
+  display: none;
+}
+
+.ov-root[data-vv-narrow="true"] .cw-hub-phone-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  align-self: center;
+  margin-right: 6px;
+  border-radius: 8px;
+  color: var(--fg-3);
+}
+
+.cw-page-preview-wrap {
+  margin-top: 14px;
+}
+
+.ov-root[data-vv-narrow="true"] .cw-page-preview-wrap {
+  display: none;
+}

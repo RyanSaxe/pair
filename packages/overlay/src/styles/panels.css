@@ -129,15 +129,17 @@
 }
 
 .mode-pill.on {
-  background: var(--wash-2);
+  background: transparent;
   color: var(--fg);
   font-weight: 600;
 }
 
+.mode-pill.on.note,
 .mode-pill.on.note svg {
   color: var(--note);
 }
 
+.mode-pill.on.ask,
 .mode-pill.on.ask svg {
   color: var(--accent);
 }

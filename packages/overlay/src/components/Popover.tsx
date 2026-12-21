@@ -165,7 +165,7 @@ function PopoverWhisperHeader(props: {
   anchorText: string;
   readOnlyNotes?: boolean;
   dragHandleProps: DragHandleProps;
-  sheetHandle: SheetHeaderHandle;
+  sheetHandle?: SheetHeaderHandle;
   onEdit: (edit: PopoverEdit) => void;
   onToggleResolve?: () => void;
   onDelete: () => void;
@@ -769,17 +769,16 @@ function ExpandedPopover(props: {
       dialogRef={dialogRef}
       className="popover"
       stageZIndex="var(--z-popover, 2147483020)"
-      placement={isDocAnchored ? "doc" : "sheet-bottom"}
+      placement={isDocAnchored ? "doc" : "sheet-top"}
       scrim="none"
       stageTopClear={topClear}
       stageBottomClear={bottomClear}
       floatingStyle={style}
-      sheetStyle={sheetResize.style}
       dialogAttrs={dialogAttrs}
       drag={drag}
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      resizing={resize.resizing}
       modalFocus={false}
     >
       <PopoverWhisperHeader
@@ -788,7 +787,6 @@ function ExpandedPopover(props: {
         anchorText={props.anchorText}
         readOnlyNotes={p.readOnlyNotes}
         dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onEdit={p.onEdit}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}

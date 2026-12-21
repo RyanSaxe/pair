@@ -94,7 +94,9 @@ export function SurfaceHeader(props: SurfaceHeaderProps): ReactElement {
 
   return (
     <header className={joinClass("ov-hd", props.className)} {...pointerProps}>
-      {isSheet && <span className="ov-hd-pill" aria-hidden="true" />}
+      {isSheet && props.sheetHandle?.enabled && (
+        <span className="ov-hd-pill" aria-hidden="true" />
+      )}
       {props.children ?? <div className="ov-hd-title">{props.title}</div>}
       {props.actions ? (
         <span className={joinClass("ov-hd-actions", props.actionsClassName)}>

@@ -11,7 +11,6 @@ import type {
   Attachment,
   Note,
   OverlayConfig,
-  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
@@ -24,7 +23,6 @@ import {
   buildArtifactRouteUrl,
   currentNormalizedRoute,
   navigateHostOrAssign,
-  normalizeRoutePath,
   parseOverlayHashTarget,
   reloadLatestRevision,
   resolveAnchorRoute,
@@ -32,6 +30,11 @@ import {
   tryHostNavigate,
 } from "./route.ts";
 import { isOriginRelativeHref } from "./state/notifications.ts";
+import {
+  filterCurrentPageNotifications,
+  isDifferentNotificationRoute,
+  navigateToNotification,
+} from "./notificationJump.ts";
 import type { StatusPillAction } from "./state/status.ts";
 import {
   EMPTY_DRAFT,
@@ -47,6 +50,7 @@ import type { OverlayTransport } from "./transport.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
+export { filterCurrentPageNotifications, navigateToNotification };
 
 export function resolveInitialOverlaySurface(): OverlaySurface {
   const { openInbox, threadId } = parseInboxLocationParams(
@@ -173,7 +177,7 @@ function waitForAnchorThenRun(
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
-  timerId = window.setTimeout(finish, 900);
+  timerId = window.setTimeout(finish, 2400);
   rafId = window.requestAnimationFrame(() => {
     rafId = null;
     check();
@@ -594,13 +598,6 @@ export function pulseAnchorElement(_anchor: Anchor | undefined): void {
   // Handled inside Shadow DOM via PinsLayer mark-pulse
 }
 
-export function navigateToNotification(item: NotificationItem): void {
-  const target = isOriginRelativeHref(item.href)
-    ? item.href
-    : item.fallbackHref;
-  if (isOriginRelativeHref(target)) navigateHostOrAssign(target);
-}
-
 function jumpToHashElement(id: string): void {
   const el = document.getElementById(id);
   if (!el) return;
@@ -617,17 +614,12 @@ export function jumpOnCurrentPage(
     autoFocusComposer?: boolean;
   },
 ): void {
-  const itemPath = item.href.split(/[?#]/, 1)[0] ?? "";
-  if (
-    itemPath &&
-    normalizeRoutePath(itemPath, ctx.env.artifactId) !==
-      currentNormalizedRoute(ctx.env.artifactId)
-  ) {
+  if (isDifferentNotificationRoute(item.href, ctx.env.artifactId)) {
     navigateToNotification(item);
     return;
   }
   const target = parseOverlayHashTarget(item.href);
-  if (!target) return;
+  if (!target || target.kind === "find") return;
   const thread =
     target.kind === "note"
       ? undefined
@@ -850,51 +842,6 @@ export function handleOverlayShortcutKey(
   }
   if (handleCycleShortcut(event, opts)) return;
   handleIdleSingleKeyShortcut(event, opts);
-}
-
-function notificationTargetExistsOnRoute(
-  item: NotificationItem,
-  opts: {
-    artifactId: string;
-    currentRoute: string;
-    notes: readonly Note[];
-    threads: readonly Thread[];
-  },
-): boolean {
-  const target = parseOverlayHashTarget(item.href);
-  if (!target || target.kind === "element") return true;
-  if (target.kind === "thread") {
-    const thread = opts.threads.find((t) => t.id === target.id);
-    return (
-      thread !== undefined &&
-      anchorMatchesRoute(thread.anchor, opts.currentRoute, opts.artifactId)
-    );
-  }
-  const note = opts.notes.find((n) => n.id === target.id);
-  return (
-    note !== undefined &&
-    anchorMatchesRoute(note.anchor, opts.currentRoute, opts.artifactId)
-  );
-}
-
-export function filterCurrentPageNotifications(
-  notifications: readonly NotificationItem[],
-  opts: {
-    artifactId: string;
-    currentRoute: string;
-    notes: readonly Note[];
-    threads: readonly Thread[];
-  },
-): NotificationItem[] {
-  const curPath = normalizeRoutePath(opts.currentRoute, opts.artifactId);
-  return notifications.filter((item) => {
-    if (item.targetId !== opts.artifactId) return false;
-    const itemPath = item.href.split(/[?#]/, 1)[0] ?? "";
-    if (itemPath && normalizeRoutePath(itemPath, opts.artifactId) !== curPath) {
-      return false;
-    }
-    return notificationTargetExistsOnRoute(item, opts);
-  });
 }
 
 export function useStagePersistDispatch(opts: {

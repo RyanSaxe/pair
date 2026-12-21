@@ -92,14 +92,11 @@
   flex: none;
 }
 
-/* Sheet mode: header bar itself is the touch drag handle with integrated top pill.
- * The pill NEVER disappears when `[data-vv-kb="true"]`. */
-.ov-root[data-surface-mode="sheet"] .ov-hd {
+/* Sheet mode: header bar itself is the touch drag handle with integrated top pill
+ * when `[data-sheet-handle="true"]`. Top-docked trays keep clean symmetric chrome. */
+.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] {
   padding-top: 10px;
   padding-bottom: 2px;
-}
-
-.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -147,7 +144,7 @@
   background: var(--fg-3);
 }
 
-/* Narrow viewports (<= 640px): bottom-anchored editorial tray chrome */
+/* Narrow viewports (<= 640px): bottom-anchored and top-anchored editorial trays */
 .ov-root[data-vv-narrow="true"]
   .ov-stage[data-placement="sheet-bottom"]
   > .ov-surface {
@@ -161,27 +158,48 @@
 }
 
 .ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 0 0 var(--ov-radius) var(--ov-radius);
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  --rz-radius: var(--ov-radius);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface
+  > .ov-hd {
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  height: calc(44px + env(safe-area-inset-top, 0px));
+}
+
+.ov-root[data-vv-narrow="true"]
   .ov-stage[data-placement="sheet-bottom"]
   > .ov-surface[data-tray-tall="true"] {
   height: 94%;
   max-height: 94%;
 }
 
-/* Popover bottom tray cue edge & safe-area rhythm */
+/* Popover sheet cue edge & safe-area rhythm */
 .ov-root[data-surface-mode="sheet"] .popover {
   padding: 0;
   animation: none;
 }
 
-.ov-root[data-vv-narrow="true"] .popover {
-  border-top-color: color-mix(in srgb, var(--pop-cue) 52%, var(--pop-ring));
+.ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"] .popover {
+  border-bottom-color: color-mix(in srgb, var(--pop-cue) 52%, var(--pop-ring));
   box-shadow:
-    0 -1px 0 0 color-mix(in srgb, var(--pop-cue) 28%, transparent),
+    0 1px 0 0 color-mix(in srgb, var(--pop-cue) 28%, transparent),
     var(--ov-surface-shadow, var(--shadow-pop));
 }
 
 .ov-root[data-vv-narrow="true"] .pop-body {
-  padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 10px;
 }
 
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .pop-body {

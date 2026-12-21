@@ -28,6 +28,7 @@ interface SurfaceSpec {
   readonly name: string;
   readonly action: string;
   readonly fallback?: string;
+  readonly afterOpenSel?: string;
   readonly surfaceSel: string;
   readonly primarySel: string;
 }
@@ -100,7 +101,7 @@ const GEOMETRIES: readonly GeometrySpec[] = [
 const OVERLAY_SURFACES: readonly SurfaceSpec[] = [
   {
     name: "CommandSheet",
-    action: "Inbox & search",
+    action: "Inbox, hubs & search",
     surfaceSel: ".sheet.cw",
     primarySel: ".sheet.cw input",
   },
@@ -111,10 +112,11 @@ const OVERLAY_SURFACES: readonly SurfaceSpec[] = [
     primarySel: ".settings-modal button",
   },
   {
-    name: "HubSwitcher",
-    action: "Switch hub",
-    surfaceSel: ".hs-dialog",
-    primarySel: ".hs-dialog input",
+    name: "HubsTab",
+    action: "Inbox, hubs & search",
+    afterOpenSel: '.cw-tab[data-tab="hubs"]',
+    surfaceSel: '.sheet.cw[data-hubs="true"]',
+    primarySel: ".sheet.cw input",
   },
   {
     name: "SendPopover",
@@ -652,6 +654,10 @@ async function verifyGeometry(
 
     for (const s of OVERLAY_SURFACES) {
       await clickDockItem(page, s.action, s.fallback);
+      if (s.afterOpenSel) {
+        await page.locator(`#__pair_overlay_host__ ${s.afterOpenSel}`).click();
+        await waitSettle(page, 120);
+      }
       if (geo.kbHeight !== null) {
         await setSimulatedVV(page, geo.kbHeight, geo.kbOffsetTop);
       }

@@ -47,6 +47,12 @@
   );
 }
 
+.ov-stage[data-placement="sheet-top"] {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+}
+
 /* Short live visualViewport (landscape phone OR keyboard-shrunk foldable/tablet) */
 .ov-root[data-vv-short="true"] .ov-stage,
 .ov-root[data-vv-kb="true"] .ov-stage {
@@ -66,13 +72,23 @@
   padding-bottom: 8px;
 }
 
-/* Narrow viewports (<= 640px): ALL 6 bottom trays dock flush to bottom edge */
+/* Narrow viewports (<= 640px): bottom trays dock flush to bottom edge,
+ * top-docked Note/Ask popover docks flush to top edge above any keyboard or
+ * floating iOS autofill bar. */
 .ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-bottom"],
 .ov-root[data-vv-narrow="true"][data-vv-short="true"]
   .ov-stage[data-placement="sheet-bottom"],
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"]
   .ov-stage[data-placement="sheet-bottom"] {
   padding: max(8px, env(safe-area-inset-top, 0px)) 0 0 0;
+}
+
+.ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"],
+.ov-root[data-vv-narrow="true"][data-vv-short="true"]
+  .ov-stage[data-placement="sheet-top"],
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
+  .ov-stage[data-placement="sheet-top"] {
+  padding: 0 0 8px 0;
 }
 
 .ov-stage > .ov-surface {
@@ -89,6 +105,9 @@
  * compact trays cap at 440px, tall trays (Settings / CommandSheet) keep wide widths. */
 .ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
   .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface:not([data-tray-tall="true"]),
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage[data-placement="sheet-top"]
   > .ov-surface:not([data-tray-tall="true"]) {
   width: min(440px, 100%);
   border-radius: var(--ov-radius, 16px);
