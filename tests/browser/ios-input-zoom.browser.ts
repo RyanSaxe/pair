@@ -12,6 +12,9 @@ import {
   createPairPlugin,
 } from "../../packages/pair/src/index.ts";
 import { createPairServer } from "../../packages/server/src/index.ts";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
+
+const HOST_SELECTOR = "#__pair_overlay_host__";
 
 interface FontCheckResult {
   readonly count: number;
@@ -245,13 +248,11 @@ async function verifyViewportInputs(options: {
   );
 
   // Verify Workbench modal fits 100% inside viewport after sheet slide-in settles
-  const bounds = await page.evaluate(async () => {
+  await waitForSurfaceSettled(page.locator(`${HOST_SELECTOR} .sheet.cw`));
+  const bounds = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const dlg = sr?.querySelector(".sheet.cw");
     if (!(dlg instanceof HTMLElement)) return null;
-    await Promise.all(
-      dlg.getAnimations().map((a) => a.finished.catch(() => {})),
-    );
     const r = dlg.getBoundingClientRect();
     return {
       top: Math.round(r.top),
@@ -654,16 +655,14 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
     { timeout: 5_000 },
   );
 
-  const sendGeom = await page.evaluate(async () => {
+  await waitForSurfaceSettled(page.locator(`${HOST_SELECTOR} .send-popover`));
+  const sendGeom = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const pop = sr?.querySelector(".send-popover");
     const hd = sr?.querySelector(".send-hd");
     const ft = sr?.querySelector(".send-ft");
     const scroll = sr?.querySelector(".send-scroll");
     if (!pop || !hd || !ft || !scroll) return null;
-    await Promise.all(
-      pop.getAnimations().map((a) => a.finished.catch(() => {})),
-    );
     const pr = pop.getBoundingClientRect();
     const hr = hd.getBoundingClientRect();
     const fr = ft.getBoundingClientRect();

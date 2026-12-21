@@ -19,20 +19,6 @@
   flex-direction: column;
   overflow: hidden;
   overscroll-behavior: contain;
-  animation: settings-in 0.14s var(--ease);
-}
-
-@keyframes settings-scrim-in {
-  from {
-    opacity: 0;
-  }
-}
-
-@keyframes settings-in {
-  from {
-    opacity: 0;
-    transform: scale(0.98);
-  }
 }
 
 .settings-title {

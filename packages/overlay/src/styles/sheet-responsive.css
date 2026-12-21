@@ -3,7 +3,6 @@
  * `data-vv-coarse`) set on `.ov-root`. */
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet.cw,
   .cw-toast,
   .cw-pane {
     animation: none;

@@ -8,11 +8,9 @@
  * positioning from the single `useVisualViewport()` source of truth.
  */
 import {
-  createContext,
   useContext,
   useEffect,
   useRef,
-  useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -21,7 +19,6 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { OverlaySurface as OverlaySurfaceState } from "../state/surface.ts";
 import {
   composeSurfaceTranslate,
   type DragHandleProps,
@@ -32,74 +29,16 @@ import {
   useModalFocus,
   type ModalFocusOptions,
 } from "../hooks/useModalFocus.ts";
+import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import type { ResizeHandleControl } from "../hooks/useResizableSurface.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import { ResizeHandles } from "./ResizeHandles.tsx";
+import { SurfacePresenceContext } from "./surfacePresence.ts";
 
 const NO_MODAL_FOCUS: ModalFocusOptions = {
   autoFocus: false,
   lockScroll: false,
 };
-
-const SHEET_EXIT_MS = 270;
-const ANIMATABLE_SHEET_SURFACES = new Set<OverlaySurfaceState["kind"]>([
-  "sheet",
-  "send",
-  "outline",
-  "comments",
-  "settings",
-  "host-modal",
-  "popover",
-]);
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-export const SurfaceClosingContext = createContext(false);
-
-/**
- * Retains the closing sheet surface briefly when transitioning to idle in
- * sheet mode so every mobile/touch drawer shares the exact same smooth
- * open and close slider animation.
- */
-export function useClosingSheetSurface(
-  surface: OverlaySurfaceState,
-  isSheetMode: boolean,
-): { readonly surface: OverlaySurfaceState; readonly closing: boolean } {
-  const [prevSurface, setPrevSurface] = useState<OverlaySurfaceState>(surface);
-  const [exiting, setExiting] = useState<OverlaySurfaceState | null>(null);
-
-  if (prevSurface !== surface) {
-    const prev = prevSurface;
-    setPrevSurface(surface);
-    if (
-      surface.kind === "idle" &&
-      isSheetMode &&
-      ANIMATABLE_SHEET_SURFACES.has(prev.kind) &&
-      !prefersReducedMotion()
-    ) {
-      setExiting(prev);
-    } else if (exiting !== null) {
-      setExiting(null);
-    }
-  }
-
-  useEffect(() => {
-    if (!exiting) return undefined;
-    const id = window.setTimeout(() => setExiting(null), SHEET_EXIT_MS);
-    return (): void => window.clearTimeout(id);
-  }, [exiting]);
-
-  if (surface.kind === "idle" && exiting) {
-    return { surface: exiting, closing: true };
-  }
-  return { surface, closing: false };
-}
 
 export type OverlaySurfacePlacement =
   | "center"
@@ -266,56 +205,31 @@ function shouldBypassStage(
   );
 }
 
-const CONSOLE_EXIT_MS = 280;
-
 /**
- * Keeps the last visible value mounted briefly while transitioning to hidden
- * so floating chrome (such as TopEdgeConsole) can slide smoothly off-edge
- * instead of snapping out of existence.
+ * Publishes how far a sheet has to travel to leave its stage edge, so the
+ * closed resting state sits fully off-screen whatever clearance the stage
+ * keeps around the sheet.
  */
-function nextRetainedExitState<T>(
-  state: { readonly retained: T | undefined; readonly exiting: boolean },
-  active: T | undefined,
-): { readonly retained: T | undefined; readonly exiting: boolean } | null {
-  if (active !== undefined) {
-    return state.retained !== active || state.exiting
-      ? { retained: active, exiting: false }
-      : null;
+function setSheetRestOffset(
+  dialog: HTMLDialogElement | null,
+  stage: HTMLDivElement | null,
+): void {
+  if (!dialog || !stage) return;
+  const rest =
+    stage.dataset.placement === "sheet-top"
+      ? -(dialog.offsetTop + dialog.offsetHeight)
+      : stage.clientHeight - dialog.offsetTop;
+  const value = `${Math.round(rest)}px`;
+  if (dialog.style.getPropertyValue("--ov-sheet-rest") === value) return;
+  // A closed sheet takes its new resting place at once. Only the phase
+  // change itself should move it.
+  const resting = dialog.dataset.phase !== "open";
+  if (resting) dialog.style.transition = "none";
+  dialog.style.setProperty("--ov-sheet-rest", value);
+  if (resting) {
+    dialog.getBoundingClientRect();
+    dialog.style.transition = "";
   }
-  if (state.retained === undefined || state.exiting) return null;
-  return prefersReducedMotion()
-    ? { retained: undefined, exiting: false }
-    : { retained: state.retained, exiting: true };
-}
-
-export function useRetainedExit<T>(
-  value: T | undefined,
-  visible: boolean,
-  durationMs = CONSOLE_EXIT_MS,
-): { readonly value: T | undefined; readonly exited: boolean } {
-  const active = visible ? value : undefined;
-  const [state, setState] = useState<{
-    readonly retained: T | undefined;
-    readonly exiting: boolean;
-  }>(() => ({ retained: active, exiting: false }));
-
-  const next = nextRetainedExitState(state, active);
-  if (next) setState(next);
-
-  useEffect(() => {
-    if (!state.exiting) return undefined;
-    const id = window.setTimeout(
-      () => setState({ retained: undefined, exiting: false }),
-      durationMs,
-    );
-    return (): void => window.clearTimeout(id);
-  }, [durationMs, state.exiting]);
-
-  if (active !== undefined) return { value: active, exited: false };
-  return {
-    value: state.exiting ? state.retained : undefined,
-    exited: state.exiting,
-  };
 }
 
 function resolveStageMeta(
@@ -345,7 +259,16 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
   const dialogRef = props.dialogRef ?? fallbackRef;
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const isFloating = surfaceMode === "floating";
-  const closing = useContext(SurfaceClosingContext);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const { closing, onExited } = useContext(SurfacePresenceContext);
+  usePresencePhase({
+    targets: [dialogRef, stageRef],
+    present: true,
+    closing,
+    onBeforePhase: () =>
+      setSheetRestOffset(dialogRef.current, stageRef.current),
+    onExited,
+  });
 
   const focusOpts =
     closing || props.modalFocus === false ? NO_MODAL_FOCUS : props.modalFocus;
@@ -392,6 +315,7 @@ export function OverlaySurface(props: OverlaySurfaceProps): ReactElement {
 
   return (
     <div
+      ref={stageRef}
       className={meta.className}
       role="presentation"
       data-placement={meta.placement}

@@ -17,7 +17,6 @@
   display: grid;
   grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr);
   overflow: hidden;
-  animation: cw-in 0.14s var(--ease);
 }
 
 .sheet.cw:focus,
@@ -29,13 +28,6 @@
 
 .ov-root[data-theme="dark"] .sheet.cw {
   --cw-sel: color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-@keyframes cw-in {
-  from {
-    opacity: 0;
-    transform: scale(0.985);
-  }
 }
 
 /* Header & top chrome */

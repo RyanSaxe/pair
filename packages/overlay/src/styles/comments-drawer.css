@@ -16,15 +16,6 @@
   overscroll-behavior: contain;
   color: var(--fg);
   font: 400 13px/1.4 var(--sans);
-  animation: cd-rise 160ms var(--ease);
-}
-
-@keyframes cd-rise {
-  from {
-    opacity: 0;
-    scale: 0.97;
-    translate: 0 6px;
-  }
 }
 
 .comments-drawer:focus,
@@ -33,13 +24,9 @@
 }
 
 .comments-drawer:not([data-resizing]):not([data-dragging]) {
-  transition:
-    top 240ms var(--ease),
-    right 240ms var(--ease),
-    bottom 240ms var(--ease),
-    left 240ms var(--ease),
-    translate 240ms var(--ease),
-    opacity 180ms ease;
+  --ov-surface-transitions:
+    top 240ms var(--ease), right 240ms var(--ease), bottom 240ms var(--ease),
+    left 240ms var(--ease), translate 240ms var(--ease);
 }
 
 .ov-root[data-sidebar-open="true"] .comments-drawer {

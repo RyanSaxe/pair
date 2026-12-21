@@ -22,10 +22,7 @@ import { scrollAndPulseFindQuery } from "./findJump.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
-import {
-  SurfaceClosingContext,
-  useClosingSheetSurface,
-} from "./components/OverlaySurface.tsx";
+import { SurfaceLayers } from "./components/surfacePresence.ts";
 import {
   OverlayInteractionBoxes,
   renderOverlaySurface,
@@ -768,7 +765,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const useDockSelection = Boolean(visibleSel && isSheetMode);
-  const animatedSurface = useClosingSheetSurface(surface, isSheetMode);
 
   return (
     <div
@@ -823,15 +819,15 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         />
       )}
       <ChunkErrorBoundary
-        resetKey={animatedSurface.surface.kind}
+        resetKey={surface.kind}
         onChunkError={() => {
           dispatch({ type: "set_surface", next: IDLE_SURFACE });
           sync.reportError(pres.chunkErrMsg);
         }}
       >
         <Suspense fallback={null}>
-          <SurfaceClosingContext.Provider value={animatedSurface.closing}>
-            {renderOverlaySurface(animatedSurface.surface, {
+          <SurfaceLayers kind={surface.kind}>
+            {renderOverlaySurface(surface, {
               artifactTitle: props.config.title,
               hubBase,
               hostElement: props.hostElement,
@@ -890,7 +886,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               activeMarkId: flags.activeId,
               onActiveThreadChange: setActiveWorkbenchThreadId,
             })}
-          </SurfaceClosingContext.Provider>
+          </SurfaceLayers>
         </Suspense>
       </ChunkErrorBoundary>
       <TopEdgeConsole

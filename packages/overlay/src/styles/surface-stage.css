@@ -21,28 +21,29 @@
 
 .ov-stage[data-scrim="true"] {
   pointer-events: auto;
-  background: var(--scrim);
-  backdrop-filter: blur(var(--ov-scrim-blur, 3px));
-  -webkit-backdrop-filter: blur(var(--ov-scrim-blur, 3px));
   touch-action: none;
-  animation: fade-in 240ms ease;
 }
 
 .ov-stage[data-closing="true"] {
   pointer-events: none;
 }
 
-.ov-stage[data-scrim="true"][data-closing="true"] {
-  animation: ov-scrim-out 240ms ease forwards;
+/* The scrim is its own layer so it fades without fading the surface. */
+.ov-stage[data-scrim="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(var(--ov-scrim-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--ov-scrim-blur, 3px));
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity var(--ov-motion-out) ease;
 }
 
-@keyframes ov-scrim-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
+.ov-stage[data-scrim="true"][data-phase="open"]::before {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
 }
 
 .ov-stage[data-placement="center"] {
@@ -118,86 +119,57 @@
   box-sizing: border-box;
 }
 
-/* Unified smooth open & close drawer sliders matching Pair rail sidebar */
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage[data-placement="sheet-bottom"]
-  > .ov-surface {
+/* Every surface opens and closes as one transition between two resting
+ * states (`usePresencePhase`): closed until `data-phase="open"`, and closed
+ * again once it is removed. Sheets slide from the edge they dock to. */
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage) > .ov-surface {
+  transition:
+    transform var(--ov-motion-in) var(--ov-motion-ease),
+    translate var(--ov-motion-out) var(--ov-motion-ease);
+}
+
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+  > .ov-surface:not([data-phase="open"]) {
+  transform: translateY(var(--ov-sheet-rest, 100%));
+  transition-duration: var(--ov-motion-out);
   will-change: transform;
-  animation: ov-sheet-slide-up 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage[data-placement="sheet-bottom"][data-closing="true"]
-  > .ov-surface {
-  animation: ov-sheet-slide-down-out 260ms cubic-bezier(0.22, 1, 0.36, 1)
-    forwards;
+/* Floating surfaces fade and settle the last few pixels into place. */
+:where(.ov-root[data-surface-mode="floating"]) .ov-surface {
+  transition:
+    opacity var(--ov-float-in) ease,
+    transform var(--ov-float-in) var(--ov-motion-ease),
+    var(--ov-surface-transitions, visibility 0s);
 }
 
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage[data-placement="sheet-top"]
-  > .ov-surface {
-  will-change: transform;
-  animation: ov-sheet-slide-down 280ms cubic-bezier(0.22, 1, 0.36, 1);
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface[data-anchored="doc"] {
+  transition:
+    opacity var(--ov-float-in) ease,
+    var(--ov-surface-transitions, visibility 0s);
 }
 
-.ov-root[data-surface-mode="sheet"]
-  .ov-stage[data-placement="sheet-top"][data-closing="true"]
-  > .ov-surface {
-  animation: ov-sheet-slide-up-out 260ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface:not([data-phase="open"]) {
+  opacity: 0;
+  transition-duration: var(--ov-float-out);
 }
 
-@keyframes ov-sheet-slide-up {
-  from {
-    transform: translateY(100%);
-  }
-  to {
-    transform: translateY(0);
-  }
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface:not([data-phase="open"]):not([data-anchored="doc"]) {
+  transform: translateY(8px);
 }
 
-@keyframes ov-sheet-slide-down-out {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(100%);
-  }
-}
-
-@keyframes ov-sheet-slide-down {
-  from {
-    transform: translateY(-100%);
-  }
-  to {
-    transform: translateY(0);
-  }
-}
-
-@keyframes ov-sheet-slide-up-out {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(-100%);
-  }
+.ov-root .ov-surface[data-resizing],
+.ov-root .ov-surface[data-dragging] {
+  transition: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ov-stage[data-scrim="true"],
-  .ov-stage[data-scrim="true"][data-closing="true"],
-  .ov-root[data-surface-mode="sheet"]
-    .ov-stage[data-placement="sheet-bottom"]
-    > .ov-surface,
-  .ov-root[data-surface-mode="sheet"]
-    .ov-stage[data-placement="sheet-bottom"][data-closing="true"]
-    > .ov-surface,
-  .ov-root[data-surface-mode="sheet"]
-    .ov-stage[data-placement="sheet-top"]
-    > .ov-surface,
-  .ov-root[data-surface-mode="sheet"]
-    .ov-stage[data-placement="sheet-top"][data-closing="true"]
-    > .ov-surface {
-    animation: none !important;
+  .ov-root .ov-stage::before,
+  .ov-root .ov-surface {
+    transition: none;
   }
 }
 

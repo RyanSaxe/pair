@@ -17,11 +17,8 @@
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--pop-cue) 26%, transparent),
     var(--ov-surface-shadow, var(--shadow-pop));
-  transition:
-    width 0.16s var(--ease),
-    box-shadow 0.16s var(--ease),
-    opacity 180ms ease;
-  animation: pop-rise 170ms var(--ease);
+  --ov-surface-transitions:
+    width 0.16s var(--ease), box-shadow 0.16s var(--ease);
 }
 
 .popover[data-mode="note"] {
@@ -30,14 +27,6 @@
 
 .popover[data-mode="ask"] {
   --pop-cue: var(--accent);
-}
-
-@keyframes pop-rise {
-  from {
-    opacity: 0;
-    scale: 0.97;
-    translate: 0 6px;
-  }
 }
 
 .popover[data-has-thread="true"] {
@@ -153,14 +142,9 @@
 /* Dock-coordinated companion transitions */
 .send-popover:not([data-resizing]):not([data-dragging]),
 .outline-popover:not([data-resizing]):not([data-dragging]) {
-  transition:
-    top 260ms var(--ease),
-    right 260ms var(--ease),
-    bottom 260ms var(--ease),
-    left 260ms var(--ease),
-    translate 260ms var(--ease),
-    transform 200ms var(--ease),
-    opacity 200ms ease;
+  --ov-surface-transitions:
+    top 260ms var(--ease), right 260ms var(--ease), bottom 260ms var(--ease),
+    left 260ms var(--ease), translate 260ms var(--ease);
 }
 
 .ov-root[data-sidebar-open="true"]

@@ -1,10 +1,5 @@
 /* Drag-resize handles shared by all `.ov-surface` dialogs. */
 
-.ov-surface[data-resizing],
-.ov-surface[data-dragging] {
-  transition: none;
-}
-
 /* Desktop header-drag cursor & active-drag selection suppression */
 [data-drag-handle="true"] {
   cursor: grab;

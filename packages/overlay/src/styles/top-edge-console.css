@@ -29,11 +29,6 @@
   padding: 0 14px;
 }
 
-.ov-root[data-sidebar-open="true"] .tec-stage,
-.tec-stage[data-exited="true"] {
-  pointer-events: none;
-}
-
 .tec {
   --tec-pad: 5px;
   --tec-ctl: 28px;
@@ -52,31 +47,26 @@
   overflow: hidden;
   will-change: transform, opacity;
   transition:
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 220ms ease,
-    width 220ms var(--ease),
-    border-radius 220ms var(--ease),
-    box-shadow 180ms ease,
-    background 180ms ease;
-  animation: tec-in-top 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform var(--ov-motion-in) var(--ov-motion-ease),
+    opacity var(--ov-motion-in) ease,
+    width 300ms var(--ease),
+    height 300ms var(--ease),
+    border-radius 300ms var(--ease),
+    box-shadow 220ms ease,
+    background 220ms ease;
 }
 
-.tec[data-edge="bottom"] {
-  animation: tec-in-bottom 280ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.ov-root[data-sidebar-open="true"] .tec-stage[data-edge="top"] .tec,
-.tec-stage[data-edge="top"][data-exited="true"] .tec {
+/* The console slides off its own edge until `usePresencePhase` opens it,
+ * and back off once it is hidden, at its last size. */
+.tec:not([data-phase="open"]) {
   transform: translateY(calc(-100% - 12px));
   opacity: 0;
   pointer-events: none;
+  transition-duration: var(--ov-motion-out);
 }
 
-.ov-root[data-sidebar-open="true"] .tec-stage[data-edge="bottom"] .tec,
-.tec-stage[data-edge="bottom"][data-exited="true"] .tec {
+.tec[data-edge="bottom"]:not([data-phase="open"]) {
   transform: translateY(calc(100% + 12px));
-  opacity: 0;
-  pointer-events: none;
 }
 
 .tec.is-card {
@@ -164,28 +154,6 @@
   --tec-pad: 6px;
   --tec-ctl: 32px;
   --tec-chip-h: 28px;
-}
-
-@keyframes tec-in-top {
-  from {
-    opacity: 0;
-    transform: translateY(calc(-100% - 12px));
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes tec-in-bottom {
-  from {
-    opacity: 0;
-    transform: translateY(calc(100% + 12px));
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 @keyframes tec-fade-in {

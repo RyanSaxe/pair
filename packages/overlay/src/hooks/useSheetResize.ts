@@ -1,6 +1,8 @@
 /**
  * Unified bottom-anchored editorial tray drag-to-resize & swipe-down-to-dismiss
- * attached directly to `.ov-hd` (SurfaceHeader) in sheet mode.
+ * attached directly to `.ov-hd` (SurfaceHeader) in sheet mode. Dragging between
+ * detents resizes the tray; dragging below its base height moves the whole
+ * tray with the finger, so a dismissal slides out from where it was released.
  *
  * Supports 2 clean detents (`fit` = auto-fit up to 62% of `--vv-h`,
  * `expanded` = 92% of `--vv-h`) plus tall-tray dismiss-only mode (`Settings` &
@@ -67,7 +69,6 @@ const FIT_RATIO = 0.62;
 const SHORT_FIT_RATIO = 0.88;
 const EXPANDED_RATIO = 0.92;
 const MIN_AVAIL_HEIGHT_PX = 160;
-const MIN_DRAG_PREVIEW_PX = 100;
 const COLLAPSE_HEIGHT_PX = 160;
 const DISMISS_TRAVEL_PX = 110;
 const COLLAPSE_VELOCITY_PX_MS = 0.6;
@@ -107,6 +108,12 @@ interface SheetViewportMetrics {
   readonly safeTop: number;
   readonly safeBottom: number;
   readonly keyboardOpen: boolean;
+}
+
+interface SheetDragPreview {
+  readonly height: number;
+  /** Distance the tray has been pulled below its base height. */
+  readonly offset: number;
 }
 
 interface ActiveSheetDrag {
@@ -277,15 +284,19 @@ function resolveSheetStyle(params: {
   metrics: SheetViewportMetrics;
   tall: boolean;
   detent: SheetDetent;
-  dragHeight: number | null;
+  drag: SheetDragPreview | null;
   detentHeights: Readonly<Record<SheetDetent, number>>;
   availHeight: number;
 }): CSSProperties | undefined {
   if (!params.metrics.enabled) return undefined;
   const maxCap = `min(${params.availHeight}px, 100%)`;
-  if (params.dragHeight !== null) {
-    const cap = `min(${params.dragHeight}px, ${maxCap})`;
-    return { height: cap, maxHeight: cap };
+  if (params.drag !== null) {
+    const cap = `min(${params.drag.height}px, ${maxCap})`;
+    return {
+      height: cap,
+      maxHeight: cap,
+      translate: `0 ${params.drag.offset}px`,
+    };
   }
   if (params.tall) return undefined;
   if (params.detent === "expanded") {
@@ -304,7 +315,8 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
   );
   const [metrics, setMetrics] =
     useState<SheetViewportMetrics>(readSheetMetrics);
-  const [dragHeight, setDragHeight] = useState<number | null>(null);
+  const [drag, setDrag] = useState<SheetDragPreview | null>(null);
+  const [dragging, setDragging] = useState(false);
   const dragRef = useRef<ActiveSheetDrag | null>(null);
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
@@ -327,15 +339,14 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
           ? prev
           : next,
       );
-      if (!next.enabled) {
-        dragRef.current = null;
-        setDragHeight(null);
-      }
+      if (!next.enabled) endDrag();
     };
-    const onBlur = (): void => {
+    const endDrag = (): void => {
       dragRef.current = null;
-      setDragHeight(null);
+      setDrag(null);
+      setDragging(false);
     };
+    const onBlur = endDrag;
     const unsubscribe = subscribeVisualViewport(sync);
     window.addEventListener("blur", onBlur);
     return (): void => {
@@ -348,7 +359,6 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     };
   }, []);
 
-  const dragging = dragHeight !== null;
   const availHeight = computeAvailableHeight(metrics, options.bottomPad);
   const detentHeights = resolveDetentHeights(availHeight, metrics);
 
@@ -380,35 +390,39 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
   };
 
   const onPointerMove = (event: ReactPointerEvent<HTMLElement>): void => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    const deltaY = event.clientY - drag.startY;
-    if (!drag.moved && Math.abs(deltaY) < TAP_SLOP_PX) return;
-    drag.moved = true;
+    const active = dragRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
+    const deltaY = event.clientY - active.startY;
+    if (!active.moved && Math.abs(deltaY) < TAP_SLOP_PX) return;
+    active.moved = true;
     const now = event.timeStamp || performance.now();
-    const dt = now - drag.lastTime;
+    const dt = now - active.lastTime;
     if (dt > 0) {
-      const instant = (event.clientY - drag.lastY) / dt;
-      drag.velocityY = dt < 80 ? instant * 0.7 + drag.velocityY * 0.3 : instant;
+      const instant = (event.clientY - active.lastY) / dt;
+      active.velocityY =
+        dt < 80 ? instant * 0.7 + active.velocityY * 0.3 : instant;
     }
-    drag.lastY = event.clientY;
-    drag.lastTime = now;
+    active.lastY = event.clientY;
+    active.lastTime = now;
     const maxHeight = tall ? Math.round(availHeight * 0.96) : availHeight;
-    const raw = drag.startHeight - deltaY;
-    const clamped = Math.max(
-      MIN_DRAG_PREVIEW_PX,
-      Math.min(maxHeight, Math.round(raw)),
-    );
-    setDragHeight(clamped);
+    const baseHeight = tall
+      ? active.startHeight
+      : Math.min(active.startHeight, detentHeights.fit);
+    const raw = Math.round(active.startHeight - deltaY);
+    setDrag({
+      height: Math.max(baseHeight, Math.min(maxHeight, raw)),
+      offset: Math.max(0, baseHeight - raw),
+    });
+    setDragging(true);
   };
 
   const onPointerUp = (event: ReactPointerEvent<HTMLElement>): void => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
+    const active = dragRef.current;
+    if (!active || active.pointerId !== event.pointerId) return;
     dragRef.current = null;
     releaseCaptureSafely(event.currentTarget, event.pointerId);
-    setDragHeight(null);
-    if (!drag.moved) return;
+    setDragging(false);
+    if (!active.moved) return;
     suppressClickRef.current = true;
     if (suppressTimerRef.current !== null) {
       window.clearTimeout(suppressTimerRef.current);
@@ -417,27 +431,33 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
       suppressTimerRef.current = null;
       suppressClickRef.current = false;
     }, 400);
-    const collapseTravel = event.clientY - drag.startY;
+    const collapseTravel = event.clientY - active.startY;
     const outcome = resolveDragRelease({
       detent,
-      finalHeight: drag.startHeight - collapseTravel,
+      finalHeight: active.startHeight - collapseTravel,
       collapseTravel,
-      collapseVelocity: drag.velocityY,
+      collapseVelocity: active.velocityY,
       detentHeights,
       tall,
     });
-    if (outcome === "collapse") onCollapseRef.current();
-    else commitDetent(outcome);
+    if (outcome === "collapse") {
+      // The tray keeps its released position while it slides away.
+      onCollapseRef.current();
+      return;
+    }
+    setDrag(null);
+    commitDetent(outcome);
   };
 
   const onPointerCancel = (event?: ReactPointerEvent<HTMLElement>): void => {
-    const drag = dragRef.current;
-    if (event && drag && drag.pointerId !== event.pointerId) return;
-    if (event && drag) {
-      releaseCaptureSafely(event.currentTarget, drag.pointerId);
+    const active = dragRef.current;
+    if (event && active && active.pointerId !== event.pointerId) return;
+    if (event && active) {
+      releaseCaptureSafely(event.currentTarget, active.pointerId);
     }
     dragRef.current = null;
-    setDragHeight(null);
+    setDrag(null);
+    setDragging(false);
   };
 
   const onClick = (event: ReactMouseEvent<HTMLElement>): void => {
@@ -454,7 +474,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     metrics,
     tall,
     detent,
-    dragHeight,
+    drag,
     detentHeights,
     availHeight,
   });
@@ -465,7 +485,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     detent,
     ratio: DETENT_RATIOS[detent],
     style,
-    hasExplicitHeight: (!tall && detent === "expanded") || dragging,
+    hasExplicitHeight: (!tall && detent === "expanded") || drag !== null,
     handle: {
       enabled: metrics.enabled,
       dragging,

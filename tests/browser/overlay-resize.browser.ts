@@ -12,6 +12,7 @@ import {
   type Page,
 } from "playwright-core";
 import { createPairServer } from "../../packages/server/src/index.ts";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
 
 const PAGE_HTML = `<!doctype html><html><body style="margin:0;padding:48px;font:16px/1.6 system-ui">
 <h1>Resize harness</h1>
@@ -71,9 +72,7 @@ async function openHarness(
 }
 
 async function settledBox(surface: Locator): Promise<Box> {
-  await surface.evaluate(async (el) => {
-    await Promise.allSettled(el.getAnimations().map((a) => a.finished));
-  });
+  await waitForSurfaceSettled(surface);
   const box = await surface.boundingBox();
   assert.ok(box);
   return box;

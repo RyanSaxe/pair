@@ -11,6 +11,7 @@ import {
   createPairPlugin,
 } from "../../packages/pair/src/index.ts";
 import { createPairServer } from "../../packages/server/src/index.ts";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
 
 interface GeometrySpec {
   readonly id: string;
@@ -511,6 +512,9 @@ async function measureSurface(
   surfaceSelector: string,
   primarySelector: string,
 ): Promise<SurfaceCheckResult> {
+  await waitForSurfaceSettled(
+    page.locator(`#__pair_overlay_host__ ${surfaceSelector}`).first(),
+  );
   const [rect, primaryRect, vv] = await Promise.all([
     measureBox(page, surfaceSelector),
     measureBox(page, primarySelector),

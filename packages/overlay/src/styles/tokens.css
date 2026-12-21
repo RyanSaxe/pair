@@ -12,6 +12,14 @@
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Shared open/close motion for sheets, the scrim, and the console. The
+   * curve keeps a full-height sheet's first frames as unhurried as a narrow
+   * side drawer's. */
+  --ov-motion-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  --ov-motion-in: 450ms;
+  --ov-motion-out: 350ms;
+  --ov-float-in: 200ms;
+  --ov-float-out: 160ms;
   font-family: var(--sans);
   font-size: 13px;
   line-height: 1.45;

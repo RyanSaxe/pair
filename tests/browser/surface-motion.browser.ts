@@ -1,0 +1,271 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import type { BrowserType, Page } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
+import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import {
+  PairSessionStore,
+  createPairPlugin,
+} from "../../packages/pair/src/index.ts";
+import { createPairServer } from "../../packages/server/src/index.ts";
+
+const HOST = "#__pair_overlay_host__";
+const SESSION_ID = "motion";
+const SHEET = ".sheet.cw";
+const CONSOLE = ".tec";
+
+interface MotionFrame {
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+  readonly opacity: number;
+}
+
+async function setupHub(): Promise<{
+  hubUrl: string;
+  close: () => Promise<void>;
+}> {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-motion-"));
+  const stateDir = path.join(dir, "state");
+  const sessions = new PairSessionStore({ stateDir });
+  const plugin = createPairPlugin({ sessions });
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+    env: { PAIR_WAKE: "off" },
+    plugins: [plugin],
+    loadSettingsPlugins: false,
+  });
+  plugin.attachServer(hub);
+  await hub.listen();
+  const close = async (): Promise<void> => {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  try {
+    await createToolHandlers({ hub }).create_collection({
+      id: SESSION_ID,
+      title: "Surface motion",
+      providerId: "pair",
+      namespace: "pair",
+      lease: {
+        holderId: "agent-motion",
+        cli: "Claude Code",
+        startedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      },
+      metadata: { phase: "iterate", proposals: [] },
+      pages: [
+        {
+          id: "overview",
+          title: "Overview",
+          kind: "html",
+          content: "<article><h1>Surface motion</h1><p>Body.</p></article>",
+        },
+      ],
+    });
+  } catch (err) {
+    await close();
+    throw err;
+  }
+  return { hubUrl: hub.url, close };
+}
+
+const RECORD_MS = 1100;
+
+/**
+ * Records each element's box on every animation frame while `act` runs and
+ * for long enough afterwards that any open or close transition has ended.
+ */
+async function recordMotion(
+  page: Page,
+  selectors: readonly string[],
+  act: () => Promise<void>,
+): Promise<Record<string, MotionFrame[]>> {
+  const recording = page.evaluate(
+    ({ sels, ms }) =>
+      new Promise<Record<string, MotionFrame[]>>((resolve) => {
+        const frames: Record<string, MotionFrame[]> = {};
+        for (const sel of sels) frames[sel] = [];
+        let done = false;
+        const sample = (): void => {
+          if (done) return;
+          const root = document.getElementById(
+            "__pair_overlay_host__",
+          )?.shadowRoot;
+          for (const sel of sels) {
+            const el = root?.querySelector(sel);
+            if (!el) continue;
+            const rect = el.getBoundingClientRect();
+            frames[sel]?.push({
+              top: rect.top,
+              width: rect.width,
+              height: rect.height,
+              opacity: Number(getComputedStyle(el).opacity),
+            });
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        setTimeout(() => {
+          done = true;
+          resolve(frames);
+        }, ms);
+      }),
+    { sels: selectors, ms: RECORD_MS },
+  );
+  await act();
+  return recording;
+}
+
+function assertSteadySize(label: string, frames: readonly MotionFrame[]): void {
+  const first = frames[0];
+  assert.ok(first, `${label}: element never rendered`);
+  for (const frame of frames) {
+    assert.ok(
+      Math.abs(frame.width - first.width) < 0.5 &&
+        Math.abs(frame.height - first.height) < 0.5,
+      `${label}: size changed mid-motion from ${first.width}x${first.height} to ${frame.width}x${frame.height}`,
+    );
+  }
+}
+
+/** Asserts the values move through several steps in one direction only. */
+function assertGlides(
+  label: string,
+  values: readonly number[],
+  direction: 1 | -1,
+): void {
+  let steps = 0;
+  for (let i = 1; i < values.length; i += 1) {
+    const delta = ((values[i] ?? 0) - (values[i - 1] ?? 0)) * direction;
+    assert.ok(delta > -0.5, `${label}: reversed at frame ${i}: ${values}`);
+    if (delta > 0.01) steps += 1;
+  }
+  assert.ok(steps >= 4, `${label}: jumped in ${steps} steps: ${values}`);
+}
+
+async function openPage(
+  browserType: BrowserType,
+  contextOptions: Parameters<
+    Awaited<ReturnType<BrowserType["launch"]>>["newContext"]
+  >[0],
+  hubUrl: string,
+): Promise<{ page: Page; close: () => Promise<void> }> {
+  const browser = await browserType.launch();
+  const context = await browser.newContext(contextOptions);
+  const page = await context.newPage();
+  await page.goto(`${hubUrl}/s/${SESSION_ID}/p/overview`);
+  await page.locator(`${HOST} .dock`).waitFor({ state: "visible" });
+  return { page, close: () => browser.close() };
+}
+
+const openInbox = (page: Page): Promise<void> =>
+  page.locator(`${HOST} .dock button[aria-label^="Inbox"]`).click();
+
+void test("a phone sheet slides up and back down at one size and unmounts only after it has left", async () => {
+  const { hubUrl, close } = await setupHub();
+  const session = await openPage(
+    webkit,
+    { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
+    hubUrl,
+  );
+  try {
+    const { page } = session;
+    const { [SHEET]: opening = [] } = await recordMotion(page, [SHEET], () =>
+      openInbox(page),
+    );
+    assertSteadySize("sheet open", opening);
+    assertGlides(
+      "sheet open",
+      opening.map((frame) => frame.top),
+      -1,
+    );
+    assert.ok((opening[0]?.top ?? 0) >= 844, "sheet starts below the screen");
+
+    const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
+      page.keyboard.press("Escape"),
+    );
+    assertSteadySize("sheet close", closing);
+    assertGlides(
+      "sheet close",
+      closing.map((frame) => frame.top),
+      1,
+    );
+    assert.ok((closing.at(-1)?.top ?? 0) >= 843, "sheet leaves the screen");
+    assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
+  } finally {
+    await session.close();
+    await close();
+  }
+});
+
+void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async () => {
+  const { hubUrl, close } = await setupHub();
+  const session = await openPage(
+    chromium,
+    { viewport: { width: 1280, height: 800 } },
+    hubUrl,
+  );
+  try {
+    const { page } = session;
+    const { [CONSOLE]: consoleIn = [] } = await recordMotion(
+      page,
+      [CONSOLE],
+      async () => {
+        await fetch(`${hubUrl}/api/targets/${SESSION_ID}/status`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            runId: "main",
+            label: "Motion run",
+            state: "running",
+            text: "Working",
+          }),
+        });
+      },
+    );
+    assertSteadySize("console in", consoleIn);
+    assertGlides(
+      "console in",
+      consoleIn.map((frame) => frame.top),
+      1,
+    );
+
+    const { [SHEET]: opening = [], [CONSOLE]: consoleOut = [] } =
+      await recordMotion(page, [SHEET, CONSOLE], () => openInbox(page));
+    assertSteadySize("modal open", opening);
+    assertGlides(
+      "modal open",
+      opening.map((frame) => frame.opacity),
+      1,
+    );
+    assertSteadySize("console out", consoleOut);
+    assertGlides(
+      "console out",
+      consoleOut.map((frame) => frame.top),
+      -1,
+    );
+    assert.equal(await page.locator(`${HOST} ${CONSOLE}`).count(), 0);
+
+    const { [SHEET]: closing = [] } = await recordMotion(page, [SHEET], () =>
+      page.keyboard.press("Escape"),
+    );
+    assertSteadySize("modal close", closing);
+    assertGlides(
+      "modal close",
+      closing.map((frame) => frame.opacity),
+      -1,
+    );
+    assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
+  } finally {
+    await session.close();
+    await close();
+  }
+});

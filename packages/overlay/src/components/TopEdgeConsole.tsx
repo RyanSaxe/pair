@@ -6,13 +6,7 @@
  * and floating micro-pill minimization with zero host layout shift.
  */
 import type { ReactElement } from "react";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
@@ -25,8 +19,9 @@ import {
 } from "../state/overlayPrefs.ts";
 import type { StatusSlot } from "../state/dockSlots.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import { useConsoleMorph } from "../hooks/useConsoleMorph.ts";
+import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
-import { useRetainedExit } from "./OverlaySurface.tsx";
 import {
   CopyChip,
   hasInlineChips,
@@ -523,17 +518,6 @@ function useConsoleDismiss(
   }, [active, consoleRef, onDismiss]);
 }
 
-const MORPH_EASING = "300ms cubic-bezier(0.22, 1, 0.36, 1)";
-const MORPH_TRANSITION = `width ${MORPH_EASING}, height ${MORPH_EASING}, border-radius ${MORPH_EASING}, box-shadow 220ms ease, background 220ms ease`;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 function resolveShellClass(tucked: boolean, isCard: boolean): string {
   if (tucked) return "tec is-tucked";
   return isCard ? "tec is-card" : "tec";
@@ -561,82 +545,6 @@ function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
   if (threadId) return { kind: "open_thread", threadId };
   if (run.href) return { kind: "navigate_href", href: run.href };
   return null;
-}
-
-function useConsoleMorph(
-  consoleRef: { current: HTMLOutputElement | null },
-  morphKey: string,
-): { captureRect: () => void } {
-  const prevRectRef = useRef<{ w: number; h: number } | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
-
-  const captureRect = useCallback((): void => {
-    const el = consoleRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      prevRectRef.current = { w: rect.width, h: rect.height };
-    }
-  }, [consoleRef]);
-
-  useLayoutEffect(() => {
-    cleanupRef.current?.();
-    cleanupRef.current = null;
-    if (morphKey === "hidden") {
-      prevRectRef.current = null;
-      return undefined;
-    }
-    const el = consoleRef.current;
-    if (!el) return undefined;
-    el.style.width = "";
-    el.style.height = "";
-    el.style.transition = "";
-    const target = el.getBoundingClientRect();
-    const nextW = Math.round(target.width);
-    const nextH = Math.round(target.height);
-    const prev = prevRectRef.current;
-    prevRectRef.current = { w: nextW, h: nextH };
-    if (
-      !prev ||
-      prefersReducedMotion() ||
-      (Math.abs(prev.w - nextW) <= 1 && Math.abs(prev.h - nextH) <= 1)
-    ) {
-      return undefined;
-    }
-    el.style.transition = "none";
-    el.style.width = `${Math.round(prev.w)}px`;
-    el.style.height = `${Math.round(prev.h)}px`;
-    el.getBoundingClientRect();
-    el.style.transition = MORPH_TRANSITION;
-    el.style.width = `${nextW}px`;
-    el.style.height = `${nextH}px`;
-
-    let finished = false;
-    let timerId: number | null = null;
-    const clearStyles = (): void => {
-      if (finished) return;
-      finished = true;
-      el.removeEventListener("transitionend", onEnd);
-      if (timerId !== null) window.clearTimeout(timerId);
-      el.style.width = "";
-      el.style.height = "";
-      el.style.transition = "";
-    };
-    const onEnd = (ev: TransitionEvent): void => {
-      if (
-        ev.target === el &&
-        (ev.propertyName === "width" || ev.propertyName === "height")
-      ) {
-        clearStyles();
-      }
-    };
-    el.addEventListener("transitionend", onEnd);
-    timerId = window.setTimeout(clearStyles, 340);
-    cleanupRef.current = clearStyles;
-    return clearStyles;
-  }, [consoleRef, morphKey]);
-
-  return { captureRect };
 }
 
 function ConsoleExpandedBody(props: {
@@ -708,7 +616,7 @@ function resolveStatusSlotAttrs(slot: StatusSlot): {
 function ConsoleShell(props: {
   readonly status: StatusPillModel;
   readonly tucked: boolean;
-  readonly exited: boolean;
+  readonly visible: boolean;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
   readonly openThreadId?: string | null;
@@ -737,9 +645,8 @@ function ConsoleShell(props: {
       data-pair-ignore="1"
       data-edge={edge}
       data-align={align}
-      data-exited={props.exited ? "true" : undefined}
-      aria-hidden={props.exited ? "true" : undefined}
-      inert={props.exited || undefined}
+      aria-hidden={props.visible ? undefined : "true"}
+      inert={!props.visible || undefined}
     >
       <output
         ref={props.consoleRef}
@@ -874,6 +781,27 @@ function useConsoleShortcuts(opts: {
   }, []);
 }
 
+/**
+ * The console keeps showing its last status, at its last size, while it
+ * slides away.
+ */
+function useShownStatus(
+  status: StatusPillModel | null,
+  hidden: boolean | undefined,
+  consoleRef: { current: HTMLOutputElement | null },
+): { readonly shown: StatusPillModel | null; readonly visible: boolean } {
+  const visible = status !== null && !hidden;
+  const [shown, setShown] = useState(visible ? status : null);
+  if (visible && status !== shown) setShown(status);
+  usePresencePhase({
+    targets: [consoleRef],
+    present: shown !== null,
+    closing: !visible,
+    onExited: () => setShown(null),
+  });
+  return { shown, visible };
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -887,14 +815,18 @@ export function TopEdgeConsole(
     text: string;
   } | null>(null);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
-  const ui = deriveConsoleUiState(status, {
+  const { shown, visible } = useShownStatus(status, hidden, consoleRef);
+  const ui = deriveConsoleUiState(shown, {
     drawerOpen,
     tuckedForKey,
     copyFallback,
   });
-
-  const visible = Boolean(status && !hidden);
-  const morphKey = buildMorphKey({ status, ui, visible, drawerMorphTick });
+  const morphKey = buildMorphKey({
+    status: shown,
+    ui,
+    visible: shown !== null,
+    drawerMorphTick,
+  });
   const { captureRect } = useConsoleMorph(consoleRef, morphKey);
 
   const bumpDrawerMorph = useCallback((): void => {
@@ -928,13 +860,13 @@ export function TopEdgeConsole(
   const handleUntuckAndOpen = useCallback((): void => {
     captureRect();
     setTuckedForKey(null);
-    if (status && hasStatusDrawer(status)) setDrawerOpen(true);
-  }, [captureRect, status]);
+    if (shown && hasStatusDrawer(shown)) setDrawerOpen(true);
+  }, [captureRect, shown]);
 
   useConsoleShortcuts({
     visible,
-    canDrawer: Boolean(status && hasStatusDrawer(status)),
-    canTuck: Boolean(status && canRetractStatus(status)),
+    canDrawer: Boolean(shown && hasStatusDrawer(shown)),
+    canTuck: Boolean(shown && canRetractStatus(shown)),
     tucked: ui.tucked,
     onToggleDrawer: handleToggleDrawer,
     onUntuckAndOpen: handleUntuckAndOpen,
@@ -957,18 +889,14 @@ export function TopEdgeConsole(
     [captureRect, onStatusAction],
   );
 
-  const { value: activeStatus, exited } = useRetainedExit(
-    status ?? undefined,
-    visible,
-  );
-  if (!activeStatus) return null;
+  if (!shown) return null;
 
   return (
     <ConsoleShell
-      status={activeStatus}
+      status={shown}
       tucked={ui.tucked}
-      exited={exited}
-      drawerOpen={ui.drawerOpen && !exited}
+      visible={visible}
+      drawerOpen={ui.drawerOpen}
       copyFallbackText={ui.copyFallbackText}
       openThreadId={openThreadId}
       statusSlot={statusSlot}
