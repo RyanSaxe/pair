@@ -52,11 +52,12 @@ function buildNavigationItems(
     hostItems.push({ label: action.label, keys });
   }
   const builtIn: ShortcutItem[] = [
-    { label: "Search and Inbox", keys: [`${mod}+K`, "/"] },
+    { label: "Open Command panel (Search & Inbox)", keys: [`${mod}+K`, "/"] },
     { label: "Open Inbox", keys: ["B"] },
     { label: "Switch hub", keys: ["J"] },
     { label: "Next unread item", keys: ["U"] },
     { label: "Next unread on this page", keys: ["Shift", "U"] },
+    { label: "Scroll down / up half page", keys: ["Ctrl+D", "Ctrl+U"] },
   ];
   if (!hostOwnsNavigation) {
     builtIn.push({ label: "Toggle outline", keys: ["O"] });
@@ -100,7 +101,7 @@ function buildShortcutGroups(
       ],
     },
     {
-      title: "Inside Search & Inbox",
+      title: "Command panel",
       items: [
         { label: "Move between rows", keys: ["↑ / ↓", "Ctrl+J / K"] },
         { label: "Focus reading pane", keys: ["Tab", "Ctrl+L"] },
@@ -153,7 +154,8 @@ export function SettingsShortcutsTab(props: {
         <div className="settings-pane-title">Shortcuts</div>
         <div className="settings-pane-desc">
           Press <kbd className="settings-kbd">?</kbd> anytime outside a text
-          field to open this list.
+          field to open this list. On mounted apps, app shortcuts take priority
+          automatically.
         </div>
       </div>
 

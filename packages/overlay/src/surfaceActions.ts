@@ -811,6 +811,57 @@ function handleIdleSingleKeyShortcut(
   }
 }
 
+const OVERLAY_SCROLL_PANE_SELECTOR =
+  ".cw-scroll, .thread, .settings-pane, .comments-body, .outline-body, .send-body, .hm-body";
+
+function findActiveScrollTarget(
+  surface: OverlaySurface,
+  hostElement: HTMLElement,
+): HTMLElement | null {
+  if (surface.kind === "idle") return null;
+  const panes =
+    hostElement.shadowRoot?.querySelectorAll<HTMLElement>(
+      OVERLAY_SCROLL_PANE_SELECTOR,
+    ) ?? [];
+  for (const pane of panes) {
+    if (pane.clientHeight > 0 && pane.scrollHeight > pane.clientHeight + 2) {
+      return pane;
+    }
+  }
+  return null;
+}
+
+function halfPageScrollDirection(event: KeyboardEvent): 1 | -1 | 0 {
+  if (!event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+    return 0;
+  }
+  const lower = event.key.toLowerCase();
+  if (lower === "d") return 1;
+  if (lower === "u") return -1;
+  return 0;
+}
+
+function handleHalfPageScrollShortcut(
+  event: KeyboardEvent,
+  opts: { surface: OverlaySurface; hostElement: HTMLElement },
+): boolean {
+  const dir = halfPageScrollDirection(event);
+  if (dir === 0 || isEditableKeyboardContext(event, opts.hostElement)) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  const behavior: ScrollBehavior = window.matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  ).matches
+    ? "auto"
+    : "smooth";
+  const target = findActiveScrollTarget(opts.surface, opts.hostElement);
+  const delta = Math.round((target?.clientHeight ?? window.innerHeight) * 0.5);
+  (target ?? window).scrollBy({ top: delta * dir, behavior });
+  return true;
+}
+
 export function handleOverlayShortcutKey(
   event: KeyboardEvent,
   opts: {
@@ -822,7 +873,7 @@ export function handleOverlayShortcutKey(
     onCycleUnread: (scope: UnreadJumpScope) => void;
   },
 ): void {
-  if (event.isComposing || handleSearchModifierKey(event, opts)) return;
+  if (event.isComposing || event.defaultPrevented) return;
   if (event.metaKey || event.ctrlKey || event.altKey) return;
   if (
     isEditableKeyboardContext(event, opts.hostElement) ||
@@ -879,12 +930,27 @@ export function useOverlayShortcuts(opts: {
     ref.current = opts;
   });
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
+    const onCapture = (event: KeyboardEvent): void => {
+      if (event.isComposing) return;
+      if (handleSearchModifierKey(event, ref.current)) return;
+      handleHalfPageScrollShortcut(event, ref.current);
+    };
+    const onBubble = (event: KeyboardEvent): void => {
       handleOverlayShortcutKey(event, ref.current);
     };
-    document.addEventListener("keydown", onKeyDown, true);
+    const shadow = ref.current.hostElement.shadowRoot;
+    const onShadowBubble = (event: Event): void => {
+      if (event instanceof KeyboardEvent) {
+        handleOverlayShortcutKey(event, ref.current);
+      }
+    };
+    document.addEventListener("keydown", onCapture, true);
+    window.addEventListener("keydown", onBubble, false);
+    shadow?.addEventListener("keydown", onShadowBubble, false);
     return (): void => {
-      document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("keydown", onCapture, true);
+      window.removeEventListener("keydown", onBubble, false);
+      shadow?.removeEventListener("keydown", onShadowBubble, false);
     };
   }, [ref]);
 }

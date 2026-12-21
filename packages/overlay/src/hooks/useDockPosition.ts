@@ -820,18 +820,32 @@ export function useDockAndHotkeys(options: {
   }, []);
 
   useEffect(() => {
-    const dispatchOverlayKeys = (event: KeyboardEvent): void => {
+    const onKeyDownCapture = (event: KeyboardEvent): void => {
+      if (event.isComposing) return;
       const cur = stateRef.current;
-      if (
-        dispatchModifierKey(event, {
-          hostElement: cur.hostElement,
-          onToggleSheet: cur.onToggleSheet,
-          onToggleSettings: cur.onToggleSettings,
-          onSendHotkey: cur.onSendHotkey,
-        })
-      ) {
+      if (event.key === "Escape") {
+        if (!cur.onEscape()) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement !== cur.hostElement
+        ) {
+          document.activeElement.blur();
+        }
         return;
       }
+      dispatchModifierKey(event, {
+        hostElement: cur.hostElement,
+        onToggleSheet: cur.onToggleSheet,
+        onToggleSettings: cur.onToggleSettings,
+        onSendHotkey: cur.onSendHotkey,
+      });
+    };
+
+    const onKeyDownBubble = (event: KeyboardEvent): void => {
+      if (event.isComposing || event.defaultPrevented) return;
+      const cur = stateRef.current;
       dispatchSingleKey(event, {
         hostElement: cur.hostElement,
         toggleFolded,
@@ -849,31 +863,17 @@ export function useDockAndHotkeys(options: {
       });
     };
 
-    const blurNonHostFocus = (host?: HTMLElement): void => {
-      if (
-        document.activeElement instanceof HTMLElement &&
-        document.activeElement !== host
-      ) {
-        document.activeElement.blur();
-      }
+    const onShadowBubble = (event: Event): void => {
+      if (event instanceof KeyboardEvent) onKeyDownBubble(event);
     };
-
-    const onKeyDownCapture = (event: KeyboardEvent): void => {
-      if (event.isComposing) return;
-      const cur = stateRef.current;
-      if (event.key === "Escape") {
-        if (!cur.onEscape()) return;
-        event.preventDefault();
-        event.stopPropagation();
-        blurNonHostFocus(cur.hostElement);
-        return;
-      }
-      dispatchOverlayKeys(event);
-    };
-
+    const shadow = stateRef.current.hostElement?.shadowRoot ?? null;
     document.addEventListener("keydown", onKeyDownCapture, true);
+    window.addEventListener("keydown", onKeyDownBubble, false);
+    shadow?.addEventListener("keydown", onShadowBubble, false);
     return (): void => {
       document.removeEventListener("keydown", onKeyDownCapture, true);
+      window.removeEventListener("keydown", onKeyDownBubble, false);
+      shadow?.removeEventListener("keydown", onShadowBubble, false);
     };
   }, [toggleFolded]);
 
