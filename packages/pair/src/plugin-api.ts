@@ -325,7 +325,7 @@ ${themeStyle}${tailwindStyle}
 </head>
 <body style="background:var(--page);color:var(--fg);font-family:system-ui,-apple-system,sans-serif;margin:0;padding:32px 20px">
 <main style="max-width:860px;margin:0 auto">
-  <p style="color:var(--fg-3);margin:0 0 6px;font-size:13px">Plan Snapshot · Round ${plan.bundle.round} · 0 open decisions</p>
+  <p style="color:var(--fg-3);margin:0 0 6px;font-size:13px">Plan · Round ${plan.bundle.round}</p>
   <h1 style="margin:0 0 20px">${escapeHtml(session.title)}</h1>
   <section style="margin:0 0 24px">${plan.bundle.agreedHtml}</section>
   ${pagesHtml}

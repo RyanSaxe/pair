@@ -861,7 +861,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         className="send-hd"
         title={
           <span className="send-title">
-            {isOffline ? "Feedback drafts" : "Send to agent"}
+            {isOffline ? "Feedback drafts" : "Send"}
           </span>
         }
         closeLabel="Close send popover"

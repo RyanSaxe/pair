@@ -43,6 +43,12 @@ import {
 } from "../hooks/useHubIndex.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { isCoarsePointer } from "../viewport.ts";
+import {
+  WorkbenchHubFilterBar,
+  type HubKindCountOption,
+  type HubStatusFilter,
+  type OpenHubFilterMenu,
+} from "./WorkbenchHubFilterBar.tsx";
 
 function preventFinePointerFocus(ev: { preventDefault: () => void }): void {
   if (!isCoarsePointer()) ev.preventDefault();
@@ -183,13 +189,6 @@ function WorkbenchHubRow(props: {
           <span className="cw-row-end">
             {item.unreadCount > 0 && (
               <span className="cw-hub-unread-pill">{item.unreadCount}</span>
-            )}
-            {props.isCurrent && (
-              <Check
-                size={12}
-                className="cw-hub-cur-ic"
-                aria-label="Current hub"
-              />
             )}
             {age && <span className="cw-row-age">{age}</span>}
           </span>
@@ -656,9 +655,7 @@ export function WorkbenchHubPane(props: WorkbenchHubPaneProps): ReactElement {
         tabIndex={-1}
         aria-label="Hub details"
       >
-        <div className="cw-scroll">
-          <div className="cw-pane-empty">Select a hub to preview details.</div>
-        </div>
+        <div className="cw-scroll" />
       </section>
     );
   }
@@ -714,11 +711,51 @@ export interface WorkbenchHubsController {
   readonly busyId: string | null;
   readonly lastVisitedId: string | null;
   readonly liveCount: number;
+  readonly statusFilter: HubStatusFilter;
+  readonly statusCounts: {
+    readonly all: number;
+    readonly live: number;
+    readonly offline: number;
+    readonly archived: number;
+  };
+  readonly kindCounts: readonly HubKindCountOption[];
+  readonly selectedKind: string | null;
+  readonly setStatusFilter: (next: HubStatusFilter) => void;
+  readonly setSelectedKind: (next: string | null) => void;
   readonly selectedHub: ArtifactIndexEntry | null;
   readonly selectHub: (item: ArtifactIndexEntry) => void;
   readonly moveSelection: (delta: number) => void;
   readonly openHub: (item: ArtifactIndexEntry | null) => void;
   readonly setArchived: (item: ArtifactIndexEntry, archived: boolean) => void;
+}
+
+function collectHubKindCounts(
+  hubs: readonly ArtifactIndexEntry[],
+): HubKindCountOption[] {
+  const counts = new Map<string, number>();
+  for (const item of hubs) {
+    const label = formatHubPaneKindLabel(item);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .map(([label, count]) => ({ label, count }))
+    .toSorted((a, b) => a.label.localeCompare(b.label));
+}
+
+function filterHubEntries(
+  hubs: readonly ArtifactIndexEntry[],
+  statusFilter: HubStatusFilter,
+  selectedKind: string | null,
+): ArtifactIndexEntry[] {
+  return hubs.filter((item) => {
+    if (statusFilter !== "all" && resolveHubLiveness(item) !== statusFilter) {
+      return false;
+    }
+    if (selectedKind && formatHubPaneKindLabel(item) !== selectedKind) {
+      return false;
+    }
+    return true;
+  });
 }
 
 export function useWorkbenchHubsController(opts: {
@@ -734,15 +771,51 @@ export function useWorkbenchHubsController(opts: {
     opts.enabled,
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<HubStatusFilter>("all");
+  const [selectedKind, setSelectedKind] = useState<string | null>(null);
   const needle = opts.query.trim().toLowerCase();
 
-  const groups = useMemo(
+  const baseGroups = useMemo(
     () =>
       groupHubEntries(opts.enabled ? hubIndex.hubs : [], {
         needle,
         lastVisitedId: hubIndex.lastVisitedId,
       }),
     [opts.enabled, hubIndex.hubs, needle, hubIndex.lastVisitedId],
+  );
+
+  const statusCounts = useMemo(
+    () => ({
+      all: baseGroups.allOrdered.length,
+      live: baseGroups.live.length,
+      offline: baseGroups.offline.length,
+      archived: baseGroups.archived.length,
+    }),
+    [baseGroups],
+  );
+
+  const kindCounts = useMemo(
+    () => collectHubKindCounts(baseGroups.allOrdered),
+    [baseGroups.allOrdered],
+  );
+
+  const filteredSource = useMemo(
+    () =>
+      filterHubEntries(
+        opts.enabled ? hubIndex.hubs : [],
+        statusFilter,
+        selectedKind,
+      ),
+    [opts.enabled, hubIndex.hubs, statusFilter, selectedKind],
+  );
+
+  const groups = useMemo(
+    () =>
+      groupHubEntries(filteredSource, {
+        needle,
+        lastVisitedId: hubIndex.lastVisitedId,
+      }),
+    [filteredSource, needle, hubIndex.lastVisitedId],
   );
 
   const activeId = useMemo(() => {
@@ -816,6 +889,12 @@ export function useWorkbenchHubsController(opts: {
     busyId: hubIndex.busyId,
     lastVisitedId: hubIndex.lastVisitedId,
     liveCount: hubIndex.liveCount,
+    statusFilter,
+    statusCounts,
+    kindCounts,
+    selectedKind,
+    setStatusFilter,
+    setSelectedKind,
     selectedHub,
     selectHub,
     moveSelection,
@@ -834,9 +913,25 @@ export function WorkbenchHubsSplit(props: {
   readonly onFocusSearch: () => void;
 }): ReactElement {
   const { hubsCtrl, artifactId } = props;
+  const [openMenu, setOpenMenu] = useState<OpenHubFilterMenu>(null);
   const selectedHub = hubsCtrl.selectedHub;
+  const isFiltered =
+    props.query.trim().length > 0 ||
+    hubsCtrl.statusFilter !== "all" ||
+    hubsCtrl.selectedKind !== null;
   return (
     <>
+      <WorkbenchHubFilterBar
+        statusFilter={hubsCtrl.statusFilter}
+        statusCounts={hubsCtrl.statusCounts}
+        kindCounts={hubsCtrl.kindCounts}
+        selectedKind={hubsCtrl.selectedKind}
+        openMenu={openMenu}
+        onOpenMenuChange={setOpenMenu}
+        onSelectStatus={hubsCtrl.setStatusFilter}
+        onSelectKind={hubsCtrl.setSelectedKind}
+        onReturnFocus={props.onFocusSearch}
+      />
       <WorkbenchHubList
         groups={hubsCtrl.groups}
         loaded={hubsCtrl.loaded}
@@ -844,8 +939,9 @@ export function WorkbenchHubsSplit(props: {
         lastVisitedId={hubsCtrl.lastVisitedId}
         selectedHubId={selectedHub?.artifactId ?? null}
         busyId={hubsCtrl.busyId}
-        isSearching={props.query.trim().length > 0}
+        isSearching={isFiltered}
         onSelectHub={(item, fromPointer) => {
+          setOpenMenu(null);
           if (fromPointer && props.isPhone()) {
             hubsCtrl.openHub(item);
             return;

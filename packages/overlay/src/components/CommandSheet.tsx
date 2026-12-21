@@ -104,7 +104,6 @@ export interface CommandSheetProps {
   readonly revisionLabel?: string;
   readonly revisionHrefTemplate?: string;
   readonly hideRevisionFooter?: boolean;
-  readonly enableHubsTab?: boolean;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
   readonly pendingReplyDraft?: SheetPendingReplyDraft;
@@ -209,7 +208,6 @@ const selectSurfaceMode = (snap: {
 }): "floating" | "sheet" => snap.surfaceMode;
 
 function resolveSheetModeMeta(opts: {
-  readonly enableHubsTab?: boolean;
   readonly effectiveView: WorkbenchView;
   readonly isNarrow: boolean;
   readonly mobileView: "list" | "detail";
@@ -228,9 +226,7 @@ function resolveSheetModeMeta(opts: {
   readonly activeMenuOpen: boolean;
   readonly openNavigates: boolean;
 } {
-  const isHubsView = Boolean(
-    opts.enableHubsTab && opts.effectiveView === "hubs",
-  );
+  const isHubsView = opts.effectiveView === "hubs";
   const paneVisible =
     (!opts.isNarrow || opts.mobileView === "detail") && !isHubsView;
   const openNavigates =
@@ -244,9 +240,7 @@ function resolveSheetModeMeta(opts: {
   return {
     isHubsView,
     paneVisible,
-    dialogLabel: opts.enableHubsTab
-      ? "Inbox, hubs and search"
-      : "Inbox and search",
+    dialogLabel: "Inbox, hubs and search",
     dialogAttrs: {
       "data-view": opts.mobileView,
       "data-tray-tall": "true",
@@ -524,7 +518,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   );
 
   const modeMeta = resolveSheetModeMeta({
-    enableHubsTab: props.enableHubsTab,
     effectiveView: data.effectiveView,
     isNarrow,
     mobileView,
@@ -733,7 +726,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   };
 
   const hubsCtrl = useWorkbenchHubsController({
-    enabled: Boolean(props.enableHubsTab),
+    enabled: true,
     hubBase: props.hubBase ?? "",
     currentArtifactId: props.artifactId,
     query,
@@ -777,7 +770,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           hasActiveToast: delayed.activeToast !== null,
           hasOpenFilterMenu: openFilterMenu !== null,
           currentView: data.effectiveView,
-          enableHubsTab: props.enableHubsTab,
           isQueryEmpty: query.length === 0,
           onChangeView: handleChangeView,
           onUndo: () => handleUndo(),
@@ -803,7 +795,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         completion={modeMeta.activeCompletion}
         menuOpen={modeMeta.activeMenuOpen}
         effectiveView={data.effectiveView}
-        enableHubsTab={props.enableHubsTab}
         inboxCount={data.inboxCount}
         waitingCount={data.waitingCount}
         hubsLiveCount={hubsCtrl.liveCount}

@@ -1,11 +1,11 @@
 import type { ReactElement } from "react";
 import {
-  ArrowLeftRight,
   Bell,
   Camera,
   History,
   Home,
   Layers,
+  LayoutGrid,
   Menu,
   MessageSquareText,
   MousePointerClick,
@@ -33,7 +33,6 @@ export interface DockIconItemsInput {
   readonly outlineIsPast?: boolean;
   readonly commentsOpen?: boolean;
   readonly switcherOpen?: boolean;
-  readonly hideSwitcherButton?: boolean;
   readonly settingsOpen?: boolean;
   readonly readOnlyNotes?: boolean;
   readonly onTriggerDockAction?: (action: DockActionConfig) => void;
@@ -189,7 +188,6 @@ function buildCommentsIconItem(props: DockIconItemsInput): DockOverflowItem {
 }
 
 function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
-  if (props.hideSwitcherButton) return [];
   const open = props.switcherOpen === true;
   return [
     {
@@ -197,15 +195,15 @@ function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
       slot: "core",
       group: "nav",
       priority: DOCK_ICON_PRIORITIES.switcher,
-      label: "Switch hub",
-      tip: "Switch hub · J",
-      ariaLabel: "Switch hub",
+      label: "Hubs",
+      tip: "Hubs · J",
+      ariaLabel: "Hubs",
       dataAct: "switcher",
       className: open ? "pill switcher-btn on" : "pill switcher-btn",
       active: open,
       ariaExpanded: open,
       shortcut: "J",
-      icon: <ArrowLeftRight size={16} />,
+      icon: <LayoutGrid size={16} />,
       onClick: () => props.onToggleSwitcher?.(),
     },
   ];
@@ -223,9 +221,7 @@ export function buildDockIconItems(
   const endItems = actions
     .filter((a) => a.position === "end")
     .map((a) => buildHostIconItem(a, "end", props.onTriggerDockAction));
-  const bellTitle = props.hideSwitcherButton
-    ? "Inbox, hubs & search"
-    : "Inbox & search";
+  const bellTitle = "Inbox, hubs & search";
   const bellLabel =
     props.bellUnreadCount > 0
       ? `${bellTitle} (${props.bellUnreadCount} unread)`

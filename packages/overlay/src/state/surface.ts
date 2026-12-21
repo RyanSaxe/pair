@@ -115,7 +115,6 @@ export type OverlaySurface =
       filterIds?: readonly string[];
       returnToMinimized?: PopoverSurface;
     }
-  | { kind: "switcher"; returnToMinimized?: PopoverSurface }
   | { kind: "settings"; returnToMinimized?: PopoverSurface }
   | HostModalSurface
   | StageSurface
@@ -170,7 +169,6 @@ export type EscapeAction =
   | { kind: "close_send" }
   | { kind: "close_outline" }
   | { kind: "close_comments" }
-  | { kind: "close_switcher" }
   | { kind: "close_settings" }
   | { kind: "close_host_modal"; modal: HostModalSurface }
   | { kind: "close_popover"; popover: PopoverSurface };
@@ -192,7 +190,6 @@ export const HUBS_SHEET_SURFACE: OverlaySurface = {
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
 export const COMMENTS_SURFACE: OverlaySurface = { kind: "comments" };
-export const SWITCHER_SURFACE: OverlaySurface = { kind: "switcher" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 
 const BASE_FLAGS: SurfaceFlags = {
@@ -457,7 +454,6 @@ function carriedMinimized(surface: OverlaySurface): PopoverSurface | undefined {
     surface.kind === "send" ||
     surface.kind === "outline" ||
     surface.kind === "comments" ||
-    surface.kind === "switcher" ||
     surface.kind === "sheet" ||
     surface.kind === "settings" ||
     surface.kind === "host-modal"
@@ -504,7 +500,6 @@ function attachToNonPopoverSurface(
     case "send":
     case "outline":
     case "comments":
-    case "switcher":
     case "sheet":
     case "settings":
     case "host-modal":
@@ -652,11 +647,6 @@ const STATIC_SURFACE_FLAGS: Readonly<
     selectionDisabled: true,
     dismissOutsideEnabled: true,
   },
-  switcher: {
-    ...BASE_FLAGS,
-    selectionDisabled: true,
-    dismissOutsideEnabled: false,
-  },
   sheet: MODAL_FLAGS,
   settings: MODAL_FLAGS,
   "host-modal": MODAL_FLAGS,
@@ -700,7 +690,6 @@ const STATIC_ESCAPE_ACTIONS: Readonly<
   send: { kind: "close_send" },
   outline: { kind: "close_outline" },
   comments: { kind: "close_comments" },
-  switcher: { kind: "close_switcher" },
   settings: { kind: "close_settings" },
   lightbox: { kind: "close_lightbox" },
 };

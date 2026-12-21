@@ -83,10 +83,6 @@
   grid-template: auto auto minmax(0, 1fr) / 300px minmax(0, 1fr);
 }
 
-.sheet.cw[data-hubs="true"] {
-  grid-template: auto minmax(0, 1fr) / 340px minmax(0, 1fr);
-}
-
 .cw-filters {
   grid-column: 1 / -1;
   display: flex;
@@ -228,11 +224,6 @@
   grid-template: auto auto minmax(0, 1fr) / 248px minmax(0, 1fr);
 }
 
-.ov-root[data-vv-short="true"]:not([data-vv-narrow="true"])
-  .sheet.cw[data-hubs="true"] {
-  grid-template: auto minmax(0, 1fr) / 256px minmax(0, 1fr);
-}
-
 .ov-root[data-vv-short="true"] .cw-filters {
   padding: 5px 10px 5px 12px;
 }
@@ -255,7 +246,6 @@
   grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
 }
 
-.ov-root[data-vv-narrow="true"] .sheet.cw[data-hubs="true"],
 .ov-root[data-vv-narrow="true"] .sheet.cw[data-view="detail"] {
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
 }

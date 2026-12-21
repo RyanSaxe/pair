@@ -480,8 +480,7 @@ function renderAskNowSlot(p: PopoverProps): ReactElement | undefined {
       type="button"
       className="pop-ask-now"
       disabled={disabled}
-      data-tip="Convert to a live thread and wake the agent now"
-      title="Convert to a live thread and wake the agent now"
+      data-tip="Ask the agent now"
       onClick={p.onAskNow}
     >
       <Sparkles size={12} aria-hidden="true" />

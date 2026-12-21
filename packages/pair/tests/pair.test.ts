@@ -165,7 +165,7 @@ function assertQuietRailOverlayConfig(
       z.object({
         id: z.string(),
         label: z.string(),
-        description: z.string(),
+        description: z.string().optional(),
         eventName: z.string(),
         fields: z.array(
           z.object({

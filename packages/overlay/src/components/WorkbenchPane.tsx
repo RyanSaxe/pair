@@ -667,33 +667,17 @@ function NotificationReadingDoc(props: {
   );
 }
 
-function resolveEmptyPaneMessage(props: {
-  hasVisibleItems?: boolean;
-  isSearching?: boolean;
-  effectiveView?: WorkbenchView;
-  searchText: string;
-}): string {
-  if (props.hasVisibleItems !== false) {
-    return "Select an item to read or reply.";
-  }
-  if (props.isSearching || props.searchText.trim().length > 0) {
-    return "No matching results.";
-  }
-  if (props.effectiveView === "search") return "Nothing here yet.";
-  if (props.effectiveView === "waiting") return "Nothing waiting on agent.";
-  return "Nothing waiting for you.";
-}
-
 function PaneReadingContent(
   props: WorkbenchPaneProps & {
     readonly targetApiBase: string;
     readonly theme: PageTheme;
   },
-): ReactElement {
+): ReactElement | null {
   const { item } = props;
   if (!item) {
+    if (props.hasVisibleItems === false) return null;
     return (
-      <div className="cw-pane-empty">{resolveEmptyPaneMessage(props)}</div>
+      <div className="cw-pane-empty">Select an item to read or reply.</div>
     );
   }
   if (item.kind === "thread") {

@@ -361,9 +361,6 @@ export function SendQueueSections(props: {
     return (
       <div className="send-empty">
         <span className="send-empty-title">Nothing to send yet</span>
-        <span className="send-empty-sub">
-          Annotate the page, attach a file, or add a message below.
-        </span>
       </div>
     );
   }

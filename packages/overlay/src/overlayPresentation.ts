@@ -45,7 +45,6 @@ const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
   "comments",
-  "switcher",
   "sheet",
   "settings",
 ]);
@@ -74,7 +73,6 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
-  "switcher",
   "settings",
   "host-modal",
 ]);

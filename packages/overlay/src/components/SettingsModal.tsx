@@ -261,10 +261,6 @@ function AppearanceTab(props: {
     <>
       <div className="settings-pane-hd">
         <div className="settings-pane-title">Appearance</div>
-        <div className="settings-pane-desc">
-          Color mode, theme palette, and dock layout apply immediately across
-          the overlay.
-        </div>
       </div>
 
       {props.error && (
@@ -448,10 +444,6 @@ function NotificationsTab(): ReactElement {
         <div className="settings-row">
           <div className="settings-row-copy">
             <span className="settings-row-label">Desktop notifications</span>
-            <span className="settings-row-desc">
-              Show a browser notification when a reply arrives in the
-              background.
-            </span>
             {statusNote && (
               <span className="settings-row-warn">{statusNote}</span>
             )}
@@ -472,9 +464,6 @@ function NotificationsTab(): ReactElement {
         <div className="settings-row">
           <div className="settings-row-copy">
             <span className="settings-row-label">Notification sound</span>
-            <span className="settings-row-desc">
-              Play a subtle chime when an agent replies while the tab is hidden.
-            </span>
           </div>
           <button
             type="button"

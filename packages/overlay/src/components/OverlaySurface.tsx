@@ -1,6 +1,6 @@
 /**
  * Shared visualViewport-bounded stage and dialog shell for overlay surfaces
- * (`CommandSheet`, `SettingsModal`, `HubSwitcher`, `SendPopover`,
+ * (`CommandSheet`, `SettingsModal`, `HostModal`, `SendPopover`,
  * `OutlinePopover`, `CommentsDrawer`, and `Popover`).
  *
  * Unifies scrim dismissal (pointerdown + click parity with zero click-through),

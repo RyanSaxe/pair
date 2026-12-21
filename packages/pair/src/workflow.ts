@@ -35,8 +35,7 @@ const PHASE_INTENTS: Readonly<
     {
       id: "write-plan",
       label: "Write a plan",
-      description:
-        "Distill a self-contained Plan snapshot with no open choices.",
+      description: "Write a final plan once all choices are settled.",
       isDefault: false,
     },
     {
@@ -50,8 +49,7 @@ const PHASE_INTENTS: Readonly<
     {
       id: "update-plan",
       label: "Update plan",
-      description:
-        "Publish a complete revised Plan snapshot with your changes.",
+      description: "Revise the plan with your changes.",
       isDefault: true,
     },
     {
@@ -63,7 +61,7 @@ const PHASE_INTENTS: Readonly<
     {
       id: "build-from-plan",
       label: "Build from plan",
-      description: "Approve this Plan snapshot and start building.",
+      description: "Approve this plan and start building.",
       isDefault: false,
     },
   ],
@@ -83,7 +81,7 @@ const PHASE_INTENTS: Readonly<
     {
       id: "write-plan",
       label: "Write a plan",
-      description: "Distill an updated Plan snapshot before further edits.",
+      description: "Write an updated plan before making more edits.",
       isDefault: false,
     },
   ],

@@ -1,7 +1,7 @@
 /**
  * Shared Hub index fetcher, rich payload parser, Live/Offline/Archived
  * grouping, metadata formatters (zero raw URL clutter), and archive/restore
- * mutation shared by Option A (HubSwitcher palette) and Option B
+ * mutation for the Workbench Hubs tab.
  * (CommandSheet Hubs tab).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";

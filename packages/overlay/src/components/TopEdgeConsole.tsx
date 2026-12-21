@@ -53,8 +53,7 @@ function OfflineDrawerBody(props: {
   return (
     <div className="tec-offline-body">
       <p className="tec-drawer-empty">
-        No live agent is connected. Your comments stay saved as drafts until an
-        agent reconnects or you paste a handoff.
+        Copy your notes to hand off to an agent.
       </p>
       {props.copyText && (
         <div className="tec-drawer-ft">

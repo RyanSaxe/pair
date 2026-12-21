@@ -441,10 +441,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
     declinedHtml,
     /class="pair-card-head"[\s\S]*pair-declined-pill">Declined<\/span>[\s\S]*class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo<\/button>/,
   );
-  assert.match(
-    declinedHtml,
-    /<p class="pair-card-sub">The agent will not build this\.<\/p>/,
-  );
+  assert.equal(declinedHtml.includes("The agent will not build this."), false);
   assert.equal(declinedHtml.includes('<ul class="pair-step-list">'), false);
 
   // Undo -> back to open with Plan first preserved, then start-here -> Running preserved
@@ -565,7 +562,7 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
   });
   assert.match(
     runningSubHtml,
-    /<p class="pair-card-sub">In a sub-session\. Refactors the footer\.<\/p>/,
+    /<p class="pair-card-sub">Refactors the footer\.<\/p>/,
   );
 
   const runningAgentHtml = renderProposalCard({
@@ -577,7 +574,7 @@ void test("renderProposalCard and renderRoundProgressCard behavioral guards", ()
   });
   assert.match(
     runningAgentHtml,
-    /<p class="pair-card-sub">In a new agent\. Implements migration\.<\/p>/,
+    /<p class="pair-card-sub">Implements migration\.<\/p>/,
   );
 
   const nowMs = Date.parse("2026-04-12T10:01:30.000Z");

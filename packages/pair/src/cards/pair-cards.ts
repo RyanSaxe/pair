@@ -328,16 +328,9 @@ function resolvePrimaryProposalLabel(
 }
 
 function resolveRunningProposalSubtitle(
-  state: ProposalPrimaryAction,
+  _state: ProposalPrimaryAction,
   subtitle?: string,
 ): string | undefined {
-  const trimmed = subtitle?.trim();
-  if (state === "sub") {
-    return trimmed ? `In a sub-session. ${trimmed}` : "In a sub-session.";
-  }
-  if (state === "agent") {
-    return trimmed ? `In a new agent. ${trimmed}` : "In a new agent.";
-  }
   return subtitle;
 }
 
@@ -414,7 +407,6 @@ function renderDeclinedProposalCard(
       <button type="button" class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo</button>
     </span>
   </div>
-  <p class="pair-card-sub">The agent will not build this.</p>
 </section>`;
 }
 
@@ -426,9 +418,7 @@ function renderOpenProposalCard(
   const savedDraft = input.savedDraft === true;
   const draftAttr = savedDraft ? ' data-saved-draft="1"' : "";
   const draftCls = savedDraft ? " is-draft" : "";
-  const draftNote = savedDraft
-    ? '<p class="pair-prop-origin">You wrote this · Hidden from agent until started</p>'
-    : "";
+  const draftNote = savedDraft ? '<p class="pair-prop-origin">Draft</p>' : "";
   const subtitle = input.subtitle
     ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
     : "";
@@ -456,10 +446,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
   const state = input.state ?? "open";
   const steps = normalizeProposalSteps(input.steps);
   const tabAttrs = buildWorkTabAttrs(input);
-  const originNote =
-    input.origin === "reviewer" && !input.savedDraft
-      ? "Started from your words"
-      : undefined;
+  const originNote = undefined;
 
   if (state === "done") {
     const workMarkup = renderWorkCard({

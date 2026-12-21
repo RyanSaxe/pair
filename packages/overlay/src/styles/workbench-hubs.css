@@ -1,5 +1,64 @@
-/* Option B: Hubs tab inside CommandSheet (.cw-hub-*).
- * Calm, editorial, borderless flat hairline lists + scaled live preview. */
+/* Hubs tab inside CommandSheet (.cw-hub-*).
+ * Shares the exact Workbench grid, .cw-filters bar, and editorial hairline lists. */
+
+.hs-status-ic {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-3);
+}
+
+.hs-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.hs-dot.is-live {
+  background: var(--ok);
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--ok) 22%, transparent);
+}
+
+.hs-dot.is-working {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 26%, transparent);
+  animation: hs-pulse-ring 1.8s ease-in-out infinite;
+}
+
+.hs-dot.is-offline {
+  border: 1.5px solid var(--fg-3);
+  background: transparent;
+  opacity: 0.72;
+}
+
+.hs-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+  animation: hs-pulse-ring 1.8s ease-in-out infinite;
+}
+
+@keyframes hs-pulse-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4.5px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hs-dot.is-working,
+  .hs-pulse {
+    animation: none;
+  }
+}
 
 .cw-hub-sec {
   display: flex;

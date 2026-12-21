@@ -1,7 +1,7 @@
 /* Unified modal/sheet design system ("Docked Editorial Tray").
  * Single token source and chrome contract shared across all overlay surfaces
  * (Popover, CommentsDrawer, SendPopover, OutlinePopover, SettingsModal,
- * CommandSheet, and aligned HubSwitcher). */
+ * CommandSheet, SettingsModal, and HostModal). */
 
 .ov-root {
   --ov-radius: 16px;

@@ -185,7 +185,7 @@ function renderSessionGroup(options: {
       const dot = options.isLive ? "" : '<span class="pair-dot"></span>';
       const sub = options.isLive
         ? ""
-        : `<div class="pair-s">${item.archived ? "Archived" : "Offline"} · Round ${item.round}</div>`;
+        : `<div class="pair-s">Round ${item.round}</div>`;
       const chk =
         item.id === options.currentId ? renderIcon("check", "chk") : "";
       return `<a class="pair-pop-row" href="/s/${encodeURIComponent(item.id)}">${dot}<span class="pair-grow"><div class="pair-t">${escapeHtml(item.title)}</div>${sub}</span>${chk}</a>`;
@@ -301,11 +301,10 @@ function renderAgreedView(session: PairSession, round: PairRound): string {
     items: effectiveAgreed.items,
   });
   const lede = isSnapshot
-    ? `Settled choices and task scope as of Round ${round.number} for ${escapeHtml(session.title)}.`
-    : `Settled choices and task scope for ${escapeHtml(session.title)}.`;
+    ? `<p class="pair-lede">Round ${round.number} snapshot</p>\n`
+    : "";
   return `<h1>Agreed</h1>
-<p class="pair-lede">${lede}</p>
-${card}`;
+${lede}${card}`;
 }
 
 function readPageData(page: PairPage): unknown {
@@ -409,21 +408,18 @@ function buildOverlayConfig(options: {
       {
         id: "pair-layout",
         label: "Session",
-        description: "Layout and export controls for this pair session.",
         eventName: "pair:setting-action",
         fields: [
           {
             id: "reset-frame-width",
             kind: "action",
             label: "Reset frame and sidebar width",
-            description: "Restore default page and sidebar widths.",
             actionLabel: "Reset",
           },
           {
             id: "export-round",
             kind: "action",
             label: "Export current round HTML",
-            description: "Download a standalone HTML copy of this round.",
             actionLabel: "Export",
           },
         ],

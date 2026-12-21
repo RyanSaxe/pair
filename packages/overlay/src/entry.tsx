@@ -43,7 +43,6 @@ import composerCss from "./styles/composer.css";
 import dockCss from "./styles/dock.css";
 import dockSelectionCss from "./styles/dock-selection.css";
 import hostModalCss from "./styles/host-modal.css";
-import hubSwitcherCss from "./styles/hub-switcher.css";
 import inboxCss from "./styles/inbox.css";
 import marksCss from "./styles/marks.css";
 import outlineCss from "./styles/outline.css";
@@ -668,7 +667,6 @@ function mountOverlay(): void {
     settingsCss,
     hostModalCss,
     surfaceResizeCss,
-    hubSwitcherCss,
     workbenchHubsCss,
     inboxCss,
     marksCss,

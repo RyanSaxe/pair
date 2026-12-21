@@ -79,11 +79,8 @@ import {
   resolveHubBase,
 } from "./state/notifications.ts";
 import {
-  readHubSwitcherMode,
-  resolveSwitcherNextSurface,
-} from "./state/hubMode.ts";
-import {
   COMMENTS_SURFACE,
+  HUBS_SHEET_SURFACE,
   IDLE_SURFACE,
   OUTLINE_SURFACE,
   overlayReducer,
@@ -293,7 +290,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const togglePickMode = (): void => toggleShieldMode("pick");
   const toggleCaptureMode = (): void => toggleShieldMode("capture");
 
-  const [hubMode] = useState(readHubSwitcherMode);
   const switchToSurface = (next: OverlaySurface): void => {
     if (surface.kind === "stage" || surface.kind === "lightbox") return;
     clearShieldModes();
@@ -315,9 +311,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (showOutlineTrigger) toggleDockPanel("outline", OUTLINE_SURFACE);
   };
   const toggleSwitcher = (): void => {
-    const next = resolveSwitcherNextSurface(surface, hubMode);
-    if (next.kind === "sheet") notifications.refresh();
-    switchToSurface(next);
+    if (surface.kind === "sheet" && surface.initialTab === "hubs") {
+      switchToSurface(IDLE_SURFACE);
+      return;
+    }
+    notifications.refresh();
+    switchToSurface(HUBS_SHEET_SURFACE);
   };
   const toggleSend = (): void => {
     if (!readOnlyNotes) toggleDockPanel("send", SEND_SURFACE);
@@ -578,10 +577,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       clearShieldModes();
       return true;
     }
-    if (
-      (surface.kind === "sheet" || surface.kind === "switcher") &&
-      sheetEscapeRef.current
-    ) {
+    if (surface.kind === "sheet" && sheetEscapeRef.current) {
       return sheetEscapeRef.current();
     }
     setPopoverError(null);
@@ -859,7 +855,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
             revisionLabel: props.config.revisionLabel,
             revisionHrefTemplate: props.config.revisionHrefTemplate,
             hideRevisionFooter: props.config.hideRevisionFooter,
-            enableHubsTab: hubMode === "workbench",
             readOnlyNotes,
             outline,
             env,
@@ -941,8 +936,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           outlineKind={pres.outlineKind}
           outlineIsPast={pres.outlineIsPast}
           commentsOpen={surface.kind === "comments"}
-          switcherOpen={surface.kind === "switcher"}
-          hideSwitcherButton={hubMode === "workbench"}
+          switcherOpen={
+            surface.kind === "sheet" && surface.initialTab === "hubs"
+          }
           settingsOpen={surface.kind === "settings"}
           selectionMode={useDockSelection}
           hideTooltips={pres.hideDockTooltips}

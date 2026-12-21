@@ -321,12 +321,6 @@ function handleDialogListKey(
 export const WORKBENCH_TABS: readonly WorkbenchView[] = [
   "inbox",
   "waiting",
-  "search",
-];
-
-export const WORKBENCH_TABS_WITH_HUBS: readonly WorkbenchView[] = [
-  "inbox",
-  "waiting",
   "hubs",
   "search",
 ];
@@ -334,21 +328,15 @@ export const WORKBENCH_TABS_WITH_HUBS: readonly WorkbenchView[] = [
 function cycleWorkbenchTab(
   current: WorkbenchView,
   delta: -1 | 1,
-  enableHubsTab = false,
 ): WorkbenchView {
-  const tabs = enableHubsTab ? WORKBENCH_TABS_WITH_HUBS : WORKBENCH_TABS;
-  const idx = tabs.indexOf(current);
-  const next = ((idx < 0 ? 0 : idx) + delta + tabs.length) % tabs.length;
-  return tabs[next] ?? "inbox";
+  const idx = WORKBENCH_TABS.indexOf(current);
+  const next =
+    ((idx < 0 ? 0 : idx) + delta + WORKBENCH_TABS.length) %
+    WORKBENCH_TABS.length;
+  return WORKBENCH_TABS[next] ?? "inbox";
 }
 
 const CTRL_TAB_KEYS: Readonly<Record<string, WorkbenchView>> = {
-  "1": "inbox",
-  "2": "waiting",
-  "3": "search",
-};
-
-const CTRL_TAB_KEYS_WITH_HUBS: Readonly<Record<string, WorkbenchView>> = {
   "1": "inbox",
   "2": "waiting",
   "3": "hubs",
@@ -368,25 +356,10 @@ const BRACKET_DELTAS: Readonly<Record<string, -1 | 1>> = {
 function tabCycleDelta(
   map: Readonly<Record<string, -1 | 1>>,
   key: string,
-  opts: { readonly current: WorkbenchView; readonly enableHubsTab?: boolean },
+  current: WorkbenchView,
 ): WorkbenchView | null {
   const delta = map[key];
-  return delta
-    ? cycleWorkbenchTab(opts.current, delta, opts.enableHubsTab)
-    : null;
-}
-
-function normalizeTabSwitchOpts(
-  opts:
-    | boolean
-    | { readonly allowBracket: boolean; readonly enableHubsTab?: boolean },
-): { readonly allowBracket: boolean; readonly enableHubsTab: boolean } {
-  return typeof opts === "boolean"
-    ? { allowBracket: opts, enableHubsTab: false }
-    : {
-        allowBracket: opts.allowBracket,
-        enableHubsTab: Boolean(opts.enableHubsTab),
-      };
+  return delta ? cycleWorkbenchTab(current, delta) : null;
 }
 
 export function resolveTabSwitchForKey(
@@ -398,29 +371,22 @@ export function resolveTabSwitchForKey(
     shiftKey: boolean;
   },
   current: WorkbenchView,
-  opts:
-    | boolean
-    | { readonly allowBracket: boolean; readonly enableHubsTab?: boolean },
+  allowBracket: boolean,
 ): WorkbenchView | null {
   if (ev.metaKey || ev.shiftKey) return null;
-  const { allowBracket, enableHubsTab } = normalizeTabSwitchOpts(opts);
   if (ev.ctrlKey) {
-    const map = enableHubsTab ? CTRL_TAB_KEYS_WITH_HUBS : CTRL_TAB_KEYS;
-    return ev.altKey ? null : (map[ev.key] ?? null);
+    return ev.altKey ? null : (CTRL_TAB_KEYS[ev.key] ?? null);
   }
   if (ev.altKey) {
-    return tabCycleDelta(ALT_ARROW_DELTAS, ev.key, { current, enableHubsTab });
+    return tabCycleDelta(ALT_ARROW_DELTAS, ev.key, current);
   }
-  return allowBracket
-    ? tabCycleDelta(BRACKET_DELTAS, ev.key, { current, enableHubsTab })
-    : null;
+  return allowBracket ? tabCycleDelta(BRACKET_DELTAS, ev.key, current) : null;
 }
 
 function handleDialogTabSwitchKey(
   ev: KeyboardEvent<HTMLDialogElement>,
   ctx: {
     currentView?: WorkbenchView;
-    enableHubsTab?: boolean;
     isQueryEmpty?: boolean;
     onChangeView?: (next: WorkbenchView) => void;
   },
@@ -430,10 +396,7 @@ function handleDialogTabSwitchKey(
   }
   const allowBracket =
     !isEditableElement(ev.target) || Boolean(ctx.isQueryEmpty);
-  const nextTab = resolveTabSwitchForKey(ev, ctx.currentView, {
-    allowBracket,
-    enableHubsTab: ctx.enableHubsTab,
-  });
+  const nextTab = resolveTabSwitchForKey(ev, ctx.currentView, allowBracket);
   if (!nextTab) return false;
   ev.preventDefault();
   ev.stopPropagation();
@@ -449,7 +412,6 @@ export function handleWorkbenchDialogKeyDown(
     hasActiveToast: boolean;
     hasOpenFilterMenu?: boolean;
     currentView?: WorkbenchView;
-    enableHubsTab?: boolean;
     isQueryEmpty?: boolean;
     onChangeView?: (next: WorkbenchView) => void;
     onUndo: () => void;

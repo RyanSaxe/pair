@@ -453,10 +453,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
         onClose={onClose}
       />
       {entries.length === 0 ? (
-        <div className="cd-empty">
-          No comments on this page yet. Highlight text or pick an element to
-          start one.
-        </div>
+        <div className="cd-empty">No comments yet.</div>
       ) : (
         <CommentsDrawerList
           entries={entries}

@@ -45,7 +45,6 @@ import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
 import { HostModal } from "./HostModal.tsx";
-import { HubSwitcher } from "./HubSwitcher.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
@@ -91,7 +90,6 @@ export interface SurfaceRenderContext {
   revisionLabel?: string;
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
-  enableHubsTab?: boolean;
   readOnlyNotes?: boolean;
   outline?: OverlayOutlineConfig;
   env: StageEnv;
@@ -357,7 +355,6 @@ function renderSheet(
       revisionLabel={ctx.revisionLabel}
       revisionHrefTemplate={ctx.revisionHrefTemplate}
       hideRevisionFooter={ctx.hideRevisionFooter}
-      enableHubsTab={ctx.enableHubsTab}
       initialTab={initialTab}
       initialThreadId={surface.initialThreadId}
       pendingReplyDraft={surface.pendingReplyDraft}
@@ -670,19 +667,6 @@ function renderCommentsDrawer(
   );
 }
 
-function renderSwitcher(ctx: SurfaceRenderContext): ReactElement {
-  return (
-    <HubSwitcher
-      currentArtifactId={ctx.env.artifactId}
-      hubBase={ctx.hubBase}
-      escapeHandlerRef={ctx.sheetEscapeRef}
-      onClose={() =>
-        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
-      }
-    />
-  );
-}
-
 function renderHostModal(
   surface: HostModalSurface,
   ctx: SurfaceRenderContext,
@@ -797,7 +781,6 @@ const STATIC_SURFACE_RENDERERS: Readonly<
   idle: () => null,
   send: renderSendPopover,
   outline: renderOutlinePopover,
-  switcher: renderSwitcher,
   settings: renderSettings,
 };
 

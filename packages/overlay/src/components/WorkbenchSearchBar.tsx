@@ -30,7 +30,6 @@ export interface WorkbenchSearchBarProps {
   readonly completion: NamespaceCompletionState | null;
   readonly menuOpen: boolean;
   readonly effectiveView: WorkbenchView;
-  readonly enableHubsTab?: boolean;
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsLiveCount?: number;
@@ -81,7 +80,6 @@ function WorkbenchTabButton(props: {
 
 export function WorkbenchTabs(props: {
   readonly effectiveView: WorkbenchView;
-  readonly enableHubsTab?: boolean;
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsLiveCount?: number;
@@ -104,15 +102,13 @@ export function WorkbenchTabs(props: {
           count={props.waitingCount}
           onSelect={props.onChangeView}
         />
-        {props.enableHubsTab && (
-          <WorkbenchTabButton
-            view="hubs"
-            label="Hubs"
-            active={props.effectiveView === "hubs"}
-            count={props.hubsLiveCount ?? 0}
-            onSelect={props.onChangeView}
-          />
-        )}
+        <WorkbenchTabButton
+          view="hubs"
+          label="Hubs"
+          active={props.effectiveView === "hubs"}
+          count={props.hubsLiveCount ?? 0}
+          onSelect={props.onChangeView}
+        />
         <WorkbenchTabButton
           view="search"
           label="Search"
@@ -121,7 +117,7 @@ export function WorkbenchTabs(props: {
         />
       </div>
       <span className="cw-tabs-hint" aria-hidden="true">
-        {props.enableHubsTab ? "[ ] or Ctrl+1–4" : "[ ] or Ctrl+1–3"}
+        [ ] or Ctrl+1–4
       </span>
     </div>
   );
@@ -209,10 +205,11 @@ function handleNavigationKey(
   event: KeyboardEvent<HTMLInputElement>,
   props: WorkbenchSearchBarProps,
 ): void {
-  const nextTab = resolveTabSwitchForKey(event, props.effectiveView, {
-    allowBracket: props.query.length === 0,
-    enableHubsTab: props.enableHubsTab,
-  });
+  const nextTab = resolveTabSwitchForKey(
+    event,
+    props.effectiveView,
+    props.query.length === 0,
+  );
   if (nextTab) {
     event.preventDefault();
     event.stopPropagation();
@@ -363,10 +360,10 @@ function dispatchSearchInputKey(
 }
 
 const SEARCH_PLACEHOLDERS: Readonly<Record<WorkbenchView, string>> = {
-  inbox: "Filter inbox or type in:",
-  waiting: "Filter waiting on agent or type in:",
-  hubs: "Filter hubs by name, kind, or status…",
-  search: "Search everything or type in:",
+  inbox: "Filter inbox…",
+  waiting: "Filter waiting…",
+  hubs: "Filter hubs…",
+  search: "Search…",
 };
 
 export function WorkbenchSearchBar(
@@ -470,7 +467,6 @@ export function WorkbenchSearchBar(
       </SurfaceHeader>
       <WorkbenchTabs
         effectiveView={props.effectiveView}
-        enableHubsTab={props.enableHubsTab}
         inboxCount={props.inboxCount}
         waitingCount={props.waitingCount}
         hubsLiveCount={props.hubsLiveCount}
