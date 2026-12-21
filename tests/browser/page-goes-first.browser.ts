@@ -121,7 +121,7 @@ async function hasPopover(
     Boolean(
       document
         .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector(".popover"),
+        ?.shadowRoot?.querySelector('.popover:not([data-closing="true"])'),
     ),
   );
 }

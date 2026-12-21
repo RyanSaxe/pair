@@ -487,7 +487,11 @@ function findMatchingDockAction(
 }
 
 function isWorkbenchSheetOpen(hostElement?: HTMLElement): boolean {
-  return Boolean(hostElement?.shadowRoot?.querySelector(".sheet.cw"));
+  return Boolean(
+    hostElement?.shadowRoot?.querySelector(
+      '.sheet.cw:not([data-closing="true"])',
+    ),
+  );
 }
 
 function isSheetToggleShortcut(
@@ -611,10 +615,21 @@ function isPopupTypeaheadActive(
   return hasVisibleOpenPopup(hostElement);
 }
 
-const OPEN_OVERLAY_SURFACE_SELECTOR =
-  ".popover, .send-popover, .outline-popover, .comments-drawer, .sheet, .settings-modal";
-const NON_OUTLINE_SURFACE_SELECTOR =
-  ".popover, .send-popover, .comments-drawer, .sheet, .settings-modal";
+const OPEN_OVERLAY_SURFACE_SELECTOR = [
+  '.popover:not([data-closing="true"])',
+  '.send-popover:not([data-closing="true"])',
+  '.outline-popover:not([data-closing="true"])',
+  '.comments-drawer:not([data-closing="true"])',
+  '.sheet:not([data-closing="true"])',
+  '.settings-modal:not([data-closing="true"])',
+].join(", ");
+const NON_OUTLINE_SURFACE_SELECTOR = [
+  '.popover:not([data-closing="true"])',
+  '.send-popover:not([data-closing="true"])',
+  '.comments-drawer:not([data-closing="true"])',
+  '.sheet:not([data-closing="true"])',
+  '.settings-modal:not([data-closing="true"])',
+].join(", ");
 
 function hasOpenOverlaySurface(hostElement?: HTMLElement): boolean {
   return Boolean(

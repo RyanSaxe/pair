@@ -26,6 +26,7 @@ import {
 import type { StatusSlot } from "../state/dockSlots.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
+import { useRetainedExit } from "./OverlaySurface.tsx";
 import {
   CopyChip,
   hasInlineChips,
@@ -707,6 +708,7 @@ function resolveStatusSlotAttrs(slot: StatusSlot): {
 function ConsoleShell(props: {
   readonly status: StatusPillModel;
   readonly tucked: boolean;
+  readonly exited: boolean;
   readonly drawerOpen: boolean;
   readonly copyFallbackText: string | null;
   readonly openThreadId?: string | null;
@@ -735,6 +737,9 @@ function ConsoleShell(props: {
       data-pair-ignore="1"
       data-edge={edge}
       data-align={align}
+      data-exited={props.exited ? "true" : undefined}
+      aria-hidden={props.exited ? "true" : undefined}
+      inert={props.exited || undefined}
     >
       <output
         ref={props.consoleRef}
@@ -952,13 +957,18 @@ export function TopEdgeConsole(
     [captureRect, onStatusAction],
   );
 
-  if (!status || hidden) return null;
+  const { value: activeStatus, exited } = useRetainedExit(
+    status ?? undefined,
+    visible,
+  );
+  if (!activeStatus) return null;
 
   return (
     <ConsoleShell
-      status={status}
+      status={activeStatus}
       tucked={ui.tucked}
-      drawerOpen={ui.drawerOpen}
+      exited={exited}
+      drawerOpen={ui.drawerOpen && !exited}
       copyFallbackText={ui.copyFallbackText}
       openThreadId={openThreadId}
       statusSlot={statusSlot}

@@ -29,8 +29,8 @@
   padding: 0 14px;
 }
 
-.ov-root[data-sidebar-open="true"] .tec-stage {
-  opacity: 0;
+.ov-root[data-sidebar-open="true"] .tec-stage,
+.tec-stage[data-exited="true"] {
   pointer-events: none;
 }
 
@@ -50,12 +50,33 @@
   border-radius: 0 0 var(--tec-r-bottom) var(--tec-r-bottom);
   box-shadow: var(--shadow-ink);
   overflow: hidden;
+  will-change: transform, opacity;
   transition:
+    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
     width 220ms var(--ease),
     border-radius 220ms var(--ease),
     box-shadow 180ms ease,
     background 180ms ease;
-  animation: tec-in 190ms var(--ease);
+  animation: tec-in-top 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tec[data-edge="bottom"] {
+  animation: tec-in-bottom 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ov-root[data-sidebar-open="true"] .tec-stage[data-edge="top"] .tec,
+.tec-stage[data-edge="top"][data-exited="true"] .tec {
+  transform: translateY(calc(-100% - 12px));
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ov-root[data-sidebar-open="true"] .tec-stage[data-edge="bottom"] .tec,
+.tec-stage[data-edge="bottom"][data-exited="true"] .tec {
+  transform: translateY(calc(100% + 12px));
+  opacity: 0;
+  pointer-events: none;
 }
 
 .tec.is-card {
@@ -145,14 +166,25 @@
   --tec-chip-h: 28px;
 }
 
-@keyframes tec-in {
+@keyframes tec-in-top {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.98);
+    transform: translateY(calc(-100% - 12px));
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
+  }
+}
+
+@keyframes tec-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(calc(100% + 12px));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 

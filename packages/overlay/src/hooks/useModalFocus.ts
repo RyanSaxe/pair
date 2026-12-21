@@ -75,26 +75,27 @@ function canConsumeWheelInContainer(
   return false;
 }
 
-function hasScrollableAncestorInContainer(
+function canNodeConsumeTouch(
+  node: EventTarget,
+  delta: { readonly dx: number; readonly dy: number },
+  verticalDominant: boolean,
+): boolean {
+  if (!(node instanceof HTMLElement)) return false;
+  return verticalDominant
+    ? delta.dy !== 0 && canElementScrollY(node, -delta.dy)
+    : delta.dx !== 0 && canElementScrollX(node, -delta.dx);
+}
+
+function canConsumeTouchScrollInContainer(
   event: Event,
   container: HTMLElement,
+  delta: { readonly dx: number; readonly dy: number },
 ): boolean {
   const path = event.composedPath();
   if (!path.includes(container)) return false;
+  const verticalDominant = Math.abs(delta.dy) >= Math.abs(delta.dx);
   for (const node of path) {
-    if (
-      node instanceof HTMLElement &&
-      (node.scrollHeight > node.clientHeight + 1 ||
-        node.scrollWidth > node.clientWidth + 1)
-    ) {
-      const cs = window.getComputedStyle(node);
-      if (
-        SCROLLABLE_OVERFLOW.has(cs.overflowY) ||
-        SCROLLABLE_OVERFLOW.has(cs.overflowX)
-      ) {
-        return true;
-      }
-    }
+    if (canNodeConsumeTouch(node, delta, verticalDominant)) return true;
     if (node === container) break;
   }
   return false;
@@ -103,8 +104,13 @@ function hasScrollableAncestorInContainer(
 const TOUCH_TAP_SLOP_PX = 8;
 
 function attachModalScrollLock(container: HTMLElement): () => void {
-  let touchStart: { x: number; y: number; insideContainer: boolean } | null =
-    null;
+  let touchStart: {
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    insideContainer: boolean;
+  } | null = null;
   const onWheel = (event: WheelEvent): void => {
     if (!canConsumeWheelInContainer(event, container)) {
       event.preventDefault();
@@ -119,6 +125,8 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     touchStart = {
       x: first.clientX,
       y: first.clientY,
+      lastX: first.clientX,
+      lastY: first.clientY,
       insideContainer: event.composedPath().includes(container),
     };
   };
@@ -128,15 +136,22 @@ function attachModalScrollLock(container: HTMLElement): () => void {
   const onTouchMove = (event: TouchEvent): void => {
     if (event.touches.length !== 1) return;
     const first = event.touches[0];
+    if (!first || !touchStart) {
+      event.preventDefault();
+      return;
+    }
+    const dx = first.clientX - touchStart.lastX;
+    const dy = first.clientY - touchStart.lastY;
+    touchStart.lastX = first.clientX;
+    touchStart.lastY = first.clientY;
     if (
-      first &&
-      touchStart?.insideContainer &&
+      touchStart.insideContainer &&
       Math.hypot(first.clientX - touchStart.x, first.clientY - touchStart.y) <
         TOUCH_TAP_SLOP_PX
     ) {
       return;
     }
-    if (!hasScrollableAncestorInContainer(event, container)) {
+    if (!canConsumeTouchScrollInContainer(event, container, { dx, dy })) {
       event.preventDefault();
     }
   };

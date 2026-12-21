@@ -23,6 +23,10 @@ import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
 import {
+  SurfaceClosingContext,
+  useClosingSheetSurface,
+} from "./components/OverlaySurface.tsx";
+import {
   OverlayInteractionBoxes,
   renderOverlaySurface,
 } from "./components/OverlaySurfaces.tsx";
@@ -764,6 +768,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   };
 
   const useDockSelection = Boolean(visibleSel && isSheetMode);
+  const animatedSurface = useClosingSheetSurface(surface, isSheetMode);
 
   return (
     <div
@@ -818,72 +823,74 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         />
       )}
       <ChunkErrorBoundary
-        resetKey={surface.kind}
+        resetKey={animatedSurface.surface.kind}
         onChunkError={() => {
           dispatch({ type: "set_surface", next: IDLE_SURFACE });
           sync.reportError(pres.chunkErrMsg);
         }}
       >
         <Suspense fallback={null}>
-          {renderOverlaySurface(surface, {
-            artifactTitle: props.config.title,
-            hubBase,
-            hostElement: props.hostElement,
-            namespace: props.config.namespace,
-            scopeLabel: props.config.scopeLabel,
-            revisionLabel: props.config.revisionLabel,
-            revisionHrefTemplate: props.config.revisionHrefTemplate,
-            hideRevisionFooter: props.config.hideRevisionFooter,
-            readOnlyNotes,
-            outline,
-            env,
-            sync,
-            ui,
-            currentRoute,
-            notifications,
-            sendSubmitRef,
-            sheetEscapeRef,
-            settingsSections: dockActions.settingsSections,
-            onSettingChange: dockActions.triggerSettingChange,
-            sendState: {
-              sendIntents,
-              liveness: props.config.liveness,
-              handoffText,
-              attachments: sendUploads.attachments,
-              uploadState: sendUploads.uploadState,
-              uploadError: sendUploads.uploadError,
-              onUploadFiles: sendUploads.uploadFiles,
-              onUpsertAttachment: sendUploads.upsertAttachment,
-              onRemoveAttachment: sendUploads.removeAttachment,
-              onClearAttachments: sendUploads.clearAttachments,
-              onClearUploadError: sendUploads.clearUploadError,
-            },
-            dockLayout: {
-              place: effectiveDockPlace,
-              folded: dock.folded,
-              safe: safeRect,
-            },
-            onJumpNotification: jumpToNotification,
-            onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
-            onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
-            onOpenFeedbackItem: (kind, id) => {
-              if (kind === "thread") markMatchingNotificationsRead(id);
-              openFeedbackItem(kind, id, { env, sync, openSeqRef });
-              markPulse.triggerPulse(id);
-            },
-            onJumpPageComment: (kind, id) => {
-              setPopoverError(null);
-              smoothJumpToFeedbackItem(kind, id, {
-                env,
-                sync,
-                openSeqRef,
-                onPulseMark: markPulse.triggerPulse,
-              });
-            },
-            onHoverMark: setHoveredMarkId,
-            activeMarkId: flags.activeId,
-            onActiveThreadChange: setActiveWorkbenchThreadId,
-          })}
+          <SurfaceClosingContext.Provider value={animatedSurface.closing}>
+            {renderOverlaySurface(animatedSurface.surface, {
+              artifactTitle: props.config.title,
+              hubBase,
+              hostElement: props.hostElement,
+              namespace: props.config.namespace,
+              scopeLabel: props.config.scopeLabel,
+              revisionLabel: props.config.revisionLabel,
+              revisionHrefTemplate: props.config.revisionHrefTemplate,
+              hideRevisionFooter: props.config.hideRevisionFooter,
+              readOnlyNotes,
+              outline,
+              env,
+              sync,
+              ui,
+              currentRoute,
+              notifications,
+              sendSubmitRef,
+              sheetEscapeRef,
+              settingsSections: dockActions.settingsSections,
+              onSettingChange: dockActions.triggerSettingChange,
+              sendState: {
+                sendIntents,
+                liveness: props.config.liveness,
+                handoffText,
+                attachments: sendUploads.attachments,
+                uploadState: sendUploads.uploadState,
+                uploadError: sendUploads.uploadError,
+                onUploadFiles: sendUploads.uploadFiles,
+                onUpsertAttachment: sendUploads.upsertAttachment,
+                onRemoveAttachment: sendUploads.removeAttachment,
+                onClearAttachments: sendUploads.clearAttachments,
+                onClearUploadError: sendUploads.clearUploadError,
+              },
+              dockLayout: {
+                place: effectiveDockPlace,
+                folded: dock.folded,
+                safe: safeRect,
+              },
+              onJumpNotification: jumpToNotification,
+              onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
+              onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
+              onOpenFeedbackItem: (kind, id) => {
+                if (kind === "thread") markMatchingNotificationsRead(id);
+                openFeedbackItem(kind, id, { env, sync, openSeqRef });
+                markPulse.triggerPulse(id);
+              },
+              onJumpPageComment: (kind, id) => {
+                setPopoverError(null);
+                smoothJumpToFeedbackItem(kind, id, {
+                  env,
+                  sync,
+                  openSeqRef,
+                  onPulseMark: markPulse.triggerPulse,
+                });
+              },
+              onHoverMark: setHoveredMarkId,
+              activeMarkId: flags.activeId,
+              onActiveThreadChange: setActiveWorkbenchThreadId,
+            })}
+          </SurfaceClosingContext.Provider>
         </Suspense>
       </ChunkErrorBoundary>
       <TopEdgeConsole
