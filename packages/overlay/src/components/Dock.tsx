@@ -324,10 +324,17 @@ function DockSendButton(props: {
       onClick={props.onOpenSend}
     >
       <span className="ic">
-        <ArrowUp size={hasDrafts ? 14 : 15} />
+        <ArrowUp size={15} />
       </span>
       <span className="lb">Send</span>
-      {!props.folded && badge && <span className="send-cnt">{badge}</span>}
+      {!props.folded && badge && (
+        <span
+          className="send-cnt"
+          data-wide={badge.length > 1 ? "true" : undefined}
+        >
+          {badge}
+        </span>
+      )}
     </button>
   );
 }
@@ -611,12 +618,28 @@ function useDockLayoutPrefs(
   };
 }
 
-function buildDockMorphKey(
-  slot: DockSlot,
-  folded: boolean,
-  summaryKey: string,
-): string {
-  return folded ? `${slot}:1:${summaryKey}` : `${slot}:0`;
+function buildDockMorphKey(opts: {
+  readonly slot: DockSlot;
+  readonly orientation: DockOrientation;
+  readonly folded: boolean;
+  readonly summaryKey: string;
+  readonly selectionMode: boolean;
+  readonly overflowCount: number;
+  readonly reviewCount: number;
+  readonly readOnlyNotes?: boolean;
+}): string {
+  if (opts.folded) return `${opts.slot}:1:${opts.summaryKey}`;
+  const sendBadge =
+    opts.orientation === "horizontal" && opts.readOnlyNotes !== true
+      ? (formatSendBadgeCount(opts.reviewCount) ?? "")
+      : "";
+  return [
+    opts.slot,
+    "0",
+    opts.selectionMode ? "sel" : "bar",
+    String(opts.overflowCount),
+    sendBadge,
+  ].join(":");
 }
 
 function resolveDockSummaryChips(props: DockProps): {
@@ -760,11 +783,16 @@ export function Dock(props: DockProps): ReactElement {
     viewport,
   });
 
-  const morphKey = buildDockMorphKey(
-    effectiveSlot,
-    effectiveFolded,
+  const morphKey = buildDockMorphKey({
+    slot: effectiveSlot,
+    orientation: effectiveOrientation,
+    folded: effectiveFolded,
     summaryKey,
-  );
+    selectionMode: Boolean(chooseSelection),
+    overflowCount: overflowItems.length,
+    reviewCount: props.reviewCount,
+    readOnlyNotes: props.readOnlyNotes,
+  });
   const liveRectKey = `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewport.w}:${viewport.h}`;
   const morph = useDockMorph(dockRef, {
     morphKey,

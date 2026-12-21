@@ -1,13 +1,13 @@
 /**
- * Morphs the Top-Edge Console between its tucked, bar, and card sizes. The
- * console's own stylesheet transition animates the size, so the slide that
- * shows and hides the console keeps running through a morph.
+ * Morphs the Top-Edge Console smoothly across any natural size change (tucked,
+ * bar, shelf, or card/drawer updates) using the element's stylesheet transitions
+ * while preserving live mid-flight geometry on interrupted updates and keeping
+ * slide-in/slide-out presence transitions intact.
  */
-import { useCallback, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import { prefersReducedMotion } from "./usePresencePhase.ts";
 
-const MORPH_FALLBACK_MS = 340;
-const MORPH_PROPERTIES = new Set(["width", "height"]);
+const MORPH_FALLBACK_MS = 360;
 
 interface BoxSize {
   readonly w: number;
@@ -26,7 +26,16 @@ function isSameSize(a: BoxSize, b: BoxSize): boolean {
   return Math.abs(a.w - b.w) <= 1 && Math.abs(a.h - b.h) <= 1;
 }
 
+function readBox(el: HTMLElement): BoxSize | null {
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  return { w: rect.width, h: rect.height };
+}
+
 function runMorph(el: HTMLElement, from: BoxSize, to: BoxSize): () => void {
+  const pendingProps = new Set<string>();
+  if (Math.abs(from.w - to.w) > 1) pendingProps.add("width");
+  if (Math.abs(from.h - to.h) > 1) pendingProps.add("height");
   el.dataset.morphing = "true";
   el.style.transition = "none";
   // The tucked pill caps its width, which would clamp the starting size.
@@ -47,46 +56,85 @@ function runMorph(el: HTMLElement, from: BoxSize, to: BoxSize): () => void {
     clearMorphStyles(el);
   };
   const onEnd = (event: TransitionEvent): void => {
-    if (event.target === el && MORPH_PROPERTIES.has(event.propertyName)) {
-      finish();
-    }
+    if (event.target !== el) return;
+    pendingProps.delete(event.propertyName);
+    if (pendingProps.size === 0) finish();
   };
   el.addEventListener("transitionend", onEnd);
   const timer = window.setTimeout(finish, MORPH_FALLBACK_MS);
   return finish;
 }
 
+function shouldRunMorph(
+  el: HTMLElement,
+  prev: BoxSize | null,
+  next: BoxSize | null,
+): prev is BoxSize {
+  return (
+    prev !== null &&
+    next !== null &&
+    el.dataset.phase === "open" &&
+    !prefersReducedMotion() &&
+    !isSameSize(prev, next)
+  );
+}
+
 export function useConsoleMorph(
   consoleRef: { current: HTMLElement | null },
   morphKey: string,
+  resetKey = "",
 ): { captureRect: () => void } {
   const prevSizeRef = useRef<BoxSize | null>(null);
+  const prevResetRef = useRef(resetKey);
+  const cleanupRef = useRef<(() => void) | null>(null);
+  const isHidden = morphKey === "hidden";
 
   const captureRect = useCallback((): void => {
     const el = consoleRef.current;
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      prevSizeRef.current = { w: rect.width, h: rect.height };
-    }
+    const box = readBox(el);
+    if (box) prevSizeRef.current = box;
   }, [consoleRef]);
+
+  useEffect(() => {
+    const el = consoleRef.current;
+    if (isHidden || !el || typeof ResizeObserver === "undefined") {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      if (el.dataset.morphing === "true") return;
+      const box = readBox(el);
+      if (box) prevSizeRef.current = box;
+    });
+    observer.observe(el);
+    return (): void => observer.disconnect();
+  }, [consoleRef, isHidden]);
 
   useLayoutEffect(() => {
     const el = consoleRef.current;
+    const slotReset = prevResetRef.current !== resetKey;
+    prevResetRef.current = resetKey;
+    if (!slotReset && el?.dataset.morphing === "true") {
+      captureRect();
+    }
+    cleanupRef.current?.();
+    cleanupRef.current = null;
+
     if (morphKey === "hidden" || !el) {
       prevSizeRef.current = null;
       return undefined;
     }
     clearMorphStyles(el);
-    const rect = el.getBoundingClientRect();
-    const next = { w: rect.width, h: rect.height };
-    const prev = prevSizeRef.current;
+    const next = readBox(el);
+    const prev = slotReset ? null : prevSizeRef.current;
     prevSizeRef.current = next;
-    if (!prev || prefersReducedMotion() || isSameSize(prev, next)) {
+    if (!shouldRunMorph(el, prev, next) || !next) {
       return undefined;
     }
-    return runMorph(el, prev, next);
-  }, [consoleRef, morphKey]);
+    const finish = runMorph(el, prev, next);
+    cleanupRef.current = finish;
+    return finish;
+  }, [captureRect, consoleRef, morphKey, resetKey]);
 
   return { captureRect };
 }

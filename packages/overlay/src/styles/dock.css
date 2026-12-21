@@ -430,47 +430,53 @@
   }
 }
 
-/* Desktop vertical Send cell: zero overhanging corner badge; integrated vertical keycap */
+/* Desktop vertical Send cell: permanent square slot with shoulder count badge */
 .dock.rail [data-act="send"] {
   width: var(--dock-btn);
   height: var(--dock-btn);
   min-height: var(--dock-btn);
-  flex-direction: column;
   justify-content: center;
-  gap: 1px;
   padding: 0;
 }
 
-.dock.rail [data-act="send"].has-drafts {
-  height: 42px;
-  min-height: 42px;
-  padding: 3px 0;
-}
-
 .dock.rail [data-act="send"] .ic {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
 }
 
 .dock.rail [data-act="send"] .ic svg {
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   stroke-width: 2.2;
 }
 
 .dock.rail [data-act="send"] .send-cnt {
-  display: block;
-  min-width: 0;
-  height: auto;
-  padding: 0;
-  margin: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--on-accent);
-  font: 700 10.5px/1.05 var(--sans);
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--ink);
+  box-shadow: 0 0 0 2px var(--ink);
+  font: 700 9.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.01em;
   pointer-events: none;
+}
+
+.dock.rail [data-act="send"] .send-cnt[data-wide="true"] {
+  top: -6px;
+  right: -8px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  font-size: 8.5px;
+  box-shadow: 0 0 0 1.5px var(--ink);
 }
 
 /* Horizontal Send button: concentric height and radius inside the horizontal row */

@@ -290,7 +290,15 @@ function CollapsibleSendSection(props: {
         </span>
         <span className="send-sec-count">{props.countLabel}</span>
       </button>
-      {props.open && <div className="send-sec-panel">{props.children}</div>}
+      <div
+        className="send-sec-fold"
+        aria-hidden={!props.open || undefined}
+        inert={!props.open || undefined}
+      >
+        <div className="send-sec-fold-inner">
+          <div className="send-sec-panel">{props.children}</div>
+        </div>
+      </div>
     </div>
   );
 }

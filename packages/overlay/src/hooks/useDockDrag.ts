@@ -839,6 +839,15 @@ function measureMorphTargetRect(
   };
 }
 
+function shouldRunDockMorph(
+  prev: MorphRect | null,
+  next: MorphRect,
+): prev is MorphRect {
+  return (
+    prev !== null && !prefersReducedMotion() && !isNegligibleMorph(prev, next)
+  );
+}
+
 /**
  * Full-rect FLIP morph (left/top or bottom-anchored + width/height with
  * clipped overflow) for dock minimize/expand transitions.
@@ -883,9 +892,10 @@ export function useDockMorph(
   }, [dockRef]);
 
   useLayoutEffect(() => {
+    const el = dockRef.current;
+    if (el?.dataset.morphing === "true") captureRect();
     cleanupRef.current?.();
     cleanupRef.current = null;
-    const el = dockRef.current;
     if (!morphKey || !el || disabled) {
       prevRectRef.current = null;
       return undefined;
@@ -893,7 +903,7 @@ export function useDockMorph(
     const next = measureMorphTargetRect(el, resolveTargetRef.current);
     const prev = prevRectRef.current;
     prevRectRef.current = next;
-    if (!prev || prefersReducedMotion() || isNegligibleMorph(prev, next)) {
+    if (!shouldRunDockMorph(prev, next)) {
       onMorphEndRef.current?.();
       return undefined;
     }
@@ -906,7 +916,7 @@ export function useDockMorph(
     });
     cleanupRef.current = finish;
     return finish;
-  }, [disabled, dockRef, morphKey]);
+  }, [captureRect, disabled, dockRef, morphKey]);
 
   useLayoutEffect(() => {
     const el = dockRef.current;

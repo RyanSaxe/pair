@@ -32,7 +32,11 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const onHeightChangeRef = useRef(props.onHeightChange);
   const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
-  const { height, measured } = useReplyFrame(iframeRef, frameId, props.theme);
+  const { height, measured, revealed, onLoaded } = useReplyFrame(
+    iframeRef,
+    frameId,
+    props.theme,
+  );
   const [initialTheme] = useState(() => props.theme);
   const src = buildReplyUrl({ ...props, theme: initialTheme }, frameId);
   // Links open in new tabs, and a tab that kept this sandbox would have an
@@ -53,6 +57,7 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
       className="reply-frame"
       data-reply-kind={props.kind}
       data-measured={measured ? "true" : "false"}
+      data-revealed={revealed ? "true" : "false"}
       src={src}
       sandbox={sandbox}
       scrolling="no"
@@ -61,6 +66,7 @@ export function ReplyFrame(props: ReplyFrameProps): ReactElement {
       }
       style={{ height: `${height}px`, touchAction: "pan-y" }}
       onLoad={() => {
+        onLoaded();
         const win = iframeRef.current?.contentWindow;
         if (!win) return;
         win.postMessage({ type: "pair-reply-theme", theme: props.theme }, "*");

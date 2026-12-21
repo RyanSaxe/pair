@@ -363,6 +363,16 @@ function renderConsoleHairline(
   );
 }
 
+function primaryRowTransitionKey(status: StatusPillModel): string {
+  return [
+    status.tone,
+    status.busy ? "1" : "0",
+    status.calmLabel ?? status.shortText ?? status.text,
+    status.action?.kind ?? "",
+    status.dismissKey ?? "",
+  ].join("|");
+}
+
 function PrimaryRow(props: {
   readonly status: StatusPillModel;
   readonly hasDrawer: boolean;
@@ -379,7 +389,11 @@ function PrimaryRow(props: {
   const showWindowControls = hasDrawer || retractable;
   const showChipSep = hasInlineChips(status) && showWindowControls;
   return (
-    <div className="tec-row" data-tone={status.tone}>
+    <div
+      key={primaryRowTransitionKey(status)}
+      className="tec-row"
+      data-tone={status.tone}
+    >
       {hasDrawer ? (
         <button
           type="button"
@@ -523,6 +537,45 @@ function resolveShellClass(tucked: boolean, isCard: boolean): string {
   return isCard ? "tec is-card" : "tec";
 }
 
+function runsMorphSignature(
+  runs: readonly CalmRunSummary[] | undefined,
+): string {
+  if (!runs || runs.length === 0) return "0";
+  return runs
+    .map(
+      (run) =>
+        `${run.runId}:${run.state}:${run.recentSteps.length}:${run.currentStep}`,
+    )
+    .join(",");
+}
+
+function extraStatesMorphSignature(
+  extra: readonly StatusPillModel[] | undefined,
+): string {
+  if (!extra || extra.length === 0) return "0";
+  return extra
+    .map(
+      (item) =>
+        `${item.dismissKey ?? ""}:${item.tone}:${item.text}:${item.action?.kind ?? ""}:${item.copyText ? "1" : "0"}`,
+    )
+    .join(",");
+}
+
+function statusMorphSignature(status: StatusPillModel): string {
+  return [
+    status.tone,
+    String(Boolean(status.busy)),
+    status.calmLabel ?? "",
+    status.shortText ?? "",
+    status.text,
+    status.elapsedText ?? "",
+    status.action?.kind ?? "",
+    status.actionLabel ?? "",
+    status.secondaryLabel ?? "",
+    status.dismissKey ?? "",
+  ].join("|");
+}
+
 function buildMorphKey(opts: {
   readonly status: StatusPillModel | null;
   readonly ui: ConsoleDerivedState;
@@ -530,14 +583,18 @@ function buildMorphKey(opts: {
   readonly drawerMorphTick: number;
 }): string {
   if (!opts.visible || !opts.status) return "hidden";
+  const { status, ui } = opts;
   return [
-    opts.ui.tucked ? "1" : "0",
-    opts.ui.drawerOpen ? "1" : "0",
-    opts.ui.copyFallbackText ? "1" : "0",
-    String(opts.status.extraStates?.length ?? 0),
-    opts.status.secondaryLabel ? "1" : "0",
+    String(ui.tucked),
+    String(ui.drawerOpen),
+    String(Boolean(ui.copyFallbackText)),
+    statusMorphSignature(status),
+    String(hasStatusDrawer(status)),
+    String(canRetractStatus(status)),
+    runsMorphSignature(status.runs),
+    extraStatesMorphSignature(status.extraStates),
     String(opts.drawerMorphTick),
-  ].join(":");
+  ].join("|");
 }
 
 function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
@@ -816,6 +873,8 @@ export function TopEdgeConsole(
   } | null>(null);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
   const { shown, visible } = useShownStatus(status, hidden, consoleRef);
+  const canOpenDrawer = Boolean(shown && hasStatusDrawer(shown));
+  if (drawerOpen && !canOpenDrawer) setDrawerOpen(false);
   const ui = deriveConsoleUiState(shown, {
     drawerOpen,
     tuckedForKey,
@@ -827,7 +886,7 @@ export function TopEdgeConsole(
     visible: shown !== null,
     drawerMorphTick,
   });
-  const { captureRect } = useConsoleMorph(consoleRef, morphKey);
+  const { captureRect } = useConsoleMorph(consoleRef, morphKey, statusSlot);
 
   const bumpDrawerMorph = useCallback((): void => {
     captureRect();
