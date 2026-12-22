@@ -624,8 +624,13 @@ function renderLightbox(
   return (
     <LazyLightbox
       attachment={surface.attachment}
+      image={surface.image}
       apiBase={lightboxApiBase}
-      onEdit={buildLightboxEditHandler(surface.returnTo, ctx)}
+      onEdit={
+        surface.attachment
+          ? buildLightboxEditHandler(surface.returnTo, ctx)
+          : undefined
+      }
       onClose={() => env.dispatch({ type: "close_lightbox" })}
     />
   );

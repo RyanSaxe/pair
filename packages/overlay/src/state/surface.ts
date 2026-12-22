@@ -77,7 +77,14 @@ export interface StageSurface {
 
 export type SheetInitialTab = "all" | "updates" | "hubs";
 
+export interface LightboxImage {
+  readonly src: string;
+  readonly alt?: string;
+  readonly caption?: string;
+}
+
 export type LightboxReturn =
+  | { kind: "idle" }
   | { kind: "popover"; popover: PopoverSurface; editable: boolean }
   | { kind: "host-modal"; modal: HostModalSurface; editable: boolean }
   | {
@@ -91,7 +98,8 @@ export type LightboxReturn =
 
 export interface LightboxSurface {
   kind: "lightbox";
-  attachment: Attachment;
+  attachment?: Attachment;
+  image?: LightboxImage;
   returnTo: LightboxReturn;
 }
 
@@ -421,6 +429,7 @@ function applyStageAttached(
 
 function closeLightbox(surface: OverlaySurface): OverlaySurface {
   if (surface.kind !== "lightbox") return surface;
+  if (surface.returnTo.kind === "idle") return IDLE_SURFACE;
   if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
   if (surface.returnTo.kind === "host-modal") return surface.returnTo.modal;
   return {
@@ -587,6 +596,9 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
       surface.returnTo.kind === "host-modal"
     ) {
       return MODAL_FLAGS;
+    }
+    if (surface.returnTo.kind === "idle") {
+      return { ...BASE_FLAGS, selectionDisabled: true };
     }
     return {
       ...BASE_FLAGS,

@@ -109,6 +109,10 @@
     height: auto;
   }
 
+  .pk-page img:not(a img):not(button img):not([data-no-zoom]) {
+    cursor: zoom-in;
+  }
+
   body {
     margin: 0;
     background: var(--pk-bg);

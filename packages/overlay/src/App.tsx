@@ -50,6 +50,7 @@ import {
 } from "./hooks/useHostOverlayBridge.ts";
 import { NavProgressBar } from "./components/NavProgressBar.tsx";
 import { useNotifications } from "./hooks/useNotifications.ts";
+import { usePageImageLightbox } from "./hooks/usePageImageLightbox.ts";
 import { useOverlaySync } from "./hooks/useOverlayState.ts";
 import { useHashTarget } from "./hooks/useHashTarget.ts";
 import { usePendingOpen } from "./hooks/usePendingOpen.ts";
@@ -500,6 +501,14 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       dispatch,
     );
   };
+
+  usePageImageLightbox({
+    enabled: !sync.isProxy,
+    surface,
+    pickMode,
+    captureMode,
+    dispatch,
+  });
 
   usePendingOpen({
     artifactId: props.config.artifactId,

@@ -185,6 +185,9 @@ const REPLY_BASE_STYLE = `${REPLY_THEME_TOKENS_STYLE}
     max-width: 100%;
     height: auto;
   }
+  #__pair_reply_root__ img:not(a img):not(button img):not([data-no-zoom]) {
+    cursor: zoom-in;
+  }
 `;
 
 function buildResizeAndThemeScript(
@@ -252,6 +255,20 @@ function buildResizeAndThemeScript(
       });
     }
     document.addEventListener("toggle", reportHeight, true);
+    document.addEventListener("click", function (ev) {
+      if (ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+      const img = ev.target && ev.target.tagName === "IMG" ? ev.target : null;
+      if (!img || !img.complete) return;
+      if (img.closest('a, button, [role="button"], [data-no-zoom]')) return;
+      const rect = img.getBoundingClientRect();
+      if (Math.max(img.naturalWidth || 0, rect.width) < 180 || rect.width < 100) return;
+      const src = img.currentSrc || img.src || "";
+      if (!src) return;
+      const fig = img.closest("figure");
+      const capEl = fig ? fig.querySelector("figcaption") : null;
+      const caption = (capEl && capEl.textContent ? capEl.textContent.trim() : "") || (img.getAttribute("title") || "").trim() || undefined;
+      window.parent.postMessage({ type: "pair-reply-zoom", frameId, src, alt: (img.alt || "").trim() || undefined, caption }, "*");
+    });
     window.addEventListener("load", reportHeight);
     requestAnimationFrame(reportHeight);
     setTimeout(reportHeight, 60);
