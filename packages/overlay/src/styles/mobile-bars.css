@@ -1,0 +1,160 @@
+/* Narrow-viewport full-bleed mobile Top-Edge Console and bottom Dock bars
+ * (driven by the shared visualViewport source of truth: data-vv-narrow="true").
+ * Includes Standard A borderless tinted Send icon with .ic-matched shoulder
+ * badges and tiny 22px bring-back handles when minimized. */
+
+.dock-min-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+}
+
+.tec-tuck-chev.is-up {
+  transform: rotate(180deg);
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min):not(.dragging) {
+  --dock-pad: 6px;
+  --dock-btn: 36px;
+  --dock-btn-r: 9px;
+  width: var(--vv-w, 100vw);
+  max-width: none;
+  border-radius: 0;
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  border-top: 1px solid var(--line-2);
+  box-shadow: none;
+  padding: 6px 10px calc(6px + env(safe-area-inset-bottom, 0px));
+  gap: 0;
+}
+
+.ov-root[data-vv-narrow="true"]
+  .dock[data-edge-flush="top"]:not(.rail):not(.min):not(.dragging) {
+  border-top: 0;
+  border-bottom: 1px solid var(--line-2);
+  padding: calc(6px + env(safe-area-inset-top, 0px)) 10px 6px;
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-items {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-items-inner {
+  width: 100%;
+  justify-content: space-between;
+  gap: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .pill:not(.grip) {
+  width: var(--dock-btn);
+  min-width: 32px;
+  height: var(--dock-btn);
+  padding: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .grip {
+  width: 32px;
+  min-width: 32px;
+  height: var(--dock-btn);
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-cap-sep,
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) .dock-sep {
+  margin-inline: 2px;
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail):not(.min) [data-act="send"] {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--fg-2);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min)
+  [data-act="send"].has-drafts {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: var(--accent);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min)
+  [data-act="send"]
+  .send-cnt {
+  top: 5px;
+  right: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail):not(.min)
+  [data-act="send"]
+  .send-cnt[data-wide="true"] {
+  top: 4px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3.5px;
+  font-size: 8.5px;
+  box-shadow: 0 0 0 1.5px var(--ink);
+}
+
+.ov-root[data-vv-narrow="true"] .dock:not(.rail).min .pill.grip.is-h-tab {
+  height: 22px;
+  min-height: 22px;
+  padding: 0 14px;
+  gap: 5px;
+}
+
+.ov-root[data-vv-narrow="true"]
+  .dock:not(.rail).min
+  .pill.grip.is-h-tab::before {
+  top: -22px;
+}
+
+.ov-root[data-vv-narrow="true"] .tec-stage {
+  padding: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .tec:not(.is-tucked) {
+  width: 100%;
+  max-width: none;
+  border-radius: 0;
+  box-shadow:
+    0 1px 0 var(--line-2),
+    0 4px 16px -4px rgba(0, 0, 0, 0.28);
+}
+
+.ov-root[data-vv-narrow="true"] .tec[data-edge="bottom"]:not(.is-tucked) {
+  box-shadow:
+    0 -1px 0 var(--line-2),
+    0 -4px 16px -4px rgba(0, 0, 0, 0.28);
+}
+
+.ov-root[data-vv-narrow="true"] .tec-tuck-btn.is-minimal {
+  position: relative;
+  height: 22px;
+  padding: 0 12px;
+  gap: 5px;
+  color: var(--fg-2);
+}
+
+.ov-root[data-vv-narrow="true"] .tec-tuck-btn.is-minimal::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px -22px;
+}
+
+.ov-root[data-vv-narrow="true"]
+  .tec[data-edge="bottom"]
+  .tec-tuck-btn.is-minimal::before {
+  inset: -22px -10px 0;
+}

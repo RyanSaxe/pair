@@ -57,6 +57,7 @@ import sheetResponsiveCss from "./styles/sheet-responsive.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import topEdgeConsoleCss from "./styles/top-edge-console.css";
+import mobileBarsCss from "./styles/mobile-bars.css";
 import workbenchHubsCss from "./styles/workbench-hubs.css";
 import surfaceResizeCss from "./styles/surface-resize.css";
 import surfaceChromeCss from "./styles/surface-chrome.css";
@@ -672,6 +673,7 @@ function mountOverlay(): void {
     dockCss,
     dockSelectionCss,
     topEdgeConsoleCss,
+    mobileBarsCss,
     panelsCss,
     composerCss,
     reactionsCss,

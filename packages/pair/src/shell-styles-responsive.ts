@@ -241,6 +241,19 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   }
 }
 
+/* Narrow phones (<= 640px): clear full-bleed Top-Edge Console and bottom Dock so
+ * readers on Pair pages never have to minimize either bar to read top/bottom copy. */
+@media (max-width: 640px) {
+  .pair-doc,
+  .pair-doc:not(:has(> .pg-strip)) {
+    padding-top: 52px;
+    padding-bottom: calc(
+      var(--doc-pad-b, 32px) + max(var(--pair-dock-bottom, 0px), 56px) +
+        env(safe-area-inset-bottom, 0px)
+    );
+  }
+}
+
 /* Prevent iOS Safari auto-zoom on touch inputs */
 @media (max-width: 768px), (pointer: coarse) {
   .pair-main input,

@@ -230,12 +230,13 @@ function computeHorizontalSlotCoord(input: {
   readonly safe: SafeInsets;
 }): DockCoord {
   const { slot, edge, size, viewport, safe } = input;
-  const margin = dockEdgeMargin(viewport.w);
+  const fullBleed = size.w >= viewport.w - safe.left - safe.right - 2;
+  const margin = fullBleed ? 0 : dockEdgeMargin(viewport.w);
   const minX = margin + safe.left;
   const maxX = Math.max(minX, viewport.w - size.w - margin - safe.right);
-  let x = Math.round((viewport.w - size.w) / 2);
-  if (slot === "bl" || slot === "tl") x = minX;
-  if (slot === "br" || slot === "tr") x = maxX;
+  let x = fullBleed ? safe.left : Math.round((viewport.w - size.w) / 2);
+  if (!fullBleed && (slot === "bl" || slot === "tl")) x = minX;
+  if (!fullBleed && (slot === "br" || slot === "tr")) x = maxX;
   const y =
     edge === "top"
       ? Math.max(0, safe.top)

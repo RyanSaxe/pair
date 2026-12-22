@@ -816,67 +816,6 @@
   max-height: calc(var(--vv-h, 100dvh) - 16px);
 }
 
-@media (max-width: 480px) {
-  .dock.rail {
-    --dock-pad: 4px;
-  }
-  .dock:not(.rail):not(.min) {
-    --dock-pad: 4px;
-    --dock-btn: 36px;
-    --dock-btn-r: 9px;
-    max-width: calc(100vw - 16px);
-    gap: 2px;
-  }
-  .dock:not(.rail):not(.min) .dock-items-inner {
-    gap: 1px;
-  }
-  .dock:not(.rail):not(.min) .pill:not(.primary):not(.grip) {
-    flex: 0 1 34px;
-    width: 34px;
-    min-width: 31px;
-    height: var(--dock-btn);
-    padding: 0;
-  }
-  .dock:not(.rail):not(.min) .grip {
-    width: 30px;
-    min-width: 30px;
-    height: var(--dock-btn);
-  }
-  .dock:not(.rail):not(.min) .dock-cap-sep,
-  .dock:not(.rail):not(.min) .dock-sep {
-    margin-inline: 1px;
-  }
-  .dock:not(.rail):not(.min) .dock-sep:has(+ .primary) {
-    margin-inline: 2px 4px;
-  }
-  .dock:not(.rail):not(.min) .pill.primary + .dock-sep {
-    margin-inline: 4px 2px;
-  }
-}
-
-@media (max-width: 360px) {
-  .dock:not(.rail):not(.min) {
-    --dock-pad: 3px;
-    --dock-btn: 34px;
-    --dock-btn-r: 8px;
-    max-width: calc(100vw - 12px);
-    gap: 1px;
-  }
-  .dock:not(.rail):not(.min) .pill:not(.primary):not(.grip) {
-    flex: 0 1 30px;
-    width: 30px;
-    min-width: 28px;
-  }
-  .dock:not(.rail):not(.min) .grip {
-    width: 26px;
-    min-width: 26px;
-  }
-  .dock:not(.rail):not(.min) .dock-cap-sep,
-  .dock:not(.rail):not(.min) .dock-sep {
-    margin-inline: 1px;
-  }
-}
-
 /* Directional entrance for dock overflow popover */
 .dock-overflow-menu[data-side] {
   animation: dock-overflow-enter-up 170ms var(--ease);

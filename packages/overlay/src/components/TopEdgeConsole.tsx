@@ -344,11 +344,32 @@ function PrimaryRow(props: {
 
 function ConsoleTuckedContent(props: {
   readonly status: StatusPillModel;
+  readonly narrow: boolean;
+  readonly edge: "top" | "bottom";
   readonly onExpand: () => void;
 }): ReactElement {
   const label =
     props.status.calmLabel ?? props.status.shortText ?? props.status.text;
   const meta = props.status.calmLabel ? props.status.elapsedText : undefined;
+  if (props.narrow) {
+    return (
+      <button
+        type="button"
+        className="tec-tuck-btn is-minimal"
+        aria-label={`Expand status console (${label})`}
+        onClick={props.onExpand}
+      >
+        <StatusPips status={props.status} />
+        <ChevronDown
+          size={12}
+          className={
+            props.edge === "bottom" ? "tec-tuck-chev is-up" : "tec-tuck-chev"
+          }
+          aria-hidden="true"
+        />
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -585,6 +606,7 @@ function ConsoleShell(props: {
   readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
 }): ReactElement {
   const { status, tucked, drawerOpen, copyFallbackText } = props;
+  const narrow = useVisualViewportSelect((snap) => snap.narrow);
   const hasDrawer = hasStatusDrawer(status);
   const showDrawer = drawerOpen && hasDrawer;
   const isCard =
@@ -609,7 +631,12 @@ function ConsoleShell(props: {
         data-busy={status.busy ? "true" : undefined}
       >
         {tucked ? (
-          <ConsoleTuckedContent status={status} onExpand={props.onExpand} />
+          <ConsoleTuckedContent
+            status={status}
+            narrow={narrow}
+            edge={edge}
+            onExpand={props.onExpand}
+          />
         ) : (
           <ConsoleExpandedBody
             status={status}

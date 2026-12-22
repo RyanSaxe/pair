@@ -23,6 +23,7 @@ import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import type { DockOrientation } from "../hooks/useDockPosition.ts";
 import type { DockEdgeFlush } from "../state/dockSlots.ts";
+import { useVisualViewportSelect } from "../viewport.ts";
 
 export interface DockSummaryChip {
   readonly id: string;
@@ -155,9 +156,11 @@ export function DockTuckedTab(props: {
   readonly onFoldClick: (e: MouseEvent<HTMLButtonElement>) => void;
 }): ReactElement {
   const { orientation, edgeFlush, chips, onFoldClick } = props;
+  const narrow = useVisualViewportSelect((snap) => snap.narrow);
   const ariaLabel = resolveExpandAriaLabel(chips);
 
   if (orientation === "horizontal") {
+    const showMinimal = narrow || chips.length === 0;
     return (
       <button
         type="button"
@@ -167,10 +170,15 @@ export function DockTuckedTab(props: {
         onMouseDown={(event) => event.preventDefault()}
         onClick={onFoldClick}
       >
-        {chips.length === 0 ? (
-          <span className="dock-quiet-chev" aria-hidden="true">
-            {renderQuietChevron(orientation, edgeFlush)}
-          </span>
+        {showMinimal ? (
+          <>
+            <span className="dock-quiet-chev" aria-hidden="true">
+              {renderQuietChevron(orientation, edgeFlush)}
+            </span>
+            {narrow && chips.length > 0 && (
+              <span className="dock-min-dot" aria-hidden="true" />
+            )}
+          </>
         ) : (
           <span className="dock-summary-row" aria-hidden="true">
             {chips.map((chip) => (

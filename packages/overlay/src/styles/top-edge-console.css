@@ -933,7 +933,6 @@
     transform: translateX(235%);
   }
 }
-
 @keyframes tec-pulse {
   0%,
   100% {
@@ -943,7 +942,6 @@
     opacity: 0.85;
   }
 }
-
 @keyframes tec-drain {
   from {
     transform: scaleX(1);
