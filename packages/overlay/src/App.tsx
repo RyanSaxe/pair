@@ -922,66 +922,63 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         onDismissWake={sync.dismissWake}
         onRetryWake={sync.retryWake}
       />
-      {flags.dockVisible && !dockActions.dockHidden && (
-        <Dock
-          place={dock.place}
-          folded={dock.folded}
-          frameSelector={props.config.frameSelector}
-          frameEdges={props.config.frameEdges}
-          reviewCount={sendDraftCount}
-          bellUnreadCount={bellUnreadCount}
-          pageCommentCount={pageCommentCount}
-          commentMode={pickMode}
-          captureMode={captureMode}
-          showOutline={showOutlineTrigger}
-          outlineOpen={surface.kind === "outline"}
-          outlineKind={pres.outlineKind}
-          outlineIsPast={pres.outlineIsPast}
-          commentsOpen={surface.kind === "comments"}
-          switcherOpen={
-            surface.kind === "sheet" && surface.initialTab === "hubs"
+      <Dock
+        hidden={!flags.dockVisible || dockActions.dockHidden}
+        place={dock.place}
+        folded={dock.folded}
+        frameSelector={props.config.frameSelector}
+        frameEdges={props.config.frameEdges}
+        reviewCount={sendDraftCount}
+        bellUnreadCount={bellUnreadCount}
+        pageCommentCount={pageCommentCount}
+        commentMode={pickMode}
+        captureMode={captureMode}
+        showOutline={showOutlineTrigger}
+        outlineOpen={surface.kind === "outline"}
+        outlineKind={pres.outlineKind}
+        outlineIsPast={pres.outlineIsPast}
+        commentsOpen={surface.kind === "comments"}
+        switcherOpen={surface.kind === "sheet" && surface.initialTab === "hubs"}
+        settingsOpen={surface.kind === "settings"}
+        selectionMode={useDockSelection}
+        hideTooltips={pres.hideDockTooltips}
+        dockActions={dockActions.actions}
+        readOnlyNotes={readOnlyNotes}
+        safe={safeRect}
+        onPlaceChange={dock.setPlace}
+        onToggleFold={dock.toggleFolded}
+        onGuardPageClick={(ms) => {
+          guardPageClickUntilRef.current = performance.now() + ms;
+        }}
+        onTriggerDockAction={triggerDockAction}
+        onToggleComment={togglePickMode}
+        onToggleCapture={toggleCaptureMode}
+        onToggleOutline={toggleOutline}
+        onToggleComments={toggleComments}
+        onToggleSwitcher={toggleSwitcher}
+        onOpenGeneral={openGeneralComposer}
+        onOpenBell={() => {
+          if (surface.kind === "sheet") {
+            switchToSurface(IDLE_SURFACE);
+            return;
           }
-          settingsOpen={surface.kind === "settings"}
-          selectionMode={useDockSelection}
-          hideTooltips={pres.hideDockTooltips}
-          dockActions={dockActions.actions}
-          readOnlyNotes={readOnlyNotes}
-          safe={safeRect}
-          onPlaceChange={dock.setPlace}
-          onToggleFold={dock.toggleFolded}
-          onGuardPageClick={(ms) => {
-            guardPageClickUntilRef.current = performance.now() + ms;
-          }}
-          onTriggerDockAction={triggerDockAction}
-          onToggleComment={togglePickMode}
-          onToggleCapture={toggleCaptureMode}
-          onToggleOutline={toggleOutline}
-          onToggleComments={toggleComments}
-          onToggleSwitcher={toggleSwitcher}
-          onOpenGeneral={openGeneralComposer}
-          onOpenBell={() => {
-            if (surface.kind === "sheet") {
-              switchToSurface(IDLE_SURFACE);
-              return;
-            }
-            notifications.refresh();
-            if (bellUnreadCount > 0) {
-              sync.markSheetOpened();
-              switchToSurface(UPDATES_SHEET_SURFACE);
-            } else {
-              openReviewSheet({ env, sync, setSheetError });
-            }
-          }}
-          onOpenSettings={toggleSettings}
-          onOpenSend={toggleSend}
-          onOpenOverflow={dismissOpenPopover}
-          onChooseSelection={chooseSelection}
-          onCancelSelection={() => {
-            sel.clearSelection();
-            window.getSelection()?.removeAllRanges();
-          }}
-        />
-      )}
+          notifications.refresh();
+          if (bellUnreadCount > 0) {
+            sync.markSheetOpened();
+            switchToSurface(UPDATES_SHEET_SURFACE);
+          } else {
+            openReviewSheet({ env, sync, setSheetError });
+          }
+        }}
+        onOpenSettings={toggleSettings}
+        onOpenSend={toggleSend}
+        onOpenOverflow={dismissOpenPopover}
+        onChooseSelection={chooseSelection}
+        onCancelSelection={() => {
+          sel.clearSelection();
+          window.getSelection()?.removeAllRanges();
+        }}
+      />
     </div>
   );
 }

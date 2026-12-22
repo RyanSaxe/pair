@@ -21,12 +21,13 @@
   will-change: transform;
   contain: layout style;
   transition:
-    transform 220ms var(--ease),
+    transform var(--ov-motion-in) var(--ov-motion-ease),
+    opacity var(--ov-motion-in) ease,
+    visibility 0s linear 0s,
     background-color 180ms var(--ease),
     border-color 180ms var(--ease),
     box-shadow 180ms ease,
-    border-radius 180ms var(--ease),
-    opacity 200ms var(--ease);
+    border-radius 180ms var(--ease);
   touch-action: none;
   user-select: none;
   cursor: grab;
@@ -175,14 +176,28 @@
   pointer-events: none;
 }
 
-.dock[data-sidebar-reappear="true"] {
-  animation: dock-sidebar-in 180ms var(--ease) 110ms backwards;
+/* Slide the dock off its own perimeter edge in unison with TopEdgeConsole */
+.dock[data-dock-hidden="true"] {
+  transform: translateY(calc(100% + 16px));
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    transform var(--ov-motion-out) var(--ov-motion-ease),
+    opacity var(--ov-motion-out) ease,
+    visibility 0s linear var(--ov-motion-out);
 }
 
-@keyframes dock-sidebar-in {
-  from {
-    opacity: 0;
-  }
+.dock[data-at="top"][data-dock-hidden="true"] {
+  transform: translateY(calc(-100% - 16px));
+}
+
+.dock[data-at="left"][data-dock-hidden="true"] {
+  transform: translateX(calc(-100% - 16px));
+}
+
+.dock[data-at="right"][data-dock-hidden="true"] {
+  transform: translateX(calc(100% + 16px));
 }
 
 .dock-items-inner {

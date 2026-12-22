@@ -15,7 +15,6 @@ import {
   applyDockTranslate,
   useDockDrag,
   useDockMorph,
-  useSidebarReappear,
   useSyncDockClearanceVars,
   useSyncDockTranslate,
   useViewportSize,
@@ -76,6 +75,7 @@ const FOLD_ANIM_MS = 210;
 const POST_FOLD_TIP_SUPPRESS_MS = 240;
 
 export interface DockProps {
+  hidden?: boolean;
   place: DockPlace;
   folded: boolean;
   frameSelector?: string;
@@ -629,6 +629,45 @@ function resolveDockSummaryChips(props: DockProps): {
   return { chips, key: buildDockSummaryKey(chips) };
 }
 
+function resolveDockOverlayVisibility(opts: {
+  readonly hidden: boolean;
+  readonly overflowOpen: boolean;
+  readonly folded: boolean;
+  readonly chooseSelection: ((mode: "note" | "ask") => void) | undefined;
+  readonly overflowCount: number;
+  readonly dragging: boolean;
+  readonly still: boolean;
+}): {
+  readonly showOverflowMenu: boolean;
+  readonly selectionHandler: ((mode: "note" | "ask") => void) | undefined;
+  readonly morphDisabled: boolean;
+  readonly hiddenAttr: "true" | undefined;
+} {
+  const hiddenAttr: "true" | undefined = opts.hidden ? "true" : undefined;
+  if (opts.hidden) {
+    return {
+      showOverflowMenu: false,
+      selectionHandler: undefined,
+      morphDisabled: true,
+      hiddenAttr,
+    };
+  }
+  return {
+    showOverflowMenu: isOverflowMenuVisible({
+      open: opts.overflowOpen,
+      folded: opts.folded,
+      selection: opts.chooseSelection,
+      overflowCount: opts.overflowCount,
+      dragging: opts.dragging,
+    }),
+    selectionHandler: resolveSelectionHandler(opts.chooseSelection, {
+      dragging: opts.dragging,
+    }),
+    morphDisabled: opts.dragging || opts.still,
+    hiddenAttr,
+  };
+}
+
 export function Dock(props: DockProps): ReactElement {
   const dockRef = useRef<HTMLDivElement | null>(null);
   const overflowTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -636,7 +675,7 @@ export function Dock(props: DockProps): ReactElement {
   const measuredSafe = useSafeRect(props.safe === undefined);
   const safe = props.safe ?? measuredSafe;
   const compact = isCompactViewport();
-  const sidebarReappear = useSidebarReappear();
+  const hidden = Boolean(props.hidden);
   const morphCaptureRef = useRef<() => void>(() => undefined);
   const { bucket, effectiveSlot, attachToFrame } = useDockLayoutPrefs(
     viewport,
@@ -800,11 +839,20 @@ export function Dock(props: DockProps): ReactElement {
   });
   const viewportKey = `${viewport.w}x${viewport.h}`;
   const liveRectKey = `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewportKey}`;
+  const visibility = resolveDockOverlayVisibility({
+    hidden,
+    overflowOpen: overflow.open,
+    folded: effectiveFolded,
+    chooseSelection,
+    overflowCount: overflowItems.length,
+    dragging: drag.dragging,
+    still: drag.still,
+  });
   const morph = useDockMorph(dockRef, {
     morphKey,
     liveRectKey,
     viewportKey,
-    disabled: drag.dragging || drag.still,
+    disabled: visibility.morphDisabled,
     onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {
       const exactCoord = resolveDockTargetCoord({
@@ -831,15 +879,8 @@ export function Dock(props: DockProps): ReactElement {
     morphCaptureRef.current = morph.captureRect;
   }, [morph.captureRect]);
 
-  const showOverflowMenu = isOverflowMenuVisible({
-    open: overflow.open,
-    folded: effectiveFolded,
-    selection: chooseSelection,
-    overflowCount: overflowItems.length,
-    dragging: drag.dragging,
-  });
+  const { showOverflowMenu, selectionHandler, hiddenAttr } = visibility;
   const side = dockSide(derivedPlace);
-  const selectionHandler = resolveSelectionHandler(chooseSelection, drag);
 
   const handleDockDoubleClick = (event: MouseEvent<HTMLDivElement>): void => {
     if (isCoarsePointer() || viewport.w <= 640) return;
@@ -915,7 +956,8 @@ export function Dock(props: DockProps): ReactElement {
         data-edge-flush={edgeFlush}
         data-frame-seam={seamEdge ?? undefined}
         data-popup-overlap={hostFx.overlapAttr}
-        data-sidebar-reappear={sidebarReappear.attr}
+        data-dock-hidden={hiddenAttr}
+        aria-hidden={hiddenAttr}
         role="toolbar"
         aria-label="Review toolbar"
         tabIndex={-1}

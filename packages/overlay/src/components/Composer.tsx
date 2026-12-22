@@ -363,8 +363,10 @@ export function Composer(props: ComposerProps): ReactElement {
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0];
-    if (file && props.onUploadImage) props.onUploadImage(file);
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    if (files.length > 0 && props.onUploadImage) {
+      for (const file of files) props.onUploadImage(file);
+    }
     event.target.value = "";
     textareaRef.current?.focus({ preventScroll: true });
   };
@@ -373,7 +375,13 @@ export function Composer(props: ComposerProps): ReactElement {
     <span className="strip-tools">
       {props.onUploadImage && (
         <>
-          <input ref={fileRef} type="file" hidden onChange={handleFileChange} />
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={handleFileChange}
+          />
           <button
             type="button"
             className="icon-btn"

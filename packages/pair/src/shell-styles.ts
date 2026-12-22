@@ -826,7 +826,7 @@ button.pair-pop-row:hover {
   margin: 0 auto;
   padding-top: 14px;
   padding-right: var(--doc-pad-x, 40px);
-  padding-bottom: calc(var(--doc-pad-b, 32px) + var(--pair-dock-bottom, 0px) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--doc-pad-b, 32px) + max(var(--pair-dock-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   padding-left: var(--doc-pad-x, 40px);
   font-size: 14.5px;
   line-height: 1.6;

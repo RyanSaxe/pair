@@ -207,10 +207,10 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
 @media (max-width: 640px) {
   .pair-doc,
   .pair-doc:not(:has(> .pg-strip)) {
+    --doc-pad-b: 14px;
     padding-top: 52px;
     padding-bottom: calc(
-      var(--doc-pad-b, 32px) + max(var(--pair-dock-bottom, 0px), 56px) +
-        env(safe-area-inset-bottom, 0px)
+      var(--doc-pad-b, 14px) + max(var(--pair-dock-bottom, 0px), 48px)
     );
   }
 }

@@ -699,34 +699,6 @@ function applyDockEdgeStyle(
   el.style.translate = `${tx}px ${ty}px`;
 }
 
-const SIDEBAR_REAPPEAR_MS = 320;
-let dockHiddenBySidebar = false;
-
-export function useSidebarReappear(): { attr?: "true" } {
-  const [reappearing, setReappearing] = useState<boolean>(() => {
-    const prev = dockHiddenBySidebar;
-    dockHiddenBySidebar = false;
-    return prev;
-  });
-  useEffect(() => {
-    if (!reappearing) return undefined;
-    const id = window.setTimeout(
-      () => setReappearing(false),
-      SIDEBAR_REAPPEAR_MS,
-    );
-    return (): void => window.clearTimeout(id);
-  }, [reappearing]);
-  useEffect(
-    () => (): void => {
-      if (document.documentElement.hasAttribute("data-pair-sidebar-open")) {
-        dockHiddenBySidebar = true;
-      }
-    },
-    [],
-  );
-  return reappearing ? { attr: "true" } : {};
-}
-
 export function applyDockTranslate(
   el: HTMLDivElement,
   opts: {

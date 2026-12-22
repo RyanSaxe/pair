@@ -473,7 +473,11 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     const host = document.getElementById("__pair_overlay_host__");
     const isDockHidden = () => {
       const dock = host?.shadowRoot?.querySelector(".dock");
-      return !dock || getComputedStyle(dock).display === "none";
+      return (
+        !dock ||
+        dock.getAttribute("data-dock-hidden") === "true" ||
+        getComputedStyle(dock).display === "none"
+      );
     };
     const btn = host?.shadowRoot?.querySelector(
       '[data-act="action:pair-sidebar"]',
