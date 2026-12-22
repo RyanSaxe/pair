@@ -775,10 +775,8 @@ export function buildShellClientScript(
       window.history.replaceState({ route: data.route, pairEntry: displayedEntry }, "", targetUrl);
     }
 
-    if (destHash) {
-      focusProposalFromHash(destHash);
-    }
-    if (!modules) restoreScroll();
+    const focusedProposal = destHash ? focusProposalFromHash(destHash) : false;
+    if (!modules && !focusedProposal) restoreScroll();
 
     if (!opts.fromSse && isMobileViewport() && !isRailCollapsed()) {
       setRailCollapsed(true, false);
@@ -878,6 +876,13 @@ export function buildShellClientScript(
     if (!parsed) return;
     evt.preventDefault();
     closeAllPops();
+    const samePage =
+      dest.pathname === window.location.pathname &&
+      dest.search === window.location.search;
+    if (samePage && dest.hash && focusProposalFromHash(dest.hash)) {
+      window.history.replaceState(window.history.state, "", dest.pathname + dest.search + dest.hash);
+      return;
+    }
     void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);
   });
 

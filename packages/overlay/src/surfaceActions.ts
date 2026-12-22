@@ -590,11 +590,20 @@ export function pulseAnchorElement(_anchor: Anchor | undefined): void {
   // Handled inside Shadow DOM via PinsLayer mark-pulse
 }
 
-function jumpToHashElement(id: string): void {
+function jumpToHashElement(id: string): boolean {
   const el = document.getElementById(id);
-  if (!el) return;
+  if (!el) return false;
   el.scrollIntoView({ block: "center", behavior: "smooth" });
   pulseTargetElement(el);
+  return true;
+}
+
+function jumpToFallbackHashTarget(
+  target: { readonly kind: string; readonly id: string },
+  item: NotificationItem,
+): void {
+  if (target.kind === "element" && jumpToHashElement(target.id)) return;
+  if (item.href) navigateToNotification(item);
 }
 
 export function jumpOnCurrentPage(
@@ -638,7 +647,7 @@ export function jumpOnCurrentPage(
     pulseAnchorElement(note.anchor);
     return;
   }
-  if (target.kind === "element") jumpToHashElement(target.id);
+  jumpToFallbackHashTarget(target, item);
 }
 
 function handleModeStatusAction(
