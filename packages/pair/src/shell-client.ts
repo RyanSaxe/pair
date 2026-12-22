@@ -620,7 +620,7 @@ export function buildShellClientScript(
     syncReadonlyState(isReadOnly);
     syncPairJsonScript(
       "__pair_snapshot_inputs__",
-      isSnapshot ? data.snapshotInputs || {} : null,
+      isReadOnly ? data.snapshotInputs || {} : null,
     );
     syncPairJsonScript("__pair_data__", pageData);
     currentPageDataJson = JSON.stringify(pageData);

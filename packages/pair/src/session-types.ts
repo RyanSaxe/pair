@@ -110,6 +110,7 @@ export const PairRoundSchema = z.object({
   label: z.string().optional(),
   pages: z.array(PairPageSchema).default([]),
   agreed: PairAgreedSchema.optional(),
+  snapshotInputs: z.record(z.unknown()).optional(),
   startedAt: z.string().datetime().optional(),
   completedAt: z.string().datetime().optional(),
   createdAt: z.string().datetime(),

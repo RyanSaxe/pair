@@ -103,9 +103,10 @@ function upsertSingleBackingArtifact(options: {
   readonly targetId: string;
   readonly namespace: string;
   readonly lease: AgentLease | null;
+  readonly round?: number;
   readonly page: PluginCollectionPageInput;
 }): string | null {
-  const { pairStore, targetId, namespace, lease, page } = options;
+  const { pairStore, targetId, namespace, lease, round, page } = options;
   const kind = page.kind === "tsx" ? "tsx" : "html";
   const content = page.content ?? "";
   const existingArt = pairStore.getArtifact(targetId);
@@ -116,6 +117,7 @@ function upsertSingleBackingArtifact(options: {
         content,
         data: page.data,
         summary: page.summary,
+        ...(typeof round === "number" ? { round } : {}),
       })
     : pairStore.createArtifact({
         id: targetId,
@@ -124,6 +126,7 @@ function upsertSingleBackingArtifact(options: {
         content,
         data: page.data,
         summary: page.summary,
+        ...(typeof round === "number" ? { round } : {}),
         providerId: "pair",
         namespace,
         lease,
@@ -141,12 +144,20 @@ function upsertBackingArtifactsForPages(options: {
   readonly sessionId: string;
   readonly namespace: string;
   readonly lease: AgentLease | null;
+  readonly round?: number;
   readonly existingPages: readonly PairPage[];
   readonly pages: readonly PluginCollectionPageInput[] | undefined;
 }): Map<string, string> {
   const artifactIds = new Map<string, string>();
-  const { pairStore, sessionId, namespace, lease, existingPages, pages } =
-    options;
+  const {
+    pairStore,
+    sessionId,
+    namespace,
+    lease,
+    round,
+    existingPages,
+    pages,
+  } = options;
   if (!pairStore || !pages || pages.length === 0) return artifactIds;
   const existingById = new Map(existingPages.map((p) => [p.id, p]));
   for (const page of pages) {
@@ -158,6 +169,7 @@ function upsertBackingArtifactsForPages(options: {
       targetId,
       namespace,
       lease,
+      round,
       page,
     });
     if (id) artifactIds.set(page.id, id);
@@ -336,6 +348,7 @@ export function handlePairCreateCollection(
     sessionId,
     namespace,
     lease,
+    round: initialRound,
     existingPages: [],
     pages: input.pages,
   });
@@ -373,6 +386,7 @@ function applyCollectionPagesUpdate(options: {
     sessionId: session.id,
     namespace: session.namespace,
     lease: session.lease,
+    round: targetRound,
     existingPages: existingRoundPages,
     pages: input.pages,
   });

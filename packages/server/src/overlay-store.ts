@@ -20,7 +20,6 @@ import type {
   PinOffset,
   ReplyCard,
   ReplyOutcome,
-  SnapshotSummary,
   StatusLine,
   Submission as OverlaySubmission,
   Thread as OverlayThread,
@@ -29,6 +28,7 @@ import type {
 import { z } from "zod";
 import { assertSafeId, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 import type { PairStore } from "./storage.ts";
+import { normalizeAnchorRoute } from "./thread-meta.ts";
 
 export const PinOffsetSchema = z.object({
   dx: z.number(),
@@ -98,6 +98,7 @@ export const OverlayAttachmentSchema = z.object({
 const OverlayNoteSchema = z.object({
   id: z.string().min(1),
   seq: z.number().int().positive().optional(),
+  revision: z.number().int().positive().optional(),
   anchor: OverlayAnchorSchema,
   text: z.string(),
   draft: z.boolean(),
@@ -247,9 +248,20 @@ export function writeOverlaySidecar(
   return validated;
 }
 
+export function normalizeOverlayAnchor(anchor: OverlayAnchor): OverlayAnchor {
+  const normalizedRoute = normalizeAnchorRoute(anchor.route);
+  if (normalizedRoute === anchor.route) return anchor;
+  if (normalizedRoute === undefined) {
+    const { route: _dropped, ...rest } = anchor;
+    return rest;
+  }
+  return { ...anchor, route: normalizedRoute };
+}
+
 export function overlayAnchorToProtocol(anchor: OverlayAnchor): ProtocolAnchor {
+  const route = normalizeAnchorRoute(anchor.route);
   const shared = {
-    ...(anchor.route ? { route: anchor.route } : {}),
+    ...(route ? { route } : {}),
     ...(anchor.pageId ? { pageId: anchor.pageId } : {}),
   };
   if (anchor.kind === "text") {
@@ -298,7 +310,7 @@ function protocolAnchorExtras(
   anchor: ProtocolAnchor,
   fallback?: { route?: string; pageId?: string },
 ): { route?: string; pageId?: string } {
-  const route = anchor.route ?? fallback?.route;
+  const route = normalizeAnchorRoute(anchor.route) ?? fallback?.route;
   const pageId = anchor.pageId ?? fallback?.pageId;
   return {
     ...(route ? { route } : {}),
@@ -509,9 +521,10 @@ function resolveOverlayThreadAnchor(
     !thread.anchor.route && pageId && isCollection
       ? `/s/${encodeURIComponent(thread.targetId)}/p/${encodeURIComponent(pageId)}`
       : undefined;
-  const baseAnchor =
+  const baseAnchor = normalizeOverlayAnchor(
     extra?.anchor ??
-    protocolAnchorToOverlay(thread.anchor, { route: derivedRoute, pageId });
+      protocolAnchorToOverlay(thread.anchor, { route: derivedRoute, pageId }),
+  );
   return enrichOverlayAnchorWithPageRoute(baseAnchor, derivedRoute, pageId);
 }
 
@@ -910,18 +923,4 @@ export function buildArtifactSnapshot(
     store.getCollection(targetId),
   );
   return { meta: resolved.meta, feedback, url: resolved.url };
-}
-
-export function buildSnapshotSummaries(
-  store: PairStore,
-  artifactId: string,
-): SnapshotSummary[] {
-  const artifact = store.getArtifact(artifactId);
-  if (!artifact) return [];
-  return artifact.revisions.map((rev) => ({
-    revision: rev.number,
-    format: rev.kind === "tsx" ? "tsx" : "html",
-    updatedAt: rev.createdAt,
-    title: store.readRevisionTitle(artifact, rev.number),
-  }));
 }

@@ -280,6 +280,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   const syncedCollection = harness.server.store.getCollection("design-v1");
   assert.deepEqual(syncedCollection?.metadata, {
     phase: "iterate",
+    searchSubtitle: "round 1",
     agreedCount: 0,
     proposals: [],
   });

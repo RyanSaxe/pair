@@ -257,34 +257,42 @@ export const PAIR_CARDS_CSS = `
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.pair-card .pk-btn {
+.pair-card .pk-btn[data-variant="outline"] {
   border: 1px solid var(--line-2);
   background: var(--raise);
   color: var(--fg);
 }
-.pair-card .pk-btn:hover {
-  background: var(--wash);
-  color: var(--fg);
+@media (hover: hover) {
+  .pair-card .pk-btn[data-variant="outline"]:hover {
+    background: var(--wash);
+    color: var(--fg);
+  }
 }
 .pair-card .pk-btn.primary {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--on-accent);
 }
-.pair-card .pk-btn.primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-  border-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
-  color: var(--on-accent);
+@media (hover: hover) {
+  .pair-card .pk-btn.primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    border-color: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    color: var(--on-accent);
+  }
 }
+.pair-card .pk-btn[data-variant="ghost"],
 .pair-card .pk-btn.pair-btn-ghost {
   border-color: transparent;
   background: none;
   color: var(--fg-2);
 }
-.pair-card .pk-btn.pair-btn-ghost:hover {
-  border-color: transparent;
-  background: var(--wash);
-  color: var(--fg);
+@media (hover: hover) {
+  .pair-card .pk-btn[data-variant="ghost"]:hover,
+  .pair-card .pk-btn.pair-btn-ghost:hover {
+    border-color: transparent;
+    background: var(--wash);
+    color: var(--fg);
+  }
 }
 .pair-prop-split {
   --pair-split-divider: color-mix(in srgb, var(--on-accent) 28%, transparent);

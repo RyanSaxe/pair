@@ -151,6 +151,24 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     return Boolean(document.querySelector(".pair-prop-menu:not([hidden])"));
   }
 
+  function readShellViewportBox() {
+    const cs = getComputedStyle(root);
+    const vv = window.visualViewport;
+    const dockBottom = parseFloat(cs.getPropertyValue("--pair-dock-bottom")) || 0;
+    const statusBottom =
+      parseFloat(cs.getPropertyValue("--pair-status-bottom")) || 0;
+    const dockTop = parseFloat(cs.getPropertyValue("--pair-dock-top")) || 0;
+    const statusTop = parseFloat(cs.getPropertyValue("--pair-status-top")) || 0;
+    return {
+      width: vv ? vv.width : window.innerWidth,
+      height: vv ? vv.height : window.innerHeight,
+      left: vv ? vv.offsetLeft : 0,
+      top: vv ? vv.offsetTop : 0,
+      bottomClear: Math.max(12, dockBottom + statusBottom + 12),
+      topClear: Math.max(12, dockTop + statusTop + 12),
+    };
+  }
+
   function openProposalMenu(toggleBtn, focusMode) {
     const split = toggleBtn.closest(".pair-prop-split");
     const menu = split ? split.querySelector(".pair-prop-menu") : null;
@@ -168,21 +186,17 @@ export const SHELL_CLIENT_WORK_SCRIPT = `
     const menuRect = menu.getBoundingClientRect();
     const menuHeight = menuRect.height || 168;
     const menuWidth = menuRect.width || 300;
-    const vv = window.visualViewport;
-    const vw = vv ? vv.width : window.innerWidth;
-    const vh = vv ? vv.height : window.innerHeight;
-    const vvLeft = vv ? vv.offsetLeft : 0;
-    const vvTop = vv ? vv.offsetTop : 0;
-    const dockBottom =
-      parseFloat(getComputedStyle(root).getPropertyValue("--pair-dock-bottom")) || 0;
-    const bottomDockClear = Math.max(12, dockBottom + 12);
-    const spaceBelow = vvTop + vh - rect.bottom;
-    const spaceAbove = rect.top - vvTop;
-    if (spaceBelow < menuHeight + bottomDockClear && spaceAbove >= menuHeight + 12) {
+    const vp = readShellViewportBox();
+    const spaceBelow = vp.top + vp.height - rect.bottom;
+    const spaceAbove = rect.top - vp.top;
+    if (
+      spaceBelow < menuHeight + vp.bottomClear &&
+      spaceAbove >= menuHeight + vp.topClear
+    ) {
       menu.dataset.flip = "up";
     }
-    const minLeft = vvLeft + 12;
-    const maxLeft = Math.max(minLeft, vvLeft + vw - menuWidth - 12);
+    const minLeft = vp.left + 12;
+    const maxLeft = Math.max(minLeft, vp.left + vp.width - menuWidth - 12);
     const clampedLeft = Math.min(maxLeft, Math.max(minLeft, splitRect.right - menuWidth));
     menu.style.left = Math.round(clampedLeft - splitRect.left) + "px";
     menu.style.right = "auto";

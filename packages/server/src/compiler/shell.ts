@@ -70,6 +70,7 @@ export function buildTsxShellHtml(options: {
   htmlThemeAttrs?: string;
   overlayHtml?: string;
   readOnly?: boolean;
+  snapshotInputs?: Record<string, unknown>;
 }): string {
   const importMapJson = safeJsonForScript(
     buildImportMap(options.vendorEntries, options.getAssetHash),
@@ -78,6 +79,10 @@ export function buildTsxShellHtml(options: {
   const revisionDataTag = options.hasData
     ? `\n  <script id="pair-revision-data" type="application/json">${safeJsonForScript(options.rawData ?? options.data)}</script>`
     : "";
+  const snapshotInputsTag =
+    options.snapshotInputs === undefined
+      ? ""
+      : `\n  <script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(options.snapshotInputs)}</script>`;
   const safeModuleUrl = safeJsonForScript(options.moduleUrl);
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
   const themeStyle = formatInlineStyleTag(
@@ -103,7 +108,7 @@ export function buildTsxShellHtml(options: {
 </head>
 <body>
   <div id="__pair_tsx_root__"></div>
-  <script id="__pair_data__" type="application/json">${dataJson}</script>
+  <script id="__pair_data__" type="application/json">${dataJson}</script>${snapshotInputsTag}
   <script type="module">
     import { Component as ReactComponent, createElement } from "react";
     import { createRoot } from "react-dom/client";

@@ -232,9 +232,9 @@ void test("Work tab partitioning, default tab selection, and sidebar Proposed ba
     /data-work-new-toggle="1"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>New work item<\/span><\/button>/,
   );
   assert.match(html, /data-work-active-tab="proposed"/);
-  assert.match(html, /data-work-tab-count="running">1<\/span>/);
-  assert.match(html, /data-work-tab-count="proposed">1<\/span>/);
-  assert.match(html, /data-work-tab-count="done">1<\/span>/);
+  assert.match(html, /data-work-tab-count="running">\(1\)<\/span>/);
+  assert.match(html, /data-work-tab-count="proposed">\(1\)<\/span>/);
+  assert.match(html, /data-work-tab-count="done">\(1\)<\/span>/);
 
   const progressIdx = html.indexOf("pair-round-progress");
   const tabsIdx = html.indexOf("pair-work-tabs-wrap");
@@ -588,9 +588,9 @@ void test("Direct agent-started cards land in Running (here) and Done (sub, agen
 
   const html = await (await fetch(`${h.url}/s/agent-direct-ses/work`)).text();
   assert.match(html, /data-work-active-tab="running"/);
-  assert.match(html, /data-work-tab-count="running">1<\/span>/);
-  assert.match(html, /data-work-tab-count="proposed">0<\/span>/);
-  assert.match(html, /data-work-tab-count="done">2<\/span>/);
+  assert.match(html, /data-work-tab-count="running">\(1\)<\/span>/);
+  assert.match(html, /data-work-tab-count="proposed">\(0\)<\/span>/);
+  assert.match(html, /data-work-tab-count="done">\(2\)<\/span>/);
   assert.match(
     html,
     /data-proposal="run-here" data-proposal-state="here" data-work-tab="running"/,

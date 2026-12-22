@@ -1,6 +1,7 @@
 import {
   THEME_TOKEN_KEYS,
   escapeInlineStyleCss,
+  formatDesignScaleCssDecls,
   formatInlineStyleTag,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
@@ -142,8 +143,7 @@ function formatTokenDecls(tokens: ThemeTokens, indent = "  "): string {
     (key) => `${indent}--${key}: ${tokens[key]};`,
   );
   const derived = [
-    `${indent}--line: color-mix(in srgb, var(--fg) 10%, transparent);`,
-    `${indent}--line-2: color-mix(in srgb, var(--fg) 18%, transparent);`,
+    formatDesignScaleCssDecls(indent),
     `${indent}--wash: color-mix(in srgb, var(--fg) 5%, transparent);`,
     `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
   ];
@@ -228,13 +228,16 @@ export function formatZeroSpecificityThemeCss(theme: ThemeConfig): string {
 
 export function formatOverlayThemeCss(theme: ThemeConfig): string {
   const palettes = resolveThemePalettes(theme);
+  const scaleDecls = formatDesignScaleCssDecls("  ");
   const lightDecls = [
     ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.light[key]};`),
+    scaleDecls,
     `  --blue: ${palettes.light.accent};`,
     "  color-scheme: light;",
   ].join("\n");
   const darkDecls = [
     ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${palettes.dark[key]};`),
+    scaleDecls,
     `  --blue: ${palettes.dark.accent};`,
     "  color-scheme: dark;",
   ].join("\n");
@@ -350,6 +353,7 @@ export interface RenderArtifactHtmlOptions {
   readonly theme: ThemeConfig;
   readonly tailwindCss?: string;
   readonly readOnly?: boolean;
+  readonly snapshotInputs?: Record<string, unknown>;
 }
 
 function isFullHtmlDocument(content: string): boolean {
@@ -545,6 +549,10 @@ export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
   const dataTag = options.hasData
     ? `<script type="application/json" id="pair-revision-data">${escapeJsonForScript(options.data)}</script>`
     : "";
+  const snapshotInputsTag =
+    options.snapshotInputs === undefined
+      ? ""
+      : `<script id="__pair_snapshot_inputs__" type="application/json">${escapeJsonForScript(options.snapshotInputs)}</script>`;
   const tailwindStyle = formatTailwindStyleTag(options.tailwindCss);
 
   if (isFullHtmlDocument(options.content)) {
@@ -557,9 +565,12 @@ export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
     const themeStyle = formatInlineStyleTag(
       formatZeroSpecificityThemeCss(options.theme),
     );
-    const headParts = [themeStyle, tailwindStyle, dataTag].filter(
-      (part) => part.length > 0,
-    );
+    const headParts = [
+      themeStyle,
+      tailwindStyle,
+      dataTag,
+      snapshotInputsTag,
+    ].filter((part) => part.length > 0);
     if (headParts.length > 0) {
       doc = injectIntoHead(doc, headParts.join("\n"));
     }
@@ -571,7 +582,7 @@ export function renderArtifactHtml(options: RenderArtifactHtmlOptions): string {
   );
   const themeAttrs = resolveHtmlThemeAttrs(options.theme);
   const readOnlyAttr = options.readOnly ? ' data-pair-readonly="1"' : "";
-  const headExtras = [tailwindStyle, dataTag]
+  const headExtras = [tailwindStyle, dataTag, snapshotInputsTag]
     .filter((part) => part.length > 0)
     .join("\n");
   const extraBlock = headExtras.length > 0 ? `\n${headExtras}` : "";

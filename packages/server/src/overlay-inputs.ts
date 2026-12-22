@@ -155,6 +155,7 @@ export function buildSubmissionFeedbackItems(options: {
       anchor: overlayAnchorToProtocol(note.anchor),
     };
     if (note.anchor.pageId) item.pageId = note.anchor.pageId;
+    if (typeof note.revision === "number") item.revision = note.revision;
     if (attachments.length > 0) item.attachments = attachments;
     items.push(item);
   }

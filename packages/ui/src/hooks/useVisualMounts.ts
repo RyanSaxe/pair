@@ -57,6 +57,7 @@ export function useECharts(
     const el = ref.current;
     if (!el) return undefined;
     let cancelled = false;
+    let rafId = 0;
     let observer: ResizeObserver | null = null;
     let chart: EChartsModule.ECharts | null = null;
 
@@ -78,7 +79,11 @@ export function useECharts(
           ...option,
         });
         observer = new ResizeObserver(() => {
-          chart?.resize();
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            if (!cancelled) chart?.resize();
+          });
         });
         observer.observe(el);
       })
@@ -88,6 +93,7 @@ export function useECharts(
 
     return (): void => {
       cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
       observer?.disconnect();
       chart?.dispose();
     };
@@ -108,6 +114,7 @@ export function useObservablePlot(
     const el = ref.current;
     if (!el) return undefined;
     let cancelled = false;
+    let rafId = 0;
     let observer: ResizeObserver | null = null;
 
     void import("@observablehq/plot")
@@ -118,7 +125,13 @@ export function useObservablePlot(
           el.replaceChildren(renderPlot(Plot, width, theme));
         };
         draw();
-        observer = new ResizeObserver(draw);
+        observer = new ResizeObserver(() => {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            if (!cancelled) draw();
+          });
+        });
         observer.observe(el);
       })
       .catch((err: unknown) => {
@@ -127,6 +140,7 @@ export function useObservablePlot(
 
     return (): void => {
       cancelled = true;
+      if (rafId) cancelAnimationFrame(rafId);
       observer?.disconnect();
     };
   }, [ref, renderPlot, theme]);

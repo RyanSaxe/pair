@@ -3,7 +3,10 @@ import type {
   OverlayOutlineConfig,
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { buildArtifactRevisionEntries } from "@ryansaxe/pair-server";
+import {
+  buildArtifactRevisionEntries,
+  readOverlaySidecar,
+} from "@ryansaxe/pair-server";
 import type { PairStore } from "@ryansaxe/pair-server";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 
@@ -117,6 +120,58 @@ export function resolvePairPageRevision(options: {
   return { page: effectivePage, revision, ...(outline ? { outline } : {}) };
 }
 
+function resolvePastRoundPageRevisionNumber(
+  backing: Artifact,
+  round: PairRound,
+): number {
+  const byRound = backing.revisions.filter((r) => r.round === round.number);
+  const lastInRound = byRound.at(-1);
+  if (lastInRound) return lastInRound.number;
+  const cutoff = round.completedAt ?? round.updatedAt;
+  const byTime = backing.revisions.filter((r) => r.createdAt <= cutoff);
+  const lastByTime = byTime.at(-1);
+  if (lastByTime) return lastByTime.number;
+  return backing.revisions[0]?.number ?? 1;
+}
+
+function readLegacyRoundSubmissionInputs(
+  pairStore: PairStore,
+  sessionId: string,
+  roundNumber: number,
+): Record<string, unknown> {
+  const sidecar = readOverlaySidecar(pairStore, sessionId);
+  const batches = pairStore.listFeedback(sessionId);
+  for (let i = batches.length - 1; i >= 0; i -= 1) {
+    const batch = batches[i];
+    if (!batch || batch.revision > roundNumber) continue;
+    const extra = sidecar.submissionExtras[batch.id];
+    if (extra) return { ...extra.inputs };
+  }
+  return {};
+}
+
+export function resolvePairSnapshotInputs(options: {
+  readonly pairStore: PairStore | null;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly page?: PairPage;
+  readonly pageRevision?: number;
+}): Record<string, unknown> | undefined {
+  const { pairStore, session, round, page, pageRevision } = options;
+  const isPastRound = round.number !== session.round;
+  if (page && pageRevision !== undefined && pairStore) {
+    const backingId = page.artifactId ?? `${session.id}--${page.id}`;
+    const stored = pairStore.readRevisionInputs(backingId, pageRevision);
+    if (stored !== null) return stored;
+    if (!isPastRound) return {};
+  }
+  if (!isPastRound) return undefined;
+  if (round.snapshotInputs) return { ...round.snapshotInputs };
+  return pairStore
+    ? readLegacyRoundSubmissionInputs(pairStore, session.id, round.number)
+    : {};
+}
+
 export function buildSessionPageRevisions(options: {
   readonly pairStore: PairStore | null;
   readonly session: PairSession;
@@ -127,8 +182,9 @@ export function buildSessionPageRevisions(options: {
   const { pairStore, session, round, activePageId, activePageRevision } =
     options;
   const out = new Map<string, PageRevisionHistory>();
-  if (!pairStore || round.number !== session.round) return out;
+  if (!pairStore) return out;
   const sid = encodeURIComponent(session.id);
+  const isLatestRound = round.number === session.round;
   for (const page of round.pages) {
     if (page.status !== "published") continue;
     const backingId = page.artifactId ?? `${session.id}--${page.id}`;
@@ -136,10 +192,14 @@ export function buildSessionPageRevisions(options: {
     if (!backing || backing.revisions.length < 2) continue;
     const pid = encodeURIComponent(page.id);
     const pageHref = `/s/${sid}/p/${pid}`;
-    const currentRevision =
-      page.id === activePageId && activePageRevision !== undefined
-        ? activePageRevision
-        : backing.currentRevision;
+    let currentRevision: number;
+    if (page.id === activePageId && activePageRevision !== undefined) {
+      currentRevision = activePageRevision;
+    } else if (isLatestRound) {
+      currentRevision = backing.currentRevision;
+    } else {
+      currentRevision = resolvePastRoundPageRevisionNumber(backing, round);
+    }
     const entries = buildArtifactRevisionEntries(
       backing,
       currentRevision,

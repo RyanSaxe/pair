@@ -503,11 +503,14 @@ function buildPageNavSequence(
   const agreedHref = isLatest
     ? `/s/${sid}/agreed`
     : `/s/${sid}/r/${round.number}/agreed`;
-  return [
+  const entries: PageNavEntry[] = [
     { key: "agreed", title: "Agreed", href: agreedHref },
     ...pages,
-    { key: "work", title: "Work", href: `/s/${sid}/work` },
   ];
+  if (isLatest) {
+    entries.push({ key: "work", title: "Work", href: `/s/${sid}/work` });
+  }
+  return entries;
 }
 
 function viewNavKey(view: ShellView): string {
@@ -617,11 +620,18 @@ const PAIR_SHELL_VERSION = createHash("sha256")
   .digest("hex")
   .slice(0, 12);
 
+function isPastOutlineRevision(
+  outline: OverlayOutlineConfig | undefined,
+): boolean {
+  return Boolean(outline && outline.currentRevision < outline.latestRevision);
+}
+
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
   const { session, round, view } = options;
   const isSnapshot = round.number !== session.round;
+  const freezeInputs = isSnapshot || isPastOutlineRevision(options.outline);
   return {
     title: viewShortTitle(view),
     documentTitle: pageDocumentTitle(session, view),
@@ -653,7 +663,7 @@ export function renderPairViewFragment(
     tsxCompileError: options.tsxCompileError ?? null,
     tailwindCss: options.tailwindCss ?? "",
     isSnapshot,
-    snapshotInputs: isSnapshot
+    snapshotInputs: freezeInputs
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
@@ -769,7 +779,7 @@ function buildShellSnapshotAttrs(options: {
     options.view.kind === "page"
       ? ` data-pair-page-id="${escapeHtml(options.view.page.id)}"`
       : "";
-  if (!isSnapshot) {
+  if (!isSnapshot && !isPastRev) {
     return {
       isSnapshot: false,
       readonlyAttr,
@@ -779,7 +789,7 @@ function buildShellSnapshotAttrs(options: {
   }
   const frozen = readRoundSnapshotInputs(options.snapshotInputs);
   return {
-    isSnapshot: true,
+    isSnapshot,
     readonlyAttr,
     snapshotInputsTag: `\n<script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(frozen)}</script>`,
     pageIdAttr,

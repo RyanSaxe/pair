@@ -114,7 +114,7 @@ export function renderWorkPageContent(options: {
   const tabButtons = WORK_TABS.map((tab) => {
     const selected = tab.id === activeTab;
     const count = groups[tab.id].length;
-    return `<button type="button" id="pairWorkTab-${tab.id}" class="pair-work-tab" role="tab" aria-selected="${String(selected)}" aria-controls="pairWorkCards" tabindex="${selected ? "0" : "-1"}" data-work-tab-btn="${tab.id}"><span>${tab.label}</span><span class="pair-work-count" data-work-tab-count="${tab.id}">${count}</span></button>`;
+    return `<button type="button" id="pairWorkTab-${tab.id}" class="pair-work-tab" role="tab" aria-selected="${String(selected)}" aria-controls="pairWorkCards" tabindex="${selected ? "0" : "-1"}" data-work-tab-btn="${tab.id}"><span>${tab.label}</span><span class="pair-work-count" data-work-tab-count="${tab.id}">(${count})</span></button>`;
   }).join("");
 
   const cardsHtml = session.proposals

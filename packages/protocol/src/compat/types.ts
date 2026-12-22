@@ -86,6 +86,7 @@ export interface StepRef {
 export interface Note {
   id: string;
   seq?: number;
+  revision?: number;
   anchor: Anchor;
   text: string;
   draft: boolean;
@@ -265,7 +266,12 @@ export interface SnapshotSummary {
   revision: number;
   format: "html" | "tsx";
   updatedAt: string;
+  createdAt?: string;
   title: string;
+  summary?: string;
+  href?: string;
+  pageId?: string;
+  round?: number;
 }
 
 export interface ArtifactIndexPageSummary {
@@ -325,7 +331,7 @@ export type ServerEvent =
   | { type: "snapshot"; snapshot: ArtifactSnapshot }
   | { type: "feedback"; feedback: FeedbackState }
   | { type: "status"; status?: StatusLine; runs?: Record<string, LiveRun> }
-  | { type: "updated"; revision: number; hasPrevious: boolean }
+  | { type: "updated"; revision: number; hasPrevious: boolean; pageId?: string }
   | { type: "thread_reply"; threadId: string; message: ThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }
   | {
@@ -476,6 +482,7 @@ export interface OverlayPreferences {
   activityBar?: OverlayActivityBarMode;
   defaultCommentMode?: OverlayCommentMode;
   quickReactions?: readonly string[];
+  staleRunMinutes?: number;
 }
 
 export interface OverlayConfig {

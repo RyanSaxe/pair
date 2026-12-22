@@ -8,6 +8,7 @@ import {
 import {
   buildFeedbackState,
   compileTailwindCss,
+  readOverlaySidecar,
   resolveConfigDir,
   updateTargetStatus,
   wakeTargetWithMessage,
@@ -23,6 +24,7 @@ import {
   buildSessionPageRevisions,
   parsePositiveRevisionParam,
   resolvePairPageRevision,
+  resolvePairSnapshotInputs,
 } from "./page-revisions.ts";
 import { RoundAdvanceError } from "./plugin-collection.ts";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
@@ -440,6 +442,59 @@ async function compileEffectivePageCss(view: ShellView): Promise<string> {
   return compileTailwindCss(view.page.content);
 }
 
+function resolveExportSnapshotInputs(
+  state: PluginState,
+  session: PairSession,
+  round: PairRound,
+): Record<string, unknown> | undefined {
+  if (round.number === session.round) {
+    return state.pairStore
+      ? readOverlaySidecar(state.pairStore, session.id).inputs
+      : undefined;
+  }
+  return resolvePairSnapshotInputs({
+    pairStore: state.pairStore,
+    session,
+    round,
+  });
+}
+
+function resolveEffectiveViewAndRev(options: {
+  readonly state: PluginState;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly view: ShellView;
+  readonly requestedRev: number | undefined;
+}): {
+  readonly effectiveView: ShellView;
+  readonly activePage: PairPage | undefined;
+  readonly pageRevision: number | undefined;
+  readonly outline: ReturnType<typeof resolvePairPageRevision>["outline"];
+} {
+  const { state, session, round, view, requestedRev } = options;
+  if (view.kind !== "page") {
+    return {
+      effectiveView: view,
+      activePage: undefined,
+      pageRevision: undefined,
+      outline: undefined,
+    };
+  }
+  const resolved = resolvePairPageRevision({
+    pairStore: state.pairStore,
+    session,
+    round,
+    page: view.page,
+    requestedRevision: requestedRev,
+  });
+  return {
+    effectiveView: { kind: "page", page: resolved.page },
+    activePage: resolved.page,
+    pageRevision: resolved.revision,
+    outline: resolved.outline,
+  };
+}
+
 async function buildViewFragmentForRequest(options: {
   readonly state: PluginState;
   readonly session: PairSession;
@@ -450,27 +505,15 @@ async function buildViewFragmentForRequest(options: {
 }): Promise<ReturnType<typeof renderPairViewFragment>> {
   const { state, session, round, view, requestedRev, resolveTsxRenderProps } =
     options;
-  const resolvedRev =
-    view.kind === "page"
-      ? resolvePairPageRevision({
-          pairStore: state.pairStore,
-          session,
-          round,
-          page: view.page,
-          requestedRevision: requestedRev,
-        })
-      : null;
-  const effectiveView: ShellView = resolvedRev
-    ? { kind: "page", page: resolvedRev.page }
-    : view;
-  const activePage = effectiveView.kind === "page" ? effectiveView.page : null;
+  const { effectiveView, activePage, pageRevision, outline } =
+    resolveEffectiveViewAndRev({ state, session, round, view, requestedRev });
   const tsxProps = activePage
     ? await resolveTsxRenderProps({
         state,
         session,
         round,
         page: activePage,
-        revision: resolvedRev?.revision,
+        revision: pageRevision,
       })
     : {};
   const tailwindCss = await compileEffectivePageCss(effectiveView);
@@ -480,7 +523,14 @@ async function buildViewFragmentForRequest(options: {
     session,
     round,
     activePageId: activePage?.id,
-    activePageRevision: resolvedRev?.revision,
+    activePageRevision: pageRevision,
+  });
+  const snapshotInputs = resolvePairSnapshotInputs({
+    pairStore: state.pairStore,
+    session,
+    round,
+    page: activePage,
+    pageRevision,
   });
   return renderPairViewFragment({
     session,
@@ -489,9 +539,10 @@ async function buildViewFragmentForRequest(options: {
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
     tailwindCss,
+    snapshotInputs,
     live,
     pageRevisions,
-    ...(resolvedRev?.outline ? { outline: resolvedRev.outline } : {}),
+    ...(outline ? { outline } : {}),
   });
 }
 
@@ -562,11 +613,17 @@ async function handleApiExportGet(
       ? await compileTailwindCss(publishedSources)
       : "";
 
+  const snapshotInputs = resolveExportSnapshotInputs(
+    state,
+    session,
+    roundResult.round,
+  );
   const html = renderPairRoundExportHtml({
     session,
     round: roundResult.round,
     theme: state.getTheme(),
     tailwindCss,
+    snapshotInputs,
   });
   const filename = `${session.id}-round-${roundResult.round.number}.html`;
   const buf = Buffer.from(html, "utf8");

@@ -120,7 +120,7 @@ export const PAIR_WORK_CSS = `
 .pair-work-tab {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 4px;
   flex: none;
   padding: 9px 12px;
   border: 0;
@@ -131,13 +131,15 @@ export const PAIR_WORK_CSS = `
   white-space: nowrap;
   cursor: pointer;
 }
-.pair-work-tab:hover {
-  color: var(--fg);
+@media (hover: hover) {
+  .pair-work-tab:hover {
+    color: var(--fg);
+  }
 }
 .pair-work-tab[aria-selected="true"] {
   border-bottom-color: var(--accent);
   color: var(--fg);
-  font-weight: 620;
+  font-weight: 600;
 }
 .pair-work-tab:focus-visible {
   outline: 2px solid var(--accent);

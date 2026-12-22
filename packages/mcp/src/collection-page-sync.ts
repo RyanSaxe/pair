@@ -251,6 +251,7 @@ function upsertBackingPageArtifact(options: {
       content: input.content,
       data: input.data,
       summary: input.summary,
+      ...(input.round === undefined ? {} : { round: input.round }),
     });
     if (!rev) {
       throw new Error(`Failed to update artifact "${existing.id}".`);
@@ -265,6 +266,7 @@ function upsertBackingPageArtifact(options: {
     content: input.content,
     data: input.data,
     summary: input.summary,
+    ...(input.round === undefined ? {} : { round: input.round }),
     namespace: input.namespace ?? options.collectionNamespace,
     providerId: options.collectionProviderId,
     lease,
@@ -478,7 +480,7 @@ function formatUpdateArtifactResultPayload(options: {
     revision: updated.currentRevision,
     url: urls.url,
     ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
-    revisionUrl: `${baseUrl}/a/${updated.id}/rev/${updated.currentRevision}`,
+    revisionUrl: `${urls.url}?rev=${updated.currentRevision}`,
     ...(latest?.dataPath
       ? { dataUrl: `${baseUrl}/a/${updated.id}/data.json` }
       : {}),

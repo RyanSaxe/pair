@@ -1,5 +1,6 @@
 import {
   THEME_TOKEN_KEYS,
+  formatDesignScaleCssDecls,
   formatThemeCss,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
@@ -12,8 +13,7 @@ function formatTokenBlock(tokens: ThemeTokens): string {
 }
 
 const DERIVED_LIGHT_VARS = `
-  --line: color-mix(in srgb, var(--fg) 10%, transparent);
-  --line-2: color-mix(in srgb, var(--fg) 18%, transparent);
+${formatDesignScaleCssDecls("  ")}
   --wash: color-mix(in srgb, var(--fg) 5%, transparent);
   --wash-2: color-mix(in srgb, var(--fg) 9%, transparent);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -35,8 +35,8 @@ const DERIVED_LIGHT_VARS = `
   --pk-ok: var(--ok);
   --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
   --pk-danger: var(--red);
-  --pk-radius: 12px;
-  --pk-radius-sm: 8px;
+  --pk-radius: var(--radius-lg);
+  --pk-radius-sm: var(--radius-md);
   --background: var(--page);
   --foreground: var(--fg);
   --card-foreground: var(--fg);
@@ -53,7 +53,7 @@ const DERIVED_LIGHT_VARS = `
   --ring: var(--accent);
   --destructive: var(--red);
   --destructive-foreground: var(--on-accent);
-  --radius: 8px;
+  --radius: var(--radius-md);
 `.trim();
 
 const DERIVED_DARK_VARS = `
@@ -766,29 +766,31 @@ button.pair-pop-row:hover {
   overflow-y: auto;
 }
 
-/* Theme-matched thin scrollbars on internal panels */
-.pair-nav,
-.pair-pop {
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-2) transparent;
-}
-.pair-nav::-webkit-scrollbar,
-.pair-pop::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.pair-nav::-webkit-scrollbar-track,
-.pair-pop::-webkit-scrollbar-track {
-  background: transparent;
-}
-.pair-nav::-webkit-scrollbar-thumb,
-.pair-pop::-webkit-scrollbar-thumb {
-  background: var(--line-2);
-  border-radius: 999px;
-}
-.pair-nav::-webkit-scrollbar-thumb:hover,
-.pair-pop::-webkit-scrollbar-thumb:hover {
-  background: var(--fg-3);
+/* Theme-matched thin scrollbars on internal panels (fine pointer only) */
+@media (pointer: fine) {
+  .pair-nav,
+  .pair-pop {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-2) transparent;
+  }
+  .pair-nav::-webkit-scrollbar,
+  .pair-pop::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .pair-nav::-webkit-scrollbar-track,
+  .pair-pop::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .pair-nav::-webkit-scrollbar-thumb,
+  .pair-pop::-webkit-scrollbar-thumb {
+    background: var(--line-2);
+    border-radius: 999px;
+  }
+  .pair-nav::-webkit-scrollbar-thumb:hover,
+  .pair-pop::-webkit-scrollbar-thumb:hover {
+    background: var(--fg-3);
+  }
 }
 
 /* Pure content canvas with fluid reading width bounded by .pair-app */

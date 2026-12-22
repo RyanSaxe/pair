@@ -128,6 +128,7 @@ export const FeedbackItemSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(["note", "decision", "checklist", "question", "drawing"]),
   pageId: z.string().optional(),
+  revision: z.number().int().positive().optional(),
   label: z.string().optional(),
   text: z.string().optional(),
   value: z.union([z.string(), z.array(z.string())]).optional(),

@@ -14,6 +14,11 @@ import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
 import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import { handleArchiveTarget } from "./overlay-archive.ts";
+import {
+  buildSnapshotSummaries,
+  handlePingRun,
+  handleWakeRetry,
+} from "./overlay-actions.ts";
 import { buildArtifactIndexEntries } from "./overlay-index.ts";
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
@@ -26,11 +31,11 @@ import {
   buildAgreedExtraPatch,
   buildArtifactSnapshot,
   buildFeedbackState,
-  buildSnapshotSummaries,
   buildSubmissionThreadExtras,
   buildThreadReviewPatch,
   collectSubmissionThreads,
   markThreadActiveForReview,
+  normalizeOverlayAnchor,
   overlayAnchorToProtocol,
   protocolAttachmentToOverlay,
   readOverlaySidecar,
@@ -46,7 +51,6 @@ import {
   formatSubmissionWakeMessage,
   handleReviewerThreadReplyEffects,
   markThreadNotificationsRead,
-  persistSubmissionDelivery,
   persistThreadMessageDelivery,
   resolveReplyText,
   wakeResultToDeliveryReceipt,
@@ -58,6 +62,7 @@ const CreateNoteBodySchema = z.object({
   anchor: OverlayAnchorSchema,
   text: z.string().default(""),
   draft: z.boolean().default(false),
+  revision: z.number().int().positive().optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
 });
 
@@ -72,6 +77,7 @@ const CreateOverlayThreadBodySchema = z.object({
   anchor: OverlayAnchorSchema,
   markdown: z.string().default(""),
   text: z.string().optional(),
+  revision: z.number().int().positive().optional(),
   attachments: z.array(OverlayAttachmentSchema).default([]),
   includeInReview: z.boolean().default(true),
 });
@@ -149,11 +155,20 @@ function parseOverlayTargetPath(
 function resolveRevisionNumber(
   ctx: ServerRouteContext,
   targetId: string,
+  pageId?: string,
 ): number {
   const artifact = ctx.store.getArtifact(targetId);
   if (artifact) return artifact.currentRevision;
   const collection = ctx.store.getCollection(targetId);
-  return collection ? collection.round : 1;
+  if (!collection) return 1;
+  if (collection.providerId === "collection") {
+    const matched = pageId
+      ? collection.pages.find((p) => p.id === pageId)
+      : collection.pages[0];
+    const backing = matched ? ctx.store.getArtifact(matched.artifactId) : null;
+    if (backing) return backing.currentRevision;
+  }
+  return collection.round;
 }
 
 function toProtocolAttachments(
@@ -178,10 +193,15 @@ async function handleCreateNote(
   const input = CreateNoteBodySchema.parse(await readJsonBody(ctx.req));
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const now = new Date().toISOString();
+  const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
+  const revision =
+    input.revision ??
+    resolveRevisionNumber(ctx, targetId, normalizedAnchor.pageId);
   const note: OverlayNote = {
     id: `note-${randomUUID().slice(0, 12)}`,
     seq: sidecar.nextSeq,
-    anchor: input.anchor,
+    revision,
+    anchor: normalizedAnchor,
     text: input.text,
     draft: input.draft,
     attachments: input.attachments,
@@ -262,10 +282,13 @@ async function handleCreateOverlayThread(
     await readJsonBody(ctx.req),
   );
   const text = input.markdown || input.text || "";
+  const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
   const attachments = toProtocolAttachments(ctx, targetId, input.attachments);
   const thread = ctx.store.createThread(targetId, {
-    revision: resolveRevisionNumber(ctx, targetId),
-    anchor: overlayAnchorToProtocol(input.anchor),
+    revision:
+      input.revision ??
+      resolveRevisionNumber(ctx, targetId, normalizedAnchor.pageId),
+    anchor: overlayAnchorToProtocol(normalizedAnchor),
     author: "reviewer",
     text,
     ...(attachments.length > 0 ? { attachments } : {}),
@@ -287,7 +310,7 @@ async function handleCreateOverlayThread(
       [thread.id]: {
         seq: sidecar.nextSeq,
         includeInReview: input.includeInReview,
-        anchor: input.anchor,
+        anchor: normalizedAnchor,
         ...(firstMsgId
           ? { messageDeliveries: { [firstMsgId]: delivery } }
           : {}),
@@ -661,12 +684,6 @@ function handleGetAsset(
   });
 }
 
-const WakeRetryBodySchema = z.object({
-  targetKind: z.enum(["submission", "thread"]).optional(),
-  targetId: z.string().min(1).optional(),
-  messageId: z.string().min(1).optional(),
-});
-
 async function handleCreateSubmission(
   ctx: ServerRouteContext,
   targetId: string,
@@ -742,81 +759,6 @@ async function handleCreateSubmission(
   sendJson(ctx.res, 201, { submission, feedback });
 }
 
-function buildThreadRetryTarget(
-  ctx: ServerRouteContext,
-  targetId: string,
-  threadId: string,
-): {
-  readonly message: string;
-  readonly thread: ReturnType<ServerRouteContext["store"]["getThread"]>;
-} {
-  const thread = ctx.store.getThread(targetId, threadId);
-  if (!thread) {
-    return {
-      thread: null,
-      message: `Reviewer requested a reply on thread ${threadId} for target ${targetId}. Read with read_thread({ targetId: "${targetId}", threadId: "${threadId}" }).`,
-    };
-  }
-  const lastText = thread.messages.at(-1)?.text ?? "";
-  return {
-    thread,
-    message: formatNewThreadWakeMessage({ targetId, thread, text: lastText }),
-  };
-}
-
-function buildWakeRetryTarget(
-  ctx: ServerRouteContext,
-  targetId: string,
-  body: z.output<typeof WakeRetryBodySchema>,
-): {
-  readonly message: string;
-  readonly thread?: ReturnType<ServerRouteContext["store"]["getThread"]>;
-  readonly submissionId?: string;
-} {
-  if (body.targetKind === "thread" && body.targetId) {
-    return buildThreadRetryTarget(ctx, targetId, body.targetId);
-  }
-  const batch = body.targetId
-    ? ctx.store.getFeedback(targetId, body.targetId)
-    : (ctx.store.listFeedback(targetId).at(-1) ?? null);
-  const message = batch
-    ? formatSubmissionWakeMessage({ targetId, batch })
-    : `Reviewer retried wake on target ${targetId}. Read with read_feedback({ targetId: "${targetId}" }).`;
-  return { message, submissionId: batch?.id };
-}
-
-async function handleWakeRetry(
-  ctx: ServerRouteContext,
-  targetId: string,
-): Promise<void> {
-  const body = WakeRetryBodySchema.parse(await readJsonBody(ctx.req));
-  const retry = buildWakeRetryTarget(ctx, targetId, body);
-  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
-    targetId,
-    thread: retry.thread ?? undefined,
-    message: retry.message,
-  });
-  const receipt = wakeResultToDeliveryReceipt(wakeResult, hasLease);
-  if (retry.submissionId) {
-    persistSubmissionDelivery(ctx.store, targetId, {
-      submissionId: retry.submissionId,
-      receipt,
-    });
-  } else if (body.targetKind === "thread" && body.targetId) {
-    persistThreadMessageDelivery(ctx.store, targetId, {
-      threadId: body.targetId,
-      thread: retry.thread,
-      messageId: body.messageId,
-      receipt,
-    });
-  }
-  recordWakeMilestoneIfLive(ctx, targetId, {
-    woke: wakeResult?.ok === true,
-    threadId: retry.thread?.id,
-  });
-  sendJson(ctx.res, 200, { receipt });
-}
-
 const NOTE_ID_RE = /^\/notes\/([^/]+)$/;
 const THREAD_ID_RE = /^\/threads\/([^/]+)$/;
 const THREAD_MSG_RE = /^\/threads\/([^/]+)\/(?:messages|reply)$/;
@@ -842,8 +784,10 @@ const OVERLAY_GET_HANDLERS: Readonly<
     sendJson(ctx.res, 200, buildFeedbackState(ctx.store, targetId));
   },
   "/snapshots": (ctx, targetId) => {
+    const pageId = ctx.url.searchParams.get("pageId") ?? undefined;
+    const route = ctx.url.searchParams.get("route") ?? undefined;
     sendJson(ctx.res, 200, {
-      snapshots: buildSnapshotSummaries(ctx.store, targetId),
+      snapshots: buildSnapshotSummaries(ctx.store, targetId, { pageId, route }),
     });
   },
   "/events": (ctx, targetId) => {
@@ -894,6 +838,7 @@ const OVERLAY_POST_HANDLERS: Readonly<
   "/submissions": handleCreateSubmission,
   "/submit": handleCreateSubmission,
   "/wake-retry": handleWakeRetry,
+  "/ping-run": handlePingRun,
   "/archive": handleArchiveTarget,
 };
 

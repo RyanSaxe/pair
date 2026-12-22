@@ -179,6 +179,8 @@ export type { ReplyTheme } from "./compiler/reply-render.ts";
 
 export { buildArtifactRevisionEntries } from "./routes-artifact-views.ts";
 export { buildArtifactIndexEntries } from "./overlay-index.ts";
+export { buildSnapshotSummaries } from "./overlay-actions.ts";
+export type { SnapshotQueryOptions } from "./overlay-actions.ts";
 export {
   LiveRunSchema,
   LiveRunStateSchema,
@@ -187,7 +189,7 @@ export {
   TargetStatusUpdateInputSchema,
   buildArtifactSnapshot,
   buildFeedbackState,
-  buildSnapshotSummaries,
+  readOverlaySidecar,
 } from "./overlay-store.ts";
 export {
   formatThreadRunId,

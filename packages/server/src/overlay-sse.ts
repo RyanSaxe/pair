@@ -70,6 +70,36 @@ function forwardFeedbackCreatedEvent(options: {
   }
 }
 
+function computeGenericCollectionMaxPageRev(
+  ctx: ServerRouteContext,
+  collectionId: string,
+): number {
+  const stored = ctx.store.getCollection(collectionId);
+  if (!stored || stored.providerId !== "collection") return 1;
+  let maxRev = 1;
+  for (const page of stored.pages) {
+    const rev = ctx.store.getArtifact(page.artifactId)?.currentRevision ?? 1;
+    if (rev > maxRev) maxRev = rev;
+  }
+  return maxRev;
+}
+
+function resolveCollectionUpdateRevision(
+  ctx: ServerRouteContext,
+  collectionId: string,
+  rawRev: unknown,
+): number {
+  const stored = ctx.store.getCollection(collectionId);
+  const baseRev = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
+  if (stored?.providerId === "collection") {
+    return Math.max(
+      baseRev,
+      computeGenericCollectionMaxPageRev(ctx, collectionId),
+    );
+  }
+  return baseRev;
+}
+
 function extractCollectionUpdate(
   payload: unknown,
   ctx: ServerRouteContext,
@@ -83,27 +113,58 @@ function extractCollectionUpdate(
     extractRecordField(payload, "revision") ??
     extractRecordField(payload, "round") ??
     extractRecordField(collection, "round");
-  const stored = ctx.store.getCollection(rawId);
-  const revision = typeof rawRev === "number" ? rawRev : (stored?.round ?? 1);
+  const revision = resolveCollectionUpdateRevision(ctx, rawId, rawRev);
   const rawHasPrev = extractRecordField(payload, "hasPrevious");
   const hasPrevious =
     typeof rawHasPrev === "boolean" ? rawHasPrev : revision > 1;
   return { id: rawId, revision, hasPrevious };
 }
 
-function forwardArtifactUpdatedEvent(
+function resolveCollectionPageForArtifact(
+  ctx: ServerRouteContext,
   targetId: string,
-  payload: unknown,
-  writeEvent: (ev: ServerEvent) => void,
-): void {
+  artifactId: string,
+): string | null {
+  const collection = ctx.store.getCollection(targetId);
+  if (!collection || collection.providerId !== "collection") return null;
+  const matched = collection.pages.find((p) => p.artifactId === artifactId);
+  if (matched) return matched.id;
+  const prefix = `${collection.id}--`;
+  if (artifactId.startsWith(prefix)) {
+    return artifactId.slice(prefix.length) || null;
+  }
+  return null;
+}
+
+function forwardArtifactUpdatedEvent(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, payload, writeEvent } = options;
   const artifact = extractRecordField(payload, "artifact");
-  if (extractRecordField(artifact, "id") !== targetId) return;
+  const artifactId = extractRecordField(artifact, "id");
+  if (typeof artifactId !== "string") return;
+  let pageId: string | undefined;
+  if (artifactId !== targetId) {
+    const matchedPageId = resolveCollectionPageForArtifact(
+      ctx,
+      targetId,
+      artifactId,
+    );
+    if (!matchedPageId) return;
+    pageId = matchedPageId;
+  }
   const rev = extractRecordField(artifact, "currentRevision");
   const revisions = extractRecordField(artifact, "revisions");
+  const pageRev = typeof rev === "number" ? rev : 1;
   writeEvent({
     type: "updated",
-    revision: typeof rev === "number" ? rev : 1,
-    hasPrevious: Array.isArray(revisions) && revisions.length > 1,
+    revision: pageRev,
+    hasPrevious:
+      pageRev > 1 || (Array.isArray(revisions) && revisions.length > 1),
+    ...(pageId ? { pageId } : {}),
   });
 }
 
@@ -165,7 +226,7 @@ function forwardHubEventToOverlay(options: {
 }): void {
   const { ctx, targetId, eventName, payload, writeEvent } = options;
   if (eventName === "artifact:updated") {
-    forwardArtifactUpdatedEvent(targetId, payload, writeEvent);
+    forwardArtifactUpdatedEvent({ ctx, targetId, payload, writeEvent });
     return;
   }
   if (eventName === "collection:updated") {

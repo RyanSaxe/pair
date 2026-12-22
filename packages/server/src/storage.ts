@@ -75,6 +75,10 @@ import type {
 } from "./storage-schemas.ts";
 
 import {
+  readStoredRevisionInputs,
+  snapshotCurrentInputsForRevision,
+} from "./revision-inputs.ts";
+import {
   extractIndexableText,
   extractJsonIndexableText,
 } from "./text-extract.ts";
@@ -351,6 +355,12 @@ export class PairStore {
   addRevision(id: string, rawInput: AddRevisionInput): Artifact | null {
     const existing = this.getArtifact(id);
     if (!existing) return null;
+    snapshotCurrentInputsForRevision({
+      stateDir: this.stateDir,
+      artifactId: existing.id,
+      revNum: existing.currentRevision,
+      collections: this.listCollections(),
+    });
     const input = AddRevisionInputSchema.parse(rawInput);
     const nextNum = existing.currentRevision + 1;
     const nextKind = input.kind ?? existing.kind;
@@ -383,6 +393,13 @@ export class PairStore {
     });
     writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
     return updated;
+  }
+
+  readRevisionInputs(
+    artifactId: string,
+    revNum: number,
+  ): Record<string, unknown> | null {
+    return readStoredRevisionInputs(this.stateDir, artifactId, revNum);
   }
 
   readRevisionTitle(artifact: Artifact, revNum: number): string {

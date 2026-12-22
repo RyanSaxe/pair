@@ -1,0 +1,283 @@
+import type { Artifact, Collection } from "@ryansaxe/pair-protocol";
+import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
+import { z } from "zod";
+import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { recordWakeMilestoneIfLive } from "./live-status.ts";
+import type { ServerRouteContext } from "./routes-system.ts";
+import type { PairStore } from "./storage.ts";
+import {
+  formatNewThreadWakeMessage,
+  formatSubmissionWakeMessage,
+  persistSubmissionDelivery,
+  persistThreadMessageDelivery,
+  wakeResultToDeliveryReceipt,
+  wakeTargetWithMessage,
+} from "./thread-wake.ts";
+
+export interface SnapshotQueryOptions {
+  readonly pageId?: string;
+  readonly route?: string;
+}
+
+const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/]+)/;
+const COLLECTION_AGREED_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
+
+function extractRoutePath(rawRoute: string | undefined): string | null {
+  if (!rawRoute) return null;
+  const trimmed = rawRoute.trim();
+  if (!trimmed) return null;
+  return trimmed.split(/[?#]/, 1)[0] ?? null;
+}
+
+function extractPageIdFromRoute(routePath: string | null): string | undefined {
+  if (!routePath) return undefined;
+  const match = COLLECTION_PAGE_ROUTE_RE.exec(routePath);
+  if (!match?.[1]) return undefined;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function mapArtifactSnapshots(options: {
+  readonly store: PairStore;
+  readonly artifact: Artifact;
+  readonly baseHref: string;
+  readonly pageId?: string;
+}): SnapshotSummary[] {
+  const { store, artifact, baseHref, pageId } = options;
+  const out: SnapshotSummary[] = [];
+  for (const rev of artifact.revisions) {
+    const entry: SnapshotSummary = {
+      revision: rev.number,
+      format: rev.kind === "tsx" ? "tsx" : "html",
+      updatedAt: rev.createdAt,
+      createdAt: rev.createdAt,
+      title: store.readRevisionTitle(artifact, rev.number),
+      href:
+        rev.number === artifact.currentRevision
+          ? baseHref
+          : `${baseHref}?rev=${rev.number}`,
+    };
+    if (rev.summary) entry.summary = rev.summary;
+    if (typeof rev.round === "number") entry.round = rev.round;
+    if (pageId) entry.pageId = pageId;
+    out.push(entry);
+  }
+  return out;
+}
+
+function buildRoundFallbackSnapshots(
+  collection: Collection,
+  isAgreedRoute: boolean,
+): SnapshotSummary[] {
+  if (collection.round <= 1) return [];
+  const cid = encodeURIComponent(collection.id);
+  const latestHref = isAgreedRoute
+    ? `/s/${cid}/agreed`
+    : (collection.baseHref ?? `/s/${cid}`);
+  const out: SnapshotSummary[] = [];
+  for (let roundNum = 1; roundNum <= collection.round; roundNum += 1) {
+    out.push({
+      revision: roundNum,
+      format: "html",
+      updatedAt: collection.updatedAt,
+      createdAt: collection.updatedAt,
+      title: isAgreedRoute ? "Agreed" : collection.title,
+      round: roundNum,
+      href:
+        roundNum === collection.round
+          ? latestHref
+          : `/s/${cid}/r/${roundNum}/agreed`,
+    });
+  }
+  return out;
+}
+
+function resolveCollectionSnapshotTarget(
+  store: PairStore,
+  collection: Collection,
+  requestedPageId: string | undefined,
+): { readonly backing: Artifact; readonly pageId: string } | null {
+  const matchedPage = requestedPageId
+    ? collection.pages.find((entry) => entry.id === requestedPageId)
+    : collection.pages[0];
+  const resolvedPageId = matchedPage?.id ?? requestedPageId;
+  if (!resolvedPageId) return null;
+  const backingId =
+    matchedPage?.artifactId ?? `${collection.id}--${resolvedPageId}`;
+  const backing = store.getArtifact(backingId);
+  return backing ? { backing, pageId: resolvedPageId } : null;
+}
+
+function buildCollectionSnapshotSummaries(
+  store: PairStore,
+  collection: Collection,
+  options?: SnapshotQueryOptions,
+): SnapshotSummary[] {
+  const routePath = extractRoutePath(options?.route);
+  if (routePath && COLLECTION_AGREED_ROUTE_RE.test(routePath)) {
+    return buildRoundFallbackSnapshots(collection, true);
+  }
+  const requestedPageId =
+    options?.pageId?.trim() || extractPageIdFromRoute(routePath);
+  const resolved = resolveCollectionSnapshotTarget(
+    store,
+    collection,
+    requestedPageId,
+  );
+  if (resolved) {
+    const pageHref = `/s/${encodeURIComponent(collection.id)}/p/${encodeURIComponent(resolved.pageId)}`;
+    return mapArtifactSnapshots({
+      store,
+      artifact: resolved.backing,
+      baseHref: pageHref,
+      pageId: resolved.pageId,
+    });
+  }
+  return buildRoundFallbackSnapshots(collection, false);
+}
+
+export function buildSnapshotSummaries(
+  store: PairStore,
+  targetId: string,
+  options?: SnapshotQueryOptions,
+): SnapshotSummary[] {
+  const artifact = store.getArtifact(targetId);
+  if (artifact) {
+    return mapArtifactSnapshots({
+      store,
+      artifact,
+      baseHref: `/a/${encodeURIComponent(artifact.id)}`,
+    });
+  }
+  const collection = store.getCollection(targetId);
+  if (collection) {
+    return buildCollectionSnapshotSummaries(store, collection, options);
+  }
+  return [];
+}
+
+const WakeRetryBodySchema = z.object({
+  targetKind: z.enum(["submission", "thread"]).optional(),
+  targetId: z.string().min(1).optional(),
+  messageId: z.string().min(1).optional(),
+});
+
+const PingRunBodySchema = z.object({
+  runId: z.string().trim().min(1),
+});
+
+function buildThreadRetryTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId: string,
+): {
+  readonly message: string;
+  readonly thread: ReturnType<ServerRouteContext["store"]["getThread"]>;
+} {
+  const thread = ctx.store.getThread(targetId, threadId);
+  if (!thread) {
+    return {
+      thread: null,
+      message: `Reviewer requested a reply on thread ${threadId} for target ${targetId}. Read with read_thread({ targetId: "${targetId}", threadId: "${threadId}" }).`,
+    };
+  }
+  const lastText = thread.messages.at(-1)?.text ?? "";
+  return {
+    thread,
+    message: formatNewThreadWakeMessage({ targetId, thread, text: lastText }),
+  };
+}
+
+function buildWakeRetryTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  body: z.output<typeof WakeRetryBodySchema>,
+): {
+  readonly message: string;
+  readonly thread?: ReturnType<ServerRouteContext["store"]["getThread"]>;
+  readonly submissionId?: string;
+} {
+  if (body.targetKind === "thread" && body.targetId) {
+    return buildThreadRetryTarget(ctx, targetId, body.targetId);
+  }
+  const batch = body.targetId
+    ? ctx.store.getFeedback(targetId, body.targetId)
+    : (ctx.store.listFeedback(targetId).at(-1) ?? null);
+  const message = batch
+    ? formatSubmissionWakeMessage({ targetId, batch })
+    : `Reviewer retried wake on target ${targetId}. Read with read_feedback({ targetId: "${targetId}" }).`;
+  return { message, submissionId: batch?.id };
+}
+
+export async function handleWakeRetry(
+  ctx: ServerRouteContext,
+  targetId: string,
+): Promise<void> {
+  const body = WakeRetryBodySchema.parse(await readJsonBody(ctx.req));
+  const retry = buildWakeRetryTarget(ctx, targetId, body);
+  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    thread: retry.thread ?? undefined,
+    message: retry.message,
+  });
+  const receipt = wakeResultToDeliveryReceipt(wakeResult, hasLease);
+  if (retry.submissionId) {
+    persistSubmissionDelivery(ctx.store, targetId, {
+      submissionId: retry.submissionId,
+      receipt,
+    });
+  } else if (body.targetKind === "thread" && body.targetId) {
+    persistThreadMessageDelivery(ctx.store, targetId, {
+      threadId: body.targetId,
+      thread: retry.thread,
+      messageId: body.messageId,
+      receipt,
+    });
+  }
+  recordWakeMilestoneIfLive(ctx, targetId, {
+    woke: wakeResult?.ok === true,
+    threadId: retry.thread?.id,
+  });
+  sendJson(ctx.res, 200, { receipt });
+}
+
+export async function handlePingRun(
+  ctx: ServerRouteContext,
+  targetId: string,
+): Promise<void> {
+  const body = PingRunBodySchema.parse(await readJsonBody(ctx.req));
+  const exists =
+    ctx.store.getArtifact(targetId) !== null ||
+    ctx.store.getCollection(targetId) !== null;
+  if (!exists) {
+    sendError(ctx.res, 404, "Target not found.");
+    return;
+  }
+  if (ctx.store.getTargetLiveness(targetId) !== "live") {
+    const delivery = wakeResultToDeliveryReceipt(null, false);
+    sendJson(ctx.res, 409, {
+      ok: false,
+      error: delivery.reason ?? "No active agent connected.",
+      delivery,
+    });
+    return;
+  }
+  const message = `Reviewer requested a brief set_status progress update on run ${body.runId} for target ${targetId}. Do not post in any review thread; just call set_status with your current phase.`;
+  const { result: wakeResult, hasLease } = await wakeTargetWithMessage(ctx, {
+    targetId,
+    message,
+  });
+  const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
+  if (!hasLease || delivery.state === "wake_unavailable") {
+    sendJson(ctx.res, 409, {
+      ok: false,
+      error: delivery.reason ?? "Agent notifications are unavailable.",
+      delivery,
+    });
+    return;
+  }
+  sendJson(ctx.res, 200, { ok: true, delivery });
+}

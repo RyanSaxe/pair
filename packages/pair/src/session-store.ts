@@ -17,6 +17,7 @@ import type {
   NotificationItem,
   SearchDocument,
 } from "@ryansaxe/pair-protocol";
+import { readOverlaySidecar } from "@ryansaxe/pair-server";
 import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
 import { PlanBundleSchema } from "./workflow.ts";
 import type { PlanBundle, SessionPhase } from "./workflow.ts";
@@ -321,11 +322,27 @@ export class PairSessionStore {
     return session;
   }
 
+  private freezePreviousRoundInputs(
+    rounds: readonly PairRound[],
+    session: PairSession,
+    nextRoundNum: number,
+  ): PairRound[] {
+    if (!this.pairStore || nextRoundNum <= session.round) return [...rounds];
+    const liveInputs = readOverlaySidecar(this.pairStore, session.id).inputs;
+    const frozen = { ...liveInputs };
+    return rounds.map((r) =>
+      r.number === session.round && r.snapshotInputs === undefined
+        ? { ...r, snapshotInputs: frozen }
+        : r,
+    );
+  }
+
   private buildSyncedCollectionMetadata(
     session: PairSession,
   ): Record<string, unknown> {
     return {
       phase: session.phase,
+      searchSubtitle: `round ${session.round}`,
       agreedCount: session.agreed.items.length,
       proposals: buildSyncedProposalsMetadata(session.proposals),
     };
@@ -530,7 +547,12 @@ export class PairSessionStore {
       createdAt: timestamp,
       updatedAt: timestamp,
     });
-    const rounds = mergeRoundIntoList(session.rounds, round);
+    const baseRounds = this.freezePreviousRoundInputs(
+      session.rounds,
+      session,
+      nextNum,
+    );
+    const rounds = mergeRoundIntoList(baseRounds, round);
     const publishedPages = pages.filter((p) => p.status === "published");
     const publishedIds = new Set(publishedPages.map((p) => p.id));
     const nextProgress = syncProgressForPublishedPages(
@@ -557,15 +579,20 @@ export class PairSessionStore {
     const input = UpsertPageInputSchema.parse(rawInput);
     const timestamp = nowIso();
     const targetRoundNum = input.round ?? session.round;
-    const roundExists = session.rounds.some((r) => r.number === targetRoundNum);
+    const baseRounds = this.freezePreviousRoundInputs(
+      session.rounds,
+      session,
+      targetRoundNum,
+    );
+    const roundExists = baseRounds.some((r) => r.number === targetRoundNum);
     const rawRounds = roundExists
-      ? session.rounds.map((r) =>
+      ? baseRounds.map((r) =>
           r.number === targetRoundNum
             ? updateRoundWithPage(r, input, timestamp)
             : r,
         )
       : [
-          ...session.rounds,
+          ...baseRounds,
           (() => {
             const page = createValidatedPage(input, timestamp);
             const timings = buildRoundTimestamps([page], timestamp);
@@ -652,9 +679,14 @@ export class PairSessionStore {
     const input = UpdatePhaseInputSchema.parse(rawInput);
     const timestamp = nowIso();
     const targetRoundNum = input.round ?? session.round;
-    const roundExists = session.rounds.some((r) => r.number === targetRoundNum);
+    const baseRounds = this.freezePreviousRoundInputs(
+      session.rounds,
+      session,
+      targetRoundNum,
+    );
+    const roundExists = baseRounds.some((r) => r.number === targetRoundNum);
     const rawRounds = roundExists
-      ? session.rounds.map((r) =>
+      ? baseRounds.map((r) =>
           r.number === targetRoundNum
             ? PairRoundSchema.parse({
                 ...r,
@@ -664,7 +696,7 @@ export class PairSessionStore {
             : r,
         )
       : [
-          ...session.rounds,
+          ...baseRounds,
           PairRoundSchema.parse({
             number: targetRoundNum,
             phase: input.phase,

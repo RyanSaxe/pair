@@ -388,7 +388,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   );
   assert.match(
     openWorkHtml,
-    /class="pk-btn" data-proposal-action="decline">Decline<\/button>/,
+    /class="pk-btn" data-variant="outline" data-proposal-action="decline">Decline<\/button>/,
   );
   assert.match(
     openWorkHtml,
@@ -439,7 +439,7 @@ void test("Round 39 Option A: proposal single split-action footer states and Agr
   assert.match(declinedHtml, /data-proposal-state="declined"/);
   assert.match(
     declinedHtml,
-    /class="pair-card-head"[\s\S]*pair-declined-pill">Declined<\/span>[\s\S]*class="pk-btn pair-btn-ghost" data-proposal-action="undo">Undo<\/button>/,
+    /class="pair-card-head"[\s\S]*pair-declined-pill">Declined<\/span>[\s\S]*class="pk-btn pair-btn-ghost" data-variant="ghost" data-proposal-action="undo">Undo<\/button>/,
   );
   assert.equal(declinedHtml.includes("The agent will not build this."), false);
   assert.equal(declinedHtml.includes('<ul class="pair-step-list">'), false);
@@ -715,10 +715,12 @@ void test("Option C quiet inline page strip renders SSR & SPA parity with data-p
         )
       ).json(),
     );
+  // Past round omits live /work from page sequence so Next on the last page never escapes into live Work
   assert.match(
     r1DetailsFrag.html,
-    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<a class="pg-foot-link next" href="\/s\/nav-ses\/work" data-pg-nav="next"[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
+    /^<nav class="pg-strip" data-pair-ignore="1" aria-label="Page navigation"><a class="pg-foot-link prev" href="\/s\/nav-ses\/r\/1\/p\/intro" data-pg-nav="prev"[\s\S]*?<span class="pg-foot-spacer"><\/span><\/nav>[\s\S]*?<nav class="pg-strip end" data-pair-ignore="1" aria-label="Page navigation">/,
   );
+  assert.equal(r1DetailsFrag.html.includes("/s/nav-ses/work"), false);
 });
 
 void test("Work live activity card separates round runs from thread runs with a Threads divider", async (t) => {

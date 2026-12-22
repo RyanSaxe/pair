@@ -25,6 +25,7 @@ import {
   buildSessionPageRevisions,
   parsePositiveRevisionParam,
   resolvePairPageRevision,
+  resolvePairSnapshotInputs,
 } from "./page-revisions.ts";
 import {
   decodeSegment,
@@ -228,12 +229,20 @@ async function renderShellResponse(options: {
       : "";
 
   const live = readSessionLiveContext(state, session, round);
+  const activePage = view.kind === "page" ? view.page : undefined;
   const pageRevisions = buildSessionPageRevisions({
     pairStore: state.pairStore,
     session,
     round,
-    activePageId: view.kind === "page" ? view.page.id : undefined,
+    activePageId: activePage?.id,
     activePageRevision: pageRevision,
+  });
+  const snapshotInputs = resolvePairSnapshotInputs({
+    pairStore: state.pairStore,
+    session,
+    round,
+    page: activePage,
+    pageRevision,
   });
   const html = renderPairShellPage({
     session,
@@ -246,6 +255,7 @@ async function renderShellResponse(options: {
     overlayScriptUrl: state.overlayScriptUrl,
     tsxModuleUrl: tsxProps.tsxModuleUrl,
     tsxCompileError: tsxProps.tsxCompileError,
+    snapshotInputs,
     live,
     pageRevisions,
     overlayPrefs: state.getOverlayPrefs?.(),

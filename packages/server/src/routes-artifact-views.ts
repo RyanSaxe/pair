@@ -183,9 +183,17 @@ async function renderTsxRevisionHtml(options: {
   tailwindCss: string;
   overlayScriptTag: string;
   readOnly: boolean;
+  snapshotInputs?: Record<string, unknown>;
 }): Promise<string> {
-  const { ctx, result, queryRev, tailwindCss, overlayScriptTag, readOnly } =
-    options;
+  const {
+    ctx,
+    result,
+    queryRev,
+    tailwindCss,
+    overlayScriptTag,
+    readOnly,
+    snapshotInputs,
+  } = options;
   const meta = toTsxArtifactMeta(result.artifact, result.title);
   const dataRecord = toDataRecord(result.data);
   const theme = ctx.getConfig().theme;
@@ -198,6 +206,7 @@ async function renderTsxRevisionHtml(options: {
     htmlThemeAttrs: resolveHtmlThemeAttrs(theme),
     overlayHtml: overlayScriptTag,
     readOnly,
+    snapshotInputs,
   };
   if (queryRev === undefined) {
     return ctx.tsxCompiler.renderDocument(meta, result.content, shared);
@@ -247,6 +256,12 @@ async function renderStoredHtmlOrTsxResponse(options: {
     override: overlayConfig,
   });
   const readOnly = result.revision.number < result.artifact.currentRevision;
+  const snapshotInputs = readOnly
+    ? (ctx.store.readRevisionInputs(
+        result.artifact.id,
+        result.revision.number,
+      ) ?? {})
+    : undefined;
   const tailwindCss = await compileTailwindCss(result.content);
   const html =
     result.revision.kind === "tsx"
@@ -257,6 +272,7 @@ async function renderStoredHtmlOrTsxResponse(options: {
           tailwindCss,
           overlayScriptTag,
           readOnly,
+          snapshotInputs,
         })
       : renderArtifactHtml({
           content: result.content,
@@ -267,6 +283,7 @@ async function renderStoredHtmlOrTsxResponse(options: {
           theme: ctx.getConfig().theme,
           tailwindCss,
           readOnly,
+          snapshotInputs,
         });
   sendHtml(ctx.res, 200, html);
 }
@@ -395,18 +412,38 @@ const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
     methods: ["GET"],
     pattern: /^\/a\/([^/]+)\/data\.json$/,
     handle: (ctx, m) => {
-      serveRevisionDataJson(ctx, decodeSegment(m[1] ?? ""));
+      serveRevisionDataJson(
+        ctx,
+        decodeSegment(m[1] ?? ""),
+        parsePositiveInt(ctx.url.searchParams.get("rev")),
+      );
     },
   },
   {
     methods: ["GET"],
     pattern: /^\/a\/([^/]+)\/rev\/(\d+)$/,
-    handle: (ctx, m) =>
-      serveArtifactRevision({
-        ctx,
-        artifactId: decodeSegment(m[1] ?? ""),
-        revisionNum: Number(m[2]),
-      }),
+    handle: (ctx, m) => {
+      const artifactId = decodeSegment(m[1] ?? "");
+      const revisionNum = Number(m[2]);
+      const read = ctx.store.readRevision(artifactId, revisionNum);
+      if (!read) {
+        sendError(ctx.res, 404, "Artifact revision not found.");
+        return;
+      }
+      const nextParams = new URLSearchParams(ctx.url.searchParams);
+      if (revisionNum === read.artifact.currentRevision) {
+        nextParams.delete("rev");
+      } else {
+        nextParams.set("rev", String(revisionNum));
+      }
+      const qs = nextParams.toString();
+      const base = `/a/${encodeURIComponent(artifactId)}`;
+      ctx.res.writeHead(302, {
+        Location: qs ? `${base}?${qs}` : base,
+        "Cache-Control": "no-store",
+      });
+      ctx.res.end();
+    },
   },
   {
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],

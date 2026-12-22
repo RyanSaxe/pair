@@ -182,16 +182,52 @@ function renderPageVersionTimeline(options: {
   return `<ol class="pair-nav-vers" id="${listId}" data-nav-vers="${escapeHtml(pageId)}"${expanded ? "" : " hidden"}>${items}</ol>`;
 }
 
+function formatArtifactRevisionTitle(options: {
+  readonly entry: PageRevisionHistory["entries"][number];
+  readonly latestRevision: number;
+  readonly isMultiRound: boolean;
+}): string {
+  const { entry, latestRevision, isMultiRound } = options;
+  if (isMultiRound && typeof entry.round === "number") {
+    const latestSuffix = entry.revision === latestRevision ? ", latest" : "";
+    return `<b>v${entry.revision}</b> · Round ${entry.round}${latestSuffix}`;
+  }
+  return `<b>Rev ${entry.revision}</b>`;
+}
+
+function resolveArtifactRevisionSubtitle(options: {
+  readonly entry: PageRevisionHistory["entries"][number];
+  readonly roundLabels: ReadonlyMap<number, string>;
+}): string {
+  const summary = options.entry.summary?.trim();
+  if (summary) return summary;
+  if (typeof options.entry.round === "number") {
+    const roundLabel = options.roundLabels.get(options.entry.round);
+    if (roundLabel) return roundLabel;
+  }
+  return options.entry.revision === 1 ? "Initial revision" : "";
+}
+
 function renderArtifactRevisionTimeline(options: {
   readonly listId: string;
   readonly pageId: string;
   readonly revisions: PageRevisionHistory;
+  readonly isMultiRound: boolean;
+  readonly roundLabels: ReadonlyMap<number, string>;
   readonly activePage: boolean;
   readonly expanded: boolean;
   readonly escapeHtml: (text: string) => string;
 }): string {
-  const { listId, pageId, revisions, activePage, expanded, escapeHtml } =
-    options;
+  const {
+    listId,
+    pageId,
+    revisions,
+    isMultiRound,
+    roundLabels,
+    activePage,
+    expanded,
+    escapeHtml,
+  } = options;
   const nowMs = Date.now();
   const items = revisions.entries
     .map((entry) => {
@@ -201,10 +237,13 @@ function renderArtifactRevisionTimeline(options: {
         nowMs,
         escapeHtml,
       );
-      const titleHtml = `<span class="pair-nav-ver-name"><b>Rev ${entry.revision}</b></span>${timeHtml}`;
-      const summary =
-        entry.summary?.trim() ||
-        (entry.revision === 1 ? "Initial revision" : "");
+      const labelHtml = formatArtifactRevisionTitle({
+        entry,
+        latestRevision: revisions.latestRevision,
+        isMultiRound,
+      });
+      const titleHtml = `<span class="pair-nav-ver-name">${labelHtml}</span>${timeHtml}`;
+      const summary = resolveArtifactRevisionSubtitle({ entry, roundLabels });
       const subHtml = summary
         ? `<span class="pair-nav-ver-sub">${escapeHtml(summary)}</span>`
         : "";
@@ -248,6 +287,8 @@ function renderNavPageRow(options: {
   readonly index: number;
   readonly roundNumber: number;
   readonly isLatest: boolean;
+  readonly isMultiRound: boolean;
+  readonly roundLabels: ReadonlyMap<number, string>;
   readonly active: boolean;
   readonly seen: boolean;
   readonly versions: readonly PageVersionEntry[];
@@ -260,6 +301,8 @@ function renderNavPageRow(options: {
     index,
     roundNumber,
     isLatest,
+    isMultiRound,
+    roundLabels,
     active,
     seen,
     versions,
@@ -282,6 +325,34 @@ function renderNavPageRow(options: {
   });
   const pageLink = `<a class="${itemCls}" href="${href}" data-page-id="${escapeHtml(page.id)}"${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>`;
   const listId = `pair-nav-vers-${index}`;
+
+  if (
+    artifactRevisions &&
+    artifactRevisions.entries.length > 1 &&
+    artifactRevisions.entries.length >= versions.length
+  ) {
+    const curVer = artifactRevisions.currentRevision;
+    return renderExpandableNavGroup({
+      page,
+      pageLink,
+      listId,
+      curVer,
+      isPastVer: curVer < artifactRevisions.latestRevision,
+      active,
+      ariaLabel: `${page.title} history, ${artifactRevisions.entries.length} revisions`,
+      timeline: renderArtifactRevisionTimeline({
+        listId,
+        pageId: page.id,
+        revisions: artifactRevisions,
+        isMultiRound,
+        roundLabels,
+        activePage: active,
+        expanded: active,
+        escapeHtml,
+      }),
+      deps,
+    });
+  }
 
   const latestEntry = versions[0];
   if (versions.length > 1 && latestEntry) {
@@ -310,28 +381,6 @@ function renderNavPageRow(options: {
     });
   }
 
-  if (artifactRevisions && artifactRevisions.entries.length > 1) {
-    const curVer = artifactRevisions.currentRevision;
-    return renderExpandableNavGroup({
-      page,
-      pageLink,
-      listId,
-      curVer,
-      isPastVer: curVer < artifactRevisions.latestRevision,
-      active,
-      ariaLabel: `${page.title} history, ${artifactRevisions.entries.length} revisions`,
-      timeline: renderArtifactRevisionTimeline({
-        listId,
-        pageId: page.id,
-        revisions: artifactRevisions,
-        activePage: active,
-        expanded: active,
-        escapeHtml,
-      }),
-      deps,
-    });
-  }
-
   return pageLink;
 }
 
@@ -348,6 +397,12 @@ export function renderOutlineNavList(options: {
   const { session, round, activeView, pageRevisions, deps } = options;
   const isLatest = round.number === session.round;
   const sid = encodeURIComponent(session.id);
+  const isMultiRound = session.rounds.length > 1;
+  const roundLabels = new Map<number, string>();
+  for (const r of session.rounds) {
+    const custom = extractRoundCustomLabel(r);
+    if (custom) roundLabels.set(r.number, custom);
+  }
   const versionHistory = buildPageVersionHistory(session);
   const seenLatest = new Set(session.seenPages[String(session.round)] ?? []);
 
@@ -366,6 +421,8 @@ export function renderOutlineNavList(options: {
         index,
         roundNumber: round.number,
         isLatest,
+        isMultiRound,
+        roundLabels,
         active: activeView.kind === "page" && activeView.page.id === page.id,
         seen: isLatest && seenLatest.has(page.id),
         versions: versionHistory.get(page.id) ?? [],

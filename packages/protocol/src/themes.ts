@@ -284,6 +284,39 @@ export function formatThemeCss(
   ].join("\n");
 }
 
+export const DESIGN_RADIUS_TOKENS = {
+  "radius-xs": "4px",
+  "radius-sm": "6px",
+  "radius-md": "8px",
+  "radius-lg": "12px",
+  "radius-xl": "16px",
+} as const;
+
+export type DesignRadiusTokenKey = keyof typeof DESIGN_RADIUS_TOKENS;
+
+export const DESIGN_FOCUS_RING =
+  "0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent)" as const;
+
+export const DESIGN_HAIRLINE_TOKENS = {
+  line: "color-mix(in srgb, var(--fg) 13%, transparent)",
+  "line-2": "color-mix(in srgb, var(--fg) 22%, transparent)",
+  "line-subtle": "color-mix(in srgb, var(--fg) 8%, transparent)",
+} as const;
+
+export function formatDesignScaleCssDecls(indent = "  "): string {
+  const radii = Object.entries(DESIGN_RADIUS_TOKENS).map(
+    ([key, value]) => `${indent}--${key}: ${value};`,
+  );
+  const hairlines = Object.entries(DESIGN_HAIRLINE_TOKENS).map(
+    ([key, value]) => `${indent}--${key}: ${value};`,
+  );
+  return [
+    ...radii,
+    `${indent}--focus-ring: ${DESIGN_FOCUS_RING};`,
+    ...hairlines,
+  ].join("\n");
+}
+
 export function escapeInlineStyleCss(css: string): string {
   return css.replace(/<\/(style)/gi, "<\\/$1");
 }

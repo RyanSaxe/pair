@@ -420,6 +420,7 @@ export class TsxCompiler {
       htmlThemeAttrs?: string;
       overlayHtml?: string;
       readOnly?: boolean;
+      snapshotInputs?: Record<string, unknown>;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/module.js?rev=${meta.revision}`;
@@ -435,6 +436,7 @@ export class TsxCompiler {
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
       readOnly: options.readOnly,
+      snapshotInputs: options.snapshotInputs,
     });
   }
 
@@ -450,6 +452,7 @@ export class TsxCompiler {
       htmlThemeAttrs?: string;
       overlayHtml?: string;
       readOnly?: boolean;
+      snapshotInputs?: Record<string, unknown>;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/previous/module.js?rev=${meta.revision}`;
@@ -465,6 +468,7 @@ export class TsxCompiler {
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
       readOnly: options.readOnly,
+      snapshotInputs: options.snapshotInputs,
     });
   }
 
@@ -481,6 +485,7 @@ export class TsxCompiler {
       htmlThemeAttrs?: string;
       overlayHtml?: string;
       readOnly?: boolean;
+      snapshotInputs?: Record<string, unknown>;
     },
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/rev/${revision}/module.js`;
@@ -496,6 +501,7 @@ export class TsxCompiler {
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
       readOnly: options.readOnly,
+      snapshotInputs: options.snapshotInputs,
     });
   }
 
@@ -513,6 +519,7 @@ export class TsxCompiler {
       htmlThemeAttrs?: string;
       overlayHtml?: string;
       readOnly?: boolean;
+      snapshotInputs?: Record<string, unknown>;
     },
   ): Promise<string> {
     try {
@@ -545,6 +552,7 @@ export class TsxCompiler {
       htmlThemeAttrs: options.htmlThemeAttrs,
       overlayHtml: options.overlayHtml,
       readOnly: options.readOnly,
+      snapshotInputs: options.snapshotInputs,
     });
   }
 }

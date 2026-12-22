@@ -240,6 +240,21 @@ function resolveUpdatableArtifact(
   return existing;
 }
 
+async function validateUpdatedArtifactContent(
+  hub: PairServerHandle,
+  nextKind: Artifact["kind"],
+  content: string,
+): Promise<string[]> {
+  if (nextKind === "tsx") {
+    const compiled = await hub.tsxCompiler.compile(content);
+    return compiled.warnings ?? [];
+  }
+  if (nextKind === "html") {
+    validateHtmlContent(content);
+  }
+  return [];
+}
+
 function buildUpdateArtifactHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -251,13 +266,11 @@ function buildUpdateArtifactHandler(
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
     const existing = resolveUpdatableArtifact(hub, input);
     const nextKind = input.kind ?? existing.kind;
-    let warnings: string[] = [];
-    if (nextKind === "tsx") {
-      const compiled = await hub.tsxCompiler.compile(input.content);
-      warnings = compiled.warnings ?? [];
-    } else if (nextKind === "html") {
-      validateHtmlContent(input.content);
-    }
+    const warnings = await validateUpdatedArtifactContent(
+      hub,
+      nextKind,
+      input.content,
+    );
     const prepared = await prepareLinkedCollectionPageUpdate({
       hub,
       leases,
@@ -271,6 +284,7 @@ function buildUpdateArtifactHandler(
       summary: input.summary,
       title: input.title,
       kind: input.kind,
+      round: input.round ?? prepared?.linked?.collection.round,
     });
     if (!added) {
       throw new Error(`Artifact "${existing.id}" not found.`);

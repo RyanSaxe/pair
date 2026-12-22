@@ -95,12 +95,31 @@ function isAlreadyTargetRooted(route: string, targetId?: string): boolean {
   );
 }
 
+export function normalizeAnchorRoute(
+  route: string | undefined,
+): string | undefined {
+  if (!route) return undefined;
+  const trimmed = route.trim();
+  if (!trimmed) return undefined;
+  const noHash = trimmed.split("#", 1)[0] ?? trimmed;
+  const qIdx = noHash.indexOf("?");
+  const rawPath = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash;
+  const rawQuery = qIdx >= 0 ? noHash.slice(qIdx + 1) : "";
+  const revMatch = /^\/a\/([^/]+)\/rev\/\d+\/?$/.exec(rawPath);
+  const normalizedPath = revMatch ? `/a/${revMatch[1]}` : rawPath;
+  if (!rawQuery) return normalizedPath;
+  const params = new URLSearchParams(rawQuery);
+  params.delete("rev");
+  const nextQuery = params.toString();
+  return nextQuery ? `${normalizedPath}?${nextQuery}` : normalizedPath;
+}
+
 function resolveAnchoredBaseHref(
   baseHref: string,
   route: string | undefined,
   targetId?: string,
 ): string {
-  const trimmed = route?.split("#", 1)[0]?.trim();
+  const trimmed = normalizeAnchorRoute(route);
   if (!trimmed || trimmed === "/") return baseHref;
   if (!isOriginRelativeHref(trimmed)) return baseHref;
   if (
@@ -294,8 +313,9 @@ export function buildThreadSearchDocument(
 }
 
 export function formatCollectionSearchSubtitle(collection: Collection): string {
-  if (collection.providerId !== "collection") {
-    return `round ${collection.round}`;
+  const custom = collection.metadata?.searchSubtitle;
+  if (typeof custom === "string" && custom.trim().length > 0) {
+    return custom.trim();
   }
   const n = collection.pages.length;
   return `${n} ${n === 1 ? "page" : "pages"}`;

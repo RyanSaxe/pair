@@ -76,6 +76,7 @@ export const OverlayPreferencesSchema = z.object({
   activityBar: OverlayActivityBarModeSchema.optional(),
   defaultCommentMode: OverlayCommentModeSchema.optional(),
   quickReactions: z.array(z.string().trim().min(1).max(16)).max(2).optional(),
+  staleRunMinutes: z.number().int().min(0).max(120).optional(),
 });
 
 export type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;

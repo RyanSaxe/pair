@@ -91,7 +91,6 @@
     overflow-x: auto;
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
-    scrollbar-width: thin;
     padding: 22px 20px;
     background-color: var(--pk-surface);
     background-image:
@@ -119,6 +118,12 @@
       14px 100%,
       14px 100%;
     background-attachment: local, local, scroll, scroll;
+  }
+
+  @media (pointer: fine) {
+    .pk-formula-stage {
+      scrollbar-width: thin;
+    }
   }
 
   .pk-formula-stage math {

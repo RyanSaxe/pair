@@ -875,3 +875,111 @@ void test("Pair SSR emits compact edge clearance CSS vars matching config across
     /--pair-ssr-dock-top:48px;--pair-ssr-dock-bottom:0px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:0px;/,
   );
 });
+
+void test("monotonic per-page edit versions across Rounds and frozen past-round __pair_snapshot_inputs__", async (t) => {
+  const h = await startHarness(t);
+
+  await h.tools.create_collection({
+    id: "mono-ses",
+    title: "Monotonic Session",
+    providerId: "pair",
+    lease: makeLease(),
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v1</h1>",
+        summary: "Initial draft",
+      },
+    ],
+  });
+  await h.tools.update_collection({
+    collectionId: "mono-ses",
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v2</h1>",
+        summary: "Round 1 edit 2",
+      },
+    ],
+  });
+  await h.tools.update_collection({
+    collectionId: "mono-ses",
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v3</h1>",
+        summary: "Round 1 edit 3",
+      },
+    ],
+  });
+
+  await fetch(`${h.url}/__pair/api/artifacts/mono-ses/inputs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: h.url },
+    body: JSON.stringify({ inputs: { "spec::decision": "r1-choice" } }),
+  });
+  h.server.store.createFeedback("mono-ses", {
+    revision: 1,
+    summary: "Advance to round 2",
+  });
+
+  await h.tools.update_collection({
+    collectionId: "mono-ses",
+    round: 2,
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        status: "published",
+        content: "<h1>Spec v4</h1>",
+        summary: "Round 2 revision",
+      },
+    ],
+  });
+  await fetch(`${h.url}/__pair/api/artifacts/mono-ses/inputs`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Origin: h.url },
+    body: JSON.stringify({ inputs: { "spec::decision": "r2-choice" } }),
+  });
+
+  const r2Html = await (await fetch(`${h.url}/s/mono-ses/p/spec`)).text();
+  assert.match(
+    r2Html,
+    /<button type="button" class="pair-nav-ver" data-nav-ver="spec"[^>]*><span>v4<\/span>/,
+  );
+  assert.match(r2Html, /<b>v4<\/b> · Round 2, latest/);
+  assert.match(r2Html, /<b>v3<\/b> · Round 1/);
+  assert.match(r2Html, /<b>v1<\/b> · Round 1/);
+
+  const r1Html = await (await fetch(`${h.url}/s/mono-ses/r/1/p/spec`)).text();
+  const snapMatch =
+    /<script id="__pair_snapshot_inputs__" type="application\/json">([\s\S]*?)<\/script>/.exec(
+      r1Html,
+    );
+  assert.ok(
+    snapMatch?.[1],
+    "Expected frozen __pair_snapshot_inputs__ on Round 1",
+  );
+  assert.deepEqual(JSON.parse(snapMatch[1]), { "spec::decision": "r1-choice" });
+
+  const r1Frag = z
+    .object({
+      isSnapshot: z.boolean(),
+      snapshotInputs: z.record(z.unknown()).nullable(),
+    })
+    .parse(
+      await (
+        await fetch(
+          `${h.url}/api/pair/sessions/mono-ses/view?view=page&page=spec&round=1`,
+        )
+      ).json(),
+    );
+  assert.equal(r1Frag.isSnapshot, true);
+  assert.deepEqual(r1Frag.snapshotInputs, { "spec::decision": "r1-choice" });
+});
