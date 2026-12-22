@@ -120,7 +120,6 @@ export interface SurfaceRenderContext {
     id: string,
     highlightQuery?: string,
   ) => void;
-  onHoverMark: (id: string | null) => void;
   activeMarkId: string | null;
   onActiveThreadChange?: (threadId: string | null) => void;
 }
@@ -670,7 +669,6 @@ function renderCommentsDrawer(
       filterIds={surface.filterIds}
       dockPlace={ctx.dockLayout.place}
       dockFolded={ctx.dockLayout.folded}
-      onHoverItem={ctx.onHoverMark}
       onJumpToItem={ctx.onJumpPageComment}
       escapeHandlerRef={ctx.sheetEscapeRef}
       onClose={() =>

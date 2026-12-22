@@ -57,7 +57,6 @@ export interface CommentsDrawerProps {
   readonly filterIds?: readonly string[];
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
-  readonly onHoverItem: (id: string | null) => void;
   readonly onJumpToItem: (
     kind: "note" | "thread",
     id: string,
@@ -207,7 +206,6 @@ function CommentDrawerRow(props: {
   readonly query: string;
   readonly selected: boolean;
   readonly active: boolean;
-  readonly onHover: (id: string | null) => void;
   readonly onSelect: () => void;
   readonly onFocusRow: () => void;
 }): ReactElement {
@@ -231,15 +229,8 @@ function CommentDrawerRow(props: {
         data-kind={entry.anchorKind}
         data-status={entry.status}
         aria-current={active ? "true" : undefined}
-        onMouseEnter={() => {
-          props.onFocusRow();
-          props.onHover(entry.id);
-        }}
-        onMouseLeave={() => props.onHover(null)}
-        onFocus={() => {
-          props.onFocusRow();
-          props.onHover(entry.id);
-        }}
+        onMouseEnter={props.onFocusRow}
+        onFocus={props.onFocusRow}
         onClick={props.onSelect}
       >
         <span className="cd-glyph" data-variant={entry.variant}>
@@ -317,7 +308,6 @@ function CommentsDrawerList(props: {
   readonly isFiltered: boolean;
   readonly clampedIndex: number;
   readonly activeId: string | null;
-  readonly onHoverItem: (id: string | null) => void;
   readonly onFocusRow: (index: number) => void;
   readonly onJumpToItem: (
     kind: "note" | "thread",
@@ -337,10 +327,8 @@ function CommentsDrawerList(props: {
       query={trimmedQuery}
       selected={idx === clampedIndex}
       active={activeId === entry.id}
-      onHover={props.onHoverItem}
       onFocusRow={() => props.onFocusRow(idx)}
       onSelect={() => {
-        props.onHoverItem(null);
         props.onJumpToItem(entry.itemType, entry.id, trimmedQuery || undefined);
       }}
     />
@@ -440,7 +428,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     filterIds,
     dockPlace,
     dockFolded,
-    onHoverItem,
     onJumpToItem,
     onClose,
   } = props;
@@ -496,8 +483,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     onCollapse: onClose,
   });
 
-  useEffect(() => () => onHoverItem(null), [onHoverItem]);
-
   useEffect(() => {
     if (isCoarsePointer()) return;
     inputRef.current?.focus({ preventScroll: true });
@@ -527,10 +512,9 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       clearQuery();
       return true;
     }
-    onHoverItem(null);
     onClose();
     return true;
-  }, [query, clearQuery, onHoverItem, onClose]);
+  }, [query, clearQuery, onClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -545,7 +529,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     const next = nextRowIndex(clampedIndex, delta, entries.length);
     setSelectedIndex(next);
     const target = entries[next];
-    onHoverItem(target ? target.id : null);
     if (target) {
       const btn = dialogRef.current?.querySelector(
         `[data-comment-id="${CSS.escape(target.id)}"]`,
@@ -577,7 +560,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       const target = entries[clampedIndex];
       if (!target) return;
       event.preventDefault();
-      onHoverItem(null);
       onJumpToItem(target.itemType, target.id, trimmedQuery || undefined);
     }
   };
@@ -661,7 +643,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
           isFiltered={isFiltered || isQueryActive}
           clampedIndex={clampedIndex}
           activeId={activeId}
-          onHoverItem={onHoverItem}
           onFocusRow={setSelectedIndex}
           onJumpToItem={onJumpToItem}
         />

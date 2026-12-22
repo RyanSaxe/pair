@@ -71,15 +71,16 @@
   background: transparent;
   border: 0;
   box-shadow: none;
-  color: var(--fg-2);
+  color: var(--accent);
 }
 
 .ov-root[data-vv-narrow="true"]
   .dock:not(.rail):not(.min)
   [data-act="send"].has-drafts {
-  background: transparent;
+  background: var(--accent-soft);
   border: 0;
   box-shadow: none;
+  border-radius: 10px;
   color: var(--accent);
 }
 

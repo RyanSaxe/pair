@@ -909,7 +909,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                   onPulseMark: markPulse.triggerPulse,
                 });
               },
-              onHoverMark: setHoveredMarkId,
               activeMarkId: flags.activeId,
               onActiveThreadChange: setActiveWorkbenchThreadId,
             })}
