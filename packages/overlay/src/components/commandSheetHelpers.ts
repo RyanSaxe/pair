@@ -23,6 +23,7 @@ import {
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import type { SheetInitialTab } from "../state/surface.ts";
+import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import {
   isAttachedUrlPage,
@@ -336,7 +337,7 @@ function handleDialogListKey(
   },
 ): void {
   const moveDelta = listMoveDeltaForKey(ev);
-  if (moveDelta !== 0 && !isInsideTextArea(ev.target)) {
+  if (moveDelta !== 0 && (ev.ctrlKey || !isInsideTextArea(ev.target))) {
     ev.preventDefault();
     ev.stopPropagation();
     ctx.onMoveList(moveDelta);
@@ -453,6 +454,7 @@ export function handleWorkbenchDialogKeyDown(
     onActivateSelected: () => void;
     onPickOption: (option: ThreadOption) => void;
     onMoveList: (delta: number) => void;
+    onStepMatch?: (delta: -1 | 1) => void;
     onCycleUnread?: (scope: UnreadJumpScope) => void;
     onEnterPane?: () => void;
     onFocusSearch?: () => void;
@@ -460,6 +462,15 @@ export function handleWorkbenchDialogKeyDown(
 ): void {
   if (ev.nativeEvent.isComposing || handleDialogShortcuts(ev, ctx)) return;
   if (handleDialogTabSwitchKey(ev, ctx)) return;
+  if (ctx.onStepMatch) {
+    const stepDelta = matchStepDeltaForKey(ev);
+    if (stepDelta !== 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      ctx.onStepMatch(stepDelta);
+      return;
+    }
+  }
   if (handlePaneFocusKeys(ev, ctx)) return;
   if (handleUnreadCycleKey(ev, ctx.onCycleUnread)) return;
   if (handlePaneDigitPick(ev, { ...ctx, onPick: ctx.onPickOption })) return;

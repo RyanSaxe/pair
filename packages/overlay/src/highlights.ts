@@ -82,11 +82,12 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   text-underline-offset: 3px;
 }
 ::highlight(ov-find) {
-  background-color: color-mix(in srgb, ${lightAsk} 34%, transparent);
+  background-color: #ff9632;
+  color: #1a1105;
   text-decoration: underline;
-  text-decoration-color: ${lightAsk};
+  text-decoration-color: #d97706;
   text-decoration-thickness: 2px;
-  text-underline-offset: 3px;
+  text-underline-offset: 2px;
 }
 ::highlight(ov-done) {
   text-decoration: underline dotted;
@@ -173,6 +174,11 @@ a[href][data-pair-active-target="ask"],
     background-color: color-mix(in srgb, ${darkAsk} 34%, transparent);
     text-decoration-color: ${darkAsk};
   }
+  ::highlight(ov-find) {
+    background-color: #f59e0b;
+    color: #17120a;
+    text-decoration-color: #fde68a;
+  }
   ::highlight(ov-done),
   ::highlight(ov-draft) {
     text-decoration-color: #9399b2;
@@ -223,6 +229,12 @@ a[href][data-pair-active-target="ask"],
 :root.dark ::highlight(ov-active-ask) {
   background-color: color-mix(in srgb, ${darkAsk} 34%, transparent);
   text-decoration-color: ${darkAsk};
+}
+:root[data-theme="dark" i] ::highlight(ov-find),
+:root.dark ::highlight(ov-find) {
+  background-color: #f59e0b;
+  color: #17120a;
+  text-decoration-color: #fde68a;
 }
 :root[data-theme="dark" i] ::highlight(ov-done),
 :root.dark ::highlight(ov-done),

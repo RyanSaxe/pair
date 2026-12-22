@@ -185,3 +185,42 @@ export function setActiveDomHighlight(
   });
   return activeEl;
 }
+
+const CTRL_STEP_KEYS: Readonly<Record<string, -1 | 1>> = {
+  n: 1,
+  p: -1,
+  g: 1,
+};
+
+function isUnmodifiedF3(ev: {
+  readonly key: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+}): boolean {
+  return ev.key === "F3" && !ev.ctrlKey && !ev.metaKey;
+}
+
+function isFindGKey(
+  lower: string,
+  ev: { readonly ctrlKey: boolean; readonly metaKey: boolean },
+): boolean {
+  return lower === "g" && (ev.metaKey || ev.ctrlKey);
+}
+
+export function matchStepDeltaForKey(ev: {
+  readonly key: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+}): -1 | 1 | 0 {
+  if (ev.altKey) return 0;
+  const lower = ev.key.toLowerCase();
+  if (isUnmodifiedF3(ev) || isFindGKey(lower, ev)) {
+    return ev.shiftKey ? -1 : 1;
+  }
+  if (ev.ctrlKey && !ev.metaKey && !ev.shiftKey) {
+    return CTRL_STEP_KEYS[lower] ?? 0;
+  }
+  return 0;
+}

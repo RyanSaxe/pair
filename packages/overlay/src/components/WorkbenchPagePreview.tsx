@@ -11,8 +11,11 @@ import { useEffect, useRef, useState } from "react";
 import {
   PREVIEW_ESCAPE_MSG,
   PREVIEW_HIGHLIGHT_MSG,
+  PREVIEW_KEY_MSG,
   PREVIEW_READY_MSG,
+  PREVIEW_STEP_MSG,
   type PreviewHighlightMessage,
+  type PreviewStepMessage,
 } from "../previewBridge.ts";
 
 const MAX_WARM_FRAMES = 3;
@@ -49,9 +52,9 @@ function touchWarmCache(
     : appended;
 }
 
-function sendHighlightToFrame(
+function sendMessageToFrame(
   iframe: HTMLIFrameElement | null | undefined,
-  msg: PreviewHighlightMessage,
+  msg: PreviewHighlightMessage | PreviewStepMessage,
 ): void {
   const win = iframe?.contentWindow;
   if (!win) return;
@@ -94,12 +97,50 @@ function isReadyForActiveRequest(
   return activeWin !== null && activeWin === event.source;
 }
 
+function handleForwardedKeyMessage(
+  data: unknown,
+  activeFrame: HTMLIFrameElement | undefined,
+  onMoveList?: (delta: -1 | 1) => void,
+): void {
+  if (typeof data !== "object" || data === null) return;
+  const action = Reflect.get(data, "action");
+  const delta = Reflect.get(data, "delta");
+  if (delta !== 1 && delta !== -1) return;
+  if (action === "move-list") {
+    onMoveList?.(delta);
+  } else if (action === "step-match") {
+    sendMessageToFrame(activeFrame, { type: PREVIEW_STEP_MSG, delta });
+  }
+}
+
+function reportReadyMatchState(
+  data: unknown,
+  onMatchState?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void,
+): void {
+  if (typeof data !== "object" || data === null) return;
+  const rawTotal = Reflect.get(data, "matchCount");
+  if (typeof rawTotal !== "number") return;
+  const rawActive = Reflect.get(data, "activeIndex");
+  const active =
+    typeof rawActive === "number" && rawActive >= 0 ? rawActive : 0;
+  onMatchState?.({ total: rawTotal, active });
+}
+
 export interface WorkbenchPagePreviewProps {
   readonly href: string;
   readonly title: string;
   readonly theme: "light" | "dark";
   readonly searchText: string;
   readonly snippet?: string;
+  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+  readonly onMoveList?: (delta: -1 | 1) => void;
   readonly onReturnToSearch?: () => void;
 }
 
@@ -112,6 +153,9 @@ export function WorkbenchPagePreview(
     theme,
     searchText,
     snippet = "",
+    matchStep,
+    onMatchStateChange,
+    onMoveList,
     onReturnToSearch,
   } = props;
   const targetSrc = buildCanonicalPreviewSrc(href, theme);
@@ -137,11 +181,16 @@ export function WorkbenchPagePreview(
     snippet,
   });
   const onReturnRef = useRef(onReturnToSearch);
+  const onMatchStateRef = useRef(onMatchStateChange);
+  const onMoveListRef = useRef(onMoveList);
+  const lastStepSeqRef = useRef(matchStep?.seq ?? 0);
 
   useEffect(() => {
     latestSearchRef.current = { query: searchText, snippet };
     onReturnRef.current = onReturnToSearch;
-  }, [searchText, snippet, onReturnToSearch]);
+    onMatchStateRef.current = onMatchStateChange;
+    onMoveListRef.current = onMoveList;
+  }, [searchText, snippet, onReturnToSearch, onMatchStateChange, onMoveList]);
 
   // Switch immediately if already warm; debounce uncached loads by 65ms so
   // fast ArrowDown/ArrowUp scans skip intermediate pages.
@@ -160,7 +209,7 @@ export function WorkbenchPagePreview(
       );
       if (loadedKeysRef.current.has(targetKey)) {
         setShownKey(targetKey);
-        sendHighlightToFrame(iframeRefs.current.get(targetKey), {
+        sendMessageToFrame(iframeRefs.current.get(targetKey), {
           type: PREVIEW_HIGHLIGHT_MSG,
           requestId: reqId,
           query: latestSearchRef.current.query,
@@ -179,7 +228,7 @@ export function WorkbenchPagePreview(
     if (!loadedKeys.has(targetKey)) return;
     const reqId = (requestSeqRef.current += 1);
     activeRequestRef.current = { key: targetKey, id: reqId };
-    sendHighlightToFrame(iframeRefs.current.get(targetKey), {
+    sendMessageToFrame(iframeRefs.current.get(targetKey), {
       type: PREVIEW_HIGHLIGHT_MSG,
       requestId: reqId,
       query: searchText,
@@ -187,7 +236,18 @@ export function WorkbenchPagePreview(
     });
   }, [searchText, snippet, targetKey, loadedKeys]);
 
-  // Listen for ready / Escape messages from embedded preview frames.
+  // Step active match inside the loaded preview iframe when requested.
+  useEffect(() => {
+    if (!matchStep || matchStep.seq === lastStepSeqRef.current) return;
+    lastStepSeqRef.current = matchStep.seq;
+    if (!loadedKeysRef.current.has(targetKey)) return;
+    sendMessageToFrame(iframeRefs.current.get(targetKey), {
+      type: PREVIEW_STEP_MSG,
+      delta: matchStep.delta,
+    });
+  }, [matchStep, targetKey]);
+
+  // Listen for ready / Escape / key messages from embedded preview frames.
   useEffect(() => {
     const onMessage = (event: MessageEvent): void => {
       if (!isKnownPreviewFrame(event.source, iframeRefs.current)) return;
@@ -195,8 +255,16 @@ export function WorkbenchPagePreview(
         onReturnRef.current?.();
         return;
       }
-      if (!isPreviewMessageOfType(event.data, PREVIEW_READY_MSG)) return;
+      if (isPreviewMessageOfType(event.data, PREVIEW_KEY_MSG)) {
+        handleForwardedKeyMessage(
+          event.data,
+          iframeRefs.current.get(activeRequestRef.current.key),
+          onMoveListRef.current,
+        );
+        return;
+      }
       if (
+        !isPreviewMessageOfType(event.data, PREVIEW_READY_MSG) ||
         !isReadyForActiveRequest(
           event,
           activeRequestRef.current,
@@ -205,6 +273,7 @@ export function WorkbenchPagePreview(
       ) {
         return;
       }
+      reportReadyMatchState(event.data, onMatchStateRef.current);
       if (revealFallbackRef.current !== null) {
         window.clearTimeout(revealFallbackRef.current);
         revealFallbackRef.current = null;
@@ -234,7 +303,7 @@ export function WorkbenchPagePreview(
     if (entryKey !== activeRequestRef.current.key) return;
     const reqId = (requestSeqRef.current += 1);
     activeRequestRef.current = { key: entryKey, id: reqId };
-    sendHighlightToFrame(iframeRefs.current.get(entryKey), {
+    sendMessageToFrame(iframeRefs.current.get(entryKey), {
       type: PREVIEW_HIGHLIGHT_MSG,
       requestId: reqId,
       query: latestSearchRef.current.query,

@@ -10,6 +10,7 @@ import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, Check, Sparkles } from "lucide-react";
+import { useDomSearchMatchStepper } from "../hooks/useCommandSheetData.ts";
 import {
   useThreadLiveMotion,
   type ThreadMotionEntry,
@@ -48,7 +49,6 @@ import { ReplyFrame } from "./ReplyFrame.tsx";
 import { resolveVisibleStatusText } from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
-  PageVersions,
   WorkbenchPaneActions,
 } from "./WorkbenchPaneActions.tsx";
 import {
@@ -71,6 +71,12 @@ export interface WorkbenchPaneProps {
   readonly effectiveView?: WorkbenchView;
   readonly scopedNamespace: string | null;
   readonly searchText: string;
+  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+  readonly onMoveList?: (delta: -1 | 1) => void;
   readonly draft: string;
   readonly attachments: readonly Attachment[];
   readonly uploading: boolean;
@@ -619,11 +625,7 @@ function NoteReadingDoc(props: {
       {item.anchorQuote && (
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
-      {props.searchText ? (
-        <HighlightedProse text={item.note.text} query={props.searchText} />
-      ) : (
-        <div className="cw-prose">{renderBlockMarkdown(item.note.text)}</div>
-      )}
+      <div className="cw-prose">{renderBlockMarkdown(item.note.text)}</div>
       <WorkbenchMessageAttachments
         attachments={item.note.attachments}
         targetApiBase={props.targetApiBase}
@@ -726,32 +728,22 @@ function PaneReadingContent(
     );
   }
   if (item.kind === "page") {
-    const showVersions = !item.isCurrent || !props.hideRevisionFooter;
     if (isOriginRelativeHref(item.href)) {
       return (
-        <>
-          <WorkbenchPagePreview
-            href={item.href}
-            title={item.title}
-            theme={props.theme}
-            searchText={props.searchText}
-            snippet={cleanPagePreviewSnippet(item.snippet, item.title)}
-            onReturnToSearch={props.onReturnToSearch}
-          />
-          {showVersions && (
-            <div className="cw-preview-versions-ft">
-              <PageVersions key={item.key} {...props} item={item} />
-            </div>
-          )}
-        </>
+        <WorkbenchPagePreview
+          href={item.href}
+          title={item.title}
+          theme={props.theme}
+          searchText={props.searchText}
+          snippet={cleanPagePreviewSnippet(item.snippet, item.title)}
+          matchStep={props.matchStep}
+          onMatchStateChange={props.onMatchStateChange}
+          onMoveList={props.onMoveList}
+          onReturnToSearch={props.onReturnToSearch}
+        />
       );
     }
-    return (
-      <>
-        <PageReadingDoc item={item} searchText={props.searchText} />
-        {showVersions && <PageVersions key={item.key} {...props} item={item} />}
-      </>
-    );
+    return <PageReadingDoc item={item} searchText={props.searchText} />;
   }
   return <NotificationReadingDoc item={item} />;
 }
@@ -792,9 +784,10 @@ function derivePaneState(props: WorkbenchPaneProps): {
   return {
     itemKey: item.key,
     scrollToBottom:
-      props.pendingForItem.length > 0 ||
-      Boolean(live.statusText) ||
-      item.messages.length > 1,
+      props.searchText.trim().length === 0 &&
+      (props.pendingForItem.length > 0 ||
+        Boolean(live.statusText) ||
+        item.messages.length > 1),
     showComposer: !item.resolved,
     targetApiBase: resolveTargetApiBase(props.apiBase, item.targetId),
     messages: item.messages,
@@ -850,6 +843,17 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
     visible: props.visible ?? true,
     scrollToBottomOnOpen: scrollToBottom,
   });
+  const isLivePagePreview =
+    props.item?.kind === "page" && isOriginRelativeHref(props.item.href);
+  useDomSearchMatchStepper({
+    scrollRef,
+    enabled: !isLivePagePreview && props.item !== null,
+    itemKey,
+    query: props.searchText,
+    contentVersion: messages.length + pendingCount,
+    matchStep: props.matchStep,
+    onMatchStateChange: props.onMatchStateChange,
+  });
   const { paneRef, onReturnToSearch } = props;
 
   useEffect(() => {
@@ -890,6 +894,11 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           <WorkbenchPaneActions
             item={props.item}
             navigates={props.openNavigates}
+            apiBase={props.apiBase}
+            revision={props.revision}
+            hasPrevious={props.hasPrevious}
+            revisionHrefTemplate={props.revisionHrefTemplate}
+            hideRevisionFooter={props.hideRevisionFooter}
             onOpenItem={props.onOpenItem}
             onResolveThread={props.onResolveThread}
             onDeleteNote={props.onDeleteNote}

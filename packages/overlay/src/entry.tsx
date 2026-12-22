@@ -54,6 +54,7 @@ import sendSheetCss from "./styles/send-sheet.css";
 import settingsCss from "./styles/settings.css";
 import sheetFiltersCss from "./styles/sheet-filters.css";
 import sheetResponsiveCss from "./styles/sheet-responsive.css";
+import sheetSearchCss from "./styles/sheet-search.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
 import topEdgeConsoleCss from "./styles/top-edge-console.css";
@@ -681,6 +682,7 @@ function mountOverlay(): void {
     sheetCss,
     sheetResponsiveCss,
     sheetFiltersCss,
+    sheetSearchCss,
     sendSheetCss,
     outlineCss,
     commentsDrawerCss,

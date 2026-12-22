@@ -3,7 +3,13 @@
  * and revision snapshot summaries (gracefully handling 404/offline servers),
  * and dismissing floating footer menus on outside pointerdown or Escape.
  */
-import { useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactFormat,
@@ -18,6 +24,10 @@ import {
   type DelayedSendEntry,
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
+import {
+  applyDomSearchHighlights,
+  setActiveDomHighlight,
+} from "../searchDomHighlight.ts";
 import { notificationMatchesThread } from "../state/notifications.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
 import {
@@ -287,6 +297,121 @@ export function resolveWorkbenchThread(opts: {
       resolved: nextResolved,
     });
   }
+}
+
+function centerMatchInsideScroll(
+  container: HTMLElement,
+  activeEl: HTMLElement,
+): void {
+  const box = container.getBoundingClientRect();
+  const hit = activeEl.getBoundingClientRect();
+  if (box.height <= 0) return;
+  const delta = hit.top - box.top - box.height / 2 + hit.height / 2;
+  container.scrollTop = Math.max(0, container.scrollTop + delta);
+}
+
+export function useWorkbenchMatchNav(
+  searchText: string,
+  isHubsView: boolean,
+): {
+  readonly matchTotal: number;
+  readonly matchIndex: number;
+  readonly matchStep: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onStepMatch: ((delta: -1 | 1) => void) | undefined;
+  readonly setMatchState: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+} {
+  const [matchState, setMatchState] = useState<{
+    readonly total: number;
+    readonly active: number;
+  }>({ total: 0, active: 0 });
+  const [matchStep, setMatchStep] = useState<{
+    readonly seq: number;
+    readonly delta: -1 | 1;
+  }>({ seq: 0, delta: 1 });
+  const stepMatch = useCallback((delta: -1 | 1): void => {
+    setMatchStep((prev) => ({ seq: prev.seq + 1, delta }));
+  }, []);
+  const active = searchText.trim().length > 0 && !isHubsView;
+  return {
+    matchTotal: active ? matchState.total : 0,
+    matchIndex: matchState.active,
+    matchStep,
+    onStepMatch: active ? stepMatch : undefined,
+    setMatchState,
+  };
+}
+
+export function useDomSearchMatchStepper(opts: {
+  readonly scrollRef: RefObject<HTMLDivElement | null>;
+  readonly enabled: boolean;
+  readonly itemKey: string;
+  readonly query: string;
+  readonly contentVersion: number;
+  readonly matchStep?: { readonly seq: number; readonly delta: -1 | 1 };
+  readonly onMatchStateChange?: (state: {
+    readonly total: number;
+    readonly active: number;
+  }) => void;
+}): void {
+  const {
+    scrollRef,
+    enabled,
+    itemKey,
+    query,
+    contentVersion,
+    matchStep,
+    onMatchStateChange,
+  } = opts;
+  const totalRef = useRef(0);
+  const activeIdxRef = useRef(0);
+  const lastSeqRef = useRef(matchStep?.seq ?? 0);
+  const onChangeRef = useRef(onMatchStateChange);
+
+  useEffect(() => {
+    onChangeRef.current = onMatchStateChange;
+  });
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    const trimmed = query.trim();
+    if (!enabled || !el || !trimmed || !itemKey || contentVersion < 0) {
+      totalRef.current = 0;
+      activeIdxRef.current = 0;
+      if (enabled) onChangeRef.current?.({ total: 0, active: 0 });
+      return undefined;
+    }
+    const handle = applyDomSearchHighlights(el, trimmed, 0);
+    totalRef.current = handle.total;
+    activeIdxRef.current = 0;
+    onChangeRef.current?.({ total: handle.total, active: 0 });
+    const rafId = handle.activeEl
+      ? window.requestAnimationFrame(() => {
+          if (handle.activeEl && el.isConnected) {
+            centerMatchInsideScroll(el, handle.activeEl);
+          }
+        })
+      : 0;
+    return (): void => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      handle.cleanup();
+    };
+  }, [scrollRef, enabled, itemKey, query, contentVersion]);
+
+  useEffect(() => {
+    if (!enabled || !matchStep || matchStep.seq === lastSeqRef.current) return;
+    lastSeqRef.current = matchStep.seq;
+    const el = scrollRef.current;
+    const total = totalRef.current;
+    if (!el || total <= 0) return;
+    const nextIdx = (activeIdxRef.current + matchStep.delta + total) % total;
+    activeIdxRef.current = nextIdx;
+    const activeEl = setActiveDomHighlight(el, nextIdx);
+    if (activeEl) centerMatchInsideScroll(el, activeEl);
+    onChangeRef.current?.({ total, active: nextIdx });
+  }, [scrollRef, enabled, matchStep]);
 }
 
 export function useActivePaneSync(opts: {

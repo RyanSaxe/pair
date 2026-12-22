@@ -20,6 +20,7 @@ import {
   resolveWorkbenchThread,
   useActivePaneSync,
   useDelayedSendController,
+  useWorkbenchMatchNav,
 } from "../hooks/useCommandSheetData.ts";
 import {
   surfaceSizeKey,
@@ -719,6 +720,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       : activateItem(selected);
   const visibleToast = resolveVisibleToast(delayed.activeToast, selected);
   const backLabel = resolveBackLabel(isSearching, data.effectiveView);
+  const matchNav = useWorkbenchMatchNav(
+    data.parsedQuery.searchText,
+    modeMeta.isHubsView,
+  );
 
   return (
     <OverlaySurface
@@ -761,6 +766,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             }
           },
           onMoveList: handleMoveActiveList,
+          onStepMatch: matchNav.onStepMatch,
           onCycleUnread: cycleUnreadInWorkbench,
           onEnterPane: enterRightPane,
           onFocusSearch: focusSearchNow,
@@ -778,6 +784,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         waitingCount={data.waitingCount}
         hubsCount={hubsCtrl.activeCount}
         searchMatchCount={visibleItems.length}
+        matchTotal={matchNav.matchTotal}
+        matchIndex={matchNav.matchIndex}
+        onStepMatch={matchNav.onStepMatch}
         backLabel={backLabel}
         onQueryChange={(next, nextCaret) => {
           if (hasNamespaceToken(next)) filters.setLocalOnly(false);
@@ -904,6 +913,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             effectiveView={data.effectiveView}
             scopedNamespace={data.parsedQuery.activeNamespace}
             searchText={data.parsedQuery.searchText}
+            matchStep={matchNav.matchStep}
+            onMatchStateChange={matchNav.setMatchState}
+            onMoveList={moveList}
             draft={draftCtrl.currentDraft}
             attachments={draftCtrl.currentAttachments}
             uploading={draftCtrl.uploading}

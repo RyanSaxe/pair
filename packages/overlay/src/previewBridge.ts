@@ -5,9 +5,13 @@
  * primary match, scrolls straight to it, and notifies the parent preview cache.
  */
 
+import { matchStepDeltaForKey } from "./searchDomHighlight.ts";
+
 export const PREVIEW_HIGHLIGHT_MSG = "pair-preview-highlight";
+export const PREVIEW_STEP_MSG = "pair-preview-step";
 export const PREVIEW_READY_MSG = "pair-preview-ready";
 export const PREVIEW_ESCAPE_MSG = "pair-preview-escape";
+export const PREVIEW_KEY_MSG = "pair-preview-key";
 
 export interface PreviewHighlightMessage {
   readonly type: typeof PREVIEW_HIGHLIGHT_MSG;
@@ -16,11 +20,23 @@ export interface PreviewHighlightMessage {
   readonly snippet?: string;
 }
 
+export interface PreviewStepMessage {
+  readonly type: typeof PREVIEW_STEP_MSG;
+  readonly delta: -1 | 1;
+}
+
 export interface PreviewReadyMessage {
   readonly type: typeof PREVIEW_READY_MSG;
   readonly requestId?: number;
   readonly href: string;
   readonly matchCount: number;
+  readonly activeIndex: number;
+}
+
+export interface PreviewKeyMessage {
+  readonly type: typeof PREVIEW_KEY_MSG;
+  readonly action: "step-match" | "move-list";
+  readonly delta: -1 | 1;
 }
 
 interface HighlightRegistryLike {
@@ -78,23 +94,33 @@ function ensurePreviewStyles(): void {
   style.id = STYLE_ID;
   style.textContent = `
     ::highlight(pair-search-hit) {
-      background-color: rgba(249, 226, 175, 0.45);
-      color: inherit;
+      background-color: #664d14;
+      color: #fef3c7;
     }
     ::highlight(pair-search-primary) {
-      background-color: rgba(137, 180, 250, 0.48);
-      color: inherit;
+      background-color: #f59e0b;
+      color: #17120a;
+      text-decoration: underline;
+      text-decoration-color: #fde68a;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 2px;
     }
     :root[data-theme="light"] ::highlight(pair-search-hit),
     :root.light ::highlight(pair-search-hit) {
-      background-color: rgba(223, 142, 29, 0.28);
+      background-color: #fde68a;
+      color: #1e1b18;
     }
     :root[data-theme="light"] ::highlight(pair-search-primary),
     :root.light ::highlight(pair-search-primary) {
-      background-color: rgba(30, 102, 245, 0.24);
+      background-color: #ff9632;
+      color: #1a1105;
+      text-decoration: underline;
+      text-decoration-color: #d97706;
+      text-decoration-thickness: 2px;
+      text-underline-offset: 2px;
     }
     [${FOCUS_ATTR}="true"] {
-      outline: 2px solid rgba(137, 180, 250, 0.65);
+      outline: 2px solid #f59e0b;
       outline-offset: 2px;
       border-radius: 4px;
     }
@@ -226,14 +252,16 @@ function openAncestorDetails(el: Element): void {
   }
 }
 
-function pickPrimaryCandidate(
-  candidates: readonly MatchCandidate[],
-): MatchCandidate | null {
-  let best: MatchCandidate | null = null;
-  for (const candidate of candidates) {
-    if (!best || candidate.score > best.score) best = candidate;
-  }
-  return best;
+function pickPrimaryIndex(candidates: readonly MatchCandidate[]): number {
+  let bestIdx = -1;
+  let bestScore = -1;
+  candidates.forEach((candidate, idx) => {
+    if (bestIdx === -1 || candidate.score > bestScore) {
+      bestIdx = idx;
+      bestScore = candidate.score;
+    }
+  });
+  return bestIdx;
 }
 
 function paintHighlightRanges(
@@ -248,42 +276,64 @@ function paintHighlightRanges(
   const others = candidates.filter((c) => c !== primary).map((c) => c.range);
   if (others.length > 0) {
     api.registry.set("pair-search-hit", new api.Ctor(...others));
+  } else {
+    api.registry.delete("pair-search-hit");
   }
   api.registry.set("pair-search-primary", new api.Ctor(primary.range));
 }
 
-function applyHighlightsAndScroll(query: string, snippet = ""): number {
+function focusCandidate(
+  candidates: readonly MatchCandidate[],
+  index: number,
+  behavior: ScrollBehavior,
+): number {
+  if (candidates.length === 0) return -1;
+  const clamped =
+    ((index % candidates.length) + candidates.length) % candidates.length;
+  const primary = candidates[clamped];
+  if (!primary) return -1;
+  openAncestorDetails(primary.block);
+  paintHighlightRanges(candidates, primary);
+  const scrollTarget =
+    primary.range.startContainer.parentElement ?? primary.block;
+  scrollTarget.scrollIntoView({ block: "center", behavior });
+  return clamped;
+}
+
+function applyHighlightsAndScroll(
+  query: string,
+  snippet = "",
+): { readonly candidates: MatchCandidate[]; readonly activeIndex: number } {
   ensurePreviewStyles();
   clearHighlights();
   const terms = extractTerms(query);
   if (terms.length === 0) {
     window.scrollTo({ top: 0, behavior: "instant" });
-    return 0;
+    return { candidates: [], activeIndex: -1 };
   }
   const candidates = findTermRanges(
     collectTextNodes(findSearchRoot()),
     terms,
     snippet,
   );
-  const primary = pickPrimaryCandidate(candidates);
-  if (!primary) return 0;
-
-  openAncestorDetails(primary.block);
-  paintHighlightRanges(candidates, primary);
-
-  const scrollTarget =
-    primary.range.startContainer.parentElement ?? primary.block;
-  scrollTarget.scrollIntoView({ block: "center", behavior: "instant" });
-  return candidates.length;
+  const primaryIdx = pickPrimaryIndex(candidates);
+  if (primaryIdx < 0) return { candidates: [], activeIndex: -1 };
+  const activeIndex = focusCandidate(candidates, primaryIdx, "instant");
+  return { candidates, activeIndex };
 }
 
-function postReady(requestId: number | undefined, matchCount: number): void {
+function postReady(
+  requestId: number | undefined,
+  matchCount: number,
+  activeIndex: number,
+): void {
   try {
     const msg: PreviewReadyMessage = {
       type: PREVIEW_READY_MSG,
       requestId,
       href: `${window.location.pathname}${window.location.search}`,
       matchCount,
+      activeIndex,
     };
     window.parent.postMessage(msg, "*");
   } catch {
@@ -301,6 +351,36 @@ function isPreviewHighlightMessage(
   );
 }
 
+function isPreviewStepMessage(data: unknown): data is PreviewStepMessage {
+  if (typeof data !== "object" || data === null) return false;
+  const delta = Reflect.get(data, "delta");
+  return (
+    Reflect.get(data, "type") === PREVIEW_STEP_MSG &&
+    (delta === 1 || delta === -1)
+  );
+}
+
+const PREVIEW_CTRL_LIST_KEYS: Readonly<Record<string, -1 | 1>> = {
+  j: 1,
+  k: -1,
+};
+
+function resolveForwardedPreviewKey(
+  event: KeyboardEvent,
+): PreviewKeyMessage | null {
+  if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+    const moveDelta = PREVIEW_CTRL_LIST_KEYS[event.key.toLowerCase()];
+    if (moveDelta) {
+      return { type: PREVIEW_KEY_MSG, action: "move-list", delta: moveDelta };
+    }
+  }
+  const stepDelta = matchStepDeltaForKey(event);
+  if (stepDelta !== 0) {
+    return { type: PREVIEW_KEY_MSG, action: "step-match", delta: stepDelta };
+  }
+  return null;
+}
+
 export function installPreviewMatchBridge(): void {
   const params = new URLSearchParams(window.location.search);
   const forcedTheme = params.get("__pair_theme");
@@ -310,6 +390,8 @@ export function installPreviewMatchBridge(): void {
   let activeQuery = params.get("__pair_q") ?? "";
   let activeSnippet = params.get("__pair_s") ?? "";
   let activeRequestId: number | undefined;
+  let activeCandidates: MatchCandidate[] = [];
+  let activeIndex = -1;
   let hydrationObserver: MutationObserver | null = null;
   let hydrationTimer: number | null = null;
 
@@ -322,35 +404,48 @@ export function installPreviewMatchBridge(): void {
     }
   };
 
+  const commitHighlightPass = (): number => {
+    const result = applyHighlightsAndScroll(activeQuery, activeSnippet);
+    activeCandidates = result.candidates;
+    activeIndex = result.activeIndex;
+    return activeCandidates.length;
+  };
+
   const runHighlight = (watchIfEmpty: boolean): void => {
     stopHydrationWatch();
-    const count = applyHighlightsAndScroll(activeQuery, activeSnippet);
+    const count = commitHighlightPass();
     if (count > 0 || !watchIfEmpty || extractTerms(activeQuery).length === 0) {
-      postReady(activeRequestId, count);
+      postReady(activeRequestId, count, activeIndex);
       return;
     }
-    // TSX pages may still be hydrating asynchronously; watch briefly and
-    // scroll + highlight as soon as matching text lands in the DOM.
     const root = document.body ?? document.documentElement;
     hydrationObserver = new MutationObserver(() => {
-      const nextCount = applyHighlightsAndScroll(activeQuery, activeSnippet);
+      const nextCount = commitHighlightPass();
       if (nextCount > 0) {
         stopHydrationWatch();
-        postReady(activeRequestId, nextCount);
+        postReady(activeRequestId, nextCount, activeIndex);
       }
     });
     hydrationObserver.observe(root, { childList: true, subtree: true });
     hydrationTimer = window.setTimeout(() => {
       stopHydrationWatch();
-      postReady(
-        activeRequestId,
-        applyHighlightsAndScroll(activeQuery, activeSnippet),
-      );
+      const finalCount = commitHighlightPass();
+      postReady(activeRequestId, finalCount, activeIndex);
     }, HYDRATION_WATCH_MS);
   };
 
   window.addEventListener("message", (event: MessageEvent) => {
     if (event.source !== window.parent) return;
+    if (isPreviewStepMessage(event.data)) {
+      if (activeCandidates.length === 0) return;
+      activeIndex = focusCandidate(
+        activeCandidates,
+        activeIndex + event.data.delta,
+        "smooth",
+      );
+      postReady(activeRequestId, activeCandidates.length, activeIndex);
+      return;
+    }
     if (!isPreviewHighlightMessage(event.data)) return;
     activeQuery = event.data.query;
     activeSnippet = event.data.snippet ?? "";
@@ -359,6 +454,16 @@ export function installPreviewMatchBridge(): void {
   });
 
   window.addEventListener("keydown", (event: KeyboardEvent) => {
+    const forwarded = resolveForwardedPreviewKey(event);
+    if (forwarded) {
+      event.preventDefault();
+      try {
+        window.parent.postMessage(forwarded, "*");
+      } catch {
+        // Ignore messaging errors
+      }
+      return;
+    }
     if (event.key !== "Escape") return;
     const target = event.target;
     if (

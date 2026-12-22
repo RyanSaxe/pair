@@ -541,7 +541,9 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
       Boolean(
         document
           .getElementById("__pair_overlay_host__")
-          ?.shadowRoot?.querySelector(".cw-open .btn"),
+          ?.shadowRoot?.querySelector(
+            ".cw-open .cw-open-solid, .cw-open .cw-split-main",
+          ),
       ),
     undefined,
     { timeout: 5_000 },
@@ -555,7 +557,9 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
     ),
     page.evaluate(() => {
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-      const openBtn = sr?.querySelector(".cw-open .btn");
+      const openBtn = sr?.querySelector(
+        ".cw-open .cw-open-solid, .cw-open .cw-split-main",
+      );
       if (openBtn instanceof HTMLElement) openBtn.click();
     }),
   ]);

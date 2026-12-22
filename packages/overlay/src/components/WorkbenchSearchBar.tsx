@@ -6,7 +6,13 @@
  */
 import type { KeyboardEvent, ReactElement, RefObject } from "react";
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, GripVertical, Search } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  GripVertical,
+  Search,
+} from "lucide-react";
 import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
 import type { SheetHeaderHandle } from "../hooks/useSheetResize.ts";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
@@ -34,6 +40,9 @@ export interface WorkbenchSearchBarProps {
   readonly waitingCount: number;
   readonly hubsCount?: number;
   readonly searchMatchCount?: number;
+  readonly matchTotal?: number;
+  readonly matchIndex?: number;
+  readonly onStepMatch?: (delta: -1 | 1) => void;
   readonly backLabel: string;
   readonly onQueryChange: (next: string, caret: number) => void;
   readonly onCaretChange: (caret: number) => void;
@@ -378,6 +387,48 @@ const SEARCH_PLACEHOLDERS: Readonly<Record<WorkbenchView, string>> = {
   search: "Search…",
 };
 
+function WorkbenchMatchNav(props: {
+  readonly total?: number;
+  readonly index?: number;
+  readonly onStepMatch?: (delta: -1 | 1) => void;
+}): ReactElement | null {
+  const total = props.total ?? 0;
+  if (total <= 0 || !props.onStepMatch) return null;
+  const onStep = props.onStepMatch;
+  return (
+    <div className="cw-match-nav" aria-label="Search matches">
+      <span className="cw-match-count">
+        <span className="cw-match-cur">
+          {Math.max(1, (props.index ?? 0) + 1)}
+        </span>
+        <span className="cw-match-sep-ch">/</span>
+        <span>{total}</span>
+      </span>
+      <span className="cw-match-div" aria-hidden="true" />
+      <button
+        type="button"
+        className="cw-match-btn"
+        aria-label="Previous match"
+        data-tip="Previous match (Ctrl+P)"
+        onMouseDown={preventMouseFocusSteal}
+        onClick={() => onStep(-1)}
+      >
+        <ChevronUp size={13} />
+      </button>
+      <button
+        type="button"
+        className="cw-match-btn"
+        aria-label="Next match"
+        data-tip="Next match (Ctrl+N)"
+        onMouseDown={preventMouseFocusSteal}
+        onClick={() => onStep(1)}
+      >
+        <ChevronDown size={13} />
+      </button>
+    </div>
+  );
+}
+
 export function WorkbenchSearchBar(
   props: WorkbenchSearchBarProps,
 ): ReactElement {
@@ -477,6 +528,11 @@ export function WorkbenchSearchBar(
               />
             )}
           </div>
+          <WorkbenchMatchNav
+            total={props.matchTotal}
+            index={props.matchIndex}
+            onStepMatch={props.onStepMatch}
+          />
         </div>
         <span className="cw-hd-div" aria-hidden="true" />
         <WorkbenchTabs
