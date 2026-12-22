@@ -322,9 +322,12 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
     let tsxRoot = stage.querySelector("#__pair_tsx_root__");
     if (!tsxRoot) {
       tsxRoot = document.createElement("div");
-      tsxRoot.id = "__pair_tsx_root__";
       tsxRoot.dataset.tsxPage = "1";
       stage.replaceChildren(tsxRoot);
+    } else {
+      // Avoid duplicate #__pair_tsx_root__ while staging offscreen alongside
+      // the currently visible page; commitStage restores the id on swap.
+      tsxRoot.removeAttribute("id");
     }
     if (pageId) tsxRoot.setAttribute("data-pair-page-id", pageId);
     document.body.appendChild(stage);
@@ -350,6 +353,7 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
         } catch {}
       }
       window.__PAIR_TSX_ROOT__ = reactRoot || null;
+      tsxRoot.id = "__pair_tsx_root__";
       docEl.replaceChildren(...Array.from(stage.childNodes));
       if (stage.parentNode) stage.remove();
       onCommitted();

@@ -63,15 +63,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function readAttrPageId(el: Element | null | undefined): string | undefined {
+  const val = el?.getAttribute("data-pair-page-id")?.trim();
+  return val || undefined;
+}
+
 export function readPageId(): string | undefined {
   if (typeof document === "undefined") return undefined;
-  const fromRoot = document
-    .getElementById("__pair_tsx_root__")
-    ?.getAttribute("data-pair-page-id")
-    ?.trim();
-  if (fromRoot) return fromRoot;
-  const fromBody = document.body?.getAttribute("data-pair-page-id")?.trim();
-  return fromBody || undefined;
+  const query =
+    typeof document.querySelector === "function"
+      ? (sel: string) => document.querySelector(sel)
+      : () => null;
+  return (
+    readAttrPageId(query('[data-pair-tsx-stage="1"] [data-pair-page-id]')) ??
+    readAttrPageId(document.getElementById?.("__pair_tsx_root__")) ??
+    readAttrPageId(query(".pair-doc[data-pair-page-id]")) ??
+    readAttrPageId(document.body)
+  );
 }
 
 export function scopeInputKey(id: string, pageId?: string): string {
@@ -336,7 +344,8 @@ function queueInputMetaSync(key: string, meta: InputDescriptor): void {
 }
 
 export function useInputMeta(key: string, meta: InputDescriptor): void {
-  const scopedKey = scopeInputKey(key);
+  const [resolvedPageId] = useState<string | undefined>(() => readPageId());
+  const scopedKey = scopeInputKey(key, resolvedPageId);
   useEffect(() => {
     if (meta.label) registeredInputLabels.set(scopedKey, meta.label);
     if (isReadOnlyDocument()) return undefined;
@@ -440,7 +449,10 @@ export function useFeedbackState<T>(
     | UseFeedbackStateOptions<T>,
 ): [T, (next: T, meta?: FeedbackInputMeta) => void] {
   const hookOptions = normalizeOptions(optionsOrHydrate);
-  const pageId = hookOptions.pageId ?? readPageId();
+  const [mountedPageId] = useState<string | undefined>(
+    () => hookOptions.pageId ?? readPageId(),
+  );
+  const pageId = hookOptions.pageId ?? mountedPageId;
   const scopedKey = scopeInputKey(key, pageId);
   const readOnly = isReadOnlyDocument();
   const initialRef = useRef(initialValue);

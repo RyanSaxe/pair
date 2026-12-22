@@ -132,6 +132,29 @@ async function setupFullPairHub(): Promise<{
         status: "published",
         content: TSX_CARDS_PAGE,
       },
+      {
+        id: "second-tsx",
+        title: "Second TSX",
+        kind: "tsx",
+        status: "published",
+        content: `
+import { Decision, Page } from "@/ui";
+export default function SecondTsx() {
+  return (
+    <Page title="Second TSX">
+      <Decision
+        id="second-decision"
+        label="Second page choice"
+        options={[
+          { value: "keep", label: "Keep selection" },
+          { value: "drop", label: "Drop selection" },
+        ]}
+      />
+    </Page>
+  );
+}
+`,
+      },
     ],
   });
 
@@ -329,6 +352,54 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   await page.getByText("Feels fast and clean", { exact: true }).click();
   await page.waitForTimeout(200);
   await maybeShot(page, "m3-quiet-tsx-cards-light.png");
+
+  // Reopen sidebar, SPA-navigate from interactive-cards -> second-tsx, select a Decision,
+  // and verify it saves under second-tsx (not previous page interactive-cards) and survives reload.
+  await page.evaluate(() => {
+    const btn = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
+    if (btn instanceof HTMLElement) btn.click();
+  });
+  await page.locator('.pair-nav a[href$="/p/second-tsx"]').click();
+  await page.waitForSelector('input[value="keep"]');
+  await page.getByText("Keep selection", { exact: true }).click();
+  await page.waitForTimeout(250);
+  const spaSaved = await page.evaluate(() => {
+    const bridge: unknown = Reflect.get(window, "__artifact");
+    const getInput: unknown =
+      typeof bridge === "object" && bridge !== null
+        ? Reflect.get(bridge, "getInput")
+        : null;
+    const read = (k: string): unknown =>
+      typeof getInput === "function"
+        ? Reflect.apply(getInput, bridge, [k])
+        : undefined;
+    return {
+      rightKey: Boolean(read("second-tsx::second-decision")),
+      wrongKey: Boolean(read("interactive-cards::second-decision")),
+      checked: Boolean(
+        document.querySelector<HTMLInputElement>('input[value="keep"]')
+          ?.checked,
+      ),
+    };
+  });
+  assert.deepEqual(spaSaved, {
+    rightKey: true,
+    wrongKey: false,
+    checked: true,
+  });
+
+  await page.reload({ waitUntil: "load" });
+  await page.waitForSelector('input[value="keep"]');
+  await page.waitForFunction(
+    () =>
+      Boolean(
+        document.querySelector<HTMLInputElement>('input[value="keep"]')
+          ?.checked,
+      ),
+    { timeout: 4000 },
+  );
 
   // Offline session: verify empty Agreed shows clean message (no hollow box) + Copy handoff pill
   await page.goto(`${env.hubUrl}/s/${env.offlineSessionId}/agreed`, {
