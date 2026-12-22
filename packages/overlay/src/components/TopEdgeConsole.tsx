@@ -195,21 +195,16 @@ function statusAttentionKey(status: StatusPillModel | null): string {
   return `${urgentKey}#${secondaryKey}#${shelfKey}`;
 }
 
-function resolveCalmMeta(
-  status: StatusPillModel,
-  drawerOpen: boolean,
-): string | null {
-  if (drawerOpen) return null;
+function resolveCalmMeta(status: StatusPillModel): string | null {
   return status.elapsedText ?? null;
 }
 
 function PrimaryLabel(props: {
   readonly status: StatusPillModel;
-  readonly drawerOpen: boolean;
 }): ReactElement {
-  const { status, drawerOpen } = props;
+  const { status } = props;
   if (status.calmLabel) {
-    const meta = resolveCalmMeta(status, drawerOpen);
+    const meta = resolveCalmMeta(status);
     return (
       <span className="tec-label-wrap">
         <span className="tec-title">{status.calmLabel}</span>
@@ -301,12 +296,12 @@ function PrimaryRow(props: {
           onClick={props.onToggleDrawer}
         >
           <StatusPips status={status} />
-          <PrimaryLabel status={status} drawerOpen={drawerOpen} />
+          <PrimaryLabel status={status} />
         </button>
       ) : (
         <div className="tec-left">
           <StatusPips status={status} />
-          <PrimaryLabel status={status} drawerOpen={false} />
+          <PrimaryLabel status={status} />
         </div>
       )}
 

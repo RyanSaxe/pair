@@ -79,34 +79,24 @@
 
 .tec.is-card {
   width: min(380px, 100%);
-  border-radius: 0 0 16px 16px;
-  box-shadow: var(--shadow-pop);
+  border-radius: 0 0 var(--tec-r-bottom) var(--tec-r-bottom);
+  box-shadow: var(--shadow-ink);
 }
 
-.tec[data-tone="danger"] {
+.tec[data-tone="danger"],
+.tec.is-card[data-tone="danger"] {
   background: color-mix(in srgb, var(--red) 7%, var(--ink));
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--red) 42%, transparent),
     var(--shadow-ink);
 }
 
-.ov-root[data-theme="light"] .tec[data-tone="danger"] {
+.ov-root[data-theme="light"] .tec[data-tone="danger"],
+.ov-root[data-theme="light"] .tec.is-card[data-tone="danger"] {
   background: color-mix(in srgb, var(--red) 4%, var(--ink));
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--red) 36%, transparent),
     var(--shadow-ink);
-}
-
-.tec.is-card[data-tone="danger"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--red) 42%, transparent),
-    var(--shadow-pop);
-}
-
-.ov-root[data-theme="light"] .tec.is-card[data-tone="danger"] {
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--red) 36%, transparent),
-    var(--shadow-pop);
 }
 
 .tec.is-tucked {
@@ -124,7 +114,7 @@
 }
 
 .tec[data-edge="bottom"].is-card {
-  border-radius: 16px 16px 0 0;
+  border-radius: var(--tec-r-bottom) var(--tec-r-bottom) 0 0;
 }
 
 .tec[data-edge="bottom"].is-tucked {
@@ -142,19 +132,6 @@
 
 .tec[data-edge="bottom"] .tec-ic-btn[aria-expanded="true"] svg {
   transform: rotate(0deg);
-}
-
-@media (hover: hover) {
-  .tec:not(.is-card):hover {
-    box-shadow:
-      0 0 0 1px var(--line-2),
-      var(--shadow-ink);
-  }
-  .tec[data-tone="danger"]:not(.is-card):hover {
-    box-shadow:
-      0 0 0 1px color-mix(in srgb, var(--red) 56%, transparent),
-      var(--shadow-ink);
-  }
 }
 
 .ov-root[data-vv-coarse="true"] .tec,
@@ -229,6 +206,7 @@
 
 /* Primary status row — dot center at 17.5px (14px pad + 3.5px) */
 .tec-row {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -472,6 +450,7 @@
 
 /* Attached context shelves — seamless inside .ink */
 .tec-shelf {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -480,6 +459,7 @@
   padding: 6px 6px 6px 14px;
   border-top: 1px solid var(--line);
   box-sizing: border-box;
+  animation: tec-fade-in 200ms var(--ease);
 }
 
 .ov-root[data-vv-coarse="true"] .tec-shelf,
@@ -515,6 +495,7 @@
 
 /* Expandable run drawer — concentric 6px pad + 12px row radius */
 .tec-drawer {
+  flex: none;
   border-top: 1px solid var(--line);
   max-height: min(340px, calc(var(--vv-h, 100dvh) - 140px));
   overflow-y: auto;
@@ -970,6 +951,7 @@
   .tec,
   .tec-tuck-btn,
   .tec-row,
+  .tec-shelf,
   .tec-drawer,
   .tec-fill.is-busy,
   .tec-fill.is-draining,
