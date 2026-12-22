@@ -38,6 +38,7 @@ import {
   hasStatusDrawer,
   OfflineDrawerBody,
   resolveRunAction,
+  resolveUnsuppressedStatus,
   RunRow,
   StatusActionButtons,
   statusAttentionKey,
@@ -101,10 +102,10 @@ function RunDrawer(props: {
   const hasRunning = active.some((r) => r.state === "running");
 
   useEffect(() => {
-    if (!hasRunning || props.staleRunMinutes <= 0) return undefined;
+    if (!hasRunning) return undefined;
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return (): void => window.clearInterval(id);
-  }, [hasRunning, props.staleRunMinutes]);
+  }, [hasRunning]);
 
   const toggle = (id: string): void => {
     props.onBeforeLayoutChange();
@@ -748,39 +749,6 @@ function useShownConsole(opts: {
     onExited: () => setShown({ status: null, past: null }),
   });
   return { shownStatus: shown.status, shownPast: shown.past, visible };
-}
-
-function isInteractiveToolStatus(status: StatusPillModel): boolean {
-  const kind = status.action?.kind;
-  return (
-    kind === "cancel_pick" ||
-    kind === "cancel_capture" ||
-    kind === "undo_delete"
-  );
-}
-
-function resolveUnsuppressedStatus(
-  status: StatusPillModel | null,
-  idleStatus: StatusPillModel | null | undefined,
-  opts: {
-    readonly hidden: boolean;
-    readonly statusVisibility: StatusVisibility;
-  },
-): StatusPillModel | null {
-  if (opts.hidden) return null;
-  const raw =
-    status ??
-    (opts.statusVisibility === "visible" || opts.statusVisibility === "tucked"
-      ? (idleStatus ?? null)
-      : null);
-  if (
-    raw &&
-    opts.statusVisibility === "hidden" &&
-    !isInteractiveToolStatus(raw)
-  ) {
-    return null;
-  }
-  return raw;
 }
 
 const selectViewportClassKey = (snap: {

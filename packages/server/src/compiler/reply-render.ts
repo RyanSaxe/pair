@@ -9,17 +9,22 @@ import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
 export type ReplyTheme = "light" | "dark";
 
 const REPLY_THEME_TOKENS_STYLE = `
+  :root {
+    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  }
   :root[data-theme="light"] {
     color-scheme: light;
     --background: #fdfdfe;
     --page: #eff1f5;
     --card: #f8f9fb;
     --raise: #ffffff;
+    --ink: #fdfdfe;
     --foreground: #4c4f69;
     --fg: #4c4f69;
-    --muted-foreground: #6c6f85;
-    --fg-2: #6c6f85;
-    --fg-3: #7c7f93;
+    --muted-foreground: #5c5f77;
+    --fg-2: #5c5f77;
+    --fg-3: #6c6f85;
     --border: rgba(76, 79, 105, 0.13);
     --line: rgba(76, 79, 105, 0.13);
     --line-2: rgba(76, 79, 105, 0.24);
@@ -32,7 +37,9 @@ const REPLY_THEME_TOKENS_STYLE = `
     --on-accent: #ffffff;
     --ok: #40a02b;
     --note: #8839ef;
+    --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
     --warn: #df8e1d;
+    --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
     --red: #d20f39;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 5%, transparent);
     --reply-page: #eff1f5;
@@ -43,11 +50,12 @@ const REPLY_THEME_TOKENS_STYLE = `
     --page: #1e1e2e;
     --card: #252638;
     --raise: #2e3047;
+    --ink: #2b2c3d;
     --foreground: #cdd6f4;
     --fg: #cdd6f4;
     --muted-foreground: #a6adc8;
     --fg-2: #a6adc8;
-    --fg-3: #7f849c;
+    --fg-3: #868ba3;
     --border: rgba(205, 214, 244, 0.13);
     --line: rgba(205, 214, 244, 0.13);
     --line-2: rgba(205, 214, 244, 0.24);
@@ -60,7 +68,9 @@ const REPLY_THEME_TOKENS_STYLE = `
     --on-accent: #1e1e2e;
     --ok: #a6e3a1;
     --note: #cba6f7;
+    --note-fg: var(--note);
     --warn: #f9e2af;
+    --warn-fg: var(--warn);
     --red: #f38ba8;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
     --reply-page: #1a1a27;

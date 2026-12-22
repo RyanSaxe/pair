@@ -25,78 +25,46 @@ import {
   prefersReducedMotion,
 } from "../hooks/useMotionPrimitives.ts";
 import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
-import {
-  extractThreadIdFromRunId,
-  type CalmRunSummary,
-} from "../state/calmStatus.ts";
+import type { CalmRunSummary } from "../state/calmStatus.ts";
 import type {
   StatusPillAction,
   StatusPillModel,
   StatusPillTone,
 } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import {
+  formatUpdatedAgo,
+  isRunCurrentlyOpen,
+  isRunJumpable,
+  resolveChipClass,
+  resolveRunFreshness,
+  type ReplyShelfData,
+  type RunFreshness,
+} from "./topEdgeConsoleModel.ts";
+
+export {
+  buildReplyShelfData,
+  canRetractStatus,
+  hasInlineChips,
+  hasShelves,
+  hasStatusDrawer,
+  isRunCurrentlyOpen,
+  isRunJumpable,
+  isRunStale,
+  isUrgentStatus,
+  resolveChipClass,
+  resolveRunAction,
+  resolveRunFreshness,
+  resolveUnsuppressedStatus,
+  runThreadId,
+  statusAttentionKey,
+  type ReplyShelfData,
+  type RunFreshness,
+} from "./topEdgeConsoleModel.ts";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 const PING_CONFIRM_MS = 2500;
 const SHELF_FOLD_MS = 190;
-
-export function isRunStale(
-  run: CalmRunSummary,
-  staleRunMinutes: number,
-  nowMs: number = Date.now(),
-): boolean {
-  if (run.state !== "running" || staleRunMinutes <= 0) return false;
-  const updatedMs = Date.parse(run.updatedAt);
-  if (!Number.isFinite(updatedMs)) return false;
-  return nowMs - updatedMs >= staleRunMinutes * 60_000;
-}
-
-const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
-  accent: "tec-chip is-accent",
-  ok: "tec-chip is-ok",
-  warn: "tec-chip is-warn",
-  danger: "tec-chip",
-  neutral: "tec-chip",
-};
-
-export function runThreadId(run: CalmRunSummary): string | undefined {
-  return run.threadId ?? extractThreadIdFromRunId(run.runId);
-}
-
-export function isRunJumpable(
-  run: CalmRunSummary,
-  openThreadId?: string | null,
-): boolean {
-  const tid = runThreadId(run);
-  if (tid) return tid !== openThreadId;
-  return Boolean(run.href);
-}
-
-export function isRunCurrentlyOpen(
-  run: CalmRunSummary,
-  openThreadId?: string | null,
-): boolean {
-  const tid = runThreadId(run);
-  return Boolean(tid && openThreadId && tid === openThreadId);
-}
-
-export function resolveChipClass(
-  tone: StatusPillTone,
-  opts?: { primary?: boolean; actionTone?: "accent" | "ok" | "neutral" },
-): string {
-  if (opts?.primary) {
-    return tone === "danger" ? "tec-chip is-danger" : "tec-chip is-primary";
-  }
-  if (opts?.actionTone === "accent") return "tec-chip is-accent";
-  if (opts?.actionTone === "ok") return "tec-chip is-ok";
-  return CHIP_TONE_CLASS[tone];
-}
-
-export function hasInlineChips(item: StatusPillModel): boolean {
-  return Boolean(
-    item.retryTarget || item.copyText || (item.actionLabel && item.action),
-  );
-}
 
 function formatStepClock(iso: string): string {
   const ms = Date.parse(iso);
@@ -464,22 +432,65 @@ function RunTimelineFold(props: {
 
 function RunRowCopy(props: {
   readonly run: CalmRunSummary;
-  readonly stale: boolean;
+  readonly freshness: RunFreshness;
+  readonly nowMs?: number;
   readonly showTimeline: boolean;
 }): ReactElement {
-  const { run, stale, showTimeline } = props;
+  const { run, freshness, nowMs, showTimeline } = props;
+  const isRunning = run.state === "running";
+  const updatedLabel = isRunning ? formatUpdatedAgo(run.updatedAt, nowMs) : "";
+  const showStep = Boolean(run.currentStep && !showTimeline);
   return (
     <span className="tec-run-copy">
       <span className="tec-run-head">
         <span className="tec-run-title">{run.label}</span>
-        <span className="tec-run-time" data-stale={stale ? "true" : undefined}>
-          {run.elapsed.text}
-        </span>
+        <span className="tec-run-time">{run.elapsed.text}</span>
       </span>
-      {run.currentStep && !showTimeline && (
-        <span className="tec-run-sub">{run.currentStep}</span>
+      {(updatedLabel || showStep) && (
+        <span className="tec-run-sub">
+          {updatedLabel && (
+            <span className="tec-run-fresh" data-freshness={freshness}>
+              {updatedLabel}
+            </span>
+          )}
+          {updatedLabel && showStep && (
+            <span className="tec-run-sub-sep" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {showStep && (
+            <span className="tec-run-sub-text">{run.currentStep}</span>
+          )}
+        </span>
       )}
     </span>
+  );
+}
+
+function renderRunInteractiveRow(opts: {
+  readonly run: CalmRunSummary;
+  readonly interactive: boolean;
+  readonly jumpable: boolean;
+  readonly expanded: boolean;
+  readonly rowClasses: string;
+  readonly inner: ReactElement;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
+  readonly onToggle: () => void;
+}): ReactElement {
+  if (!opts.interactive) {
+    return <div className={opts.rowClasses}>{opts.inner}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className={opts.rowClasses}
+      aria-expanded={opts.jumpable ? undefined : opts.expanded}
+      onClick={() =>
+        opts.jumpable ? opts.onOpenRun(opts.run) : opts.onToggle()
+      }
+    >
+      {opts.inner}
+    </button>
   );
 }
 
@@ -500,7 +511,11 @@ export function RunRow(props: {
   const interactive = jumpable || canToggle;
   const hasTimeline = !jumpable && run.recentSteps.length > 0;
   const showTimeline = hasTimeline && expanded;
-  const stale = isRunStale(run, props.staleRunMinutes ?? 0, props.nowMs);
+  const freshness = resolveRunFreshness(
+    run,
+    props.staleRunMinutes ?? 0,
+    props.nowMs,
+  );
   const rowClasses = buildRunRowClasses({
     jumpable,
     done: run.state === "done",
@@ -512,7 +527,12 @@ export function RunRow(props: {
       <span className="tec-run-glyph" aria-hidden="true">
         <RunStateGlyph state={run.state} />
       </span>
-      <RunRowCopy run={run} stale={stale} showTimeline={showTimeline} />
+      <RunRowCopy
+        run={run}
+        freshness={freshness}
+        nowMs={props.nowMs}
+        showTimeline={showTimeline}
+      />
       <RunRowTrailing
         jumpable={jumpable}
         currentlyOpen={currentlyOpen}
@@ -524,19 +544,17 @@ export function RunRow(props: {
   return (
     <div className="tec-run-group">
       <div className="tec-run-row-shell">
-        {interactive ? (
-          <button
-            type="button"
-            className={rowClasses}
-            aria-expanded={jumpable ? undefined : expanded}
-            onClick={() => (jumpable ? onOpenRun(run) : props.onToggle())}
-          >
-            {inner}
-          </button>
-        ) : (
-          <div className={rowClasses}>{inner}</div>
-        )}
-        {stale && props.onPingRun && (
+        {renderRunInteractiveRow({
+          run,
+          interactive,
+          jumpable,
+          expanded,
+          rowClasses,
+          inner,
+          onOpenRun,
+          onToggle: props.onToggle,
+        })}
+        {freshness === "stale" && props.onPingRun && (
           <PingRunButton
             runId={run.runId}
             label={run.label}
@@ -823,80 +841,6 @@ export function SecondaryReplyShelf(props: {
       </div>
     </div>
   );
-}
-
-export interface ReplyShelfData {
-  readonly key: string;
-  readonly label: string;
-  readonly action: StatusPillAction;
-}
-
-export function canRetractStatus(status: StatusPillModel): boolean {
-  if (status.dismissKey) return false;
-  const kind = status.action?.kind;
-  return (
-    kind !== "cancel_pick" &&
-    kind !== "cancel_capture" &&
-    kind !== "undo_delete"
-  );
-}
-
-export function hasStatusDrawer(status: StatusPillModel): boolean {
-  if (!status.drawerEnabled) return false;
-  return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
-}
-
-export function hasShelves(
-  status: StatusPillModel | null,
-  pastRevision: PastRevisionConsoleInfo | null,
-  replyShelf: ReplyShelfData | null,
-): boolean {
-  return Boolean(
-    pastRevision ||
-    replyShelf ||
-    (status?.extraStates && status.extraStates.length > 0),
-  );
-}
-
-export function buildReplyShelfData(
-  status: StatusPillModel | null,
-  dismissed: ReadonlySet<string>,
-): ReplyShelfData | null {
-  if (!status?.secondaryLabel || !status.secondaryAction) return null;
-  const suffix =
-    status.secondaryAction.kind === "open_thread"
-      ? status.secondaryAction.threadId
-      : status.secondaryAction.kind;
-  const key = `${status.secondaryLabel}:${suffix}`;
-  if (dismissed.has(key)) return null;
-  return { key, label: status.secondaryLabel, action: status.secondaryAction };
-}
-
-export function resolveRunAction(run: CalmRunSummary): StatusPillAction | null {
-  const threadId = runThreadId(run);
-  if (threadId) return { kind: "open_thread", threadId };
-  if (run.href) return { kind: "navigate_href", href: run.href };
-  return null;
-}
-
-export function isUrgentStatus(status: StatusPillModel): boolean {
-  if (status.tone === "danger") return true;
-  if (status.tone === "warn" && !status.busy) return true;
-  const kind = status.action?.kind;
-  return kind === "reload_revision" || kind === "open_thread";
-}
-
-export function statusAttentionKey(status: StatusPillModel | null): string {
-  if (!status) return "idle";
-  const shelfKey = (status.extraStates ?? [])
-    .map((item) => item.dismissKey ?? `${item.tone}:${item.text}`)
-    .join("|");
-  const secondaryKey = status.secondaryLabel ?? "";
-  if (status.idle && !secondaryKey && !shelfKey) return "idle";
-  const urgentKey = isUrgentStatus(status)
-    ? `${status.tone}:${status.text}:${status.action?.kind ?? ""}`
-    : "calm";
-  return `${urgentKey}#${secondaryKey}#${shelfKey}`;
 }
 
 export function ConsoleShelves(props: {

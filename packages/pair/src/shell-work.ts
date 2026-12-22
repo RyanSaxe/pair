@@ -344,14 +344,30 @@ function selectActiveCardRuns(
   return all.filter((run) => run.updatedAt >= latestBatch.createdAt);
 }
 
+function findMainOrBatchStart(
+  runs: readonly LiveRun[],
+  latestBatch?: FeedbackBatch,
+): string | undefined {
+  if (latestBatch?.createdAt) return latestBatch.createdAt;
+  const mainRun = runs.find(
+    (run) => run.runId === "main" && run.state === "running",
+  );
+  if (mainRun) return mainRun.startedAt;
+  let earliest: string | undefined;
+  for (const run of runs) {
+    if (run.state !== "running" || run.runId.startsWith("thread:")) continue;
+    if (!earliest || run.startedAt < earliest) earliest = run.startedAt;
+  }
+  return earliest;
+}
+
 function findCardStartedAt(
   runs: readonly LiveRun[],
   latestBatch?: FeedbackBatch,
   liveStatus?: StatusLine,
 ): string | undefined {
-  if (latestBatch?.createdAt) {
-    return latestBatch.createdAt;
-  }
+  const activeStart = findMainOrBatchStart(runs, latestBatch);
+  if (activeStart) return activeStart;
   const mainRun = runs.find((run) => run.runId === "main");
   if (mainRun) {
     return mainRun.startedAt;
@@ -410,6 +426,20 @@ function selectRecentDoneItems(
   });
 }
 
+function resolveActiveRoundStartedAt(
+  round: PairRound,
+  live?: ShellLiveContext,
+): string {
+  const liveRuns = live?.liveRuns ? Object.values(live.liveRuns) : [];
+  const latestBatch = live?.pendingFeedback?.at(-1);
+  return (
+    findMainOrBatchStart(liveRuns, latestBatch) ??
+    live?.liveStatus?.startedAt ??
+    round.startedAt ??
+    round.createdAt
+  );
+}
+
 export function renderWorkProgressSection(
   session: PairSession,
   round: PairRound,
@@ -420,7 +450,7 @@ export function renderWorkProgressSection(
     if (items.length > 0) {
       return renderRoundProgressCard({
         roundNumber: round.number,
-        startedAt: round.startedAt ?? round.createdAt,
+        startedAt: resolveActiveRoundStartedAt(round, live),
         items,
       });
     }
