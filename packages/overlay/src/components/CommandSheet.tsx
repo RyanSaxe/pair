@@ -108,6 +108,7 @@ export interface CommandSheetProps {
   readonly hideRevisionFooter?: boolean;
   readonly initialTab?: SheetInitialTab;
   readonly initialThreadId?: string;
+  readonly initialNotificationId?: string;
   readonly pendingReplyDraft?: SheetPendingReplyDraft;
   readonly hasPrevious: boolean;
   readonly revision: number;
@@ -255,7 +256,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     () => props.pendingReplyDraft?.threadKey ?? null,
   );
   const [mobileView, setMobileView] = useState<"list" | "detail">(() =>
-    resolveInitialMobileView(props.initialThreadId),
+    resolveInitialMobileView(
+      props.initialThreadId,
+      props.initialNotificationId,
+    ),
   );
   const [openFilterMenu, setOpenFilterMenu] = useState<OpenFilterMenu>(null);
   const [stickyKeys, setStickyKeys] = useState<Set<string>>(() => new Set());
@@ -299,12 +303,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         allItems: data.allItems,
         effectiveView: data.effectiveView,
         initialThreadId: props.initialThreadId,
+        initialNotificationId: props.initialNotificationId,
       }),
     [
       data.visibleItems,
       data.allItems,
       data.effectiveView,
       props.initialThreadId,
+      props.initialNotificationId,
     ],
   );
 
@@ -371,6 +377,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     allItems: data.allItems,
     selectedKey,
     initialThreadId: props.initialThreadId,
+    initialNotificationId: props.initialNotificationId,
   });
 
   const draftCtrl = useWorkbenchDrafts({

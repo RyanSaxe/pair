@@ -256,8 +256,8 @@
   transition: none;
 }
 
-.dock.folding .dock-items .pill.primary.has-drafts,
-.dock.folding .dock-items .pill.primary.has-drafts:hover {
+.dock.folding .dock-items .pill.primary,
+.dock.folding .dock-items .pill.primary:hover {
   background: var(--accent);
   transition: none;
 }
@@ -526,25 +526,14 @@
   justify-content: center;
   padding: 0;
   border-radius: var(--dock-btn-r);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
-  font-weight: 600;
-}
-
-.dock [data-act="send"].has-drafts {
   background: var(--accent);
   color: var(--on-accent);
   box-shadow: inset 0 1px 0 var(--specular-hi);
+  font-weight: 600;
 }
 
 @media (hover: hover) {
   .dock [data-act="send"]:hover {
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
-    color: var(--accent);
-  }
-
-  .dock [data-act="send"].has-drafts:hover {
     background: color-mix(in srgb, var(--accent) 88%, var(--fg));
     color: var(--on-accent);
   }

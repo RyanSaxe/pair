@@ -502,9 +502,17 @@ function advanceHtmlToken(content: string, lower: string, pos: number): number {
   return pos + 1;
 }
 
+const MUTED_TEXT_COLOR_RE =
+  /(?:^|[;{\s])color\s*:\s*var\(\s*--muted\s*(?:,|\))/i;
+
 export function validateHtmlContent(content: string): void {
   if (content.trim().length === 0) {
     throw new Error("Invalid HTML: content must not be empty.");
+  }
+  if (MUTED_TEXT_COLOR_RE.test(content)) {
+    throw new Error(
+      "Invalid HTML: do not use `color: var(--muted)` for text (`--muted` is a surface background fill and renders dark-on-dark). Use `var(--fg-2)` or `var(--muted-foreground)` instead.",
+    );
   }
   const lower = content.toLowerCase();
   let i = 0;

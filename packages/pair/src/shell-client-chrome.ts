@@ -110,7 +110,21 @@ export const SHELL_CLIENT_CHROME_SCRIPT = `
     return merged;
   }
 
+  function isAutomatedBrowser() {
+    return typeof navigator !== "undefined" && navigator.webdriver === true;
+  }
+
+  let pendingSeenCleanup = null;
+
+  function clearPendingSeen() {
+    if (typeof pendingSeenCleanup === "function") {
+      pendingSeenCleanup();
+      pendingSeenCleanup = null;
+    }
+  }
+
   function persistSeenPagesToHub(round, pageIds) {
+    if (isAutomatedBrowser()) return;
     if (!round || !Array.isArray(pageIds) || pageIds.length === 0) return;
     const url =
       "/api/pair/sessions/" + encodeURIComponent(BOOT.sessionId) + "/seen";
@@ -121,6 +135,68 @@ export const SHELL_CLIENT_CHROME_SCRIPT = `
     })
       .then((res) => res.text())
       .catch(() => {});
+  }
+
+  function scheduleHumanSeenPersist(round, pageId) {
+    clearPendingSeen();
+    if (isAutomatedBrowser()) return;
+    let settled = false;
+    let timerId = null;
+
+    const commit = () => {
+      if (settled) return;
+      if (document.visibilityState === "hidden") return;
+      settled = true;
+      cleanup();
+      const serverSet = serverSeenByRound.get(round) || new Set();
+      if (!serverSet.has(pageId)) {
+        serverSet.add(pageId);
+        serverSeenByRound.set(round, serverSet);
+        persistSeenPagesToHub(round, [pageId]);
+      }
+    };
+
+    const startDwell = () => {
+      if (settled || timerId !== null) return;
+      if (document.visibilityState === "hidden") return;
+      timerId = window.setTimeout(commit, 800);
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        if (timerId !== null) {
+          window.clearTimeout(timerId);
+          timerId = null;
+        }
+      } else {
+        startDwell();
+      }
+    };
+
+    const onInteract = () => {
+      commit();
+    };
+
+    const cleanup = () => {
+      if (timerId !== null) {
+        window.clearTimeout(timerId);
+        timerId = null;
+      }
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pointerdown", onInteract, true);
+      window.removeEventListener("keydown", onInteract, true);
+      window.removeEventListener("wheel", onInteract, true);
+      window.removeEventListener("scroll", onInteract, true);
+      if (pendingSeenCleanup === cleanup) pendingSeenCleanup = null;
+    };
+
+    pendingSeenCleanup = cleanup;
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pointerdown", onInteract, { capture: true, passive: true });
+    window.addEventListener("keydown", onInteract, { capture: true, passive: true });
+    window.addEventListener("wheel", onInteract, { capture: true, passive: true });
+    window.addEventListener("scroll", onInteract, { capture: true, passive: true });
+    startDwell();
   }
 
   function applyServerSeenPages(round, pageIds) {
@@ -139,15 +215,14 @@ export const SHELL_CLIENT_CHROME_SCRIPT = `
     const serverSet = serverSeenByRound.get(round) || new Set();
     const needsServer = !serverSet.has(pageId);
     seen.add(pageId);
-    serverSet.add(pageId);
-    serverSeenByRound.set(round, serverSet);
     writeLocalSeenPages(round, seen);
     if (needsServer) {
-      persistSeenPagesToHub(round, [pageId]);
+      scheduleHumanSeenPersist(round, pageId);
     }
   }
 
   function syncLocalSeenPagesToHub(round) {
+    if (isAutomatedBrowser() || document.visibilityState === "hidden") return;
     if (!round) return;
     const local = readLocalSeenPages(round);
     if (local.size === 0) return;

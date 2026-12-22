@@ -111,6 +111,7 @@ export type OverlaySurface =
       kind: "sheet";
       initialTab?: SheetInitialTab;
       initialThreadId?: string;
+      initialNotificationId?: string;
       pendingReplyDraft?: SheetPendingReplyDraft;
     }
   | { kind: "send" }

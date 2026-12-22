@@ -22,7 +22,6 @@ import {
 } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
-import type { SheetInitialTab } from "../state/surface.ts";
 import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import {
@@ -478,27 +477,12 @@ export function handleWorkbenchDialogKeyDown(
   handleDialogListKey(ev, ctx);
 }
 
-export function resolveSelectedWorkbenchItem(options: {
-  visibleItems: readonly WorkbenchItem[];
-  allItems?: readonly WorkbenchItem[];
-  selectedKey: string | null;
-  initialThreadId?: string;
-}): WorkbenchItem | null {
-  const { visibleItems, allItems, selectedKey, initialThreadId } = options;
-  if (selectedKey) {
-    const exact = visibleItems.find((item) => item.key === selectedKey);
-    if (exact) return exact;
-    const fallback = allItems?.find((item) => item.key === selectedKey);
-    if (fallback) return fallback;
-  }
-  if (initialThreadId) {
-    const byInitial = visibleItems.find(
-      (item) => item.kind === "thread" && item.threadId === initialThreadId,
-    );
-    if (byInitial) return byInitial;
-  }
-  return visibleItems[0] ?? null;
-}
+export {
+  includeInitialThread,
+  resolveInitialMobileView,
+  resolveInitialWorkbenchView,
+  resolveSelectedWorkbenchItem,
+} from "./commandSheetSelection.ts";
 
 function formatPickToastLabel(optionLabel: string): string {
   const short =
@@ -598,26 +582,6 @@ export function openWorkbenchItemAction(
   openWorkbenchThreadAction(item, handlers, flushAll);
 }
 
-export function includeInitialThread(options: {
-  visibleItems: readonly WorkbenchItem[];
-  allItems: readonly WorkbenchItem[];
-  effectiveView: WorkbenchView;
-  initialThreadId?: string;
-}): readonly WorkbenchItem[] {
-  const { visibleItems, allItems, effectiveView, initialThreadId } = options;
-  if (!initialThreadId || effectiveView !== "inbox") return visibleItems;
-  const initial = allItems.find(
-    (item) =>
-      item.kind === "thread" &&
-      !item.resolved &&
-      item.threadId === initialThreadId,
-  );
-  if (!initial || visibleItems.some((item) => item.key === initial.key)) {
-    return visibleItems;
-  }
-  return [initial, ...visibleItems];
-}
-
 export function isParsedQueryActive(parsed: {
   searchText: string;
   activeNamespace: string | null;
@@ -628,22 +592,6 @@ export function isParsedQueryActive(parsed: {
     parsed.activeNamespace !== null ||
     parsed.unknownNamespace !== null
   );
-}
-
-export function resolveInitialWorkbenchView(
-  initialTab: SheetInitialTab | undefined,
-  initialThreadId: string | undefined,
-): WorkbenchView {
-  if (initialTab === "hubs") return "hubs";
-  if (initialTab === "all") return "search";
-  if (initialTab === "updates") return "inbox";
-  return initialThreadId ? "inbox" : "search";
-}
-
-export function resolveInitialMobileView(
-  initialThreadId: string | undefined,
-): "list" | "detail" {
-  return initialThreadId ? "detail" : "list";
 }
 
 export function resolveReplyToastLabel(

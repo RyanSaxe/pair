@@ -356,7 +356,7 @@ function renderSheet(
   const initialTab: SheetInitialTab | undefined = surface.initialTab;
   return (
     <CommandSheet
-      key={`${initialTab ?? "default"}:${surface.initialThreadId ?? ""}`}
+      key={`${initialTab ?? "default"}:${surface.initialThreadId ?? ""}:${surface.initialNotificationId ?? ""}`}
       artifactId={env.artifactId}
       artifactTitle={ctx.artifactTitle}
       apiBase={env.apiBase}
@@ -368,6 +368,7 @@ function renderSheet(
       hideRevisionFooter={ctx.hideRevisionFooter}
       initialTab={initialTab}
       initialThreadId={surface.initialThreadId}
+      initialNotificationId={surface.initialNotificationId}
       pendingReplyDraft={surface.pendingReplyDraft}
       hasPrevious={sync.hasPrevious}
       revision={sync.revision}

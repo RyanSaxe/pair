@@ -34,6 +34,7 @@ import { isOriginRelativeHref } from "./state/notifications.ts";
 import {
   filterCurrentPageNotifications,
   isDifferentNotificationRoute,
+  isSummaryOnlyNotification,
   navigateToNotification,
 } from "./notificationJump.ts";
 import type { StatusPillAction } from "./state/status.ts";
@@ -51,7 +52,11 @@ import type { OverlayTransport } from "./transport.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
-export { filterCurrentPageNotifications, navigateToNotification };
+export {
+  filterCurrentPageNotifications,
+  isSummaryOnlyNotification,
+  navigateToNotification,
+};
 
 export function resolveInitialOverlaySurface(): OverlaySurface {
   const { openInbox, threadId } = parseInboxLocationParams(

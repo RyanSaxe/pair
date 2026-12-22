@@ -34,9 +34,9 @@
   touch-action: pan-y;
   display: flex;
   flex-direction: column;
-  padding-bottom: 16px;
+  padding-bottom: 4px;
   scroll-padding-top: 12px;
-  scroll-padding-bottom: 16px;
+  scroll-padding-bottom: 8px;
 }
 
 .send-body {
@@ -53,7 +53,11 @@
   border-top: 1px solid var(--line);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+}
+
+.send-compose > :not(.send-banner-fold) + :not(.send-banner-fold) {
+  margin-top: 8px;
 }
 
 .send-compose:first-child {
@@ -181,6 +185,11 @@
   grid-template-rows: 1fr;
   opacity: 1;
   pointer-events: auto;
+  margin-top: 8px;
+}
+
+.send-banner-fold[data-open="true"]:first-child {
+  margin-top: 0;
 }
 
 .send-banner-fold-inner {
@@ -726,7 +735,6 @@
 
 .ov-root[data-vv-short="true"] .send-compose {
   padding: 6px 10px 8px;
-  gap: 6px;
 }
 
 .ov-root[data-vv-short="true"] .send-msg-bar {

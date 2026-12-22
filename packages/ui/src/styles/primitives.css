@@ -197,22 +197,14 @@
 
   .pk-tabs-bar {
     display: inline-flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     max-width: 100%;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
     gap: 4px;
     padding: 3px;
     background: var(--pk-surface-2);
     border-radius: var(--pk-radius-sm);
     border: 1px solid var(--pk-border);
     margin-bottom: 12px;
-  }
-
-  .pk-tabs-bar::-webkit-scrollbar {
-    display: none;
   }
 
   .pk-tab {

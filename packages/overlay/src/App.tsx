@@ -109,6 +109,7 @@ import {
   closePopoverDraft,
   handleEscapeAction,
   handleStatusPillAction,
+  isSummaryOnlyNotification,
   jumpOnCurrentPage,
   navigateToNotification,
   openFeedbackItem,
@@ -400,6 +401,23 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     navigateToNotification(item);
   };
 
+  const openUpdatesSheetOn = (focus: {
+    initialThreadId?: string;
+    initialNotificationId?: string;
+  }): void => {
+    notifications.refresh();
+    sync.markSheetOpened();
+    dispatch({
+      type: "set_surface",
+      next: { kind: "sheet", initialTab: "updates", ...focus },
+    });
+  };
+
+  const openNotificationFromCycle = (item: NotificationItem): void =>
+    isSummaryOnlyNotification(item)
+      ? openUpdatesSheetOn({ initialNotificationId: item.id })
+      : jumpToNotification(item, { autoFocusComposer: false });
+
   const cycleUnread = (scope: UnreadJumpScope): void => {
     if (surface.kind === "sheet") {
       window.dispatchEvent(
@@ -423,7 +441,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     clearShieldModes();
     setPopoverError(null);
     if (picked.kind === "notification") {
-      jumpToNotification(picked.notification, { autoFocusComposer: false });
+      openNotificationFromCycle(picked.notification);
       return;
     }
     markMatchingNotificationsRead(picked.threadId);
@@ -444,16 +462,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       navigateHostOrAssign(picked.href);
       return;
     }
-    notifications.refresh();
-    sync.markSheetOpened();
-    dispatch({
-      type: "set_surface",
-      next: {
-        kind: "sheet",
-        initialTab: "updates",
-        initialThreadId: picked.threadId,
-      },
-    });
+    openUpdatesSheetOn({ initialThreadId: picked.threadId });
   };
 
   const pres = deriveOverlayPresentation({
@@ -554,16 +563,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onOpenWorkbenchThread: (threadId) => {
       clearShieldModes();
       setSheetError(null);
-      notifications.refresh();
-      sync.markSheetOpened();
-      dispatch({
-        type: "set_surface",
-        next: {
-          kind: "sheet",
-          initialTab: "updates",
-          initialThreadId: threadId,
-        },
-      });
+      openUpdatesSheetOn({ initialThreadId: threadId });
     },
     onFindText: (q) => {
       dispatch({

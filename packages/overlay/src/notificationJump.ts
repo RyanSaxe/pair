@@ -13,6 +13,13 @@ import {
 } from "./route.ts";
 import { isOriginRelativeHref } from "./state/notifications.ts";
 
+export function isSummaryOnlyNotification(item: NotificationItem): boolean {
+  const href = item.href || "";
+  if (href.includes("#proposal=")) return false;
+  const target = parseOverlayHashTarget(href);
+  return target?.kind !== "thread" && target?.kind !== "note";
+}
+
 export function navigateToNotification(item: NotificationItem): void {
   const target = isOriginRelativeHref(item.href)
     ? item.href
