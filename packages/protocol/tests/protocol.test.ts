@@ -118,8 +118,15 @@ void test("theme presets meet WCAG contrast floors for fg-3, rose-pine dark ok, 
         contrastRatio(tokens["fg-3"], tokens.card) >= 4.2,
         `${preset.id}.${mode} --fg-3 on --card below 4.2`,
       );
+      assert.notEqual(
+        tokens.warn,
+        tokens.note,
+        `${preset.id}.${mode} --warn must stay distinct from --note`,
+      );
     }
   }
+  assert.equal(THEME_PRESETS.catppuccin.light.warn, "#df8e1d");
+  assert.equal(THEME_PRESETS.catppuccin.dark.warn, "#f9e2af");
   const rpDark = THEME_PRESETS["rose-pine"].dark;
   assert.ok(contrastRatio(rpDark.ok, rpDark.raise) >= 4.5);
   const tnLight = THEME_PRESETS["tokyo-night"].light;

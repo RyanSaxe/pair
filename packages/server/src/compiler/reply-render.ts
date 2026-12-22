@@ -32,6 +32,7 @@ const REPLY_THEME_TOKENS_STYLE = `
     --on-accent: #ffffff;
     --ok: #40a02b;
     --note: #8839ef;
+    --warn: #df8e1d;
     --red: #d20f39;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 5%, transparent);
     --reply-page: #eff1f5;
@@ -59,6 +60,7 @@ const REPLY_THEME_TOKENS_STYLE = `
     --on-accent: #1e1e2e;
     --ok: #a6e3a1;
     --note: #cba6f7;
+    --warn: #f9e2af;
     --red: #f38ba8;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
     --reply-page: #1a1a27;

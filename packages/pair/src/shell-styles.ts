@@ -579,11 +579,11 @@ body.pair-shell-body {
   color: currentColor;
 }
 :root[data-theme="dark"] .pair-nav-ver.is-past {
-  color: var(--note);
+  color: var(--warn);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .pair-nav-ver.is-past {
-    color: var(--note);
+    color: var(--warn);
   }
 }
 .pair-nav-vers {

@@ -380,11 +380,7 @@
 }
 
 .dock .pill.outline-btn.is-past {
-  color: var(--note);
-}
-
-.ov-root[data-theme="light"] .dock .pill.outline-btn.is-past {
-  color: #8a5400;
+  color: var(--warn-fg);
 }
 
 .dock .pill > .ic {

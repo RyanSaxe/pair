@@ -50,6 +50,7 @@ dark themes without hardcoded colors:
 | `--accent` (`--primary`, `--ring`) | Interactive highlight and primary action color |
 | `--on-accent` (`--primary-foreground`) | Foreground text placed on `--accent` backgrounds |
 | `--note` | Annotation note highlight |
+| `--warn` | Warning or caution state |
 | `--ok` | Positive or completed state |
 | `--red` (`--destructive`) | Destructive or error state |
 | `--ink` | High-contrast surface ink |

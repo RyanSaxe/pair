@@ -432,7 +432,7 @@
 .settings-row-warn {
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--note-fg);
+  color: var(--warn-fg);
   line-height: 1.4;
 }
 
@@ -546,7 +546,8 @@
 .settings-error {
   padding: 8px 10px;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--note) 14%, transparent);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 30%, transparent);
   color: var(--fg);
   font-size: 12px;
 }

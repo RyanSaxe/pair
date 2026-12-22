@@ -471,7 +471,7 @@
 }
 
 .cw-row-sub mark {
-  background: color-mix(in srgb, var(--note) 26%, transparent);
+  background: color-mix(in srgb, var(--warn) 26%, transparent);
   color: var(--fg);
   border-radius: 2px;
 }
@@ -829,7 +829,7 @@
 }
 
 .cw-doc mark {
-  background: color-mix(in srgb, var(--note) 24%, transparent);
+  background: color-mix(in srgb, var(--warn) 24%, transparent);
   color: inherit;
   border-radius: 2px;
 }

@@ -131,11 +131,7 @@
 }
 
 .outline-row-ver.is-past {
-  color: var(--note);
-}
-
-.ov-root[data-theme="light"] .outline-row-ver.is-past {
-  color: #8a5400;
+  color: var(--warn-fg);
 }
 
 .outline-row-chev {

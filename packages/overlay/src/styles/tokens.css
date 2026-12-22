@@ -90,6 +90,8 @@ mark.pair-hit[data-active="true"] {
   --cw-hit-active-ring: #d97706;
   --note: #8839ef;
   --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
+  --warn: #df8e1d;
+  --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
   --ok: #40a02b;
   --red: #d20f39;
   --ink: #fdfdfe;
@@ -128,6 +130,8 @@ mark.pair-hit[data-active="true"] {
   --cw-hit-active-ring: #fbbf24;
   --note: #cba6f7;
   --note-fg: var(--note);
+  --warn: #f9e2af;
+  --warn-fg: var(--warn);
   --ok: #a6e3a1;
   --red: #f38ba8;
   --ink: #2b2c3d;

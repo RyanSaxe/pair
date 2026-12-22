@@ -238,7 +238,7 @@ void test("Option C runs grouping and calm status pill states (working, multi-ag
   assert.equal(multiPill.drawerEnabled, true);
   assert.equal(multiPill.runs?.length, 3);
 
-  // Waiting for you (--note dot via warn tone)
+  // Waiting for you (--warn dot via warn tone)
   const waitingPill = selectStatusPill({
     connectionState: "connected",
     sending: false,

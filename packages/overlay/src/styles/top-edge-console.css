@@ -260,7 +260,7 @@
 }
 
 .tec-dot[data-tone="warn"] {
-  background: var(--note);
+  background: var(--warn);
 }
 
 .tec-dot[data-tone="danger"] {
@@ -286,6 +286,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.tec[data-idle="true"] .tec-title {
+  font-weight: 500;
+  color: var(--fg-2);
 }
 
 .tec-meta {
@@ -408,12 +413,12 @@
 }
 
 .tec-chip.is-warn {
-  background: color-mix(in srgb, var(--note) 16%, transparent);
-  color: var(--note-fg);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  color: var(--warn-fg);
 }
 
 .tec-chip.is-warn:hover {
-  background: color-mix(in srgb, var(--note) 24%, transparent);
+  background: color-mix(in srgb, var(--warn) 24%, transparent);
 }
 
 .tec-chip.is-ok {
@@ -469,7 +474,7 @@
 }
 
 .tec-shelf[data-tone="warn"] {
-  background: color-mix(in srgb, var(--note) 5.5%, transparent);
+  background: color-mix(in srgb, var(--warn) 5.5%, transparent);
 }
 
 .tec-shelf[data-tone="accent"] {
@@ -882,7 +887,7 @@
 }
 
 .tec-fill[data-tone="warn"] {
-  --tec-fill-color: var(--note);
+  --tec-fill-color: var(--warn);
 }
 
 .tec-fill[data-tone="danger"] {
