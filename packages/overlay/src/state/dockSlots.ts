@@ -203,7 +203,7 @@ export function defaultDockSlot(
 ): DockSlot {
   return isCoarseOrNarrowHorizontalOnly(viewportWidth, viewportHeight)
     ? "bc"
-    : "rm";
+    : "bc";
 }
 
 export function resolveEffectiveDockSlot(

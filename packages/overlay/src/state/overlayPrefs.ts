@@ -45,7 +45,7 @@ export interface ResolvedOverlayPrefs {
 const DEFAULT_QUICK_REACTIONS: readonly string[] = ["👍"];
 
 const DEFAULT_PREFS: ResolvedOverlayPrefs = {
-  desktop: { dockSlot: "rm", statusSlot: "tc", statusVisibility: "visible" },
+  desktop: { dockSlot: "bc", statusSlot: "tc", statusVisibility: "visible" },
   compact: { dockSlot: "bc", statusSlot: "tc", statusVisibility: "visible" },
   activityBar: "sweep",
   defaultCommentMode: "note",
@@ -257,6 +257,7 @@ export function resolveLayoutBucket(
 }
 
 let currentPrefs: ResolvedOverlayPrefs = DEFAULT_PREFS;
+let desktopDockExplicit = false;
 let activeHubBase = "";
 const listeners = new Set<() => void>();
 
@@ -266,7 +267,19 @@ function emitChange(): void {
   }
 }
 
-function persistPatchToHub(patch: OverlayPreferences): void {
+interface OverlayPreferencesPatch {
+  desktop?: {
+    dockSlot?: DockSlot | null;
+    statusSlot?: StatusSlot;
+    statusVisibility?: StatusVisibility;
+  };
+  compact?: OverlayPreferences["compact"];
+  activityBar?: OverlayPreferences["activityBar"];
+  defaultCommentMode?: OverlayPreferences["defaultCommentMode"];
+  quickReactions?: OverlayPreferences["quickReactions"];
+}
+
+function persistPatchToHub(patch: OverlayPreferencesPatch): void {
   if (typeof fetch !== "function") return;
   const url = `${activeHubBase}/api/config`;
   void fetch(url, {
@@ -287,6 +300,7 @@ export function initOverlayPrefs(options: {
 }): void {
   activeHubBase = options.hubBase ?? "";
   if (options.initial) {
+    desktopDockExplicit = isDockSlot(options.initial.desktop?.dockSlot);
     currentPrefs = normalizeOverlayPrefs(options.initial);
     emitChange();
     return;
@@ -299,6 +313,7 @@ export function initOverlayPrefs(options: {
     .then((raw: unknown) => {
       const parsed = parseOverlayPrefsFromConfigPayload(raw);
       if (!parsed) return;
+      desktopDockExplicit = isDockSlot(parsed.desktop?.dockSlot);
       currentPrefs = normalizeOverlayPrefs(parsed);
       emitChange();
     })
@@ -310,8 +325,31 @@ export function initOverlayPrefs(options: {
 export function applyServerOverlayPrefs(
   overlay: OverlayPreferences | undefined | null,
 ): void {
+  desktopDockExplicit = isDockSlot(overlay?.desktop?.dockSlot);
   currentPrefs = normalizeOverlayPrefs(overlay);
   emitChange();
+}
+
+export function isDesktopDockExplicit(): boolean {
+  return desktopDockExplicit;
+}
+
+export function clearDesktopDockOverride(): ResolvedOverlayPrefs {
+  desktopDockExplicit = false;
+  const nextDesktop = normalizeDesktopPair({
+    statusSlot: currentPrefs.desktop.statusSlot,
+    statusVisibility: currentPrefs.desktop.statusVisibility,
+  });
+  currentPrefs = { ...currentPrefs, desktop: nextDesktop };
+  emitChange();
+  persistPatchToHub({
+    desktop: {
+      dockSlot: null,
+      statusSlot: nextDesktop.statusSlot,
+      statusVisibility: nextDesktop.statusVisibility,
+    },
+  });
+  return currentPrefs;
 }
 
 export function readOverlayPrefs(): ResolvedOverlayPrefs {
@@ -399,9 +437,23 @@ export function setBarPlacementSlot(options: {
     target,
     slot,
   );
+  const dockSlotChanged =
+    nextDesktop.dockSlot !== currentPrefs.desktop.dockSlot;
+  if (target === "dock" || dockSlotChanged) {
+    desktopDockExplicit = true;
+  }
   currentPrefs = { ...currentPrefs, desktop: nextDesktop };
   emitChange();
-  persistPatchToHub({ desktop: { ...nextDesktop } });
+  if (target === "status" && !desktopDockExplicit) {
+    persistPatchToHub({
+      desktop: {
+        statusSlot: nextDesktop.statusSlot,
+        statusVisibility: nextDesktop.statusVisibility,
+      },
+    });
+  } else {
+    persistPatchToHub({ desktop: { ...nextDesktop } });
+  }
   return currentPrefs;
 }
 

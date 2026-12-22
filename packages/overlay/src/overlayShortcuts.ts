@@ -194,6 +194,53 @@ function halfPageScrollDirection(event: KeyboardEvent): 1 | -1 | 0 {
   return 0;
 }
 
+const SCROLLABLE_OVERFLOW_Y = new Set(["auto", "scroll", "overlay"]);
+
+function isScrollableHostCandidate(
+  el: HTMLElement,
+  hostElement: HTMLElement,
+  bounds: { readonly minW: number; readonly minH: number },
+): boolean {
+  if (el === hostElement || hostElement.contains(el)) return false;
+  if (el.clientWidth < bounds.minW || el.clientHeight < bounds.minH) {
+    return false;
+  }
+  if (el.scrollHeight <= el.clientHeight + 2) return false;
+  return SCROLLABLE_OVERFLOW_Y.has(window.getComputedStyle(el).overflowY);
+}
+
+function findPrimaryHostScrollContainer(
+  hostElement: HTMLElement,
+): HTMLElement | null {
+  const docEl = document.scrollingElement;
+  if (docEl && docEl.scrollHeight > docEl.clientHeight + 2) return null;
+  const bounds = {
+    minW: Math.max(240, window.innerWidth * 0.4),
+    minH: Math.max(200, window.innerHeight * 0.4),
+  };
+  let best: HTMLElement | null = null;
+  let bestArea = 0;
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>("*"))) {
+    if (!isScrollableHostCandidate(el, hostElement, bounds)) continue;
+    const area = el.clientWidth * el.clientHeight;
+    if (area > bestArea) {
+      bestArea = area;
+      best = el;
+    }
+  }
+  return best;
+}
+
+function scrollHalfPageTarget(target: HTMLElement | null, dir: 1 | -1): void {
+  const behavior: ScrollBehavior = window.matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  ).matches
+    ? "auto"
+    : "smooth";
+  const delta = Math.round((target?.clientHeight ?? window.innerHeight) * 0.5);
+  (target ?? window).scrollBy({ top: delta * dir, behavior });
+}
+
 export function handleHalfPageScrollShortcut(
   event: KeyboardEvent,
   opts: { surface: OverlaySurface; hostElement: HTMLElement },
@@ -206,15 +253,11 @@ export function handleHalfPageScrollShortcut(
   }
   event.preventDefault();
   event.stopPropagation();
-  const target = findActiveScrollTarget(opts.surface, opts.hostElement);
-  if (inComposer && !target) return true;
-  const behavior: ScrollBehavior = window.matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  ).matches
-    ? "auto"
-    : "smooth";
-  const delta = Math.round((target?.clientHeight ?? window.innerHeight) * 0.5);
-  (target ?? window).scrollBy({ top: delta * dir, behavior });
+  const overlayTarget = findActiveScrollTarget(opts.surface, opts.hostElement);
+  if (inComposer && !overlayTarget) return true;
+  const target =
+    overlayTarget ?? findPrimaryHostScrollContainer(opts.hostElement);
+  scrollHalfPageTarget(target, dir);
   return true;
 }
 

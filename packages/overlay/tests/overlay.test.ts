@@ -592,9 +592,9 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
 });
 
 void test("defaultDockPlace, dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
-  assert.equal(DEFAULT_DESKTOP_PLACE, "mr");
+  assert.equal(DEFAULT_DESKTOP_PLACE, "bc");
   assert.equal(DEFAULT_MOBILE_PLACE, "bc");
-  assert.equal(defaultDockPlace(1280), "mr");
+  assert.equal(defaultDockPlace(1280), "bc");
   assert.equal(defaultDockPlace(640), "bc");
   assert.equal(defaultDockPlace(375), "bc");
 

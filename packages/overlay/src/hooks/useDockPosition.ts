@@ -41,7 +41,7 @@ export const ZERO_INSETS: SafeInsets = {
   domBottom: 0,
 };
 
-export const DEFAULT_DESKTOP_PLACE: DockPlace = "mr";
+export const DEFAULT_DESKTOP_PLACE: DockPlace = "bc";
 export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
 const MOBILE_BREAKPOINT_PX = 640;
 const DOCK_ORIENTATION_EVENT = "pair-overlay:dock-orientation-changed";
@@ -52,7 +52,9 @@ const VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX = 420;
 function isTooShortForVerticalTouchRail(viewportHeight?: number): boolean {
   if (typeof window === "undefined") return false;
   if (!isCoarsePointer()) return false;
-  const h = viewportHeight ?? readVisualViewport().height;
+  const vv = readVisualViewport();
+  const baseH = viewportHeight ?? vv.height;
+  const h = vv.keyboardOpen ? Math.max(baseH, window.innerHeight) : baseH;
   return h <= VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX;
 }
 

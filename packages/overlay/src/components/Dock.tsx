@@ -38,25 +38,30 @@ import {
   partitionByPriority,
 } from "../state/dockPriority.ts";
 import {
-  computeSlotCoord,
   resolveEffectiveDockSlot,
   slotToDockPlace,
-  slotToEdgeFlush,
-  slotToOrientation,
   type DockEdgeFlush,
   type DockSlot,
 } from "../state/dockSlots.ts";
 import {
+  clearDesktopDockOverride,
   readActiveDockSlot,
   resolveLayoutBucket,
   setBarPlacementSlot,
   subscribeOverlayPrefs,
-  toggleDockSlotEdge,
 } from "../state/overlayPrefs.ts";
 import { isCoarsePointer, isCompactViewport } from "../viewport.ts";
 import { buildDockIconItems } from "./DockItems.tsx";
 import { DockOverflowMenu, type DockOverflowItem } from "./DockOverflow.tsx";
 import { DockSelectionPill } from "./DockSelectionPill.tsx";
+import {
+  DockDragPreviewGhost,
+  resolveDockEdgeFlushState,
+  resolveDockTargetCoord,
+  toggleDockPlacementWithSeam,
+  useDockSeamPlacement,
+  type SettledExpandedSizes,
+} from "./dockPlacementHelpers.tsx";
 import {
   buildDockSummaryChips,
   buildDockSummaryKey,
@@ -71,6 +76,7 @@ const POST_FOLD_TIP_SUPPRESS_MS = 240;
 export interface DockProps {
   place: DockPlace;
   folded: boolean;
+  frameSelector?: string;
   reviewCount: number;
   bellUnreadCount: number;
   pageCommentCount?: number;
@@ -131,12 +137,6 @@ function buildDockClass(
     "ink",
     ...flags.filter(([on]) => on).map(([, name]) => name),
   ].join(" ");
-}
-
-interface SettledExpandedSizes {
-  compact: boolean;
-  bar: { w: number; h: number } | null;
-  railH: number | null;
 }
 
 function sameSize(
@@ -428,49 +428,6 @@ function DockDefaultButtons(
   );
 }
 
-function DockSnapGhost(props: {
-  slot: DockSlot;
-  folded: boolean;
-  compact: boolean;
-  viewport: { w: number; h: number };
-  safe: SafeInsets;
-  settled: SettledExpandedSizes;
-}): ReactElement {
-  const orientation = slotToOrientation(props.slot);
-  const place = slotToDockPlace(props.slot);
-  const fallback = estimateDockSize(place, props.folded, props.compact);
-  let targetSize = fallback;
-  if (!props.folded && orientation === "vertical" && props.settled.railH) {
-    targetSize = { w: fallback.w, h: props.settled.railH };
-  } else if (
-    !props.folded &&
-    orientation === "horizontal" &&
-    props.settled.bar
-  ) {
-    targetSize = props.settled.bar;
-  }
-  const pos = computeSlotCoord({
-    slot: props.slot,
-    size: targetSize,
-    viewport: props.viewport,
-    safe: props.safe,
-  });
-  const edge = slotToEdgeFlush(props.slot);
-  return (
-    <div
-      className={props.folded ? "dock-snap-ghost is-min" : "dock-snap-ghost"}
-      data-edge-flush={edge}
-      aria-hidden="true"
-      style={{
-        left: `${pos.x}px`,
-        top: `${pos.y}px`,
-        width: `${targetSize.w}px`,
-        height: `${targetSize.h}px`,
-      }}
-    />
-  );
-}
-
 function useFoldTransition(options: {
   folded: boolean;
   onBeforeFold?: () => void;
@@ -619,7 +576,7 @@ function useDockLayoutPrefs(
 }
 
 function buildDockMorphKey(opts: {
-  readonly slot: DockSlot;
+  readonly slotKey: string;
   readonly orientation: DockOrientation;
   readonly folded: boolean;
   readonly summaryKey: string;
@@ -628,13 +585,13 @@ function buildDockMorphKey(opts: {
   readonly reviewCount: number;
   readonly readOnlyNotes?: boolean;
 }): string {
-  if (opts.folded) return `${opts.slot}:1:${opts.summaryKey}`;
+  if (opts.folded) return `${opts.slotKey}:1:${opts.summaryKey}`;
   const sendBadge =
     opts.orientation === "horizontal" && opts.readOnlyNotes !== true
       ? (formatSendBadgeCount(opts.reviewCount) ?? "")
       : "";
   return [
-    opts.slot,
+    opts.slotKey,
     "0",
     opts.selectionMode ? "sel" : "bar",
     String(opts.overflowCount),
@@ -669,9 +626,24 @@ export function Dock(props: DockProps): ReactElement {
     morphCaptureRef,
   );
 
-  const effectiveOrientation = slotToOrientation(effectiveSlot);
-  const derivedPlace = slotToDockPlace(effectiveSlot);
   const allowVertical = !isCoarseOrNarrowHorizontalOnly(viewport.w, viewport.h);
+  const placement = useDockSeamPlacement({
+    frameSelector: props.frameSelector,
+    allowVertical,
+    bucket,
+    compact,
+    effectiveSlot,
+    viewport,
+  });
+  const {
+    frameSeam,
+    seamRight,
+    seamAttached,
+    frameSeamTarget,
+    orientation: effectiveOrientation,
+    place: derivedPlace,
+    slotKey,
+  } = placement;
   const chooseSelection = props.selectionMode
     ? props.onChooseSelection
     : undefined;
@@ -722,8 +694,10 @@ export function Dock(props: DockProps): ReactElement {
     settled,
   );
   const size = { w, h };
-  const coord = computeSlotCoord({
-    slot: effectiveSlot,
+  const coord = resolveDockTargetCoord({
+    seamAttached,
+    seamRight,
+    effectiveSlot,
     size,
     viewport,
     safe,
@@ -744,12 +718,21 @@ export function Dock(props: DockProps): ReactElement {
     orientation: effectiveOrientation,
     coord,
     size,
+    expandedBarHeight:
+      settled.bar?.h ?? estimateDockSize("bc", false, compact).h,
     viewport,
+    frameSeamAttached: seamAttached,
   });
 
   const handleSlotCommit = (nextSlot: DockSlot): void => {
     setBarPlacementSlot({ bucket, target: "dock", slot: nextSlot });
     onPlaceChangeRef.current(slotToDockPlace(nextSlot));
+  };
+
+  const handleFrameSeamCommit = (): void => {
+    morphCaptureRef.current();
+    clearDesktopDockOverride();
+    onPlaceChangeRef.current("mr");
   };
 
   const drag = useDockDrag({
@@ -760,12 +743,18 @@ export function Dock(props: DockProps): ReactElement {
     safe,
     size,
     coord,
+    frameSeamTarget,
     guardUntilRef: fold.foldGuardUntilRef,
     onSlotCommit: handleSlotCommit,
+    onFrameSeamCommit: handleFrameSeamCommit,
   });
 
-  const edgeFlush = drag.dragging ? "none" : slotToEdgeFlush(effectiveSlot);
-  const overflowKey = `${effectiveSlot}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
+  const edgeFlush = resolveDockEdgeFlushState({
+    dragging: drag.dragging,
+    seamAttached,
+    effectiveSlot,
+  });
+  const overflowKey = `${slotKey}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
   const overflow = useOverflowMenuState(overflowKey, props.onOpenOverflow);
   const hostFx = useDockHostEffects(dockRef, {
     commentMode: props.commentMode,
@@ -784,7 +773,7 @@ export function Dock(props: DockProps): ReactElement {
   });
 
   const morphKey = buildDockMorphKey({
-    slot: effectiveSlot,
+    slotKey,
     orientation: effectiveOrientation,
     folded: effectiveFolded,
     summaryKey,
@@ -800,8 +789,10 @@ export function Dock(props: DockProps): ReactElement {
     disabled: drag.dragging || drag.still,
     onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {
-      const exactCoord = computeSlotCoord({
-        slot: effectiveSlot,
+      const exactCoord = resolveDockTargetCoord({
+        seamAttached,
+        seamRight,
+        effectiveSlot,
         size: naturalSize,
         viewport,
         safe,
@@ -837,21 +828,28 @@ export function Dock(props: DockProps): ReactElement {
     event.preventDefault();
     event.stopPropagation();
     morph.captureRect();
-    toggleDockSlotEdge(viewport.w, viewport.h);
+    toggleDockPlacementWithSeam({
+      bucket,
+      seamAttached,
+      frameSeam,
+      orientation: effectiveOrientation,
+      viewport,
+    });
   };
 
   return (
     <>
-      {drag.dragging && drag.previewSlot && (
-        <DockSnapGhost
-          slot={drag.previewSlot}
-          folded={effectiveFolded}
-          compact={compact}
-          viewport={viewport}
-          safe={safe}
-          settled={settled}
-        />
-      )}
+      <DockDragPreviewGhost
+        dragging={drag.dragging}
+        previewFrameSeam={drag.previewFrameSeam}
+        previewSlot={drag.previewSlot}
+        seamRight={seamRight}
+        folded={effectiveFolded}
+        compact={compact}
+        viewport={viewport}
+        safe={safe}
+        settled={settled}
+      />
       {selectionHandler && (
         <DockSelectionPill
           place={derivedPlace}
@@ -895,6 +893,7 @@ export function Dock(props: DockProps): ReactElement {
         data-slot={effectiveSlot}
         data-orientation={effectiveOrientation}
         data-edge-flush={edgeFlush}
+        data-frame-seam={seamAttached ? "right" : undefined}
         data-popup-overlap={hostFx.overlapAttr}
         data-sidebar-reappear={sidebarReappear.attr}
         role="toolbar"

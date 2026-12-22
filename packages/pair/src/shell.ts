@@ -390,6 +390,7 @@ function buildOverlayConfig(options: {
     hasPrevious: round.number > 1,
     hideRevisionFooter: false,
     hostOwnsNavigation: true,
+    frameSelector: ".pair-app",
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
     suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],

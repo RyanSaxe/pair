@@ -635,7 +635,15 @@ export function buildShellClientScript(
     const pageData =
       data.data !== undefined && data.data !== null ? data.data : {};
 
-    const previousTop = window.scrollY;
+    function getInnerScrollPane() {
+      const pane = document.querySelector(".pair-scroll");
+      if (!(pane instanceof HTMLElement)) return null;
+      const oy = window.getComputedStyle(pane).overflowY;
+      return oy === "auto" || oy === "scroll" ? pane : null;
+    }
+
+    const innerScroll = getInnerScrollPane();
+    const previousTop = innerScroll ? innerScroll.scrollTop : window.scrollY;
     scrollPositions.set(displayedEntry, previousTop);
     if (opts.popstate) displayedEntry = window.history.state?.pairEntry ?? 0;
     function restoreScroll() {
@@ -645,7 +653,9 @@ export function buildShellClientScript(
         : opts.popstate
           ? (scrollPositions.get(displayedEntry) ?? 0)
           : 0;
-      window.scrollTo(0, nextTop);
+      const pane = getInnerScrollPane();
+      if (pane) pane.scrollTop = nextTop;
+      else window.scrollTo(0, nextTop);
     }
 
     unmountTsxRoot();

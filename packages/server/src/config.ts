@@ -99,11 +99,21 @@ export const WakePatchSchema = z.object({
   provider: WakeProviderCommandSchema.nullable().optional(),
 });
 
+const OverlayPreferencesPatchSchema = OverlayPreferencesSchema.extend({
+  desktop: z
+    .object({
+      dockSlot: OverlayDockSlotSchema.nullable().optional(),
+      statusSlot: OverlayStatusSlotSchema.optional(),
+      statusVisibility: OverlayStatusVisibilitySchema.optional(),
+    })
+    .optional(),
+});
+
 export const ServerConfigPatchSchema = z.object({
   theme: ThemePatchSchema.optional(),
   host: z.string().min(1).nullable().optional(),
   wake: WakePatchSchema.nullable().optional(),
-  overlay: OverlayPreferencesSchema.nullable().optional(),
+  overlay: OverlayPreferencesPatchSchema.nullable().optional(),
 });
 
 export type ServerConfigPatch = z.infer<typeof ServerConfigPatchSchema>;
@@ -189,12 +199,34 @@ function mergeWakeConfig(
   return nextProvider ? { provider: nextProvider } : undefined;
 }
 
+type OverlayDesktopPatch = NonNullable<
+  z.infer<typeof OverlayPreferencesPatchSchema>["desktop"]
+>;
+
+function resolveMergedDesktopDockSlot(
+  current: OverlayPreferencesConfig["desktop"],
+  patch: OverlayDesktopPatch | undefined,
+): z.infer<typeof OverlayDockSlotSchema> | undefined {
+  if (patch?.dockSlot === null) return undefined;
+  return patch?.dockSlot ?? current?.dockSlot;
+}
+
 function mergeDesktopSlots(
   current: OverlayPreferencesConfig["desktop"],
-  patch: OverlayPreferencesConfig["desktop"],
+  patch: OverlayDesktopPatch | undefined,
 ): OverlayPreferencesConfig["desktop"] {
   if (!current && !patch) return undefined;
-  return { ...current, ...patch };
+  const merged: NonNullable<OverlayPreferencesConfig["desktop"]> = {
+    ...current,
+    ...(patch?.statusSlot ? { statusSlot: patch.statusSlot } : {}),
+    ...(patch?.statusVisibility
+      ? { statusVisibility: patch.statusVisibility }
+      : {}),
+  };
+  const dockSlot = resolveMergedDesktopDockSlot(current, patch);
+  if (dockSlot) merged.dockSlot = dockSlot;
+  else delete merged.dockSlot;
+  return Object.keys(merged).length > 0 ? merged : undefined;
 }
 
 function mergeCompactSlots(
@@ -207,7 +239,7 @@ function mergeCompactSlots(
 
 function mergeOverlayPreferences(
   current: OverlayPreferencesConfig | undefined,
-  patch: OverlayPreferencesConfig | null | undefined,
+  patch: z.infer<typeof OverlayPreferencesPatchSchema> | null | undefined,
 ): OverlayPreferencesConfig | undefined {
   if (patch === undefined) return current;
   if (patch === null) return undefined;

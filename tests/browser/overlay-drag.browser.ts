@@ -268,15 +268,15 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
   await send.locator('button[aria-label="Close send popover"]').click();
   await send.waitFor({ state: "detached" });
 
-  // OutlinePopover (docked at mr with base translate 0 -50%): drags smoothly without jumping
+  // OutlinePopover: drags smoothly without jumping and resets on dblclick
   await page.locator('[data-act="outline"]').click();
   const outline = page.locator(".outline-popover");
   const outlineTitle = outline.locator(".outline-title");
   const outlineInitial = await settledBox(outline);
-  await dragFrom(outlineTitle, { x: -180, y: 70 });
+  await dragFrom(outlineTitle, { x: -180, y: -70 });
   const outlineMoved = await settledBox(outline);
   assertNear(outlineMoved.x, outlineInitial.x - 180, "outline x");
-  assertNear(outlineMoved.y, outlineInitial.y + 70, "outline y");
+  assertNear(outlineMoved.y, outlineInitial.y - 70, "outline y");
   await outlineTitle.dblclick();
   const outlineReset = await settledBox(outline);
   assertNear(outlineReset.x, outlineInitial.x, "outline reset x");

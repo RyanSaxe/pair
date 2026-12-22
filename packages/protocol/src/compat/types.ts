@@ -496,6 +496,7 @@ export interface OverlayConfig {
   readOnlyNotes?: boolean;
   suppressStatusPill?: boolean;
   hostOwnsNavigation?: boolean;
+  frameSelector?: string;
   outline?: OverlayOutlineConfig;
   overlayPrefs?: OverlayPreferences;
 }

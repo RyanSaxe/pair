@@ -920,6 +920,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         <Dock
           place={dock.place}
           folded={dock.folded}
+          frameSelector={props.config.frameSelector}
           reviewCount={sendDraftCount}
           bellUnreadCount={bellUnreadCount}
           pageCommentCount={pageCommentCount}

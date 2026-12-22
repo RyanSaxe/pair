@@ -60,7 +60,16 @@ export const SHELL_CLIENT_EDGES_SCRIPT = `
     if (!block) return () => {};
     const top = block.getBoundingClientRect().top;
     return () => {
-      window.scrollBy(0, block.getBoundingClientRect().top - top);
+      const delta = block.getBoundingClientRect().top - top;
+      const pane = document.querySelector(".pair-scroll");
+      if (pane instanceof HTMLElement) {
+        const oy = window.getComputedStyle(pane).overflowY;
+        if (oy === "auto" || oy === "scroll") {
+          pane.scrollTop += delta;
+          return;
+        }
+      }
+      window.scrollBy(0, delta);
     };
   }
 

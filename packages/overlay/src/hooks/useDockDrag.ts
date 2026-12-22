@@ -19,6 +19,7 @@ import {
   type DockEdgeFlush,
   type DockSlot,
 } from "../state/dockSlots.ts";
+import { isPointerNearFrameSeam } from "./useFrameSeam.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   dockEdgeMargin,
@@ -181,6 +182,7 @@ interface DragState {
   flushX: boolean;
   allowVertical: boolean;
   previewSlot: DockSlot | null;
+  previewFrameSeam: boolean;
   moved: boolean;
   captured: boolean;
 }
@@ -189,6 +191,7 @@ export interface DockDragController {
   still: boolean;
   dragging: boolean;
   previewSlot: DockSlot | null;
+  previewFrameSeam: boolean;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
@@ -304,9 +307,88 @@ function buildInitialDragState(opts: {
     flushX,
     allowVertical,
     previewSlot: null,
+    previewFrameSeam: false,
     moved: false,
     captured: false,
   };
+}
+
+function resolveDragDropPreview(
+  drag: DragState,
+  event: PointerEvent,
+  seam: { readonly right: number; readonly railWidth: number } | null,
+): { readonly nearSeam: boolean; readonly nextSlot: DockSlot | null } {
+  const vp = readVisualViewport();
+  const nearSeam =
+    drag.allowVertical &&
+    seam !== null &&
+    isPointerNearFrameSeam({
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      frameRight: seam.right,
+      viewport: { w: vp.width, h: vp.height },
+      railWidth: seam.railWidth,
+    });
+  if (nearSeam) return { nearSeam: true, nextSlot: null };
+  return {
+    nearSeam: false,
+    nextSlot: resolveNearestDockSlot({
+      pointerX: event.clientX,
+      pointerY: event.clientY,
+      viewport: { w: vp.width, h: vp.height },
+      allowVertical: drag.allowVertical,
+    }),
+  };
+}
+
+function commitDragOutcome(
+  drag: DragState,
+  el: HTMLDivElement | null,
+  handlers: {
+    readonly commit: boolean;
+    readonly onFrameSeamCommit?: () => void;
+    readonly onSlotCommit?: (slot: DockSlot) => void;
+    readonly onPositionCommit?: (coord: DockCoord) => void;
+  },
+): void {
+  if (handlers.commit && drag.previewFrameSeam && handlers.onFrameSeamCommit) {
+    handlers.onFrameSeamCommit();
+    return;
+  }
+  if (handlers.commit && drag.previewSlot && handlers.onSlotCommit) {
+    handlers.onSlotCommit(drag.previewSlot);
+    return;
+  }
+  if (handlers.commit && handlers.onPositionCommit) {
+    handlers.onPositionCommit({
+      x: Math.round(drag.lastX),
+      y: Math.round(drag.lastY),
+    });
+    return;
+  }
+  if (el) {
+    el.style.top = "0px";
+    el.style.bottom = "auto";
+    el.style.translate = `${drag.origX}px ${drag.origY}px`;
+  }
+}
+
+function syncDragPreviewState(opts: {
+  readonly drag: DragState;
+  readonly event: PointerEvent;
+  readonly seam: { readonly right: number; readonly railWidth: number } | null;
+  readonly setPreviewFrameSeam: (next: boolean) => void;
+  readonly setPreviewSlot: (next: DockSlot | null) => void;
+}): void {
+  const preview = resolveDragDropPreview(opts.drag, opts.event, opts.seam);
+  if (opts.drag.previewFrameSeam !== preview.nearSeam) {
+    opts.drag.previewFrameSeam = preview.nearSeam;
+    opts.setPreviewFrameSeam(preview.nearSeam);
+  }
+  if (opts.drag.previewSlot !== preview.nextSlot) {
+    opts.drag.previewSlot = preview.nextSlot;
+    opts.setPreviewSlot(preview.nextSlot);
+  }
 }
 
 export function useDockDrag(options: {
@@ -317,9 +399,14 @@ export function useDockDrag(options: {
   safe: SafeInsets;
   size: { w: number; h: number };
   coord: DockCoord;
+  frameSeamTarget?: {
+    readonly right: number;
+    readonly railWidth: number;
+  } | null;
   guardUntilRef?: { current: number };
   onPositionCommit?: (coord: DockCoord) => void;
   onSlotCommit?: (slot: DockSlot) => void;
+  onFrameSeamCommit?: () => void;
 }): DockDragController {
   const {
     dockRef,
@@ -329,21 +416,28 @@ export function useDockDrag(options: {
     safe,
     size,
     coord,
+    frameSeamTarget = null,
     guardUntilRef,
     onPositionCommit,
     onSlotCommit,
+    onFrameSeamCommit,
   } = options;
   const dragRef = useRef<DragState | null>(null);
   const onCommitRef = useRef(onPositionCommit);
   const onSlotCommitRef = useRef(onSlotCommit);
+  const onFrameSeamCommitRef = useRef(onFrameSeamCommit);
+  const frameSeamTargetRef = useRef(frameSeamTarget);
   const suppressClickUntilRef = useRef(0);
   const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [previewSlot, setPreviewSlot] = useState<DockSlot | null>(null);
+  const [previewFrameSeam, setPreviewFrameSeam] = useState(false);
 
   useEffect(() => {
     onCommitRef.current = onPositionCommit;
     onSlotCommitRef.current = onSlotCommit;
+    onFrameSeamCommitRef.current = onFrameSeamCommit;
+    frameSeamTargetRef.current = frameSeamTarget;
   });
 
   const finishDrag = useCallback(
@@ -354,22 +448,15 @@ export function useDockDrag(options: {
       tryReleaseDockPointer(el, drag);
       setDragging(false);
       setPreviewSlot(null);
+      setPreviewFrameSeam(false);
       if (!drag?.moved) return;
       suppressClickUntilRef.current = performance.now() + 400;
-      if (commit && drag.previewSlot && onSlotCommitRef.current) {
-        onSlotCommitRef.current(drag.previewSlot);
-        return;
-      }
-      if (commit && onCommitRef.current) {
-        onCommitRef.current({
-          x: Math.round(drag.lastX),
-          y: Math.round(drag.lastY),
-        });
-      } else if (el) {
-        el.style.top = "0px";
-        el.style.bottom = "auto";
-        el.style.translate = `${drag.origX}px ${drag.origY}px`;
-      }
+      commitDragOutcome(drag, el, {
+        commit,
+        onFrameSeamCommit: onFrameSeamCommitRef.current,
+        onSlotCommit: onSlotCommitRef.current,
+        onPositionCommit: onCommitRef.current,
+      });
     },
     [dockRef],
   );
@@ -405,17 +492,13 @@ export function useDockDrag(options: {
       }
       applyFreeDragMove(drag, event, dockRef.current);
       if (onSlotCommitRef.current) {
-        const vp = readVisualViewport();
-        const nextSlot = resolveNearestDockSlot({
-          pointerX: event.clientX,
-          pointerY: event.clientY,
-          viewport: { w: vp.width, h: vp.height },
-          allowVertical: drag.allowVertical,
+        syncDragPreviewState({
+          drag,
+          event,
+          seam: frameSeamTargetRef.current,
+          setPreviewFrameSeam,
+          setPreviewSlot,
         });
-        if (drag.previewSlot !== nextSlot) {
-          drag.previewSlot = nextSlot;
-          setPreviewSlot(nextSlot);
-        }
       }
     };
 
@@ -504,6 +587,7 @@ export function useDockDrag(options: {
     still,
     dragging,
     previewSlot,
+    previewFrameSeam,
     onPointerDown,
     onClickCapture,
   };
@@ -688,15 +772,24 @@ export function useSyncDockClearanceVars(opts: {
   readonly orientation: DockOrientation;
   readonly coord: DockCoord;
   readonly size: { readonly w: number; readonly h: number };
+  readonly expandedBarHeight?: number;
   readonly viewport: { readonly w: number; readonly h: number };
+  readonly frameSeamAttached?: boolean;
 }): void {
-  const { orientation, coord, size, viewport } = opts;
+  const {
+    orientation,
+    coord,
+    size,
+    expandedBarHeight,
+    viewport,
+    frameSeamAttached = false,
+  } = opts;
   useLayoutEffect(() => {
     const root = document.documentElement;
     let rightPx = 0;
     let leftPx = 0;
     let bottomPx = 0;
-    if (orientation === "vertical") {
+    if (orientation === "vertical" && !frameSeamAttached) {
       const rightGap = viewport.w - (coord.x + size.w);
       if (rightGap <= EDGE_CLEARANCE_PROXIMITY_PX) {
         rightPx = Math.min(
@@ -709,19 +802,30 @@ export function useSyncDockClearanceVars(opts: {
           Math.max(size.w + 8, Math.round(coord.x + size.w)),
         );
       }
-    } else {
+    } else if (orientation === "horizontal") {
       const bottomGap = viewport.h - (coord.y + size.h);
       if (bottomGap <= EDGE_CLEARANCE_PROXIMITY_PX) {
+        const steadyH = Math.max(size.h, expandedBarHeight ?? size.h);
         bottomPx = Math.min(
-          size.h + 24,
-          Math.max(0, Math.round(viewport.h - coord.y)),
+          steadyH + 24,
+          Math.max(0, Math.round(bottomGap + steadyH)),
         );
       }
     }
     root.style.setProperty("--pair-dock-right", `${rightPx}px`);
     root.style.setProperty("--pair-dock-left", `${leftPx}px`);
     root.style.setProperty("--pair-dock-bottom", `${bottomPx}px`);
-  }, [orientation, coord.x, coord.y, size.w, size.h, viewport.w, viewport.h]);
+  }, [
+    orientation,
+    coord.x,
+    coord.y,
+    size.w,
+    size.h,
+    expandedBarHeight,
+    viewport.w,
+    viewport.h,
+    frameSeamAttached,
+  ]);
 
   useEffect(
     () => (): void => {
@@ -734,239 +838,4 @@ export function useSyncDockClearanceVars(opts: {
   );
 }
 
-const DOCK_MORPH_EASING = "170ms cubic-bezier(0.2, 0.9, 0.3, 1)";
-const DOCK_MORPH_FALLBACK_MS = 200;
-const DOCK_MORPH_TRANSITION = [
-  `width ${DOCK_MORPH_EASING}`,
-  `height ${DOCK_MORPH_EASING}`,
-  `margin-left ${DOCK_MORPH_EASING}`,
-  `margin-right ${DOCK_MORPH_EASING}`,
-  `margin-top ${DOCK_MORPH_EASING}`,
-  `margin-bottom ${DOCK_MORPH_EASING}`,
-  `border-radius ${DOCK_MORPH_EASING}`,
-  "box-shadow 170ms ease",
-].join(", ");
-
-interface MorphRect {
-  readonly left: number;
-  readonly right: number;
-  readonly top: number;
-  readonly bottom: number;
-  readonly w: number;
-  readonly h: number;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-function clearMorphInlineStyles(el: HTMLDivElement): void {
-  el.style.width = "";
-  el.style.height = "";
-  el.style.marginLeft = "";
-  el.style.marginRight = "";
-  el.style.marginTop = "";
-  el.style.marginBottom = "";
-  el.style.overflow = "";
-  el.style.transition = "";
-  delete el.dataset.morphing;
-}
-
-function isNegligibleMorph(prev: MorphRect, next: MorphRect): boolean {
-  return (
-    Math.abs(prev.w - next.w) <= 1 &&
-    Math.abs(prev.h - next.h) <= 1 &&
-    Math.abs(prev.left - next.left) <= 1 &&
-    Math.abs(prev.top - next.top) <= 1
-  );
-}
-
-function startDockFlipMorph(
-  el: HTMLDivElement,
-  opts: {
-    readonly prev: MorphRect;
-    readonly next: MorphRect;
-    readonly onMorphEnd?: () => void;
-  },
-): () => void {
-  const { prev, next, onMorphEnd } = opts;
-  const isRightAnchored = el.style.right !== "" && el.style.right !== "auto";
-  const isBottomAnchored = el.style.bottom !== "" && el.style.bottom !== "auto";
-  const dx = isRightAnchored
-    ? Math.round(next.right - prev.right)
-    : Math.round(prev.left - next.left);
-  const dy = isBottomAnchored
-    ? Math.round(prev.bottom - next.bottom)
-    : Math.round(prev.top - next.top);
-  el.dataset.morphing = "true";
-  el.style.transition = "none";
-  el.style.overflow = "hidden";
-  el.style.width = `${Math.round(prev.w)}px`;
-  el.style.height = `${Math.round(prev.h)}px`;
-  if (isRightAnchored) {
-    el.style.marginRight = `${dx}px`;
-  } else {
-    el.style.marginLeft = `${dx}px`;
-  }
-  if (isBottomAnchored) {
-    el.style.marginBottom = `${-dy}px`;
-  } else {
-    el.style.marginTop = `${dy}px`;
-  }
-  el.getBoundingClientRect();
-  el.style.transition = DOCK_MORPH_TRANSITION;
-  el.style.width = `${next.w}px`;
-  el.style.height = `${next.h}px`;
-  el.style.marginLeft = "0px";
-  el.style.marginRight = "0px";
-  el.style.marginTop = "0px";
-  el.style.marginBottom = "0px";
-
-  let finished = false;
-  let timerId: number | null = null;
-  const finish = (): void => {
-    if (finished) return;
-    finished = true;
-    el.removeEventListener("transitionend", onEnd);
-    if (timerId !== null) window.clearTimeout(timerId);
-    clearMorphInlineStyles(el);
-    onMorphEnd?.();
-  };
-  const onEnd = (ev: TransitionEvent): void => {
-    if (
-      ev.target === el &&
-      (ev.propertyName === "width" ||
-        ev.propertyName === "height" ||
-        ev.propertyName === "margin-left" ||
-        ev.propertyName === "margin-right" ||
-        ev.propertyName === "margin-top")
-    ) {
-      finish();
-    }
-  };
-  el.addEventListener("transitionend", onEnd);
-  timerId = window.setTimeout(finish, DOCK_MORPH_FALLBACK_MS);
-  return finish;
-}
-
-function measureMorphTargetRect(
-  el: HTMLDivElement,
-  resolveTargetPosition?: (
-    el: HTMLDivElement,
-    naturalSize: { readonly w: number; readonly h: number },
-  ) => void,
-): MorphRect {
-  clearMorphInlineStyles(el);
-  const natural = el.getBoundingClientRect();
-  const nextSize = {
-    w: Math.round(natural.width),
-    h: Math.round(natural.height),
-  };
-  if (nextSize.w > 0 && nextSize.h > 0) {
-    resolveTargetPosition?.(el, nextSize);
-  }
-  const target = el.getBoundingClientRect();
-  return {
-    left: target.left,
-    right: target.right,
-    top: target.top,
-    bottom: target.bottom,
-    w: nextSize.w,
-    h: nextSize.h,
-  };
-}
-
-function shouldRunDockMorph(
-  prev: MorphRect | null,
-  next: MorphRect,
-): prev is MorphRect {
-  return (
-    prev !== null && !prefersReducedMotion() && !isNegligibleMorph(prev, next)
-  );
-}
-
-/**
- * Full-rect FLIP morph (left/top or bottom-anchored + width/height with
- * clipped overflow) for dock minimize/expand transitions.
- */
-export function useDockMorph(
-  dockRef: RefObject<HTMLDivElement | null>,
-  opts: {
-    readonly morphKey: string;
-    readonly liveRectKey?: string;
-    readonly disabled: boolean;
-    readonly onMorphEnd?: () => void;
-    readonly resolveTargetPosition?: (
-      el: HTMLDivElement,
-      naturalSize: { readonly w: number; readonly h: number },
-    ) => void;
-  },
-): { captureRect: () => void } {
-  const { morphKey, liveRectKey, disabled, onMorphEnd, resolveTargetPosition } =
-    opts;
-  const prevRectRef = useRef<MorphRect | null>(null);
-  const cleanupRef = useRef<(() => void) | null>(null);
-  const resolveTargetRef = useRef(resolveTargetPosition);
-  const onMorphEndRef = useRef(onMorphEnd);
-  useLayoutEffect(() => {
-    resolveTargetRef.current = resolveTargetPosition;
-    onMorphEndRef.current = onMorphEnd;
-  });
-
-  const captureRect = useCallback((): void => {
-    const el = dockRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      prevRectRef.current = {
-        left: rect.left,
-        right: rect.right,
-        top: rect.top,
-        bottom: rect.bottom,
-        w: rect.width,
-        h: rect.height,
-      };
-    }
-  }, [dockRef]);
-
-  useLayoutEffect(() => {
-    const el = dockRef.current;
-    if (el?.dataset.morphing === "true") captureRect();
-    cleanupRef.current?.();
-    cleanupRef.current = null;
-    if (!morphKey || !el || disabled) {
-      prevRectRef.current = null;
-      return undefined;
-    }
-    const next = measureMorphTargetRect(el, resolveTargetRef.current);
-    const prev = prevRectRef.current;
-    prevRectRef.current = next;
-    if (!shouldRunDockMorph(prev, next)) {
-      onMorphEndRef.current?.();
-      return undefined;
-    }
-    const finish = startDockFlipMorph(el, {
-      prev,
-      next,
-      onMorphEnd: () => {
-        onMorphEndRef.current?.();
-      },
-    });
-    cleanupRef.current = finish;
-    return finish;
-  }, [captureRect, disabled, dockRef, morphKey]);
-
-  useLayoutEffect(() => {
-    const el = dockRef.current;
-    if (!liveRectKey || !el || disabled || el.dataset.morphing === "true") {
-      return;
-    }
-    captureRect();
-  }, [captureRect, disabled, dockRef, liveRectKey]);
-
-  return { captureRect };
-}
+export { useDockMorph } from "./useDockMorph.ts";

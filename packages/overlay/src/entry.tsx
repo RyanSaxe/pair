@@ -291,6 +291,7 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     readOnlyNotes: optionalBoolProp(record, "readOnlyNotes"),
     suppressStatusPill: optionalBoolProp(record, "suppressStatusPill"),
     hostOwnsNavigation: optionalBoolProp(record, "hostOwnsNavigation"),
+    frameSelector: optionalStringProp(record, "frameSelector"),
     outline: parseOutlineConfig(record.outline),
   };
 }

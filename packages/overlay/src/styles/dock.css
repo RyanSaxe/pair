@@ -235,7 +235,16 @@
   width: 2.5px;
 }
 
-.dock.rail[data-at="left"]:not(.min) .pill:not(.primary):not(.grip).on::before {
+/* Keep active pip inboard on right-wall flush slots and flush on frame seam */
+.dock.rail[data-edge-flush="right"]:not(.min)
+  .pill:not(.primary):not(.grip).on::before {
+  left: -3px;
+  right: auto;
+}
+
+.dock.rail[data-at="left"]:not(.min) .pill:not(.primary):not(.grip).on::before,
+.dock.rail[data-frame-seam="right"]:not(.min)
+  .pill:not(.primary):not(.grip).on::before {
   left: -5px;
   right: auto;
 }
@@ -479,10 +488,27 @@
   box-shadow: 0 0 0 1.5px var(--ink);
 }
 
-/* Horizontal Send button: concentric height and radius inside the horizontal row */
+/* Inboard shoulder badges on right-wall flush vertical rails so 2-digit counts never clip */
+.dock.rail[data-edge-flush="right"] .pill .bell-cnt,
+.dock.rail[data-edge-flush="right"] [data-act="send"] .send-cnt {
+  left: -5px;
+  right: auto;
+}
+
+.dock.rail[data-edge-flush="right"] .pill .bell-cnt[data-wide="true"],
+.dock.rail[data-edge-flush="right"]
+  [data-act="send"]
+  .send-cnt[data-wide="true"] {
+  left: -6px;
+  right: auto;
+}
+
+/* Horizontal Send button: concentric height and fixed 70px desktop cell so counts never shift buttons */
 .dock:not(.rail) [data-act="send"] {
   height: var(--dock-btn);
   min-height: var(--dock-btn);
+  min-width: 70px;
+  justify-content: center;
   padding: 0 10px;
   border-radius: var(--dock-btn-r);
   gap: 5px;
@@ -739,6 +765,9 @@
 @media (max-width: 640px) {
   .dock-group-sep {
     display: none;
+  }
+  .dock:not(.rail) [data-act="send"] {
+    min-width: 56px;
   }
 }
 
