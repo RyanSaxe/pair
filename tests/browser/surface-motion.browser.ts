@@ -212,6 +212,107 @@ void test("a phone sheet slides up and back down at one size and unmounts only a
   }
 });
 
+async function verifyOverflowingConsoleExpand(
+  page: Page,
+  hubUrl: string,
+): Promise<void> {
+  // Seed enough runs to overflow the 340px drawer so any scrollbar toggle on morph settle would shift row width and line-wrap height.
+  for (let i = 1; i <= 12; i += 1) {
+    await fetch(`${hubUrl}/api/targets/${SESSION_ID}/status`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        runId: `overflow-${i}`,
+        label: `Long running verification task ${i} with enough words to wrap on width shift`,
+        state: "running",
+        text: `Checking layout stability for overflowing working status drawer row ${i}`,
+      }),
+    });
+  }
+  await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
+  await page.waitForTimeout(200);
+  const expandFrames = await page.evaluate(
+    ({ hostSel, consoleSel, ms }) =>
+      new Promise<
+        Array<{
+          overflowY: string;
+          clientW: number;
+          scrollH: number;
+          clientH: number;
+          rowW: number;
+          rowH: number;
+        }>
+      >((resolve) => {
+        const samples: Array<{
+          overflowY: string;
+          clientW: number;
+          scrollH: number;
+          clientH: number;
+          rowW: number;
+          rowH: number;
+        }> = [];
+        let done = false;
+        const sample = (): void => {
+          if (done) return;
+          const root = document.querySelector(hostSel)?.shadowRoot;
+          const drawer = root?.querySelector(".tec-drawer");
+          const row = root?.querySelector(".tec-run-row");
+          if (drawer && row) {
+            const rect = row.getBoundingClientRect();
+            samples.push({
+              overflowY: getComputedStyle(drawer).overflowY,
+              clientW: drawer.clientWidth,
+              scrollH: drawer.scrollHeight,
+              clientH: drawer.clientHeight,
+              rowW: rect.width,
+              rowH: rect.height,
+            });
+          }
+          requestAnimationFrame(sample);
+        };
+        requestAnimationFrame(sample);
+        const root = document.querySelector(hostSel)?.shadowRoot;
+        const toggle = root?.querySelector<HTMLButtonElement>(
+          `${consoleSel} button[aria-expanded]`,
+        );
+        toggle?.click();
+        setTimeout(() => {
+          done = true;
+          resolve(samples);
+        }, ms);
+      }),
+    { hostSel: HOST, consoleSel: CONSOLE, ms: RECORD_MS },
+  );
+  assert.ok(expandFrames.length > 0, "console drawer expanded with rows");
+  const lastFrame = expandFrames.at(-1);
+  assert.ok(
+    lastFrame && lastFrame.scrollH > lastFrame.clientH,
+    "seeded runs must overflow .tec-drawer to exercise scrollbar gutter stability",
+  );
+  const baseClientW = expandFrames[0]?.clientW ?? 0;
+  const baseW = expandFrames[0]?.rowW ?? 0;
+  const baseH = expandFrames[0]?.rowH ?? 0;
+  for (const frame of expandFrames) {
+    assert.equal(
+      frame.overflowY,
+      "auto",
+      "drawer keeps overflow-y: auto throughout morph so no scrollbar pops in at settle",
+    );
+    assert.ok(
+      Math.abs(frame.clientW - baseClientW) < 0.5,
+      `console drawer clientWidth shifted during expand: ${baseClientW} -> ${frame.clientW}`,
+    );
+    assert.ok(
+      Math.abs(frame.rowW - baseW) < 0.5,
+      `console row width shifted during expand: ${baseW} -> ${frame.rowW}`,
+    );
+    assert.ok(
+      Math.abs(frame.rowH - baseH) < 0.5,
+      `console row height reflowed during expand: ${baseH} -> ${frame.rowH}`,
+    );
+  }
+}
+
 void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async () => {
   const { hubUrl, close } = await setupHub();
   const session = await openPage(
@@ -271,62 +372,7 @@ void test("a desktop modal fades in and out without changing size, and the conso
     );
     assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
 
-    // Expanding the working status console must clip the drawer during morphing so no transient scrollbar shifts rows.
-    await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
-    const expandFrames = await page.evaluate(
-      ({ hostSel, consoleSel, ms }) =>
-        new Promise<
-          Array<{ morphing: boolean; overflowY: string; rowW: number }>
-        >((resolve) => {
-          const samples: Array<{
-            morphing: boolean;
-            overflowY: string;
-            rowW: number;
-          }> = [];
-          let done = false;
-          const sample = (): void => {
-            if (done) return;
-            const root = document.querySelector(hostSel)?.shadowRoot;
-            const tec = root?.querySelector(consoleSel);
-            const drawer = root?.querySelector(".tec-drawer");
-            const row = root?.querySelector(".tec-run-row");
-            if (tec && drawer && row) {
-              samples.push({
-                morphing: tec.getAttribute("data-morphing") === "true",
-                overflowY: getComputedStyle(drawer).overflowY,
-                rowW: row.getBoundingClientRect().width,
-              });
-            }
-            requestAnimationFrame(sample);
-          };
-          requestAnimationFrame(sample);
-          const root = document.querySelector(hostSel)?.shadowRoot;
-          const toggle = root?.querySelector<HTMLButtonElement>(
-            `${consoleSel} button[aria-expanded]`,
-          );
-          toggle?.click();
-          setTimeout(() => {
-            done = true;
-            resolve(samples);
-          }, ms);
-        }),
-      { hostSel: HOST, consoleSel: CONSOLE, ms: RECORD_MS },
-    );
-    assert.ok(expandFrames.length > 0, "console drawer expanded with rows");
-    const baseW = expandFrames[0]?.rowW ?? 0;
-    for (const frame of expandFrames) {
-      if (frame.morphing) {
-        assert.equal(
-          frame.overflowY,
-          "hidden",
-          "drawer hides overflow during morph so no transient scrollbar appears",
-        );
-      }
-      assert.ok(
-        Math.abs(frame.rowW - baseW) < 0.5,
-        `console row width shifted during expand: ${baseW} -> ${frame.rowW}`,
-      );
-    }
+    await verifyOverflowingConsoleExpand(page, hubUrl);
   } finally {
     await session.close();
     await close();

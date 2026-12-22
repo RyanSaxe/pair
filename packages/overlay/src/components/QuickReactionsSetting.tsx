@@ -121,10 +121,6 @@ export function QuickReactionsSetting(props: {
           }
         />
       </div>
-      <span className="settings-group-hint">
-        Shown on agent messages for one-click reactions. Leave empty to use only
-        the picker.
-      </span>
     </div>
   );
 }

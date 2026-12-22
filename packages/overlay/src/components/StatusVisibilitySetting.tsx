@@ -1,4 +1,5 @@
 import type { ReactElement } from "react";
+import { Monitor, Smartphone } from "lucide-react";
 import type { LayoutBucket, StatusVisibility } from "../state/overlayPrefs.ts";
 
 const VISIBILITY_OPTIONS: ReadonlyArray<{
@@ -12,13 +13,17 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
 
 function VisibilityRow(props: {
   readonly label: string;
+  readonly icon: ReactElement;
   readonly bucket: LayoutBucket;
   readonly value: StatusVisibility;
   readonly onChange: (bucket: LayoutBucket, value: StatusVisibility) => void;
 }): ReactElement {
   return (
     <div className="settings-vis-row">
-      <span className="settings-vis-label">{props.label}</span>
+      <span className="settings-vis-label">
+        {props.icon}
+        <span>{props.label}</span>
+      </span>
       <fieldset
         className="settings-seg"
         aria-label={`${props.label} working status visibility`}
@@ -52,20 +57,19 @@ export function StatusVisibilitySetting(props: {
       <div className="settings-vis-rows">
         <VisibilityRow
           label="Desktop"
+          icon={<Monitor size={13} aria-hidden="true" />}
           bucket="desktop"
           value={props.desktop}
           onChange={props.onChange}
         />
         <VisibilityRow
           label="Mobile"
+          icon={<Smartphone size={13} aria-hidden="true" />}
           bucket="compact"
           value={props.compact}
           onChange={props.onChange}
         />
       </div>
-      <span className="settings-group-hint">
-        Hide or start minimized per device. Live runs remain in Work and Inbox.
-      </span>
     </div>
   );
 }
