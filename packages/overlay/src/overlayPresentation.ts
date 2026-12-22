@@ -635,7 +635,11 @@ export function applyOverlayThemeToDom(
 
   window.dispatchEvent(
     new CustomEvent(OVERLAY_THEME_CHANGED_EVENT, {
-      detail: { preset: payload.preset, mode: payload.mode },
+      detail: {
+        preset: payload.preset,
+        mode: payload.mode,
+        themeCss: payload.themeCss,
+      },
     }),
   );
 }

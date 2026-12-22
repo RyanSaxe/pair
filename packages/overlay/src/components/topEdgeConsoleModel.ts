@@ -183,15 +183,31 @@ function isInteractiveToolStatus(status: StatusPillModel): boolean {
   );
 }
 
-function attachUnreadCueToIdle(
+function isPrimaryAgentStatus(status: StatusPillModel): boolean {
+  return Boolean(status.busy) || Boolean(status.drawerEnabled);
+}
+
+function flattenStatusForShelf(status: StatusPillModel): StatusPillModel[] {
+  if (!status.extraStates || status.extraStates.length === 0) {
+    return [status];
+  }
+  const { extraStates, ...head } = status;
+  return [head, ...extraStates];
+}
+
+function stackStatusUnderIdle(
   status: StatusPillModel | null,
   idleStatus: StatusPillModel | null | undefined,
 ): StatusPillModel | null {
-  if (!idleStatus || !status || status.busy) return null;
-  if (!status.dismissKey?.startsWith("unread:")) return null;
+  if (!idleStatus || !status || isPrimaryAgentStatus(status)) return null;
+  const stacked = flattenStatusForShelf(status);
+  const bypassSuppress =
+    Boolean(idleStatus.bypassSuppress) ||
+    stacked.some((item) => Boolean(item.bypassSuppress));
   return {
     ...idleStatus,
-    extraStates: [...(idleStatus.extraStates ?? []), status],
+    ...(bypassSuppress ? { bypassSuppress: true } : {}),
+    extraStates: [...(idleStatus.extraStates ?? []), ...stacked],
   };
 }
 
@@ -207,10 +223,7 @@ export function resolveUnsuppressedStatus(
   const keepIdle =
     opts.statusVisibility === "visible" || opts.statusVisibility === "tucked";
   const raw = keepIdle
-    ? (attachUnreadCueToIdle(status, idleStatus) ??
-      status ??
-      idleStatus ??
-      null)
+    ? (stackStatusUnderIdle(status, idleStatus) ?? status ?? idleStatus ?? null)
     : status;
   if (
     raw &&

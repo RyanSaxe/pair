@@ -27,6 +27,10 @@ function stripArtifactPrefix(path: string, artifactId?: string): string {
   return match ? stripLegacyRevisionSegment(match[1] ?? "/") : path;
 }
 
+function stripCollectionRevisionSegment(path: string): string {
+  return path.replace(/^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/, "$1$2");
+}
+
 export function normalizeRoutePath(
   pathname: string,
   artifactId?: string,
@@ -34,6 +38,7 @@ export function normalizeRoutePath(
   const withoutQuery = pathname.split(/[?#]/, 1)[0] ?? "";
   let path = stripArtifactPrefix(withoutQuery || "/", artifactId);
   if (!path.startsWith("/")) path = `/${path}`;
+  path = stripCollectionRevisionSegment(path);
   if (path.length > 1 && path.endsWith("/")) {
     path = path.replace(/\/+$/, "") || "/";
   }
@@ -69,6 +74,28 @@ export function resolveAnchorRoute(
     return `/s/${encodeURIComponent(artifactId)}/p/${encodedPage}`;
   }
   return `/p/${encodedPage}`;
+}
+
+export function filterItemsByRevision<
+  TNote extends { readonly revision?: number; readonly submittedIn?: string },
+  TThread extends { readonly revision?: number },
+>(opts: {
+  readonly notes: readonly TNote[];
+  readonly threads: readonly TThread[];
+  readonly revision: number | undefined;
+  readonly scopeByRevision: boolean;
+  readonly readOnlyNotes: boolean;
+}): { readonly notes: TNote[]; readonly threads: TThread[] } {
+  if (!opts.scopeByRevision || opts.revision === undefined) {
+    return { notes: [...opts.notes], threads: [...opts.threads] };
+  }
+  const rev = opts.revision;
+  const notes = opts.notes.filter(
+    (note) =>
+      (!note.submittedIn && !opts.readOnlyNotes) || note.revision === rev,
+  );
+  const threads = opts.threads.filter((thread) => thread.revision === rev);
+  return { notes, threads };
 }
 
 export function anchorMatchesRoute(

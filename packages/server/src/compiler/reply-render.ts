@@ -4,87 +4,33 @@
  * pipeline and arbitrary `html` with custom CSS, SVG, or scripts).
  */
 import { buildImportMap, safeJsonForScript, vendorAssetUrl } from "./shell.ts";
-import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
+import {
+  escapeInlineStyleCss,
+  ThemeConfigSchema,
+} from "@ryansaxe/pair-protocol";
+import { formatPageThemeCss } from "../html.ts";
 
 export type ReplyTheme = "light" | "dark";
 
-const REPLY_THEME_TOKENS_STYLE = `
-  :root {
-    --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
-    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-  }
-  :root[data-theme="light"] {
-    color-scheme: light;
-    --background: #fdfdfe;
-    --page: #eff1f5;
-    --card: #f8f9fb;
-    --raise: #ffffff;
-    --ink: #fdfdfe;
-    --foreground: #4c4f69;
-    --fg: #4c4f69;
-    --muted-foreground: #5c5f77;
-    --fg-2: #5c5f77;
-    --fg-3: #6c6f85;
-    --border: rgba(76, 79, 105, 0.13);
-    --line: rgba(76, 79, 105, 0.13);
-    --line-2: rgba(76, 79, 105, 0.24);
-    --wash: rgba(30, 102, 245, 0.1);
-    --wash-2: rgba(76, 79, 105, 0.08);
-    --primary: #1e66f5;
-    --accent: #1e66f5;
-    --accent-soft: rgba(30, 102, 245, 0.12);
-    --primary-foreground: #ffffff;
-    --on-accent: #ffffff;
-    --ok: #40a02b;
-    --note: #8839ef;
-    --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
-    --warn: #df8e1d;
-    --warn-fg: color-mix(in srgb, var(--warn) 62%, #3d2200);
-    --red: #d20f39;
-    --reply-bg-soft: color-mix(in srgb, var(--foreground) 5%, transparent);
-    --reply-page: #eff1f5;
-  }
-  :root[data-theme="dark"] {
-    color-scheme: dark;
-    --background: #262637;
-    --page: #1e1e2e;
-    --card: #252638;
-    --raise: #2e3047;
-    --ink: #2b2c3d;
-    --foreground: #cdd6f4;
-    --fg: #cdd6f4;
-    --muted-foreground: #a6adc8;
-    --fg-2: #a6adc8;
-    --fg-3: #868ba3;
-    --border: rgba(205, 214, 244, 0.13);
-    --line: rgba(205, 214, 244, 0.13);
-    --line-2: rgba(205, 214, 244, 0.24);
-    --wash: rgba(137, 180, 250, 0.14);
-    --wash-2: rgba(205, 214, 244, 0.09);
-    --primary: #89b4fa;
-    --accent: #89b4fa;
-    --accent-soft: rgba(137, 180, 250, 0.15);
-    --primary-foreground: #1e1e2e;
-    --on-accent: #1e1e2e;
-    --ok: #a6e3a1;
-    --note: #cba6f7;
-    --note-fg: var(--note);
-    --warn: #f9e2af;
-    --warn-fg: var(--warn);
-    --red: #f38ba8;
-    --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
-    --reply-page: #1a1a27;
-  }
-`;
+const DEFAULT_REPLY_THEME_CSS = formatPageThemeCss(ThemeConfigSchema.parse({}));
 
-const REPLY_BASE_STYLE = `${REPLY_THEME_TOKENS_STYLE}
+function formatReplyTokensTag(userKitCss?: string): string {
+  const css = userKitCss?.trim() ? userKitCss : DEFAULT_REPLY_THEME_CSS;
+  return `<style data-pair-reply-tokens="1">${escapeInlineStyleCss(css)}</style>`;
+}
+
+const REPLY_BASE_STYLE = `
+  :root {
+    --reply-bg-soft: color-mix(in srgb, var(--foreground) 6%, transparent);
+    --reply-page: var(--page);
+  }
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0;
     padding: 0;
     background: transparent !important;
     color: var(--foreground);
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    font-family: var(--sans);
     font-size: 13px;
     line-height: 1.5;
     overflow: hidden;
@@ -240,17 +186,27 @@ function buildResizeAndThemeScript(
       }
     }
 
-    function applyTheme(theme) {
-      if (theme !== "light" && theme !== "dark") return;
-      document.documentElement.dataset.theme = theme;
-      document.documentElement.style.colorScheme = theme;
+    function applyTheme(theme, themeCss) {
+      if (theme === "light" || theme === "dark") {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.style.colorScheme = theme;
+      }
+      if (typeof themeCss === "string" && themeCss.trim()) {
+        let styleEl = document.querySelector('style[data-pair-reply-tokens="1"]');
+        if (!styleEl) {
+          styleEl = document.createElement("style");
+          styleEl.setAttribute("data-pair-reply-tokens", "1");
+          document.head.appendChild(styleEl);
+        }
+        styleEl.textContent = themeCss;
+      }
     }
 
     window.addEventListener("message", function (ev) {
       const data = ev.data;
       if (!data || typeof data !== "object") return;
       if (data.type === "pair-reply-theme") {
-        applyTheme(data.theme);
+        applyTheme(data.theme, data.themeCss);
       } else if (data.type === "pair-reply-measure") {
         reportHeight(true);
       }
@@ -302,14 +258,13 @@ export function buildHtmlReplyShellHtml(options: {
 }): string {
   const trimmed = options.html.trim();
   const resizeScript = buildResizeAndThemeScript(options.frameId, true);
-  const userCss = formatInlineStyleTag(options.userKitCss);
+  const tokenStyle = formatReplyTokensTag(options.userKitCss);
   if (/^<!doctype\s|^<html[\s>]/i.test(trimmed)) {
     const withTheme = trimmed.replace(/<html(\s[^>]*)?>/i, (tag) =>
       tag.includes("data-theme=")
         ? tag
         : tag.replace(/>$/, ` data-theme="${options.theme}">`),
     );
-    const tokenStyle = `<style data-pair-reply-tokens="1">${REPLY_THEME_TOKENS_STYLE}</style>${userCss}`;
     const headOpen = /<head(\s[^>]*)?>/i;
     const withTokens = headOpen.test(withTheme)
       ? withTheme.replace(headOpen, (match) => `${match}\n${tokenStyle}`)
@@ -328,7 +283,8 @@ export function buildHtmlReplyShellHtml(options: {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <base target="_blank" />
   <link rel="stylesheet" href="${kitCssUrl}" />
-  <style>${REPLY_BASE_STYLE}</style>${userCss}
+  ${tokenStyle}
+  <style>${REPLY_BASE_STYLE}</style>
 </head>
 <body>
   <div id="__pair_reply_root__">${options.html}</div>
@@ -351,7 +307,7 @@ export function buildTsxReplyShellHtml(options: {
   const safeModuleUrl = safeJsonForScript(options.moduleUrl);
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
   const resizeScript = buildResizeAndThemeScript(options.frameId);
-  const userCss = formatInlineStyleTag(options.userKitCss);
+  const tokenStyle = formatReplyTokensTag(options.userKitCss);
 
   return `<!doctype html>
 <html lang="en" data-theme="${options.theme}">
@@ -360,7 +316,8 @@ export function buildTsxReplyShellHtml(options: {
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <base target="_blank" />
   <link rel="stylesheet" href="${kitCssUrl}" />
-  <style>${REPLY_BASE_STYLE}</style>${userCss}
+  ${tokenStyle}
+  <style>${REPLY_BASE_STYLE}</style>
   <script type="importmap">${importMapJson}</script>
 </head>
 <body>

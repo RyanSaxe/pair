@@ -738,13 +738,17 @@ export function buildShellClientScript(
       setRailCollapsed(true, false);
     }
 
-    const isWorkRoute =
-      typeof data.route === "string" &&
-      (data.route.endsWith("/work") || data.route.includes("/work?"));
+    const cleanRoute =
+      typeof data.route === "string" ? data.route.split("?")[0] : "";
+    const routeParts = cleanRoute.split("/").filter(Boolean);
+    const isAgreedRoute =
+      cleanRoute.endsWith("/agreed") ||
+      (routeParts.length === 2 && routeParts[0] === "s");
     const cfg = window.__PAIR_OVERLAY_CONFIG__;
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = isReadOnly;
+      cfg.scopeCommentsByRevision = isAgreedRoute;
       cfg.suppressStatusPill = false;
       cfg.outline = data.outline || undefined;
       if (Array.isArray(data.sendIntents)) {
@@ -756,6 +760,7 @@ export function buildShellClientScript(
       round: data.round,
       isSnapshot,
       readOnlyNotes: isReadOnly,
+      scopeCommentsByRevision: isAgreedRoute,
       suppressStatusPill: false,
       outline: data.outline || null,
     };

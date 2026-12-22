@@ -138,14 +138,23 @@ const FRAGMENT_BASE_CSS = `
 }
 `.trim();
 
-function formatTokenDecls(tokens: ThemeTokens, indent = "  "): string {
+function formatTokenDecls(
+  tokens: ThemeTokens,
+  mode: "light" | "dark",
+  indent = "  ",
+): string {
   const base = THEME_TOKEN_KEYS.map(
     (key) => `${indent}--${key}: ${tokens[key]};`,
   );
   const derived = [
     formatDesignScaleCssDecls(indent),
+    `${indent}--sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;`,
+    `${indent}--mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;`,
     `${indent}--wash: color-mix(in srgb, var(--fg) 5%, transparent);`,
+    `${indent}--wash-2: color-mix(in srgb, var(--fg) 9%, transparent);`,
     `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
+    `${indent}--note-fg: ${mode === "dark" ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
+    `${indent}--warn-fg: ${mode === "dark" ? "var(--warn)" : "color-mix(in srgb, var(--warn) 62%, #3d2200)"};`,
   ];
   const kit = [
     `${indent}--pk-bg: ${tokens.page};`,
@@ -195,13 +204,13 @@ function formatThemeBlocks(
   },
 ): string {
   const palettes = resolveThemePalettes(theme);
-  const lightBlock = `${selectors.light} {\n${formatTokenDecls(palettes.light)}\n  color-scheme: light;\n}`;
-  const darkBlock = `${selectors.dark} {\n${formatTokenDecls(palettes.dark)}\n  color-scheme: dark;\n}`;
+  const lightBlock = `${selectors.light} {\n${formatTokenDecls(palettes.light, "light")}\n  color-scheme: light;\n}`;
+  const darkBlock = `${selectors.dark} {\n${formatTokenDecls(palettes.dark, "dark")}\n  color-scheme: dark;\n}`;
   if (theme.mode !== "system") return `${lightBlock}\n${darkBlock}`;
   const systemDarkRule = [
     "@media (prefers-color-scheme: dark) {",
     `  ${selectors.systemDark} {`,
-    formatTokenDecls(palettes.dark, "    "),
+    formatTokenDecls(palettes.dark, "dark", "    "),
     "    color-scheme: dark;",
     "  }",
     "}",

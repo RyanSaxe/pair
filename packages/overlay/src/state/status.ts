@@ -860,30 +860,6 @@ function selectPendingRevisionPill(
   return combinePersistentStates([...urgent, ...passive]);
 }
 
-function selectImmediatePill(input: StatusPillInput): StatusPillModel | null {
-  const connectionPill = selectConnectionPill(input.connectionState);
-  if (connectionPill) return connectionPill;
-  if (input.sending) {
-    return { tone: "accent", text: "Sending…", busy: true };
-  }
-  if (input.errorMessage) {
-    return { tone: "warn", text: input.errorMessage };
-  }
-  return selectUndoDeletePill(input.undoDelete);
-}
-
-function attachHostStateShelf(
-  liveStatus: StatusPillModel | null,
-  hostState: StatusPillModel | null,
-): StatusPillModel | null {
-  if (!liveStatus?.busy || !hostState) return null;
-  return {
-    ...liveStatus,
-    ...(hostState.bypassSuppress ? { bypassSuppress: true } : {}),
-    extraStates: [...(liveStatus.extraStates ?? []), hostState],
-  };
-}
-
 function selectNonBusyPriorityPill(
   input: StatusPillInput,
   ctx: {
@@ -919,11 +895,49 @@ export function buildIdleStatusPill(
   };
 }
 
+function attachShelvesToBusyLive(
+  liveStatus: StatusPillModel,
+  shelves: readonly (StatusPillModel | null)[],
+): StatusPillModel {
+  const active = shelves.filter(
+    (item): item is StatusPillModel => item !== null,
+  );
+  if (active.length === 0) return liveStatus;
+  const bypassSuppress =
+    Boolean(liveStatus.bypassSuppress) ||
+    active.some((item) => Boolean(item.bypassSuppress));
+  return {
+    ...liveStatus,
+    ...(bypassSuppress ? { bypassSuppress: true } : {}),
+    extraStates: [...(liveStatus.extraStates ?? []), ...active],
+  };
+}
+
+function selectImmediateBlockingPill(
+  input: StatusPillInput,
+): StatusPillModel | null {
+  const connectionPill = selectConnectionPill(input.connectionState);
+  if (connectionPill) return connectionPill;
+  if (input.sending) {
+    return { tone: "accent", text: "Sending…", busy: true };
+  }
+  return null;
+}
+
+function selectTransientNoticePill(
+  input: StatusPillInput,
+): StatusPillModel | null {
+  if (input.errorMessage) {
+    return { tone: "warn", text: input.errorMessage };
+  }
+  return selectUndoDeletePill(input.undoDelete);
+}
+
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
-  const immediate = selectImmediatePill(input);
-  if (immediate) return immediate;
+  const blocking = selectImmediateBlockingPill(input);
+  if (blocking) return blocking;
 
   const unread = listUnreadReplies(input);
   const pendingTargets = collectPendingTargets(input.feedback);
@@ -933,18 +947,22 @@ export function selectStatusPill(
     unread,
     nowMs: input.nowMs ?? Date.now(),
   });
-  const stacked = attachHostStateShelf(
-    liveStatus,
-    selectHostPersistentState(input),
-  );
-  if (stacked) return stacked;
-  if (!liveStatus?.busy) {
-    const priority = selectNonBusyPriorityPill(input, {
-      latestFailure,
-      unread,
-    });
-    if (priority) return priority;
+  const transientNotice = selectTransientNoticePill(input);
+  if (liveStatus?.busy) {
+    return attachShelvesToBusyLive(liveStatus, [
+      selectHostPersistentState(input),
+      selectRevisionReadyState(input, unread),
+      transientNotice,
+      selectFeedbackSentPill(input.banner),
+    ]);
   }
+  if (transientNotice) return transientNotice;
+
+  const priority = selectNonBusyPriorityPill(input, {
+    latestFailure,
+    unread,
+  });
+  if (priority) return priority;
 
   return (
     selectFeedbackSentPill(input.banner) ??

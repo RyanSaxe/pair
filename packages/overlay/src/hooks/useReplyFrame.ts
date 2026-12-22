@@ -10,6 +10,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { OVERLAY_THEME_CHANGED_EVENT } from "../overlayPresentation.ts";
 
 const INITIAL_FRAME_HEIGHT = 48;
 const MAX_FRAME_HEIGHT = 2400;
@@ -158,6 +159,22 @@ export function useReplyFrame(
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     win.postMessage({ type: "pair-reply-theme", theme }, "*");
+  }, [iframeRef, theme]);
+
+  useEffect(() => {
+    const onThemeChange = (event: Event): void => {
+      const detail: unknown =
+        event instanceof CustomEvent ? event.detail : null;
+      if (typeof detail !== "object" || detail === null) return;
+      const themeCss: unknown = Reflect.get(detail, "themeCss");
+      if (typeof themeCss !== "string" || !themeCss.trim()) return;
+      const win = iframeRef.current?.contentWindow;
+      if (!win) return;
+      win.postMessage({ type: "pair-reply-theme", theme, themeCss }, "*");
+    };
+    window.addEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
+    return (): void =>
+      window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, onThemeChange);
   }, [iframeRef, theme]);
 
   return {

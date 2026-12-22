@@ -1,11 +1,4 @@
-/**
- * Root component for the Shadow DOM annotation overlay. Orchestrates the
- * explicit OverlaySurface state machine across the dock (host dockActions,
- * icon-only Comment toggle, `+` general note, single Bell inbox with unread
- * indicator, CommandSheet search/curation, anchored SendPopover with optional
- * intents & raw binary uploads), numbered draggable pins, hidden-tab anchor
- * auto-reveal, U/Shift+U unread cycling, and delegated surface rendering.
- */
+/** Root component for the Shadow DOM annotation overlay. */
 import type { ReactElement } from "react";
 import {
   Suspense,
@@ -24,6 +17,7 @@ import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";
 import { SurfaceLayers } from "./components/surfacePresence.ts";
 import {
+  buildSendSurfaceState,
   OverlayInteractionBoxes,
   renderOverlaySurface,
 } from "./components/OverlaySurfaces.tsx";
@@ -74,6 +68,7 @@ import type { SubmitUiState } from "./popoverSubmit.ts";
 import {
   attachRouteToAnchor,
   currentNormalizedRoute,
+  filterItemsByRevision,
   navigateHostOrAssign,
 } from "./route.ts";
 import {
@@ -194,6 +189,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   }, []);
   const {
     readOnlyNotes,
+    scopeCommentsByRevision,
     suppressStatusPill,
     loadedRevision,
     outline,
@@ -659,11 +655,18 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     }
   };
 
+  const routeComments = filterItemsByRevision({
+    notes: sync.feedback.notes,
+    threads: sync.feedback.threads,
+    revision: loadedRevision,
+    scopeByRevision: scopeCommentsByRevision,
+    readOnlyNotes,
+  });
   const sel = useSelectionAndHighlights({
     hostElement: props.hostElement,
     ignoreSelectors: props.config.ignoreSelectors,
-    notes: sync.feedback.notes,
-    threads: sync.feedback.threads,
+    notes: routeComments.notes,
+    threads: routeComments.threads,
     activeId: flags.activeId,
     hoveredId: hoveredMarkId,
     currentRoute,
@@ -744,8 +747,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     safeRect.bottom,
   );
   const pageCommentCount = countCurrentRouteComments({
-    notes: sync.feedback.notes,
-    threads: sync.feedback.threads,
+    notes: routeComments.notes,
+    threads: routeComments.threads,
     currentRoute,
     artifactId: props.config.artifactId,
   });
@@ -809,8 +812,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         shieldHandlers={comment.shieldHandlers}
       />
       <PinsLayer
-        notes={sync.feedback.notes}
-        threads={sync.feedback.threads}
+        notes={routeComments.notes}
+        threads={routeComments.threads}
         unreadThreadIds={sync.unreadThreadIds}
         activeId={flags.activeId}
         hoveredId={hoveredMarkId}
@@ -860,6 +863,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               revisionHrefTemplate: props.config.revisionHrefTemplate,
               hideRevisionFooter: props.config.hideRevisionFooter,
               readOnlyNotes,
+              routeComments,
               isProxy: sync.isProxy,
               outline,
               outlineSeenRevisions: outlineBadge.seen,
@@ -877,19 +881,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               hostOwnsNavigation: props.config.hostOwnsNavigation,
               hasFrameSeam: Boolean(props.config.frameSelector),
               onSettingChange: dockActions.triggerSettingChange,
-              sendState: {
+              sendState: buildSendSurfaceState({
                 sendIntents,
                 liveness: props.config.liveness,
                 handoffText,
-                attachments: sendUploads.attachments,
-                uploadState: sendUploads.uploadState,
-                uploadError: sendUploads.uploadError,
-                onUploadFiles: sendUploads.uploadFiles,
-                onUpsertAttachment: sendUploads.upsertAttachment,
-                onRemoveAttachment: sendUploads.removeAttachment,
-                onClearAttachments: sendUploads.clearAttachments,
-                onClearUploadError: sendUploads.clearUploadError,
-              },
+                uploads: sendUploads,
+              }),
               dockLayout: {
                 place: effectiveDockPlace,
                 folded: dock.folded,

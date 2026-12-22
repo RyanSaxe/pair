@@ -9,9 +9,11 @@ import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
   DockActionConfig,
+  Note,
   OverlayOutlineConfig,
   SendIntentOption,
   SettingsSectionConfig,
+  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "../actions.ts";
 import type { StageEnv } from "../drawing/stageSession.ts";
@@ -83,6 +85,42 @@ export interface SendSurfaceState {
   onClearUploadError: () => void;
 }
 
+export interface SendUploadsBridge {
+  readonly attachments: readonly Attachment[];
+  readonly uploadState: { fileName: string; progress: number } | null;
+  readonly uploadError: string | null;
+  readonly uploadFiles: (files: readonly File[]) => void;
+  readonly upsertAttachment: (
+    attachment: Attachment,
+    replaceId?: string,
+  ) => void;
+  readonly removeAttachment: (id: string) => void;
+  readonly clearAttachments: () => void;
+  readonly clearUploadError: () => void;
+}
+
+export function buildSendSurfaceState(opts: {
+  readonly sendIntents?: readonly SendIntentOption[];
+  readonly liveness?: "live" | "offline" | "archived";
+  readonly handoffText?: string;
+  readonly uploads: SendUploadsBridge;
+}): SendSurfaceState {
+  const { uploads } = opts;
+  return {
+    sendIntents: opts.sendIntents,
+    liveness: opts.liveness,
+    handoffText: opts.handoffText,
+    attachments: uploads.attachments,
+    uploadState: uploads.uploadState,
+    uploadError: uploads.uploadError,
+    onUploadFiles: uploads.uploadFiles,
+    onUpsertAttachment: uploads.upsertAttachment,
+    onRemoveAttachment: uploads.removeAttachment,
+    onClearAttachments: uploads.clearAttachments,
+    onClearUploadError: uploads.clearUploadError,
+  };
+}
+
 export interface SurfaceRenderContext {
   artifactTitle: string;
   hubBase: string;
@@ -93,6 +131,10 @@ export interface SurfaceRenderContext {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  routeComments?: {
+    readonly notes: readonly Note[];
+    readonly threads: readonly Thread[];
+  };
   isProxy?: boolean;
   outline?: OverlayOutlineConfig;
   outlineSeenRevisions?: Readonly<Record<string, number>>;
@@ -688,10 +730,11 @@ function renderCommentsDrawer(
   surface: Extract<OverlaySurface, { kind: "comments" }>,
   ctx: SurfaceRenderContext,
 ): ReactElement {
+  const scoped = ctx.routeComments ?? ctx.sync.feedback;
   return (
     <CommentsDrawer
-      notes={ctx.sync.feedback.notes}
-      threads={ctx.sync.feedback.threads}
+      notes={scoped.notes}
+      threads={scoped.threads}
       unreadThreadIds={ctx.sync.unreadThreadIds}
       currentRoute={ctx.currentRoute}
       artifactId={ctx.env.artifactId}

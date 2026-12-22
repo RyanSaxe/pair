@@ -533,7 +533,8 @@ function deriveShellViewFlags(
   } = props;
   const hasDrawer = status !== null && hasStatusDrawer(status);
   const showDrawer = drawerOpen && hasDrawer;
-  const effectiveTucked = tucked && status !== null && pastRevision === null;
+  const effectiveTucked =
+    tucked && status !== null && !hasShelves(status, pastRevision, replyShelf);
   const hasExpandedBody =
     showDrawer ||
     copyFallbackText !== null ||

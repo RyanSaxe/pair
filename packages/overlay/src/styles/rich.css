@@ -356,3 +356,100 @@
   padding: 0 9px;
   font-size: 12px;
 }
+
+/* Full GFM block styling for thread messages (tables, headings, quotes, lists) */
+.md-table-wrap {
+  margin: 6px 0;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--page);
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+
+.md-table th,
+.md-table td {
+  padding: 6px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.md-table th {
+  font-weight: 600;
+  font-size: 11.5px;
+  color: var(--fg-2);
+  background: var(--wash);
+  white-space: nowrap;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-h {
+  margin: 8px 0 3px;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--fg);
+}
+
+.md-h[data-level="1"],
+.md-h[data-level="2"] {
+  font-size: 14px;
+}
+
+.md-quote {
+  margin: 6px 0;
+  padding: 4px 0 4px 10px;
+  border-left: 2px solid var(--line-2);
+  color: var(--fg-2);
+  white-space: pre-wrap;
+}
+
+.md-hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 8px 0;
+}
+
+.md-ol {
+  padding-left: 20px;
+}
+
+.md-task-item {
+  list-style: none;
+  margin-left: -18px;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.md-task-box {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border-radius: 4px;
+  border: 1px solid var(--line-2);
+  background: var(--page);
+  display: inline-grid;
+  place-items: center;
+  color: var(--on-accent);
+}
+
+.md-task-item[data-checked="true"] .md-task-box {
+  border-color: var(--ok);
+  background: var(--ok);
+}

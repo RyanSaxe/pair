@@ -64,7 +64,9 @@ export {
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 const PING_CONFIRM_MS = 2500;
-const SHELF_FOLD_MS = 190;
+import { FoldShelf, FoldShelfList } from "./TopEdgeShelves.tsx";
+
+export { FoldShelf };
 
 function formatStepClock(iso: string): string {
   const ms = Date.parse(iso);
@@ -668,6 +670,7 @@ export function ShelfRow(props: {
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
   const { item } = props;
+  const drainMs = item.drainDurationMs;
   return (
     <div className="tec-shelf" data-tone={item.tone}>
       <div className="tec-left">
@@ -687,56 +690,22 @@ export function ShelfRow(props: {
           onCopyFallback={props.onCopyFallback}
         />
       </div>
+      {drainMs !== undefined && drainMs > 0 && (
+        <div className="tec-rail is-draining is-active" aria-hidden="true">
+          <div
+            key={`${item.tone}:${item.text}:${drainMs}`}
+            className="tec-fill is-draining"
+            data-tone={item.tone}
+            style={{ animationDuration: `${drainMs}ms` }}
+          />
+        </div>
+      )}
     </div>
   );
 }
 
 function stripTrailingArrow(label: string): string {
   return label.replace(/\s*↗\s*$/, "").trim();
-}
-
-export function FoldShelf<T>(props: {
-  readonly value: T | null;
-  readonly render: (value: T) => ReactElement;
-}): ReactElement | null {
-  const { value, render } = props;
-  const [cached, setCached] = useState<T | null>(value);
-  const [entered, setEntered] = useState<boolean>(value !== null);
-
-  if (value !== null && value !== cached) {
-    const wasHidden = cached === null;
-    setCached(value);
-    if (wasHidden) setEntered(prefersReducedMotion());
-  }
-
-  const isEntering = value !== null && !entered;
-  const isExiting = value === null && cached !== null;
-
-  useEffect(() => {
-    if (isEntering) {
-      const raf = window.requestAnimationFrame(() => setEntered(true));
-      return (): void => window.cancelAnimationFrame(raf);
-    }
-    if (!isExiting) return undefined;
-    const delay = prefersReducedMotion() ? 0 : SHELF_FOLD_MS;
-    const timer = window.setTimeout(() => {
-      setCached(null);
-      setEntered(false);
-    }, delay);
-    return (): void => window.clearTimeout(timer);
-  }, [isEntering, isExiting]);
-
-  if (cached === null) return null;
-  const open = value !== null && entered;
-  return (
-    <div
-      className="tec-fold-shelf"
-      data-open={open ? "true" : "false"}
-      aria-hidden={!open}
-    >
-      <div className="tec-fold-shelf-inner">{render(cached)}</div>
-    </div>
-  );
 }
 
 export function PastRevisionShelf(props: {
@@ -880,16 +849,18 @@ export function ConsoleShelves(props: {
           />
         )}
       />
-      {extraStates.map((item) => (
-        <ShelfRow
-          key={item.dismissKey ?? `${item.tone}:${item.text}`}
-          item={item}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={props.onCopyFallback}
-        />
-      ))}
+      <FoldShelfList
+        items={extraStates}
+        renderItem={(item) => (
+          <ShelfRow
+            item={item}
+            onStatusAction={props.onStatusAction}
+            onDismissWake={props.onDismissWake}
+            onRetryWake={props.onRetryWake}
+            onCopyFallback={props.onCopyFallback}
+          />
+        )}
+      />
     </>
   );
 }

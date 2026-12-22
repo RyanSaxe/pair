@@ -140,6 +140,7 @@ export interface ThreadMessage {
 export interface Thread {
   id: string;
   seq?: number;
+  revision?: number;
   anchor: Anchor;
   title?: string;
   options?: ThreadOption[];
@@ -513,6 +514,8 @@ export interface OverlayConfig {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  /** When true, scope route comments/pins/highlights to the viewed revision. */
+  scopeCommentsByRevision?: boolean;
   suppressStatusPill?: boolean;
   hostOwnsNavigation?: boolean;
   frameSelector?: string;

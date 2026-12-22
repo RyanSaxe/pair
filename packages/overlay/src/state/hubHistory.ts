@@ -152,6 +152,7 @@ export function useOverlayRouteConfig(
   onReadOnlyEnabled: () => void,
 ): {
   readonly readOnlyNotes: boolean;
+  readonly scopeCommentsByRevision: boolean;
   readonly suppressStatusPill: boolean;
   readonly loadedRevision: number;
   readonly outline: OverlayOutlineConfig | undefined;
@@ -159,6 +160,9 @@ export function useOverlayRouteConfig(
 } {
   const [readOnlyNotes, setReadOnlyNotes] = useState(
     () => config.readOnlyNotes === true,
+  );
+  const [scopeCommentsByRevision, setScopeCommentsByRevision] = useState(
+    () => config.scopeCommentsByRevision === true,
   );
   const [suppressStatusPill, setSuppressStatusPill] = useState(
     () => config.suppressStatusPill === true,
@@ -184,6 +188,13 @@ export function useOverlayRouteConfig(
       if (typeof nextReadOnly === "boolean") {
         setReadOnlyNotes(nextReadOnly);
         if (nextReadOnly) onReadOnlyEnabled();
+      }
+      const nextScopeRev: unknown = Reflect.get(
+        detail,
+        "scopeCommentsByRevision",
+      );
+      if (typeof nextScopeRev === "boolean") {
+        setScopeCommentsByRevision(nextScopeRev);
       }
       const nextSuppress: unknown = Reflect.get(detail, "suppressStatusPill");
       if (typeof nextSuppress === "boolean") {
@@ -216,6 +227,7 @@ export function useOverlayRouteConfig(
 
   return {
     readOnlyNotes,
+    scopeCommentsByRevision,
     suppressStatusPill,
     loadedRevision,
     outline,

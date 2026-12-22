@@ -11,10 +11,12 @@ import { copyTextSafely } from "./clipboard.ts";
 import {
   hasBlockMarkdownSyntax,
   parseMarkdownBlocks,
+  type MarkdownBlock,
+  type MarkdownListItem,
 } from "./markdownBlocks.ts";
 
 const INLINE_MD_RE =
-  /(`[^`\n]+`|\[[^\]\n]+\]\([^\s)\n]+\)|\*\*[^*\n]+\*\*|\*(?!\s)[^*\n]+(?<!\s)\*)/g;
+  /(`[^`\n]+`|\[[^\]\n]+\]\([^\s)\n]+\)|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*(?!\s)[^*\n]+(?<!\s)\*)/g;
 const INLINE_CODE_RE = /(`[^`\n]+`)/g;
 const LINK_RE = /^\[([^\]\n]+)\]\(([^\s)\n]+)\)$/;
 
@@ -82,6 +84,10 @@ function renderInlineToken(part: string, key: string): ReactNode {
   if (bold !== null) {
     return <strong key={key}>{renderCodeSpans(bold, key)}</strong>;
   }
+  const strike = unwrapDelimited(part, "~~");
+  if (strike !== null) {
+    return <del key={key}>{renderCodeSpans(strike, key)}</del>;
+  }
   const italic = unwrapDelimited(part, "*");
   if (italic !== null) {
     return <em key={key}>{renderCodeSpans(italic, key)}</em>;
@@ -90,7 +96,12 @@ function renderInlineToken(part: string, key: string): ReactNode {
 }
 
 export function renderInlineMarkdown(text: string): ReactNode {
-  if (!text.includes("`") && !text.includes("*") && !text.includes("[")) {
+  if (
+    !text.includes("`") &&
+    !text.includes("*") &&
+    !text.includes("[") &&
+    !text.includes("~")
+  ) {
     return text;
   }
   const parts = text.split(INLINE_MD_RE);
@@ -186,34 +197,138 @@ function MarkdownCodeBlock(props: {
   );
 }
 
+function renderListItemNode(item: MarkdownListItem): ReactElement {
+  if (item.checked === undefined) {
+    return <li key={`li:${item.line}`}>{renderInlineMarkdown(item.text)}</li>;
+  }
+  return (
+    <li
+      key={`li:${item.line}`}
+      className="md-task-item"
+      data-checked={item.checked ? "true" : "false"}
+    >
+      <span className="md-task-box" aria-hidden="true">
+        {item.checked ? <Check size={10} /> : null}
+      </span>
+      <span>{renderInlineMarkdown(item.text)}</span>
+    </li>
+  );
+}
+
+function renderHeadingBlock(
+  startLine: number,
+  level: number,
+  text: string,
+): ReactElement {
+  const content = renderInlineMarkdown(text);
+  const levelAttr = String(level);
+  if (level <= 2) {
+    return (
+      <h3 key={`h:${startLine}`} className="md-h" data-level={levelAttr}>
+        {content}
+      </h3>
+    );
+  }
+  if (level === 3) {
+    return (
+      <h4 key={`h:${startLine}`} className="md-h" data-level={levelAttr}>
+        {content}
+      </h4>
+    );
+  }
+  return (
+    <h5 key={`h:${startLine}`} className="md-h" data-level={levelAttr}>
+      {content}
+    </h5>
+  );
+}
+
+function renderMarkdownBlock(block: MarkdownBlock): ReactElement {
+  if (block.kind === "code") {
+    return (
+      <MarkdownCodeBlock
+        key={`code:${block.startLine}:${block.lang}`}
+        lang={block.lang}
+        content={block.content}
+      />
+    );
+  }
+  if (block.kind === "table") {
+    return (
+      <div key={`table:${block.startLine}`} className="md-table-wrap">
+        <table className="md-table">
+          <thead>
+            <tr>
+              {block.headers.map((cell) => (
+                <th
+                  key={cell.id}
+                  style={cell.align ? { textAlign: cell.align } : undefined}
+                >
+                  {renderInlineMarkdown(cell.text)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {block.rows.map((row) => (
+              <tr key={`tr:${row.line}`}>
+                {row.cells.map((cell) => (
+                  <td
+                    key={cell.id}
+                    style={cell.align ? { textAlign: cell.align } : undefined}
+                  >
+                    {renderInlineMarkdown(cell.text)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+  if (block.kind === "heading") {
+    return renderHeadingBlock(block.startLine, block.level, block.text);
+  }
+  if (block.kind === "hr") {
+    return <hr key={`hr:${block.startLine}`} className="md-hr" />;
+  }
+  if (block.kind === "quote") {
+    return (
+      <blockquote key={`q:${block.startLine}`} className="md-quote">
+        {renderInlineMarkdown(block.text)}
+      </blockquote>
+    );
+  }
+  if (block.kind === "list") {
+    if (block.ordered) {
+      return (
+        <ol
+          key={`ol:${block.startLine}`}
+          className="md-list md-ol"
+          start={block.start && block.start !== 1 ? block.start : undefined}
+        >
+          {block.items.map(renderListItemNode)}
+        </ol>
+      );
+    }
+    return (
+      <ul key={`ul:${block.startLine}`} className="md-list">
+        {block.items.map(renderListItemNode)}
+      </ul>
+    );
+  }
+  return (
+    <p key={`p:${block.startLine}`} className="md-p">
+      {renderInlineMarkdown(block.text)}
+    </p>
+  );
+}
+
 export function renderBlockMarkdown(text: string): ReactNode {
   const normalized = text.replaceAll("\r\n", "\n");
   if (!hasBlockMarkdownSyntax(normalized)) {
     return renderInlineMarkdown(normalized);
   }
-  return parseMarkdownBlocks(normalized).map((block) => {
-    if (block.kind === "code") {
-      return (
-        <MarkdownCodeBlock
-          key={`code:${block.startLine}:${block.lang}`}
-          lang={block.lang}
-          content={block.content}
-        />
-      );
-    }
-    if (block.kind === "list") {
-      return (
-        <ul key={`list:${block.startLine}`} className="md-list">
-          {block.items.map((item) => (
-            <li key={`li:${item.line}`}>{renderInlineMarkdown(item.text)}</li>
-          ))}
-        </ul>
-      );
-    }
-    return (
-      <p key={`p:${block.startLine}`} className="md-p">
-        {renderInlineMarkdown(block.text)}
-      </p>
-    );
-  });
+  return parseMarkdownBlocks(normalized).map(renderMarkdownBlock);
 }

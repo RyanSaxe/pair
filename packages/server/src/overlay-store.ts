@@ -728,6 +728,7 @@ export function protocolThreadToOverlay(
   const anchor = resolveOverlayThreadAnchor(thread, extra, isCollection);
   const result: OverlayThread = {
     id: thread.id,
+    ...(thread.revision === undefined ? {} : { revision: thread.revision }),
     anchor,
     ...(thread.title ? { title: thread.title } : {}),
     ...(thread.options ? { options: thread.options } : {}),

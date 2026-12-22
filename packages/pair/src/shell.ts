@@ -403,6 +403,7 @@ function buildOverlayConfig(options: {
     hostOwnsNavigation: true,
     frameSelector: ".pair-app",
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
+    scopeCommentsByRevision: options.view.kind === "agreed",
     suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [

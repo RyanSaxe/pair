@@ -450,6 +450,7 @@
 }
 
 .tec-shelf {
+  position: relative;
   flex: none;
   display: flex;
   align-items: center;
