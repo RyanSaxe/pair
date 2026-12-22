@@ -6,6 +6,7 @@ import {
 } from "./shell-client-chrome.ts";
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
 import { SHELL_CLIENT_NEW_WORK_SCRIPT } from "./shell-client-new-work.ts";
+import { SHELL_CLIENT_WORK_MOTION_SCRIPT } from "./shell-client-work-motion.ts";
 import {
   SHELL_CLIENT_LIVE_SCRIPT,
   SHELL_CLIENT_WORK_SCRIPT,
@@ -477,6 +478,7 @@ export function buildShellClientScript(
   ${SHELL_CLIENT_WORK_SCRIPT}
 
   ${SHELL_CLIENT_NEW_WORK_SCRIPT}
+  ${SHELL_CLIENT_WORK_MOTION_SCRIPT}
 
   ${SHELL_CLIENT_CHROME_SCRIPT}
 
@@ -692,6 +694,7 @@ export function buildShellClientScript(
 
     const preservedDetails =
       opts.fromSse || opts.preserveScroll ? snapshotOpenDetails(docEl) : null;
+    const workMotionSnap = opts.fromSse ? snapshotWorkLiveMotion(docEl) : null;
     docEl.innerHTML = data.html;
     restoreOpenDetails(docEl, preservedDetails);
     lastFragmentHtml = typeof data.html === "string" ? data.html : null;
@@ -729,6 +732,7 @@ export function buildShellClientScript(
     syncCollapsedRailProgress(isRailCollapsed());
     tickLiveTimes();
     initWorkView({ fresh: !opts.preserveScroll && !opts.fromSse });
+    if (workMotionSnap) animateWorkLiveMotion(docEl, workMotionSnap);
 
     if (typeof data.documentTitle === "string") {
       document.title = data.documentTitle;
