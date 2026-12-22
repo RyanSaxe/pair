@@ -248,6 +248,7 @@ async function renderShellResponse(options: {
     tsxCompileError: tsxProps.tsxCompileError,
     live,
     pageRevisions,
+    overlayPrefs: state.getOverlayPrefs?.(),
     ...(outline ? { outline } : {}),
   });
   sendSessionHtml(res, session.id, html);
@@ -583,6 +584,7 @@ export function createPairPlugin(
     onMutate: options.onMutate,
     sse: options.sse ?? null,
     getTheme: () => options.getConfig?.().theme,
+    getOverlayPrefs: () => options.getConfig?.().overlay,
   };
 
   const registeredHosts = new WeakSet<ExtendedPluginContext>();
@@ -614,6 +616,7 @@ export function createPairPlugin(
     state.sse = handle.sse;
     state.tsxCompiler = handle.tsxCompiler;
     state.getTheme = () => handle.getConfig().theme;
+    state.getOverlayPrefs = () => handle.getConfig().overlay;
     registerRoutes(handle.plugins);
   };
 
@@ -643,6 +646,7 @@ export function createPairPlugin(
         state.configDir = state.configDir ?? srv.configDir;
         state.env = state.env ?? srv.env;
         state.getTheme = () => srv.getConfig().theme;
+        state.getOverlayPrefs = () => srv.getConfig().overlay;
       }
       context.registerNotificationProvider({
         id: "pair-notifications",

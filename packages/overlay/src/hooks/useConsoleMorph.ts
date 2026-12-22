@@ -138,3 +138,64 @@ export function useConsoleMorph(
 
   return { captureRect };
 }
+
+function resolveSteadyStatusHeight(opts: {
+  readonly el: HTMLElement | null;
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): number {
+  const { el, tucked, narrow, coarse } = opts;
+  const target = el?.querySelector(tucked ? ".tec-tuck-btn" : ".tec-row");
+  if (target instanceof HTMLElement) {
+    const measured = Math.round(target.getBoundingClientRect().height);
+    if (measured > 0) return measured;
+  }
+  if (tucked) {
+    if (narrow) return 22;
+    return coarse ? 28 : 26;
+  }
+  return narrow || coarse ? 44 : 38;
+}
+
+export function useSyncStatusClearanceVars(opts: {
+  readonly consoleRef: { current: HTMLElement | null };
+  readonly active: boolean;
+  readonly edge: "top" | "bottom";
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): void {
+  const { consoleRef, active, edge, tucked, narrow, coarse } = opts;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (!active) {
+      root.style.setProperty("--pair-status-top", "0px");
+      root.style.setProperty("--pair-status-bottom", "0px");
+      return;
+    }
+    const h = resolveSteadyStatusHeight({
+      el: consoleRef.current,
+      tucked,
+      narrow,
+      coarse,
+    });
+    root.style.setProperty(
+      "--pair-status-top",
+      edge === "top" ? `${h}px` : "0px",
+    );
+    root.style.setProperty(
+      "--pair-status-bottom",
+      edge === "bottom" ? `${h}px` : "0px",
+    );
+  }, [consoleRef, active, edge, tucked, narrow, coarse]);
+
+  useEffect(
+    () => (): void => {
+      const root = document.documentElement;
+      root.style.removeProperty("--pair-status-top");
+      root.style.removeProperty("--pair-status-bottom");
+    },
+    [],
+  );
+}

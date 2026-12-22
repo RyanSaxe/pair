@@ -18,7 +18,10 @@ import type {
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { OverlayApp } from "./App.tsx";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
-import { initOverlayPrefs } from "./state/overlayPrefs.ts";
+import {
+  initOverlayPrefs,
+  parseOverlayPrefsFromConfigPayload,
+} from "./state/overlayPrefs.ts";
 import {
   createDockActionRegistry,
   installOverlayApi,
@@ -303,10 +306,14 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     hideRevisionFooter: optionalBoolProp(record, "hideRevisionFooter"),
     readOnlyNotes: optionalBoolProp(record, "readOnlyNotes"),
     suppressStatusPill: optionalBoolProp(record, "suppressStatusPill"),
+    idleStatusText: optionalStringProp(record, "idleStatusText"),
     hostOwnsNavigation: optionalBoolProp(record, "hostOwnsNavigation"),
     frameSelector: optionalStringProp(record, "frameSelector"),
     frameEdges: parseFrameEdges(record.frameEdges),
     outline: parseOutlineConfig(record.outline),
+    overlayPrefs:
+      parseOverlayPrefsFromConfigPayload({ overlay: record.overlayPrefs }) ??
+      undefined,
   };
 }
 

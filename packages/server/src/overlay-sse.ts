@@ -209,11 +209,19 @@ export function sendOverlaySse(
     if (res.writableEnded || res.destroyed) return;
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
+  const writeNamedEvent = (name: string, payload: unknown): void => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+  };
   writeEvent({
     type: "snapshot",
     snapshot: buildArtifactSnapshot(ctx.store, targetId),
   });
   const unsubscribe = ctx.sse.subscribe((eventName, payload) => {
+    if (eventName === "config:updated") {
+      writeNamedEvent("config:updated", payload);
+      return;
+    }
     forwardHubEventToOverlay({
       ctx,
       targetId,

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Attachment, ThemeConfig } from "@ryansaxe/pair-protocol";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   escapeInlineStyleCss,
   formatInlineStyleTag,
@@ -68,6 +69,7 @@ export interface PluginState {
   readonly onMutate?: (event: PairMutationEvent) => void;
   sse: SseBroker | null;
   getTheme: () => Partial<ThemeConfig> | undefined;
+  getOverlayPrefs?: () => OverlayConfig["overlayPrefs"];
 }
 
 export function sendJson(

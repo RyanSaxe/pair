@@ -811,3 +811,49 @@ void test("Escape closes an open mobile sidebar drawer in SHELL_CLIENT_DISMISS_S
   assert.deepEqual(collapseCalls, [[true, false]]);
   assert.equal(railCollapsed, true);
 });
+
+void test("Pair SSR emits idleStatusText on live sessions and compact edge clearance CSS vars matching config", async (t) => {
+  const h = await startHarness(t);
+  const now = new Date().toISOString();
+  const exp = new Date(Date.now() + 3600_000).toISOString();
+  await h.tools.create_collection({
+    id: "ssr-pad",
+    title: "SSR Padding",
+    providerId: "pair",
+    lease: {
+      holderId: "a-1",
+      cli: "Claude Code",
+      startedAt: now,
+      expiresAt: exp,
+    },
+    pages: [{ id: "p1", title: "P1", kind: "html", content: "<p>Hi</p>" }],
+  });
+
+  const defaultHtml = await (await fetch(`${h.url}/s/ssr-pad/p/p1`)).text();
+  assert.match(defaultHtml, /"idleStatusText":"No agents working"/);
+  assert.match(
+    defaultHtml,
+    /--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:44px;--pair-ssr-status-bottom:0px;/,
+  );
+
+  await fetch(`${h.url}/api/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      overlay: {
+        compact: {
+          dockSlot: "tc",
+          statusSlot: "bc",
+          statusVisibility: "hidden",
+        },
+      },
+    }),
+  });
+  const swappedHiddenHtml = await (
+    await fetch(`${h.url}/s/ssr-pad/p/p1`)
+  ).text();
+  assert.match(
+    swappedHiddenHtml,
+    /--pair-ssr-dock-top:48px;--pair-ssr-dock-bottom:0px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:0px;/,
+  );
+});

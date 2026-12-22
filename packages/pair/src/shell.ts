@@ -73,6 +73,7 @@ export interface RenderPairShellOptions {
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
   readonly outline?: OverlayOutlineConfig;
+  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
   readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
@@ -86,6 +87,7 @@ export interface RenderPairViewFragmentOptions {
   readonly snapshotInputs?: Record<string, unknown>;
   readonly live?: ShellLiveContext;
   readonly outline?: OverlayOutlineConfig;
+  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
   readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }
 
@@ -376,9 +378,17 @@ function buildOverlayConfig(options: {
   readonly handoff: string;
   readonly overlayThemeCss?: string;
   readonly outline?: OverlayOutlineConfig;
+  readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
 }): OverlayConfig {
-  const { session, round, liveness, handoff, overlayThemeCss, outline } =
-    options;
+  const {
+    session,
+    round,
+    liveness,
+    handoff,
+    overlayThemeCss,
+    outline,
+    overlayPrefs,
+  } = options;
   const isPastPageRevision = Boolean(
     outline && outline.currentRevision < outline.latestRevision,
   );
@@ -394,6 +404,7 @@ function buildOverlayConfig(options: {
     frameSelector: ".pair-app",
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
     suppressStatusPill: false,
+    ...(liveness === "live" ? { idleStatusText: "No agents working" } : {}),
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {
@@ -433,8 +444,30 @@ function buildOverlayConfig(options: {
     namespace: session.namespace,
     scopeLabel: "session",
     ...(outline ? { outline } : {}),
+    ...(overlayPrefs ? { overlayPrefs } : {}),
     ...(overlayThemeCss ? { themeCss: overlayThemeCss } : {}),
   };
+}
+
+function resolveCompactStatusHeight(
+  vis: "visible" | "tucked" | "hidden" | undefined,
+): number {
+  if (vis === "hidden") return 0;
+  if (vis === "tucked") return 22;
+  return 44;
+}
+
+function buildCompactClearanceStyleAttr(
+  overlayPrefs?: OverlayConfig["overlayPrefs"],
+): string {
+  const compact = overlayPrefs?.compact;
+  const dockTop = compact?.dockSlot === "tc" ? 48 : 0;
+  const dockBottom = dockTop > 0 ? 0 : 48;
+  const statusH = resolveCompactStatusHeight(compact?.statusVisibility);
+  const statusOnTop = dockTop === 0;
+  const statusTop = statusOnTop ? statusH : 0;
+  const statusBottom = statusOnTop ? 0 : statusH;
+  return ` style="--pair-ssr-dock-top:${dockTop}px;--pair-ssr-dock-bottom:${dockBottom}px;--pair-ssr-status-top:${statusTop}px;--pair-ssr-status-bottom:${statusBottom}px;"`;
 }
 
 function buildOverlayBootTags(
@@ -787,6 +820,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     handoff,
     overlayThemeCss: options.overlayThemeCss,
     outline: options.outline,
+    overlayPrefs: options.overlayPrefs,
   });
   const overlayBoot = buildOverlayBootTags(
     overlayConfig,
@@ -810,8 +844,12 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     live: options.live,
   });
 
+  const compactClearanceStyle = buildCompactClearanceStyleAttr(
+    options.overlayPrefs,
+  );
+
   return `<!doctype html>
-<html lang="en" ${buildHtmlThemeAttrs(options.theme)}${readonlyAttr}>
+<html lang="en" ${buildHtmlThemeAttrs(options.theme)}${readonlyAttr}${compactClearanceStyle}>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />

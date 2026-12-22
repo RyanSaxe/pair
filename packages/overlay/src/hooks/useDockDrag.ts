@@ -801,6 +801,7 @@ export function useSyncDockClearanceVars(opts: {
     const root = document.documentElement;
     let rightPx = 0;
     let leftPx = 0;
+    let topPx = 0;
     let bottomPx = 0;
     if (orientation === "vertical" && !frameSeamAttached) {
       const rightGap = viewport.w - (coord.x + size.w);
@@ -823,10 +824,17 @@ export function useSyncDockClearanceVars(opts: {
           steadyH + 24,
           Math.max(0, Math.round(bottomGap + steadyH)),
         );
+      } else if (coord.y <= EDGE_CLEARANCE_PROXIMITY_PX) {
+        const steadyH = Math.max(size.h, expandedBarHeight ?? size.h);
+        topPx = Math.min(
+          steadyH + 24,
+          Math.max(0, Math.round(coord.y + steadyH)),
+        );
       }
     }
     root.style.setProperty("--pair-dock-right", `${rightPx}px`);
     root.style.setProperty("--pair-dock-left", `${leftPx}px`);
+    root.style.setProperty("--pair-dock-top", `${topPx}px`);
     root.style.setProperty("--pair-dock-bottom", `${bottomPx}px`);
   }, [
     orientation,
@@ -845,6 +853,7 @@ export function useSyncDockClearanceVars(opts: {
       const root = document.documentElement;
       root.style.removeProperty("--pair-dock-right");
       root.style.removeProperty("--pair-dock-left");
+      root.style.removeProperty("--pair-dock-top");
       root.style.removeProperty("--pair-dock-bottom");
     },
     [],

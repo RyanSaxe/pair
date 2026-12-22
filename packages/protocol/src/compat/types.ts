@@ -497,6 +497,7 @@ export interface OverlayConfig {
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
   suppressStatusPill?: boolean;
+  idleStatusText?: string;
   hostOwnsNavigation?: boolean;
   frameSelector?: string;
   frameEdges?: readonly OverlayFrameEdge[];

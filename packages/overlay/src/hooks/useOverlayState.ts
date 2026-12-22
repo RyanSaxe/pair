@@ -897,6 +897,7 @@ export function useOverlaySync(options: {
     readOnlyNotes,
     handoffText,
     hostStatus,
+    idleStatusText: config.idleStatusText,
     nowMs: calmNowMs,
   });
 

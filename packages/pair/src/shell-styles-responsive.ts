@@ -202,16 +202,27 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   }
 }
 
-/* Narrow phones (<= 640px): clear full-bleed Top-Edge Console and bottom Dock so
- * readers on Pair pages never have to minimize either bar to read top/bottom copy. */
-@media (max-width: 640px) {
+/* Compact viewports (<= 640px or short landscape touch <= 420px): clear
+ * whichever bars occupy the top or bottom edge (Dock and Working status).
+ * Hiding the Working status bar zeroes its edge clearance automatically. */
+@media (max-width: 640px), (pointer: coarse) and (max-height: 420px) {
   .pair-doc,
   .pair-doc:not(:has(> .pg-strip)) {
+    --doc-pad-t: 14px;
     --doc-pad-b: 14px;
-    padding-top: 52px;
-    padding-bottom: calc(
-      var(--doc-pad-b, 14px) + max(var(--pair-dock-bottom, 0px), 48px)
+    padding-top: calc(
+      var(--doc-pad-t, 14px) +
+        var(--pair-dock-top, var(--pair-ssr-dock-top, 0px)) +
+        var(--pair-status-top, var(--pair-ssr-status-top, 0px))
     );
+    padding-bottom: calc(
+      var(--doc-pad-b, 14px) +
+        var(--pair-dock-bottom, var(--pair-ssr-dock-bottom, 0px)) +
+        var(--pair-status-bottom, var(--pair-ssr-status-bottom, 0px))
+    );
+    transition:
+      padding-top 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      padding-bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 }
 
@@ -225,6 +236,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .pair-doc,
   .pair-rail,
   .pair-scrim,
   .pair-pop,

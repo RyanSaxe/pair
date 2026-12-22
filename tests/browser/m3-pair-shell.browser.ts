@@ -497,5 +497,46 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     whileOpen: true,
     afterClose: false,
   });
+
+  // Live Pair sessions show calm idle status and collapse edge padding when Hidden on mobile
+  await page
+    .locator('#__pair_overlay_host__ .tec[data-idle="true"][data-phase="open"]')
+    .waitFor({ state: "visible" });
+  const visiblePadTop = await page.evaluate(() => {
+    const doc = document.querySelector(".pair-doc");
+    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
+  });
+  assert.ok(
+    visiblePadTop >= 54,
+    `Expected top clearance >= 54px, got ${visiblePadTop}`,
+  );
+
+  await fetch(`${env.hubUrl}/api/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      overlay: {
+        compact: {
+          dockSlot: "bc",
+          statusSlot: "tc",
+          statusVisibility: "hidden",
+        },
+      },
+    }),
+  });
+  await page
+    .locator("#__pair_overlay_host__ .tec")
+    .waitFor({ state: "detached" });
+  await page.waitForTimeout(240);
+  const hiddenPadTop = await page.evaluate(() => {
+    const doc = document.querySelector(".pair-doc");
+    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
+  });
+  assert.equal(
+    hiddenPadTop,
+    14,
+    "Hiding mobile top Working status must collapse top padding to 14px",
+  );
+
   assert.deepEqual(errors, []);
 });

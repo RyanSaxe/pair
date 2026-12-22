@@ -921,3 +921,46 @@ void test("closePopoverDraft persists edits to reopened draft notes without touc
   closePopoverDraft(reopenedSaved, env);
   assert.equal(sent.length, 1);
 });
+
+void test("selectStatusPill falls back to calm neutral idle pill only when idleStatusText is set on live targets", () => {
+  const emptyFeedback: FeedbackState = {
+    artifactId: "ses-1",
+    lastEventId: 1,
+    notes: [],
+    threads: [],
+    submissions: [],
+    inputs: {},
+  };
+  assert.equal(
+    selectStatusPill({
+      connectionState: "connected",
+      sending: false,
+      feedback: emptyFeedback,
+      liveness: "live",
+    }),
+    null,
+  );
+  const idle = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: emptyFeedback,
+    liveness: "live",
+    idleStatusText: "No agents working",
+  });
+  assert.ok(idle);
+  assert.equal(idle.tone, "neutral");
+  assert.equal(idle.idle, true);
+  assert.equal(idle.busy, false);
+  assert.equal(idle.text, "No agents working");
+  assert.equal(idle.drawerEnabled, undefined);
+
+  const offline = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: emptyFeedback,
+    liveness: "offline",
+    idleStatusText: "No agents working",
+  });
+  assert.equal(offline?.tone, "danger");
+  assert.equal(offline?.idle, undefined);
+});

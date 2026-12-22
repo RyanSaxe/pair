@@ -21,6 +21,7 @@ import {
   DONE_PILL_DRAIN_MS,
   formatCalmMobileText,
   formatCalmPillText,
+  groupRunsForDrawer,
   type CalmRunSummary,
   type CalmStatusSummary,
 } from "./calmStatus.ts";
@@ -52,6 +53,7 @@ export interface StatusPillModel {
   drawerEnabled?: boolean;
   drawerOfflineHandoff?: boolean;
   busy?: boolean;
+  idle?: boolean;
   copyText?: string;
   copyLabel?: string;
   copyFallback?: boolean;
@@ -96,6 +98,7 @@ export interface StatusPillInput {
   readOnlyNotes?: boolean;
   handoffText?: string;
   hostStatus?: HostStatusMessage | null;
+  idleStatusText?: string;
   nowMs?: number;
 }
 
@@ -829,7 +832,8 @@ function selectAfterLiveStatus(
   return (
     waiting ??
     combinePersistentStates(passive) ??
-    selectUnreadReplyCue(input, ctx.unread)
+    selectUnreadReplyCue(input, ctx.unread) ??
+    selectIdleStatusPill(input)
   );
 }
 
@@ -893,6 +897,29 @@ function selectNonBusyPriorityPill(
     selectPendingRevisionPill(input, ctx) ??
     selectVisibleTransientBanner(input, ctx.unread)
   );
+}
+
+function selectIdleStatusPill(input: StatusPillInput): StatusPillModel | null {
+  const text = input.idleStatusText?.trim();
+  if (!text) return null;
+  if (input.liveness === "offline" || input.liveness === "archived") {
+    return null;
+  }
+  const recentDone = groupRunsForDrawer(
+    input.feedback,
+    input.nowMs ?? Date.now(),
+  )
+    .filter((run) => run.state === "done")
+    .slice(0, 6);
+  return {
+    tone: "neutral",
+    text,
+    shortText: text,
+    busy: false,
+    idle: true,
+    persistent: true,
+    ...(recentDone.length > 0 ? { runs: recentDone, drawerEnabled: true } : {}),
+  };
 }
 
 export function selectStatusPill(

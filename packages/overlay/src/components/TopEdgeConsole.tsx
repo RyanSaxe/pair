@@ -21,7 +21,10 @@ import {
 } from "../state/overlayPrefs.ts";
 import type { StatusSlot } from "../state/dockSlots.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import { useConsoleMorph } from "../hooks/useConsoleMorph.ts";
+import {
+  useConsoleMorph,
+  useSyncStatusClearanceVars,
+} from "../hooks/useConsoleMorph.ts";
 import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import {
@@ -189,6 +192,7 @@ function statusAttentionKey(status: StatusPillModel | null): string {
     .map((item) => item.dismissKey ?? `${item.tone}:${item.text}`)
     .join("|");
   const secondaryKey = status.secondaryLabel ?? "";
+  if (status.idle && !secondaryKey && !shelfKey) return "idle";
   const urgentKey = isUrgentStatus(status)
     ? `${status.tone}:${status.text}:${status.action?.kind ?? ""}`
     : "calm";
@@ -629,6 +633,7 @@ function ConsoleShell(props: {
         data-edge={edge}
         data-activity-bar={props.activityBar}
         data-busy={status.busy ? "true" : undefined}
+        data-idle={status.idle ? "true" : undefined}
       >
         {tucked ? (
           <ConsoleTuckedContent
@@ -812,11 +817,20 @@ function isConsoleHidden(
   );
 }
 
+const selectViewportClassKey = (snap: {
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): string => `${snap.narrow ? 1 : 0}:${snap.coarse ? 1 : 0}`;
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
   const { status, hidden, openThreadId, onStatusAction } = props;
   const { statusSlot, statusVisibility, activityBar } = useConsolePreferences();
+  const vpClassKey = useVisualViewportSelect(selectViewportClassKey);
+  const [narrowFlag, coarseFlag] = vpClassKey.split(":");
+  const narrow = narrowFlag === "1";
+  const coarse = coarseFlag === "1";
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
   const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
@@ -848,6 +862,15 @@ export function TopEdgeConsole(
     drawerMorphTick,
   });
   const { captureRect } = useConsoleMorph(consoleRef, morphKey, statusSlot);
+  const { edge } = resolveStatusSlotAttrs(statusSlot);
+  useSyncStatusClearanceVars({
+    consoleRef,
+    active: status !== null && statusVisibility !== "hidden",
+    edge,
+    tucked: ui.tucked,
+    narrow,
+    coarse,
+  });
 
   const bumpDrawerMorph = useCallback((): void => {
     captureRect();
