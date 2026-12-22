@@ -445,3 +445,94 @@ void test("pair session pages compile Tailwind CSS on full shell, AJAX view frag
   assert.match(exportHtml, /\.grid-cols-2\{/);
   assert.match(exportHtml, /\.p-8\{/);
 });
+
+void test("TSX compiler surfaces non-blocking authoring footgun warnings across artifact and collection MCP tools", async (t) => {
+  const env = await startServer(t);
+  const handlers = createToolHandlers({ hub: env.server, baseUrl: env.url });
+
+  // Clean TSX using semantic tokens, paired dark: overrides, and prose mentioning text-muted emits no warnings
+  const clean = await handlers.create_artifact({
+    id: "clean-tokens",
+    title: "Clean Tokens",
+    kind: "tsx",
+    content: `
+      export default function Clean() {
+        const doc = "Never use text-muted or bg-white in className";
+        return (
+          <div className="bg-card text-foreground">
+            <p className="text-muted-foreground">{doc}</p>
+            <div className="bg-white dark:bg-card text-black dark:text-foreground">Paired</div>
+          </div>
+        );
+      }
+    `,
+  });
+  assert.equal(clean.warnings, undefined);
+
+  // Silent contrast and unmapped token traps surface warnings on create_artifact & update_artifact
+  const warnedArt = await handlers.create_artifact({
+    id: "warned-tokens",
+    title: "Warned Tokens",
+    kind: "tsx",
+    content: `
+      export default function Warned() {
+        return (
+          <div className="bg-surface bg-white">
+            <p className="text-muted">First</p>
+            <p className={"text-muted bg-foreground"}>Second</p>
+          </div>
+        );
+      }
+    `,
+  });
+  assert.ok(warnedArt.warnings && warnedArt.warnings.length >= 4);
+  assert.ok(
+    warnedArt.warnings.some((w) => w.includes('Class "text-muted" (2x)')),
+  );
+  assert.ok(
+    warnedArt.warnings.some((w) => w.includes('Class "bg-foreground"')),
+  );
+  assert.ok(warnedArt.warnings.some((w) => w.includes('Class "bg-surface"')));
+  assert.ok(warnedArt.warnings.some((w) => w.includes('Class "bg-white"')));
+
+  const updatedArt = await handlers.update_artifact({
+    id: "warned-tokens",
+    content: `export default function Fixed() { return <p className="text-muted-foreground">Readable</p>; }`,
+  });
+  assert.equal(updatedArt.warnings, undefined);
+
+  // Generic collections surface page-prefixed warnings on create_collection & update_collection
+  const createdCol = await handlers.create_collection({
+    id: "warned-col",
+    title: "Warned Collection",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "tsx",
+        status: "published",
+        content: `export default function O() { return <p className="text-muted">Dim</p>; }`,
+      },
+    ],
+  });
+  assert.ok(
+    createdCol.warnings?.some(
+      (w) =>
+        w.startsWith("[page:overview]") && w.includes("text-muted-foreground"),
+    ),
+  );
+
+  const updatedCol = await handlers.update_collection({
+    collectionId: "warned-col",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        kind: "tsx",
+        status: "published",
+        content: `export default function O() { return <p className="text-muted-foreground">Clear</p>; }`,
+      },
+    ],
+  });
+  assert.equal(updatedCol.warnings, undefined);
+});

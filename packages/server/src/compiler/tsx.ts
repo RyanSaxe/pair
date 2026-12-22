@@ -36,8 +36,9 @@ import {
   validateCompiledTsxUiImports,
   validateCompiledTsxUnboundUiComponents,
 } from "./tsx-validate.ts";
+import { collectTsxAuthoringWarnings } from "./tsx-warnings.ts";
 
-export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS };
+export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS, collectTsxAuthoringWarnings };
 
 const TSX_CACHE_MAX = 128;
 const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
@@ -59,6 +60,7 @@ export interface TsxCompilerOptions {
 export interface CompiledTsxModule {
   code: string;
   externalPackages: string[];
+  warnings?: string[];
 }
 
 interface CachedUserSettings {
@@ -280,9 +282,11 @@ async function bundleTsx(
   validateCompiledTsxUiImports(output.text);
   validateCompiledTsxUnboundUiComponents(output.text);
   validateCompiledTsxEntryExport(outputMeta?.exports ?? [], options.kind);
+  const warnings = collectTsxAuthoringWarnings(source);
   return {
     code: output.text,
     externalPackages: [...externalPackages],
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
 

@@ -47,14 +47,19 @@ export type {
 async function validateTsxPages(
   hub: PairServerHandle,
   pages: readonly PluginCollectionPageInput[] | undefined,
-): Promise<void> {
-  if (!pages || pages.length === 0) return;
+): Promise<string[]> {
+  if (!pages || pages.length === 0) return [];
+  const warnings: string[] = [];
   for (const page of pages) {
     if (page.kind !== "tsx") continue;
     const content = page.content ?? "";
     if (page.status !== "published" && content.trim().length === 0) continue;
-    await hub.tsxCompiler.compile(content);
+    const compiled = await hub.tsxCompiler.compile(content);
+    for (const warning of compiled.warnings ?? []) {
+      warnings.push(`[page:${page.id}] ${warning}`);
+    }
   }
+  return warnings;
 }
 
 function resolveRequiredPlugin(
@@ -284,6 +289,46 @@ function resolveCollectionHref(
   );
 }
 
+function buildCollectionResultMeta(
+  collection: Collection,
+  urls: {
+    readonly url: string;
+    readonly phoneUrl?: string;
+    readonly href: string;
+  },
+  warnings: readonly string[],
+): {
+  readonly id: string;
+  readonly collectionId: string;
+  readonly title: string;
+  readonly providerId: string;
+  readonly namespace: string;
+  readonly round: number;
+  readonly href: string;
+  readonly url: string;
+  readonly phoneUrl?: string;
+  readonly pageCount: number;
+  readonly metadata?: Record<string, unknown>;
+  readonly warnings?: readonly string[];
+} {
+  return {
+    id: collection.id,
+    collectionId: collection.id,
+    title: collection.title,
+    providerId: collection.providerId,
+    namespace: resolveNamespace(collection.namespace, collection.providerId),
+    round: collection.round,
+    href: urls.href,
+    url: urls.url,
+    ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+    pageCount: collection.pages.length,
+    ...(collection.metadata === undefined
+      ? {}
+      : { metadata: collection.metadata }),
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
+}
+
 export function buildCreateCollectionHandler(
   options: CreateToolHandlersOptions,
   leases: LeaseSessionManager,
@@ -294,7 +339,7 @@ export function buildCreateCollectionHandler(
     leases.refreshAll();
     const input = CreateCollectionToolInputSchema.parse(rawInput);
     const plugin = resolveRequiredPlugin(hub, input.providerId);
-    await validateTsxPages(hub, input.pages);
+    const warnings = await validateTsxPages(hub, input.pages);
 
     const lease = leases.resolveForCreate(input.lease);
     const { collection: rawCreated, pluginResult } =
@@ -343,20 +388,8 @@ export function buildCreateCollectionHandler(
 
     const extras = expandPluginExtras(options, pluginResult?.extra);
     const baseResult: CreateCollectionResult = {
-      id: collection.id,
-      collectionId: collection.id,
-      title: collection.title,
-      providerId: collection.providerId,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-      round: collection.round,
-      href: urls.href,
-      url: urls.url,
-      ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+      ...buildCollectionResultMeta(collection, urls, warnings),
       liveness,
-      pageCount: collection.pages.length,
-      ...(collection.metadata === undefined
-        ? {}
-        : { metadata: collection.metadata }),
       openedBrowser,
       ...formatWakeResultFields(leases),
       ...extras,
@@ -454,7 +487,7 @@ export function buildUpdateCollectionHandler(
     if (!existing) {
       throw new Error(`Collection "${input.collectionId}" not found.`);
     }
-    await validateTsxPages(hub, input.pages);
+    const warnings = await validateTsxPages(hub, input.pages);
 
     const plugin =
       existing.providerId === "collection"
@@ -496,20 +529,8 @@ export function buildUpdateCollectionHandler(
     );
     const extras = expandPluginExtras(options, pluginResult?.extra);
     const baseResult: UpdateCollectionResult = {
-      id: collection.id,
-      collectionId: collection.id,
-      title: collection.title,
-      providerId: collection.providerId,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-      round: collection.round,
-      href: urls.href,
-      url: urls.url,
-      ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
+      ...buildCollectionResultMeta(collection, urls, warnings),
       liveness,
-      pageCount: collection.pages.length,
-      ...(collection.metadata === undefined
-        ? {}
-        : { metadata: collection.metadata }),
       archived: collection.archived,
       ...formatWakeResultFields(leases, claim.takenOverFrom),
       ...extras,

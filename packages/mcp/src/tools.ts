@@ -158,8 +158,10 @@ function buildCreateArtifactHandler(
     await leases.ensureRegistered();
     leases.refreshAll();
     const input = CreateArtifactToolInputSchema.parse(rawInput);
+    let warnings: string[] = [];
     if (input.kind === "tsx") {
-      await hub.tsxCompiler.compile(input.content);
+      const compiled = await hub.tsxCompiler.compile(input.content);
+      warnings = compiled.warnings ?? [];
     } else if (input.kind === "html") {
       validateHtmlContent(input.content);
     }
@@ -168,6 +170,7 @@ function buildCreateArtifactHandler(
         handlerOptions: options,
         leases,
         input,
+        warnings,
       });
     }
     const lease = leases.resolveForCreate(input.lease);
@@ -198,6 +201,7 @@ function buildCreateArtifactHandler(
       href: urls.href,
       namespace: resolveNamespace(artifact.namespace, artifact.providerId),
       liveness,
+      ...(warnings.length > 0 ? { warnings } : {}),
       ...formatWakeResultFields(leases),
     };
     const guidance = await runPluginAfterTool({
@@ -247,8 +251,10 @@ function buildUpdateArtifactHandler(
     const input = UpdateArtifactToolInputSchema.parse(rawInput);
     const existing = resolveUpdatableArtifact(hub, input);
     const nextKind = input.kind ?? existing.kind;
+    let warnings: string[] = [];
     if (nextKind === "tsx") {
-      await hub.tsxCompiler.compile(input.content);
+      const compiled = await hub.tsxCompiler.compile(input.content);
+      warnings = compiled.warnings ?? [];
     } else if (nextKind === "html") {
       validateHtmlContent(input.content);
     }
@@ -299,6 +305,7 @@ function buildUpdateArtifactHandler(
       input,
       takenOverFrom: claim.takenOverFrom,
       prepared,
+      warnings,
     });
   };
 }

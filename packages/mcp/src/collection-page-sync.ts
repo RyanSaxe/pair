@@ -369,8 +369,9 @@ export async function createCollectionPageArtifact(options: {
   readonly handlerOptions: CreateToolHandlersOptions;
   readonly leases: LeaseSessionManager;
   readonly input: z.output<typeof CreateArtifactToolInputSchema>;
+  readonly warnings?: readonly string[];
 }): Promise<CreateArtifactResult> {
-  const { handlerOptions, leases, input } = options;
+  const { handlerOptions, leases, input, warnings } = options;
   const { hub } = handlerOptions;
   const collection = requireCollection(hub, input.collectionId);
   const autoClaim = input.lease === undefined;
@@ -434,15 +435,18 @@ export async function createCollectionPageArtifact(options: {
   );
   maybeClaimTargets(leases, autoClaim, [activeCollection.id]);
   const finalArtifact = hub.store.getArtifact(artifact.id) ?? artifact;
-  const baseResult = buildCreateCollectionPageResult({
-    handlerOptions,
-    leases,
-    collectionId: activeCollection.id,
-    pageId,
-    artifact: finalArtifact,
-    synced,
-    takenOverFrom: initialTakenOver ?? artTakenOver,
-  });
+  const baseResult: CreateArtifactResult = {
+    ...buildCreateCollectionPageResult({
+      handlerOptions,
+      leases,
+      collectionId: activeCollection.id,
+      pageId,
+      artifact: finalArtifact,
+      synced,
+      takenOverFrom: initialTakenOver ?? artTakenOver,
+    }),
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
+  };
   const guidance = await runPluginAfterTool({
     hub,
     tool: "create_artifact",
@@ -464,8 +468,10 @@ function formatUpdateArtifactResultPayload(options: {
   } | null;
   readonly leases: LeaseSessionManager;
   readonly takenOverFrom?: string;
+  readonly warnings?: readonly string[];
 }): UpdateArtifactResult {
-  const { baseUrl, updated, urls, linked, leases, takenOverFrom } = options;
+  const { baseUrl, updated, urls, linked, leases, takenOverFrom, warnings } =
+    options;
   const latest = updated.revisions[updated.revisions.length - 1];
   return {
     id: updated.id,
@@ -480,6 +486,7 @@ function formatUpdateArtifactResultPayload(options: {
     ...(linked
       ? { collectionId: linked.collection.id, pageId: linked.pageId }
       : {}),
+    ...(warnings && warnings.length > 0 ? { warnings } : {}),
     ...formatWakeResultFields(leases, takenOverFrom),
   };
 }
@@ -567,8 +574,10 @@ export async function finalizeUpdatedArtifactResult(options: {
   readonly input: z.output<typeof UpdateArtifactToolInputSchema>;
   readonly takenOverFrom?: string;
   readonly prepared?: PreparedArtifactCollectionUpdate | null;
+  readonly warnings?: readonly string[];
 }): Promise<UpdateArtifactResult> {
-  const { handlerOptions, leases, updated, input, prepared } = options;
+  const { handlerOptions, leases, updated, input, prepared, warnings } =
+    options;
   const { hub } = handlerOptions;
   const linked = prepared?.linked ?? null;
   const takenOverFrom = options.takenOverFrom ?? prepared?.takenOverFrom;
@@ -580,6 +589,7 @@ export async function finalizeUpdatedArtifactResult(options: {
     linked,
     leases,
     takenOverFrom,
+    warnings,
   });
   const guidance = await runPluginAfterTool({
     hub,

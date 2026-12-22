@@ -60,7 +60,7 @@ const TAILWIND_ENTRY_CSS = `
   --color-destructive: var(--red);
   --color-destructive-foreground: var(--on-accent);
   --color-success: var(--ok);
-  --color-warning: var(--note);
+  --color-warning: var(--warn, light-dark(#df8e1d, #f9e2af));
   --radius-sm: calc(var(--radius, 10px) - 4px);
   --radius-md: calc(var(--radius, 10px) - 2px);
   --radius-lg: var(--radius, 10px);

@@ -270,6 +270,7 @@ export interface CreateArtifactResult {
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
+  readonly warnings?: readonly string[];
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }
@@ -288,6 +289,7 @@ export interface UpdateArtifactResult {
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
+  readonly warnings?: readonly string[];
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }
@@ -309,6 +311,7 @@ export interface CreateCollectionResult {
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
+  readonly warnings?: readonly string[];
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }
@@ -330,6 +333,7 @@ export interface UpdateCollectionResult {
   readonly wakeStatus: "ready" | "unconfigured";
   readonly wakeHint?: string;
   readonly takenOverFrom?: string;
+  readonly warnings?: readonly string[];
   readonly guidance?: string;
   readonly [key: string]: unknown;
 }

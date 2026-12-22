@@ -533,13 +533,15 @@ async function validateArtifactContentOrThrowHttp400(
   compiler: TsxCompiler,
   kind: string,
   source: string,
-): Promise<void> {
+): Promise<string[]> {
   try {
     if (kind === "tsx") {
-      await compiler.compile(source);
+      const compiled = await compiler.compile(source);
+      return compiled.warnings ?? [];
     } else if (kind === "html") {
       validateHtmlContent(source);
     }
+    return [];
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     throw new HttpError(400, message);
@@ -549,7 +551,7 @@ async function validateArtifactContentOrThrowHttp400(
 async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
   const raw = await readJsonBody(ctx.req);
   const input = CreateArtifactInputSchema.parse(raw);
-  await validateArtifactContentOrThrowHttp400(
+  const warnings = await validateArtifactContentOrThrowHttp400(
     ctx.tsxCompiler,
     input.kind,
     input.content,
@@ -568,6 +570,7 @@ async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
     artifact,
     liveness,
     href: `/a/${artifact.id}`,
+    ...(warnings.length > 0 ? { warnings } : {}),
   });
 }
 
@@ -583,7 +586,7 @@ async function handleAddRevision(
     return;
   }
   const nextKind = input.kind ?? existing.kind;
-  await validateArtifactContentOrThrowHttp400(
+  const warnings = await validateArtifactContentOrThrowHttp400(
     ctx.tsxCompiler,
     nextKind,
     input.content,
@@ -603,7 +606,12 @@ async function handleAddRevision(
   );
   const revision = artifact.revisions[artifact.revisions.length - 1];
   ctx.sse.broadcast("artifact:updated", { artifact, revision, liveness });
-  sendJson(ctx.res, 201, { artifact, revision, liveness });
+  sendJson(ctx.res, 201, {
+    artifact,
+    revision,
+    liveness,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  });
 }
 
 async function handleListArtifacts(ctx: ServerRouteContext): Promise<void> {

@@ -151,6 +151,7 @@ export {
   TsxCompiler,
   UI_VALUE_EXPORTS,
   VENDOR_IMPORT_ENTRIES,
+  collectTsxAuthoringWarnings,
   compileTsxArtifact,
 } from "./compiler/tsx.ts";
 export type {
