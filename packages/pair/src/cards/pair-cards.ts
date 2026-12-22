@@ -611,6 +611,7 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     <span class="pair-round-progress-title">${escapeHtml(title)}</span>
     ${countMeta}
     ${elapsedTag}
+    <span class="pair-disclosure-chevron" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
   </summary>
   ${primaryList}${threadSection}
 </details>`;
@@ -701,6 +702,7 @@ export function renderRoundTimingSummary(
   <summary class="pair-round-summary-head">
     <span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
     <span class="pair-round-summary-label">${escapeHtml(summaryText)}</span>
+    <span class="pair-disclosure-chevron" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
   </summary>
   <ul class="pair-round-summary-list">${rows}</ul>
 </details>`;

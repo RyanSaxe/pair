@@ -525,14 +525,33 @@ export const PAIR_CARDS_CSS = `
   color: var(--fg-3);
   flex: none;
 }
-.pair-round-progress-head::after {
-  content: "▾";
+.pair-disclosure-chevron {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--fg-3);
-  font-size: 11.5px;
   flex: none;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.14s ease;
 }
-.pair-round-progress[open]:not([data-animating="closing"]) > .pair-round-progress-head::after {
+.pair-disclosure-chevron svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pair-round-progress-head:hover .pair-disclosure-chevron,
+.pair-round-summary-head:hover .pair-disclosure-chevron {
+  color: var(--fg-2);
+}
+.pair-round-progress[open]:not([data-animating="closing"]) > .pair-round-progress-head > .pair-disclosure-chevron,
+.pair-round-summary[open]:not([data-animating="closing"]) > .pair-round-summary-head > .pair-disclosure-chevron {
   transform: rotate(180deg);
 }
 .pair-round-progress[open] > .pair-prog-list:first-of-type {
@@ -675,15 +694,6 @@ export const PAIR_CARDS_CSS = `
   flex: 1;
   min-width: 0;
 }
-.pair-round-summary-head::after {
-  content: "▾";
-  color: var(--fg-3);
-  font-size: 11.5px;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.pair-round-summary[open]:not([data-animating="closing"]) > .pair-round-summary-head::after {
-  transform: rotate(180deg);
-}
 .pair-round-summary-list {
   list-style: none;
   margin: 0;
@@ -772,6 +782,7 @@ export const PAIR_CARDS_CSS = `
     animation: none;
   }
   .pair-prop-split-caret svg,
+  .pair-disclosure-chevron,
   .pair-check-box,
   .pair-check-box svg {
     transition: none;
