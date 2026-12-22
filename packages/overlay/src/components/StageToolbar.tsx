@@ -70,7 +70,7 @@ export function StageToolbar(props: StageToolbarProps): ReactElement {
         props.availableModes.length > 1 &&
         props.onSwitchStageMode && (
           <>
-            <div className="stage-row stage-modes">
+            <div className="stage-row">
               {props.availableModes.map((mode) => (
                 <button
                   key={mode}

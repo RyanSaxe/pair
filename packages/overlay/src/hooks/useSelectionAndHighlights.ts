@@ -21,7 +21,7 @@ import {
   paintHighlights,
   type PaintedRange,
 } from "../highlights.ts";
-import { isCoarsePointer } from "../viewport.ts";
+import { isCoarsePointer, readViewportSize } from "../viewport.ts";
 
 export interface SelectionRect {
   left: number;
@@ -99,7 +99,7 @@ function readCurrentSelection(
   if (!anchor) return null;
   const rect = clipSelectionRange(range);
   if (!rect) return null;
-  const offscreen = rect.bottom < 0 || rect.top > window.innerHeight;
+  const offscreen = rect.bottom < 0 || rect.top > readViewportSize().height;
   if (!allowOffscreen && offscreen) return null;
   const docRect = {
     left: rect.left + window.scrollX,

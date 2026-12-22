@@ -17,7 +17,11 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
+import {
+  readViewportSize,
+  readVisualViewport,
+  subscribeVisualViewport,
+} from "../viewport.ts";
 import { ZERO_INSETS, type SafeInsets } from "./useDockPosition.ts";
 import type { SurfaceSize } from "./useResizableSurface.ts";
 import { measureSafeRect } from "./useSafeRect.ts";
@@ -175,13 +179,14 @@ function resolveClampedDragOffset(
   clientX: number,
   clientY: number,
 ): SurfaceOffset {
+  const vp = readViewportSize();
   const dx = clientX - drag.startX;
   const dy = clientY - drag.startY;
   const left = clampHorizontal(drag.startRect.left + dx, drag.startRect.width, {
-    viewportWidth: window.innerWidth,
+    viewportWidth: vp.width,
   });
   const top = clampVertical(drag.startRect.top + dy, drag.startRect.height, {
-    viewportHeight: window.innerHeight,
+    viewportHeight: vp.height,
   });
   return {
     x: Math.round(drag.startOffset.x + (left - drag.startRect.left)),

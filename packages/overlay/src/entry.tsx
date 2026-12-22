@@ -42,6 +42,7 @@ import {
 } from "./overlayPresentation.ts";
 import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
+import { readLayoutViewportSize } from "./viewport.ts";
 import commentsDrawerCss from "./styles/comments-drawer.css";
 import compareCss from "./styles/compare.css";
 import composerCss from "./styles/composer.css";
@@ -656,7 +657,10 @@ function installCompareScrollSyncBridge(): void {
     () => {
       if (applyingRemote) return;
       const doc = document.documentElement;
-      const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const maxScroll = Math.max(
+        0,
+        doc.scrollHeight - readLayoutViewportSize().height,
+      );
       const ratio = maxScroll > 0 ? window.scrollY / maxScroll : 0;
       try {
         window.parent.postMessage({ type: "pair-compare-scroll", ratio }, "*");
@@ -673,7 +677,10 @@ function installCompareScrollSyncBridge(): void {
     const rawRatio: unknown = Reflect.get(event.data, "ratio");
     if (typeof rawRatio !== "number" || !Number.isFinite(rawRatio)) return;
     const doc = document.documentElement;
-    const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+    const maxScroll = Math.max(
+      0,
+      doc.scrollHeight - readLayoutViewportSize().height,
+    );
     const targetY = Math.round(Math.min(1, Math.max(0, rawRatio)) * maxScroll);
     if (Math.abs(window.scrollY - targetY) <= 1) return;
     applyingRemote = true;

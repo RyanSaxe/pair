@@ -6,6 +6,7 @@
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { computeStableSelector } from "../anchors.ts";
 import { isIgnoredElement } from "../chromeIgnore.ts";
+import { readLayoutViewportSize } from "../viewport.ts";
 
 export interface BoxRect {
   left: number;
@@ -239,9 +240,8 @@ function isPageShellElement(el: Element): boolean {
     return false;
   }
   const r = el.getBoundingClientRect();
-  return (
-    r.width >= window.innerWidth * 0.6 && r.height >= window.innerHeight * 0.8
-  );
+  const vp = readLayoutViewportSize();
+  return r.width >= vp.width * 0.6 && r.height >= vp.height * 0.8;
 }
 
 export function isExcludedHostTarget(

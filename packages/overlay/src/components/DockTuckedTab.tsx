@@ -188,7 +188,7 @@ export function DockTuckedTab(props: {
                 data-tone={chip.tone}
               >
                 {renderSummaryIcon(chip.icon)}
-                <span className="dock-sum-n">{chip.badge}</span>
+                <span>{chip.badge}</span>
               </span>
             ))}
           </span>
@@ -220,7 +220,7 @@ export function DockTuckedTab(props: {
               aria-hidden="true"
             >
               {renderSummaryIcon(chip.icon)}
-              <span className="dock-v-n">{chip.badge}</span>
+              <span>{chip.badge}</span>
             </span>
           </Fragment>
         ))

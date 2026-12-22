@@ -250,7 +250,7 @@ function DockSlotPicker(props: {
               className="settings-slot-meta-row"
               data-active={target === "dock" ? "true" : undefined}
             >
-              <span className="settings-slot-meta-k">Dock</span>
+              <span>Dock</span>
               <span className="settings-slot-meta-v">
                 {dockMeta.shortLabel}
               </span>
@@ -259,7 +259,7 @@ function DockSlotPicker(props: {
               className="settings-slot-meta-row"
               data-active={target === "status" ? "true" : undefined}
             >
-              <span className="settings-slot-meta-k">Status bar</span>
+              <span>Status bar</span>
               <span className="settings-slot-meta-v">
                 {statusMeta.shortLabel}
               </span>
@@ -870,7 +870,6 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       onDismiss={props.onClose}
     >
       <SurfaceHeader
-        className="settings-hd"
         title={<span className="settings-title">Settings</span>}
         closeLabel="Close settings"
         dragHandleProps={drag.handleProps}

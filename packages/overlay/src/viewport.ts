@@ -12,8 +12,12 @@ import {
   type RefObject,
 } from "react";
 
+export const XS_VIEWPORT_MAX_PX = 380;
 export const NARROW_VIEWPORT_MAX_PX = 640;
+export const COMPACT_WIDTH_MAX_PX = 768;
+export const MEDIUM_WIDTH_MAX_PX = 840;
 export const SHORT_VIEWPORT_MAX_PX = 460;
+export const COMPACT_HEIGHT_MAX_PX = 620;
 export const LANDSCAPE_MOBILE_MAX_HEIGHT_PX = 500;
 const KEYBOARD_OPEN_DELTA_PX = 100;
 const FOCUS_BLUR_GRACE_MS = 280;
@@ -432,8 +436,13 @@ function writeVisualViewportVars(
   el.style.setProperty("--vv-h", `${snap.height}px`);
   el.style.setProperty("--vv-kb", `${snap.kb}px`);
   el.dataset.vvCoarse = snap.coarse ? "true" : "false";
+  el.dataset.vvXs = snap.width <= XS_VIEWPORT_MAX_PX ? "true" : "false";
   el.dataset.vvNarrow = snap.narrow ? "true" : "false";
+  el.dataset.vvCompactW = snap.width <= COMPACT_WIDTH_MAX_PX ? "true" : "false";
+  el.dataset.vvMediumW = snap.width <= MEDIUM_WIDTH_MAX_PX ? "true" : "false";
   el.dataset.vvShort = snap.short ? "true" : "false";
+  el.dataset.vvCompactH =
+    snap.height <= COMPACT_HEIGHT_MAX_PX ? "true" : "false";
   el.dataset.vvKb = snap.keyboardOpen ? "true" : "false";
   el.dataset.surfaceMode = snap.surfaceMode;
 }
@@ -466,6 +475,27 @@ export function useSyncVisualViewportVars<T extends HTMLElement>(
 
 export function readVisualBox(): VisualBox {
   return readVisualViewport();
+}
+
+export function readViewportSize(): {
+  readonly width: number;
+  readonly height: number;
+} {
+  const vp = readVisualViewport();
+  return { width: vp.width, height: vp.height };
+}
+
+export function readLayoutViewportSize(): {
+  readonly width: number;
+  readonly height: number;
+} {
+  const vp = readVisualViewport();
+  return { width: vp.layoutWidth, height: vp.layoutHeight };
+}
+
+export function readClassicScrollbarWidth(docEl: Element): number {
+  if (typeof window === "undefined") return 0;
+  return Math.max(0, window.innerWidth - docEl.clientWidth);
 }
 
 export function isShortLandscapeTouchViewport(

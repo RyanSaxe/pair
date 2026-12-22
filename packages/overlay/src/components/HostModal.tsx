@@ -166,7 +166,7 @@ function ComposerToolbar(props: {
     event.target.value = "";
   };
   return (
-    <div className="composer-bar hm-composer-bar">
+    <div className="composer-bar">
       {props.field.allowAttach && (
         <>
           <input
@@ -301,7 +301,7 @@ function ComposerFieldRow(props: {
           </span>
         )}
       </div>
-      <div className="composer hm-composer">
+      <div className="composer">
         <div className="composer-scroll hm-composer-scroll">
           <textarea
             ref={textareaRef}
@@ -395,7 +395,7 @@ function HostModalFooter(props: {
           <span className="hm-check-box" aria-hidden="true">
             {checked && <Check size={11} strokeWidth={3} />}
           </span>
-          <span className="hm-check-label">{toggle.label}</span>
+          <span>{toggle.label}</span>
         </label>
       ) : (
         <span />
@@ -592,7 +592,6 @@ export function HostModal(props: HostModalProps): ReactElement {
       onDismiss={props.onClose}
     >
       <SurfaceHeader
-        className="hm-hd"
         title={<span className="hm-title">{props.spec.title}</span>}
         closeLabel={`Close ${props.spec.title}`}
         dragHandleProps={drag.handleProps}

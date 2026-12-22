@@ -773,7 +773,6 @@
 /* Prevent iOS Safari auto-zoom on input focus (< 16px triggers page zoom)
  * and enforce comfortable touch targets on coarse-pointer / sheet surfaces. */
 @media (pointer: coarse) {
-  .composer textarea,
   .popover input,
   .popover textarea,
   .popover select {
@@ -788,8 +787,7 @@
 }
 
 .ov-root[data-vv-coarse="true"] .enter,
-.ov-root[data-vv-coarse="true"] .composer-bar .icon-btn,
-.ov-root[data-vv-coarse="true"] .pop-chip .icon-btn {
+.ov-root[data-vv-coarse="true"] .composer-bar .icon-btn {
   width: 36px;
   height: 36px;
   min-width: 36px;
@@ -799,15 +797,11 @@
 .ov-root[data-vv-coarse="true"] .pop-ask-now {
   height: 36px;
   min-height: 36px;
+  padding: 0 11px;
 }
 
-.ov-root[data-vv-coarse="true"] .inline-warn-btn,
-.ov-root[data-vv-coarse="true"] .pop-chip-main {
+.ov-root[data-vv-coarse="true"] .inline-warn-btn {
   min-height: 36px;
-}
-
-.ov-root[data-vv-coarse="true"] .pop-chip {
-  padding: 3px 4px 3px 6px;
 }
 
 .ov-root[data-vv-coarse="true"] .att-file-chip {
@@ -871,7 +865,6 @@
       .comments-drawer,
       .popover,
       .pop-notice-fold,
-      .pop-chip,
       .seltool,
       .sel-dock-pill,
       .sheet,
@@ -882,8 +875,7 @@
     transition: none !important;
   }
 
-  .pill:active,
-  .dock:not(.dragging) .pill:active {
+  .pill:active {
     transform: none !important;
   }
 }

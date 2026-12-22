@@ -71,15 +71,11 @@
   background: transparent;
   color: var(--mark-tone);
   cursor: pointer;
-  filter: drop-shadow(0 1px 2.5px rgba(15, 23, 42, 0.22));
+  filter: var(--mark-drop-shadow);
   transition:
     transform 140ms var(--ease),
     filter 140ms ease,
     color 140ms ease;
-}
-
-.ov-root[data-theme="dark"] .mark-corner-trigger {
-  filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.45));
 }
 
 .mark-corner-trigger[data-variant="ask"] {
@@ -145,7 +141,7 @@
     stroke: var(--mark-tone);
   }
   .mark-corner-trigger:hover .mark-bubble-count {
-    color: var(--on-accent, #ffffff);
+    color: var(--on-accent);
   }
 }
 
@@ -163,7 +159,7 @@
 
 .mark-corner-trigger[data-hovered="true"] .mark-bubble-count,
 .mark-corner-trigger[data-active="true"] .mark-bubble-count {
-  color: var(--on-accent, #ffffff);
+  color: var(--on-accent);
 }
 
 .mark-corner-trigger:active {

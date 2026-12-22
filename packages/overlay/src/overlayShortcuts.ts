@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { OverlaySurface } from "./state/surface.ts";
 import type { UnreadJumpScope } from "./state/threadCycle.ts";
+import { readLayoutViewportSize } from "./viewport.ts";
 
 const NON_TEXT_INPUT_TYPES = new Set([
   "checkbox",
@@ -214,9 +215,10 @@ function findPrimaryHostScrollContainer(
 ): HTMLElement | null {
   const docEl = document.scrollingElement;
   if (docEl && docEl.scrollHeight > docEl.clientHeight + 2) return null;
+  const vp = readLayoutViewportSize();
   const bounds = {
-    minW: Math.max(240, window.innerWidth * 0.4),
-    minH: Math.max(200, window.innerHeight * 0.4),
+    minW: Math.max(240, vp.width * 0.4),
+    minH: Math.max(200, vp.height * 0.4),
   };
   let best: HTMLElement | null = null;
   let bestArea = 0;
@@ -237,7 +239,9 @@ function scrollHalfPageTarget(target: HTMLElement | null, dir: 1 | -1): void {
   ).matches
     ? "auto"
     : "smooth";
-  const delta = Math.round((target?.clientHeight ?? window.innerHeight) * 0.5);
+  const delta = Math.round(
+    (target?.clientHeight ?? readLayoutViewportSize().height) * 0.5,
+  );
   (target ?? window).scrollBy({ top: delta * dir, behavior });
 }
 

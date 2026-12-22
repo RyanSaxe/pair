@@ -320,10 +320,8 @@
   margin: 3px 4px;
 }
 
-@media (max-height: 620px) {
-  .cw-filters {
-    padding: 6px 10px 6px 12px;
-  }
+.ov-root[data-vv-compact-h="true"] .cw-filters {
+  padding: 6px 10px 6px 12px;
 }
 
 .ov-root[data-vv-short="true"] .cw-filters {

@@ -665,7 +665,7 @@ export function WorkbenchHubPane(props: WorkbenchHubPaneProps): ReactElement {
     return (
       <section
         ref={props.paneRef}
-        className="cw-pane cw-hub-pane"
+        className="cw-pane"
         tabIndex={-1}
         aria-label="Hub details"
       >
@@ -680,7 +680,7 @@ export function WorkbenchHubPane(props: WorkbenchHubPaneProps): ReactElement {
   return (
     <section
       ref={props.paneRef}
-      className="cw-pane cw-hub-pane"
+      className="cw-pane"
       tabIndex={-1}
       aria-label={`Hub details for ${item.title}`}
     >

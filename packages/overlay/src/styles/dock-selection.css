@@ -181,22 +181,23 @@
   color: var(--fg);
 }
 
-@media (pointer: coarse), (max-width: 720px) {
-  .sel-dock-pill {
-    height: 44px;
-    padding: 0 5px;
-  }
-  .sel-dock-btn {
-    height: 36px;
-    min-height: 36px;
-    padding: 0 13px;
-  }
-  .sel-dock-x {
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    min-height: 36px;
-  }
+.ov-root[data-vv-coarse="true"] .sel-dock-pill,
+.ov-root[data-vv-compact-w="true"] .sel-dock-pill {
+  height: 44px;
+  padding: 0 5px;
+}
+.ov-root[data-vv-coarse="true"] .sel-dock-btn,
+.ov-root[data-vv-compact-w="true"] .sel-dock-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 13px;
+}
+.ov-root[data-vv-coarse="true"] .sel-dock-x,
+.ov-root[data-vv-compact-w="true"] .sel-dock-x {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
 }
 
 @media (prefers-reduced-motion: reduce) {

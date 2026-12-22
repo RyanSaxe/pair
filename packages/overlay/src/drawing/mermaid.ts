@@ -7,6 +7,7 @@ import {
   detectDocumentTheme,
   type PageTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
+import { NARROW_VIEWPORT_MAX_PX, readViewportSize } from "../viewport.ts";
 import type { ExcalidrawScene, SceneElement } from "./scene.ts";
 
 export interface DiagramPalette {
@@ -916,7 +917,8 @@ export function mermaidToScene(
   const palette = getDiagramPalette(resolveDiagramTheme(theme));
   const { nodes, edges, direction } = parseMermaidGraph(source);
   const narrowViewport =
-    typeof window !== "undefined" && window.innerWidth <= 640;
+    typeof window !== "undefined" &&
+    readViewportSize().width <= NARROW_VIEWPORT_MAX_PX;
   const horizontal =
     (direction === "LR" || direction === "RL") && !narrowViewport;
   const reverse =

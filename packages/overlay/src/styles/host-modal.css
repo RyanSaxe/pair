@@ -173,8 +173,8 @@
   height: 18px;
   border-radius: 50%;
   border: 0;
-  background: rgba(17, 17, 27, 0.8);
-  color: #fff;
+  background: var(--thumb-btn-bg);
+  color: var(--thumb-btn-fg);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -183,7 +183,7 @@
 
 @media (hover: hover) {
   .hm-thumb-remove:hover {
-    background: rgba(17, 17, 27, 0.95);
+    background: var(--thumb-btn-bg-hover);
   }
 }
 
@@ -340,24 +340,22 @@
   margin-left: auto;
 }
 
-@media (max-width: 640px) {
-  .hm-radio-grid {
-    grid-template-columns: 1fr;
-  }
+.ov-root[data-vv-narrow="true"] .hm-radio-grid {
+  grid-template-columns: 1fr;
+}
 
-  .hm-ft {
-    padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
-  }
+.ov-root[data-vv-narrow="true"] .hm-ft {
+  padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+}
 
-  .hm-actions {
-    width: 100%;
-    margin-left: 0;
-  }
+.ov-root[data-vv-narrow="true"] .hm-actions {
+  width: 100%;
+  margin-left: 0;
+}
 
-  .hm-actions .btn {
-    flex: 1 1 0;
-    justify-content: center;
-  }
+.ov-root[data-vv-narrow="true"] .hm-actions .btn {
+  flex: 1 1 0;
+  justify-content: center;
 }
 
 @media (pointer: coarse) {

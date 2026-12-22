@@ -517,7 +517,7 @@ function SplitOpenButton(props: {
         aria-haspopup="menu"
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span className="cw-rev-lbl">
+        <span>
           v{activeVersion.revision}
           <span className="cw-rev-of"> of </span>
           <span className="cw-rev-slash">/</span>

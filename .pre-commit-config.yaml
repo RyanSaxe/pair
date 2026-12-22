@@ -59,3 +59,56 @@ repos:
         entry: node .byor/scripts/no-bespoke-dialogs.mjs
         language: system
         files: ^packages/[^/]+/src/.*\.([cm]?[jt]sx?|html)$
+      - id: no-undefined-css-vars
+        name: no-undefined-css-vars
+        entry: node .byor/scripts/no-undefined-css-vars.mjs
+        language: system
+        pass_filenames: false
+        files: ^packages/overlay/src/styles/.*\.css$
+      - id: no-orphan-or-dead-css-classes
+        name: no-orphan-or-dead-css-classes
+        entry: node .byor/scripts/no-orphan-or-dead-css-classes.mjs
+        language: system
+        pass_filenames: false
+        files: ^packages/overlay/src/.*\.(css|tsx?)$
+      - id: no-duplicate-css-declarations
+        name: no-duplicate-css-declarations
+        entry: node .byor/scripts/no-duplicate-css-declarations.mjs
+        language: system
+        pass_filenames: false
+        files: ^packages/overlay/src/styles/.*\.css$
+      - id: no-ad-hoc-viewport-breakpoints
+        name: no-ad-hoc-viewport-breakpoints
+        entry: node .byor/scripts/no-ad-hoc-viewport-breakpoints.mjs
+        language: system
+        files: ^packages/(overlay|pair)/src/.*\.(css|tsx?)$
+      - id: no-sync-resize-observer-mutation
+        name: no-sync-resize-observer-mutation
+        entry: node .byor/scripts/no-sync-resize-observer-mutation.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.tsx?$
+      - id: no-bespoke-textarea-grips-and-composers
+        name: no-bespoke-textarea-grips-and-composers
+        entry: node .byor/scripts/no-bespoke-textarea-grips-and-composers.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.(css|tsx?)$
+      - id: no-overlay-click-swallow-or-host-mutation
+        name: no-overlay-click-swallow-or-host-mutation
+        entry: node .byor/scripts/no-overlay-click-swallow-or-host-mutation.mjs
+        language: system
+        files: ^packages/overlay/src/.*\.tsx?$
+      - id: no-core-pair-concept-leaks
+        name: no-core-pair-concept-leaks
+        entry: node .byor/scripts/no-core-pair-concept-leaks.mjs
+        language: system
+        files: ^packages/(protocol|wake|overlay|ui|server|mcp)/src/.*\.[cm]?[jt]sx?$
+      - id: no-hardcoded-overlay-colors
+        name: no-hardcoded-overlay-colors
+        entry: node .byor/scripts/no-hardcoded-overlay-colors.mjs
+        language: system
+        files: ^packages/overlay/src/styles/.*\.css$
+      - id: no-raw-jargon-or-unicode-carets
+        name: no-raw-jargon-or-unicode-carets
+        entry: node .byor/scripts/no-raw-jargon-or-unicode-carets.mjs
+        language: system
+        files: ^packages/[^/]+/src/.*\.(css|tsx?)$

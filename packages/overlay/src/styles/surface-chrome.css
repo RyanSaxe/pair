@@ -62,14 +62,6 @@
   min-width: 0;
 }
 
-.ov-hd-main {
-  flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .ov-hd-title {
   flex: 1 1 auto;
   min-width: 0;

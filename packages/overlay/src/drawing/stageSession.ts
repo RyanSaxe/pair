@@ -28,6 +28,7 @@ import {
   resolveTargetApiBase,
   type OverlayTransport,
 } from "../transport.ts";
+import { readViewportSize } from "../viewport.ts";
 import {
   captureRegionToDataUrl,
   loadImageUrlToDataUrl,
@@ -62,8 +63,9 @@ export async function prepareRegionStage(
   info: { rect: BoxRect; mermaidSource?: string },
   theme: PageTheme,
 ): Promise<{ scene: ExcalidrawScene; altScene?: ExcalidrawScene }> {
-  const maxW = Math.max(240, window.innerWidth - 32);
-  const maxH = Math.max(180, window.innerHeight - 132);
+  const vp = readViewportSize();
+  const maxW = Math.max(240, vp.width - 32);
+  const maxH = Math.max(180, vp.height - 132);
   const rawW = Math.max(1, Math.round(info.rect.width));
   const rawH = Math.max(1, Math.round(info.rect.height));
   const scale = Math.min(1, maxW / rawW, maxH / rawH);
@@ -99,8 +101,9 @@ export async function loadEditableDrawingScene(
   if (isExcalidrawScene(att.scene)) return att.scene;
   const assetUrl = attachmentUrl(att, apiBase);
   const loaded = await loadImageUrlToDataUrl(assetUrl);
-  const maxW = Math.max(240, window.innerWidth - 32);
-  const maxH = Math.max(180, window.innerHeight - 132);
+  const vp = readViewportSize();
+  const maxW = Math.max(240, vp.width - 32);
+  const maxH = Math.max(180, vp.height - 132);
   const rawW = loaded?.width ?? att.width ?? 480;
   const rawH = loaded?.height ?? att.height ?? 320;
   const ratio = Math.min(1, maxW / rawW, maxH / rawH);
@@ -507,13 +510,14 @@ export function attachElementCrop(rect: BoxRect, env: StageEnv): void {
   const pad = 12;
   const left = Math.max(0, Math.round(rect.left - pad));
   const top = Math.max(0, Math.round(rect.top - pad));
+  const vp = readViewportSize();
   const width = Math.min(
     Math.max(48, Math.round(rect.width + pad * 2)),
-    Math.max(48, window.innerWidth - left),
+    Math.max(48, vp.width - left),
   );
   const height = Math.min(
     Math.max(36, Math.round(rect.height + pad * 2)),
-    Math.max(36, window.innerHeight - top),
+    Math.max(36, vp.height - top),
   );
   void captureRegionToDataUrl({ left, top, width, height })
     .then(async (dataUrl) => {

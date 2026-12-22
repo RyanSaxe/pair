@@ -334,7 +334,7 @@ export function WorkbenchReplyForm(
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
       >
-        <div className="composer-scroll cw-reply-scroll">
+        <div className="composer-scroll">
           <textarea
             ref={props.composerRef}
             rows={1}

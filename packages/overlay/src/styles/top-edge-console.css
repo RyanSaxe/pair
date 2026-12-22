@@ -540,8 +540,8 @@
   height: var(--tec-chip-h);
   border-radius: 999px;
   overflow: hidden;
-  background: color-mix(in srgb, var(--ok) 18%, transparent);
-  color: var(--ok);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
 }
 .tec-fused-main {
   color: inherit;
@@ -572,7 +572,7 @@
 @media (hover: hover) {
   .tec-fused-main:hover,
   .tec-fused-close:hover {
-    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 }
 
@@ -880,10 +880,14 @@
   resize: none;
 }
 
-@media (pointer: coarse), (max-width: 720px) {
+@media (pointer: coarse) {
   .tec-copy-fallback-area {
     font-size: 16px;
   }
+}
+
+.ov-root[data-vv-compact-w="true"] .tec-copy-fallback-area {
+  font-size: 16px;
 }
 
 /* Full-width progress hairline along the flat browser-connected edge */

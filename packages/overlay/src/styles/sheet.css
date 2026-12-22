@@ -276,7 +276,7 @@
   padding: 0 11px;
   border-radius: 999px;
   background: var(--accent);
-  color: var(--on-accent, #ffffff);
+  color: var(--on-accent);
   font: 600 11.5px/1 var(--sans);
   font-variant-numeric: tabular-nums;
   box-shadow: var(--shadow-pop);
@@ -937,7 +937,7 @@
 }
 
 /* Prevent iOS Safari auto-zoom on touch inputs (portrait + landscape phones & iPads) */
-@media (pointer: coarse), (max-width: 768px) {
+@media (pointer: coarse) {
   .cw-q {
     font-size: 16px;
   }
@@ -945,10 +945,6 @@
   .cw-q > input,
   .cw-q-mirror {
     font-size: 16px;
-  }
-
-  .ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
-    padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
 
   .cw-reply textarea {
@@ -959,4 +955,26 @@
   .cw-reply .composer[data-compact="true"] textarea {
     padding: 11px 6px 11px 12px;
   }
+}
+
+.ov-root[data-vv-compact-w="true"] .cw-q,
+.ov-root[data-vv-compact-w="true"] .cw-q > input,
+.ov-root[data-vv-compact-w="true"] .cw-q-mirror {
+  font-size: 16px;
+}
+
+.ov-root[data-vv-compact-w="true"] .cw-reply textarea {
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.ov-root[data-vv-compact-w="true"]
+  .cw-reply
+  .composer[data-compact="true"]
+  textarea {
+  padding: 11px 6px 11px 12px;
+}
+
+.ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
 }

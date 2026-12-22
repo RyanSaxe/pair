@@ -161,7 +161,6 @@ export function DockOverflowMenu(props: {
       if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
-      event.stopImmediatePropagation();
       onClose();
       triggerRef.current?.focus({ preventScroll: true });
     };

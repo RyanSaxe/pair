@@ -9,17 +9,21 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { readLayoutViewportSize } from "../viewport.ts";
 
 export function useElementSize(
   ref: RefObject<HTMLElement | null>,
   fallback: { w: number; h: number },
 ): { w: number; h: number; vw: number; vh: number } {
-  const [box, setBox] = useState(() => ({
-    w: fallback.w,
-    h: fallback.h,
-    vw: window.innerWidth,
-    vh: window.innerHeight,
-  }));
+  const [box, setBox] = useState(() => {
+    const vp = readLayoutViewportSize();
+    return {
+      w: fallback.w,
+      h: fallback.h,
+      vw: vp.width,
+      vh: vp.height,
+    };
+  });
 
   const measure = useCallback((): void => {
     const el = ref.current;
@@ -28,8 +32,7 @@ export function useElementSize(
     setBox((prev) => {
       const w = rect.width > 0 ? Math.round(rect.width) : fallback.w;
       const h = rect.height > 0 ? Math.round(rect.height) : fallback.h;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
+      const { width: vw, height: vh } = readLayoutViewportSize();
       if (prev.w === w && prev.h === h && prev.vw === vw && prev.vh === vh) {
         return prev;
       }

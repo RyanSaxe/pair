@@ -34,7 +34,11 @@ import {
 } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
-import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  readViewportSize,
+  useVisualViewportSelect,
+} from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 import {
@@ -105,7 +109,8 @@ function desktopDrawerFallback(
   dockFolded: boolean,
 ): CSSProperties {
   const safe = readSafeInsets();
-  const edge = dockEdgeMargin(window.innerWidth);
+  const vp = readViewportSize();
+  const edge = dockEdgeMargin(vp.width);
   const railOffset = dockFolded ? 56 : 68;
   const side = dockSide(dockPlace);
   if (side === "right") {
@@ -126,8 +131,8 @@ function desktopDrawerFallback(
       transform: "translateY(-50%)",
     };
   }
-  const width = Math.min(DRAWER_DEFAULT_WIDTH, window.innerWidth - 24);
-  const left = Math.round((window.innerWidth - width) / 2);
+  const width = Math.min(DRAWER_DEFAULT_WIDTH, vp.width - 24);
+  const left = Math.round((vp.width - width) / 2);
   if (side === "top") {
     return {
       left: `${left}px`,
@@ -149,15 +154,15 @@ function desktopDrawerPosition(
   size?: SurfaceSize,
 ): CSSProperties {
   const safe = readSafeInsets();
-  const width =
-    size?.width ?? Math.min(DRAWER_DEFAULT_WIDTH, window.innerWidth - 24);
+  const vp = readViewportSize();
+  const width = size?.width ?? Math.min(DRAWER_DEFAULT_WIDTH, vp.width - 24);
   const liveDock = readLiveDockMetrics(dockPlace);
   if (liveDock) {
     const anchored = computeFreeDockAnchoredStyle({
       dock: liveDock,
       width,
       safe,
-      viewport: { w: window.innerWidth, h: window.innerHeight },
+      viewport: { w: vp.width, h: vp.height },
       maxHeightCap: 440,
     });
     return applyDrawerSize(anchored, size);
@@ -602,7 +607,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       onKeyDown={handleKeyDown}
     >
       <SurfaceHeader
-        className="cd-hd"
         closeLabel="Close page comments"
         closeClassName="cd-close"
         dragHandleProps={drag.handleProps}

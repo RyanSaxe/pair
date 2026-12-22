@@ -50,7 +50,11 @@ import {
   navigateHostOrAssign,
   stripRevisionQuery,
 } from "../route.ts";
-import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import {
+  isCoarsePointer,
+  readViewportSize,
+  useVisualViewportSelect,
+} from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
@@ -101,7 +105,8 @@ function desktopOutlineHorizontal(
   dockFolded: boolean,
 ): CSSProperties {
   const safe = readSafeInsets();
-  const edge = dockEdgeMargin(window.innerWidth);
+  const vpW = readViewportSize().width;
+  const edge = dockEdgeMargin(vpW);
   const railOffset = dockFolded ? 56 : 68;
   if (dockPlace === "mr") {
     return { left: "auto", right: `${railOffset + safe.right}px` };
@@ -110,9 +115,9 @@ function desktopOutlineHorizontal(
     return { left: `${railOffset + safe.left}px`, right: "auto" };
   }
   if (dockPlace === "tc" || dockPlace === "bc") {
-    const width = Math.min(OUTLINE_PANEL_WIDTH, window.innerWidth - 24);
+    const width = Math.min(OUTLINE_PANEL_WIDTH, vpW - 24);
     return {
-      left: `${Math.round((window.innerWidth - width) / 2)}px`,
+      left: `${Math.round((vpW - width) / 2)}px`,
       right: "auto",
     };
   }
@@ -142,8 +147,8 @@ function desktopOutlinePosition(
   size?: SurfaceSize,
 ): CSSProperties {
   const safe = readSafeInsets();
-  const width =
-    size?.width ?? Math.min(OUTLINE_PANEL_WIDTH, window.innerWidth - 24);
+  const vp = readViewportSize();
+  const width = size?.width ?? Math.min(OUTLINE_PANEL_WIDTH, vp.width - 24);
   const liveDock = readLiveDockMetrics(dockPlace);
   if (liveDock) {
     return applyOutlineSize(
@@ -151,12 +156,12 @@ function desktopOutlinePosition(
         dock: liveDock,
         width,
         safe,
-        viewport: { w: window.innerWidth, h: window.innerHeight },
+        viewport: { w: vp.width, h: vp.height },
       }),
       size,
     );
   }
-  const edge = dockEdgeMargin(window.innerWidth);
+  const edge = dockEdgeMargin(vp.width);
   const side = dockSide(dockPlace);
   const horiz = desktopOutlineHorizontal(dockPlace, dockFolded);
   if (side === "left" || side === "right") {
@@ -685,7 +690,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
       onDismiss={onClose}
     >
       <SurfaceHeader
-        className="outline-hd"
         title={<span className="outline-title-text">{outline.title}</span>}
         closeLabel="Close outline"
         closeClassName="outline-close"

@@ -24,7 +24,11 @@ import {
   type FrameSeamEdge,
   type FrameSeamSnapshot,
 } from "./useFrameSeam.ts";
-import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
+import {
+  readLayoutViewportSize,
+  readVisualViewport,
+  subscribeVisualViewport,
+} from "../viewport.ts";
 import {
   dockEdgeMargin,
   ZERO_INSETS,
@@ -53,6 +57,15 @@ function resolveDefaultDockBottom(safe: SafeInsets, edge: number): number {
   );
 }
 
+function resolveViewportDims(viewport?: {
+  readonly w: number;
+  readonly h: number;
+}): { readonly vw: number; readonly vh: number } {
+  if (viewport) return { vw: viewport.w, vh: viewport.h };
+  const vp = readLayoutViewportSize();
+  return { vw: vp.width, vh: vp.height };
+}
+
 export function clampFreeDockCoord(
   coord: DockCoord,
   size: { w: number; h: number },
@@ -63,8 +76,7 @@ export function clampFreeDockCoord(
   } = {},
 ): DockCoord {
   const safe = options.safe ?? ZERO_INSETS;
-  const vw = options.viewport?.w ?? window.innerWidth;
-  const vh = options.viewport?.h ?? window.innerHeight;
+  const { vw, vh } = resolveViewportDims(options.viewport);
   const edge = dockEdgeMargin(vw);
   const edgeX = options.flushX ? 0 : edge;
   const minX = edgeX + safe.left;
@@ -85,8 +97,7 @@ export function snapFreeDockCoord(input: {
   readonly viewport?: { readonly w: number; readonly h: number };
 }): DockCoord {
   const safe = input.safe ?? ZERO_INSETS;
-  const vw = input.viewport?.w ?? window.innerWidth;
-  const vh = input.viewport?.h ?? window.innerHeight;
+  const { vw, vh } = resolveViewportDims(input.viewport);
   const flushX = input.orientation === "vertical";
   const clamped = clampFreeDockCoord(input.coord, input.size, {
     safe,
@@ -133,8 +144,7 @@ export function computeDefaultFreeCoord(
   options: { safe?: SafeInsets; viewport?: { w: number; h: number } } = {},
 ): DockCoord {
   const safe = options.safe ?? ZERO_INSETS;
-  const vw = options.viewport?.w ?? window.innerWidth;
-  const vh = options.viewport?.h ?? window.innerHeight;
+  const { vw, vh } = resolveViewportDims(options.viewport);
   const edge = dockEdgeMargin(vw);
   const raw =
     orientation === "vertical"
@@ -159,8 +169,7 @@ export function deriveDockPlace(input: {
   orientation: DockOrientation;
   viewport?: { w: number; h: number };
 }): DockPlace {
-  const vw = input.viewport?.w ?? window.innerWidth;
-  const vh = input.viewport?.h ?? window.innerHeight;
+  const { vw, vh } = resolveViewportDims(input.viewport);
   const cx = input.coord.x + input.size.w / 2;
   const cy = input.coord.y + input.size.h / 2;
   if (input.orientation === "vertical") {

@@ -4,6 +4,8 @@
  * and keep pins attached inside sticky headers locked cleanly on scroll.
  */
 
+import { readLayoutViewportSize } from "./viewport.ts";
+
 const STICKY_POSITIONS = new Set(["sticky", "fixed"]);
 
 export interface StickyBar {
@@ -72,8 +74,7 @@ export function collectTopStickyBars(): StickyBar[] {
   ) {
     return [];
   }
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const { width: vw, height: vh } = readLayoutViewportSize();
   const host = document.getElementById("__pair_overlay_host__");
   const hits = document.elementsFromPoint(Math.round(vw * 0.5), 8);
   const bars: StickyBar[] = [];

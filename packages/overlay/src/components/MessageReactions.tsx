@@ -89,7 +89,6 @@ export function MessageReactions(props: ReactionProps): ReactElement {
       <button
         ref={trigger}
         type="button"
-        className="reaction-trigger"
         aria-label="Add reaction"
         aria-expanded={open}
         onClick={() => setOpen(!open)}

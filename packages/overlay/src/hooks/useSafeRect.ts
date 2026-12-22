@@ -9,6 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import { OVERLAY_HOST_ID } from "../chromeIgnore.ts";
+import { readLayoutViewportSize } from "../viewport.ts";
 import {
   readSafeInsets,
   ZERO_INSETS,
@@ -322,10 +323,7 @@ export function measureSafeRect(): SafeInsets {
     syncHostBarInset(0, env.bottom);
     return { ...env, domBottom: 0 };
   }
-  const viewport = {
-    width: window.innerWidth,
-    height: window.innerHeight,
-  };
+  const viewport = readLayoutViewportSize();
   if (viewport.width <= 0 || viewport.height <= 0) {
     syncHostBarInset(0, env.bottom);
     return { ...env, domBottom: 0 };
@@ -358,10 +356,14 @@ function sameSafeInsets(a: SafeInsets, b: SafeInsets): boolean {
 }
 
 function readSafeRectState(): SafeRectState {
+  const vp =
+    typeof window === "undefined"
+      ? { width: 0, height: 0 }
+      : readLayoutViewportSize();
   return {
     insets: measureSafeRect(),
-    vw: typeof window === "undefined" ? 0 : window.innerWidth,
-    vh: typeof window === "undefined" ? 0 : window.innerHeight,
+    vw: vp.width,
+    vh: vp.height,
   };
 }
 

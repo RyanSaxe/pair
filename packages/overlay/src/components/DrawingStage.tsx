@@ -33,6 +33,7 @@ import {
 } from "../drawing/scene.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import type { StageEdit, StageMode } from "../state/surface.ts";
+import { readViewportSize } from "../viewport.ts";
 import { STAGE_SWATCHES, StageToolbar } from "./StageToolbar.tsx";
 
 export interface DrawingStageProps {
@@ -93,8 +94,9 @@ function safeCanvasDimensions(scene: ExcalidrawScene): {
   if (typeof window === "undefined") {
     return { width, height, frameWidth: width, frameHeight: height };
   }
-  const maxW = Math.max(240, window.innerWidth - 24);
-  const maxH = Math.max(180, window.innerHeight - 190);
+  const vp = readViewportSize();
+  const maxW = Math.max(240, vp.width - 24);
+  const maxH = Math.max(180, vp.height - 190);
   const scale = Math.min(1, maxW / width, maxH / height);
   return {
     width,

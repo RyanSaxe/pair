@@ -28,6 +28,7 @@ import type { BoxRect } from "./hooks/commentTargeting.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";
 import { collectTopStickyBars, stickyBottomForElement } from "./sticky.ts";
 import type { OverlayTransport } from "./transport.ts";
+import { readLayoutViewportSize } from "./viewport.ts";
 
 export type ActiveSelection =
   | { kind: "new"; mode: "note" | "ask"; anchor: Anchor; rect: BoxRect }
@@ -107,17 +108,13 @@ function scrollAnchorGeometry(anchor: Anchor): boolean {
     scrollRectInContainer(container, rect);
     return true;
   }
+  const vh = readLayoutViewportSize().height;
   const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
   const safeTop = Math.max(16, stickyBottom + 16);
   const bottomClipped =
-    rect.height < window.innerHeight * 0.6 &&
-    rect.top + rect.height > window.innerHeight - 64;
-  if (
-    rect.top < safeTop ||
-    rect.top > window.innerHeight - 120 ||
-    bottomClipped
-  ) {
-    const desiredTop = Math.max(safeTop, Math.round(window.innerHeight * 0.32));
+    rect.height < vh * 0.6 && rect.top + rect.height > vh - 64;
+  if (rect.top < safeTop || rect.top > vh - 120 || bottomClipped) {
+    const desiredTop = Math.max(safeTop, Math.round(vh * 0.32));
     const top = Math.max(0, window.scrollY + rect.top - desiredTop);
     window.scrollTo({ top, behavior: "instant" });
     syncTopLayerScrollVars();
@@ -168,17 +165,12 @@ export function scrollAnchorToCenter(
     }
     return { moved, container };
   }
+  const vh = readLayoutViewportSize().height;
   const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
   const safeTop = Math.max(24, stickyBottom + 20);
-  const focusH = Math.min(rect.height, window.innerHeight * 0.44);
-  const desiredTop = Math.max(
-    safeTop,
-    Math.round((window.innerHeight - focusH) / 2),
-  );
-  const maxScroll = Math.max(
-    0,
-    document.documentElement.scrollHeight - window.innerHeight,
-  );
+  const focusH = Math.min(rect.height, vh * 0.44);
+  const desiredTop = Math.max(safeTop, Math.round((vh - focusH) / 2));
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
   const targetTop = Math.max(
     0,
     Math.min(maxScroll, Math.round(window.scrollY + rect.top - desiredTop)),

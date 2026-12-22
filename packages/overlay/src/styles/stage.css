@@ -484,231 +484,194 @@
   text-align: center;
 }
 
-/* Split-screen desktop (<= 840px): drop the 3-mode toolbar cleanly into stacked
- * rows before it can overflow horizontally while keeping compact desktop sizing. */
-@media (max-width: 840px) {
-  .stage-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding: 6px 8px;
-    border-radius: 16px;
-  }
-
-  .stage-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
-
-  .stage-row.stage-actions {
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .stage-swatches {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 2px;
-    flex: none;
-  }
-
-  .stage-commit {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 4px;
-    flex: none;
-  }
-
-  .stage-bar .sep,
-  .stage-bar .stage-sep {
-    display: none;
-  }
+/* Split-screen desktop (<= 840px) & coarse-pointer stage: drop the 3-mode
+ * toolbar cleanly into stacked rows before it can overflow horizontally. */
+.ov-root[data-vv-medium-w="true"] .stage-bar,
+.ov-root[data-vv-coarse="true"] .stage-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 16px;
 }
 
-/* Mobile & coarse-pointer stage: clean 2-row toolbar, 44px touch targets, and
- * 16px text input font-size to prevent iOS Safari auto-zoom on focus. */
-@media (max-width: 720px), (pointer: coarse) {
-  .stage-frame {
-    max-height: calc(var(--vv-h, 100dvh) - 190px);
-  }
+.ov-root[data-vv-medium-w="true"] .stage-row,
+.ov-root[data-vv-coarse="true"] .stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
 
-  .stage-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-    padding: 6px 8px;
-    border-radius: 16px;
-  }
+.ov-root[data-vv-medium-w="true"] .stage-row.stage-actions,
+.ov-root[data-vv-coarse="true"] .stage-row.stage-actions {
+  justify-content: space-between;
+  gap: 8px;
+}
 
-  .stage-row {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: nowrap;
-    gap: 4px;
-  }
+.ov-root[data-vv-medium-w="true"] .stage-swatches,
+.ov-root[data-vv-coarse="true"] .stage-swatches {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 2px;
+  flex: none;
+}
 
-  .stage-row.stage-actions {
-    justify-content: space-between;
-    gap: 8px;
-  }
+.ov-root[data-vv-medium-w="true"] .stage-commit,
+.ov-root[data-vv-coarse="true"] .stage-commit {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  flex: none;
+}
 
-  .stage-swatches {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 2px;
-    flex: none;
-  }
+.ov-root[data-vv-medium-w="true"] .stage-bar .sep,
+.ov-root[data-vv-medium-w="true"] .stage-bar .stage-sep,
+.ov-root[data-vv-coarse="true"] .stage-bar .sep,
+.ov-root[data-vv-coarse="true"] .stage-bar .stage-sep {
+  display: none;
+}
 
-  .stage-commit {
-    display: inline-flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 4px;
-    flex: none;
-  }
+/* Mobile & coarse-pointer stage: 44px touch targets and 16px text input
+ * font-size to prevent iOS Safari auto-zoom on focus. */
+.ov-root[data-vv-compact-w="true"] .stage-frame,
+.ov-root[data-vv-coarse="true"] .stage-frame {
+  max-height: calc(var(--vv-h, 100dvh) - 190px);
+}
 
-  .stage-bar .sep,
-  .stage-bar .stage-sep {
-    display: none;
-  }
+.ov-root[data-vv-compact-w="true"] .stage-bar .tool-btn,
+.ov-root[data-vv-coarse="true"] .stage-bar .tool-btn {
+  flex: 0 1 44px;
+  min-width: 36px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
 
-  .stage-bar .tool-btn {
-    flex: 0 1 44px;
-    min-width: 36px;
-    width: 44px;
-    height: 44px;
-    border-radius: 12px;
-  }
+.ov-root[data-vv-compact-w="true"] .stage-swatches .tool-btn,
+.ov-root[data-vv-coarse="true"] .stage-swatches .tool-btn {
+  flex: none;
+  width: 40px;
+  min-width: 36px;
+  height: 44px;
+}
 
-  .stage-swatches .tool-btn {
-    flex: none;
-    width: 40px;
-    min-width: 36px;
-    height: 44px;
-  }
+.ov-root[data-vv-compact-w="true"] .stage-commit .tool-btn,
+.ov-root[data-vv-coarse="true"] .stage-commit .tool-btn {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
 
-  .stage-commit .tool-btn {
-    flex: none;
-    width: 44px;
-    min-width: 44px;
-    height: 44px;
-  }
+.ov-root[data-vv-compact-w="true"] .stage-bar .pill,
+.ov-root[data-vv-coarse="true"] .stage-bar .pill {
+  min-width: 44px;
+  min-height: 44px;
+  justify-content: center;
+  --py: 10px;
+  --px: 14px;
+}
 
-  .stage-bar .pill {
-    min-width: 44px;
-    min-height: 44px;
-    justify-content: center;
-    --py: 10px;
-    --px: 14px;
-  }
+.ov-root[data-vv-compact-w="true"] .stage-text-input {
+  font-size: 16px;
+  line-height: 22px;
+}
 
+@media (pointer: coarse) {
   .stage-text-input {
     font-size: 16px;
     line-height: 22px;
   }
 }
 
-@media (pointer: coarse), (max-width: 768px) {
-  .stage-text-input {
-    font-size: 16px;
-    line-height: 22px;
-  }
+/* Narrow phone screens (<= 640px, including 375px–390px): size the 8-button
+ * tool row cleanly within calc(var(--vv-w, 100vw) - 16px) so no button clips
+ * off-screen and mode/tool/action rows stay balanced and centered. */
+.ov-root[data-vv-narrow="true"] .stage-bar {
+  width: auto;
+  max-width: calc(var(--vv-w, 100vw) - 16px);
+  padding: 6px;
+  gap: 5px;
 }
 
-/* Narrow phone screens (<= 600px, including 375px–390px): size the 8-button
- * tool row cleanly within calc(100vw - 16px) so no button clips off-screen
- * and mode/tool/action rows stay balanced and centered. */
-@media (max-width: 600px) {
-  .stage-bar {
-    width: auto;
-    max-width: calc(100vw - 16px);
-    padding: 6px;
-    gap: 5px;
-  }
-
-  .stage-row {
-    gap: 2px;
-    min-width: 0;
-  }
-
-  .stage-row.stage-actions {
-    gap: 6px;
-  }
-
-  .stage-bar .tool-btn {
-    flex: 0 1 38px;
-    min-width: 0;
-    width: 38px;
-    height: 40px;
-    border-radius: 11px;
-  }
-
-  .stage-swatches .tool-btn {
-    flex: none;
-    width: 36px;
-    min-width: 0;
-    height: 40px;
-  }
-
-  .stage-commit .tool-btn {
-    flex: none;
-    width: 40px;
-    min-width: 0;
-    height: 40px;
-  }
-
-  .stage-bar .pill {
-    min-width: 40px;
-    min-height: 40px;
-    --py: 8px;
-    --px: 12px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-row {
+  gap: 2px;
+  min-width: 0;
 }
 
-@media (max-width: 380px) {
-  .stage-bar {
-    width: calc(100vw - 16px);
-    max-width: calc(100vw - 16px);
-    padding: 5px;
-    gap: 4px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-row.stage-actions {
+  gap: 6px;
+}
 
-  .stage-row {
-    width: 100%;
-    max-width: 100%;
-    gap: 2px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-bar .tool-btn {
+  flex: 0 1 38px;
+  min-width: 0;
+  width: 38px;
+  height: 40px;
+  border-radius: 11px;
+}
 
-  .stage-tools .tool-btn {
-    flex: 1 1 0;
-    width: auto;
-    min-width: 28px;
-    max-width: 36px;
-    height: 36px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-swatches .tool-btn {
+  flex: none;
+  width: 36px;
+  min-width: 0;
+  height: 40px;
+}
 
-  .stage-swatches .tool-btn {
-    width: 30px;
-    height: 36px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-commit .tool-btn {
+  flex: none;
+  width: 40px;
+  min-width: 0;
+  height: 40px;
+}
 
-  .stage-commit .tool-btn {
-    width: 36px;
-    height: 36px;
-  }
+.ov-root[data-vv-narrow="true"] .stage-bar .pill {
+  min-width: 40px;
+  min-height: 40px;
+  --py: 8px;
+  --px: 12px;
+}
 
-  .stage-commit .pill {
-    min-width: 36px;
-    min-height: 36px;
-    --py: 6px;
-    --px: 10px;
-    font-size: 12px;
-  }
+/* Extra-narrow phone screens (<= 380px) */
+.ov-root[data-vv-xs="true"] .stage-bar {
+  width: calc(var(--vv-w, 100vw) - 16px);
+  max-width: calc(var(--vv-w, 100vw) - 16px);
+  padding: 5px;
+  gap: 4px;
+}
+
+.ov-root[data-vv-xs="true"] .stage-row {
+  width: 100%;
+  max-width: 100%;
+  gap: 2px;
+}
+
+.ov-root[data-vv-xs="true"] .stage-tools .tool-btn {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 28px;
+  max-width: 36px;
+  height: 36px;
+}
+
+.ov-root[data-vv-xs="true"] .stage-swatches .tool-btn {
+  width: 30px;
+  height: 36px;
+}
+
+.ov-root[data-vv-xs="true"] .stage-commit .tool-btn {
+  width: 36px;
+  height: 36px;
+}
+
+.ov-root[data-vv-xs="true"] .stage-commit .pill {
+  min-width: 36px;
+  min-height: 36px;
+  --py: 6px;
+  --px: 10px;
+  font-size: 12px;
 }

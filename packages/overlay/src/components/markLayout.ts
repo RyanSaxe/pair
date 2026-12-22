@@ -20,6 +20,7 @@ import {
   stickyBottomForElement,
   type StickyBar,
 } from "../sticky.ts";
+import { readLayoutViewportSize } from "../viewport.ts";
 
 export interface MarkItem {
   readonly itemType: "note" | "thread";
@@ -283,11 +284,12 @@ function readSafeBottomInset(propSafeBottom?: number): number {
 }
 
 export function readMarkViewport(safeBottom?: number): MarkViewport {
+  const vp = readLayoutViewportSize();
   return {
     scrollX: window.scrollX,
     scrollY: window.scrollY,
-    viewWidth: window.innerWidth,
-    viewHeight: window.innerHeight,
+    viewWidth: vp.width,
+    viewHeight: vp.height,
     safeBottom: readSafeBottomInset(safeBottom),
     stickyBars: collectTopStickyBars(),
   };

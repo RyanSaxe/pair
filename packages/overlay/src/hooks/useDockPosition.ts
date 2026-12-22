@@ -12,6 +12,7 @@ import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   isCoarsePointer,
   isShortLandscapeTouchViewport,
+  readLayoutViewportSize,
   readVisualViewport,
 } from "../viewport.ts";
 
@@ -54,7 +55,7 @@ function isTooShortForVerticalTouchRail(viewportHeight?: number): boolean {
   if (!isCoarsePointer()) return false;
   const vv = readVisualViewport();
   const baseH = viewportHeight ?? vv.height;
-  const h = vv.keyboardOpen ? Math.max(baseH, window.innerHeight) : baseH;
+  const h = vv.keyboardOpen ? Math.max(baseH, vv.layoutHeight) : baseH;
   return h <= VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX;
 }
 
@@ -150,7 +151,7 @@ const PLACES: readonly DockPlace[] = [
 ];
 
 export function dockEdgeMargin(vw?: number): number {
-  const width = vw ?? window.innerWidth;
+  const width = vw ?? readLayoutViewportSize().width;
   if (width <= 360) return 6;
   if (width <= 480 || isShortLandscapeTouchViewport()) return 8;
   return 14;
@@ -180,12 +181,11 @@ export function estimateDockSize(
 ): { w: number; h: number } {
   const isRail = place === "ml" || place === "mr";
   if (folded) return estimateFoldedDockSize(isRail, compact);
-  if (
-    !isRail &&
-    typeof window !== "undefined" &&
-    window.innerWidth <= MOBILE_BREAKPOINT_PX
-  ) {
-    return { w: Math.round(window.innerWidth), h: 48 };
+  if (!isRail && typeof window !== "undefined") {
+    const vpWidth = readLayoutViewportSize().width;
+    if (vpWidth <= MOBILE_BREAKPOINT_PX) {
+      return { w: Math.round(vpWidth), h: 48 };
+    }
   }
   if (!compact) return isRail ? DESKTOP_RAIL_SIZE : DESKTOP_BAR_SIZE;
   if (isRail) return TOUCH_RAIL_SIZE;
@@ -248,8 +248,7 @@ export function computePlaceCoord(
   size: { w: number; h: number },
   safe: PlaceCoordOptions = ZERO_INSETS,
 ): DockCoord {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const { width: vw, height: vh } = readLayoutViewportSize();
   const edge = dockEdgeMargin(vw);
   const lx = edge + safe.left;
   const ty = edge + safe.top;

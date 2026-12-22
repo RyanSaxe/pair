@@ -21,3 +21,63 @@ checks:
     tags:
       - lint
       - ui
+  - name: no-undefined-css-vars
+    extensions: [css]
+    run: .byor/scripts/no-undefined-css-vars.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-orphan-or-dead-css-classes
+    extensions: [css, ts, tsx]
+    run: .byor/scripts/no-orphan-or-dead-css-classes.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-duplicate-css-declarations
+    extensions: [css]
+    run: .byor/scripts/no-duplicate-css-declarations.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-ad-hoc-viewport-breakpoints
+    extensions: [css, ts, tsx]
+    run: .byor/scripts/no-ad-hoc-viewport-breakpoints.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-sync-resize-observer-mutation
+    extensions: [ts, tsx]
+    run: .byor/scripts/no-sync-resize-observer-mutation.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-bespoke-textarea-grips-and-composers
+    extensions: [css, ts, tsx]
+    run: .byor/scripts/no-bespoke-textarea-grips-and-composers.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-overlay-click-swallow-or-host-mutation
+    extensions: [ts, tsx]
+    run: .byor/scripts/no-overlay-click-swallow-or-host-mutation.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-core-pair-concept-leaks
+    extensions: [ts, tsx, js, mjs]
+    run: .byor/scripts/no-core-pair-concept-leaks.mjs
+    tags:
+      - lint
+      - architecture
+  - name: no-hardcoded-overlay-colors
+    extensions: [css]
+    run: .byor/scripts/no-hardcoded-overlay-colors.mjs
+    tags:
+      - lint
+      - ui
+  - name: no-raw-jargon-or-unicode-carets
+    extensions: [ts, tsx, css]
+    run: .byor/scripts/no-raw-jargon-or-unicode-carets.mjs
+    tags:
+      - lint
+      - ui

@@ -285,7 +285,6 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
       onDismiss={onClose}
     >
       <SurfaceHeader
-        className="compare-hd"
         title={<span className="compare-title">Compare revisions</span>}
         actions={
           <div className="compare-hd-controls">

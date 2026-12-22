@@ -161,7 +161,7 @@ export function SettingsShortcutsTab(props: {
 
       {groups.map((group) => (
         <div key={group.title} className="settings-group">
-          <div className="settings-label">{group.title}</div>
+          <div className="settings-group-label">{group.title}</div>
           <div className="settings-kbd-list">
             {group.items.map((item) => (
               <div key={item.label} className="settings-kbd-row">

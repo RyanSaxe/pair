@@ -127,10 +127,10 @@
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: rgba(17, 17, 27, 0.8);
+  background: var(--thumb-btn-bg);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
-  color: #ffffff;
+  color: var(--thumb-btn-fg);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
@@ -149,7 +149,7 @@
   .composer-atts-shelf .att .rm:hover,
   .composer-atts-shelf .att .ed:hover,
   .composer-atts-shelf .hm-thumb-remove:hover {
-    background: rgba(17, 17, 27, 0.95);
+    background: var(--thumb-btn-bg-hover);
   }
 }
 

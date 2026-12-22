@@ -791,13 +791,13 @@ export function SecondaryReplyShelf(props: {
 }): ReactElement {
   const cleanLabel = stripTrailingArrow(props.label);
   return (
-    <div className="tec-shelf" data-tone="ok" data-reply-shelf="true">
+    <div className="tec-shelf" data-tone="accent" data-reply-shelf="true">
       <div className="tec-left">
-        <span className="tec-dot" data-tone="ok" aria-hidden="true" />
+        <span className="tec-dot" data-tone="accent" aria-hidden="true" />
         <span className="tec-shelf-title">Agent replied</span>
       </div>
       <div className="tec-actions">
-        <div className="tec-fused-pill" data-tone="ok">
+        <div className="tec-fused-pill" data-tone="accent">
           <button
             type="button"
             className="tec-fused-main"

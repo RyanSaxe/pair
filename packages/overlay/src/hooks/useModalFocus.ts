@@ -4,6 +4,7 @@
  * wraps Tab focus inside the modal, and restores focus on close.
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { readClassicScrollbarWidth } from "../viewport.ts";
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -113,10 +114,7 @@ function acquireRootOverflowLock(): () => void {
     // (mobile Safari/WebKit, macOS), avoiding any horizontal shift from classic
     // desktop scrollbars while preventing iOS's root scroll indicator from
     // painting over an open modal sheet.
-    const classicScrollbarWidth = Math.max(
-      0,
-      window.innerWidth - docEl.clientWidth,
-    );
+    const classicScrollbarWidth = readClassicScrollbarWidth(docEl);
     if (classicScrollbarWidth > 1) return (): void => {};
     savedRootOverflow = docEl.style.overflow;
     docEl.style.overflow = "hidden";

@@ -8,6 +8,7 @@ import {
   detectDocumentTheme,
   type PageTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
+import { readViewportSize } from "../viewport.ts";
 import { getDiagramPalette } from "./mermaid.ts";
 import {
   shiftSceneContents,
@@ -355,8 +356,9 @@ export function nextStageSize(
   clientX: number,
   clientY: number,
 ): { width: number; height: number } {
-  const maxW = window.innerWidth - 48;
-  const maxH = window.innerHeight - 120;
+  const vp = readViewportSize();
+  const maxW = vp.width - 48;
+  const maxH = vp.height - 120;
   const dx = origin.handle.includes("w")
     ? origin.startX - clientX
     : clientX - origin.startX;
@@ -387,8 +389,9 @@ export function resizeStageScene(
 }
 
 export function expandStageCanvas(scene: ExcalidrawScene): ExcalidrawScene {
-  const maxW = Math.max(240, window.innerWidth - 28);
-  const maxH = Math.max(180, window.innerHeight - 130);
+  const vp = readViewportSize();
+  const maxW = Math.max(240, vp.width - 28);
+  const maxH = Math.max(180, vp.height - 130);
   return {
     ...scene,
     canvasWidth: Math.min(maxW, scene.canvasWidth + 140),

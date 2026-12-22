@@ -27,7 +27,7 @@ import {
 } from "./hooks/useDockPosition.ts";
 import type { SurfaceSize } from "./hooks/useResizableSurface.ts";
 import { anchorMatchesRoute } from "./route.ts";
-import { readVisualViewport } from "./viewport.ts";
+import { readViewportSize, readVisualViewport } from "./viewport.ts";
 
 export type DesktopPlacementSide = "above" | "below";
 
@@ -72,7 +72,7 @@ function estimatePopoverHeight(
 
 function minCardHeight(target: PopoverTarget, size?: SurfaceSize): number {
   if (size?.height) return size.height;
-  const cap = Math.max(180, window.innerHeight - 96);
+  const cap = Math.max(180, readViewportSize().height - 96);
   const desired =
     target.kind === "thread"
       ? MIN_THREAD_CARD_HEIGHT
@@ -99,12 +99,13 @@ function fitFixedStyle(
 ): CSSProperties {
   if (!size) return style;
   const { width, height } = size;
+  const vp = readViewportSize();
   const fitted = {
     ...style,
-    left: fitInset(style.left, width, window.innerWidth),
-    right: fitInset(style.right, width, window.innerWidth),
-    top: fitInset(style.top, height, window.innerHeight),
-    bottom: fitInset(style.bottom, height, window.innerHeight),
+    left: fitInset(style.left, width, vp.width),
+    right: fitInset(style.right, width, vp.width),
+    top: fitInset(style.top, height, vp.height),
+    bottom: fitInset(style.bottom, height, vp.height),
   };
   if (width !== undefined) fitted.width = `${width}px`;
   if (height !== undefined) {
@@ -307,7 +308,7 @@ export function resolveTargetLineRects(
 }
 
 function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
-  const maxBottom = Math.max(220, window.innerHeight - 76);
+  const maxBottom = Math.max(220, readViewportSize().height - 76);
   return {
     above: Math.max(0, rect.top - 22),
     below: Math.max(0, maxBottom - (rect.top + rect.height + 10)),
@@ -380,7 +381,7 @@ function desktopPopoverWidth(
   placement: PopoverPlacement,
 ): number {
   if (placement.size?.width) return placement.size.width;
-  const maxW = Math.max(260, window.innerWidth - 24);
+  const maxW = Math.max(260, readViewportSize().width - 24);
   if (target.kind === "thread" && placement.wide) {
     return Math.min(540, maxW);
   }
@@ -399,17 +400,18 @@ function desktopAnchoredStyle(
   const dockFolded = placement.dockFolded ?? false;
   const leftMargin = sideDockClearance(dockPlace, "ml", dockFolded);
   const rightMargin = sideDockClearance(dockPlace, "mr", dockFolded);
+  const vp = readViewportSize();
   const width = desktopPopoverWidth(target, placement);
   const clampedLeft = Math.min(
     Math.max(leftMargin, rawRect.left),
-    Math.max(leftMargin, window.innerWidth - width - rightMargin),
-    Math.max(VIEWPORT_PAD, window.innerWidth - width - VIEWPORT_PAD),
+    Math.max(leftMargin, vp.width - width - rightMargin),
+    Math.max(VIEWPORT_PAD, vp.width - width - VIEWPORT_PAD),
   );
   const docLeft = Math.round(clampedLeft + window.scrollX);
   const height = placement.size?.height;
   const heightStyle = height === undefined ? {} : { height: `${height}px` };
   const minH = minCardHeight(target, placement.size);
-  const maxHCap = height ?? Math.max(180, window.innerHeight - 96);
+  const maxHCap = height ?? Math.max(180, vp.height - 96);
 
   const base: CSSProperties = {
     position: "absolute",
@@ -421,7 +423,7 @@ function desktopAnchoredStyle(
     const availAbove = Math.round(rawRect.top - 22);
     const maxHeight = Math.min(maxHCap, Math.max(minH, availAbove));
     const minBottomVp = Math.min(
-      window.innerHeight - (height === undefined ? 76 : VIEWPORT_PAD),
+      vp.height - (height === undefined ? 76 : VIEWPORT_PAD),
       12 + maxHeight,
     );
     const bottomVp = Math.max(minBottomVp, rawRect.top - 10);
@@ -434,7 +436,7 @@ function desktopAnchoredStyle(
     };
   }
 
-  const maxBottom = Math.max(220, window.innerHeight - 76);
+  const maxBottom = Math.max(220, vp.height - 76);
   const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH });
   const docTop = Math.round(vpTop + window.scrollY);
   const maxHeight = Math.min(
@@ -464,7 +466,7 @@ function sideRailVerticalPos(opts: {
   edge: number;
   clear: number;
 }): CSSProperties {
-  const vh = window.innerHeight;
+  const vh = readViewportSize().height;
   const minTop = opts.edge + opts.safe.top;
   const minBottom = opts.edge + opts.safe.bottom + opts.clear;
   const minHeadroom = Math.min(360, Math.max(180, vh - minTop - minBottom));
@@ -506,7 +508,8 @@ function pageDockAnchoredStyle(
   placement: PopoverPlacement,
 ): CSSProperties {
   const safe = placement.dockSafe ?? readSafeInsets();
-  const edge = dockEdgeMargin(window.innerWidth);
+  const vp = readViewportSize();
+  const edge = dockEdgeMargin(vp.width);
   const dockPlace = placement.dockPlace ?? "mr";
   const width = desktopPopoverWidth(target, placement);
   const liveDock = readLiveDockMetrics(dockPlace);
@@ -516,7 +519,7 @@ function pageDockAnchoredStyle(
       dock: liveDock,
       width,
       safe,
-      viewport: { w: window.innerWidth, h: window.innerHeight },
+      viewport: { w: vp.width, h: vp.height },
       extraClear: 0,
       maxHeightCap,
     });
@@ -554,13 +557,14 @@ export interface LockedLayoutInput {
 }
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
+  const vp = readViewportSize();
   return [
     input.idKey,
     input.wide ? 1 : 0,
     input.dockPlace ?? "",
     input.dockFolded ? 1 : 0,
-    window.innerWidth,
-    window.innerHeight,
+    vp.width,
+    vp.height,
     input.size?.width ?? "",
     input.size?.height ?? "",
   ].join("|");
@@ -634,11 +638,12 @@ export function popoverStyle(
     );
   }
   if (!rawRect) {
+    const vp = readViewportSize();
     const width = desktopPopoverWidth(target, placement);
-    const left = Math.round(Math.max(12, (window.innerWidth - width) / 2));
+    const left = Math.round(Math.max(12, (vp.width - width) / 2));
     const maxHeight = Math.max(
       minCardHeight(target),
-      window.innerHeight - HIDDEN_SAFE_BOTTOM - 16,
+      vp.height - HIDDEN_SAFE_BOTTOM - 16,
     );
     return fitFixedStyle(
       {
@@ -665,7 +670,7 @@ function sendHorizontalPos(opts: {
   const { dockPlace, width, safe, edge } = opts;
   if (dockPlace === "tc" || dockPlace === "bc") {
     return {
-      left: `${Math.round((window.innerWidth - width) / 2)}px`,
+      left: `${Math.round((readViewportSize().width - width) / 2)}px`,
       right: "auto",
     };
   }

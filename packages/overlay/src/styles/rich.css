@@ -326,25 +326,33 @@
   color: var(--ok);
 }
 
-@media (pointer: coarse), (max-width: 720px) {
-  .pop-ask-now {
-    height: 34px;
-    padding: 0 11px;
-  }
-
-  .md-code-block .md-pre {
-    padding-right: 76px;
-  }
-
+@media (pointer: coarse) {
   .md-code-select {
     font-size: 16px;
     line-height: 22px;
     padding-right: 76px;
   }
+}
 
-  .md-code-copy {
-    height: 28px;
-    padding: 0 9px;
-    font-size: 12px;
-  }
+.ov-root[data-vv-compact-w="true"] .pop-ask-now {
+  height: 34px;
+  padding: 0 11px;
+}
+
+.ov-root[data-vv-coarse="true"] .md-code-block .md-pre,
+.ov-root[data-vv-compact-w="true"] .md-code-block .md-pre {
+  padding-right: 76px;
+}
+
+.ov-root[data-vv-compact-w="true"] .md-code-select {
+  font-size: 16px;
+  line-height: 22px;
+  padding-right: 76px;
+}
+
+.ov-root[data-vv-coarse="true"] .md-code-copy,
+.ov-root[data-vv-compact-w="true"] .md-code-copy {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 12px;
 }

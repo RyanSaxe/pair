@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import type { OverlayFrameEdge } from "@ryansaxe/pair-protocol/overlay-types";
+import { readLayoutViewportSize } from "../viewport.ts";
 import {
   dockEdgeMargin,
   type DockCoord,
@@ -385,10 +386,8 @@ function subscribeFrameObservers(
       observedEl = el;
       if (observedEl) resizeObserver.observe(observedEl);
     }
-    const clientW = document.documentElement?.clientWidth ?? 0;
-    const viewportW =
-      clientW > 0 ? Math.min(window.innerWidth, clientW) : window.innerWidth;
-    onSnapshot(measureFrame(el, viewportW, window.innerHeight));
+    const vp = readLayoutViewportSize();
+    onSnapshot(measureFrame(el, vp.width, vp.height));
   };
   const scheduleSync = (): void => {
     if (rafId !== null) return;
