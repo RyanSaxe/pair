@@ -56,6 +56,65 @@
   white-space: nowrap;
 }
 
+.cd-hd-filter {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+}
+
+.cd-hd-filter-ic {
+  color: var(--fg-3);
+  flex: none;
+}
+
+.cd-hd-filter-in {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 400 13px/1.25 var(--sans);
+  outline: none;
+}
+
+.cd-hd-filter-in::placeholder {
+  color: var(--fg-3);
+}
+
+.cd-hd-filter-in:focus,
+.cd-hd-filter-in:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.cd-hd-clear {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--fg-3);
+  font: 500 11.5px/1 var(--sans);
+  flex: none;
+}
+
+.cd-hd-clear:hover {
+  background: var(--wash-2);
+  color: var(--fg);
+}
+
+.cd-hd-div {
+  width: 1px;
+  height: 16px;
+  background: var(--line);
+  margin-left: 2px;
+  flex: none;
+}
+
 .cd-count {
   display: inline-grid;
   place-items: center;
@@ -67,14 +126,34 @@
   color: var(--fg-2);
   font: 600 11px/1 var(--sans);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex: none;
 }
 
 .cd-empty {
   padding: 20px var(--ov-pad-x);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   text-align: center;
   color: var(--fg-2);
   font-size: 12.5px;
   line-height: 1.45;
+}
+
+.cd-empty-clear {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font: 500 12px/1 var(--sans);
+}
+
+.cd-empty-clear:hover {
+  background: var(--wash-2);
 }
 
 .cd-list {
@@ -261,6 +340,11 @@
   overflow: hidden;
 }
 
+.comments-drawer[data-filtering="true"] .cd-general-text,
+.comments-drawer[data-filtering="true"] .cd-snippet {
+  -webkit-line-clamp: 1;
+}
+
 .cd-row.is-unread .cd-snippet {
   color: var(--fg);
 }
@@ -289,6 +373,19 @@
 
 .ov-root[data-vv-narrow="true"][data-vv-kb="true"] .cd-empty {
   padding-bottom: 16px;
+}
+
+@media (pointer: coarse) {
+  .cd-hd-filter-in {
+    font-size: 16px;
+    line-height: 1.25;
+  }
+}
+
+.ov-root[data-vv-coarse="true"] .cd-hd-clear {
+  height: 30px;
+  padding: 0 8px;
+  font-size: 12.5px;
 }
 
 .ov-root[data-vv-coarse="true"] .cd-row {

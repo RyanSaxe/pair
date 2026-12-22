@@ -231,9 +231,11 @@ function mountItemPopover(options: {
   id: string;
   env: StageEnv;
   autoFocusComposer?: boolean;
+  highlightQuery?: string;
   skipScroll?: boolean;
 }): void {
-  const { kind, id, env, autoFocusComposer, skipScroll } = options;
+  const { kind, id, env, autoFocusComposer, highlightQuery, skipScroll } =
+    options;
   const next = actions.openFeedbackSelection(kind, id, {
     notes: env.feedback.notes,
     threads: env.feedback.threads,
@@ -247,6 +249,7 @@ function mountItemPopover(options: {
         kind: "popover",
         ...next,
         ...(autoFocusComposer === undefined ? {} : { autoFocusComposer }),
+        ...(highlightQuery ? { highlightQuery } : {}),
       },
     });
   }
@@ -283,10 +286,12 @@ export function openItemSurface(
     env: StageEnv;
     openSeqRef: { current: number };
     autoFocusComposer?: boolean;
+    highlightQuery?: string;
     skipScroll?: boolean;
   },
 ): void {
-  const { env, openSeqRef, autoFocusComposer, skipScroll } = ctx;
+  const { env, openSeqRef, autoFocusComposer, highlightQuery, skipScroll } =
+    ctx;
   openSeqRef.current += 1;
   const seq = openSeqRef.current;
   const anchor =
@@ -309,11 +314,19 @@ export function openItemSurface(
     waitForAnchorThenRun(
       anchor,
       () => openSeqRef.current !== seq,
-      () => mountItemPopover({ kind, id, env, autoFocusComposer }),
+      () =>
+        mountItemPopover({ kind, id, env, autoFocusComposer, highlightQuery }),
     );
     return;
   }
-  mountItemPopover({ kind, id, env, autoFocusComposer, skipScroll });
+  mountItemPopover({
+    kind,
+    id,
+    env,
+    autoFocusComposer,
+    highlightQuery,
+    skipScroll,
+  });
 }
 
 function attachmentsDiffer(
@@ -496,6 +509,7 @@ export function openFeedbackItem(
     sync: OverlaySyncState;
     openSeqRef: { current: number };
     autoFocusComposer?: boolean;
+    highlightQuery?: string;
     skipScroll?: boolean;
   },
 ): void {
@@ -504,6 +518,7 @@ export function openFeedbackItem(
     env: ctx.env,
     openSeqRef: ctx.openSeqRef,
     autoFocusComposer: ctx.autoFocusComposer,
+    highlightQuery: ctx.highlightQuery,
     skipScroll: ctx.skipScroll,
   });
 }
@@ -550,6 +565,7 @@ export function smoothJumpToFeedbackItem(
     env: StageEnv;
     sync: OverlaySyncState;
     openSeqRef: { current: number };
+    highlightQuery?: string;
     onPulseMark: (id: string) => void;
   },
 ): void {

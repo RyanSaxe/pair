@@ -13,6 +13,10 @@ import {
   resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
 import { anchorMatchesRoute } from "../route.ts";
+import {
+  buildMatchExcerpt,
+  extractSearchTerms,
+} from "../searchDomHighlight.ts";
 
 export type PageCommentStatus = "draft" | "unread" | "open" | "sent";
 
@@ -26,6 +30,7 @@ export interface PageCommentEntry {
   readonly isUnread: boolean;
   readonly label: string;
   readonly snippet: string;
+  readonly searchTexts: readonly string[];
   readonly replyCount: number;
   readonly docTop: number;
   readonly docLeft: number;
@@ -114,6 +119,8 @@ function resolveNoteVariant(note: Note): "note" | "done" | "draft" {
 function buildNoteEntry(note: Note): PageCommentEntry {
   const pos = measureDocumentPos(note.anchor);
   const isSent = Boolean(note.submittedIn);
+  const snippet = summarizeNoteSnippet(note);
+  const fullText = note.text.replaceAll(/\s+/g, " ").trim();
   return {
     id: note.id,
     itemType: "note",
@@ -123,7 +130,8 @@ function buildNoteEntry(note: Note): PageCommentEntry {
     status: isSent ? "sent" : "draft",
     isUnread: false,
     label: formatAnchorLabel(note.anchor),
-    snippet: summarizeNoteSnippet(note),
+    snippet,
+    searchTexts: fullText ? [fullText] : [snippet],
     replyCount: 0,
     docTop: pos.top,
     docLeft: pos.left,
@@ -138,6 +146,14 @@ function buildThreadEntry(
   const pos = measureDocumentPos(thread.anchor);
   const isUnread =
     !thread.resolved && (unreadThreadIds.has(thread.id) || thread.unread);
+  const snippet = summarizeThreadSnippet(thread, isUnread);
+  const searchTexts = thread.messages
+    .map((msg, idx) => {
+      const cleaned = msg.markdown.replaceAll(/\s+/g, " ").trim();
+      if (!cleaned) return "";
+      return idx > 0 && msg.author === "agent" ? `Agent: ${cleaned}` : cleaned;
+    })
+    .filter((text) => text.length > 0);
   return {
     id: thread.id,
     itemType: "thread",
@@ -147,7 +163,8 @@ function buildThreadEntry(
     status: isUnread ? "unread" : "open",
     isUnread,
     label: formatAnchorLabel(thread.anchor),
-    snippet: summarizeThreadSnippet(thread, isUnread),
+    snippet,
+    searchTexts: searchTexts.length > 0 ? searchTexts : [snippet],
     replyCount: Math.max(0, thread.messages.length - 1),
     docTop: pos.top,
     docLeft: pos.left,
@@ -212,4 +229,58 @@ export function collectPageComments(opts: {
   }
   entries.sort(comparePageComments);
   return entries;
+}
+
+function matchesAllTerms(haystack: string, terms: readonly string[]): boolean {
+  const lower = haystack.toLowerCase();
+  return terms.every((term) => lower.includes(term.toLowerCase()));
+}
+
+function pickMatchedSnippet(
+  entry: PageCommentEntry,
+  query: string,
+  terms: readonly string[],
+): { readonly snippet: string; readonly rank: number } {
+  const labelLower = entry.label.toLowerCase();
+  const snippetLower = entry.snippet.toLowerCase();
+  const primaryMatch = terms.some((t) =>
+    snippetLower.includes(t.toLowerCase()),
+  );
+  if (primaryMatch) {
+    return { snippet: buildMatchExcerpt(entry.snippet, query, 46), rank: 0 };
+  }
+  const deeper = entry.searchTexts.find((text) =>
+    terms.some((t) => text.toLowerCase().includes(t.toLowerCase())),
+  );
+  if (deeper) {
+    return { snippet: buildMatchExcerpt(deeper, query, 46), rank: 1 };
+  }
+  const labelMatch = terms.some((t) => labelLower.includes(t.toLowerCase()));
+  return { snippet: entry.snippet, rank: labelMatch ? 0 : 2 };
+}
+
+export function filterPageComments(
+  entries: readonly PageCommentEntry[],
+  rawQuery: string,
+): PageCommentEntry[] {
+  const query = rawQuery.trim();
+  const terms = extractSearchTerms(query);
+  if (terms.length === 0) return [...entries];
+  const matched: Array<{ entry: PageCommentEntry; rank: number; idx: number }> =
+    [];
+  entries.forEach((entry, idx) => {
+    const combined = `${entry.label} ${entry.snippet} ${entry.searchTexts.join(" ")}`;
+    if (!matchesAllTerms(combined, terms)) return;
+    const picked = pickMatchedSnippet(entry, query, terms);
+    matched.push({
+      entry:
+        picked.snippet === entry.snippet
+          ? entry
+          : { ...entry, snippet: picked.snippet },
+      rank: picked.rank,
+      idx,
+    });
+  });
+  matched.sort((a, b) => a.rank - b.rank || a.idx - b.idx);
+  return matched.map((item) => item.entry);
 }

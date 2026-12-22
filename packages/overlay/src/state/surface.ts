@@ -24,6 +24,7 @@ export interface PopoverSurface {
   selection: ActiveSelection;
   draft: PopoverDraft;
   autoFocusComposer?: boolean;
+  highlightQuery?: string;
   mountKey?: string;
 }
 

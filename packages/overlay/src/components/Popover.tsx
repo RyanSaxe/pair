@@ -100,6 +100,7 @@ export interface PopoverProps {
   readOnlyNotes?: boolean;
   isLive?: boolean;
   autoFocusComposer?: boolean;
+  highlightQuery?: string;
   onEdit: (edit: PopoverEdit) => void;
   onSubmit: () => void;
   onAskNow?: () => void;
@@ -366,6 +367,7 @@ function PopoverBodyContent(props: {
         options={thread.resolved ? undefined : thread.options}
         acknowledgedMessageId={thread.acknowledgedMessageId}
         statusText={p.statusText}
+        highlightQuery={p.highlightQuery}
         apiBase={p.apiBase}
         theme={p.theme}
         onPickOption={p.onPickOption}

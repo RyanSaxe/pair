@@ -575,16 +575,27 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
   const drawerInfo = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const drawer = sr?.querySelector(".comments-drawer");
-    const rows = Array.from(drawer?.querySelectorAll(".cd-row") ?? []).map(
+    if (!drawer) {
+      return { open: false, rows: [], title: "", placeholder: "", pills: 0 };
+    }
+    const rows = Array.from(drawer.querySelectorAll(".cd-row")).map(
       (el) => el.textContent ?? "",
     );
-    const title = drawer?.querySelector(".cd-hd-label")?.textContent ?? "";
-    const pills =
-      drawer?.querySelectorAll(".cd-status, .cd-show-all").length ?? 0;
-    return { open: Boolean(drawer), rows, title, pills };
+    const placeholder =
+      drawer.querySelector(".cd-hd-filter-in")?.getAttribute("placeholder") ??
+      "";
+    const pills = drawer.querySelectorAll(".cd-status, .cd-show-all").length;
+    return {
+      open: true,
+      rows,
+      title: drawer.getAttribute("aria-label") ?? "",
+      placeholder,
+      pills,
+    };
   });
   assert.equal(drawerInfo.open, true);
   assert.equal(drawerInfo.title, "Comments");
+  assert.equal(drawerInfo.placeholder, "Filter 3 comments…");
   assert.equal(drawerInfo.rows.length, 3);
   assert.equal(drawerInfo.pills, 0);
   const secondIdx = drawerInfo.rows.findIndex((text) =>

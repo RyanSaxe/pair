@@ -28,6 +28,7 @@ import {
   renderBlockMarkdown,
   renderInlineMarkdown,
 } from "../markdown.tsx";
+import { applyDomSearchHighlights } from "../searchDomHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { ReplyFrame } from "./ReplyFrame.tsx";
@@ -38,6 +39,7 @@ export interface ThreadMessagesProps {
   options?: readonly ThreadOption[];
   acknowledgedMessageId?: string;
   statusText?: string;
+  highlightQuery?: string;
   apiBase: string;
   theme?: "light" | "dark";
   onPickOption?: (option: ThreadOption) => void;
@@ -511,14 +513,41 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       />
     ) : null;
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const highlightQuery = props.highlightQuery?.trim() ?? "";
   const threadMotion = useThreadLiveMotion({
     scrollRef,
     threadKey: props.threadId,
     messages: props.messages,
     pendingCount: 0,
     statusText: visibleStatusText,
-    scrollToBottomOnOpen: true,
+    scrollToBottomOnOpen: highlightQuery.length === 0,
   });
+  const messageCount = props.messages.length;
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !highlightQuery || messageCount === 0) return undefined;
+    const handle = applyDomSearchHighlights(el, highlightQuery, 0);
+    const active = handle.activeEl;
+    let rafId = 0;
+    let timerId = 0;
+    const centerActive = (): void => {
+      if (!active || !el.isConnected) return;
+      const box = el.getBoundingClientRect();
+      const hit = active.getBoundingClientRect();
+      if (box.height <= 0) return;
+      const delta = hit.top - box.top - box.height / 2 + hit.height / 2;
+      el.scrollTop = Math.max(0, el.scrollTop + delta);
+    };
+    if (active) {
+      rafId = window.requestAnimationFrame(centerActive);
+      timerId = window.setTimeout(centerActive, 90);
+    }
+    return (): void => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+      handle.cleanup();
+    };
+  }, [highlightQuery, messageCount]);
   return (
     <div ref={scrollRef} className="thread">
       {props.messages.map((msg, idx) => {

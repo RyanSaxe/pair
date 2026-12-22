@@ -58,6 +58,21 @@
   pointer-events: none;
 }
 
+mark.pair-hit {
+  background: var(--cw-hit-bg);
+  color: var(--cw-hit-fg);
+  border-radius: 2px;
+  font: inherit;
+  padding: 0;
+  border: 0;
+}
+
+mark.pair-hit[data-active="true"] {
+  background: var(--cw-hit-active-bg);
+  color: var(--cw-hit-active-fg);
+  box-shadow: 0 0 0 1.5px var(--cw-hit-active-ring);
+}
+
 .ov-root[data-theme="light"] {
   --page: #eff1f5;
   --card: #f8f9fb;
@@ -66,7 +81,13 @@
   --fg-2: #6c6f85;
   --fg-3: #7c7f93;
   --accent: #1e66f5;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --on-accent: #ffffff;
+  --cw-hit-bg: #fde68a;
+  --cw-hit-fg: #1e1b18;
+  --cw-hit-active-bg: #ff9632;
+  --cw-hit-active-fg: #1a1105;
+  --cw-hit-active-ring: #d97706;
   --note: #8839ef;
   --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
   --ok: #40a02b;
@@ -98,7 +119,13 @@
   --fg-2: #a6adc8;
   --fg-3: #7f849c;
   --accent: #89b4fa;
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --on-accent: #1e1e2e;
+  --cw-hit-bg: #664d14;
+  --cw-hit-fg: #fef3c7;
+  --cw-hit-active-bg: #f59e0b;
+  --cw-hit-active-fg: #17120a;
+  --cw-hit-active-ring: #fbbf24;
   --note: #cba6f7;
   --note-fg: var(--note);
   --ok: #a6e3a1;

@@ -5,9 +5,14 @@
  * preview, click/tap smooth-scroll jump + focus pulse, and full keyboard
  * navigation (ArrowDown, ArrowUp, Enter, Escape).
  */
-import type { CSSProperties, KeyboardEvent, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
-import { MessageSquare, MessageSquareText, Sparkles } from "lucide-react";
+import type {
+  CSSProperties,
+  KeyboardEvent,
+  ReactElement,
+  RefObject,
+} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   computeFreeDockAnchoredStyle,
@@ -28,10 +33,15 @@ import {
   type SurfaceSize,
 } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { parseSnippetHighlights } from "../state/search.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
-import { collectPageComments, type PageCommentEntry } from "./pageComments.ts";
+import {
+  collectPageComments,
+  filterPageComments,
+  type PageCommentEntry,
+} from "./pageComments.ts";
 
 const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
@@ -48,7 +58,12 @@ export interface CommentsDrawerProps {
   readonly dockPlace: DockPlace;
   readonly dockFolded: boolean;
   readonly onHoverItem: (id: string | null) => void;
-  readonly onJumpToItem: (kind: "note" | "thread", id: string) => void;
+  readonly onJumpToItem: (
+    kind: "note" | "thread",
+    id: string,
+    highlightQuery?: string,
+  ) => void;
+  readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
   readonly onClose: () => void;
 }
 
@@ -151,15 +166,52 @@ function desktopDrawerPosition(
   return applyDrawerSize(desktopDrawerFallback(dockPlace, dockFolded), size);
 }
 
+function HighlightedText(props: {
+  readonly text: string;
+  readonly query: string;
+}): ReactElement {
+  const { text, query } = props;
+  if (!query.trim()) return <>{text}</>;
+  const segments = parseSnippetHighlights(text, query);
+  const keyed: Array<{
+    readonly key: string;
+    readonly text: string;
+    readonly match: boolean;
+  }> = [];
+  let offset = 0;
+  for (const seg of segments) {
+    keyed.push({
+      key: `${offset}:${seg.match ? "m" : "t"}`,
+      text: seg.text,
+      match: seg.match,
+    });
+    offset += seg.text.length;
+  }
+  return (
+    <>
+      {keyed.map((seg) =>
+        seg.match ? (
+          <mark key={seg.key} className="pair-hit">
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={seg.key}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 function CommentDrawerRow(props: {
   readonly entry: PageCommentEntry;
+  readonly query: string;
   readonly selected: boolean;
   readonly active: boolean;
   readonly onHover: (id: string | null) => void;
   readonly onSelect: () => void;
   readonly onFocusRow: () => void;
 }): ReactElement {
-  const { entry, selected, active } = props;
+  const { entry, query, selected, active } = props;
   const isGeneral = entry.anchorKind === "page";
   const cls = [
     "cd-row",
@@ -195,7 +247,9 @@ function CommentDrawerRow(props: {
         </span>
         {isGeneral ? (
           <span className="cd-general-body">
-            <span className="cd-general-text">{entry.snippet}</span>
+            <span className="cd-general-text">
+              <HighlightedText text={entry.snippet} query={query} />
+            </span>
             {entry.isUnread && (
               <span className="cd-unread-dot" aria-label="Unread reply" />
             )}
@@ -203,12 +257,16 @@ function CommentDrawerRow(props: {
         ) : (
           <span className="cd-body">
             <span className="cd-top">
-              <span className="cd-label">{entry.label}</span>
+              <span className="cd-label">
+                <HighlightedText text={entry.label} query={query} />
+              </span>
               {entry.isUnread && (
                 <span className="cd-unread-dot" aria-label="Unread reply" />
               )}
             </span>
-            <span className="cd-snippet">{entry.snippet}</span>
+            <span className="cd-snippet">
+              <HighlightedText text={entry.snippet} query={query} />
+            </span>
           </span>
         )}
       </button>
@@ -255,14 +313,20 @@ function resolveFilteredComments(
 
 function CommentsDrawerList(props: {
   readonly entries: readonly PageCommentEntry[];
+  readonly query: string;
   readonly isFiltered: boolean;
   readonly clampedIndex: number;
   readonly activeId: string | null;
   readonly onHoverItem: (id: string | null) => void;
   readonly onFocusRow: (index: number) => void;
-  readonly onJumpToItem: (kind: "note" | "thread", id: string) => void;
+  readonly onJumpToItem: (
+    kind: "note" | "thread",
+    id: string,
+    highlightQuery?: string,
+  ) => void;
 }): ReactElement {
-  const { entries, isFiltered, clampedIndex, activeId } = props;
+  const { entries, query, isFiltered, clampedIndex, activeId } = props;
+  const trimmedQuery = query.trim();
   const firstInlineIdx = entries.findIndex((e) => e.anchorKind !== "page");
   const splitSections = !isFiltered && firstInlineIdx > 0;
 
@@ -270,13 +334,14 @@ function CommentsDrawerList(props: {
     <CommentDrawerRow
       key={entry.id}
       entry={entry}
+      query={trimmedQuery}
       selected={idx === clampedIndex}
       active={activeId === entry.id}
       onHover={props.onHoverItem}
       onFocusRow={() => props.onFocusRow(idx)}
       onSelect={() => {
         props.onHoverItem(null);
-        props.onJumpToItem(entry.itemType, entry.id);
+        props.onJumpToItem(entry.itemType, entry.id, trimmedQuery || undefined);
       }}
     />
   );
@@ -308,6 +373,62 @@ function CommentsDrawerList(props: {
   );
 }
 
+function CommentsDrawerHeaderFilter(props: {
+  readonly inputRef: { current: HTMLInputElement | null };
+  readonly query: string;
+  readonly totalCount: number;
+  readonly matchCount: number;
+  readonly headingText: string;
+  readonly onQueryChange: (next: string) => void;
+  readonly onClear: () => void;
+}): ReactElement {
+  const hasQuery = props.query.trim().length > 0;
+  const placeholder =
+    props.totalCount > 0
+      ? `Filter ${props.totalCount} ${props.totalCount === 1 ? "comment" : "comments"}…`
+      : props.headingText;
+  let countLabel: string | null = null;
+  if (hasQuery) countLabel = `${props.matchCount} / ${props.totalCount}`;
+  else if (props.totalCount > 0) countLabel = `${props.totalCount}`;
+
+  return (
+    <div className="cd-hd-filter">
+      <Search size={14} className="cd-hd-filter-ic" aria-hidden="true" />
+      <input
+        ref={props.inputRef}
+        type="text"
+        className="cd-hd-filter-in"
+        value={props.query}
+        placeholder={placeholder}
+        aria-label="Filter comments on this page"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(ev) => props.onQueryChange(ev.currentTarget.value)}
+      />
+      {countLabel && <span className="cd-count">{countLabel}</span>}
+      {props.query.length > 0 && (
+        <button
+          type="button"
+          className="cd-hd-clear"
+          aria-label="Clear comment filter"
+          onClick={props.onClear}
+        >
+          Clear
+        </button>
+      )}
+      <span className="cd-hd-div" aria-hidden="true" />
+    </div>
+  );
+}
+
+function applyLockedHeight(
+  style: CSSProperties | undefined,
+  lockedHeight: number | null,
+): CSSProperties | undefined {
+  if (lockedHeight === null || style?.height !== undefined) return style;
+  return { ...style, height: `${lockedHeight}px` };
+}
+
 export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   const {
     notes,
@@ -325,16 +446,33 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   } = props;
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const allEntries = collectPageComments({
-    notes,
-    threads,
-    unreadThreadIds,
-    currentRoute,
-    artifactId,
-  });
-  const { entries, isFiltered } = resolveFilteredComments(
-    allEntries,
-    filterIds,
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [query, setQuery] = useState("");
+  const [lockedHeight, setLockedHeight] = useState<number | null>(null);
+
+  const allEntries = useMemo(
+    () =>
+      collectPageComments({
+        notes,
+        threads,
+        unreadThreadIds,
+        currentRoute,
+        artifactId,
+      }),
+    [notes, threads, unreadThreadIds, currentRoute, artifactId],
+  );
+  const { entries: baseEntries, isFiltered } = useMemo(
+    () => resolveFilteredComments(allEntries, filterIds),
+    [allEntries, filterIds],
+  );
+  const trimmedQuery = query.trim();
+  const isQueryActive = trimmedQuery.length > 0;
+  const entries = useMemo(
+    () =>
+      isQueryActive
+        ? filterPageComments(baseEntries, trimmedQuery)
+        : baseEntries,
+    [baseEntries, isQueryActive, trimmedQuery],
   );
   const headingText = isFiltered ? "Comments" : "Comments on this page";
   const [selectedIndex, setSelectedIndex] = useState<number>(() =>
@@ -349,7 +487,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   const resize = useResizableSurface("comments");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: `${entries.length}:${surfaceSizeKey(resize.size)}`,
+    clampKey: `${baseEntries.length}:${surfaceSizeKey(resize.size)}`,
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
@@ -359,6 +497,49 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   });
 
   useEffect(() => () => onHoverItem(null), [onHoverItem]);
+
+  useEffect(() => {
+    if (isCoarsePointer()) return;
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const handleQueryChange = (next: string): void => {
+    const nextActive = next.trim().length > 0;
+    if (nextActive && lockedHeight === null && dialogRef.current) {
+      const h = Math.round(dialogRef.current.getBoundingClientRect().height);
+      if (h > 0) setLockedHeight(h);
+    } else if (!nextActive && lockedHeight !== null) {
+      setLockedHeight(null);
+    }
+    setQuery(next);
+    setSelectedIndex(0);
+  };
+
+  const clearQuery = useCallback((): void => {
+    setQuery("");
+    setLockedHeight(null);
+    setSelectedIndex(0);
+    inputRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const handleEscape = useCallback((): boolean => {
+    if (query.length > 0) {
+      clearQuery();
+      return true;
+    }
+    onHoverItem(null);
+    onClose();
+    return true;
+  }, [query, clearQuery, onHoverItem, onClose]);
+
+  useEffect(() => {
+    const ref = props.escapeHandlerRef;
+    if (!ref) return undefined;
+    ref.current = handleEscape;
+    return (): void => {
+      if (ref.current === handleEscape) ref.current = null;
+    };
+  }, [props.escapeHandlerRef, handleEscape]);
 
   const moveSelection = (delta: 1 | -1): void => {
     const next = nextRowIndex(clampedIndex, delta, entries.length);
@@ -379,8 +560,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      onHoverItem(null);
-      onClose();
+      handleEscape();
       return;
     }
     if (isMoveDownKey(event)) {
@@ -398,7 +578,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       if (!target) return;
       event.preventDefault();
       onHoverItem(null);
-      onJumpToItem(target.itemType, target.id);
+      onJumpToItem(target.itemType, target.id, trimmedQuery || undefined);
     }
   };
 
@@ -407,7 +587,10 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     typeof floatingRaw.translate === "string"
       ? floatingRaw.translate
       : undefined;
-  const { translate: _unusedTranslate, ...floatingStyle } = floatingRaw;
+  const { translate: _unusedTranslate, ...floatingBaseStyle } = floatingRaw;
+  const floatingStyle =
+    applyLockedHeight(floatingBaseStyle, lockedHeight) ?? floatingBaseStyle;
+  const sheetStyle = applyLockedHeight(sheetResize.style, lockedHeight);
 
   return (
     <OverlaySurface
@@ -420,15 +603,16 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       stageBottomClear={bottomClear}
       floatingStyle={floatingStyle}
       floatingBaseTranslate={floatingBaseTranslate}
-      sheetStyle={sheetResize.style}
+      sheetStyle={sheetStyle}
       drag={drag}
       resizeShift={resize.shift}
       resizeHandles={resize.handles}
       resizing={resize.resizing || sheetResize.dragging}
+      dialogAttrs={isQueryActive ? { "data-filtering": "true" } : undefined}
       ariaLabel={headingText}
       modalFocus={{
         autoFocus: !isCoarsePointer(),
-        focusContainer: !isCoarsePointer(),
+        focusContainer: false,
         restoreSelector: '[data-act="comments"]',
         lockScroll: surfaceMode === "sheet",
       }}
@@ -437,27 +621,44 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     >
       <SurfaceHeader
         className="cd-hd"
-        title={
-          <span className="cd-hd-title">
-            <MessageSquareText size={14} aria-hidden="true" />
-            <span className="cd-hd-label">{headingText}</span>
-            {entries.length > 0 && (
-              <span className="cd-count">{entries.length}</span>
-            )}
-          </span>
-        }
         closeLabel="Close page comments"
         closeClassName="cd-close"
         dragHandleProps={drag.handleProps}
         sheetHandle={sheetResize.handle}
         onClose={onClose}
-      />
+      >
+        <CommentsDrawerHeaderFilter
+          inputRef={inputRef}
+          query={query}
+          totalCount={baseEntries.length}
+          matchCount={entries.length}
+          headingText={headingText}
+          onQueryChange={handleQueryChange}
+          onClear={clearQuery}
+        />
+      </SurfaceHeader>
       {entries.length === 0 ? (
-        <div className="cd-empty">No comments yet.</div>
+        <div className="cd-empty">
+          {isQueryActive ? (
+            <>
+              <span>No comments match &ldquo;{trimmedQuery}&rdquo;.</span>
+              <button
+                type="button"
+                className="cd-empty-clear"
+                onClick={clearQuery}
+              >
+                Clear filter
+              </button>
+            </>
+          ) : (
+            "No comments yet."
+          )}
+        </div>
       ) : (
         <CommentsDrawerList
           entries={entries}
-          isFiltered={isFiltered}
+          query={trimmedQuery}
+          isFiltered={isFiltered || isQueryActive}
           clampedIndex={clampedIndex}
           activeId={activeId}
           onHoverItem={onHoverItem}

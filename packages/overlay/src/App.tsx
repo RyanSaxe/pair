@@ -582,7 +582,10 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       clearShieldModes();
       return true;
     }
-    if (surface.kind === "sheet" && sheetEscapeRef.current) {
+    if (
+      (surface.kind === "sheet" || surface.kind === "comments") &&
+      sheetEscapeRef.current
+    ) {
       return sheetEscapeRef.current();
     }
     setPopoverError(null);
@@ -896,12 +899,13 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                 openFeedbackItem(kind, id, { env, sync, openSeqRef });
                 markPulse.triggerPulse(id);
               },
-              onJumpPageComment: (kind, id) => {
+              onJumpPageComment: (kind, id, highlightQuery) => {
                 setPopoverError(null);
                 smoothJumpToFeedbackItem(kind, id, {
                   env,
                   sync,
                   openSeqRef,
+                  highlightQuery,
                   onPulseMark: markPulse.triggerPulse,
                 });
               },

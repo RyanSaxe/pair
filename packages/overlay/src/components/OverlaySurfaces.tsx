@@ -115,7 +115,11 @@ export interface SurfaceRenderContext {
   onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
   onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
-  onJumpPageComment: (kind: "note" | "thread", id: string) => void;
+  onJumpPageComment: (
+    kind: "note" | "thread",
+    id: string,
+    highlightQuery?: string,
+  ) => void;
   onHoverMark: (id: string | null) => void;
   activeMarkId: string | null;
   onActiveThreadChange?: (threadId: string | null) => void;
@@ -230,6 +234,7 @@ function renderPopover(
       apiBase={env.apiBase}
       theme={env.theme}
       autoFocusComposer={popover.autoFocusComposer}
+      highlightQuery={popover.highlightQuery}
       statusText={actions.activeThreadStatus(target, sync.feedback.status, {
         artifactId: env.artifactId,
         runs: sync.feedback.runs,
@@ -667,6 +672,7 @@ function renderCommentsDrawer(
       dockFolded={ctx.dockLayout.folded}
       onHoverItem={ctx.onHoverMark}
       onJumpToItem={ctx.onJumpPageComment}
+      escapeHandlerRef={ctx.sheetEscapeRef}
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
