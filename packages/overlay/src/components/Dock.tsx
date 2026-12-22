@@ -544,9 +544,13 @@ function isDockRotateTarget(target: EventTarget | null): boolean {
 function useSyncSeamSurfaceVar(
   dockRef: RefObject<HTMLDivElement | null>,
   seamEdge: FrameSeamEdge | null,
-  snapshot: { readonly surfaceBg: string | null } | null,
+  snapshot: {
+    readonly surfaceBg: string | null;
+    readonly surfaceBorder?: string | null;
+  } | null,
 ): void {
   const surfaceBg = snapshot?.surfaceBg ?? null;
+  const surfaceBorder = snapshot?.surfaceBorder ?? null;
   useEffect(() => {
     const el = dockRef.current;
     if (!el) return;
@@ -555,7 +559,12 @@ function useSyncSeamSurfaceVar(
     } else {
       el.style.removeProperty("--ov-frame-bg");
     }
-  }, [dockRef, seamEdge, surfaceBg]);
+    if (seamEdge && surfaceBorder) {
+      el.style.setProperty("--ov-frame-border", surfaceBorder);
+    } else {
+      el.style.removeProperty("--ov-frame-border");
+    }
+  }, [dockRef, seamEdge, surfaceBg, surfaceBorder]);
 }
 
 function useDockLayoutPrefs(

@@ -14,6 +14,7 @@
   justify-content: center;
   gap: 2px;
   padding: var(--dock-pad);
+  border: 1px solid transparent;
   border-radius: var(--dock-r);
   overflow: visible;
   translate: var(--x, 0px) var(--y, 0px);
@@ -21,8 +22,10 @@
   contain: layout style;
   transition:
     transform 220ms var(--ease),
-    box-shadow 200ms ease,
-    border-radius 170ms var(--ease),
+    background-color 180ms var(--ease),
+    border-color 180ms var(--ease),
+    box-shadow 180ms ease,
+    border-radius 180ms var(--ease),
     opacity 200ms var(--ease);
   touch-action: none;
   user-select: none;
@@ -67,66 +70,72 @@
   }
 }
 
-/* Option A fused frame-seam tab: page-matching fill, 3-sided hairline, strictly outward shadow */
-.dock[data-frame-seam],
-.dock.min[data-frame-seam] {
-  --seam-sx: 4px;
-  --seam-sy: 2px;
-  background: var(--ov-frame-bg, var(--page));
-  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+/* True Flat Fuse frame-seam tab: exact host frame surface & hairline, zero shadow.
+ * Keeps a 1px transparent inner border so attaching/detaching never shifts icons by 1px. */
+.dock[data-frame-seam]:not(.dragging),
+.dock.min[data-frame-seam]:not(.dragging) {
+  background-color: var(--ov-frame-bg, var(--page));
+  border-color: var(--ov-frame-border, var(--line));
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  box-shadow: var(--seam-sx) var(--seam-sy) 12px -4px rgba(15, 23, 42, 0.14);
+  box-shadow: none;
 }
-.ov-root[data-theme="dark"] .dock[data-frame-seam],
-.ov-root[data-theme="dark"] .dock.min[data-frame-seam] {
-  box-shadow: calc(var(--seam-sx) * 1.5) calc(var(--seam-sy) * 1.25) 16px -4px
-    rgba(0, 0, 0, 0.44);
+.ov-root[data-theme="dark"] .dock[data-frame-seam]:not(.dragging),
+.ov-root[data-theme="dark"] .dock.min[data-frame-seam]:not(.dragging) {
+  box-shadow: none;
 }
-.dock[data-frame-seam="right"],
-.dock.min[data-frame-seam="right"] {
-  --seam-sx: 4px;
-  --seam-sy: 2px;
-  border-left: 0;
+.dock[data-frame-seam="right"]:not(.dragging),
+.dock.min[data-frame-seam="right"]:not(.dragging) {
+  border-left-color: transparent;
   border-radius: 0 var(--dock-r) var(--dock-r) 0;
 }
-.dock[data-frame-seam="left"],
-.dock.min[data-frame-seam="left"] {
-  --seam-sx: -4px;
-  --seam-sy: 2px;
-  border-right: 0;
+.dock[data-frame-seam="left"]:not(.dragging),
+.dock.min[data-frame-seam="left"]:not(.dragging) {
+  border-right-color: transparent;
   border-radius: var(--dock-r) 0 0 var(--dock-r);
 }
-.dock[data-frame-seam="top"],
-.dock.min[data-frame-seam="top"] {
-  --seam-sx: 0px;
-  --seam-sy: -4px;
-  border-bottom: 0;
+.dock[data-frame-seam="top"]:not(.dragging),
+.dock.min[data-frame-seam="top"]:not(.dragging) {
+  border-bottom-color: transparent;
   border-radius: var(--dock-r) var(--dock-r) 0 0;
 }
-.dock[data-frame-seam="bottom"],
-.dock.min[data-frame-seam="bottom"] {
-  --seam-sx: 0px;
-  --seam-sy: 4px;
-  border-top: 0;
+.dock[data-frame-seam="bottom"]:not(.dragging),
+.dock.min[data-frame-seam="bottom"]:not(.dragging) {
+  border-top-color: transparent;
   border-radius: 0 0 var(--dock-r) var(--dock-r);
 }
-.dock.min[data-frame-seam="right"] {
+.dock.min[data-frame-seam="right"]:not(.dragging) {
   border-radius: 0 10px 10px 0;
 }
-.dock.min[data-frame-seam="left"] {
+.dock.min[data-frame-seam="left"]:not(.dragging) {
   border-radius: 10px 0 0 10px;
 }
-.dock.min[data-frame-seam="top"] {
+.dock.min[data-frame-seam="top"]:not(.dragging) {
   border-radius: 10px 10px 0 0;
 }
-.dock.min[data-frame-seam="bottom"] {
+.dock.min[data-frame-seam="bottom"]:not(.dragging) {
   border-radius: 0 0 10px 10px;
 }
 @media (hover: hover) {
   .dock[data-frame-seam]:not(.dragging):hover,
-  .dock.min[data-frame-seam]:hover {
+  .dock.min[data-frame-seam]:not(.dragging):hover {
     border-color: var(--line-2);
+  }
+  .dock[data-frame-seam="right"]:not(.dragging):hover,
+  .dock.min[data-frame-seam="right"]:not(.dragging):hover {
+    border-left-color: transparent;
+  }
+  .dock[data-frame-seam="left"]:not(.dragging):hover,
+  .dock.min[data-frame-seam="left"]:not(.dragging):hover {
+    border-right-color: transparent;
+  }
+  .dock[data-frame-seam="top"]:not(.dragging):hover,
+  .dock.min[data-frame-seam="top"]:not(.dragging):hover {
+    border-bottom-color: transparent;
+  }
+  .dock[data-frame-seam="bottom"]:not(.dragging):hover,
+  .dock.min[data-frame-seam="bottom"]:not(.dragging):hover {
+    border-top-color: transparent;
   }
 }
 
@@ -231,12 +240,16 @@
 
 .dock.dragging {
   transform: scale(1.025);
+  background-color: var(--ink);
+  border-color: transparent;
   border-radius: var(--dock-r);
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--accent) 36%, var(--line-2)),
     var(--shadow-pop);
   transition:
     transform 180ms var(--ease),
+    background-color 180ms var(--ease),
+    border-color 180ms var(--ease),
     border-radius 180ms var(--ease),
     box-shadow 180ms ease;
 }

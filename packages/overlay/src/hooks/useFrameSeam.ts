@@ -22,8 +22,8 @@ export const DEFAULT_FRAME_SEAM_EDGES: readonly FrameSeamEdge[] = [
   "bottom",
 ];
 
-export const FRAME_SEAM_ATTACH_GAP_PX = 12;
-export const FRAME_SEAM_DETACH_GAP_PX = 4;
+export const FRAME_SEAM_ATTACH_GAP_PX = 14;
+export const FRAME_SEAM_DETACH_GAP_PX = 2;
 const FRAME_SEAM_DRAG_HIT_PX = 36;
 
 export interface FrameSeamSnapshot {
@@ -38,6 +38,7 @@ export interface FrameSeamSnapshot {
   readonly topSpace: number;
   readonly bottomSpace: number;
   readonly surfaceBg: string | null;
+  readonly surfaceBorder?: string | null;
 }
 
 export interface FrameSeamState {
@@ -279,6 +280,28 @@ function readOpaqueSurfaceBg(el: HTMLElement): string | null {
   return bg;
 }
 
+function readVisibleBorderColor(el: HTMLElement): string | null {
+  if (typeof window === "undefined") return null;
+  const style = window.getComputedStyle(el);
+  const sides = [
+    [style.borderRightWidth, style.borderRightColor],
+    [style.borderLeftWidth, style.borderLeftColor],
+    [style.borderTopWidth, style.borderTopColor],
+    [style.borderBottomWidth, style.borderBottomColor],
+  ] as const;
+  for (const [width, color] of sides) {
+    if (
+      parseFloat(width) > 0 &&
+      color &&
+      color !== "transparent" &&
+      color !== "rgba(0, 0, 0, 0)"
+    ) {
+      return color;
+    }
+  }
+  return null;
+}
+
 function measureFrame(
   el: HTMLElement | null,
   viewportW: number,
@@ -303,6 +326,7 @@ function measureFrame(
     topSpace: Math.max(0, top),
     bottomSpace: Math.max(0, Math.round(viewportH - bottom)),
     surfaceBg: readOpaqueSurfaceBg(el),
+    surfaceBorder: readVisibleBorderColor(el),
   };
 }
 
@@ -316,6 +340,7 @@ const SNAPSHOT_KEYS: ReadonlyArray<keyof FrameSeamSnapshot> = [
   "rightSpace",
   "bottomSpace",
   "surfaceBg",
+  "surfaceBorder",
 ];
 
 function sameSnapshot(
