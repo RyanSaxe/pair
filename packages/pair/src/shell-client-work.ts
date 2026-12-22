@@ -902,14 +902,6 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       (group ? group.querySelector(".pair-nav-vers") : null);
     if (!(list instanceof HTMLElement)) return;
     const nextExpanded = verBtn.getAttribute("aria-expanded") !== "true";
-    for (const btn of navEl.querySelectorAll(".pair-nav-ver")) {
-      btn.setAttribute("aria-expanded", "false");
-    }
-    for (const ol of navEl.querySelectorAll(".pair-nav-vers")) {
-      if (ol instanceof HTMLElement && ol !== list) {
-        animateNavVersionList(ol, false);
-      }
-    }
     verBtn.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
     animateNavVersionList(list, nextExpanded);
   }

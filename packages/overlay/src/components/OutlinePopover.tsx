@@ -522,12 +522,14 @@ function OutlineFooter(props: {
   );
 }
 
-function initialExpandedPageId(outline: OverlayOutlineConfig): string | null {
+function initialExpandedPageIds(
+  outline: OverlayOutlineConfig,
+): ReadonlySet<string> {
   const current = outline.pages.find((p) => p.current);
   if (current && (current.latestRevision > 1 || current.revisions.length > 1)) {
-    return current.id;
+    return new Set([current.id]);
   }
-  return null;
+  return new Set();
 }
 
 function resolveSheetBottomClear(
@@ -576,7 +578,7 @@ function OutlineBody(props: {
   readonly seenRevisions: Readonly<Record<string, number>>;
   readonly threads: readonly Thread[];
   readonly unreadThreadIds: ReadonlySet<string>;
-  readonly expandedPageId: string | null;
+  readonly expandedPageIds: ReadonlySet<string>;
   readonly onToggleExpand: (id: string) => void;
   readonly onClose: () => void;
 }): ReactElement {
@@ -608,7 +610,7 @@ function OutlineBody(props: {
               threads: props.threads,
               unreadThreadIds: props.unreadThreadIds,
             })}
-            expanded={props.expandedPageId === page.id}
+            expanded={props.expandedPageIds.has(page.id)}
             onToggleExpand={props.onToggleExpand}
             onClose={props.onClose}
           />
@@ -623,15 +625,15 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const vpWidth = useVisualViewportSelect(selectViewportWidth);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const [expandedPageId, setExpandedPageId] = useState<string | null>(() =>
-    initialExpandedPageId(outline),
+  const [expandedPageIds, setExpandedPageIds] = useState<ReadonlySet<string>>(
+    () => initialExpandedPageIds(outline),
   );
   const safe = readSafeInsets();
   const bottomClear = resolveSheetBottomClear(dockPlace, dockFolded);
   const resize = useResizableSurface("outline");
   const drag = useDraggableSurface({
     surfaceRef: dialogRef,
-    clampKey: `${expandedPageId ?? ""}:${surfaceSizeKey(resize.size)}`,
+    clampKey: `${Array.from(expandedPageIds).toSorted().join(",")}:${surfaceSizeKey(resize.size)}`,
     pauseClamp: resize.resizing,
   });
   const sheetResize = useSheetResize({
@@ -704,9 +706,14 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         seenRevisions={props.seenRevisions}
         threads={props.threads}
         unreadThreadIds={props.unreadThreadIds}
-        expandedPageId={expandedPageId}
+        expandedPageIds={expandedPageIds}
         onToggleExpand={(id) =>
-          setExpandedPageId((prev) => (prev === id ? null : id))
+          setExpandedPageIds((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
         }
         onClose={onClose}
       />

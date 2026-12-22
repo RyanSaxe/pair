@@ -150,11 +150,16 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
     if (existing.classList.contains("pair-nav-sep")) return true;
     const prevVersBtn = existing.querySelector(".pair-nav-ver");
     const prevVersList = existing.querySelector(".pair-nav-vers");
+    const hadVers =
+      prevVersBtn instanceof HTMLElement && prevVersList instanceof HTMLElement;
     const wasExpanded =
-      prevVersBtn instanceof HTMLElement &&
+      hadVers &&
       prevVersBtn.getAttribute("aria-expanded") === "true" &&
-      prevVersList instanceof HTMLElement &&
       !prevVersList.hidden;
+    const prevWasCurrent =
+      existing.querySelector(".pair-nav-row.is-current") !== null;
+    const nextIsCurrent =
+      incoming.querySelector(".pair-nav-row.is-current") !== null;
 
     existing.className = incoming.className;
     for (const attr of Array.from(existing.attributes)) {
@@ -168,12 +173,12 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
     if (existing.innerHTML !== incoming.innerHTML) {
       existing.innerHTML = incoming.innerHTML;
     }
-    if (wasExpanded) {
+    if (hadVers && !(!prevWasCurrent && nextIsCurrent)) {
       const nextBtn = existing.querySelector(".pair-nav-ver");
       const nextList = existing.querySelector(".pair-nav-vers");
       if (nextBtn instanceof HTMLElement && nextList instanceof HTMLElement) {
-        nextBtn.setAttribute("aria-expanded", "true");
-        nextList.hidden = false;
+        nextBtn.setAttribute("aria-expanded", wasExpanded ? "true" : "false");
+        nextList.hidden = !wasExpanded;
       }
     }
     return true;
