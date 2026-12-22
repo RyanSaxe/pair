@@ -474,6 +474,44 @@ function ThreadLiveFooter(props: {
   );
 }
 
+function isPendingAlreadyDelivered(
+  messages: readonly WorkbenchMessage[],
+  entry: DelayedSendEntry,
+): boolean {
+  if (entry.status !== "sending") return false;
+  const entryTs = Date.parse(entry.createdAt);
+  const needle = entry.text.trim();
+  for (
+    let i = messages.length - 1;
+    i >= Math.max(0, messages.length - 4);
+    i -= 1
+  ) {
+    const msg = messages[i];
+    if (!msg || msg.author !== "reviewer") continue;
+    if (msg.text.trim() !== needle) continue;
+    const msgTs = Date.parse(msg.createdAt);
+    if (
+      !Number.isFinite(entryTs) ||
+      !Number.isFinite(msgTs) ||
+      Math.abs(msgTs - entryTs) <= 15_000
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function filterUndeliveredPending(
+  messages: readonly WorkbenchMessage[],
+  pending: readonly DelayedSendEntry[],
+): readonly DelayedSendEntry[] {
+  if (pending.length === 0) return pending;
+  const filtered = pending.filter(
+    (entry) => !isPendingAlreadyDelivered(messages, entry),
+  );
+  return filtered.length === pending.length ? pending : filtered;
+}
+
 function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
@@ -493,6 +531,7 @@ function ThreadReadingDoc(props: {
     ? item.messages.slice(1)
     : item.messages;
   const answeredOptionId = findAnsweredOptionId(item, props.pending);
+  const visiblePending = filterUndeliveredPending(item.messages, props.pending);
   const renderMessage = (msg: WorkbenchMessage): ReactElement => (
     <MessageEntry
       key={msg.id}
@@ -527,7 +566,7 @@ function ThreadReadingDoc(props: {
             renderMessage(msg)
           ),
         )}
-        {props.pending.map((entry) => (
+        {visiblePending.map((entry) => (
           <MessageEntry
             key={entry.id}
             author="reviewer"
@@ -763,13 +802,14 @@ function useWorkbenchAutoScroll(options: {
 
 function buildThreadScrollKey(
   threadItem: WorkbenchThreadItem,
-  pendingCount: number,
+  visiblePendingCount: number,
   live: {
     readonly statusText?: string;
     readonly acknowledgedMessageId?: string;
   },
 ): string {
-  return `${threadItem.key}:${threadItem.messages.length}:${pendingCount}:${live.statusText ?? ""}:${live.acknowledgedMessageId ?? ""}`;
+  const totalCount = threadItem.messages.length + visiblePendingCount;
+  return `${threadItem.key}:${totalCount}:${live.statusText ?? ""}:${live.acknowledgedMessageId ?? ""}`;
 }
 
 function derivePaneState(props: WorkbenchPaneProps): {
@@ -787,6 +827,10 @@ function derivePaneState(props: WorkbenchPaneProps): {
       targetApiBase: props.apiBase,
     };
   }
+  const visiblePendingCount = filterUndeliveredPending(
+    item.messages,
+    props.pendingForItem,
+  ).length;
   const live = resolveWorkbenchThreadLiveMeta({
     item,
     artifactId: props.artifactId,
@@ -794,7 +838,7 @@ function derivePaneState(props: WorkbenchPaneProps): {
     localThreads: props.localThreads,
   });
   return {
-    itemKey: buildThreadScrollKey(item, props.pendingForItem.length, live),
+    itemKey: buildThreadScrollKey(item, visiblePendingCount, live),
     scrollToBottom:
       props.pendingForItem.length > 0 ||
       Boolean(live.statusText) ||
