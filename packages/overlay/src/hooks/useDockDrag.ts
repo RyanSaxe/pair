@@ -19,7 +19,11 @@ import {
   type DockEdgeFlush,
   type DockSlot,
 } from "../state/dockSlots.ts";
-import { isPointerNearFrameSeam } from "./useFrameSeam.ts";
+import {
+  findNearestFrameSeamEdge,
+  type FrameSeamEdge,
+  type FrameSeamSnapshot,
+} from "./useFrameSeam.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 import {
   dockEdgeMargin,
@@ -169,6 +173,13 @@ export function deriveDockPlace(input: {
   return `${row}${col}`;
 }
 
+export interface FrameSeamSnapTarget {
+  readonly snapshot: FrameSeamSnapshot;
+  readonly availableEdges: readonly FrameSeamEdge[];
+  readonly railWidth: number;
+  readonly barHeight: number;
+}
+
 interface DragState {
   pointerId: number;
   startX: number;
@@ -182,7 +193,7 @@ interface DragState {
   flushX: boolean;
   allowVertical: boolean;
   previewSlot: DockSlot | null;
-  previewFrameSeam: boolean;
+  previewFrameSeamEdge: FrameSeamEdge | null;
   moved: boolean;
   captured: boolean;
 }
@@ -191,7 +202,7 @@ export interface DockDragController {
   still: boolean;
   dragging: boolean;
   previewSlot: DockSlot | null;
-  previewFrameSeam: boolean;
+  previewFrameSeamEdge: FrameSeamEdge | null;
   onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => void;
   onClickCapture: (event: React.MouseEvent<HTMLDivElement>) => void;
 }
@@ -307,7 +318,7 @@ function buildInitialDragState(opts: {
     flushX,
     allowVertical,
     previewSlot: null,
-    previewFrameSeam: false,
+    previewFrameSeamEdge: null,
     moved: false,
     captured: false,
   };
@@ -316,22 +327,27 @@ function buildInitialDragState(opts: {
 function resolveDragDropPreview(
   drag: DragState,
   event: PointerEvent,
-  seam: { readonly right: number; readonly railWidth: number } | null,
-): { readonly nearSeam: boolean; readonly nextSlot: DockSlot | null } {
+  seam: FrameSeamSnapTarget | null,
+): {
+  readonly nearSeamEdge: FrameSeamEdge | null;
+  readonly nextSlot: DockSlot | null;
+} {
   const vp = readVisualViewport();
-  const nearSeam =
-    drag.allowVertical &&
-    seam !== null &&
-    isPointerNearFrameSeam({
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      frameRight: seam.right,
-      viewport: { w: vp.width, h: vp.height },
-      railWidth: seam.railWidth,
-    });
-  if (nearSeam) return { nearSeam: true, nextSlot: null };
+  const nearSeamEdge =
+    drag.allowVertical && seam !== null
+      ? findNearestFrameSeamEdge({
+          pointerX: event.clientX,
+          pointerY: event.clientY,
+          snapshot: seam.snapshot,
+          availableEdges: seam.availableEdges,
+          viewport: { w: vp.width, h: vp.height },
+          railWidth: seam.railWidth,
+          barHeight: seam.barHeight,
+        })
+      : null;
+  if (nearSeamEdge) return { nearSeamEdge, nextSlot: null };
   return {
-    nearSeam: false,
+    nearSeamEdge: null,
     nextSlot: resolveNearestDockSlot({
       pointerX: event.clientX,
       pointerY: event.clientY,
@@ -346,13 +362,17 @@ function commitDragOutcome(
   el: HTMLDivElement | null,
   handlers: {
     readonly commit: boolean;
-    readonly onFrameSeamCommit?: () => void;
+    readonly onFrameSeamCommit?: (edge: FrameSeamEdge) => void;
     readonly onSlotCommit?: (slot: DockSlot) => void;
     readonly onPositionCommit?: (coord: DockCoord) => void;
   },
 ): void {
-  if (handlers.commit && drag.previewFrameSeam && handlers.onFrameSeamCommit) {
-    handlers.onFrameSeamCommit();
+  if (
+    handlers.commit &&
+    drag.previewFrameSeamEdge &&
+    handlers.onFrameSeamCommit
+  ) {
+    handlers.onFrameSeamCommit(drag.previewFrameSeamEdge);
     return;
   }
   if (handlers.commit && drag.previewSlot && handlers.onSlotCommit) {
@@ -376,14 +396,14 @@ function commitDragOutcome(
 function syncDragPreviewState(opts: {
   readonly drag: DragState;
   readonly event: PointerEvent;
-  readonly seam: { readonly right: number; readonly railWidth: number } | null;
-  readonly setPreviewFrameSeam: (next: boolean) => void;
+  readonly seam: FrameSeamSnapTarget | null;
+  readonly setPreviewFrameSeamEdge: (next: FrameSeamEdge | null) => void;
   readonly setPreviewSlot: (next: DockSlot | null) => void;
 }): void {
   const preview = resolveDragDropPreview(opts.drag, opts.event, opts.seam);
-  if (opts.drag.previewFrameSeam !== preview.nearSeam) {
-    opts.drag.previewFrameSeam = preview.nearSeam;
-    opts.setPreviewFrameSeam(preview.nearSeam);
+  if (opts.drag.previewFrameSeamEdge !== preview.nearSeamEdge) {
+    opts.drag.previewFrameSeamEdge = preview.nearSeamEdge;
+    opts.setPreviewFrameSeamEdge(preview.nearSeamEdge);
   }
   if (opts.drag.previewSlot !== preview.nextSlot) {
     opts.drag.previewSlot = preview.nextSlot;
@@ -399,14 +419,11 @@ export function useDockDrag(options: {
   safe: SafeInsets;
   size: { w: number; h: number };
   coord: DockCoord;
-  frameSeamTarget?: {
-    readonly right: number;
-    readonly railWidth: number;
-  } | null;
+  frameSeamTarget?: FrameSeamSnapTarget | null;
   guardUntilRef?: { current: number };
   onPositionCommit?: (coord: DockCoord) => void;
   onSlotCommit?: (slot: DockSlot) => void;
-  onFrameSeamCommit?: () => void;
+  onFrameSeamCommit?: (edge: FrameSeamEdge) => void;
 }): DockDragController {
   const {
     dockRef,
@@ -431,7 +448,8 @@ export function useDockDrag(options: {
   const [still, setStill] = useState(true);
   const [dragging, setDragging] = useState(false);
   const [previewSlot, setPreviewSlot] = useState<DockSlot | null>(null);
-  const [previewFrameSeam, setPreviewFrameSeam] = useState(false);
+  const [previewFrameSeamEdge, setPreviewFrameSeamEdge] =
+    useState<FrameSeamEdge | null>(null);
 
   useEffect(() => {
     onCommitRef.current = onPositionCommit;
@@ -448,7 +466,7 @@ export function useDockDrag(options: {
       tryReleaseDockPointer(el, drag);
       setDragging(false);
       setPreviewSlot(null);
-      setPreviewFrameSeam(false);
+      setPreviewFrameSeamEdge(null);
       if (!drag?.moved) return;
       suppressClickUntilRef.current = performance.now() + 400;
       commitDragOutcome(drag, el, {
@@ -496,7 +514,7 @@ export function useDockDrag(options: {
           drag,
           event,
           seam: frameSeamTargetRef.current,
-          setPreviewFrameSeam,
+          setPreviewFrameSeamEdge,
           setPreviewSlot,
         });
       }
@@ -587,29 +605,39 @@ export function useDockDrag(options: {
     still,
     dragging,
     previewSlot,
-    previewFrameSeam,
+    previewFrameSeamEdge,
     onPointerDown,
     onClickCapture,
   };
+}
+
+function canBottomAnchor(opts: {
+  readonly orientation?: DockOrientation;
+  readonly place?: DockPlace;
+  readonly frameSeamAttached?: boolean;
+  readonly size?: { readonly w: number; readonly h: number };
+  readonly viewport?: { readonly w: number; readonly h: number };
+}): boolean {
+  return (
+    !opts.frameSeamAttached &&
+    opts.orientation === "horizontal" &&
+    Boolean(opts.place?.startsWith("b")) &&
+    Boolean(opts.size) &&
+    Boolean(opts.viewport)
+  );
 }
 
 function resolveBottomAnchorOffset(opts: {
   readonly orientation?: DockOrientation;
   readonly place?: DockPlace;
   readonly edgeFlush?: DockEdgeFlush;
+  readonly frameSeamAttached?: boolean;
   readonly coord: DockCoord;
   readonly size?: { readonly w: number; readonly h: number };
   readonly safe?: SafeInsets;
   readonly viewport?: { readonly w: number; readonly h: number };
 }): number | undefined {
-  if (
-    opts.orientation !== "horizontal" ||
-    !opts.place?.startsWith("b") ||
-    !opts.size ||
-    !opts.viewport
-  ) {
-    return undefined;
-  }
+  if (!canBottomAnchor(opts) || !opts.size || !opts.viewport) return undefined;
   const safe = opts.safe ?? ZERO_INSETS;
   if (opts.edgeFlush === "bottom") {
     return Math.max(0, safe.domBottom ?? 0);
@@ -625,9 +653,14 @@ function resolveBottomAnchorOffset(opts: {
 function resolveRightAnchorOffset(opts: {
   readonly orientation?: DockOrientation;
   readonly edgeFlush?: DockEdgeFlush;
+  readonly frameSeamAttached?: boolean;
   readonly safe?: SafeInsets;
 }): number | undefined {
-  if (opts.orientation !== "vertical" || opts.edgeFlush !== "right") {
+  if (
+    opts.frameSeamAttached ||
+    opts.orientation !== "vertical" ||
+    opts.edgeFlush !== "right"
+  ) {
     return undefined;
   }
   return Math.max(0, Math.round(opts.safe?.right ?? 0));
@@ -695,6 +728,7 @@ export function applyDockTranslate(
     readonly orientation?: DockOrientation;
     readonly place?: DockPlace;
     readonly edgeFlush?: DockEdgeFlush;
+    readonly frameSeamAttached?: boolean;
     readonly size?: { readonly w: number; readonly h: number };
     readonly safe?: SafeInsets;
     readonly viewport?: { readonly w: number; readonly h: number };
@@ -715,6 +749,7 @@ export function useSyncDockTranslate(
     readonly orientation?: DockOrientation;
     readonly place?: DockPlace;
     readonly edgeFlush?: DockEdgeFlush;
+    readonly frameSeamAttached?: boolean;
     readonly size?: { readonly w: number; readonly h: number };
     readonly safe?: SafeInsets;
     readonly viewport?: { readonly w: number; readonly h: number };

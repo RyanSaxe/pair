@@ -151,6 +151,40 @@ function attachMotionWatchers(
   };
 }
 
+function attachRootLayoutWatchers(
+  ticker: ReturnType<typeof createMotionTicker>,
+): () => void {
+  const rootObserver =
+    typeof MutationObserver === "undefined"
+      ? null
+      : new MutationObserver(() => ticker.bumpOnce());
+  rootObserver?.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["style", "data-page-full", "data-edge-drag"],
+  });
+  const resizeObserver =
+    typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(() => ticker.bumpOnce());
+  if (resizeObserver && document.body) {
+    // Observe direct host layout containers (such as .pair-app) rather than
+    // document.body itself so deeper Shadow DOM ResizeObservers never trigger
+    // WebKit's depth-check loop error when body height shifts.
+    for (const child of document.body.children) {
+      if (
+        child instanceof HTMLElement &&
+        child.id !== "__pair_overlay_host__"
+      ) {
+        resizeObserver.observe(child);
+      }
+    }
+  }
+  return (): void => {
+    rootObserver?.disconnect();
+    resizeObserver?.disconnect();
+  };
+}
+
 export function useViewportTick(
   enabled: boolean,
   options?: ViewportTickOptions,
@@ -190,6 +224,7 @@ export function useViewportTick(
         ],
       });
     }
+    const detachRootLayout = attachRootLayoutWatchers(ticker);
     const detachMotion = trackMotion
       ? attachMotionWatchers(host, ticker)
       : null;
@@ -199,6 +234,7 @@ export function useViewportTick(
     });
     window.addEventListener("resize", ticker.bumpOnce, { passive: true });
     return (): void => {
+      detachRootLayout();
       detachMotion?.();
       observer.disconnect();
       ticker.stop();

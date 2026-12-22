@@ -261,6 +261,17 @@ function optionalBoolProp(
   return typeof value === "boolean" ? value : undefined;
 }
 
+function parseFrameEdges(
+  raw: unknown,
+): readonly ("left" | "right" | "top" | "bottom")[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const valid = raw.filter(
+    (v): v is "left" | "right" | "top" | "bottom" =>
+      v === "left" || v === "right" || v === "top" || v === "bottom",
+  );
+  return valid.length > 0 ? valid : undefined;
+}
+
 function parseOverlayConfig(raw: string): OverlayConfig | null {
   const record = parseJsonRecord(raw);
   if (!record) return null;
@@ -292,6 +303,7 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     suppressStatusPill: optionalBoolProp(record, "suppressStatusPill"),
     hostOwnsNavigation: optionalBoolProp(record, "hostOwnsNavigation"),
     frameSelector: optionalStringProp(record, "frameSelector"),
+    frameEdges: parseFrameEdges(record.frameEdges),
     outline: parseOutlineConfig(record.outline),
   };
 }

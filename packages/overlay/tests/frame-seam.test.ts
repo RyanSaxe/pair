@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   computeFrameSeamCoord,
+  computeFrameSeamCoordForEdge,
+  findNearestFrameSeamEdge,
   FRAME_SEAM_ATTACH_GAP_PX,
   FRAME_SEAM_DETACH_GAP_PX,
   isPointerNearFrameSeam,
   resolveFrameSeamAttached,
+  type FrameSeamSnapshot,
 } from "../src/hooks/useFrameSeam.ts";
 import { ZERO_INSETS } from "../src/hooks/useDockPosition.ts";
 import {
@@ -13,6 +16,8 @@ import {
   clearDesktopDockOverride,
   isDesktopDockExplicit,
   readActiveDockSlot,
+  readOverlayPrefs,
+  setAttachToFrame,
   setBarPlacementSlot,
 } from "../src/state/overlayPrefs.ts";
 
@@ -128,4 +133,92 @@ void test("overlayPrefs defaults desktop dock to bc, preserves auto mode when mo
   clearDesktopDockOverride();
   assert.equal(isDesktopDockExplicit(), false);
   assert.equal(readActiveDockSlot(1280, 800), "bc");
+});
+
+void test("4-edge frame-seam coords, pointer snap, and attachToFrame toggle work across left/right/top/bottom", () => {
+  const snap: FrameSeamSnapshot = {
+    left: 200,
+    right: 1240,
+    top: 100,
+    bottom: 800,
+    width: 1040,
+    height: 700,
+    leftSpace: 200,
+    rightSpace: 200,
+    topSpace: 100,
+    bottomSpace: 100,
+    surfaceBg: "rgb(30, 30, 46)",
+  };
+  const vp = { w: 1440, h: 900 };
+  assert.equal(
+    computeFrameSeamCoordForEdge({
+      edge: "right",
+      snapshot: snap,
+      size: { w: 43, h: 360 },
+      viewport: vp,
+      safe: ZERO_INSETS,
+    }).x,
+    1239,
+  );
+  assert.equal(
+    computeFrameSeamCoordForEdge({
+      edge: "left",
+      snapshot: snap,
+      size: { w: 43, h: 360 },
+      viewport: vp,
+      safe: ZERO_INSETS,
+    }).x,
+    158,
+  );
+  assert.equal(
+    computeFrameSeamCoordForEdge({
+      edge: "top",
+      snapshot: snap,
+      size: { w: 410, h: 42 },
+      viewport: vp,
+      safe: ZERO_INSETS,
+    }).y,
+    59,
+  );
+  assert.equal(
+    computeFrameSeamCoordForEdge({
+      edge: "bottom",
+      snapshot: snap,
+      size: { w: 410, h: 42 },
+      viewport: vp,
+      safe: ZERO_INSETS,
+    }).y,
+    799,
+  );
+  assert.equal(
+    findNearestFrameSeamEdge({
+      pointerX: 180,
+      pointerY: 450,
+      snapshot: snap,
+      availableEdges: ["right", "left", "top", "bottom"],
+      viewport: vp,
+      railWidth: 44,
+      barHeight: 42,
+    }),
+    "left",
+  );
+  assert.equal(
+    findNearestFrameSeamEdge({
+      pointerX: 720,
+      pointerY: 820,
+      snapshot: snap,
+      availableEdges: ["right", "left", "top", "bottom"],
+      viewport: vp,
+      railWidth: 44,
+      barHeight: 42,
+    }),
+    "bottom",
+  );
+
+  // attachToFrame defaults to true and toggles cleanly
+  assert.equal(readOverlayPrefs().desktop.attachToFrame, true);
+  setAttachToFrame(false);
+  assert.equal(readOverlayPrefs().desktop.attachToFrame, false);
+  setAttachToFrame(true);
+  assert.equal(readOverlayPrefs().desktop.attachToFrame, true);
 });

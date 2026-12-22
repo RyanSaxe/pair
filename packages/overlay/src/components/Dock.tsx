@@ -44,17 +44,19 @@ import {
   type DockSlot,
 } from "../state/dockSlots.ts";
 import {
-  clearDesktopDockOverride,
   readActiveDockSlot,
+  readOverlayPrefs,
   resolveLayoutBucket,
   setBarPlacementSlot,
   subscribeOverlayPrefs,
 } from "../state/overlayPrefs.ts";
+import type { FrameSeamEdge } from "../hooks/useFrameSeam.ts";
 import { isCoarsePointer, isCompactViewport } from "../viewport.ts";
 import { buildDockIconItems } from "./DockItems.tsx";
 import { DockOverflowMenu, type DockOverflowItem } from "./DockOverflow.tsx";
 import { DockSelectionPill } from "./DockSelectionPill.tsx";
 import {
+  commitFrameSeamEdge,
   DockDragPreviewGhost,
   resolveDockEdgeFlushState,
   resolveDockTargetCoord,
@@ -77,6 +79,7 @@ export interface DockProps {
   place: DockPlace;
   folded: boolean;
   frameSelector?: string;
+  frameEdges?: readonly FrameSeamEdge[];
   reviewCount: number;
   bellUnreadCount: number;
   pageCommentCount?: number;
@@ -539,12 +542,30 @@ function isDockRotateTarget(target: EventTarget | null): boolean {
   return target.closest(".pill") === null;
 }
 
+function useSyncSeamSurfaceVar(
+  dockRef: RefObject<HTMLDivElement | null>,
+  seamEdge: FrameSeamEdge | null,
+  snapshot: { readonly surfaceBg: string | null } | null,
+): void {
+  const surfaceBg = snapshot?.surfaceBg ?? null;
+  useEffect(() => {
+    const el = dockRef.current;
+    if (!el) return;
+    if (seamEdge && surfaceBg) {
+      el.style.setProperty("--ov-frame-bg", surfaceBg);
+    } else {
+      el.style.removeProperty("--ov-frame-bg");
+    }
+  }, [dockRef, seamEdge, surfaceBg]);
+}
+
 function useDockLayoutPrefs(
   viewport: { readonly w: number; readonly h: number },
   morphCaptureRef: RefObject<() => void>,
 ): {
   readonly bucket: "desktop" | "compact";
   readonly effectiveSlot: DockSlot;
+  readonly attachToFrame: boolean;
 } {
   const [, setPrefsTick] = useState(0);
   useEffect(
@@ -569,9 +590,11 @@ function useDockLayoutPrefs(
   );
   const bucket = resolveLayoutBucket(viewport.w, viewport.h);
   const slot = readActiveDockSlot(viewport.w, viewport.h);
+  const prefs = readOverlayPrefs();
   return {
     bucket,
     effectiveSlot: resolveEffectiveDockSlot(slot, viewport.w, viewport.h),
+    attachToFrame: prefs.desktop.attachToFrame,
   };
 }
 
@@ -621,7 +644,7 @@ export function Dock(props: DockProps): ReactElement {
   const compact = isCompactViewport();
   const sidebarReappear = useSidebarReappear();
   const morphCaptureRef = useRef<() => void>(() => undefined);
-  const { bucket, effectiveSlot } = useDockLayoutPrefs(
+  const { bucket, effectiveSlot, attachToFrame } = useDockLayoutPrefs(
     viewport,
     morphCaptureRef,
   );
@@ -629,6 +652,8 @@ export function Dock(props: DockProps): ReactElement {
   const allowVertical = !isCoarseOrNarrowHorizontalOnly(viewport.w, viewport.h);
   const placement = useDockSeamPlacement({
     frameSelector: props.frameSelector,
+    frameEdges: props.frameEdges,
+    attachToFrame,
     allowVertical,
     bucket,
     compact,
@@ -637,7 +662,7 @@ export function Dock(props: DockProps): ReactElement {
   });
   const {
     frameSeam,
-    seamRight,
+    seamEdge,
     seamAttached,
     frameSeamTarget,
     orientation: effectiveOrientation,
@@ -695,8 +720,8 @@ export function Dock(props: DockProps): ReactElement {
   );
   const size = { w, h };
   const coord = resolveDockTargetCoord({
-    seamAttached,
-    seamRight,
+    seamEdge,
+    seamSnapshot: frameSeam.snapshot,
     effectiveSlot,
     size,
     viewport,
@@ -729,10 +754,9 @@ export function Dock(props: DockProps): ReactElement {
     onPlaceChangeRef.current(slotToDockPlace(nextSlot));
   };
 
-  const handleFrameSeamCommit = (): void => {
+  const handleFrameSeamCommit = (edge: FrameSeamEdge): void => {
     morphCaptureRef.current();
-    clearDesktopDockOverride();
-    onPlaceChangeRef.current("mr");
+    onPlaceChangeRef.current(commitFrameSeamEdge(edge));
   };
 
   const drag = useDockDrag({
@@ -751,7 +775,7 @@ export function Dock(props: DockProps): ReactElement {
 
   const edgeFlush = resolveDockEdgeFlushState({
     dragging: drag.dragging,
-    seamAttached,
+    seamEdge,
     effectiveSlot,
   });
   const overflowKey = `${slotKey}:${String(effectiveFolded)}:${String(chooseSelection)}:${String(drag.dragging)}:${overflowItems.length}`;
@@ -767,10 +791,12 @@ export function Dock(props: DockProps): ReactElement {
     orientation: effectiveOrientation,
     place: derivedPlace,
     edgeFlush,
+    frameSeamAttached: seamAttached,
     size,
     safe,
     viewport,
   });
+  useSyncSeamSurfaceVar(dockRef, seamEdge, frameSeam.snapshot);
 
   const morphKey = buildDockMorphKey({
     slotKey,
@@ -790,8 +816,8 @@ export function Dock(props: DockProps): ReactElement {
     onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {
       const exactCoord = resolveDockTargetCoord({
-        seamAttached,
-        seamRight,
+        seamEdge,
+        seamSnapshot: frameSeam.snapshot,
         effectiveSlot,
         size: naturalSize,
         viewport,
@@ -802,6 +828,7 @@ export function Dock(props: DockProps): ReactElement {
         orientation: effectiveOrientation,
         place: derivedPlace,
         edgeFlush,
+        frameSeamAttached: seamAttached,
         size: naturalSize,
         safe,
         viewport,
@@ -832,6 +859,7 @@ export function Dock(props: DockProps): ReactElement {
       bucket,
       seamAttached,
       frameSeam,
+      attachToFrame,
       orientation: effectiveOrientation,
       viewport,
     });
@@ -841,9 +869,9 @@ export function Dock(props: DockProps): ReactElement {
     <>
       <DockDragPreviewGhost
         dragging={drag.dragging}
-        previewFrameSeam={drag.previewFrameSeam}
+        previewFrameSeamEdge={drag.previewFrameSeamEdge}
         previewSlot={drag.previewSlot}
-        seamRight={seamRight}
+        seamSnapshot={frameSeam.snapshot}
         folded={effectiveFolded}
         compact={compact}
         viewport={viewport}
@@ -893,7 +921,7 @@ export function Dock(props: DockProps): ReactElement {
         data-slot={effectiveSlot}
         data-orientation={effectiveOrientation}
         data-edge-flush={edgeFlush}
-        data-frame-seam={seamAttached ? "right" : undefined}
+        data-frame-seam={seamEdge ?? undefined}
         data-popup-overlap={hostFx.overlapAttr}
         data-sidebar-reappear={sidebarReappear.attr}
         role="toolbar"

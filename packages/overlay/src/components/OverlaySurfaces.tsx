@@ -105,6 +105,7 @@ export interface SurfaceRenderContext {
   settingsSections: readonly SettingsSectionConfig[];
   dockActions?: readonly DockActionConfig[];
   hostOwnsNavigation?: boolean;
+  hasFrameSeam?: boolean;
   onSettingChange: (
     section: SettingsSectionConfig,
     fieldId: string,
@@ -730,6 +731,7 @@ function renderSettings(
       initialTab={surface.initialTab}
       dockActions={ctx.dockActions}
       hostOwnsNavigation={ctx.hostOwnsNavigation}
+      hasFrameSeam={ctx.hasFrameSeam}
       onSettingChange={ctx.onSettingChange}
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })

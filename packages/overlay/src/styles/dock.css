@@ -60,10 +60,73 @@
 }
 
 @media (hover: hover) {
-  .dock:not(.dragging):not(.min):hover {
+  .dock:not(.dragging):not(.min):not([data-frame-seam]):hover {
     box-shadow:
       0 0 0 1px var(--line-2),
       var(--shadow-ink);
+  }
+}
+
+/* Option A fused frame-seam tab: page-matching fill, 3-sided hairline, strictly outward shadow */
+.dock[data-frame-seam],
+.dock.min[data-frame-seam] {
+  --seam-sx: 4px;
+  --seam-sy: 2px;
+  background: var(--ov-frame-bg, var(--page));
+  border: 1px solid color-mix(in srgb, var(--fg) 14%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: var(--seam-sx) var(--seam-sy) 12px -4px rgba(15, 23, 42, 0.14);
+}
+.ov-root[data-theme="dark"] .dock[data-frame-seam],
+.ov-root[data-theme="dark"] .dock.min[data-frame-seam] {
+  box-shadow: calc(var(--seam-sx) * 1.5) calc(var(--seam-sy) * 1.25) 16px -4px
+    rgba(0, 0, 0, 0.44);
+}
+.dock[data-frame-seam="right"],
+.dock.min[data-frame-seam="right"] {
+  --seam-sx: 4px;
+  --seam-sy: 2px;
+  border-left: 0;
+  border-radius: 0 var(--dock-r) var(--dock-r) 0;
+}
+.dock[data-frame-seam="left"],
+.dock.min[data-frame-seam="left"] {
+  --seam-sx: -4px;
+  --seam-sy: 2px;
+  border-right: 0;
+  border-radius: var(--dock-r) 0 0 var(--dock-r);
+}
+.dock[data-frame-seam="top"],
+.dock.min[data-frame-seam="top"] {
+  --seam-sx: 0px;
+  --seam-sy: -4px;
+  border-bottom: 0;
+  border-radius: var(--dock-r) var(--dock-r) 0 0;
+}
+.dock[data-frame-seam="bottom"],
+.dock.min[data-frame-seam="bottom"] {
+  --seam-sx: 0px;
+  --seam-sy: 4px;
+  border-top: 0;
+  border-radius: 0 0 var(--dock-r) var(--dock-r);
+}
+.dock.min[data-frame-seam="right"] {
+  border-radius: 0 10px 10px 0;
+}
+.dock.min[data-frame-seam="left"] {
+  border-radius: 10px 0 0 10px;
+}
+.dock.min[data-frame-seam="top"] {
+  border-radius: 10px 10px 0 0;
+}
+.dock.min[data-frame-seam="bottom"] {
+  border-radius: 0 0 10px 10px;
+}
+@media (hover: hover) {
+  .dock[data-frame-seam]:not(.dragging):hover,
+  .dock.min[data-frame-seam]:hover {
+    border-color: var(--line-2);
   }
 }
 

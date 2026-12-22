@@ -857,6 +857,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               settingsSections: dockActions.settingsSections,
               dockActions: dockActions.actions,
               hostOwnsNavigation: props.config.hostOwnsNavigation,
+              hasFrameSeam: Boolean(props.config.frameSelector),
               onSettingChange: dockActions.triggerSettingChange,
               sendState: {
                 sendIntents,
@@ -921,6 +922,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           place={dock.place}
           folded={dock.folded}
           frameSelector={props.config.frameSelector}
+          frameEdges={props.config.frameEdges}
           reviewCount={sendDraftCount}
           bellUnreadCount={bellUnreadCount}
           pageCommentCount={pageCommentCount}

@@ -62,6 +62,7 @@ export const OverlayPreferencesSchema = z.object({
       dockSlot: OverlayDockSlotSchema.optional(),
       statusSlot: OverlayStatusSlotSchema.optional(),
       statusVisibility: OverlayStatusVisibilitySchema.optional(),
+      attachToFrame: z.boolean().optional(),
     })
     .optional(),
   compact: z
@@ -105,6 +106,7 @@ const OverlayPreferencesPatchSchema = OverlayPreferencesSchema.extend({
       dockSlot: OverlayDockSlotSchema.nullable().optional(),
       statusSlot: OverlayStatusSlotSchema.optional(),
       statusVisibility: OverlayStatusVisibilitySchema.optional(),
+      attachToFrame: z.boolean().optional(),
     })
     .optional(),
 });
@@ -211,6 +213,18 @@ function resolveMergedDesktopDockSlot(
   return patch?.dockSlot ?? current?.dockSlot;
 }
 
+function applyDesktopPatchFields(
+  target: NonNullable<OverlayPreferencesConfig["desktop"]>,
+  patch: OverlayDesktopPatch | undefined,
+): void {
+  if (!patch) return;
+  if (patch.statusSlot) target.statusSlot = patch.statusSlot;
+  if (patch.statusVisibility) target.statusVisibility = patch.statusVisibility;
+  if (typeof patch.attachToFrame === "boolean") {
+    target.attachToFrame = patch.attachToFrame;
+  }
+}
+
 function mergeDesktopSlots(
   current: OverlayPreferencesConfig["desktop"],
   patch: OverlayDesktopPatch | undefined,
@@ -218,11 +232,8 @@ function mergeDesktopSlots(
   if (!current && !patch) return undefined;
   const merged: NonNullable<OverlayPreferencesConfig["desktop"]> = {
     ...current,
-    ...(patch?.statusSlot ? { statusSlot: patch.statusSlot } : {}),
-    ...(patch?.statusVisibility
-      ? { statusVisibility: patch.statusVisibility }
-      : {}),
   };
+  applyDesktopPatchFields(merged, patch);
   const dockSlot = resolveMergedDesktopDockSlot(current, patch);
   if (dockSlot) merged.dockSlot = dockSlot;
   else delete merged.dockSlot;

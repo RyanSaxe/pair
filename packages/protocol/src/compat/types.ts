@@ -455,12 +455,14 @@ export type OverlayCompactSlot = "tc" | "bc";
 export type OverlayStatusVisibility = "visible" | "tucked" | "hidden";
 export type OverlayActivityBarMode = "sweep" | "pulse" | "calm" | "off";
 export type OverlayCommentMode = "note" | "ask";
+export type OverlayFrameEdge = "left" | "right" | "top" | "bottom";
 
 export interface OverlayPreferences {
   desktop?: {
     dockSlot?: OverlayDockSlot;
     statusSlot?: OverlayStatusSlot;
     statusVisibility?: OverlayStatusVisibility;
+    attachToFrame?: boolean;
   };
   compact?: {
     dockSlot?: OverlayCompactSlot;
@@ -497,6 +499,7 @@ export interface OverlayConfig {
   suppressStatusPill?: boolean;
   hostOwnsNavigation?: boolean;
   frameSelector?: string;
+  frameEdges?: readonly OverlayFrameEdge[];
   outline?: OverlayOutlineConfig;
   overlayPrefs?: OverlayPreferences;
 }

@@ -7,8 +7,10 @@ import {
   type SafeInsets,
 } from "../hooks/useDockPosition.ts";
 import {
-  computeFrameSeamCoord,
+  computeFrameSeamCoordForEdge,
   useFrameSeam,
+  type FrameSeamEdge,
+  type FrameSeamSnapshot,
   type FrameSeamState,
 } from "../hooks/useFrameSeam.ts";
 import {
@@ -22,26 +24,72 @@ import {
 import {
   clearDesktopDockOverride,
   isDesktopDockExplicit,
+  setAttachToFrame,
   setBarPlacementSlot,
   toggleDockSlotEdge,
   type LayoutBucket,
 } from "../state/overlayPrefs.ts";
 
+export interface FrameSeamDragTarget {
+  readonly snapshot: FrameSeamSnapshot;
+  readonly availableEdges: readonly FrameSeamEdge[];
+  readonly railWidth: number;
+  readonly barHeight: number;
+}
+
 export interface DockSeamPlacement {
   readonly frameSeam: FrameSeamState;
-  readonly seamRight: number | null;
+  readonly seamEdge: FrameSeamEdge | null;
   readonly seamAttached: boolean;
-  readonly frameSeamTarget: {
-    readonly right: number;
-    readonly railWidth: number;
-  } | null;
+  readonly frameSeamTarget: FrameSeamDragTarget | null;
   readonly orientation: DockOrientation;
   readonly place: DockPlace;
   readonly slotKey: string;
 }
 
+export function slotToFrameSeamEdge(
+  slot: DockSlot,
+  explicit: boolean,
+): FrameSeamEdge | null {
+  if (!explicit) return "right";
+  if (slot === "rm") return "right";
+  if (slot === "lm") return "left";
+  if (slot === "tc") return "top";
+  if (slot === "bc") return "bottom";
+  return null;
+}
+
+export function frameSeamEdgeToSlot(edge: FrameSeamEdge): DockSlot {
+  if (edge === "left") return "lm";
+  if (edge === "top") return "tc";
+  if (edge === "bottom") return "bc";
+  return "rm";
+}
+
+export function frameSeamEdgeToFlush(edge: FrameSeamEdge): DockEdgeFlush {
+  if (edge === "right") return "left";
+  if (edge === "left") return "right";
+  if (edge === "top") return "bottom";
+  return "top";
+}
+
+export function frameSeamEdgeToPlace(edge: FrameSeamEdge): DockPlace {
+  if (edge === "left") return "ml";
+  if (edge === "top") return "tc";
+  if (edge === "bottom") return "bc";
+  return "mr";
+}
+
+export function frameSeamEdgeToOrientation(
+  edge: FrameSeamEdge,
+): DockOrientation {
+  return edge === "left" || edge === "right" ? "vertical" : "horizontal";
+}
+
 export function useDockSeamPlacement(opts: {
   readonly frameSelector?: string;
+  readonly frameEdges?: readonly FrameSeamEdge[];
+  readonly attachToFrame: boolean;
   readonly allowVertical: boolean;
   readonly bucket: LayoutBucket;
   readonly compact: boolean;
@@ -49,29 +97,43 @@ export function useDockSeamPlacement(opts: {
   readonly viewport: { readonly w: number; readonly h: number };
 }): DockSeamPlacement {
   const expandedRailW = estimateDockSize("mr", false, opts.compact).w;
+  const expandedBarH = estimateDockSize("bc", false, opts.compact).h;
   const observe = opts.allowVertical && opts.bucket === "desktop";
-  const allowSeamForSlot =
-    !isDesktopDockExplicit() || opts.effectiveSlot === "rm";
+  const preferredEdge = slotToFrameSeamEdge(
+    opts.effectiveSlot,
+    isDesktopDockExplicit(),
+  );
   const frameSeam = useFrameSeam({
     frameSelector: opts.frameSelector,
+    frameEdges: opts.frameEdges,
+    preferredEdge,
     observe,
-    enabled: observe && allowSeamForSlot,
+    enabled: observe && opts.attachToFrame,
     railWidth: expandedRailW,
+    barHeight: expandedBarH,
     viewport: opts.viewport,
   });
-  const seamRight = frameSeam.snapshot?.right ?? null;
-  const seamAttached = frameSeam.attached && seamRight !== null;
-  const frameSeamTarget =
-    opts.allowVertical && frameSeam.available && seamRight !== null
-      ? { right: seamRight, railWidth: expandedRailW }
+  const seamEdge = frameSeam.attachedEdge;
+  const seamAttached = seamEdge !== null && frameSeam.snapshot !== null;
+  const frameSeamTarget: FrameSeamDragTarget | null =
+    opts.allowVertical &&
+    opts.attachToFrame &&
+    frameSeam.snapshot !== null &&
+    frameSeam.availableEdges.length > 0
+      ? {
+          snapshot: frameSeam.snapshot,
+          availableEdges: frameSeam.availableEdges,
+          railWidth: expandedRailW,
+          barHeight: expandedBarH,
+        }
       : null;
   const base = resolveDockOrientationAndPlace({
-    seamAttached,
+    seamEdge: seamAttached ? seamEdge : null,
     effectiveSlot: opts.effectiveSlot,
   });
   return {
     frameSeam,
-    seamRight,
+    seamEdge: seamAttached ? seamEdge : null,
     seamAttached,
     frameSeamTarget,
     ...base,
@@ -86,25 +148,26 @@ export interface SettledExpandedSizes {
 
 export function resolveDockEdgeFlushState(opts: {
   readonly dragging: boolean;
-  readonly seamAttached: boolean;
+  readonly seamEdge: FrameSeamEdge | null;
   readonly effectiveSlot: DockSlot;
 }): DockEdgeFlush {
   if (opts.dragging) return "none";
-  if (opts.seamAttached) return "left";
+  if (opts.seamEdge) return frameSeamEdgeToFlush(opts.seamEdge);
   return slotToEdgeFlush(opts.effectiveSlot);
 }
 
 export function resolveDockTargetCoord(opts: {
-  readonly seamAttached: boolean;
-  readonly seamRight: number | null;
+  readonly seamEdge: FrameSeamEdge | null;
+  readonly seamSnapshot: FrameSeamSnapshot | null;
   readonly effectiveSlot: DockSlot;
   readonly size: { readonly w: number; readonly h: number };
   readonly viewport: { readonly w: number; readonly h: number };
   readonly safe: SafeInsets;
 }): DockCoord {
-  if (opts.seamAttached && opts.seamRight !== null) {
-    return computeFrameSeamCoord({
-      frameRight: opts.seamRight,
+  if (opts.seamEdge && opts.seamSnapshot) {
+    return computeFrameSeamCoordForEdge({
+      edge: opts.seamEdge,
+      snapshot: opts.seamSnapshot,
       size: opts.size,
       viewport: opts.viewport,
       safe: opts.safe,
@@ -119,18 +182,18 @@ export function resolveDockTargetCoord(opts: {
 }
 
 export function resolveDockOrientationAndPlace(opts: {
-  readonly seamAttached: boolean;
+  readonly seamEdge: FrameSeamEdge | null;
   readonly effectiveSlot: DockSlot;
 }): {
   readonly orientation: DockOrientation;
   readonly place: DockPlace;
   readonly slotKey: string;
 } {
-  if (opts.seamAttached) {
+  if (opts.seamEdge) {
     return {
-      orientation: "vertical",
-      place: "mr",
-      slotKey: "frame-seam",
+      orientation: frameSeamEdgeToOrientation(opts.seamEdge),
+      place: frameSeamEdgeToPlace(opts.seamEdge),
+      slotKey: `frame-seam-${opts.seamEdge}`,
     };
   }
   return {
@@ -140,10 +203,22 @@ export function resolveDockOrientationAndPlace(opts: {
   };
 }
 
+export function commitFrameSeamEdge(edge: FrameSeamEdge): DockPlace {
+  setAttachToFrame(true);
+  if (edge === "right") {
+    clearDesktopDockOverride();
+    return "mr";
+  }
+  const slot = frameSeamEdgeToSlot(edge);
+  setBarPlacementSlot({ bucket: "desktop", target: "dock", slot });
+  return frameSeamEdgeToPlace(edge);
+}
+
 export function toggleDockPlacementWithSeam(opts: {
   readonly bucket: LayoutBucket;
   readonly seamAttached: boolean;
   readonly frameSeam: FrameSeamState;
+  readonly attachToFrame: boolean;
   readonly orientation: DockOrientation;
   readonly viewport: { readonly w: number; readonly h: number };
 }): void {
@@ -153,8 +228,9 @@ export function toggleDockPlacementWithSeam(opts: {
   }
   if (
     opts.bucket === "desktop" &&
+    opts.attachToFrame &&
     opts.orientation === "horizontal" &&
-    opts.frameSeam.available
+    opts.frameSeam.availableEdges.includes("right")
   ) {
     clearDesktopDockOverride();
     return;
@@ -203,9 +279,9 @@ function renderGhostBox(opts: {
 
 export function DockDragPreviewGhost(props: {
   readonly dragging: boolean;
-  readonly previewFrameSeam: boolean;
+  readonly previewFrameSeamEdge: FrameSeamEdge | null;
   readonly previewSlot: DockSlot | null;
-  readonly seamRight: number | null;
+  readonly seamSnapshot: FrameSeamSnapshot | null;
   readonly folded: boolean;
   readonly compact: boolean;
   readonly viewport: { readonly w: number; readonly h: number };
@@ -213,21 +289,28 @@ export function DockDragPreviewGhost(props: {
   readonly settled: SettledExpandedSizes;
 }): ReactElement | null {
   if (!props.dragging) return null;
-  if (props.previewFrameSeam && props.seamRight !== null) {
+  if (props.previewFrameSeamEdge && props.seamSnapshot) {
+    const edge = props.previewFrameSeamEdge;
     const size = resolveGhostSize({
-      orientation: "vertical",
-      place: "mr",
+      orientation: frameSeamEdgeToOrientation(edge),
+      place: frameSeamEdgeToPlace(edge),
       folded: props.folded,
       compact: props.compact,
       settled: props.settled,
     });
-    const pos = computeFrameSeamCoord({
-      frameRight: props.seamRight,
+    const pos = computeFrameSeamCoordForEdge({
+      edge,
+      snapshot: props.seamSnapshot,
       size,
       viewport: props.viewport,
       safe: props.safe,
     });
-    return renderGhostBox({ folded: props.folded, edge: "left", pos, size });
+    return renderGhostBox({
+      folded: props.folded,
+      edge: frameSeamEdgeToFlush(edge),
+      pos,
+      size,
+    });
   }
   if (!props.previewSlot) return null;
   const size = resolveGhostSize({

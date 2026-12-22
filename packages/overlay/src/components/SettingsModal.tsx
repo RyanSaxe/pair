@@ -37,6 +37,7 @@ import {
   readOverlayPrefs,
   resolveLayoutBucket,
   setActivityBarMode,
+  setAttachToFrame,
   setBarPlacementSlot,
   setDefaultCommentMode,
   setQuickReactions,
@@ -100,6 +101,7 @@ export interface SettingsModalProps {
   initialTab?: string;
   dockActions?: readonly DockActionConfig[];
   hostOwnsNavigation?: boolean;
+  hasFrameSeam?: boolean;
   onSettingChange: (
     section: SettingsSectionConfig,
     fieldId: string,
@@ -155,7 +157,10 @@ function DockSlotPicker(props: {
   dockSlot: DockSlot;
   statusSlot: StatusSlot;
   bucket: LayoutBucket;
+  hasFrameSeam?: boolean;
+  attachToFrame: boolean;
   onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
+  onToggleAttachToFrame: (enabled: boolean) => void;
 }): ReactElement {
   const [target, setTarget] = useState<PlacementTarget>("dock");
   const activeSlot: DockSlot =
@@ -265,6 +270,29 @@ function DockSlotPicker(props: {
           </div>
         </div>
       </div>
+      {props.hasFrameSeam && props.bucket === "desktop" && (
+        <div className="settings-row">
+          <div className="settings-row-copy">
+            <span className="settings-row-label">
+              Attach dock to page frame
+            </span>
+            <span className="settings-row-desc">
+              Fuse onto the page edge when outer space allows.
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Attach dock to page frame"
+            aria-checked={props.attachToFrame}
+            data-attach-frame-toggle="true"
+            className="settings-switch"
+            onClick={() => props.onToggleAttachToFrame(!props.attachToFrame)}
+          >
+            <span className="settings-switch-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -275,6 +303,8 @@ function AppearanceTab(props: {
   bucket: LayoutBucket;
   dockSlot: DockSlot;
   statusSlot: StatusSlot;
+  hasFrameSeam?: boolean;
+  attachToFrame: boolean;
   desktopStatusVisibility: StatusVisibility;
   compactStatusVisibility: StatusVisibility;
   activityBar: ActivityBarMode;
@@ -286,6 +316,7 @@ function AppearanceTab(props: {
   onSelectMode: (mode: ThemeMode) => void;
   onSelectPreset: (preset: ThemePresetId) => void;
   onSelectSlot: (target: PlacementTarget, slot: DockSlot) => void;
+  onToggleAttachToFrame: (enabled: boolean) => void;
   onSelectStatusVisibility: (
     bucket: LayoutBucket,
     value: StatusVisibility,
@@ -382,7 +413,10 @@ function AppearanceTab(props: {
         dockSlot={props.dockSlot}
         statusSlot={props.statusSlot}
         bucket={props.bucket}
+        hasFrameSeam={props.hasFrameSeam}
+        attachToFrame={props.attachToFrame}
         onSelectSlot={props.onSelectSlot}
+        onToggleAttachToFrame={props.onToggleAttachToFrame}
       />
 
       <StatusVisibilitySetting
@@ -722,12 +756,14 @@ function useSettingsOverlayPrefs(): {
   readonly bucket: LayoutBucket;
   readonly dockSlot: DockSlot;
   readonly statusSlot: StatusSlot;
+  readonly attachToFrame: boolean;
   readonly desktopStatusVisibility: StatusVisibility;
   readonly compactStatusVisibility: StatusVisibility;
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
   readonly quickReactions: readonly string[];
   readonly selectSlot: (target: PlacementTarget, next: DockSlot) => void;
+  readonly toggleAttachToFrame: (enabled: boolean) => void;
   readonly selectStatusVisibility: (
     targetBucket: LayoutBucket,
     value: StatusVisibility,
@@ -752,6 +788,7 @@ function useSettingsOverlayPrefs(): {
     bucket,
     dockSlot: active.dockSlot,
     statusSlot: active.statusSlot,
+    attachToFrame: prefs.desktop.attachToFrame,
     desktopStatusVisibility: prefs.desktop.statusVisibility,
     compactStatusVisibility: prefs.compact.statusVisibility,
     activityBar: prefs.activityBar,
@@ -759,6 +796,7 @@ function useSettingsOverlayPrefs(): {
     quickReactions: prefs.quickReactions,
     selectSlot: (target, next) =>
       setPrefs(setBarPlacementSlot({ bucket, target, slot: next })),
+    toggleAttachToFrame: (enabled) => setPrefs(setAttachToFrame(enabled)),
     selectStatusVisibility: (targetBucket, value) =>
       setPrefs(setStatusVisibility(targetBucket, value)),
     selectActivityBar: (mode) => setPrefs(setActivityBarMode(mode)),
@@ -909,6 +947,8 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               bucket={overlayPrefs.bucket}
               dockSlot={overlayPrefs.dockSlot}
               statusSlot={overlayPrefs.statusSlot}
+              hasFrameSeam={props.hasFrameSeam}
+              attachToFrame={overlayPrefs.attachToFrame}
               desktopStatusVisibility={overlayPrefs.desktopStatusVisibility}
               compactStatusVisibility={overlayPrefs.compactStatusVisibility}
               activityBar={overlayPrefs.activityBar}
@@ -920,6 +960,7 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
               onSelectMode={(mode) => themeSync.patchTheme({ mode })}
               onSelectPreset={(preset) => themeSync.patchTheme({ preset })}
               onSelectSlot={overlayPrefs.selectSlot}
+              onToggleAttachToFrame={overlayPrefs.toggleAttachToFrame}
               onSelectStatusVisibility={overlayPrefs.selectStatusVisibility}
               onSelectActivityBar={overlayPrefs.selectActivityBar}
               onSelectCommentMode={overlayPrefs.selectCommentMode}

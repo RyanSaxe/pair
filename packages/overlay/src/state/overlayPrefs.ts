@@ -31,6 +31,7 @@ export interface ResolvedOverlayPrefs {
     readonly dockSlot: DockSlot;
     readonly statusSlot: StatusSlot;
     readonly statusVisibility: StatusVisibility;
+    readonly attachToFrame: boolean;
   };
   readonly compact: {
     readonly dockSlot: CompactSlot;
@@ -45,7 +46,12 @@ export interface ResolvedOverlayPrefs {
 const DEFAULT_QUICK_REACTIONS: readonly string[] = ["👍"];
 
 const DEFAULT_PREFS: ResolvedOverlayPrefs = {
-  desktop: { dockSlot: "bc", statusSlot: "tc", statusVisibility: "visible" },
+  desktop: {
+    dockSlot: "bc",
+    statusSlot: "tc",
+    statusVisibility: "visible",
+    attachToFrame: true,
+  },
   compact: { dockSlot: "bc", statusSlot: "tc", statusVisibility: "visible" },
   activityBar: "sweep",
   defaultCommentMode: "note",
@@ -81,27 +87,40 @@ function oppositeCompact(slot: CompactSlot): CompactSlot {
   return slot === "tc" ? "bc" : "tc";
 }
 
+function normalizeAttachToFrame(raw: unknown): boolean {
+  return typeof raw === "boolean" ? raw : DEFAULT_PREFS.desktop.attachToFrame;
+}
+
+function resolveDesktopStatusSlot(
+  dockSlot: DockSlot,
+  rawStatus: StatusSlot,
+): StatusSlot {
+  if (dockSlot === rawStatus) {
+    return dockSlot.startsWith("t") ? "bc" : "tc";
+  }
+  return rawStatus;
+}
+
 function normalizeDesktopPair(raw: OverlayPreferences["desktop"]): {
   readonly dockSlot: DockSlot;
   readonly statusSlot: StatusSlot;
   readonly statusVisibility: StatusVisibility;
+  readonly attachToFrame: boolean;
 } {
   const dockSlot = isDockSlot(raw?.dockSlot)
     ? raw.dockSlot
     : DEFAULT_PREFS.desktop.dockSlot;
-  const statusSlot = isStatusSlot(raw?.statusSlot)
+  const rawStatus = isStatusSlot(raw?.statusSlot)
     ? raw.statusSlot
     : DEFAULT_PREFS.desktop.statusSlot;
   const statusVisibility = isStatusVisibility(raw?.statusVisibility)
     ? raw.statusVisibility
     : DEFAULT_PREFS.desktop.statusVisibility;
-  if (dockSlot !== statusSlot) {
-    return { dockSlot, statusSlot, statusVisibility };
-  }
   return {
     dockSlot,
-    statusSlot: dockSlot.startsWith("t") ? "bc" : "tc",
+    statusSlot: resolveDesktopStatusSlot(dockSlot, rawStatus),
     statusVisibility,
+    attachToFrame: normalizeAttachToFrame(raw?.attachToFrame),
   };
 }
 
@@ -159,13 +178,18 @@ function parseDesktopBucket(raw: unknown): OverlayPreferences["desktop"] {
   const dockSlot = readRecordProp(raw, "dockSlot");
   const statusSlot = readRecordProp(raw, "statusSlot");
   const statusVisibility = readRecordProp(raw, "statusVisibility");
+  const attachToFrame = readRecordProp(raw, "attachToFrame");
   const out: NonNullable<OverlayPreferences["desktop"]> = {};
   if (isDockSlot(dockSlot)) out.dockSlot = dockSlot;
   if (isStatusSlot(statusSlot)) out.statusSlot = statusSlot;
   if (isStatusVisibility(statusVisibility)) {
     out.statusVisibility = statusVisibility;
   }
-  return out.dockSlot || out.statusSlot || out.statusVisibility
+  if (typeof attachToFrame === "boolean") out.attachToFrame = attachToFrame;
+  return out.dockSlot ||
+    out.statusSlot ||
+    out.statusVisibility ||
+    out.attachToFrame !== undefined
     ? out
     : undefined;
 }
@@ -272,6 +296,7 @@ interface OverlayPreferencesPatch {
     dockSlot?: DockSlot | null;
     statusSlot?: StatusSlot;
     statusVisibility?: StatusVisibility;
+    attachToFrame?: boolean;
   };
   compact?: OverlayPreferences["compact"];
   activityBar?: OverlayPreferences["activityBar"];
@@ -454,6 +479,14 @@ export function setBarPlacementSlot(options: {
   } else {
     persistPatchToHub({ desktop: { ...nextDesktop } });
   }
+  return currentPrefs;
+}
+
+export function setAttachToFrame(enabled: boolean): ResolvedOverlayPrefs {
+  const nextDesktop = { ...currentPrefs.desktop, attachToFrame: enabled };
+  currentPrefs = { ...currentPrefs, desktop: nextDesktop };
+  emitChange();
+  persistPatchToHub({ desktop: { attachToFrame: enabled } });
   return currentPrefs;
 }
 
