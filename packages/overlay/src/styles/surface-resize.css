@@ -124,7 +124,7 @@
 }
 
 .rz:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) {
-  right: -5px;
+  right: -8px;
 }
 
 .rz[data-edge="n"]::after,
@@ -138,7 +138,16 @@
   );
 }
 
-.rz[data-edge="e"]::after,
+.rz[data-edge="e"]::after {
+  inset: 8px 6px 8px 0;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
 .rz[data-edge="w"]::after {
   inset: 8px 3px;
   background: linear-gradient(
