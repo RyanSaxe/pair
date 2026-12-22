@@ -91,7 +91,7 @@ function lineAt(text, offset) {
   return line;
 }
 
-function collectDefaultOverlayCss(rootDir) {
+export function collectDefaultOverlayCss(rootDir) {
   const dir = path.join(rootDir, OVERLAY_STYLES_DIR);
   const files = [];
   for (const entry of readdirSync(dir)) {
@@ -102,7 +102,7 @@ function collectDefaultOverlayCss(rootDir) {
   return files.toSorted((a, b) => a.localeCompare(b));
 }
 
-function collectDefinedVars(cssFiles) {
+export function collectDefinedVars(cssFiles) {
   const defined = new Set([...HOST_THEME_TOKENS, ...RUNTIME_OVERLAY_TOKENS]);
   for (const file of cssFiles) {
     const clean = stripCommentsPreserveLines(readFileSync(file, "utf8"));
