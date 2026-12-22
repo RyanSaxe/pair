@@ -270,7 +270,22 @@ export const SHELL_CLIENT_DISMISS_SCRIPT = `
 `.trim();
 
 export const SHELL_CLIENT_TSX_SCRIPT = `
+  let pendingTsxStage = null;
+
+  function clearPendingTsxStage() {
+    if (!pendingTsxStage) return;
+    const prev = pendingTsxStage;
+    pendingTsxStage = null;
+    if (prev.root && typeof prev.root.unmount === "function") {
+      try {
+        prev.root.unmount();
+      } catch {}
+    }
+    if (prev.stage && prev.stage.parentNode) prev.stage.remove();
+  }
+
   function unmountTsxRoot() {
+    clearPendingTsxStage();
     const existing = window.__PAIR_TSX_ROOT__;
     if (existing && typeof existing.unmount === "function") {
       try {
@@ -280,8 +295,66 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
     window.__PAIR_TSX_ROOT__ = null;
   }
 
-  function mountTsxModule(opts) {
-    const { rootEl, modules, navSeq, pageData } = opts;
+  function buildTsxErrorCallout(err) {
+    const msg = err instanceof Error ? err.stack || err.message : String(err);
+    const box = document.createElement("section");
+    box.className = "pk-callout";
+    box.dataset.tone = "danger";
+    const title = document.createElement("div");
+    title.className = "pk-callout-title";
+    title.textContent = "Page runtime error";
+    const pre = document.createElement("pre");
+    pre.className = "pk-error-pre";
+    pre.textContent = msg;
+    box.append(title, pre);
+    return box;
+  }
+
+  function stageTsxFragment(opts) {
+    const { docEl, html, pageId, modules, navSeq, pageData, onCommitted } = opts;
+    clearPendingTsxStage();
+    const stage = document.createElement("div");
+    stage.setAttribute("data-pair-tsx-stage", "1");
+    stage.setAttribute("aria-hidden", "true");
+    stage.style.cssText =
+      "position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1;overflow:hidden";
+    stage.innerHTML = html;
+    let tsxRoot = stage.querySelector("#__pair_tsx_root__");
+    if (!tsxRoot) {
+      tsxRoot = document.createElement("div");
+      tsxRoot.id = "__pair_tsx_root__";
+      tsxRoot.dataset.tsxPage = "1";
+      stage.replaceChildren(tsxRoot);
+    }
+    if (pageId) tsxRoot.setAttribute("data-pair-page-id", pageId);
+    document.body.appendChild(stage);
+
+    const entry = { stage, root: null };
+    pendingTsxStage = entry;
+
+    const commitStage = (reactRoot) => {
+      if (pendingTsxStage === entry) pendingTsxStage = null;
+      if (navSeq !== activeNavSeq || !docEl.isConnected) {
+        if (reactRoot && typeof reactRoot.unmount === "function") {
+          try {
+            reactRoot.unmount();
+          } catch {}
+        }
+        if (stage.parentNode) stage.remove();
+        return;
+      }
+      const prevRoot = window.__PAIR_TSX_ROOT__;
+      if (prevRoot && prevRoot !== reactRoot && typeof prevRoot.unmount === "function") {
+        try {
+          prevRoot.unmount();
+        } catch {}
+      }
+      window.__PAIR_TSX_ROOT__ = reactRoot || null;
+      docEl.replaceChildren(...Array.from(stage.childNodes));
+      if (stage.parentNode) stage.remove();
+      onCommitted();
+    };
+
     try {
       if (modules.error) throw modules.error;
       const [reactMod, domMod, pageMod] = modules;
@@ -290,13 +363,15 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
         throw new Error("TSX page must export a default React component.");
       }
       const { Component: ReactComponent, createElement } = reactMod;
+      const reactRoot = domMod.createRoot(tsxRoot);
+      entry.root = reactRoot;
       class PageErrorBoundary extends ReactComponent {
         constructor(props) {
           super(props);
           this.state = { error: null };
         }
         componentDidMount() {
-          if (navSeq === activeNavSeq) opts.restoreScroll();
+          commitStage(reactRoot);
         }
         static getDerivedStateFromError(error) {
           return { error };
@@ -317,8 +392,6 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
           return this.props.children;
         }
       }
-      const reactRoot = domMod.createRoot(rootEl);
-      window.__PAIR_TSX_ROOT__ = reactRoot;
       const resolvedData =
         pageData !== undefined && pageData !== null ? pageData : {};
       reactRoot.render(
@@ -329,19 +402,8 @@ export const SHELL_CLIENT_TSX_SCRIPT = `
         ),
       );
     } catch (err) {
-      if (navSeq !== activeNavSeq || !rootEl.isConnected) return;
-      const msg = err instanceof Error ? err.stack || err.message : String(err);
-      const box = document.createElement("section");
-      box.className = "pk-callout";
-      box.dataset.tone = "danger";
-      const title = document.createElement("div");
-      title.className = "pk-callout-title";
-      title.textContent = "Page runtime error";
-      const pre = document.createElement("pre");
-      pre.className = "pk-error-pre";
-      pre.textContent = msg;
-      box.append(title, pre);
-      rootEl.replaceChildren(box);
+      tsxRoot.replaceChildren(buildTsxErrorCallout(err));
+      commitStage(null);
     }
   }
 `.trim();

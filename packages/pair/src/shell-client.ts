@@ -660,7 +660,7 @@ export function buildShellClientScript(
       else window.scrollTo(0, nextTop);
     }
 
-    unmountTsxRoot();
+    if (!modules) unmountTsxRoot();
     syncReadonlyState(isReadOnly);
     syncPairJsonScript(
       "__pair_snapshot_inputs__",
@@ -671,9 +671,9 @@ export function buildShellClientScript(
     currentTsxModuleUrl =
       data.tsxModuleUrl && !data.tsxCompileError ? data.tsxModuleUrl : null;
 
-    syncTailwindCss(
-      typeof data.tailwindCss === "string" ? data.tailwindCss : "",
-    );
+    const nextTailwindCss =
+      typeof data.tailwindCss === "string" ? data.tailwindCss : "";
+    if (!modules) syncTailwindCss(nextTailwindCss);
     if (pageId) docEl.setAttribute("data-pair-page-id", pageId);
     else docEl.removeAttribute("data-pair-page-id");
 
@@ -707,27 +707,28 @@ export function buildShellClientScript(
     const preservedDetails =
       opts.fromSse || opts.preserveScroll ? snapshotOpenDetails(docEl) : null;
     const workMotionSnap = opts.fromSse ? snapshotWorkLiveMotion(docEl) : null;
-    docEl.innerHTML = data.html;
-    restoreOpenDetails(docEl, preservedDetails);
     lastFragmentHtml = typeof data.html === "string" ? data.html : null;
     pendingDeferredSseRefresh = false;
-    syncHostDrawerPins();
     if (modules) {
-      let tsxRoot = docEl.querySelector("#__pair_tsx_root__");
-      if (!tsxRoot) {
-        tsxRoot = document.createElement("div");
-        tsxRoot.id = "__pair_tsx_root__";
-        tsxRoot.dataset.tsxPage = "1";
-        docEl.replaceChildren(tsxRoot);
-      }
-      if (pageId) tsxRoot.setAttribute("data-pair-page-id", pageId);
-      mountTsxModule({
-        rootEl: tsxRoot,
+      stageTsxFragment({
+        docEl,
+        html: data.html,
+        pageId,
         modules,
-        restoreScroll,
         navSeq: opts.navSeq,
         pageData,
+        onCommitted: () => {
+          syncTailwindCss(nextTailwindCss);
+          restoreOpenDetails(docEl, preservedDetails);
+          syncHostDrawerPins();
+          restoreScroll();
+          tickLiveTimes();
+        },
       });
+    } else {
+      docEl.innerHTML = data.html;
+      restoreOpenDetails(docEl, preservedDetails);
+      syncHostDrawerPins();
     }
 
     if (
