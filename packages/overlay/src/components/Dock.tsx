@@ -89,6 +89,7 @@ export interface DockProps {
   outlineOpen?: boolean;
   outlineKind?: "artifact" | "collection";
   outlineIsPast?: boolean;
+  outlineBadgeCount?: number;
   commentsOpen?: boolean;
   switcherOpen?: boolean;
   settingsOpen?: boolean;

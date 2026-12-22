@@ -2,7 +2,6 @@ import type { ReactElement } from "react";
 import {
   Bell,
   Camera,
-  History,
   Home,
   Layers,
   LayoutGrid,
@@ -31,6 +30,7 @@ export interface DockIconItemsInput {
   readonly outlineOpen?: boolean;
   readonly outlineKind?: "artifact" | "collection";
   readonly outlineIsPast?: boolean;
+  readonly outlineBadgeCount?: number;
   readonly commentsOpen?: boolean;
   readonly switcherOpen?: boolean;
   readonly settingsOpen?: boolean;
@@ -107,28 +107,6 @@ function buildHostIconItem(
   };
 }
 
-function OutlineTreeIcon(): ReactElement {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width={16}
-      height={16}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 12h-8" />
-      <path d="M21 6H8" />
-      <path d="M21 18h-8" />
-      <path d="M3 6v4c0 1.1.9 2 2 2h3" />
-      <path d="M3 10v6c0 1.1.9 2 2 2h3" />
-    </svg>
-  );
-}
-
 function outlineButtonClass(open: boolean, isPast: boolean): string {
   if (open) return "pill outline-btn on";
   if (isPast) return "pill outline-btn is-past";
@@ -143,6 +121,8 @@ function buildOutlineIconItem(
   const isArtifactHistory = props.outlineKind === "artifact";
   const label = isArtifactHistory ? "Revisions" : "Pages and history";
   const tip = isArtifactHistory ? "Revisions · O" : "Pages and history · O";
+  const newCount = props.outlineBadgeCount ?? 0;
+  const badge = formatSendBadgeCount(newCount);
   return {
     id: "outline",
     slot: "start",
@@ -150,13 +130,14 @@ function buildOutlineIconItem(
     priority: DOCK_ICON_PRIORITIES.outline,
     label,
     tip,
-    ariaLabel: label,
+    ariaLabel: badge ? `${label} (${newCount} new)` : label,
     dataAct: "outline",
     className: outlineButtonClass(open, props.outlineIsPast === true),
     active: open,
     ariaExpanded: open,
     shortcut: "O",
-    icon: isArtifactHistory ? <History size={16} /> : <OutlineTreeIcon />,
+    badge,
+    icon: <PanelLeft size={16} />,
     onClick: props.onToggleOutline,
   };
 }

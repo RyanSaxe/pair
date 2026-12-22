@@ -78,8 +78,8 @@ mark.pair-hit[data-active="true"] {
   --card: #f8f9fb;
   --raise: #fdfdfe;
   --fg: #4c4f69;
-  --fg-2: #6c6f85;
-  --fg-3: #7c7f93;
+  --fg-2: #5c5f77;
+  --fg-3: #6c6f85;
   --accent: #1e66f5;
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
   --on-accent: #ffffff;
@@ -119,7 +119,7 @@ mark.pair-hit[data-active="true"] {
   --raise: #262637;
   --fg: #cdd6f4;
   --fg-2: #a6adc8;
-  --fg-3: #7f849c;
+  --fg-3: #868ba3;
   --accent: #89b4fa;
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --on-accent: #1e1e2e;
@@ -181,6 +181,12 @@ mark.pair-hit[data-active="true"] {
   --line-2: color-mix(in srgb, var(--fg) 22%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
   --wash-2: color-mix(in srgb, var(--fg) 10%, transparent);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
   font-family: var(--sans);
   font-size: 13px;
   line-height: 1.45;
@@ -226,8 +232,10 @@ mark.pair-hit[data-active="true"] {
   border-radius: 999px;
 }
 
-:where(.ov-root *)::-webkit-scrollbar-thumb:hover {
-  background: color-mix(in srgb, var(--fg) 36%, transparent);
+@media (hover: hover) {
+  :where(.ov-root *)::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--fg) 36%, transparent);
+  }
 }
 
 :where(.ov-root *)::-webkit-scrollbar-corner {
@@ -375,20 +383,22 @@ mark.pair-hit[data-active="true"] {
     color 0.15s;
 }
 
-.btn:hover {
-  background: var(--wash-2);
-  color: var(--fg);
-}
-
 .btn.primary {
   background: var(--accent);
   color: var(--on-accent);
   font-weight: 600;
 }
 
-.btn.primary:hover {
-  background: color-mix(in srgb, var(--accent) 88%, var(--fg));
-  color: var(--on-accent);
+@media (hover: hover) {
+  .btn:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
+
+  .btn.primary:hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+    color: var(--on-accent);
+  }
 }
 
 .btn[data-copied="true"] {

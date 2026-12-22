@@ -43,6 +43,7 @@ import {
 import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import commentsDrawerCss from "./styles/comments-drawer.css";
+import compareCss from "./styles/compare.css";
 import composerCss from "./styles/composer.css";
 import dockCss from "./styles/dock.css";
 import dockSelectionCss from "./styles/dock-selection.css";
@@ -647,10 +648,49 @@ function isPreviewEmbedFrame(): boolean {
   }
 }
 
+function installCompareScrollSyncBridge(): void {
+  let applyingRemote = false;
+  let clearTimer: number | null = null;
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (applyingRemote) return;
+      const doc = document.documentElement;
+      const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const ratio = maxScroll > 0 ? window.scrollY / maxScroll : 0;
+      try {
+        window.parent.postMessage({ type: "pair-compare-scroll", ratio }, "*");
+      } catch {
+        // Ignore detached parent window
+      }
+    },
+    { passive: true },
+  );
+  window.addEventListener("message", (event: MessageEvent) => {
+    if (event.source !== window.parent) return;
+    if (typeof event.data !== "object" || event.data === null) return;
+    if (Reflect.get(event.data, "type") !== "pair-compare-scroll-to") return;
+    const rawRatio: unknown = Reflect.get(event.data, "ratio");
+    if (typeof rawRatio !== "number" || !Number.isFinite(rawRatio)) return;
+    const doc = document.documentElement;
+    const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+    const targetY = Math.round(Math.min(1, Math.max(0, rawRatio)) * maxScroll);
+    if (Math.abs(window.scrollY - targetY) <= 1) return;
+    applyingRemote = true;
+    window.scrollTo(window.scrollX, targetY);
+    if (clearTimer !== null) window.clearTimeout(clearTimer);
+    clearTimer = window.setTimeout(() => {
+      clearTimer = null;
+      applyingRemote = false;
+    }, 60);
+  });
+}
+
 function mountOverlay(): void {
   if (document.getElementById(OVERLAY_HOST_ID)) return;
   if (isPreviewEmbedFrame()) {
     installPreviewMatchBridge();
+    installCompareScrollSyncBridge();
     return;
   }
   if (isNestedInsidePairFrame()) return;
@@ -691,6 +731,7 @@ function mountOverlay(): void {
     sheetSearchCss,
     sendSheetCss,
     outlineCss,
+    compareCss,
     commentsDrawerCss,
     settingsCss,
     hostModalCss,

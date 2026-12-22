@@ -6,16 +6,25 @@
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 
+function stripLegacyRevisionSegment(rest: string): string {
+  const match = /^\/rev\/\d+(\/.*)?$/.exec(rest);
+  return match ? (match[1] ?? "/") : rest;
+}
+
 function stripArtifactPrefix(path: string, artifactId?: string): string {
   if (artifactId) {
     const encoded = `/a/${encodeURIComponent(artifactId)}`;
     const raw = `/a/${artifactId}`;
     if (path === encoded || path === raw) return "/";
-    if (path.startsWith(`${encoded}/`)) return path.slice(encoded.length);
-    if (path.startsWith(`${raw}/`)) return path.slice(raw.length);
+    if (path.startsWith(`${encoded}/`)) {
+      return stripLegacyRevisionSegment(path.slice(encoded.length));
+    }
+    if (path.startsWith(`${raw}/`)) {
+      return stripLegacyRevisionSegment(path.slice(raw.length));
+    }
   }
   const match = /^\/a\/[^/]+(\/.*)?$/.exec(path);
-  return match ? (match[1] ?? "/") : path;
+  return match ? stripLegacyRevisionSegment(match[1] ?? "/") : path;
 }
 
 export function normalizeRoutePath(
@@ -246,8 +255,66 @@ export function navigateHostOrAssign(href: string): void {
   }
 }
 
+function splitHrefParts(href: string): {
+  readonly pathname: string;
+  readonly params: URLSearchParams;
+  readonly hashPart: string;
+  readonly hadLegacyRev: boolean;
+} {
+  const [withoutHash, hash = ""] = href.split("#", 2);
+  const [rawPath, query = ""] = (withoutHash || "/").split("?", 2);
+  const legacyArt = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(rawPath || "/");
+  return {
+    pathname: legacyArt?.[1] ?? (rawPath || "/"),
+    params: new URLSearchParams(query),
+    hashPart: hash ? `#${hash}` : "",
+    hadLegacyRev: Boolean(legacyArt),
+  };
+}
+
+function formatHrefParts(
+  pathname: string,
+  params: URLSearchParams,
+  hashPart: string,
+): string {
+  const nextSearch = params.toString();
+  return `${pathname}${nextSearch ? `?${nextSearch}` : ""}${hashPart}`;
+}
+
+export function stripRevisionQuery(href: string): string {
+  const parts = splitHrefParts(href);
+  parts.params.delete("rev");
+  return formatHrefParts(parts.pathname, parts.params, parts.hashPart);
+}
+
+export function canonicalizeRevisionHref(
+  href: string,
+  options: { readonly revision: number; readonly isLatest: boolean },
+): string {
+  const parts = splitHrefParts(href);
+  if (options.isLatest) {
+    parts.params.delete("rev");
+  } else if (
+    parts.hadLegacyRev ||
+    parts.params.has("rev") ||
+    parts.pathname.startsWith("/a/")
+  ) {
+    parts.params.set("rev", String(options.revision));
+  }
+  return formatHrefParts(parts.pathname, parts.params, parts.hashPart);
+}
+
+export function appendPreviewParam(href: string): string {
+  const [withoutHash, hash = ""] = href.split("#", 2);
+  const [pathname, query = ""] = (withoutHash || "/").split("?", 2);
+  const params = new URLSearchParams(query);
+  params.set("__pair_preview", "1");
+  const hashPart = hash ? `#${hash}` : "";
+  return `${pathname || "/"}?${params.toString()}${hashPart}`;
+}
+
 export function reloadLatestRevision(): void {
-  const { pathname } = window.location;
+  const { pathname, search } = window.location;
   const artMatch = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(pathname);
   if (artMatch?.[1]) {
     window.location.assign(artMatch[1]);
@@ -257,6 +324,13 @@ export function reloadLatestRevision(): void {
   if (roundMatch?.[1]) {
     const suffix = roundMatch[2] && roundMatch[2] !== "/" ? roundMatch[2] : "";
     window.location.assign(`${roundMatch[1]}${suffix}`);
+    return;
+  }
+  const params = new URLSearchParams(search);
+  if (params.has("rev")) {
+    params.delete("rev");
+    const nextSearch = params.toString();
+    window.location.assign(nextSearch ? `${pathname}?${nextSearch}` : pathname);
     return;
   }
   window.location.reload();
@@ -281,7 +355,7 @@ export function buildRevisionHref(
       return href;
     }
   }
-  return `/a/${encodedId}/rev/${revision}`;
+  return `/a/${encodedId}?rev=${revision}`;
 }
 
 export function savePendingOpen(

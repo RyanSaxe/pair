@@ -31,7 +31,6 @@ import {
   cleanPagePreviewSnippet,
   formatFullTimestamp,
   formatMessageTimestamp,
-  formatShortAge,
   type WorkbenchItem,
   type WorkbenchMessage,
   type WorkbenchNoteItem,
@@ -49,7 +48,9 @@ import { ReplyFrame } from "./ReplyFrame.tsx";
 import { resolveVisibleStatusText } from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
+  PaneMetaBar,
   WorkbenchPaneActions,
+  type PageVersionEntry,
 } from "./WorkbenchPaneActions.tsx";
 import {
   WorkbenchMessageAttachments,
@@ -109,41 +110,6 @@ export interface WorkbenchPaneProps {
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
   readonly onReturnToSearch?: () => void;
-}
-
-function shouldIncludeTargetTitle(
-  item: WorkbenchThreadItem,
-  scopedNamespace: string | null,
-): boolean {
-  if (!item.targetTitle) return false;
-  if (
-    item.isAsk &&
-    item.sourceHref === null &&
-    item.targetTitle === "Question"
-  ) {
-    return false;
-  }
-  if (item.sourceHref !== null && item.sourceLabel === item.targetTitle) {
-    return false;
-  }
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  return !hideNs || item.targetTitle !== item.namespace;
-}
-
-function buildThreadMetaParts(
-  item: WorkbenchThreadItem,
-  scopedNamespace: string | null,
-): string[] {
-  const parts: string[] = [];
-  if (shouldIncludeTargetTitle(item, scopedNamespace)) {
-    parts.push(item.targetTitle);
-  }
-  if (item.sourceLabel && !parts.includes(item.sourceLabel)) {
-    parts.push(item.sourceLabel);
-  }
-  return parts;
 }
 
 function keyParagraphs(
@@ -366,43 +332,6 @@ function MessageEntry(props: {
       )}
     </div>
   );
-}
-
-function ThreadMetaLine(props: {
-  readonly item: WorkbenchThreadItem;
-  readonly scopedNamespace: string | null;
-}): ReactElement | null {
-  const metaParts = buildThreadMetaParts(props.item, props.scopedNamespace);
-  if (metaParts.length === 0) return null;
-  return (
-    <p className="cw-meta">
-      <span>{metaParts.join(" · ")}</span>
-    </p>
-  );
-}
-
-function PaneMetaBar(props: {
-  readonly item: WorkbenchItem;
-  readonly scopedNamespace: string | null;
-}): ReactElement | null {
-  const { item, scopedNamespace } = props;
-  if (item.kind === "thread") {
-    return <ThreadMetaLine item={item} scopedNamespace={scopedNamespace} />;
-  }
-  if (item.kind === "note") {
-    const age = formatShortAge(item.updatedAt);
-    return <p className="cw-meta">{age ? `Note · ${age}` : "Note"}</p>;
-  }
-  const hideNs =
-    scopedNamespace !== null &&
-    item.namespace.toLowerCase() === scopedNamespace.toLowerCase();
-  const metaBits: string[] = [];
-  if (!hideNs && item.namespace) metaBits.push(item.namespace);
-  const age = formatShortAge(item.updatedAt);
-  if (age) metaBits.push(age);
-  return metaBits.length > 0 ? (
-    <p className="cw-meta">{metaBits.join(" · ")}</p>
-  ) : null;
 }
 
 function isPureAckWorkbenchMessage(msg: WorkbenchMessage): boolean {
@@ -685,6 +614,7 @@ function PaneReadingContent(
   props: WorkbenchPaneProps & {
     readonly targetApiBase: string;
     readonly theme: PageTheme;
+    readonly previewHref?: string;
   },
 ): ReactElement | null {
   const { item } = props;
@@ -728,10 +658,11 @@ function PaneReadingContent(
     );
   }
   if (item.kind === "page") {
-    if (isOriginRelativeHref(item.href)) {
+    const effectiveHref = props.previewHref ?? item.href;
+    if (isOriginRelativeHref(effectiveHref)) {
       return (
         <WorkbenchPagePreview
-          href={item.href}
+          href={effectiveHref}
           title={item.title}
           theme={props.theme}
           searchText={props.searchText}
@@ -821,36 +752,89 @@ function WorkbenchNewReplyPill(props: {
   );
 }
 
+function resolveActivePageVersion(
+  item: WorkbenchItem | null,
+  selected: {
+    readonly itemKey: string;
+    readonly version: PageVersionEntry;
+  } | null,
+): PageVersionEntry | null {
+  if (item?.kind !== "page" || selected?.itemKey !== item.key) return null;
+  return selected.version;
+}
+
+function WorkbenchPaneHeader(props: {
+  readonly paneProps: WorkbenchPaneProps;
+  readonly activePageVersion: PageVersionEntry | null;
+  readonly onSelectVersion: (version: PageVersionEntry) => void;
+}): ReactElement | null {
+  const { paneProps, activePageVersion } = props;
+  const { item } = paneProps;
+  if (!item) return null;
+  return (
+    <div className="cw-pane-bar">
+      {item.kind === "thread" && item.resolved && (
+        <span className="cw-resolved">
+          <Check size={13} />
+          Resolved
+        </span>
+      )}
+      <PaneMetaBar
+        item={item}
+        scopedNamespace={paneProps.scopedNamespace}
+        updatedAtOverride={activePageVersion?.updatedAt}
+      />
+      <WorkbenchPaneActions
+        item={item}
+        navigates={paneProps.openNavigates}
+        apiBase={paneProps.apiBase}
+        revision={paneProps.revision}
+        hasPrevious={paneProps.hasPrevious}
+        revisionHrefTemplate={paneProps.revisionHrefTemplate}
+        hideRevisionFooter={paneProps.hideRevisionFooter}
+        selectedVersion={activePageVersion}
+        onSelectVersion={
+          item.kind === "page" ? props.onSelectVersion : undefined
+        }
+        onOpenItem={paneProps.onOpenItem}
+        onResolveThread={paneProps.onResolveThread}
+        onDeleteNote={paneProps.onDeleteNote}
+        onTogglePin={paneProps.onTogglePin}
+      />
+    </div>
+  );
+}
+
 export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
+  const [selectedVersion, setSelectedVersion] = useState<{
+    readonly itemKey: string;
+    readonly version: PageVersionEntry;
+  } | null>(null);
   useEffect(() => subscribeDocumentTheme(setTheme), []);
-  const {
-    itemKey,
-    scrollToBottom,
-    showComposer,
-    targetApiBase,
-    messages,
-    pendingCount,
-    statusText,
-  } = derivePaneState(props);
+  const state = derivePaneState(props);
+  const activePageVersion = resolveActivePageVersion(
+    props.item,
+    selectedVersion,
+  );
   const threadMotion = useThreadLiveMotion({
     scrollRef,
-    threadKey: itemKey,
-    messages,
-    pendingCount,
-    statusText,
+    threadKey: state.itemKey,
+    messages: state.messages,
+    pendingCount: state.pendingCount,
+    statusText: state.statusText,
     visible: props.visible ?? true,
-    scrollToBottomOnOpen: scrollToBottom,
+    scrollToBottomOnOpen: state.scrollToBottom,
   });
   const isLivePagePreview =
     props.item?.kind === "page" && isOriginRelativeHref(props.item.href);
   useDomSearchMatchStepper({
     scrollRef,
     enabled: !isLivePagePreview && props.item !== null,
-    itemKey,
+    itemKey: state.itemKey,
     query: props.searchText,
-    contentVersion: messages.length + pendingCount,
+    contentVersion: state.messages.length + state.pendingCount,
     matchStep: props.matchStep,
     onMatchStateChange: props.onMatchStateChange,
   });
@@ -879,38 +863,21 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
       aria-label="Reading pane"
       tabIndex={-1}
     >
-      {props.item && (
-        <div className="cw-pane-bar">
-          {props.item.kind === "thread" && props.item.resolved && (
-            <span className="cw-resolved">
-              <Check size={13} />
-              Resolved
-            </span>
-          )}
-          <PaneMetaBar
-            item={props.item}
-            scopedNamespace={props.scopedNamespace}
-          />
-          <WorkbenchPaneActions
-            item={props.item}
-            navigates={props.openNavigates}
-            apiBase={props.apiBase}
-            revision={props.revision}
-            hasPrevious={props.hasPrevious}
-            revisionHrefTemplate={props.revisionHrefTemplate}
-            hideRevisionFooter={props.hideRevisionFooter}
-            onOpenItem={props.onOpenItem}
-            onResolveThread={props.onResolveThread}
-            onDeleteNote={props.onDeleteNote}
-            onTogglePin={props.onTogglePin}
-          />
-        </div>
-      )}
+      <WorkbenchPaneHeader
+        paneProps={props}
+        activePageVersion={activePageVersion}
+        onSelectVersion={(version) => {
+          if (props.item) {
+            setSelectedVersion({ itemKey: props.item.key, version });
+          }
+        }}
+      />
       <div ref={scrollRef} className={resolveScrollClassName(props.item)}>
         <PaneReadingContent
           {...props}
-          targetApiBase={targetApiBase}
+          targetApiBase={state.targetApiBase}
           theme={theme}
+          previewHref={activePageVersion?.href}
         />
       </div>
       <WorkbenchNewReplyPill
@@ -925,12 +892,12 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           </button>
         </output>
       )}
-      {showComposer && (
+      {state.showComposer && (
         <WorkbenchReplyForm
           composerRef={props.composerRef}
           draft={props.draft}
           attachments={props.attachments}
-          targetApiBase={targetApiBase}
+          targetApiBase={state.targetApiBase}
           uploading={props.uploading}
           uploadError={props.uploadError}
           onDraftChange={props.onDraftChange}

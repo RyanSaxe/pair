@@ -31,11 +31,13 @@ import type {
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  formatHubContextLabel,
   formatHubPaneKindLabel,
   formatHubSubtitle,
   formatProxyHost,
   formatRelativeAge,
   groupHubEntries,
+  isHubCollectionEntry,
   isHubWorking,
   pickInitialHubSelection,
   resolveHubLiveness,
@@ -87,9 +89,14 @@ function formatLivenessLabel(item: ArtifactIndexEntry): string {
 
 function formatPaneContextToken(item: ArtifactIndexEntry): string | null {
   if (item.format === "proxy") return formatProxyHost(item.proxyTarget);
-  const isCollection =
-    item.targetKind === "collection" || item.round !== undefined;
-  if (isCollection) return `Round ${item.round ?? item.revision}`;
+  if (isHubCollectionEntry(item)) {
+    const contextLabel = formatHubContextLabel(item);
+    if (contextLabel) return contextLabel;
+    if (typeof item.pageCount === "number") {
+      return item.pageCount === 1 ? "1 page" : `${item.pageCount} pages`;
+    }
+    return null;
+  }
   return `v${item.revision}`;
 }
 

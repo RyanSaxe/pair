@@ -227,13 +227,10 @@ function DockSlotPicker(props: {
           </div>
         </fieldset>
         <div className="settings-slot-side">
-          <fieldset
-            className="settings-slot-target-seg"
-            aria-label="Bar to position"
-          >
+          <fieldset className="settings-seg" aria-label="Bar to position">
             <button
               type="button"
-              className="settings-slot-target-btn"
+              className="settings-seg-btn"
               aria-pressed={target === "dock"}
               onClick={() => setTarget("dock")}
             >
@@ -241,7 +238,7 @@ function DockSlotPicker(props: {
             </button>
             <button
               type="button"
-              className="settings-slot-target-btn"
+              className="settings-seg-btn"
               aria-pressed={target === "status"}
               onClick={() => setTarget("status")}
             >

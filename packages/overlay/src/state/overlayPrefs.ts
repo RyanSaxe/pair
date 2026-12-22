@@ -41,9 +41,11 @@ export interface ResolvedOverlayPrefs {
   readonly activityBar: ActivityBarMode;
   readonly defaultCommentMode: DefaultCommentMode;
   readonly quickReactions: readonly string[];
+  readonly staleRunMinutes: number;
 }
 
 const DEFAULT_QUICK_REACTIONS: readonly string[] = ["👍"];
+const DEFAULT_STALE_RUN_MINUTES = 10;
 
 const DEFAULT_PREFS: ResolvedOverlayPrefs = {
   desktop: {
@@ -56,7 +58,15 @@ const DEFAULT_PREFS: ResolvedOverlayPrefs = {
   activityBar: "sweep",
   defaultCommentMode: "note",
   quickReactions: DEFAULT_QUICK_REACTIONS,
+  staleRunMinutes: DEFAULT_STALE_RUN_MINUTES,
 };
+
+function normalizeStaleRunMinutes(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw < 0) {
+    return undefined;
+  }
+  return Math.min(240, Math.round(raw));
+}
 
 function normalizeQuickReactions(raw: unknown): readonly string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -165,12 +175,16 @@ export function normalizeOverlayPrefs(
   const quickReactions =
     normalizeQuickReactions(raw?.quickReactions) ??
     DEFAULT_PREFS.quickReactions;
+  const staleRunMinutes =
+    normalizeStaleRunMinutes(readRecordProp(raw, "staleRunMinutes")) ??
+    DEFAULT_PREFS.staleRunMinutes;
   return {
     desktop: normalizeDesktopPair(raw?.desktop),
     compact: normalizeCompactPair(raw?.compact),
     activityBar,
     defaultCommentMode,
     quickReactions,
+    staleRunMinutes,
   };
 }
 
@@ -227,13 +241,20 @@ export function parseOverlayPrefsFromConfigPayload(
   const quickReactions = normalizeQuickReactions(
     readRecordProp(overlay, "quickReactions"),
   );
-  return {
+  const staleRunMinutes = normalizeStaleRunMinutes(
+    readRecordProp(overlay, "staleRunMinutes"),
+  );
+  const parsed: OverlayPreferences = {
     desktop: parseDesktopBucket(readRecordProp(overlay, "desktop")),
     compact: parseCompactBucket(readRecordProp(overlay, "compact")),
     ...(isActivityBarMode(activityBar) ? { activityBar } : {}),
     ...(isCommentMode(defaultCommentMode) ? { defaultCommentMode } : {}),
     ...(Array.isArray(quickReactions) ? { quickReactions } : {}),
   };
+  if (staleRunMinutes !== undefined) {
+    Reflect.set(parsed, "staleRunMinutes", staleRunMinutes);
+  }
+  return parsed;
 }
 
 export function resolveNextDesktopSlots(
@@ -307,6 +328,7 @@ interface OverlayPreferencesPatch {
   activityBar?: OverlayPreferences["activityBar"];
   defaultCommentMode?: OverlayPreferences["defaultCommentMode"];
   quickReactions?: OverlayPreferences["quickReactions"];
+  staleRunMinutes?: number;
 }
 
 function persistPatchToHub(patch: OverlayPreferencesPatch): void {
@@ -529,6 +551,19 @@ export function setQuickReactions(
 
 export function readQuickReactions(): readonly string[] {
   return currentPrefs.quickReactions;
+}
+
+export function readStaleRunMinutes(): number {
+  return currentPrefs.staleRunMinutes;
+}
+
+export function setStaleRunMinutes(minutes: number): ResolvedOverlayPrefs {
+  const next =
+    normalizeStaleRunMinutes(minutes) ?? DEFAULT_PREFS.staleRunMinutes;
+  currentPrefs = { ...currentPrefs, staleRunMinutes: next };
+  emitChange();
+  persistPatchToHub({ staleRunMinutes: next });
+  return currentPrefs;
 }
 
 export function toggleDockSlotEdge(

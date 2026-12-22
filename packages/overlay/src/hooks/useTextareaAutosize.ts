@@ -124,11 +124,11 @@ export function useTextareaAutosize(
     let lastW = el.clientWidth;
     let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
-      if (el.clientWidth === lastW) return;
-      lastW = el.clientWidth;
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
+        if (el.clientWidth === lastW) return;
+        lastW = el.clientWidth;
         apply(true);
       });
     });

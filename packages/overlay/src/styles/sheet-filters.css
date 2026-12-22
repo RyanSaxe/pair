@@ -155,13 +155,6 @@
   }
 }
 
-.sheet.cw {
-  grid-template: auto auto minmax(0, 1fr) / clamp(248px, 32%, 300px) minmax(
-      0,
-      1fr
-    );
-}
-
 .ov-root:not([data-vv-narrow="true"]) .cw-filters {
   grid-column: 1;
   grid-row: 2;

@@ -424,7 +424,7 @@ void test("route URLs, route grouping, host status pill, unified review queue, a
     buildRevisionHref("ses-1", 2, "/s/{id}/r/{revision}/p/agreed"),
     "/s/ses-1/r/2/p/agreed",
   );
-  assert.equal(buildRevisionHref("art-1", 2), "/a/art-1/rev/2");
+  assert.equal(buildRevisionHref("art-1", 2), "/a/art-1?rev=2");
 
   const singleRouteNotes: Array<{ anchor: { kind: "page"; route: string } }> = [
     { anchor: { kind: "page", route: "/overview" } },

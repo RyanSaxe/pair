@@ -102,6 +102,7 @@ export interface OverlayTransport {
   ): () => void;
   fetchFeedback(): Promise<FeedbackState>;
   retryWake(body: WakeRetryRequest): Promise<DeliveryReceipt>;
+  pingRun?(runId: string): Promise<void>;
 }
 
 interface HttpSpec {
@@ -509,6 +510,18 @@ export function createHttpTransport(config: OverlayConfig): OverlayTransport {
         throw new Error("Invalid wake retry receipt payload");
       }
       return receipt;
+    },
+
+    async pingRun(runId: string): Promise<void> {
+      const response = await fetch(`${config.apiBase}/ping-run`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ runId }),
+      });
+      if (!response.ok) {
+        const text = await response.text();
+        throw new Error(`Ping run failed (${response.status}): ${text}`);
+      }
     },
   };
 }

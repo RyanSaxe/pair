@@ -45,6 +45,7 @@ import {
 import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
+import { CompareModal } from "./CompareModal.tsx";
 import { HostModal } from "./HostModal.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
@@ -92,7 +93,11 @@ export interface SurfaceRenderContext {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  isProxy?: boolean;
   outline?: OverlayOutlineConfig;
+  outlineSeenRevisions?: Readonly<Record<string, number>>;
+  onOpenCompare?: () => void;
+  onExportHtml?: (href: string) => void;
   env: StageEnv;
   sync: OverlaySyncState;
   ui: SubmitUiState;
@@ -645,8 +650,32 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
   return (
     <OutlinePopover
       outline={ctx.outline}
+      hubBase={ctx.hubBase}
+      isProxy={ctx.isProxy}
+      threads={ctx.sync.feedback.threads}
+      unreadThreadIds={ctx.sync.unreadThreadIds}
+      seenRevisions={ctx.outlineSeenRevisions ?? {}}
       dockPlace={ctx.dockLayout.place}
       dockFolded={ctx.dockLayout.folded}
+      onOpenCompare={ctx.onOpenCompare}
+      onExportHtml={ctx.onExportHtml}
+      onClose={() =>
+        ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
+      }
+    />
+  );
+}
+
+function renderCompareModal(
+  surface: Extract<OverlaySurface, { kind: "compare" }>,
+  ctx: SurfaceRenderContext,
+): ReactElement | null {
+  if (!ctx.outline) return null;
+  return (
+    <CompareModal
+      outline={ctx.outline}
+      initialLeftRev={surface.leftRev}
+      initialRightRev={surface.rightRev}
       onClose={() =>
         ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE })
       }
@@ -808,6 +837,7 @@ export function renderOverlaySurface(
   const staticRenderer = STATIC_SURFACE_RENDERERS[surface.kind];
   if (staticRenderer) return staticRenderer(ctx);
   if (surface.kind === "settings") return renderSettings(surface, ctx);
+  if (surface.kind === "compare") return renderCompareModal(surface, ctx);
   if (surface.kind === "comments") return renderCommentsDrawer(surface, ctx);
   if (surface.kind === "popover") return renderPopover(surface, ctx);
   if (surface.kind === "host-modal") return renderHostModal(surface, ctx);

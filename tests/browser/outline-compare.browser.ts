@@ -171,7 +171,11 @@ async function verifyCollectionOutline(
   );
   await outlineBtn.waitFor({ state: "visible" });
   const btnText = (await outlineBtn.innerText()).trim();
-  assert.equal(btnText, "", "Outline dock trigger must stay steady icon-only");
+  assert.equal(
+    btnText,
+    "1",
+    "Outline dock trigger shows unviewed new page badge count",
+  );
   assert.equal(await outlineBtn.locator("svg").count(), 1);
 
   await page.keyboard.press("o");
@@ -197,10 +201,10 @@ async function verifyCollectionOutline(
     "v1-only page must render NO v1 tag and NO chevron",
   );
   assert.equal(await benchmarksItem.locator("svg").count(), 0);
-  assert.equal(
+  assert.match(
     (await benchmarksItem.innerText()).trim(),
-    "Benchmarks",
-    "v1-only page renders only its title",
+    /^Benchmarks(\s+new)?$/,
+    "v1-only unviewed page renders title and optional new pill only",
   );
 
   // Expanded Overview timeline shows v2 (newest first, summary, quiet timestamp, no redundant Current/latest badge) and v1
@@ -234,14 +238,14 @@ async function verifyPastRevisionPillAndNav(
 
   const consoleEl = page.locator("#__pair_overlay_host__ .tec");
   await consoleEl.waitFor({ state: "visible" });
-  assert.match(await consoleEl.innerText(), /Viewing v1 of 2 · Read only/);
+  assert.match(await consoleEl.innerText(), /v1 of 2[\s\S]*Read only/);
   assert.equal(
     await consoleEl.getByRole("button", { name: "Compare" }).count(),
     0,
     "Past-revision console must not render a Compare button",
   );
 
-  const latestBtn = consoleEl.getByRole("button", { name: "Latest" });
+  const latestBtn = consoleEl.getByRole("button", { name: "Open latest v2" });
   await latestBtn.waitFor({ state: "visible" });
   await latestBtn.click();
   await page.waitForURL(
@@ -278,7 +282,10 @@ async function verifySoloArtifactsAndPhoneSheet(
   await outlineBtn.click();
   const popover = page.locator("#__pair_overlay_host__ .outline-popover");
   await popover.waitFor({ state: "visible" });
-  assert.match(await popover.locator(".outline-hd").innerText(), /API Spec/);
+  assert.match(
+    await popover.locator(".outline-title-text").innerText(),
+    /API Spec/,
+  );
   assert.equal(await popover.locator(".outline-ver-item").count(), 2);
   await page.keyboard.press("Escape");
 

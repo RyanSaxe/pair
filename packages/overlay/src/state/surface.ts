@@ -116,6 +116,11 @@ export type OverlaySurface =
   | { kind: "send" }
   | { kind: "outline" }
   | {
+      kind: "compare";
+      leftRev?: number;
+      rightRev?: number;
+    }
+  | {
       kind: "comments";
       filterIds?: readonly string[];
     }
@@ -171,6 +176,7 @@ export type EscapeAction =
   | { kind: "close_sheet" }
   | { kind: "close_send" }
   | { kind: "close_outline" }
+  | { kind: "close_compare" }
   | { kind: "close_comments" }
   | { kind: "close_settings" }
   | { kind: "close_host_modal"; modal: HostModalSurface }
@@ -192,6 +198,7 @@ export const HUBS_SHEET_SURFACE: OverlaySurface = {
 };
 export const SEND_SURFACE: OverlaySurface = { kind: "send" };
 export const OUTLINE_SURFACE: OverlaySurface = { kind: "outline" };
+export const COMPARE_SURFACE: OverlaySurface = { kind: "compare" };
 export const COMMENTS_SURFACE: OverlaySurface = { kind: "comments" };
 export const SETTINGS_SURFACE: OverlaySurface = { kind: "settings" };
 export const SHORTCUTS_SETTINGS_SURFACE: OverlaySurface = {
@@ -573,6 +580,7 @@ const STATIC_SURFACE_FLAGS: Readonly<
     dismissOutsideEnabled: true,
   },
   sheet: MODAL_FLAGS,
+  compare: MODAL_FLAGS,
   settings: MODAL_FLAGS,
   "host-modal": MODAL_FLAGS,
   stage: MODAL_FLAGS,
@@ -617,6 +625,7 @@ const STATIC_ESCAPE_ACTIONS: Readonly<
   sheet: { kind: "close_sheet" },
   send: { kind: "close_send" },
   outline: { kind: "close_outline" },
+  compare: { kind: "close_compare" },
   comments: { kind: "close_comments" },
   settings: { kind: "close_settings" },
   lightbox: { kind: "close_lightbox" },

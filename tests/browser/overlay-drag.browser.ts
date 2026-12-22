@@ -271,7 +271,7 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
   // OutlinePopover: drags smoothly without jumping and resets on dblclick
   await page.locator('[data-act="outline"]').click();
   const outline = page.locator(".outline-popover");
-  const outlineTitle = outline.locator(".outline-title");
+  const outlineTitle = outline.locator(".outline-title-text");
   const outlineInitial = await settledBox(outline);
   await dragFrom(outlineTitle, { x: -180, y: -70 });
   const outlineMoved = await settledBox(outline);

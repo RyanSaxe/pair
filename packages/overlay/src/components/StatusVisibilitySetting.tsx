@@ -1,6 +1,13 @@
 import type { ReactElement } from "react";
-import { Monitor, Smartphone } from "lucide-react";
-import type { LayoutBucket, StatusVisibility } from "../state/overlayPrefs.ts";
+import { useEffect, useState } from "react";
+import { Clock, Monitor, Smartphone } from "lucide-react";
+import {
+  readStaleRunMinutes,
+  setStaleRunMinutes,
+  subscribeOverlayPrefs,
+  type LayoutBucket,
+  type StatusVisibility,
+} from "../state/overlayPrefs.ts";
 
 const VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly id: StatusVisibility;
@@ -10,6 +17,17 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
   { id: "active", label: "When active" },
   { id: "tucked", label: "Auto-tuck" },
   { id: "hidden", label: "Hidden" },
+];
+
+const STALE_OPTIONS: ReadonlyArray<{
+  readonly minutes: number;
+  readonly label: string;
+}> = [
+  { minutes: 0, label: "Off" },
+  { minutes: 5, label: "5m" },
+  { minutes: 10, label: "10m" },
+  { minutes: 15, label: "15m" },
+  { minutes: 30, label: "30m" },
 ];
 
 function VisibilityRow(props: {
@@ -47,6 +65,41 @@ function VisibilityRow(props: {
   );
 }
 
+function StaleAlertRow(): ReactElement {
+  const [staleMinutes, setStaleMinutesState] = useState(readStaleRunMinutes);
+  useEffect(
+    () =>
+      subscribeOverlayPrefs(() => setStaleMinutesState(readStaleRunMinutes())),
+    [],
+  );
+
+  return (
+    <div className="settings-vis-row">
+      <span
+        className="settings-vis-label"
+        title="Flag quiet running agents and show Ping after this duration"
+      >
+        <Clock size={13} aria-hidden="true" />
+        <span>Stale</span>
+      </span>
+      <fieldset className="settings-seg" aria-label="Stale run alert threshold">
+        {STALE_OPTIONS.map((opt) => (
+          <button
+            key={opt.minutes}
+            type="button"
+            className="settings-seg-btn"
+            data-stale-minutes-opt={String(opt.minutes)}
+            aria-pressed={staleMinutes === opt.minutes}
+            onClick={() => setStaleRunMinutes(opt.minutes)}
+          >
+            <span>{opt.label}</span>
+          </button>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 export function StatusVisibilitySetting(props: {
   readonly desktop: StatusVisibility;
   readonly compact: StatusVisibility;
@@ -70,6 +123,7 @@ export function StatusVisibilitySetting(props: {
           value={props.compact}
           onChange={props.onChange}
         />
+        <StaleAlertRow />
       </div>
     </div>
   );

@@ -15,7 +15,10 @@
   flex-shrink: 0;
   background: var(--ov-surface-recess, var(--card));
   display: grid;
-  grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr);
+  grid-template: auto auto minmax(0, 1fr) / clamp(248px, 32%, 300px) minmax(
+      0,
+      1fr
+    );
   overflow: hidden;
 }
 
@@ -240,29 +243,6 @@
 .cw-open .cw-resolve {
   color: var(--fg);
 }
-.cw-open-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--line-2);
-  margin: 0 3px;
-  flex: none;
-}
-.cw-versions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  color: var(--fg-3);
-  font: 400 12px/18px var(--sans);
-  margin-top: 18px;
-}
-.cw-versions a {
-  color: var(--fg-2);
-  text-underline-offset: 3px;
-}
-.cw-versions a:hover {
-  color: var(--accent);
-}
 
 /* Left list (edge-to-edge square full-width wash rows) */
 .cw-list {
@@ -319,8 +299,10 @@
     visibility 0s linear 0s;
 }
 
-.cw-incoming-pill[data-visible="true"]:hover {
-  filter: brightness(0.96);
+@media (hover: hover) {
+  .cw-incoming-pill[data-visible="true"]:hover {
+    filter: brightness(0.96);
+  }
 }
 
 @keyframes cw-incoming-wash {
@@ -470,12 +452,6 @@
   white-space: nowrap;
 }
 
-.cw-row-sub mark {
-  background: color-mix(in srgb, var(--warn) 26%, transparent);
-  color: var(--fg);
-  border-radius: 2px;
-}
-
 @media (hover: hover) {
   .cw-row:not([aria-selected="true"]):hover {
     background: color-mix(in srgb, var(--fg) 4.5%, transparent);
@@ -555,8 +531,10 @@
   text-underline-offset: 2px;
 }
 
-.cw-meta a:hover {
-  color: var(--fg);
+@media (hover: hover) {
+  .cw-meta a:hover {
+    color: var(--fg);
+  }
 }
 
 .cw-h {
@@ -577,10 +555,6 @@
   margin-top: 8px;
 }
 
-.cw-prose.quiet {
-  color: var(--fg-2);
-}
-
 .cw-prose p {
   margin: 0;
 }
@@ -592,7 +566,6 @@
 .cw-prose pre,
 .cw-prose code {
   font-family: var(--mono);
-  font-size: 12.5px;
 }
 
 .cw-prose code {
@@ -608,6 +581,7 @@
 }
 
 .cw-prose pre {
+  font-size: 12.5px;
   margin: 10px 0 0;
   padding: 10px 12px;
   border-radius: 6px;
@@ -636,8 +610,11 @@
 
 .cw-quote + .cw-thread,
 .cw-quote + .cw-ask-lead {
-  padding-top: 12px;
   border-top: 1px solid var(--cw-line);
+}
+
+.cw-quote + .cw-ask-lead {
+  padding-top: 12px;
 }
 
 .cw-ask-lead {
@@ -828,12 +805,6 @@
   background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 
-.cw-doc mark {
-  background: color-mix(in srgb, var(--warn) 24%, transparent);
-  color: inherit;
-  border-radius: 2px;
-}
-
 /* Reply composer using the unified .composer scroll card */
 .cw-reply {
   flex: none;
@@ -952,8 +923,10 @@
   color: var(--fg);
 }
 
-.cw-toast button:hover {
-  background: var(--wash-2);
+@media (hover: hover) {
+  .cw-toast button:hover {
+    background: var(--wash-2);
+  }
 }
 
 @keyframes cw-toast {

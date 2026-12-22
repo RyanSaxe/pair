@@ -181,8 +181,10 @@
   padding: 0;
 }
 
-.hm-thumb-remove:hover {
-  background: rgba(17, 17, 27, 0.95);
+@media (hover: hover) {
+  .hm-thumb-remove:hover {
+    background: rgba(17, 17, 27, 0.95);
+  }
 }
 
 .hm-radios {
@@ -272,7 +274,7 @@
   margin: 0;
   font-size: 12.5px;
   line-height: 1.4;
-  color: var(--danger);
+  color: var(--red);
 }
 
 .hm-ft {

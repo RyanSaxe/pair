@@ -62,9 +62,11 @@ import {
   deriveOverlayPresentation,
   isDockPopoverSurface,
   isEscapeBlockedByNestedControl,
+  markOutlinePageSeen,
   MODAL_BLOCKED_SURFACES,
   resolveActiveOpenThreadId,
   resolveDefaultMode,
+  resolveOutlineBadgeState,
   shouldShowOutlineTrigger,
   toDataFlag,
 } from "./overlayPresentation.ts";
@@ -86,6 +88,7 @@ import {
 } from "./state/notifications.ts";
 import {
   COMMENTS_SURFACE,
+  COMPARE_SURFACE,
   HUBS_SHEET_SURFACE,
   IDLE_SURFACE,
   OUTLINE_SURFACE,
@@ -238,7 +241,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     artifactId: props.config.artifactId,
     transport: props.transport,
   });
-  const showOutlineTrigger = shouldShowOutlineTrigger(props.config);
+  const showOutlineTrigger = shouldShowOutlineTrigger(props.config, outline);
+  useEffect(() => {
+    markOutlinePageSeen(outline);
+  }, [outline]);
+  const outlineBadge = resolveOutlineBadgeState(outline);
 
   const routeCtx = { currentRoute, isProxy: sync.isProxy };
   const dispatchWithStagePersist = useStagePersistDispatch({
@@ -853,7 +860,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               revisionHrefTemplate: props.config.revisionHrefTemplate,
               hideRevisionFooter: props.config.hideRevisionFooter,
               readOnlyNotes,
+              isProxy: sync.isProxy,
               outline,
+              outlineSeenRevisions: outlineBadge.seen,
+              onOpenCompare: () => switchToSurface(COMPARE_SURFACE),
+              onExportHtml: (href) => window.location.assign(href),
               env,
               sync,
               ui,
@@ -909,6 +920,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       <TopEdgeConsole
         status={pres.consoleStatus}
         idleStatus={sync.idleStatus}
+        pastRevision={pres.pastRevision}
         hidden={pres.hideConsole}
         openThreadId={effectiveOpenThreadId}
         onStatusAction={(action) =>
@@ -922,6 +934,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         }
         onDismissWake={sync.dismissWake}
         onRetryWake={sync.retryWake}
+        onPingRun={(runId) => props.transport.pingRun?.(runId)}
       />
       <Dock
         hidden={!flags.dockVisible || dockActions.dockHidden}
@@ -938,6 +951,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         outlineOpen={surface.kind === "outline"}
         outlineKind={pres.outlineKind}
         outlineIsPast={pres.outlineIsPast}
+        outlineBadgeCount={outlineBadge.badgeCount}
         commentsOpen={surface.kind === "comments"}
         switcherOpen={surface.kind === "sheet" && surface.initialTab === "hubs"}
         settingsOpen={surface.kind === "settings"}

@@ -100,9 +100,11 @@
     color 0.14s;
 }
 
-.send-sec-toggle:hover {
-  background: var(--wash);
-  color: var(--fg);
+@media (hover: hover) {
+  .send-sec-toggle:hover {
+    background: var(--wash);
+    color: var(--fg);
+  }
 }
 
 .send-sec-left {
@@ -159,7 +161,8 @@
   .send-banner-fold {
     transition: none;
   }
-  .send-att-chip {
+  .send-att-chip,
+  .send-att-thumb {
     animation: none;
   }
 }
@@ -185,8 +188,85 @@
   min-height: 0;
 }
 
-.send-att-chip {
+.send-att-chip,
+.send-att-thumb {
   animation: send-chip-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.send-att-thumb {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  background: var(--card);
+  flex: none;
+}
+
+.send-att-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--line-2);
+  pointer-events: none;
+}
+
+.send-att-thumb-preview {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+
+.send-att-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.send-att-thumb-rm,
+.send-att-thumb-ed {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(17, 17, 27, 0.8);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.send-att-thumb-rm {
+  top: 3px;
+  right: 3px;
+}
+
+.send-att-thumb-ed {
+  right: 3px;
+  bottom: 3px;
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .send-att-thumb-rm:hover {
+    background: rgba(17, 17, 27, 0.95);
+  }
+}
+
+.send-upload-label {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 @keyframes send-chip-in {
@@ -359,11 +439,6 @@
   color: var(--fg-2);
 }
 
-.send-empty-sub {
-  font-size: 12px;
-  color: var(--fg-3);
-}
-
 .send-msg-toggle {
   display: inline-flex;
   align-items: center;
@@ -380,9 +455,11 @@
     color 0.14s;
 }
 
-.send-msg-toggle:hover {
-  background: var(--wash-2);
-  color: var(--fg);
+@media (hover: hover) {
+  .send-msg-toggle:hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
 }
 
 .send-wake-note {
@@ -429,18 +506,6 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-}
-
-.send-att-open {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
 }
 
 .send-submit-btn {
@@ -523,9 +588,11 @@
   text-decoration: none;
 }
 
-a.source-chip:hover {
-  color: var(--fg);
-  background: color-mix(in srgb, var(--fg) 15%, transparent);
+@media (hover: hover) {
+  a.source-chip:hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 15%, transparent);
+  }
 }
 
 .steps-list {
@@ -621,6 +688,26 @@ a.source-chip:hover {
 .ov-root[data-vv-coarse="true"] .send-ft .icon-btn {
   min-width: 36px;
   min-height: 36px;
+}
+
+.ov-root[data-vv-coarse="true"] .send-att-thumb {
+  width: 52px;
+  height: 52px;
+}
+
+.ov-root[data-vv-coarse="true"] .send-att-thumb-rm,
+.ov-root[data-vv-coarse="true"] .send-att-thumb-ed {
+  width: 20px;
+  height: 20px;
+}
+
+.ov-root[data-vv-coarse="true"] .send-att-thumb-rm::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  bottom: -10px;
+  left: -10px;
 }
 
 .ov-root[data-vv-narrow="true"] .send-ft {

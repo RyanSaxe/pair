@@ -37,7 +37,7 @@ import {
   type UndoDeleteToast,
   type WakeFailureSummary,
 } from "../state/status.ts";
-import type { WakeRetryRequest } from "../transport.ts";
+import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
@@ -262,8 +262,59 @@ function WakeOfflineNotice(props: {
   );
 }
 
+function isVisualAttachment(att: Attachment): boolean {
+  return (
+    att.kind === "image" ||
+    att.kind === "drawing" ||
+    att.mimeType.startsWith("image/")
+  );
+}
+
+function SendAttachmentThumb(props: {
+  att: Attachment;
+  apiBase: string;
+  label: string;
+  sizeText: string;
+  onEditDrawing?: (att: Attachment) => void;
+  onRemoveAttachment: (id: string) => void;
+}): ReactElement {
+  const { att, label, sizeText } = props;
+  const src = attachmentUrl(att, props.apiBase);
+  const title = sizeText ? `${label} (${sizeText})` : label;
+  const editable = att.kind === "drawing" && Boolean(props.onEditDrawing);
+  return (
+    <div className="send-att-thumb">
+      {editable ? (
+        <button
+          type="button"
+          className="send-att-thumb-preview"
+          aria-label={`Edit ${label}`}
+          title={title}
+          onClick={() => props.onEditDrawing?.(att)}
+        >
+          <img src={src} alt={label} />
+          <span className="send-att-thumb-ed" aria-hidden="true">
+            <Pencil size={10} />
+          </span>
+        </button>
+      ) : (
+        <img src={src} alt={label} title={title} />
+      )}
+      <button
+        type="button"
+        className="send-att-thumb-rm"
+        aria-label={`Remove ${label}`}
+        onClick={() => props.onRemoveAttachment(att.id)}
+      >
+        <X size={10} />
+      </button>
+    </div>
+  );
+}
+
 function SendAttachmentChips(props: {
   attachments: readonly Attachment[];
+  apiBase: string;
   onEditDrawing?: (att: Attachment) => void;
   onRemoveAttachment: (id: string) => void;
 }): ReactElement | null {
@@ -275,36 +326,26 @@ function SendAttachmentChips(props: {
         const label =
           att.fileName ||
           (att.kind === "drawing" ? "Drawing.png" : "Attachment");
-        const isEditableDrawing =
-          att.kind === "drawing" && Boolean(props.onEditDrawing);
+        if (isVisualAttachment(att)) {
+          return (
+            <SendAttachmentThumb
+              key={att.id}
+              att={att}
+              apiBase={props.apiBase}
+              label={label}
+              sizeText={sizeText}
+              onEditDrawing={props.onEditDrawing}
+              onRemoveAttachment={props.onRemoveAttachment}
+            />
+          );
+        }
         return (
           <span key={att.id} className="att-file-chip send-att-chip">
-            {isEditableDrawing ? (
-              <button
-                type="button"
-                className="send-att-open"
-                aria-label={`Edit ${label}`}
-                onClick={() => props.onEditDrawing?.(att)}
-              >
-                <Pencil size={12} className="send-file-ic" aria-hidden="true" />
-                <span>
-                  {label}
-                  {sizeText ? ` · ${sizeText}` : ""}
-                </span>
-              </button>
-            ) : (
-              <>
-                <FileText
-                  size={13}
-                  className="send-file-ic"
-                  aria-hidden="true"
-                />
-                <span>
-                  {label}
-                  {sizeText ? ` · ${sizeText}` : ""}
-                </span>
-              </>
-            )}
+            <FileText size={13} className="send-file-ic" aria-hidden="true" />
+            <span>
+              {label}
+              {sizeText ? ` · ${sizeText}` : ""}
+            </span>
             <button
               type="button"
               className="att-file-rm"
@@ -448,14 +489,34 @@ function SendUndoBanner(props: {
   );
 }
 
-function SendErrorBanners(props: {
-  readonly uploadError?: string | null;
-  readonly errorMessage?: string | null;
-  readonly sending: boolean;
+interface SendBannersProps {
+  readonly isOffline: boolean;
   readonly canSend: boolean;
+  readonly sending: boolean;
+  readonly uploadState?: { fileName: string; progress: number } | null;
+  readonly uploadError?: string | null;
+  readonly undoDelete?: UndoDeleteToast | null;
+  readonly wakeFailure: WakeFailureSummary | null;
+  readonly errorMessage?: string | null;
   readonly onClearUploadError?: () => void;
+  readonly onUndoDelete?: (noteId: string) => void;
   readonly onSubmit: () => void;
-}): ReactElement {
+  readonly onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}
+
+function SendErrorBanners(
+  props: Pick<
+    SendBannersProps,
+    | "uploadError"
+    | "errorMessage"
+    | "sending"
+    | "canSend"
+    | "onClearUploadError"
+    | "onSubmit"
+  >,
+): ReactElement {
   return (
     <>
       <SendBannerFold open={Boolean(props.uploadError)}>
@@ -493,22 +554,7 @@ function SendErrorBanners(props: {
   );
 }
 
-function SendComposeBanners(props: {
-  isOffline: boolean;
-  canSend: boolean;
-  uploadState?: { fileName: string; progress: number } | null;
-  uploadError?: string | null;
-  undoDelete?: UndoDeleteToast | null;
-  wakeFailure: WakeFailureSummary | null;
-  errorMessage?: string | null;
-  sending: boolean;
-  onClearUploadError?: () => void;
-  onUndoDelete?: (noteId: string) => void;
-  onSubmit: () => void;
-  onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement {
+function SendComposeBanners(props: SendBannersProps): ReactElement {
   return (
     <>
       <SendUndoBanner
@@ -518,7 +564,7 @@ function SendComposeBanners(props: {
       <SendBannerFold open={Boolean(props.uploadState)}>
         {props.uploadState && (
           <div className="send-upload-progress" aria-live="polite">
-            <span className="cs-muted">
+            <span className="send-upload-label">
               Uploading {props.uploadState.fileName}…{" "}
               {props.uploadState.progress}%
             </span>
@@ -539,29 +585,25 @@ function SendComposeBanners(props: {
           />
         )}
       </SendBannerFold>
-      <SendErrorBanners
-        uploadError={props.uploadError}
-        errorMessage={props.errorMessage}
-        sending={props.sending}
-        canSend={props.canSend}
-        onClearUploadError={props.onClearUploadError}
-        onSubmit={props.onSubmit}
-      />
+      <SendErrorBanners {...props} />
     </>
   );
 }
 
-function hasComposeSectionContent(props: {
-  showIntents: boolean;
-  readOnlyNotes?: boolean;
-  isOffline: boolean;
-  attachments: readonly Attachment[];
-  uploadState?: { fileName: string; progress: number } | null;
-  uploadError?: string | null;
-  undoDelete?: UndoDeleteToast | null;
-  wakeFailure: WakeFailureSummary | null;
-  errorMessage?: string | null;
-}): boolean {
+interface SendComposeSectionProps extends SendBannersProps {
+  readonly apiBase: string;
+  readonly sendIntents?: readonly SendIntentOption[];
+  readonly effectiveIntent: string | undefined;
+  readonly readOnlyNotes?: boolean;
+  readonly attachments: readonly Attachment[];
+  readonly onSelectIntent: (id: string) => void;
+  readonly onEditDrawing?: (att: Attachment) => void;
+  readonly onRemoveAttachment: (id: string) => void;
+}
+
+function hasComposeSectionContent(
+  props: SendComposeSectionProps & { readonly showIntents: boolean },
+): boolean {
   return Boolean(
     props.readOnlyNotes ||
     props.isOffline ||
@@ -575,29 +617,9 @@ function hasComposeSectionContent(props: {
   );
 }
 
-function SendComposeSection(props: {
-  sendIntents?: readonly SendIntentOption[];
-  effectiveIntent: string | undefined;
-  canSend: boolean;
-  sending: boolean;
-  isOffline: boolean;
-  readOnlyNotes?: boolean;
-  attachments: readonly Attachment[];
-  uploadState?: { fileName: string; progress: number } | null;
-  uploadError?: string | null;
-  undoDelete?: UndoDeleteToast | null;
-  wakeFailure: WakeFailureSummary | null;
-  errorMessage?: string | null;
-  onSelectIntent: (id: string) => void;
-  onEditDrawing?: (att: Attachment) => void;
-  onRemoveAttachment: (id: string) => void;
-  onClearUploadError?: () => void;
-  onUndoDelete?: (noteId: string) => void;
-  onSubmit: () => void;
-  onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement | null {
+function SendComposeSection(
+  props: SendComposeSectionProps,
+): ReactElement | null {
   const showIntents =
     !props.isOffline &&
     !props.readOnlyNotes &&
@@ -626,23 +648,11 @@ function SendComposeSection(props: {
       )}
       <SendAttachmentChips
         attachments={props.attachments}
+        apiBase={props.apiBase}
         onEditDrawing={props.onEditDrawing}
         onRemoveAttachment={props.onRemoveAttachment}
       />
-      <SendComposeBanners
-        isOffline={props.isOffline}
-        canSend={props.canSend}
-        uploadState={props.uploadState}
-        uploadError={props.uploadError}
-        undoDelete={props.undoDelete}
-        wakeFailure={props.wakeFailure}
-        errorMessage={props.errorMessage}
-        sending={props.sending}
-        onClearUploadError={props.onClearUploadError}
-        onUndoDelete={props.onUndoDelete}
-        onSubmit={props.onSubmit}
-        onRetryWake={props.onRetryWake}
-      />
+      <SendComposeBanners {...props} />
     </div>
   );
 }
@@ -703,6 +713,7 @@ function computeSendBodyFlags(opts: {
   attachments: readonly unknown[];
   summary: string;
   effectiveIntent: string | undefined;
+  readOnlyNotes?: boolean;
   notes: readonly unknown[];
   threads: readonly unknown[];
   filledInputs: readonly unknown[];
@@ -713,25 +724,14 @@ function computeSendBodyFlags(opts: {
     opts.summary.trim().length > 0 ||
     Boolean(opts.effectiveIntent);
   const hasListItems =
-    hasSendQueueItems(opts.notes, opts.threads, opts.filledInputs) ||
+    opts.notes.length > 0 ||
+    opts.threads.length > 0 ||
+    opts.filledInputs.length > 0 ||
     opts.resolvedThreads.length > 0;
-  return { hasOtherPayload, showQueueBody: hasListItems || !hasOtherPayload };
-}
-
-function isSubmitShortcut(event: {
-  metaKey: boolean;
-  ctrlKey: boolean;
-  key: string;
-}): boolean {
-  return (event.metaKey || event.ctrlKey) && event.key === "Enter";
-}
-
-function hasSendQueueItems(
-  notes: readonly unknown[],
-  threads: readonly unknown[],
-  filledInputs: readonly unknown[],
-): boolean {
-  return notes.length > 0 || threads.length > 0 || filledInputs.length > 0;
+  return {
+    hasOtherPayload,
+    showQueueBody: hasListItems || (!hasOtherPayload && !opts.readOnlyNotes),
+  };
 }
 
 function recordOptimisticSendSnapshot(
@@ -863,6 +863,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     attachments: props.attachments,
     summary: props.summary,
     effectiveIntent,
+    readOnlyNotes: props.readOnlyNotes,
     notes,
     threads,
     filledInputs,
@@ -907,7 +908,11 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       }}
       onDismiss={props.onClose}
       onKeyDown={(event) => {
-        if (isSubmitShortcut(event) && canSend) {
+        if (
+          (event.metaKey || event.ctrlKey) &&
+          event.key === "Enter" &&
+          canSend
+        ) {
           event.preventDefault();
           event.stopPropagation();
           submit();
@@ -945,6 +950,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           </div>
         )}
         <SendComposeSection
+          apiBase={props.apiBase}
           sendIntents={props.sendIntents}
           effectiveIntent={effectiveIntent}
           canSend={canSend}

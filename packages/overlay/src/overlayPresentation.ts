@@ -8,6 +8,9 @@ import {
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
+  OverlayOutlinePage,
+  OverlayRevisionEntry,
+  Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import {
@@ -17,6 +20,11 @@ import {
   type DockPlace,
 } from "./hooks/useDockPosition.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
+import {
+  anchorMatchesRoute,
+  canonicalizeRevisionHref,
+  stripRevisionQuery,
+} from "./route.ts";
 import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
@@ -40,6 +48,7 @@ const LIGHTBOX_LOAD_ERROR =
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
+  "compare",
   "comments",
   "sheet",
   "settings",
@@ -69,6 +78,7 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
   "sheet",
+  "compare",
   "settings",
   "host-modal",
 ]);
@@ -121,51 +131,234 @@ function deriveInteractionFlags(input: {
   };
 }
 
-export function shouldShowOutlineTrigger(config: OverlayConfig): boolean {
+export function shouldShowOutlineTrigger(
+  config: OverlayConfig,
+  liveOutline: OverlayOutlineConfig | undefined = config.outline,
+): boolean {
   if (config.hostOwnsNavigation === true) return false;
-  const outline = config.outline;
-  if (!outline) return false;
-  return outline.pages.length > 1 || outline.latestRevision > 1;
+  if (!liveOutline) return false;
+  return liveOutline.pages.length > 1 || liveOutline.latestRevision > 1;
 }
 
-function buildPastRevisionStatusPill(
+export interface PastRevisionConsoleInfo {
+  readonly currentRevision: number;
+  readonly latestRevision: number;
+  readonly latestHref: string;
+  readonly prevHref: string | null;
+  readonly nextHref: string | null;
+}
+
+function canonicalEntryHref(
+  entry: OverlayRevisionEntry | undefined,
+  latestRevision: number,
+): string | null {
+  if (!entry) return null;
+  return canonicalizeRevisionHref(entry.href, {
+    revision: entry.revision,
+    isLatest: entry.revision === latestRevision,
+  });
+}
+
+function findAdjacentRevisions(
+  revisions: readonly OverlayRevisionEntry[],
+  currentRevision: number,
+): {
+  readonly prev: OverlayRevisionEntry | undefined;
+  readonly next: OverlayRevisionEntry | undefined;
+} {
+  const asc = revisions.toSorted((a, b) => a.revision - b.revision);
+  const idx = asc.findIndex((r) => r.revision === currentRevision);
+  if (idx < 0) return { prev: undefined, next: undefined };
+  return { prev: asc[idx - 1], next: asc[idx + 1] };
+}
+
+export function buildPastRevisionConsoleInfo(
   outline: OverlayOutlineConfig | undefined,
-): OverlaySyncState["statusPill"] {
+): PastRevisionConsoleInfo | null {
   if (!outline || outline.currentRevision >= outline.latestRevision) {
     return null;
   }
-  const cur = outline.currentRevision;
+  const latestHref = stripRevisionQuery(outline.latestHref);
+  const page = outline.pages.find((p) => p.current) ?? outline.pages[0];
+  const { prev, next } = findAdjacentRevisions(
+    page?.revisions ?? [],
+    outline.currentRevision,
+  );
+  const nextHref =
+    canonicalEntryHref(next, outline.latestRevision) ??
+    (outline.currentRevision + 1 === outline.latestRevision
+      ? latestHref
+      : null);
   return {
-    tone: "warn",
-    text: `Viewing v${cur} of ${outline.latestRevision} · Read only`,
-    actionLabel: "Latest",
-    actionTone: "accent",
-    action: {
-      kind: "navigate_href",
-      href: outline.latestHref,
-    },
-    bypassSuppress: true,
+    currentRevision: outline.currentRevision,
+    latestRevision: outline.latestRevision,
+    latestHref,
+    prevHref: canonicalEntryHref(prev, outline.latestRevision),
+    nextHref,
   };
+}
+
+const OUTLINE_SEEN_PREFIX = "pair-overlay:outline-seen:";
+
+function parseSeenRevisionMap(raw: unknown): Record<string, number> {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return {};
+  }
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+      out[key] = Math.floor(value);
+    }
+  }
+  return out;
+}
+
+export function readOutlineSeenRevisions(
+  outlineId: string,
+): Readonly<Record<string, number>> {
+  if (!outlineId || typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(
+      `${OUTLINE_SEEN_PREFIX}${outlineId}`,
+    );
+    return raw ? parseSeenRevisionMap(JSON.parse(raw)) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function markOutlinePageSeen(
+  outline: OverlayOutlineConfig | undefined,
+): Readonly<Record<string, number>> {
+  if (!outline) return {};
+  const prev = readOutlineSeenRevisions(outline.id);
+  const current = outline.pages.find((p) => p.current);
+  if (!current) return prev;
+  const nextVal = Math.max(prev[current.id] ?? 0, current.latestRevision);
+  if (prev[current.id] === nextVal) return prev;
+  const next: Record<string, number> = { ...prev, [current.id]: nextVal };
+  try {
+    window.localStorage.setItem(
+      `${OUTLINE_SEEN_PREFIX}${outline.id}`,
+      JSON.stringify(next),
+    );
+  } catch {
+    // Ignore restricted storage frames
+  }
+  return next;
+}
+
+export function isOutlinePageNew(
+  page: OverlayOutlinePage,
+  seen: Readonly<Record<string, number>>,
+): boolean {
+  if (page.current === true) return false;
+  const seenRev = seen[page.id];
+  return seenRev === undefined || page.latestRevision > seenRev;
+}
+
+export function countOutlineNewPages(
+  outline: OverlayOutlineConfig | undefined,
+  seen: Readonly<Record<string, number>>,
+): number {
+  if (!outline || outline.pages.length <= 1) return 0;
+  let count = 0;
+  for (const page of outline.pages) {
+    if (isOutlinePageNew(page, seen)) count += 1;
+  }
+  return count;
+}
+
+export function resolveOutlineBadgeState(
+  outline: OverlayOutlineConfig | undefined,
+): {
+  readonly seen: Readonly<Record<string, number>>;
+  readonly badgeCount: number;
+} {
+  if (!outline) return { seen: {}, badgeCount: 0 };
+  const seen = readOutlineSeenRevisions(outline.id);
+  return { seen, badgeCount: countOutlineNewPages(outline, seen) };
+}
+
+function threadTargetsOutlinePage(
+  thread: Thread,
+  page: OverlayOutlinePage,
+  outlineId: string,
+): boolean {
+  if (thread.anchor.pageId) return thread.anchor.pageId === page.id;
+  if (!thread.anchor.route) return false;
+  return anchorMatchesRoute(thread.anchor, page.href, outlineId);
+}
+
+function readServerUnreadCount(page: OverlayOutlinePage): number {
+  const rawServer: unknown = Reflect.get(page, "unreadCount");
+  return typeof rawServer === "number" &&
+    Number.isFinite(rawServer) &&
+    rawServer > 0
+    ? Math.floor(rawServer)
+    : 0;
+}
+
+export function countUnreadRepliesForPage(opts: {
+  readonly page: OverlayOutlinePage;
+  readonly outlineId: string;
+  readonly threads: readonly Thread[];
+  readonly unreadThreadIds: ReadonlySet<string>;
+}): number {
+  let localCount = 0;
+  for (const thread of opts.threads) {
+    if (thread.resolved || !opts.unreadThreadIds.has(thread.id)) continue;
+    if (thread.messages.at(-1)?.author !== "agent") continue;
+    if (threadTargetsOutlinePage(thread, opts.page, opts.outlineId)) {
+      localCount += 1;
+    }
+  }
+  return Math.max(localCount, readServerUnreadCount(opts.page));
+}
+
+export function buildOutlineExportHref(
+  outline: OverlayOutlineConfig,
+  hubBase: string,
+): string {
+  const activePage = outline.pages.find((p) => p.current) ?? outline.pages[0];
+  const explicitArtifactId: unknown = activePage
+    ? Reflect.get(activePage, "artifactId")
+    : undefined;
+  let exportId = outline.id;
+  if (typeof explicitArtifactId === "string" && explicitArtifactId.length > 0) {
+    exportId = explicitArtifactId;
+  } else if (outline.kind === "collection" && activePage) {
+    exportId = `${outline.id}--${activePage.id}`;
+  }
+  const rev = outline.currentRevision;
+  const base = hubBase.replace(/\/+$/, "");
+  return `${base}/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${rev}`;
 }
 
 function resolveConsoleStatus(input: {
   pill: OverlaySyncState["statusPill"];
   pickMode: boolean;
   captureMode: boolean;
-  outline?: OverlayOutlineConfig;
 }): OverlaySyncState["statusPill"] {
   if (input.captureMode) return CAPTURE_STATUS_PILL;
   if (input.pickMode) return buildPickStatus();
-  const pastPill = buildPastRevisionStatusPill(input.outline);
-  if (pastPill && input.pill?.busy) {
-    return {
-      ...input.pill,
-      bypassSuppress: true,
-      extraStates: [...(input.pill.extraStates ?? []), pastPill],
-    };
-  }
-  if (pastPill) return pastPill;
   return input.pill;
+}
+
+function isConsoleSuppressed(opts: {
+  readonly suppressStatusPill: boolean;
+  readonly consoleStatus: OverlaySyncState["statusPill"];
+  readonly pastRevision: PastRevisionConsoleInfo | null;
+}): boolean {
+  if (!opts.suppressStatusPill) return false;
+  return !opts.consoleStatus?.bypassSuppress && !opts.pastRevision;
+}
+
+function formatPastRevisionFallback(
+  pastRevision: PastRevisionConsoleInfo | null,
+): string | undefined {
+  if (!pastRevision) return undefined;
+  return `v${pastRevision.currentRevision} of ${pastRevision.latestRevision} · Read only`;
 }
 
 export function deriveOverlayPresentation(input: {
@@ -180,6 +373,7 @@ export function deriveOverlayPresentation(input: {
   outline?: OverlayOutlineConfig;
 }): {
   consoleStatus: OverlaySyncState["statusPill"];
+  pastRevision: PastRevisionConsoleInfo | null;
   hideConsole: boolean;
   hideDockTooltips: boolean;
   outlineKind?: "artifact" | "collection";
@@ -200,27 +394,26 @@ export function deriveOverlayPresentation(input: {
     suppressStatusPill,
     outline,
   } = input;
-  const pill = sync.statusPill;
   const consoleStatus = resolveConsoleStatus({
-    pill,
+    pill: sync.statusPill,
     pickMode,
     captureMode,
-    outline,
   });
+  const pastRevision =
+    pickMode || captureMode ? null : buildPastRevisionConsoleInfo(outline);
   const hideConsole =
     shouldHideConsole(surface, input.sidebarOpen, input.isSheetMode) ||
-    (suppressStatusPill && !consoleStatus?.bypassSuppress);
+    isConsoleSuppressed({ suppressStatusPill, consoleStatus, pastRevision });
   return {
     ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
     consoleStatus,
+    pastRevision,
     hideConsole,
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     outlineKind: outline?.kind,
-    outlineIsPast: Boolean(
-      outline && outline.currentRevision < outline.latestRevision,
-    ),
+    outlineIsPast: Boolean(pastRevision),
     liveStatusText: resolveLiveStatusText(
-      consoleStatus?.text,
+      consoleStatus?.text ?? formatPastRevisionFallback(pastRevision),
       pickMode,
       captureMode,
     ),

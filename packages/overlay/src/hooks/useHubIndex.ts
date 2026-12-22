@@ -140,11 +140,17 @@ function attachHubDetails(
 ): void {
   const proxyTarget = strField(rec, "proxyTarget");
   const revisionSummary = strField(rec, "revisionSummary");
+  const subtitle = strField(rec, "subtitle");
+  const contextLabel = strField(rec, "contextLabel");
+  const roundLabel = strField(rec, "roundLabel");
   const pages = parseList(rec.pages, parsePageSummary);
   const recentThreads = parseList(rec.recentThreads, parseThreadSummary);
   const drafts = parseList(rec.drafts, parseDraftSummary);
   if (proxyTarget) entry.proxyTarget = proxyTarget;
   if (revisionSummary) entry.revisionSummary = revisionSummary;
+  if (subtitle) Reflect.set(entry, "subtitle", subtitle);
+  if (contextLabel) Reflect.set(entry, "contextLabel", contextLabel);
+  if (roundLabel) Reflect.set(entry, "roundLabel", roundLabel);
   if (pages) entry.pages = pages;
   if (recentThreads) entry.recentThreads = recentThreads;
   if (drafts) entry.drafts = drafts;
@@ -247,17 +253,41 @@ export function formatHubPaneKindLabel(item: ArtifactIndexEntry): string {
   return formatHubKindLabel(item);
 }
 
+function readOptionalStringProp(
+  item: ArtifactIndexEntry,
+  key: string,
+): string | null {
+  const val: unknown = Reflect.get(item, key);
+  if (typeof val !== "string") return null;
+  const trimmed = val.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+export function formatHubContextLabel(item: ArtifactIndexEntry): string | null {
+  return (
+    readOptionalStringProp(item, "subtitle") ??
+    readOptionalStringProp(item, "contextLabel") ??
+    readOptionalStringProp(item, "roundLabel")
+  );
+}
+
+export function isHubCollectionEntry(item: ArtifactIndexEntry): boolean {
+  return (
+    item.targetKind === "collection" ||
+    item.url.startsWith("/s/") ||
+    typeof item.pageCount === "number"
+  );
+}
+
 export function formatHubMetaParts(item: ArtifactIndexEntry): string[] {
   if (item.format === "proxy") {
     const host = formatProxyHost(item.proxyTarget);
     return host ? ["App", host] : ["Proxied app"];
   }
   const parts: string[] = [formatHubKindLabel(item)];
-  const isCollection =
-    item.targetKind === "collection" || item.round !== undefined;
-  if (isCollection) {
-    const roundNum = item.round ?? item.revision;
-    if (roundNum > 0) parts.push(`Round ${roundNum}`);
+  if (isHubCollectionEntry(item)) {
+    const contextLabel = formatHubContextLabel(item);
+    if (contextLabel) parts.push(contextLabel);
     if (typeof item.pageCount === "number") {
       parts.push(item.pageCount === 1 ? "1 page" : `${item.pageCount} pages`);
     }
