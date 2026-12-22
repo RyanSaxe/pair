@@ -17,6 +17,7 @@ import type {
   ReplyCard,
   Submission,
   Thread,
+  ThreadMessage,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   resolveAnchorGeometry,
@@ -938,11 +939,59 @@ export function cropRegionSceneForExport(
   };
 }
 
+function matchThreadOptimisticMessages(
+  incoming: readonly ThreadMessage[],
+  optMsgs: readonly ThreadMessage[],
+): void {
+  const used = new Set<string>();
+  for (const opt of optMsgs) {
+    if (resolvedItemIds.has(opt.id)) continue;
+    const match = incoming.find(
+      (m) =>
+        !used.has(m.id) &&
+        m.author === opt.author &&
+        m.markdown === opt.markdown,
+    );
+    if (match) {
+      used.add(match.id);
+      aliasItemKey(opt.id, match.id);
+    }
+  }
+}
+
+function reconcilePendingThreadMessages(
+  prev: readonly Thread[],
+  next: readonly Thread[],
+  pendingMap?: ReadonlyMap<string, readonly ThreadMessage[]>,
+): void {
+  const prevById = new Map(prev.map((t) => [t.id, t]));
+  for (const nextThread of next) {
+    const prevMsgs = prevById.get(nextThread.id)?.messages ?? [];
+    const prevMsgIds = new Set(prevMsgs.map((m) => m.id));
+    const incoming = nextThread.messages.filter((m) => !prevMsgIds.has(m.id));
+    if (incoming.length === 0) continue;
+    const optMsgs = [
+      ...prevMsgs.filter((m) => m.id.startsWith("opt-")),
+      ...(pendingMap?.get(nextThread.id) ?? []),
+    ];
+    if (optMsgs.length > 0) matchThreadOptimisticMessages(incoming, optMsgs);
+  }
+}
+
 export function reconcileOptimisticAliases(
   prev: FeedbackState,
   next: FeedbackState,
-  pending?: { notes: readonly Note[]; threads: readonly Thread[] },
+  pending?: {
+    notes: readonly Note[];
+    threads: readonly Thread[];
+    threadMessages?: ReadonlyMap<string, readonly ThreadMessage[]>;
+  },
 ): void {
   reconcilePendingNotes(prev.notes, next.notes, pending?.notes ?? []);
   reconcilePendingThreads(prev.threads, next.threads, pending?.threads ?? []);
+  reconcilePendingThreadMessages(
+    prev.threads,
+    next.threads,
+    pending?.threadMessages,
+  );
 }

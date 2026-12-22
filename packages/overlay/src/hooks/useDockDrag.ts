@@ -479,11 +479,17 @@ export function useDockDrag(options: {
     [dockRef],
   );
 
-  // Keep initial mount instant across first layout measurement so the dock
-  // never flies in from (0, 0).
+  // Keep initial mount instant across first layout and rAF size measurements
+  // so the dock never flies in from an unmeasured fallback coordinate.
   useLayoutEffect(() => {
-    const id = window.requestAnimationFrame(() => setStill(false));
-    return (): void => window.cancelAnimationFrame(id);
+    let raf2: number | null = null;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => setStill(false));
+    });
+    return (): void => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
+    };
   }, []);
 
   useLayoutEffect(() => {

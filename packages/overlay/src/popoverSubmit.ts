@@ -12,6 +12,7 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  aliasItemKey,
   extractCreatedId,
   popoverTargetIdentity,
   resolveAliasedId,
@@ -231,6 +232,7 @@ function submitOptimisticThreadReply(
     })
     .then((res) => {
       const savedId = extractCreatedId(res, "message");
+      if (savedId) aliasItemKey(tempMsgId, savedId);
       ctx.sync.optimistic.resolveThreadMessage(
         thread.id,
         tempMsgId,
@@ -361,6 +363,7 @@ export function submitPopoverThreadOption(
     })
     .then((res) => {
       const savedId = extractCreatedId(res, "message");
+      if (savedId) aliasItemKey(tempMsgId, savedId);
       ctx.sync.optimistic.resolveThreadMessage(
         thread.id,
         tempMsgId,

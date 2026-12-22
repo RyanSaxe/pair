@@ -221,8 +221,16 @@ export function buildArtifactRouteUrl(
   return `${base}${normalized}`;
 }
 
+export function notifyOverlayNavPending(pending: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("pair-overlay:nav-pending", { detail: { pending } }),
+  );
+}
+
 export function tryHostNavigate(href: string): boolean {
   if (typeof window === "undefined") return false;
+  notifyOverlayNavPending(true);
   const evt = new CustomEvent("pair-overlay:navigate", {
     detail: { href },
     cancelable: true,
@@ -233,6 +241,7 @@ export function tryHostNavigate(href: string): boolean {
 export function navigateHostOrAssign(href: string): void {
   if (typeof window === "undefined") return;
   if (!tryHostNavigate(href)) {
+    notifyOverlayNavPending(true);
     window.location.assign(href);
   }
 }

@@ -457,3 +457,29 @@ kbd.k {
     font-size: 16px;
   }
 }
+
+/* Standardized top-edge progress hairline for overlay-initiated navigations */
+.ov-nav-progress {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 2.5px;
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+  z-index: 2147483645;
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ov-nav-progress {
+    animation: ov-nav-progress 3s ease-out forwards;
+  }
+  @keyframes ov-nav-progress {
+    from {
+      transform: scaleX(0.1);
+    }
+    to {
+      transform: scaleX(0.95);
+    }
+  }
+}

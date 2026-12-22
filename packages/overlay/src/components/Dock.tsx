@@ -599,26 +599,12 @@ function useDockLayoutPrefs(
 
 function buildDockMorphKey(opts: {
   readonly slotKey: string;
-  readonly orientation: DockOrientation;
   readonly folded: boolean;
   readonly summaryKey: string;
   readonly selectionMode: boolean;
-  readonly overflowCount: number;
-  readonly reviewCount: number;
-  readonly readOnlyNotes?: boolean;
 }): string {
   if (opts.folded) return `${opts.slotKey}:1:${opts.summaryKey}`;
-  const sendBadge =
-    opts.orientation === "horizontal" && opts.readOnlyNotes !== true
-      ? (formatSendBadgeCount(opts.reviewCount) ?? "")
-      : "";
-  return [
-    opts.slotKey,
-    "0",
-    opts.selectionMode ? "sel" : "bar",
-    String(opts.overflowCount),
-    sendBadge,
-  ].join(":");
+  return [opts.slotKey, "0", opts.selectionMode ? "sel" : "bar"].join(":");
 }
 
 function resolveDockSummaryChips(props: DockProps): {
@@ -799,18 +785,16 @@ export function Dock(props: DockProps): ReactElement {
 
   const morphKey = buildDockMorphKey({
     slotKey,
-    orientation: effectiveOrientation,
     folded: effectiveFolded,
     summaryKey,
     selectionMode: Boolean(chooseSelection),
-    overflowCount: overflowItems.length,
-    reviewCount: props.reviewCount,
-    readOnlyNotes: props.readOnlyNotes,
   });
-  const liveRectKey = `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewport.w}:${viewport.h}`;
+  const viewportKey = `${viewport.w}x${viewport.h}`;
+  const liveRectKey = `${coord.x}:${coord.y}:${size.w}:${size.h}:${viewportKey}`;
   const morph = useDockMorph(dockRef, {
     morphKey,
     liveRectKey,
+    viewportKey,
     disabled: drag.dragging || drag.still,
     onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {

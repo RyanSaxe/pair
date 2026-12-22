@@ -157,7 +157,9 @@
 }
 
 :where(.ov-root[data-surface-mode="floating"])
-  .ov-surface:not([data-phase="open"]):not([data-anchored="doc"]) {
+  .ov-surface:not([data-phase="open"]):not([data-anchored="doc"]):not(
+    .popover
+  ) {
   transform: translateY(8px);
 }
 

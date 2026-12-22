@@ -823,7 +823,7 @@ export function buildShellClientScript(
     app.classList.remove("loading-view");
     const timer = setTimeout(() => {
       if (navSeq === activeNavSeq) app.classList.add("loading-view");
-    }, 120);
+    }, 80);
     const params = new URLSearchParams();
     params.set("view", parsed.view);
     if (parsed.page) params.set("page", parsed.page);
@@ -858,6 +858,7 @@ export function buildShellClientScript(
       if (pendingNavigation === controller) {
         pendingNavigation = null;
         app.classList.remove("loading-view");
+        window.dispatchEvent(new CustomEvent("pair-overlay:nav-pending", { detail: { pending: false } }));
       }
     }
     if (controller.signal.aborted) return false;
@@ -881,6 +882,7 @@ export function buildShellClientScript(
       dest.search === window.location.search;
     if (samePage && dest.hash && focusProposalFromHash(dest.hash)) {
       window.history.replaceState(window.history.state, "", dest.pathname + dest.search + dest.hash);
+      window.dispatchEvent(new CustomEvent("pair-overlay:nav-pending", { detail: { pending: false } }));
       return;
     }
     void navigateInPlace(dest.pathname + dest.search + dest.hash, parsed);

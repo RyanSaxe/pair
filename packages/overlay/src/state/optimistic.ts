@@ -73,7 +73,9 @@ function mergeThreadsWithOptimistic(
     const pending = opt.threadMessages.get(thread.id);
     if (!pending || pending.length === 0) return thread;
     const existingIds = new Set(thread.messages.map((m) => m.id));
-    const extra = pending.filter((m) => !existingIds.has(m.id));
+    const extra = pending.filter(
+      (m) => !existingIds.has(m.id) && !existingIds.has(resolveId(m.id)),
+    );
     return extra.length > 0
       ? { ...thread, messages: [...thread.messages, ...extra] }
       : thread;

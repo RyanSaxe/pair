@@ -807,10 +807,11 @@ button.pair-pop-row:hover {
   content: "";
   position: fixed;
   inset: 0 0 auto;
-  height: 2px;
+  height: 2.5px;
   background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
   pointer-events: none;
-  z-index: 1000;
+  z-index: 2147483640;
   transform-origin: left;
 }
 @media (prefers-reduced-motion: no-preference) {

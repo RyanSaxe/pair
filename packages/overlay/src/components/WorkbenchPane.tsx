@@ -25,7 +25,7 @@ import type {
   Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { activeThreadStatus } from "../actions.ts";
+import { activeThreadStatus, stableItemKey } from "../actions.ts";
 import {
   cleanPagePreviewSnippet,
   formatFullTimestamp,
@@ -306,7 +306,7 @@ function MessageEntry(props: {
   return (
     <div
       className={props.opening ? "cw-msg is-agent cw-ask-lead" : rowClass}
-      data-msg-id={props.messageId}
+      data-msg-id={props.messageId ? stableItemKey(props.messageId) : undefined}
       data-pending={props.pending ? "" : undefined}
     >
       <div className="cw-msg-who">
@@ -539,7 +539,7 @@ function ThreadReadingDoc(props: {
   const visiblePending = filterUndeliveredPending(item.messages, props.pending);
   const renderMessage = (msg: WorkbenchMessage): ReactElement => (
     <MessageEntry
-      key={msg.id}
+      key={stableItemKey(msg.id)}
       {...msg}
       opening={msg === openingMsg}
       threadId={item.threadId}
@@ -566,7 +566,7 @@ function ThreadReadingDoc(props: {
       <div className="cw-thread">
         {restMessages.map((msg) =>
           isPureAckWorkbenchMessage(msg) ? (
-            <Acknowledgment key={msg.id} />
+            <Acknowledgment key={stableItemKey(msg.id)} />
           ) : (
             renderMessage(msg)
           ),

@@ -17,6 +17,7 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { stableItemKey } from "../actions.ts";
 import {
   MOTION_EASE,
   animateOpenHeight,
@@ -119,7 +120,7 @@ function animateThreadDelta(opts: {
   const { container, added, workingEl, prevWorkingH } = opts;
   const lastAdded = added.at(-1);
   if (lastAdded) {
-    const targetEl = findMessageEl(container, lastAdded.id);
+    const targetEl = findMessageEl(container, stableItemKey(lastAdded.id));
     if (targetEl) {
       animateNewMessage(
         targetEl,
@@ -172,7 +173,7 @@ function syncSnapshot(
   },
 ): void {
   snap.threadKey = opts.threadKey;
-  snap.msgIds = new Set(opts.messages.map((m) => m.id));
+  snap.msgIds = new Set(opts.messages.map((m) => stableItemKey(m.id)));
   snap.pendingCount = opts.pendingCount;
   snap.workingHeight = opts.workingEl
     ? opts.workingEl.getBoundingClientRect().height
@@ -218,7 +219,7 @@ function runThreadUpdateEffect(opts: {
       opts.onClearNewBelow,
     );
   }
-  const added = messages.filter((m) => !snap.msgIds.has(m.id));
+  const added = messages.filter((m) => !snap.msgIds.has(stableItemKey(m.id)));
   const pendingGrew = pendingCount > snap.pendingCount;
   const workingAppeared = Boolean(workingEl) && snap.workingHeight === null;
   animateThreadDelta({

@@ -112,6 +112,12 @@ function findHiddenTabDetail(
   return resolveAnchorRect(anchor) === null ? { tabId, selector } : null;
 }
 
+function isPageHydrating(): boolean {
+  if (document.querySelector(".pair-loading-card")) return true;
+  const tsxRoot = document.getElementById("__pair_tsx_root__");
+  return tsxRoot !== null && tsxRoot.childElementCount === 0;
+}
+
 function waitForAnchorThenRun(
   anchor: Anchor,
   isStale: () => boolean,
@@ -120,6 +126,7 @@ function waitForAnchorThenRun(
   let done = false;
   let observer: MutationObserver | null = null;
   let timerId: number | null = null;
+  let idleTimerId: number | null = null;
   let rafId: number | null = null;
   let revealedTab = false;
 
@@ -131,6 +138,10 @@ function waitForAnchorThenRun(
     if (timerId !== null) {
       window.clearTimeout(timerId);
       timerId = null;
+    }
+    if (idleTimerId !== null) {
+      window.clearTimeout(idleTimerId);
+      idleTimerId = null;
     }
     if (rafId !== null) {
       window.cancelAnimationFrame(rafId);
@@ -168,8 +179,14 @@ function waitForAnchorThenRun(
     }
   };
 
+  const resetIdleTimer = (): void => {
+    if (idleTimerId !== null) window.clearTimeout(idleTimerId);
+    idleTimerId = isPageHydrating() ? null : window.setTimeout(finish, 220);
+  };
+
   if (typeof MutationObserver !== "undefined" && document.body) {
     observer = new MutationObserver(() => {
+      resetIdleTimer();
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
@@ -179,6 +196,7 @@ function waitForAnchorThenRun(
     observer.observe(document.body, { childList: true, subtree: true });
   }
   timerId = window.setTimeout(finish, 2400);
+  resetIdleTimer();
   rafId = window.requestAnimationFrame(() => {
     rafId = null;
     check();

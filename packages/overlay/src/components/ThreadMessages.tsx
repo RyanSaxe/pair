@@ -16,6 +16,7 @@ import type {
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { stableItemKey } from "../actions.ts";
 import { copyTextSafely } from "../clipboard.ts";
 import { useThreadLiveMotion } from "../hooks/useThreadMotion.ts";
 import {
@@ -376,7 +377,7 @@ function ThreadMessageItem(props: {
   return (
     <div
       className={msg.author === "reviewer" ? "msg you" : "msg agent"}
-      data-msg-id={msg.id}
+      data-msg-id={stableItemKey(msg.id)}
     >
       <div className="who">
         {msg.author === "agent" && (
@@ -522,8 +523,9 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     <div ref={scrollRef} className="thread">
       {props.messages.map((msg, idx) => {
         const isLast = idx === lastIndex;
+        const msgKey = stableItemKey(msg.id);
         if (isPureAckMessage(msg)) {
-          return <Acknowledgment key={msg.id} />;
+          return <Acknowledgment key={msgKey} />;
         }
         const isLastReviewer = isLast && msg.author === "reviewer";
         const acknowledged =
@@ -532,7 +534,7 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           !visibleStatusText;
         return (
           <ThreadMessageItem
-            key={msg.id}
+            key={msgKey}
             threadId={props.threadId}
             msg={msg}
             acknowledged={acknowledged}

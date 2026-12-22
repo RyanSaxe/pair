@@ -48,6 +48,7 @@ import {
   useHostModalCommands,
   useSendFileUploads,
 } from "./hooks/useHostOverlayBridge.ts";
+import { NavProgressBar } from "./components/NavProgressBar.tsx";
 import { useNotifications } from "./hooks/useNotifications.ts";
 import { useOverlaySync } from "./hooks/useOverlayState.ts";
 import { useHashTarget } from "./hooks/useHashTarget.ts";
@@ -783,6 +784,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       data-sidebar-open={sidebarOpenAttr}
       data-host-drawer-open={toDataFlag(hostDrawerOpen)}
     >
+      <NavProgressBar />
       <output className="sr-only" aria-live="polite" aria-atomic="true">
         {pres.liveStatusText}
       </output>

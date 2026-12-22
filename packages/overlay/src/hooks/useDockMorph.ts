@@ -25,6 +25,13 @@ interface MorphRect {
   readonly bottom: number;
   readonly w: number;
   readonly h: number;
+  readonly anchorAxis: string;
+}
+
+function readAnchorAxis(el: HTMLDivElement): string {
+  const isRight = el.style.right !== "" && el.style.right !== "auto";
+  const isBottom = el.style.bottom !== "" && el.style.bottom !== "auto";
+  return `${isRight ? "r" : "l"}:${isBottom ? "b" : "t"}`;
 }
 
 function prefersReducedMotion(): boolean {
@@ -148,6 +155,7 @@ function measureMorphTargetRect(
     bottom: target.bottom,
     w: nextSize.w,
     h: nextSize.h,
+    anchorAxis: readAnchorAxis(el),
   };
 }
 
@@ -156,8 +164,19 @@ function shouldRunDockMorph(
   next: MorphRect,
 ): prev is MorphRect {
   return (
-    prev !== null && !prefersReducedMotion() && !isNegligibleMorph(prev, next)
+    prev !== null &&
+    prev.w > 0 &&
+    prev.h > 0 &&
+    next.w > 0 &&
+    next.h > 0 &&
+    prev.anchorAxis === next.anchorAxis &&
+    !prefersReducedMotion() &&
+    !isNegligibleMorph(prev, next)
   );
+}
+
+function toPositiveRect(next: MorphRect): MorphRect | null {
+  return next.w > 0 && next.h > 0 ? next : null;
 }
 
 export function useDockMorph(
@@ -165,6 +184,7 @@ export function useDockMorph(
   opts: {
     readonly morphKey: string;
     readonly liveRectKey?: string;
+    readonly viewportKey?: string;
     readonly disabled: boolean;
     readonly onMorphEnd?: () => void;
     readonly resolveTargetPosition?: (
@@ -173,9 +193,16 @@ export function useDockMorph(
     ) => void;
   },
 ): { captureRect: () => void } {
-  const { morphKey, liveRectKey, disabled, onMorphEnd, resolveTargetPosition } =
-    opts;
+  const {
+    morphKey,
+    liveRectKey,
+    viewportKey,
+    disabled,
+    onMorphEnd,
+    resolveTargetPosition,
+  } = opts;
   const prevRectRef = useRef<MorphRect | null>(null);
+  const prevViewportKeyRef = useRef<string | undefined>(viewportKey);
   const cleanupRef = useRef<(() => void) | null>(null);
   const resolveTargetRef = useRef(resolveTargetPosition);
   const onMorphEndRef = useRef(onMorphEnd);
@@ -196,9 +223,16 @@ export function useDockMorph(
         bottom: rect.bottom,
         w: rect.width,
         h: rect.height,
+        anchorAxis: readAnchorAxis(el),
       };
     }
   }, [dockRef]);
+
+  useLayoutEffect(() => {
+    const viewportChanged = prevViewportKeyRef.current !== viewportKey;
+    prevViewportKeyRef.current = viewportKey;
+    if (viewportChanged) prevRectRef.current = null;
+  }, [viewportKey]);
 
   useLayoutEffect(() => {
     const el = dockRef.current;
@@ -211,7 +245,7 @@ export function useDockMorph(
     }
     const next = measureMorphTargetRect(el, resolveTargetRef.current);
     const prev = prevRectRef.current;
-    prevRectRef.current = next;
+    prevRectRef.current = toPositiveRect(next);
     if (!shouldRunDockMorph(prev, next)) {
       onMorphEndRef.current?.();
       return undefined;
@@ -219,9 +253,7 @@ export function useDockMorph(
     const finish = startDockFlipMorph(el, {
       prev,
       next,
-      onMorphEnd: () => {
-        onMorphEndRef.current?.();
-      },
+      onMorphEnd: () => onMorphEndRef.current?.(),
     });
     cleanupRef.current = finish;
     return finish;
