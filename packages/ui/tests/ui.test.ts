@@ -134,7 +134,7 @@ void test("existing primitives accept className and style passthrough", () => {
   assert.match(html, /class="pk-callout my-2"/);
   assert.match(html, /class="pk-grid gap-4"/);
   assert.match(html, /class="pk-metric shadow-sm"/);
-  assert.match(html, /class="mt-3"/);
+  assert.match(html, /class="pk-tabs mt-3"/);
   assert.match(html, /class="pk-fold mt-3"/);
 });
 
