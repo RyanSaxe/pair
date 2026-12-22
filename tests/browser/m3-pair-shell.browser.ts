@@ -519,7 +519,7 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
         compact: {
           dockSlot: "bc",
           statusSlot: "tc",
-          statusVisibility: "hidden",
+          statusVisibility: "active",
         },
       },
     }),
@@ -528,6 +528,30 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     .locator("#__pair_overlay_host__ .tec")
     .waitFor({ state: "detached" });
   await page.waitForTimeout(240);
+  const activeIdlePadTop = await page.evaluate(() => {
+    const doc = document.querySelector(".pair-doc");
+    return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
+  });
+  assert.equal(
+    activeIdlePadTop,
+    14,
+    "When active mode must collapse idle top padding to 14px",
+  );
+
+  await fetch(`${env.hubUrl}/api/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      overlay: {
+        compact: {
+          dockSlot: "bc",
+          statusSlot: "tc",
+          statusVisibility: "hidden",
+        },
+      },
+    }),
+  });
+  await page.waitForTimeout(200);
   const hiddenPadTop = await page.evaluate(() => {
     const doc = document.querySelector(".pair-doc");
     return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;

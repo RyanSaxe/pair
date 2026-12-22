@@ -41,6 +41,7 @@ import {
 } from "../state/calmStatus.ts";
 import {
   applyDeliveryEvent,
+  buildIdleStatusPill,
   computeUnreadThreadIds,
   latestSubmissionReplyId,
   readSeenState,
@@ -101,6 +102,7 @@ export interface OverlaySyncState {
   hasPrevious: boolean;
   isProxy: boolean;
   statusPill: StatusPillModel | null;
+  idleStatus: StatusPillModel | null;
   undoDelete: UndoDeleteToast | null;
   unreadThreadIds: ReadonlySet<string>;
   hasUnreadSubmissionReply: boolean;
@@ -897,9 +899,13 @@ export function useOverlaySync(options: {
     readOnlyNotes,
     handoffText,
     hostStatus,
-    idleStatusText: config.idleStatusText,
     nowMs: calmNowMs,
   });
+  const idleStatus = buildIdleStatusPill(
+    visibleFeedback,
+    config.liveness,
+    calmNowMs,
+  );
 
   const patchThreadFlag = (
     threadId: string,
@@ -932,6 +938,7 @@ export function useOverlaySync(options: {
     hasPrevious,
     isProxy,
     statusPill,
+    idleStatus,
     undoDelete,
     unreadThreadIds,
     hasUnreadSubmissionReply,

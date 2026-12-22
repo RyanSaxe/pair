@@ -452,7 +452,11 @@ export type OverlayDockSlot =
 
 export type OverlayStatusSlot = "tl" | "tc" | "tr" | "bl" | "bc" | "br";
 export type OverlayCompactSlot = "tc" | "bc";
-export type OverlayStatusVisibility = "visible" | "tucked" | "hidden";
+export type OverlayStatusVisibility =
+  | "visible"
+  | "active"
+  | "tucked"
+  | "hidden";
 export type OverlayActivityBarMode = "sweep" | "pulse" | "calm" | "off";
 export type OverlayCommentMode = "note" | "ask";
 export type OverlayFrameEdge = "left" | "right" | "top" | "bottom";
@@ -497,7 +501,6 @@ export interface OverlayConfig {
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
   suppressStatusPill?: boolean;
-  idleStatusText?: string;
   hostOwnsNavigation?: boolean;
   frameSelector?: string;
   frameEdges?: readonly OverlayFrameEdge[];

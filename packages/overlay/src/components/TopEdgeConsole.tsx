@@ -41,6 +41,7 @@ import {
 
 export interface TopEdgeConsoleProps {
   readonly status: StatusPillModel | null;
+  readonly idleStatus?: StatusPillModel | null;
   readonly hidden?: boolean;
   readonly openThreadId?: string | null;
   readonly onStatusAction: (action: StatusPillAction) => void;
@@ -817,6 +818,18 @@ function isConsoleHidden(
   );
 }
 
+function resolveEffectiveConsoleStatus(
+  status: StatusPillModel | null,
+  idleStatus: StatusPillModel | null | undefined,
+  statusVisibility: StatusVisibility,
+): StatusPillModel | null {
+  if (status) return status;
+  if (statusVisibility === "visible" || statusVisibility === "tucked") {
+    return idleStatus ?? null;
+  }
+  return null;
+}
+
 const selectViewportClassKey = (snap: {
   readonly narrow: boolean;
   readonly coarse: boolean;
@@ -825,7 +838,7 @@ const selectViewportClassKey = (snap: {
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
-  const { status, hidden, openThreadId, onStatusAction } = props;
+  const { status, idleStatus, hidden, openThreadId, onStatusAction } = props;
   const { statusSlot, statusVisibility, activityBar } = useConsolePreferences();
   const vpClassKey = useVisualViewportSelect(selectViewportClassKey);
   const [narrowFlag, coarseFlag] = vpClassKey.split(":");
@@ -840,9 +853,14 @@ export function TopEdgeConsole(
     text: string;
   } | null>(null);
   const consoleRef = useRef<HTMLOutputElement | null>(null);
-  const { shown, visible } = useShownStatus(
+  const effectiveStatus = resolveEffectiveConsoleStatus(
     status,
-    isConsoleHidden(status, hidden, statusVisibility),
+    idleStatus,
+    statusVisibility,
+  );
+  const { shown, visible } = useShownStatus(
+    effectiveStatus,
+    isConsoleHidden(effectiveStatus, hidden, statusVisibility),
     consoleRef,
   );
   const canOpenDrawer = shown !== null && hasStatusDrawer(shown);
@@ -865,7 +883,7 @@ export function TopEdgeConsole(
   const { edge } = resolveStatusSlotAttrs(statusSlot);
   useSyncStatusClearanceVars({
     consoleRef,
-    active: status !== null && statusVisibility !== "hidden",
+    active: effectiveStatus !== null && statusVisibility !== "hidden",
     edge,
     tucked: ui.tucked,
     narrow,

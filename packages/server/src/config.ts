@@ -50,6 +50,7 @@ export const OverlayActivityBarModeSchema = z.enum([
 
 export const OverlayStatusVisibilitySchema = z.enum([
   "visible",
+  "active",
   "tucked",
   "hidden",
 ]);

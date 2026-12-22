@@ -908,6 +908,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       </ChunkErrorBoundary>
       <TopEdgeConsole
         status={pres.consoleStatus}
+        idleStatus={sync.idleStatus}
         hidden={pres.hideConsole}
         openThreadId={effectiveOpenThreadId}
         onStatusAction={(action) =>

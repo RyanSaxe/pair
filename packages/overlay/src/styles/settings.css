@@ -967,6 +967,15 @@
   font-size: 12px;
   border-radius: 6px;
 }
+.ov-root[data-vv-narrow="true"] .settings-vis-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 10px 10px 10px 12px;
+}
+.ov-root[data-vv-narrow="true"] .settings-vis-row .settings-seg-btn {
+  font-size: 11.5px;
+  padding: 0 4px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .settings-scrim,

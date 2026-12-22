@@ -25,6 +25,7 @@ import {
   groupItemsByRoute,
 } from "../src/route.ts";
 import {
+  buildIdleStatusPill,
   selectStatusPill,
   SENT_TOAST_DURATION_MS,
   UNDO_DELETE_DURATION_MS,
@@ -922,7 +923,7 @@ void test("closePopoverDraft persists edits to reopened draft notes without touc
   assert.equal(sent.length, 1);
 });
 
-void test("selectStatusPill falls back to calm neutral idle pill only when idleStatusText is set on live targets", () => {
+void test("buildIdleStatusPill returns calm neutral idle pill on live targets and null when offline/archived", () => {
   const emptyFeedback: FeedbackState = {
     artifactId: "ses-1",
     lastEventId: 1,
@@ -940,13 +941,7 @@ void test("selectStatusPill falls back to calm neutral idle pill only when idleS
     }),
     null,
   );
-  const idle = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback: emptyFeedback,
-    liveness: "live",
-    idleStatusText: "No agents working",
-  });
+  const idle = buildIdleStatusPill(emptyFeedback, "live");
   assert.ok(idle);
   assert.equal(idle.tone, "neutral");
   assert.equal(idle.idle, true);
@@ -954,13 +949,6 @@ void test("selectStatusPill falls back to calm neutral idle pill only when idleS
   assert.equal(idle.text, "No agents working");
   assert.equal(idle.drawerEnabled, undefined);
 
-  const offline = selectStatusPill({
-    connectionState: "connected",
-    sending: false,
-    feedback: emptyFeedback,
-    liveness: "offline",
-    idleStatusText: "No agents working",
-  });
-  assert.equal(offline?.tone, "danger");
-  assert.equal(offline?.idle, undefined);
+  assert.equal(buildIdleStatusPill(emptyFeedback, "offline"), null);
+  assert.equal(buildIdleStatusPill(emptyFeedback, "archived"), null);
 });

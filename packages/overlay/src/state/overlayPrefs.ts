@@ -80,7 +80,12 @@ function isCommentMode(raw: unknown): raw is DefaultCommentMode {
 }
 
 function isStatusVisibility(raw: unknown): raw is StatusVisibility {
-  return raw === "visible" || raw === "tucked" || raw === "hidden";
+  return (
+    raw === "visible" ||
+    raw === "active" ||
+    raw === "tucked" ||
+    raw === "hidden"
+  );
 }
 
 function oppositeCompact(slot: CompactSlot): CompactSlot {

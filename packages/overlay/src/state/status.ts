@@ -98,7 +98,6 @@ export interface StatusPillInput {
   readOnlyNotes?: boolean;
   handoffText?: string;
   hostStatus?: HostStatusMessage | null;
-  idleStatusText?: string;
   nowMs?: number;
 }
 
@@ -832,8 +831,7 @@ function selectAfterLiveStatus(
   return (
     waiting ??
     combinePersistentStates(passive) ??
-    selectUnreadReplyCue(input, ctx.unread) ??
-    selectIdleStatusPill(input)
+    selectUnreadReplyCue(input, ctx.unread)
   );
 }
 
@@ -899,22 +897,21 @@ function selectNonBusyPriorityPill(
   );
 }
 
-function selectIdleStatusPill(input: StatusPillInput): StatusPillModel | null {
-  const text = input.idleStatusText?.trim();
-  if (!text) return null;
-  if (input.liveness === "offline" || input.liveness === "archived") {
+export function buildIdleStatusPill(
+  feedback: FeedbackState,
+  liveness?: "live" | "offline" | "archived",
+  nowMs: number = Date.now(),
+): StatusPillModel | null {
+  if (liveness === "offline" || liveness === "archived") {
     return null;
   }
-  const recentDone = groupRunsForDrawer(
-    input.feedback,
-    input.nowMs ?? Date.now(),
-  )
+  const recentDone = groupRunsForDrawer(feedback, nowMs)
     .filter((run) => run.state === "done")
     .slice(0, 6);
   return {
     tone: "neutral",
-    text,
-    shortText: text,
+    text: "No agents working",
+    shortText: "No agents working",
     busy: false,
     idle: true,
     persistent: true,

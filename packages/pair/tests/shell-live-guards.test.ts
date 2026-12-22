@@ -812,7 +812,7 @@ void test("Escape closes an open mobile sidebar drawer in SHELL_CLIENT_DISMISS_S
   assert.equal(railCollapsed, true);
 });
 
-void test("Pair SSR emits idleStatusText on live sessions and compact edge clearance CSS vars matching config", async (t) => {
+void test("Pair SSR emits compact edge clearance CSS vars matching config across visible, active, tucked, and hidden", async (t) => {
   const h = await startHarness(t);
   const now = new Date().toISOString();
   const exp = new Date(Date.now() + 3600_000).toISOString();
@@ -830,10 +830,28 @@ void test("Pair SSR emits idleStatusText on live sessions and compact edge clear
   });
 
   const defaultHtml = await (await fetch(`${h.url}/s/ssr-pad/p/p1`)).text();
-  assert.match(defaultHtml, /"idleStatusText":"No agents working"/);
   assert.match(
     defaultHtml,
     /--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:44px;--pair-ssr-status-bottom:0px;/,
+  );
+
+  await fetch(`${h.url}/api/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      overlay: {
+        compact: {
+          dockSlot: "bc",
+          statusSlot: "tc",
+          statusVisibility: "active",
+        },
+      },
+    }),
+  });
+  const activeOnlyHtml = await (await fetch(`${h.url}/s/ssr-pad/p/p1`)).text();
+  assert.match(
+    activeOnlyHtml,
+    /--pair-ssr-dock-top:0px;--pair-ssr-dock-bottom:48px;--pair-ssr-status-top:0px;--pair-ssr-status-bottom:0px;/,
   );
 
   await fetch(`${h.url}/api/config`, {

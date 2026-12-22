@@ -306,7 +306,6 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     hideRevisionFooter: optionalBoolProp(record, "hideRevisionFooter"),
     readOnlyNotes: optionalBoolProp(record, "readOnlyNotes"),
     suppressStatusPill: optionalBoolProp(record, "suppressStatusPill"),
-    idleStatusText: optionalStringProp(record, "idleStatusText"),
     hostOwnsNavigation: optionalBoolProp(record, "hostOwnsNavigation"),
     frameSelector: optionalStringProp(record, "frameSelector"),
     frameEdges: parseFrameEdges(record.frameEdges),

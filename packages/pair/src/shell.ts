@@ -404,7 +404,6 @@ function buildOverlayConfig(options: {
     frameSelector: ".pair-app",
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
     suppressStatusPill: false,
-    ...(liveness === "live" ? { idleStatusText: "No agents working" } : {}),
     ignoreSelectors: ["[data-pair-ignore]"],
     dockActions: [
       {
@@ -450,9 +449,9 @@ function buildOverlayConfig(options: {
 }
 
 function resolveCompactStatusHeight(
-  vis: "visible" | "tucked" | "hidden" | undefined,
+  vis: "visible" | "active" | "tucked" | "hidden" | undefined,
 ): number {
-  if (vis === "hidden") return 0;
+  if (vis === "hidden" || vis === "active") return 0;
   if (vis === "tucked") return 22;
   return 44;
 }

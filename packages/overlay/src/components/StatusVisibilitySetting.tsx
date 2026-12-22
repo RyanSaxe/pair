@@ -6,7 +6,8 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
   readonly id: StatusVisibility;
   readonly label: string;
 }> = [
-  { id: "visible", label: "Visible" },
+  { id: "visible", label: "Always" },
+  { id: "active", label: "When active" },
   { id: "tucked", label: "Auto-tuck" },
   { id: "hidden", label: "Hidden" },
 ];
