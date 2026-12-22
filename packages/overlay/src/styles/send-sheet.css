@@ -462,6 +462,33 @@
   color: var(--fg);
 }
 
+.st-drain {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: st-drain linear forwards;
+  pointer-events: none;
+}
+
+@keyframes st-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-drain {
+    animation: none;
+  }
+}
+
 /* Shared numbers, status dots, and hairline summary field (used by SendPopover / Popover) */
 .sh-num {
   width: 20px;

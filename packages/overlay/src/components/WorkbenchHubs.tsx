@@ -915,12 +915,13 @@ export function WorkbenchHubsSplit(props: {
   readonly artifactId: string;
   readonly query: string;
   readonly paneRef: RefObject<HTMLElement | null>;
+  readonly openMenu: OpenHubFilterMenu;
+  readonly onOpenMenuChange: (next: OpenHubFilterMenu) => void;
   readonly isPhone: () => boolean;
   readonly onMobileDetail: () => void;
   readonly onFocusSearch: () => void;
 }): ReactElement {
-  const { hubsCtrl, artifactId } = props;
-  const [openMenu, setOpenMenu] = useState<OpenHubFilterMenu>(null);
+  const { hubsCtrl, artifactId, openMenu, onOpenMenuChange } = props;
   const selectedHub = hubsCtrl.selectedHub;
   const isFiltered =
     props.query.trim().length > 0 ||
@@ -934,7 +935,7 @@ export function WorkbenchHubsSplit(props: {
         kindCounts={hubsCtrl.kindCounts}
         selectedKind={hubsCtrl.selectedKind}
         openMenu={openMenu}
-        onOpenMenuChange={setOpenMenu}
+        onOpenMenuChange={onOpenMenuChange}
         onSelectStatus={hubsCtrl.setStatusFilter}
         onSelectKind={hubsCtrl.setSelectedKind}
         onReturnFocus={props.onFocusSearch}
@@ -948,7 +949,7 @@ export function WorkbenchHubsSplit(props: {
         busyId={hubsCtrl.busyId}
         isSearching={isFiltered}
         onSelectHub={(item, fromPointer) => {
-          setOpenMenu(null);
+          onOpenMenuChange(null);
           if (fromPointer && props.isPhone()) {
             hubsCtrl.openHub(item);
             return;

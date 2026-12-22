@@ -840,6 +840,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           artifactId={props.artifactId}
           query={query}
           paneRef={paneRef}
+          openMenu={openFilterMenu}
+          onOpenMenuChange={setOpenFilterMenu}
           isPhone={isPhoneViewport}
           onMobileDetail={() => setMobileView("detail")}
           onFocusSearch={focusSearchNow}

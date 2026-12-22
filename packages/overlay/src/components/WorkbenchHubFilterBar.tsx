@@ -11,7 +11,7 @@ import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
 import { isCoarsePointer } from "../viewport.ts";
 
 export type HubStatusFilter = "all" | "live" | "offline" | "archived";
-export type OpenHubFilterMenu = "status" | "kind" | null;
+export type OpenHubFilterMenu = "scope" | "status" | "kind" | null;
 
 export interface HubKindCountOption {
   readonly label: string;
@@ -68,7 +68,7 @@ function HubStatusDropdown(props: {
     <div className="cw-fanchor" ref={anchorRef}>
       <button
         type="button"
-        className="cw-fbtn"
+        className={`cw-fbtn${active ? " is-set" : ""}`}
         data-filter="hub-status"
         data-active={active ? "" : undefined}
         aria-haspopup="menu"
@@ -77,7 +77,7 @@ function HubStatusDropdown(props: {
         onClick={props.onToggle}
       >
         <span>{STATUS_LABELS[props.statusFilter]}</span>
-        <ChevronDown size={12} aria-hidden="true" />
+        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
       </button>
       {props.open && (
         <div
@@ -93,17 +93,17 @@ function HubStatusDropdown(props: {
                 key={opt}
                 type="button"
                 role="menuitemradio"
-                className="cw-fopt"
+                className="cw-fm-row"
                 aria-checked={checked}
-                data-checked={checked ? "" : undefined}
+                data-selected={checked ? "" : undefined}
                 onMouseDown={preventMouseSteal}
                 onClick={() => props.onSelect(opt)}
               >
-                <span className="cw-fopt-chk" aria-hidden="true">
-                  {checked && <Check size={12} />}
+                <span className="cw-fm-lbl">
+                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
+                  <span>{STATUS_LABELS[opt]}</span>
                 </span>
-                <span className="cw-fopt-lbl">{STATUS_LABELS[opt]}</span>
-                <span className="cw-fopt-n">{count}</span>
+                <b>{count}</b>
               </button>
             );
           })}
@@ -131,7 +131,7 @@ function HubKindDropdown(props: {
     <div className="cw-fanchor" ref={anchorRef}>
       <button
         type="button"
-        className="cw-fbtn"
+        className={`cw-fbtn${active ? " is-set" : ""}`}
         data-filter="hub-kind"
         data-active={active ? "" : undefined}
         aria-haspopup="menu"
@@ -140,24 +140,24 @@ function HubKindDropdown(props: {
         onClick={props.onToggle}
       >
         <span>{label}</span>
-        <ChevronDown size={12} aria-hidden="true" />
+        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
       </button>
       {props.open && (
         <div className="cw-fmenu" role="menu" aria-label="Filter hubs by type">
           <button
             type="button"
             role="menuitemradio"
-            className="cw-fopt"
+            className="cw-fm-row"
             aria-checked={!active}
-            data-checked={active ? undefined : ""}
+            data-selected={active ? undefined : ""}
             onMouseDown={preventMouseSteal}
             onClick={() => props.onSelect(null)}
           >
-            <span className="cw-fopt-chk" aria-hidden="true">
-              {!active && <Check size={12} />}
+            <span className="cw-fm-lbl">
+              <Check size={12} className="cw-fm-chk" aria-hidden="true" />
+              <span>All types</span>
             </span>
-            <span className="cw-fopt-lbl">All types</span>
-            <span className="cw-fopt-n">{props.totalCount}</span>
+            <b>{props.totalCount}</b>
           </button>
           {props.kindCounts.map((opt) => {
             const checked = props.selectedKind === opt.label;
@@ -166,17 +166,17 @@ function HubKindDropdown(props: {
                 key={opt.label}
                 type="button"
                 role="menuitemradio"
-                className="cw-fopt"
+                className="cw-fm-row"
                 aria-checked={checked}
-                data-checked={checked ? "" : undefined}
+                data-selected={checked ? "" : undefined}
                 onMouseDown={preventMouseSteal}
                 onClick={() => props.onSelect(opt.label)}
               >
-                <span className="cw-fopt-chk" aria-hidden="true">
-                  {checked && <Check size={12} />}
+                <span className="cw-fm-lbl">
+                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
+                  <span>{opt.label}</span>
                 </span>
-                <span className="cw-fopt-lbl">{opt.label}</span>
-                <span className="cw-fopt-n">{opt.count}</span>
+                <b>{opt.count}</b>
               </button>
             );
           })}

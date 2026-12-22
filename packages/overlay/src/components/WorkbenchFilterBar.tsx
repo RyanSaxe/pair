@@ -142,7 +142,7 @@ export function useWorkbenchFilters(options: {
   };
 }
 
-export type OpenFilterMenu = "scope" | "kind" | null;
+export type OpenFilterMenu = "scope" | "kind" | "status" | null;
 
 export interface WorkbenchFilterBarProps {
   readonly scopeLabel?: string;

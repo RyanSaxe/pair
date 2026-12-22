@@ -501,11 +501,11 @@
   right: -5px;
 }
 
-/* Horizontal Send button: concentric height and fixed 70px desktop cell so counts never shift buttons */
+/* Horizontal Send button: concentric height and fixed 80px desktop cell so 1-2 digit counts never shift buttons */
 .dock:not(.rail) [data-act="send"] {
   height: var(--dock-btn);
   min-height: var(--dock-btn);
-  min-width: 70px;
+  min-width: 80px;
   justify-content: center;
   padding: 0 10px;
   border-radius: var(--dock-btn-r);

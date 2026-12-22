@@ -44,6 +44,12 @@
   padding: 6px 12px;
 }
 
+.ov-root[data-vv-short="true"] .cw-pane {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 .ov-root[data-vv-short="true"] .cw-pane-bar {
   padding: 4px 12px 4px 16px;
 }
@@ -58,6 +64,36 @@
 
 .ov-root[data-vv-short="true"] .cw-reply textarea {
   max-height: 68px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-pane-bar {
+  padding: 2px 10px 2px 14px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-scroll {
+  padding: 4px 14px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply {
+  padding: 4px 10px 4px 12px;
+  gap: 4px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply textarea {
+  min-height: 30px;
+  max-height: 44px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"]
+  .cw-reply
+  .composer-atts-shelf {
+  padding: 3px 6px 2px;
+}
+
+.ov-root[data-vv-short="true"][data-vv-kb="true"] .cw-reply .composer-bar {
+  padding: 3px 6px;
 }
 
 .ov-root[data-vv-short="true"] .cw-toast {

@@ -86,6 +86,10 @@ export function isReadOnlyDocument(): boolean {
   if (document.documentElement?.getAttribute("data-pair-readonly") === "1") {
     return true;
   }
+  if (typeof window !== "undefined") {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("__pair_preview") === "1") return true;
+  }
   return Boolean(document.querySelector('[data-pair-readonly="1"]'));
 }
 
