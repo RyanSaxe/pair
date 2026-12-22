@@ -4,7 +4,13 @@
  * `--vv-w`, `--vv-h`, `--vv-kb`) and surface mode attributes on `.ov-root` via
  * one shared reference-counted listener set.
  */
-import { useEffect, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  type RefObject,
+} from "react";
 
 export const NARROW_VIEWPORT_MAX_PX = 640;
 export const SHORT_VIEWPORT_MAX_PX = 460;
@@ -437,10 +443,17 @@ function writeVisualViewportVars(
  * attributes synchronized with the live visualViewport without triggering
  * React re-renders on every pan frame.
  */
-export function useSyncVisualViewportVars(
-  rootRef: RefObject<HTMLElement | null>,
-): void {
-  useEffect(() => {
+export function useSyncVisualViewportVars<T extends HTMLElement>(
+  rootRef: RefObject<T | null>,
+): (el: T | null) => void {
+  const bindRef = useCallback(
+    (el: T | null): void => {
+      rootRef.current = el;
+      if (el) writeVisualViewportVars(el, readVisualViewport());
+    },
+    [rootRef],
+  );
+  useLayoutEffect(() => {
     const sync = (snap: VisualViewportSnapshot): void => {
       const el = rootRef.current;
       if (el) writeVisualViewportVars(el, snap);
@@ -448,6 +461,7 @@ export function useSyncVisualViewportVars(
     sync(readVisualViewport());
     return subscribeVisualViewport(sync);
   }, [rootRef]);
+  return bindRef;
 }
 
 export function readVisualBox(): VisualBox {

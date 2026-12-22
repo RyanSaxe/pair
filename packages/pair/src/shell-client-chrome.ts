@@ -65,6 +65,124 @@ export const SHELL_CLIENT_CHROME_SCRIPT = `
       );
     }
   }
+
+  /* Hub-synced seen-page state ("new" badge clearing across desktop & mobile) */
+  const serverSeenByRound = new Map();
+  if (Array.isArray(BOOT.seenPages) && BOOT.latestRound) {
+    serverSeenByRound.set(
+      BOOT.latestRound,
+      new Set(BOOT.seenPages.filter((item) => typeof item === "string")),
+    );
+  }
+
+  function seenStorageKey(round) {
+    return "pair:seen:" + BOOT.sessionId + ":r" + round;
+  }
+
+  function readLocalSeenPages(round) {
+    try {
+      const raw = window.localStorage.getItem(seenStorageKey(round));
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed)
+        ? new Set(parsed.filter((item) => typeof item === "string"))
+        : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  function writeLocalSeenPages(round, seen) {
+    try {
+      window.localStorage.setItem(
+        seenStorageKey(round),
+        JSON.stringify(Array.from(seen)),
+      );
+    } catch {}
+  }
+
+  function readSeenPages(round) {
+    const merged = readLocalSeenPages(round);
+    const serverSet = serverSeenByRound.get(round);
+    if (serverSet) {
+      for (const id of serverSet) merged.add(id);
+    }
+    return merged;
+  }
+
+  function persistSeenPagesToHub(round, pageIds) {
+    if (!round || !Array.isArray(pageIds) || pageIds.length === 0) return;
+    const url =
+      "/api/pair/sessions/" + encodeURIComponent(BOOT.sessionId) + "/seen";
+    void fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ round, pageIds }),
+    })
+      .then((res) => res.text())
+      .catch(() => {});
+  }
+
+  function applyServerSeenPages(round, pageIds) {
+    if (!round || !Array.isArray(pageIds)) return;
+    const serverSet = serverSeenByRound.get(round) || new Set();
+    for (const id of pageIds) {
+      if (typeof id === "string" && id) serverSet.add(id);
+    }
+    serverSeenByRound.set(round, serverSet);
+    writeLocalSeenPages(round, readSeenPages(round));
+  }
+
+  function markPageSeen(pageId, round) {
+    if (!pageId || !round) return;
+    const seen = readSeenPages(round);
+    const serverSet = serverSeenByRound.get(round) || new Set();
+    const needsServer = !serverSet.has(pageId);
+    seen.add(pageId);
+    serverSet.add(pageId);
+    serverSeenByRound.set(round, serverSet);
+    writeLocalSeenPages(round, seen);
+    if (needsServer) {
+      persistSeenPagesToHub(round, [pageId]);
+    }
+  }
+
+  function syncLocalSeenPagesToHub(round) {
+    if (!round) return;
+    const local = readLocalSeenPages(round);
+    if (local.size === 0) return;
+    const serverSet = serverSeenByRound.get(round) || new Set();
+    const missing = [];
+    for (const id of local) {
+      if (!serverSet.has(id)) {
+        missing.push(id);
+        serverSet.add(id);
+      }
+    }
+    if (missing.length > 0) {
+      serverSeenByRound.set(round, serverSet);
+      persistSeenPagesToHub(round, missing);
+    }
+  }
+
+  function syncNavNewBadges() {
+    if (!navEl) return;
+    const seen = readSeenPages(BOOT.latestRound);
+    let unseenCount = 0;
+    for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
+      const pageId = badge.getAttribute("data-new-badge");
+      const link = badge.closest(".pair-nav-item");
+      if (
+        (pageId && seen.has(pageId)) ||
+        (link && link.getAttribute("aria-current") === "page")
+      ) {
+        badge.remove();
+      } else {
+        unseenCount += 1;
+      }
+    }
+    syncSidebarUnseenBadge(unseenCount);
+  }
 `.trim();
 
 export const SHELL_CLIENT_KEYS_SCRIPT = `

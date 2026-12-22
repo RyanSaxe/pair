@@ -34,6 +34,7 @@ import type {
 } from "./session-types.ts";
 import {
   CreateWorkItemInputSchema,
+  MarkSeenPagesInputSchema,
   ProposalActionInputSchema,
 } from "./session-types.ts";
 import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
@@ -357,6 +358,7 @@ const API_PROP_ACTION_RE =
 const API_WORK_ITEMS_RE = /^\/api\/pair\/sessions\/([^/]+)\/work-items$/;
 const API_WORK_ITEM_DETAIL_RE =
   /^\/api\/pair\/sessions\/([^/]+)\/work-items\/([^/]+)$/;
+const API_SEEN_RE = /^\/api\/pair\/sessions\/([^/]+)\/seen$/;
 
 function resolveViewRound(
   session: PairSession,
@@ -778,6 +780,34 @@ async function dispatchApiDeleteWorkItemRoute(
   return true;
 }
 
+async function dispatchApiMarkSeenRoute(
+  state: PluginState,
+  ctx: PluginRouteContext,
+  match: RegExpExecArray,
+): Promise<boolean> {
+  const sessionId = decodeSegment(match[1] ?? "");
+  if (!sessionId) return false;
+  const raw = await readJsonBody(ctx.req);
+  const parsed = MarkSeenPagesInputSchema.parse(raw);
+  const result = state.sessions.markPagesSeen(
+    sessionId,
+    parsed.round,
+    parsed.pageIds,
+  );
+  const seenPages = result.session.seenPages[String(parsed.round)] ?? [];
+  if (result.changed && state.sse) {
+    state.sse.broadcast("collection:updated", {
+      collectionId: sessionId,
+      sessionId,
+      round: parsed.round,
+      kind: "pages:seen",
+      seenPages,
+    });
+  }
+  sendNoStoreJson(ctx.res, 200, { ok: true, round: parsed.round, seenPages });
+  return true;
+}
+
 export async function handlePairApiRoute(options: {
   readonly state: PluginState;
   readonly ctx: PluginRouteContext;
@@ -789,6 +819,10 @@ export async function handlePairApiRoute(options: {
       return await dispatchApiGetRoute({ state, ctx, resolveTsxRenderProps });
     }
     if (ctx.method === "POST") {
+      const seenMatch = API_SEEN_RE.exec(ctx.pathname);
+      if (seenMatch) {
+        return await dispatchApiMarkSeenRoute(state, ctx, seenMatch);
+      }
       const propMatch = API_PROP_ACTION_RE.exec(ctx.pathname);
       if (propMatch) {
         return await dispatchApiProposalRoute(state, ctx, propMatch);

@@ -24,6 +24,7 @@ export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
   readonly latestRound?: number;
+  readonly seenPages?: readonly string[];
   readonly tsxModuleUrl?: string | null;
   readonly roundProgress?: RoundProgressSummary | null;
   readonly shellVersion?: string;
@@ -40,6 +41,7 @@ export function buildShellClientScript(
     sessionId: bootstrap.sessionId,
     round: bootstrap.round,
     latestRound: bootstrap.latestRound ?? bootstrap.round,
+    seenPages: bootstrap.seenPages ?? [],
     tsxModuleUrl: bootstrap.tsxModuleUrl ?? null,
     roundProgress: bootstrap.roundProgress ?? null,
     shellVersion: bootstrap.shellVersion ?? "",
@@ -426,56 +428,6 @@ export function buildShellClientScript(
 
   ${SHELL_CLIENT_TSX_SCRIPT}
 
-  /* Seen-page persistence ("new" badge clearing per session & round) */
-  function seenStorageKey(round) {
-    return "pair:seen:" + BOOT.sessionId + ":r" + round;
-  }
-
-  function readSeenPages(round) {
-    try {
-      const raw = window.localStorage.getItem(seenStorageKey(round));
-      if (!raw) return new Set();
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? new Set(parsed.filter((item) => typeof item === "string"))
-        : new Set();
-    } catch {
-      return new Set();
-    }
-  }
-
-  function markPageSeen(pageId, round) {
-    if (!pageId || !round) return;
-    const seen = readSeenPages(round);
-    if (seen.has(pageId)) return;
-    seen.add(pageId);
-    try {
-      window.localStorage.setItem(
-        seenStorageKey(round),
-        JSON.stringify(Array.from(seen)),
-      );
-    } catch {}
-  }
-
-  function syncNavNewBadges() {
-    if (!navEl) return;
-    const seen = readSeenPages(BOOT.latestRound);
-    let unseenCount = 0;
-    for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
-      const pageId = badge.getAttribute("data-new-badge");
-      const link = badge.closest(".pair-nav-item");
-      if (
-        (pageId && seen.has(pageId)) ||
-        (link && link.getAttribute("aria-current") === "page")
-      ) {
-        badge.remove();
-      } else {
-        unseenCount += 1;
-      }
-    }
-    syncSidebarUnseenBadge(unseenCount);
-  }
-
   ${SHELL_CLIENT_WORK_SCRIPT}
 
   ${SHELL_CLIENT_NEW_WORK_SCRIPT}
@@ -513,6 +465,9 @@ export function buildShellClientScript(
   function syncRoundChrome(data) {
     BOOT.round = data.round;
     BOOT.latestRound = data.latestRound;
+    if (Array.isArray(data.seenPages)) {
+      applyServerSeenPages(data.latestRound, data.seenPages);
+    }
     const isSnapshot = Boolean(data.isSnapshot);
     if (roundNumEl) roundNumEl.textContent = "Round " + data.round;
     if (roundMetaEl && typeof data.roundLabel === "string") {
@@ -556,6 +511,7 @@ export function buildShellClientScript(
   ) {
     markPageSeen(initialRoute.page, BOOT.latestRound);
   }
+  syncLocalSeenPagesToHub(BOOT.latestRound);
   syncNavNewBadges();
   syncPastRoundStatus(
     BOOT.round !== BOOT.latestRound,

@@ -178,6 +178,7 @@ export const PairSessionSchema = z.object({
   proposals: z.array(PairProposalSchema).default([]),
   progress: z.array(PairProgressEntrySchema).default([]),
   notifications: z.array(PairSessionNotificationSchema).default([]),
+  seenPages: z.record(z.string(), z.array(z.string())).default({}),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -208,6 +209,12 @@ export const UpdatePhaseInputSchema = z.object({
   phase: SessionPhaseSchema,
   round: z.number().int().positive().optional(),
 });
+
+export const MarkSeenPagesInputSchema = z.object({
+  round: z.number().int().positive(),
+  pageIds: z.array(z.string().min(1)).min(1).max(200),
+});
+export type MarkSeenPagesInput = z.input<typeof MarkSeenPagesInputSchema>;
 export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 
 export const CreateSessionInputSchema = z.object({

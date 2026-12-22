@@ -215,7 +215,7 @@ function isStaleMeasurement(
 ): boolean {
   if (mode.isBar) return measured.w < 120;
   if (mode.isRail) return measured.w > 80 || measured.h < 120;
-  return mode.folded && (measured.w > 220 || measured.h > 108);
+  return mode.folded && (measured.w > 280 || measured.h > 220);
 }
 
 function resolvedDockSize(

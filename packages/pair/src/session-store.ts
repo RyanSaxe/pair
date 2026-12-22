@@ -117,6 +117,25 @@ export interface PairSessionStoreOptions {
   readonly indexDb?: PairIndexDb;
 }
 
+function clearUpdatedPageSeen(
+  seenPages: Record<string, string[]>,
+  roundNum: number,
+  input: {
+    readonly id: string;
+    readonly status: string;
+    readonly updated?: boolean;
+  },
+): Record<string, string[]> {
+  if (input.status !== "published" || input.updated !== true) return seenPages;
+  const roundKey = String(roundNum);
+  const existing = seenPages[roundKey];
+  if (!existing?.includes(input.id)) return seenPages;
+  return {
+    ...seenPages,
+    [roundKey]: existing.filter((id) => id !== input.id),
+  };
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -431,6 +450,7 @@ export class PairSessionStore {
       proposals: [],
       progress: [],
       notifications: [],
+      seenPages: {},
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -577,6 +597,11 @@ export class PairSessionStore {
       input.phase && targetRoundNum >= session.round
         ? input.phase
         : session.phase;
+    const nextSeenPages = clearUpdatedPageSeen(
+      session.seenPages,
+      targetRoundNum,
+      input,
+    );
 
     return this.saveSession({
       ...session,
@@ -584,8 +609,39 @@ export class PairSessionStore {
       phase: nextPhase,
       rounds: updatedRounds,
       progress: nextProgress,
+      seenPages: nextSeenPages,
       updatedAt: timestamp,
     });
+  }
+
+  markPagesSeen(
+    sessionId: string,
+    round: number,
+    pageIds: readonly string[],
+  ): { readonly session: PairSession; readonly changed: boolean } {
+    const session = this.getSession(sessionId);
+    if (!session) {
+      throw new Error(`Session "${sessionId}" not found.`);
+    }
+    const roundKey = String(round);
+    const prev = session.seenPages[roundKey] ?? [];
+    const seen = new Set(prev);
+    let changed = false;
+    for (const raw of pageIds) {
+      const id = raw.trim();
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      changed = true;
+    }
+    if (!changed) return { session, changed: false };
+    const saved = this.saveSession({
+      ...session,
+      seenPages: {
+        ...session.seenPages,
+        [roundKey]: Array.from(seen),
+      },
+    });
+    return { session: saved, changed: true };
   }
 
   updatePhase(sessionId: string, rawInput: UpdatePhaseInput): PairSession {

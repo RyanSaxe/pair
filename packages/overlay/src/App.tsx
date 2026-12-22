@@ -147,7 +147,7 @@ const selectViewportLayoutKey = (snap: {
 
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  useSyncVisualViewportVars(rootRef);
+  const bindRootRef = useSyncVisualViewportVars(rootRef);
   const isSheetMode = useVisualViewportSelect(selectSheetMode);
   useVisualViewportSelect(selectViewportLayoutKey);
   const [surface, dispatch] = useReducer(
@@ -784,7 +784,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   return (
     <div
-      ref={rootRef}
+      ref={bindRootRef}
       className="ov-root"
       data-theme={sync.theme}
       data-sidebar-open={sidebarOpenAttr}

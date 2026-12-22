@@ -176,7 +176,7 @@
   pointer-events: none;
 }
 
-/* Slide the dock off its own perimeter edge in unison with TopEdgeConsole */
+/* Slide the dock cleanly from the exact edge or frame seam it is attached to */
 .dock[data-dock-hidden="true"] {
   transform: translateY(calc(100% + 16px));
   opacity: 0;
@@ -198,6 +198,22 @@
 
 .dock[data-at="right"][data-dock-hidden="true"] {
   transform: translateX(calc(100% + 16px));
+}
+
+.dock[data-frame-seam="right"][data-dock-hidden="true"] {
+  transform: translateX(-14px);
+}
+
+.dock[data-frame-seam="left"][data-dock-hidden="true"] {
+  transform: translateX(14px);
+}
+
+.dock[data-frame-seam="top"][data-dock-hidden="true"] {
+  transform: translateY(14px);
+}
+
+.dock[data-frame-seam="bottom"][data-dock-hidden="true"] {
+  transform: translateY(-14px);
 }
 
 .dock-items-inner {

@@ -40,13 +40,20 @@ function renderNavPageIndicator(options: {
   readonly page: PairPage;
   readonly active: boolean;
   readonly isLatest: boolean;
+  readonly seen: boolean;
   readonly escapeHtml: (text: string) => string;
 }): string {
-  const { page, active, isLatest, escapeHtml } = options;
+  const { page, active, isLatest, seen, escapeHtml } = options;
   if (page.status === "started") {
     return '<span class="pk-pulse" title="Building page"></span>';
   }
-  if (page.status === "published" && page.updated && !active && isLatest) {
+  if (
+    page.status === "published" &&
+    page.updated &&
+    !active &&
+    isLatest &&
+    !seen
+  ) {
     return `<span class="pair-new-tag" data-new-badge="${escapeHtml(page.id)}">new</span>`;
   }
   return "";
@@ -242,6 +249,7 @@ function renderNavPageRow(options: {
   readonly roundNumber: number;
   readonly isLatest: boolean;
   readonly active: boolean;
+  readonly seen: boolean;
   readonly versions: readonly PageVersionEntry[];
   readonly artifactRevisions?: PageRevisionHistory;
   readonly deps: ShellNavRenderDeps;
@@ -253,6 +261,7 @@ function renderNavPageRow(options: {
     roundNumber,
     isLatest,
     active,
+    seen,
     versions,
     artifactRevisions,
     deps,
@@ -268,6 +277,7 @@ function renderNavPageRow(options: {
     page,
     active,
     isLatest,
+    seen,
     escapeHtml,
   });
   const pageLink = `<a class="${itemCls}" href="${href}" data-page-id="${escapeHtml(page.id)}"${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>`;
@@ -339,6 +349,7 @@ export function renderOutlineNavList(options: {
   const isLatest = round.number === session.round;
   const sid = encodeURIComponent(session.id);
   const versionHistory = buildPageVersionHistory(session);
+  const seenLatest = new Set(session.seenPages[String(session.round)] ?? []);
 
   const agreedHref = isLatest
     ? `/s/${sid}/agreed`
@@ -356,6 +367,7 @@ export function renderOutlineNavList(options: {
         roundNumber: round.number,
         isLatest,
         active: activeView.kind === "page" && activeView.page.id === page.id,
+        seen: isLatest && seenLatest.has(page.id),
         versions: versionHistory.get(page.id) ?? [],
         artifactRevisions: pageRevisions?.get(page.id),
         deps,

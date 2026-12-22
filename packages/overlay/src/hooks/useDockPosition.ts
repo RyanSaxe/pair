@@ -137,7 +137,6 @@ const DESKTOP_BAR_SIZE = { w: 344, h: 40 };
 const TOUCH_FOLDED_SIZE = { w: 96, h: 28 };
 const TOUCH_RAIL_SIZE = { w: 54, h: 312 };
 const TOUCH_BAR_SIZE = { w: 368, h: 44 };
-const NARROW_TOUCH_BAR_SIZE = { w: 210, h: 40 };
 
 const PLACES: readonly DockPlace[] = [
   "tl",
@@ -181,11 +180,15 @@ export function estimateDockSize(
 ): { w: number; h: number } {
   const isRail = place === "ml" || place === "mr";
   if (folded) return estimateFoldedDockSize(isRail, compact);
+  if (
+    !isRail &&
+    typeof window !== "undefined" &&
+    window.innerWidth <= MOBILE_BREAKPOINT_PX
+  ) {
+    return { w: Math.round(window.innerWidth), h: 48 };
+  }
   if (!compact) return isRail ? DESKTOP_RAIL_SIZE : DESKTOP_BAR_SIZE;
   if (isRail) return TOUCH_RAIL_SIZE;
-  if (typeof window !== "undefined" && window.innerWidth <= 360) {
-    return NARROW_TOUCH_BAR_SIZE;
-  }
   return TOUCH_BAR_SIZE;
 }
 

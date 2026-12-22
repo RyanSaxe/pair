@@ -755,6 +755,11 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
               payload.collectionId ||
               (payload.collection && payload.collection.id);
             if (targetId !== BOOT.sessionId) return;
+            if (payload.kind === "pages:seen") {
+              applyServerSeenPages(payload.round, payload.seenPages);
+              syncNavNewBadges();
+              return;
+            }
             scheduleRefresh();
           } catch {}
         });

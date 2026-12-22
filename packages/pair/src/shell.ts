@@ -95,6 +95,7 @@ export interface PairViewFragment {
   readonly route: string;
   readonly round: number;
   readonly latestRound: number;
+  readonly seenPages: readonly string[];
   readonly roundLabel: string;
   readonly view: "agreed" | "work" | "page";
   readonly pageId: string | null;
@@ -595,6 +596,7 @@ export function renderPairViewFragment(
     route: resolveViewRoute(session, round, view),
     round: round.number,
     latestRound: session.round,
+    seenPages: session.seenPages[String(session.round)] ?? [],
     roundLabel: formatRoundMeta(session, round),
     view: view.kind,
     pageId: view.kind === "page" ? view.page.id : null,
@@ -794,6 +796,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
+    seenPages: session.seenPages[String(session.round)] ?? [],
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
     shellVersion: PAIR_SHELL_VERSION,
