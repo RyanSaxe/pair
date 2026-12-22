@@ -198,7 +198,7 @@ function parsePositiveRev(raw: string | null): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
-function buildCollectionOutline(options: {
+export function buildCollectionOutline(options: {
   ctx: ServerRouteContext;
   collection: Collection;
   activePageId: string;

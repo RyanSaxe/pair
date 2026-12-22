@@ -331,7 +331,13 @@ export type ServerEvent =
   | { type: "snapshot"; snapshot: ArtifactSnapshot }
   | { type: "feedback"; feedback: FeedbackState }
   | { type: "status"; status?: StatusLine; runs?: Record<string, LiveRun> }
-  | { type: "updated"; revision: number; hasPrevious: boolean; pageId?: string }
+  | {
+      type: "updated";
+      revision: number;
+      hasPrevious: boolean;
+      pageId?: string;
+      outline?: OverlayOutlineConfig;
+    }
   | { type: "thread_reply"; threadId: string; message: ThreadMessage }
   | { type: "reply_feedback"; submissionId: string; reply: ReplyCard }
   | {

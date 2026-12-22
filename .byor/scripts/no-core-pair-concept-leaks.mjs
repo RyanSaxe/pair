@@ -31,8 +31,8 @@ const PAIR_IMPORT_RE =
 
 const PAIR_CONCEPT_PATTERNS = [
   {
-    label: 'Pair round prefix literal ("Round " / "round ")',
-    re: /["'`][Rr]ound\s(?:\$\{|[^"'`\n]*)/g,
+    label: 'Pair round literal ("Round" / "Round " / "round ")',
+    re: /["'`]Round["'`]|["'`][Rr]ound\s(?:\$\{|[^"'`\n]*)/g,
   },
   {
     label: 'Pair "/agreed" route or slug literal',

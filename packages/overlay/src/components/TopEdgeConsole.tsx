@@ -508,6 +508,14 @@ function resolveStatusSlotAttrs(slot: StatusSlot): {
   return { edge, align: "center" };
 }
 
+function resolveShellTone(
+  status: StatusPillModel | null,
+  pastRevision: ConsoleBodyProps["pastRevision"],
+): StatusPillModel["tone"] {
+  if (status) return status.tone;
+  return pastRevision ? "warn" : "neutral";
+}
+
 function deriveShellViewFlags(
   props: Pick<
     ConsoleBodyProps,
@@ -524,21 +532,18 @@ function deriveShellViewFlags(
   } = props;
   const hasDrawer = status !== null && hasStatusDrawer(status);
   const showDrawer = drawerOpen && hasDrawer;
-  const effectiveTucked = Boolean(tucked && status);
-  const isCard =
-    !effectiveTucked &&
-    (showDrawer ||
-      Boolean(copyFallbackText) ||
-      hasShelves(status, pastRevision, replyShelf));
-  const fallbackTone: StatusPillModel["tone"] = pastRevision
-    ? "warn"
-    : "neutral";
+  const effectiveTucked = tucked && status !== null && pastRevision === null;
+  const hasExpandedBody =
+    showDrawer ||
+    copyFallbackText !== null ||
+    hasShelves(status, pastRevision, replyShelf);
+  const isCard = !effectiveTucked && hasExpandedBody;
   return {
     hasDrawer,
     showDrawer,
     effectiveTucked,
     shellClass: resolveShellClass(effectiveTucked, isCard),
-    shellTone: status?.tone ?? fallbackTone,
+    shellTone: resolveShellTone(status, pastRevision),
   };
 }
 

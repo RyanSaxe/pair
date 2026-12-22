@@ -915,8 +915,10 @@ function formatCollectionPageLabel(
   const sessionTitle = extractSessionTitleFromPage(item);
   if (!sessionTitle) return null;
   if (rev !== null && sessionTitle === item.title.trim()) {
-    const word = capitalizeWord(ctx.revisionLabel?.trim() || "Round");
-    return `${word} ${rev} · ${sessionTitle}`;
+    const label = ctx.revisionLabel?.trim();
+    return label
+      ? `${capitalizeWord(label)} ${rev} · ${sessionTitle}`
+      : `v${rev} · ${sessionTitle}`;
   }
   return sessionTitle;
 }

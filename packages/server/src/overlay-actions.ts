@@ -271,8 +271,10 @@ export async function handlePingRun(
     message,
   });
   const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
-  if (!hasLease || delivery.state === "wake_unavailable") {
-    sendJson(ctx.res, 409, {
+  if (!hasLease || delivery.state !== "delivered") {
+    const statusCode =
+      !hasLease || delivery.state === "wake_unavailable" ? 409 : 502;
+    sendJson(ctx.res, statusCode, {
       ok: false,
       error: delivery.reason ?? "Agent notifications are unavailable.",
       delivery,

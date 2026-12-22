@@ -241,7 +241,7 @@ void test("Round 37 UX: progress card + collapsed timing summary, live page stub
   ).text();
   assert.equal(completedWorkHtml.includes("Building Round 1"), false);
   assert.equal(completedWorkHtml.includes("Pages in progress"), false);
-  assert.match(completedWorkHtml, /<details class="pair-round-summary">/);
+  assert.match(completedWorkHtml, /<details[^>]*class="pair-round-summary"/);
   assert.match(completedWorkHtml, /Round 1 · 3 pages built in /);
 
   // Create Round 2 so Round 1 becomes an older snapshot -> readOnlyNotes: true on Round 1

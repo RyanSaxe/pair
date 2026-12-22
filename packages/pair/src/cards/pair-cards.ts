@@ -175,8 +175,9 @@ function renderAgreedItemRow(item: PairAgreedItem): string {
   const source = hasSource
     ? `<div class="pair-agreed-source">${sourceLabel}${sourceQuote}</div>`
     : "";
+  const domIdAttr = item.id ? ` id="agreed-${escapeHtml(item.id)}"` : "";
   const idAttr = item.id ? ` data-agreed-id="${escapeHtml(item.id)}"` : "";
-  return `<li class="pair-agreed-item"${idAttr}>
+  return `<li class="pair-agreed-item"${domIdAttr}${idAttr}>
   <div class="pair-agreed-head"><span class="pair-agreed-title">${escapeHtml(item.title)}</span>${badge}</div>
   ${detail}
   ${source}
@@ -382,7 +383,9 @@ function renderProposalFooter(options: {
 }
 
 function buildWorkTabAttrs(input: ProposalCardInput): string {
-  const tabAttr = input.workTab ? ` data-work-tab="${input.workTab}"` : "";
+  const tabAttr = input.workTab
+    ? ` data-work-tab="${input.workTab}" data-pair-tab-id="${input.workTab}"`
+    : "";
   const hiddenAttr = input.hidden ? " hidden" : "";
   return `${tabAttr}${hiddenAttr}`;
 }
@@ -399,7 +402,7 @@ function renderDeclinedProposalCard(
   input: ProposalCardInput,
   tabAttrs: string,
 ): string {
-  return `<section class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined"${tabAttrs}>
+  return `<section id="proposal-${escapeHtml(input.id)}" class="pair-card pair-proposal-card is-declined" data-proposal="${escapeHtml(input.id)}" data-proposal-state="declined"${tabAttrs}>
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
     <span class="pair-declined-actions">
@@ -430,7 +433,7 @@ function renderOpenProposalCard(
     recommend: input.recommend ?? "here",
     savedDraft,
   });
-  return `<section class="pair-card pair-proposal-card${draftCls}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open"${draftAttr}${tabAttrs}>
+  return `<section id="proposal-${escapeHtml(input.id)}" class="pair-card pair-proposal-card${draftCls}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="open"${draftAttr}${tabAttrs}>
   <div class="pair-card-head">
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
   </div>
@@ -458,7 +461,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
       badgeLabel: "Done",
       steps,
     });
-    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="done"${tabAttrs}>${workMarkup}</div>`;
+    return `<div id="proposal-${escapeHtml(input.id)}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="done"${tabAttrs}>${workMarkup}</div>`;
   }
   if (isProposalActive(state)) {
     const workMarkup = renderWorkCard({
@@ -470,7 +473,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
       badgeLabel: resolveActiveBadgeLabel(state),
       steps,
     });
-    return `<div data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}"${tabAttrs}>${workMarkup}</div>`;
+    return `<div id="proposal-${escapeHtml(input.id)}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}"${tabAttrs}>${workMarkup}</div>`;
   }
   if (state === "declined") {
     return renderDeclinedProposalCard(input, tabAttrs);
@@ -605,7 +608,12 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
     nowMs,
   );
 
-  return `<details class="pair-card pair-round-progress" data-round-progress="active">
+  const idAttr =
+    input.roundNumber === undefined
+      ? ""
+      : ` id="round-progress-r${input.roundNumber}"`;
+
+  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active">
   <summary class="pair-round-progress-head">
     ${statusIcon}
     <span class="pair-round-progress-title">${escapeHtml(title)}</span>
@@ -698,7 +706,7 @@ export function renderRoundTimingSummary(
     })
     .join("\n");
 
-  return `<details class="pair-round-summary">
+  return `<details id="round-timing-r${input.roundNumber}" class="pair-round-summary">
   <summary class="pair-round-summary-head">
     <span class="pair-step-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>
     <span class="pair-round-summary-label">${escapeHtml(summaryText)}</span>

@@ -1,4 +1,7 @@
-import type { ServerEvent } from "@ryansaxe/pair-protocol/overlay-types";
+import type {
+  OverlayOutlineConfig,
+  ServerEvent,
+} from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import {
   LiveRunSchema,
@@ -8,6 +11,8 @@ import {
   protocolMessageToOverlay,
   readOverlaySidecar,
 } from "./overlay-store.ts";
+import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
+import { buildCollectionOutline } from "./routes-lifecycle.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import type { SseEventName } from "./sse.ts";
 
@@ -136,6 +141,29 @@ function resolveCollectionPageForArtifact(
   return null;
 }
 
+function buildUpdatedOutline(
+  ctx: ServerRouteContext,
+  targetId: string,
+  pageId?: string,
+): OverlayOutlineConfig | undefined {
+  const collection = ctx.store.getCollection(targetId);
+  if (collection) {
+    const activePage =
+      collection.pages.find((p) => p.id === pageId) ?? collection.pages[0];
+    if (!activePage) return undefined;
+    const backing = ctx.store.getArtifact(activePage.artifactId);
+    return buildCollectionOutline({
+      ctx,
+      collection,
+      activePageId: activePage.id,
+      activeRevision: backing?.currentRevision ?? 1,
+    });
+  }
+  const artifact = ctx.store.getArtifact(targetId);
+  if (!artifact) return undefined;
+  return buildArtifactOutlineConfig(artifact, artifact.currentRevision);
+}
+
 function forwardArtifactUpdatedEvent(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -159,12 +187,14 @@ function forwardArtifactUpdatedEvent(options: {
   const rev = extractRecordField(artifact, "currentRevision");
   const revisions = extractRecordField(artifact, "revisions");
   const pageRev = typeof rev === "number" ? rev : 1;
+  const outline = buildUpdatedOutline(ctx, targetId, pageId);
   writeEvent({
     type: "updated",
     revision: pageRev,
     hasPrevious:
       pageRev > 1 || (Array.isArray(revisions) && revisions.length > 1),
     ...(pageId ? { pageId } : {}),
+    ...(outline ? { outline } : {}),
   });
 }
 
@@ -232,10 +262,12 @@ function forwardHubEventToOverlay(options: {
   if (eventName === "collection:updated") {
     const update = extractCollectionUpdate(payload, ctx);
     if (update && update.id === targetId) {
+      const outline = buildUpdatedOutline(ctx, targetId);
       writeEvent({
         type: "updated",
         revision: update.revision,
         hasPrevious: update.hasPrevious,
+        ...(outline ? { outline } : {}),
       });
     }
     return;

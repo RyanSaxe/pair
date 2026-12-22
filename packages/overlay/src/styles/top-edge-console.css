@@ -317,10 +317,12 @@
     transform 100ms ease;
 }
 
-.tec-ic-btn:hover,
-.tec-rev-step:not(:disabled):hover {
-  background: var(--wash-2);
-  color: var(--fg);
+@media (hover: hover) {
+  .tec-ic-btn:hover,
+  .tec-rev-step:not(:disabled):hover {
+    background: var(--wash-2);
+    color: var(--fg);
+  }
 }
 
 .tec-ic-btn:active {
@@ -728,8 +730,10 @@
     background 120ms ease,
     color 120ms ease;
 }
-.tec-ping-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--warn) 24%, transparent);
+@media (hover: hover) {
+  .tec-ping-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--warn) 24%, transparent);
+  }
 }
 .tec-ping-btn[data-pinged="true"] {
   background: color-mix(in srgb, var(--ok) 16%, transparent);

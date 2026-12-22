@@ -193,6 +193,7 @@ mark.pair-hit[data-active="true"] {
   --z-lightbox: 2147483050;
   --line: color-mix(in srgb, var(--fg) 13%, transparent);
   --line-2: color-mix(in srgb, var(--fg) 22%, transparent);
+  --line-subtle: color-mix(in srgb, var(--fg) 8%, transparent);
   --wash: color-mix(in srgb, var(--fg) 6%, transparent);
   --wash-2: color-mix(in srgb, var(--fg) 10%, transparent);
   --radius-xs: 4px;

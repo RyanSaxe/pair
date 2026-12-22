@@ -1,12 +1,4 @@
-/**
- * Overlay state synchronization hook: subscribes to OverlayTransport SSE
- * events (including delivery receipts and reconnect resync), tracks
- * ConnectionState, manages 3.5s delayed-delete undo (flushed before submit),
- * serialized per-pin PATCH queues with monotonic SSE reconciliation,
- * per-thread/submission unread tracking, background desktop/sound reply alerts,
- * installs window.__artifact, tracks document theme, and derives the dock
- * status pill via selectStatusPill.
- */
+/** Overlay SSE sync, unread tracking, delayed-delete undo, and status derivation. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   detectDocumentTheme,
@@ -27,6 +19,10 @@ import type {
 import { reconcileOptimisticAliases, resolveAliasedId } from "../actions.ts";
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
+import {
+  matchesActiveCollectionPage,
+  notifyLiveOutlineUpdate,
+} from "../state/hubHistory.ts";
 import { applyOptimisticFeedback } from "../state/optimistic.ts";
 import {
   applyPendingPinMoves,
@@ -607,6 +603,8 @@ export function useOverlaySync(options: {
     const handleUpdated = (
       event: Extract<ServerEvent, { type: "updated" }>,
     ): void => {
+      notifyLiveOutlineUpdate(event.outline);
+      if (!matchesActiveCollectionPage(event.pageId)) return;
       setRevision(event.revision);
       setHasPrevious(event.hasPrevious);
       if (event.revision > loadedRevisionRef.current) {

@@ -692,8 +692,8 @@ void test("parseEnrichedThread, legacy agreement on reopen, revision parsing, no
     "Proposal",
   );
   assert.equal(
-    resolveNotificationTypeLabel({ category: "round", title: "Round 2" }),
-    "Round",
+    resolveNotificationTypeLabel({ category: "round", title: "v2" }),
+    "Update",
   );
   assert.equal(
     resolveNotificationTypeLabel({ category: "status", title: "Deployed" }),

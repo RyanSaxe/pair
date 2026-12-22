@@ -69,7 +69,7 @@ export function buildArtifactRevisionEntries(
   return out;
 }
 
-function buildArtifactOutlineConfig(
+export function buildArtifactOutlineConfig(
   artifact: Artifact,
   revision: number,
 ): OverlayOutlineConfig | undefined {

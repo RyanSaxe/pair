@@ -438,6 +438,14 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     }
   }
 
+  window.addEventListener("pair:reveal-anchor", (evt) => {
+    const detail = evt instanceof CustomEvent ? evt.detail : null;
+    const tabId = detail && typeof detail.tabId === "string" ? detail.tabId : "";
+    if (tabId && WORK_TAB_ORDER.includes(tabId)) {
+      activateWorkTab(tabId, false);
+    }
+  });
+
   function markProposalStaying(propId) {
     if (!propId) return;
     if (document.querySelector("[data-work-tabs-wrap]")) {

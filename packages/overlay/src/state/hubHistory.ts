@@ -109,6 +109,44 @@ function applyRouteSendIntentsDetail(
   }
 }
 
+export function notifyLiveOutlineUpdate(
+  outline: OverlayOutlineConfig | undefined,
+): void {
+  if (!outline || typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("pair-overlay:outline-updated", { detail: outline }),
+  );
+}
+
+export function matchesActiveCollectionPage(pageId?: string): boolean {
+  if (!pageId || typeof window === "undefined") return true;
+  const match = /^\/s\/[^/]+\/p\/([^/?#]+)/.exec(window.location.pathname);
+  if (!match?.[1]) return true;
+  try {
+    return decodeURIComponent(match[1]) === pageId;
+  } catch {
+    return match[1] === pageId;
+  }
+}
+
+function mergeLiveOutlineWithCurrentPage(
+  prev: OverlayOutlineConfig | undefined,
+  next: OverlayOutlineConfig,
+): OverlayOutlineConfig {
+  if (!prev || next.kind !== "collection") return next;
+  const currentId = prev.pages.find((p) => p.current)?.id;
+  if (!currentId) return next;
+  const matched = next.pages.find((p) => p.id === currentId);
+  if (!matched) return next;
+  return {
+    ...next,
+    currentRevision: prev.currentRevision,
+    latestRevision: matched.latestRevision,
+    latestHref: matched.href,
+    pages: next.pages.map((p) => ({ ...p, current: p.id === currentId })),
+  };
+}
+
 export function useOverlayRouteConfig(
   config: OverlayConfig,
   onReadOnlyEnabled: () => void,
@@ -158,9 +196,21 @@ export function useOverlayRouteConfig(
       applyRouteOutlineDetail(detail, setOutline);
       applyRouteSendIntentsDetail(detail, setSendIntents);
     };
+    const onOutlineUpdate = (event: Event): void => {
+      if (!(event instanceof CustomEvent)) return;
+      const next: unknown = event.detail;
+      if (isOutlineConfig(next)) {
+        setOutline((prev) => mergeLiveOutlineWithCurrentPage(prev, next));
+      }
+    };
     window.addEventListener("pair-overlay:route-changed", onRouteChange);
+    window.addEventListener("pair-overlay:outline-updated", onOutlineUpdate);
     return (): void => {
       window.removeEventListener("pair-overlay:route-changed", onRouteChange);
+      window.removeEventListener(
+        "pair-overlay:outline-updated",
+        onOutlineUpdate,
+      );
     };
   }, [onReadOnlyEnabled]);
 

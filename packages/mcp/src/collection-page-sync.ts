@@ -23,6 +23,7 @@ import type {
   UpdateArtifactResult,
   UpdateArtifactToolInputSchema,
 } from "./tool-schemas.ts";
+import { MAX_COLLECTION_PAGE_TITLE_CHARS } from "./tool-schemas.ts";
 
 function slugifyPageId(title: string): string {
   const slug = title
@@ -508,6 +509,11 @@ export async function prepareLinkedCollectionPageUpdate(options: {
     pageId: input.pageId,
   });
   if (!linked || nextKind === "url") return null;
+  if (input.title && input.title.length > MAX_COLLECTION_PAGE_TITLE_CHARS) {
+    throw new Error(
+      `Collection page title must be at most ${MAX_COLLECTION_PAGE_TITLE_CHARS} characters. Keep sidebar/outline titles short and subject-first; put the full headline inside <Page title="...">.`,
+    );
+  }
   const colClaim = leases.claimTarget(linked.collection.id);
   const freshCollection =
     hub.store.getCollection(linked.collection.id) ?? linked.collection;

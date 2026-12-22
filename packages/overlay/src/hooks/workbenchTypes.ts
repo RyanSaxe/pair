@@ -23,7 +23,6 @@ export type WorkbenchItemTypeLabel =
   | "Ask"
   | "Thread"
   | "Proposal"
-  | "Round"
   | "Update"
   | "Note"
   | "Page";
@@ -97,7 +96,7 @@ export interface WorkbenchThreadItem {
 export interface WorkbenchNotificationItem {
   readonly isPinned?: boolean;
   readonly kind: "notification";
-  readonly typeLabel: "Proposal" | "Round" | "Update";
+  readonly typeLabel: "Proposal" | "Update";
   readonly key: string;
   readonly notification: NotificationItem;
   readonly title: string;
@@ -564,12 +563,9 @@ export function applyOptimisticRemotePatch(
 
 export function resolveNotificationTypeLabel(
   notif: Pick<NotificationItem, "category" | "title">,
-): "Proposal" | "Round" | "Update" {
+): "Proposal" | "Update" {
   if (notif.category === "proposal" || notif.title.startsWith("Proposal:")) {
     return "Proposal";
-  }
-  if (notif.category === "round") {
-    return "Round";
   }
   return "Update";
 }
