@@ -384,20 +384,22 @@ export function activeThreadStatus(
   },
   context?:
     | string
-    | {
-        readonly artifactId?: string;
-        readonly runs?: FeedbackState["runs"];
-      },
+    | { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] },
 ): string | undefined {
   if (target?.kind !== "thread") return undefined;
   if (target.thread.id.startsWith("opt-")) return "Sending…";
+  const lastMsg = target.thread.messages.at(-1);
+  if (lastMsg?.author === "reviewer" && lastMsg.id.startsWith("opt-")) {
+    return deliveredReviewerFallback(target.thread);
+  }
   const { artifactId, runs } = normalizeStatusContext(context);
   const runText = resolveRunningThreadRunText(target.thread.id, runs);
   if (runText) return runText;
   if (isThreadStatusDone(target.thread.id, status, runs)) return undefined;
-  const directText = resolveDirectStatusText(target.thread, status, artifactId);
-  if (directText) return directText;
-  return deliveredReviewerFallback(target.thread);
+  return (
+    resolveDirectStatusText(target.thread, status, artifactId) ??
+    deliveredReviewerFallback(target.thread)
+  );
 }
 
 const INPUT_ENVELOPE_KEYS = new Set([

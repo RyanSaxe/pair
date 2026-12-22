@@ -58,11 +58,11 @@ function buildOpenHeightKeyframes(
 export function animateOpenHeight(
   el: HTMLElement,
   opts: OpenHeightOptions = {},
-): void {
-  if (prefersReducedMotion() || typeof el.animate !== "function") return;
+): Animation | null {
+  if (prefersReducedMotion() || typeof el.animate !== "function") return null;
   cancelElementAnimations(el);
   const fullH = el.getBoundingClientRect().height;
-  if (fullH <= 0) return;
+  if (fullH <= 0) return null;
   const prevOverflow = el.style.overflow;
   el.style.overflow = "hidden";
   const anim = el.animate(buildOpenHeightKeyframes(fullH, opts), {
@@ -74,6 +74,7 @@ export function animateOpenHeight(
   };
   anim.addEventListener("finish", restore, { once: true });
   anim.addEventListener("cancel", restore, { once: true });
+  return anim;
 }
 
 export function animateHighlightWash(el: HTMLElement, durationMs = 800): void {

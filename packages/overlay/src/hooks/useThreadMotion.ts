@@ -81,16 +81,15 @@ function findMessageEl(
 function animateNewMessage(
   el: HTMLElement,
   morphFromWorkingH: number | null,
-): void {
-  if (prefersReducedMotion() || typeof el.animate !== "function") return;
+): Animation | null {
+  if (prefersReducedMotion() || typeof el.animate !== "function") return null;
   if (morphFromWorkingH !== null && morphFromWorkingH > 0) {
-    animateOpenHeight(el, {
+    return animateOpenHeight(el, {
       fromHeight: morphFromWorkingH,
       fromOpacity: 0.72,
       translateY: 3,
       durationMs: 210,
     });
-    return;
   }
   cancelElementAnimations(el);
   el.animate(
@@ -100,6 +99,7 @@ function animateNewMessage(
     ],
     { duration: 190, easing: MOTION_EASE },
   );
+  return null;
 }
 
 function resolveMorphHeight(
@@ -116,26 +116,56 @@ function animateThreadDelta(opts: {
   readonly added: readonly ThreadMotionEntry[];
   readonly workingEl: HTMLElement | null;
   readonly prevWorkingH: number | null;
-}): void {
+}): Animation | null {
   const { container, added, workingEl, prevWorkingH } = opts;
+  let heightAnim: Animation | null = null;
   const lastAdded = added.at(-1);
   if (lastAdded) {
     const targetEl = findMessageEl(container, stableItemKey(lastAdded.id));
     if (targetEl) {
-      animateNewMessage(
+      heightAnim = animateNewMessage(
         targetEl,
         resolveMorphHeight(lastAdded, workingEl, prevWorkingH),
       );
     }
-    return;
   }
   if (workingEl && prevWorkingH === null) {
-    animateOpenHeight(workingEl, {
-      durationMs: 190,
-      translateY: 4,
-      fromOpacity: 0,
-    });
+    heightAnim =
+      animateOpenHeight(workingEl, {
+        durationMs: 190,
+        translateY: 4,
+        fromOpacity: 0,
+      }) ?? heightAnim;
   }
+  return heightAnim;
+}
+
+function followHeightAnimationToBottom(
+  el: HTMLElement,
+  pinnedBottomRef: RefObject<boolean>,
+  anim: Animation,
+): () => void {
+  let active = true;
+  let rafId = 0;
+  const step = (): void => {
+    if (!active || !pinnedBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+    rafId = window.requestAnimationFrame(step);
+  };
+  el.scrollTop = el.scrollHeight;
+  rafId = window.requestAnimationFrame(step);
+  const stop = (): void => {
+    if (!active) return;
+    active = false;
+    window.cancelAnimationFrame(rafId);
+    if (pinnedBottomRef.current) el.scrollTop = el.scrollHeight;
+  };
+  anim.addEventListener("finish", stop, { once: true });
+  anim.addEventListener("cancel", stop, { once: true });
+  return (): void => {
+    active = false;
+    window.cancelAnimationFrame(rafId);
+  };
 }
 
 function applySmartThreadScroll(opts: {
@@ -145,22 +175,29 @@ function applySmartThreadScroll(opts: {
   readonly agentReplied: boolean;
   readonly contentGrew: boolean;
   readonly smooth: boolean;
+  readonly heightAnim: Animation | null;
   readonly onNewBelow: () => void;
-}): number | null {
+}): (() => void) | undefined {
   const { el, pinnedBottomRef, reviewerSent, agentReplied, contentGrew } = opts;
   if ((reviewerSent || pinnedBottomRef.current) && contentGrew) {
     pinnedBottomRef.current = true;
+    if (opts.heightAnim) {
+      return followHeightAnimationToBottom(
+        el,
+        pinnedBottomRef,
+        opts.heightAnim,
+      );
+    }
     scrollToBottomNow(el, opts.smooth);
-    return window.requestAnimationFrame(() => {
-      if (pinnedBottomRef.current) el.scrollTop = el.scrollHeight;
-    });
+    return undefined;
   }
   if (agentReplied && !pinnedBottomRef.current) {
-    return window.requestAnimationFrame(() => {
+    const rafId = window.requestAnimationFrame(() => {
       if (!isNearBottom(el)) opts.onNewBelow();
     });
+    return (): void => window.cancelAnimationFrame(rafId);
   }
-  return null;
+  return undefined;
 }
 
 function syncSnapshot(
@@ -222,13 +259,13 @@ function runThreadUpdateEffect(opts: {
   const added = messages.filter((m) => !snap.msgIds.has(stableItemKey(m.id)));
   const pendingGrew = pendingCount > snap.pendingCount;
   const workingAppeared = Boolean(workingEl) && snap.workingHeight === null;
-  animateThreadDelta({
+  const heightAnim = animateThreadDelta({
     container: el,
     added,
     workingEl,
     prevWorkingH: snap.workingHeight,
   });
-  const rafId = applySmartThreadScroll({
+  const cleanup = applySmartThreadScroll({
     el,
     pinnedBottomRef,
     reviewerSent: pendingGrew || added.some((m) => m.author === "reviewer"),
@@ -239,12 +276,11 @@ function runThreadUpdateEffect(opts: {
       workingAppeared ||
       Boolean(opts.statusText),
     smooth: added.length > 0 || workingAppeared,
+    heightAnim,
     onNewBelow: opts.onNewBelow,
   });
   syncSnapshot(snap, { threadKey, messages, pendingCount, workingEl });
-  return rafId === null
-    ? undefined
-    : (): void => window.cancelAnimationFrame(rafId);
+  return cleanup;
 }
 
 export function useThreadLiveMotion(
