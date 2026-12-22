@@ -8,7 +8,7 @@ import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
 
 export type ReplyTheme = "light" | "dark";
 
-const REPLY_BASE_STYLE = `
+const REPLY_THEME_TOKENS_STYLE = `
   :root[data-theme="light"] {
     color-scheme: light;
     --background: #fdfdfe;
@@ -24,8 +24,10 @@ const REPLY_BASE_STYLE = `
     --line: rgba(76, 79, 105, 0.13);
     --line-2: rgba(76, 79, 105, 0.24);
     --wash: rgba(30, 102, 245, 0.1);
+    --wash-2: rgba(76, 79, 105, 0.08);
     --primary: #1e66f5;
     --accent: #1e66f5;
+    --accent-soft: rgba(30, 102, 245, 0.12);
     --primary-foreground: #ffffff;
     --on-accent: #ffffff;
     --ok: #40a02b;
@@ -49,8 +51,10 @@ const REPLY_BASE_STYLE = `
     --line: rgba(205, 214, 244, 0.13);
     --line-2: rgba(205, 214, 244, 0.24);
     --wash: rgba(137, 180, 250, 0.14);
+    --wash-2: rgba(205, 214, 244, 0.09);
     --primary: #89b4fa;
     --accent: #89b4fa;
+    --accent-soft: rgba(137, 180, 250, 0.15);
     --primary-foreground: #1e1e2e;
     --on-accent: #1e1e2e;
     --ok: #a6e3a1;
@@ -59,6 +63,9 @@ const REPLY_BASE_STYLE = `
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
     --reply-page: #1a1a27;
   }
+`;
+
+const REPLY_BASE_STYLE = `${REPLY_THEME_TOKENS_STYLE}
   *, *::before, *::after { box-sizing: border-box; }
   html, body {
     margin: 0;
@@ -266,20 +273,25 @@ export function buildHtmlReplyShellHtml(options: {
 }): string {
   const trimmed = options.html.trim();
   const resizeScript = buildResizeAndThemeScript(options.frameId, true);
+  const userCss = formatInlineStyleTag(options.userKitCss);
   if (/^<!doctype\s|^<html[\s>]/i.test(trimmed)) {
     const withTheme = trimmed.replace(/<html(\s[^>]*)?>/i, (tag) =>
       tag.includes("data-theme=")
         ? tag
         : tag.replace(/>$/, ` data-theme="${options.theme}">`),
     );
+    const tokenStyle = `<style data-pair-reply-tokens="1">${REPLY_THEME_TOKENS_STYLE}</style>${userCss}`;
+    const headOpen = /<head(\s[^>]*)?>/i;
+    const withTokens = headOpen.test(withTheme)
+      ? withTheme.replace(headOpen, (match) => `${match}\n${tokenStyle}`)
+      : `${tokenStyle}\n${withTheme}`;
     const bodyClose = /<\/body\s*>/i;
-    return bodyClose.test(withTheme)
-      ? withTheme.replace(bodyClose, `${resizeScript}\n</body>`)
-      : `${withTheme}\n${resizeScript}`;
+    return bodyClose.test(withTokens)
+      ? withTokens.replace(bodyClose, `${resizeScript}\n</body>`)
+      : `${withTokens}\n${resizeScript}`;
   }
 
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
-  const userCss = formatInlineStyleTag(options.userKitCss);
   return `<!doctype html>
 <html lang="en" data-theme="${options.theme}">
 <head>
