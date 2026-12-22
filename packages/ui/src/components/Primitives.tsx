@@ -39,6 +39,7 @@ export function Page(props: PageProps): ReactElement {
 }
 
 export interface SectionProps {
+  id?: string;
   title: string;
   description?: string;
   children?: ReactNode;
@@ -48,7 +49,11 @@ export interface SectionProps {
 
 export function Section(props: SectionProps): ReactElement {
   return (
-    <section className={cx("pk-section", props.className)} style={props.style}>
+    <section
+      id={props.id}
+      className={cx("pk-section", props.className)}
+      style={props.style}
+    >
       <div className="pk-section-head">
         <h2 className="pk-section-title">{props.title}</h2>
         {props.description && (
@@ -97,6 +102,7 @@ export function Badge(props: BadgeProps): ReactElement {
 }
 
 export interface CalloutProps {
+  id?: string;
   tone?: "accent" | "ok" | "warn" | "danger";
   title?: string;
   children?: ReactNode;
@@ -107,6 +113,7 @@ export interface CalloutProps {
 export function Callout(props: CalloutProps): ReactElement {
   return (
     <aside
+      id={props.id}
       className={cx("pk-callout", props.className)}
       data-tone={props.tone ?? "accent"}
       style={props.style}
@@ -156,6 +163,7 @@ export interface TabSpec {
 }
 
 export interface TabsProps {
+  id?: string;
   tabs: TabSpec[];
   defaultTab?: string;
   className?: string;
@@ -174,7 +182,7 @@ export function Tabs(props: TabsProps): ReactElement {
     "";
 
   return (
-    <div className={props.className} style={props.style}>
+    <div id={props.id} className={props.className} style={props.style}>
       <div className="pk-tabs-bar" role="tablist">
         {props.tabs.map((tab) => (
           <button

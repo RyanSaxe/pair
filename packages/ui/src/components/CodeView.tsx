@@ -16,7 +16,7 @@ import { useShikiTokens, type CodeToken } from "../hooks/useShikiTokens.ts";
 import { cx } from "./classNames.ts";
 import { CodeLineRow } from "./CodeLine.tsx";
 
-type CodeViewMode = "code" | "unified" | "split";
+export type CodeViewMode = "code" | "unified" | "split";
 
 const VIEW_MODES: ReadonlyArray<{ id: CodeViewMode; label: string }> = [
   { id: "code", label: "Code" },
@@ -25,6 +25,7 @@ const VIEW_MODES: ReadonlyArray<{ id: CodeViewMode; label: string }> = [
 ];
 
 export interface CodeViewProps {
+  id?: string;
   file?: string;
   title?: string;
   language?: string;
@@ -516,6 +517,7 @@ export function CodeView(props: CodeViewProps): ReactElement {
 
   return (
     <div
+      id={props.id}
       className={cx("pk-code", props.className)}
       data-code-file={file}
       data-wrap={wrap}

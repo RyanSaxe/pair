@@ -516,6 +516,7 @@ export function DataTable<Row extends object>(
 export type ProgressTone = "accent" | "ok" | "warn" | "danger";
 
 export interface ProgressProps {
+  id?: string;
   value: number;
   max?: number;
   label?: string;
@@ -528,25 +529,44 @@ export interface ProgressProps {
   "aria-valuetext"?: string;
 }
 
-export function Progress(props: ProgressProps): ReactElement {
+function computeProgressMetrics(props: ProgressProps): {
+  readonly safeMax: number;
+  readonly clamped: number;
+  readonly pct: number;
+  readonly showValue: boolean;
+  readonly ariaLabel: string | undefined;
+} {
   const safeMax = props.max && props.max > 0 ? props.max : 100;
-  const clamped = Math.min(safeMax, Math.max(0, props.value));
-  const pct = Math.round((clamped / safeMax) * 100);
-  const ariaLabel =
-    props["aria-label"] ?? (props["aria-labelledby"] ? undefined : props.label);
+  const rawValue = Number.isFinite(props.value) ? props.value : 0;
+  const clamped = Math.min(safeMax, Math.max(0, rawValue));
+  return {
+    safeMax,
+    clamped,
+    pct: Math.round((clamped / safeMax) * 100),
+    showValue: props.showValue ?? Boolean(props.label),
+    ariaLabel:
+      props["aria-label"] ??
+      (props["aria-labelledby"] ? undefined : props.label),
+  };
+}
+
+export function Progress(props: ProgressProps): ReactElement {
+  const { safeMax, clamped, pct, showValue, ariaLabel } =
+    computeProgressMetrics(props);
 
   return (
     <div
+      id={props.id}
       className={cx("pk-progress", props.className)}
       data-tone={props.tone ?? "accent"}
       style={props.style}
     >
-      {(props.label || props.showValue) && (
+      {(props.label || showValue) && (
         <div className="pk-progress-head">
           {props.label && (
             <span className="pk-progress-label">{props.label}</span>
           )}
-          <span className="pk-progress-val">{pct}%</span>
+          {showValue && <span className="pk-progress-val">{pct}%</span>}
         </div>
       )}
       <progress
@@ -585,6 +605,7 @@ export function Separator(props: SeparatorProps): ReactElement {
 export type AlertTone = "default" | "accent" | "ok" | "warn" | "danger";
 
 export interface AlertProps {
+  id?: string;
   title?: string;
   tone?: AlertTone;
   children?: ReactNode;
@@ -597,6 +618,7 @@ export function Alert(props: AlertProps): ReactElement {
   const role = tone === "danger" || tone === "warn" ? "alert" : "status";
   return (
     <div
+      id={props.id}
       role={role}
       className={cx("pk-alert", props.className)}
       data-tone={tone}

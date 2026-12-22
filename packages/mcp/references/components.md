@@ -18,7 +18,7 @@ Tailwind works in HTML fragments, full HTML documents, and TSX artifacts:
   `bg-muted`, `text-muted-foreground`, `bg-accent`, `text-accent-foreground`,
   `border-border`, `border-input`, `ring-ring`, `bg-destructive`,
   `text-destructive-foreground`, `text-success`, `text-warning`, and
-  `rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-xl`.
+  `rounded-sm`, `rounded-md`, `rounded-lg`, `rounded-xl`, `rounded-2xl`.
 - Dark mode variants (`dark:*`) match both explicit `data-theme="dark"` and
   system dark mode (`prefers-color-scheme: dark` when not forced to light).
 - Layout, spacing, typography, responsive (`sm:`, `md:`, `lg:`), state
@@ -33,9 +33,9 @@ Tailwind works in HTML fragments, full HTML documents, and TSX artifacts:
 ## Theme CSS variables
 
 When the pair server renders a page, it injects the active theme palette as CSS
-custom properties on `:root` and sets `data-theme-preset` and `data-theme-mode`
-on `<html>`. Use these tokens so pages match both light and dark themes without
-hardcoded colors:
+custom properties on `:root` and sets `data-theme`, `data-theme-preset`, and
+`data-theme-mode` on `<html>`. Use these tokens so pages match both light and
+dark themes without hardcoded colors:
 
 | Token | Role |
 | --- | --- |
@@ -49,7 +49,7 @@ hardcoded colors:
 | `--line` (`--border`), `--line-2` (`--input`) | Hairline and stronger borders |
 | `--accent` (`--primary`, `--ring`) | Interactive highlight and primary action color |
 | `--on-accent` (`--primary-foreground`) | Foreground text placed on `--accent` backgrounds |
-| `--note` | Annotation and warning highlight |
+| `--note` | Annotation note highlight |
 | `--ok` | Positive or completed state |
 | `--red` (`--destructive`) | Destructive or error state |
 | `--ink` | High-contrast surface ink |
@@ -79,10 +79,10 @@ Tailwind utility classes in `className` cleanly override defaults.
 
 - `Page`: Page wrapper with `title` (required), optional `badge`, optional
   `subtitle`, and `children`.
-- `Section`: Titled section block with `title` (required), optional
-  `description`, and `children`.
-- `Card`: Surface panel with optional `title`, optional `subtitle`, and
-  `children`.
+- `Section`: Titled section block with `title` (required), optional `id`,
+  optional `description`, and `children`.
+- `Card`: Surface panel with optional `id`, optional `title`, optional
+  `subtitle`, and `children`.
 - `Badge`: Inline status pill with optional `tone` (`"default"`, `"accent"`,
   `"ok"`, `"warn"`, `"danger"`) and `children`.
 - `Button`: Action button with optional `variant` (`"default"`, `"primary"`,
@@ -95,23 +95,24 @@ Tailwind utility classes in `className` cleanly override defaults.
 - `Table`: Styled responsive HTML table wrapper taking optional `caption`,
   `wrapperClassName`, standard table props, and `children`.
 - `DataTable`: Sortable and filterable data table taking `columns`
-  (`{ key, header, align?, sortable?, accessor?, render? }[]`), `rows`, and
-  optional `rowKey` (a field key string such as `rowKey="id"`, or
-  `(row, index) => string | number`), `searchable`, `searchPlaceholder`,
-  `sortable`, `emptyMessage`, and `caption`.
-- `Progress`: Progress bar taking `value` (required), optional `max` (default
-  `100`), `label`, `showValue`, and `tone` (`"accent"`, `"ok"`, `"warn"`,
-  `"danger"`).
+  (`{ key, header, align?, sortable?, accessor?, render? }[]`, where `render`
+  receives `(row, index)`), `rows`, and optional `id`, `rowKey` (a field key
+  string such as `rowKey="id"`, or `(row, index) => string | number`),
+  `searchable`, `searchPlaceholder`, `sortable`, `emptyMessage`, and `caption`.
+- `Progress`: Progress bar taking `value` (required), optional `id`, optional
+  `max` (default `100`), `label`, `showValue`, and `tone` (`"accent"`, `"ok"`,
+  `"warn"`, `"danger"`).
 - `Separator`: Visual divider taking optional `orientation` (`"horizontal"`,
   `"vertical"`) and `decorative`.
-- `Alert`: Status or alert banner taking optional `title`, optional `tone`
-  (`"default"`, `"accent"`, `"ok"`, `"warn"`, `"danger"`), and `children`.
-- `Callout`: Highlighted aside with optional `tone` (`"accent"`, `"ok"`,
-  `"warn"`, `"danger"`), optional `title`, and `children`.
+- `Alert`: Status or alert banner taking optional `id`, optional `title`,
+  optional `tone` (`"default"`, `"accent"`, `"ok"`, `"warn"`, `"danger"`), and
+  `children`.
+- `Callout`: Highlighted aside with optional `id`, optional `tone` (`"accent"`,
+  `"ok"`, `"warn"`, `"danger"`), optional `title`, and `children`.
 - `Metric` and `MetricGrid`: `MetricGrid` lays out `Metric` tiles, each taking
   `label`, `value` (`string | number`), and optional `delta`.
-- `Tabs`: Tabbed panels taking `tabs` (`{ id, label, content }[]`) and optional
-  `defaultTab`.
+- `Tabs`: Tabbed panels taking `tabs` (`{ id, label, content }[]`), optional
+  `id`, and optional `defaultTab`.
 
 ### Accessible Radix UI primitives
 
@@ -126,8 +127,9 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 - `Tooltip`: Hover and focus tooltip taking `content` (required), `children`,
   and optional `side`, `sideOffset`, and `delayDuration`.
 - `Select`: Accessible dropdown select taking `options`
-  (`{ value, label, disabled? }[]`) and optional `value`, `defaultValue`,
-  `onValueChange`, `placeholder`, `label`, `disabled`, `name`, and `id`.
+  (`{ value, label, disabled? }[]` with non-empty `value` strings) and optional
+  `value`, `defaultValue`, `onValueChange`, `placeholder`, `label`, `disabled`,
+  `name`, and `id`.
 - `Accordion`: Collapsible sections taking `items`
   (`{ value, title, content, disabled? }[]`) and optional `type` (`"single"`,
   `"multiple"`), `collapsible`, `defaultValue`, `value`, and `onValueChange`.
@@ -154,32 +156,34 @@ All 7 Radix UI primitives are exported lazily from `"@/ui"` (loading the bundled
 
 ### Code, formulas, and visuals
 
-- `CodeView`: Syntax-highlighted code and diff viewer. Takes optional `file`,
-  optional `title`, optional `language`, `code` for single-file view, or
-  `before` and `after` for diff view, plus optional `mode` (`"code"`,
+- `CodeView`: Syntax-highlighted code and diff viewer. Takes optional `id`,
+  optional `file`, optional `title`, optional `language`, `code` for single-file
+  view, or `before` and `after` for diff view, plus optional `mode` (`"code"`,
   `"unified"`, `"split"`) and optional `startLine`.
 - `Formula`: Offline LaTeX-to-MathML renderer backed by Temml. Takes `tex`
-  (required), optional `inline`, optional `caption`, optional `copy`, and
+  (required, wrap JavaScript template literals in `String.raw` so backslashes
+  such as `\frac` and `\text` stay intact), optional `id`, optional `inline` (do
+  not combine `inline` with `parts`), optional `caption`, optional `copy`, and
   optional `parts` for color-linked equation explanations (up to 6 items of
   `{ id, symbol, label, text, tone? }`, where `id` matches `/^[\w-]+$/` and
   links to `\part{id}{...}` wrappers inside `tex`, `symbol` is the TeX snippet
   shown on the legend chip, `label` is the bold heading, `text` is the
   explanation, and `tone` is `"blue"`, `"amber"`, `"green"`, `"rose"`,
   `"violet"`, or `"teal"`).
-- `Chart`: ECharts SVG chart taking `option`, optional `height`, and optional
-  `caption`.
+- `Chart`: ECharts SVG chart taking `option`, optional `id`, optional `height`,
+  and optional `caption`.
 - `Diagram`: Mermaid diagram rendered locally via Pele. Takes `source` and
-  optional `caption`.
-- `Plot`: Observable Plot figure taking `render(Plot, width, theme)` and
-  optional `caption`.
+  optional `caption` and `id`.
+- `Plot`: Observable Plot figure taking `render(Plot, width, theme)`, optional
+  `id`, and optional `caption`.
 
 ### Bridge hooks
 
 - `useArtifactData()`: Returns the current revision's `data` payload.
 - `useFeedbackState(key, initialValue, options?)`: Returns `[value, setValue]`
   and includes the value in the reviewer's next feedback batch. `options` takes
-  `label`, `formatValueLabel`, and `hydrate`, or pass the `hydrate` function
-  itself.
+  `label`, `kind` (`"decision"`, `"checklist"`, `"text"`), `pageId`,
+  `formatValueLabel`, and `hydrate`, or pass the `hydrate` function itself.
 - `useInputMeta(key, descriptor)`: Registers human-readable labels and option
   names for custom feedback keys.
 - `usePageTheme()`: Returns the active `"light"` or `"dark"` theme.
@@ -348,8 +352,9 @@ export default function RetrySummary() {
 - Validate TSX and HTML before publishing. Invalid TSX or HTML with unclosed
   `<script>` or `<style>` tags is rejected immediately with a diagnostic.
 - Compare every prop name and value with this reference before publishing. The
-  compiler rejects unknown `"@/ui"` imports, and does not check props. Pass
-  Mermaid text to `Diagram` in `source`, not as children.
+  compiler rejects unknown `"@/ui"` imports and emits non-blocking warnings for
+  common wrong `@/ui` props and broken theme tokens. Pass Mermaid text to
+  `Diagram` in `source`, not as children.
 - Open a page that has a diagram, a chart, or custom script in a browser before
   you share it. Publishing does not check Mermaid syntax or runtime errors.
 

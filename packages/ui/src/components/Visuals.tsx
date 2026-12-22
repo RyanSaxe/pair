@@ -45,10 +45,23 @@ export function Diagram(props: DiagramProps): ReactElement {
 export interface ChartProps {
   id?: string;
   option: echarts.EChartsOption;
-  height?: number;
+  height?: number | string;
   caption?: string;
   className?: string;
   style?: CSSProperties;
+}
+
+function resolveChartHeight(height: number | string | undefined): string {
+  if (typeof height === "number" && Number.isFinite(height)) {
+    return `${height}px`;
+  }
+  if (typeof height === "string") {
+    const trimmed = height.trim();
+    if (trimmed.length > 0) {
+      return /^\d+(?:\.\d+)?$/.test(trimmed) ? `${trimmed}px` : trimmed;
+    }
+  }
+  return "280px";
 }
 
 export function Chart(props: ChartProps): ReactElement {
@@ -65,7 +78,7 @@ export function Chart(props: ChartProps): ReactElement {
       <div
         className="pk-figure-stage"
         ref={hostRef}
-        style={{ height: `${props.height ?? 280}px` }}
+        style={{ height: resolveChartHeight(props.height) }}
       />
       {props.caption && (
         <figcaption className="pk-figure-cap">{props.caption}</figcaption>

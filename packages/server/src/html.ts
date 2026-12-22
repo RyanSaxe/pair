@@ -158,7 +158,7 @@ function formatTokenDecls(tokens: ThemeTokens, indent = "  "): string {
     `${indent}--pk-accent: ${tokens.accent};`,
     `${indent}--pk-accent-fg: ${tokens["on-accent"]};`,
     `${indent}--pk-accent-soft: var(--accent-soft);`,
-    `${indent}--pk-warn: ${tokens.note};`,
+    `${indent}--pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));`,
     `${indent}--pk-ok: ${tokens.ok};`,
     `${indent}--pk-danger: ${tokens.red};`,
     `${indent}--pk-radius: 12px;`,

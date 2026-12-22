@@ -33,7 +33,7 @@ const DERIVED_LIGHT_VARS = `
   --pk-accent-fg: var(--on-accent);
   --pk-accent-soft: var(--accent-soft);
   --pk-ok: var(--ok);
-  --pk-warn: var(--note);
+  --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
   --pk-danger: var(--red);
   --pk-radius: 12px;
   --pk-radius-sm: 8px;

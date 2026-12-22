@@ -535,4 +535,69 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
     ],
   });
   assert.equal(updatedCol.warnings, undefined);
+
+  // @/ui prop checks catch silent empty/broken props while ignoring local components with the same name
+  const propWarned = await handlers.create_artifact({
+    id: "warned-ui-props",
+    title: "Warned UI Props",
+    kind: "tsx",
+    content: `
+      import { Table as UiTable, DataTable, Callout, Button, Chart, Formula, Slider, Select } from "@/ui";
+      export default function BadProps() {
+        return (
+          <div className="bg-white dark:border-border text-gray-800 bg-wash border-line text-ok">
+            <UiTable columns={[]} rows={[]} />
+            <DataTable columns={[{ key: "a", label: "A" }]} data={[]} />
+            <Callout variant="info" tone="warning">Note</Callout>
+            <Button variant="danger">Delete</Button>
+            <Chart options={{}} />
+            <Formula inline parts={[]} tex={"\\frac{1}{2}"} />
+            <Slider value={50} onChange={() => {}} />
+            <Select options={[{ value: "", label: "All" }]} onChange={() => {}} />
+          </div>
+        );
+      }
+    `,
+  });
+  const pw = propWarned.warnings ?? [];
+  assert.ok(pw.some((w) => w.includes("<Table>") && w.includes("DataTable")));
+  assert.ok(pw.some((w) => w.includes("<DataTable>") && w.includes("rows")));
+  assert.ok(
+    pw.some((w) => w.includes("<DataTable>") && w.includes("{ key, header }")),
+  );
+  assert.ok(pw.some((w) => w.includes("<Callout>") && w.includes("tone")));
+  assert.ok(
+    pw.some(
+      (w) => w.includes("<Button>") && w.includes('variant="destructive"'),
+    ),
+  );
+  assert.ok(pw.some((w) => w.includes("<Chart>") && w.includes("option")));
+  assert.ok(pw.some((w) => w.includes("<Formula>") && w.includes("inline")));
+  assert.ok(
+    pw.some((w) => w.includes("<Formula>") && w.includes("String.raw")),
+  );
+  assert.ok(
+    pw.some((w) => w.includes("<Slider>") && w.includes("number array")),
+  );
+  assert.ok(pw.some((w) => w.includes("<Select>") && w.includes('value=""')));
+  assert.ok(pw.some((w) => w.includes('Class "bg-white"')));
+  assert.ok(pw.some((w) => w.includes('Class "text-gray-800"')));
+  assert.ok(pw.some((w) => w.includes('Class "bg-wash"')));
+  assert.ok(pw.some((w) => w.includes('Class "border-line"')));
+  assert.ok(pw.some((w) => w.includes('Class "text-ok"')));
+
+  // Local custom components with matching names never trigger @/ui prop warnings
+  const localCustom = await handlers.create_artifact({
+    id: "local-custom-table",
+    title: "Local Custom Table",
+    kind: "tsx",
+    content: `
+      function Table(_p: { columns: string[]; rows: string[] }) { return <div />; }
+      function Callout(_p: { variant: string }) { return <div />; }
+      export default function Custom() {
+        return <><Table columns={[]} rows={[]} /><Callout variant="info" /></>;
+      }
+    `,
+  });
+  assert.equal(localCustom.warnings, undefined);
 });

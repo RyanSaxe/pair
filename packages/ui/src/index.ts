@@ -1,7 +1,11 @@
 /**
  * Public entrypoint for @/ui and @pair-mcp/sdk inside TSX artifacts.
  */
-export { CodeView, type CodeViewProps } from "./components/CodeView.tsx";
+export {
+  CodeView,
+  type CodeViewMode,
+  type CodeViewProps,
+} from "./components/CodeView.tsx";
 export {
   Alert,
   Button,

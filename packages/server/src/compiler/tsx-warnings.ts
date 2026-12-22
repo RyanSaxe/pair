@@ -6,6 +6,8 @@
  * like `bg-white` / `text-black` without a `dark:` variant).
  */
 
+import { collectUiPropWarnings } from "./tsx-ui-prop-warnings.ts";
+
 interface WarningRule {
   readonly key: string;
   readonly message: (token: string, count: number) => string;
@@ -31,13 +33,43 @@ const UNMAPPED_TOKEN_SUGGESTIONS: Readonly<Record<string, string>> = {
   "bg-surface": "bg-card or bg-muted",
   "text-surface": "text-foreground or text-muted-foreground",
   "bg-page": "bg-background",
-  "text-fg": "text-foreground",
-  "text-subtle": "text-muted-foreground",
+  "bg-canvas": "bg-background",
+  "bg-wash": "bg-muted or bg-secondary",
+  "bg-raise": "bg-popover or bg-card",
+  "bg-elevated": "bg-popover or bg-card",
+  "bg-subtle": "bg-muted",
+  "bg-ink": "bg-popover or bg-card",
   "bg-panel": "bg-card or bg-popover",
+  "text-fg": "text-foreground",
+  "text-fg-2": "text-muted-foreground",
+  "text-fg-3": "text-muted-foreground",
+  "text-subtle": "text-muted-foreground",
+  "border-line": "border-border",
+  "border-line-2": "border-input",
+  "border-subtle": "border-border",
+  "border-surface": "border-border",
+  "text-ok": "text-success",
+  "bg-ok": "bg-success",
+  "text-warn": "text-warning",
+  "bg-warn": "bg-warning",
+  "text-danger": "text-destructive",
+  "bg-danger": "bg-destructive",
+  "text-error": "text-destructive",
+  "bg-error": "bg-destructive",
+  "text-red": "text-destructive",
+  "bg-red": "bg-destructive",
+  "text-note": "text-primary",
+  "bg-note": "bg-primary",
+  "text-info": "text-primary",
+  "bg-info": "bg-primary",
+  "text-success-foreground": "text-foreground or text-primary-foreground",
+  "text-warning-foreground": "text-foreground or text-primary-foreground",
 };
 
 const FIXED_COLOR_RE =
-  /^(?:bg-white|bg-black|text-black|bg-(?:gray|slate|zinc|neutral)-(?:50|100|900|950)|text-(?:gray|slate|zinc|neutral)-(?:900|950))$/;
+  /^(?:bg-white|bg-black|text-black|bg-(?:gray|slate|zinc|neutral|stone)-(?:50|100|900|950)|text-(?:gray|slate|zinc|neutral|stone)-(?:700|800|900|950))$/;
+
+const CLASS_ATTR_NAMES = ["wrapperClassName", "className"] as const;
 
 function formatCount(count: number): string {
   return count > 1 ? ` (${count}x)` : "";
@@ -171,13 +203,12 @@ function tryReadClassNameAttr(
   source: string,
   start: number,
 ): { readonly literals: string[]; readonly end: number } | null {
-  if (
-    !source.startsWith("className", start) ||
-    isIdentChar(source[start - 1])
-  ) {
-    return null;
-  }
-  const eqPos = skipWhitespace(source, start + "className".length);
+  if (isIdentChar(source[start - 1])) return null;
+  const attrName = CLASS_ATTR_NAMES.find((name) =>
+    source.startsWith(name, start),
+  );
+  if (!attrName) return null;
+  const eqPos = skipWhitespace(source, start + attrName.length);
   if (source[eqPos] !== "=") return null;
   const valPos = skipWhitespace(source, eqPos + 1);
   const valStart = source[valPos];
@@ -217,9 +248,20 @@ function extractClassNameGroups(source: string): string[][] {
   return groups;
 }
 
+interface DarkPairing {
+  readonly hasDarkBg: boolean;
+  readonly hasDarkText: boolean;
+}
+
+function hasPairedDarkColor(base: string, dark: DarkPairing): boolean {
+  if (base.startsWith("bg-")) return dark.hasDarkBg;
+  if (base.startsWith("text-")) return dark.hasDarkText;
+  return false;
+}
+
 function matchWarningRule(
   rawToken: string,
-  groupHasDark: boolean,
+  dark: DarkPairing,
 ): { readonly token: string; readonly rule: WarningRule } | null {
   const { base, hasDarkVariant } = stripVariantAndOpacity(rawToken);
   const surfaceHint = SURFACE_TEXT_SUGGESTIONS[base];
@@ -254,7 +296,11 @@ function matchWarningRule(
       },
     };
   }
-  if (!hasDarkVariant && !groupHasDark && FIXED_COLOR_RE.test(base)) {
+  if (
+    !hasDarkVariant &&
+    !hasPairedDarkColor(base, dark) &&
+    FIXED_COLOR_RE.test(base)
+  ) {
     return {
       token: base,
       rule: {
@@ -279,11 +325,17 @@ export function collectTsxAuthoringWarnings(source: string): string[] {
       .join(" ")
       .split(/\s+/)
       .filter((t) => t.length > 0);
-    const groupHasDark = tokens.some(
-      (t) => stripVariantAndOpacity(t).hasDarkVariant,
-    );
+    const parsed = tokens.map((t) => stripVariantAndOpacity(t));
+    const dark: DarkPairing = {
+      hasDarkBg: parsed.some(
+        (p) => p.hasDarkVariant && p.base.startsWith("bg-"),
+      ),
+      hasDarkText: parsed.some(
+        (p) => p.hasDarkVariant && p.base.startsWith("text-"),
+      ),
+    };
     for (const rawToken of tokens) {
-      const matched = matchWarningRule(rawToken, groupHasDark);
+      const matched = matchWarningRule(rawToken, dark);
       if (!matched) continue;
       const existing = hits.get(matched.rule.key);
       if (existing) {
@@ -298,7 +350,10 @@ export function collectTsxAuthoringWarnings(source: string): string[] {
     }
   }
 
-  return [...hits.values()].map((entry) =>
-    entry.rule.message(entry.token, entry.count),
-  );
+  return [
+    ...[...hits.values()].map((entry) =>
+      entry.rule.message(entry.token, entry.count),
+    ),
+    ...collectUiPropWarnings(source),
+  ];
 }
