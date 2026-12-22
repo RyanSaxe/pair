@@ -75,6 +75,7 @@ export const PAIR_WORK_CSS = `
 
 /* Work 3-tab bar (Running / Proposed / Done) */
 .pair-work-tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 4px;
@@ -86,6 +87,35 @@ export const PAIR_WORK_CSS = `
 }
 .pair-work-tabs::-webkit-scrollbar {
   display: none;
+}
+.pair-work-tab-ink {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  width: 0;
+  border-radius: 2px 2px 0 0;
+  background: var(--accent);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(0);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pair-work-tabs[data-ink-ready="1"] .pair-work-tab-ink {
+  opacity: 1;
+}
+.pair-work-tabs[data-ink-snap="1"] .pair-work-tab-ink {
+  transition: none;
+}
+.pair-work-tabs[data-ink-ready="1"] .pair-work-tab[aria-selected="true"] {
+  border-bottom-color: transparent;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pair-work-tab-ink {
+    transition: none;
+  }
 }
 .pair-work-tab {
   display: inline-flex;

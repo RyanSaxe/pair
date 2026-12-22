@@ -5,7 +5,7 @@
  * host-supplied sendIntents radio options when configured, provides an optional
  * hairline overall note, and surfaces a quiet wake-offline notice when needed.
  */
-import type { ReactElement, RefObject } from "react";
+import type { ReactElement, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, FileText, Pencil, Plus, X } from "lucide-react";
 import type {
@@ -404,6 +404,95 @@ function OptionalMessageField(props: {
   );
 }
 
+function SendBannerFold(props: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <div
+      className="send-banner-fold"
+      data-open={props.open ? "true" : "false"}
+      aria-hidden={!props.open || undefined}
+      inert={!props.open || undefined}
+    >
+      <div className="send-banner-fold-inner">{props.children}</div>
+    </div>
+  );
+}
+
+function SendUndoBanner(props: {
+  readonly undo?: UndoDeleteToast | null;
+  readonly onUndoDelete?: (noteId: string) => void;
+}): ReactElement {
+  const { undo, onUndoDelete } = props;
+  return (
+    <SendBannerFold open={Boolean(undo && onUndoDelete)}>
+      {undo && onUndoDelete && (
+        <output key={undo.noteId} className="send-undo-row" aria-live="polite">
+          <span>Note {undo.noteNumber} deleted</span>
+          <button
+            type="button"
+            className="inline-warn-btn"
+            onClick={() => onUndoDelete(undo.noteId)}
+          >
+            Undo
+          </button>
+          <span
+            className="st-drain"
+            aria-hidden="true"
+            style={{ animationDuration: `${UNDO_DELETE_DURATION_MS}ms` }}
+          />
+        </output>
+      )}
+    </SendBannerFold>
+  );
+}
+
+function SendErrorBanners(props: {
+  readonly uploadError?: string | null;
+  readonly errorMessage?: string | null;
+  readonly sending: boolean;
+  readonly canSend: boolean;
+  readonly onClearUploadError?: () => void;
+  readonly onSubmit: () => void;
+}): ReactElement {
+  return (
+    <>
+      <SendBannerFold open={Boolean(props.uploadError)}>
+        {props.uploadError && (
+          <div className="inline-error" role="alert">
+            <span>{props.uploadError}</span>
+            {props.onClearUploadError && (
+              <button
+                type="button"
+                className="inline-warn-btn"
+                onClick={props.onClearUploadError}
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+      </SendBannerFold>
+      <SendBannerFold open={Boolean(props.errorMessage)}>
+        {props.errorMessage && (
+          <div className="inline-error" role="alert">
+            <span>{props.errorMessage}</span>
+            <button
+              type="button"
+              className="inline-warn-btn"
+              disabled={props.sending || !props.canSend}
+              onClick={props.onSubmit}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+      </SendBannerFold>
+    </>
+  );
+}
+
 function SendComposeBanners(props: {
   isOffline: boolean;
   canSend: boolean;
@@ -420,76 +509,44 @@ function SendComposeBanners(props: {
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement {
-  const undo = props.undoDelete;
-  const onUndoDelete = props.onUndoDelete;
   return (
     <>
-      {undo && onUndoDelete && (
-        <output key={undo.noteId} className="send-undo-row" aria-live="polite">
-          <span>Note {undo.noteNumber} deleted</span>
-          <button
-            type="button"
-            className="inline-warn-btn"
-            onClick={() => onUndoDelete(undo.noteId)}
-          >
-            Undo
-          </button>
-          <span
-            className="st-drain"
-            aria-hidden="true"
-            style={{
-              animationDuration: `${UNDO_DELETE_DURATION_MS}ms`,
-            }}
-          />
-        </output>
-      )}
-      {props.uploadState && (
-        <div className="send-upload-progress" aria-live="polite">
-          <span className="cs-muted">
-            Uploading {props.uploadState.fileName}… {props.uploadState.progress}
-            %
-          </span>
-          <div className="send-upload-bar">
-            <div
-              className="send-upload-fill"
-              style={{ width: `${props.uploadState.progress}%` }}
-            />
+      <SendUndoBanner
+        undo={props.undoDelete}
+        onUndoDelete={props.onUndoDelete}
+      />
+      <SendBannerFold open={Boolean(props.uploadState)}>
+        {props.uploadState && (
+          <div className="send-upload-progress" aria-live="polite">
+            <span className="cs-muted">
+              Uploading {props.uploadState.fileName}…{" "}
+              {props.uploadState.progress}%
+            </span>
+            <div className="send-upload-bar">
+              <div
+                className="send-upload-fill"
+                style={{ width: `${props.uploadState.progress}%` }}
+              />
+            </div>
           </div>
-        </div>
-      )}
-      {!props.isOffline && props.wakeFailure && (
-        <WakeOfflineNotice
-          failure={props.wakeFailure}
-          onRetryWake={props.onRetryWake}
-        />
-      )}
-      {props.uploadError && (
-        <div className="inline-error" role="alert">
-          <span>{props.uploadError}</span>
-          {props.onClearUploadError && (
-            <button
-              type="button"
-              className="inline-warn-btn"
-              onClick={props.onClearUploadError}
-            >
-              Dismiss
-            </button>
-          )}
-        </div>
-      )}
-      {props.errorMessage && (
-        <div className="inline-error" role="alert">
-          <span>{props.errorMessage}</span>
-          <button
-            type="button"
-            className="inline-warn-btn"
-            disabled={props.sending || !props.canSend}
-            onClick={props.onSubmit}
-          >
-            Retry
-          </button>
-        </div>
-      )}
+        )}
+      </SendBannerFold>
+      <SendBannerFold open={Boolean(!props.isOffline && props.wakeFailure)}>
+        {!props.isOffline && props.wakeFailure && (
+          <WakeOfflineNotice
+            failure={props.wakeFailure}
+            onRetryWake={props.onRetryWake}
+          />
+        )}
+      </SendBannerFold>
+      <SendErrorBanners
+        uploadError={props.uploadError}
+        errorMessage={props.errorMessage}
+        sending={props.sending}
+        canSend={props.canSend}
+        onClearUploadError={props.onClearUploadError}
+        onSubmit={props.onSubmit}
+      />
     </>
   );
 }

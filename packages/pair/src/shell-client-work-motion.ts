@@ -42,10 +42,12 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
       const rowMap = new Map();
       for (const row of roundEl.querySelectorAll(".pair-prog-row")) {
         const rRect = row.getBoundingClientRect();
+        const noteEl = row.querySelector(".pair-prog-note");
         rowMap.set(workProgRowKey(row), {
           top: rRect.top,
           height: rRect.height,
           state: row.getAttribute("data-state") || "",
+          noteText: noteEl ? noteEl.textContent.trim() : "",
         });
       }
       roundCard = {
@@ -243,6 +245,22 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
             animateExpandIn(row, true);
           } else {
             animateFlipY(row, prevRow.top);
+            const noteEl = row.querySelector(".pair-prog-note");
+            const nextNote = noteEl ? noteEl.textContent.trim() : "";
+            if (
+              noteEl &&
+              nextNote &&
+              nextNote !== prevRow.noteText &&
+              typeof noteEl.animate === "function"
+            ) {
+              noteEl.animate(
+                [
+                  { opacity: 0.25, transform: "translateY(3px)" },
+                  { opacity: 1, transform: "translateY(0)" },
+                ],
+                { duration: 180, easing: WORK_EASE }
+              );
+            }
           }
         }
       }

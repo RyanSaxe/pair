@@ -7,6 +7,7 @@
  */
 import type { ReactElement } from "react";
 import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
+import { useListFlip } from "../hooks/useMotionPrimitives.ts";
 import {
   ArrowUp,
   Bell,
@@ -233,6 +234,7 @@ function WorkbenchRow(props: {
       role="tab"
       className="cw-row"
       aria-selected={props.selected}
+      data-flip-key={item.key}
       data-unread={item.unread ? "" : undefined}
       data-incoming={incoming ? "true" : undefined}
       data-pinned={pinned ? "" : undefined}
@@ -339,6 +341,9 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   const scrollKey = props.selectedKey
     ? `${props.effectiveView}:${props.isSearching ? 1 : 0}:${props.selectedKey}`
     : null;
+  const flipEpoch = `${props.effectiveView}:${props.isSearching ? 1 : 0}:${props.searchText}:${props.scopedNamespace ?? ""}`;
+  const flipOrder = props.items.map((item) => item.key).join("\0");
+  useListFlip(listRef, flipEpoch, flipOrder);
 
   useEffect(() => {
     if (incomingPulseSeq === prevPulseSeqRef.current) return;

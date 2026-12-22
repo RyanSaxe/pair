@@ -707,26 +707,43 @@
   transform: rotate(180deg);
 }
 
-/* Step timeline aligned to 17.5px glyph axis */
+/* Step timeline aligned to 17.5px glyph axis (padding lives on inner row for 0px tail-roll jitter) */
 .tec-tl {
   list-style: none;
   margin: 0 8px 6px 11px;
   padding: 2px 0 4px 15px;
   border-left: 1.5px solid var(--line);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
 }
 
 .tec-tl-item {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
   min-width: 0;
   font-size: 12px;
   line-height: 1.4;
   color: var(--fg-2);
+}
+
+.tec-tl-inner {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.tec-tl-exiting {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+@keyframes tec-step-out {
+  to {
+    height: 0;
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 
 .tec-tl-item[data-state="running"] {

@@ -5,6 +5,7 @@ import {
   SHELL_CLIENT_TSX_SCRIPT,
 } from "./shell-client-chrome.ts";
 import { SHELL_CLIENT_EDGES_SCRIPT } from "./shell-client-edges.ts";
+import { SHELL_CLIENT_NAV_MOTION_SCRIPT } from "./shell-client-nav-motion.ts";
 import { SHELL_CLIENT_NEW_WORK_SCRIPT } from "./shell-client-new-work.ts";
 import { SHELL_CLIENT_WORK_MOTION_SCRIPT } from "./shell-client-work-motion.ts";
 import {
@@ -479,6 +480,7 @@ export function buildShellClientScript(
 
   ${SHELL_CLIENT_NEW_WORK_SCRIPT}
   ${SHELL_CLIENT_WORK_MOTION_SCRIPT}
+  ${SHELL_CLIENT_NAV_MOTION_SCRIPT}
 
   ${SHELL_CLIENT_CHROME_SCRIPT}
 
@@ -521,7 +523,7 @@ export function buildShellClientScript(
     if (snapshotBadgeEl) snapshotBadgeEl.hidden = !isSnapshot;
     const roundPop = popMap.round;
     if (roundPop && typeof data.roundPopHtml === "string") {
-      roundPop.innerHTML = data.roundPopHtml;
+      patchRoundPopSmooth(roundPop, data.roundPopHtml);
     }
     syncPastRoundStatus(isSnapshot, data.round, data.latestRound);
   }
@@ -529,7 +531,7 @@ export function buildShellClientScript(
   function syncNavChrome(data) {
     if (!navEl) return;
     if (typeof data.navHtml === "string") {
-      navEl.innerHTML = data.navHtml;
+      patchNavChromeSmooth(navEl, data.navHtml);
     }
     for (const item of navEl.querySelectorAll(".pair-nav-item")) {
       const itemPath = new URL(

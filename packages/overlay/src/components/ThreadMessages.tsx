@@ -7,7 +7,7 @@ import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, FileText, Sparkles } from "lucide-react";
+import { ArrowDown, Check, FileText, Sparkles } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -17,7 +17,7 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
-import { useAutoScrollToBottom } from "../hooks/useAutoScroll.ts";
+import { useThreadLiveMotion } from "../hooks/useThreadMotion.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
@@ -374,7 +374,10 @@ function ThreadMessageItem(props: {
     .map((step, idx) => renderStepRow(step, idx))
     .filter((el): el is ReactElement => el !== null);
   return (
-    <div className={msg.author === "reviewer" ? "msg you" : "msg agent"}>
+    <div
+      className={msg.author === "reviewer" ? "msg you" : "msg agent"}
+      data-msg-id={msg.id}
+    >
       <div className="who">
         {msg.author === "agent" && (
           <>
@@ -506,9 +509,15 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
         onPick={props.onPickOption}
       />
     ) : null;
-  const scrollRef = useAutoScrollToBottom(
-    `${props.messages.length}:${props.acknowledgedMessageId ?? ""}:${visibleStatusText ?? ""}`,
-  );
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const threadMotion = useThreadLiveMotion({
+    scrollRef,
+    threadKey: props.threadId,
+    messages: props.messages,
+    pendingCount: 0,
+    statusText: visibleStatusText,
+    scrollToBottomOnOpen: true,
+  });
   return (
     <div ref={scrollRef} className="thread">
       {props.messages.map((msg, idx) => {
@@ -540,12 +549,24 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       })}
       {quickPicks}
       {visibleStatusText && (
-        <div className="msg agent">
+        <div className="msg agent" data-working-row="true">
           <div className="who">
             <Sparkles size={13} />
             <b>Agent</b>
           </div>
           <div className="working">{visibleStatusText}</div>
+        </div>
+      )}
+      {threadMotion.hasNewBelow && (
+        <div className="thread-jump-wrap is-sticky">
+          <button
+            type="button"
+            className="thread-jump-pill"
+            onClick={threadMotion.jumpToLatest}
+          >
+            <ArrowDown size={12} aria-hidden="true" />
+            <span>New reply</span>
+          </button>
         </div>
       )}
     </div>

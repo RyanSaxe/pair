@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useListFlip } from "../hooks/useMotionPrimitives.ts";
 import {
   Archive,
   ArrowUpRight,
@@ -168,7 +169,7 @@ function WorkbenchHubRow(props: {
   const showPhoneAction = isArchived || !props.isCurrent;
 
   return (
-    <div className="cw-hub-row-wrap">
+    <div className="cw-hub-row-wrap" data-flip-key={item.artifactId}>
       <button
         type="button"
         role="tab"
@@ -246,6 +247,12 @@ export function WorkbenchHubList(props: WorkbenchHubListProps): ReactElement {
     { key: "offline", title: "Offline", items: props.groups.offline },
     { key: "archived", title: "Archived", items: props.groups.archived },
   ].filter((sec) => sec.items.length > 0);
+  const flipOrder = sections
+    .map(
+      (sec) => `${sec.key}:${sec.items.map((it) => it.artifactId).join(",")}`,
+    )
+    .join("|");
+  useListFlip(listRef, `hubs:${props.isSearching ? 1 : 0}`, flipOrder);
 
   return (
     <nav className="cw-list" aria-label="Hubs list">

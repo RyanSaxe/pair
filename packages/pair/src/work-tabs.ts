@@ -133,7 +133,7 @@ export function renderWorkPageContent(options: {
 </div>
 ${progressBlock}
 <div class="pair-work-tabs-wrap" data-work-tabs-wrap="1" data-work-active-tab="${activeTab}">
-  <div class="pair-work-tabs" role="tablist" aria-label="Work tabs">${tabButtons}</div>
+  <div class="pair-work-tabs" role="tablist" aria-label="Work tabs">${tabButtons}<span class="pair-work-tab-ink" data-work-tab-ink="1" aria-hidden="true"></span></div>
   <div class="pk-stack pair-work-cards" id="pairWorkCards" role="tabpanel" aria-labelledby="pairWorkTab-${activeTab}" data-work-cards="1">
     ${cardsHtml}
     <p class="pair-work-empty" data-work-empty="1"${emptyHidden}>${emptyText}</p>

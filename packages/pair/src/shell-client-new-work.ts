@@ -321,7 +321,55 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     }
   }
 
-  function syncWorkTabDom() {
+  function syncWorkTabInk(wrap, animate) {
+    const tabList = wrap.querySelector(".pair-work-tabs");
+    const ink = wrap.querySelector("[data-work-tab-ink]");
+    const activeBtn = wrap.querySelector('[data-work-tab-btn][aria-selected="true"]');
+    if (
+      !(tabList instanceof HTMLElement) ||
+      !(ink instanceof HTMLElement) ||
+      !(activeBtn instanceof HTMLElement)
+    ) {
+      return;
+    }
+    const reduced =
+      typeof prefersReducedWorkMotion === "function" &&
+      prefersReducedWorkMotion();
+    if (!animate || reduced) {
+      tabList.setAttribute("data-ink-snap", "1");
+    } else {
+      tabList.removeAttribute("data-ink-snap");
+    }
+    ink.style.width = activeBtn.offsetWidth + "px";
+    ink.style.transform = "translateX(" + activeBtn.offsetLeft + "px)";
+    tabList.setAttribute("data-ink-ready", "1");
+    if (!animate || reduced) {
+      ink.getBoundingClientRect();
+      tabList.removeAttribute("data-ink-snap");
+    }
+  }
+
+  function animateWorkTabSwitch(cardsEl) {
+    if (!cardsEl || typeof cardsEl.animate !== "function") return;
+    if (
+      typeof prefersReducedWorkMotion === "function" &&
+      prefersReducedWorkMotion()
+    ) {
+      return;
+    }
+    if (typeof cardsEl.getAnimations === "function") {
+      for (const anim of cardsEl.getAnimations()) anim.cancel();
+    }
+    cardsEl.animate(
+      [
+        { opacity: 0, transform: "translateY(4px)" },
+        { opacity: 1, transform: "translateY(0)" },
+      ],
+      { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }
+
+  function syncWorkTabDom(opts) {
     const wrap = document.querySelector("[data-work-tabs-wrap]");
     if (!(wrap instanceof HTMLElement)) return;
     const defaultTab = wrap.getAttribute("data-work-active-tab") || "proposed";
@@ -339,6 +387,7 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       btn.setAttribute("aria-selected", String(active));
       btn.tabIndex = active ? 0 : -1;
     }
+    syncWorkTabInk(wrap, Boolean(opts && opts.animateInk));
 
     const cardsEl = wrap.querySelector("[data-work-cards]");
     if (!(cardsEl instanceof HTMLElement)) return;
@@ -374,10 +423,15 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
 
   function selectWorkTab(tabId, focusTab) {
     if (!WORK_TAB_ORDER.includes(tabId)) return;
+    const changed = selectedWorkTab !== tabId;
     closeProposalMenus(false);
     selectedWorkTab = tabId;
     stayingProposalIds.clear();
-    syncWorkTabDom();
+    syncWorkTabDom({ animateInk: changed });
+    if (changed) {
+      const cardsEl = document.querySelector("[data-work-cards]");
+      if (cardsEl instanceof HTMLElement) animateWorkTabSwitch(cardsEl);
+    }
     if (focusTab) {
       const btn = document.querySelector('[data-work-tab-btn="' + tabId + '"]');
       if (btn instanceof HTMLButtonElement) btn.focus();
@@ -516,6 +570,11 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
       evt.preventDefault();
       selectWorkTab(WORK_TAB_ORDER[nextIdx], true);
     }
+  });
+
+  window.addEventListener("resize", () => {
+    const wrap = document.querySelector("[data-work-tabs-wrap]");
+    if (wrap instanceof HTMLElement) syncWorkTabInk(wrap, false);
   });
 
   function handleWorkUiClick(target) {

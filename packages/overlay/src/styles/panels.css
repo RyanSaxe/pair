@@ -582,6 +582,52 @@
   color: var(--fg);
 }
 
+/* Smart-scroll "New reply" jump pill for scrolled-up readers */
+.thread-jump-wrap {
+  position: relative;
+  height: 0;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.thread-jump-wrap.is-sticky {
+  position: sticky;
+  bottom: 8px;
+  height: auto;
+  margin-top: -32px;
+}
+
+.thread-jump-pill {
+  position: absolute;
+  bottom: 10px;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--fg);
+  border: 1px solid var(--line-2);
+  box-shadow: var(--shadow-pop);
+  font: 550 12px/1 var(--sans);
+  cursor: pointer;
+}
+
+.thread-jump-wrap.is-sticky .thread-jump-pill {
+  position: static;
+}
+
+@media (hover: hover) {
+  .thread-jump-pill:hover {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+}
+
 /* Popover hidden-anchor sub-header strip and inline delivery warnings */
 .pop-hidden-strip {
   display: flex;

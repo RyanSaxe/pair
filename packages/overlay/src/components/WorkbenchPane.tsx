@@ -9,7 +9,11 @@ import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { Check, Sparkles } from "lucide-react";
+import { ArrowDown, Check, Sparkles } from "lucide-react";
+import {
+  useThreadLiveMotion,
+  type ThreadMotionEntry,
+} from "../hooks/useThreadMotion.ts";
 import {
   detectDocumentTheme,
   subscribeDocumentTheme,
@@ -302,6 +306,7 @@ function MessageEntry(props: {
   return (
     <div
       className={props.opening ? "cw-msg is-agent cw-ask-lead" : rowClass}
+      data-msg-id={props.messageId}
       data-pending={props.pending ? "" : undefined}
     >
       <div className="cw-msg-who">
@@ -462,7 +467,7 @@ function ThreadLiveFooter(props: {
         </div>
       )}
       {props.statusText && (
-        <div className="cw-msg is-agent">
+        <div className="cw-msg is-agent" data-working-row="true">
           <div className="cw-msg-who">
             <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
             <b>Agent</b>
@@ -751,72 +756,16 @@ function PaneReadingContent(
   return <NotificationReadingDoc item={item} />;
 }
 
-function useWorkbenchAutoScroll(options: {
-  scrollRef: RefObject<HTMLDivElement | null>;
-  itemKey: string;
-  scrollToBottom: boolean;
-  visible: boolean;
-}): void {
-  const { scrollRef, itemKey, scrollToBottom, visible } = options;
-  const pinnedBottomRef = useRef(scrollToBottom);
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !itemKey || !visible) return undefined;
-    pinnedBottomRef.current = scrollToBottom;
-    const apply = (): void => {
-      el.scrollTop = scrollToBottom ? el.scrollHeight : 0;
-    };
-    apply();
-    const rafId = window.requestAnimationFrame(apply);
-    return (): void => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [scrollRef, itemKey, scrollToBottom, visible]);
-
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el) return undefined;
-    let prevHeight = el.clientHeight;
-    const onScroll = (): void => {
-      const gap = el.scrollHeight - el.clientHeight - el.scrollTop;
-      pinnedBottomRef.current = gap <= 32;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    let observer: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      observer = new ResizeObserver(() => {
-        const nextHeight = el.clientHeight;
-        if (nextHeight < prevHeight && pinnedBottomRef.current) {
-          el.scrollTop = el.scrollHeight;
-        }
-        prevHeight = nextHeight;
-      });
-      observer.observe(el);
-    }
-    return (): void => {
-      el.removeEventListener("scroll", onScroll);
-      observer?.disconnect();
-    };
-  }, [scrollRef]);
-}
-
-function buildThreadScrollKey(
-  threadItem: WorkbenchThreadItem,
-  visiblePendingCount: number,
-  live: {
-    readonly statusText?: string;
-    readonly acknowledgedMessageId?: string;
-  },
-): string {
-  const totalCount = threadItem.messages.length + visiblePendingCount;
-  return `${threadItem.key}:${totalCount}:${live.statusText ?? ""}:${live.acknowledgedMessageId ?? ""}`;
-}
+const EMPTY_MOTION_MESSAGES: readonly ThreadMotionEntry[] = [];
 
 function derivePaneState(props: WorkbenchPaneProps): {
   itemKey: string;
   scrollToBottom: boolean;
   showComposer: boolean;
   targetApiBase: string;
+  messages: readonly ThreadMotionEntry[];
+  pendingCount: number;
+  statusText?: string;
 } {
   const item = props.item;
   if (item?.kind !== "thread") {
@@ -825,6 +774,8 @@ function derivePaneState(props: WorkbenchPaneProps): {
       scrollToBottom: props.pendingForItem.length > 0,
       showComposer: false,
       targetApiBase: props.apiBase,
+      messages: EMPTY_MOTION_MESSAGES,
+      pendingCount: 0,
     };
   }
   const visiblePendingCount = filterUndeliveredPending(
@@ -835,30 +786,69 @@ function derivePaneState(props: WorkbenchPaneProps): {
     item,
     artifactId: props.artifactId,
     feedbackStatus: props.feedbackStatus,
+    feedbackRuns: props.feedbackRuns,
     localThreads: props.localThreads,
   });
   return {
-    itemKey: buildThreadScrollKey(item, visiblePendingCount, live),
+    itemKey: item.key,
     scrollToBottom:
       props.pendingForItem.length > 0 ||
       Boolean(live.statusText) ||
       item.messages.length > 1,
     showComposer: !item.resolved,
     targetApiBase: resolveTargetApiBase(props.apiBase, item.targetId),
+    messages: item.messages,
+    pendingCount: visiblePendingCount,
+    statusText: live.statusText,
   };
+}
+
+function resolveScrollClassName(item: WorkbenchItem | null): string {
+  return item?.kind === "page" && isOriginRelativeHref(item.href)
+    ? "cw-scroll is-live-preview"
+    : "cw-scroll";
+}
+
+function WorkbenchNewReplyPill(props: {
+  readonly visible: boolean;
+  readonly onClick: () => void;
+}): ReactElement | null {
+  if (!props.visible) return null;
+  return (
+    <div className="thread-jump-wrap">
+      <button
+        type="button"
+        className="thread-jump-pill"
+        onClick={props.onClick}
+      >
+        <ArrowDown size={12} aria-hidden="true" />
+        <span>New reply</span>
+      </button>
+    </div>
+  );
 }
 
 export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
   useEffect(() => subscribeDocumentTheme(setTheme), []);
-  const { itemKey, scrollToBottom, showComposer, targetApiBase } =
-    derivePaneState(props);
-  useWorkbenchAutoScroll({
-    scrollRef,
+  const {
     itemKey,
     scrollToBottom,
+    showComposer,
+    targetApiBase,
+    messages,
+    pendingCount,
+    statusText,
+  } = derivePaneState(props);
+  const threadMotion = useThreadLiveMotion({
+    scrollRef,
+    threadKey: itemKey,
+    messages,
+    pendingCount,
+    statusText,
     visible: props.visible ?? true,
+    scrollToBottomOnOpen: scrollToBottom,
   });
   const { paneRef, onReturnToSearch } = props;
 
@@ -907,20 +897,17 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           />
         </div>
       )}
-      <div
-        ref={scrollRef}
-        className={
-          props.item?.kind === "page" && isOriginRelativeHref(props.item.href)
-            ? "cw-scroll is-live-preview"
-            : "cw-scroll"
-        }
-      >
+      <div ref={scrollRef} className={resolveScrollClassName(props.item)}>
         <PaneReadingContent
           {...props}
           targetApiBase={targetApiBase}
           theme={theme}
         />
       </div>
+      <WorkbenchNewReplyPill
+        visible={threadMotion.hasNewBelow}
+        onClick={threadMotion.jumpToLatest}
+      />
       {props.undoDelete && (
         <output className="cw-toast">
           <span>Note {props.undoDelete.noteNumber} deleted</span>

@@ -2,13 +2,19 @@
  * Subcomponents and pure helpers for the Unified Top-Edge Console.
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, Copy, X } from "lucide-react";
 import type {
   DeliveryReceipt,
   LiveRunStep,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
+import {
+  MOTION_EASE,
+  MOTION_ENTER_MS,
+  animateOpenHeight,
+  prefersReducedMotion,
+} from "../hooks/useMotionPrimitives.ts";
 import {
   extractThreadIdFromRunId,
   type CalmRunSummary,
@@ -174,12 +180,102 @@ export function StatusPips(props: {
   );
 }
 
+interface PrevTimelineSnap {
+  keys: Set<string>;
+  nodes: Map<string, { readonly clone: HTMLElement; readonly height: number }>;
+}
+
+function stepKey(step: LiveRunStep): string {
+  return `${step.at}:${step.text}`;
+}
+
+function mountExitingStepGhost(
+  ol: HTMLOListElement,
+  clone: HTMLElement,
+  height: number,
+): void {
+  if (height <= 0 || typeof clone.animate !== "function") return;
+  clone.removeAttribute("data-step-key");
+  clone.setAttribute("data-step-ghost", "1");
+  clone.setAttribute("aria-hidden", "true");
+  clone.classList.add("tec-tl-exiting");
+  ol.insertBefore(clone, ol.firstChild);
+  const anim = clone.animate(
+    [
+      { height: `${height}px`, opacity: 1, transform: "translateY(0)" },
+      { height: "0px", opacity: 0, transform: "translateY(-4px)" },
+    ],
+    { duration: MOTION_ENTER_MS, easing: MOTION_EASE },
+  );
+  const cleanup = (): void => {
+    if (clone.parentNode) clone.remove();
+  };
+  anim.addEventListener("finish", cleanup, { once: true });
+  anim.addEventListener("cancel", cleanup, { once: true });
+}
+
+function animateTimelineDelta(
+  ol: HTMLOListElement,
+  prev: PrevTimelineSnap | null,
+  nextKeys: ReadonlySet<string>,
+): void {
+  for (const ghost of ol.querySelectorAll("[data-step-ghost]")) {
+    ghost.remove();
+  }
+  if (!prev || prefersReducedMotion()) return;
+  for (const [key, entry] of prev.nodes.entries()) {
+    if (!nextKeys.has(key)) {
+      mountExitingStepGhost(ol, entry.clone, entry.height);
+    }
+  }
+  for (const li of ol.querySelectorAll<HTMLElement>("[data-step-key]")) {
+    const key = li.getAttribute("data-step-key");
+    if (key && !prev.keys.has(key)) {
+      animateOpenHeight(li, {
+        durationMs: MOTION_ENTER_MS,
+        translateY: 4,
+        fromOpacity: 0,
+      });
+    }
+  }
+}
+
+function snapshotTimelineNodes(ol: HTMLOListElement): PrevTimelineSnap {
+  const keys = new Set<string>();
+  const nodes = new Map<
+    string,
+    { readonly clone: HTMLElement; readonly height: number }
+  >();
+  for (const li of ol.querySelectorAll<HTMLElement>("[data-step-key]")) {
+    const key = li.getAttribute("data-step-key");
+    if (!key) continue;
+    keys.add(key);
+    const clone = li.cloneNode(true);
+    if (clone instanceof HTMLElement) {
+      nodes.set(key, { clone, height: li.getBoundingClientRect().height });
+    }
+  }
+  return { keys, nodes };
+}
+
 function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   const { run } = props;
   const steps = run.recentSteps;
+  const listRef = useRef<HTMLOListElement | null>(null);
+  const prevSnapRef = useRef<PrevTimelineSnap | null>(null);
+
+  useLayoutEffect(() => {
+    const ol = listRef.current;
+    if (!ol) return;
+    const nextKeys = new Set(steps.map(stepKey));
+    animateTimelineDelta(ol, prevSnapRef.current, nextKeys);
+    prevSnapRef.current = snapshotTimelineNodes(ol);
+  }, [steps]);
+
   return (
-    <ol className="tec-tl" aria-label={`${run.label} steps`}>
+    <ol ref={listRef} className="tec-tl" aria-label={`${run.label} steps`}>
       {steps.map((step, idx) => {
+        const key = stepKey(step);
         const state = resolveStepState(
           step,
           idx === steps.length - 1,
@@ -188,12 +284,15 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
         const clock = formatStepClock(step.at);
         return (
           <li
-            key={`${step.at}:${step.text}`}
+            key={key}
+            data-step-key={key}
             className="tec-tl-item"
             data-state={state}
           >
-            {clock && <span className="tec-tl-time">{clock}</span>}
-            <span className="tec-tl-text">{step.text}</span>
+            <span className="tec-tl-inner">
+              {clock && <span className="tec-tl-time">{clock}</span>}
+              <span className="tec-tl-text">{step.text}</span>
+            </span>
           </li>
         );
       })}
