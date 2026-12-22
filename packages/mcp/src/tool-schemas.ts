@@ -508,6 +508,7 @@ export interface SetStatusResult {
   readonly targetId: string;
   readonly status?: StatusLine;
   readonly runs: Record<string, LiveRun>;
+  readonly warning?: string;
 }
 
 export interface PairToolHandlers {

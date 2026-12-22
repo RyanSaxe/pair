@@ -905,12 +905,14 @@ function buildSetStatusHandler(
       label: input.label,
       state: input.state,
       threadId: input.threadId,
+      guardUnansweredThread: true,
     });
     return {
       ok: true,
       targetId: input.targetId,
       ...(result.status ? { status: result.status } : {}),
       runs: result.runs,
+      ...(result.warning ? { warning: result.warning } : {}),
     };
   };
 }

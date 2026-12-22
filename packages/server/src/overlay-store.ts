@@ -189,6 +189,7 @@ export const TargetStatusUpdateInputSchema = z
     state: LiveRunStateSchema.optional(),
     threadId: z.string().min(1).optional(),
     pruneCompleted: z.boolean().optional(),
+    guardUnansweredThread: z.boolean().optional(),
   })
   .refine((data) => data.text !== undefined || data.state !== undefined, {
     message: "Provide text or state.",
@@ -200,6 +201,7 @@ export type TargetStatusUpdateInput = z.input<
 export interface TargetStatusUpdateResult {
   readonly status?: StatusLine;
   readonly runs: Record<string, LiveRun>;
+  readonly warning?: string;
 }
 
 const OverlaySidecarSchema = z.object({

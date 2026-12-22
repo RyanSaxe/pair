@@ -508,4 +508,24 @@ void test("read_thread advances a running Sent to agent run to Reading thread an
     state: "running",
   });
   assert.equal(lastStep(), "Editing styles");
+
+  // Calling set_status(state: "done") on an unanswered thread keeps it running until reply_thread
+  const guarded = await handlers.set_status({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+    text: "Ready to reply",
+    state: "done",
+  });
+  assert.equal(guarded.runs[`thread:${thread.id}`]?.state, "running");
+  assert.equal(lastStep(), "Ready to reply");
+  assert.match(guarded.warning ?? "", /reply_thread/);
+
+  // reply_thread appends the agent answer and atomically marks the thread run done
+  await handlers.reply_thread({
+    targetId: "thread-ms-art",
+    threadId: thread.id,
+    text: "All set.",
+  });
+  const afterReply = buildFeedbackState(env.hub.store, "thread-ms-art");
+  assert.equal(afterReply.runs?.[`thread:${thread.id}`]?.state, "done");
 });

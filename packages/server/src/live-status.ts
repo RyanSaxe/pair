@@ -460,21 +460,86 @@ export function recordWakeMilestoneIfLive(
   });
 }
 
+function extractGuardedThreadId(
+  input: z.output<typeof TargetStatusUpdateInputSchema>,
+  runId: string,
+): string | undefined {
+  const explicit = input.threadId?.trim();
+  if (explicit) return explicit;
+  if (runId.startsWith("thread:")) {
+    const tail = runId.slice("thread:".length).trim();
+    if (tail) return tail;
+  }
+  return undefined;
+}
+
+function hasUnansweredReviewerMessage(
+  store: PairStore,
+  targetId: string,
+  threadId: string,
+): boolean {
+  const thread = store.getThread(targetId, threadId);
+  if (!thread || thread.state === "resolved") return false;
+  const last = thread.messages.at(-1);
+  return last?.author === "reviewer";
+}
+
+function guardUnansweredThreadDone(options: {
+  readonly store: PairStore;
+  readonly targetId: string;
+  readonly runId: string;
+  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
+  readonly trimmedText: string;
+}): {
+  readonly input: z.output<typeof TargetStatusUpdateInputSchema>;
+  readonly trimmedText: string;
+  readonly warning?: string;
+} {
+  const { store, targetId, runId, input, trimmedText } = options;
+  if (!input.guardUnansweredThread || input.state !== "done") {
+    return { input, trimmedText };
+  }
+  const threadId = extractGuardedThreadId(input, runId);
+  if (!threadId || !hasUnansweredReviewerMessage(store, targetId, threadId)) {
+    return { input, trimmedText };
+  }
+  const nextText = trimmedText || "Preparing reply";
+  return {
+    input: { ...input, state: "running", text: nextText },
+    trimmedText: nextText,
+    warning: `Thread ${threadId} still has an unanswered reviewer message. Kept run running because reply_thread marks it done automatically.`,
+  };
+}
+
 export function updateTargetStatus(
   deps: { readonly store: PairStore; readonly sse: SseBroker },
   targetId: string,
   rawInput: TargetStatusUpdateInput,
 ): TargetStatusUpdateResult {
-  const input = TargetStatusUpdateInputSchema.parse(rawInput);
+  const parsedInput = TargetStatusUpdateInputSchema.parse(rawInput);
   const sidecar = readOverlaySidecar(deps.store, targetId);
   const now = new Date().toISOString();
-  const trimmedText = typeof input.text === "string" ? input.text.trim() : "";
+  const rawTrimmedText =
+    typeof parsedInput.text === "string" ? parsedInput.text.trim() : "";
 
-  if (isStatusClearInput(input, trimmedText)) {
-    return clearTargetStatus({ deps, targetId, sidecar, input, now });
+  if (isStatusClearInput(parsedInput, rawTrimmedText)) {
+    return clearTargetStatus({
+      deps,
+      targetId,
+      sidecar,
+      input: parsedInput,
+      now,
+    });
   }
 
-  const runId = resolveEffectiveRunId(input);
+  const runId = resolveEffectiveRunId(parsedInput);
+  const { input, trimmedText, warning } = guardUnansweredThreadDone({
+    store: deps.store,
+    targetId,
+    runId,
+    input: parsedInput,
+    trimmedText: rawTrimmedText,
+  });
   const currentRuns = sidecar.runs ?? {};
   const nextRun = buildUpdatedLiveRun({
     store: deps.store,
@@ -506,11 +571,12 @@ export function updateTargetStatus(
     trimmedText,
     now,
   });
-  return persistAndBroadcastStatus({
+  const persisted = persistAndBroadcastStatus({
     deps,
     targetId,
     sidecar,
     status,
     runs: nextRuns,
   });
+  return warning ? { ...persisted, warning } : persisted;
 }

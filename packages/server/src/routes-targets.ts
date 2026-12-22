@@ -409,11 +409,15 @@ async function handleUpdateTargetStatus(
   const targetId = decodeSegment(rawTargetId);
   const raw = await readJsonBody(ctx.req);
   const input = TargetStatusUpdateInputSchema.parse(raw);
-  const result = updateTargetStatus(ctx, targetId, input);
+  const result = updateTargetStatus(ctx, targetId, {
+    ...input,
+    guardUnansweredThread: true,
+  });
   sendJson(ctx.res, 200, {
     ok: true,
     ...(result.status ? { status: result.status } : {}),
     runs: result.runs,
+    ...(result.warning ? { warning: result.warning } : {}),
   });
 }
 
