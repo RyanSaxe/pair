@@ -31,7 +31,7 @@ const REPLY_THEME_TOKENS_STYLE = `
     --primary-foreground: #ffffff;
     --on-accent: #ffffff;
     --ok: #40a02b;
-    --note: #df8e1d;
+    --note: #8839ef;
     --red: #d20f39;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 5%, transparent);
     --reply-page: #eff1f5;
@@ -58,7 +58,7 @@ const REPLY_THEME_TOKENS_STYLE = `
     --primary-foreground: #1e1e2e;
     --on-accent: #1e1e2e;
     --ok: #a6e3a1;
-    --note: #f9e2af;
+    --note: #cba6f7;
     --red: #f38ba8;
     --reply-bg-soft: color-mix(in srgb, var(--foreground) 7%, transparent);
     --reply-page: #1a1a27;

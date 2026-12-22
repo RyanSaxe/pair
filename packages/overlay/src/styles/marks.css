@@ -113,7 +113,7 @@
   .mark-corner-trigger[data-variant="draft"]
   .mark-bubble-svg {
   fill: color-mix(in srgb, var(--note) 16%, var(--raise));
-  stroke: color-mix(in srgb, var(--note) 82%, #78350f);
+  stroke: color-mix(in srgb, var(--note) 84%, var(--fg));
 }
 
 .mark-corner-trigger .mark-bubble-count {
@@ -134,7 +134,7 @@
 .ov-root[data-theme="light"]
   .mark-corner-trigger[data-variant="draft"]
   .mark-bubble-count {
-  color: color-mix(in srgb, var(--note) 78%, #1c1917);
+  color: color-mix(in srgb, var(--note) 82%, var(--fg));
 }
 
 @media (hover: hover) {

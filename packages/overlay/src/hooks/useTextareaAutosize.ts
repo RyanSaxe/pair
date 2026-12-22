@@ -122,13 +122,19 @@ export function useTextareaAutosize(
       return undefined;
     }
     let lastW = el.clientWidth;
+    let rafId: number | null = null;
     const ro = new ResizeObserver(() => {
       if (el.clientWidth === lastW) return;
       lastW = el.clientWidth;
-      apply(true);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        apply(true);
+      });
     });
     ro.observe(el);
     return (): void => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
     };
   }, [ref, value, fill, maxHeight]);

@@ -8,7 +8,7 @@
  */
 import type { MouseEvent, ReactElement, RefObject } from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ArrowUp, Minus, MoreHorizontal } from "lucide-react";
+import { Minus, MoreHorizontal, Send } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import {
@@ -327,9 +327,8 @@ function DockSendButton(props: {
       onClick={props.onOpenSend}
     >
       <span className="ic">
-        <ArrowUp size={15} />
+        <Send size={15} />
       </span>
-      <span className="lb">Send</span>
       {!props.folded && badge && (
         <span
           className="send-cnt"

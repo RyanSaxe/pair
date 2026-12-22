@@ -67,7 +67,7 @@
   --fg-3: #7c7f93;
   --accent: #1e66f5;
   --on-accent: #ffffff;
-  --note: #df8e1d;
+  --note: #8839ef;
   --note-fg: color-mix(in srgb, var(--note) 70%, var(--fg));
   --ok: #40a02b;
   --red: #d20f39;
@@ -99,7 +99,7 @@
   --fg-3: #7f849c;
   --accent: #89b4fa;
   --on-accent: #1e1e2e;
-  --note: #f9e2af;
+  --note: #cba6f7;
   --note-fg: var(--note);
   --ok: #a6e3a1;
   --red: #f38ba8;

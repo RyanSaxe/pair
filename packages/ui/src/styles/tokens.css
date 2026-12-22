@@ -31,7 +31,7 @@
     );
     --pk-ok: var(--ok, light-dark(#40a02b, #a6e3a1));
     --pk-ok-soft: color-mix(in srgb, var(--pk-ok) 12%, transparent);
-    --pk-warn: var(--note, light-dark(#df8e1d, #f9e2af));
+    --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
     --pk-warn-soft: color-mix(in srgb, var(--pk-warn) 12%, transparent);
     --pk-danger: var(--red, light-dark(#d20f39, #f38ba8));
     --pk-danger-soft: color-mix(in srgb, var(--pk-danger) 12%, transparent);

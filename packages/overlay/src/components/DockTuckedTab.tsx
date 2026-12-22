@@ -6,7 +6,6 @@
  */
 import { Fragment, type MouseEvent, type ReactElement } from "react";
 import {
-  ArrowUp,
   Bell,
   ChevronDown,
   ChevronLeft,
@@ -17,6 +16,7 @@ import {
   Menu,
   MessageSquare,
   PanelLeft,
+  Send,
   Sparkles,
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
@@ -109,7 +109,7 @@ function renderSummaryIcon(icon: DockSummaryChip["icon"]): ReactElement {
     case "bell":
       return <Bell size={11} aria-hidden="true" />;
     case "send":
-      return <ArrowUp size={11} aria-hidden="true" />;
+      return <Send size={11} aria-hidden="true" />;
     case "comments":
       return <MessageSquare size={11} aria-hidden="true" />;
     case "sidebar":

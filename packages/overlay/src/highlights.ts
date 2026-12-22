@@ -35,8 +35,8 @@ const HIGHLIGHT_NAMES: readonly HighlightName[] = [
 ];
 
 const DEFAULT_HL = {
-  lightNote: "#df8e1d",
-  darkNote: "#f9e2af",
+  lightNote: "#8839ef",
+  darkNote: "#cba6f7",
   lightAccent: "#1e66f5",
   darkAccent: "#89b4fa",
 } as const;

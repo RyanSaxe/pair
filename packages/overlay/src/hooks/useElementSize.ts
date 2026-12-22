@@ -42,12 +42,21 @@ export function useElementSize(
   useEffect(() => {
     const el = ref.current;
     if (!el) return undefined;
-    const ro = new ResizeObserver(measure);
+    let rafId: number | null = null;
+    const scheduleMeasure = (): void => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measure();
+      });
+    };
+    const ro = new ResizeObserver(scheduleMeasure);
     ro.observe(el);
-    window.addEventListener("resize", measure);
+    window.addEventListener("resize", scheduleMeasure);
     return (): void => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener("resize", measure);
+      window.removeEventListener("resize", scheduleMeasure);
     };
   }, [ref, measure]);
 

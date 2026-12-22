@@ -474,10 +474,18 @@
   box-shadow: 0 0 0 2px var(--ink);
 }
 
-/* Polished Send button: calm accent tint when idle, crisp solid var(--accent) when queued */
+/* Unified square Send cell across vertical rails and horizontal bars */
 .dock [data-act="send"] {
   position: relative;
   overflow: visible;
+  flex: none;
+  width: var(--dock-btn);
+  height: var(--dock-btn);
+  min-width: var(--dock-btn);
+  min-height: var(--dock-btn);
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--dock-btn-r);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
@@ -502,27 +510,18 @@
   }
 }
 
-/* Desktop vertical Send cell: permanent square slot with shoulder count badge */
-.dock.rail [data-act="send"] {
-  width: var(--dock-btn);
-  height: var(--dock-btn);
-  min-height: var(--dock-btn);
-  justify-content: center;
-  padding: 0;
-}
-
-.dock.rail [data-act="send"] .ic {
+.dock [data-act="send"] .ic {
   width: 15px;
   height: 15px;
 }
 
-.dock.rail [data-act="send"] .ic svg {
+.dock [data-act="send"] .ic svg {
   width: 15px;
   height: 15px;
-  stroke-width: 2.2;
+  stroke-width: 2;
 }
 
-.dock.rail [data-act="send"] .send-cnt {
+.dock [data-act="send"] .send-cnt {
   position: absolute;
   top: -5px;
   right: -5px;
@@ -541,7 +540,7 @@
   pointer-events: none;
 }
 
-.dock.rail [data-act="send"] .send-cnt[data-wide="true"] {
+.dock [data-act="send"] .send-cnt[data-wide="true"] {
   top: -6px;
   right: -8px;
   min-width: 14px;
@@ -562,43 +561,6 @@
   [data-act="send"]
   .send-cnt[data-wide="true"] {
   right: -5px;
-}
-
-/* Horizontal Send button: concentric height and fixed 80px desktop cell so 1-2 digit counts never shift buttons */
-.dock:not(.rail) [data-act="send"] {
-  height: var(--dock-btn);
-  min-height: var(--dock-btn);
-  min-width: 80px;
-  justify-content: center;
-  padding: 0 10px;
-  border-radius: var(--dock-btn-r);
-  gap: 5px;
-  font-size: 12px;
-  line-height: 1;
-  letter-spacing: -0.008em;
-}
-
-.dock:not(.rail) [data-act="send"] .ic {
-  display: none;
-}
-
-.dock:not(.rail) [data-act="send"] .lb {
-  margin-inline: 0;
-}
-
-.dock:not(.rail) [data-act="send"] .send-cnt {
-  display: inline-grid;
-  place-items: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4.5px;
-  margin-left: 1px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--on-accent) 92%, transparent);
-  color: var(--accent);
-  font: 700 10px/1 var(--sans);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
 }
 
 /* Side rail layout */
@@ -811,10 +773,6 @@
     width: 32px;
     min-width: 32px;
   }
-  .dock:not(.rail):not(.min) [data-act="send"] {
-    padding: 0 10px;
-    font-size: 12px;
-  }
   .dock:not(.rail).min .pill.grip.is-h-tab {
     height: 28px;
     min-height: 28px;
@@ -826,9 +784,6 @@
 @media (max-width: 640px) {
   .dock-group-sep {
     display: none;
-  }
-  .dock:not(.rail) [data-act="send"] {
-    min-width: 56px;
   }
 }
 
@@ -874,13 +829,6 @@
     min-width: 30px;
     height: var(--dock-btn);
   }
-  .dock:not(.rail):not(.min) [data-act="send"] {
-    flex: none;
-    min-width: 48px;
-    padding: 0 10px;
-    gap: 5px;
-    font-size: 12px;
-  }
   .dock:not(.rail):not(.min) .dock-cap-sep,
   .dock:not(.rail):not(.min) .dock-sep {
     margin-inline: 1px;
@@ -909,12 +857,6 @@
   .dock:not(.rail):not(.min) .grip {
     width: 26px;
     min-width: 26px;
-  }
-  .dock:not(.rail):not(.min) [data-act="send"] {
-    padding: 0 8px;
-    min-width: 40px;
-    gap: 3px;
-    font-size: 11.5px;
   }
   .dock:not(.rail):not(.min) .dock-cap-sep,
   .dock:not(.rail):not(.min) .dock-sep {
