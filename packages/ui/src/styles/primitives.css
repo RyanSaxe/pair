@@ -246,9 +246,9 @@
     }
   }
 
-  /* Crisp, thin, theme-matched scrollbars across @/ui scroll containers */
+  /* Crisp, thin, theme-matched scrollbars across @/ui scroll containers
+     (leave root html unstyled so macOS keeps native overlay scrollbars) */
   :where(
-    html,
     .pk-page *,
     .pk-code-scroll,
     .pk-split-pane,
@@ -260,7 +260,6 @@
   }
 
   :where(
-    html,
     .pk-page *,
     .pk-code-scroll,
     .pk-split-pane,
@@ -272,7 +271,6 @@
   }
 
   :where(
-    html,
     .pk-page *,
     .pk-code-scroll,
     .pk-split-pane,
@@ -283,7 +281,6 @@
   }
 
   :where(
-    html,
     .pk-page *,
     .pk-code-scroll,
     .pk-split-pane,
@@ -295,7 +292,6 @@
   }
 
   :where(
-      html,
       .pk-page *,
       .pk-code-scroll,
       .pk-split-pane,
@@ -306,7 +302,6 @@
   }
 
   :where(
-    html,
     .pk-page *,
     .pk-code-scroll,
     .pk-split-pane,

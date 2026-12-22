@@ -104,8 +104,6 @@ export const PAIR_SHELL_CSS = `
 }
 html {
   overflow-x: clip;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-2) transparent;
 }
 html, body {
   min-height: 100%;
