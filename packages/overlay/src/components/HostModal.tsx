@@ -218,6 +218,45 @@ function shouldShowCounter(
   return len >= threshold;
 }
 
+function ComposerFieldFooter(props: {
+  readonly field: HostModalComposerField;
+  readonly attachments: readonly Attachment[];
+  readonly apiBase: string;
+  readonly uploading: boolean;
+  readonly disabled: boolean;
+  readonly onUploadFiles: (files: readonly File[]) => void;
+  readonly onOpenDraw: () => void;
+  readonly onPreviewAttachment: (att: Attachment, editable: boolean) => void;
+  readonly onRemoveAttachment: (id: string) => void;
+}): ReactElement | null {
+  const hasToolbar =
+    Boolean(props.field.allowAttach) ||
+    Boolean(props.field.allowDraw) ||
+    props.uploading;
+  if (props.attachments.length === 0 && !hasToolbar) return null;
+  return (
+    <div className="composer-footer">
+      {props.attachments.length > 0 && (
+        <div className="composer-atts-shelf">
+          <AttachmentThumbStrip
+            attachments={props.attachments}
+            apiBase={props.apiBase}
+            onPreview={props.onPreviewAttachment}
+            onRemove={props.onRemoveAttachment}
+          />
+        </div>
+      )}
+      <ComposerToolbar
+        field={props.field}
+        uploading={props.uploading}
+        disabled={props.disabled}
+        onUploadFiles={props.onUploadFiles}
+        onOpenDraw={props.onOpenDraw}
+      />
+    </div>
+  );
+}
+
 function ComposerFieldRow(props: {
   readonly modalId: string;
   readonly field: HostModalComposerField;
@@ -263,16 +302,6 @@ function ComposerFieldRow(props: {
         )}
       </div>
       <div className="composer hm-composer">
-        {props.attachments.length > 0 && (
-          <div className="composer-atts-shelf">
-            <AttachmentThumbStrip
-              attachments={props.attachments}
-              apiBase={props.apiBase}
-              onPreview={props.onPreviewAttachment}
-              onRemove={props.onRemoveAttachment}
-            />
-          </div>
-        )}
         <div className="composer-scroll hm-composer-scroll">
           <textarea
             ref={textareaRef}
@@ -287,12 +316,16 @@ function ComposerFieldRow(props: {
             onKeyDown={handleKeyDown}
           />
         </div>
-        <ComposerToolbar
+        <ComposerFieldFooter
           field={props.field}
+          attachments={props.attachments}
+          apiBase={props.apiBase}
           uploading={props.uploading}
           disabled={props.uploading || props.submitting || atAttachCap}
           onUploadFiles={props.onUploadFiles}
           onOpenDraw={props.onOpenDraw}
+          onPreviewAttachment={props.onPreviewAttachment}
+          onRemoveAttachment={props.onRemoveAttachment}
         />
       </div>
     </div>

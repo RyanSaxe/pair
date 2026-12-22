@@ -415,77 +415,80 @@ export function WorkbenchSearchBar(
         sheetHandle={props.sheetHandle}
         onClose={props.onClose}
       >
-        <button type="button" className="cw-back" onClick={props.onBack}>
-          <ChevronLeft size={16} aria-hidden="true" />
-          <span>{props.backLabel}</span>
-        </button>
-        <span className="ic cw-grip" aria-hidden="true" title="Drag to move">
-          <GripVertical size={14} />
-        </span>
-        <span className="ic cw-hd-ic" aria-hidden="true">
-          <Search size={15} />
-        </span>
-        <div ref={wrapRef} className="cw-q">
-          <QueryMirror
-            segments={props.parsed.segments}
-            scrollLeft={scrollLeft}
-            tokRef={tokRef}
-          />
-          <input
-            ref={props.inputRef}
-            type="text"
-            role="combobox"
-            aria-label="Search or filter by namespace"
-            aria-autocomplete="list"
-            aria-expanded={props.menuOpen}
-            aria-controls="cw-menu"
-            aria-activedescendant={
-              activeMatch ? `cw-opt-${activeMatch}` : undefined
-            }
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={placeholder}
-            value={props.query}
-            onChange={(ev) => {
-              const el = ev.currentTarget;
-              setScrollLeft(el.scrollLeft);
-              props.onQueryChange(
-                el.value,
-                el.selectionStart ?? el.value.length,
-              );
-            }}
-            onSelect={(ev) => {
-              const el = ev.currentTarget;
-              setScrollLeft(el.scrollLeft);
-              props.onCaretChange(el.selectionStart ?? el.value.length);
-            }}
-            onScroll={(ev) => setScrollLeft(ev.currentTarget.scrollLeft)}
-            onKeyDown={(ev) =>
-              dispatchSearchInputKey(ev, props, {
-                activeIdx: clampedIdx,
-                setActiveIdx,
-              })
-            }
-          />
-          {props.menuOpen && props.completion && (
-            <NamespaceMenu
-              completion={props.completion}
-              activeIdx={clampedIdx}
-              onHover={setActiveIdx}
-              onSelect={props.onCompleteNamespace}
+        <div className="cw-hd-search">
+          <button type="button" className="cw-back" onClick={props.onBack}>
+            <ChevronLeft size={16} aria-hidden="true" />
+            <span>{props.backLabel}</span>
+          </button>
+          <span className="ic cw-grip" aria-hidden="true" title="Drag to move">
+            <GripVertical size={14} />
+          </span>
+          <span className="ic cw-hd-ic" aria-hidden="true">
+            <Search size={15} />
+          </span>
+          <div ref={wrapRef} className="cw-q">
+            <QueryMirror
+              segments={props.parsed.segments}
+              scrollLeft={scrollLeft}
+              tokRef={tokRef}
             />
-          )}
+            <input
+              ref={props.inputRef}
+              type="text"
+              role="combobox"
+              aria-label="Search or filter by namespace"
+              aria-autocomplete="list"
+              aria-expanded={props.menuOpen}
+              aria-controls="cw-menu"
+              aria-activedescendant={
+                activeMatch ? `cw-opt-${activeMatch}` : undefined
+              }
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={placeholder}
+              value={props.query}
+              onChange={(ev) => {
+                const el = ev.currentTarget;
+                setScrollLeft(el.scrollLeft);
+                props.onQueryChange(
+                  el.value,
+                  el.selectionStart ?? el.value.length,
+                );
+              }}
+              onSelect={(ev) => {
+                const el = ev.currentTarget;
+                setScrollLeft(el.scrollLeft);
+                props.onCaretChange(el.selectionStart ?? el.value.length);
+              }}
+              onScroll={(ev) => setScrollLeft(ev.currentTarget.scrollLeft)}
+              onKeyDown={(ev) =>
+                dispatchSearchInputKey(ev, props, {
+                  activeIdx: clampedIdx,
+                  setActiveIdx,
+                })
+              }
+            />
+            {props.menuOpen && props.completion && (
+              <NamespaceMenu
+                completion={props.completion}
+                activeIdx={clampedIdx}
+                onHover={setActiveIdx}
+                onSelect={props.onCompleteNamespace}
+              />
+            )}
+          </div>
         </div>
+        <span className="cw-hd-div" aria-hidden="true" />
+        <WorkbenchTabs
+          effectiveView={props.effectiveView}
+          inboxCount={props.inboxCount}
+          waitingCount={props.waitingCount}
+          hubsLiveCount={props.hubsLiveCount}
+          searchMatchCount={props.searchMatchCount}
+          query={props.query}
+          onChangeView={props.onChangeView}
+        />
       </SurfaceHeader>
-      <WorkbenchTabs
-        effectiveView={props.effectiveView}
-        inboxCount={props.inboxCount}
-        waitingCount={props.waitingCount}
-        hubsLiveCount={props.hubsLiveCount}
-        searchMatchCount={props.searchMatchCount}
-        query={props.query}
-        onChangeView={props.onChangeView}
-      />
     </div>
   );
 }

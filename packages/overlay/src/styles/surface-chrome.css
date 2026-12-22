@@ -23,6 +23,10 @@
   --ov-close-size: 36px;
 }
 
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"]) {
+  --ov-hd-h: 44px;
+}
+
 .ov-root[data-vv-coarse="true"] {
   --ov-close-size: 36px;
 }
@@ -103,6 +107,16 @@
   cursor: ns-resize;
 }
 
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-hd[data-sheet-handle="true"] {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"]) .ov-hd-pill {
+  display: none;
+}
+
 .ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] button,
 .ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] a {
   cursor: pointer;
@@ -112,7 +126,8 @@
   cursor: text;
 }
 
-.ov-root[data-surface-mode="sheet"][data-vv-short="true"] .ov-hd {
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"][data-vv-short="true"]
+  .ov-hd[data-sheet-handle="true"] {
   padding-top: 8px;
   padding-bottom: 0;
 }

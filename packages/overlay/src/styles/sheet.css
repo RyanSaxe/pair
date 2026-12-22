@@ -33,15 +33,46 @@
 /* Header & top chrome */
 .cw-top {
   grid-column: 1 / -1;
+  grid-row: 1;
   position: relative;
   z-index: 10;
   display: flex;
   flex-direction: column;
   min-width: 0;
+  container-type: inline-size;
+  container-name: cw-top;
 }
 
 .cw-hd {
-  padding: 0 10px 0 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: var(--ov-hd-h) auto;
+  align-items: center;
+  height: auto;
+  min-height: var(--ov-hd-h);
+  padding: 0;
+  gap: 0;
+}
+
+.cw-hd-search {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 12px;
+}
+
+.cw-hd-div {
+  display: none;
+}
+
+.cw-hd > .ov-close {
+  grid-column: 2;
+  grid-row: 1;
+  margin-right: 8px;
 }
 
 .cw-grip {
@@ -478,7 +509,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 14px 10px 28px;
+  padding: 6px 14px 6px 28px;
   border-bottom: 1px solid var(--cw-line);
   min-width: 0;
 }
@@ -835,6 +866,41 @@
   opacity: 1;
 }
 
+/* Compact 1-row idle reply composer (single-line, no attachments) */
+.cw-reply .composer[data-compact="true"] {
+  flex-direction: row;
+  align-items: center;
+}
+
+.cw-reply .composer[data-compact="true"] .composer-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  justify-content: center;
+}
+
+.cw-reply .composer[data-compact="true"] textarea {
+  min-height: 44px;
+  padding: 12px 6px 12px 12px;
+}
+
+.cw-reply .composer[data-compact="true"] .composer-footer {
+  flex: none;
+  background: transparent;
+  border-top: 0;
+}
+
+.cw-reply .composer[data-compact="true"] .composer-bar {
+  background: transparent;
+  border-top: 0;
+  padding: 5px 6px 5px 2px;
+  gap: 2px;
+}
+
+.cw-reply .composer[data-compact="true"] .composer-bar .grow {
+  display: none;
+}
+
 .cw-reply-tool {
   color: var(--fg-2);
 }
@@ -901,12 +967,16 @@
     font-size: 16px;
   }
 
-  .sheet.cw .cw-reply {
+  .ov-root[data-vv-narrow="true"] .sheet.cw .cw-reply {
     padding-bottom: max(10px, env(safe-area-inset-bottom));
   }
 
   .cw-reply textarea {
     font-size: 16px;
     line-height: 22px;
+  }
+
+  .cw-reply .composer[data-compact="true"] textarea {
+    padding: 11px 6px 11px 12px;
   }
 }

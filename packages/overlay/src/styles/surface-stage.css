@@ -189,7 +189,7 @@
   .ov-stage[data-placement="sheet-bottom"]
   > .ov-surface[data-tray-tall="true"] {
   border-radius: var(--ov-radius, 16px);
-  max-height: 94%;
+  max-height: 100%;
 }
 
 .ov-root[data-surface-mode="floating"] .ov-stage {
