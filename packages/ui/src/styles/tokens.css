@@ -147,7 +147,7 @@
 
   :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)
     textarea {
-    resize: vertical;
+    resize: none;
   }
 
   :where(#__pair_tsx_root__, .pk-page, .pk-dialog-content, .pk-popover-content)

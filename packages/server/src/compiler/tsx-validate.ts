@@ -411,6 +411,24 @@ function validateModuleImports(options: {
   );
 }
 
+const DISALLOWED_PAIR_IGNORE_PATTERNS = [
+  /["']data-pair-ignore["']\s*:/,
+  /\.setAttribute\s*\(\s*["']data-pair-ignore["']/,
+  /\.dataset\s*(?:\.\s*pairIgnore\b|\[\s*["']pairIgnore["']\s*\])/,
+];
+
+export function validateCompiledTsxDisallowedAttrs(code: string): void {
+  const mapIdx = code.lastIndexOf("\n//# sourceMappingURL=");
+  const body = mapIdx === -1 ? code : code.slice(0, mapIdx);
+  for (const pattern of DISALLOWED_PAIR_IGNORE_PATTERNS) {
+    if (pattern.test(body)) {
+      throw new Error(
+        'Disallowed attribute "data-pair-ignore" in author TSX: author artifacts must remain reviewable and annotatable. Remove data-pair-ignore from your component.',
+      );
+    }
+  }
+}
+
 export function validateCompiledTsxUiImports(code: string): void {
   const statements = extractTopLevelModuleStatements(code);
   validateModuleImports({

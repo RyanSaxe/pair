@@ -156,7 +156,7 @@
   .pk-textarea {
     min-height: 88px;
     padding: 9px 11px;
-    resize: vertical;
+    resize: none;
   }
 
   .pk-input::placeholder,

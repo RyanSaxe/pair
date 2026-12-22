@@ -32,10 +32,12 @@ import { buildTsxErrorHtml, buildTsxShellHtml } from "./shell.ts";
 import {
   RADIX_VALUE_EXPORTS,
   UI_VALUE_EXPORTS,
+  validateCompiledTsxDisallowedAttrs,
   validateCompiledTsxEntryExport,
   validateCompiledTsxUiImports,
   validateCompiledTsxUnboundUiComponents,
 } from "./tsx-validate.ts";
+import { validateTsxUiProps } from "./tsx-ui-prop-warnings.ts";
 import { collectTsxAuthoringWarnings } from "./tsx-warnings.ts";
 
 export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS, collectTsxAuthoringWarnings };
@@ -280,8 +282,10 @@ async function bundleTsx(
   }
   const outputMeta = Object.values(result.metafile.outputs)[0];
   validateCompiledTsxUiImports(output.text);
+  validateCompiledTsxDisallowedAttrs(output.text);
   validateCompiledTsxUnboundUiComponents(output.text);
   validateCompiledTsxEntryExport(outputMeta?.exports ?? [], options.kind);
+  validateTsxUiProps(source);
   const warnings = collectTsxAuthoringWarnings(source);
   return {
     code: output.text,

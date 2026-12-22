@@ -934,3 +934,53 @@ void test("create_artifact and create_collection auto-register detected wake ide
   assert.equal(hub.store.getTargetLiveness("wake-art"), "live");
   assert.equal(hub.store.getArtifact("wake-art")?.lease?.pid, otherLivePid);
 });
+
+void test("create_artifact and create_collection enforce 40-char page title and 60-char target title caps", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-title-cap-"));
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+  });
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const bound = await hub.listen();
+  const tools = createToolHandlers({
+    hub,
+    baseUrl: bound.url,
+    openBrowserUrl: () => {},
+  });
+
+  await assert.rejects(
+    () =>
+      tools.create_artifact({
+        title: "A".repeat(61),
+        content: "<p>too long</p>",
+      }),
+    /at most 60 characters/i,
+  );
+  await assert.rejects(
+    () =>
+      tools.create_collection({
+        title: "Valid collection",
+        pages: [
+          { id: "p1", title: "B".repeat(41), content: "<p>too long</p>" },
+        ],
+      }),
+    /at most 40 characters/i,
+  );
+  await assert.rejects(
+    () =>
+      tools.create_artifact({
+        collectionId: "col-1",
+        pageId: "p1",
+        title: "C".repeat(41),
+        content: "<p>too long</p>",
+      }),
+    /at most 40 characters/i,
+  );
+});

@@ -787,7 +787,14 @@ const OVERLAY_GET_HANDLERS: Readonly<
     const pageId = ctx.url.searchParams.get("pageId") ?? undefined;
     const route = ctx.url.searchParams.get("route") ?? undefined;
     sendJson(ctx.res, 200, {
-      snapshots: buildSnapshotSummaries(ctx.store, targetId, { pageId, route }),
+      snapshots: buildSnapshotSummaries(ctx.store, targetId, {
+        pageId,
+        route,
+        resolvePluginSnapshots: (collection) =>
+          ctx.plugins
+            .getPlugin(collection.providerId)
+            ?.getCollectionSnapshots?.({ collection, pageId, route }),
+      }),
     });
   },
   "/events": (ctx, targetId) => {

@@ -26,9 +26,9 @@ export default function CardsPage() {
       <Section title="Decision">
         <Decision
           id="preview-decision"
-          question="Try clicking a decision option"
+          label="Try clicking a decision option"
           options={[
-            { value: "clean", label: "Feels fast and clean", description: "Real hydrated @/ui Decision.", recommended: true },
+            { value: "clean", label: "Feels fast and clean", description: "Real hydrated @/ui Decision." },
             { value: "tweak", label: "Spot a tweak", description: "Leave a note or drawing." },
           ]}
         />
@@ -36,10 +36,10 @@ export default function CardsPage() {
       <Section title="Scope">
         <Checklist
           id="preview-scope"
-          title="Verification checklist"
+          label="Verification checklist"
           items={[
-            { id: "desktop", label: "Desktop Chrome", description: "Quiet rail + sidebar toggle in dock" },
-            { id: "phone", label: "iPhone WebKit", description: "Zero zoom and clean touch scroll" },
+            { id: "desktop", label: "Desktop Chrome", detail: "Quiet rail + sidebar toggle in dock" },
+            { id: "phone", label: "iPhone WebKit", detail: "Zero zoom and clean touch scroll" },
           ]}
         />
       </Section>

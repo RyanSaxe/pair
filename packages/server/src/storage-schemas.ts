@@ -247,18 +247,7 @@ export function mergeCollectionUpdate(
 }
 
 export function buildThreadMessage(
-  input: Pick<
-    z.output<typeof AddThreadMessageInputSchema>,
-    | "id"
-    | "author"
-    | "text"
-    | "html"
-    | "tsx"
-    | "ack"
-    | "agreed"
-    | "selectedOptionId"
-    | "attachments"
-  >,
+  input: Omit<z.output<typeof AddThreadMessageInputSchema>, "state">,
   timestamp: string,
 ): ThreadMessage {
   return ThreadMessageSchema.parse({

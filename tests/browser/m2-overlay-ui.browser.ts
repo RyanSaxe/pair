@@ -28,9 +28,9 @@ export default function Showcase() {
       <Section title="Interactive Decision">
         <Decision
           id="dock-style"
-          question="Which Comment button style?"
+          label="Which Comment button style?"
           options={[
-            { value: "icon", label: "Icon-only Comment", description: "Compact dock.", recommended: true },
+            { value: "icon", label: "Icon-only Comment", description: "Compact dock." },
             { value: "labeled", label: "Labeled pill", description: "Wider desktop dock." },
           ]}
         />
@@ -39,10 +39,10 @@ export default function Showcase() {
       <Section title="Interactive Checklist">
         <Checklist
           id="m2-scope"
-          title="Included in recovery build"
+          label="Included in recovery build"
           items={[
-            { id: "c1", label: "Real pair-mcp Preact overlay", description: "DrawingStage, 90ms cursor, ReplyFrame" },
-            { id: "c2", label: "Real CodeView", description: "Copy, wrap, and code/unified/split modes" },
+            { id: "c1", label: "Real pair-mcp Preact overlay", detail: "DrawingStage, 90ms cursor, ReplyFrame" },
+            { id: "c2", label: "Real CodeView", detail: "Copy, wrap, and code/unified/split modes" },
           ]}
         />
       </Section>
@@ -103,64 +103,69 @@ async function setupLiveHub(): Promise<{
     heartbeatMs: 0,
   });
   await hub.listen();
+  try {
+    const createRes = await fetch(`${hub.url}/api/artifacts`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        title: "Real TSX Showcase",
+        kind: "tsx",
+        content: TSX_SHOWCASE_SOURCE,
+        namespace: "artifact",
+        lease: {
+          holderId: "agent-m2",
+          cli: "claude-code",
+          startedAt: new Date().toISOString(),
+          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+        },
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const created: unknown = await createRes.json();
+    assert.ok(
+      typeof created === "object" &&
+        created !== null &&
+        "artifact" in created &&
+        typeof created.artifact === "object" &&
+        created.artifact !== null &&
+        "id" in created.artifact &&
+        typeof created.artifact.id === "string",
+    );
+    const artifactId = created.artifact.id;
 
-  const createRes = await fetch(`${hub.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      title: "Real TSX Showcase",
-      kind: "tsx",
-      content: TSX_SHOWCASE_SOURCE,
+    hub.store.createThread(artifactId, {
+      anchor: { type: "element", selector: "#demo-anchored-block" },
+      text: "Check anchor visibility when scrolled off-screen",
+    });
+    hub.store.saveNotification({
+      id: "notif-here-1",
+      providerId: "artifact",
       namespace: "artifact",
-      lease: {
-        holderId: "agent-m2",
-        cli: "claude-code",
-        startedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      targetId: artifactId,
+      title: "Agent replied",
+      summary: "Verified Catppuccin Mocha dark tokens.",
+      category: "reply",
+      href: `/a/${artifactId}`,
+      fallbackHref: `/a/${artifactId}`,
+      unread: true,
+      createdAt: new Date().toISOString(),
+    });
+    hub.indexDb.rebuild();
+
+    return {
+      dir,
+      url: `${hub.url}/a/${artifactId}`,
+      artifactId,
+      close: async () => {
+        await hub.close();
+        rmSync(dir, { recursive: true, force: true });
       },
-    }),
-  });
-  assert.equal(createRes.status, 201);
-  const created: unknown = await createRes.json();
-  assert.ok(
-    typeof created === "object" &&
-      created !== null &&
-      "artifact" in created &&
-      typeof created.artifact === "object" &&
-      created.artifact !== null &&
-      "id" in created.artifact &&
-      typeof created.artifact.id === "string",
-  );
-  const artifactId = created.artifact.id;
-
-  hub.store.createThread(artifactId, {
-    anchor: { type: "element", selector: "#demo-anchored-block" },
-    text: "Check anchor visibility when scrolled off-screen",
-  });
-  hub.store.saveNotification({
-    id: "notif-here-1",
-    providerId: "artifact",
-    namespace: "artifact",
-    targetId: artifactId,
-    title: "Agent replied",
-    summary: "Verified Catppuccin Mocha dark tokens.",
-    category: "reply",
-    href: `/a/${artifactId}`,
-    fallbackHref: `/a/${artifactId}`,
-    unread: true,
-    createdAt: new Date().toISOString(),
-  });
-  hub.indexDb.rebuild();
-
-  return {
-    dir,
-    url: `${hub.url}/a/${artifactId}`,
-    artifactId,
-    close: async () => {
-      await hub.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
+    };
+  } catch (err) {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) + lifted Preact @ryansaxe/pair-overlay", async (t) => {

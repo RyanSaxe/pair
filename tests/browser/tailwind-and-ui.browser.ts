@@ -222,7 +222,7 @@ async function setupBrowserHub(t: TestContext): Promise<{
         export default function Architecture(){
           return <div style={{height:3000}}>
             <Diagram source="flowchart LR; Browser --> Hub"/>
-            <Diagram chart="flowchart LR; Invalid --> Prop"/>
+            <Diagram source="" />
           </div>
         }`,
       },

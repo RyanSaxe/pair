@@ -16,8 +16,10 @@ interface ParsedAttr {
 
 interface ParsedTag {
   readonly canonical: string;
+  readonly localName: string;
   readonly attrs: ReadonlyMap<string, ParsedAttr>;
   readonly hasChildren: boolean;
+  readonly closeEnd: number;
 }
 
 interface PropWarningRule {
@@ -476,6 +478,16 @@ function matchUiTagHead(
   return { localName, canonical, afterName: pos + 1 + localName.length };
 }
 
+function findClosingTagEnd(
+  source: string,
+  afterOpenTag: number,
+  localName: string,
+): number {
+  const closeToken = `</${localName}>`;
+  const closeIdx = source.indexOf(closeToken, afterOpenTag);
+  return closeIdx === -1 ? afterOpenTag : closeIdx + closeToken.length;
+}
+
 function tryReadUiTag(
   source: string,
   pos: number,
@@ -488,8 +500,17 @@ function tryReadUiTag(
   const hasChildren =
     !parsed.selfClosing &&
     hasNonEmptyJsxChildren(source, parsed.end, head.localName);
+  const closeEnd = parsed.selfClosing
+    ? parsed.end
+    : findClosingTagEnd(source, parsed.end, head.localName);
   return {
-    tag: { canonical: head.canonical, attrs: parsed.attrs, hasChildren },
+    tag: {
+      canonical: head.canonical,
+      localName: head.localName,
+      attrs: parsed.attrs,
+      hasChildren,
+      closeEnd,
+    },
     end: parsed.end,
   };
 }
@@ -654,6 +675,110 @@ function checkTag(tag: ParsedTag, add: AddWarning): void {
   SPECIAL_CHECKS[tag.canonical]?.(tag, add);
 }
 
+function skipWsAndJsxComments(source: string, start: number): number {
+  let i = skipSpaces(source, start);
+  while (i < source.length) {
+    if (source.startsWith("{/*", i)) {
+      const end = source.indexOf("*/}", i + 3);
+      if (end === -1) return source.length;
+      i = skipSpaces(source, end + 3);
+      continue;
+    }
+    break;
+  }
+  return i;
+}
+
+function matchTagNameAt(source: string, pos: number): string | null {
+  if (source[pos] !== "<") return null;
+  const match = /^([A-Za-z][\w$]*)[\s/>]/.exec(source.slice(pos + 1));
+  return match?.[1] ?? null;
+}
+
+function skipOptionalClosingWrapper(source: string, pos: number): number {
+  const match = /^<\/(?:div|span|header|p|section)\s*>/i.exec(
+    source.slice(pos),
+  );
+  return match ? skipWsAndJsxComments(source, pos + match[0].length) : pos;
+}
+
+function collectLocalAliases(
+  imports: ReadonlyMap<string, string>,
+  canonical: string,
+): Set<string> {
+  const locals = new Set<string>();
+  for (const [local, target] of imports) {
+    if (target === canonical) locals.add(local);
+  }
+  return locals;
+}
+
+function isHeadingTarget(
+  tagName: string | null,
+  pageLocals: ReadonlySet<string>,
+): boolean {
+  return (
+    tagName === "h1" ||
+    tagName === "h2" ||
+    (tagName !== null && pageLocals.has(tagName))
+  );
+}
+
+function checkStackedBadgeStrips(opts: {
+  readonly source: string;
+  readonly tags: readonly ParsedTag[];
+  readonly imports: ReadonlyMap<string, string>;
+  readonly add: AddWarning;
+}): void {
+  const { source, tags, imports, add } = opts;
+  const badgeLocals = collectLocalAliases(imports, "Badge");
+  if (badgeLocals.size === 0) return;
+  const pageLocals = collectLocalAliases(imports, "Page");
+
+  for (const tag of tags) {
+    if (tag.canonical !== "Badge") continue;
+    const nextPos = skipWsAndJsxComments(source, tag.closeEnd);
+    const nextTag = matchTagNameAt(source, nextPos);
+    if (nextTag && badgeLocals.has(nextTag)) {
+      add(
+        "ui-badge-strip",
+        "Avoid stacking consecutive <Badge> pill strips (use plain metadata text, <Metric>, or a single meaningful status indicator instead).",
+      );
+      continue;
+    }
+    const afterWrap = skipOptionalClosingWrapper(source, nextPos);
+    if (isHeadingTarget(matchTagNameAt(source, afterWrap), pageLocals)) {
+      add(
+        "ui-badge-above-heading",
+        'Avoid placing decorative <Badge> pills directly above a page or section heading (use <Page subtitle="..."> or lead prose instead).',
+      );
+    }
+  }
+}
+
+export function collectUiPropErrors(source: string): string[] {
+  const imports = parseImportedUiComponents(source);
+  if (imports.size === 0) return [];
+  const tags = scanUiJsxTags(source, imports);
+  const errors = new Map<string, string>();
+  const add = (key: string, msg: string): void => {
+    if (!errors.has(key)) errors.set(key, msg);
+  };
+  for (const tag of tags) {
+    checkTag(tag, add);
+  }
+  return [...errors.values()];
+}
+
+export function validateTsxUiProps(source: string): void {
+  const errors = collectUiPropErrors(source);
+  if (errors.length === 0) return;
+  if (errors.length === 1) {
+    throw new Error(`Invalid @/ui prop: ${errors[0]}`);
+  }
+  throw new Error(`Invalid @/ui props:\n- ${errors.join("\n- ")}`);
+}
+
 export function collectUiPropWarnings(source: string): string[] {
   const imports = parseImportedUiComponents(source);
   if (imports.size === 0) return [];
@@ -662,8 +787,6 @@ export function collectUiPropWarnings(source: string): string[] {
   const add = (key: string, msg: string): void => {
     if (!warnings.has(key)) warnings.set(key, msg);
   };
-  for (const tag of tags) {
-    checkTag(tag, add);
-  }
+  checkStackedBadgeStrips({ source, tags, imports, add });
   return [...warnings.values()];
 }

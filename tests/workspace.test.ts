@@ -3,8 +3,10 @@
  * and strict decoupling between the 6 core packages and @ryansaxe/pair.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import process from "node:process";
 import test from "node:test";
 
 const CORE_PACKAGES = ["protocol", "wake", "overlay", "ui", "server", "mcp"];
@@ -82,4 +84,18 @@ void test("core packages never depend on or import @ryansaxe/pair", () => {
       );
     }
   }
+});
+
+void test("core packages contain zero Pair-only workflow or route concept leaks", () => {
+  const result = spawnSync(
+    process.execPath,
+    [".byor/scripts/no-core-pair-concept-leaks.mjs"],
+    { encoding: "utf8" },
+  );
+  assert.equal(
+    result.status,
+    0,
+    `Expected no-core-pair-concept-leaks to pass:\n${result.stderr}`,
+  );
+  assert.equal(result.stderr.trim(), "");
 });

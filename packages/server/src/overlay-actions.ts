@@ -17,10 +17,12 @@ import {
 export interface SnapshotQueryOptions {
   readonly pageId?: string;
   readonly route?: string;
+  readonly resolvePluginSnapshots?: (
+    collection: Collection,
+  ) => readonly SnapshotSummary[] | undefined;
 }
 
 const COLLECTION_PAGE_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/]+)/;
-const COLLECTION_AGREED_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
 
 function extractRoutePath(rawRoute: string | undefined): string | null {
   if (!rawRoute) return null;
@@ -70,13 +72,10 @@ function mapArtifactSnapshots(options: {
 
 function buildRoundFallbackSnapshots(
   collection: Collection,
-  isAgreedRoute: boolean,
 ): SnapshotSummary[] {
   if (collection.round <= 1) return [];
   const cid = encodeURIComponent(collection.id);
-  const latestHref = isAgreedRoute
-    ? `/s/${cid}/agreed`
-    : (collection.baseHref ?? `/s/${cid}`);
+  const latestHref = collection.baseHref ?? `/s/${cid}`;
   const out: SnapshotSummary[] = [];
   for (let roundNum = 1; roundNum <= collection.round; roundNum += 1) {
     out.push({
@@ -84,12 +83,12 @@ function buildRoundFallbackSnapshots(
       format: "html",
       updatedAt: collection.updatedAt,
       createdAt: collection.updatedAt,
-      title: isAgreedRoute ? "Agreed" : collection.title,
+      title: collection.title,
       round: roundNum,
       href:
         roundNum === collection.round
           ? latestHref
-          : `/s/${cid}/r/${roundNum}/agreed`,
+          : `${latestHref}?round=${roundNum}`,
     });
   }
   return out;
@@ -116,10 +115,11 @@ function buildCollectionSnapshotSummaries(
   collection: Collection,
   options?: SnapshotQueryOptions,
 ): SnapshotSummary[] {
-  const routePath = extractRoutePath(options?.route);
-  if (routePath && COLLECTION_AGREED_ROUTE_RE.test(routePath)) {
-    return buildRoundFallbackSnapshots(collection, true);
+  const pluginSnapshots = options?.resolvePluginSnapshots?.(collection);
+  if (pluginSnapshots !== undefined) {
+    return [...pluginSnapshots];
   }
+  const routePath = extractRoutePath(options?.route);
   const requestedPageId =
     options?.pageId?.trim() || extractPageIdFromRoute(routePath);
   const resolved = resolveCollectionSnapshotTarget(
@@ -136,7 +136,7 @@ function buildCollectionSnapshotSummaries(
       pageId: resolved.pageId,
     });
   }
-  return buildRoundFallbackSnapshots(collection, false);
+  return buildRoundFallbackSnapshots(collection);
 }
 
 export function buildSnapshotSummaries(

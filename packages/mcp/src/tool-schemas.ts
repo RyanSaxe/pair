@@ -20,9 +20,31 @@ import type {
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 
+export const MAX_COLLECTION_PAGE_TITLE_CHARS = 40;
+export const MAX_TARGET_TITLE_CHARS = 60;
+
+const PAGE_TITLE_TOO_LONG_MSG = `Collection page title must be at most ${MAX_COLLECTION_PAGE_TITLE_CHARS} characters. Keep sidebar/outline titles short and subject-first; put the full headline inside <Page title="...">.`;
+const TARGET_TITLE_TOO_LONG_MSG = `Title must be at most ${MAX_TARGET_TITLE_CHARS} characters. Keep hub/outline titles concise; put the full headline inside <Page title="...">.`;
+
+const TargetTitleSchema = z
+  .string()
+  .min(1)
+  .max(MAX_TARGET_TITLE_CHARS, TARGET_TITLE_TOO_LONG_MSG)
+  .describe(
+    `Short subject-first title (max ${MAX_TARGET_TITLE_CHARS} chars; ${MAX_COLLECTION_PAGE_TITLE_CHARS} chars when publishing a collection page). Put longer headlines inside <Page title="...">.`,
+  );
+
+const CollectionPageTitleSchema = z
+  .string()
+  .min(1)
+  .max(MAX_COLLECTION_PAGE_TITLE_CHARS, PAGE_TITLE_TOO_LONG_MSG)
+  .describe(
+    `Short subject-first sidebar/outline title (max ${MAX_COLLECTION_PAGE_TITLE_CHARS} chars). Put longer headlines inside <Page title="...">.`,
+  );
+
 export const CreateArtifactToolShape = {
   id: z.string().min(1).optional(),
-  title: z.string().min(1),
+  title: TargetTitleSchema,
   kind: z.enum(["html", "tsx"]).default("html"),
   content: z.string(),
   data: z.unknown().optional(),
@@ -35,7 +57,20 @@ export const CreateArtifactToolShape = {
   status: z.enum(["pending", "started", "published"]).optional(),
   lease: AgentLeaseSchema.nullable().optional(),
 };
-export const CreateArtifactToolInputSchema = z.object(CreateArtifactToolShape);
+export const CreateArtifactToolInputSchema = z
+  .object(CreateArtifactToolShape)
+  .superRefine((val, ctx) => {
+    if (
+      val.collectionId &&
+      val.title.length > MAX_COLLECTION_PAGE_TITLE_CHARS
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["title"],
+        message: PAGE_TITLE_TOO_LONG_MSG,
+      });
+    }
+  });
 export type CreateArtifactToolInput = z.input<
   typeof CreateArtifactToolInputSchema
 >;
@@ -45,21 +80,35 @@ export const UpdateArtifactToolShape = {
   content: z.string(),
   data: z.unknown().optional(),
   summary: z.string().optional(),
-  title: z.string().min(1).optional(),
+  title: TargetTitleSchema.optional(),
   kind: z.enum(["html", "tsx"]).optional(),
   collectionId: z.string().min(1).optional(),
   pageId: z.string().min(1).optional(),
   round: z.number().int().positive().optional(),
   status: z.enum(["pending", "started", "published"]).optional(),
 };
-export const UpdateArtifactToolInputSchema = z.object(UpdateArtifactToolShape);
+export const UpdateArtifactToolInputSchema = z
+  .object(UpdateArtifactToolShape)
+  .superRefine((val, ctx) => {
+    if (
+      val.collectionId &&
+      val.title &&
+      val.title.length > MAX_COLLECTION_PAGE_TITLE_CHARS
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["title"],
+        message: PAGE_TITLE_TOO_LONG_MSG,
+      });
+    }
+  });
 export type UpdateArtifactToolInput = z.input<
   typeof UpdateArtifactToolInputSchema
 >;
 
 export const CollectionPageInputSchema = z.object({
   id: z.string().min(1),
-  title: z.string().min(1),
+  title: CollectionPageTitleSchema,
   kind: z.enum(["html", "tsx"]).default("html"),
   content: z.string().default(""),
   data: z.unknown().optional(),
@@ -71,7 +120,7 @@ export const CollectionPageInputSchema = z.object({
 export type CollectionPageInput = z.input<typeof CollectionPageInputSchema>;
 
 export const CreateCollectionToolShape = {
-  title: z.string().min(1),
+  title: TargetTitleSchema,
   id: z.string().min(1).optional(),
   namespace: NamespaceSchema.optional(),
   providerId: z.string().min(1).default("collection"),
@@ -90,7 +139,7 @@ export type CreateCollectionToolInput = z.input<
 
 export const UpdateCollectionToolShape = {
   collectionId: z.string().min(1),
-  title: z.string().min(1).optional(),
+  title: TargetTitleSchema.optional(),
   round: z.number().int().positive().optional(),
   pages: z.array(CollectionPageInputSchema).optional(),
   replacePages: z.boolean().optional(),
@@ -113,7 +162,7 @@ export type ReadArtifactToolInput = z.input<typeof ReadArtifactToolInputSchema>;
 
 export const AttachUrlToolShape = {
   id: z.string().min(1).optional(),
-  title: z.string().min(1),
+  title: TargetTitleSchema,
   url: z.string().url(),
   summary: z.string().optional(),
   namespace: NamespaceSchema.optional(),

@@ -83,6 +83,24 @@ const OUTER_BREAK_CHARS = new Set([
 ]);
 const VALID_CANDIDATE_START_RE = /^[A-Za-z0-9!@_*[\]-]/;
 const HAS_WORD_CHAR_RE = /[A-Za-z0-9]/;
+const FULL_HTML_DOC_RE = /^\s*(?:<!doctype\s+html\b|<html\b)/i;
+const RAW_BUTTON_RE = /<button\b|\btype\s*=\s*["'](?:button|submit|reset)["']/i;
+const TSX_BUTTON_RESET_CSS = `
+@layer theme, base, components, utilities;
+@layer base {
+  :where(#__pair_tsx_root__) :where(button, [type="button"], [type="submit"], [type="reset"]) {
+    appearance: none;
+    -webkit-appearance: none;
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border: 0 solid var(--border);
+    padding: 0;
+    margin: 0;
+  }
+}
+`.trim();
 
 async function loadEsbuild(): Promise<EsbuildModule> {
   if (!esbuildPromise) {
@@ -174,21 +192,43 @@ export async function compileTailwindCss(source: string): Promise<string> {
   return css;
 }
 
+function needsTsxButtonReset(source: string): boolean {
+  return !FULL_HTML_DOC_RE.test(source) && RAW_BUTTON_RE.test(source);
+}
+
+async function buildRawTailwindCss(
+  candidates: readonly string[],
+  includeTsxButtonReset: boolean,
+): Promise<string> {
+  let utilitiesCss = "";
+  if (candidates.length > 0) {
+    const builder = await compile(TAILWIND_ENTRY_CSS, {
+      loadStylesheet: loadLocalStylesheet,
+    });
+    const built = builder.build([...candidates]);
+    if (hasEmittedCssRules(built)) utilitiesCss = built;
+  }
+  if (!utilitiesCss && !includeTsxButtonReset) return "";
+  if (!includeTsxButtonReset) return utilitiesCss;
+  return utilitiesCss
+    ? `${TSX_BUTTON_RESET_CSS}\n${utilitiesCss}`
+    : TSX_BUTTON_RESET_CSS;
+}
+
 async function compileSourceCss(source: string): Promise<string> {
   const candidates = extractTailwindCandidates(source);
-  if (candidates.length === 0) return "";
+  const includeTsxButtonReset = needsTsxButtonReset(source);
+  if (candidates.length === 0 && !includeTsxButtonReset) return "";
 
   const cacheKey = createHash("sha256")
+    .update(includeTsxButtonReset ? "btn:1\n" : "btn:0\n")
     .update(candidates.join("\n"))
     .digest("hex");
   const cached = compiledCssCache.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const builder = await compile(TAILWIND_ENTRY_CSS, {
-    loadStylesheet: loadLocalStylesheet,
-  });
-  const rawCss = builder.build(candidates);
-  if (!hasEmittedCssRules(rawCss)) {
+  const rawCss = await buildRawTailwindCss(candidates, includeTsxButtonReset);
+  if (!rawCss) {
     compiledCssCache.set(cacheKey, "");
     return "";
   }

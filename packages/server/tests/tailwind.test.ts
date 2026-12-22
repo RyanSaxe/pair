@@ -536,57 +536,66 @@ void test("TSX compiler surfaces non-blocking authoring footgun warnings across 
   });
   assert.equal(updatedCol.warnings, undefined);
 
-  // @/ui prop checks catch silent empty/broken props while ignoring local components with the same name
-  const propWarned = await handlers.create_artifact({
-    id: "warned-ui-props",
-    title: "Warned UI Props",
+  // Structural @/ui prop mismatches are rejected as hard compile errors before writing to disk
+  let uiPropError = "";
+  try {
+    await handlers.create_artifact({
+      id: "rejected-ui-props",
+      title: "Rejected UI Props",
+      kind: "tsx",
+      content: `
+        import { Table as UiTable, DataTable, Callout, Button, Chart, Formula, Slider, Select } from "@/ui";
+        export default function BadProps() {
+          return (
+            <div>
+              <UiTable columns={[]} rows={[]} />
+              <DataTable columns={[{ key: "a", label: "A" }]} data={[]} />
+              <Callout variant="info" tone="warning">Note</Callout>
+              <Button variant="danger">Delete</Button>
+              <Chart options={{}} />
+              <Formula inline parts={[]} tex={"\\frac{1}{2}"} />
+              <Slider value={50} onChange={() => {}} />
+              <Select options={[{ value: "", label: "All" }]} onChange={() => {}} />
+            </div>
+          );
+        }
+      `,
+    });
+    assert.fail("Expected structural @/ui prop mismatch to throw");
+  } catch (err) {
+    uiPropError = err instanceof Error ? err.message : String(err);
+  }
+  assert.equal(env.server.store.getArtifact("rejected-ui-props"), null);
+  assert.match(uiPropError, /<Table>.*DataTable/);
+  assert.match(uiPropError, /<DataTable>.*rows/);
+  assert.match(uiPropError, /<DataTable>.*\{ key, header \}/);
+  assert.match(uiPropError, /<Callout>.*tone/);
+  assert.match(uiPropError, /<Button>.*variant="destructive"/);
+  assert.match(uiPropError, /<Chart>.*option/);
+  assert.match(uiPropError, /<Formula>.*inline/);
+  assert.match(uiPropError, /<Formula>.*String\.raw/);
+  assert.match(uiPropError, /<Slider>.*number array/);
+  assert.match(uiPropError, /<Select>.*value=""/);
+
+  // Stylistic Tailwind className contrast/unmapped token checks stay non-blocking warnings
+  const classWarned = await handlers.create_artifact({
+    id: "warned-class-tokens",
+    title: "Warned Class Tokens",
     kind: "tsx",
     content: `
-      import { Table as UiTable, DataTable, Callout, Button, Chart, Formula, Slider, Select } from "@/ui";
-      export default function BadProps() {
-        return (
-          <div className="bg-white dark:border-border text-gray-800 bg-wash border-line text-ok">
-            <UiTable columns={[]} rows={[]} />
-            <DataTable columns={[{ key: "a", label: "A" }]} data={[]} />
-            <Callout variant="info" tone="warning">Note</Callout>
-            <Button variant="danger">Delete</Button>
-            <Chart options={{}} />
-            <Formula inline parts={[]} tex={"\\frac{1}{2}"} />
-            <Slider value={50} onChange={() => {}} />
-            <Select options={[{ value: "", label: "All" }]} onChange={() => {}} />
-          </div>
-        );
+      export default function WarnedClasses() {
+        return <div className="bg-white dark:border-border text-gray-800 bg-wash border-line text-ok">Check</div>;
       }
     `,
   });
-  const pw = propWarned.warnings ?? [];
-  assert.ok(pw.some((w) => w.includes("<Table>") && w.includes("DataTable")));
-  assert.ok(pw.some((w) => w.includes("<DataTable>") && w.includes("rows")));
-  assert.ok(
-    pw.some((w) => w.includes("<DataTable>") && w.includes("{ key, header }")),
-  );
-  assert.ok(pw.some((w) => w.includes("<Callout>") && w.includes("tone")));
-  assert.ok(
-    pw.some(
-      (w) => w.includes("<Button>") && w.includes('variant="destructive"'),
-    ),
-  );
-  assert.ok(pw.some((w) => w.includes("<Chart>") && w.includes("option")));
-  assert.ok(pw.some((w) => w.includes("<Formula>") && w.includes("inline")));
-  assert.ok(
-    pw.some((w) => w.includes("<Formula>") && w.includes("String.raw")),
-  );
-  assert.ok(
-    pw.some((w) => w.includes("<Slider>") && w.includes("number array")),
-  );
-  assert.ok(pw.some((w) => w.includes("<Select>") && w.includes('value=""')));
-  assert.ok(pw.some((w) => w.includes('Class "bg-white"')));
-  assert.ok(pw.some((w) => w.includes('Class "text-gray-800"')));
-  assert.ok(pw.some((w) => w.includes('Class "bg-wash"')));
-  assert.ok(pw.some((w) => w.includes('Class "border-line"')));
-  assert.ok(pw.some((w) => w.includes('Class "text-ok"')));
+  const cw = classWarned.warnings ?? [];
+  assert.ok(cw.some((w) => w.includes('Class "bg-white"')));
+  assert.ok(cw.some((w) => w.includes('Class "text-gray-800"')));
+  assert.ok(cw.some((w) => w.includes('Class "bg-wash"')));
+  assert.ok(cw.some((w) => w.includes('Class "border-line"')));
+  assert.ok(cw.some((w) => w.includes('Class "text-ok"')));
 
-  // Local custom components with matching names never trigger @/ui prop warnings
+  // Local custom components with matching names never trigger @/ui prop errors or warnings
   const localCustom = await handlers.create_artifact({
     id: "local-custom-table",
     title: "Local Custom Table",

@@ -6,8 +6,10 @@ import { fileURLToPath } from "node:url";
 import type {
   PairPlugin,
   PairPluginContext,
+  PluginSnapshotQueryInput,
   ThemeConfig,
 } from "@ryansaxe/pair-protocol";
+import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
 import { TsxCompiler, compileTailwindCss } from "@ryansaxe/pair-server";
 import type {
   ExtendedPluginContext,
@@ -572,6 +574,36 @@ async function handleBrowserRoute(
   }
 }
 
+const PAIR_AGREED_SNAPSHOT_ROUTE_RE = /^\/s\/[^/]+(?:\/r\/\d+)?\/agreed\/?$/;
+
+function buildPairAgreedSnapshots(
+  input: PluginSnapshotQueryInput,
+): SnapshotSummary[] | undefined {
+  const routePath = input.route?.trim().split(/[?#]/, 1)[0] ?? "";
+  if (!routePath || !PAIR_AGREED_SNAPSHOT_ROUTE_RE.test(routePath)) {
+    return undefined;
+  }
+  const { collection } = input;
+  if (collection.round <= 1) return [];
+  const cid = encodeURIComponent(collection.id);
+  const out: SnapshotSummary[] = [];
+  for (let roundNum = 1; roundNum <= collection.round; roundNum += 1) {
+    out.push({
+      revision: roundNum,
+      format: "html",
+      updatedAt: collection.updatedAt,
+      createdAt: collection.updatedAt,
+      title: "Agreed",
+      round: roundNum,
+      href:
+        roundNum === collection.round
+          ? `/s/${cid}/agreed`
+          : `/s/${cid}/r/${roundNum}/agreed`,
+    });
+  }
+  return out;
+}
+
 export function createPairPlugin(
   options: CreatePairPluginOptions,
 ): PairPluginHandle {
@@ -681,6 +713,9 @@ export function createPairPlugin(
     },
     onUpsertCollectionPage(input) {
       return handlePairUpsertCollectionPage(collectionDeps, input);
+    },
+    getCollectionSnapshots(input) {
+      return buildPairAgreedSnapshots(input);
     },
     afterTool(event) {
       const session = state.sessions.getSession(event.targetId);

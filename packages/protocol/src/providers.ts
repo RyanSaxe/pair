@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { OverlayConfig } from "./compat/types.ts";
+import type { OverlayConfig, SnapshotSummary } from "./compat/types.ts";
 import type {
   AgentLease,
   ArtifactKind,
@@ -175,6 +175,12 @@ export interface PluginOverlayConfigInput {
   readonly baseConfig: OverlayConfig;
 }
 
+export interface PluginSnapshotQueryInput {
+  readonly collection: Collection;
+  readonly pageId?: string;
+  readonly route?: string;
+}
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
@@ -205,6 +211,9 @@ export interface PairPlugin {
     | Promise<Partial<OverlayConfig> | undefined>
     | Partial<OverlayConfig>
     | undefined;
+  getCollectionSnapshots?(
+    input: PluginSnapshotQueryInput,
+  ): readonly SnapshotSummary[] | undefined;
   afterTool?(
     event: PluginAfterToolEvent,
   ): Promise<string | undefined> | string | undefined;
