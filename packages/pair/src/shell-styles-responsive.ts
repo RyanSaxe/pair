@@ -61,45 +61,6 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
   overflow-wrap: anywhere;
 }
 
-/* Desktop fine-pointer inner scroll inside .pair-app (zero outer browser scrollbar) */
-@media (min-width: 821px) and (pointer: fine) {
-  html,
-  body.pair-shell-body {
-    height: 100%;
-    overflow: hidden;
-  }
-  .pair-app {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .pair-app-body {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .pair-rail {
-    position: relative;
-    top: auto;
-    align-self: stretch;
-    height: 100%;
-  }
-  .pair-main {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    overflow: hidden;
-  }
-  .pair-scroll {
-    flex: 1;
-    min-height: 0;
-    height: 100%;
-    overflow-y: auto;
-    overflow-x: clip;
-    overscroll-behavior-y: contain;
-  }
-}
-
 /* Phones, narrow windows (<= 820px), and short coarse-pointer landscapes */
 @media (max-width: 820px), (pointer: coarse) and (max-height: 500px) {
   .pair-app {

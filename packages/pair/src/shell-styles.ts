@@ -766,31 +766,26 @@ button.pair-pop-row:hover {
   overflow-y: auto;
 }
 
-/* Theme-matched thin scrollbars (pair 0.6.3) */
-.pair-scroll,
+/* Theme-matched thin scrollbars on internal panels */
 .pair-nav,
 .pair-pop {
   scrollbar-width: thin;
   scrollbar-color: var(--line-2) transparent;
 }
-.pair-scroll::-webkit-scrollbar,
 .pair-nav::-webkit-scrollbar,
 .pair-pop::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-.pair-scroll::-webkit-scrollbar-track,
 .pair-nav::-webkit-scrollbar-track,
 .pair-pop::-webkit-scrollbar-track {
   background: transparent;
 }
-.pair-scroll::-webkit-scrollbar-thumb,
 .pair-nav::-webkit-scrollbar-thumb,
 .pair-pop::-webkit-scrollbar-thumb {
   background: var(--line-2);
   border-radius: 999px;
 }
-.pair-scroll::-webkit-scrollbar-thumb:hover,
 .pair-nav::-webkit-scrollbar-thumb:hover,
 .pair-pop::-webkit-scrollbar-thumb:hover {
   background: var(--fg-3);

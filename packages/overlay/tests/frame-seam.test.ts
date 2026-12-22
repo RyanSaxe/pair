@@ -222,3 +222,42 @@ void test("4-edge frame-seam coords, pointer snap, and attachToFrame toggle work
   setAttachToFrame(true);
   assert.equal(readOverlayPrefs().desktop.attachToFrame, true);
 });
+
+void test("tall scrolling frames center fused dock and accept seam drag inside visible viewport slice", () => {
+  const tallSnap: FrameSeamSnapshot = {
+    left: 60,
+    right: 1220,
+    top: -900,
+    bottom: 3900,
+    width: 1160,
+    height: 4800,
+    leftSpace: 60,
+    rightSpace: 60,
+    topSpace: 0,
+    bottomSpace: 0,
+    surfaceBg: "rgb(30, 30, 46)",
+  };
+  const vp = { w: 1280, h: 800 };
+  const coord = computeFrameSeamCoordForEdge({
+    edge: "right",
+    snapshot: tallSnap,
+    size: { w: 43, h: 360 },
+    viewport: vp,
+    safe: ZERO_INSETS,
+  });
+  assert.equal(coord.x, 1219);
+  assert.equal(coord.y, 220);
+
+  assert.equal(
+    findNearestFrameSeamEdge({
+      pointerX: 1242,
+      pointerY: 400,
+      snapshot: tallSnap,
+      availableEdges: ["right", "left"],
+      viewport: vp,
+      railWidth: 44,
+      barHeight: 42,
+    }),
+    "right",
+  );
+});

@@ -99,6 +99,15 @@ function clampCoordRange(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(Math.max(min, max), val));
 }
 
+function visibleVerticalSlice(
+  snapshot: Pick<FrameSeamSnapshot, "top" | "bottom">,
+  viewportH: number,
+): { readonly top: number; readonly bottom: number; readonly height: number } {
+  const top = Math.max(0, snapshot.top);
+  const bottom = Math.min(viewportH, snapshot.bottom);
+  return { top, bottom, height: Math.max(0, bottom - top) };
+}
+
 export function computeFrameSeamCoordForEdge(opts: {
   readonly edge: FrameSeamEdge;
   readonly snapshot: FrameSeamSnapshot;
@@ -112,8 +121,11 @@ export function computeFrameSeamCoordForEdge(opts: {
     const minY = Math.max(edgePad + opts.safe.top, opts.safe.top + 14);
     const maxY =
       opts.viewport.h - opts.size.h - Math.max(edgePad, bottomFlush + 12);
+    const vis = visibleVerticalSlice(opts.snapshot, opts.viewport.h);
     const frameMidY = Math.round(
-      opts.snapshot.top + (opts.snapshot.height - opts.size.h) / 2,
+      vis.height > 0
+        ? vis.top + (vis.height - opts.size.h) / 2
+        : (opts.viewport.h - opts.size.h) / 2,
     );
     const rawX =
       opts.edge === "right"
@@ -171,9 +183,11 @@ function verticalEdgeDragDistance(opts: {
   readonly railWidth: number;
 }): number | null {
   const { edge, pointerX, pointerY, snapshot, viewport, railWidth } = opts;
+  const vis = visibleVerticalSlice(snapshot, viewport.h);
   const inBand =
-    pointerY >= snapshot.top + snapshot.height * 0.12 &&
-    pointerY <= snapshot.bottom - snapshot.height * 0.12;
+    vis.height > 0 &&
+    pointerY >= vis.top + vis.height * 0.12 &&
+    pointerY <= vis.bottom - vis.height * 0.12;
   if (!inBand) return null;
   const center =
     edge === "right"
@@ -371,7 +385,10 @@ function subscribeFrameObservers(
       observedEl = el;
       if (observedEl) resizeObserver.observe(observedEl);
     }
-    onSnapshot(measureFrame(el, window.innerWidth, window.innerHeight));
+    const clientW = document.documentElement?.clientWidth ?? 0;
+    const viewportW =
+      clientW > 0 ? Math.min(window.innerWidth, clientW) : window.innerWidth;
+    onSnapshot(measureFrame(el, viewportW, window.innerHeight));
   };
   const scheduleSync = (): void => {
     if (rafId !== null) return;
