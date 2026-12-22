@@ -468,12 +468,6 @@ export function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
   return readOnlyNotes ? "ask" : readDefaultCommentMode();
 }
 
-export function resolvePulsedId(
-  mark: { readonly id: string; readonly seq: number } | null,
-): string | null {
-  return mark ? mark.id : null;
-}
-
 export function isEscapeBlockedByNestedControl(
   hostElement: HTMLElement,
   surface: OverlaySurface,

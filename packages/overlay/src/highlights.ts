@@ -353,10 +353,9 @@ function isEmphasized(
   ctx: {
     activeId: string | null;
     hoveredId?: string | null;
-    pulsedId?: string | null;
   },
 ): boolean {
-  return id === ctx.activeId || id === ctx.hoveredId || id === ctx.pulsedId;
+  return id === ctx.activeId || id === ctx.hoveredId;
 }
 
 function classifyNote(
@@ -365,7 +364,6 @@ function classifyNote(
   ctx: {
     activeId: string | null;
     hoveredId?: string | null;
-    pulsedId?: string | null;
     buckets: PaintBuckets;
   },
 ): void {
@@ -381,7 +379,6 @@ function classifyThread(
   ctx: {
     activeId: string | null;
     hoveredId?: string | null;
-    pulsedId?: string | null;
     buckets: PaintBuckets;
   },
 ): void {
@@ -444,7 +441,6 @@ export function paintHighlights(options: {
   threads: Thread[];
   activeId: string | null;
   hoveredId?: string | null;
-  pulsedId?: string | null;
   currentRoute?: string;
   artifactId?: string;
 }): PaintedRange[] {
@@ -460,7 +456,6 @@ export function paintHighlights(options: {
   const ctx = {
     activeId: options.activeId,
     hoveredId: options.hoveredId,
-    pulsedId: options.pulsedId,
     buckets,
   };
 

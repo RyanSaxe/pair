@@ -65,7 +65,6 @@ import {
   MODAL_BLOCKED_SURFACES,
   resolveActiveOpenThreadId,
   resolveDefaultMode,
-  resolvePulsedId,
   shouldShowOutlineTrigger,
   toDataFlag,
 } from "./overlayPresentation.ts";
@@ -115,7 +114,6 @@ import {
   resolveInitialOverlaySurface,
   runStageOps,
   smoothJumpToFeedbackItem,
-  useMarkPulse,
   useOverlayShortcuts,
   useStagePersistDispatch,
 } from "./surfaceActions.ts";
@@ -167,7 +165,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [activeWorkbenchThreadId, setActiveWorkbenchThreadId] = useState<
     string | null
   >(null);
-  const markPulse = useMarkPulse(650);
   const ignoreDismissUntilRef = useRef(0);
   const guardPageClickUntilRef = useRef(0);
   const openSeqRef = useRef(0);
@@ -430,7 +427,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         openSeqRef,
         autoFocusComposer: false,
       });
-      markPulse.triggerPulse(picked.threadId);
       return;
     }
     if (
@@ -547,7 +543,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       clearShieldModes();
       setPopoverError(null);
       openFeedbackItem(kind, id, { env, sync, openSeqRef });
-      markPulse.triggerPulse(id);
     },
     onOpenWorkbenchThread: (threadId) => {
       clearShieldModes();
@@ -664,7 +659,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     threads: sync.feedback.threads,
     activeId: flags.activeId,
     hoveredId: hoveredMarkId,
-    pulsedId: resolvePulsedId(markPulse.pulsedMark),
     currentRoute,
     artifactId: props.config.artifactId,
     dismissOutsideEnabled: flags.dismissOutsideEnabled,
@@ -813,7 +807,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         unreadThreadIds={sync.unreadThreadIds}
         activeId={flags.activeId}
         hoveredId={hoveredMarkId}
-        pulsedMark={markPulse.pulsedMark}
         currentRoute={currentRoute}
         artifactId={props.config.artifactId}
         safeBottom={safeRect.bottom}
@@ -897,7 +890,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               onOpenFeedbackItem: (kind, id) => {
                 if (kind === "thread") markMatchingNotificationsRead(id);
                 openFeedbackItem(kind, id, { env, sync, openSeqRef });
-                markPulse.triggerPulse(id);
               },
               onJumpPageComment: (kind, id, highlightQuery) => {
                 setPopoverError(null);
@@ -906,7 +898,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                   sync,
                   openSeqRef,
                   highlightQuery,
-                  onPulseMark: markPulse.triggerPulse,
                 });
               },
               activeMarkId: flags.activeId,

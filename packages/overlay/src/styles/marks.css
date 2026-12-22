@@ -1,6 +1,6 @@
 /* Direct in-place comment marks (borderless at rest with padded outline on
- * hover/active, speech-bubble corner count triggers, floating grouped picker,
- * and 650ms focus pulses). Rendered strictly inside the overlay Shadow DOM. */
+ * hover only, plus speech-bubble corner count triggers). Rendered strictly
+ * inside the overlay Shadow DOM. */
 
 .mark-frame {
   --mark-tone: var(--note);
@@ -25,22 +25,21 @@
   border-radius: 7px;
 }
 
-/* Borderless at rest; crisp outline reveals on bubble hover or active thread */
+/* Borderless at rest and when active; crisp outline reveals only on direct bubble hover */
 .mark-element {
   pointer-events: none;
   box-shadow: none;
   background: transparent;
 }
 
-.mark-element[data-hovered="true"],
-.mark-element[data-active="true"] {
+.mark-element[data-hovered="true"] {
   box-shadow:
     inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 88%, transparent),
     0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
   background: color-mix(in srgb, var(--mark-tone) 9.5%, transparent);
 }
 
-/* Region frames: borderless at rest; crisp frame reveals on hover or active */
+/* Region frames: borderless at rest and when active; crisp frame reveals only on hover */
 .mark-region {
   pointer-events: none;
   border-radius: 10px;
@@ -48,8 +47,7 @@
   background: transparent;
 }
 
-.mark-region[data-hovered="true"],
-.mark-region[data-active="true"] {
+.mark-region[data-hovered="true"] {
   box-shadow:
     inset 0 0 0 2px color-mix(in srgb, var(--mark-tone) 92%, transparent),
     0 0 0 3px color-mix(in srgb, var(--mark-tone) 14%, transparent);
@@ -201,56 +199,9 @@
   }
 }
 
-/* Brief 650ms Shadow DOM focus pulse when jumping to a mark */
-.mark-pulse {
-  --mark-tone: var(--note);
-  position: absolute;
-  pointer-events: none;
-  border-radius: 12px;
-  z-index: 2;
-  animation: mark-focus-pulse 650ms var(--ease) both;
-}
-
-.mark-pulse[data-variant="ask"] {
-  --mark-tone: var(--accent);
-}
-
-.mark-pulse[data-kind="text"] {
-  border-radius: 4px;
-}
-
-.mark-pulse[data-kind="region"] {
-  border-radius: 10px;
-}
-
-@keyframes mark-focus-pulse {
-  0% {
-    box-shadow:
-      0 0 0 0 color-mix(in srgb, var(--mark-tone) 78%, transparent),
-      0 0 0 0 color-mix(in srgb, var(--mark-tone) 34%, transparent);
-    background: color-mix(in srgb, var(--mark-tone) 26%, transparent);
-  }
-  45% {
-    box-shadow:
-      0 0 0 2px color-mix(in srgb, var(--mark-tone) 82%, transparent),
-      0 0 0 8px color-mix(in srgb, var(--mark-tone) 18%, transparent);
-    background: color-mix(in srgb, var(--mark-tone) 16%, transparent);
-  }
-  100% {
-    box-shadow:
-      0 0 0 2px transparent,
-      0 0 0 12px transparent;
-    background: transparent;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .mark-frame,
   .mark-corner-trigger {
     transition: none !important;
-  }
-  .mark-pulse {
-    animation: none !important;
-    box-shadow: 0 0 0 2px var(--mark-tone);
   }
 }

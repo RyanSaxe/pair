@@ -1,7 +1,7 @@
 /**
  * Pure geometry and layout helpers for direct in-place comment marks:
  * element/region frames with uniform top-right corner speech-bubble triggers
- * (clamped inside the viewport with local de-overlap) and focus pulse boxes.
+ * (clamped inside the viewport with local de-overlap).
  */
 import type {
   Anchor,
@@ -13,7 +13,6 @@ import {
   resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
 import { OVERLAY_HOST_ID } from "../chromeIgnore.ts";
-import { resolveAnchorLineRects } from "../popoverLayout.ts";
 import { anchorMatchesRoute } from "../route.ts";
 import {
   collectTopStickyBars,
@@ -738,38 +737,4 @@ export function computeMarksLayout(
       viewport,
     ),
   };
-}
-
-export function resolvePulseBoxes(
-  item: MarkItem | undefined,
-  viewport: Pick<MarkViewport, "scrollX" | "scrollY">,
-): PositionedBox[] {
-  if (!item) return [];
-  if (item.anchor.kind === "text") {
-    const geom = resolveUnclippedAnchorGeometry(item.anchor);
-    const scrollContainer = findScrollContainer(geom?.el ?? null, "text");
-    return resolveAnchorLineRects(item.anchor).map((r) => ({
-      left: r.left + viewport.scrollX,
-      top: r.top + viewport.scrollY,
-      width: r.width,
-      height: r.height,
-      fixed: false,
-      scrollContainer,
-    }));
-  }
-  const resolved = resolvePositionedGeometry(item.anchor);
-  if (!resolved) return [];
-  const viewWidth =
-    typeof window === "undefined" ? undefined : window.innerWidth;
-  const rect = resolveMarkRect(item, resolved, viewWidth);
-  return [
-    {
-      left: resolved.fixed ? rect.left : rect.left + viewport.scrollX,
-      top: resolved.fixed ? rect.top : rect.top + viewport.scrollY,
-      width: rect.width,
-      height: rect.height,
-      fixed: resolved.fixed,
-      scrollContainer: resolved.scrollContainer,
-    },
-  ];
 }

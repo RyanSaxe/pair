@@ -241,10 +241,12 @@ mark.pair-hit[data-active="true"] {
   padding: 0;
   cursor: pointer;
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 :where(.ov-root a) {
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .ov-root :focus-visible {

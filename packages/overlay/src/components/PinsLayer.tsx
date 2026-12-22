@@ -1,8 +1,7 @@
 /**
- * Renders borderless-at-rest comment marks (outline revealed on hover or active
- * selection), speech-bubble corner triggers showing comment counts,
- * compositor-locked inner-scroll clipping, and 650ms Shadow DOM focus pulses —
- * with zero host-page DOM mutations.
+ * Renders borderless-at-rest comment marks (outline revealed on direct bubble
+ * hover only), speech-bubble corner triggers showing comment counts, and
+ * compositor-locked inner-scroll clipping — with zero host-page DOM mutations.
  */
 import type { MouseEvent, PointerEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -15,17 +14,10 @@ import {
   computeMarksLayout,
   computeScrollClipRect,
   readMarkViewport,
-  resolvePulseBoxes,
   type MarkCluster,
   type MarkItem,
   type MarkViewport,
-  type PositionedBox,
 } from "./markLayout.ts";
-
-export interface PulsedMarkState {
-  readonly id: string;
-  readonly seq: number;
-}
 
 export interface PinsLayerProps {
   notes: Note[];
@@ -33,7 +25,6 @@ export interface PinsLayerProps {
   unreadThreadIds?: ReadonlySet<string>;
   activeId: string | null;
   hoveredId?: string | null;
-  pulsedMark?: PulsedMarkState | null;
   currentRoute?: string;
   artifactId?: string;
   safeBottom?: number;
@@ -237,41 +228,8 @@ function ClusterMarkFrame(props: {
   );
 }
 
-function PulseBoxes(props: {
-  readonly boxes: readonly PositionedBox[];
-  readonly pulseKey: string;
-  readonly kind: MarkItem["anchor"]["kind"];
-  readonly variant: MarkItem["variant"];
-  readonly offsetLeft: number;
-  readonly offsetTop: number;
-}): ReactElement | null {
-  if (props.boxes.length === 0) return null;
-  return (
-    <>
-      {props.boxes.map((box) => (
-        <div
-          key={`${props.pulseKey}:${Math.round(box.left)}:${Math.round(box.top)}:${Math.round(box.width)}:${Math.round(box.height)}`}
-          className="mark-pulse"
-          data-kind={props.kind}
-          data-variant={props.variant}
-          aria-hidden="true"
-          style={{
-            left: `${box.left - props.offsetLeft}px`,
-            top: `${box.top - props.offsetTop}px`,
-            width: `${box.width}px`,
-            height: `${box.height}px`,
-          }}
-        />
-      ))}
-    </>
-  );
-}
-
 function MarksLayerContent(props: {
   readonly clusters: readonly MarkCluster[];
-  readonly pulseBoxes: readonly PositionedBox[];
-  readonly pulseItem: MarkItem | undefined;
-  readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
   readonly offsetLeft?: number;
@@ -306,16 +264,6 @@ function MarksLayerContent(props: {
           />
         );
       })}
-      {props.pulseItem && (
-        <PulseBoxes
-          boxes={props.pulseBoxes}
-          pulseKey={props.pulseKey}
-          kind={props.pulseItem.anchor.kind}
-          variant={props.pulseItem.variant}
-          offsetLeft={offsetLeft}
-          offsetTop={offsetTop}
-        />
-      )}
     </>
   );
 }
@@ -335,19 +283,13 @@ function scrollContainerKey(container: Element): string {
 interface ContainerMarkGroup {
   readonly container: Element;
   readonly clusters: MarkCluster[];
-  readonly pulseBoxes: PositionedBox[];
 }
 
-function partitionDocGroups(
-  docMarks: readonly MarkCluster[],
-  docPulses: readonly PositionedBox[],
-): {
+function partitionDocGroups(docMarks: readonly MarkCluster[]): {
   readonly windowMarks: MarkCluster[];
-  readonly windowPulses: PositionedBox[];
   readonly containerGroups: ContainerMarkGroup[];
 } {
   const windowMarks: MarkCluster[] = [];
-  const windowPulses: PositionedBox[] = [];
   const byContainer = new Map<Element, ContainerMarkGroup>();
   const ensureGroup = (container: Element): ContainerMarkGroup => {
     const existing = byContainer.get(container);
@@ -355,7 +297,6 @@ function partitionDocGroups(
     const created: ContainerMarkGroup = {
       container,
       clusters: [],
-      pulseBoxes: [],
     };
     byContainer.set(container, created);
     return created;
@@ -367,16 +308,8 @@ function partitionDocGroups(
       windowMarks.push(cluster);
     }
   }
-  for (const box of docPulses) {
-    if (box.scrollContainer) {
-      ensureGroup(box.scrollContainer).pulseBoxes.push(box);
-    } else {
-      windowPulses.push(box);
-    }
-  }
   return {
     windowMarks,
-    windowPulses,
     containerGroups: Array.from(byContainer.values()),
   };
 }
@@ -385,9 +318,6 @@ function ScrollSyncedGroup(props: {
   readonly container: Element;
   readonly viewport: MarkViewport;
   readonly clusters: readonly MarkCluster[];
-  readonly pulseBoxes: readonly PositionedBox[];
-  readonly pulseItem: MarkItem | undefined;
-  readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
   readonly keyForId?: (id: string) => string;
@@ -430,9 +360,6 @@ function ScrollSyncedGroup(props: {
         <div ref={groupXRef} className="pins-scroll-group-x">
           <MarksLayerContent
             clusters={props.clusters}
-            pulseBoxes={props.pulseBoxes}
-            pulseItem={props.pulseItem}
-            pulseKey={props.pulseKey}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
             offsetLeft={originDocLeft}
@@ -450,9 +377,6 @@ function ScrollSyncedGroup(props: {
 function WindowStickyClipGroup(props: {
   readonly stickyTop: number;
   readonly clusters: readonly MarkCluster[];
-  readonly pulseBoxes: readonly PositionedBox[];
-  readonly pulseItem: MarkItem | undefined;
-  readonly pulseKey: string;
   readonly activeId: string | null;
   readonly hoveredId?: string | null;
   readonly keyForId?: (id: string) => string;
@@ -485,9 +409,6 @@ function WindowStickyClipGroup(props: {
         <div ref={groupXRef} className="pins-scroll-group-x">
           <MarksLayerContent
             clusters={props.clusters}
-            pulseBoxes={props.pulseBoxes}
-            pulseItem={props.pulseItem}
-            pulseKey={props.pulseKey}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
             offsetLeft={0}
@@ -500,29 +421,6 @@ function WindowStickyClipGroup(props: {
       </div>
     </div>
   );
-}
-
-function resolvePulseLayer(
-  items: readonly MarkItem[],
-  pulsedMark: PulsedMarkState | null | undefined,
-  viewport: { readonly scrollX: number; readonly scrollY: number },
-): {
-  readonly item: MarkItem | undefined;
-  readonly pulseKey: string;
-  readonly docPulses: PositionedBox[];
-  readonly fixedPulses: PositionedBox[];
-} {
-  if (!pulsedMark) {
-    return { item: undefined, pulseKey: "", docPulses: [], fixedPulses: [] };
-  }
-  const item = items.find((entry) => entry.id === pulsedMark.id);
-  const boxes = resolvePulseBoxes(item, viewport);
-  return {
-    item,
-    pulseKey: `pulse:${pulsedMark.id}:${pulsedMark.seq}`,
-    docPulses: boxes.filter((b) => !b.fixed),
-    fixedPulses: boxes.filter((b) => b.fixed),
-  };
 }
 
 function readWindowStickyTop(viewport: MarkViewport): number {
@@ -540,13 +438,11 @@ function ActivePinsLayer(props: {
   const { layerProps, items } = props;
   const viewport = readMarkViewport(layerProps.safeBottom);
   const layout = computeMarksLayout(items, viewport);
-  const pulse = resolvePulseLayer(items, layerProps.pulsedMark, viewport);
-  const docGroups = partitionDocGroups(layout.docMarks, pulse.docPulses);
-  const hasFixed = layout.fixedMarks.length + pulse.fixedPulses.length > 0;
+  const docGroups = partitionDocGroups(layout.docMarks);
+  const hasFixed = layout.fixedMarks.length > 0;
   const windowStickyTop = readWindowStickyTop(viewport);
   const useWindowStickyClip =
-    windowStickyTop > 0 &&
-    docGroups.windowMarks.length + docGroups.windowPulses.length > 0;
+    windowStickyTop > 0 && docGroups.windowMarks.length > 0;
 
   const handleActivate = (cluster: MarkCluster): void => {
     if (cluster.items.length <= 1 || !layerProps.onOpenGroup) {
@@ -561,8 +457,6 @@ function ActivePinsLayer(props: {
   };
 
   const shared = {
-    pulseItem: pulse.item,
-    pulseKey: pulse.pulseKey,
     activeId: layerProps.activeId,
     hoveredId: layerProps.hoveredId,
     keyForId: layerProps.keyForId,
@@ -574,11 +468,7 @@ function ActivePinsLayer(props: {
     <>
       <div className="pins-layer">
         {!useWindowStickyClip && (
-          <MarksLayerContent
-            {...shared}
-            clusters={docGroups.windowMarks}
-            pulseBoxes={docGroups.windowPulses}
-          />
+          <MarksLayerContent {...shared} clusters={docGroups.windowMarks} />
         )}
         {docGroups.containerGroups.map((group) => (
           <ScrollSyncedGroup
@@ -587,7 +477,6 @@ function ActivePinsLayer(props: {
             container={group.container}
             viewport={viewport}
             clusters={group.clusters}
-            pulseBoxes={group.pulseBoxes}
           />
         ))}
       </div>
@@ -596,16 +485,11 @@ function ActivePinsLayer(props: {
           {...shared}
           stickyTop={windowStickyTop}
           clusters={docGroups.windowMarks}
-          pulseBoxes={docGroups.windowPulses}
         />
       )}
       {hasFixed && (
         <div className="pins-fixed-layer">
-          <MarksLayerContent
-            {...shared}
-            clusters={layout.fixedMarks}
-            pulseBoxes={pulse.fixedPulses}
-          />
+          <MarksLayerContent {...shared} clusters={layout.fixedMarks} />
         </div>
       )}
     </>

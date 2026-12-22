@@ -190,7 +190,6 @@ export function useSelectionAndHighlights(options: {
   threads: Thread[];
   activeId: string | null;
   hoveredId?: string | null;
-  pulsedId?: string | null;
   currentRoute?: string;
   artifactId?: string;
   dismissOutsideEnabled: boolean;
@@ -211,7 +210,6 @@ export function useSelectionAndHighlights(options: {
     threads,
     activeId,
     hoveredId = null,
-    pulsedId = null,
     currentRoute,
     artifactId,
     dismissOutsideEnabled,
@@ -265,7 +263,6 @@ export function useSelectionAndHighlights(options: {
         threads,
         activeId,
         hoveredId,
-        pulsedId,
         currentRoute,
         artifactId,
       });
@@ -302,7 +299,6 @@ export function useSelectionAndHighlights(options: {
     threads,
     activeId,
     hoveredId,
-    pulsedId,
     currentRoute,
     artifactId,
   ]);

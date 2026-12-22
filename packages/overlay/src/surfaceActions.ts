@@ -4,7 +4,7 @@
  * popover close, Escape dispatch, and floating status-pill actions.
  */
 import type { Dispatch } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Anchor,
@@ -523,41 +523,6 @@ export function openFeedbackItem(
   });
 }
 
-export function useMarkPulse(durationMs = 650): {
-  readonly pulsedMark: { readonly id: string; readonly seq: number } | null;
-  readonly triggerPulse: (id: string) => void;
-} {
-  const [pulsedMark, setPulsedMark] = useState<{
-    readonly id: string;
-    readonly seq: number;
-  } | null>(null);
-  const seqRef = useRef(0);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
-  const triggerPulse = useCallback(
-    (id: string): void => {
-      seqRef.current += 1;
-      const nextSeq = seqRef.current;
-      setPulsedMark({ id, seq: nextSeq });
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        setPulsedMark((cur) => (cur?.seq === nextSeq ? null : cur));
-      }, durationMs);
-    },
-    [durationMs],
-  );
-
-  return { pulsedMark, triggerPulse };
-}
-
 export function smoothJumpToFeedbackItem(
   kind: "note" | "thread",
   id: string,
@@ -566,7 +531,6 @@ export function smoothJumpToFeedbackItem(
     sync: OverlaySyncState;
     openSeqRef: { current: number };
     highlightQuery?: string;
-    onPulseMark: (id: string) => void;
   },
 ): void {
   const anchor =
@@ -580,7 +544,6 @@ export function smoothJumpToFeedbackItem(
   ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
   const { moved, container } = actions.scrollAnchorToCenter(anchor, "smooth");
   if (!moved) {
-    ctx.onPulseMark(id);
     openFeedbackItem(kind, id, { ...ctx, skipScroll: true });
     return;
   }
@@ -595,7 +558,6 @@ export function smoothJumpToFeedbackItem(
     scrollTarget.removeEventListener("scrollend", finish);
     if (ctx.openSeqRef.current !== jumpSeq) return;
     window.dispatchEvent(new Event("resize"));
-    ctx.onPulseMark(id);
     openFeedbackItem(kind, id, { ...ctx, skipScroll: true });
   };
   const fallbackTimer = window.setTimeout(finish, 340);
