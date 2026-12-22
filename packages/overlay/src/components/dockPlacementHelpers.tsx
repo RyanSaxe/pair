@@ -49,13 +49,13 @@ export function useDockSeamPlacement(opts: {
   readonly viewport: { readonly w: number; readonly h: number };
 }): DockSeamPlacement {
   const expandedRailW = estimateDockSize("mr", false, opts.compact).w;
+  const observe = opts.allowVertical && opts.bucket === "desktop";
+  const allowSeamForSlot =
+    !isDesktopDockExplicit() || opts.effectiveSlot === "rm";
   const frameSeam = useFrameSeam({
     frameSelector: opts.frameSelector,
-    observe: opts.allowVertical && opts.bucket === "desktop",
-    enabled:
-      opts.allowVertical &&
-      opts.bucket === "desktop" &&
-      !isDesktopDockExplicit(),
+    observe,
+    enabled: observe && allowSeamForSlot,
     railWidth: expandedRailW,
     viewport: opts.viewport,
   });

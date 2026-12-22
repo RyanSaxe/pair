@@ -488,19 +488,17 @@
   box-shadow: 0 0 0 1.5px var(--ink);
 }
 
-/* Inboard shoulder badges on right-wall flush vertical rails so 2-digit counts never clip */
+/* Keep top-right shoulder badges inside the 6px right pad on right-wall flush rails so 2-digit counts never clip */
 .dock.rail[data-edge-flush="right"] .pill .bell-cnt,
 .dock.rail[data-edge-flush="right"] [data-act="send"] .send-cnt {
-  left: -5px;
-  right: auto;
+  right: -4px;
 }
 
 .dock.rail[data-edge-flush="right"] .pill .bell-cnt[data-wide="true"],
 .dock.rail[data-edge-flush="right"]
   [data-act="send"]
   .send-cnt[data-wide="true"] {
-  left: -6px;
-  right: auto;
+  right: -5px;
 }
 
 /* Horizontal Send button: concentric height and fixed 70px desktop cell so counts never shift buttons */
