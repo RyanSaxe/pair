@@ -32,7 +32,7 @@ export interface WorkbenchSearchBarProps {
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
   readonly waitingCount: number;
-  readonly hubsLiveCount?: number;
+  readonly hubsCount?: number;
   readonly searchMatchCount?: number;
   readonly backLabel: string;
   readonly onQueryChange: (next: string, caret: number) => void;
@@ -85,7 +85,7 @@ export function WorkbenchTabs(props: {
   readonly effectiveView: WorkbenchView;
   readonly inboxCount: number;
   readonly waitingCount: number;
-  readonly hubsLiveCount?: number;
+  readonly hubsCount?: number;
   readonly searchMatchCount?: number;
   readonly query?: string;
   readonly onChangeView: (next: WorkbenchView) => void;
@@ -115,7 +115,7 @@ export function WorkbenchTabs(props: {
           view="hubs"
           label="Hubs"
           active={props.effectiveView === "hubs"}
-          count={props.hubsLiveCount ?? 0}
+          count={props.hubsCount ?? 0}
           onSelect={props.onChangeView}
         />
         <span className="cw-tabs-sep" aria-hidden="true" />
@@ -483,7 +483,7 @@ export function WorkbenchSearchBar(
           effectiveView={props.effectiveView}
           inboxCount={props.inboxCount}
           waitingCount={props.waitingCount}
-          hubsLiveCount={props.hubsLiveCount}
+          hubsCount={props.hubsCount}
           searchMatchCount={props.searchMatchCount}
           query={props.query}
           onChangeView={props.onChangeView}

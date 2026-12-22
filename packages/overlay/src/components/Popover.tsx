@@ -320,12 +320,21 @@ function PopoverNotices(props: {
 }): ReactElement {
   return (
     <>
-      {props.offlineAskNotice && (
-        <output className="pop-offline-note" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          <span>No agent connected · Your question will be saved locally</span>
-        </output>
-      )}
+      <div
+        className="pop-notice-fold"
+        data-open={props.offlineAskNotice ? "true" : "false"}
+        aria-hidden={!props.offlineAskNotice || undefined}
+        inert={!props.offlineAskNotice || undefined}
+      >
+        <div className="pop-notice-fold-inner">
+          <output className="pop-offline-note" aria-live="polite">
+            <span className="status-dot" aria-hidden="true" />
+            <span>
+              No agent connected · Your question will be saved locally
+            </span>
+          </output>
+        </div>
+      </div>
       {props.errorMessage && (
         <div className="inline-error" role="alert">
           <span>{props.errorMessage}</span>

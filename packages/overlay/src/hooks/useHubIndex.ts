@@ -30,6 +30,7 @@ export interface UseHubIndexResult {
   readonly busyId: string | null;
   readonly lastVisitedId: string | null;
   readonly liveCount: number;
+  readonly activeCount: number;
   readonly offlineCount: number;
   readonly archivedCount: number;
   readonly setArchived: (
@@ -480,6 +481,7 @@ export function useHubIndex(
     busyId,
     lastVisitedId,
     liveCount: counts.liveCount,
+    activeCount: counts.liveCount + counts.offlineCount,
     offlineCount: counts.offlineCount,
     archivedCount: counts.archivedCount,
     setArchived,

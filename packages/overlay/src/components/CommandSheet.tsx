@@ -15,6 +15,9 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import {
+  commitWorkbenchReply,
+  markThreadNotificationsRead,
+  resolveWorkbenchThread,
   useActivePaneSync,
   useDelayedSendController,
 } from "../hooks/useCommandSheetData.ts";
@@ -31,12 +34,12 @@ import {
 } from "../hooks/useWorkbenchDrafts.ts";
 import {
   groupWorkbenchListSections,
+  isNeedsAnswerItem,
   type RemoteEnrichedThread,
   type WorkbenchItem,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
-import { notificationMatchesThread } from "../state/notifications.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import {
   type DelayedSendCommitOptions,
@@ -376,37 +379,20 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
 
   const commitSend = useCallback(
-    async (
+    (
       entry: DelayedSendEntry,
       opts?: DelayedSendCommitOptions,
-    ): Promise<boolean> => {
-      const result = await data.sendCrossTargetReply({
-        targetId: entry.targetId,
-        threadId: entry.threadId,
-        text: entry.text,
-        selectedOptionId: entry.selectedOptionId,
-        attachments: entry.attachments,
-        keepalive: opts?.keepalive,
-      });
-      if (result.ok) {
-        if (entry.targetId === props.artifactId) {
-          props.onMarkThreadRead(entry.threadId);
-        }
-        return true;
-      }
-      if (
-        result.notFound &&
-        entry.targetId === props.artifactId &&
-        !entry.selectedOptionId
-      ) {
-        props.onReplyThread(entry.threadId, entry.text, [
-          ...(entry.attachments ?? []),
-        ]);
-        props.onMarkThreadRead(entry.threadId);
-        return true;
-      }
-      return false;
-    },
+    ): Promise<boolean> =>
+      commitWorkbenchReply({
+        entry,
+        commitOpts: opts,
+        artifactId: props.artifactId,
+        notifications: props.notifications,
+        sendCrossTargetReply: data.sendCrossTargetReply,
+        onReplyThread: props.onReplyThread,
+        onMarkNotificationRead: props.onMarkNotificationRead,
+        onMarkThreadRead: props.onMarkThreadRead,
+      }),
     [data, props],
   );
 
@@ -487,19 +473,18 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const markItemRead = useCallback(
     (item: WorkbenchItem): void => {
-      if (!item.unread) return;
+      if (!item.unread || isNeedsAnswerItem(item)) return;
       setStickyKeys((prev) => addKeyToSet(prev, item.key));
       if (item.kind === "notification") {
         props.onMarkNotificationRead(item.notification.id);
         return;
       }
       if (item.kind !== "thread") return;
-      const threadIds = new Set([item.threadId]);
-      for (const notif of props.notifications) {
-        if (notif.unread && notificationMatchesThread(notif, threadIds)) {
-          props.onMarkNotificationRead(notif.id);
-        }
-      }
+      markThreadNotificationsRead(
+        item.threadId,
+        props.notifications,
+        props.onMarkNotificationRead,
+      );
       if (item.isLocal) {
         props.onMarkThreadRead(item.threadId);
       } else {
@@ -791,7 +776,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         effectiveView={data.effectiveView}
         inboxCount={data.inboxCount}
         waitingCount={data.waitingCount}
-        hubsLiveCount={hubsCtrl.liveCount}
+        hubsCount={hubsCtrl.activeCount}
         searchMatchCount={visibleItems.length}
         backLabel={backLabel}
         onQueryChange={(next, nextCaret) => {
@@ -968,17 +953,16 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               void delayed.queue.retry(id);
             }}
             onOpenItem={handleOpenItem}
-            onResolveThread={(item) => {
-              if (item.isLocal) {
-                props.onResolveThread(item.threadId, !item.resolved);
-              } else {
-                void data.patchCrossTargetThread({
-                  targetId: item.targetId,
-                  threadId: item.threadId,
-                  resolved: !item.resolved,
-                });
-              }
-            }}
+            onResolveThread={(item) =>
+              resolveWorkbenchThread({
+                item,
+                notifications: props.notifications,
+                onMarkNotificationRead: props.onMarkNotificationRead,
+                onMarkThreadRead: props.onMarkThreadRead,
+                onResolveLocal: props.onResolveThread,
+                onPatchRemote: data.patchCrossTargetThread,
+              })
+            }
             onReaction={handleReaction}
             undoDelete={props.undoDelete}
             onDeleteNote={props.onDeleteNote}

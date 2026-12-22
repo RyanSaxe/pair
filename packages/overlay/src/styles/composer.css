@@ -23,7 +23,6 @@
 }
 
 .popover[data-has-thread="true"] .thread + .composer-wrap .composer,
-.popover[data-has-thread="true"] .pop-offline-note + .composer-wrap .composer,
 .popover[data-has-thread="true"] .inline-error + .composer-wrap .composer {
   margin-top: 0;
 }
@@ -41,7 +40,6 @@
 }
 
 .thread + .composer-wrap .composer,
-.pop-offline-note + .composer-wrap .composer,
 .inline-error + .composer-wrap .composer {
   margin-top: 8px;
 }
@@ -192,6 +190,60 @@
   }
 }
 
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att,
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb {
+  width: 52px;
+  height: 52px;
+}
+
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att .rm,
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att .ed,
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb-remove {
+  width: 20px;
+  height: 20px;
+}
+
+.ov-root[data-vv-coarse="true"]
+  .composer-atts-shelf
+  .att:not(:has(.ed))
+  .rm::before,
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb-remove::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  bottom: -11px;
+  left: -11px;
+}
+
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att:has(.ed) .rm::before {
+  content: "";
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  bottom: -2px;
+  left: -10px;
+}
+
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att:has(.ed) .ed::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  right: -3px;
+  bottom: -3px;
+  left: -10px;
+}
+
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att-file-chip {
+  padding: 0 4px 0 12px;
+}
+
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att-file-rm {
+  width: 36px;
+  height: 36px;
+  margin-left: 0;
+}
+
 .ov-root[data-vv-short="true"] .composer-atts-shelf {
   padding: 6px 8px 2px;
 }
@@ -200,6 +252,14 @@
 .ov-root[data-vv-short="true"] .composer-atts-shelf .hm-thumb {
   width: 38px;
   height: 38px;
+}
+
+.ov-root[data-vv-coarse="true"][data-vv-short="true"] .composer-atts-shelf .att,
+.ov-root[data-vv-coarse="true"][data-vv-short="true"]
+  .composer-atts-shelf
+  .hm-thumb {
+  width: 44px;
+  height: 44px;
 }
 
 .ov-root[data-vv-short="true"] .composer-atts-shelf .att-file-chip {

@@ -718,6 +718,7 @@ export interface WorkbenchHubsController {
   readonly busyId: string | null;
   readonly lastVisitedId: string | null;
   readonly liveCount: number;
+  readonly activeCount: number;
   readonly statusFilter: HubStatusFilter;
   readonly statusCounts: {
     readonly all: number;
@@ -896,6 +897,7 @@ export function useWorkbenchHubsController(opts: {
     busyId: hubIndex.busyId,
     lastVisitedId: hubIndex.lastVisitedId,
     liveCount: hubIndex.liveCount,
+    activeCount: hubIndex.activeCount,
     statusFilter,
     statusCounts,
     kindCounts,

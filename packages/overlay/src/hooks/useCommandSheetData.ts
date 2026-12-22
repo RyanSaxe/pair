@@ -4,9 +4,11 @@
  * and dismissing floating footer menus on outside pointerdown or Escape.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
+import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   ArtifactFormat,
   ArtifactIndexEntry,
+  Attachment,
   SnapshotSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
@@ -16,8 +18,13 @@ import {
   type DelayedSendEntry,
   type DelayedSendQueue,
 } from "../state/delayedSend.ts";
+import { notificationMatchesThread } from "../state/notifications.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
-import type { WorkbenchItem } from "./workbenchTypes.ts";
+import {
+  isNeedsAnswerItem,
+  type WorkbenchItem,
+  type WorkbenchThreadItem,
+} from "./workbenchTypes.ts";
 
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
@@ -177,6 +184,111 @@ export function useMenuDismiss(
   }, [open, containerRef, onDismiss]);
 }
 
+export function markThreadNotificationsRead(
+  threadId: string,
+  notifications: readonly NotificationItem[],
+  onMarkNotificationRead: (id: string) => void,
+): void {
+  const threadIds = new Set([threadId]);
+  for (const notif of notifications) {
+    if (notif.unread && notificationMatchesThread(notif, threadIds)) {
+      onMarkNotificationRead(notif.id);
+    }
+  }
+}
+
+export async function commitWorkbenchReply(opts: {
+  readonly entry: DelayedSendEntry;
+  readonly commitOpts?: DelayedSendCommitOptions;
+  readonly artifactId: string;
+  readonly notifications: readonly NotificationItem[];
+  readonly sendCrossTargetReply: (input: {
+    targetId: string;
+    threadId: string;
+    text: string;
+    selectedOptionId?: string;
+    attachments?: readonly Attachment[];
+    keepalive?: boolean;
+  }) => Promise<{ readonly ok: boolean; readonly notFound?: boolean }>;
+  readonly onReplyThread: (
+    threadId: string,
+    text: string,
+    attachments: Attachment[],
+  ) => void;
+  readonly onMarkNotificationRead: (id: string) => void;
+  readonly onMarkThreadRead: (threadId: string) => void;
+}): Promise<boolean> {
+  const { entry, commitOpts } = opts;
+  const result = await opts.sendCrossTargetReply({
+    targetId: entry.targetId,
+    threadId: entry.threadId,
+    text: entry.text,
+    selectedOptionId: entry.selectedOptionId,
+    attachments: entry.attachments,
+    keepalive: commitOpts?.keepalive,
+  });
+  if (result.ok) {
+    markThreadNotificationsRead(
+      entry.threadId,
+      opts.notifications,
+      opts.onMarkNotificationRead,
+    );
+    if (entry.targetId === opts.artifactId) {
+      opts.onMarkThreadRead(entry.threadId);
+    }
+    return true;
+  }
+  if (
+    result.notFound &&
+    entry.targetId === opts.artifactId &&
+    !entry.selectedOptionId
+  ) {
+    opts.onReplyThread(entry.threadId, entry.text, [
+      ...(entry.attachments ?? []),
+    ]);
+    markThreadNotificationsRead(
+      entry.threadId,
+      opts.notifications,
+      opts.onMarkNotificationRead,
+    );
+    opts.onMarkThreadRead(entry.threadId);
+    return true;
+  }
+  return false;
+}
+
+export function resolveWorkbenchThread(opts: {
+  readonly item: WorkbenchThreadItem;
+  readonly notifications: readonly NotificationItem[];
+  readonly onMarkNotificationRead: (id: string) => void;
+  readonly onMarkThreadRead: (threadId: string) => void;
+  readonly onResolveLocal: (threadId: string, resolved: boolean) => void;
+  readonly onPatchRemote: (input: {
+    targetId: string;
+    threadId: string;
+    resolved: boolean;
+  }) => Promise<boolean>;
+}): void {
+  const nextResolved = !opts.item.resolved;
+  if (nextResolved) {
+    markThreadNotificationsRead(
+      opts.item.threadId,
+      opts.notifications,
+      opts.onMarkNotificationRead,
+    );
+    if (opts.item.isLocal) opts.onMarkThreadRead(opts.item.threadId);
+  }
+  if (opts.item.isLocal) {
+    opts.onResolveLocal(opts.item.threadId, nextResolved);
+  } else {
+    void opts.onPatchRemote({
+      targetId: opts.item.targetId,
+      threadId: opts.item.threadId,
+      resolved: nextResolved,
+    });
+  }
+}
+
 export function useActivePaneSync(opts: {
   readonly paneVisible: boolean;
   readonly selected: WorkbenchItem | null;
@@ -195,7 +307,10 @@ export function useActivePaneSync(opts: {
 
   const selectedItemKey = selected?.key ?? null;
   const shouldAutoMarkRead =
-    paneVisible && selected !== null && selected.unread;
+    paneVisible &&
+    selected !== null &&
+    selected.unread &&
+    !isNeedsAnswerItem(selected);
   const activePaneThreadId =
     paneVisible && selected?.kind === "thread" ? selected.threadId : null;
 

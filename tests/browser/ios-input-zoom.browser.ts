@@ -750,7 +750,7 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   });
   assert.equal(bellCountText, "1");
   assert.equal(sheetInfo.ariaLabel, "Inbox, hubs and search");
-  assert.equal(sheetInfo.inboxTabText.replaceAll(/\s+/g, ""), "Inbox(0)");
+  assert.equal(sheetInfo.inboxTabText.replaceAll(/\s+/g, ""), "Inbox(1)");
   assert.equal(
     sheetInfo.desc,
     "Matches Stripe retry window with minimal storage",
