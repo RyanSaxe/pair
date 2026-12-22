@@ -6,8 +6,9 @@
  * metadata/preview line with `<mark>` search highlights.
  */
 import type { ReactElement } from "react";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef } from "react";
 import {
+  ArrowUp,
   Bell,
   Check,
   CircleHelp,
@@ -45,6 +46,12 @@ export interface WorkbenchListProps {
   readonly scopeLabel?: string;
   readonly revisionLabel?: string;
   readonly currentRevision?: number;
+  readonly incomingUnreadCount?: number;
+  readonly incomingPulseSeq?: number;
+  readonly incomingAnimKeys?: ReadonlySet<string>;
+  readonly onListMount?: (el: HTMLElement | null) => void;
+  readonly onListScrollTop?: (scrollTop: number) => void;
+  readonly onRevealIncoming?: () => void;
   readonly onSelectItem: (item: WorkbenchItem, fromPointer: boolean) => void;
   readonly onActivateItem?: (item: WorkbenchItem) => void;
 }
@@ -160,24 +167,74 @@ function deriveRowFlags(item: WorkbenchItem): {
 function WorkbenchRow(props: {
   readonly item: WorkbenchItem;
   readonly selected: boolean;
+  readonly incoming: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly destinationCtx: RowDestinationContext | null;
   readonly onSelect: (item: WorkbenchItem) => void;
   readonly onActivate?: (item: WorkbenchItem) => void;
 }): ReactElement {
-  const { item, onActivate } = props;
+  const { item, incoming, onActivate } = props;
+  const rowRef = useRef<HTMLButtonElement | null>(null);
   const { pinned, isOpenAsk, isResolved } = deriveRowFlags(item);
   const age = formatCompactAge(item.updatedAt);
   const subline = buildRowSubline(item, props.scopedNamespace);
 
+  useLayoutEffect(() => {
+    if (!incoming) return undefined;
+    const el = rowRef.current;
+    if (!el || typeof el.animate !== "function") return undefined;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return undefined;
+    }
+    const fullH = el.getBoundingClientRect().height;
+    if (fullH <= 0) return undefined;
+    const prevOverflow = el.style.overflow;
+    el.style.overflow = "hidden";
+    const anim = el.animate(
+      [
+        {
+          height: "0px",
+          minHeight: "0px",
+          paddingTop: "0px",
+          paddingBottom: "0px",
+          opacity: 0,
+          transform: "translateY(-4px)",
+        },
+        {
+          height: `${fullH}px`,
+          minHeight: "54px",
+          paddingTop: "9px",
+          paddingBottom: "9px",
+          opacity: 1,
+          transform: "translateY(0)",
+        },
+      ],
+      { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+    const restore = (): void => {
+      el.style.overflow = prevOverflow;
+    };
+    anim.addEventListener("finish", restore, { once: true });
+    anim.addEventListener("cancel", restore, { once: true });
+    return (): void => {
+      anim.cancel();
+      restore();
+    };
+  }, [incoming]);
+
   return (
     <button
+      ref={rowRef}
       type="button"
       role="tab"
       className="cw-row"
       aria-selected={props.selected}
       data-unread={item.unread ? "" : undefined}
+      data-incoming={incoming ? "true" : undefined}
       data-pinned={pinned ? "" : undefined}
       data-resolved={isResolved ? "" : undefined}
       title={item.title}
@@ -228,6 +285,7 @@ function renderListItems(props: {
   readonly searchText: string;
   readonly scopedNamespace: string | null;
   readonly stickyKeys?: ReadonlySet<string>;
+  readonly incomingAnimKeys?: ReadonlySet<string>;
   readonly destinationCtx: RowDestinationContext | null;
   readonly scopeLabel?: string;
   readonly onSelectItem: (item: WorkbenchItem) => void;
@@ -258,6 +316,7 @@ function renderListItems(props: {
               key={item.key}
               item={item}
               selected={item.key === props.selectedKey}
+              incoming={Boolean(props.incomingAnimKeys?.has(item.key))}
               searchText={props.searchText}
               scopedNamespace={props.scopedNamespace}
               destinationCtx={props.destinationCtx}
@@ -273,9 +332,35 @@ function renderListItems(props: {
 
 export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const pillRef = useRef<HTMLButtonElement | null>(null);
+  const incomingCount = props.incomingUnreadCount ?? 0;
+  const incomingPulseSeq = props.incomingPulseSeq ?? 0;
+  const prevPulseSeqRef = useRef(incomingPulseSeq);
   const scrollKey = props.selectedKey
     ? `${props.effectiveView}:${props.isSearching ? 1 : 0}:${props.selectedKey}`
     : null;
+
+  useEffect(() => {
+    if (incomingPulseSeq === prevPulseSeqRef.current) return;
+    prevPulseSeqRef.current = incomingPulseSeq;
+    if (incomingCount <= 0) return;
+    const btn = pillRef.current;
+    if (!btn || typeof btn.animate !== "function") return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    btn.animate(
+      [
+        { transform: "translateY(0) scale(1)" },
+        { transform: "translateY(0) scale(1.06)" },
+        { transform: "translateY(0) scale(1)" },
+      ],
+      { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+    );
+  }, [incomingPulseSeq, incomingCount]);
 
   useEffect(() => {
     const box = listRef.current;
@@ -307,7 +392,27 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
   const destinationCtx = buildDestinationContext(props);
 
   return (
-    <nav className="cw-list" aria-label="Workbench list">
+    <nav
+      ref={props.onListMount}
+      className="cw-list"
+      aria-label="Workbench list"
+      onScroll={(ev) => props.onListScrollTop?.(ev.currentTarget.scrollTop)}
+    >
+      <div className="cw-incoming-anchor" aria-live="polite">
+        <button
+          ref={pillRef}
+          type="button"
+          className="cw-incoming-pill"
+          data-visible={incomingCount > 0 ? "true" : undefined}
+          tabIndex={incomingCount > 0 ? 0 : -1}
+          aria-hidden={incomingCount <= 0}
+          onMouseDown={preventRowMouseFocus}
+          onClick={() => props.onRevealIncoming?.()}
+        >
+          <ArrowUp size={12} aria-hidden="true" />
+          <span>{incomingCount} new unread</span>
+        </button>
+      </div>
       {props.items.length > 0 ? (
         <div
           ref={listRef}
@@ -324,6 +429,7 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
             searchText: props.searchText,
             scopedNamespace: props.scopedNamespace,
             stickyKeys: props.stickyKeys,
+            incomingAnimKeys: props.incomingAnimKeys,
             destinationCtx,
             scopeLabel: props.scopeLabel,
             onSelectItem: (item) => props.onSelectItem(item, true),

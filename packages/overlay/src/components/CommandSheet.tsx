@@ -33,7 +33,6 @@ import {
   groupWorkbenchListSections,
   type RemoteEnrichedThread,
   type WorkbenchItem,
-  type WorkbenchListSection,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
@@ -59,7 +58,6 @@ import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
   addKeyToSet,
   buildOrderEpochKey,
-  createFrozenOrderState,
   focusElementInsidePane,
   handleWorkbenchDialogKeyDown,
   hasNavigableTarget,
@@ -69,8 +67,6 @@ import {
   isPhoneViewport,
   openWorkbenchItemAction,
   pickNextUnreadWorkbenchItem,
-  projectFrozenWorkbenchSections,
-  reconcileFrozenOrderState,
   isWorkbenchBusyResizing,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
@@ -79,6 +75,7 @@ import {
   resolveSelectedWorkbenchItem,
   resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
+import { useInboxIncomingSections } from "../state/inboxIncoming.ts";
 import {
   useWorkbenchFilters,
   WorkbenchFilterBar,
@@ -173,19 +170,6 @@ function resolveBackLabel(
   if (isSearching) return "Results";
   if (effectiveView === "waiting") return "Waiting";
   return effectiveView === "search" ? "Search" : "Inbox";
-}
-
-function useFrozenWorkbenchSections(
-  rawSections: readonly WorkbenchListSection[],
-  epochKey: string,
-): readonly WorkbenchListSection[] {
-  const [frozen, setFrozen] = useState(() => createFrozenOrderState(epochKey));
-  const nextFrozen = reconcileFrozenOrderState(frozen, rawSections, epochKey);
-  if (nextFrozen !== frozen) setFrozen(nextFrozen);
-  return useMemo(
-    () => projectFrozenWorkbenchSections(rawSections, nextFrozen),
-    [rawSections, nextFrozen],
-  );
 }
 
 function resolveVisibleToast(
@@ -356,7 +340,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     parsedQuery: data.parsedQuery,
     filters,
   });
-  const frozenSections = useFrozenWorkbenchSections(rawSections, orderEpochKey);
+  const inboxOrder = useInboxIncomingSections({
+    rawSections,
+    epochKey: orderEpochKey,
+    trackIncomingUnread: data.effectiveView === "inbox" && !isFiltered,
+  });
+  const frozenSections = inboxOrder.sections;
   const visibleItems = useMemo(
     () => frozenSections.flatMap((section) => section.items),
     [frozenSections],
@@ -894,6 +883,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             scopeLabel={props.scopeLabel}
             revisionLabel={props.revisionLabel}
             currentRevision={props.revision}
+            incomingUnreadCount={inboxOrder.deferredUnreadCount}
+            incomingPulseSeq={inboxOrder.pillPulseSeq}
+            incomingAnimKeys={inboxOrder.incomingAnimKeys}
+            onListMount={inboxOrder.onListMount}
+            onListScrollTop={inboxOrder.onListScrollTop}
+            onRevealIncoming={inboxOrder.onRevealIncoming}
             onSelectItem={(item, fromPointer) => {
               const alreadySelected = selectedKey === item.key;
               if (!alreadySelected) void delayed.queue.flushAll();
