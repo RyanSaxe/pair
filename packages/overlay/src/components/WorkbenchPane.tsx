@@ -9,7 +9,7 @@ import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, Sparkles } from "lucide-react";
+import { Check, Sparkles } from "lucide-react";
 import {
   useDomSearchMatchStepper,
   type PendingWorkbenchReply,
@@ -32,8 +32,6 @@ import type {
 import { activeThreadStatus, stableItemKey } from "../actions.ts";
 import {
   cleanPagePreviewSnippet,
-  formatFullTimestamp,
-  formatMessageTimestamp,
   type WorkbenchItem,
   type WorkbenchMessage,
   type WorkbenchNoteItem,
@@ -46,11 +44,16 @@ import { renderBlockMarkdown } from "../markdown.tsx";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
-import { ReplyFrame } from "./ReplyFrame.tsx";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import {
   isWakeDeliveryFailed,
+  MessageAckBadge,
   MessageDeliveryFooter,
+  MessageRichFrames,
+  MessageTimestamp,
   resolveVisibleStatusText,
+  ThreadNewReplyPill,
+  ThreadWorkingRow,
 } from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
@@ -58,10 +61,7 @@ import {
   WorkbenchPaneActions,
   type PageVersionEntry,
 } from "./WorkbenchPaneActions.tsx";
-import {
-  WorkbenchMessageAttachments,
-  WorkbenchReplyForm,
-} from "./WorkbenchReplyForm.tsx";
+import { WorkbenchReplyForm } from "./WorkbenchReplyForm.tsx";
 
 export interface WorkbenchPaneProps {
   readonly paneRef: RefObject<HTMLElement | null>;
@@ -206,43 +206,6 @@ function QuickPickList(props: {
   );
 }
 
-function MessageRichFrames(props: {
-  readonly targetApiBase: string;
-  readonly threadId?: string;
-  readonly messageId?: string;
-  readonly html?: string;
-  readonly tsx?: string;
-  readonly theme: PageTheme;
-}): ReactElement | null {
-  const { threadId, messageId, html, tsx } = props;
-  if (!threadId || !messageId) return null;
-  const hasTsx = Boolean(tsx?.trim());
-  const hasHtml = Boolean(html?.trim());
-  if (!hasTsx && !hasHtml) return null;
-  return (
-    <>
-      {hasTsx && (
-        <ReplyFrame
-          apiBase={props.targetApiBase}
-          threadId={threadId}
-          messageId={messageId}
-          kind="tsx"
-          theme={props.theme}
-        />
-      )}
-      {hasHtml && (
-        <ReplyFrame
-          apiBase={props.targetApiBase}
-          threadId={threadId}
-          messageId={messageId}
-          kind="html"
-          theme={props.theme}
-        />
-      )}
-    </>
-  );
-}
-
 function AgentMessageReactions(props: {
   readonly isAgent: boolean;
   readonly messageId?: string;
@@ -277,7 +240,6 @@ function MessageEntry(props: {
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const isAgent = props.author === "agent";
-  const timeLabel = formatMessageTimestamp(props.createdAt);
   const rowClass = isAgent ? "cw-msg is-agent" : "cw-msg is-you";
   return (
     <div
@@ -290,15 +252,7 @@ function MessageEntry(props: {
           <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
         )}
         <b>{isAgent ? "Agent" : "You"}</b>
-        {timeLabel && (
-          <time
-            className="msg-time"
-            dateTime={props.createdAt}
-            title={formatFullTimestamp(props.createdAt)}
-          >
-            {timeLabel}
-          </time>
-        )}
+        <MessageTimestamp createdAt={props.createdAt} />
         <AgentMessageReactions
           isAgent={isAgent}
           messageId={props.messageId}
@@ -309,16 +263,19 @@ function MessageEntry(props: {
       <div className="cw-msg-body">
         <EditorialProse text={props.text} />
         <MessageRichFrames
-          targetApiBase={props.targetApiBase}
+          apiBase={props.targetApiBase}
           threadId={props.threadId}
           messageId={props.messageId}
           html={props.html}
           tsx={props.tsx}
           theme={props.theme}
         />
-        <WorkbenchMessageAttachments
+        <AttachmentStrip
           attachments={props.attachments}
-          targetApiBase={props.targetApiBase}
+          apiBase={props.targetApiBase}
+          className="atts cw-msg-atts"
+          itemClassName="att att-open"
+          fileIconSize={12}
           onPreviewAttachment={props.onPreviewAttachment}
         />
       </div>
@@ -403,13 +360,12 @@ function ThreadLiveFooter(props: {
 }): ReactElement | null {
   if (props.statusText) {
     return (
-      <div className="cw-msg is-agent" data-working-row="true">
-        <div className="cw-msg-who">
-          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
-          <b>Agent</b>
-        </div>
-        <div className="working">{props.statusText}</div>
-      </div>
+      <ThreadWorkingRow
+        statusText={props.statusText}
+        rowClassName="cw-msg is-agent"
+        whoClassName="cw-msg-who"
+        iconClassName="cw-agent-ic"
+      />
     );
   }
   if (props.pendingCount > 0) return null;
@@ -417,10 +373,7 @@ function ThreadLiveFooter(props: {
   if (isLastMessageAcked(lastMsg, props.acknowledgedMessageId)) {
     return (
       <div className="msg-foot">
-        <output className="msg-ack">
-          <Check size={12} aria-hidden="true" />
-          <span>Sent to agent</span>
-        </output>
+        <MessageAckBadge label="Sent to agent" />
       </div>
     );
   }
@@ -577,9 +530,12 @@ function NoteReadingDoc(props: {
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
       <div className="cw-prose">{renderBlockMarkdown(item.note.text)}</div>
-      <WorkbenchMessageAttachments
+      <AttachmentStrip
         attachments={item.note.attachments}
-        targetApiBase={props.targetApiBase}
+        apiBase={props.targetApiBase}
+        className="atts cw-msg-atts"
+        itemClassName="att att-open"
+        fileIconSize={12}
         onPreviewAttachment={props.onPreviewAttachment}
       />
       {item.outcome && (
@@ -755,25 +711,6 @@ function resolveScrollClassName(item: WorkbenchItem | null): string {
     : "cw-scroll";
 }
 
-function WorkbenchNewReplyPill(props: {
-  readonly visible: boolean;
-  readonly onClick: () => void;
-}): ReactElement | null {
-  if (!props.visible) return null;
-  return (
-    <div className="thread-jump-wrap">
-      <button
-        type="button"
-        className="thread-jump-pill"
-        onClick={props.onClick}
-      >
-        <ArrowDown size={12} aria-hidden="true" />
-        <span>New reply</span>
-      </button>
-    </div>
-  );
-}
-
 function resolveActivePageVersion(
   item: WorkbenchItem | null,
   selected: {
@@ -902,7 +839,7 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
           previewHref={activePageVersion?.href}
         />
       </div>
-      <WorkbenchNewReplyPill
+      <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}
         onClick={threadMotion.jumpToLatest}
       />

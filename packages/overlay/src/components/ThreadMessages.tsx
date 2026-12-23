@@ -254,7 +254,7 @@ export function resolveVisibleStatusText(
   return statusText;
 }
 
-function MessageTimestamp(props: {
+export function MessageTimestamp(props: {
   readonly createdAt: string;
 }): ReactElement | null {
   const label = formatMessageTimestamp(props.createdAt);
@@ -271,6 +271,99 @@ function MessageTimestamp(props: {
   );
 }
 
+export function MessageAckBadge(props: {
+  readonly label?: string;
+}): ReactElement {
+  return (
+    <output className="msg-ack">
+      <Check size={12} aria-hidden="true" />
+      <span>{props.label ?? "Acknowledged"}</span>
+    </output>
+  );
+}
+
+export function MessageRichFrames(props: {
+  readonly apiBase: string;
+  readonly threadId?: string;
+  readonly messageId?: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly theme: "light" | "dark";
+}): ReactElement | null {
+  const { threadId, messageId, html, tsx } = props;
+  if (!threadId || !messageId) return null;
+  const hasTsx = Boolean(tsx?.trim());
+  const hasHtml = Boolean(html?.trim());
+  if (!hasTsx && !hasHtml) return null;
+  return (
+    <>
+      {hasTsx && (
+        <ReplyFrame
+          apiBase={props.apiBase}
+          threadId={threadId}
+          messageId={messageId}
+          kind="tsx"
+          theme={props.theme}
+        />
+      )}
+      {hasHtml && (
+        <ReplyFrame
+          apiBase={props.apiBase}
+          threadId={threadId}
+          messageId={messageId}
+          kind="html"
+          theme={props.theme}
+        />
+      )}
+    </>
+  );
+}
+
+export function ThreadWorkingRow(props: {
+  readonly statusText: string;
+  readonly rowClassName?: string;
+  readonly whoClassName?: string;
+  readonly iconClassName?: string;
+}): ReactElement {
+  return (
+    <div className={props.rowClassName ?? "msg agent"} data-working-row="true">
+      <div className={props.whoClassName ?? "who"}>
+        <Sparkles
+          size={13}
+          className={props.iconClassName}
+          aria-hidden="true"
+        />
+        <b>Agent</b>
+      </div>
+      <div className="working">{props.statusText}</div>
+    </div>
+  );
+}
+
+export function ThreadNewReplyPill(props: {
+  readonly visible: boolean;
+  readonly sticky?: boolean;
+  readonly onClick: () => void;
+}): ReactElement | null {
+  if (!props.visible) return null;
+  return (
+    <div
+      className={
+        props.sticky ? "thread-jump-wrap is-sticky" : "thread-jump-wrap"
+      }
+    >
+      <button
+        type="button"
+        className="thread-jump-pill"
+        onClick={props.onClick}
+      >
+        <ArrowDown size={12} aria-hidden="true" />
+        <span>New reply</span>
+      </button>
+    </div>
+  );
+}
+
 function MessageFooterMeta(props: {
   readonly showTime: boolean;
   readonly createdAt: string;
@@ -280,12 +373,7 @@ function MessageFooterMeta(props: {
   return (
     <div className="msg-foot">
       {props.showTime && <MessageTimestamp createdAt={props.createdAt} />}
-      {props.acknowledged && (
-        <output className="msg-ack">
-          <Check size={12} aria-hidden="true" />
-          <span>Acknowledged</span>
-        </output>
-      )}
+      {props.acknowledged && <MessageAckBadge />}
     </div>
   );
 }
@@ -335,24 +423,14 @@ function MessageBodyContent(props: {
       {markdown.trim().length > 0 && (
         <div className="body">{renderBlockMarkdown(markdown)}</div>
       )}
-      {tsx && tsx.trim().length > 0 && (
-        <ReplyFrame
-          apiBase={props.apiBase}
-          threadId={props.threadId}
-          messageId={props.msg.id}
-          kind="tsx"
-          theme={props.theme}
-        />
-      )}
-      {html && html.trim().length > 0 && (
-        <ReplyFrame
-          apiBase={props.apiBase}
-          threadId={props.threadId}
-          messageId={props.msg.id}
-          kind="html"
-          theme={props.theme}
-        />
-      )}
+      <MessageRichFrames
+        apiBase={props.apiBase}
+        threadId={props.threadId}
+        messageId={props.msg.id}
+        html={html}
+        tsx={tsx}
+        theme={props.theme}
+      />
     </>
   );
 }
@@ -554,27 +632,12 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
         );
       })}
       {quickPicks}
-      {visibleStatusText && (
-        <div className="msg agent" data-working-row="true">
-          <div className="who">
-            <Sparkles size={13} />
-            <b>Agent</b>
-          </div>
-          <div className="working">{visibleStatusText}</div>
-        </div>
-      )}
-      {threadMotion.hasNewBelow && (
-        <div className="thread-jump-wrap is-sticky">
-          <button
-            type="button"
-            className="thread-jump-pill"
-            onClick={threadMotion.jumpToLatest}
-          >
-            <ArrowDown size={12} aria-hidden="true" />
-            <span>New reply</span>
-          </button>
-        </div>
-      )}
+      {visibleStatusText && <ThreadWorkingRow statusText={visibleStatusText} />}
+      <ThreadNewReplyPill
+        visible={threadMotion.hasNewBelow}
+        sticky
+        onClick={threadMotion.jumpToLatest}
+      />
     </div>
   );
 }

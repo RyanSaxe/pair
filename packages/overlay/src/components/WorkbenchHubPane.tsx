@@ -15,6 +15,7 @@ import {
   Sparkles,
   StickyNote,
 } from "lucide-react";
+import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import type {
   ArtifactIndexDraftSummary,
   ArtifactIndexEntry,
@@ -31,6 +32,7 @@ import {
   resolveHubLiveness,
 } from "../hooks/useHubIndex.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
+import { buildCanonicalPreviewSrc } from "./WorkbenchPagePreview.tsx";
 
 export interface HubArchiveToast {
   readonly item: ArtifactIndexEntry;
@@ -202,11 +204,6 @@ function HubDraftsList(props: {
   );
 }
 
-function buildPreviewHref(url: string): string {
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}__pair_preview=1`;
-}
-
 function HubLivePreview(props: {
   readonly item: ArtifactIndexEntry;
   readonly liveness: "live" | "offline" | "archived";
@@ -221,7 +218,7 @@ function HubLivePreview(props: {
       </p>
     );
   }
-  const previewSrc = buildPreviewHref(item.url);
+  const previewSrc = buildCanonicalPreviewSrc(item.url, detectDocumentTheme());
   return (
     <button
       type="button"

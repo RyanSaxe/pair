@@ -4,7 +4,6 @@
  */
 import type { ReactElement, RefObject } from "react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 
 export interface WorkbenchReplyFormProps {
@@ -21,23 +20,6 @@ export interface WorkbenchReplyFormProps {
   readonly onEditDrawing: (att: Attachment) => void;
   readonly onOpenDraw: () => void;
   readonly onSubmit: () => void;
-}
-
-export function WorkbenchMessageAttachments(props: {
-  readonly attachments: readonly Attachment[];
-  readonly targetApiBase: string;
-  readonly onPreviewAttachment: (att: Attachment) => void;
-}): ReactElement | null {
-  return (
-    <AttachmentStrip
-      attachments={props.attachments}
-      apiBase={props.targetApiBase}
-      className="atts cw-msg-atts"
-      itemClassName="att att-open"
-      fileIconSize={12}
-      onPreviewAttachment={props.onPreviewAttachment}
-    />
-  );
 }
 
 function ReplyUploadStatus(props: {
