@@ -12,7 +12,7 @@
     color-scheme: light dark;
     --pk-bg: var(--page, light-dark(#eff1f5, #1a1a27));
     --pk-fg: var(--fg, light-dark(#4c4f69, #cdd6f4));
-    --pk-surface: var(--raise, light-dark(#f8f9fb, #1e1e2e));
+    --pk-surface: var(--raise, light-dark(#fdfdfe, #262637));
     --pk-surface-2: var(
       --wash,
       color-mix(in srgb, var(--pk-fg) 5%, var(--pk-bg))
@@ -23,7 +23,7 @@
       color-mix(in srgb, var(--pk-fg) 22%, transparent)
     );
     --line-subtle: color-mix(in srgb, var(--pk-fg) 8%, transparent);
-    --pk-muted: var(--fg-2, light-dark(#6c6f85, #a6adc8));
+    --pk-muted: var(--fg-2, light-dark(#5c5f77, #a6adc8));
     --pk-accent: var(--accent, light-dark(#1e66f5, #89b4fa));
     --pk-accent-fg: var(--on-accent, light-dark(#ffffff, #1e1e2e));
     --pk-accent-soft: var(

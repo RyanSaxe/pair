@@ -363,6 +363,115 @@ export function formatKitAndShadcnAliasDecls(
   ].join("\n");
 }
 
+export interface FormatFullThemeCssOptions {
+  readonly lightSelector?: string;
+  readonly systemDarkSelector?: string;
+  readonly darkSelector?: string;
+  readonly zeroSpecificity?: boolean;
+  readonly surfaceToken?: "card" | "raise";
+  readonly resolveKitTokens?: boolean;
+  readonly includeLayerOrder?: boolean;
+}
+
+const DEFAULT_THEME_SELECTORS = {
+  light: ':root, :root[data-theme="light"], [data-theme="light"]',
+  systemDark: ':root:not([data-theme="light"])',
+  dark: ':root[data-theme="dark"], [data-theme="dark"]',
+} as const;
+
+const ZERO_SPEC_THEME_SELECTORS = {
+  light:
+    ':where(:root), :where(:root[data-theme="light"]), :where([data-theme="light"])',
+  systemDark: ':where(:root:not([data-theme="light"]))',
+  dark: ':where(:root[data-theme="dark"]), :where([data-theme="dark"])',
+} as const;
+
+function formatFullTokenDecls(options: {
+  readonly tokens: ThemeTokens;
+  readonly mode: "light" | "dark";
+  readonly surfaceToken: "card" | "raise";
+  readonly resolveKitTokens: boolean;
+  readonly indent?: string;
+}): string {
+  const { tokens, mode, surfaceToken, resolveKitTokens } = options;
+  const indent = options.indent ?? "  ";
+  const isDark = mode === "dark";
+  return [
+    ...THEME_TOKEN_KEYS.map((key) => `${indent}--${key}: ${tokens[key]};`),
+    formatDesignScaleCssDecls(indent),
+    `${indent}--sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;`,
+    `${indent}--mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;`,
+    `${indent}--ease: cubic-bezier(0.22, 1, 0.36, 1);`,
+    `${indent}--wash: color-mix(in srgb, var(--fg) 5%, transparent);`,
+    `${indent}--wash-2: color-mix(in srgb, var(--fg) 9%, transparent);`,
+    `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
+    `${indent}--note-fg: ${isDark ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
+    `${indent}--warn-fg: ${isDark ? "var(--warn)" : "color-mix(in srgb, var(--warn) 62%, #3d2200)"};`,
+    `${indent}--shadow-pop: ${isDark ? "0 16px 38px rgba(0, 0, 0, 0.45)" : "0 12px 32px rgba(20, 22, 34, 0.14)"}, 0 0 0 1px var(--line);`,
+    `${indent}--shadow-ink: ${isDark ? "0 8px 24px rgba(0, 0, 0, 0.45)" : "0 6px 20px rgba(20, 22, 34, 0.14)"}, 0 0 0 1px var(--line);`,
+    formatKitAndShadcnAliasDecls(indent, {
+      surfaceToken,
+      tokens: resolveKitTokens ? tokens : undefined,
+    }),
+    `${indent}color-scheme: ${mode};`,
+  ].join("\n");
+}
+
+function resolveFullThemeSelectors(options?: FormatFullThemeCssOptions): {
+  readonly light: string;
+  readonly systemDark: string;
+  readonly dark: string;
+} {
+  const base = options?.zeroSpecificity
+    ? ZERO_SPEC_THEME_SELECTORS
+    : DEFAULT_THEME_SELECTORS;
+  return {
+    light: options?.lightSelector ?? base.light,
+    systemDark: options?.systemDarkSelector ?? base.systemDark,
+    dark: options?.darkSelector ?? base.dark,
+  };
+}
+
+export function formatFullThemeCss(
+  input?: Partial<ThemeConfig>,
+  options?: FormatFullThemeCssOptions,
+): string {
+  const palettes = resolveThemePalettes(input);
+  const selectors = resolveFullThemeSelectors(options);
+  const surfaceToken = options?.surfaceToken ?? "raise";
+  const resolveKitTokens = options?.resolveKitTokens ?? false;
+  const lightDecls = formatFullTokenDecls({
+    tokens: palettes.light,
+    mode: "light",
+    surfaceToken,
+    resolveKitTokens,
+  });
+  const darkDecls = formatFullTokenDecls({
+    tokens: palettes.dark,
+    mode: "dark",
+    surfaceToken,
+    resolveKitTokens,
+  });
+  const blocks = [`${selectors.light} {\n${lightDecls}\n}`];
+  if (palettes.mode === "system") {
+    const sysDecls = formatFullTokenDecls({
+      tokens: palettes.dark,
+      mode: "dark",
+      surfaceToken,
+      resolveKitTokens,
+      indent: "    ",
+    });
+    blocks.push(
+      `@media (prefers-color-scheme: dark) {\n  ${selectors.systemDark} {\n${sysDecls}\n  }\n}`,
+    );
+  }
+  blocks.push(`${selectors.dark} {\n${darkDecls}\n}`);
+  const prefix = options?.includeLayerOrder
+    ? "@layer theme, base, components, utilities;\n"
+    : "";
+  return `${prefix}${blocks.join("\n")}`;
+}
+
 export function escapeInlineStyleCss(css: string): string {
   return css.replace(/<\/(style)/gi, "<\\/$1");
 }

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import temml from "temml";
+import { THEME_PRESETS } from "@ryansaxe/pair-protocol";
+import type { ThemeTokenKey } from "@ryansaxe/pair-protocol";
 import * as ui from "@ryansaxe/pair-ui";
 import * as uiRadix from "@ryansaxe/pair-ui/radix";
 import {
@@ -554,4 +557,33 @@ void test("DataTable tolerates circular object cell values without throwing", ()
   );
   assert.match(html, /alpha/);
   assert.match(html, /beta/);
+});
+
+void test("tokens.css Catppuccin light-dark() fallbacks match THEME_PRESETS.catppuccin", () => {
+  const css = readFileSync(
+    new URL("../src/styles/tokens.css", import.meta.url),
+    "utf8",
+  );
+  const catppuccin = THEME_PRESETS.catppuccin;
+  const mappings: ReadonlyArray<readonly [string, ThemeTokenKey]> = [
+    ["--pk-bg", "page"],
+    ["--pk-fg", "fg"],
+    ["--pk-surface", "raise"],
+    ["--pk-muted", "fg-2"],
+    ["--pk-accent", "accent"],
+    ["--pk-accent-fg", "on-accent"],
+    ["--pk-ok", "ok"],
+    ["--pk-warn", "warn"],
+    ["--pk-danger", "red"],
+  ];
+  for (const [cssVar, tokenKey] of mappings) {
+    const expected = `light-dark(${catppuccin.light[tokenKey]}, ${catppuccin.dark[tokenKey]})`;
+    const declRe = new RegExp(`${cssVar}:[^;]*light-dark\\([^)]+\\)`);
+    const match = declRe.exec(css);
+    assert.ok(match, `Expected light-dark() fallback for ${cssVar}`);
+    assert.ok(
+      match[0].includes(expected),
+      `${cssVar} fallback drifted: got "${match[0]}", expected "${expected}"`,
+    );
+  }
 });

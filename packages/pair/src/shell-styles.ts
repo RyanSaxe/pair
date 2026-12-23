@@ -1,52 +1,13 @@
-import {
-  THEME_TOKEN_KEYS,
-  formatDesignScaleCssDecls,
-  formatKitAndShadcnAliasDecls,
-  formatThemeCss,
-  resolveThemePalettes,
-} from "@ryansaxe/pair-protocol";
-import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
-
-function formatTokenBlock(tokens: ThemeTokens): string {
-  return THEME_TOKEN_KEYS.map((key) => `  --${key}: ${tokens[key]};`).join(
-    "\n",
-  );
-}
-
-const DERIVED_LIGHT_VARS = `
-${formatDesignScaleCssDecls("  ")}
-  --wash: color-mix(in srgb, var(--fg) 5%, transparent);
-  --wash-2: color-mix(in srgb, var(--fg) 9%, transparent);
-  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
-  --shadow-pop: 0 12px 32px rgba(20, 22, 34, 0.14), 0 0 0 1px var(--line);
-  --shadow-ink: 0 6px 20px rgba(20, 22, 34, 0.14), 0 0 0 1px var(--line);
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
-${formatKitAndShadcnAliasDecls("  ", { surfaceToken: "raise" })}
-`.trim();
-
-const DERIVED_DARK_VARS = `
-  --shadow-pop: 0 16px 38px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line);
-  --shadow-ink: 0 8px 24px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--line);
-`.trim();
-
+import { formatFullThemeCss } from "@ryansaxe/pair-protocol";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import { PAIR_SHELL_RESPONSIVE_CSS } from "./shell-styles-responsive.ts";
 
 export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
-  const palettes = resolveThemePalettes(theme);
-  const coreCss = formatThemeCss(theme, {
-    lightSelector: ':where(:root), :where(:root[data-theme="light"])',
-    darkSelector: ':where(:root[data-theme="dark"])',
+  return formatFullThemeCss(theme, {
+    zeroSpecificity: true,
+    surfaceToken: "raise",
+    includeLayerOrder: true,
   });
-  const systemDarkTokens = `@media (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {\n${formatTokenBlock(palettes.dark)}\n  }\n}`;
-  const derivedCss = [
-    `:root {\n  color-scheme: light dark;\n  ${DERIVED_LIGHT_VARS}\n}`,
-    `:root[data-theme="light"] {\n  color-scheme: light;\n}`,
-    `:root[data-theme="dark"] {\n  color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n}`,
-    `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n    color-scheme: dark;\n  ${DERIVED_DARK_VARS}\n  }\n}`,
-  ].join("\n");
-  return `@layer theme, base, components, utilities;\n${coreCss}\n${systemDarkTokens}\n${derivedCss}`;
 }
 
 export const PAIR_SHELL_CSS = `
@@ -543,18 +504,10 @@ body.pair-shell-body {
   transform: rotate(180deg);
 }
 .pair-nav-ver.is-past {
-  color: #8a5400;
+  color: var(--warn-fg);
 }
 .pair-nav-ver.is-past .pair-ic {
   color: currentColor;
-}
-:root[data-theme="dark"] .pair-nav-ver.is-past {
-  color: var(--warn);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .pair-nav-ver.is-past {
-    color: var(--warn);
-  }
 }
 .pair-nav-vers {
   list-style: none;

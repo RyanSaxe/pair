@@ -2,11 +2,11 @@ import {
   THEME_TOKEN_KEYS,
   escapeInlineStyleCss,
   formatDesignScaleCssDecls,
+  formatFullThemeCss,
   formatInlineStyleTag,
-  formatKitAndShadcnAliasDecls,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
-import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
+import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   buildOverlayInjectionHtml,
@@ -139,65 +139,18 @@ const FRAGMENT_BASE_CSS = `
 }
 `.trim();
 
-function formatTokenDecls(
-  tokens: ThemeTokens,
-  mode: "light" | "dark",
-  indent = "  ",
-): string {
-  const base = THEME_TOKEN_KEYS.map(
-    (key) => `${indent}--${key}: ${tokens[key]};`,
-  );
-  const derived = [
-    formatDesignScaleCssDecls(indent),
-    `${indent}--sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;`,
-    `${indent}--mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;`,
-    `${indent}--wash: color-mix(in srgb, var(--fg) 5%, transparent);`,
-    `${indent}--wash-2: color-mix(in srgb, var(--fg) 9%, transparent);`,
-    `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
-    `${indent}--note-fg: ${mode === "dark" ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
-    `${indent}--warn-fg: ${mode === "dark" ? "var(--warn)" : "color-mix(in srgb, var(--warn) 62%, #3d2200)"};`,
-    formatKitAndShadcnAliasDecls(indent, { surfaceToken: "card", tokens }),
-  ];
-  return [...base, ...derived].join("\n");
-}
-
-function formatThemeBlocks(
-  theme: ThemeConfig,
-  selectors: {
-    readonly light: string;
-    readonly systemDark: string;
-    readonly dark: string;
-  },
-): string {
-  const palettes = resolveThemePalettes(theme);
-  const lightBlock = `${selectors.light} {\n${formatTokenDecls(palettes.light, "light")}\n  color-scheme: light;\n}`;
-  const darkBlock = `${selectors.dark} {\n${formatTokenDecls(palettes.dark, "dark")}\n  color-scheme: dark;\n}`;
-  if (theme.mode !== "system") return `${lightBlock}\n${darkBlock}`;
-  const systemDarkRule = [
-    "@media (prefers-color-scheme: dark) {",
-    `  ${selectors.systemDark} {`,
-    formatTokenDecls(palettes.dark, "dark", "    "),
-    "    color-scheme: dark;",
-    "  }",
-    "}",
-  ].join("\n");
-  return `${lightBlock}\n${systemDarkRule}\n${darkBlock}`;
-}
-
 export function formatPageThemeCss(theme: ThemeConfig): string {
-  return formatThemeBlocks(theme, {
-    light: ':root, :root[data-theme="light"], [data-theme="light"]',
-    systemDark: ':root:not([data-theme="light"])',
-    dark: ':root[data-theme="dark"], [data-theme="dark"]',
+  return formatFullThemeCss(theme, {
+    surfaceToken: "card",
+    resolveKitTokens: true,
   });
 }
 
 export function formatZeroSpecificityThemeCss(theme: ThemeConfig): string {
-  return formatThemeBlocks(theme, {
-    light:
-      ':where(:root), :where(:root[data-theme="light"]), :where([data-theme="light"])',
-    systemDark: ':where(:root:not([data-theme="light"]))',
-    dark: ':where(:root[data-theme="dark"]), :where([data-theme="dark"])',
+  return formatFullThemeCss(theme, {
+    zeroSpecificity: true,
+    surfaceToken: "card",
+    resolveKitTokens: true,
   });
 }
 
