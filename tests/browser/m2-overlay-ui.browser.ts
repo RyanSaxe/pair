@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const SHOT_DIR = process.env.PAIR_V1_M2_SHOT_DIR ?? "";
@@ -618,8 +619,10 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   });
   await page.goto(`${hub.url}/a/${artifact.id}`, { waitUntil: "networkidle" });
   await page.locator("#__pair_overlay_host__ [data-act='general']").click();
+  const popover = page.locator("#__pair_overlay_host__ .popover");
   const textarea = page.locator("#__pair_overlay_host__ .popover textarea");
   await textarea.waitFor();
+  await waitForSurfaceSettled(popover);
   await textarea.fill("Drafting a comment");
 
   const readState = async () =>

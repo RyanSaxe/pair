@@ -183,6 +183,7 @@ async function seedSessionAndWorkbench(server, lease) {
     ],
     metadata: {
       phase: "iterate",
+      allowNewRound: true,
       proposals: [
         {
           id: "prop-windows-pipes",
@@ -370,13 +371,13 @@ async function captureMcpComposite(browser, ctxConfig, theme) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.evaluate(() => {
       const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-      const btn = sr?.querySelector(".status-pill button");
+      const btn = sr?.querySelector(".tec-left-trigger");
       if (btn instanceof HTMLElement) btn.click();
     });
     await page.waitForFunction(
       () => {
         const sr = document.querySelector("#__pair_overlay_host__")?.shadowRoot;
-        return Boolean(sr?.querySelector(".status-drawer"));
+        return Boolean(sr?.querySelector(".tec-drawer"));
       },
       { timeout: 5_000 },
     );
