@@ -4,8 +4,85 @@
  * affordances, and focus rings.
  */
 import type { ReactElement } from "react";
-import { Check } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { copyTextSafely } from "../clipboard.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
+
+const DEFAULT_COPY_CONFIRM_MS = 1500;
+
+export function useCopyFeedback(confirmMs = DEFAULT_COPY_CONFIRM_MS): {
+  readonly copied: boolean;
+  readonly copy: (text: string) => Promise<boolean>;
+  readonly reset: () => void;
+} {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(
+    () => (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    },
+    [],
+  );
+  const reset = useCallback((): void => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    setCopied(false);
+  }, []);
+  const copy = useCallback(
+    async (text: string): Promise<boolean> => {
+      const ok = await copyTextSafely(text);
+      if (!ok) {
+        reset();
+        return false;
+      }
+      setCopied(true);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setCopied(false);
+      }, confirmMs);
+      return true;
+    },
+    [confirmMs, reset],
+  );
+  return { copied, copy, reset };
+}
+
+export interface CopyActionButtonProps {
+  readonly text: string;
+  readonly label: string;
+  readonly copiedLabel?: string;
+  readonly className: string;
+  readonly iconSize?: number;
+  readonly showIdleIcon?: boolean;
+  readonly onFallback?: (text: string) => void;
+}
+
+export function CopyActionButton(props: CopyActionButtonProps): ReactElement {
+  const { copied, copy } = useCopyFeedback();
+  const iconSize = props.iconSize ?? 12;
+  return (
+    <button
+      type="button"
+      className={props.className}
+      data-copied={copied ? "true" : undefined}
+      onClick={() => {
+        void copy(props.text).then((ok) => {
+          if (!ok) props.onFallback?.(props.text);
+        });
+      }}
+    >
+      {copied && <Check size={iconSize} aria-hidden="true" />}
+      {!copied && props.showIdleIcon && (
+        <Copy size={iconSize} aria-hidden="true" />
+      )}
+      <span>{copied ? (props.copiedLabel ?? "Copied") : props.label}</span>
+    </button>
+  );
+}
 
 export function HighlightedText(props: {
   readonly text: string;

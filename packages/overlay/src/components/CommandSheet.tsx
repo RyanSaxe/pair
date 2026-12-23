@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
+  DeliveryReceipt,
   FeedbackState,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -50,6 +51,7 @@ import {
   hasNamespaceToken,
   setNamespaceInQuery,
 } from "../state/workbenchFilters.ts";
+import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import {
   addKeyToSet,
@@ -142,6 +144,9 @@ export interface CommandSheetProps {
     origin: Omit<SheetStageOriginInput, "replaceAttachmentId">,
   ) => void;
   readonly onPreviewAttachment: (req: SheetLightboxRequest) => void;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
 const selectIsNarrow = (snap: { readonly narrow: boolean }): boolean =>
@@ -851,6 +856,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             onRetrySend={(id) => {
               pendingReplies.retry(id);
             }}
+            onRetryWake={props.onRetryWake}
             onOpenItem={handleOpenItem}
             onResolveThread={(item) =>
               resolveWorkbenchThread({

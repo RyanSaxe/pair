@@ -5,7 +5,7 @@
  * toggles.
  */
 import type { ChangeEvent, ReactElement, ReactNode } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   MOTION_EASE,
   MOTION_EXIT_MS,
@@ -16,7 +16,6 @@ import {
 import {
   Check,
   ChevronRight,
-  Copy,
   Paperclip,
   Pencil,
   Plus,
@@ -29,7 +28,6 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { cleanInputKey, formatInputEntry } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
-import { copyTextSafely } from "../clipboard.ts";
 import {
   countDistinctItemRoutes,
   groupItemsByRoute,
@@ -42,6 +40,7 @@ import {
 } from "../state/dockPriority.ts";
 import { resolveRouteDisplayTitle } from "../state/syncHelpers.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
+import { CopyActionButton } from "./OverlayControls.tsx";
 
 function readNavLinkLabel(link: Element): string {
   const spanText = link.querySelector("span")?.textContent;
@@ -565,74 +564,6 @@ export function SendQueueSections(props: {
   );
 }
 
-const SEND_COPY_CONFIRM_MS = 1500;
-
-export function WakeCopyPromptButton(props: { prompt: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-  return (
-    <button
-      type="button"
-      className="inline-warn-btn"
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.prompt).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, SEND_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied && <Check size={11} aria-hidden="true" />}
-      <span>{copied ? "Copied" : "Copy prompt"}</span>
-    </button>
-  );
-}
-
-function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-  return (
-    <button
-      type="button"
-      className="btn lg primary send-submit-btn"
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.handoffText).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, SEND_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied ? (
-        <Check size={13} aria-hidden="true" />
-      ) : (
-        <Copy size={13} aria-hidden="true" />
-      )}
-      <span>{copied ? "Copied" : "Copy for agent"}</span>
-    </button>
-  );
-}
-
 export function SendFooterBar(props: {
   uploading: boolean;
   sending: boolean;
@@ -685,7 +616,13 @@ export function SendFooterBar(props: {
         )}
       </div>
       {props.isOffline ? (
-        <OfflineCopyActionButton handoffText={props.handoffText} />
+        <CopyActionButton
+          text={props.handoffText}
+          label="Copy for agent"
+          className="btn lg primary send-submit-btn"
+          iconSize={13}
+          showIdleIcon
+        />
       ) : (
         <button
           type="button"

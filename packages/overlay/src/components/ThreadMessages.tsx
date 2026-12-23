@@ -1,9 +1,9 @@
-import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
 /**
- * Scrollable conversation log for Ask thread popovers and Command Sheet
- * accordions, rendering markdown, strictly sanitized rich HTML (tables,
- * details, code blocks), attachments, sources, status-dot steps, delivery
- * warnings, and live working status.
+ * Unified conversation message renderer shared across Ask thread popovers
+ * (`variant="popover"`) and the Split Command Workbench Inbox
+ * (`variant="workbench"`): markdown, sanitized rich HTML/TSX frames,
+ * attachments, sources, status-dot steps, quick-picks, wake-delivery banners,
+ * reactions, timestamps, and live working status.
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +17,6 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { stableItemKey } from "../actions.ts";
-import { copyTextSafely } from "../clipboard.ts";
 import { useThreadLiveMotion } from "../hooks/useThreadMotion.ts";
 import {
   formatFullTimestamp,
@@ -32,7 +31,23 @@ import { applyDomSearchHighlights } from "../searchDomHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import { type WakeRetryRequest } from "../transport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
+import { MessageReactions } from "./MessageReactions.tsx";
+import { CopyActionButton } from "./OverlayControls.tsx";
 import { ReplyFrame } from "./ReplyFrame.tsx";
+
+export interface ThreadMessageModel {
+  readonly id?: string;
+  readonly author: "reviewer" | "agent";
+  readonly markdown: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly reactions?: readonly string[];
+  readonly attachments: readonly Attachment[];
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
+  readonly delivery?: DeliveryReceipt;
+  readonly createdAt: string;
+}
 
 export interface ThreadMessagesProps {
   threadId: string;
@@ -118,95 +133,97 @@ function renderStepRow(step: StepRef, idx: number): ReactElement | null {
   );
 }
 
-function InlineCopyPromptButton(props: { prompt: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-    },
-    [],
-  );
+function resolveWakeBannerLabel(
+  state: DeliveryReceipt["state"],
+  savedPrefix: boolean,
+): string {
+  if (state === "wake_unavailable") {
+    return savedPrefix ? "Saved · Agent not connected" : "Agent not connected";
+  }
+  return savedPrefix ? "Saved · Couldn't reach agent" : "Couldn't reach agent";
+}
+
+function WakeRetryButton(props: {
+  readonly retryTarget: WakeRetryRequest;
+  readonly onRetryWake: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}): ReactElement {
+  const [retrying, setRetrying] = useState(false);
   return (
     <button
       type="button"
       className="inline-warn-btn"
-      data-copied={copied ? "true" : undefined}
+      disabled={retrying}
       onClick={() => {
-        void copyTextSafely(props.prompt).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (copyTimerRef.current !== null) {
-            window.clearTimeout(copyTimerRef.current);
-          }
-          copyTimerRef.current = window.setTimeout(() => {
-            copyTimerRef.current = null;
-            setCopied(false);
-          }, 1500);
-        });
+        if (retrying) return;
+        setRetrying(true);
+        void Promise.resolve(props.onRetryWake(props.retryTarget))
+          .catch(() => undefined)
+          .finally(() => setRetrying(false));
       }}
     >
-      {copied && <Check size={11} aria-hidden="true" />}
-      <span>{copied ? "Copied" : "Copy prompt"}</span>
+      {retrying ? "Retrying…" : "Retry"}
     </button>
   );
 }
 
-export function MessageDeliveryFooter(props: {
-  threadId: string;
-  messageId: string;
-  receipt: DeliveryReceipt;
-  onRetryWake?: (
+function WakeBannerActions(props: {
+  readonly fallbackPrompt?: string;
+  readonly retryTarget: WakeRetryRequest;
+  readonly actionsClassName: string;
+  readonly onRetryWake?: (
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
-  const { receipt } = props;
-  const [retrying, setRetrying] = useState(false);
+  if (!props.fallbackPrompt && !props.onRetryWake) return null;
+  return (
+    <span className={props.actionsClassName}>
+      {props.fallbackPrompt && (
+        <CopyActionButton
+          text={props.fallbackPrompt}
+          label="Copy prompt"
+          className="inline-warn-btn"
+          iconSize={11}
+        />
+      )}
+      {props.onRetryWake && (
+        <WakeRetryButton
+          retryTarget={props.retryTarget}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+    </span>
+  );
+}
 
+export function WakeDeliveryBanner(props: {
+  readonly receipt: DeliveryReceipt;
+  readonly retryTarget: WakeRetryRequest;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly className?: string;
+  readonly textClassName?: string;
+  readonly actionsClassName?: string;
+  readonly savedPrefix?: boolean;
+}): ReactElement | null {
+  const { receipt } = props;
   if (receipt.state !== "wake_failed" && receipt.state !== "wake_unavailable") {
     return null;
   }
-  const label =
-    receipt.state === "wake_unavailable"
-      ? "Saved · Agent not connected"
-      : "Saved · Couldn't reach agent";
-
   return (
-    <div className="msg-delivery-warn">
+    <div className={props.className ?? "msg-delivery-warn"}>
       <span className="status-dot is-warn" aria-hidden="true" />
-      <span className="msg-delivery-text">{label}</span>
-      {(receipt.fallbackPrompt || props.onRetryWake) && (
-        <span className="msg-delivery-actions">
-          {receipt.fallbackPrompt && (
-            <InlineCopyPromptButton prompt={receipt.fallbackPrompt} />
-          )}
-          {props.onRetryWake && (
-            <button
-              type="button"
-              className="inline-warn-btn"
-              disabled={retrying}
-              onClick={() => {
-                const retry = props.onRetryWake;
-                if (!retry || retrying) return;
-                setRetrying(true);
-                void Promise.resolve(
-                  retry({
-                    targetKind: "thread",
-                    targetId: props.threadId,
-                    messageId: props.messageId,
-                  }),
-                )
-                  .catch(() => undefined)
-                  .finally(() => setRetrying(false));
-              }}
-            >
-              {retrying ? "Retrying…" : "Retry"}
-            </button>
-          )}
-        </span>
-      )}
+      <span className={props.textClassName ?? "msg-delivery-text"}>
+        {resolveWakeBannerLabel(receipt.state, props.savedPrefix ?? true)}
+      </span>
+      <WakeBannerActions
+        fallbackPrompt={receipt.fallbackPrompt}
+        retryTarget={props.retryTarget}
+        actionsClassName={props.actionsClassName ?? "msg-delivery-actions"}
+        onRetryWake={props.onRetryWake}
+      />
     </div>
   );
 }
@@ -364,162 +381,16 @@ export function ThreadNewReplyPill(props: {
   );
 }
 
-function MessageFooterMeta(props: {
-  readonly showTime: boolean;
-  readonly createdAt: string;
-  readonly acknowledged: boolean;
-}): ReactElement | null {
-  if (!props.showTime && !props.acknowledged) return null;
-  return (
-    <div className="msg-foot">
-      {props.showTime && <MessageTimestamp createdAt={props.createdAt} />}
-      {props.acknowledged && <MessageAckBadge />}
-    </div>
-  );
-}
-
-function MessageFooter(props: {
-  threadId: string;
-  msg: ThreadMessage;
-  acknowledged: boolean;
-  showDeliveryWarning: boolean;
-  onRetryWake?: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement | null {
-  const showTime =
-    props.msg.author === "reviewer" &&
-    formatMessageTimestamp(props.msg.createdAt).length > 0;
-  const delivery = props.showDeliveryWarning ? props.msg.delivery : undefined;
-  if (!showTime && !props.acknowledged && !delivery) return null;
-  return (
-    <>
-      <MessageFooterMeta
-        showTime={showTime}
-        createdAt={props.msg.createdAt}
-        acknowledged={props.acknowledged}
-      />
-      {delivery && (
-        <MessageDeliveryFooter
-          threadId={props.threadId}
-          messageId={props.msg.id}
-          receipt={delivery}
-          onRetryWake={props.onRetryWake}
-        />
-      )}
-    </>
-  );
-}
-
-function MessageBodyContent(props: {
-  msg: ThreadMessage;
-  threadId: string;
-  apiBase: string;
-  theme: "light" | "dark";
-}): ReactElement {
-  const { markdown, html, tsx } = props.msg;
-  return (
-    <>
-      {markdown.trim().length > 0 && (
-        <div className="body">{renderBlockMarkdown(markdown)}</div>
-      )}
-      <MessageRichFrames
-        apiBase={props.apiBase}
-        threadId={props.threadId}
-        messageId={props.msg.id}
-        html={html}
-        tsx={tsx}
-        theme={props.theme}
-      />
-    </>
-  );
-}
-
-function ThreadMessageItem(props: {
-  threadId: string;
-  msg: ThreadMessage;
-  acknowledged: boolean;
-  showDeliveryWarning: boolean;
-  apiBase: string;
-  theme: "light" | "dark";
-  onReaction?: (messageId: string, emoji: string) => void;
-  onPreviewAttachment: (att: Attachment) => void;
-  onRetryWake?: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement {
-  const { msg } = props;
-  const sourceChips = (msg.sources ?? [])
-    .map((src, idx) => renderSourceChip(src, idx))
-    .filter((el): el is ReactElement => el !== null);
-  const stepRows = (msg.steps ?? [])
-    .map((step, idx) => renderStepRow(step, idx))
-    .filter((el): el is ReactElement => el !== null);
-  return (
-    <div
-      className={msg.author === "reviewer" ? "msg you" : "msg agent"}
-      data-msg-id={stableItemKey(msg.id)}
-    >
-      <div className="who">
-        {msg.author === "agent" && (
-          <>
-            <Sparkles size={13} />
-            <b>Agent</b>
-            <MessageTimestamp createdAt={msg.createdAt} />
-          </>
-        )}
-        {msg.author === "agent" && props.onReaction && (
-          <MessageReactions message={msg} onReaction={props.onReaction} />
-        )}
-      </div>
-      <MessageBodyContent
-        msg={msg}
-        threadId={props.threadId}
-        apiBase={props.apiBase}
-        theme={props.theme}
-      />
-      <AttachmentStrip
-        attachments={msg.attachments}
-        apiBase={props.apiBase}
-        onPreviewAttachment={props.onPreviewAttachment}
-      />
-      {sourceChips.length > 0 && (
-        <div className="reply-sources">{sourceChips}</div>
-      )}
-      {stepRows.length > 0 && <div className="steps-list">{stepRows}</div>}
-      <MessageFooter
-        threadId={props.threadId}
-        msg={msg}
-        acknowledged={props.acknowledged}
-        showDeliveryWarning={props.showDeliveryWarning}
-        onRetryWake={props.onRetryWake}
-      />
-    </div>
-  );
-}
-
-function isPureAckMessage(msg: ThreadMessage): boolean {
-  return msg.author === "agent" && !hasSubstantiveContent(msg);
-}
-
-function findAnsweredOptionId(
-  messages: readonly ThreadMessage[],
-): string | null {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const picked = messages[i]?.selectedOptionId;
-    if (picked) return picked;
-  }
-  return null;
-}
-
-function PopoverQuickPicks(props: {
+export function ThreadQuickPicks(props: {
   readonly options: readonly ThreadOption[];
   readonly answeredOptionId: string | null;
+  readonly className: "pop-picks" | "cw-picks";
   readonly onPick: (option: ThreadOption) => void;
-}): ReactElement {
+}): ReactElement | null {
+  if (props.options.length === 0) return null;
   return (
     <div
-      className="pop-picks"
+      className={props.className}
       role="radiogroup"
       aria-label="Options"
       data-answered={props.answeredOptionId ? "" : undefined}
@@ -551,20 +422,300 @@ function PopoverQuickPicks(props: {
   );
 }
 
+function keyParagraphs(
+  paragraphs: readonly string[],
+): Array<{ readonly text: string; readonly key: string }> {
+  const out: Array<{ readonly text: string; readonly key: string }> = [];
+  let offset = 0;
+  for (const text of paragraphs) {
+    out.push({ text, key: `p:${offset}:${text.slice(0, 16)}` });
+    offset += text.length + 2;
+  }
+  return out;
+}
+
+function EditorialProse(props: { readonly text: string }): ReactElement | null {
+  const normalized = props.text.replaceAll("\r\n", "\n").trim();
+  if (!normalized) return null;
+  if (normalized.includes("```")) {
+    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+  }
+  const paragraphs = normalized
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0);
+  if (paragraphs.length <= 1) {
+    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
+  }
+  return (
+    <>
+      {keyParagraphs(paragraphs).map(({ text, key }) => (
+        <div key={key} className="cw-prose">
+          {renderBlockMarkdown(text)}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function MessageSourcesAndSteps(props: {
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
+}): ReactElement | null {
+  const sourceChips = (props.sources ?? [])
+    .map((src, idx) => renderSourceChip(src, idx))
+    .filter((el): el is ReactElement => el !== null);
+  const stepRows = (props.steps ?? [])
+    .map((step, idx) => renderStepRow(step, idx))
+    .filter((el): el is ReactElement => el !== null);
+  if (sourceChips.length === 0 && stepRows.length === 0) return null;
+  return (
+    <>
+      {sourceChips.length > 0 && (
+        <div className="reply-sources">{sourceChips}</div>
+      )}
+      {stepRows.length > 0 && <div className="steps-list">{stepRows}</div>}
+    </>
+  );
+}
+
+function MessageFooterMeta(props: {
+  readonly showTime: boolean;
+  readonly createdAt: string;
+  readonly acknowledged: boolean;
+}): ReactElement | null {
+  if (!props.showTime && !props.acknowledged) return null;
+  return (
+    <div className="msg-foot">
+      {props.showTime && <MessageTimestamp createdAt={props.createdAt} />}
+      {props.acknowledged && <MessageAckBadge />}
+    </div>
+  );
+}
+
+function PopoverMessageFooter(props: {
+  readonly threadId: string;
+  readonly msg: ThreadMessageModel;
+  readonly acknowledged: boolean;
+  readonly showDeliveryWarning: boolean;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+}): ReactElement | null {
+  const showTime =
+    props.msg.author === "reviewer" &&
+    formatMessageTimestamp(props.msg.createdAt).length > 0;
+  const delivery = props.showDeliveryWarning ? props.msg.delivery : undefined;
+  if (!showTime && !props.acknowledged && !delivery) return null;
+  return (
+    <>
+      <MessageFooterMeta
+        showTime={showTime}
+        createdAt={props.msg.createdAt}
+        acknowledged={props.acknowledged}
+      />
+      {delivery && props.msg.id && (
+        <WakeDeliveryBanner
+          receipt={delivery}
+          retryTarget={{
+            targetKind: "thread",
+            targetId: props.threadId,
+            messageId: props.msg.id,
+          }}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+    </>
+  );
+}
+
+function AgentReactionsControl(props: {
+  readonly msg: ThreadMessageModel;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+}): ReactElement | null {
+  if (props.msg.author !== "agent" || !props.msg.id || !props.onReaction) {
+    return null;
+  }
+  return (
+    <MessageReactions
+      message={{ id: props.msg.id, reactions: props.msg.reactions }}
+      onReaction={props.onReaction}
+    />
+  );
+}
+
+function MessageRowHeader(props: {
+  readonly variant: "popover" | "workbench";
+  readonly msg: ThreadMessageModel;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+}): ReactElement {
+  const isAgent = props.msg.author === "agent";
+  if (props.variant === "workbench") {
+    return (
+      <div className="cw-msg-who">
+        {isAgent && (
+          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+        )}
+        <b>{isAgent ? "Agent" : "You"}</b>
+        <MessageTimestamp createdAt={props.msg.createdAt} />
+        <AgentReactionsControl msg={props.msg} onReaction={props.onReaction} />
+      </div>
+    );
+  }
+  return (
+    <div className="who">
+      {isAgent && (
+        <>
+          <Sparkles size={13} />
+          <b>Agent</b>
+          <MessageTimestamp createdAt={props.msg.createdAt} />
+        </>
+      )}
+      <AgentReactionsControl msg={props.msg} onReaction={props.onReaction} />
+    </div>
+  );
+}
+
+function MessageRowBody(props: {
+  readonly variant: "popover" | "workbench";
+  readonly threadId?: string;
+  readonly msg: ThreadMessageModel;
+  readonly apiBase: string;
+  readonly theme: "light" | "dark";
+  readonly onPreviewAttachment: (att: Attachment) => void;
+}): ReactElement {
+  const { msg } = props;
+  const isWorkbench = props.variant === "workbench";
+  const inner = (
+    <>
+      {isWorkbench ? (
+        <EditorialProse text={msg.markdown} />
+      ) : (
+        msg.markdown.trim().length > 0 && (
+          <div className="body">{renderBlockMarkdown(msg.markdown)}</div>
+        )
+      )}
+      <MessageRichFrames
+        apiBase={props.apiBase}
+        threadId={props.threadId}
+        messageId={msg.id}
+        html={msg.html}
+        tsx={msg.tsx}
+        theme={props.theme}
+      />
+      <AttachmentStrip
+        attachments={msg.attachments}
+        apiBase={props.apiBase}
+        className={isWorkbench ? "atts cw-msg-atts" : undefined}
+        itemClassName={isWorkbench ? "att att-open" : undefined}
+        fileIconSize={isWorkbench ? 12 : undefined}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      <MessageSourcesAndSteps sources={msg.sources} steps={msg.steps} />
+    </>
+  );
+  return isWorkbench ? <div className="cw-msg-body">{inner}</div> : inner;
+}
+
+function resolveMessageRowClass(
+  variant: "popover" | "workbench",
+  author: "reviewer" | "agent",
+  opening?: boolean,
+): string {
+  if (variant === "workbench") {
+    if (opening) return "cw-msg is-agent cw-ask-lead";
+    return author === "agent" ? "cw-msg is-agent" : "cw-msg is-you";
+  }
+  return author === "reviewer" ? "msg you" : "msg agent";
+}
+
+export function ThreadMessageRow(props: {
+  readonly variant: "popover" | "workbench";
+  readonly threadId?: string;
+  readonly msg: ThreadMessageModel;
+  readonly apiBase: string;
+  readonly theme: "light" | "dark";
+  readonly opening?: boolean;
+  readonly pending?: boolean;
+  readonly acknowledged?: boolean;
+  readonly showDeliveryWarning?: boolean;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+  readonly onPreviewAttachment: (att: Attachment) => void;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
+  readonly onRetrySend?: () => void;
+}): ReactElement {
+  const { msg, variant } = props;
+  return (
+    <div
+      className={resolveMessageRowClass(variant, msg.author, props.opening)}
+      data-msg-id={msg.id ? stableItemKey(msg.id) : undefined}
+      data-pending={props.pending ? "" : undefined}
+    >
+      <MessageRowHeader
+        variant={variant}
+        msg={msg}
+        onReaction={props.onReaction}
+      />
+      <MessageRowBody
+        variant={variant}
+        threadId={props.threadId}
+        msg={msg}
+        apiBase={props.apiBase}
+        theme={props.theme}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
+      {variant === "popover" && props.threadId && (
+        <PopoverMessageFooter
+          threadId={props.threadId}
+          msg={msg}
+          acknowledged={Boolean(props.acknowledged)}
+          showDeliveryWarning={Boolean(props.showDeliveryWarning)}
+          onRetryWake={props.onRetryWake}
+        />
+      )}
+      {props.onRetrySend && (
+        <span className="cw-msg-err">
+          Not delivered ·{" "}
+          <button
+            type="button"
+            className="cw-retry-btn"
+            onClick={props.onRetrySend}
+          >
+            Retry
+          </button>
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function isPureAckMessage(
+  msg: Pick<
+    ThreadMessageModel,
+    "author" | "markdown" | "html" | "tsx" | "attachments" | "sources" | "steps"
+  >,
+): boolean {
+  return msg.author === "agent" && !hasSubstantiveContent(msg);
+}
+
+function findAnsweredOptionId(
+  messages: readonly ThreadMessage[],
+): string | null {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const picked = messages[i]?.selectedOptionId;
+    if (picked) return picked;
+  }
+  return null;
+}
+
 export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
   const lastIndex = props.messages.length - 1;
   const visibleStatusText = resolveVisibleStatusText(
     props.messages,
     props.statusText,
   );
-  const quickPicks =
-    props.options && props.options.length > 0 && props.onPickOption ? (
-      <PopoverQuickPicks
-        options={props.options}
-        answeredOptionId={findAnsweredOptionId(props.messages)}
-        onPick={props.onPickOption}
-      />
-    ) : null;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const highlightQuery = props.highlightQuery?.trim() ?? "";
   const threadMotion = useThreadLiveMotion({
@@ -606,17 +757,16 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
       {props.messages.map((msg, idx) => {
         const isLast = idx === lastIndex;
         const msgKey = stableItemKey(msg.id);
-        if (isPureAckMessage(msg)) {
-          return <Acknowledgment key={msgKey} />;
-        }
+        if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
         const isLastReviewer = isLast && msg.author === "reviewer";
         const acknowledged =
           isLastReviewer &&
           props.acknowledgedMessageId === msg.id &&
           !visibleStatusText;
         return (
-          <ThreadMessageItem
+          <ThreadMessageRow
             key={msgKey}
+            variant="popover"
             threadId={props.threadId}
             msg={msg}
             acknowledged={acknowledged}
@@ -631,7 +781,14 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
           />
         );
       })}
-      {quickPicks}
+      {props.options && props.options.length > 0 && props.onPickOption && (
+        <ThreadQuickPicks
+          options={props.options}
+          answeredOptionId={findAnsweredOptionId(props.messages)}
+          className="pop-picks"
+          onPick={props.onPickOption}
+        />
+      )}
       {visibleStatusText && <ThreadWorkingRow statusText={visibleStatusText} />}
       <ThreadNewReplyPill
         visible={threadMotion.hasNewBelow}

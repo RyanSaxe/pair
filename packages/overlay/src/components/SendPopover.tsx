@@ -34,12 +34,9 @@ import {
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
-import {
-  SendFooterBar,
-  SendQueueSections,
-  WakeCopyPromptButton,
-} from "./SendPopoverSections.tsx";
+import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { WakeDeliveryBanner } from "./ThreadMessages.tsx";
 
 interface OptimisticSentSnapshot {
   readonly lastEventId: number;
@@ -187,45 +184,6 @@ function resolveDefaultIntent(
 ): string | undefined {
   if (!intents || intents.length === 0) return undefined;
   return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
-}
-
-function WakeOfflineNotice(props: {
-  failure: WakeFailureSummary;
-  onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}): ReactElement {
-  const [retrying, setRetrying] = useState(false);
-  const { failure } = props;
-  return (
-    <div className="send-wake-note">
-      <span className="status-dot is-warn" aria-hidden="true" />
-      <span className="send-wake-text">
-        {failure.receipt.state === "wake_unavailable"
-          ? "Agent not connected"
-          : "Couldn't reach agent"}
-      </span>
-      <span className="send-wake-actions">
-        {failure.receipt.fallbackPrompt && (
-          <WakeCopyPromptButton prompt={failure.receipt.fallbackPrompt} />
-        )}
-        <button
-          type="button"
-          className="inline-warn-btn"
-          disabled={retrying}
-          onClick={() => {
-            if (retrying) return;
-            setRetrying(true);
-            void Promise.resolve(props.onRetryWake(failure.retryTarget))
-              .catch(() => undefined)
-              .finally(() => setRetrying(false));
-          }}
-        >
-          {retrying ? "Retrying…" : "Retry"}
-        </button>
-      </span>
-    </div>
-  );
 }
 
 function isVisualAttachment(att: Attachment): boolean {
@@ -545,9 +503,14 @@ function SendComposeBanners(props: SendBannersProps): ReactElement {
       </SendBannerFold>
       <SendBannerFold open={Boolean(!props.isOffline && props.wakeFailure)}>
         {!props.isOffline && props.wakeFailure && (
-          <WakeOfflineNotice
-            failure={props.wakeFailure}
+          <WakeDeliveryBanner
+            receipt={props.wakeFailure.receipt}
+            retryTarget={props.wakeFailure.retryTarget}
             onRetryWake={props.onRetryWake}
+            className="send-wake-note"
+            textClassName="send-wake-text"
+            actionsClassName="send-wake-actions"
+            savedPrefix={false}
           />
         )}
       </SendBannerFold>

@@ -8,6 +8,8 @@ import type {
   DeliveryReceipt,
   Note,
   NoteOutcome,
+  SourceRef,
+  StepRef,
   Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -17,6 +19,13 @@ import {
   type UnifiedInboxThreadInput,
 } from "../state/notifications.ts";
 import { isWaitingOnYouMessages } from "../state/threadCycle.ts";
+
+export {
+  formatCompactAge,
+  formatFullTimestamp,
+  formatMessageTimestamp,
+  formatShortAge,
+} from "../state/timeFormat.ts";
 
 export type WorkbenchView = "inbox" | "waiting" | "hubs" | "search";
 
@@ -39,6 +48,8 @@ export interface WorkbenchMessage {
   readonly reactions?: string[];
   readonly selectedOptionId?: string;
   readonly delivery?: DeliveryReceipt;
+  readonly sources?: readonly SourceRef[];
+  readonly steps?: readonly StepRef[];
   readonly attachments: readonly Attachment[];
   readonly createdAt: string;
 }
@@ -302,25 +313,84 @@ function parseDeliveryReceipt(raw: unknown): DeliveryReceipt | undefined {
   };
 }
 
-function parseMessage(raw: unknown): WorkbenchMessage | null {
+const VALID_STEP_STATUSES = new Set<StepRef["status"]>([
+  "done",
+  "running",
+  "error",
+]);
+
+function parseStepStatus(raw: string | undefined): StepRef["status"] {
+  if (raw === "active") return "running";
+  for (const status of VALID_STEP_STATUSES) {
+    if (status === raw) return status;
+  }
+  return "pending";
+}
+
+function parseSourceRef(raw: unknown): SourceRef | null {
   const rec = toRecord(raw);
   if (!rec) return null;
-  const id = str(rec, "id");
-  if (!id) return null;
+  const label =
+    optStr(rec, "label") ??
+    optStr(rec, "title") ??
+    optStr(rec, "path") ??
+    optStr(rec, "url");
+  if (!label) return null;
+  const url = optStr(rec, "url");
+  const path = optStr(rec, "path");
+  return { label, ...(url ? { url } : {}), ...(path ? { path } : {}) };
+}
+
+function parseStepRef(raw: unknown): StepRef | null {
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const title =
+    optStr(rec, "title") ?? optStr(rec, "label") ?? optStr(rec, "detail");
+  if (!title) return null;
+  const detail = optStr(rec, "detail");
+  return {
+    title,
+    status: parseStepStatus(optStr(rec, "status")),
+    ...(detail && detail !== title ? { detail } : {}),
+  };
+}
+
+function parseMessageExtras(
+  rec: Record<string, unknown>,
+): Partial<WorkbenchMessage> {
   const delivery = parseDeliveryReceipt(rec.delivery);
+  const sources = parseList(rec.sources, parseSourceRef);
+  const steps = parseList(rec.steps, parseStepRef);
+  const out: {
+    ack?: boolean;
+    agreed?: boolean;
+    delivery?: DeliveryReceipt;
+    sources?: readonly SourceRef[];
+    steps?: readonly StepRef[];
+  } = {};
+  if (rec.ack === true) out.ack = true;
+  if (rec.agreed === true) out.agreed = true;
+  if (delivery) out.delivery = delivery;
+  if (sources.length > 0) out.sources = sources;
+  if (steps.length > 0) out.steps = steps;
+  return out;
+}
+
+function parseMessage(raw: unknown): WorkbenchMessage | null {
+  const rec = toRecord(raw);
+  const id = rec ? str(rec, "id") : null;
+  if (!rec || !id) return null;
   return {
     id,
     author: rec.author === "agent" ? "agent" : "reviewer",
     text: str(rec, "text") ?? str(rec, "markdown") ?? "",
     html: optStr(rec, "html"),
     tsx: optStr(rec, "tsx"),
-    ...(rec.ack === true ? { ack: true } : {}),
-    reactions: parseList(rec.reactions, (value) =>
-      typeof value === "string" ? value : null,
+    reactions: parseList(rec.reactions, (v) =>
+      typeof v === "string" ? v : null,
     ),
-    ...(rec.agreed === true ? { agreed: true } : {}),
     selectedOptionId: optStr(rec, "selectedOptionId"),
-    ...(delivery ? { delivery } : {}),
+    ...parseMessageExtras(rec),
     attachments: parseList(rec.attachments, parseAttachment),
     createdAt: str(rec, "createdAt") ?? new Date().toISOString(),
   };
@@ -416,64 +486,6 @@ export function summarizeLine(text: string, fallback: string): string {
       .find((s) => s.length > 0) ?? fallback;
   const line = stripInlineMarkdown(rawLine).trim() || fallback;
   return line.length > 88 ? `${line.slice(0, 87).trimEnd()}…` : line;
-}
-
-export function formatMessageTimestamp(
-  iso: string,
-  now: Date = new Date(),
-): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  const date = new Date(ms);
-  const sameYear = date.getFullYear() === now.getFullYear();
-  const sameDay =
-    sameYear &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  if (sameDay) {
-    return new Intl.DateTimeFormat(undefined, {
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(date);
-  }
-  return new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-    hour: "numeric",
-    minute: "2-digit",
-  }).format(date);
-}
-
-export function formatFullTimestamp(iso: string): string {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return "";
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(ms));
-}
-
-export function formatShortAge(iso: string): string {
-  if (!iso) return "";
-  const diffMs = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(diffMs) || diffMs < 60_000) return "just now";
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  return `${Math.floor(hrs / 24)}d`;
-}
-
-export function formatCompactAge(iso: string): string {
-  if (!iso) return "";
-  const diffMs = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(diffMs) || diffMs < 60_000) return "now";
-  const mins = Math.floor(diffMs / 60_000);
-  if (mins < 60) return `${mins}m`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}h`;
-  return `${Math.floor(hrs / 24)}d`;
 }
 
 export function isWorkbenchItemPinned(item: WorkbenchItem): boolean {

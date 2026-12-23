@@ -7,7 +7,7 @@
 import type { ReactElement, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { copyTextSafely } from "./clipboard.ts";
+import { useCopyFeedback } from "./components/OverlayControls.tsx";
 import {
   hasBlockMarkdownSyntax,
   parseMarkdownBlocks,
@@ -117,16 +117,9 @@ function MarkdownCodeBlock(props: {
   readonly lang: string;
   readonly content: string;
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback();
   const [manualSelect, setManualSelect] = useState(false);
   const selectRef = useRef<HTMLTextAreaElement | null>(null);
-  const timerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
   useEffect(() => {
     if (!manualSelect) return;
     const el = selectRef.current;
@@ -140,17 +133,8 @@ function MarkdownCodeBlock(props: {
       setManualSelect(false);
       return;
     }
-    void copyTextSafely(props.content).then((ok) => {
-      if (!ok) {
-        setManualSelect(true);
-        return;
-      }
-      setCopied(true);
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        setCopied(false);
-      }, 1500);
+    void copy(props.content).then((ok) => {
+      if (!ok) setManualSelect(true);
     });
   };
   let label = "Copy";

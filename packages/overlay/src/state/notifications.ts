@@ -6,10 +6,7 @@ import type {
   NotificationCategory,
   NotificationItem,
 } from "@ryansaxe/pair-protocol";
-import type {
-  OverlayConfig,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 
 export function resolveHubBase(
   config: Pick<OverlayConfig, "hubBase" | "apiBase">,
@@ -97,14 +94,23 @@ export function countUnifiedInboxItems(options: {
   return count;
 }
 
-function hasTextBody(msg: Thread["messages"][number]): boolean {
+export interface SubstantiveMessageLike {
+  readonly markdown?: string;
+  readonly html?: string;
+  readonly tsx?: string;
+  readonly attachments?: readonly unknown[];
+  readonly sources?: readonly unknown[];
+  readonly steps?: readonly unknown[];
+}
+
+function hasTextBody(msg: SubstantiveMessageLike): boolean {
   return [msg.markdown, msg.html, msg.tsx].some(
     (part) => typeof part === "string" && part.trim().length > 0,
   );
 }
 
 export function hasSubstantiveContent(
-  msg: Thread["messages"][number] | undefined,
+  msg: SubstantiveMessageLike | undefined,
 ): boolean {
   if (!msg) return false;
   if (hasTextBody(msg)) return true;

@@ -11,15 +11,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
   X,
 } from "lucide-react";
 import type {
   DeliveryReceipt,
   LiveRunStep,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { copyTextSafely } from "../clipboard.ts";
 import { useFoldPresence } from "../hooks/usePresencePhase.ts";
+import { CopyActionButton } from "./OverlayControls.tsx";
 import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
 import {
   formatUpdatedAgo,
@@ -38,7 +37,6 @@ import type {
 } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 
-const INLINE_COPY_CONFIRM_MS = 1500;
 const PING_CONFIRM_MS = 2500;
 const SHELF_FOLD_MS = 190;
 
@@ -67,42 +65,15 @@ export function CopyChip(props: {
   readonly primary?: boolean;
   readonly onFallback?: (text: string) => void;
 }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
   return (
-    <button
-      type="button"
+    <CopyActionButton
+      text={props.text}
+      label={props.label}
       className={resolveChipClass(props.tone, { primary: props.primary })}
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.text).then((ok) => {
-          if (!ok) {
-            setCopied(false);
-            props.onFallback?.(props.text);
-            return;
-          }
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, INLINE_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied ? (
-        <Check size={12} aria-hidden="true" />
-      ) : (
-        <Copy size={12} aria-hidden="true" />
-      )}
-      <span>{copied ? "Copied" : props.label}</span>
-    </button>
+      iconSize={12}
+      showIdleIcon
+      onFallback={props.onFallback}
+    />
   );
 }
 

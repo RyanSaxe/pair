@@ -137,6 +137,8 @@ function toWorkbenchMessages(messages: Thread["messages"]): WorkbenchMessage[] {
     tsx: msg.tsx,
     selectedOptionId: msg.selectedOptionId,
     ...(msg.delivery ? { delivery: msg.delivery } : {}),
+    ...(msg.sources?.length ? { sources: msg.sources } : {}),
+    ...(msg.steps?.length ? { steps: msg.steps } : {}),
     attachments: msg.attachments,
     createdAt: msg.createdAt,
   }));

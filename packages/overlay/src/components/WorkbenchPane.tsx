@@ -1,4 +1,3 @@
-import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
 import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
 /**
  * Right live reading & reply pane of the Split Command Workbench (`.cw-pane`,
@@ -25,6 +24,7 @@ import {
 } from "@ryansaxe/pair-protocol/page-theme";
 import type {
   Attachment,
+  DeliveryReceipt,
   FeedbackState,
   Thread,
   ThreadOption,
@@ -42,18 +42,19 @@ import {
 } from "../hooks/workbenchTypes.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
 import { isOriginRelativeHref } from "../state/notifications.ts";
-import { resolveTargetApiBase } from "../transport.ts";
+import { resolveTargetApiBase, type WakeRetryRequest } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import {
+  isPureAckMessage,
   isWakeDeliveryFailed,
   MessageAckBadge,
-  MessageDeliveryFooter,
-  MessageRichFrames,
-  MessageTimestamp,
   resolveVisibleStatusText,
+  ThreadMessageRow,
   ThreadNewReplyPill,
+  ThreadQuickPicks,
   ThreadWorkingRow,
+  WakeDeliveryBanner,
 } from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
@@ -102,6 +103,9 @@ export interface WorkbenchPaneProps {
   readonly onSubmitReply: () => void;
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onRetrySend: (entryId: string) => void;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
   readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onResolveThread: (item: WorkbenchThreadItem) => void;
   readonly onReaction: (
@@ -113,43 +117,6 @@ export interface WorkbenchPaneProps {
   readonly onDeleteNote?: (noteId: string) => void;
   readonly onTogglePin: (docId: string, currentlyPinned: boolean) => void;
   readonly onReturnToSearch?: () => void;
-}
-
-function keyParagraphs(
-  paragraphs: readonly string[],
-): Array<{ readonly text: string; readonly key: string }> {
-  const out: Array<{ readonly text: string; readonly key: string }> = [];
-  let offset = 0;
-  for (const p of paragraphs) {
-    out.push({ text: p, key: `p:${offset}:${p.slice(0, 16)}` });
-    offset += p.length + 2;
-  }
-  return out;
-}
-
-function EditorialProse(props: { readonly text: string }): ReactElement | null {
-  const normalized = props.text.replaceAll("\r\n", "\n").trim();
-  if (!normalized) return null;
-  if (normalized.includes("```")) {
-    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
-  }
-  const paragraphs = normalized
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-  if (paragraphs.length <= 1) {
-    return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
-  }
-  const keyed = keyParagraphs(paragraphs);
-  return (
-    <>
-      {keyed.map(({ text, key }) => (
-        <div key={key} className="cw-prose">
-          {renderBlockMarkdown(text)}
-        </div>
-      ))}
-    </>
-  );
 }
 
 function findAnsweredOptionId(
@@ -165,143 +132,20 @@ function findAnsweredOptionId(
   return null;
 }
 
-function QuickPickList(props: {
-  readonly options: readonly ThreadOption[];
-  readonly answeredOptionId: string | null;
-  readonly onPick: (option: ThreadOption) => void;
-}): ReactElement | null {
-  if (props.options.length === 0) return null;
-  return (
-    <div
-      className="cw-picks"
-      role="radiogroup"
-      aria-label="Options"
-      data-answered={props.answeredOptionId ? "" : undefined}
-    >
-      {props.options.map((opt, idx) => {
-        const checked = props.answeredOptionId === opt.id;
-        const desc = opt.description?.trim();
-        return (
-          <button
-            key={opt.id}
-            type="button"
-            aria-pressed={checked}
-            data-checked={checked ? "" : undefined}
-            className="cw-pick"
-            onClick={() => props.onPick(opt)}
-          >
-            <span className="cw-pick-n">{idx + 1}</span>
-            <span className="cw-pick-body">
-              <span className="cw-pick-label">{opt.label}</span>
-              {desc && <span className="cw-pick-desc">{desc}</span>}
-            </span>
-            <span className="ic" aria-hidden="true">
-              <Check size={14} />
-            </span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function AgentMessageReactions(props: {
-  readonly isAgent: boolean;
-  readonly messageId?: string;
-  readonly reactions?: string[];
-  readonly onReaction?: (messageId: string, emoji: string) => void;
-}): ReactElement | null {
-  if (!props.isAgent || !props.messageId || !props.onReaction) return null;
-  return (
-    <MessageReactions
-      message={{ id: props.messageId, reactions: props.reactions }}
-      onReaction={props.onReaction}
-    />
-  );
-}
-
-function MessageEntry(props: {
-  readonly author: "reviewer" | "agent";
-  readonly text: string;
-  readonly html?: string;
-  readonly tsx?: string;
-  readonly threadId?: string;
-  readonly messageId?: string;
-  readonly theme: PageTheme;
-  readonly attachments: readonly Attachment[];
-  readonly targetApiBase: string;
-  readonly createdAt: string;
-  readonly pending?: boolean;
-  readonly reactions?: string[];
-  readonly onReaction?: (messageId: string, emoji: string) => void;
-  readonly opening?: boolean;
-  readonly onRetry?: () => void;
-  readonly onPreviewAttachment: (att: Attachment) => void;
-}): ReactElement {
-  const isAgent = props.author === "agent";
-  const rowClass = isAgent ? "cw-msg is-agent" : "cw-msg is-you";
-  return (
-    <div
-      className={props.opening ? "cw-msg is-agent cw-ask-lead" : rowClass}
-      data-msg-id={props.messageId ? stableItemKey(props.messageId) : undefined}
-      data-pending={props.pending ? "" : undefined}
-    >
-      <div className="cw-msg-who">
-        {isAgent && (
-          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
-        )}
-        <b>{isAgent ? "Agent" : "You"}</b>
-        <MessageTimestamp createdAt={props.createdAt} />
-        <AgentMessageReactions
-          isAgent={isAgent}
-          messageId={props.messageId}
-          reactions={props.reactions}
-          onReaction={props.onReaction}
-        />
-      </div>
-      <div className="cw-msg-body">
-        <EditorialProse text={props.text} />
-        <MessageRichFrames
-          apiBase={props.targetApiBase}
-          threadId={props.threadId}
-          messageId={props.messageId}
-          html={props.html}
-          tsx={props.tsx}
-          theme={props.theme}
-        />
-        <AttachmentStrip
-          attachments={props.attachments}
-          apiBase={props.targetApiBase}
-          className="atts cw-msg-atts"
-          itemClassName="att att-open"
-          fileIconSize={12}
-          onPreviewAttachment={props.onPreviewAttachment}
-        />
-      </div>
-      {props.onRetry && (
-        <span className="cw-msg-err">
-          Not delivered ·{" "}
-          <button
-            type="button"
-            className="cw-retry-btn"
-            onClick={props.onRetry}
-          >
-            Retry
-          </button>
-        </span>
-      )}
-    </div>
-  );
-}
-
-function isPureAckWorkbenchMessage(msg: WorkbenchMessage): boolean {
-  if (msg.author !== "agent") return false;
-  return (
-    msg.text.trim().length === 0 &&
-    !msg.html?.trim() &&
-    !msg.tsx?.trim() &&
-    msg.attachments.length === 0
-  );
+function toThreadMessageModel(msg: WorkbenchMessage) {
+  return {
+    id: msg.id,
+    author: msg.author,
+    markdown: msg.text,
+    html: msg.html,
+    tsx: msg.tsx,
+    reactions: msg.reactions,
+    attachments: msg.attachments,
+    sources: msg.sources,
+    steps: msg.steps,
+    delivery: msg.delivery,
+    createdAt: msg.createdAt,
+  };
 }
 
 function isOpeningAskProse(
@@ -356,6 +200,9 @@ function ThreadLiveFooter(props: {
   readonly pendingCount: number;
   readonly statusText?: string;
   readonly acknowledgedMessageId?: string;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
   if (props.statusText) {
     return (
@@ -378,10 +225,14 @@ function ThreadLiveFooter(props: {
   }
   if (lastMsg?.delivery && isWakeDeliveryFailed(lastMsg)) {
     return (
-      <MessageDeliveryFooter
-        threadId={props.item.threadId}
-        messageId={lastMsg.id}
+      <WakeDeliveryBanner
         receipt={lastMsg.delivery}
+        retryTarget={{
+          targetKind: "thread",
+          targetId: props.item.threadId,
+          messageId: lastMsg.id,
+        }}
+        onRetryWake={props.onRetryWake}
       />
     );
   }
@@ -436,6 +287,9 @@ function ThreadReadingDoc(props: {
   readonly onPickOption: (option: ThreadOption) => void;
   readonly onReaction: (messageId: string, emoji: string) => void;
   readonly onRetrySend: (entryId: string) => void;
+  readonly onRetryWake?: (
+    req: WakeRetryRequest,
+  ) => Promise<DeliveryReceipt | undefined> | void;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement {
   const { item } = props;
@@ -447,14 +301,14 @@ function ThreadReadingDoc(props: {
   const answeredOptionId = findAnsweredOptionId(item, props.pending);
   const visiblePending = filterUndeliveredPending(item.messages, props.pending);
   const renderMessage = (msg: WorkbenchMessage): ReactElement => (
-    <MessageEntry
+    <ThreadMessageRow
       key={stableItemKey(msg.id)}
-      {...msg}
-      opening={msg === openingMsg}
+      variant="workbench"
       threadId={item.threadId}
-      messageId={msg.id}
+      msg={toThreadMessageModel(msg)}
+      opening={msg === openingMsg}
+      apiBase={props.targetApiBase}
       theme={props.theme}
-      targetApiBase={props.targetApiBase}
       onReaction={props.onReaction}
       onPreviewAttachment={props.onPreviewAttachment}
     />
@@ -467,30 +321,34 @@ function ThreadReadingDoc(props: {
         <blockquote className="cw-quote">{item.anchorQuote}</blockquote>
       )}
       {openingMsg && renderMessage(openingMsg)}
-      <QuickPickList
+      <ThreadQuickPicks
         options={item.resolved ? [] : item.options}
         answeredOptionId={answeredOptionId}
+        className="cw-picks"
         onPick={props.onPickOption}
       />
       <div className="cw-thread">
         {restMessages.map((msg) =>
-          isPureAckWorkbenchMessage(msg) ? (
-            <Acknowledgment key={stableItemKey(msg.id)} />
+          isPureAckMessage(toThreadMessageModel(msg)) ? (
+            <MessageAckBadge key={stableItemKey(msg.id)} />
           ) : (
             renderMessage(msg)
           ),
         )}
         {visiblePending.map((entry) => (
-          <MessageEntry
+          <ThreadMessageRow
             key={entry.id}
-            author="reviewer"
-            text={entry.text}
+            variant="workbench"
+            msg={{
+              author: "reviewer",
+              markdown: entry.text,
+              attachments: entry.attachments ?? [],
+              createdAt: entry.createdAt,
+            }}
+            apiBase={props.targetApiBase}
             theme={props.theme}
-            attachments={entry.attachments ?? []}
-            targetApiBase={props.targetApiBase}
-            createdAt={entry.createdAt}
             pending={entry.status !== "failed"}
-            onRetry={
+            onRetrySend={
               entry.status === "failed"
                 ? () => props.onRetrySend(entry.id)
                 : undefined
@@ -503,6 +361,7 @@ function ThreadReadingDoc(props: {
           pendingCount={visiblePending.length}
           statusText={props.statusText}
           acknowledgedMessageId={props.acknowledgedMessageId}
+          onRetryWake={props.onRetryWake}
         />
       </div>
     </article>
@@ -620,6 +479,7 @@ function PaneReadingContent(
         onPickOption={props.onPickOption}
         onReaction={(id, emoji) => props.onReaction(item, id, emoji)}
         onRetrySend={props.onRetrySend}
+        onRetryWake={props.onRetryWake}
         onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
       />
     );

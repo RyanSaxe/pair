@@ -1,6 +1,6 @@
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Search, SmilePlus } from "lucide-react";
+import { Search, SmilePlus } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
 import {
   readQuickReactions,
@@ -28,14 +28,6 @@ function useQuickReactions(): readonly string[] {
     return subscribeOverlayPrefs(sync);
   }, []);
   return quick;
-}
-export function Acknowledgment(): ReactElement {
-  return (
-    <div className="msg-ack">
-      <Check size={12} aria-hidden="true" />
-      <span>Acknowledged</span>
-    </div>
-  );
 }
 
 export function MessageReactions(props: ReactionProps): ReactElement {

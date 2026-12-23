@@ -441,6 +441,7 @@ function renderSheet(
       onResolveThread={sync.resolveThread}
       onReaction={sync.toggleReaction}
       onMarkThreadRead={sync.markThreadSeen}
+      onRetryWake={sync.retryWake}
       onActiveThreadChange={ctx.onActiveThreadChange}
       onReplyThread={(threadId, markdown, attachments) =>
         submitSheetThreadReply({ threadId, markdown, attachments }, ctx)
