@@ -254,12 +254,16 @@ export function readSessionLiveContext(
   if (!pairStore) return {};
   const feedback = buildFeedbackState(pairStore, session.id);
   const cutoff = round.completedAt ?? round.createdAt;
+  const minFeedbackRevision =
+    round.pages.length === 0 && round.number > 1
+      ? round.number - 1
+      : round.number;
   const pendingFeedback = pairStore
     .listFeedback(session.id)
     .filter(
       (batch) =>
         !batch.outcome &&
-        (batch.revision >= round.number || batch.createdAt >= cutoff),
+        (batch.revision >= minFeedbackRevision || batch.createdAt >= cutoff),
     );
   return {
     ...(feedback.status ? { liveStatus: feedback.status } : {}),

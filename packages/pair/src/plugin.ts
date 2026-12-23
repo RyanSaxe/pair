@@ -46,8 +46,10 @@ import type {
 } from "./plugin-api.ts";
 import {
   handlePairCreateCollection,
+  handlePairFeedbackSubmitted,
   handlePairUpdateCollection,
   handlePairUpsertCollectionPage,
+  handlePairValidateSubmission,
 } from "./plugin-collection.ts";
 import { buildPairAfterToolGuidance } from "./plugin-guidance.ts";
 import { PairSessionStore } from "./session-store.ts";
@@ -716,6 +718,12 @@ export function createPairPlugin(
     },
     getCollectionSnapshots(input) {
       return buildPairAgreedSnapshots(input);
+    },
+    validateSubmission(input) {
+      return handlePairValidateSubmission(collectionDeps, input);
+    },
+    onFeedbackSubmitted(input) {
+      handlePairFeedbackSubmitted(collectionDeps, input);
     },
     afterTool(event) {
       const session = state.sessions.getSession(event.targetId);

@@ -5,6 +5,7 @@ import type {
   ArtifactKind,
   Collection,
   CollectionPage,
+  FeedbackBatch,
   LivenessState,
 } from "./domain.ts";
 import { NamespaceSchema, OriginRelativeHrefSchema } from "./urls.ts";
@@ -181,6 +182,23 @@ export interface PluginSnapshotQueryInput {
   readonly route?: string;
 }
 
+export interface PluginValidateSubmissionInput {
+  readonly collection: Collection;
+  readonly intent?: string;
+  readonly summary?: string;
+}
+
+export interface PluginValidateSubmissionResult {
+  readonly allowed: boolean;
+  readonly reason?: string;
+  readonly statusCode?: number;
+}
+
+export interface PluginFeedbackSubmittedInput {
+  readonly collection: Collection;
+  readonly batch: FeedbackBatch;
+}
+
 export interface PairPlugin {
   readonly id: string;
   readonly version?: string;
@@ -214,6 +232,15 @@ export interface PairPlugin {
   getCollectionSnapshots?(
     input: PluginSnapshotQueryInput,
   ): readonly SnapshotSummary[] | undefined;
+  validateSubmission?(
+    input: PluginValidateSubmissionInput,
+  ):
+    | Promise<PluginValidateSubmissionResult | void>
+    | PluginValidateSubmissionResult
+    | void;
+  onFeedbackSubmitted?(
+    input: PluginFeedbackSubmittedInput,
+  ): Promise<void> | void;
   afterTool?(
     event: PluginAfterToolEvent,
   ): Promise<string | undefined> | string | undefined;

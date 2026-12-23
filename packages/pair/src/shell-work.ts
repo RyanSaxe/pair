@@ -242,7 +242,7 @@ function buildRoundProgressItems(
 }
 
 function resolveFeedbackCardTitle(
-  roundNumber: number,
+  round: PairRound,
   latestBatch?: FeedbackBatch,
 ): string {
   if (!latestBatch) return "Agent activity";
@@ -250,7 +250,9 @@ function resolveFeedbackCardTitle(
   if (latestBatch.intent === "update-plan") return "Updating plan";
   if (latestBatch.intent === "build") return "Building approved plan";
   if (latestBatch.intent === "start-proposal") return "Starting proposal";
-  return `Working on Round ${roundNumber + 1}`;
+  const targetRound =
+    round.pages.length === 0 ? round.number : round.number + 1;
+  return `Working on Round ${targetRound}`;
 }
 
 function mapRunToProgressItem(run: LiveRun): RoundProgressItem {
@@ -390,7 +392,7 @@ function renderActiveLiveWorkCard(
   const title =
     !latestBatch && items.length === 0 && threadItems.length > 0
       ? "Replying to threads"
-      : resolveFeedbackCardTitle(round.number, latestBatch);
+      : resolveFeedbackCardTitle(round, latestBatch);
   return renderRoundProgressCard({
     title,
     startedAt,
@@ -440,6 +442,26 @@ function resolveActiveRoundStartedAt(
   );
 }
 
+function isCompletedRound(candidate: PairRound): boolean {
+  return (
+    candidate.pages.length > 0 &&
+    candidate.pages.every((page) => page.status === "published") &&
+    Boolean(candidate.completedAt)
+  );
+}
+
+function findCompletedSummaryRound(
+  session: PairSession,
+  round: PairRound,
+): PairRound | undefined {
+  if (round.pages.length > 0) {
+    return isCompletedRound(round) ? round : undefined;
+  }
+  return [...session.rounds]
+    .toSorted((a, b) => b.number - a.number)
+    .find(isCompletedRound);
+}
+
 export function renderWorkProgressSection(
   session: PairSession,
   round: PairRound,
@@ -463,16 +485,14 @@ export function renderWorkProgressSection(
       renderIdleWorkProgressCard({ recentItems: selectRecentDoneItems(live) }),
     );
   }
-  const allPublished =
-    round.pages.length > 0 &&
-    round.pages.every((page) => page.status === "published");
-  if (allPublished && round.completedAt) {
+  const summaryRound = findCompletedSummaryRound(session, round);
+  if (summaryRound?.completedAt) {
     blocks.push(
       renderRoundTimingSummary({
-        roundNumber: round.number,
-        startedAt: round.startedAt ?? round.createdAt,
-        completedAt: round.completedAt,
-        pages: round.pages,
+        roundNumber: summaryRound.number,
+        startedAt: summaryRound.startedAt ?? summaryRound.createdAt,
+        completedAt: summaryRound.completedAt,
+        pages: summaryRound.pages,
       }),
     );
   }

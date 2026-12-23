@@ -179,6 +179,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   }, []);
   const {
     readOnlyNotes,
+    sendDisabledReason,
     scopeCommentsByRevision,
     suppressStatusPill,
     loadedRevision,
@@ -877,6 +878,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
               onSettingChange: dockActions.triggerSettingChange,
               sendState: buildSendSurfaceState({
                 sendIntents,
+                sendDisabledReason,
                 liveness: props.config.liveness,
                 handoffText,
                 uploads: sendUploads,

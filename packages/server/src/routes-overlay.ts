@@ -18,6 +18,8 @@ import {
   buildSnapshotSummaries,
   handlePingRun,
   handleWakeRetry,
+  notifyCollectionFeedbackSubmitted,
+  validateCollectionSubmission,
 } from "./overlay-actions.ts";
 import {
   buildArtifactIndexEntries,
@@ -692,6 +694,13 @@ async function handleCreateSubmission(
   targetId: string,
 ): Promise<void> {
   const input = CreateSubmissionBodySchema.parse(await readJsonBody(ctx.req));
+  const allowed = await validateCollectionSubmission({
+    ctx,
+    targetId,
+    intent: input.intent,
+    summary: input.summary,
+  });
+  if (!allowed) return;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const pendingNotes = sidecar.notes.filter((n) => !n.submittedIn);
   const chosenNotes = input.noteIds
@@ -759,6 +768,7 @@ async function handleCreateSubmission(
   const feedback = buildFeedbackState(ctx.store, targetId);
   const submission = feedback.submissions.find((s) => s.id === batch.id);
   ctx.sse.broadcast("feedback:created", { targetId, feedback: batch });
+  await notifyCollectionFeedbackSubmitted(ctx, targetId, batch);
   sendJson(ctx.res, 201, { submission, feedback });
 }
 

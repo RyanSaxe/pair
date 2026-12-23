@@ -749,6 +749,10 @@ export function buildShellClientScript(
     if (cfg && typeof cfg === "object") {
       cfg.revision = data.round;
       cfg.readOnlyNotes = isReadOnly;
+      cfg.sendDisabledReason =
+        typeof data.sendDisabledReason === "string" && data.sendDisabledReason
+          ? data.sendDisabledReason
+          : undefined;
       cfg.scopeCommentsByRevision = isAgreedRoute;
       cfg.suppressStatusPill = false;
       cfg.outline = data.outline || undefined;
@@ -761,6 +765,10 @@ export function buildShellClientScript(
       round: data.round,
       isSnapshot,
       readOnlyNotes: isReadOnly,
+      sendDisabledReason:
+        typeof data.sendDisabledReason === "string" && data.sendDisabledReason
+          ? data.sendDisabledReason
+          : null,
       scopeCommentsByRevision: isAgreedRoute,
       suppressStatusPill: false,
       outline: data.outline || null,

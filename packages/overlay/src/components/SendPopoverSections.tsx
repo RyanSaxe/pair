@@ -567,6 +567,37 @@ export function SendQueueSections(props: {
 
 const SEND_COPY_CONFIRM_MS = 1500;
 
+export function WakeCopyPromptButton(props: { prompt: string }): ReactElement {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return (): void => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+  return (
+    <button
+      type="button"
+      className="inline-warn-btn"
+      data-copied={copied ? "true" : undefined}
+      onClick={() => {
+        void copyTextSafely(props.prompt).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setCopied(false);
+          }, SEND_COPY_CONFIRM_MS);
+        });
+      }}
+    >
+      {copied && <Check size={11} aria-hidden="true" />}
+      <span>{copied ? "Copied" : "Copy prompt"}</span>
+    </button>
+  );
+}
+
 function OfflineCopyActionButton(props: { handoffText: string }): ReactElement {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
@@ -608,6 +639,7 @@ export function SendFooterBar(props: {
   canSend: boolean;
   isOffline: boolean;
   readOnlyNotes?: boolean;
+  sendDisabledReason?: string;
   handoffText: string;
   onUploadFiles: (files: readonly File[]) => void;
   onOpenDraw?: () => void;
@@ -659,6 +691,7 @@ export function SendFooterBar(props: {
           type="button"
           className="btn lg primary send-submit-btn"
           disabled={!props.canSend}
+          title={props.sendDisabledReason}
           onClick={props.onSubmit}
         >
           {props.sending ? "Sending…" : "Send to agent"}

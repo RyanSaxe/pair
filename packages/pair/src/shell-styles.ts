@@ -934,6 +934,30 @@ button.pair-pop-row:hover {
   display: none;
 }
 
+.pair-agreed-preparing {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin: 0 0 16px;
+  text-decoration: none;
+  color: var(--fg);
+  font-size: 13.5px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+.pair-agreed-preparing:hover {
+  background: var(--wash);
+  border-color: var(--line-2);
+}
+.pair-agreed-preparing-label {
+  font-weight: 500;
+}
+.pair-agreed-preparing-cta {
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--fg-2);
+}
+
 ${PAIR_SHELL_RESPONSIVE_CSS}
 }
 `.trim();

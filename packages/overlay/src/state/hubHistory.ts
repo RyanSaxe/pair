@@ -135,11 +135,25 @@ function mergeLiveOutlineWithCurrentPage(
   };
 }
 
+function applyRouteSendDisabledReasonDetail(
+  detail: object,
+  setSendDisabledReason: (next: string | undefined) => void,
+): void {
+  const nextReason: unknown = Reflect.get(detail, "sendDisabledReason");
+  if (typeof nextReason === "string") {
+    const trimmed = nextReason.trim();
+    setSendDisabledReason(trimmed.length > 0 ? trimmed : undefined);
+  } else if (nextReason === null) {
+    setSendDisabledReason(undefined);
+  }
+}
+
 export function useOverlayRouteConfig(
   config: OverlayConfig,
   onReadOnlyEnabled: () => void,
 ): {
   readonly readOnlyNotes: boolean;
+  readonly sendDisabledReason: string | undefined;
   readonly scopeCommentsByRevision: boolean;
   readonly suppressStatusPill: boolean;
   readonly loadedRevision: number;
@@ -149,6 +163,9 @@ export function useOverlayRouteConfig(
   const [readOnlyNotes, setReadOnlyNotes] = useState(
     () => config.readOnlyNotes === true,
   );
+  const [sendDisabledReason, setSendDisabledReason] = useState<
+    string | undefined
+  >(() => config.sendDisabledReason);
   const [scopeCommentsByRevision, setScopeCommentsByRevision] = useState(
     () => config.scopeCommentsByRevision === true,
   );
@@ -194,6 +211,7 @@ export function useOverlayRouteConfig(
       }
       applyRouteOutlineDetail(detail, setOutline);
       applyRouteSendIntentsDetail(detail, setSendIntents);
+      applyRouteSendDisabledReasonDetail(detail, setSendDisabledReason);
     };
     const onOutlineUpdate = (event: Event): void => {
       if (!(event instanceof CustomEvent)) return;
@@ -215,6 +233,7 @@ export function useOverlayRouteConfig(
 
   return {
     readOnlyNotes,
+    sendDisabledReason,
     scopeCommentsByRevision,
     suppressStatusPill,
     loadedRevision,

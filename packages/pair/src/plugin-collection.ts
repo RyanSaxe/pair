@@ -5,8 +5,11 @@ import type {
   PluginCollectionPageInput,
   PluginCollectionPageResult,
   PluginCreateCollectionInput,
+  PluginFeedbackSubmittedInput,
   PluginUpdateCollectionInput,
   PluginUpsertCollectionPageInput,
+  PluginValidateSubmissionInput,
+  PluginValidateSubmissionResult,
 } from "@ryansaxe/pair-protocol";
 import type { PairStore } from "@ryansaxe/pair-server";
 import { z } from "zod";
@@ -573,6 +576,65 @@ function assertCanUpsertSessionPage(
       phase: existing.phase,
     });
   }
+}
+
+export function resolvePairSendDisabledReason(
+  session: PairSession,
+): string | undefined {
+  const latestRound = session.rounds.find((r) => r.number === session.round);
+  if (!latestRound) return undefined;
+  const remaining = latestRound.pages.filter(
+    (p) => p.status === "started" || p.status === "pending",
+  ).length;
+  if (remaining > 0) {
+    return remaining === 1
+      ? `Wait for 1 remaining page in Round ${session.round} to finish before sending.`
+      : `Wait for ${remaining} remaining pages in Round ${session.round} to finish before sending.`;
+  }
+  if (latestRound.pages.length === 0 && session.round > 1) {
+    return `Round ${session.round} is being prepared. Wait for the agent to publish before sending.`;
+  }
+  return undefined;
+}
+
+const WORK_ONLY_SUBMISSION_INTENTS = new Set([
+  "start-proposal",
+  "decline-proposal",
+]);
+
+export function handlePairValidateSubmission(
+  deps: PairCollectionHookDeps,
+  input: PluginValidateSubmissionInput,
+): PluginValidateSubmissionResult | undefined {
+  if (input.intent && WORK_ONLY_SUBMISSION_INTENTS.has(input.intent)) {
+    return { allowed: true };
+  }
+  const session = deps.sessions.getSession(input.collection.id);
+  if (!session) return undefined;
+  const reason = resolvePairSendDisabledReason(session);
+  if (!reason) return { allowed: true };
+  return { allowed: false, statusCode: 409, reason };
+}
+
+export function handlePairFeedbackSubmitted(
+  deps: PairCollectionHookDeps,
+  input: PluginFeedbackSubmittedInput,
+): void {
+  if (
+    input.batch.intent &&
+    WORK_ONLY_SUBMISSION_INTENTS.has(input.batch.intent)
+  ) {
+    return;
+  }
+  const session = deps.sessions.getSession(input.collection.id);
+  if (!session) return;
+  const latestRound = session.rounds.find((r) => r.number === session.round);
+  if (!latestRound || latestRound.pages.length === 0) return;
+  const nextSession = deps.sessions.createRound(session.id, {
+    number: session.round + 1,
+    pages: [],
+  });
+  deps.onMutate("round:created", nextSession);
 }
 
 export function handlePairUpsertCollectionPage(

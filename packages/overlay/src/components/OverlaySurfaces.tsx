@@ -68,6 +68,7 @@ export interface DockLayoutInfo {
 
 export interface SendSurfaceState {
   sendIntents?: readonly SendIntentOption[];
+  sendDisabledReason?: string;
   liveness?: "live" | "offline" | "archived";
   handoffText?: string;
   attachments: readonly Attachment[];
@@ -96,6 +97,7 @@ export interface SendUploadsBridge {
 
 export function buildSendSurfaceState(opts: {
   readonly sendIntents?: readonly SendIntentOption[];
+  readonly sendDisabledReason?: string;
   readonly liveness?: "live" | "offline" | "archived";
   readonly handoffText?: string;
   readonly uploads: SendUploadsBridge;
@@ -103,6 +105,7 @@ export function buildSendSurfaceState(opts: {
   const { uploads } = opts;
   return {
     sendIntents: opts.sendIntents,
+    sendDisabledReason: opts.sendDisabledReason,
     liveness: opts.liveness,
     handoffText: opts.handoffText,
     attachments: uploads.attachments,
@@ -505,6 +508,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
       uploadError={sendState.uploadError}
       undoDelete={sync.undoDelete}
       sendIntents={sendState.sendIntents}
+      sendDisabledReason={sendState.sendDisabledReason}
       liveness={sendState.liveness}
       handoffText={sendState.handoffText}
       readOnlyNotes={ctx.readOnlyNotes}

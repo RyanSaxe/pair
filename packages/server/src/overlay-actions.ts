@@ -283,3 +283,45 @@ export async function handlePingRun(
   }
   sendJson(ctx.res, 200, { ok: true, delivery });
 }
+
+function resolveCollectionPlugin(ctx: ServerRouteContext, targetId: string) {
+  const collection = ctx.store.getCollection(targetId);
+  const plugin = collection
+    ? ctx.plugins.getPlugin(collection.providerId)
+    : undefined;
+  return collection && plugin ? { collection, plugin } : null;
+}
+
+export async function validateCollectionSubmission(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly intent?: string;
+  readonly summary?: string;
+}): Promise<boolean> {
+  const found = resolveCollectionPlugin(options.ctx, options.targetId);
+  if (!found?.plugin.validateSubmission) return true;
+  const verdict = await found.plugin.validateSubmission({
+    collection: found.collection,
+    intent: options.intent,
+    summary: options.summary,
+  });
+  if (!verdict || verdict.allowed) return true;
+  sendJson(options.ctx.res, verdict.statusCode ?? 409, {
+    error: verdict.reason ?? "Submission is currently disabled.",
+  });
+  return false;
+}
+
+export async function notifyCollectionFeedbackSubmitted(
+  ctx: ServerRouteContext,
+  targetId: string,
+  batch: ReturnType<ServerRouteContext["store"]["createFeedback"]>,
+): Promise<void> {
+  const found = resolveCollectionPlugin(ctx, targetId);
+  if (found?.plugin.onFeedbackSubmitted) {
+    await found.plugin.onFeedbackSubmitted({
+      collection: found.collection,
+      batch,
+    });
+  }
+}

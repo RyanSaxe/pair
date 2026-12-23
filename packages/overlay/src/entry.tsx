@@ -308,6 +308,7 @@ function parseOverlayConfig(raw: string): OverlayConfig | null {
     revisionHrefTemplate: optionalStringProp(record, "revisionHrefTemplate"),
     hideRevisionFooter: optionalBoolProp(record, "hideRevisionFooter"),
     readOnlyNotes: optionalBoolProp(record, "readOnlyNotes"),
+    sendDisabledReason: optionalStringProp(record, "sendDisabledReason"),
     scopeCommentsByRevision: optionalBoolProp(
       record,
       "scopeCommentsByRevision",

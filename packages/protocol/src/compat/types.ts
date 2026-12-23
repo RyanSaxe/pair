@@ -517,6 +517,7 @@ export interface OverlayConfig {
   revisionHrefTemplate?: string;
   hideRevisionFooter?: boolean;
   readOnlyNotes?: boolean;
+  sendDisabledReason?: string;
   /** When true, scope route comments/pins/highlights to the viewed revision. */
   scopeCommentsByRevision?: boolean;
   suppressStatusPill?: boolean;

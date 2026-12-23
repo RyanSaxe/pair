@@ -20,6 +20,7 @@ import {
 import type { PageRevisionHistory } from "./page-revisions.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+import { resolvePairSendDisabledReason } from "./plugin-collection.ts";
 import { buildShellClientScript } from "./shell-client.ts";
 import type { RoundProgressSummary } from "./shell-client.ts";
 import {
@@ -114,6 +115,7 @@ export interface PairViewFragment {
   readonly roundProgress: RoundProgressSummary;
   readonly shellVersion: string;
   readonly sendIntents: readonly SendIntentOption[];
+  readonly sendDisabledReason?: string | null;
   readonly outline?: OverlayOutlineConfig;
 }
 
@@ -295,6 +297,25 @@ function renderWorkView(
   return renderWorkPageContent({ session, progressSection });
 }
 
+function renderAgreedPreparingStrip(
+  session: PairSession,
+  round: PairRound,
+): string {
+  if (
+    round.number !== session.round ||
+    round.pages.length > 0 ||
+    round.number <= 1
+  ) {
+    return "";
+  }
+  const sid = encodeURIComponent(session.id);
+  return `<a class="pair-card pair-agreed-preparing" data-agreed-preparing="1" href="/s/${sid}/work">
+  <span class="pk-pulse" aria-hidden="true"></span>
+  <span class="pair-agreed-preparing-label">Preparing Round ${round.number}</span>
+  <span class="pair-agreed-preparing-cta">View activity →</span>
+</a>\n`;
+}
+
 function renderAgreedView(session: PairSession, round: PairRound): string {
   const isSnapshot = round.number !== session.round;
   const effectiveAgreed = isSnapshot
@@ -307,8 +328,9 @@ function renderAgreedView(session: PairSession, round: PairRound): string {
   const lede = isSnapshot
     ? `<p class="pair-lede">Round ${round.number} snapshot</p>\n`
     : "";
+  const preparing = renderAgreedPreparingStrip(session, round);
   return `<h1>Agreed</h1>
-${lede}${card}`;
+${lede}${preparing}${card}`;
 }
 
 function readPageData(page: PairPage): unknown {
@@ -393,6 +415,7 @@ function buildOverlayConfig(options: {
   const isPastPageRevision = Boolean(
     outline && outline.currentRevision < outline.latestRevision,
   );
+  const sendDisabledReason = resolvePairSendDisabledReason(session);
   return {
     artifactId: session.id,
     title: session.title,
@@ -404,6 +427,7 @@ function buildOverlayConfig(options: {
     hostOwnsNavigation: true,
     frameSelector: ".pair-app",
     readOnlyNotes: round.number !== session.round || isPastPageRevision,
+    ...(sendDisabledReason ? { sendDisabledReason } : {}),
     scopeCommentsByRevision: options.view.kind === "agreed",
     suppressStatusPill: false,
     ignoreSelectors: ["[data-pair-ignore]"],
@@ -628,12 +652,22 @@ function isPastOutlineRevision(
   return Boolean(outline && outline.currentRevision < outline.latestRevision);
 }
 
+function resolveFragmentPagePayload(view: ShellView): {
+  readonly pageId: string | null;
+  readonly data: unknown;
+} {
+  return view.kind === "page"
+    ? { pageId: view.page.id, data: readPageData(view.page) }
+    : { pageId: null, data: {} };
+}
+
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
   const { session, round, view } = options;
   const isSnapshot = round.number !== session.round;
   const freezeInputs = isSnapshot || isPastOutlineRevision(options.outline);
+  const { pageId, data } = resolveFragmentPagePayload(view);
   return {
     title: viewShortTitle(view),
     documentTitle: pageDocumentTitle(session, view),
@@ -643,8 +677,8 @@ export function renderPairViewFragment(
     seenPages: session.seenPages[String(session.round)] ?? [],
     roundLabel: formatRoundMeta(session, round),
     view: view.kind,
-    pageId: view.kind === "page" ? view.page.id : null,
-    data: view.kind === "page" ? readPageData(view.page) : {},
+    pageId,
+    data,
     html: renderCanvasBody({
       session,
       round,
@@ -671,6 +705,7 @@ export function renderPairViewFragment(
     roundProgress: computeRoundProgressSummary(session, round, options.live),
     shellVersion: PAIR_SHELL_VERSION,
     sendIntents: buildSendIntents(session),
+    sendDisabledReason: resolvePairSendDisabledReason(session) ?? null,
     ...(options.outline ? { outline: options.outline } : {}),
   };
 }

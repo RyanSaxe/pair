@@ -7,7 +7,7 @@
  */
 import type { ReactElement, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, FileText, Pencil, Plus, X } from "lucide-react";
+import { FileText, Pencil, Plus, X } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -16,7 +16,6 @@ import type {
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
-import { copyTextSafely } from "../clipboard.ts";
 import {
   dockSide,
   readSafeInsets,
@@ -40,10 +39,12 @@ import {
 import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
+import {
+  SendFooterBar,
+  SendQueueSections,
+  WakeCopyPromptButton,
+} from "./SendPopoverSections.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
-
-const INLINE_COPY_CONFIRM_MS = 1500;
 
 interface OptimisticSentSnapshot {
   readonly lastEventId: number;
@@ -154,6 +155,7 @@ export interface SendPopoverProps {
   uploadError?: string | null;
   undoDelete?: UndoDeleteToast | null;
   sendIntents?: readonly SendIntentOption[];
+  sendDisabledReason?: string;
   liveness?: "live" | "offline" | "archived";
   handoffText?: string;
   readOnlyNotes?: boolean;
@@ -190,37 +192,6 @@ function resolveDefaultIntent(
 ): string | undefined {
   if (!intents || intents.length === 0) return undefined;
   return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
-}
-
-function WakeCopyPromptButton(props: { prompt: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-  return (
-    <button
-      type="button"
-      className="inline-warn-btn"
-      data-copied={copied ? "true" : undefined}
-      onClick={() => {
-        void copyTextSafely(props.prompt).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, INLINE_COPY_CONFIRM_MS);
-        });
-      }}
-    >
-      {copied && <Check size={11} aria-hidden="true" />}
-      <span>{copied ? "Copied" : "Copy prompt"}</span>
-    </button>
-  );
 }
 
 function WakeOfflineNotice(props: {
@@ -593,6 +564,7 @@ function SendComposeBanners(props: SendBannersProps): ReactElement {
 interface SendComposeSectionProps extends SendBannersProps {
   readonly apiBase: string;
   readonly sendIntents?: readonly SendIntentOption[];
+  readonly sendDisabledReason?: string;
   readonly effectiveIntent: string | undefined;
   readonly readOnlyNotes?: boolean;
   readonly attachments: readonly Attachment[];
@@ -601,12 +573,32 @@ interface SendComposeSectionProps extends SendBannersProps {
   readonly onRemoveAttachment: (id: string) => void;
 }
 
+function resolveComposeStatusNotice(
+  props: Pick<
+    SendComposeSectionProps,
+    "readOnlyNotes" | "isOffline" | "sendDisabledReason"
+  >,
+): { text: string; disabledNotice?: true } | null {
+  if (props.readOnlyNotes) {
+    return { text: "Read-only snapshot · Ask threads remain active." };
+  }
+  if (props.isOffline) {
+    return { text: "No live agent connected. Notes stay saved as drafts." };
+  }
+  if (props.sendDisabledReason) {
+    return { text: props.sendDisabledReason, disabledNotice: true };
+  }
+  return null;
+}
+
 function hasComposeSectionContent(
-  props: SendComposeSectionProps & { readonly showIntents: boolean },
+  props: SendComposeSectionProps & {
+    readonly showIntents: boolean;
+    readonly hasNotice: boolean;
+  },
 ): boolean {
   return Boolean(
-    props.readOnlyNotes ||
-    props.isOffline ||
+    props.hasNotice ||
     props.showIntents ||
     props.attachments.length > 0 ||
     props.undoDelete ||
@@ -624,19 +616,26 @@ function SendComposeSection(
     !props.isOffline &&
     !props.readOnlyNotes &&
     Boolean(props.sendIntents?.length);
-  if (!hasComposeSectionContent({ ...props, showIntents })) return null;
+  const notice = resolveComposeStatusNotice(props);
+  if (
+    !hasComposeSectionContent({
+      ...props,
+      showIntents,
+      hasNotice: Boolean(notice),
+    })
+  ) {
+    return null;
+  }
   return (
     <div className="send-compose">
-      {props.readOnlyNotes && (
-        <output className="send-offline-note" aria-live="polite">
+      {notice && (
+        <output
+          className="send-offline-note"
+          data-send-disabled-notice={notice.disabledNotice ? "1" : undefined}
+          aria-live="polite"
+        >
           <span className="status-dot" aria-hidden="true" />
-          <span>Read-only snapshot · Ask threads remain active.</span>
-        </output>
-      )}
-      {props.isOffline && (
-        <output className="send-offline-note" aria-live="polite">
-          <span className="status-dot" aria-hidden="true" />
-          <span>No live agent connected. Notes stay saved as drafts.</span>
+          <span>{notice.text}</span>
         </output>
       )}
       {showIntents && props.sendIntents && (
@@ -693,6 +692,7 @@ function deriveSendState(
     uploading,
     canSend:
       !props.readOnlyNotes &&
+      !props.sendDisabledReason &&
       !isOffline &&
       !props.sending &&
       !uploading &&
@@ -952,6 +952,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         <SendComposeSection
           apiBase={props.apiBase}
           sendIntents={props.sendIntents}
+          sendDisabledReason={props.sendDisabledReason}
           effectiveIntent={effectiveIntent}
           canSend={canSend}
           sending={props.sending}
@@ -986,6 +987,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         canSend={canSend}
         isOffline={isOffline}
         readOnlyNotes={props.readOnlyNotes}
+        sendDisabledReason={props.sendDisabledReason}
         handoffText={props.handoffText ?? ""}
         onUploadFiles={props.onUploadFiles}
         onOpenDraw={props.onOpenDraw}
