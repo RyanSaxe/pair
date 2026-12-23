@@ -89,8 +89,7 @@ async function recordMotion(
         const frames: Record<string, MotionFrame[]> = {};
         for (const sel of sels) frames[sel] = [];
         let done = false;
-        const sample = (): void => {
-          if (done) return;
+        const capture = (): void => {
           const root = document.getElementById(
             "__pair_overlay_host__",
           )?.shadowRoot;
@@ -105,11 +104,25 @@ async function recordMotion(
               opacity: Number(getComputedStyle(el).opacity),
             });
           }
+        };
+        const root = document.getElementById(
+          "__pair_overlay_host__",
+        )?.shadowRoot;
+        // Sample on transitionend in capture phase so slow CI rAF ticks do not
+        // miss the final resting frame right before exit unmount.
+        const onTransitionEnd = (): void => {
+          if (!done) capture();
+        };
+        root?.addEventListener("transitionend", onTransitionEnd, true);
+        const sample = (): void => {
+          if (done) return;
+          capture();
           requestAnimationFrame(sample);
         };
         requestAnimationFrame(sample);
         setTimeout(() => {
           done = true;
+          root?.removeEventListener("transitionend", onTransitionEnd, true);
           resolve(frames);
         }, ms);
       }),

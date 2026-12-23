@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
+import { waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 async function setupThreadWithLinks(
@@ -59,12 +60,15 @@ for (const [engineName, engine] of [
       hasText: "the new page",
     });
     await markdownLink.waitFor({ timeout: 10_000 });
+    await waitForSurfaceSettled(
+      page.locator("#__pair_overlay_host__ .popover"),
+    );
     assert.equal(await markdownLink.getAttribute("href"), "/a/reply-links");
 
     const frameLink = page
       .frameLocator("iframe.reply-frame")
       .locator("#hub-link");
-    await frameLink.waitFor({ timeout: 10_000 });
+    await frameLink.waitFor({ state: "visible", timeout: 10_000 });
     const [popup] = await Promise.all([
       page.waitForEvent("popup"),
       frameLink.click(),
