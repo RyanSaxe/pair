@@ -305,6 +305,15 @@ async function verifyOverflowingConsoleExpand(
 
 void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async () => {
   const { hubUrl, close } = await setupHub();
+  // Start with active-only desktop status so `.tec` is guaranteed absent until
+  // POST /status arrives, avoiding a race with the initial idle console slide-in.
+  await fetch(`${hubUrl}/api/config`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      overlay: { desktop: { statusVisibility: "active" } },
+    }),
+  });
   const session = await openPage(
     chromium,
     { viewport: { width: 1280, height: 800 } },
