@@ -4,6 +4,7 @@ import {
   type Collection,
   type Thread,
 } from "@ryansaxe/pair-protocol";
+import { resolveThreadActiveStatus } from "@ryansaxe/pair-protocol/format";
 import type {
   ArtifactIndexDraftSummary,
   ArtifactIndexEntry,
@@ -264,66 +265,22 @@ export type OverlayEnrichedThread = EnrichedThread & {
   readonly acknowledgedMessageId?: string;
 };
 
-function resolveRunningStepText(
-  threadId: string,
-  sidecar: OverlaySidecar,
-): string | undefined {
-  const run = sidecar.runs?.[`thread:${threadId}`];
-  if (!run || run.state !== "running") return undefined;
-  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
-    const text = run.steps[i]?.text.trim();
-    if (text) return text;
-  }
-  return run.label.trim() || "Working";
-}
-
-function isThreadRunDone(threadId: string, sidecar: OverlaySidecar): boolean {
-  if (sidecar.runs?.[`thread:${threadId}`]?.state === "done") return true;
-  return (
-    sidecar.status?.targetId === threadId && sidecar.status.state === "done"
-  );
-}
-
-function resolveDirectSidecarStatusText(
-  thread: Thread,
-  sidecar: OverlaySidecar,
-): string | undefined {
-  const status = sidecar.status;
-  if (!status || (status.state !== undefined && status.state !== "running")) {
-    return undefined;
-  }
-  const lastAuthor = thread.messages.at(-1)?.author;
-  if (lastAuthor === "agent") return undefined;
-  const matchesTarget =
-    status.targetId === thread.id ||
-    (status.targetId === thread.targetId && lastAuthor === "reviewer");
-  return matchesTarget ? status.text.trim() || undefined : undefined;
-}
-
-function resolveDeliveredFallbackText(
-  thread: Thread,
-  sidecar: OverlaySidecar,
-): string | undefined {
-  const last = thread.messages.at(-1);
-  if (last?.author !== "reviewer") return undefined;
-  const deliveryState =
-    sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state;
-  return deliveryState === "delivered" || deliveryState === "waking"
-    ? "Sent to agent"
-    : undefined;
-}
-
 function resolveOverlayThreadActiveStatus(
   thread: Thread,
   sidecar: OverlaySidecar,
 ): string | undefined {
-  const runText = resolveRunningStepText(thread.id, sidecar);
-  if (runText) return runText;
-  if (isThreadRunDone(thread.id, sidecar)) return undefined;
-  return (
-    resolveDirectSidecarStatusText(thread, sidecar) ??
-    resolveDeliveredFallbackText(thread, sidecar)
-  );
+  const last = thread.messages.at(-1);
+  const lastDeliveryState = last
+    ? sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state
+    : undefined;
+  return resolveThreadActiveStatus({
+    threadId: thread.id,
+    artifactId: thread.targetId,
+    lastAuthor: last?.author,
+    lastDeliveryState,
+    status: sidecar.status,
+    runs: sidecar.runs,
+  });
 }
 
 function readCachedSidecar(

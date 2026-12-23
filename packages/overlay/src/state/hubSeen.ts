@@ -4,13 +4,12 @@
  * Workbench `Hubs` tab dot, and hub list rows stay live even while
  * `CommandSheet` is closed.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
-import { fetchHubIndex, resolveHubLiveness } from "../hooks/useHubIndex.ts";
+import { resolveHubLiveness, useSharedHubIndex } from "../hooks/useHubIndex.ts";
 
 export const HUB_SEEN_STORAGE_KEY = "pair-overlay:hub-seen";
 const HUB_SEEN_CHANGED_EVENT = "pair-overlay:hub-seen-changed";
-const HUB_SUMMARY_COALESCE_MS = 250;
 
 export interface HubSeenRecord {
   readonly revision: number;
@@ -277,83 +276,24 @@ export function useHubUnseenSummary(opts: {
   readonly refreshSignal: number;
 }): HubUnseenSummary {
   const { hubBase, currentArtifactId, refreshSignal } = opts;
-  const [hubs, setHubs] = useState<ArtifactIndexEntry[]>([]);
+  const { hubs, refresh } = useSharedHubIndex(hubBase, refreshSignal >= 0);
   const seenMap = useHubSeenMap();
-  const mountedRef = useRef(true);
-  const inFlightRef = useRef(false);
-  const queuedRef = useRef(false);
-  const lastStartedRef = useRef(0);
-  const timerRef = useRef<number | null>(null);
-
-  const runFetchRef = useRef<() => void>(() => undefined);
-  const scheduleFetch = useCallback((): void => {
-    if (inFlightRef.current) {
-      queuedRef.current = true;
-      return;
-    }
-    const elapsed = Date.now() - lastStartedRef.current;
-    if (lastStartedRef.current > 0 && elapsed < HUB_SUMMARY_COALESCE_MS) {
-      if (timerRef.current === null) {
-        timerRef.current = window.setTimeout(
-          () => {
-            timerRef.current = null;
-            if (mountedRef.current) runFetchRef.current();
-          },
-          Math.max(10, HUB_SUMMARY_COALESCE_MS - elapsed),
-        );
-      }
-      return;
-    }
-    runFetchRef.current();
-  }, []);
 
   useEffect(() => {
-    runFetchRef.current = (): void => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      inFlightRef.current = true;
-      queuedRef.current = false;
-      lastStartedRef.current = Date.now();
-      void fetchHubIndex(hubBase)
-        .then((entries) => {
-          if (!mountedRef.current) return;
-          setHubs(entries);
-          const cur = entries.find((e) => e.artifactId === currentArtifactId);
-          if (cur) recordHubSeen(cur);
-        })
-        .finally(() => {
-          inFlightRef.current = false;
-          if (mountedRef.current && queuedRef.current) {
-            queuedRef.current = false;
-            scheduleFetch();
-          }
-        });
-    };
-  }, [hubBase, currentArtifactId, scheduleFetch]);
+    if (refreshSignal <= 0) return;
+    refresh();
+  }, [refreshSignal, refresh]);
 
   useEffect(() => {
-    mountedRef.current = true;
-    return (): void => {
-      mountedRef.current = false;
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-    };
-  }, []);
+    const cur = hubs.find((e) => e.artifactId === currentArtifactId);
+    if (cur) recordHubSeen(cur);
+  }, [hubs, currentArtifactId]);
 
   useEffect(() => {
-    if (refreshSignal < 0) return;
-    scheduleFetch();
-  }, [refreshSignal, scheduleFetch]);
-
-  useEffect(() => {
-    const onFocus = (): void => scheduleFetch();
+    const onFocus = (): void => refresh();
     window.addEventListener("focus", onFocus);
     return (): void => window.removeEventListener("focus", onFocus);
-  }, [scheduleFetch]);
+  }, [refresh]);
 
   const updateCount = useMemo(
     () => computeTotalHubUnseenCount(hubs, seenMap, currentArtifactId),
@@ -369,6 +309,6 @@ export function useHubUnseenSummary(opts: {
     seenMap,
     updateCount,
     markAllSeen,
-    refresh: scheduleFetch,
+    refresh,
   };
 }

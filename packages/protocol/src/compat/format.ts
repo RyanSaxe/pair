@@ -25,3 +25,92 @@ export function stableJson(value: unknown): string {
     .toSorted(([a], [b]) => a.localeCompare(b));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJson(v)}`).join(",")}}`;
 }
+
+export interface ThreadActiveStatusRun {
+  readonly label: string;
+  readonly state: string;
+  readonly steps: ReadonlyArray<{ readonly text: string }>;
+}
+
+export interface ThreadActiveStatusInput {
+  readonly threadId: string;
+  readonly artifactId?: string;
+  readonly lastAuthor?: "agent" | "reviewer";
+  readonly lastDeliveryState?: string;
+  readonly status?: {
+    readonly targetId: string;
+    readonly text: string;
+    readonly state?: "running" | "done" | "error";
+  };
+  readonly runs?: Readonly<Record<string, ThreadActiveStatusRun>>;
+}
+
+function resolveRunningStep(
+  run: ThreadActiveStatusRun | undefined,
+): string | undefined {
+  if (!run || run.state !== "running") return undefined;
+  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
+    const text = run.steps[i]?.text.trim();
+    if (text) return text;
+  }
+  return run.label.trim() || "Working";
+}
+
+function isThreadMarkedDone(
+  input: ThreadActiveStatusInput,
+  run: ThreadActiveStatusRun | undefined,
+): boolean {
+  if (run?.state === "done") return true;
+  return (
+    input.status?.targetId === input.threadId && input.status.state === "done"
+  );
+}
+
+function matchesArtifactStatus(
+  input: ThreadActiveStatusInput,
+  status: NonNullable<ThreadActiveStatusInput["status"]>,
+): boolean {
+  return (
+    input.artifactId !== undefined &&
+    status.state === "running" &&
+    status.targetId === input.artifactId &&
+    input.lastAuthor === "reviewer"
+  );
+}
+
+function resolveDirectStatus(
+  input: ThreadActiveStatusInput,
+): string | undefined {
+  const { status, lastAuthor } = input;
+  if (!status || lastAuthor === "agent") return undefined;
+  if (status.state !== undefined && status.state !== "running") {
+    return undefined;
+  }
+  const matches =
+    status.targetId === input.threadId || matchesArtifactStatus(input, status);
+  return matches ? status.text.trim() || undefined : undefined;
+}
+
+export function isDeliveredReviewerFallback(
+  lastAuthor?: "agent" | "reviewer",
+  lastDeliveryState?: string,
+): boolean {
+  return (
+    lastAuthor === "reviewer" &&
+    (lastDeliveryState === "delivered" || lastDeliveryState === "waking")
+  );
+}
+
+export function resolveThreadActiveStatus(
+  input: ThreadActiveStatusInput,
+): string | undefined {
+  const run = input.runs?.[`thread:${input.threadId}`];
+  const runText = resolveRunningStep(run);
+  if (runText) return runText;
+  if (isThreadMarkedDone(input, run)) return undefined;
+  const direct = resolveDirectStatus(input);
+  if (direct) return direct;
+  return isDeliveredReviewerFallback(input.lastAuthor, input.lastDeliveryState)
+    ? "Sent to agent"
+    : undefined;
+}

@@ -439,13 +439,135 @@ export async function postHubArchive(
   }
 }
 
+const HUB_FETCH_COALESCE_MS = 250;
+
+export interface HubIndexSnapshot {
+  readonly hubs: readonly ArtifactIndexEntry[];
+  readonly loaded: boolean;
+}
+
+interface HubIndexBucket {
+  snapshot: HubIndexSnapshot;
+  listeners: Set<() => void>;
+  inFlight: boolean;
+  queued: boolean;
+  lastStartedAt: number;
+  timer: number | null;
+}
+
+const hubBuckets = new Map<string, HubIndexBucket>();
+
+function getHubBucket(hubBase: string): HubIndexBucket {
+  let bucket = hubBuckets.get(hubBase);
+  if (!bucket) {
+    bucket = {
+      snapshot: { hubs: [], loaded: false },
+      listeners: new Set(),
+      inFlight: false,
+      queued: false,
+      lastStartedAt: 0,
+      timer: null,
+    };
+    hubBuckets.set(hubBase, bucket);
+  }
+  return bucket;
+}
+
+function emitHubBucket(bucket: HubIndexBucket): void {
+  for (const listener of bucket.listeners) listener();
+}
+
+function runHubBucketFetch(hubBase: string, bucket: HubIndexBucket): void {
+  if (bucket.timer !== null && typeof window !== "undefined") {
+    window.clearTimeout(bucket.timer);
+    bucket.timer = null;
+  }
+  bucket.inFlight = true;
+  bucket.queued = false;
+  bucket.lastStartedAt = Date.now();
+  void fetchHubIndex(hubBase)
+    .then((entries) => {
+      bucket.snapshot = { hubs: entries, loaded: true };
+      emitHubBucket(bucket);
+    })
+    .finally(() => {
+      bucket.inFlight = false;
+      if (bucket.queued && bucket.listeners.size > 0) {
+        bucket.queued = false;
+        requestHubIndexRefresh(hubBase);
+      }
+    });
+}
+
+export function requestHubIndexRefresh(
+  hubBase: string,
+  immediate = false,
+): void {
+  const bucket = getHubBucket(hubBase);
+  if (bucket.inFlight) {
+    bucket.queued = true;
+    return;
+  }
+  const elapsed = Date.now() - bucket.lastStartedAt;
+  if (
+    !immediate &&
+    bucket.lastStartedAt > 0 &&
+    elapsed < HUB_FETCH_COALESCE_MS &&
+    typeof window !== "undefined"
+  ) {
+    if (bucket.timer === null) {
+      bucket.timer = window.setTimeout(
+        () => {
+          bucket.timer = null;
+          if (bucket.listeners.size > 0) runHubBucketFetch(hubBase, bucket);
+        },
+        Math.max(10, HUB_FETCH_COALESCE_MS - elapsed),
+      );
+    }
+    return;
+  }
+  runHubBucketFetch(hubBase, bucket);
+}
+
+export function useSharedHubIndex(
+  hubBase: string,
+  enabled = true,
+): {
+  readonly hubs: readonly ArtifactIndexEntry[];
+  readonly loaded: boolean;
+  readonly refresh: (immediate?: boolean) => void;
+} {
+  const [snapshot, setSnapshot] = useState<HubIndexSnapshot>(
+    () => getHubBucket(hubBase).snapshot,
+  );
+
+  useEffect(() => {
+    const bucket = getHubBucket(hubBase);
+    const onChange = (): void => setSnapshot(bucket.snapshot);
+    bucket.listeners.add(onChange);
+    onChange();
+    if (enabled) requestHubIndexRefresh(hubBase);
+    return (): void => {
+      bucket.listeners.delete(onChange);
+    };
+  }, [hubBase, enabled]);
+
+  const refresh = useCallback(
+    (immediate = false): void => {
+      if (enabled) requestHubIndexRefresh(hubBase, immediate);
+    },
+    [hubBase, enabled],
+  );
+
+  return { hubs: snapshot.hubs, loaded: snapshot.loaded, refresh };
+}
+
 export function useHubIndex(
   hubBase: string,
   currentArtifactId: string,
   enabled = true,
 ): UseHubIndexResult {
-  const [hubs, setHubs] = useState<ArtifactIndexEntry[]>([]);
-  const [loaded, setLoaded] = useState(false);
+  const { hubs, loaded, refresh } = useSharedHubIndex(hubBase, enabled);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const lastVisitedId = useMemo(
@@ -453,33 +575,16 @@ export function useHubIndex(
     [currentArtifactId],
   );
 
-  const loadHubs = useCallback(async (): Promise<void> => {
-    const entries = await fetchHubIndex(hubBase);
-    setHubs(entries);
-    setLoaded(true);
-  }, [hubBase]);
-
-  useEffect(() => {
-    if (!enabled) return undefined;
-    let active = true;
-    void fetchHubIndex(hubBase).then((entries) => {
-      if (!active) return;
-      setHubs(entries);
-      setLoaded(true);
-    });
-    return (): void => {
-      active = false;
-    };
-  }, [hubBase, enabled]);
-
   const setArchived = useCallback(
     async (item: ArtifactIndexEntry, archived: boolean): Promise<boolean> => {
       setBusyId(item.artifactId);
       const ok = await postHubArchive(hubBase, item.artifactId, archived);
       setBusyId(null);
       if (!ok) return false;
-      setHubs((prev) =>
-        prev.map((entry) =>
+      const bucket = getHubBucket(hubBase);
+      bucket.snapshot = {
+        loaded: true,
+        hubs: bucket.snapshot.hubs.map((entry) =>
           entry.artifactId === item.artifactId
             ? {
                 ...entry,
@@ -488,16 +593,13 @@ export function useHubIndex(
               }
             : entry,
         ),
-      );
-      void loadHubs();
+      };
+      emitHubBucket(bucket);
+      requestHubIndexRefresh(hubBase, true);
       return true;
     },
-    [hubBase, loadHubs],
+    [hubBase],
   );
-
-  const refresh = useCallback((): void => {
-    if (enabled) void loadHubs();
-  }, [enabled, loadHubs]);
 
   const counts = useMemo(() => {
     let liveCount = 0;
@@ -522,6 +624,6 @@ export function useHubIndex(
     offlineCount: counts.offlineCount,
     archivedCount: counts.archivedCount,
     setArchived,
-    refresh,
+    refresh: () => refresh(true),
   };
 }

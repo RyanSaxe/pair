@@ -5,7 +5,11 @@
  * submitted note outcome lookup, review queue partitioning, and popover
  * submission.
  */
-import { stableJson } from "@ryansaxe/pair-protocol/format";
+import {
+  isDeliveredReviewerFallback,
+  resolveThreadActiveStatus,
+  stableJson,
+} from "@ryansaxe/pair-protocol/format";
 import type {
   Anchor,
   Attachment,
@@ -285,63 +289,6 @@ export function resolvePopoverTarget(
     : null;
 }
 
-function matchesArtifactRunningStatus(
-  thread: Thread,
-  status: { targetId: string; state?: "running" | "done" | "error" },
-  artifactId: string | undefined,
-): boolean {
-  return (
-    artifactId !== undefined &&
-    status.state === "running" &&
-    status.targetId === artifactId &&
-    thread.messages.at(-1)?.author === "reviewer"
-  );
-}
-
-function resolveRunningThreadRunText(
-  threadId: string,
-  runs?: FeedbackState["runs"],
-): string | undefined {
-  const run = runs?.[`thread:${threadId}`];
-  if (!run || run.state !== "running") return undefined;
-  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
-    const text = run.steps[i]?.text.trim();
-    if (text) return text;
-  }
-  return run.label.trim() || "Working";
-}
-
-function deliveredReviewerFallback(thread: Thread): string | undefined {
-  const last = thread.messages.at(-1);
-  if (last?.author !== "reviewer") return undefined;
-  const state = last.delivery?.state;
-  if (state === "delivered" || state === "waking") return "Sent to agent";
-  return undefined;
-}
-
-function resolveDirectStatusText(
-  thread: Thread,
-  status:
-    | { targetId: string; text: string; state?: "running" | "done" | "error" }
-    | undefined,
-  artifactId?: string,
-): string | undefined {
-  if (!status) return undefined;
-  if (status.state !== undefined && status.state !== "running") {
-    return undefined;
-  }
-  if (thread.messages.at(-1)?.author === "agent") {
-    return undefined;
-  }
-  if (
-    status.targetId === thread.id ||
-    matchesArtifactRunningStatus(thread, status, artifactId)
-  ) {
-    return status.text;
-  }
-  return undefined;
-}
-
 function normalizeStatusContext(
   context?:
     | string
@@ -352,15 +299,6 @@ function normalizeStatusContext(
 ): { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] } {
   if (typeof context === "string") return { artifactId: context };
   return context ?? {};
-}
-
-function isThreadStatusDone(
-  threadId: string,
-  status?: { targetId: string; state?: "running" | "done" | "error" },
-  runs?: FeedbackState["runs"],
-): boolean {
-  if (runs?.[`thread:${threadId}`]?.state === "done") return true;
-  return status?.targetId === threadId && status.state === "done";
 }
 
 export function activeThreadStatus(
@@ -380,17 +318,22 @@ export function activeThreadStatus(
   if (target?.kind !== "thread") return undefined;
   if (target.thread.id.startsWith("opt-")) return "Sending…";
   const lastMsg = target.thread.messages.at(-1);
-  if (lastMsg?.author === "reviewer" && lastMsg.id.startsWith("opt-")) {
-    return deliveredReviewerFallback(target.thread);
+  const lastAuthor = lastMsg?.author;
+  const lastDeliveryState = lastMsg?.delivery?.state;
+  if (lastMsg?.id.startsWith("opt-")) {
+    return isDeliveredReviewerFallback(lastAuthor, lastDeliveryState)
+      ? "Sent to agent"
+      : undefined;
   }
   const { artifactId, runs } = normalizeStatusContext(context);
-  const runText = resolveRunningThreadRunText(target.thread.id, runs);
-  if (runText) return runText;
-  if (isThreadStatusDone(target.thread.id, status, runs)) return undefined;
-  return (
-    resolveDirectStatusText(target.thread, status, artifactId) ??
-    deliveredReviewerFallback(target.thread)
-  );
+  return resolveThreadActiveStatus({
+    threadId: target.thread.id,
+    artifactId,
+    lastAuthor,
+    lastDeliveryState,
+    status,
+    runs,
+  });
 }
 
 const INPUT_ENVELOPE_KEYS = new Set([
