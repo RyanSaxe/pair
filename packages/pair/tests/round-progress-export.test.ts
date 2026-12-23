@@ -10,11 +10,10 @@ import { createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import {
-  PairSessionStore,
-  createPairPlugin,
   renderProposalCard,
   renderRoundProgressCard,
-} from "../src/index.ts";
+} from "../src/cards/pair-cards.ts";
+import { PairSessionStore, createPairPlugin } from "../src/index.ts";
 import type { PairPluginHandle } from "../src/index.ts";
 
 interface PairTestHarness {

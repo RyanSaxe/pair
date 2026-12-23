@@ -63,24 +63,6 @@ export type {
 } from "./session-types.ts";
 
 export {
-  PAIR_CARDS_CSS,
-  formatDurationMs,
-  formatRelativeAge,
-  renderAgreedCard,
-  renderProposalCard,
-  renderRoundProgressCard,
-  renderRoundTimingSummary,
-} from "./cards/pair-cards.ts";
-export type {
-  AgreedCardInput,
-  ProposalCardInput,
-  RoundProgressCardInput,
-  RoundProgressItem,
-  RoundTimingPageItem,
-  RoundTimingSummaryInput,
-} from "./cards/pair-cards.ts";
-
-export {
   buildPairImportMapTag,
   buildTsxCompileErrorMarkup,
   buildTsxMountMarkup,

@@ -34,9 +34,15 @@ terminal managers.
 `127.0.0.1:4747`):
 
 - **Durable files on disk:** Artifacts, collections, revision sources,
-  `data.json` snapshots, uploads, feedback batches, threads, live status
-  sidecars, and plugin state live under `$PAIR_STATE_DIR` (default
-  `~/.local/state/pair`).
+  `data.json` snapshots, uploads, feedback batches, threads (`target-state.ts`),
+  live status sidecars, and plugin state (`collections/<id>/plugin-<id>.json`)
+  live under `$PAIR_STATE_DIR` (default `~/.local/state/pair`). Lazy
+  non-destructive read migrators upgrade older on-disk snapshots in place.
+- **Explicit state machines:** Thread status transitions live in
+  `packages/protocol/src/thread-state.ts`, Pair round and phase transitions live
+  in `packages/pair/src/round-state.ts`, and overlay dock, console, surface
+  drag/resize, and polling state live in dedicated single-owner modules under
+  `packages/overlay/src/`.
 - **Rebuildable search index:** `node:sqlite` with FTS5 indexes every artifact,
   collection page, and thread in `cache/index.sqlite`. Deleting
   `cache/index.sqlite` causes the hub to rebuild the index from disk on next

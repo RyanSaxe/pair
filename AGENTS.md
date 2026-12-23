@@ -9,17 +9,19 @@ pair. This file covers changing it.
 Each workspace package lives under `packages/` with its unit tests in
 `packages/<name>/tests/`. Integration and browser tests live under `tests/`.
 
-- `packages/protocol` (`@ryansaxe/pair-protocol`): shared domain schemas
-  (`Artifact`, `Revision`, `Collection`, `CollectionPage`, `Thread`,
-  `FeedbackBatch`, `NotificationItem`, `SearchDocument`), plugin contracts, and
-  theme tokens (Catppuccin default plus four presets in `themes.ts`).
+- `packages/protocol` (`@ryansaxe/pair-protocol`): shared domain and overlay
+  schemas (`Artifact`, `Revision`, `Collection`, `CollectionPage`, `Thread`,
+  `FeedbackBatch`, `NotificationItem`, `SearchDocument`), explicit thread state
+  transitions (`thread-state.ts`), plugin contracts, and theme tokens
+  (Catppuccin default plus four presets in `themes.ts`).
 - `packages/wake` (`@ryansaxe/pair-wake`): agent CLI wake adapters, pluggable
   `wake.provider` protocol v1 runner, session registration (`register`,
   `setup-codex`), and standalone multi-agent terminal commands (`spawn`,
   `agents`, `message`).
 - `packages/overlay` (`@ryansaxe/pair-overlay`): Preact Shadow DOM annotation
-  dock, unified Top-Edge Console with expandable run list and ceiling
-  retraction, dock-aware mobile selection pill, popovers, Bell inbox, Command
+  dock (`dockModel`), unified Top-Edge Console (`consoleModel`) with expandable
+  run list and ceiling retraction, dock-aware mobile selection pill, unified
+  surface drag/resize (`useSurfaceInteraction`), popovers, Bell inbox, Command
   Sheet, region screenshots, and drawing stage.
 - `packages/ui` (`@ryansaxe/pair-ui`): opt-in React TSX component library
   exposed to compiled pages as `@/ui` (`Page`, `Section`, `Card`, `Callout`,
@@ -28,19 +30,23 @@ Each workspace package lives under `packages/` with its unit tests in
   `Plot`, lazy Radix wrappers, and bridge hooks) and `@/ui/radix`
   (`packages/ui/src/radix.ts` for synchronous Radix UI primitives).
 - `packages/server` (`@ryansaxe/pair-server`): local HTTP/SSE hub on
-  `127.0.0.1:4747`, rebuildable `node:sqlite` FTS5 search index, streamed binary
-  uploads, loopback `attach_url` reverse proxy, TSX compiler, offline pure-JS
-  Tailwind v4 JIT compiler (`packages/server/src/compiler/tailwind.ts`), and
-  plugin host (`PairPlugin`, `NotificationProvider`, `SearchAdapter`).
+  `127.0.0.1:4747`, durable `PairStore` and `target-state.ts` persistence with
+  lazy read migration (`storage-migrate.ts`), rebuildable `node:sqlite` FTS5
+  search index, streamed binary uploads, loopback `attach_url` reverse proxy,
+  single-pass TSX analyzer (`tsx-analyze.ts`), offline pure-JS Tailwind v4 JIT
+  compiler (`packages/server/src/compiler/tailwind.ts`), and plugin host
+  (`PairPlugin`, `NotificationProvider`, `SearchAdapter`).
 - `packages/mcp` (`@ryansaxe/pair-mcp`): standalone MCP stdio server
-  (`pair-mcp`), plugin CLI (`pair-mcp plugin`), and bundled component reference
-  resource (`packages/mcp/references/components.md`).
+  (`pair-mcp`) with declarative `TOOL_REGISTRY`, thin daemon RPC proxy, plugin
+  CLI (`pair-mcp plugin`), and bundled component reference resource
+  (`packages/mcp/references/components.md`).
 - `packages/pair` (`@ryansaxe/pair`): `pair 1.0` hub plugin
-  (`providerId: "pair"`), Quiet Left Rail shell, inline Prev/Next page strips,
-  Rounds/Agreed/Work/Plan workflow, bundled `pair-mcp` wrapper bin, `/pair`
-  skill (`skills/pair/` and `packages/pair/skills/pair/`), and six OS-level
-  `pair` CLI commands (`register`, `agents`, `message`, `spawn`, `setup`,
-  `setup-codex`).
+  (`providerId: "pair"`), Quiet Left Rail shell with esbuild-bundled TypeScript
+  client and `@layer components` CSS, explicit round/phase state machine
+  (`round-state.ts`) persisted in `collections/<id>/plugin-pair.json`, inline
+  Prev/Next page strips, bundled `pair-mcp` wrapper bin, `/pair` skill
+  (`skills/pair/` and `packages/pair/skills/pair/`), and six OS-level `pair` CLI
+  commands (`register`, `agents`, `message`, `spawn`, `setup`, `setup-codex`).
 
 ## Architecture rules
 
