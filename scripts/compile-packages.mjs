@@ -1,9 +1,10 @@
 /**
  * Compiles every workspace package's Node-facing TypeScript sources under
- * packages/<dir>/src into publishable ESM .js and .d.ts files in
- * packages/<dir>/dist using TypeScript's rewriteRelativeImportExtensions.
+ * packages/<dir>/src into publishable ESM .js and .d.ts files, written to the
+ * directory distDirFor(dir) returns, using TypeScript's
+ * rewriteRelativeImportExtensions.
  */
-import { chmod, readdir, rm } from "node:fs/promises";
+import { chmod, readdir } from "node:fs/promises";
 import path from "node:path";
 import ts from "typescript";
 
@@ -37,6 +38,8 @@ const PACKAGES = [
     bins: ["dist/cli.js", "dist/mcp-cli.js"],
   },
 ];
+
+export const WORKSPACE_PACKAGE_DIRS = PACKAGES.map((pkg) => pkg.dir);
 
 const PATH_MAP = {
   "@ryansaxe/pair-protocol": ["./packages/protocol/src/index.ts"],
@@ -85,15 +88,12 @@ function formatDiagnostics(diagnostics) {
   return ts.formatDiagnosticsWithColorAndContext(diagnostics, host);
 }
 
-export async function compileWorkspacePackages(rootDir) {
+export async function compileWorkspacePackages(rootDir, distDirFor) {
   let emittedFiles = 0;
   for (const pkg of PACKAGES) {
     const pkgDir = path.resolve(rootDir, "packages", pkg.dir);
     const srcDir = path.join(pkgDir, "src");
-    const distDir = path.join(pkgDir, "dist");
-    if (!pkg.preserveDist) {
-      await rm(distDir, { recursive: true, force: true });
-    }
+    const distDir = distDirFor(pkg.dir);
     const rootNames = pkg.preserveDist
       ? pkg.entries.map((rel) => path.join(pkgDir, rel))
       : await collectTsFiles(srcDir);
@@ -127,16 +127,19 @@ export async function compileWorkspacePackages(rootDir) {
       ts.sys.writeFile(resolved, text);
       emittedFiles += 1;
     });
-    const diagnostics = emitResult.diagnostics.filter(
-      (d) => d.category === ts.DiagnosticCategory.Error,
-    );
+    // TypeScript emits JavaScript even for a syntax error, and that broken
+    // output would be swapped in under the running hub.
+    const diagnostics = [
+      ...program.getSyntacticDiagnostics(),
+      ...emitResult.diagnostics,
+    ].filter((d) => d.category === ts.DiagnosticCategory.Error);
     if (diagnostics.length > 0) {
       throw new Error(
         `Failed compiling packages/${pkg.dir}:\n${formatDiagnostics(diagnostics)}`,
       );
     }
     for (const bin of pkg.bins ?? []) {
-      await chmod(path.join(pkgDir, bin), 0o755);
+      await chmod(path.join(distDir, path.relative("dist", bin)), 0o755);
     }
   }
   return emittedFiles;

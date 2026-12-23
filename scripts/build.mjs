@@ -3,6 +3,10 @@
  * offline React + @ryansaxe/pair-ui vendor ESM bundles (packages/ui/dist/vendor/)
  * with content-hashed manifest.json so TSX artifacts and @ryansaxe/pair-overlay run
  * with zero external CDN requests.
+ *
+ * A running hub serves and imports each package's dist directory, so every
+ * dist is built in a staging directory and renamed into place only after the
+ * whole build succeeds.
  */
 import { createHash } from "node:crypto";
 import {
@@ -10,24 +14,49 @@ import {
   mkdir,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { build, transform } from "esbuild";
-import { compileWorkspacePackages } from "./compile-packages.mjs";
+import {
+  WORKSPACE_PACKAGE_DIRS,
+  compileWorkspacePackages,
+} from "./compile-packages.mjs";
 
 const rootDir = resolve(import.meta.dirname, "..");
-const overlayDistDir = resolve(rootDir, "packages/overlay/dist");
-const uiDistDir = resolve(rootDir, "packages/ui/dist");
+// Inside the repository so the final rename stays on one filesystem.
+const stagingParent = resolve(rootDir, "node_modules/.cache/pair-build");
+const stagingRoot = resolve(stagingParent, String(process.pid));
+const stagedDist = (pkgDir) => resolve(stagingRoot, pkgDir);
+const overlayDistDir = stagedDist("overlay");
+const uiDistDir = stagedDist("ui");
 const vendorDir = resolve(uiDistDir, "vendor");
 const sourcemap = process.env.PAIR_SOURCEMAP === "1";
 
-await Promise.all([
-  rm(overlayDistDir, { recursive: true, force: true }),
-  rm(uiDistDir, { recursive: true, force: true }),
-]);
+function isProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === "EPERM";
+  }
+}
+
+// A failed build leaves its staging directory behind; another build may still
+// be using its own, so only directories of exited builds are removed.
+const stagedBuilds = await readdir(stagingParent).catch((error) => {
+  if (error?.code !== "ENOENT") throw error;
+  return [];
+});
+for (const name of stagedBuilds) {
+  const pid = Number(name);
+  if (pid === process.pid || !isProcessAlive(pid)) {
+    await rm(resolve(stagingParent, name), { recursive: true, force: true });
+  }
+}
 await Promise.all([
   mkdir(overlayDistDir, { recursive: true }),
   mkdir(vendorDir, { recursive: true }),
@@ -207,7 +236,20 @@ await writeFile(
   `${JSON.stringify(manifest, null, 2)}\n`,
   "utf8",
 );
-const emittedFiles = await compileWorkspacePackages(rootDir);
+const emittedFiles = await compileWorkspacePackages(rootDir, stagedDist);
+
+// Swap all packages back to back so the window in which a dist is missing or
+// out of step with the others is a few renames long.
+const retiredRoot = resolve(stagingRoot, "retired");
+await mkdir(retiredRoot, { recursive: true });
+for (const pkgDir of WORKSPACE_PACKAGE_DIRS) {
+  const liveDist = resolve(rootDir, "packages", pkgDir, "dist");
+  await rename(liveDist, resolve(retiredRoot, pkgDir)).catch((error) => {
+    if (error?.code !== "ENOENT") throw error;
+  });
+  await rename(stagedDist(pkgDir), liveDist);
+}
+await rm(stagingRoot, { recursive: true, force: true });
 console.log(
   `Built @ryansaxe/pair-overlay (${overlayEntries.length} entries), @ryansaxe/pair-ui vendor (${vendorEntries.length} files), and ${emittedFiles} compiled package files.`,
 );
