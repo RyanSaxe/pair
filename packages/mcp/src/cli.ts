@@ -12,6 +12,9 @@ import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
   computeHubFingerprint,
   createPairServer,
+  getHubPackageVersion,
+  loadConfiguredPlugins,
+  loadMcpSettings,
   resolveConfigDir,
   resolveEffectiveBuildHash,
   resolveHubHost,
@@ -21,6 +24,7 @@ import {
 import type {
   PairPluginFactory,
   PairServerHandle,
+  PluginDescriptor,
 } from "@ryansaxe/pair-server";
 import { runRegisterCli, runSetupCli } from "@ryansaxe/pair-wake";
 import { runPluginSubcommand } from "./cli-plugins.ts";
@@ -195,16 +199,9 @@ function sendRelayPost(options: {
   readonly baseUrl: string;
   readonly event: string;
   readonly data: unknown;
-  readonly onError?: () => void;
 }): void {
   const payload = JSON.stringify({ event: options.event, data: options.data });
   const targetUrl = new URL("/api/system/broadcast", options.baseUrl);
-  let errored = false;
-  const triggerError = (): void => {
-    if (errored) return;
-    errored = true;
-    options.onError?.();
-  };
   const req = http.request(
     targetUrl,
     {
@@ -221,42 +218,9 @@ function sendRelayPost(options: {
   );
   req.on("timeout", () => {
     req.destroy();
-    triggerError();
   });
-  req.on("error", triggerError);
+  req.on("error", () => undefined);
   req.end(payload);
-}
-
-async function relaySseWithFreshDaemon(options: {
-  readonly baseUrl: string;
-  readonly event: string;
-  readonly data: unknown;
-  readonly ensureFreshDaemon: (force?: boolean) => Promise<void>;
-}): Promise<void> {
-  try {
-    await options.ensureFreshDaemon();
-  } catch {
-    // Best-effort refresh; proceed to attempt relay.
-  }
-  sendRelayPost({
-    baseUrl: options.baseUrl,
-    event: options.event,
-    data: options.data,
-    onError: () => {
-      void options
-        .ensureFreshDaemon(true)
-        .then(() => {
-          sendRelayPost({
-            baseUrl: options.baseUrl,
-            event: options.event,
-            data: options.data,
-          });
-        })
-        .catch(() => {
-          // Daemon could not be restarted; drop relay event.
-        });
-    },
-  });
 }
 
 function resolveDefaultEntrypoint(explicit: string | undefined): string {
@@ -268,13 +232,82 @@ interface DaemonBootResult {
   readonly attached: boolean;
   readonly restarted: boolean;
   readonly pid?: number;
-  readonly ensureFreshDaemon?: (force?: boolean) => Promise<void>;
 }
 
 interface DaemonFingerprintContext {
   readonly expectedFingerprint: string;
   readonly initialBuildHash: string;
   readonly computeForBuildHash: (nextHash: string) => string;
+}
+
+function collectPluginDescriptors(
+  plugins: readonly PairPlugin[],
+  defaults: readonly PairPlugin[],
+): PluginDescriptor[] {
+  const byId = new Map<string, PluginDescriptor>();
+  for (const plugin of plugins) {
+    if (byId.has(plugin.id)) {
+      throw new Error(`Duplicate plugin ID "${plugin.id}".`);
+    }
+    byId.set(plugin.id, {
+      id: plugin.id,
+      version: plugin.version ?? "0.0.0",
+    });
+  }
+  for (const plugin of defaults) {
+    if (!byId.has(plugin.id)) {
+      byId.set(plugin.id, {
+        id: plugin.id,
+        version: plugin.version ?? "0.0.0",
+      });
+    }
+  }
+  return [...byId.values()].toSorted((a, b) => a.id.localeCompare(b.id));
+}
+
+async function loadFingerprintPluginDescriptors(options: {
+  readonly configDir: string;
+  readonly env: NodeJS.ProcessEnv;
+  readonly specifiers: readonly string[];
+  readonly plugins?: readonly PairPlugin[];
+  readonly defaultPlugins?: readonly PairPlugin[];
+  readonly defaultPluginFactories?: readonly PairPluginFactory[];
+}): Promise<PluginDescriptor[]> {
+  const needsTempState =
+    options.specifiers.length > 0 ||
+    (options.defaultPluginFactories?.length ?? 0) > 0;
+  const tmpDir = needsTempState
+    ? mkdtempSync(path.join(os.tmpdir(), "pair-daemon-fp-"))
+    : null;
+  try {
+    const tempStateDir = tmpDir
+      ? path.join(tmpDir, "state")
+      : options.configDir;
+    const loaded =
+      options.specifiers.length > 0
+        ? await loadConfiguredPlugins({
+            specifiers: options.specifiers,
+            ctx: {
+              stateDir: tempStateDir,
+              configDir: options.configDir,
+              env: options.env,
+            },
+          })
+        : [];
+    const defaultPlugins = await instantiateDefaultPlugins({
+      defaultPlugins: options.defaultPlugins,
+      defaultPluginFactories: options.defaultPluginFactories,
+      stateDir: tempStateDir,
+      configDir: options.configDir,
+      env: options.env,
+    });
+    return collectPluginDescriptors(
+      [...(options.plugins ?? []), ...loaded.map((entry) => entry.plugin)],
+      defaultPlugins,
+    );
+  } finally {
+    if (tmpDir) rmSync(tmpDir, { recursive: true, force: true });
+  }
 }
 
 async function computeDaemonFingerprintContext(options: {
@@ -293,43 +326,30 @@ async function computeDaemonFingerprintContext(options: {
     env: options.env,
     entrypointPath: options.entrypoint,
   });
-  const tmpDir = mkdtempSync(path.join(os.tmpdir(), "pair-daemon-fp-"));
-  const tempStateDir = path.join(tmpDir, "state");
-  let tempHub: PairServerHandle | undefined;
-  try {
-    const defaultPlugins = await instantiateDefaultPlugins({
-      defaultPlugins: options.defaultPlugins,
-      defaultPluginFactories: options.defaultPluginFactories,
-      stateDir: tempStateDir,
-      configDir,
-      env: options.env,
-    });
-    tempHub = createPairServer({
-      port: 0,
-      host: "127.0.0.1",
-      stateDir: tempStateDir,
-      configDir: options.configDir,
-      env: options.env,
-      buildHash: initialBuildHash,
-      plugins: options.plugins,
-      defaultPlugins,
-      loadSettingsPlugins: options.loadSettingsPlugins,
-      heartbeatMs: 0,
-    });
-    await tempHub.prepare();
-    const version = tempHub.version;
-    const resolvedBuildHash = tempHub.buildHash;
-    const descriptors = tempHub.plugins.listPluginDescriptors();
-    return {
-      expectedFingerprint: tempHub.fingerprint,
-      initialBuildHash: resolvedBuildHash,
-      computeForBuildHash: (nextHash) =>
-        computeHubFingerprint(version, descriptors, nextHash),
-    };
-  } finally {
-    await tempHub?.close();
-    rmSync(tmpDir, { recursive: true, force: true });
-  }
+  const specifiers =
+    options.loadSettingsPlugins === false
+      ? []
+      : loadMcpSettings({ configDir: options.configDir, env: options.env })
+          .plugins;
+  const version = getHubPackageVersion();
+  const descriptors = await loadFingerprintPluginDescriptors({
+    configDir,
+    env: options.env,
+    specifiers,
+    plugins: options.plugins,
+    defaultPlugins: options.defaultPlugins,
+    defaultPluginFactories: options.defaultPluginFactories,
+  });
+  return {
+    expectedFingerprint: computeHubFingerprint(
+      version,
+      descriptors,
+      initialBuildHash,
+    ),
+    initialBuildHash,
+    computeForBuildHash: (nextHash) =>
+      computeHubFingerprint(version, descriptors, nextHash),
+  };
 }
 
 function shouldUseDaemon(
@@ -347,23 +367,10 @@ function subscribeSseRelay(
   hub: PairServerHandle,
   boot: DaemonBootResult,
 ): (() => void) | null {
-  if (boot.ensureFreshDaemon) {
-    const refresh = boot.ensureFreshDaemon;
-    return hub.sse.subscribe((event, data) => {
-      void relaySseWithFreshDaemon({
-        baseUrl: boot.baseUrl,
-        event,
-        data,
-        ensureFreshDaemon: refresh,
-      });
-    });
-  }
-  if (boot.attached) {
-    return hub.sse.subscribe((event, data) => {
-      sendRelayPost({ baseUrl: boot.baseUrl, event, data });
-    });
-  }
-  return null;
+  if (!boot.attached) return null;
+  return hub.sse.subscribe((event, data) => {
+    sendRelayPost({ baseUrl: boot.baseUrl, event, data });
+  });
 }
 
 async function startDaemonMcpCli(options: {
