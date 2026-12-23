@@ -842,7 +842,8 @@ void test("Concept A Outline contract: /s/:id redirects to first page, partial u
 void test("create_artifact and create_collection auto-register detected wake identity for Antigravity", async (t) => {
   const dirs = makeTempDirs("pair-mcp-wake-reg-");
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
     PAIR_STATE_DIR: dirs.stateDir,
     ANTIGRAVITY_CONVERSATION_ID: "conv-wake-reg-123",
     ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:45123",
