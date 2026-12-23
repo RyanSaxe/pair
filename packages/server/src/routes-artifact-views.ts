@@ -190,8 +190,9 @@ async function renderTsxRevisionHtml(options: {
   const meta = toTsxArtifactMeta(result.artifact, result.title);
   const dataRecord = toDataRecord(result.data);
   const theme = ctx.getConfig().theme;
-  const shared = {
+  return ctx.tsxCompiler.renderDocument(meta, result.content, {
     data: dataRecord,
+    ...(queryRev === undefined ? {} : { revision: result.revision.number }),
     hasData: result.hasData,
     rawData: result.data,
     userKitCss: formatPageThemeCss(theme),
@@ -200,13 +201,6 @@ async function renderTsxRevisionHtml(options: {
     overlayHtml: overlayScriptTag,
     readOnly,
     snapshotInputs,
-  };
-  if (queryRev === undefined) {
-    return ctx.tsxCompiler.renderDocument(meta, result.content, shared);
-  }
-  return ctx.tsxCompiler.renderRevisionDocument(meta, result.revision.number, {
-    ...shared,
-    source: result.content,
   });
 }
 

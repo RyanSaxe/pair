@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { compile } from "tailwindcss";
+import { loadEsbuild } from "./esbuild.ts";
 import { LruCache } from "./lru.ts";
 
 const TAILWIND_CACHE_MAX = 128;
@@ -19,9 +20,6 @@ const MAX_CANDIDATE_LEN = 120;
 const requireFromHere = createRequire(import.meta.url);
 const stylesheetCache = new Map<string, string>();
 const compiledCssCache = new LruCache<string, string>(TAILWIND_CACHE_MAX);
-
-type EsbuildModule = typeof import("esbuild");
-let esbuildPromise: Promise<EsbuildModule> | null = null;
 
 const TAILWIND_ENTRY_CSS = `
 @layer theme, base, components, utilities;
@@ -101,16 +99,6 @@ const TSX_BUTTON_RESET_CSS = `
   }
 }
 `.trim();
-
-async function loadEsbuild(): Promise<EsbuildModule> {
-  if (!esbuildPromise) {
-    esbuildPromise = import("esbuild").catch((err: unknown) => {
-      esbuildPromise = null;
-      throw err;
-    });
-  }
-  return esbuildPromise;
-}
 
 function resolveStylesheetPath(id: string, base: string): string {
   if (id.startsWith(".") && base.length > 0) {

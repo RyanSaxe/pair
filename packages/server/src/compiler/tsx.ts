@@ -1,14 +1,12 @@
 /**
- * In-memory TSX compiler and 3-tier import resolver for current and previous
- * artifact revisions. Lazy-loads esbuild on first compile, keeps the nine
- * bundled /__pair/vendor/* packages external via the local import map, bundles
- * local workspace node_modules packages offline, optionally rewrites remaining
- * bare imports to esm.sh (or fails clearly when CDN is disabled), caches
- * compiled modules in a 128-entry LRU, and emits the artifact HTML shell.
+ * In-memory TSX compiler and 3-tier import resolver. Lazy-loads esbuild on
+ * first compile, keeps bundled /__pair/vendor/* packages external via the
+ * local import map, bundles local node_modules packages offline, optionally
+ * rewrites remaining bare imports to esm.sh, caches compiled modules in an
+ * LRU, and emits the artifact HTML shell.
  */
 import { createHash } from "node:crypto";
-import { stat } from "node:fs/promises";
-import { join } from "node:path";
+import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
 import type {
   OnResolveArgs,
   OnResolveResult,
@@ -16,29 +14,21 @@ import type {
   Plugin,
   PluginBuild,
 } from "esbuild";
+import { getConfigSnapshot, type CdnMode } from "../config.ts";
 import {
   CUSTOM_COMPONENT_PREFIX,
+  createCustomComponentsPlugin,
   fingerprintCustomComponentsDir,
 } from "./custom-components.ts";
-import {
-  readUserConfig,
-  resolveCustomComponentsDir,
-  type CdnMode,
-} from "./settings.ts";
-import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
-import { createCustomComponentsPlugin } from "./custom-components-plugin.ts";
+import { loadEsbuild, type EsbuildModule } from "./esbuild.ts";
 import { LruCache } from "./lru.ts";
 import { buildTsxErrorHtml, buildTsxShellHtml } from "./shell.ts";
 import {
   RADIX_VALUE_EXPORTS,
   UI_VALUE_EXPORTS,
-  validateCompiledTsxDisallowedAttrs,
-  validateCompiledTsxEntryExport,
-  validateCompiledTsxUiImports,
-  validateCompiledTsxUnboundUiComponents,
-} from "./tsx-validate.ts";
-import { validateTsxUiProps } from "./tsx-ui-prop-warnings.ts";
-import { collectTsxAuthoringWarnings } from "./tsx-warnings.ts";
+  collectTsxAuthoringWarnings,
+  validateAndAnalyzeTsx,
+} from "./tsx-analyze.ts";
 
 export { RADIX_VALUE_EXPORTS, UI_VALUE_EXPORTS, collectTsxAuthoringWarnings };
 
@@ -46,8 +36,6 @@ const TSX_CACHE_MAX = 128;
 const SKIP_RESOLVE_MARKER = Symbol("pair-mcp-skip-resolve");
 const BUNDLED_SUMMARY =
   "react, lucide-react, echarts, @observablehq/plot, pele, temml, @/ui, @/ui/radix, @pair-mcp/sdk, @/components/<name>";
-
-type EsbuildModule = typeof import("esbuild");
 
 export type TsxModuleKind = "artifact" | "reply";
 
@@ -65,12 +53,17 @@ export interface CompiledTsxModule {
   warnings?: string[];
 }
 
-interface CachedUserSettings {
-  exists: boolean;
-  mtimeMs: number;
-  size: number;
-  cdn?: CdnMode;
-  componentsDir: string;
+export interface RenderTsxDocumentOptions {
+  readonly data: Record<string, unknown>;
+  readonly revision?: number;
+  readonly hasData?: boolean;
+  readonly rawData?: unknown;
+  readonly userKitCss?: string;
+  readonly tailwindCss?: string;
+  readonly htmlThemeAttrs?: string;
+  readonly overlayHtml?: string;
+  readonly readOnly?: boolean;
+  readonly snapshotInputs?: Record<string, unknown>;
 }
 
 export const VENDOR_IMPORT_ENTRIES: ReadonlyArray<readonly [string, string]> = [
@@ -93,8 +86,6 @@ const VENDOR_SPECIFIERS = new Set(
   VENDOR_IMPORT_ENTRIES.map(([specifier]) => specifier),
 );
 
-let esbuildPromise: Promise<EsbuildModule> | null = null;
-
 function isBarePackageSpecifier(specifier: string): boolean {
   if (
     specifier.length === 0 ||
@@ -109,31 +100,27 @@ function isBarePackageSpecifier(specifier: string): boolean {
 }
 
 function isEsbuildMessage(value: unknown): value is PartialMessage {
-  if (typeof value !== "object" || value === null) return false;
-  return typeof Reflect.get(value, "text") === "string";
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "text") === "string"
+  );
 }
 
 function fallbackError(err: unknown): Error {
   if (err instanceof Error) return err;
-  if (typeof err === "string") return new Error(err);
-  return new Error(JSON.stringify(err));
+  return new Error(typeof err === "string" ? err : JSON.stringify(err));
 }
 
 async function formatBuildError(
   esbuild: EsbuildModule,
   err: unknown,
 ): Promise<Error> {
-  if (typeof err !== "object" || err === null) {
-    return fallbackError(err);
-  }
-  const rawErrors: unknown = Reflect.get(err, "errors");
-  if (!Array.isArray(rawErrors)) {
-    return fallbackError(err);
-  }
+  const rawErrors: unknown =
+    typeof err === "object" && err !== null ? Reflect.get(err, "errors") : null;
+  if (!Array.isArray(rawErrors)) return fallbackError(err);
   const messages = rawErrors.filter(isEsbuildMessage);
-  if (messages.length === 0) {
-    return fallbackError(err);
-  }
+  if (messages.length === 0) return fallbackError(err);
   const formatted = await esbuild.formatMessages(messages, {
     kind: "error",
     color: false,
@@ -168,9 +155,7 @@ async function resolveImport(
       ],
     };
   }
-  if (!isBarePackageSpecifier(args.path)) {
-    return null;
-  }
+  if (!isBarePackageSpecifier(args.path)) return null;
   const resolved = await pluginBuild.resolve(args.path, {
     kind: args.kind,
     resolveDir: args.resolveDir || options.cwd,
@@ -221,16 +206,6 @@ function createThreeTierPlugin(options: {
   };
 }
 
-async function loadEsbuild(): Promise<EsbuildModule> {
-  if (!esbuildPromise) {
-    esbuildPromise = import("esbuild").catch((err: unknown) => {
-      esbuildPromise = null;
-      throw err;
-    });
-  }
-  return esbuildPromise;
-}
-
 async function bundleTsx(
   source: string,
   options: {
@@ -261,9 +236,7 @@ async function bundleTsx(
       write: false,
       metafile: true,
       logLevel: "silent",
-      define: {
-        "process.env.NODE_ENV": '"production"',
-      },
+      define: { "process.env.NODE_ENV": '"production"' },
       plugins: [
         createCustomComponentsPlugin(options.componentsDir),
         createThreeTierPlugin({
@@ -281,12 +254,12 @@ async function bundleTsx(
     throw new Error("TSX compiler produced no output bundle.");
   }
   const outputMeta = Object.values(result.metafile.outputs)[0];
-  validateCompiledTsxUiImports(output.text);
-  validateCompiledTsxDisallowedAttrs(output.text);
-  validateCompiledTsxUnboundUiComponents(output.text);
-  validateCompiledTsxEntryExport(outputMeta?.exports ?? [], options.kind);
-  validateTsxUiProps(source);
-  const warnings = collectTsxAuthoringWarnings(source);
+  const warnings = validateAndAnalyzeTsx({
+    source,
+    code: output.text,
+    exports: outputMeta?.exports ?? [],
+    kind: options.kind,
+  });
   return {
     code: output.text,
     externalPackages: [...externalPackages],
@@ -304,7 +277,6 @@ export class TsxCompiler {
   private readonly cdn: CdnMode;
   private readonly cdnExplicit: boolean;
   private readonly configDir?: string;
-  private userSettingsCache: CachedUserSettings | null = null;
 
   constructor(options: TsxCompilerOptions = {}) {
     this.getAssetHash = options.getAssetHash;
@@ -314,49 +286,14 @@ export class TsxCompiler {
     this.configDir = options.configDir;
   }
 
-  private pickCdn(configCdn: CdnMode | undefined): CdnMode {
-    return this.cdnExplicit ? this.cdn : (configCdn ?? this.cdn);
-  }
-
   private async resolveEffectiveSettings(): Promise<{
     cdn: CdnMode;
     componentsDir?: string;
   }> {
-    if (!this.configDir) {
-      return { cdn: this.cdn };
-    }
-    const configPath = join(this.configDir, "config.json");
-    const info = await stat(configPath).catch(() => null);
-    if (!info) {
-      const componentsDir = join(this.configDir, "components");
-      this.userSettingsCache = {
-        exists: false,
-        mtimeMs: 0,
-        size: 0,
-        componentsDir,
-      };
-      return { cdn: this.cdn, componentsDir };
-    }
-    const hit = this.userSettingsCache;
-    if (hit?.exists && hit.mtimeMs === info.mtimeMs && hit.size === info.size) {
-      return {
-        cdn: this.pickCdn(hit.cdn),
-        componentsDir: hit.componentsDir,
-      };
-    }
-    const config = await readUserConfig(this.configDir);
-    const componentsDir = await resolveCustomComponentsDir(
-      this.configDir,
-      config,
-    );
-    this.userSettingsCache = {
-      exists: true,
-      mtimeMs: info.mtimeMs,
-      size: info.size,
-      cdn: config.cdn,
-      componentsDir,
-    };
-    return { cdn: this.pickCdn(config.cdn), componentsDir };
+    if (!this.configDir) return { cdn: this.cdn };
+    const snap = await getConfigSnapshot(this.configDir);
+    const cdn = this.cdnExplicit ? this.cdn : (snap.config.cdn ?? this.cdn);
+    return { cdn, componentsDir: snap.componentsDir };
   }
 
   async compile(
@@ -372,9 +309,7 @@ export class TsxCompiler {
         : "";
     const contentKey = `${kind}:${cdn}${customStamp}:src:${createHash("sha256").update(source).digest("hex")}`;
     const cached = this.cache.get(contentKey);
-    if (cached !== undefined) {
-      return cached;
-    }
+    if (cached !== undefined) return cached;
 
     let pending = this.inFlight.get(contentKey);
     if (!pending) {
@@ -396,94 +331,25 @@ export class TsxCompiler {
     cacheKey?: string,
     options?: { readonly kind?: TsxModuleKind },
   ): Promise<string> {
-    const compiled = await this.compile(source, cacheKey, options);
-    return compiled.code;
+    return (await this.compile(source, cacheKey, options)).code;
   }
 
   async renderDocument(
     meta: ArtifactMeta,
     source: string,
-    options: {
-      data: Record<string, unknown>;
-      hasData?: boolean;
-      rawData?: unknown;
-      userKitCss?: string;
-      tailwindCss?: string;
-      htmlThemeAttrs?: string;
-      overlayHtml?: string;
-      readOnly?: boolean;
-      snapshotInputs?: Record<string, unknown>;
-    },
+    options: RenderTsxDocumentOptions,
   ): Promise<string> {
-    const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/module.js?rev=${meta.revision}`;
-    const cacheKey = `${meta.artifactId}:rev:${meta.revision}`;
-    return this.renderWithModuleUrl(meta, source, {
-      data: options.data,
-      hasData: options.hasData,
-      rawData: options.rawData,
-      moduleUrl,
-      cacheKey,
-      userKitCss: options.userKitCss,
-      tailwindCss: options.tailwindCss,
-      htmlThemeAttrs: options.htmlThemeAttrs,
-      overlayHtml: options.overlayHtml,
-      readOnly: options.readOnly,
-      snapshotInputs: options.snapshotInputs,
-    });
-  }
-
-  async renderRevisionDocument(
-    meta: ArtifactMeta,
-    revision: number,
-    options: {
-      source: string;
-      data: Record<string, unknown>;
-      hasData?: boolean;
-      rawData?: unknown;
-      userKitCss?: string;
-      tailwindCss?: string;
-      htmlThemeAttrs?: string;
-      overlayHtml?: string;
-      readOnly?: boolean;
-      snapshotInputs?: Record<string, unknown>;
-    },
-  ): Promise<string> {
-    const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/rev/${revision}/module.js`;
-    const cacheKey = `${meta.artifactId}:snap:${revision}`;
-    return this.renderWithModuleUrl(meta, options.source, {
-      data: options.data,
-      hasData: options.hasData,
-      rawData: options.rawData,
-      moduleUrl,
-      cacheKey,
-      userKitCss: options.userKitCss,
-      tailwindCss: options.tailwindCss,
-      htmlThemeAttrs: options.htmlThemeAttrs,
-      overlayHtml: options.overlayHtml,
-      readOnly: options.readOnly,
-      snapshotInputs: options.snapshotInputs,
-    });
-  }
-
-  private async renderWithModuleUrl(
-    meta: ArtifactMeta,
-    source: string,
-    options: {
-      data: Record<string, unknown>;
-      hasData?: boolean;
-      rawData?: unknown;
-      moduleUrl: string;
-      cacheKey: string;
-      userKitCss?: string;
-      tailwindCss?: string;
-      htmlThemeAttrs?: string;
-      overlayHtml?: string;
-      readOnly?: boolean;
-      snapshotInputs?: Record<string, unknown>;
-    },
-  ): Promise<string> {
+    const encodedId = encodeURIComponent(meta.artifactId);
+    const moduleUrl =
+      options.revision === undefined
+        ? `/a/${encodedId}/module.js?rev=${meta.revision}`
+        : `/a/${encodedId}/rev/${options.revision}/module.js`;
+    const cacheKey =
+      options.revision === undefined
+        ? `${meta.artifactId}:rev:${meta.revision}`
+        : `${meta.artifactId}:snap:${options.revision}`;
     try {
-      await this.compile(source, options.cacheKey);
+      await this.compile(source, cacheKey);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const errorHtml = buildTsxErrorHtml(
@@ -491,20 +357,16 @@ export class TsxCompiler {
         message,
         this.getAssetHash,
       );
-      if (options.overlayHtml) {
-        return errorHtml.replace(
-          /<\/body>/i,
-          `  ${options.overlayHtml}\n</body>`,
-        );
-      }
-      return errorHtml;
+      return options.overlayHtml
+        ? errorHtml.replace(/<\/body>/i, `  ${options.overlayHtml}\n</body>`)
+        : errorHtml;
     }
     return buildTsxShellHtml({
       meta,
       data: options.data,
       hasData: options.hasData,
       rawData: options.rawData,
-      moduleUrl: options.moduleUrl,
+      moduleUrl,
       vendorEntries: VENDOR_IMPORT_ENTRIES,
       getAssetHash: this.getAssetHash,
       userKitCss: options.userKitCss,
@@ -528,9 +390,7 @@ export function compileTsxArtifact(
   source: string,
   options?: CompileTsxArtifactOptions,
 ): Promise<CompiledTsxModule> {
-  if (!options) {
-    return defaultCompiler.compile(source);
-  }
+  if (!options) return defaultCompiler.compile(source);
   const hasCustomOptions =
     options.cwd !== undefined ||
     options.cdn !== undefined ||

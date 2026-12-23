@@ -1,14 +1,130 @@
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import {
+  getErrorCode,
   resolveConfigDir as resolveWakeConfigDir,
   resolveStateDir as resolveWakeStateDir,
 } from "@ryansaxe/pair-wake";
 import { z } from "zod";
-import { UserConfigSchema } from "./compiler/settings.ts";
 import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
+
+export type CdnMode = "esm.sh" | "off";
+
+export const UserConfigSchema = z.object({
+  codeTheme: z
+    .object({
+      light: z.string().optional(),
+      dark: z.string().optional(),
+      diff: z.record(z.string()).optional(),
+    })
+    .optional(),
+  cdn: z.enum(["esm.sh", "off"]).optional(),
+  componentsDir: z.string().optional(),
+});
+export type UserConfig = z.infer<typeof UserConfigSchema>;
+
+export interface ConfigSnapshot {
+  readonly config: UserConfig;
+  readonly componentsDir: string;
+}
+
+interface CachedConfigEntry extends ConfigSnapshot {
+  readonly exists: boolean;
+  readonly mtimeMs: number;
+  readonly size: number;
+}
+
+const configSnapshotCache = new Map<string, CachedConfigEntry>();
+
+export function resolveConfigFilePath(configDir: string, spec: string): string {
+  return spec.startsWith("~/")
+    ? path.resolve(os.homedir(), spec.slice(2))
+    : path.resolve(configDir, spec);
+}
+
+function resolveComponentsDirFromConfig(
+  configDir: string,
+  config: UserConfig,
+): string {
+  const custom = config.componentsDir?.trim();
+  return custom
+    ? resolveConfigFilePath(configDir, custom)
+    : path.resolve(configDir, "components");
+}
+
+async function readUserConfigSafe(filePath: string): Promise<UserConfig> {
+  let raw: string;
+  try {
+    raw = await readFile(filePath, "utf8");
+  } catch (err: unknown) {
+    if (getErrorCode(err) !== "ENOENT") {
+      const reason = err instanceof Error ? err.message : String(err);
+      console.error(
+        `[pair-mcp] Failed to read config file ${filePath}: ${reason}`,
+      );
+    }
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err: unknown) {
+    const reason = err instanceof Error ? err.message : String(err);
+    console.error(
+      `[pair-mcp] Malformed JSON in config file ${filePath}: ${reason}`,
+    );
+    return {};
+  }
+  const result = UserConfigSchema.safeParse(parsed);
+  if (!result.success) {
+    console.error(
+      `[pair-mcp] Invalid config in ${filePath}: ${result.error.message}`,
+    );
+    return {};
+  }
+  return result.data;
+}
+
+export async function getConfigSnapshot(
+  configDir: string,
+): Promise<ConfigSnapshot> {
+  const key = path.resolve(configDir);
+  const filePath = path.join(key, "config.json");
+  const info = await stat(filePath).catch(() => null);
+  const cached = configSnapshotCache.get(key);
+  if (!info) {
+    if (cached && !cached.exists) return cached;
+    const entry: CachedConfigEntry = {
+      exists: false,
+      mtimeMs: 0,
+      size: 0,
+      config: {},
+      componentsDir: path.resolve(key, "components"),
+    };
+    configSnapshotCache.set(key, entry);
+    return entry;
+  }
+  if (
+    cached?.exists &&
+    cached.mtimeMs === info.mtimeMs &&
+    cached.size === info.size
+  ) {
+    return cached;
+  }
+  const config = await readUserConfigSafe(filePath);
+  const entry: CachedConfigEntry = {
+    exists: true,
+    mtimeMs: info.mtimeMs,
+    size: info.size,
+    config,
+    componentsDir: resolveComponentsDirFromConfig(key, config),
+  };
+  configSnapshotCache.set(key, entry);
+  return entry;
+}
 
 export const DEFAULT_HUB_PORT = 4747;
 export const DEFAULT_HUB_HOST = "127.0.0.1";

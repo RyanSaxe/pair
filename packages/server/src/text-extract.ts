@@ -1,3 +1,10 @@
+import {
+  isIdentChar,
+  readQuotedSpan,
+  skipJsComment,
+  skipSpaces,
+} from "./compiler/tsx-analyze.ts";
+
 const READABLE_PROP_NAMES = new Set([
   "alt",
   "badge",
@@ -18,9 +25,7 @@ const READABLE_PROP_NAMES = new Set([
   "text",
   "title",
 ]);
-
 const HEADING_PROP_NAMES = new Set(["heading", "subtitle", "title"]);
-
 const JSX_PRECEDING_TOKENS = new Set([
   "",
   "return",
@@ -36,7 +41,6 @@ const JSX_PRECEDING_TOKENS = new Set([
   "??",
   "{",
 ]);
-
 const ENTITY_MAP: Readonly<Record<string, string>> = {
   "&nbsp;": " ",
   "&amp;": "&",
@@ -50,6 +54,8 @@ const ENTITY_MAP: Readonly<Record<string, string>> = {
   "&rarr;": "->",
   "&larr;": "<-",
 };
+const MAX_JSON_INDEX_DEPTH = 8;
+const MAX_JSON_INDEX_CHARS = 8_000;
 
 function decodeBasicEntities(text: string): string {
   return text.replace(
@@ -63,44 +69,19 @@ function normalizeExtractedSeparators(text: string): string {
     .replace(/\s+/g, " ")
     .trim()
     .replace(/(?:\s*·\s*){2,}/g, " · ")
-    .replace(/^(?:\s*·\s*)+/g, "")
-    .replace(/(?:\s*·\s*)+$/g, "");
+    .replace(/^(?:\s*·\s*)+|(?:\s*·\s*)+$/g, "");
 }
 
 function isIdentStart(ch: string | undefined): boolean {
-  if (!ch) return false;
-  return (
-    (ch >= "a" && ch <= "z") ||
-    (ch >= "A" && ch <= "Z") ||
-    ch === "_" ||
-    ch === "$"
-  );
-}
-
-function isIdentPart(ch: string | undefined): boolean {
-  if (!ch) return false;
-  return isIdentStart(ch) || (ch >= "0" && ch <= "9");
+  return ch !== undefined && /[A-Za-z_$]/.test(ch);
 }
 
 function isTagNamePart(ch: string | undefined): boolean {
-  if (!ch) return false;
-  return isIdentPart(ch) || ch === "." || ch === "-" || ch === ":";
+  return isIdentChar(ch) || ch === "." || ch === "-" || ch === ":";
 }
 
-function isWhitespace(ch: string | undefined): boolean {
-  return ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "\f";
-}
-
-function stripImportStatements(raw: string): string {
-  return raw.replace(
-    /^\s*import\s+(?:type\s+)?(?:[^;]*?\s+from\s+)?["'][^"'\n]+["']\s*;?/gm,
-    " ",
-  );
-}
-
-function unescapeStringChar(escaped: string): string {
-  if (escaped === "n" || escaped === "r" || escaped === "t") return " ";
-  return escaped;
+function unescapeWhitespace(text: string): string {
+  return text.replace(/\\([nrt])/g, " ");
 }
 
 class TsxTextScanner {
@@ -120,71 +101,30 @@ class TsxTextScanner {
 
   private pushChunk(raw: string): void {
     const cleaned = decodeBasicEntities(raw).trim();
-    if (cleaned.length > 0) {
-      this.chunks.push(cleaned);
-    }
+    if (cleaned.length > 0) this.chunks.push(cleaned);
   }
 
   private pushSeparator(): void {
-    const last = this.chunks[this.chunks.length - 1];
-    if (last && last !== "·") {
+    if (this.chunks.length > 0 && this.chunks.at(-1) !== "·") {
       this.chunks.push("·");
     }
   }
 
-  private skipWhitespace(): void {
-    while (this.pos < this.src.length && isWhitespace(this.src[this.pos])) {
-      this.pos += 1;
-    }
-  }
-
-  private skipLineComment(): void {
-    const nl = this.src.indexOf("\n", this.pos + 2);
-    this.pos = nl === -1 ? this.src.length : nl + 1;
-  }
-
-  private skipBlockComment(): void {
-    const end = this.src.indexOf("*/", this.pos + 2);
-    this.pos = end === -1 ? this.src.length : end + 2;
-  }
-
-  private readQuotedString(): string {
-    const quote = this.src[this.pos];
-    this.pos += 1;
-    let out = "";
-    while (this.pos < this.src.length) {
-      const ch = this.src[this.pos];
-      if (ch === "\\") {
-        const next = this.src[this.pos + 1];
-        if (next !== undefined) out += unescapeStringChar(next);
-        this.pos += 2;
-        continue;
-      }
-      if (ch === quote) {
-        this.pos += 1;
-        break;
-      }
-      out += ch ?? "";
-      this.pos += 1;
-    }
-    return out;
+  private readQuoted(): string {
+    const quote = this.src[this.pos] ?? '"';
+    const { text, end } = readQuotedSpan(this.src, this.pos, quote);
+    this.pos = end;
+    return unescapeWhitespace(text);
   }
 
   private readTemplateEscape(collectText: boolean): string {
     const next = this.src[this.pos + 1];
     this.pos += 2;
-    return collectText && next !== undefined ? unescapeStringChar(next) : "";
+    if (!collectText || next === undefined) return "";
+    return /[nrt]/.test(next) ? " " : next;
   }
 
-  private readTemplateExpr(collectText: boolean): string {
-    this.pos += 2;
-    this.lastToken = "{";
-    this.scanJs("}");
-    if (this.src[this.pos] === "}") this.pos += 1;
-    return collectText ? " " : "";
-  }
-
-  private readTemplateLiteral(collectText: boolean): string {
+  private readTemplate(collectText: boolean): string {
     this.pos += 1;
     let out = "";
     while (this.pos < this.src.length) {
@@ -198,7 +138,9 @@ class TsxTextScanner {
         break;
       }
       if (ch === "$" && this.src[this.pos + 1] === "{") {
-        out += this.readTemplateExpr(collectText);
+        this.pos += 1;
+        this.scanBraced(false);
+        if (collectText) out += " ";
         continue;
       }
       if (collectText) out += ch ?? "";
@@ -207,58 +149,39 @@ class TsxTextScanner {
     return out;
   }
 
-  private readIdentifier(): string {
+  private readWord(pred: (ch: string | undefined) => boolean): string {
     const start = this.pos;
-    while (this.pos < this.src.length && isIdentPart(this.src[this.pos])) {
+    while (this.pos < this.src.length && pred(this.src[this.pos])) {
       this.pos += 1;
     }
     return this.src.slice(start, this.pos);
   }
 
-  private readTagName(): string {
-    const start = this.pos;
-    while (this.pos < this.src.length && isTagNamePart(this.src[this.pos])) {
-      this.pos += 1;
-    }
-    return this.src.slice(start, this.pos);
-  }
-
-  private canStartJsx(): boolean {
-    if (!JSX_PRECEDING_TOKENS.has(this.lastToken)) return false;
-    const next = this.src[this.pos + 1];
-    if (next === ">") return true;
-    return isIdentStart(next);
-  }
-
-  private tryReadReadableStringValue(): boolean {
-    this.skipWhitespace();
+  private tryReadReadableString(): void {
+    this.pos = skipSpaces(this.src, this.pos);
     const ch = this.src[this.pos];
     if (ch === '"' || ch === "'") {
-      this.pushChunk(this.readQuotedString());
+      this.pushChunk(this.readQuoted());
       this.lastToken = "string";
-      return true;
-    }
-    if (ch === "`") {
-      this.pushChunk(this.readTemplateLiteral(true));
+    } else if (ch === "`") {
+      this.pushChunk(this.readTemplate(true));
       this.lastToken = "string";
-      return true;
     }
-    return false;
   }
 
   private handleJsIdentifier(): void {
-    const ident = this.readIdentifier();
+    const ident = this.readWord(isIdentChar);
     this.lastToken = ident;
     if (!READABLE_PROP_NAMES.has(ident)) return;
     const saved = this.pos;
-    this.skipWhitespace();
+    this.pos = skipSpaces(this.src, this.pos);
     if (this.src[this.pos] !== ":" || this.src[this.pos + 1] === ":") {
       this.pos = saved;
       return;
     }
     this.pos += 1;
     this.lastToken = ":";
-    this.tryReadReadableStringValue();
+    this.tryReadReadableString();
   }
 
   private handleJsPunctuation(): void {
@@ -280,89 +203,69 @@ class TsxTextScanner {
     this.lastToken = ch;
   }
 
-  private trySkipComment(): boolean {
-    if (this.src[this.pos] !== "/") return false;
-    const next = this.src[this.pos + 1];
-    if (next === "/") {
-      this.skipLineComment();
-      return true;
-    }
-    if (next === "*") {
-      this.skipBlockComment();
-      return true;
-    }
-    return false;
-  }
-
-  private trySkipString(): boolean {
-    const ch = this.src[this.pos];
-    if (ch === '"' || ch === "'") {
-      this.readQuotedString();
-      this.lastToken = "string";
-      return true;
-    }
-    if (ch === "`") {
-      this.readTemplateLiteral(false);
-      this.lastToken = "string";
-      return true;
-    }
-    return false;
-  }
-
-  private stepJs(): void {
-    if (this.trySkipComment() || this.trySkipString()) return;
-    const ch = this.src[this.pos];
-    if (ch === "<" && this.canStartJsx()) {
-      this.scanJsxElement();
-      this.lastToken = "jsx";
-      return;
-    }
-    if (isIdentStart(ch)) {
-      this.handleJsIdentifier();
-      return;
-    }
-    this.handleJsPunctuation();
-  }
-
   private scanJs(stopChar?: string): void {
     while (this.pos < this.src.length) {
-      this.skipWhitespace();
-      if (this.pos >= this.src.length) return;
-      if (stopChar !== undefined && this.src[this.pos] === stopChar) return;
+      this.pos = skipSpaces(this.src, this.pos);
+      if (this.pos >= this.src.length || this.src[this.pos] === stopChar) {
+        return;
+      }
+      const commentEnd = skipJsComment(this.src, this.pos);
+      if (commentEnd !== null) {
+        this.pos = commentEnd;
+        continue;
+      }
       this.stepJs();
     }
   }
 
-  private scanJsxAttrExpression(readable: boolean): void {
+  private stepJs(): void {
+    const ch = this.src[this.pos];
+    if (ch === '"' || ch === "'") {
+      this.readQuoted();
+      this.lastToken = "string";
+    } else if (ch === "`") {
+      this.readTemplate(false);
+      this.lastToken = "string";
+    } else if (
+      ch === "<" &&
+      JSX_PRECEDING_TOKENS.has(this.lastToken) &&
+      (this.src[this.pos + 1] === ">" || isIdentStart(this.src[this.pos + 1]))
+    ) {
+      this.scanJsxElement();
+      this.lastToken = "jsx";
+    } else if (isIdentStart(ch)) {
+      this.handleJsIdentifier();
+    } else {
+      this.handleJsPunctuation();
+    }
+  }
+
+  private scanBraced(readable: boolean): void {
     this.pos += 1;
     this.lastToken = "{";
-    if (readable) {
-      this.tryReadReadableStringValue();
-    }
+    if (readable) this.tryReadReadableString();
     this.scanJs("}");
     if (this.src[this.pos] === "}") this.pos += 1;
   }
 
-  private scanJsxAttrValue(readable: boolean, separatorAfter = false): void {
-    this.skipWhitespace();
+  private scanJsxAttrValue(readable: boolean, sepAfter: boolean): void {
+    this.pos = skipSpaces(this.src, this.pos);
     const ch = this.src[this.pos];
     if (ch === '"' || ch === "'") {
-      const value = this.readQuotedString();
+      const value = this.readQuoted();
       if (readable) {
         this.pushChunk(value);
-        if (separatorAfter) this.pushSeparator();
+        if (sepAfter) this.pushSeparator();
       }
-      return;
-    }
-    if (ch === "{") {
-      this.scanJsxAttrExpression(readable);
-      if (readable && separatorAfter) this.pushSeparator();
+    } else if (ch === "{") {
+      this.scanBraced(readable);
+      if (readable && sepAfter) this.pushSeparator();
     }
   }
 
   private scanJsxAttributes(): boolean {
     while (this.pos < this.src.length) {
-      this.skipWhitespace();
+      this.pos = skipSpaces(this.src, this.pos);
       if (this.pos >= this.src.length) return true;
       if (this.src.startsWith("/>", this.pos)) {
         this.pos += 2;
@@ -373,15 +276,15 @@ class TsxTextScanner {
         return false;
       }
       if (this.src[this.pos] === "{") {
-        this.scanJsxAttrExpression(false);
+        this.scanBraced(false);
         continue;
       }
-      const attrName = this.readTagName();
+      const attrName = this.readWord(isTagNamePart);
       if (!attrName) {
         this.pos += 1;
         continue;
       }
-      this.skipWhitespace();
+      this.pos = skipSpaces(this.src, this.pos);
       if (this.src[this.pos] !== "=") continue;
       this.pos += 1;
       this.scanJsxAttrValue(
@@ -399,25 +302,14 @@ class TsxTextScanner {
       this.scanJsxChildren();
       return;
     }
-    const tagName = this.readTagName();
-    const selfClosing = this.scanJsxAttributes();
-    if (!selfClosing) {
+    const tagName = this.readWord(isTagNamePart);
+    if (!this.scanJsxAttributes()) {
       this.scanJsxChildren();
-      if (/^h[1-6]$/i.test(tagName)) {
-        this.pushSeparator();
-      }
+      if (/^h[1-6]$/i.test(tagName)) this.pushSeparator();
     }
   }
 
-  private scanJsxChildExpression(): void {
-    this.pos += 1;
-    this.lastToken = "{";
-    this.tryReadReadableStringValue();
-    this.scanJs("}");
-    if (this.src[this.pos] === "}") this.pos += 1;
-  }
-
-  private readJsxTextChunk(): void {
+  private readJsxText(): void {
     const start = this.pos;
     while (
       this.pos < this.src.length &&
@@ -439,18 +331,13 @@ class TsxTextScanner {
       const ch = this.src[this.pos];
       if (ch === "<") {
         const next = this.src[this.pos + 1];
-        if (next === ">" || isIdentStart(next)) {
-          this.scanJsxElement();
-        } else {
-          this.pos += 1;
-        }
-        continue;
+        if (next === ">" || isIdentStart(next)) this.scanJsxElement();
+        else this.pos += 1;
+      } else if (ch === "{") {
+        this.scanBraced(true);
+      } else {
+        this.readJsxText();
       }
-      if (ch === "{") {
-        this.scanJsxChildExpression();
-        continue;
-      }
-      this.readJsxTextChunk();
     }
   }
 }
@@ -465,15 +352,7 @@ function extractHtmlText(raw: string): string {
   return normalizeExtractedSeparators(decodeBasicEntities(stripped));
 }
 
-function extractTsxText(raw: string): string {
-  const withoutImports = stripImportStatements(raw);
-  return new TsxTextScanner(withoutImports).run();
-}
-
-const MAX_JSON_INDEX_DEPTH = 8;
-const MAX_JSON_INDEX_CHARS = 8_000;
-
-function appendJsonString(
+function pushJsonString(
   value: string,
   out: { parts: string[]; len: number },
 ): void {
@@ -490,7 +369,7 @@ function collectJsonStrings(
 ): void {
   if (depth > MAX_JSON_INDEX_DEPTH || out.len >= MAX_JSON_INDEX_CHARS) return;
   if (typeof value === "string") {
-    appendJsonString(value, out);
+    pushJsonString(value, out);
     return;
   }
   if (!value || typeof value !== "object") return;
@@ -512,8 +391,10 @@ export function extractIndexableText(
   content: string,
   kind: "html" | "tsx",
 ): string {
-  if (kind === "tsx") {
-    return extractTsxText(content);
-  }
-  return extractHtmlText(content);
+  if (kind !== "tsx") return extractHtmlText(content);
+  const withoutImports = content.replace(
+    /^\s*import\s+(?:type\s+)?(?:[^;]*?\s+from\s+)?["'][^"'\n]+["']\s*;?/gm,
+    " ",
+  );
+  return new TsxTextScanner(withoutImports).run();
 }

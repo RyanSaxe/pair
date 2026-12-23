@@ -4,8 +4,7 @@
  * validated config.json caching, and batched highlight support.
  */
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import type {
   BundledLanguage,
   BundledTheme,
@@ -13,12 +12,11 @@ import type {
   ThemeRegistrationRaw,
 } from "shiki";
 import { z } from "zod";
-import { resolveConfigDir } from "../config.ts";
 import {
-  readUserConfig,
+  getConfigSnapshot,
+  resolveConfigDir,
   resolveConfigFilePath,
-  type UserConfig,
-} from "./settings.ts";
+} from "../config.ts";
 import { LruCache } from "./lru.ts";
 
 export const DEFAULT_LIGHT_THEME = "catppuccin-latte";
@@ -31,13 +29,6 @@ type ShikiModule = typeof import("shiki");
 interface ShikiRuntime {
   shiki: ShikiModule;
   highlighter: Highlighter;
-}
-
-interface CachedUserConfig {
-  exists: boolean;
-  mtimeMs: number;
-  size: number;
-  config: UserConfig;
 }
 
 export interface HighlightToken {
@@ -106,7 +97,6 @@ function normalizeLanguageName(language: string | undefined): string {
 export class ShikiHighlightService {
   private readonly configDir: string;
   private runtimePromise: Promise<ShikiRuntime> | null = null;
-  private configCache: CachedUserConfig | null = null;
   private readonly resultCache = new LruCache<string, HighlightResult>(
     RESULT_CACHE_MAX,
   );
@@ -135,34 +125,6 @@ export class ShikiHighlightService {
       langs: ["typescript", "tsx", "javascript", "json", "css", "html", "bash"],
     });
     return { shiki, highlighter };
-  }
-
-  private async getUserConfig(): Promise<UserConfig> {
-    const configPath = join(this.configDir, "config.json");
-    const info = await stat(configPath).catch(() => null);
-    if (!info) {
-      if (this.configCache && !this.configCache.exists) {
-        return this.configCache.config;
-      }
-      const empty: UserConfig = {};
-      this.configCache = { exists: false, mtimeMs: 0, size: 0, config: empty };
-      return empty;
-    }
-    if (
-      this.configCache?.exists &&
-      this.configCache.mtimeMs === info.mtimeMs &&
-      this.configCache.size === info.size
-    ) {
-      return this.configCache.config;
-    }
-    const config = await readUserConfig(this.configDir);
-    this.configCache = {
-      exists: true,
-      mtimeMs: info.mtimeMs,
-      size: info.size,
-      config,
-    };
-    return config;
   }
 
   private async ensureLanguageLoaded(
@@ -315,7 +277,7 @@ export class ShikiHighlightService {
   async highlight(req: HighlightRequest): Promise<HighlightResult> {
     const isDark = req.theme === "dark";
     const fallback = isDark ? DEFAULT_DARK_THEME : DEFAULT_LIGHT_THEME;
-    const { codeTheme } = await this.getUserConfig();
+    const { codeTheme } = (await getConfigSnapshot(this.configDir)).config;
     const requestedTheme = isDark ? codeTheme?.dark : codeTheme?.light;
     const diffOverrides = codeTheme?.diff;
 
