@@ -520,9 +520,20 @@ function isUrgentStatus(status: StatusPillModel): boolean {
   return kind === "reload_revision" || kind === "open_thread";
 }
 
+function isPersistentAttentionShelf(item: StatusShelfItem): boolean {
+  return (
+    item.tone === "danger" ||
+    item.tone === "warn" ||
+    Boolean(item.action) ||
+    Boolean(item.retryTarget) ||
+    Boolean(item.copyText)
+  );
+}
+
 export function statusAttentionKey(status: StatusPillModel | null): string {
   if (!status) return "idle";
   const shelfKey = (status.shelves ?? [])
+    .filter(isPersistentAttentionShelf)
     .map((item) => item.dismissKey ?? `${item.tone}:${item.text}`)
     .join("|");
   const secondaryKey = status.secondaryLabel ?? "";
@@ -632,10 +643,13 @@ function resolveTuckedFlag(opts: {
   readonly tuckedForKey: string | null;
   readonly expandedForKey: string | null;
 }): boolean {
-  if (!opts.canRetract || opts.hasAnyShelf) return false;
-  return opts.statusVisibility === "tucked"
-    ? opts.expandedForKey !== opts.attentionKey
-    : opts.tuckedForKey === opts.attentionKey;
+  if (!opts.canRetract) return false;
+  if (opts.tuckedForKey === opts.attentionKey) return true;
+  if (opts.hasAnyShelf) return false;
+  return (
+    opts.statusVisibility === "tucked" &&
+    opts.expandedForKey !== opts.attentionKey
+  );
 }
 
 function resolveShellStyle(opts: {

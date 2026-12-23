@@ -417,6 +417,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
   useActivePaneSync({
     paneVisible: modeMeta.paneVisible,
+    allowAutoMarkRead: data.effectiveView === "inbox",
     selected,
     markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,

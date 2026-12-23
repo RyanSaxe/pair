@@ -231,6 +231,7 @@ function ThreadLiveFooter(props: {
           targetKind: "thread",
           targetId: props.item.threadId,
           messageId: lastMsg.id,
+          artifactId: props.item.targetId,
         }}
         onRetryWake={props.onRetryWake}
       />

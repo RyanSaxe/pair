@@ -87,6 +87,8 @@ export interface WakeRetryRequest {
   targetKind: "submission" | "thread";
   targetId: string;
   messageId?: string;
+  /** Target artifact/collection ID when retrying a cross-target thread from Inbox. */
+  artifactId?: string;
 }
 
 export interface SubscribeOptions {
@@ -626,10 +628,17 @@ export function createHttpTransport(config: OverlayConfig): OverlayTransport {
     },
 
     async retryWake(body: WakeRetryRequest): Promise<DeliveryReceipt> {
-      const response = await fetch(`${config.apiBase}/wake-retry`, {
+      const { artifactId, ...payload } = body;
+      const targetApiBase = artifactId
+        ? config.apiBase.replace(
+            /\/__pair\/api\/artifacts\/[^/]+$/,
+            `/__pair/api/artifacts/${encodeURIComponent(artifactId)}`,
+          )
+        : config.apiBase;
+      const response = await fetch(`${targetApiBase}/wake-retry`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       });
       if (!response.ok) {
         const text = await response.text();

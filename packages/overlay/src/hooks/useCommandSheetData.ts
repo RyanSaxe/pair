@@ -366,13 +366,41 @@ export function useDomSearchMatchStepper(opts: {
   }, [scrollRef, enabled, matchStep]);
 }
 
+function resolvePaneReadSync(opts: {
+  readonly paneVisible: boolean;
+  readonly allowAutoMarkRead: boolean;
+  readonly selected: WorkbenchItem | null;
+}): {
+  readonly shouldAutoMarkRead: boolean;
+  readonly activePaneThreadId: string | null;
+} {
+  if (!opts.paneVisible || !opts.allowAutoMarkRead || !opts.selected) {
+    return { shouldAutoMarkRead: false, activePaneThreadId: null };
+  }
+  if (isNeedsAnswerItem(opts.selected)) {
+    return { shouldAutoMarkRead: false, activePaneThreadId: null };
+  }
+  return {
+    shouldAutoMarkRead: opts.selected.unread,
+    activePaneThreadId:
+      opts.selected.kind === "thread" ? opts.selected.threadId : null,
+  };
+}
+
 export function useActivePaneSync(opts: {
   readonly paneVisible: boolean;
+  readonly allowAutoMarkRead?: boolean;
   readonly selected: WorkbenchItem | null;
   readonly markItemRead: (item: WorkbenchItem) => void;
   readonly onActiveThreadChange?: (threadId: string | null) => void;
 }): void {
-  const { paneVisible, selected, markItemRead, onActiveThreadChange } = opts;
+  const {
+    paneVisible,
+    allowAutoMarkRead = true,
+    selected,
+    markItemRead,
+    onActiveThreadChange,
+  } = opts;
   const selectedRef = useRef(selected);
   const markItemReadRef = useRef(markItemRead);
   const onActiveThreadChangeRef = useRef(onActiveThreadChange);
@@ -383,13 +411,11 @@ export function useActivePaneSync(opts: {
   });
 
   const selectedItemKey = selected?.key ?? null;
-  const shouldAutoMarkRead =
-    paneVisible &&
-    selected !== null &&
-    selected.unread &&
-    !isNeedsAnswerItem(selected);
-  const activePaneThreadId =
-    paneVisible && selected?.kind === "thread" ? selected.threadId : null;
+  const { shouldAutoMarkRead, activePaneThreadId } = resolvePaneReadSync({
+    paneVisible,
+    allowAutoMarkRead,
+    selected,
+  });
 
   useEffect(() => {
     if (!shouldAutoMarkRead || !selectedItemKey) return undefined;

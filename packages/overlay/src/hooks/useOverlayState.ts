@@ -808,7 +808,10 @@ export function useOverlaySync(options: {
   ): Promise<DeliveryReceipt | undefined> => {
     try {
       const receipt = await transport.retryWake(req);
-      setFeedback((prev) => applyDeliveryEvent(prev, req, receipt));
+      if (!req.artifactId || req.artifactId === config.artifactId) {
+        setFeedback((prev) => applyDeliveryEvent(prev, req, receipt));
+      }
+      setInboxSeq((n) => n + 1);
       return receipt;
     } catch {
       reportError("Couldn't reach agent. Check connection.");
