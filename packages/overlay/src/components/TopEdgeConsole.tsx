@@ -6,7 +6,7 @@
  * and floating micro-pill minimization with zero host layout shift.
  */
 import type { ReactElement } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
@@ -712,6 +712,21 @@ function useConsoleShortcuts(opts: {
   }, []);
 }
 
+interface ShownConsoleSnapshot {
+  readonly status: StatusPillModel | null;
+  readonly past: PastRevisionConsoleInfo | null;
+}
+
+const EMPTY_SHOWN_CONSOLE: ShownConsoleSnapshot = { status: null, past: null };
+
+function isSameShownSnapshot(
+  prev: ShownConsoleSnapshot,
+  status: StatusPillModel | null,
+  past: PastRevisionConsoleInfo | null,
+): boolean {
+  return prev.status === status && prev.past === past;
+}
+
 /**
  * The console keeps showing its last status, at its last size, while it
  * slides away.
@@ -726,30 +741,30 @@ function useShownConsole(opts: {
   readonly shownPast: PastRevisionConsoleInfo | null;
   readonly visible: boolean;
 } {
-  const hasAny = opts.status !== null || opts.pastRevision !== null;
-  const visible = hasAny && !opts.hidden;
-  const [shown, setShown] = useState<{
-    readonly status: StatusPillModel | null;
-    readonly past: PastRevisionConsoleInfo | null;
-  }>(() =>
-    visible
-      ? { status: opts.status, past: opts.pastRevision }
-      : { status: null, past: null },
+  const { status, pastRevision, hidden, consoleRef } = opts;
+  const visible = (status !== null || pastRevision !== null) && !hidden;
+  const [shown, setShown] = useState<ShownConsoleSnapshot>(() =>
+    visible ? { status, past: pastRevision } : EMPTY_SHOWN_CONSOLE,
   );
-  if (
-    visible &&
-    (opts.status !== shown.status || opts.pastRevision !== shown.past)
-  ) {
-    setShown({ status: opts.status, past: opts.pastRevision });
+  if (visible && !isSameShownSnapshot(shown, status, pastRevision)) {
+    setShown({ status, past: pastRevision });
   }
-  const present = shown.status !== null || shown.past !== null;
+  const active = visible ? { status, past: pastRevision } : shown;
+  const present = active.status !== null || active.past !== null;
+  const handleExited = useCallback((): void => {
+    setShown(EMPTY_SHOWN_CONSOLE);
+  }, []);
   usePresencePhase({
-    targets: [opts.consoleRef],
+    targets: [consoleRef],
     present,
     closing: !visible,
-    onExited: () => setShown({ status: null, past: null }),
+    onExited: handleExited,
   });
-  return { shownStatus: shown.status, shownPast: shown.past, visible };
+  return {
+    shownStatus: active.status,
+    shownPast: active.past,
+    visible,
+  };
 }
 
 const selectViewportClassKey = (snap: {
@@ -797,10 +812,14 @@ function useConsoleInteractiveState(opts: {
   const replies = useDismissedReplyKeys();
   const canOpenDrawer = opts.status !== null && hasStatusDrawer(opts.status);
   const canTuck = opts.status !== null && canRetractStatus(opts.status);
+  const effectiveDrawerOpen = drawerOpen && canOpenDrawer;
   if (drawerOpen && !canOpenDrawer) setDrawerOpen(false);
-  const replyShelf = buildReplyShelfData(opts.status, replies.dismissed);
+  const replyShelf = useMemo(
+    () => buildReplyShelfData(opts.status, replies.dismissed),
+    [opts.status, replies.dismissed],
+  );
   const ui = deriveConsoleUiState(opts.status, {
-    drawerOpen,
+    drawerOpen: effectiveDrawerOpen,
     tuckedForKey,
     expandedForKey,
     statusVisibility: opts.statusVisibility,
@@ -902,10 +921,14 @@ export function TopEdgeConsole(
     selectViewportClassKey,
   ).split(":");
   const consoleRef = useRef<HTMLOutputElement | null>(null);
-  const effectiveStatus = resolveUnsuppressedStatus(status, idleStatus, {
-    hidden: Boolean(hidden),
-    statusVisibility,
-  });
+  const effectiveStatus = useMemo(
+    () =>
+      resolveUnsuppressedStatus(status, idleStatus, {
+        hidden: Boolean(hidden),
+        statusVisibility,
+      }),
+    [status, idleStatus, hidden, statusVisibility],
+  );
   const { shownStatus, shownPast, visible } = useShownConsole({
     status: effectiveStatus,
     pastRevision,

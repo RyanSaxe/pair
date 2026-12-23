@@ -26,6 +26,7 @@ interface MotionFrame {
 
 async function setupHub(): Promise<{
   hubUrl: string;
+  seedStackedReply: () => Promise<void>;
   close: () => Promise<void>;
 }> {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-motion-"));
@@ -44,12 +45,13 @@ async function setupHub(): Promise<{
   });
   plugin.attachServer(hub);
   await hub.listen();
+  const tools = createToolHandlers({ hub });
   const close = async (): Promise<void> => {
     await hub.close();
     rmSync(dir, { recursive: true, force: true });
   };
   try {
-    await createToolHandlers({ hub }).create_collection({
+    await tools.create_collection({
       id: SESSION_ID,
       title: "Surface motion",
       providerId: "pair",
@@ -74,7 +76,18 @@ async function setupHub(): Promise<{
     await close();
     throw err;
   }
-  return { hubUrl: hub.url, close };
+  const seedStackedReply = async (): Promise<void> => {
+    const thread = hub.store.createThread(SESSION_ID, {
+      anchor: { type: "page" },
+      text: "Check idle shelf stacking",
+    });
+    await tools.reply_thread({
+      targetId: SESSION_ID,
+      threadId: thread.id,
+      text: "Stacked cleanly under idle status.",
+    });
+  };
+  return { hubUrl: hub.url, seedStackedReply, close };
 }
 
 const RECORD_MS = 1100;
@@ -377,4 +390,64 @@ void test("a desktop modal fades in and out without changing size, and the conso
     await session.close();
     await close();
   }
+});
+
+async function assertResponsiveStackedConsole(page: Page): Promise<void> {
+  await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
+  await page
+    .locator(`${HOST} ${CONSOLE} .tec-fold-shelf`)
+    .first()
+    .waitFor({ state: "visible" });
+  const elapsedMs = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const started = performance.now();
+        let ticks = 0;
+        const step = (): void => {
+          ticks += 1;
+          if (ticks >= 6) {
+            resolve(performance.now() - started);
+            return;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+  );
+  assert.ok(
+    elapsedMs < 1500,
+    `main thread stalled with stacked idle console (${Math.round(elapsedMs)}ms for 6 frames)`,
+  );
+  await openInbox(page);
+  await page.locator(`${HOST} ${SHEET}`).waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await page.locator(`${HOST} ${SHEET}`).waitFor({ state: "hidden" });
+}
+
+async function verifyStackedConsoleForBrowser(
+  browserType: BrowserType,
+  contextOptions: Parameters<
+    Awaited<ReturnType<BrowserType["launch"]>>["newContext"]
+  >[0],
+): Promise<void> {
+  const { hubUrl, seedStackedReply, close } = await setupHub();
+  await seedStackedReply();
+  const session = await openPage(browserType, contextOptions, hubUrl);
+  try {
+    await assertResponsiveStackedConsole(session.page);
+  } finally {
+    await session.close();
+    await close();
+  }
+}
+
+void test("idle console with stacked unread reply renders without freezing Chromium or 390px WebKit", async () => {
+  await verifyStackedConsoleForBrowser(chromium, {
+    viewport: { width: 1280, height: 800 },
+  });
+  await verifyStackedConsoleForBrowser(webkit, {
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+  });
 });
