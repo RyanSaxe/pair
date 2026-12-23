@@ -8,7 +8,10 @@ import {
   type Locator,
   type Page,
 } from "playwright-core";
-import { waitForSurfaceSettled } from "./surface-settled.ts";
+import {
+  waitForSurfaceSettled,
+  waitForViewportSize,
+} from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const PAGE_HTML = `<!doctype html><html><body style="margin:0;padding:48px;font:16px/1.6 system-ui">
@@ -184,7 +187,7 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
 
   await dragFrom(settingsTitle, { x: 4000, y: 4000 });
   await page.setViewportSize({ width: 900, height: 600 });
-  await page.waitForTimeout(150);
+  await waitForViewportSize(page, 900, 600);
   const settingsShrunk = await settledBox(settings);
   assertInsideViewport(
     settingsShrunk,
@@ -192,7 +195,11 @@ void test("SettingsModal, CommandSheet, SendPopover, and OutlinePopover drag, cl
     "settings resized viewport",
   );
   await page.setViewportSize(DESKTOP.viewport);
-  await page.waitForTimeout(150);
+  await waitForViewportSize(
+    page,
+    DESKTOP.viewport.width,
+    DESKTOP.viewport.height,
+  );
 
   await settingsTitle.dblclick();
   const settingsReset = await settledBox(settings);

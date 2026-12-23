@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
-import { waitForSurfaceSettled } from "./surface-settled.ts";
+import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const SHOT_DIR = process.env.PAIR_V1_M2_SHOT_DIR ?? "";
@@ -205,7 +205,11 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
 
   // Click interactive Decision option and verify overlay Send badge updates!
   await page.getByText("Icon-only Comment", { exact: true }).click();
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() =>
+    Boolean(
+      document.querySelector<HTMLInputElement>('input[value="icon"]')?.checked,
+    ),
+  );
   await maybeShot(page, "m2-tsx-desktop-light.png");
 
   // Open Workbench and verify unread notification
@@ -215,7 +219,13 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
       ?.shadowRoot?.querySelector('[data-act="bell"]');
     if (btn instanceof HTMLElement) btn.click();
   });
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() =>
+    Boolean(
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.textContent?.includes("Agent replied"),
+    ),
+  );
   const bellText = await page.evaluate(
     () =>
       document.getElementById("__pair_overlay_host__")?.shadowRoot
@@ -258,7 +268,9 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
     targetBox.x + targetBox.width / 2,
     targetBox.y + targetBox.height / 2,
   );
-  await page.waitForTimeout(100);
+  await page
+    .locator("#__pair_overlay_host__ dialog.popover")
+    .waitFor({ state: "visible" });
   await page.evaluate(() => {
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const askBtn = shadow?.querySelector(".popover .mode-pill:nth-of-type(2)");
@@ -287,7 +299,7 @@ void test("Chrome for Testing: real TSX @/ui kit (CodeView, Decision, Formula) +
     const pop = shadow?.querySelector('dialog.popover[data-has-thread="true"]');
     return Boolean(pop?.textContent?.includes("No flicker on Enter"));
   });
-  await page.waitForTimeout(200);
+  await waitForSurfaceSettled(page.locator("#__pair_overlay_host__ .popover"));
   const afterAsk = await page.evaluate(() => {
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const pop = shadow?.querySelector("dialog.popover");
@@ -357,14 +369,16 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
     const el = document.getElementById("demo-anchored-block");
     el?.scrollIntoView({ block: "center" });
   });
-  await page.waitForTimeout(150);
-  await page
+  const cornerTrigger = page
     .locator("#__pair_overlay_host__ button.mark-corner-trigger")
-    .first()
-    .click();
-  await page.waitForTimeout(150);
+    .first();
+  await cornerTrigger.waitFor({ state: "visible" });
+  await cornerTrigger.click();
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "visible" });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(150);
+  await waitForFrames(page, 3);
   const scrolledText = await page.evaluate(
     () =>
       document
@@ -548,13 +562,15 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
     const pane = document.getElementById("pane");
     if (pane) pane.scrollTop = 180;
   });
-  await page.waitForTimeout(100);
+  const groupedBubble = page.locator(
+    `#__pair_overlay_host__ button.mark-corner-trigger[data-count="3"]`,
+  );
+  await groupedBubble.waitFor({ state: "visible" });
+  await groupedBubble.click();
   await page
-    .locator(
-      `#__pair_overlay_host__ button.mark-corner-trigger[data-count="3"]`,
-    )
-    .click();
-  await page.waitForTimeout(120);
+    .locator("#__pair_overlay_host__ .comments-drawer .cd-row")
+    .nth(2)
+    .waitFor({ state: "visible" });
   const drawerInfo = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const drawer = sr?.querySelector(".comments-drawer");
@@ -591,7 +607,14 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
     .locator("#__pair_overlay_host__ .comments-drawer .cd-row")
     .nth(secondIdx)
     .click();
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() =>
+    Boolean(
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".popover")
+        ?.textContent?.includes("Second thread on Card 2"),
+    ),
+  );
   const openedText = await page.evaluate(
     () =>
       document
@@ -659,7 +682,9 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
     "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(2)",
   );
   await askBtn.tap();
-  await page.waitForTimeout(80);
+  await page
+    .locator('#__pair_overlay_host__ .popover[data-mode="ask"]')
+    .waitFor();
   const afterAsk = await readState();
   assert.equal(afterAsk.mode, "ask");
   assert.equal(afterAsk.focused, true);
@@ -669,7 +694,9 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
     "#__pair_overlay_host__ .popover .mode-pill:nth-of-type(1)",
   );
   await noteBtn.tap();
-  await page.waitForTimeout(80);
+  await page
+    .locator('#__pair_overlay_host__ .popover[data-mode="note"]')
+    .waitFor();
   const afterNote = await readState();
   assert.equal(afterNote.mode, "note");
   assert.equal(afterNote.focused, true);

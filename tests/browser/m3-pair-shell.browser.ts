@@ -5,6 +5,7 @@ import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import { waitForFrames } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const SHOT_DIR = process.env.PAIR_V1_M3_SHOT_DIR ?? "";
@@ -296,7 +297,10 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     false,
   );
   await page.locator(".pair-doc h1").click();
-  await page.waitForTimeout(80);
+  await page.waitForFunction(() =>
+    Boolean(document.getElementById("pairSessionPop")?.hasAttribute("hidden")),
+  );
+  await waitForFrames(page, 2);
   const afterOutsideClick = await page.evaluate(() => {
     const pop = document.getElementById("pairSessionPop");
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
@@ -343,7 +347,11 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
       ?.shadowRoot?.querySelector('[data-act="action:pair-sidebar"]');
     if (btn instanceof HTMLElement) btn.click();
   });
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() =>
+    Boolean(
+      document.getElementById("pairApp")?.classList.contains("collapsed"),
+    ),
+  );
   const collapsedAfterClick = await page.evaluate(() =>
     Boolean(
       document.getElementById("pairApp")?.classList.contains("collapsed"),
@@ -364,7 +372,11 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   });
   await page.waitForSelector("math");
   await page.getByText("Feels fast and clean", { exact: true }).click();
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() =>
+    Boolean(
+      document.querySelector<HTMLInputElement>('input[value="clean"]')?.checked,
+    ),
+  );
   await maybeShot(page, "m3-quiet-tsx-cards-light.png");
 
   // Reopen sidebar, SPA-navigate from interactive-cards -> second-tsx, select a Decision,
@@ -378,7 +390,17 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   await page.locator('.pair-nav a[href$="/p/second-tsx"]').click();
   await page.waitForSelector('input[value="keep"]');
   await page.getByText("Keep selection", { exact: true }).click();
-  await page.waitForTimeout(250);
+  await page.waitForFunction(() => {
+    const bridge: unknown = Reflect.get(window, "__artifact");
+    const getInput: unknown =
+      typeof bridge === "object" && bridge !== null
+        ? Reflect.get(bridge, "getInput")
+        : null;
+    return Boolean(
+      typeof getInput === "function" &&
+      Reflect.apply(getInput, bridge, ["second-tsx::second-decision"]),
+    );
+  });
   const spaSaved = await page.evaluate(() => {
     const bridge: unknown = Reflect.get(window, "__artifact");
     const getInput: unknown =
@@ -567,7 +589,12 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
   await page
     .locator("#__pair_overlay_host__ .tec")
     .waitFor({ state: "detached" });
-  await page.waitForTimeout(240);
+  await page.waitForFunction(() => {
+    const doc = document.querySelector(".pair-doc");
+    return doc
+      ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) === 14
+      : false;
+  });
   const activeIdlePadTop = await page.evaluate(() => {
     const doc = document.querySelector(".pair-doc");
     return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;
@@ -591,7 +618,12 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
       },
     }),
   });
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() => {
+    const doc = document.querySelector(".pair-doc");
+    return doc
+      ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) === 14
+      : false;
+  });
   const hiddenPadTop = await page.evaluate(() => {
     const doc = document.querySelector(".pair-doc");
     return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;

@@ -219,8 +219,10 @@ async function verifyOverflowingConsoleExpand(
       }),
     });
   }
-  await page.locator(`${HOST} ${CONSOLE}`).waitFor({ state: "visible" });
-  await page.waitForTimeout(200);
+  await page
+    .locator(`${HOST} ${CONSOLE}[data-busy="true"] button[aria-expanded]`)
+    .first()
+    .waitFor({ state: "visible" });
   const expandFrames = await page.evaluate(
     ({ hostSel, consoleSel, ms }) =>
       new Promise<

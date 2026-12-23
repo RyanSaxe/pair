@@ -263,7 +263,17 @@ async function verifySoloArtifactsAndPhoneSheet(
     `Expected outline in fixed dock slot on rev 1: ${slotsBefore.join(",")}`,
   );
   await fx.addSoloRevision();
-  await page.waitForTimeout(150);
+  await page
+    .locator('#__pair_overlay_host__ button[data-act="outline"]')
+    .click();
+  await page
+    .locator("#__pair_overlay_host__ .outline-popover .outline-ver-item")
+    .nth(1)
+    .waitFor({ state: "visible" });
+  await page.keyboard.press("Escape");
+  await page
+    .locator("#__pair_overlay_host__ .outline-popover")
+    .waitFor({ state: "detached" });
   const slotsAfter = await readDockSlots();
   assert.deepEqual(slotsAfter, slotsBefore);
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
+import { waitForFrames } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const INTERACTIVE_TSX = `
@@ -142,7 +143,10 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
 
   // 1. Custom <div onClick> reacts on page first and does NOT open a composer
   await page.locator("#fake-div-btn").click();
-  await page.waitForTimeout(100);
+  await page.waitForFunction(
+    () => document.getElementById("div-count")?.textContent === "1",
+  );
+  await waitForFrames(page, 2);
   assert.equal(await page.locator("#div-count").textContent(), "1");
   assert.equal(await hasPopover(page), false);
 
@@ -150,7 +154,8 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   const divBox = await page.locator("#fake-div-btn").boundingBox();
   assert.ok(divBox);
   await page.mouse.move(divBox.x + 12, divBox.y + 12);
-  await page.waitForTimeout(160);
+  // Exceed HOVER_DWELL_MS (95ms) to confirm no hover outline mounts on a reacted control.
+  await page.waitForTimeout(130);
   const hasReactedHover = await page.evaluate(() =>
     Boolean(
       document
@@ -162,7 +167,10 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
 
   // 2. Canvas with setPointerCapture handles clicks without opening composer
   await page.locator("#drag-canvas").click();
-  await page.waitForTimeout(100);
+  await page.waitForFunction(
+    () => document.getElementById("canvas-count")?.textContent === "1",
+  );
+  await waitForFrames(page, 2);
   assert.equal(await page.locator("#canvas-count").textContent(), "1");
   assert.equal(await hasPopover(page), false);
 
@@ -179,7 +187,9 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
     { timeout: 3_000 },
   );
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(80);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
   assert.equal(await hasPopover(page), false);
 
   // 4. Open Radix Select -> click dock Pick element -> Select stays open -> click Rose Pine
@@ -189,7 +199,7 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
     .locator("#__pair_overlay_host__")
     .locator('[data-act="comment"]')
     .click();
-  await page.waitForTimeout(80);
+  await waitForFrames(page, 2);
   assert.equal(
     await page.locator('[role="option"]', { hasText: "Rose Pine" }).isVisible(),
     true,
@@ -218,7 +228,9 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
 
   // Escape closes ONLY our composer while Radix Select remains open
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(100);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
   assert.equal(await hasPopover(page), false);
   assert.equal(
     await page.locator('[role="option"]', { hasText: "Rose Pine" }).isVisible(),
@@ -246,10 +258,12 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   assert.match(await readPopoverHeader(page), /Rose Pine/);
   assert.equal(await page.locator("#theme-value").textContent(), "catppuccin");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(80);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
   // Second Escape (no overlay open) closes the Radix Select normally
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(120);
+  await page.locator('[role="option"]').first().waitFor({ state: "detached" });
   assert.equal(await page.locator('[role="option"]').count(), 0);
 
   // 6. Disabled shadcn button (pointer-events-none) is targetable via Pick element
@@ -275,7 +289,9 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   );
   assert.match(await readPopoverHeader(page), /Disabled Action/);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(80);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
 
   // 7. Radix Dialog: tapping content opens composer, typing keeps focus, Escape closes only composer
   await page.locator("#open-dialog-btn").click();
@@ -298,7 +314,9 @@ void test("Chrome for Testing: page-goes-first (<div onClick>, <p>, canvas, Radi
   await page.keyboard.type("Focus stays inside composer");
   assert.equal(await textarea.inputValue(), "Focus stays inside composer");
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(100);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
   assert.equal(await hasPopover(page), false);
   assert.equal(
     await page.locator("#dialog-prose").isVisible(),
@@ -329,7 +347,11 @@ void test("Playwright WebKit (375px touch): <div onClick>, <p>, and open Radix S
 
   // 1. Custom <div onClick> reacts without opening composer on touch
   await page.locator("#fake-div-btn").tap();
-  await page.waitForTimeout(120);
+  await page.waitForFunction(
+    () => document.getElementById("div-count")?.textContent === "1",
+  );
+  // Exceed WEBKIT_CLICK_FALLBACK_MS (45ms) to confirm touch tap does not open a composer.
+  await page.waitForTimeout(80);
   assert.equal(await page.locator("#div-count").textContent(), "1");
   assert.equal(await hasPopover(page), false);
 
@@ -349,7 +371,9 @@ void test("Playwright WebKit (375px touch): <div onClick>, <p>, and open Radix S
     .locator("#__pair_overlay_host__")
     .locator('.popover [aria-label="Close"]')
     .tap();
-  await page.waitForTimeout(100);
+  await page
+    .locator("#__pair_overlay_host__ .popover")
+    .waitFor({ state: "detached" });
   assert.equal(await hasPopover(page), false);
 
   // 3. Open Radix Select -> open dock overflow -> tap Pick element -> menu stays open -> tap Rose Pine
@@ -363,10 +387,10 @@ void test("Playwright WebKit (375px touch): <div onClick>, <p>, and open Radix S
       .locator("#__pair_overlay_host__")
       .locator('[data-act="more"]')
       .tap();
-    await page.waitForTimeout(80);
+    await directCommentBtn.waitFor({ state: "visible" });
   }
   await directCommentBtn.tap();
-  await page.waitForTimeout(100);
+  await waitForFrames(page, 2);
   assert.equal(
     await page.locator('[role="option"]', { hasText: "Rose Pine" }).isVisible(),
     true,

@@ -15,8 +15,61 @@ const EXPECTED_PACKAGES = [...CORE_PACKAGES, "pair"];
 
 interface PackageManifest {
   name: string;
+  bin?: string | Record<string, string>;
   dependencies?: Record<string, string>;
 }
+
+interface PackEntry {
+  name: string;
+  files: Array<{ path: string }>;
+}
+
+const REQUIRED_PACKED_FILES: Record<string, string[]> = {
+  "@ryansaxe/pair-protocol": ["package.json", "README.md", "dist/index.js"],
+  "@ryansaxe/pair-wake": [
+    "package.json",
+    "README.md",
+    "dist/index.js",
+    "listeners/opencode-plugin.js",
+    "listeners/pi-extension.js",
+  ],
+  "@ryansaxe/pair-overlay": [
+    "package.json",
+    "README.md",
+    "dist/index.js",
+    "dist/overlay.js",
+    "dist/manifest.json",
+  ],
+  "@ryansaxe/pair-ui": [
+    "package.json",
+    "README.md",
+    "dist/index.js",
+    "dist/vendor/kit.js",
+    "dist/vendor/kit.css",
+    "dist/vendor/mount.js",
+    "dist/vendor/react.js",
+  ],
+  "@ryansaxe/pair-server": ["package.json", "README.md", "dist/index.js"],
+  "@ryansaxe/pair-mcp": [
+    "package.json",
+    "README.md",
+    "dist/index.js",
+    "dist/cli.js",
+    "references/components.md",
+  ],
+  "@ryansaxe/pair": [
+    "package.json",
+    "README.md",
+    "dist/index.js",
+    "dist/cli.js",
+    "dist/mcp-cli.js",
+    "dist/client/shell.js",
+    "dist/client/shell.css",
+    "dist/client/cards.css",
+    "dist/client/manifest.json",
+    "skills/pair/SKILL.md",
+  ],
+};
 
 function readManifest(dir: string): PackageManifest {
   const raw = readFileSync(join("packages", dir, "package.json"), "utf8");
@@ -98,4 +151,57 @@ void test("core packages contain zero Pair-only workflow or route concept leaks"
     `Expected no-core-pair-concept-leaks to pass:\n${result.stderr}`,
   );
   assert.equal(result.stderr.trim(), "");
+});
+
+function manifestBinTargets(manifest: PackageManifest): string[] {
+  if (!manifest.bin) return [];
+  const raw =
+    typeof manifest.bin === "string"
+      ? [manifest.bin]
+      : Object.values(manifest.bin);
+  return raw.map((entry) => entry.replace(/^\.\//, ""));
+}
+
+function assertPackedPackage(
+  entry: PackEntry,
+  manifest: PackageManifest,
+): void {
+  const paths = new Set(entry.files.map((file) => file.path));
+  for (const required of REQUIRED_PACKED_FILES[entry.name] ?? []) {
+    assert.ok(paths.has(required), `${entry.name} tarball missing ${required}`);
+  }
+  for (const binPath of manifestBinTargets(manifest)) {
+    assert.ok(
+      paths.has(binPath),
+      `${entry.name} tarball missing bin ${binPath}`,
+    );
+  }
+  for (const filePath of paths) {
+    assert.doesNotMatch(
+      filePath,
+      /^(src|tests)\/|\.test\.|\.map$/,
+      `${entry.name} tarball must not ship ${filePath}`,
+    );
+  }
+}
+
+void test("npm pack --workspaces ships required runtime assets and excludes src/tests", () => {
+  const result = spawnSync(
+    "npm",
+    ["pack", "--workspaces", "--dry-run", "--json"],
+    { encoding: "utf8" },
+  );
+  assert.equal(
+    result.status,
+    0,
+    `npm pack --workspaces --dry-run failed:\n${result.stderr}`,
+  );
+  const packed: PackEntry[] = JSON.parse(result.stdout);
+  const byName = new Map(packed.map((entry) => [entry.name, entry]));
+  for (const dir of EXPECTED_PACKAGES) {
+    const manifest = readManifest(dir);
+    const entry = byName.get(manifest.name);
+    assert.ok(entry, `npm pack output missing ${manifest.name}`);
+    assertPackedPackage(entry, manifest);
+  }
 });

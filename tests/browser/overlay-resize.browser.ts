@@ -8,7 +8,10 @@ import {
   type Locator,
   type Page,
 } from "playwright-core";
-import { waitForSurfaceSettled } from "./surface-settled.ts";
+import {
+  waitForSurfaceSettled,
+  waitForViewportSize,
+} from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const PAGE_HTML = `<!doctype html><html><body style="margin:0;padding:48px;font:16px/1.6 system-ui">
@@ -150,7 +153,14 @@ void test("an anchored thread stays onscreen and gives extra height to its messa
   await page.keyboard.press("Shift+Tab");
   await page.keyboard.press("Enter");
   await page.locator('.popover[data-has-thread="true"]').waitFor();
-  await page.waitForTimeout(200);
+  await page.waitForFunction(() =>
+    Boolean(
+      document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector(".popover .thread")
+        ?.textContent?.includes("Is this anchored?"),
+    ),
+  );
   assert.match(await feedback(), /Is this anchored\?/);
   const before = await popover.locator(".thread").boundingBox();
   assert.ok(before);
@@ -163,7 +173,7 @@ void test("an anchored thread stays onscreen and gives extra height to its messa
   assert.ok(after && after.height > before.height + 200);
 
   await page.setViewportSize({ width: 900, height: 600 });
-  await page.waitForTimeout(200);
+  await waitForViewportSize(page, 900, 600);
   const shrunk = await settledBox(popover);
   assert.ok(shrunk.x >= 0 && shrunk.x + shrunk.width <= 900);
   assert.ok(shrunk.y >= 0 && shrunk.y + shrunk.height <= 600);

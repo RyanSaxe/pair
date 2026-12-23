@@ -3,7 +3,7 @@ import test from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
-import { waitForSurfaceSettled } from "./surface-settled.ts";
+import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
 interface GeometrySpec {
@@ -367,7 +367,7 @@ async function setSimulatedVV(
     },
     { h: height, top: offsetTop },
   );
-  await waitSettle(page, 140);
+  await waitSettle(page);
 }
 
 async function clearSimulatedVV(page: Page): Promise<void> {
@@ -377,17 +377,18 @@ async function clearSimulatedVV(page: Page): Promise<void> {
       fn();
     }
   });
-  await waitSettle(page, 100);
+  await waitSettle(page);
 }
 
-async function waitSettle(page: Page, ms = 120): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-  if (ms > 0) await page.waitForTimeout(ms);
+async function waitSettle(page: Page): Promise<void> {
+  await waitForFrames(page, 3);
+  await page.evaluate(async () => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    if (!sr) return;
+    await Promise.allSettled(
+      sr.getAnimations().map((animation) => animation.finished),
+    );
+  });
 }
 
 async function gotoOverlayPage(page: Page, url: string): Promise<void> {
@@ -401,7 +402,7 @@ async function gotoOverlayPage(page: Page, url: string): Promise<void> {
       ),
     { timeout: 10_000 },
   );
-  await waitSettle(page, 180);
+  await waitSettle(page);
 }
 
 async function clickDockItem(
@@ -436,7 +437,9 @@ async function clickDockItem(
   );
 
   if (!clicked) {
-    await waitSettle(page, 80);
+    await page
+      .locator("#__pair_overlay_host__ .dock-overflow-menu")
+      .waitFor({ state: "visible" });
     const overflowClicked = await page.evaluate((query) => {
       const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
       if (!sr) return false;
@@ -458,7 +461,7 @@ async function clickDockItem(
       `Expected dock action matching "${labelQuery}" in dock or overflow menu`,
     );
   }
-  await waitSettle(page, 140);
+  await waitSettle(page);
 }
 
 async function measureBox(
@@ -603,7 +606,7 @@ async function verifyGeometry(
       );
 
       await clickDockItem(page, "Toggle sidebar");
-      await waitSettle(page, 180);
+      await waitSettle(page);
       const drawer = await page.evaluate(() => {
         const rail = document.querySelector(".pair-rail");
         const nav = document.querySelector(".pair-nav");
@@ -628,14 +631,14 @@ async function verifyGeometry(
       await page.click(".pair-scrim", {
         position: { x: geo.width - 20, y: 20 },
       });
-      await waitSettle(page, 200);
+      await waitSettle(page);
     }
 
     for (const s of OVERLAY_SURFACES) {
       await clickDockItem(page, s.action, s.fallback);
       if (s.afterOpenSel) {
         await page.locator(`#__pair_overlay_host__ ${s.afterOpenSel}`).click();
-        await waitSettle(page, 120);
+        await waitSettle(page);
       }
       if (geo.kbHeight !== null) {
         await setSimulatedVV(page, geo.kbHeight, geo.kbOffsetTop);
@@ -646,7 +649,10 @@ async function verifyGeometry(
         await clearSimulatedVV(page);
       }
       await page.keyboard.press("Escape");
-      await waitSettle(page, 100);
+      await page
+        .locator(`#__pair_overlay_host__ ${s.surfaceSel}`)
+        .waitFor({ state: "detached" });
+      await waitSettle(page);
     }
   } finally {
     await context.close();
@@ -687,15 +693,21 @@ async function verifyWorkDockNoPageShift(
         ?.shadowRoot?.querySelector<HTMLButtonElement>(".dock .grip")
         ?.click();
     });
-    await page.waitForTimeout(260);
+    await page
+      .locator("#__pair_overlay_host__ .dock.min:not(.folding)")
+      .waitFor();
+    await waitSettle(page);
     assert.equal(await readDoc(), before, `${spec.label}: fold shifted doc`);
     await page.evaluate(() => {
       document
         .getElementById("__pair_overlay_host__")
-        ?.shadowRoot?.querySelector<HTMLElement>(".dock.min button, .dock.min")
+        ?.shadowRoot?.querySelector<HTMLElement>(".dock.min .grip")
         ?.click();
     });
-    await page.waitForTimeout(260);
+    await page
+      .locator("#__pair_overlay_host__ .dock:not(.min):not(.folding)")
+      .waitFor();
+    await waitSettle(page);
     assert.equal(await readDoc(), before, `${spec.label}: unfold shifted doc`);
   } finally {
     await ctx.close();
@@ -879,6 +891,9 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ runId: "main", state: "done", text: "Done" }),
       });
+      await page
+        .locator('#__pair_overlay_host__ .tec[data-idle="true"]')
+        .waitFor({ state: "visible" });
 
       // Ceiling retract and expand never shift host page layout
       await page
@@ -886,20 +901,20 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
           '#__pair_overlay_host__ button[aria-label="Retract status console"]',
         )
         .click();
-      await waitSettle(page, 100);
       await page
         .locator("#__pair_overlay_host__ .tec.is-tucked")
         .waitFor({ state: "visible" });
+      await waitSettle(page);
       assert.equal(await readHeadingTop(), baselineHeadingTop);
       await page
         .locator(
           '#__pair_overlay_host__ button[aria-label="Expand status console"]',
         )
         .click();
-      await waitSettle(page, 100);
       await page
         .locator("#__pair_overlay_host__ .tec:not(.is-tucked)")
         .waitFor({ state: "visible" });
+      await waitSettle(page);
       assert.equal(await readHeadingTop(), baselineHeadingTop);
 
       await gotoOverlayPage(page, overviewUrl);
@@ -912,7 +927,7 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       // Nested Pair artifact iframe must not double-mount a second overlay host
       const frame = page.frameLocator("#geo-embedded-frame");
       await frame.locator("#inner-proto").waitFor({ state: "visible" });
-      await waitSettle(page, 160);
+      await waitSettle(page);
       assert.equal(
         await frame.locator("#__pair_overlay_host__").count(),
         0,
@@ -923,7 +938,7 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
         const dlg = document.getElementById("geo-native-modal");
         if (dlg instanceof HTMLDialogElement) dlg.showModal();
       });
-      await waitSettle(page, 140);
+      await waitSettle(page);
       assert.equal(
         await countVisiblePins(page),
         0,
@@ -934,7 +949,7 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
         const dlg = document.getElementById("geo-native-modal");
         if (dlg instanceof HTMLDialogElement) dlg.close();
       });
-      await waitSettle(page, 140);
+      await waitSettle(page);
       assert.ok(
         (await countVisiblePins(page)) >= 1,
         "Pins must reappear after native dialog closes",
@@ -943,12 +958,12 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       await gotoOverlayPage(page, workUrl);
       const proposedTab = page.locator('[data-work-tab-btn="proposed"]');
       await proposedTab.click();
-      await waitSettle(page, 120);
+      await waitSettle(page);
       const workPins = await countVisiblePins(page);
       assert.ok(workPins >= 1, `Expected visible pin on Work, got ${workPins}`);
 
       await page.click('[data-proposal-menu-toggle="1"]');
-      await waitSettle(page, 140);
+      await waitSettle(page);
       assert.equal(
         await countVisiblePins(page),
         0,
@@ -956,7 +971,7 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       );
 
       await page.keyboard.press("Escape");
-      await waitSettle(page, 140);
+      await waitSettle(page);
       assert.ok(
         (await countVisiblePins(page)) >= 1,
         "Pins must reappear after .pair-prop-menu closes",
