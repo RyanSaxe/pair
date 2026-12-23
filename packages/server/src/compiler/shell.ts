@@ -25,6 +25,10 @@ export function buildImportMap(
   for (const [specifier, fileName] of vendorEntries) {
     imports[specifier] = vendorAssetUrl(fileName, getAssetHash);
   }
+  imports["@ryansaxe/pair-ui/mount"] ??= vendorAssetUrl(
+    "mount.js",
+    getAssetHash,
+  );
   return { imports };
 }
 
@@ -85,6 +89,9 @@ export function buildTsxShellHtml(options: {
       ? ""
       : `\n  <script id="__pair_snapshot_inputs__" type="application/json">${safeJsonForScript(options.snapshotInputs)}</script>`;
   const safeModuleUrl = safeJsonForScript(options.moduleUrl);
+  const safeMountUrl = safeJsonForScript(
+    vendorAssetUrl("mount.js", options.getAssetHash),
+  );
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
   const themeStyle = formatInlineStyleTag(
     options.userKitCss,
@@ -112,89 +119,15 @@ export function buildTsxShellHtml(options: {
   <div id="__pair_tsx_root__"></div>
   <script id="__pair_data__" type="application/json">${dataJson}</script>${snapshotInputsTag}
   <script type="module">
-    import { Component as ReactComponent, createElement } from "react";
-    import { createRoot } from "react-dom/client";
-
-    const rootEl = document.getElementById("__pair_tsx_root__");
+    import { mountTsxModule } from ${safeMountUrl};
     const dataEl = document.getElementById("__pair_data__");
     const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
-
-    function showRuntimeError(err) {
-      if (!rootEl) return;
-      const msg = err instanceof Error ? (err.stack || err.message) : String(err);
-      const wrap = document.createElement("main");
-      wrap.className = "pk-page";
-      const box = document.createElement("section");
-      box.className = "pk-callout";
-      box.dataset.tone = "danger";
-      const heading = document.createElement("div");
-      heading.className = "pk-callout-title";
-      heading.textContent = "Page runtime error";
-      const pre = document.createElement("pre");
-      pre.className = "pk-error-pre";
-      pre.textContent = msg;
-      box.append(heading, pre);
-      wrap.append(box);
-      rootEl.replaceChildren(wrap);
-    }
-
-    class ArtifactErrorBoundary extends ReactComponent {
-      constructor(props) {
-        super(props);
-        this.state = { error: null };
-      }
-      static getDerivedStateFromError(error) {
-        return { error };
-      }
-      render() {
-        if (this.state.error) {
-          const msg = this.state.error instanceof Error
-            ? (this.state.error.stack || this.state.error.message)
-            : String(this.state.error);
-          return createElement(
-            "main",
-            { className: "pk-page" },
-            createElement(
-              "section",
-              { className: "pk-callout", "data-tone": "danger" },
-              createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
-              createElement("pre", { className: "pk-error-pre" }, msg),
-            ),
-          );
-        }
-        return this.props.children;
-      }
-    }
-
-    async function importWithRetry(url) {
-      const delays = [250, 500, 900, 1400];
-      for (let i = 0; ; i += 1) {
-        try {
-          const target = i === 0 ? url : url + (url.includes("?") ? "&" : "?") + "retry=" + i;
-          return await import(target);
-        } catch (err) {
-          if (i >= delays.length || !(err instanceof TypeError)) throw err;
-          await new Promise((r) => setTimeout(r, delays[i]));
-        }
-      }
-    }
-
-    try {
-      const mod = await importWithRetry(${safeModuleUrl});
-      const ArtifactView = mod.default || mod.Artifact || mod.App;
-      if (typeof ArtifactView !== "function") {
-        throw new Error("TSX artifact must export a default React component.");
-      }
-      createRoot(rootEl).render(
-        createElement(
-          ArtifactErrorBoundary,
-          null,
-          createElement(ArtifactView, { data }),
-        ),
-      );
-    } catch (err) {
-      showRuntimeError(err);
-    }
+    await mountTsxModule({
+      rootEl: document.getElementById("__pair_tsx_root__"),
+      moduleUrl: ${safeModuleUrl},
+      data,
+      wrapInMain: true,
+    });
   </script>${overlayBlock}
 </body>
 </html>`;

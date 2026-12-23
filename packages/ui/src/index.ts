@@ -7,7 +7,6 @@ export {
   type CodeViewProps,
 } from "./components/CodeView.tsx";
 export {
-  Alert,
   Button,
   DataTable,
   Input,
@@ -15,8 +14,6 @@ export {
   Separator,
   Table,
   Textarea,
-  type AlertProps,
-  type AlertTone,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,
@@ -37,6 +34,7 @@ export {
   type FormulaTone,
 } from "./components/Formula.tsx";
 export {
+  Alert,
   Badge,
   Callout,
   Card,
@@ -45,6 +43,8 @@ export {
   Page,
   Section,
   Tabs,
+  type AlertProps,
+  type AlertTone,
   type BadgeProps,
   type CalloutProps,
   type CardProps,

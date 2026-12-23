@@ -23,7 +23,7 @@ const PACKAGES = [
   { dir: "overlay", entries: ["src/index.ts"], preserveDist: true },
   {
     dir: "ui",
-    entries: ["src/index.ts", "src/radix.ts", "src/vendor.ts"],
+    entries: ["src/index.ts", "src/radix.ts", "src/vendor.ts", "src/mount.ts"],
     preserveDist: true,
   },
   { dir: "server", entries: ["src/index.ts"] },
@@ -60,6 +60,7 @@ const PATH_MAP = {
   "@ryansaxe/pair-ui": ["./packages/ui/src/index.ts"],
   "@ryansaxe/pair-ui/radix": ["./packages/ui/src/radix.ts"],
   "@ryansaxe/pair-ui/vendor": ["./packages/ui/src/vendor.ts"],
+  "@ryansaxe/pair-ui/mount": ["./packages/ui/src/mount.ts"],
   "@ryansaxe/pair-server": ["./packages/server/src/index.ts"],
   "@ryansaxe/pair-mcp": ["./packages/mcp/src/index.ts"],
   "@ryansaxe/pair": ["./packages/pair/src/index.ts"],

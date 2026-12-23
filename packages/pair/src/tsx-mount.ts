@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import { VENDOR_IMPORT_ENTRIES } from "@ryansaxe/pair-server";
 
 export interface TsxMountOptions {
@@ -16,20 +17,10 @@ export interface RenderTsxExportOptions {
 }
 
 type BundleTsxFn = (source: string) => string;
-type ReadVendorFileFn = (relPath: string) => Buffer | null;
 
 let cachedBundleTsx: BundleTsxFn | null | undefined;
 let cachedExportKitCss: string | null | undefined;
 let cachedVendorDistDir: string | null | undefined;
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function safeJsonForScript(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");
@@ -43,21 +34,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function getCallable(
-  obj: unknown,
-  key: string,
-): ((...args: unknown[]) => unknown) | null {
-  if (!isRecord(obj)) return null;
-  const candidate: unknown = Reflect.get(obj, key);
-  if (typeof candidate !== "function") return null;
-  return (...args: unknown[]): unknown => Reflect.apply(candidate, obj, args);
-}
-
 function loadServerRequire(): NodeRequire | null {
   try {
     const localReq = createRequire(import.meta.url);
-    const serverEntry = localReq.resolve("@ryansaxe/pair-server");
-    return createRequire(serverEntry);
+    return createRequire(localReq.resolve("@ryansaxe/pair-server"));
   } catch {
     return null;
   }
@@ -68,40 +48,36 @@ function resolveVendorDistDir(): string | null {
   try {
     const serverReq = loadServerRequire();
     if (!serverReq) return (cachedVendorDistDir = null);
-    const vendorEntry = serverReq.resolve("@ryansaxe/pair-ui/vendor");
-    const candidates = [
-      path.join(path.dirname(vendorEntry), "vendor"),
-      path.resolve(path.dirname(vendorEntry), "..", "dist", "vendor"),
-    ];
+    const vendorDir = path.dirname(
+      serverReq.resolve("@ryansaxe/pair-ui/vendor"),
+    );
     cachedVendorDistDir =
-      candidates.find((dir) => existsSync(path.join(dir, "react.js"))) ?? null;
+      [
+        path.join(vendorDir, "vendor"),
+        path.resolve(vendorDir, "..", "dist", "vendor"),
+      ].find((dir) => existsSync(path.join(dir, "react.js"))) ?? null;
     return cachedVendorDistDir;
   } catch {
     return (cachedVendorDistDir = null);
   }
 }
 
-function loadReadVendorFile(): ReadVendorFileFn | null {
-  try {
-    const serverReq = loadServerRequire();
-    if (!serverReq) return null;
-    const vendorMod: unknown = serverReq("@ryansaxe/pair-ui/vendor");
-    const fn = getCallable(vendorMod, "readUiVendorFile");
-    if (!fn) return null;
-    return (relPath: string): Buffer | null => {
-      const raw = fn(relPath);
-      return Buffer.isBuffer(raw) ? raw : null;
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function readExportKitCss(): string | null {
   if (cachedExportKitCss !== undefined) return cachedExportKitCss;
-  const readVendor = loadReadVendorFile();
-  const raw = readVendor ? readVendor("kit.css") : null;
-  cachedExportKitCss = raw ? raw.toString("utf8") : null;
+  try {
+    const serverReq = loadServerRequire();
+    const vendorMod: unknown = serverReq?.("@ryansaxe/pair-ui/vendor");
+    const fn: unknown = isRecord(vendorMod)
+      ? Reflect.get(vendorMod, "readUiVendorFile")
+      : null;
+    const raw: unknown =
+      typeof fn === "function"
+        ? Reflect.apply(fn, vendorMod, ["kit.css"])
+        : null;
+    cachedExportKitCss = Buffer.isBuffer(raw) ? raw.toString("utf8") : null;
+  } catch {
+    cachedExportKitCss = null;
+  }
   return cachedExportKitCss;
 }
 
@@ -114,18 +90,13 @@ function buildVendorAliasMap(vendorDir: string): Record<string, string> {
 }
 
 function extractBundledText(raw: unknown): string {
-  if (!isRecord(raw)) {
-    throw new Error("Invalid esbuild bundle output.");
-  }
-  const files: unknown = Reflect.get(raw, "outputFiles");
-  if (!Array.isArray(files) || files.length === 0) {
+  const files: unknown = isRecord(raw) ? Reflect.get(raw, "outputFiles") : null;
+  const first: unknown = Array.isArray(files) ? files[0] : null;
+  const text: unknown = isRecord(first) ? Reflect.get(first, "text") : null;
+  if (typeof text !== "string") {
     throw new Error("esbuild produced no output files.");
   }
-  const first: unknown = files[0];
-  if (!isRecord(first) || typeof Reflect.get(first, "text") !== "string") {
-    throw new Error("Invalid esbuild output file.");
-  }
-  return String(Reflect.get(first, "text"));
+  return text;
 }
 
 function getBundleTsx(): BundleTsxFn | null {
@@ -133,15 +104,13 @@ function getBundleTsx(): BundleTsxFn | null {
   try {
     const serverReq = loadServerRequire();
     const vendorDir = resolveVendorDistDir();
-    if (!serverReq || !vendorDir) {
-      cachedBundleTsx = null;
-      return null;
-    }
-    const esbuildMod: unknown = serverReq("esbuild");
-    const buildSync = getCallable(esbuildMod, "buildSync");
-    if (!buildSync) {
-      cachedBundleTsx = null;
-      return null;
+    const esbuildMod: unknown =
+      serverReq && vendorDir ? serverReq("esbuild") : null;
+    const buildSync: unknown = isRecord(esbuildMod)
+      ? Reflect.get(esbuildMod, "buildSync")
+      : null;
+    if (!vendorDir || typeof buildSync !== "function") {
+      return (cachedBundleTsx = null);
     }
     const alias = buildVendorAliasMap(vendorDir);
     cachedBundleTsx = (source: string): string => {
@@ -151,33 +120,32 @@ function getBundleTsx(): BundleTsxFn | null {
         'export { createElement as __pairCreateElement } from "react";',
         'export { createRoot as __pairCreateRoot } from "react-dom/client";',
       ].join("\n");
-      const raw = buildSync({
-        stdin: {
-          contents: entrySource,
-          loader: "tsx",
-          resolveDir: vendorDir,
-          sourcefile: "page.tsx",
+      const raw: unknown = Reflect.apply(buildSync, esbuildMod, [
+        {
+          stdin: {
+            contents: entrySource,
+            loader: "tsx",
+            resolveDir: vendorDir,
+            sourcefile: "page.tsx",
+          },
+          bundle: true,
+          write: false,
+          format: "iife",
+          globalName: "__pairExportMod",
+          platform: "browser",
+          jsx: "automatic",
+          target: "es2022",
+          minify: true,
+          logLevel: "silent",
+          define: { "process.env.NODE_ENV": '"production"' },
+          alias,
         },
-        bundle: true,
-        write: false,
-        format: "iife",
-        globalName: "__pairExportMod",
-        platform: "browser",
-        jsx: "automatic",
-        target: "es2022",
-        minify: true,
-        logLevel: "silent",
-        define: {
-          "process.env.NODE_ENV": '"production"',
-        },
-        alias,
-      });
+      ]);
       return extractBundledText(raw);
     };
     return cachedBundleTsx;
   } catch {
-    cachedBundleTsx = null;
-    return null;
+    return (cachedBundleTsx = null);
   }
 }
 
@@ -304,6 +272,7 @@ export function buildPairImportMapTag(): string {
   for (const [specifier, fileName] of VENDOR_IMPORT_ENTRIES) {
     imports[specifier] = `/__pair/vendor/${fileName}`;
   }
+  imports["@ryansaxe/pair-ui/mount"] ??= "/__pair/vendor/mount.js";
   return `<script type="importmap">${safeJsonForScript({ imports })}</script>`;
 }
 
@@ -329,66 +298,15 @@ export function buildTsxMountMarkup(
   return `<div id="__pair_tsx_root__" data-tsx-page="1"${pageIdAttr}></div>
 <script id="__pair_data__" type="application/json">${dataJson}</script>
 <script type="module">
-  import { Component as ReactComponent, createElement } from "react";
-  import { createRoot } from "react-dom/client";
-
-  const rootEl = document.getElementById("__pair_tsx_root__");
+  import { mountTsxModule } from "/__pair/vendor/mount.js";
   const dataEl = document.getElementById("__pair_data__");
   const data = dataEl?.textContent ? JSON.parse(dataEl.textContent) : {};
-
-  function showError(err) {
-    if (!rootEl) return;
-    const msg = err instanceof Error ? (err.stack || err.message) : String(err);
-    const box = document.createElement("section");
-    box.className = "pk-callout";
-    box.dataset.tone = "danger";
-    const title = document.createElement("div");
-    title.className = "pk-callout-title";
-    title.textContent = "Page runtime error";
-    const pre = document.createElement("pre");
-    pre.className = "pk-error-pre";
-    pre.textContent = msg;
-    box.append(title, pre);
-    rootEl.replaceChildren(box);
-  }
-
-  class PageErrorBoundary extends ReactComponent {
-    constructor(props) {
-      super(props);
-      this.state = { error: null };
-    }
-    static getDerivedStateFromError(error) {
-      return { error };
-    }
-    render() {
-      if (this.state.error) {
-        const msg = this.state.error instanceof Error
-          ? (this.state.error.stack || this.state.error.message)
-          : String(this.state.error);
-        return createElement(
-          "section",
-          { className: "pk-callout", "data-tone": "danger" },
-          createElement("div", { className: "pk-callout-title" }, "Page runtime error"),
-          createElement("pre", { className: "pk-error-pre" }, msg),
-        );
-      }
-      return this.props.children;
-    }
-  }
-
-  try {
-    const mod = await import(${safeUrl});
-    const View = mod.default || mod.Artifact || mod.App;
-    if (typeof View !== "function") {
-      throw new Error("TSX page must export a default React component.");
-    }
-    const root = createRoot(rootEl);
-    window.__PAIR_TSX_ROOT__ = root;
-    root.render(
-      createElement(PageErrorBoundary, null, createElement(View, { data })),
-    );
-  } catch (err) {
-    showError(err);
-  }
+  await mountTsxModule({
+    rootEl: document.getElementById("__pair_tsx_root__"),
+    moduleUrl: ${safeUrl},
+    data,
+    retry: false,
+    storeGlobalRoot: true,
+  });
 </script>`;
 }

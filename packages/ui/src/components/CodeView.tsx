@@ -4,7 +4,7 @@
  * per-line rendering and token emphasis to CodeLineRow.
  */
 import type { CSSProperties, ReactElement } from "react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import {
   computeLineDiff,
   pairSplitRows,
@@ -12,6 +12,7 @@ import {
   type DiffRow,
 } from "../diff.ts";
 import { useCompactMedia } from "../hooks/useCompactMedia.ts";
+import { useCopyFeedback } from "../hooks/useCopyFeedback.ts";
 import { useShikiTokens, type CodeToken } from "../hooks/useShikiTokens.ts";
 import { cx } from "./classNames.ts";
 import { CodeLineRow } from "./CodeLine.tsx";
@@ -100,36 +101,15 @@ function UnifiedDiffBody(props: DiffBodyProps): ReactElement {
   );
 }
 
-function SplitCell(props: {
+interface SplitLineProps {
   file: string;
   row?: DiffRow;
   lineOffset: number;
   tokens: CodeToken[][] | null;
   side: "old" | "new";
-}): ReactElement {
-  const { lineNumber, lineTokens } = resolveSplitLine(props);
-  return (
-    <div className="pk-split-cell">
-      <CodeLineRow
-        file={props.file}
-        lineNumber={lineNumber}
-        side={props.side}
-        kind={props.row?.kind}
-        text={props.row?.text ?? ""}
-        tokens={lineTokens}
-        emphasis={props.row?.emphasis}
-      />
-    </div>
-  );
 }
 
-function SplitPaneLine(props: {
-  file: string;
-  row?: DiffRow;
-  lineOffset: number;
-  tokens: CodeToken[][] | null;
-  side: "old" | "new";
-}): ReactElement {
+function SplitPaneLine(props: SplitLineProps): ReactElement {
   const { lineNumber, lineTokens } = resolveSplitLine(props);
   return (
     <CodeLineRow
@@ -141,6 +121,14 @@ function SplitPaneLine(props: {
       tokens={lineTokens}
       emphasis={props.row?.emphasis}
     />
+  );
+}
+
+function SplitCell(props: SplitLineProps): ReactElement {
+  return (
+    <div className="pk-split-cell">
+      <SplitPaneLine {...props} />
+    </div>
   );
 }
 
@@ -393,81 +381,6 @@ function resolveEffectiveMode(
   return isNarrow && viewMode === "split" ? "unified" : viewMode;
 }
 
-function copyWithRangeSelection(text: string): boolean {
-  if (!document.body || typeof window === "undefined") return false;
-  const span = document.createElement("span");
-  span.textContent = text;
-  span.contentEditable = "true";
-  span.style.position = "fixed";
-  span.style.top = "0";
-  span.style.left = "0";
-  span.style.opacity = "0";
-  span.style.whiteSpace = "pre";
-  span.style.userSelect = "text";
-  document.body.append(span);
-  const sel = window.getSelection();
-  try {
-    const range = document.createRange();
-    range.selectNodeContents(span);
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    sel?.removeAllRanges();
-    span.remove();
-  }
-}
-
-function copyWithTextareaFallback(text: string): boolean {
-  if (typeof document === "undefined" || !document.body || text.length === 0) {
-    return false;
-  }
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.style.position = "fixed";
-  textarea.style.top = "0";
-  textarea.style.left = "0";
-  textarea.style.width = "1px";
-  textarea.style.height = "1px";
-  textarea.style.padding = "0";
-  textarea.style.border = "0";
-  textarea.style.opacity = "0";
-  textarea.style.fontSize = "16px";
-  document.body.append(textarea);
-  let ok = false;
-  try {
-    textarea.focus({ preventScroll: true });
-    textarea.select();
-    textarea.setSelectionRange(0, text.length);
-    ok = document.execCommand("copy");
-  } catch {
-    ok = false;
-  } finally {
-    textarea.remove();
-  }
-  return ok || copyWithRangeSelection(text);
-}
-
-async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (text.length === 0) return false;
-  const canUseAsyncClipboard =
-    typeof window !== "undefined" &&
-    window.isSecureContext &&
-    typeof navigator !== "undefined" &&
-    typeof navigator.clipboard?.writeText === "function";
-  if (canUseAsyncClipboard) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      return copyWithTextareaFallback(text);
-    }
-  }
-  return copyWithTextareaFallback(text);
-}
-
 function resolveCodeFile(props: CodeViewProps): string {
   const candidate = props.file?.trim() || props.title?.trim();
   return candidate && candidate.length > 0 ? candidate : "snippet";
@@ -481,8 +394,7 @@ export function CodeView(props: CodeViewProps): ReactElement {
     props.mode ?? (isDiff ? "unified" : "code"),
   );
   const [wrap, setWrap] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const copyTimerRef = useRef<number | null>(null);
+  const { copied, copy } = useCopyFeedback(1500);
   const effectiveMode = resolveEffectiveMode(viewMode, isNarrow);
   const beforeCode = trimSingleTrailingNewline(props.before ?? "");
   const afterCode = trimSingleTrailingNewline(
@@ -494,20 +406,6 @@ export function CodeView(props: CodeViewProps): ReactElement {
   const stats = {
     added: rows.filter((r) => r.kind === "add").length,
     removed: rows.filter((r) => r.kind === "del").length,
-  };
-
-  const handleCopy = (): void => {
-    void copyTextToClipboard(afterCode).then((ok) => {
-      if (!ok) return;
-      setCopied(true);
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
-      copyTimerRef.current = window.setTimeout(() => {
-        copyTimerRef.current = null;
-        setCopied(false);
-      }, 1500);
-    });
   };
 
   const mergedStyle: CSSProperties = {
@@ -533,7 +431,7 @@ export function CodeView(props: CodeViewProps): ReactElement {
         copied={copied}
         onChangeMode={setViewMode}
         onToggleWrap={() => setWrap((w) => !w)}
-        onCopy={handleCopy}
+        onCopy={() => copy(afterCode)}
       />
       <CodeViewBody
         file={file}

@@ -120,12 +120,6 @@
     background-attachment: local, local, scroll, scroll;
   }
 
-  @media (pointer: fine) {
-    .pk-formula-stage {
-      scrollbar-width: thin;
-    }
-  }
-
   .pk-formula-stage math {
     flex: none;
     margin-inline: auto;

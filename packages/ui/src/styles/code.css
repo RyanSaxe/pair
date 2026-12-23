@@ -438,25 +438,7 @@
     overflow-y: hidden;
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
-    scrollbar-width: auto;
     padding: 8px 0;
-  }
-
-  .pk-split-pane::-webkit-scrollbar {
-    height: 6px;
-  }
-
-  .pk-split-pane::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .pk-split-pane::-webkit-scrollbar-thumb {
-    background: var(--line-2, var(--pk-border-strong));
-    border-radius: 999px;
-  }
-
-  .pk-split-pane::-webkit-scrollbar-thumb:hover {
-    background: var(--fg-3, var(--pk-muted));
   }
 
   .pk-split-pane + .pk-split-pane {

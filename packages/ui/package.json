@@ -20,6 +20,10 @@
     "./vendor": {
       "types": "./dist/vendor.d.ts",
       "default": "./dist/vendor.js"
+    },
+    "./mount": {
+      "types": "./dist/mount.d.ts",
+      "default": "./dist/mount.js"
     }
   },
   "engines": {

@@ -162,6 +162,7 @@ await Promise.all([
       "lucide-react": "pair-shim:lucide-react",
       kit: resolve(rootDir, "packages/ui/src/index.ts"),
       radix: resolve(rootDir, "packages/ui/src/radix.ts"),
+      mount: resolve(rootDir, "packages/ui/src/mount.ts"),
     },
     external: ["echarts", "@observablehq/plot", "pele", "temml"],
     outdir: vendorDir,

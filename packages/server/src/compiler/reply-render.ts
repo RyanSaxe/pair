@@ -305,6 +305,9 @@ export function buildTsxReplyShellHtml(options: {
     buildImportMap(options.vendorEntries, options.getAssetHash),
   );
   const safeModuleUrl = safeJsonForScript(options.moduleUrl);
+  const safeMountUrl = safeJsonForScript(
+    vendorAssetUrl("mount.js", options.getAssetHash),
+  );
   const kitCssUrl = vendorAssetUrl("kit.css", options.getAssetHash);
   const resizeScript = buildResizeAndThemeScript(options.frameId);
   const tokenStyle = formatReplyTokensTag(options.userKitCss);
@@ -323,59 +326,14 @@ export function buildTsxReplyShellHtml(options: {
 <body>
   <div id="__pair_reply_root__"></div>
   <script type="module">
-    import { Component as ReactComponent, createElement } from "react";
-    import { createRoot } from "react-dom/client";
-
-    const rootEl = document.getElementById("__pair_reply_root__");
-
-    function showError(err) {
-      if (!rootEl) return;
-      const msg = err instanceof Error ? (err.stack || err.message) : String(err);
-      const box = document.createElement("section");
-      box.className = "pk-callout";
-      box.dataset.tone = "danger";
-      const pre = document.createElement("pre");
-      pre.className = "pk-error-pre";
-      pre.textContent = msg;
-      box.append(pre);
-      rootEl.replaceChildren(box);
-    }
-
-    class ReplyErrorBoundary extends ReactComponent {
-      constructor(props) {
-        super(props);
-        this.state = { error: null };
-      }
-      static getDerivedStateFromError(error) {
-        return { error };
-      }
-      render() {
-        if (this.state.error) {
-          const msg = this.state.error instanceof Error
-            ? (this.state.error.stack || this.state.error.message)
-            : String(this.state.error);
-          return createElement(
-            "section",
-            { className: "pk-callout", "data-tone": "danger" },
-            createElement("pre", { className: "pk-error-pre" }, msg),
-          );
-        }
-        return this.props.children;
-      }
-    }
-
-    try {
-      const mod = await import(${safeModuleUrl});
-      const ReplyView = mod.default || mod.Reply || mod.Artifact || mod.App;
-      if (typeof ReplyView !== "function") {
-        throw new Error("TSX reply must export a default React component.");
-      }
-      createRoot(rootEl).render(
-        createElement(ReplyErrorBoundary, null, createElement(ReplyView)),
-      );
-    } catch (err) {
-      showError(err);
-    }
+    import { mountTsxModule } from ${safeMountUrl};
+    await mountTsxModule({
+      rootEl: document.getElementById("__pair_reply_root__"),
+      moduleUrl: ${safeModuleUrl},
+      exportNames: ["default", "Reply", "Artifact", "App"],
+      title: null,
+      retry: false,
+    });
   </script>
   ${resizeScript}
 </body>

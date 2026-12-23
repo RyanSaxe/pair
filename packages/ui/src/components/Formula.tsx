@@ -13,6 +13,7 @@ import {
   type FormulaTone,
   type ResolvedFormulaPart,
 } from "../formulaTex.ts";
+import { useCopyFeedback } from "../hooks/useCopyFeedback.ts";
 import {
   useFormulaStageHover,
   useTemml,
@@ -45,28 +46,6 @@ interface RenderedFormula {
   mainHtml: string;
   parts: RenderedPartItem[];
   error: string | null;
-}
-
-async function copyFormulaTex(text: string): Promise<boolean> {
-  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback
-    }
-  }
-  if (typeof document === "undefined" || !document.body) return false;
-  const textarea = document.createElement("textarea");
-  textarea.value = text;
-  textarea.setAttribute("readonly", "");
-  textarea.style.cssText = "position:fixed;opacity:0;pointer-events:none";
-  document.body.append(textarea);
-  textarea.focus();
-  textarea.select();
-  const ok = document.execCommand("copy");
-  textarea.remove();
-  return ok;
 }
 
 const TEMML_TRUST_DATA = (ctx: { command?: string }): boolean =>
@@ -120,8 +99,7 @@ function renderFormulaMarkup(
 }
 
 function FormulaCopyButton(props: { tex: string }): ReactElement {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
+  const { copied, copy } = useCopyFeedback(1400);
 
   return (
     <button
@@ -129,17 +107,7 @@ function FormulaCopyButton(props: { tex: string }): ReactElement {
       className="pk-formula-copy"
       data-copied={copied}
       data-pair-ignore="true"
-      onClick={() => {
-        void copyFormulaTex(stripPartWrappers(props.tex)).then((ok) => {
-          if (!ok) return;
-          setCopied(true);
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-          timerRef.current = window.setTimeout(() => {
-            timerRef.current = null;
-            setCopied(false);
-          }, 1400);
-        });
-      }}
+      onClick={() => copy(stripPartWrappers(props.tex))}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <rect width="14" height="14" x="8" y="8" rx="2" />

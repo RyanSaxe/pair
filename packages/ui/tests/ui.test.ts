@@ -69,6 +69,7 @@ void test("ui vendor bundle ships kit.js, radix.js (lazy-split), kit.css (@layer
     "Expected dist/vendor/react-dom-client.js",
   );
   assert.ok(readUiVendorFile("temml.js"), "Expected dist/vendor/temml.js");
+  assert.ok(readUiVendorFile("mount.js"), "Expected dist/vendor/mount.js");
 
   // Strict path containment rejects traversal and empty paths
   assert.equal(readUiVendorFile(""), null);
