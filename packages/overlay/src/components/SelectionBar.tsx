@@ -1,9 +1,6 @@
 /**
  * Dark-ink document-anchored floating selection toolbar offering Note and Ask
- * on selected text with zero scroll-time JS. On mobile / coarse pointers,
- * places the toolbar 36px below the selection (clear of the native iOS
- * Copy | Look Up | Translate callout above the text), flipping above only
- * when there is not enough room above the bottom dock.
+ * on selected text with zero scroll-time JS (desktop / non-sheet mode).
  */
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { MessageSquare, Sparkles } from "lucide-react";
@@ -22,12 +19,7 @@ function preventMousePointerDown(
 export interface SelectionBarProps {
   rect: SelectionBarRect;
   readOnlyNotes?: boolean;
-  dockTop?: number;
   onChoose: (mode: "note" | "ask") => void;
-}
-
-export function isMobileOrCoarseViewport(): boolean {
-  return readVisualViewport().surfaceMode === "sheet";
 }
 
 export function SelectionBar(props: SelectionBarProps): ReactElement {
@@ -35,14 +27,10 @@ export function SelectionBar(props: SelectionBarProps): ReactElement {
   const docWidth = Math.max(vp.width, document.documentElement.scrollWidth);
   const pos = computeSelectionBarPosition({
     rect: props.rect,
-    viewportWidth: vp.width,
-    viewportHeight: vp.height,
     scrollX: window.scrollX,
     scrollY: window.scrollY,
     docWidth,
-    isMobileOrCoarse: vp.surfaceMode === "sheet",
     readOnlyNotes: props.readOnlyNotes,
-    dockTop: props.dockTop,
   });
 
   return (

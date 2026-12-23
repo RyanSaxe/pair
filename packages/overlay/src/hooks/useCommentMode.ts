@@ -325,7 +325,6 @@ export function useCommentMode(options: {
 
     const clearHover = (): void => {
       clearTimerRef(hoverTimerRef);
-      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
       pendingHoverRef.current = null;
       setHoverRect(null);
     };
@@ -352,9 +351,7 @@ export function useCommentMode(options: {
     const scheduleHover = (target: Element): void => {
       if (pendingHoverRef.current === target) return;
       clearTimerRef(hoverTimerRef);
-      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
       pendingHoverRef.current = target;
-      target.setAttribute("data-pair-comment-target", "true");
       setHoverRect(null);
       hoverTimerRef.current = window.setTimeout(() => {
         hoverTimerRef.current = null;
@@ -690,7 +687,6 @@ export function useCommentMode(options: {
 
     return (): void => {
       observer.disconnect();
-      pendingHoverRef.current?.removeAttribute("data-pair-comment-target");
       pendingHoverRef.current = null;
       clearTimerRef(hoverTimerRef);
       clearTimerRef(fallbackTimerRef);

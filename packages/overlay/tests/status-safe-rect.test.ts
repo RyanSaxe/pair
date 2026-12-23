@@ -15,8 +15,6 @@ import {
 import {
   computeDockSelectionPillPlacement,
   computeSelectionBarPosition,
-  MOBILE_SELECTION_BELOW_GAP_PX,
-  SELECTION_BAR_HEIGHT_PX,
 } from "../src/selectionLayout.ts";
 import {
   deriveCalmLiveStatus,
@@ -356,47 +354,24 @@ void test("Send count strictly totals unsent notes + changed answers + attached 
   assert.equal(formatSendBadgeCount(420), "99+");
 });
 
-void test("Option A SelectionBar positions 36px below text on mobile/coarse, flips above near bottom dock, and stays above on desktop", () => {
-  // Mobile with room below selection -> 36px below bottom of selection rect
-  const mobileBelow = computeSelectionBarPosition({
-    rect: { left: 40, top: 200, width: 160, height: 24 },
-    viewportWidth: 390,
-    viewportHeight: 844,
-    scrollX: 0,
-    scrollY: 120,
-    docWidth: 390,
-    isMobileOrCoarse: true,
-    dockTop: 780,
-  });
-  assert.equal(mobileBelow.placement, "below");
-  assert.equal(mobileBelow.top, 120 + 200 + 24 + MOBILE_SELECTION_BELOW_GAP_PX);
-
-  // Mobile near bottom dock (bottom + 36 + barHeight > dockTop - 8) -> flips above
-  const mobileFlip = computeSelectionBarPosition({
-    rect: { left: 40, top: 700, width: 160, height: 24 },
-    viewportWidth: 390,
-    viewportHeight: 844,
-    scrollX: 0,
-    scrollY: 0,
-    docWidth: 390,
-    isMobileOrCoarse: true,
-    dockTop: 780,
-  });
-  assert.equal(mobileFlip.placement, "above");
-  assert.equal(mobileFlip.top, 700 - SELECTION_BAR_HEIGHT_PX - 8);
-
-  // Desktop keeps crisp above-selection positioning
+void test("desktop SelectionBar stays above selection with room and flips below near top edge", () => {
   const desktopAbove = computeSelectionBarPosition({
     rect: { left: 300, top: 240, width: 180, height: 22 },
-    viewportWidth: 1440,
-    viewportHeight: 900,
     scrollX: 0,
     scrollY: 50,
     docWidth: 1440,
-    isMobileOrCoarse: false,
   });
   assert.equal(desktopAbove.placement, "above");
   assert.equal(desktopAbove.top, 240 + 50 - 44);
+
+  const nearTop = computeSelectionBarPosition({
+    rect: { left: 300, top: 20, width: 180, height: 22 },
+    scrollX: 0,
+    scrollY: 0,
+    docWidth: 1440,
+  });
+  assert.equal(nearTop.placement, "below");
+  assert.equal(nearTop.top, 20 + 22 + 8);
 });
 
 void test("evaluateEdgeCandidate detects fixed, sticky, and viewport-locked grid edge bars while ignoring scrollable panes and small elements", () => {

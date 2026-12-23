@@ -44,7 +44,6 @@ import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
 import {
-  computeSelectionDockTop,
   deriveOverlayPresentation,
   isDockPopoverSurface,
   isEscapeBlockedByNestedControl,
@@ -720,11 +719,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const visibleSel = pres.allowSelectionBar ? sel.selection : null;
-  const selectionDockTop = computeSelectionDockTop(
-    activeDockSlot,
-    dockFold.folded,
-    safeRect.bottom,
-  );
   const pageCommentCount = countCurrentRouteComments({
     notes: routeComments.notes,
     threads: routeComments.threads,
@@ -819,7 +813,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         <SelectionBar
           rect={visibleSel.rect}
           readOnlyNotes={readOnlyNotes}
-          dockTop={selectionDockTop}
           onChoose={chooseSelection}
         />
       )}

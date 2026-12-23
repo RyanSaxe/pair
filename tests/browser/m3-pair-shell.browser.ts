@@ -243,13 +243,38 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
     return box instanceof HTMLElement && box.getBoundingClientRect().width > 0;
   });
   const hoveredCard = await page.evaluate(() => {
-    const target = document.querySelector('[data-pair-comment-target="true"]');
+    const box = document
+      .getElementById("__pair_overlay_host__")
+      ?.shadowRoot?.querySelector(".inspect-box");
+    const list = document.querySelector(".pair-agreed-list");
+    const doc = document.querySelector(".pair-doc");
+    if (!(box instanceof HTMLElement) || !list || !doc) {
+      return {
+        overlapsCard: false,
+        narrowerThanPageShell: false,
+        mutatedHost: true,
+      };
+    }
+    const br = box.getBoundingClientRect();
+    const lr = list.getBoundingClientRect();
+    const dr = doc.getBoundingClientRect();
     return {
-      isContentBlock: Boolean(target && !target.closest(".pair-rail")),
-      isNotPageShell: !target?.matches(".pair-doc, main, body"),
+      overlapsCard:
+        br.right > lr.left &&
+        br.left < lr.right &&
+        br.bottom > lr.top &&
+        br.top < lr.bottom,
+      narrowerThanPageShell: br.height < dr.height,
+      mutatedHost: Boolean(
+        document.querySelector("[data-pair-comment-target]"),
+      ),
     };
   });
-  assert.deepEqual(hoveredCard, { isContentBlock: true, isNotPageShell: true });
+  assert.deepEqual(hoveredCard, {
+    overlapsCard: true,
+    narrowerThanPageShell: true,
+    mutatedHost: false,
+  });
 
   const railBox = await page.locator(".pair-rail").boundingBox();
   assert.ok(railBox, "Expected .pair-rail to be visible");
@@ -259,10 +284,7 @@ void test("Chrome for Testing: quiet pair 1.0 shell (data-pair-ignore, dock side
   );
   await page.waitForFunction(() => {
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
-    return (
-      !shadow?.querySelector(".inspect-box") &&
-      !document.querySelector('.pair-rail [data-pair-comment-target="true"]')
-    );
+    return !shadow?.querySelector(".inspect-box");
   });
 
   // Session dropdown outside-click closes popover without opening a Note composer

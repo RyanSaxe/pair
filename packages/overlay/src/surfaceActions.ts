@@ -549,23 +549,10 @@ export function openReviewSheet(ctx: {
   ctx.env.dispatch({ type: "set_surface", next: SHEET_SURFACE });
 }
 
-/**
- * Kept as a no-op so jump pulses render strictly inside the Shadow DOM
- * without mutating host page elements or injecting host-document styles.
- */
-export function pulseTargetElement(_el: Element | null): void {
-  // Handled inside Shadow DOM via PinsLayer mark-pulse
-}
-
-export function pulseAnchorElement(_anchor: Anchor | undefined): void {
-  // Handled inside Shadow DOM via PinsLayer mark-pulse
-}
-
 function jumpToHashElement(id: string): boolean {
   const el = document.getElementById(id);
   if (!el) return false;
   el.scrollIntoView({ block: "center", behavior: "smooth" });
-  pulseTargetElement(el);
   return true;
 }
 
@@ -598,7 +585,6 @@ export function jumpOnCurrentPage(
       : ctx.sync.feedback.threads.find((t) => t.id === target.id);
   if (thread) {
     openFeedbackItem("thread", thread.id, ctx);
-    pulseAnchorElement(thread.anchor);
     return;
   }
   if (target.kind === "thread") {
@@ -615,7 +601,6 @@ export function jumpOnCurrentPage(
   const note = ctx.sync.feedback.notes.find((n) => n.id === target.id);
   if (note) {
     openFeedbackItem("note", note.id, ctx);
-    pulseAnchorElement(note.anchor);
     return;
   }
   jumpToFallbackHashTarget(target, item);

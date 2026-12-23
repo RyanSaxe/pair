@@ -14,13 +14,6 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { readStorageJson, writeStorageJson } from "./state/storage.ts";
-import {
-  dockEdgeMargin,
-  edgeOfSlot,
-  estimateDockSize,
-  orientationOfSlot,
-  type DockSlot,
-} from "./state/dockModel.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
 import {
   anchorMatchesRoute,
@@ -29,22 +22,7 @@ import {
 } from "./route.ts";
 import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
-import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
-
-export function computeSelectionDockTop(
-  slot: DockSlot,
-  folded: boolean,
-  safeBottom: number,
-): number {
-  const vp = readVisualViewport();
-  if (edgeOfSlot(slot) !== "bottom") return vp.height - safeBottom;
-  const dockH = estimateDockSize(
-    orientationOfSlot(slot),
-    folded,
-    vp.surfaceMode === "sheet",
-  ).h;
-  return vp.height - dockEdgeMargin() - safeBottom - dockH;
-}
+import { isCoarsePointer } from "./viewport.ts";
 
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",

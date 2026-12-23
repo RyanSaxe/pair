@@ -2,11 +2,7 @@
  * CSS Custom Highlight API light/dark style injection, range painting, and
  * pointer hit-testing for anchored text notes and threads.
  */
-import type {
-  Anchor,
-  Note,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
+import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
@@ -50,7 +46,6 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   const darkNote = `var(--note, ${palette.darkNote})`;
   const lightAsk = `var(--accent, ${palette.lightAccent})`;
   const darkAsk = `var(--accent, ${palette.darkAccent})`;
-  const darkRingBase = "var(--page, #1e1e2e)";
   const style = existing ?? document.createElement("style");
   style.id = "__pair_hl_styles__";
   style.textContent = `
@@ -102,63 +97,7 @@ export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 3px;
 }
-[data-pair-active-target="note"] {
-  outline: 1.5px solid ${lightNote} !important;
-  outline-offset: 4px !important;
-  border-radius: 10px;
-}
-[data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
-}
-[data-pair-active-target="ask"] {
-  outline: 1.5px solid ${lightAsk} !important;
-  outline-offset: 4px !important;
-  border-radius: 10px;
-}
-[data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
-}
-[data-pair-active-target="note"][data-pair-active-control="true"],
-button[data-pair-active-target="note"],
-a[href][data-pair-active-target="note"],
-[role="button"][data-pair-active-target="note"] {
-  outline: 2px solid ${lightNote} !important;
-  outline-offset: 3px !important;
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightNote} 42%, transparent) !important;
-}
-[data-pair-active-target="ask"][data-pair-active-control="true"],
-button[data-pair-active-target="ask"],
-a[href][data-pair-active-target="ask"],
-[role="button"][data-pair-active-target="ask"] {
-  outline: 2px solid ${lightAsk} !important;
-  outline-offset: 3px !important;
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightAsk} 42%, transparent) !important;
-}
 @media (prefers-color-scheme: dark) {
-  [data-pair-active-target="note"] {
-    outline-color: ${darkNote} !important;
-  }
-  [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-    background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
-  }
-  [data-pair-active-target="ask"] {
-    outline-color: ${darkAsk} !important;
-  }
-  [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-    background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
-  }
-  [data-pair-active-target="note"][data-pair-active-control="true"],
-  button[data-pair-active-target="note"],
-  a[href][data-pair-active-target="note"],
-  [role="button"][data-pair-active-target="note"] {
-    box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkNote} 45%, transparent) !important;
-  }
-  [data-pair-active-target="ask"][data-pair-active-control="true"],
-  button[data-pair-active-target="ask"],
-  a[href][data-pair-active-target="ask"],
-  [role="button"][data-pair-active-target="ask"] {
-    box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkAsk} 45%, transparent) !important;
-  }
   ::highlight(ov-note) {
     background-color: color-mix(in srgb, ${darkNote} 22%, transparent);
     text-decoration-color: ${darkNote};
@@ -243,75 +182,8 @@ a[href][data-pair-active-target="ask"],
 :root.dark ::highlight(ov-draft) {
   text-decoration-color: #9399b2;
 }
-:root[data-theme="light" i] [data-pair-active-target="note"],
-:root.light [data-pair-active-target="note"] {
-  outline-color: ${lightNote} !important;
-}
-:root[data-theme="light" i] [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
-:root.light [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${lightNote} 10%, transparent) !important;
-}
-:root[data-theme="light" i] [data-pair-active-target="ask"],
-:root.light [data-pair-active-target="ask"] {
-  outline-color: ${lightAsk} !important;
-}
-:root[data-theme="light" i] [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
-:root.light [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${lightAsk} 10%, transparent) !important;
-}
-:root[data-theme="light" i] [data-pair-active-target="note"][data-pair-active-control="true"],
-:root.light [data-pair-active-target="note"][data-pair-active-control="true"],
-:root[data-theme="light" i] button[data-pair-active-target="note"],
-:root.light button[data-pair-active-target="note"] {
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightNote} 42%, transparent) !important;
-}
-:root[data-theme="light" i] [data-pair-active-target="ask"][data-pair-active-control="true"],
-:root.light [data-pair-active-target="ask"][data-pair-active-control="true"],
-:root[data-theme="light" i] button[data-pair-active-target="ask"],
-:root.light button[data-pair-active-target="ask"] {
-  box-shadow: 0 0 0 2px #ffffff, 0 0 0 5px color-mix(in srgb, ${lightAsk} 42%, transparent) !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="note"],
-:root.dark [data-pair-active-target="note"] {
-  outline-color: ${darkNote} !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
-:root.dark [data-pair-active-target="note"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${darkNote} 12%, transparent) !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="ask"],
-:root.dark [data-pair-active-target="ask"] {
-  outline-color: ${darkAsk} !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]),
-:root.dark [data-pair-active-target="ask"]:not(button):not(a[href]):not(input):not(select):not(summary):not([role="button"]):not([role="link"]):not([role="tab"]):not([role="switch"]):not([role="menuitem"]):not([role="option"]):not([data-pair-active-control="true"]) {
-  background-color: color-mix(in srgb, ${darkAsk} 12%, transparent) !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="note"][data-pair-active-control="true"],
-:root.dark [data-pair-active-target="note"][data-pair-active-control="true"],
-:root[data-theme="dark" i] button[data-pair-active-target="note"],
-:root.dark button[data-pair-active-target="note"] {
-  box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkNote} 45%, transparent) !important;
-}
-:root[data-theme="dark" i] [data-pair-active-target="ask"][data-pair-active-control="true"],
-:root.dark [data-pair-active-target="ask"][data-pair-active-control="true"],
-:root[data-theme="dark" i] button[data-pair-active-target="ask"],
-:root.dark button[data-pair-active-target="ask"] {
-  box-shadow: 0 0 0 2px ${darkRingBase}, 0 0 0 5px color-mix(in srgb, ${darkAsk} 45%, transparent) !important;
-}
 `;
   if (!existing) document.head.append(style);
-}
-
-/**
- * Kept as a no-op so element targets are highlighted strictly inside the
- * overlay Shadow DOM without mutating host page DOM attributes.
- */
-export function syncActiveElementTarget(
-  _anchor: Anchor | null,
-  _mode: "note" | "ask" | null,
-): () => void {
-  return () => undefined;
 }
 
 interface PaintBuckets {
