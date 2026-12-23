@@ -43,8 +43,9 @@ Then reconnect your MCP client so `pair-mcp` boots a clean hub.
    `$PAIR_STATE_DIR/hub/hub.log`.
 2. Run `pair agents` to verify the holding agent session is registered and its
    PID is still alive.
-3. If the agent session closed, the overlay shows a **Copy handoff** button so
-   you can paste the formatted feedback summary into a fresh agent session.
+3. If the agent session closed, the Send popover shows a **Copy for agent**
+   button so you can paste the formatted feedback summary into a fresh agent
+   session.
 
 ## `attach_url` rejects a target URL
 
@@ -55,6 +56,7 @@ hosts.
 ## Search results look stale or incomplete
 
 The SQLite FTS5 index at `$PAIR_STATE_DIR/cache/index.sqlite` is a rebuildable
-cache. Stop the running hub, delete `$PAIR_STATE_DIR/cache/index.sqlite`, and
-reconnect your MCP client so `pair-mcp` restarts the hub and rebuilds the index
-from disk without losing any sessions, artifacts, notes, or threads.
+cache. Stop the running hub with `pair-mcp stop`, delete
+`$PAIR_STATE_DIR/cache/index.sqlite`, and restart the hub (or reconnect your MCP
+client) so the hub rebuilds the index from disk without losing any sessions,
+artifacts, notes, or threads.

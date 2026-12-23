@@ -20,8 +20,9 @@
 
 ## Guides
 
-- [Search and inbox](guides/search.md): unified Inbox and search workbench (`⌘K`
-  and `B`), `in:<namespace>` queries, and Scope, Revision, and Kinds filters.
+- [Search and inbox](guides/search.md): unified Inbox, Waiting, Hubs, and Search
+  workbench (`⌘K` and `B`), `in:<namespace>` queries, and Scope and Kinds
+  filters.
 - [Advanced setup](guides/advanced-setup.md): theme presets, phone access via
   `PAIR_HUB_HOST` and `PAIR_HOST`, hub plugins, custom moment files, pluggable
   `wake.provider`, and multi-agent terminal messaging.
@@ -36,8 +37,8 @@
 - [MCP tools and `@/ui` reference](reference/mcp.md): the 16 MCP tools,
   `pair://references/components.md`, offline Tailwind v4 JIT utilities, and
   built-in `@/ui` and `@/ui/radix` components.
-- [CLI and configuration reference](reference/commands.md): `pair-mcp` plugin
-  commands, the five OS-level `pair` commands, environment variables,
+- [CLI and configuration reference](reference/commands.md): `pair-mcp` daemon
+  and plugin commands, the six OS-level `pair` commands, environment variables,
   `config.json`, and `settings.json`.
 - [Troubleshooting](troubleshooting.md): fixes for common hub, plugin, wake,
   proxy, and search index issues.

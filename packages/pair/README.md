@@ -1,7 +1,7 @@
 # @ryansaxe/pair
 
 pair 1.0 hub plugin, Quiet Left Rail shell, `/pair` skill, bundled `pair-mcp`
-wrapper binary, and five OS-level `pair` terminal commands.
+wrapper binary, and six OS-level `pair` terminal commands.
 
 ## Capabilities
 
@@ -15,8 +15,9 @@ wrapper binary, and five OS-level `pair` terminal commands.
   planning, design review, and build review sessions through `pair-mcp`.
   `SKILL.md` covers the session, and the guides beside it cover writing, pages,
   Agreed, proposals, and visual craft.
-- Provides five OS-level `pair` CLI commands for terminal hooks and multi-agent
-  messaging: `register`, `agents`, `message`, `spawn`, and `setup-codex`.
+- Provides six OS-level `pair` CLI commands for terminal hooks and multi-agent
+  messaging: `register`, `agents`, `message`, `spawn`, `setup`, and
+  `setup-codex`.
 
 See [docs/reference/commands.md](../../docs/reference/commands.md) for CLI
 details and [docs/reference/mcp.md](../../docs/reference/mcp.md) for MCP tool

@@ -73,9 +73,9 @@ place while it keeps working.
 
 The hub compiles TSX artifacts offline with built-in `@/ui` components, Radix
 primitives, charts, diagrams, formulas, diffs, and a pure-JS Tailwind v4 JIT
-compiler. A status pill in the corner shows what your agent is doing and expands
-when multiple tasks run at once. Press <kbd>⌘K</kbd> to answer pending questions
-or search across every page and thread. One local hub serves everything on your
+compiler. A Top-Edge Console shows what your agent is doing and expands when
+multiple tasks run at once. Press <kbd>⌘K</kbd> to answer pending questions or
+search across every page and thread. One local hub serves everything on your
 machine.
 
 ## The `/pair` workflow

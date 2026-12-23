@@ -11,10 +11,10 @@ readable under `0.6.x` on `main` and `develop`.
 | Packages | Single `pair` package (`src/`, `adapters/`, `guide/`) | Standalone `@ryansaxe/pair-mcp` stack (six core packages) plus `@ryansaxe/pair` hub plugin |
 | Standalone artifacts | Not supported outside a session | First-class HTML and TSX artifacts, offline Tailwind v4 JIT, `@/ui` + Radix kit, `ask_user`, and `attach_url` proxying via `@ryansaxe/pair-mcp` |
 | Session control | `pair` CLI session commands (`start`, `build`, `publish`, `read`, `reply`, `progress`, `pause`, `close`, `guide`, `hub`, `check`, `components`, `diff`) | Removed from the CLI. All session work runs through `pair-mcp` MCP tools (`create_collection`, `update_collection`, `create_artifact`, `read_feedback`, `reply_feedback`, `read_thread`, `reply_thread`, `set_status`) |
-| CLI scope | All session and terminal commands in `pair` | `pair` keeps only five OS-level commands (`register`, `agents`, `message`, `spawn`, `setup-codex`). `pair-mcp` adds `plugin add`, `plugin remove`, and `plugin list` |
+| CLI scope | All session and terminal commands in `pair` | `pair` keeps only six OS-level commands (`register`, `agents`, `message`, `spawn`, `setup`, `setup-codex`). `pair-mcp` manages the detached hub daemon (`hub`, `status`, `stop`, `restart`), wake setup (`setup`, `register`), and plugins (`plugin add`, `plugin remove`, `plugin list`) |
 | Page authoring | Pre-built HTML fragments (`pair build` + `pair publish`) | Direct HTML or React TSX compiled by the hub with offline Tailwind v4 JIT and `@/ui` components |
 | Session phases | Implicit iterate or `plan: true` on Agreed | `update_collection` with `metadata: { phase: "iterate" \| "plan" \| "build" }`. Entering `plan` validates zero open decisions and returns `planBundle`, `handoffPrompt`, and `planUrl` |
-| Overlay UI | Frame chrome bundled into each built HTML file | Floating Shadow DOM overlay (`@ryansaxe/pair-overlay`) with draggable dock, Bell inbox, Command Sheet, and live status drawer |
+| Overlay UI | Frame chrome bundled into each built HTML file | Floating Shadow DOM overlay (`@ryansaxe/pair-overlay`) with draggable dock, Bell inbox, Command Sheet, and Top-Edge Console |
 | Wake routing | Hardcoded per-CLI adapters | Built-in adapters plus optional `wake.provider` CLI protocol v1 in `config.json` |
 
 ## Command to MCP tool mapping

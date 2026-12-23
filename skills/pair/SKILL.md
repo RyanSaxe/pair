@@ -147,9 +147,9 @@ with `metadata: { phase: "plan" }`. The call fails while a page still has a
 after the reviewer approves the plan.
 
 To publish a revised plan as a new round, pass the complete pages in the same
-`update_collection` call as the new `round`, because the plan phase refuses a
-round with no published page. To explore again, set `phase: "iterate"` in the
-call that starts the round.
+`update_collection` call as the new `round`, because the hub rejects a
+plan-phase round with no published page. To explore again, set
+`phase: "iterate"` in the call that starts the round.
 
 ### Build approved work
 

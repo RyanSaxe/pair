@@ -46,6 +46,9 @@ plugin fingerprint.
 | `onUpdateCollection(input)` | When an agent calls `update_collection` on a collection owned by `plugin.id`. | Optional `{ collection, href, extra }`. If `collection` is omitted, `pair-mcp` applies the generic store update while preserving any returned `href` and `extra`. |
 | `onUpsertCollectionPage(input)` | When an agent calls `create_artifact` or `update_artifact` linked to a collection owned by `plugin.id`. | Optional `{ href, round, extra }`. If the hook does not write `pageId` into `collection.pages`, `pair-mcp` persists the page entry automatically using `href` (or `collection.baseHref` + `/p/<pageId>`). |
 | `getOverlayConfig(input)` | When the hub serves a built-in `/s/:id` or `/s/:id/p/:pageId` page for `plugin.id`. | Optional `Partial<OverlayConfig>` merged over the default overlay config (for example, custom `sendIntents`, `dockActions` with optional `href` or `eventName`, `settingsSections`, `handoffPrompt`, `suppressStatusPill`, `hostOwnsNavigation`, or `ignoreSelectors`) without replacing the built-in routes. The hub preserves `artifactId` and `apiBase`. |
+| `getCollectionSnapshots(input)` | When the hub lists revisions for a collection page owned by `plugin.id`. | Optional `readonly SnapshotSummary[]` replacing the default revision list. |
+| `validateSubmission(input)` | Before the hub saves a reviewer feedback batch on a collection owned by `plugin.id`. | Optional `{ allowed, reason?, statusCode? }` to allow or reject a submission with a clear message. |
+| `onFeedbackSubmitted(input)` | After the hub saves a feedback batch on a collection owned by `plugin.id`. | Optional side-effect hook receiving `{ collection, batch }`. |
 | `afterTool(event)` | After any of the 8 collection or target MCP tools runs on a target owned by `plugin.id`. | Optional guidance string attached to the tool response. For `read_feedback`, `event.result.batches[].items[]` holds submitted notes and `input-...` structured items. Standalone artifacts and collections from other providers do not receive it. |
 
 ## Customizing Send intents without custom routes
@@ -172,13 +175,16 @@ Returning `href` (or saving `baseHref`) keeps URLs consistent everywhere:
   where `handle` receives `{ req, res, url, pathname, method }` and returns
   `true` when handled.
 - **`ctx.registerNotificationProvider(provider)`:** accepts
-  `{ id, list(), markRead?(id) }`. Each `NotificationItem` requires `id`,
-  `providerId`, `targetId`, `kind`, `title`, `href`, `unread`, and ISO
-  `createdAt`.
+  `{ id, listNotifications(), markRead?(notificationId) }`. Each
+  `NotificationItem` requires `id`, `providerId`, `namespace`, `targetId`,
+  `title`, `summary`, `category`
+  (`"reply" | "feedback" | "round" | "proposal" | "progress" | "status"`),
+  `href`, `fallbackHref`, `unread`, and ISO `createdAt`.
 - **`ctx.registerSearchAdapter(adapter)`:** accepts `{ id, listDocuments() }`.
-  Each `SearchDocument` requires `id`, `providerId`, `namespace`, `kind`,
+  Each `SearchDocument` requires `id`, `providerId`, `namespace`, `targetId`,
   `title`, `body`, `href`, `tier`
-  (`"live" | "pinned" | "archived" | "excluded"`), and ISO `updatedAt`.
+  (`"pinned" | "live" | "recent" | "archived" | "excluded"`), `tags`, and ISO
+  `updatedAt` (with optional `subtitle`).
 
 ## Reading structured feedback from `Decision` and `Checklist`
 

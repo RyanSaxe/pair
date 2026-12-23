@@ -38,8 +38,9 @@ Each workspace package lives under `packages/` with its unit tests in
 - `packages/pair` (`@ryansaxe/pair`): `pair 1.0` hub plugin
   (`providerId: "pair"`), Quiet Left Rail shell, inline Prev/Next page strips,
   Rounds/Agreed/Work/Plan workflow, bundled `pair-mcp` wrapper bin, `/pair`
-  skill (`skills/pair/` and `packages/pair/skills/pair/`), and five OS-level
-  `pair` CLI commands (`register`, `agents`, `message`, `spawn`, `setup-codex`).
+  skill (`skills/pair/` and `packages/pair/skills/pair/`), and six OS-level
+  `pair` CLI commands (`register`, `agents`, `message`, `spawn`, `setup`,
+  `setup-codex`).
 
 ## Architecture rules
 

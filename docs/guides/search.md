@@ -17,14 +17,13 @@ dock. Selecting the Bell button opens **Inbox** when unread items exist, or
 <kbd>Ctrl+K</kbd>) or <kbd>/</kbd> to search, or press <kbd>B</kbd> to open
 **Inbox** directly.
 
-- Switch views with the **Inbox**, **Waiting on agent**, and **Search** tabs in
-  the header.
+- Switch views with the **Inbox**, **Waiting on agent**, **Hubs**, and
+  **Search** tabs in the header.
 - Type a full-text query or filter by namespace inline with `in:<namespace>`
   (such as `in:billing` or `in:infra`) using the autocomplete menu.
-- Narrow results with the **Scope**, **Revision**, and **Kinds** filter
-  dropdowns. **Scope** switches between all scopes, the current page or session,
-  and known namespaces. **Revision** appears when multiple revisions or rounds
-  exist. **Kinds** filters by item type.
+- Narrow results with the **Scope** and **Kinds** filter dropdowns (**Status**
+  and **Type** in **Hubs**). **Scope** switches between all scopes, the current
+  page or session, and known namespaces. **Kinds** filters by item type.
 - In **Inbox**, items group under **This page** and **Elsewhere**. In
   **Search**, items group under **Pinned**, **Unread**, and **Recent**.
 - Use the arrow keys and <kbd>Enter</kbd> to move through results and read

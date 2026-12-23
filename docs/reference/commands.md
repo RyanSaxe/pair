@@ -12,17 +12,24 @@ fingerprint.
 
 | Command | Purpose |
 | --- | --- |
-| `pair-mcp` | Start the MCP stdio server and attach to or boot the local hub |
+| `pair-mcp` | Start the MCP stdio server and attach to or boot the detached hub daemon |
+| `pair-mcp setup [--check] [--cli CLI] [--command CMD]` | Install or inspect wake registration hooks and listeners for installed agent CLIs |
+| `pair-mcp register [--hook] [options]` | Register the current agent process for wake delivery |
+| `pair-mcp hub [--check]` | Run the standalone HTTP hub daemon (or validate the daemon entrypoint with `--check`) |
+| `pair-mcp status [--json]` | Show hub daemon status (exits `0` when running, `1` when stopped) |
+| `pair-mcp stop` | Stop the running hub daemon |
+| `pair-mcp restart` | Restart the hub daemon on the current build |
 | `pair-mcp plugin list` | List hub plugins configured in `settings.json` |
 | `pair-mcp plugin add <specifier>` | Validate a plugin package or path, save it to `settings.json`, and signal a running hub to restart |
 | `pair-mcp plugin remove <specifier>` | Remove a configured plugin from `settings.json` and signal a running hub to restart |
 | `pair-mcp --help` | Print usage and environment variables |
+| `pair-mcp --version` | Print the `pair-mcp` version and exit |
 
 ## `pair` CLI (`@ryansaxe/pair`)
 
 Run from a workspace checkout as `node packages/pair/dist/cli.js <command>`.
 
-The `pair` CLI contains only the five OS-level terminal commands that cannot run
+The `pair` CLI contains only the six OS-level terminal commands that cannot run
 as MCP tools. All browser session work (creating sessions, updating Agreed and
 proposals, publishing pages, transitioning phases, reading feedback, and setting
 status) runs through `pair-mcp` MCP tools.
@@ -33,6 +40,7 @@ status) runs through `pair-mcp` MCP tools.
 | `pair agents [--json]` | List registered running agents |
 | `pair message --to TARGET (--text TEXT \| --ack) [--from NAME]` | Send a message or acknowledgment to another registered agent |
 | `pair spawn CLI [--name NAME] [--prompt TEXT] [--dir DIR] [-- EXTRA_ARGS...]` | Launch another agent CLI and return its registered name |
+| `pair setup [--check] [--cli CLI] [--command CMD]` | Install or inspect wake registration hooks and plugins for installed agent CLIs |
 | `pair setup-codex [--check]` | Install or verify Codex exec rules for pair commands |
 
 ## Environment variables
@@ -42,10 +50,12 @@ status) runs through `pair-mcp` MCP tools.
 | `PAIR_HUB_URL` | None | Full hub base URL (for example `http://127.0.0.1:4888`), parsed as host and port fallback by `pair-mcp` |
 | `PAIR_HUB_PORT` | `4747` | Hub HTTP port |
 | `PAIR_HUB_HOST` | `127.0.0.1` | Hub bind address (set to a LAN/Tailscale IP or `0.0.0.0` for phone access) |
+| `PAIR_HUB_DAEMON` | `1` | Set to `0` to run the hub in-process instead of as a detached daemon |
+| `PAIR_HUB_IDLE_SECONDS` | `0` | Optional idle shutdown timeout in seconds for the detached hub daemon (`0` disables idle exit) |
 | `PAIR_HOST` | None | Non-loopback host used to build `phoneUrl` (pair with `PAIR_HUB_HOST`) |
-| `PAIR_STATE_DIR` | `$XDG_STATE_HOME/pair` or `~/.local/state/pair` | Directory for artifacts, sessions, uploads, and `cache/index.sqlite` |
-| `PAIR_CONFIG_DIR` | `$XDG_CONFIG_HOME/pair` or `~/.config/pair` | Directory for `config.json`, custom `moments/`, and `settings.json` when overridden |
 | `PAIR_WAKE` | `live` | Set to `off` to disable wake delivery and log wake payloads to `$PAIR_STATE_DIR/hub/hub.log` |
+| `PAIR_STATE_DIR` | `$XDG_STATE_HOME/pair` or `~/.local/state/pair` | Directory for artifacts, collections, uploads, and `cache/index.sqlite` |
+| `PAIR_CONFIG_DIR` | `$XDG_CONFIG_HOME/pair` or `~/.config/pair` | Directory for `config.json`, custom `moments/`, and `settings.json` when overridden |
 | `CODEX_HOME` | `~/.codex` | Target directory for `pair setup-codex` |
 
 ## Configuration files
