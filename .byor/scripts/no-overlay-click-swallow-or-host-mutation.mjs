@@ -19,7 +19,7 @@ import process from "node:process";
 const OVERLAY_SRC_RE = /^packages\/overlay\/src\/.*\.tsx?$/;
 
 const ALLOWED_CLEARANCE_VAR_FILES = new Set([
-  "packages/overlay/src/hooks/useConsoleMorph.ts",
+  "packages/overlay/src/components/TopEdgeConsole.tsx",
   "packages/overlay/src/hooks/useDockController.ts",
 ]);
 

@@ -11,13 +11,13 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Minus, MoreHorizontal, Send } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
+import { useBoxMorph } from "../hooks/useBoxMorph.ts";
 import {
   applyDockTranslate,
   commitFrameSeamEdge,
   toggleDockPlacementWithSeam,
   useDockDrag,
   useDockHostEffects,
-  useDockMorph,
   useDockSeamPlacement,
   useSyncDockClearanceVars,
   useSyncDockTranslate,
@@ -819,11 +819,12 @@ export function Dock(props: DockProps): ReactElement {
     dragging: drag.dragging,
     still: drag.still,
   });
-  const morph = useDockMorph(dockRef, {
+  const morph = useBoxMorph(dockRef, {
     morphKey,
     liveRectKey,
-    viewportKey,
+    resetKey: viewportKey,
     disabled: visibility.morphDisabled,
+    positionFlip: true,
     onMorphEnd: fold.finishFoldAnim,
     resolveTargetPosition: (el, naturalSize) => {
       const exactCoord = resolveDockTargetCoord({

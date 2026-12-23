@@ -14,9 +14,14 @@ import {
   isCoarsePointer,
   isShortLandscapeTouchViewport,
   readLayoutViewportSize,
+  readSafeInsets,
   readVisualViewport,
+  ZERO_INSETS,
+  type SafeInsets,
 } from "../viewport.ts";
 import { readStorageJson, writeStorageJson } from "./storage.ts";
+
+export { readSafeInsets, ZERO_INSETS, type SafeInsets };
 
 export type DockSlot = OverlayDockSlot;
 export type StatusSlot = OverlayStatusSlot;
@@ -30,23 +35,6 @@ export interface DockCoord {
   x: number;
   y: number;
 }
-
-export interface SafeInsets {
-  top: number;
-  right: number;
-  bottom: number;
-  left: number;
-  /** Host-page fixed/sticky bottom bar height (excludes hardware safe-area inset). */
-  domBottom?: number;
-}
-
-export const ZERO_INSETS: SafeInsets = {
-  top: 0,
-  right: 0,
-  bottom: 0,
-  left: 0,
-  domBottom: 0,
-};
 
 export interface DockSlotMeta {
   readonly id: DockSlot;
@@ -349,26 +337,6 @@ export function estimateDockSize(
   if (bleedW !== null) return { w: bleedW, h: 48 };
   if (!compact) return isRail ? DESKTOP_RAIL_SIZE : DESKTOP_BAR_SIZE;
   return isRail ? TOUCH_RAIL_SIZE : TOUCH_BAR_SIZE;
-}
-
-export function readSafeInsets(): SafeInsets {
-  if (typeof document === "undefined" || !document.body) return ZERO_INSETS;
-  const probe = document.createElement("div");
-  probe.setAttribute("data-pair-safe-probe", "true");
-  probe.style.cssText =
-    "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
-    "padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) " +
-    "env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);";
-  document.body.append(probe);
-  const cs = window.getComputedStyle(probe);
-  const insets: SafeInsets = {
-    top: Number.parseFloat(cs.paddingTop) || 0,
-    right: Number.parseFloat(cs.paddingRight) || 0,
-    bottom: Number.parseFloat(cs.paddingBottom) || 0,
-    left: Number.parseFloat(cs.paddingLeft) || 0,
-  };
-  probe.remove();
-  return insets;
 }
 
 export function clampFreeDockCoord(

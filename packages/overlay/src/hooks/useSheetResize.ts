@@ -19,11 +19,13 @@ import {
 } from "react";
 import { readStorageString, writeStorageString } from "../state/storage.ts";
 import {
+  capturePointer,
+  readSafeInsets,
   readVisualViewport,
+  releasePointer,
   SHORT_VIEWPORT_MAX_PX,
   subscribeVisualViewport,
 } from "../viewport.ts";
-import { readSafeInsets } from "../state/dockModel.ts";
 
 export type SheetResizeKey =
   | "popover"
@@ -263,16 +265,6 @@ function findSheetContainer(el: HTMLElement): HTMLElement | null {
   return el.parentElement;
 }
 
-function releaseCaptureSafely(el: HTMLElement, pointerId: number): void {
-  try {
-    if (el.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    // Capture may already have been released by the browser
-  }
-}
-
 function resolveSheetStyle(params: {
   metrics: SheetViewportMetrics;
   tall: boolean;
@@ -365,11 +357,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     if (isInteractiveHandleTarget(event.target, event.currentTarget)) return;
     const sheet = findSheetContainer(event.currentTarget);
     if (!sheet) return;
-    try {
-      event.currentTarget.setPointerCapture(event.pointerId);
-    } catch {
-      // Capture may fail on synthetic or canceled pointers
-    }
+    capturePointer(event.currentTarget, event.pointerId);
     const now = event.timeStamp || performance.now();
     dragRef.current = {
       pointerId: event.pointerId,
@@ -413,7 +401,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     const active = dragRef.current;
     if (!active || active.pointerId !== event.pointerId) return;
     dragRef.current = null;
-    releaseCaptureSafely(event.currentTarget, event.pointerId);
+    releasePointer(event.currentTarget, event.pointerId);
     setDragging(false);
     if (!active.moved) return;
     suppressClickRef.current = true;
@@ -446,7 +434,7 @@ export function useSheetResize(options: SheetResizeOptions): SheetResizeState {
     const active = dragRef.current;
     if (event && active && active.pointerId !== event.pointerId) return;
     if (event && active) {
-      releaseCaptureSafely(event.currentTarget, active.pointerId);
+      releasePointer(event.currentTarget, active.pointerId);
     }
     dragRef.current = null;
     setDrag(null);

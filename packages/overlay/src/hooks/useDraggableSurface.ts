@@ -18,8 +18,10 @@ import {
   type RefObject,
 } from "react";
 import {
+  capturePointer,
   readViewportSize,
   readVisualViewport,
+  releasePointer,
   subscribeVisualViewport,
 } from "../viewport.ts";
 import { ZERO_INSETS, type SafeInsets } from "../state/dockModel.ts";
@@ -230,23 +232,6 @@ function isClampPaused(opts: {
   );
 }
 
-function tryCapturePointer(el: HTMLElement, pointerId: number): boolean {
-  try {
-    el.setPointerCapture(pointerId);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function tryReleasePointer(el: HTMLElement, pointerId: number): void {
-  try {
-    if (el.hasPointerCapture(pointerId)) el.releasePointerCapture(pointerId);
-  } catch {
-    // Capture may already have been released by the browser
-  }
-}
-
 export function useDraggableSurface(
   options: DraggableSurfaceOptions,
 ): DraggableSurface {
@@ -279,7 +264,7 @@ export function useDraggableSurface(
       stopListeners();
       const drag = dragRef.current;
       dragRef.current = null;
-      if (drag?.captured) tryReleasePointer(drag.header, drag.pointerId);
+      if (drag?.captured) releasePointer(drag.header, drag.pointerId);
       setDragging(false);
       if (!drag?.engaged) return;
       if (revert) {
@@ -337,7 +322,7 @@ export function useDraggableSurface(
       stopListeners();
       const drag = dragRef.current;
       dragRef.current = null;
-      if (drag?.captured) tryReleasePointer(drag.header, drag.pointerId);
+      if (drag?.captured) releasePointer(drag.header, drag.pointerId);
     };
   }, [stopListeners]);
 
@@ -415,7 +400,7 @@ export function useDraggableSurface(
         if (!drag.engaged) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
           drag.engaged = true;
-          drag.captured = tryCapturePointer(drag.header, drag.pointerId);
+          drag.captured = capturePointer(drag.header, drag.pointerId);
           setDragging(true);
         }
         const next = resolveClampedDragOffset(

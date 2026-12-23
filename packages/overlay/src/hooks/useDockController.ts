@@ -47,12 +47,12 @@ import {
   type LayoutBucket,
 } from "../state/overlayPrefs.ts";
 import {
+  capturePointer,
   readLayoutViewportSize,
   readVisualViewport,
+  releasePointer,
   subscribeVisualViewport,
 } from "../viewport.ts";
-
-export { useDockMorph } from "./useDockMorph.ts";
 
 export interface DockDragController {
   readonly still: boolean;
@@ -466,25 +466,6 @@ function isGripEventTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".pill.grip") !== null;
 }
 
-function tryCapture(el: HTMLDivElement | null, pointerId: number): boolean {
-  if (!el) return false;
-  try {
-    el.setPointerCapture(pointerId);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function tryRelease(el: HTMLDivElement | null, drag: DragState | null): void {
-  if (!drag?.captured || !el) return;
-  try {
-    el.releasePointerCapture(drag.pointerId);
-  } catch {
-    // Capture may already be released by the browser
-  }
-}
-
 function resolveDropPreview(
   drag: DragState,
   event: PointerEvent,
@@ -609,7 +590,7 @@ export function useDockDrag(options: {
       const drag = dragRef.current;
       dragRef.current = null;
       const el = dockRef.current;
-      tryRelease(el, drag);
+      if (drag?.captured) releasePointer(el, drag.pointerId);
       setDragging(false);
       setPreviewSlot(null);
       setPreviewFrameSeamEdge(null);
@@ -665,7 +646,7 @@ export function useDockDrag(options: {
       if (!drag.moved) {
         if (Math.hypot(dx, dy) < threshold) return;
         drag.moved = true;
-        drag.captured = tryCapture(dockRef.current, event.pointerId);
+        drag.captured = capturePointer(dockRef.current, event.pointerId);
         setDragging(true);
       }
       applyLiveDragPosition(dockRef.current, drag, { dx, dy });

@@ -6,7 +6,14 @@
  * and floating micro-pill minimization with zero host layout shift.
  */
 import type { ReactElement } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import type { CalmRunSummary } from "../state/calmStatus.ts";
@@ -21,10 +28,7 @@ import {
 } from "../state/overlayPrefs.ts";
 import type { StatusSlot } from "../state/dockModel.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import {
-  useConsoleMorph,
-  useSyncStatusClearanceVars,
-} from "../hooks/useConsoleMorph.ts";
+import { useBoxMorph } from "../hooks/useBoxMorph.ts";
 import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
@@ -363,52 +367,6 @@ function useConsoleDismiss(
   }, [active, consoleRef, onDismiss]);
 }
 
-function resolveShellClass(tucked: boolean, isCard: boolean): string {
-  if (tucked) return "tec is-tucked";
-  return isCard ? "tec is-card" : "tec";
-}
-
-function runsMorphSignature(
-  runs: readonly CalmRunSummary[] | undefined,
-): string {
-  return runs?.length
-    ? runs
-        .map(
-          (r) =>
-            `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
-        )
-        .join(",")
-    : "0";
-}
-
-function extraStatesMorphSignature(
-  extra: readonly StatusPillModel[] | undefined,
-): string {
-  return extra?.length
-    ? extra
-        .map(
-          (item) =>
-            `${item.dismissKey ?? ""}:${item.tone}:${item.text}:${item.action?.kind ?? ""}:${item.copyText ? "1" : "0"}`,
-        )
-        .join(",")
-    : "0";
-}
-
-function statusMorphSignature(status: StatusPillModel): string {
-  return [
-    status.tone,
-    String(Boolean(status.busy)),
-    status.calmLabel ?? "",
-    status.shortText ?? "",
-    status.text,
-    status.elapsedText ?? "",
-    status.action?.kind ?? "",
-    status.actionLabel ?? "",
-    status.secondaryLabel ?? "",
-    status.dismissKey ?? "",
-  ].join("|");
-}
-
 function buildMorphKey(opts: {
   readonly status: StatusPillModel | null;
   readonly pastRevision: PastRevisionConsoleInfo | null;
@@ -418,23 +376,34 @@ function buildMorphKey(opts: {
   readonly drawerMorphTick: number;
 }): string {
   if (!opts.visible || (!opts.status && !opts.pastRevision)) return "hidden";
-  const { status, pastRevision, ui } = opts;
-  const pastSig = pastRevision
-    ? `${pastRevision.currentRevision}/${pastRevision.latestRevision}`
-    : "";
-  return [
-    String(ui.tucked),
-    String(ui.drawerOpen),
-    String(Boolean(ui.copyFallbackText)),
-    status ? statusMorphSignature(status) : "none",
-    pastSig,
+  const s = opts.status;
+  return JSON.stringify([
+    opts.ui.tucked,
+    opts.ui.drawerOpen,
+    Boolean(opts.ui.copyFallbackText),
+    s && [
+      s.tone,
+      Boolean(s.busy),
+      s.calmLabel,
+      s.text,
+      s.elapsedText,
+      s.action?.kind,
+      s.dismissKey,
+      hasStatusDrawer(s),
+      canRetractStatus(s),
+      s.runs?.map(
+        (r) => `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
+      ),
+      s.extraStates?.map(
+        (x) =>
+          `${x.dismissKey ?? ""}:${x.tone}:${x.text}:${x.action?.kind ?? ""}`,
+      ),
+    ],
+    opts.pastRevision?.currentRevision,
+    opts.pastRevision?.latestRevision,
     opts.replyShelfKey,
-    status ? String(hasStatusDrawer(status)) : "0",
-    status ? String(canRetractStatus(status)) : "0",
-    runsMorphSignature(status?.runs),
-    extraStatesMorphSignature(status?.extraStates),
-    String(opts.drawerMorphTick),
-  ].join("|");
+    opts.drawerMorphTick,
+  ]);
 }
 
 interface ConsoleBodyProps extends ConsoleExpandedCallbacks {
@@ -513,8 +482,7 @@ function resolveShellTone(
   status: StatusPillModel | null,
   pastRevision: ConsoleBodyProps["pastRevision"],
 ): StatusPillModel["tone"] {
-  if (status) return status.tone;
-  return pastRevision ? "warn" : "neutral";
+  return status?.tone ?? (pastRevision ? "warn" : "neutral");
 }
 
 function deriveShellViewFlags(
@@ -533,18 +501,19 @@ function deriveShellViewFlags(
   } = props;
   const hasDrawer = status !== null && hasStatusDrawer(status);
   const showDrawer = drawerOpen && hasDrawer;
-  const effectiveTucked =
-    tucked && status !== null && !hasShelves(status, pastRevision, replyShelf);
-  const hasExpandedBody =
-    showDrawer ||
-    copyFallbackText !== null ||
-    hasShelves(status, pastRevision, replyShelf);
-  const isCard = !effectiveTucked && hasExpandedBody;
+  const shelfActive = hasShelves(status, pastRevision, replyShelf);
+  const effectiveTucked = tucked && status !== null && !shelfActive;
+  const isCard =
+    !effectiveTucked &&
+    (showDrawer || Boolean(copyFallbackText) || shelfActive);
+  const shellClass = effectiveTucked
+    ? "tec is-tucked"
+    : "tec" + (isCard ? " is-card" : "");
   return {
     hasDrawer,
     showDrawer,
     effectiveTucked,
-    shellClass: resolveShellClass(effectiveTucked, isCard),
+    shellClass,
     shellTone: resolveShellTone(status, pastRevision),
   };
 }
@@ -719,18 +688,6 @@ interface ShownConsoleSnapshot {
 
 const EMPTY_SHOWN_CONSOLE: ShownConsoleSnapshot = { status: null, past: null };
 
-function isSameShownSnapshot(
-  prev: ShownConsoleSnapshot,
-  status: StatusPillModel | null,
-  past: PastRevisionConsoleInfo | null,
-): boolean {
-  return prev.status === status && prev.past === past;
-}
-
-/**
- * The console keeps showing its last status, at its last size, while it
- * slides away.
- */
 function useShownConsole(opts: {
   readonly status: StatusPillModel | null;
   readonly pastRevision: PastRevisionConsoleInfo | null;
@@ -746,7 +703,7 @@ function useShownConsole(opts: {
   const [shown, setShown] = useState<ShownConsoleSnapshot>(() =>
     visible ? { status, past: pastRevision } : EMPTY_SHOWN_CONSOLE,
   );
-  if (visible && !isSameShownSnapshot(shown, status, pastRevision)) {
+  if (visible && (shown.status !== status || shown.past !== pastRevision)) {
     setShown({ status, past: pastRevision });
   }
   const active = visible ? { status, past: pastRevision } : shown;
@@ -833,11 +790,13 @@ function useConsoleInteractiveState(opts: {
     visible: Boolean(opts.status || opts.pastRevision),
     drawerMorphTick,
   });
-  const { captureRect } = useConsoleMorph(
-    opts.consoleRef,
+  const { captureRect } = useBoxMorph(opts.consoleRef, {
     morphKey,
-    opts.statusSlot,
-  );
+    resetKey: opts.statusSlot,
+    observeResize: true,
+    disabled: morphKey === "hidden",
+    requireOpenPhase: true,
+  });
   const onBeforeLayoutChange = useCallback((): void => {
     captureRect();
     setDrawerMorphTick((n) => n + 1);
@@ -908,6 +867,62 @@ function useConsoleInteractiveState(opts: {
     onOpenRun,
     onCopyFallback,
   };
+}
+
+function resolveSteadyStatusHeight(opts: {
+  readonly el: HTMLElement | null;
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): number {
+  const { el, tucked, narrow, coarse } = opts;
+  const target = el?.querySelector(tucked ? ".tec-tuck-btn" : ".tec-row");
+  if (target instanceof HTMLElement) {
+    const measured = Math.round(target.getBoundingClientRect().height);
+    if (measured > 0) return measured;
+  }
+  if (tucked) {
+    if (narrow) return 22;
+    return coarse ? 28 : 26;
+  }
+  return narrow || coarse ? 44 : 38;
+}
+
+function useSyncStatusClearanceVars(opts: {
+  readonly consoleRef: { current: HTMLElement | null };
+  readonly active: boolean;
+  readonly edge: "top" | "bottom";
+  readonly tucked: boolean;
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): void {
+  const { consoleRef, active, edge, tucked, narrow, coarse } = opts;
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const h = active
+      ? resolveSteadyStatusHeight({
+          el: consoleRef.current,
+          tucked,
+          narrow,
+          coarse,
+        })
+      : 0;
+    root.style.setProperty(
+      "--pair-status-top",
+      edge === "top" ? `${h}px` : "0px",
+    );
+    root.style.setProperty(
+      "--pair-status-bottom",
+      edge === "bottom" ? `${h}px` : "0px",
+    );
+  }, [consoleRef, active, edge, tucked, narrow, coarse]);
+  useEffect(
+    () => (): void => {
+      document.documentElement.style.removeProperty("--pair-status-top");
+      document.documentElement.style.removeProperty("--pair-status-bottom");
+    },
+    [],
+  );
 }
 
 export function TopEdgeConsole(

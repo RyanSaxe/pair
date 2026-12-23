@@ -18,7 +18,12 @@ import {
   removeStorageKey,
   writeStorageJson,
 } from "../state/storage.ts";
-import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
+import {
+  capturePointer,
+  readVisualViewport,
+  releasePointer,
+  subscribeVisualViewport,
+} from "../viewport.ts";
 
 export type ResizableSurfaceKey =
   | "popover"
@@ -176,25 +181,6 @@ function readResizeViewport(): ResizeViewport {
   };
 }
 
-function tryCapturePointer(el: HTMLElement, pointerId: number): boolean {
-  try {
-    el.setPointerCapture(pointerId);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function tryReleasePointer(el: HTMLElement, pointerId: number): void {
-  try {
-    if (el.hasPointerCapture(pointerId)) {
-      el.releasePointerCapture(pointerId);
-    }
-  } catch {
-    // Capture already released
-  }
-}
-
 function clampExtent(value: number, limits: AxisLimits, room: number): number {
   const max = Math.min(limits.max, room);
   return Math.round(Math.min(max, Math.max(limits.min, value)));
@@ -350,7 +336,7 @@ export function useResizableSurface(
     onPointerDown: (edge, event) => {
       const surface = event.currentTarget.parentElement;
       if (event.button !== 0 || !surface || !viewport.enabled) return;
-      tryCapturePointer(event.currentTarget, event.pointerId);
+      capturePointer(event.currentTarget, event.pointerId);
       surface.setAttribute("data-resizing", "true");
       dragRef.current = {
         pointerId: event.pointerId,
@@ -378,7 +364,7 @@ export function useResizableSurface(
       const drag = dragRef.current;
       if (event && drag && drag.pointerId !== event.pointerId) return;
       if (event && drag) {
-        tryReleasePointer(event.currentTarget, drag.pointerId);
+        releasePointer(event.currentTarget, drag.pointerId);
       }
       const done = finishDrag();
       if (done?.next) writeStoredSize(key, done.next.size);
@@ -387,7 +373,7 @@ export function useResizableSurface(
       const drag = dragRef.current;
       if (event && drag && drag.pointerId !== event.pointerId) return;
       if (event && drag) {
-        tryReleasePointer(event.currentTarget, drag.pointerId);
+        releasePointer(event.currentTarget, drag.pointerId);
       }
       const done = finishDrag();
       if (!done?.next) return;
