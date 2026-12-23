@@ -43,33 +43,23 @@ import {
 import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import { readLayoutViewportSize } from "./viewport.ts";
-import commentsDrawerCss from "./styles/comments-drawer.css";
 import compareCss from "./styles/compare.css";
 import composerCss from "./styles/composer.css";
 import dockCss from "./styles/dock.css";
-import dockSelectionCss from "./styles/dock-selection.css";
+import dockPopoversCss from "./styles/dock-popovers.css";
 import hostModalCss from "./styles/host-modal.css";
-import inboxCss from "./styles/inbox.css";
 import marksCss from "./styles/marks.css";
-import outlineCss from "./styles/outline.css";
-import reactionsCss from "./styles/reactions.css";
 import panelsCss from "./styles/panels.css";
 import richCss from "./styles/rich.css";
 import sendSheetCss from "./styles/send-sheet.css";
 import settingsCss from "./styles/settings.css";
-import sheetFiltersCss from "./styles/sheet-filters.css";
-import sheetResponsiveCss from "./styles/sheet-responsive.css";
-import sheetSearchCss from "./styles/sheet-search.css";
+import sheetControlsCss from "./styles/sheet-controls.css";
 import sheetCss from "./styles/sheet.css";
 import stageCss from "./styles/stage.css";
-import topEdgeConsoleCss from "./styles/top-edge-console.css";
-import topEdgeDrawerCss from "./styles/top-edge-drawer.css";
-import mobileBarsCss from "./styles/mobile-bars.css";
-import workbenchHubsCss from "./styles/workbench-hubs.css";
-import surfaceResizeCss from "./styles/surface-resize.css";
-import surfaceChromeCss from "./styles/surface-chrome.css";
-import surfaceStageCss from "./styles/surface-stage.css";
+import surfacesCss from "./styles/surfaces.css";
 import tokensCss from "./styles/tokens.css";
+import topEdgeConsoleCss from "./styles/top-edge-console.css";
+import workbenchHubsCss from "./styles/workbench-hubs.css";
 import { createHttpTransport } from "./transport.ts";
 import { ensureWindowGuard } from "./windowGuard.ts";
 
@@ -728,30 +718,20 @@ function mountOverlay(): void {
   const style = document.createElement("style");
   const cssBlocks = [
     tokensCss,
-    surfaceStageCss,
-    surfaceChromeCss,
+    surfacesCss,
     dockCss,
-    dockSelectionCss,
     topEdgeConsoleCss,
-    topEdgeDrawerCss,
-    mobileBarsCss,
     panelsCss,
     composerCss,
-    reactionsCss,
     richCss,
     sheetCss,
-    sheetResponsiveCss,
-    sheetFiltersCss,
-    sheetSearchCss,
+    sheetControlsCss,
     sendSheetCss,
-    outlineCss,
+    dockPopoversCss,
     compareCss,
-    commentsDrawerCss,
     settingsCss,
     hostModalCss,
-    surfaceResizeCss,
     workbenchHubsCss,
-    inboxCss,
     marksCss,
     stageCss,
   ];

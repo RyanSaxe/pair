@@ -148,13 +148,3 @@
   border: 0;
   background: var(--page);
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .compare-modal,
-  .compare-scrim,
-  .compare-ctl-btn,
-  .compare-open-link {
-    transition: none;
-    animation-duration: 0.01ms !important;
-  }
-}

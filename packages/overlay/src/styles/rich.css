@@ -70,12 +70,6 @@
   opacity: 1;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .orig-note-fold::details-content {
-    transition: none;
-  }
-}
-
 .orig-note-fold summary {
   cursor: pointer;
   color: var(--fg-2);
@@ -148,12 +142,6 @@
 
 .reply-frame[data-revealed="false"] {
   opacity: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .reply-frame {
-    transition: none;
-  }
 }
 
 .msg-time {

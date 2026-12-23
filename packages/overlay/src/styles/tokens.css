@@ -179,6 +179,7 @@ mark.pair-hit[data-active="true"] {
   --z-pins-fixed: 2147482971;
   --z-pick-shield: 2147482975;
   --z-inspect: 2147482980;
+  --z-target: 2147482982;
   --z-capture: 2147482985;
   --z-dock: 2147483000;
   --z-status: 2147483002;
@@ -191,6 +192,7 @@ mark.pair-hit[data-active="true"] {
   --z-settings: 2147483032;
   --z-stage: 2147483040;
   --z-lightbox: 2147483050;
+  --z-nav-progress: 2147483645;
   --line: color-mix(in srgb, var(--fg) 13%, transparent);
   --line-2: color-mix(in srgb, var(--fg) 22%, transparent);
   --line-subtle: color-mix(in srgb, var(--fg) 8%, transparent);
@@ -530,7 +532,7 @@ kbd.k {
   background: var(--accent);
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
   pointer-events: none;
-  z-index: 2147483645;
+  z-index: var(--z-nav-progress, 2147483645);
   transform-origin: left;
 }
 
@@ -545,5 +547,93 @@ kbd.k {
     to {
       transform: scaleX(0.95);
     }
+  }
+}
+
+@keyframes ov-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes ov-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Shared 190ms ease-out grid-row disclosure folds across overlay surfaces */
+:is(
+  .tec-fold-shelf,
+  .tec-timeline-fold,
+  .outline-revs-fold,
+  .pop-notice-fold,
+  .send-sec-fold,
+  .send-banner-fold
+) {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease,
+    visibility 0ms linear 190ms;
+}
+
+:is(.tec-fold-shelf, .tec-timeline-fold, .outline-revs-fold) {
+  visibility: hidden;
+}
+
+:is(.pop-notice-fold, .send-banner-fold) {
+  pointer-events: none;
+}
+
+:is(
+  .tec-fold-shelf[data-open="true"],
+  .tec-timeline-fold[data-open="true"],
+  .outline-revs-fold[data-open="true"],
+  .pop-notice-fold[data-open="true"],
+  .send-sec[data-open="true"] > .send-sec-fold,
+  .send-banner-fold[data-open="true"]
+) {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition:
+    grid-template-rows 190ms var(--ease),
+    opacity 150ms ease,
+    visibility 0ms linear 0ms;
+}
+
+:is(
+  .tec-fold-shelf-inner,
+  .tec-timeline-fold-inner,
+  .outline-revs-fold-inner,
+  .pop-notice-fold-inner,
+  .send-sec-fold-inner,
+  .send-banner-fold-inner
+) {
+  overflow: hidden;
+  min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-root *,
+  .ov-root *::before,
+  .ov-root *::after,
+  .ov-root *::details-content {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .ov-root .pill:active,
+  .ov-root .sel-dock-btn:active,
+  .ov-root .dock.dragging,
+  .ov-root .dock.min .dock-items-inner {
+    transform: none !important;
   }
 }

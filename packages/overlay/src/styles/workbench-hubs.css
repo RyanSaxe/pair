@@ -507,16 +507,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cw-split-chev {
-    transition: none;
-  }
   .cw-preview-progress::before {
-    animation: none;
     width: 100%;
     background: var(--accent);
     opacity: 0.55;
-  }
-  .cw-live-preview-frame {
-    transition: none;
   }
 }

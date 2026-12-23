@@ -328,12 +328,6 @@
   animation: cw-incoming-wash 900ms ease-out;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cw-incoming-pill {
-    transition: none;
-  }
-}
-
 .cw-sec {
   padding: 10px 14px 5px;
   font: 600 10.5px/14px var(--sans);

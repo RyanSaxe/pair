@@ -4,27 +4,18 @@
 /* Calm opacity-only comment hover outline & region drag marquee */
 .inspect-box {
   position: fixed;
-  z-index: 2147482980;
+  z-index: var(--z-inspect, 2147482980);
   pointer-events: none;
   border-radius: 11px;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
   background: color-mix(in srgb, var(--accent) 3.5%, transparent);
-  animation: inspect-fade 0.14s ease-out both;
-}
-
-@keyframes inspect-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  animation: ov-fade-in 0.14s ease-out both;
 }
 
 .pick-shield {
   position: fixed;
   inset: 0;
-  z-index: 2147482975;
+  z-index: var(--z-pick-shield, 2147482975);
   pointer-events: auto;
   touch-action: none;
   user-select: none;
@@ -38,7 +29,7 @@
 
 .capture-box {
   position: fixed;
-  z-index: 2147482985;
+  z-index: var(--z-capture, 2147482985);
   pointer-events: none;
   touch-action: none;
   border-radius: 6px;
@@ -48,7 +39,7 @@
 
 .target-box {
   position: absolute;
-  z-index: 2147482982;
+  z-index: var(--z-target, 2147482982);
   pointer-events: none;
   border-radius: 6px;
   box-shadow: inset 0 0 0 1.5px var(--note);
@@ -93,7 +84,7 @@
   left: 0;
   width: 0;
   height: 0;
-  z-index: 2147482970;
+  z-index: var(--z-pins, 2147482970);
   pointer-events: none;
   transform: translate3d(
     var(--pair-scroll-x, 0px),
@@ -119,7 +110,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 2147482970;
+  z-index: var(--z-pins, 2147482970);
   overflow: clip;
   pointer-events: none;
 }
@@ -138,7 +129,7 @@
 .pins-fixed-layer {
   position: fixed;
   inset: 0;
-  z-index: 2147482971;
+  z-index: var(--z-pins-fixed, 2147482971);
   pointer-events: none;
 }
 

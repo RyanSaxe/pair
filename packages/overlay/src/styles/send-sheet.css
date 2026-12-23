@@ -141,60 +141,12 @@
   font-variant-numeric: tabular-nums;
 }
 
-.send-sec-fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  transition:
-    grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms ease;
-}
-
-.send-sec[data-open="true"] > .send-sec-fold {
-  grid-template-rows: 1fr;
-  opacity: 1;
-}
-
-.send-sec-fold-inner {
-  overflow: hidden;
-  min-height: 0;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .send-sec-fold,
-  .send-banner-fold {
-    transition: none;
-  }
-  .send-att-chip,
-  .send-att-thumb {
-    animation: none;
-  }
-}
-
-.send-banner-fold {
-  display: grid;
-  grid-template-rows: 0fr;
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    grid-template-rows 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms ease;
-}
-
 .send-banner-fold[data-open="true"] {
-  grid-template-rows: 1fr;
-  opacity: 1;
-  pointer-events: auto;
   margin-top: 8px;
 }
 
 .send-banner-fold[data-open="true"]:first-child {
   margin-top: 0;
-}
-
-.send-banner-fold-inner {
-  overflow: hidden;
-  min-height: 0;
 }
 
 .send-att-chip,
@@ -544,23 +496,8 @@
   height: 2px;
   background: var(--accent);
   transform-origin: left center;
-  animation: st-drain linear forwards;
+  animation: ov-drain linear forwards;
   pointer-events: none;
-}
-
-@keyframes st-drain {
-  from {
-    transform: scaleX(1);
-  }
-  to {
-    transform: scaleX(0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .st-drain {
-    animation: none;
-  }
 }
 
 /* Shared numbers, status dots, and hairline summary field (used by SendPopover / Popover) */
@@ -747,4 +684,102 @@
 
 .ov-root[data-vv-kb="true"] .send-msg-bar .summary-field textarea {
   max-height: 44px;
+}
+
+/* SendPopover intents, file attachments, offline note, and upload progress */
+.send-intents {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.send-intent-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line);
+  cursor: pointer;
+  transition: box-shadow 0.14s;
+}
+
+.send-intent-opt.on {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--page));
+}
+
+.send-intent-opt input[type="radio"] {
+  margin-top: 2px;
+  accent-color: var(--accent);
+}
+
+.send-intent-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.send-intent-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.send-intent-desc {
+  font-size: 11px;
+  color: var(--fg-2);
+  line-height: 1.35;
+}
+
+.send-file-ic {
+  color: var(--fg-2);
+  flex: none;
+}
+
+.send-att-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.send-att-chip {
+  max-width: 100%;
+}
+
+.send-offline-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--fg-2);
+}
+
+.send-upload-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.send-upload-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--wash-2);
+  overflow: hidden;
+}
+
+.send-upload-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s linear;
 }

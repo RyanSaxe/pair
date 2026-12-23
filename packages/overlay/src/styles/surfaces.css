@@ -1,0 +1,658 @@
+/* Unified visualViewport-bounded stage shared by all overlay surfaces.
+ * `.ov-stage` tracks the live visualViewport box (`--vv-top`, `--vv-left`,
+ * `--vv-w`, `--vv-h`) so no modal, sheet, or popover can clip off-screen or
+ * hide behind an on-screen keyboard on any device geometry. */
+
+.ov-stage {
+  position: fixed;
+  top: var(--vv-top, 0px);
+  left: var(--vv-left, 0px);
+  width: var(--vv-w, 100vw);
+  height: var(--vv-h, 100dvh);
+  box-sizing: border-box;
+  display: flex;
+  pointer-events: none;
+  z-index: var(--stage-z, var(--z-panel, 2147483024));
+  padding: max(12px, env(safe-area-inset-top, 0px))
+    max(12px, env(safe-area-inset-right, 0px))
+    max(12px, env(safe-area-inset-bottom, 0px))
+    max(12px, env(safe-area-inset-left, 0px));
+}
+
+.ov-stage[data-scrim="true"] {
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.ov-stage[data-closing="true"] {
+  pointer-events: none;
+}
+
+/* The scrim is its own layer so it fades without fading the surface. */
+.ov-stage[data-scrim="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  backdrop-filter: blur(var(--ov-scrim-blur, 3px));
+  -webkit-backdrop-filter: blur(var(--ov-scrim-blur, 3px));
+  opacity: 0;
+  will-change: opacity;
+  transition: opacity var(--ov-motion-out) ease;
+}
+
+.ov-stage[data-scrim="true"][data-phase="open"]::before {
+  opacity: 1;
+  transition-duration: var(--ov-motion-in);
+}
+
+.ov-stage[data-placement="center"] {
+  align-items: center;
+  justify-content: center;
+}
+
+.ov-stage[data-placement="spotlight"] {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(14%, 96px);
+}
+
+.ov-stage[data-placement="sheet-bottom"] {
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: calc(
+    max(10px, env(safe-area-inset-bottom, 0px)) + var(--stage-bottom-clear, 0px)
+  );
+}
+
+.ov-stage[data-placement="sheet-top"] {
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+}
+
+/* Short live visualViewport (landscape phone OR keyboard-shrunk foldable/tablet) */
+.ov-root[data-vv-short="true"] .ov-stage,
+.ov-root[data-vv-kb="true"] .ov-stage {
+  padding: max(8px, env(safe-area-inset-top, 0px))
+    max(10px, env(safe-area-inset-right, 0px)) 8px
+    max(10px, env(safe-area-inset-left, 0px));
+}
+
+.ov-root[data-vv-short="true"] .ov-stage[data-placement="spotlight"],
+.ov-root[data-vv-kb="true"] .ov-stage[data-placement="spotlight"] {
+  padding-top: max(8px, env(safe-area-inset-top, 0px));
+}
+
+/* Keyboard open on wide sheet viewports: drop dock bottom clearance so
+ * compact controls (e.g. Send submit, composer) ride directly above keyboard. */
+.ov-root[data-vv-kb="true"] .ov-stage[data-placement="sheet-bottom"] {
+  padding-bottom: 8px;
+}
+
+/* Narrow viewports (<= 640px): bottom trays dock flush to bottom edge,
+ * top-docked Note/Ask popover docks flush to top edge above any keyboard or
+ * floating iOS autofill bar. */
+.ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-bottom"],
+.ov-root[data-vv-narrow="true"][data-vv-short="true"]
+  .ov-stage[data-placement="sheet-bottom"],
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
+  .ov-stage[data-placement="sheet-bottom"] {
+  padding: max(8px, env(safe-area-inset-top, 0px)) 0 0 0;
+}
+
+.ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"],
+.ov-root[data-vv-narrow="true"][data-vv-short="true"]
+  .ov-stage[data-placement="sheet-top"],
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"]
+  .ov-stage[data-placement="sheet-top"] {
+  padding: 0 0 8px 0;
+}
+
+.ov-stage > .ov-surface {
+  position: relative;
+  inset: auto;
+  margin: 0;
+  max-width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+  box-sizing: border-box;
+}
+
+/* Every surface opens and closes as one transition between two resting
+ * states (`usePresencePhase`): closed until `data-phase="open"`, and closed
+ * again once it is removed. Sheets slide from the edge they dock to. */
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage) > .ov-surface {
+  transition:
+    transform var(--ov-motion-in) var(--ov-motion-ease),
+    translate var(--ov-motion-out) var(--ov-motion-ease);
+}
+
+:where(.ov-root[data-surface-mode="sheet"] .ov-stage)
+  > .ov-surface:not([data-phase="open"]) {
+  transform: translateY(var(--ov-sheet-rest, 100%));
+  transition-duration: var(--ov-motion-out);
+  will-change: transform;
+}
+
+/* Floating surfaces fade and settle the last few pixels into place. */
+:where(.ov-root[data-surface-mode="floating"]) .ov-surface {
+  transition:
+    opacity var(--ov-float-in) ease,
+    transform var(--ov-float-in) var(--ov-motion-ease),
+    var(--ov-surface-transitions, visibility 0s);
+}
+
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface[data-anchored="doc"] {
+  transition:
+    opacity var(--ov-float-in) ease,
+    var(--ov-surface-transitions, visibility 0s);
+}
+
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface:not([data-phase="open"]) {
+  opacity: 0;
+  transition-duration: var(--ov-float-out);
+}
+
+:where(.ov-root[data-surface-mode="floating"])
+  .ov-surface:not([data-phase="open"]):not([data-anchored="doc"]):not(
+    .popover
+  ) {
+  transform: translateY(8px);
+}
+
+.ov-root .ov-surface[data-resizing],
+.ov-root .ov-surface[data-dragging] {
+  transition: none;
+}
+
+/* Wide sheet mode (tablet / foldable / landscape touch > 640px):
+ * compact trays cap at 440px, tall trays (Settings / CommandSheet) keep wide widths. */
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface:not([data-tray-tall="true"]),
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface:not([data-tray-tall="true"]) {
+  width: min(440px, 100%);
+  border-radius: var(--ov-radius, 16px);
+}
+
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface[data-tray-tall="true"] {
+  border-radius: var(--ov-radius, 16px);
+  max-height: 100%;
+}
+
+.ov-root[data-surface-mode="floating"] .ov-stage {
+  overflow: visible;
+}
+
+.ov-root[data-surface-mode="floating"] .ov-surface[data-resizable="true"] {
+  overflow: visible;
+}
+
+/* Unified modal/sheet design system ("Docked Editorial Tray").
+ * Single token source and chrome contract shared across all overlay surfaces
+ * (Popover, CommentsDrawer, SendPopover, OutlinePopover, SettingsModal,
+ * CommandSheet, SettingsModal, and HostModal). */
+
+.ov-root {
+  --ov-radius: 16px;
+  --ov-radius-sheet-narrow: 16px 16px 0 0;
+  --ov-hd-h: 44px;
+  --ov-hd-bg: var(--ink);
+  --ov-pad-x: 14px;
+  --ov-pad-y: 12px;
+  --ov-close-size: 28px;
+  --ov-surface-bg: var(--raise);
+  --ov-surface-recess: var(--card);
+  --ov-surface-border: 1px solid var(--line-2);
+  --ov-surface-shadow: var(--shadow-pop);
+  --ov-scrim-blur: 3px;
+}
+
+.ov-root[data-surface-mode="sheet"] {
+  --ov-hd-h: 48px;
+  --ov-close-size: 36px;
+}
+
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"]) {
+  --ov-hd-h: 44px;
+}
+
+.ov-root[data-vv-coarse="true"] {
+  --ov-close-size: 36px;
+}
+
+.ov-root[data-vv-short="true"] {
+  --ov-hd-h: 40px;
+}
+
+/* Base shell shared by every `.ov-surface` dialog */
+.ov-surface {
+  padding: 0;
+  border-radius: var(--ov-radius);
+  background: var(--ov-surface-bg);
+  border: var(--ov-surface-border);
+  box-shadow: var(--ov-surface-shadow);
+  --rz-radius: var(--ov-radius);
+}
+
+/* Signature `.ink` header band pairing every surface with Top-Edge Console & Dock */
+.ov-hd {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--ov-hd-h);
+  height: var(--ov-hd-h);
+  padding: 0 8px 0 var(--ov-pad-x);
+  background: var(--ov-hd-bg);
+  border-bottom: 1px solid var(--line);
+  border-radius: calc(var(--ov-radius) - 1px) calc(var(--ov-radius) - 1px) 0 0;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.ov-hd-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.ov-hd-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.ov-hd .ov-close {
+  width: var(--ov-close-size);
+  height: var(--ov-close-size);
+  min-width: var(--ov-close-size);
+  min-height: var(--ov-close-size);
+  flex: none;
+}
+
+/* Sheet mode: header bar itself is the touch drag handle with integrated top pill
+ * when `[data-sheet-handle="true"]`. Top-docked trays keep clean symmetric chrome. */
+.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] {
+  padding-top: 10px;
+  padding-bottom: 2px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: ns-resize;
+}
+
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"])
+  .ov-hd[data-sheet-handle="true"] {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.ov-root[data-surface-mode="sheet"]:not([data-vv-narrow="true"]) .ov-hd-pill {
+  display: none;
+}
+
+.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] button,
+.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] a {
+  cursor: pointer;
+}
+
+.ov-root[data-surface-mode="sheet"] .ov-hd[data-sheet-handle="true"] input {
+  cursor: text;
+}
+
+.ov-root[data-surface-mode="sheet"][data-vv-narrow="true"][data-vv-short="true"]
+  .ov-hd[data-sheet-handle="true"] {
+  padding-top: 8px;
+  padding-bottom: 0;
+}
+
+.ov-root[data-vv-short="true"] .ov-hd .ov-close {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  min-height: 30px;
+}
+
+.ov-hd-pill {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fg) 26%, transparent);
+  pointer-events: none;
+  transition:
+    width 0.14s var(--ease),
+    background 0.14s var(--ease);
+}
+
+.ov-hd[data-sheet-dragging="true"] .ov-hd-pill {
+  width: 44px;
+  background: var(--fg-3);
+}
+
+/* Narrow viewports (<= 640px): bottom-anchored and top-anchored editorial trays */
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface {
+  width: 100%;
+  max-width: 100%;
+  border-radius: var(--ov-radius-sheet-narrow);
+  border-left: 0;
+  border-right: 0;
+  border-bottom: 0;
+  --rz-radius: var(--ov-radius);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface {
+  width: 100%;
+  max-width: 100%;
+  border-radius: 0 0 var(--ov-radius) var(--ov-radius);
+  border-left: 0;
+  border-right: 0;
+  border-top: 0;
+  --rz-radius: var(--ov-radius);
+}
+
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-top"]
+  > .ov-surface
+  > .ov-hd {
+  border-radius: 0;
+  padding-top: env(safe-area-inset-top, 0px);
+  height: calc(44px + env(safe-area-inset-top, 0px));
+}
+
+.ov-root[data-vv-narrow="true"]
+  .ov-stage[data-placement="sheet-bottom"]
+  > .ov-surface[data-tray-tall="true"] {
+  height: 94%;
+  max-height: 94%;
+}
+
+/* Popover sheet cue edge & safe-area rhythm */
+.ov-root[data-surface-mode="sheet"] .popover {
+  padding: 0;
+}
+
+.ov-root[data-vv-narrow="true"] .ov-stage[data-placement="sheet-top"] .popover {
+  border-bottom-color: color-mix(in srgb, var(--pop-cue) 52%, var(--pop-ring));
+  box-shadow:
+    0 1px 0 0 color-mix(in srgb, var(--pop-cue) 28%, transparent),
+    var(--ov-surface-shadow, var(--shadow-pop));
+}
+
+.ov-root[data-vv-narrow="true"] .pop-body {
+  padding-bottom: 10px;
+}
+
+.ov-root[data-vv-narrow="true"][data-vv-kb="true"] .pop-body {
+  padding-bottom: 8px;
+}
+
+.ov-root[data-vv-short="true"] .pop-body {
+  --ov-pad-x: 10px;
+  padding: 6px var(--ov-pad-x) 8px;
+}
+
+/* Drag-resize handles shared by all `.ov-surface` dialogs. */
+
+/* Desktop header-drag cursor & active-drag selection suppression */
+[data-drag-handle="true"] {
+  cursor: grab;
+  touch-action: none;
+}
+
+[data-drag-handle="true"] button,
+[data-drag-handle="true"] a,
+[data-drag-handle="true"] [role="tab"] {
+  cursor: pointer;
+}
+
+[data-drag-handle="true"] input,
+[data-drag-handle="true"] textarea {
+  cursor: text;
+}
+
+.ov-surface[data-dragging] {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[data-dragging="true"] [data-drag-handle="true"],
+[data-dragging="true"] [data-drag-handle="true"] * {
+  cursor: grabbing;
+}
+
+/* Short viewport popover density */
+.ov-root[data-vv-short="true"] .thread {
+  margin-top: 0;
+  padding-top: 8px;
+  gap: 8px;
+}
+
+.ov-root[data-vv-short="true"] .composer {
+  margin-top: 4px;
+}
+
+.ov-root[data-vv-short="true"] .composer-scroll {
+  max-height: 84px;
+  padding: 0;
+}
+
+.ov-root[data-vv-short="true"] .composer textarea {
+  padding: 7px 10px 4px;
+}
+
+.ov-root[data-vv-short="true"] .composer-bar {
+  padding: 3px 5px 4px 6px;
+}
+
+.rz {
+  position: absolute;
+  z-index: 12;
+  touch-action: none;
+  user-select: none;
+}
+
+.rz::after {
+  --rz-tint: color-mix(in srgb, var(--pop-cue, var(--accent)) 72%, transparent);
+  content: "";
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s var(--ease);
+}
+
+.rz[data-active]::after {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rz:hover::after {
+    opacity: 1;
+  }
+}
+
+.rz[data-edge="n"],
+.rz[data-edge="s"] {
+  left: 11px;
+  right: 11px;
+  height: 8px;
+  cursor: ns-resize;
+}
+
+.rz[data-edge="e"],
+.rz[data-edge="w"] {
+  top: 11px;
+  bottom: 11px;
+  width: 8px;
+  cursor: ew-resize;
+}
+
+.rz[data-edge="ne"],
+.rz[data-edge="nw"],
+.rz[data-edge="se"],
+.rz[data-edge="sw"] {
+  width: 12px;
+  height: 12px;
+}
+
+.rz[data-edge="nw"],
+.rz[data-edge="se"] {
+  cursor: nwse-resize;
+}
+
+.rz[data-edge="ne"],
+.rz[data-edge="sw"] {
+  cursor: nesw-resize;
+}
+
+.rz:is([data-edge="n"], [data-edge="ne"], [data-edge="nw"]) {
+  top: -5px;
+}
+
+.rz:is([data-edge="s"], [data-edge="se"], [data-edge="sw"]) {
+  bottom: -5px;
+}
+
+.rz:is([data-edge="w"], [data-edge="nw"], [data-edge="sw"]) {
+  left: -5px;
+}
+
+.rz:is([data-edge="e"], [data-edge="ne"], [data-edge="se"]) {
+  right: -8px;
+}
+
+.rz[data-edge="n"]::after,
+.rz[data-edge="s"]::after {
+  inset: 3px 8px;
+  background: linear-gradient(
+    to right,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
+.rz[data-edge="e"]::after {
+  inset: 8px 6px 8px 0;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
+.rz[data-edge="w"]::after {
+  inset: 8px 3px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    var(--rz-tint) 24px calc(100% - 24px),
+    transparent
+  );
+}
+
+/* The corner highlight follows the surface's rounded corner */
+.rz[data-edge="ne"]::after,
+.rz[data-edge="nw"]::after,
+.rz[data-edge="se"]::after,
+.rz[data-edge="sw"]::after {
+  width: calc(var(--rz-radius) + 6px);
+  height: calc(var(--rz-radius) + 6px);
+  border: 0 solid var(--rz-tint);
+}
+
+.rz[data-edge="nw"]::after {
+  top: 2px;
+  left: 2px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="ne"]::after {
+  top: 2px;
+  right: 2px;
+  border-width: 2px 2px 0 0;
+  border-top-right-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="se"]::after {
+  right: 2px;
+  bottom: 2px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: calc(var(--rz-radius) + 1px);
+}
+
+.rz[data-edge="sw"]::after {
+  bottom: 2px;
+  left: 2px;
+  border-width: 0 0 2px 2px;
+  border-bottom-left-radius: calc(var(--rz-radius) + 1px);
+}
+
+/* With visible overflow in floating mode, each surface's own children round cleanly */
+.settings-layout {
+  border-radius: 0 0 calc(var(--ov-radius, 16px) - 1px)
+    calc(var(--ov-radius, 16px) - 1px);
+}
+
+.ov-root[data-vv-narrow="true"] .settings-layout {
+  border-radius: 0;
+}
+
+.popover .submitted-note-body {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-pane {
+  border-bottom-right-radius: calc(var(--ov-radius, 16px) - 1px);
+}
+
+.ov-root:not([data-vv-narrow="true"]) .sheet.cw .cw-list {
+  border-bottom-left-radius: calc(var(--ov-radius, 16px) - 1px);
+}
+
+/* A taller Note or Ask gives its extra height to the textarea */
+.composer-wrap[data-fill] {
+  flex: 1 1 auto;
+}
+
+.composer-wrap[data-fill] .composer {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.composer-wrap[data-fill] .composer-scroll {
+  max-height: none;
+}
+
+.composer-wrap[data-fill] .composer textarea {
+  flex: 1 1 auto;
+  min-height: 40px;
+}
