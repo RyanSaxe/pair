@@ -705,6 +705,33 @@ function buildUpsertPageResult(options: {
   };
 }
 
+function resolveOrWriteCollectionPageArtifact(options: {
+  readonly hub: PairServerHandle;
+  readonly activeCollection: Collection;
+  readonly pageId: string;
+  readonly pluginRes?: PluginCollectionPageResult;
+  readonly writeArtifact: (activeCollection: Collection) => Artifact;
+}): Artifact {
+  const { hub, activeCollection, pageId, pluginRes, writeArtifact } = options;
+  const existing =
+    pluginRes?.artifactId && pluginRes.revision !== undefined
+      ? hub.store.getArtifact(pluginRes.artifactId)
+      : null;
+  if (!existing) return writeArtifact(activeCollection);
+  const liveness = deriveLiveness({
+    archived: existing.archived,
+    lease: existing.lease,
+  });
+  hub.sse.broadcast("artifact:updated", {
+    artifact: existing,
+    revision: existing.revisions[existing.revisions.length - 1],
+    liveness,
+    collectionId: activeCollection.id,
+    pageId,
+  });
+  return existing;
+}
+
 export async function upsertCollectionPage(
   options: UpsertCollectionPageOptions,
 ): Promise<UpsertCollectionPageResult> {
@@ -720,7 +747,13 @@ export async function upsertCollectionPage(
     : undefined;
   const activeCollection = hub.store.getCollection(collection.id) ?? collection;
   const pluginRes = await invokePluginPageUpsert(options, activeCollection);
-  const rawArtifact = options.writeArtifact(activeCollection);
+  const rawArtifact = resolveOrWriteCollectionPageArtifact({
+    hub,
+    activeCollection,
+    pageId,
+    pluginRes,
+    writeArtifact: options.writeArtifact,
+  });
   if (autoClaim) {
     takenOverFrom ??= leases.claimTarget(rawArtifact.id).takenOverFrom;
   }

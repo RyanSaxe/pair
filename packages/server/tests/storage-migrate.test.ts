@@ -113,3 +113,53 @@ void test("PairStore reads, writes, and lists generic collection plugin state fi
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("PairStore lazily materializes legacy embedded threads and reactions from targets/<id>/overlay.json", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-overlay-threads-"));
+  try {
+    const targetDir = path.join(dir, "targets", "legacy-art");
+    mkdirSync(targetDir, { recursive: true });
+    const overlayPath = path.join(targetDir, "overlay.json");
+    const legacyOverlay = {
+      lastEventId: 2,
+      nextSeq: 2,
+      notes: [],
+      inputs: {},
+      threads: [
+        {
+          id: "thr-embedded-1",
+          targetId: "legacy-art",
+          revision: 1,
+          anchor: { type: "page" },
+          state: "open",
+          unread: true,
+          messages: [
+            {
+              id: "msg-1",
+              author: "agent",
+              text: "Legacy embedded thread body",
+              reactions: ["👍", "🔥"],
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+    const rawOverlayJson = JSON.stringify(legacyOverlay, null, 2);
+    writeFileSync(overlayPath, rawOverlayJson);
+
+    const store = new PairStore(dir);
+    const listed = store.listThreads("legacy-art");
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]?.id, "thr-embedded-1");
+    assert.deepEqual(listed[0]?.messages[0]?.reactions, ["👍", "🔥"]);
+
+    const fetched = store.getThread("legacy-art", "thr-embedded-1");
+    assert.equal(fetched?.messages[0]?.text, "Legacy embedded thread body");
+    assert.equal(readFileSync(overlayPath, "utf8"), rawOverlayJson);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

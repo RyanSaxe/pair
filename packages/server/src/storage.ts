@@ -77,6 +77,7 @@ import {
   readStoredRevisionInputs,
   snapshotCurrentInputsForRevision,
 } from "./revision-inputs.ts";
+import { materializeLegacyOverlayThreads } from "./storage-migrate.ts";
 import {
   extractIndexableText,
   extractJsonIndexableText,
@@ -132,9 +133,16 @@ function generateId(prefix: string): string {
 
 export class PairStore {
   readonly stateDir: string;
+  private readonly migratedOverlayThreads = new Set<string>();
 
   constructor(stateDir: string) {
     this.stateDir = path.resolve(stateDir);
+  }
+
+  private ensureLegacyOverlayThreads(targetId: string): void {
+    if (this.migratedOverlayThreads.has(targetId)) return;
+    this.migratedOverlayThreads.add(targetId);
+    materializeLegacyOverlayThreads(this.stateDir, targetId);
   }
 
   private artifactDir(id: string): string {
@@ -502,7 +510,7 @@ export class PairStore {
     const timestamp = nowIso();
     const updated = mergeCollectionUpdate(existing, patch, timestamp);
     writeJsonAtomic(this.collectionMetaPath(existing.id), updated);
-    if (hasCollectionContentChange(patch)) {
+    if (!patch.preserveContentUpdatedAt && hasCollectionContentChange(patch)) {
       writeJsonAtomic(this.collectionContentMetaPath(existing.id), {
         contentUpdatedAt: timestamp,
       });
@@ -612,6 +620,7 @@ export class PairStore {
   }
 
   listThreads(targetId: string): Thread[] {
+    this.ensureLegacyOverlayThreads(targetId);
     const dir = this.threadsDir(targetId);
     const files = listDirNames(dir).filter((name) => name.endsWith(".json"));
     const threads: Thread[] = [];
@@ -636,6 +645,7 @@ export class PairStore {
   }
 
   getThread(targetId: string, threadId: string): Thread | null {
+    this.ensureLegacyOverlayThreads(targetId);
     const raw = readJsonIfExists(this.threadPath(targetId, threadId));
     if (raw === null) return null;
     return ThreadSchema.parse(raw);

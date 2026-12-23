@@ -83,6 +83,7 @@ export const UpdateCollectionInputSchema = z.object({
   archived: z.boolean().optional(),
   lease: AgentLeaseSchema.nullable().optional(),
   pages: z.array(CollectionPageSchema).optional(),
+  preserveContentUpdatedAt: z.boolean().optional(),
 });
 export type UpdateCollectionInput = z.input<typeof UpdateCollectionInputSchema>;
 

@@ -1,4 +1,7 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
 import {
+  AnchorSchema,
   AssetMetaSchema,
   type FeedbackBatch,
   InputDescriptorSchema,
@@ -9,9 +12,19 @@ import {
   OverlaySidecarSchema,
   StatusLineSchema,
   SubmissionExtraSchema,
+  type Thread,
   ThreadExtraSchema,
+  type ThreadMessage,
+  ThreadMessageSchema,
+  ThreadSchema,
 } from "@ryansaxe/pair-protocol";
 import type { z } from "zod";
+import {
+  assertSafeId,
+  isSafeId,
+  readJsonIfExists,
+  writeJsonAtomic,
+} from "./fs-utils.ts";
 import { normalizeAnchorRoute } from "./thread-meta.ts";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -129,6 +142,111 @@ export function migrateOverlaySidecar(raw: unknown): OverlaySidecar {
     ...(status.success ? { status: status.data } : {}),
     ...(Object.keys(runs).length > 0 ? { runs } : {}),
   });
+}
+
+function nonEmptyString(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.length > 0 ? value : fallback;
+}
+
+function parseLegacyReactions(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const list = raw.filter(
+    (entry): entry is string => typeof entry === "string" && entry.length > 0,
+  );
+  return list.length > 0 ? list : undefined;
+}
+
+function upgradeLegacyThreadMessage(
+  raw: unknown,
+  fallbackTimestamp: string,
+): ThreadMessage | null {
+  if (!isRecord(raw)) return null;
+  const direct = ThreadMessageSchema.safeParse(raw);
+  if (direct.success) return direct.data;
+  const text = pickString(raw, "text", "markdown");
+  const reactions = parseLegacyReactions(raw.reactions);
+  const parsed = ThreadMessageSchema.safeParse({
+    ...raw,
+    id: nonEmptyString(raw.id, "msg-legacy"),
+    author: raw.author === "agent" ? "agent" : "reviewer",
+    ...(text === undefined ? {} : { text }),
+    ...(reactions ? { reactions } : {}),
+    createdAt: nonEmptyString(raw.createdAt, fallbackTimestamp),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+function parseLegacyAnchor(raw: unknown): Thread["anchor"] {
+  const candidate = isRecord(raw) ? raw : { type: "page" };
+  const parsed = AnchorSchema.safeParse(candidate);
+  return parsed.success ? parsed.data : { type: "page" };
+}
+
+const VALID_THREAD_STATES = new Set([
+  "waiting",
+  "replied",
+  "unread",
+  "resolved",
+]);
+
+function normalizeLegacyThreadState(
+  rawState: unknown,
+  unread: boolean,
+): string {
+  if (typeof rawState === "string" && VALID_THREAD_STATES.has(rawState)) {
+    return rawState;
+  }
+  return unread ? "unread" : "waiting";
+}
+
+function upgradeLegacyThread(raw: unknown, targetId: string): Thread | null {
+  if (!isRecord(raw) || typeof raw.id !== "string" || !isSafeId(raw.id)) {
+    return null;
+  }
+  const createdAt = nonEmptyString(raw.createdAt, new Date().toISOString());
+  const rawMessages = Array.isArray(raw.messages) ? raw.messages : [];
+  const messages = rawMessages
+    .map((m) => upgradeLegacyThreadMessage(m, createdAt))
+    .filter((m): m is ThreadMessage => m !== null);
+  if (messages.length === 0) return null;
+  const unread = raw.unread === true;
+  const parsed = ThreadSchema.safeParse({
+    ...raw,
+    targetId: nonEmptyString(raw.targetId, targetId),
+    revision: intOrFallback(raw.revision, 1, 1),
+    anchor: parseLegacyAnchor(raw.anchor),
+    state: normalizeLegacyThreadState(raw.state, unread),
+    unread,
+    messages,
+    createdAt,
+    updatedAt: nonEmptyString(raw.updatedAt, createdAt),
+  });
+  return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Lazily materializes pre-C5 embedded `threads` arrays from
+ * `targets/<id>/overlay.json` into `targets/<id>/threads/<tid>.json` without
+ * modifying `overlay.json`.
+ */
+export function materializeLegacyOverlayThreads(
+  stateDir: string,
+  targetId: string,
+): void {
+  const safeTarget = assertSafeId(targetId, "targetId");
+  const rawOverlay = readJsonIfExists(
+    path.join(stateDir, "targets", safeTarget, "overlay.json"),
+  );
+  if (!isRecord(rawOverlay) || !Array.isArray(rawOverlay.threads)) return;
+  const threadsDir = path.join(stateDir, "targets", safeTarget, "threads");
+  for (const entry of rawOverlay.threads) {
+    const thread = upgradeLegacyThread(entry, safeTarget);
+    if (!thread) continue;
+    const dest = path.join(threadsDir, `${thread.id}.json`);
+    if (!existsSync(dest)) {
+      writeJsonAtomic(dest, thread);
+    }
+  }
 }
 
 export function buildLegacyThreadLastSentMap(

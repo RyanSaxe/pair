@@ -142,6 +142,8 @@ export interface PluginCollectionMutationResult {
 export interface PluginCollectionPageResult {
   readonly href?: string;
   readonly round?: number;
+  readonly artifactId?: string;
+  readonly revision?: number;
   readonly extra?: Record<string, unknown>;
 }
 

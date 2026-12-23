@@ -443,3 +443,65 @@ void test("PairSessionStore performs incremental mutation-scoped FTS5 sync and r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("create_artifact on a Pair collection writes one revision and preserves reply_feedback updated guard after Send", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-single-rev-"));
+  const { createPairServer } = await import("@ryansaxe/pair-server");
+  const { createToolHandlers } = await import("@ryansaxe/pair-mcp");
+  const { createPairPlugin } = await import("../src/index.ts");
+  const sessions = new PairSessionStore({ stateDir: dir });
+  const plugin = createPairPlugin({ sessions, configDir: dir });
+  const hub = createPairServer({
+    stateDir: dir,
+    configDir: dir,
+    port: 0,
+    loadSettingsPlugins: false,
+    plugins: [plugin],
+  });
+  await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const tools = createToolHandlers({ hub, env: { PAIR_WAKE: "off" } });
+  const created = await tools.create_collection({
+    providerId: "pair",
+    title: "Single Rev Guard",
+    pages: [{ id: "p1", title: "Page 1", kind: "html", status: "started" }],
+  });
+  const pub = await tools.create_artifact({
+    collectionId: created.id,
+    pageId: "p1",
+    title: "Page 1",
+    kind: "html",
+    content: "<p>Round 1 body</p>",
+  });
+  assert.equal(pub.revision, 1);
+  const backing = hub.store.getArtifact(`${created.id}--p1`);
+  assert.equal(backing?.revisions.length, 1);
+
+  const submitRes = await fetch(
+    `${hub.url}/__pair/api/artifacts/${encodeURIComponent(created.id)}/submissions`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ summary: "Please tighten copy" }),
+    },
+  );
+  assert.equal(submitRes.status, 201);
+  const fb = await tools.read_feedback({ targetId: created.id });
+  const batchId = fb.batches[0]?.id;
+  assert.ok(batchId);
+
+  await assert.rejects(
+    () =>
+      tools.reply_feedback({
+        targetId: created.id,
+        batchId,
+        outcome: "updated",
+        summary: "Claiming updated before any edit",
+      }),
+    /must publish an updated revision|before marking feedback|newer revision|update/i,
+  );
+});

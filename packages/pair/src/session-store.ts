@@ -412,7 +412,10 @@ export class PairSessionStore {
     return { ...session, rounds };
   }
 
-  private upsertCollectionRecord(session: PairSession) {
+  private upsertCollectionRecord(
+    session: PairSession,
+    options?: { readonly preserveContentUpdatedAt?: boolean },
+  ) {
     const pages = toCollectionPages(session);
     const metadata = buildSyncedCollectionMetadata(session);
     const existing = this.pairStore.getCollection(session.id);
@@ -425,6 +428,9 @@ export class PairSessionStore {
         archived: session.archived,
         lease: session.lease,
         pages,
+        ...(options?.preserveContentUpdatedAt
+          ? { preserveContentUpdatedAt: true }
+          : {}),
       });
     }
     return this.pairStore.createCollection({
@@ -521,7 +527,11 @@ export class PairSessionStore {
     this.syncFullIndex(session, syncedCollection);
   }
 
-  private syncScopeToServer(session: PairSession, scope: PairSyncScope): void {
+  private syncScopeToServer(
+    session: PairSession,
+    scope: PairSyncScope,
+    options?: { readonly preserveContentUpdatedAt?: boolean },
+  ): void {
     if (scope.kind === "none") return;
     if (scope.kind === "lease_only") {
       this.pairStore.updateCollection(session.id, { lease: session.lease });
@@ -536,7 +546,7 @@ export class PairSessionStore {
       }
       return;
     }
-    const syncedCollection = this.upsertCollectionRecord(session);
+    const syncedCollection = this.upsertCollectionRecord(session, options);
     this.syncIndexedDocuments(session, scope, syncedCollection);
   }
 
@@ -544,6 +554,7 @@ export class PairSessionStore {
     readonly session: PairSession;
     readonly syncScope: PairSyncScope;
     readonly persistPages?: PagePersistTarget;
+    readonly preserveContentUpdatedAt?: boolean;
   }): PairSession {
     const withPointers = this.persistSessionPages(
       options.session,
@@ -555,7 +566,9 @@ export class PairSessionStore {
       PAIR_PLUGIN_ID,
       stripSessionToPluginState(validated),
     );
-    this.syncScopeToServer(validated, options.syncScope);
+    this.syncScopeToServer(validated, options.syncScope, {
+      preserveContentUpdatedAt: options.preserveContentUpdatedAt,
+    });
     return validated;
   }
 
@@ -721,7 +734,11 @@ export class PairSessionStore {
     }).session;
   }
 
-  createRound(sessionId: string, rawInput: CreateRoundInput): PairSession {
+  createRound(
+    sessionId: string,
+    rawInput: CreateRoundInput,
+    options?: { readonly preserveContentUpdatedAt?: boolean },
+  ): PairSession {
     const current = this.requireSession(sessionId);
     const nextNum = rawInput.number ?? current.round + 1;
     const previousRoundSnapshotInputs = this.readPreviousRoundInputs(
@@ -740,6 +757,7 @@ export class PairSessionStore {
       session: result.session,
       syncScope: result.syncScope,
       persistPages: { roundNumber: nextNum },
+      preserveContentUpdatedAt: options?.preserveContentUpdatedAt,
     });
   }
 

@@ -229,7 +229,10 @@ async function indexRegisteredPlugins(
   indexDb: PairIndexDb,
 ): Promise<void> {
   if (plugins.listPlugins().length === 0) return;
+  // Collect plugin docs first so lazy legacy migrations materialize collections
+  // in PairStore before rebuilding core target/thread search documents.
   const pluginDocs = await plugins.collectSearchDocuments();
+  indexDb.rebuild();
   for (const doc of pluginDocs) {
     indexDb.upsertDocument(doc);
   }

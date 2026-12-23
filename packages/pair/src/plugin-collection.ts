@@ -624,10 +624,14 @@ export function handlePairFeedbackSubmitted(
   if (!session) return;
   const latestRound = session.rounds.find((r) => r.number === session.round);
   if (!latestRound || latestRound.pages.length === 0) return;
-  const nextSession = deps.sessions.createRound(session.id, {
-    number: session.round + 1,
-    pages: [],
-  });
+  const nextSession = deps.sessions.createRound(
+    session.id,
+    {
+      number: session.round + 1,
+      pages: [],
+    },
+    { preserveContentUpdatedAt: true },
+  );
   deps.onMutate("round:created", nextSession);
 }
 
@@ -650,8 +654,18 @@ export function handlePairUpsertCollectionPage(
     artifactId: input.artifactId,
   });
   deps.onMutate("page:upserted", updated);
+  const targetRound = updated.rounds.find(
+    (r) => r.number === (input.round ?? updated.round),
+  );
+  const persistedPage = targetRound?.pages.find((p) => p.id === input.pageId);
   return {
     href: `/s/${encodeURIComponent(input.collectionId)}/p/${encodeURIComponent(input.pageId)}`,
     round: updated.round,
+    ...(persistedPage?.artifactId
+      ? { artifactId: persistedPage.artifactId }
+      : {}),
+    ...(persistedPage?.revision === undefined
+      ? {}
+      : { revision: persistedPage.revision }),
   };
 }
