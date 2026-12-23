@@ -1,0 +1,311 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { PluginAfterToolName } from "@ryansaxe/pair-protocol";
+import type { PairServerHandle } from "@ryansaxe/pair-server";
+import type { z } from "zod";
+import { runPluginAfterTool } from "./tool-helpers.ts";
+import type { LeaseSessionManager } from "./tool-helpers.ts";
+import {
+  AskUserToolInputSchema,
+  AskUserToolShape,
+  AttachUrlToolInputSchema,
+  AttachUrlToolShape,
+  CreateArtifactToolInputSchema,
+  CreateArtifactToolShape,
+  CreateCollectionToolInputSchema,
+  CreateCollectionToolShape,
+  GetComponentReferenceToolShape,
+  ListArtifactsToolInputSchema,
+  ListArtifactsToolShape,
+  ListCollectionsToolInputSchema,
+  ListCollectionsToolShape,
+  ReadArtifactToolInputSchema,
+  ReadArtifactToolShape,
+  ReadFeedbackToolInputSchema,
+  ReadFeedbackToolShape,
+  ReadThreadToolInputSchema,
+  ReadThreadToolShape,
+  ReplyFeedbackToolInputSchema,
+  ReplyFeedbackToolShape,
+  ReplyThreadToolInputSchema,
+  ReplyThreadToolShape,
+  SearchAllToolInputSchema,
+  SearchAllToolShape,
+  SetStatusToolInputSchema,
+  SetStatusToolShape,
+  UpdateArtifactToolInputSchema,
+  UpdateArtifactToolShape,
+  UpdateCollectionToolInputSchema,
+  UpdateCollectionToolShape,
+} from "./tool-schemas.ts";
+import type { PairToolHandlers } from "./tool-schemas.ts";
+
+export function defaultReferencesDir(): string {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(currentDir, "..", "references");
+}
+
+export function toJsonToolResult(value: unknown): CallToolResult {
+  return {
+    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
+  };
+}
+
+export function toErrorToolResult(error: unknown): CallToolResult {
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text",
+        text: error instanceof Error ? error.message : String(error),
+      },
+    ],
+  };
+}
+
+export type ToolLeaseMode = "register" | "refresh" | "none";
+
+export interface ToolAfterHookMeta<TInput, TResult> {
+  readonly tool: PluginAfterToolName;
+  readonly targetId: (input: TInput, result: TResult) => string;
+  readonly providerId?: (input: TInput, result: TResult) => string | undefined;
+}
+
+export function withToolLifecycle<
+  TInput,
+  TOutput extends Record<string, unknown>,
+  TResult extends object,
+>(options: {
+  readonly hub: PairServerHandle;
+  readonly leases: LeaseSessionManager;
+  readonly schema: z.ZodType<TOutput, z.ZodTypeDef, TInput>;
+  readonly leaseMode?: ToolLeaseMode;
+  readonly afterTool?: ToolAfterHookMeta<TOutput, TResult>;
+  readonly run: (input: TOutput) => Promise<TResult>;
+}): (rawInput: TInput) => Promise<TResult> {
+  const mode = options.leaseMode ?? "register";
+  return async (rawInput) => {
+    if (mode === "register") {
+      await options.leases.ensureRegistered();
+      options.leases.refreshAll();
+    } else if (mode === "refresh") {
+      options.leases.refreshAll();
+    }
+    const input = options.schema.parse(rawInput);
+    const baseResult = await options.run(input);
+    if (!options.afterTool) return baseResult;
+    const guidance = await runPluginAfterTool({
+      hub: options.hub,
+      tool: options.afterTool.tool,
+      targetId: options.afterTool.targetId(input, baseResult),
+      providerId: options.afterTool.providerId?.(input, baseResult),
+      input: { ...input },
+      result: Object.fromEntries(Object.entries(baseResult)),
+    });
+    return guidance ? { ...baseResult, guidance } : baseResult;
+  };
+}
+
+export interface ToolSpecBase {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly shape: z.ZodRawShape;
+}
+
+export interface RegisteredHandlerToolSpec extends ToolSpecBase {
+  readonly invoke: (
+    handlers: PairToolHandlers,
+    rawArgs: unknown,
+  ) => Promise<CallToolResult>;
+}
+
+function defineHandlerTool<TInput, TOutput, TResult>(spec: {
+  readonly name: string;
+  readonly title: string;
+  readonly description: string;
+  readonly shape: z.ZodRawShape;
+  readonly schema: z.ZodType<TOutput, z.ZodTypeDef, TInput>;
+  readonly optionalInput?: boolean;
+  readonly run: (
+    handlers: PairToolHandlers,
+    input: TOutput,
+  ) => Promise<TResult>;
+  readonly rawResult?: (result: TResult) => CallToolResult;
+}): RegisteredHandlerToolSpec {
+  return {
+    name: spec.name,
+    title: spec.title,
+    description: spec.description,
+    shape: spec.shape,
+    invoke: async (handlers, rawArgs): Promise<CallToolResult> => {
+      const parsed =
+        spec.optionalInput && rawArgs === undefined
+          ? spec.schema.parse({})
+          : spec.schema.parse(rawArgs);
+      const result = await spec.run(handlers, parsed);
+      return spec.rawResult ? spec.rawResult(result) : toJsonToolResult(result);
+    },
+  };
+}
+
+export const GET_COMPONENT_REFERENCE_SPEC: ToolSpecBase = {
+  name: "get_component_reference",
+  title: "Get Component Reference",
+  description:
+    'Read exact props, examples, and craft rules for the built-in "@/ui" components and hooks. Call before writing TSX for create_artifact, update_artifact, or a collection page. Pass component (for example: "Diagram" or "Decision", in any case) for one entry, or omit it for the component list and the full reference, including theme tokens and Tailwind utilities.',
+  shape: GetComponentReferenceToolShape,
+};
+
+export const HANDLER_TOOL_SPECS: readonly RegisteredHandlerToolSpec[] = [
+  defineHandlerTool({
+    name: "create_artifact",
+    title: "Create Artifact",
+    description:
+      'Create a new HTML or TSX artifact on the pair hub and return its browser URL. Offline Tailwind v4 utility classes (including theme tokens and dark: variants) work in both HTML and TSX with zero CDN. Pass collectionId and optional pageId to publish or update a page inside a collection. TSX artifacts import built-in components from "@/ui" (and synchronous Radix primitives from "@/ui/radix"). Call get_component_reference (or read pair://references/components.md) for exact props and examples before writing TSX.',
+    shape: CreateArtifactToolShape,
+    schema: CreateArtifactToolInputSchema,
+    run: (h, input) => h.create_artifact(input),
+  }),
+  defineHandlerTool({
+    name: "read_artifact",
+    title: "Read Artifact",
+    description:
+      "Read an existing artifact's metadata, stored HTML or TSX source, and optional revision JSON data (defaults to latest revision). Call before update_artifact to preserve existing code and imports.",
+    shape: ReadArtifactToolShape,
+    schema: ReadArtifactToolInputSchema,
+    run: (h, input) => h.read_artifact(input),
+  }),
+  defineHandlerTool({
+    name: "update_artifact",
+    title: "Update Artifact",
+    description:
+      'Append a new revision and optional JSON data to an existing HTML or TSX artifact (syncing its collection page when linked or when collectionId/pageId is provided). Call read_artifact first if you do not already have the current source, and get_component_reference for exact "@/ui" props and examples before adding a component. Rejects attach_url proxy artifacts.',
+    shape: UpdateArtifactToolShape,
+    schema: UpdateArtifactToolInputSchema,
+    run: (h, input) => h.update_artifact(input),
+  }),
+  defineHandlerTool({
+    name: "create_collection",
+    title: "Create Collection",
+    description:
+      "Create a multi-page collection workspace on the pair hub (defaults to generic providerId: collection, or delegates to a registered hub plugin matching providerId).",
+    shape: CreateCollectionToolShape,
+    schema: CreateCollectionToolInputSchema,
+    run: (h, input) => h.create_collection(input),
+  }),
+  defineHandlerTool({
+    name: "update_collection",
+    title: "Update Collection",
+    description:
+      "Update a collection's title, round, pages, metadata, or archived state. Automatically inherits providerId from the stored collection and delegates to its owning hub plugin when present.",
+    shape: UpdateCollectionToolShape,
+    schema: UpdateCollectionToolInputSchema,
+    run: (h, input) => h.update_collection(input),
+  }),
+  defineHandlerTool({
+    name: "attach_url",
+    title: "Attach Local URL",
+    description:
+      "Register a local loopback server URL behind the pair reverse proxy with overlay injection.",
+    shape: AttachUrlToolShape,
+    schema: AttachUrlToolInputSchema,
+    run: (h, input) => h.attach_url(input),
+  }),
+  defineHandlerTool({
+    name: "list_artifacts",
+    title: "List Artifacts",
+    description:
+      "List artifacts grouped by derived live, offline, and archived liveness.",
+    shape: ListArtifactsToolShape,
+    schema: ListArtifactsToolInputSchema,
+    optionalInput: true,
+    run: (h, input) => h.list_artifacts(input),
+  }),
+  defineHandlerTool({
+    name: "read_feedback",
+    title: "Read Feedback",
+    description:
+      "Read pending feedback batches for a target, including local disk paths for general file attachments and native MCP image blocks for images.",
+    shape: ReadFeedbackToolShape,
+    schema: ReadFeedbackToolInputSchema,
+    run: (h, input) => h.read_feedback(input),
+    rawResult: (result) => ({ content: [...result.content] }),
+  }),
+  defineHandlerTool({
+    name: "reply_feedback",
+    title: "Reply to Feedback",
+    description:
+      "Record an updated, answered, or acknowledged outcome on a feedback batch. Outcome updated requires a newer revision created after the batch.",
+    shape: ReplyFeedbackToolShape,
+    schema: ReplyFeedbackToolInputSchema,
+    run: (h, input) => h.reply_feedback(input),
+  }),
+  defineHandlerTool({
+    name: "read_thread",
+    title: "Read Thread",
+    description:
+      "Read one thread or all inline review threads for a target artifact or collection.",
+    shape: ReadThreadToolShape,
+    schema: ReadThreadToolInputSchema,
+    run: (h, input) => h.read_thread(input),
+  }),
+  defineHandlerTool({
+    name: "reply_thread",
+    title: "Reply to Thread",
+    description:
+      "Post an agent reply on a review thread with ack, plain text, or arbitrary HTML or TSX.",
+    shape: ReplyThreadToolShape,
+    schema: ReplyThreadToolInputSchema,
+    run: (h, input) => h.reply_thread(input),
+  }),
+  defineHandlerTool({
+    name: "ask_user",
+    title: "Ask User",
+    description:
+      "Open an agent-started question thread with optional quick-pick options, external context, or a targetId. Wakes this agent on each reviewer reply and continues via read_thread and reply_thread.",
+    shape: AskUserToolShape,
+    schema: AskUserToolInputSchema,
+    run: (h, input) => h.ask_user(input),
+  }),
+  defineHandlerTool({
+    name: "set_status",
+    title: "Set Live Status",
+    description:
+      "Post or clear a live progress status update for an existing target ID (from search_all, create_artifact, create_collection, or read_feedback) or a matching custom id passed to create_artifact. Set state to running while working and done when finished. Pass threadId to update a thread's own run directly, or pass runId to track parallel runs.",
+    shape: SetStatusToolShape,
+    schema: SetStatusToolInputSchema,
+    run: (h, input) => h.set_status(input),
+  }),
+  defineHandlerTool({
+    name: "search_all",
+    title: "Search All",
+    description:
+      "Search across indexed pair artifacts and collections with optional namespace and excluded filtering.",
+    shape: SearchAllToolShape,
+    schema: SearchAllToolInputSchema,
+    optionalInput: true,
+    run: (h, input) => h.search_all(input),
+  }),
+  defineHandlerTool({
+    name: "list_collections",
+    title: "List Collections",
+    description:
+      "List collections with their round, liveness, and collectionId.",
+    shape: ListCollectionsToolShape,
+    schema: ListCollectionsToolInputSchema,
+    optionalInput: true,
+    run: (h, input) => h.list_collections(input),
+  }),
+];
+
+export const TOOL_REGISTRY: readonly ToolSpecBase[] = [
+  ...HANDLER_TOOL_SPECS,
+  GET_COMPONENT_REFERENCE_SPEC,
+];
+
+export const HANDLER_TOOL_SPECS_BY_NAME: ReadonlyMap<
+  string,
+  RegisteredHandlerToolSpec
+> = new Map(HANDLER_TOOL_SPECS.map((spec) => [spec.name, spec]));

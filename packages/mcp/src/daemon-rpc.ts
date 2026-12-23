@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import http from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type {
   HubRpcHandler,
@@ -17,25 +15,12 @@ import {
 } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import { buildComponentReference } from "./component-reference.ts";
-import { createToolHandlers } from "./tools.ts";
 import {
-  AskUserToolInputSchema,
-  AttachUrlToolInputSchema,
-  CreateArtifactToolInputSchema,
-  CreateCollectionToolInputSchema,
-  ListArtifactsToolInputSchema,
-  ListCollectionsToolInputSchema,
-  ReadArtifactToolInputSchema,
-  ReadFeedbackToolInputSchema,
-  ReadThreadToolInputSchema,
-  ReplyFeedbackToolInputSchema,
-  ReplyThreadToolInputSchema,
-  SearchAllToolInputSchema,
-  SetStatusToolInputSchema,
-  UpdateArtifactToolInputSchema,
-  UpdateCollectionToolInputSchema,
-} from "./tool-schemas.ts";
+  HANDLER_TOOL_SPECS_BY_NAME,
+  defaultReferencesDir,
+} from "./tool-registry.ts";
 import type { PairToolHandlers } from "./tool-schemas.ts";
+import { createToolHandlers } from "./tools.ts";
 
 const RPC_TIMEOUT_MS = 60_000;
 const SESSION_REAP_INTERVAL_MS = 60_000;
@@ -113,11 +98,6 @@ export interface DaemonRpcExecutor {
   readonly close: () => Promise<void> | void;
 }
 
-function defaultReferencesDir(): string {
-  const currentDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(currentDir, "..", "references");
-}
-
 function serializeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(env)) {
@@ -125,126 +105,6 @@ function serializeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   }
   return out;
 }
-
-function toJsonCallResult(value: unknown): CallToolResult {
-  return {
-    content: [{ type: "text", text: JSON.stringify(value, null, 2) }],
-  };
-}
-
-type ToolInvoker = (
-  handlers: PairToolHandlers,
-  args: unknown,
-) => Promise<CallToolResult>;
-
-const TOOL_DISPATCH_TABLE: ReadonlyMap<string, ToolInvoker> = new Map<
-  string,
-  ToolInvoker
->([
-  [
-    "create_artifact",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.create_artifact(CreateArtifactToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "update_artifact",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.update_artifact(UpdateArtifactToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "create_collection",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.create_collection(CreateCollectionToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "update_collection",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.update_collection(UpdateCollectionToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "read_artifact",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.read_artifact(ReadArtifactToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "attach_url",
-    async (h, a) =>
-      toJsonCallResult(await h.attach_url(AttachUrlToolInputSchema.parse(a))),
-  ],
-  [
-    "read_feedback",
-    async (h, a) => {
-      const res = await h.read_feedback(ReadFeedbackToolInputSchema.parse(a));
-      return { content: [...res.content] };
-    },
-  ],
-  [
-    "reply_feedback",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.reply_feedback(ReplyFeedbackToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "read_thread",
-    async (h, a) =>
-      toJsonCallResult(await h.read_thread(ReadThreadToolInputSchema.parse(a))),
-  ],
-  [
-    "reply_thread",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.reply_thread(ReplyThreadToolInputSchema.parse(a)),
-      ),
-  ],
-  [
-    "ask_user",
-    async (h, a) =>
-      toJsonCallResult(await h.ask_user(AskUserToolInputSchema.parse(a))),
-  ],
-  [
-    "list_artifacts",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.list_artifacts(
-          a === undefined ? undefined : ListArtifactsToolInputSchema.parse(a),
-        ),
-      ),
-  ],
-  [
-    "list_collections",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.list_collections(
-          a === undefined ? undefined : ListCollectionsToolInputSchema.parse(a),
-        ),
-      ),
-  ],
-  [
-    "search_all",
-    async (h, a) =>
-      toJsonCallResult(
-        await h.search_all(
-          a === undefined ? undefined : SearchAllToolInputSchema.parse(a),
-        ),
-      ),
-  ],
-  [
-    "set_status",
-    async (h, a) =>
-      toJsonCallResult(await h.set_status(SetStatusToolInputSchema.parse(a))),
-  ],
-]);
 
 export function createDaemonMcpRpcHandler(
   options: CreateDaemonMcpRpcOptions,
@@ -289,8 +149,8 @@ export function createDaemonMcpRpcHandler(
     try {
       if (request.method === "mcp/call") {
         const parsed = RpcToolCallParamsSchema.parse(request.params);
-        const invoker = TOOL_DISPATCH_TABLE.get(parsed.tool);
-        if (!invoker) {
+        const spec = HANDLER_TOOL_SPECS_BY_NAME.get(parsed.tool);
+        if (!spec) {
           return {
             ok: false,
             statusCode: 200,
@@ -298,7 +158,7 @@ export function createDaemonMcpRpcHandler(
           };
         }
         const session = getOrCreateSession(parsed.caller);
-        const result = await invoker(session.handlers, parsed.args);
+        const result = await spec.invoke(session.handlers, parsed.args);
         return { ok: true, result };
       }
       if (request.method === "mcp/component_reference") {
@@ -346,65 +206,58 @@ interface RawHttpRpcResult {
   readonly body: unknown;
 }
 
-function postSystemRpc(options: {
+async function postSystemRpc(options: {
   readonly baseUrl: string;
   readonly token?: string;
   readonly method: string;
   readonly params: unknown;
   readonly timeoutMs?: number;
 }): Promise<RawHttpRpcResult> {
-  const payload = JSON.stringify({
-    method: options.method,
-    params: options.params,
-  });
-  const targetUrl = new URL("/api/system/rpc", options.baseUrl);
-  return new Promise((resolve, reject) => {
-    const headers: Record<string, string | number> = {
-      "content-type": "application/json",
-      "content-length": Buffer.byteLength(payload),
-    };
-    if (options.token) headers["x-pair-rpc-token"] = options.token;
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (options.token) headers["x-pair-rpc-token"] = options.token;
 
-    const req = http.request(
-      targetUrl,
-      {
-        method: "POST",
-        timeout: options.timeoutMs ?? RPC_TIMEOUT_MS,
-        headers,
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-        });
-        res.on("end", () => {
-          const text = Buffer.concat(chunks).toString("utf8");
-          let parsed: unknown = null;
-          try {
-            parsed = text.length > 0 ? JSON.parse(text) : null;
-          } catch {
-            parsed = { ok: false, error: text || "Invalid JSON RPC response." };
-          }
-          resolve({ statusCode: res.statusCode ?? 500, body: parsed });
-        });
-        res.on("error", reject);
-      },
-    );
-    req.on("timeout", () => {
-      req.destroy(new Error(`Pair hub RPC "${options.method}" timed out.`));
+  let res: Response;
+  try {
+    res = await fetch(new URL("/api/system/rpc", options.baseUrl), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        method: options.method,
+        params: options.params,
+      }),
+      signal: AbortSignal.timeout(options.timeoutMs ?? RPC_TIMEOUT_MS),
     });
-    req.on("error", reject);
-    req.end(payload);
-  });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "TimeoutError") {
+      throw new Error(`Pair hub RPC "${options.method}" timed out.`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+
+  const text = await res.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text.length > 0 ? JSON.parse(text) : null;
+  } catch {
+    parsed = { ok: false, error: text || "Invalid JSON RPC response." };
+  }
+  return { statusCode: res.status, body: parsed };
 }
 
 function isRetryableRpcTransportError(error: unknown): boolean {
-  const code = getErrorCode(error);
+  const code =
+    getErrorCode(error) ??
+    getErrorCode(error instanceof Error ? error.cause : undefined);
   return (
     code === "ECONNREFUSED" ||
     code === "ECONNRESET" ||
     code === "EPIPE" ||
-    code === "UND_ERR_SOCKET"
+    code === "UND_ERR_SOCKET" ||
+    code === "UND_ERR_CLOSED"
   );
 }
 

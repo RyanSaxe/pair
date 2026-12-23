@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { mkdtempSync, rmSync } from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -35,6 +34,7 @@ import {
   createEnsureFreshDaemon,
   ensureDaemonHub,
   getDaemonStatus,
+  instantiatePlugins,
   probePairHealth,
   readHubStateFile,
   requestHubShutdown,
@@ -173,52 +173,18 @@ async function bootOrAttachHub(options: {
   }
 }
 
-async function instantiateDefaultPlugins(options: {
-  readonly defaultPlugins?: readonly PairPlugin[];
-  readonly defaultPluginFactories?: readonly PairPluginFactory[];
-  readonly stateDir: string;
-  readonly configDir: string;
-  readonly env: NodeJS.ProcessEnv;
-}): Promise<PairPlugin[]> {
-  const plugins: PairPlugin[] = [...(options.defaultPlugins ?? [])];
-  for (const factory of options.defaultPluginFactories ?? []) {
-    plugins.push(
-      await factory({
-        stateDir: options.stateDir,
-        configDir: options.configDir,
-        env: options.env,
-      }),
-    );
-  }
-  return plugins;
-}
-
 function sendRelayPost(options: {
   readonly baseUrl: string;
   readonly event: string;
   readonly data: unknown;
 }): void {
-  const payload = JSON.stringify({ event: options.event, data: options.data });
   const targetUrl = new URL("/api/system/broadcast", options.baseUrl);
-  const req = http.request(
-    targetUrl,
-    {
-      method: "POST",
-      timeout: 2_000,
-      headers: {
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(payload),
-      },
-    },
-    (res) => {
-      res.resume();
-    },
-  );
-  req.on("timeout", () => {
-    req.destroy();
-  });
-  req.on("error", () => undefined);
-  req.end(payload);
+  void fetch(targetUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ event: options.event, data: options.data }),
+    signal: AbortSignal.timeout(2_000),
+  }).catch(() => undefined);
 }
 
 function resolveDefaultEntrypoint(explicit: string | undefined): string {
@@ -292,7 +258,7 @@ async function loadFingerprintPluginDescriptors(options: {
             },
           })
         : [];
-    const defaultPlugins = await instantiateDefaultPlugins({
+    const defaultPlugins = await instantiatePlugins({
       defaultPlugins: options.defaultPlugins,
       defaultPluginFactories: options.defaultPluginFactories,
       stateDir: tempStateDir,
@@ -464,7 +430,7 @@ export async function startPairMcpCli(
     });
   }
 
-  const defaultPlugins = await instantiateDefaultPlugins({
+  const defaultPlugins = await instantiatePlugins({
     defaultPlugins: options.defaultPlugins,
     defaultPluginFactories: options.defaultPluginFactories,
     stateDir,

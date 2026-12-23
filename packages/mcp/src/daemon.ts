@@ -10,7 +10,6 @@ import {
   statSync,
   writeSync,
 } from "node:fs";
-import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -197,87 +196,42 @@ function removeOwnHubStateFile(stateDir: string): void {
   }
 }
 
-export function probePairHealth(
+export async function probePairHealth(
   baseUrl: string,
   timeoutMs = 1500,
 ): Promise<HubHealthInfo | null> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (info: HubHealthInfo | null): void => {
-      if (settled) return;
-      settled = true;
-      resolve(info);
-    };
-    const req = http.get(
-      `${baseUrl}/health`,
-      { timeout: timeoutMs, agent: false },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer | string) => {
-          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk);
-        });
-        res.on("end", () => {
-          if (res.statusCode !== 200) {
-            done(null);
-            return;
-          }
-          try {
-            const parsed: unknown = JSON.parse(
-              Buffer.concat(chunks).toString("utf8"),
-            );
-            const result = HealthResponseSchema.safeParse(parsed);
-            done(result.success ? result.data : null);
-          } catch {
-            done(null);
-          }
-        });
-        res.on("error", () => done(null));
-      },
-    );
-    req.on("timeout", () => {
-      req.destroy();
-      done(null);
+  try {
+    const res = await fetch(`${baseUrl}/health`, {
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    req.on("error", () => done(null));
-  });
+    if (res.status !== 200) return null;
+    const parsed: unknown = await res.json();
+    const result = HealthResponseSchema.safeParse(parsed);
+    return result.success ? result.data : null;
+  } catch {
+    return null;
+  }
 }
 
-export function requestHubShutdown(
+export async function requestHubShutdown(
   baseUrl: string,
   timeoutMs = 1500,
 ): Promise<boolean> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const done = (ok: boolean): void => {
-      if (settled) return;
-      settled = true;
-      resolve(ok);
-    };
-    const target = new URL(`${baseUrl}/api/system/shutdown`);
-    const req = http.request(
-      target,
-      {
-        method: "POST",
-        timeout: timeoutMs,
-        headers: {
-          "Content-Type": "application/json",
-          "Content-Length": 2,
-          Origin: baseUrl,
-        },
+  try {
+    const res = await fetch(`${baseUrl}/api/system/shutdown`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: baseUrl,
       },
-      (res) => {
-        res.resume();
-        res.on("end", () => done(res.statusCode === 200));
-        res.on("error", () => done(false));
-      },
-    );
-    req.on("timeout", () => {
-      req.destroy();
-      done(false);
+      body: "{}",
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    req.on("error", () => done(false));
-    req.end("{}");
-  });
+    await res.arrayBuffer().catch(() => undefined);
+    return res.status === 200;
+  } catch {
+    return false;
+  }
 }
 
 function parseIdleSeconds(raw: string | undefined): number {
@@ -290,7 +244,7 @@ function parseIdleSeconds(raw: string | undefined): number {
   return 0;
 }
 
-async function instantiatePlugins(options: {
+export async function instantiatePlugins(options: {
   readonly defaultPlugins?: readonly PairPlugin[];
   readonly defaultPluginFactories?: readonly PairPluginFactory[];
   readonly stateDir: string;
