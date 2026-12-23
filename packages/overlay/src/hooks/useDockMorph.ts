@@ -4,6 +4,7 @@
  */
 import type { RefObject } from "react";
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { prefersReducedMotion } from "./usePresencePhase.ts";
 
 const DOCK_MORPH_EASING = "170ms cubic-bezier(0.2, 0.9, 0.3, 1)";
 const DOCK_MORPH_FALLBACK_MS = 200;
@@ -32,14 +33,6 @@ function readAnchorAxis(el: HTMLDivElement): string {
   const isRight = el.style.right !== "" && el.style.right !== "auto";
   const isBottom = el.style.bottom !== "" && el.style.bottom !== "auto";
   return `${isRight ? "r" : "l"}:${isBottom ? "b" : "t"}`;
-}
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 function clearMorphInlineStyles(el: HTMLDivElement): void {

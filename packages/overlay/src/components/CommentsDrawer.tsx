@@ -14,18 +14,8 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { computeDesktopDockPanelStyle } from "../dockAnchorLayout.ts";
-import {
-  dockSide,
-  readSafeInsets,
-  type DockPlace,
-} from "../hooks/useDockPosition.ts";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
-import { useResizableSurface } from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
+import type { DockPlace } from "../hooks/useDockPosition.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
@@ -60,14 +50,6 @@ export interface CommentsDrawerProps {
 }
 
 const DRAWER_DEFAULT_WIDTH = 348;
-
-function resolveDrawerSheetBottomClear(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-): number {
-  if (dockSide(dockPlace) !== "bottom") return 0;
-  return dockFolded ? 56 : 68;
-}
 
 function CommentTypeIcon(props: {
   readonly itemType: "note" | "thread";
@@ -359,19 +341,18 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     entries.length === 0
       ? -1
       : Math.max(0, Math.min(selectedIndex, entries.length - 1));
-  const safe = readSafeInsets();
-  const bottomClear = resolveDrawerSheetBottomClear(dockPlace, dockFolded);
-  const resize = useResizableSurface("comments");
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    clampKey: `${baseEntries.length}:${surfaceSizeKey(resize.size)}`,
-    pauseClamp: resize.resizing,
+  const panel = useDockAnchoredPanel({
+    surfaceKey: "comments",
+    dialogRef,
+    dockPlace,
+    dockFolded,
+    defaultWidth: DRAWER_DEFAULT_WIDTH,
+    maxHeightCap: 440,
+    openBottomClearPx: 68,
+    clampTag: String(baseEntries.length),
+    onClose,
   });
-  const sheetResize = useSheetResize({
-    key: "comments",
-    bottomPad: bottomClear + safe.bottom + 12,
-    onCollapse: onClose,
-  });
+  const { resize, drag, sheetResize, bottomClear } = panel;
 
   useEffect(() => {
     if (isCoarsePointer()) return;
@@ -454,18 +435,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     }
   };
 
-  const floatingRaw = computeDesktopDockPanelStyle({
-    dockPlace,
-    dockFolded,
-    defaultWidth: DRAWER_DEFAULT_WIDTH,
-    maxHeightCap: 440,
-    size: resize.size,
-  });
-  const floatingBaseTranslate =
-    typeof floatingRaw.translate === "string"
-      ? floatingRaw.translate
-      : undefined;
-  const { translate: _unusedTranslate, ...floatingBaseStyle } = floatingRaw;
+  const { floatingBaseTranslate, floatingStyle: floatingBaseStyle } = panel;
   const floatingStyle =
     applyLockedHeight(floatingBaseStyle, lockedHeight) ?? floatingBaseStyle;
   const sheetStyle = applyLockedHeight(sheetResize.style, lockedHeight);

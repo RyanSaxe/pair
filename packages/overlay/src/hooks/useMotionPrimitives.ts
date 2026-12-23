@@ -8,18 +8,13 @@
  * `prefers-reduced-motion: reduce` is active.
  */
 import { useLayoutEffect, useRef, type RefObject } from "react";
+import { prefersReducedMotion } from "./usePresencePhase.ts";
+
+export { prefersReducedMotion };
 
 export const MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 export const MOTION_ENTER_MS = 200;
 export const MOTION_EXIT_MS = 180;
-
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
 
 export function cancelElementAnimations(el: Element | null | undefined): void {
   if (!el || typeof el.getAnimations !== "function") return;

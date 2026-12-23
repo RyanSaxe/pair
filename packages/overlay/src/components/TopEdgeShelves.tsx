@@ -1,109 +1,26 @@
 import type { ReactElement } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  prefersReducedMotion,
+  useFoldPresence,
+} from "../hooks/usePresencePhase.ts";
 import type { StatusPillModel } from "../state/status.ts";
 
 const SHELF_FOLD_MS = 190;
-
-function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
-type ShelfPhase = "hidden" | "entering" | "open" | "exiting";
-
-function nextFoldPhase(
-  prev: ShelfPhase,
-  hasValue: boolean,
-  reducedMotion: boolean,
-): ShelfPhase {
-  if (hasValue) {
-    if (prev === "hidden" || prev === "exiting") {
-      return reducedMotion ? "open" : "entering";
-    }
-    return prev;
-  }
-  if (prev === "entering" || prev === "open") {
-    return reducedMotion ? "hidden" : "exiting";
-  }
-  return prev;
-}
-
-interface FoldState<T> {
-  readonly phase: ShelfPhase;
-  readonly exitValue: T | null;
-}
-
-function nextExitValue<T>(
-  value: T | null,
-  nextPhase: ShelfPhase,
-  prevExitValue: T | null,
-): T | null {
-  if (value !== null) return value;
-  return nextPhase === "hidden" ? null : prevExitValue;
-}
-
-function syncFoldState<T>(
-  state: FoldState<T>,
-  value: T | null,
-): FoldState<T> | null {
-  const nextPhase = nextFoldPhase(
-    state.phase,
-    value !== null,
-    prefersReducedMotion(),
-  );
-  const nextExit = nextExitValue(value, nextPhase, state.exitValue);
-  if (nextPhase === state.phase && nextExit === state.exitValue) return null;
-  return { phase: nextPhase, exitValue: nextExit };
-}
 
 export function FoldShelf<T>(props: {
   readonly value: T | null;
   readonly render: (value: T) => ReactElement;
 }): ReactElement | null {
-  const { value, render } = props;
-  const [state, setState] = useState<FoldState<T>>(() => ({
-    phase: value === null ? "hidden" : "open",
-    exitValue: value,
-  }));
-
-  const synced = syncFoldState(state, value);
-  if (synced !== null) {
-    setState(synced);
-  }
-  const current = synced ?? state;
-
-  useEffect(() => {
-    if (current.phase === "entering") {
-      const raf = window.requestAnimationFrame(() =>
-        setState((prev) =>
-          prev.phase === "entering" ? { ...prev, phase: "open" } : prev,
-        ),
-      );
-      return (): void => window.cancelAnimationFrame(raf);
-    }
-    if (current.phase === "exiting") {
-      const timer = window.setTimeout(
-        () => setState({ phase: "hidden", exitValue: null }),
-        SHELF_FOLD_MS,
-      );
-      return (): void => window.clearTimeout(timer);
-    }
-    return undefined;
-  }, [current.phase]);
-
-  const activeValue = value ?? current.exitValue;
-  if (current.phase === "hidden" || activeValue === null) return null;
-  const open = value !== null && current.phase === "open";
+  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS);
+  if (!mounted || value === null) return null;
   return (
     <div
       className="tec-fold-shelf"
       data-open={open ? "true" : "false"}
       aria-hidden={!open}
     >
-      <div className="tec-fold-shelf-inner">{render(activeValue)}</div>
+      <div className="tec-fold-shelf-inner">{props.render(value)}</div>
     </div>
   );
 }

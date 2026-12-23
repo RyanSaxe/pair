@@ -8,7 +8,13 @@
  * building the element. Closing removes the attribute and reports when the
  * transition back has finished.
  */
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 const EXIT_FALLBACK_MS = 600;
 const EXIT_PROPERTIES = new Set(["transform", "opacity"]);
@@ -104,4 +110,91 @@ export function usePresencePhase(options: PresencePhaseOptions): void {
     }
     return onExitTransitionEnd(lead, () => optionsRef.current.onExited());
   }, [present, closing]);
+}
+
+export type FoldPresencePhase = "hidden" | "entering" | "open" | "exiting";
+
+export interface FoldPresenceResult<T> {
+  readonly mounted: boolean;
+  readonly open: boolean;
+  readonly value: T | null;
+}
+
+interface FoldState<T> {
+  readonly phase: FoldPresencePhase;
+  readonly exitValue: T | null;
+}
+
+function nextFoldPhase(
+  prev: FoldPresencePhase,
+  present: boolean,
+  reduced: boolean,
+): FoldPresencePhase {
+  if (present) {
+    if (prev === "hidden" || prev === "exiting") {
+      return reduced ? "open" : "entering";
+    }
+    return prev;
+  }
+  if (prev === "entering" || prev === "open") {
+    return reduced ? "hidden" : "exiting";
+  }
+  return prev;
+}
+
+function syncFoldState<T>(
+  state: FoldState<T>,
+  value: T | null,
+): FoldState<T> | null {
+  const nextPhase = nextFoldPhase(
+    state.phase,
+    value !== null,
+    prefersReducedMotion(),
+  );
+  let nextExit = state.exitValue;
+  if (value !== null) nextExit = value;
+  else if (nextPhase === "hidden") nextExit = null;
+  if (nextPhase === state.phase && nextExit === state.exitValue) return null;
+  return { phase: nextPhase, exitValue: nextExit };
+}
+
+export function useFoldPresence<T>(
+  value: T | null,
+  exitMs = 190,
+): FoldPresenceResult<T> {
+  const [state, setState] = useState<FoldState<T>>(() => ({
+    phase: value === null ? "hidden" : "open",
+    exitValue: value,
+  }));
+
+  const synced = syncFoldState(state, value);
+  if (synced !== null) setState(synced);
+  const current = synced ?? state;
+
+  useEffect(() => {
+    if (current.phase === "entering") {
+      const raf = window.requestAnimationFrame(() =>
+        setState((prev) =>
+          prev.phase === "entering" ? { ...prev, phase: "open" } : prev,
+        ),
+      );
+      return (): void => window.cancelAnimationFrame(raf);
+    }
+    if (current.phase === "exiting") {
+      const timer = window.setTimeout(
+        () => setState({ phase: "hidden", exitValue: null }),
+        exitMs,
+      );
+      return (): void => window.clearTimeout(timer);
+    }
+    return undefined;
+  }, [current.phase, exitMs]);
+
+  const activeValue = value ?? current.exitValue;
+  const mounted = current.phase !== "hidden" && activeValue !== null;
+  return {
+    mounted,
+    open: value !== null && current.phase === "open",
+    value: mounted ? activeValue : null,
+  };
 }

@@ -6,7 +6,7 @@
  * counts, symmetric prev/next footer arrows (`[`/`]`), desktop-only Compare,
  * and Export HTML.
  */
-import type { CSSProperties, ReactElement } from "react";
+import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
@@ -21,22 +21,9 @@ import type {
   OverlayOutlinePage,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { computeDesktopDockPanelStyle } from "../dockAnchorLayout.ts";
 import { isEditableNode } from "../overlayShortcuts.ts";
-import {
-  dockSide,
-  readSafeInsets,
-  type DockPlace,
-} from "../hooks/useDockPosition.ts";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
-import {
-  useResizableSurface,
-  type SurfaceSize,
-} from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
+import type { DockPlace } from "../hooks/useDockPosition.ts";
 import {
   buildOutlineExportHref,
   countUnreadRepliesForPage,
@@ -436,36 +423,6 @@ function initialExpandedPageIds(
   return new Set();
 }
 
-function resolveSheetBottomClear(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-): number {
-  if (dockSide(dockPlace) !== "bottom") return 0;
-  return dockFolded ? 56 : 64;
-}
-
-function resolveFloatingOutlineStyle(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-  size?: SurfaceSize,
-): {
-  readonly floatingStyle: CSSProperties;
-  readonly floatingBaseTranslate?: string;
-} {
-  const floatingRaw = computeDesktopDockPanelStyle({
-    dockPlace,
-    dockFolded,
-    defaultWidth: OUTLINE_PANEL_WIDTH,
-    size,
-  });
-  const floatingBaseTranslate =
-    typeof floatingRaw.translate === "string"
-      ? floatingRaw.translate
-      : undefined;
-  const { translate: _unusedTranslate, ...floatingStyle } = floatingRaw;
-  return { floatingStyle, floatingBaseTranslate };
-}
-
 function canCompareOutline(opts: {
   readonly vpWidth: number;
   readonly isProxy?: boolean;
@@ -537,18 +494,22 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const [expandedPageIds, setExpandedPageIds] = useState<ReadonlySet<string>>(
     () => initialExpandedPageIds(outline),
   );
-  const safe = readSafeInsets();
-  const bottomClear = resolveSheetBottomClear(dockPlace, dockFolded);
-  const resize = useResizableSurface("outline");
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    clampKey: `${Array.from(expandedPageIds).toSorted().join(",")}:${surfaceSizeKey(resize.size)}`,
-    pauseClamp: resize.resizing,
-  });
-  const sheetResize = useSheetResize({
-    key: "outline",
-    bottomPad: bottomClear + safe.bottom + 12,
-    onCollapse: onClose,
+  const {
+    resize,
+    drag,
+    sheetResize,
+    floatingStyle,
+    floatingBaseTranslate,
+    bottomClear,
+  } = useDockAnchoredPanel({
+    surfaceKey: "outline",
+    dialogRef,
+    dockPlace,
+    dockFolded,
+    defaultWidth: OUTLINE_PANEL_WIDTH,
+    openBottomClearPx: 64,
+    clampTag: Array.from(expandedPageIds).toSorted().join(","),
+    onClose,
   });
 
   const isSinglePage = outline.kind === "artifact" || outline.pages.length <= 1;
@@ -569,11 +530,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const exportHref = props.isProxy
     ? null
     : buildOutlineExportHref(outline, props.hubBase);
-  const { floatingStyle, floatingBaseTranslate } = resolveFloatingOutlineStyle(
-    dockPlace,
-    dockFolded,
-    resize.size,
-  );
 
   return (
     <OverlaySurface
