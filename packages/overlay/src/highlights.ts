@@ -10,6 +10,7 @@ import type {
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
 import { anchorMatchesRoute } from "./route.ts";
+import { extractSearchTerms } from "./searchDomHighlight.ts";
 
 export interface PaintedRange {
   itemType: "note" | "thread";
@@ -508,4 +509,158 @@ export function hitTestPaintedRange(
     }
   }
   return null;
+}
+
+const FIND_HIGHLIGHT_NAME = "ov-find";
+const FIND_WAIT_TIMEOUT_MS = 2400;
+const FIND_PULSE_MS = 2800;
+const FIND_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
+let activeFindCleanup: (() => void) | null = null;
+
+function buildFindNeedles(rawQuery: string): string[] {
+  const trimmed = rawQuery.trim().toLowerCase();
+  if (!trimmed) return [];
+  const out = [trimmed];
+  for (const term of extractSearchTerms(trimmed)) {
+    const lower = term.toLowerCase();
+    if (lower.length >= 2 && !out.includes(lower)) out.push(lower);
+  }
+  return out;
+}
+
+function isSkippedFindNode(
+  node: Node,
+  hostElement: HTMLElement | null,
+): boolean {
+  if (hostElement?.contains(node)) return true;
+  let el = node.parentElement;
+  while (el) {
+    if (
+      FIND_SKIP_TAGS.has(el.tagName) ||
+      el.hidden ||
+      el.getAttribute("aria-hidden") === "true"
+    ) {
+      return true;
+    }
+    el = el.parentElement;
+  }
+  return false;
+}
+
+function findTextRangeForNeedle(
+  needle: string,
+  hostElement: HTMLElement | null,
+): Range | null {
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    if (!isSkippedFindNode(node, hostElement)) {
+      const idx = (node.nodeValue ?? "").toLowerCase().indexOf(needle);
+      const rect =
+        idx >= 0 ? node.parentElement?.getBoundingClientRect() : null;
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + needle.length);
+        return range;
+      }
+    }
+    node = walker.nextNode();
+  }
+  return null;
+}
+
+function findMatchingDocumentRange(
+  query: string,
+  hostElement: HTMLElement | null,
+): Range | null {
+  if (typeof document === "undefined" || !document.body) return null;
+  for (const needle of buildFindNeedles(query)) {
+    const found = findTextRangeForNeedle(needle, hostElement);
+    if (found) return found;
+  }
+  return null;
+}
+
+function clearFindPulse(): void {
+  const reg = typeof CSS === "undefined" ? undefined : CSS.highlights;
+  if (reg && typeof reg.delete === "function") reg.delete(FIND_HIGHLIGHT_NAME);
+}
+
+function pulseFindRange(range: Range): number | null {
+  ensureHighlightStyles();
+  const targetEl =
+    range.startContainer instanceof Element
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+  const reg = typeof CSS === "undefined" ? undefined : CSS.highlights;
+  if (
+    reg &&
+    typeof reg.set === "function" &&
+    typeof Highlight !== "undefined"
+  ) {
+    reg.set(FIND_HIGHLIGHT_NAME, new Highlight(range));
+    return window.setTimeout(clearFindPulse, FIND_PULSE_MS);
+  }
+  return null;
+}
+
+export function scrollAndPulseFindQuery(
+  query: string,
+  hostElement: HTMLElement | null,
+): void {
+  if (typeof window === "undefined") return;
+  activeFindCleanup?.();
+  activeFindCleanup = null;
+
+  let done = false;
+  let observer: MutationObserver | null = null;
+  let waitTimer: number | null = null;
+  let pulseTimer: number | null = null;
+  let rafId: number | null = null;
+
+  const stopWaiting = (): void => {
+    observer?.disconnect();
+    observer = null;
+    if (waitTimer !== null) window.clearTimeout(waitTimer);
+    if (rafId !== null) window.cancelAnimationFrame(rafId);
+    waitTimer = null;
+    rafId = null;
+  };
+
+  activeFindCleanup = (): void => {
+    done = true;
+    stopWaiting();
+    if (pulseTimer !== null) window.clearTimeout(pulseTimer);
+    pulseTimer = null;
+    clearFindPulse();
+  };
+
+  const attempt = (): void => {
+    if (done) return;
+    const range = findMatchingDocumentRange(query, hostElement);
+    if (!range) return;
+    done = true;
+    stopWaiting();
+    pulseTimer = pulseFindRange(range);
+  };
+
+  attempt();
+  if (done) return;
+  if (typeof MutationObserver !== "undefined" && document.body) {
+    observer = new MutationObserver(() => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        attempt();
+      });
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+  waitTimer = window.setTimeout(() => {
+    waitTimer = null;
+    attempt();
+    stopWaiting();
+  }, FIND_WAIT_TIMEOUT_MS);
 }

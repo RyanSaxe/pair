@@ -21,13 +21,9 @@ import type {
   OverlayOutlinePage,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  computeFreeDockAnchoredStyle,
-  readLiveDockMetrics,
-} from "../dockAnchorLayout.ts";
+import { computeDesktopDockPanelStyle } from "../dockAnchorLayout.ts";
 import { isEditableNode } from "../overlayShortcuts.ts";
 import {
-  dockEdgeMargin,
   dockSide,
   readSafeInsets,
   type DockPlace,
@@ -51,11 +47,7 @@ import {
   navigateHostOrAssign,
   stripRevisionQuery,
 } from "../route.ts";
-import {
-  isCoarsePointer,
-  readViewportSize,
-  useVisualViewportSelect,
-} from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
@@ -99,88 +91,6 @@ function formatRelativeTime(iso: string): string {
   } catch {
     return "";
   }
-}
-
-function desktopOutlineHorizontal(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-): CSSProperties {
-  const safe = readSafeInsets();
-  const vpW = readViewportSize().width;
-  const edge = dockEdgeMargin(vpW);
-  const railOffset = dockFolded ? 56 : 68;
-  if (dockPlace === "mr") {
-    return { left: "auto", right: `${railOffset + safe.right}px` };
-  }
-  if (dockPlace === "ml") {
-    return { left: `${railOffset + safe.left}px`, right: "auto" };
-  }
-  if (dockPlace === "tc" || dockPlace === "bc") {
-    const width = Math.min(OUTLINE_PANEL_WIDTH, vpW - 24);
-    return {
-      left: `${Math.round((vpW - width) / 2)}px`,
-      right: "auto",
-    };
-  }
-  if (dockPlace === "tl" || dockPlace === "bl") {
-    return { left: `${edge + safe.left}px`, right: "auto" };
-  }
-  return { left: "auto", right: `${edge + safe.right}px` };
-}
-
-function applyOutlineSize(
-  base: CSSProperties,
-  size?: SurfaceSize,
-): CSSProperties {
-  if (!size) return base;
-  return {
-    ...base,
-    ...(size.width ? { width: `${size.width}px` } : {}),
-    ...(size.height
-      ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
-      : {}),
-  };
-}
-
-function desktopOutlinePosition(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-  size?: SurfaceSize,
-): CSSProperties {
-  const safe = readSafeInsets();
-  const vp = readViewportSize();
-  const width = size?.width ?? Math.min(OUTLINE_PANEL_WIDTH, vp.width - 24);
-  const liveDock = readLiveDockMetrics(dockPlace);
-  if (liveDock) {
-    return applyOutlineSize(
-      computeFreeDockAnchoredStyle({
-        dock: liveDock,
-        width,
-        safe,
-        viewport: { w: vp.width, h: vp.height },
-      }),
-      size,
-    );
-  }
-  const edge = dockEdgeMargin(vp.width);
-  const side = dockSide(dockPlace);
-  const horiz = desktopOutlineHorizontal(dockPlace, dockFolded);
-  if (side === "left" || side === "right") {
-    return applyOutlineSize(
-      { ...horiz, top: "50%", bottom: "auto", translate: "0 -50%" },
-      size,
-    );
-  }
-  if (side === "top") {
-    return applyOutlineSize(
-      { ...horiz, top: `${edge + safe.top + 52}px`, bottom: "auto" },
-      size,
-    );
-  }
-  return applyOutlineSize(
-    { ...horiz, top: "auto", bottom: `${edge + safe.bottom + 52}px` },
-    size,
-  );
 }
 
 function resolveRevisionHref(
@@ -542,7 +452,12 @@ function resolveFloatingOutlineStyle(
   readonly floatingStyle: CSSProperties;
   readonly floatingBaseTranslate?: string;
 } {
-  const floatingRaw = desktopOutlinePosition(dockPlace, dockFolded, size);
+  const floatingRaw = computeDesktopDockPanelStyle({
+    dockPlace,
+    dockFolded,
+    defaultWidth: OUTLINE_PANEL_WIDTH,
+    size,
+  });
   const floatingBaseTranslate =
     typeof floatingRaw.translate === "string"
       ? floatingRaw.translate

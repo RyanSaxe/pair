@@ -28,7 +28,7 @@ import {
   type WorkbenchListSection,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
-import { parseSnippetHighlights } from "../state/search.ts";
+import { HighlightedText } from "./OverlayControls.tsx";
 import { isCoarsePointer } from "../viewport.ts";
 import { type RowDestinationContext } from "./commandSheetHelpers.ts";
 
@@ -79,28 +79,7 @@ function HighlightedInline(props: {
   readonly text: string;
   readonly query: string;
 }): ReactElement {
-  const segments = parseSnippetHighlights(props.text, props.query);
-  const keyed: Array<{ text: string; match: boolean; key: string }> = [];
-  let offset = 0;
-  for (const seg of segments) {
-    keyed.push({
-      text: seg.text,
-      match: seg.match,
-      key: `${offset}:${seg.match ? "m" : "t"}:${seg.text}`,
-    });
-    offset += seg.text.length;
-  }
-  return (
-    <>
-      {keyed.map((entry) =>
-        entry.match ? (
-          <mark key={entry.key}>{entry.text}</mark>
-        ) : (
-          <span key={entry.key}>{entry.text}</span>
-        ),
-      )}
-    </>
-  );
+  return <HighlightedText text={props.text} query={props.query} />;
 }
 
 function resolveEmptyMessage(options: {

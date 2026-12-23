@@ -5,6 +5,44 @@
  */
 import type { ReactElement } from "react";
 import { Check } from "lucide-react";
+import { parseSnippetHighlights } from "../state/search.ts";
+
+export function HighlightedText(props: {
+  readonly text: string;
+  readonly query: string;
+  readonly markClassName?: string;
+}): ReactElement {
+  const { text, query, markClassName } = props;
+  if (!query.trim()) return <>{text}</>;
+  const segments = parseSnippetHighlights(text, query);
+  const keyed: Array<{
+    readonly key: string;
+    readonly text: string;
+    readonly match: boolean;
+  }> = [];
+  let offset = 0;
+  for (const seg of segments) {
+    keyed.push({
+      key: `${offset}:${seg.match ? "m" : "t"}:${seg.text}`,
+      text: seg.text,
+      match: seg.match,
+    });
+    offset += seg.text.length;
+  }
+  return (
+    <>
+      {keyed.map((seg) =>
+        seg.match ? (
+          <mark key={seg.key} className={markClassName}>
+            {seg.text}
+          </mark>
+        ) : (
+          <span key={seg.key}>{seg.text}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 export function resolveTablistNextIndex(
   key: string,

@@ -7,9 +7,12 @@ import type { CSSProperties } from "react";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 import {
   dockEdgeMargin,
+  dockSide,
+  readSafeInsets,
   type DockPlace,
   type SafeInsets,
 } from "./hooks/useDockPosition.ts";
+import { readViewportSize } from "./viewport.ts";
 
 export interface LiveDockMetrics {
   readonly rect: {
@@ -234,4 +237,95 @@ export function computeFreeDockAnchoredStyle(
   return opts.dock.isVertical
     ? computeVerticalDockStyle(opts)
     : computeHorizontalDockStyle(opts);
+}
+
+export interface DesktopDockPanelStyleOptions {
+  readonly dockPlace: DockPlace;
+  readonly dockFolded: boolean;
+  readonly defaultWidth: number;
+  readonly maxHeightCap?: number;
+  readonly size?: { readonly width?: number; readonly height?: number };
+}
+
+function applyPanelSize(
+  base: CSSProperties,
+  size?: { readonly width?: number; readonly height?: number },
+): CSSProperties {
+  if (!size) return base;
+  return {
+    ...base,
+    ...(size.width ? { width: `${size.width}px` } : {}),
+    ...(size.height
+      ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
+      : {}),
+  };
+}
+
+function desktopFallbackHorizontal(
+  dockPlace: DockPlace,
+  dockFolded: boolean,
+  defaultWidth: number,
+): CSSProperties {
+  const safe = readSafeInsets();
+  const vpW = readViewportSize().width;
+  const edge = dockEdgeMargin(vpW);
+  const railOffset = dockFolded ? 56 : 68;
+  if (dockPlace === "mr") {
+    return { left: "auto", right: `${railOffset + safe.right}px` };
+  }
+  if (dockPlace === "ml") {
+    return { left: `${railOffset + safe.left}px`, right: "auto" };
+  }
+  if (dockPlace === "tc" || dockPlace === "bc") {
+    const width = Math.min(defaultWidth, vpW - 24);
+    return { left: `${Math.round((vpW - width) / 2)}px`, right: "auto" };
+  }
+  if (dockPlace === "tl" || dockPlace === "bl") {
+    return { left: `${edge + safe.left}px`, right: "auto" };
+  }
+  return { left: "auto", right: `${edge + safe.right}px` };
+}
+
+export function computeDesktopDockPanelStyle(
+  opts: DesktopDockPanelStyleOptions,
+): CSSProperties {
+  const safe = readSafeInsets();
+  const vp = readViewportSize();
+  const width = opts.size?.width ?? Math.min(opts.defaultWidth, vp.width - 24);
+  const liveDock = readLiveDockMetrics(opts.dockPlace);
+  if (liveDock) {
+    return applyPanelSize(
+      computeFreeDockAnchoredStyle({
+        dock: liveDock,
+        width,
+        safe,
+        viewport: { w: vp.width, h: vp.height },
+        maxHeightCap: opts.maxHeightCap,
+      }),
+      opts.size,
+    );
+  }
+  const edge = dockEdgeMargin(vp.width);
+  const side = dockSide(opts.dockPlace);
+  const horiz = desktopFallbackHorizontal(
+    opts.dockPlace,
+    opts.dockFolded,
+    opts.defaultWidth,
+  );
+  if (side === "left" || side === "right") {
+    return applyPanelSize(
+      { ...horiz, top: "50%", bottom: "auto", translate: "0 -50%" },
+      opts.size,
+    );
+  }
+  if (side === "top") {
+    return applyPanelSize(
+      { ...horiz, top: `${edge + safe.top + 54}px`, bottom: "auto" },
+      opts.size,
+    );
+  }
+  return applyPanelSize(
+    { ...horiz, top: "auto", bottom: `${edge + safe.bottom + 54}px` },
+    opts.size,
+  );
 }

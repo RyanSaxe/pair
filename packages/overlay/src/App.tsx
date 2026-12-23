@@ -11,7 +11,7 @@ import {
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
-import { scrollAndPulseFindQuery } from "./findJump.ts";
+import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
 import { Dock } from "./components/Dock.tsx";

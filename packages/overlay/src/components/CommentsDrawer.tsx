@@ -14,12 +14,8 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
+import { computeDesktopDockPanelStyle } from "../dockAnchorLayout.ts";
 import {
-  computeFreeDockAnchoredStyle,
-  readLiveDockMetrics,
-} from "../dockAnchorLayout.ts";
-import {
-  dockEdgeMargin,
   dockSide,
   readSafeInsets,
   type DockPlace,
@@ -28,17 +24,10 @@ import {
   surfaceSizeKey,
   useDraggableSurface,
 } from "../hooks/useDraggableSurface.ts";
-import {
-  useResizableSurface,
-  type SurfaceSize,
-} from "../hooks/useResizableSurface.ts";
+import { useResizableSurface } from "../hooks/useResizableSurface.ts";
 import { useSheetResize } from "../hooks/useSheetResize.ts";
-import { parseSnippetHighlights } from "../state/search.ts";
-import {
-  isCoarsePointer,
-  readViewportSize,
-  useVisualViewportSelect,
-} from "../viewport.ts";
+import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { HighlightedText } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 import {
@@ -90,122 +79,6 @@ function CommentTypeIcon(props: {
   );
 }
 
-function applyDrawerSize(
-  base: CSSProperties,
-  size?: SurfaceSize,
-): CSSProperties {
-  if (!size) return base;
-  return {
-    ...base,
-    ...(size.width ? { width: `${size.width}px` } : {}),
-    ...(size.height
-      ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
-      : {}),
-  };
-}
-
-function desktopDrawerFallback(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-): CSSProperties {
-  const safe = readSafeInsets();
-  const vp = readViewportSize();
-  const edge = dockEdgeMargin(vp.width);
-  const railOffset = dockFolded ? 56 : 68;
-  const side = dockSide(dockPlace);
-  if (side === "right") {
-    return {
-      left: "auto",
-      right: `${railOffset + safe.right}px`,
-      top: "50%",
-      bottom: "auto",
-      transform: "translateY(-50%)",
-    };
-  }
-  if (side === "left") {
-    return {
-      left: `${railOffset + safe.left}px`,
-      right: "auto",
-      top: "50%",
-      bottom: "auto",
-      transform: "translateY(-50%)",
-    };
-  }
-  const width = Math.min(DRAWER_DEFAULT_WIDTH, vp.width - 24);
-  const left = Math.round((vp.width - width) / 2);
-  if (side === "top") {
-    return {
-      left: `${left}px`,
-      right: "auto",
-      top: `${edge + safe.top + 54}px`,
-    };
-  }
-  return {
-    left: `${left}px`,
-    right: "auto",
-    top: "auto",
-    bottom: `${edge + safe.bottom + 54}px`,
-  };
-}
-
-function desktopDrawerPosition(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-  size?: SurfaceSize,
-): CSSProperties {
-  const safe = readSafeInsets();
-  const vp = readViewportSize();
-  const width = size?.width ?? Math.min(DRAWER_DEFAULT_WIDTH, vp.width - 24);
-  const liveDock = readLiveDockMetrics(dockPlace);
-  if (liveDock) {
-    const anchored = computeFreeDockAnchoredStyle({
-      dock: liveDock,
-      width,
-      safe,
-      viewport: { w: vp.width, h: vp.height },
-      maxHeightCap: 440,
-    });
-    return applyDrawerSize(anchored, size);
-  }
-  return applyDrawerSize(desktopDrawerFallback(dockPlace, dockFolded), size);
-}
-
-function HighlightedText(props: {
-  readonly text: string;
-  readonly query: string;
-}): ReactElement {
-  const { text, query } = props;
-  if (!query.trim()) return <>{text}</>;
-  const segments = parseSnippetHighlights(text, query);
-  const keyed: Array<{
-    readonly key: string;
-    readonly text: string;
-    readonly match: boolean;
-  }> = [];
-  let offset = 0;
-  for (const seg of segments) {
-    keyed.push({
-      key: `${offset}:${seg.match ? "m" : "t"}`,
-      text: seg.text,
-      match: seg.match,
-    });
-    offset += seg.text.length;
-  }
-  return (
-    <>
-      {keyed.map((seg) =>
-        seg.match ? (
-          <mark key={seg.key} className="pair-hit">
-            {seg.text}
-          </mark>
-        ) : (
-          <span key={seg.key}>{seg.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
 function CommentDrawerRow(props: {
   readonly entry: PageCommentEntry;
   readonly query: string;
@@ -244,7 +117,11 @@ function CommentDrawerRow(props: {
         {isGeneral ? (
           <span className="cd-general-body">
             <span className="cd-general-text">
-              <HighlightedText text={entry.snippet} query={query} />
+              <HighlightedText
+                text={entry.snippet}
+                query={query}
+                markClassName="pair-hit"
+              />
             </span>
             {entry.isUnread && (
               <span className="cd-unread-dot" aria-label="Unread reply" />
@@ -254,14 +131,22 @@ function CommentDrawerRow(props: {
           <span className="cd-body">
             <span className="cd-top">
               <span className="cd-label">
-                <HighlightedText text={entry.label} query={query} />
+                <HighlightedText
+                  text={entry.label}
+                  query={query}
+                  markClassName="pair-hit"
+                />
               </span>
               {entry.isUnread && (
                 <span className="cd-unread-dot" aria-label="Unread reply" />
               )}
             </span>
             <span className="cd-snippet">
-              <HighlightedText text={entry.snippet} query={query} />
+              <HighlightedText
+                text={entry.snippet}
+                query={query}
+                markClassName="pair-hit"
+              />
             </span>
           </span>
         )}
@@ -569,7 +454,13 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     }
   };
 
-  const floatingRaw = desktopDrawerPosition(dockPlace, dockFolded, resize.size);
+  const floatingRaw = computeDesktopDockPanelStyle({
+    dockPlace,
+    dockFolded,
+    defaultWidth: DRAWER_DEFAULT_WIDTH,
+    maxHeightCap: 440,
+    size: resize.size,
+  });
   const floatingBaseTranslate =
     typeof floatingRaw.translate === "string"
       ? floatingRaw.translate

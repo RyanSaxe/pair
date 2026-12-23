@@ -20,7 +20,7 @@ import {
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
 } from "../hooks/workbenchTypes.ts";
-import { parseSnippetHighlights } from "../state/search.ts";
+import { HighlightedText } from "./OverlayControls.tsx";
 
 export interface PageVersionEntry {
   readonly revision: number;
@@ -135,26 +135,9 @@ export function HighlightedProse(props: {
   readonly text: string;
   readonly query: string;
 }): ReactElement {
-  const segments = parseSnippetHighlights(props.text, props.query);
-  const keyed: Array<{ text: string; match: boolean; key: string }> = [];
-  let offset = 0;
-  for (const seg of segments) {
-    keyed.push({
-      text: seg.text,
-      match: seg.match,
-      key: `${offset}:${seg.match ? "m" : "t"}:${seg.text}`,
-    });
-    offset += seg.text.length;
-  }
   return (
     <p className="cw-prose">
-      {keyed.map((entry) =>
-        entry.match ? (
-          <mark key={entry.key}>{entry.text}</mark>
-        ) : (
-          <span key={entry.key}>{entry.text}</span>
-        ),
-      )}
+      <HighlightedText text={props.text} query={props.query} />
     </p>
   );
 }
