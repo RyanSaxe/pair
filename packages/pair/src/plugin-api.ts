@@ -40,10 +40,13 @@ import {
   MarkSeenPagesInputSchema,
   ProposalActionInputSchema,
 } from "./session-types.ts";
-import { renderPairRoundExportHtml, renderPairViewFragment } from "./shell.ts";
+import {
+  buildPairThemeCss,
+  renderPairRoundExportHtml,
+  renderPairViewFragment,
+} from "./shell.ts";
 import type { ShellView } from "./shell.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
-import { buildPairThemeCss } from "./shell-styles.ts";
 
 const MAX_JSON_BYTES = 4 * 1024 * 1024;
 

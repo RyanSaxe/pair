@@ -1,31 +1,13 @@
 import { renderProposalCard } from "./cards/pair-cards.ts";
 import type { PairProposal, PairSession } from "./session-types.ts";
+import {
+  WORK_TABS,
+  type WorkTabDefinition,
+  type WorkTabId,
+} from "./shared/work-copy.ts";
 
-export type WorkTabId = "running" | "proposed" | "done";
-
-export interface WorkTabDefinition {
-  readonly id: WorkTabId;
-  readonly label: string;
-  readonly empty: string;
-}
-
-export const WORK_TABS: readonly WorkTabDefinition[] = [
-  {
-    id: "running",
-    label: "Running",
-    empty: "No work is running in this session.",
-  },
-  {
-    id: "proposed",
-    label: "Proposed",
-    empty: "No proposed work.",
-  },
-  {
-    id: "done",
-    label: "Done",
-    empty: "No work is done yet.",
-  },
-] as const;
+export { WORK_TABS };
+export type { WorkTabDefinition, WorkTabId };
 
 export const MAX_WORK_DESCRIPTION_CHARS = 4000;
 

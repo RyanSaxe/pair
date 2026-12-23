@@ -1,3 +1,4 @@
+import { PAIR_CARDS_CSS } from "../client-assets.ts";
 import type {
   PairAgreedItem,
   PairAgreedTask,
@@ -8,8 +9,14 @@ import type {
   PairWorkStep,
   PairWorkStepStatus,
 } from "../session-types.ts";
+import { formatDurationMs, formatRelativeAge } from "../shared/time-format.ts";
+import {
+  PROPOSAL_MENU_OPTIONS,
+  PROPOSAL_PRIMARY_LABELS,
+  type ProposalPrimaryAction,
+} from "../shared/work-copy.ts";
 
-export { PAIR_CARDS_CSS } from "./pair-cards-styles.ts";
+export { PAIR_CARDS_CSS, formatDurationMs, formatRelativeAge };
 
 export interface AgreedCardInput {
   readonly task?: PairAgreedTask;
@@ -19,7 +26,6 @@ export interface AgreedCardInput {
 interface WorkCardInput {
   readonly title: string;
   readonly subtitle?: string;
-  readonly originNote?: string;
   readonly images?: readonly PairProposalImage[];
   readonly running?: boolean;
   readonly badgeLabel?: string;
@@ -85,35 +91,6 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-export function formatDurationMs(durationMs: number): string {
-  const safeMs = Math.max(0, durationMs);
-  if (safeMs < 1000) return "< 1s";
-  const totalSec = Math.round(safeMs / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (mins < 60) {
-    return secs === 0 ? `${mins}m` : `${mins}m ${secs}s`;
-  }
-  const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  return remMins === 0 ? `${hours}h` : `${hours}h ${remMins}m`;
-}
-
-export function formatRelativeAge(iso: string, nowMs = Date.now()): string {
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return "";
-  const deltaSec = Math.max(0, Math.floor((nowMs - parsed) / 1000));
-  if (deltaSec < 5) return "just now";
-  if (deltaSec < 60) return `${deltaSec}s ago`;
-  const mins = Math.floor(deltaSec / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 function renderRoundStateIcon(state: RoundProgressItem["state"]): string {
   if (state === "done") {
     return '<span class="pair-prog-ic done" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>';
@@ -132,17 +109,6 @@ function renderStepDot(status: PairWorkStepStatus): string {
     return '<span class="pk-pulse" aria-hidden="true"></span>';
   }
   return '<span class="pair-step-ic queued" aria-hidden="true"></span>';
-}
-
-function normalizeProposalSteps(
-  steps: readonly (string | PairWorkStep)[],
-): PairWorkStep[] {
-  return steps.map((step, index) => {
-    if (typeof step === "string") {
-      return { id: `step-${index + 1}`, label: step, status: "queued" };
-    }
-    return step;
-  });
 }
 
 function renderTaskCard(task: PairAgreedTask): string {
@@ -242,9 +208,6 @@ function renderWorkCardBadge(input: WorkCardInput): string {
 
 function renderWorkCard(input: WorkCardInput): string {
   const badge = renderWorkCardBadge(input);
-  const originLine = input.originNote
-    ? `<p class="pair-prop-origin">${escapeHtml(input.originNote)}</p>`
-    : "";
   const subtitle = input.subtitle
     ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
     : "";
@@ -255,14 +218,11 @@ function renderWorkCard(input: WorkCardInput): string {
     <h2 class="pair-card-title">${escapeHtml(input.title)}</h2>
     ${badge}
   </div>
-  ${originLine}
   ${subtitle}
   ${images}
   ${stepList}
 </section>`;
 }
-
-type ProposalPrimaryAction = "here" | "sub" | "agent";
 
 function isProposalActive(
   state: PairProposalState,
@@ -279,39 +239,6 @@ const CHECKBOX_MARK_SVG =
 const MENU_CHECK_SVG =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
 
-const PROPOSAL_MENU_OPTIONS = [
-  {
-    action: "here",
-    title: "Start here",
-    description: "This agent builds it in this session.",
-    planTitle: "Plan here",
-    planDescription: "This agent writes the plan in this session.",
-  },
-  {
-    action: "sub",
-    title: "Start a sub-session",
-    description: "A child agent builds it separately.",
-    planTitle: "Plan in a sub-session",
-    planDescription: "A child agent writes the plan separately.",
-  },
-  {
-    action: "agent",
-    title: "Start a new agent",
-    description: "A fresh agent builds it on its own.",
-    planTitle: "Plan with a new agent",
-    planDescription: "A fresh agent writes the plan on its own.",
-  },
-] as const;
-
-const PROPOSAL_PRIMARY_LABELS: Record<
-  ProposalPrimaryAction,
-  readonly [string, string]
-> = {
-  here: ["Start here", "Plan here"],
-  sub: ["Start sub-session", "Plan in sub-session"],
-  agent: ["Start new agent", "Plan with new agent"],
-};
-
 function resolvePrimaryProposalAction(
   recommend: PairProposalRecommend,
 ): ProposalPrimaryAction {
@@ -326,13 +253,6 @@ function resolvePrimaryProposalLabel(
 ): string {
   const [startLabel, planLabel] = PROPOSAL_PRIMARY_LABELS[action];
   return planItFirst ? planLabel : startLabel;
-}
-
-function resolveRunningProposalSubtitle(
-  _state: ProposalPrimaryAction,
-  subtitle?: string,
-): string | undefined {
-  return subtitle;
 }
 
 function renderPlanCheckbox(planItFirst: boolean): string {
@@ -447,15 +367,17 @@ function renderOpenProposalCard(
 
 export function renderProposalCard(input: ProposalCardInput): string {
   const state = input.state ?? "open";
-  const steps = normalizeProposalSteps(input.steps);
+  const steps: PairWorkStep[] = input.steps.map((step, index) =>
+    typeof step === "string"
+      ? { id: `step-${index + 1}`, label: step, status: "queued" }
+      : step,
+  );
   const tabAttrs = buildWorkTabAttrs(input);
-  const originNote = undefined;
 
   if (state === "done") {
     const workMarkup = renderWorkCard({
       title: input.title,
       subtitle: input.subtitle,
-      originNote,
       images: input.images,
       running: false,
       badgeLabel: "Done",
@@ -466,8 +388,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
   if (isProposalActive(state)) {
     const workMarkup = renderWorkCard({
       title: input.title,
-      subtitle: resolveRunningProposalSubtitle(state, input.subtitle),
-      originNote,
+      subtitle: input.subtitle,
       images: input.images,
       running: state === "here",
       badgeLabel: resolveActiveBadgeLabel(state),

@@ -327,11 +327,35 @@ void test("live set_status syncs pending pages and Work rows, and post-Send /wor
   assert.match(postSendHtml, /Sent to agent/);
   assert.match(postSendHtml, /Round 1 · 2 pages built/);
 
-  // Shell script includes QA-10 Radix Select hotkey guard and QA-08 mobile drawer broadcast
-  assert.match(postSendHtml, /data-radix-popper-content-wrapper/);
-  assert.match(postSendHtml, /\[role="listbox"\]/);
-  assert.match(postSendHtml, /pairHostDrawerOpen/);
-  assert.match(postSendHtml, /pair:host-drawer/);
+  // Shell page links versioned external JS/CSS bundles served with immutable caching
+  const shellJsMatch =
+    /<script type="module" src="(\/__pair\/pair-shell\/shell\.js\?v=[^"]+)"/.exec(
+      postSendHtml,
+    );
+  assert.ok(shellJsMatch?.[1], "expected versioned shell.js module tag");
+  const shellJsRes = await fetch(`${h.url}${shellJsMatch[1]}`);
+  assert.equal(shellJsRes.status, 200);
+  assert.equal(
+    shellJsRes.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
+  const shellJs = await shellJsRes.text();
+  assert.match(shellJs, /data-radix-popper-content-wrapper/);
+  assert.match(shellJs, /\[role="listbox"\]/);
+  assert.match(shellJs, /pairHostDrawerOpen/);
+  assert.match(shellJs, /pair:host-drawer/);
+
+  const shellCssMatch =
+    /<link rel="stylesheet" href="(\/__pair\/pair-shell\/shell\.css\?v=[^"]+)"/.exec(
+      postSendHtml,
+    );
+  assert.ok(shellCssMatch?.[1], "expected versioned shell.css link tag");
+  const shellCssRes = await fetch(`${h.url}${shellCssMatch[1]}`);
+  assert.equal(shellCssRes.status, 200);
+  assert.equal(
+    shellCssRes.headers.get("cache-control"),
+    "public, max-age=31536000, immutable",
+  );
 });
 
 void test("Working on Round N+1 timer uses pending feedback createdAt instead of an older open thread run", async (t) => {

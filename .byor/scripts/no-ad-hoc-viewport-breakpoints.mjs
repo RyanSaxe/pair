@@ -13,7 +13,7 @@
  *     `globalThis.innerWidth`, `globalThis.innerHeight`, `window.visualViewport`,
  *     or `globalThis.visualViewport`.
  * (c) `packages/pair/src/**\/*.{ts,tsx}`: forbids direct `visualViewport` reads
- *     outside `readShellViewportBox()` in `packages/pair/src/shell-client-work.ts`.
+ *     outside `readShellViewportBox()` in `packages/pair/src/client/dom.ts`.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
@@ -24,7 +24,7 @@ const OVERLAY_TS_RE = /^packages\/overlay\/src\/.*\.(?:ts|tsx)$/;
 const PAIR_TS_RE = /^packages\/pair\/src\/.*\.(?:ts|tsx)$/;
 
 const VIEWPORT_SOURCE_OF_TRUTH = "packages/overlay/src/viewport.ts";
-const PAIR_SHELL_VIEWPORT_FILE = "packages/pair/src/shell-client-work.ts";
+const PAIR_SHELL_VIEWPORT_FILE = "packages/pair/src/client/dom.ts";
 
 const MEDIA_VIEWPORT_DIM_RE =
   /\b(?:min|max)-(?:width|height)\s*:|\b(?:width|height)\s*(?:<=|>=|<|>)|(?:<=|>=|<|>)\s*(?:width|height)\b/i;
@@ -75,9 +75,8 @@ function findMatchingBrace(text, openIdx) {
 }
 
 function findShellViewportBoxRange(clean) {
-  const match = /\bfunction\s+readShellViewportBox\s*\([^)]*\)\s*\{/.exec(
-    clean,
-  );
+  const match =
+    /\bfunction\s+readShellViewportBox\s*\([^)]*\)(?:\s*:[^{]*)?\{/.exec(clean);
   if (!match) return null;
   const openIdx = (match.index ?? 0) + match[0].length - 1;
   const closeIdx = findMatchingBrace(clean, openIdx);

@@ -23,6 +23,7 @@ import type {
   SseBroker,
 } from "@ryansaxe/pair-server";
 import type { OverlayOutlineConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { getPairClientManifest, readPairClientAsset } from "./client-assets.ts";
 import {
   buildSessionPageRevisions,
   parsePositiveRevisionParam,
@@ -60,6 +61,43 @@ import type { ShellView } from "./shell.ts";
 export type { PairMutationEvent, PairMutationKind };
 
 const DEFAULT_OVERLAY_SCRIPT_URL = "/__pair/overlay/overlay.js";
+const PAIR_SHELL_ASSET_PREFIX = "/__pair/pair-shell/";
+const PAIR_SHELL_ASSET_TYPES: Readonly<Record<string, string>> = {
+  "shell.js": "application/javascript; charset=utf-8",
+  "shell.js.map": "application/json; charset=utf-8",
+  "shell.css": "text/css; charset=utf-8",
+};
+
+function handlePairShellAssetRoute(ctx: PluginRouteContext): boolean {
+  if (!ctx.pathname.startsWith(PAIR_SHELL_ASSET_PREFIX)) return false;
+  const relPath = decodeSegment(
+    ctx.pathname.slice(PAIR_SHELL_ASSET_PREFIX.length),
+  );
+  const contentType = relPath ? PAIR_SHELL_ASSET_TYPES[relPath] : undefined;
+  if (!relPath || !contentType) {
+    sendJson(ctx.res, 404, { error: "Pair shell asset not found." });
+    return true;
+  }
+  const bytes = readPairClientAsset(relPath);
+  if (!bytes) {
+    sendJson(ctx.res, 404, { error: "Pair shell asset not built." });
+    return true;
+  }
+  const expectedHash = getPairClientManifest()[relPath];
+  const versionParam = ctx.url.searchParams.get("v");
+  const cacheControl =
+    expectedHash && versionParam === expectedHash
+      ? "public, max-age=31536000, immutable"
+      : "no-cache";
+  ctx.res.writeHead(200, {
+    "Access-Control-Allow-Origin": "*",
+    "Content-Type": contentType,
+    "Content-Length": bytes.length,
+    "Cache-Control": cacheControl,
+  });
+  ctx.res.end(bytes);
+  return true;
+}
 
 let cachedPairVersion: string | null = null;
 
@@ -637,6 +675,11 @@ export function createPairPlugin(
     if (registeredHosts.has(host)) return;
     registeredHosts.add(host);
 
+    const shellAssetsRoute: PluginRoute = {
+      method: "GET",
+      prefix: "/__pair/pair-shell",
+      handle: (ctx) => handlePairShellAssetRoute(ctx),
+    };
     const browserRoute: PluginRoute = {
       method: "GET",
       prefix: "/s",
@@ -647,6 +690,7 @@ export function createPairPlugin(
       handle: (ctx) =>
         handlePairApiRoute({ state, ctx, resolveTsxRenderProps }),
     };
+    host.registerRoute(shellAssetsRoute);
     host.registerRoute(browserRoute);
     host.registerRoute(apiRoute);
   };

@@ -36,6 +36,7 @@ const PACKAGES = [
     dir: "pair",
     entries: ["src/index.ts", "src/cli.ts", "src/mcp-cli.ts"],
     bins: ["dist/cli.js", "dist/mcp-cli.js"],
+    preserveDist: true,
   },
 ];
 

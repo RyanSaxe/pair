@@ -264,7 +264,7 @@ void test("Quiet Left Rail enforces Round 34 corrections: data-pair-ignore, dock
   assert.match(agreedHtml, /window\.__PAIR_OVERLAY_CONFIG__\s*=/);
   assert.match(
     agreedHtml,
-    /<script type="module" src="\/__pair\/overlay\/overlay\.js"><\/script>/,
+    /<script type="module" src="\/__pair\/overlay\/overlay\.js"[^>]*><\/script>/,
   );
 
   const overlayConfig = extractOverlayConfig(agreedHtml);

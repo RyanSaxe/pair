@@ -110,11 +110,10 @@ export type {
   PlanBundleResult,
 } from "./session-store.ts";
 
-export { buildShellClientScript } from "./shell-client.ts";
 export type {
   RoundProgressSummary,
   ShellClientBootstrap,
-} from "./shell-client.ts";
+} from "./shared/work-copy.ts";
 export {
   renderPairRoundExportHtml,
   renderPairShellPage,

@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import {
   deriveLiveness,
   escapeInlineStyleCss,
+  formatFullThemeCss,
   formatInlineStyleTag,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
@@ -11,18 +11,24 @@ import type {
   OverlayOutlineConfig,
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { SUBRESOURCE_RETRY_JS } from "@ryansaxe/pair-server";
 import {
-  PAIR_CARDS_CSS,
+  SUBRESOURCE_RETRY_JS,
+  buildOverlayInjectionHtml,
+} from "@ryansaxe/pair-server";
+import {
   renderAgreedCard,
   renderInProgressPageCard,
 } from "./cards/pair-cards.ts";
+import { getPairShellVersion, pairClientAssetUrl } from "./client-assets.ts";
 import type { PageRevisionHistory } from "./page-revisions.ts";
+import { resolvePairSendDisabledReason } from "./plugin-collection.ts";
 import { buildOfflineHandoffPrompt } from "./session-store.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
-import { resolvePairSendDisabledReason } from "./plugin-collection.ts";
-import { buildShellClientScript } from "./shell-client.ts";
-import type { RoundProgressSummary } from "./shell-client.ts";
+import { buildSessionRoute } from "./shared/routes.ts";
+import type {
+  RoundProgressSummary,
+  ShellClientBootstrap,
+} from "./shared/work-copy.ts";
 import {
   formatRoundMeta,
   formatRoundPopoverMeta,
@@ -34,8 +40,6 @@ import {
   resolveLivePageCardInput,
 } from "./shell-work.ts";
 import type { ShellLiveContext } from "./shell-work.ts";
-import { PAIR_SHELL_CSS, buildPairThemeCss } from "./shell-styles.ts";
-import { PAIR_WORK_CSS } from "./shell-work-styles.ts";
 import { renderWorkPageContent } from "./work-tabs.ts";
 import {
   EXPORT_DOC_CSS,
@@ -46,6 +50,14 @@ import {
   renderTsxPageForOfflineExport,
 } from "./tsx-mount.ts";
 import { getPhaseSendIntents } from "./workflow.ts";
+
+export function buildPairThemeCss(theme?: Partial<ThemeConfig>): string {
+  return formatFullThemeCss(theme, {
+    zeroSpecificity: true,
+    surfaceToken: "raise",
+    includeLayerOrder: true,
+  });
+}
 
 export interface RenderPairRoundExportOptions {
   readonly session: PairSession;
@@ -495,18 +507,6 @@ function buildCompactClearanceStyleAttr(
   return ` style="--pair-ssr-dock-top:${dockTop}px;--pair-ssr-dock-bottom:${dockBottom}px;--pair-ssr-status-top:${statusTop}px;--pair-ssr-status-bottom:${statusBottom}px;"`;
 }
 
-function buildOverlayBootTags(
-  config: OverlayConfig,
-  scriptUrl: string,
-): { readonly configTags: string; readonly moduleTag: string } {
-  const safeJson = safeJsonForScript(config);
-  const earlyGuard = `${SUBRESOURCE_RETRY_JS}(function(){if(window.pairOverlayGuard)return;var g={hostId:"__pair_overlay_host__",shieldActive:false,onEscape:null};window.pairOverlayGuard=g;function h(){return document.getElementById(g.hostId);}function inH(e){var el=h();return Boolean(el&&(e.composedPath?e.composedPath().indexOf(el)!==-1:el.contains(e.target)));}window.addEventListener("focusout",function(e){var el=h();var n=e.relatedTarget;if(el&&(n===el||(n instanceof Node&&el.contains(n))))e.stopImmediatePropagation();},true);window.addEventListener("keydown",function(e){if(e.key==="Escape"&&g.onEscape&&g.onEscape()){e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();}},true);["pointerdown","pointerup","pointermove","mousedown","mouseup","click","touchstart","touchend","touchmove","contextmenu"].forEach(function(t){window.addEventListener(t,function(e){if(!g.shieldActive||inH(e))return;if(e.cancelable)e.preventDefault();e.stopPropagation();e.stopImmediatePropagation();},t==="touchstart"||t==="touchmove"?{capture:true,passive:false}:true);});})();`;
-  const configTags = `<script id="__pair_config__" type="application/json">${safeJson}</script>
-<script>window.__PAIR_OVERLAY_CONFIG__ = ${safeJson};${earlyGuard}</script>`;
-  const moduleTag = `<script type="module" src="${escapeHtml(scriptUrl)}"></script>`;
-  return { configTags, moduleTag };
-}
-
 interface PageNavEntry {
   readonly key: string;
   readonly title: string;
@@ -622,29 +622,19 @@ function resolveViewRoute(
   round: PairRound,
   view: ShellView,
 ): string {
-  const sid = encodeURIComponent(session.id);
+  const roundNum = round.number === session.round ? undefined : round.number;
   if (view.kind === "agreed") {
-    return round.number === session.round
-      ? `/s/${sid}/agreed`
-      : `/s/${sid}/r/${round.number}/agreed`;
+    return buildSessionRoute(session.id, { view: "agreed", round: roundNum });
   }
-  if (view.kind === "work") return `/s/${sid}/work`;
-  const pid = encodeURIComponent(view.page.id);
-  return round.number === session.round
-    ? `/s/${sid}/p/${pid}`
-    : `/s/${sid}/r/${round.number}/p/${pid}`;
+  if (view.kind === "work") {
+    return buildSessionRoute(session.id, { view: "work" });
+  }
+  return buildSessionRoute(session.id, {
+    view: "page",
+    page: view.page.id,
+    round: roundNum,
+  });
 }
-
-const PAIR_SHELL_VERSION = createHash("sha256")
-  .update(PAIR_CARDS_CSS)
-  .update("\0")
-  .update(PAIR_SHELL_CSS)
-  .update("\0")
-  .update(PAIR_WORK_CSS)
-  .update("\0")
-  .update(buildShellClientScript({ sessionId: "", round: 0 }))
-  .digest("hex")
-  .slice(0, 12);
 
 function isPastOutlineRevision(
   outline: OverlayOutlineConfig | undefined,
@@ -703,7 +693,7 @@ export function renderPairViewFragment(
       ? readRoundSnapshotInputs(options.snapshotInputs)
       : null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
-    shellVersion: PAIR_SHELL_VERSION,
+    shellVersion: getPairShellVersion(),
     sendIntents: buildSendIntents(session),
     sendDisabledReason: resolvePairSendDisabledReason(session) ?? null,
     ...(options.outline ? { outline: options.outline } : {}),
@@ -849,9 +839,8 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
   const handoff = buildOfflineHandoffPrompt(session);
 
   const themeStyle = formatInlineStyleTag(buildPairThemeCss(options.theme));
-  const cardsStyle = formatInlineStyleTag(PAIR_CARDS_CSS);
-  const shellStyle = formatInlineStyleTag(PAIR_SHELL_CSS);
-  const workStyle = formatInlineStyleTag(PAIR_WORK_CSS);
+  const shellCssHref = escapeHtml(pairClientAssetUrl("shell.css"));
+  const shellJsSrc = escapeHtml(pairClientAssetUrl("shell.js"));
   const userStyle = options.userThemeCss
     ? formatInlineStyleTag(options.userThemeCss)
     : "";
@@ -868,19 +857,21 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     outline: options.outline,
     overlayPrefs: options.overlayPrefs,
   });
-  const overlayBoot = buildOverlayBootTags(
-    overlayConfig,
-    options.overlayScriptUrl ?? "/__pair/overlay/overlay.js",
-  );
-  const clientScript = buildShellClientScript({
+  const overlayInjectionHtml = buildOverlayInjectionHtml(overlayConfig, {
+    scriptUrl: options.overlayScriptUrl ?? "/__pair/overlay/overlay.js",
+    overlayPrefs: options.overlayPrefs,
+  });
+  const shellBoot: ShellClientBootstrap = {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
     seenPages: session.seenPages[String(session.round)] ?? [],
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
-    shellVersion: PAIR_SHELL_VERSION,
-  });
+    shellVersion: getPairShellVersion(),
+  };
+  const shellBootTags = `<script id="__pair_shell_boot__" type="application/json">${safeJsonForScript(shellBoot)}</script>
+<script type="module" src="${shellJsSrc}"></script>`;
   const canvasBody = renderCanvasBody({
     session,
     round,
@@ -904,9 +895,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
 <script>${SUBRESOURCE_RETRY_JS}</script>
 <link rel="stylesheet" href="/__pair/vendor/kit.css" />
 ${themeStyle}
-${cardsStyle}
-${shellStyle}
-${workStyle}
+<link rel="stylesheet" href="${shellCssHref}" />
 ${userStyle}
 ${tailwindStyle}
 ${PRE_PAINT_SCRIPT}
@@ -944,9 +933,8 @@ ${importMapTag}
     </main>
   </div>
 </div>${snapshotInputsTag}
-${overlayBoot.configTags}
-${clientScript}
-${overlayBoot.moduleTag}
+${overlayInjectionHtml}
+${shellBootTags}
 </body>
 </html>`;
 }

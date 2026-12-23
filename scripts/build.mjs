@@ -33,6 +33,7 @@ const stagedDist = (pkgDir) => resolve(stagingRoot, pkgDir);
 const overlayDistDir = stagedDist("overlay");
 const uiDistDir = stagedDist("ui");
 const vendorDir = resolve(uiDistDir, "vendor");
+const pairClientDir = resolve(stagedDist("pair"), "client");
 const sourcemap = process.env.PAIR_SOURCEMAP === "1";
 
 function isProcessAlive(pid) {
@@ -59,6 +60,7 @@ for (const name of stagedBuilds) {
 await Promise.all([
   mkdir(overlayDistDir, { recursive: true }),
   mkdir(vendorDir, { recursive: true }),
+  mkdir(pairClientDir, { recursive: true }),
 ]);
 
 const minifyCssTextPlugin = {
@@ -142,6 +144,16 @@ const vendorShimsPlugin = {
   },
 };
 
+const pairClientExternalsPlugin = {
+  name: "pair-client-externals",
+  setup(b) {
+    b.onResolve({ filter: /^@ryansaxe\/pair-ui\/mount$/ }, () => ({
+      path: "/__pair/vendor/mount.js",
+      external: true,
+    }));
+  },
+};
+
 await Promise.all([
   build({
     ...BROWSER_COMMON,
@@ -207,6 +219,28 @@ await Promise.all([
     minify: true,
     outfile: resolve(vendorDir, "kit.css"),
   }),
+  build({
+    ...BROWSER_COMMON,
+    entryPoints: [resolve(rootDir, "packages/pair/src/client/entry.ts")],
+    outfile: resolve(pairClientDir, "shell.js"),
+    sourcemap,
+    external: ["react", "react-dom/client", "/__pair/vendor/mount.js"],
+    plugins: [pairClientExternalsPlugin],
+  }),
+  build({
+    absWorkingDir: rootDir,
+    entryPoints: [resolve(rootDir, "packages/pair/src/styles/index.css")],
+    bundle: true,
+    minify: true,
+    outfile: resolve(pairClientDir, "shell.css"),
+  }),
+  build({
+    absWorkingDir: rootDir,
+    entryPoints: [resolve(rootDir, "packages/pair/src/styles/cards.css")],
+    bundle: true,
+    minify: true,
+    outfile: resolve(pairClientDir, "cards.css"),
+  }),
 ]);
 
 async function hashAsset(filePath) {
@@ -235,6 +269,20 @@ const manifest = Object.fromEntries(
 await writeFile(
   resolve(overlayDistDir, "manifest.json"),
   `${JSON.stringify(manifest, null, 2)}\n`,
+  "utf8",
+);
+const pairClientAssetNames = ["shell.js", "shell.css", "cards.css"];
+const pairClientManifest = Object.fromEntries(
+  await Promise.all(
+    pairClientAssetNames.map(async (name) => [
+      name,
+      await hashAsset(resolve(pairClientDir, name)),
+    ]),
+  ),
+);
+await writeFile(
+  resolve(pairClientDir, "manifest.json"),
+  `${JSON.stringify(pairClientManifest, null, 2)}\n`,
   "utf8",
 );
 const emittedFiles = await compileWorkspacePackages(rootDir, stagedDist);

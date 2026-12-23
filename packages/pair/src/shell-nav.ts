@@ -1,5 +1,6 @@
 import type { PageRevisionHistory } from "./page-revisions.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
+import { formatCompactRelativeTime } from "./shared/time-format.ts";
 import { countProposedWorkItems } from "./work-tabs.ts";
 
 export interface PageVersionEntry {
@@ -119,18 +120,6 @@ function buildPageVersionHistory(
     history.set(pageId, versions);
   }
   return history;
-}
-
-function formatCompactRelativeTime(iso: string, nowMs: number): string {
-  const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return "";
-  const secs = Math.floor(Math.max(0, nowMs - parsed) / 1000);
-  if (secs < 60) return "Just now";
-  const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  return `${Math.floor(hours / 24)}d ago`;
 }
 
 function renderRelativeTimeTag(

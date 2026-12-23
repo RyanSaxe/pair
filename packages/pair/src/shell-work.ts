@@ -18,7 +18,7 @@ import type {
   PairRound,
   PairSession,
 } from "./session-types.ts";
-import type { RoundProgressSummary } from "./shell-client.ts";
+import type { RoundProgressSummary } from "./shared/work-copy.ts";
 
 export interface ShellLiveContext {
   readonly liveStatus?: StatusLine;
