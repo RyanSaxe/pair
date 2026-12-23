@@ -706,3 +706,145 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
   assert.equal(afterNote.bottom, before.bottom);
   assert.equal(afterNote.top, before.top);
 });
+
+void test("Cross-hub Inbox shows live working status + unified Composer, and Hubs A1 shows Working alongside unread replies", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-inbox-parity-"));
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: path.join(dir, "state"),
+    configDir: path.join(dir, "config"),
+    heartbeatMs: 0,
+  });
+  await hub.listen();
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const lease = {
+    holderId: "agent-parity",
+    cli: "Claude Code",
+    startedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  const currentArt = hub.store.createArtifact({
+    title: "Current Page",
+    kind: "html",
+    content: "<!doctype html><html><body><h1>Current</h1></body></html>",
+    lease,
+  });
+  const otherArt = hub.store.createArtifact({
+    title: "Other Live Hub",
+    kind: "html",
+    content: "<!doctype html><html><body><h1>Other</h1></body></html>",
+    lease,
+  });
+  const unreadThread = hub.store.createThread(otherArt.id, {
+    anchor: { type: "page" },
+    text: "Waiting for cross-hub update",
+  });
+  hub.store.addThreadMessage(otherArt.id, unreadThread.id, {
+    author: "agent",
+    text: "Initial agent reply",
+  });
+  const secondUnread = hub.store.createThread(otherArt.id, {
+    anchor: { type: "page" },
+    text: "Second cross-hub thread",
+  });
+  hub.store.addThreadMessage(otherArt.id, secondUnread.id, {
+    author: "agent",
+    text: "Second agent reply",
+  });
+  const activeThread = hub.store.createThread(otherArt.id, {
+    anchor: { type: "page" },
+    text: "Please check cross-hub working row",
+  });
+
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  await page.goto(`${hub.url}/a/${currentArt.id}`, { waitUntil: "load" });
+  await page.locator("#__pair_overlay_host__ .dock").waitFor();
+
+  await fetch(`${hub.url}/api/targets/${otherArt.id}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      threadId: activeThread.id,
+      state: "running",
+      text: "Running cross-hub check",
+    }),
+  });
+
+  // Open Inbox -> Waiting from Current Page, select Other Live Hub's thread, verify live Agent working row + unified Composer
+  await page.locator('#__pair_overlay_host__ [data-act="bell"]').click();
+  await page.locator("#__pair_overlay_host__ .sheet.cw").waitFor();
+  await page
+    .locator('#__pair_overlay_host__ .cw-tab[data-tab="waiting"]')
+    .click();
+  await page
+    .locator(
+      `#__pair_overlay_host__ .cw-row[data-flip-key="thread:${otherArt.id}:${activeThread.id}"]`,
+    )
+    .click();
+  const workingRow = page.locator(
+    '#__pair_overlay_host__ .cw-pane [data-working-row="true"]',
+  );
+  await workingRow.waitFor({ state: "visible" });
+  assert.match(await workingRow.innerText(), /Running cross-hub check/);
+
+  const composerCheck = await page.evaluate(() => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const composer = sr?.querySelector(".cw-reply .composer");
+    const ta = sr?.querySelector(".cw-reply .composer-scroll textarea");
+    const footer = sr?.querySelector(
+      ".cw-reply .composer-footer .composer-bar",
+    );
+    return {
+      compactAttr: composer?.getAttribute("data-compact"),
+      hasTextarea: Boolean(ta),
+      hasFooterBar: Boolean(footer),
+      stackedBelow:
+        ta && footer
+          ? footer.getBoundingClientRect().top >=
+            ta.getBoundingClientRect().bottom - 2
+          : false,
+    };
+  });
+  assert.deepEqual(composerCheck, {
+    compactAttr: null,
+    hasTextarea: true,
+    hasFooterBar: true,
+    stackedBelow: true,
+  });
+
+  // Switch to Hubs tab and verify Option A1 shows Working on the left AND 1 reply on the right + 41px bar Working status
+  await page.locator('#__pair_overlay_host__ .cw-tab[data-tab="hubs"]').click();
+  const otherHubRow = page.locator(
+    `#__pair_overlay_host__ .cw-hub-row[data-hub-id="${otherArt.id}"]`,
+  );
+  await otherHubRow.waitFor({ state: "visible" });
+  await otherHubRow.click();
+  const hubState = await page.evaluate((otherId) => {
+    const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+    const row = sr?.querySelector(`.cw-hub-row[data-hub-id="${otherId}"]`);
+    const barStatus = sr?.querySelector(".cw-pane-bar .cw-pane-status");
+    if (!row || !barStatus) return null;
+    return {
+      rowText: row.textContent ?? "",
+      hasWorkingTag: Boolean(row.querySelector(".cw-hub-working-tag")),
+      trailText: row.querySelector(".cw-hub-trail")?.textContent ?? "",
+      barStatusText: barStatus.textContent ?? "",
+      barIsWorking: barStatus.classList.contains("is-working"),
+    };
+  }, otherArt.id);
+  assert.ok(hubState);
+  assert.equal(hubState.hasWorkingTag, true);
+  assert.match(hubState.rowText, /Running cross-hub check/);
+  assert.equal(hubState.trailText, "1 reply");
+  assert.equal(hubState.barStatusText, "Working");
+  assert.equal(hubState.barIsWorking, true);
+});

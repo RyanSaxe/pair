@@ -69,14 +69,17 @@ import {
   isFocusInsideElement,
   isParsedQueryActive,
   isPhoneViewport,
+  isSearchOrRowFocused,
   openWorkbenchItemAction,
   pickNextUnreadWorkbenchItem,
   isWorkbenchBusyResizing,
+  resolveBackLabel,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
   resolveReplyToastLabel,
   resolveRowDestination,
   resolveSelectedWorkbenchItem,
+  resolveVisibleToast,
   resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
 import { useInboxIncomingSections } from "../state/inboxIncoming.ts";
@@ -118,6 +121,7 @@ export interface CommandSheetProps {
   readonly remoteThreads?: readonly RemoteEnrichedThread[];
   readonly onUpsertRemoteThread?: (thread: RemoteEnrichedThread) => void;
   readonly onRefreshThreads?: () => void;
+  readonly hubsRefreshSignal?: number;
   readonly currentRoute: string;
   readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
   readonly onMarkNotificationRead: (id: string) => void;
@@ -150,45 +154,6 @@ export interface CommandSheetProps {
     origin: Omit<SheetStageOriginInput, "replaceAttachmentId">,
   ) => void;
   readonly onPreviewAttachment: (req: SheetLightboxRequest) => void;
-}
-
-function isSearchOrRowFocused(
-  dialog: HTMLDialogElement | null,
-  searchInput: HTMLInputElement | null,
-): boolean {
-  const rootNode = dialog?.getRootNode();
-  const activeEl =
-    rootNode instanceof ShadowRoot || rootNode instanceof Document
-      ? rootNode.activeElement
-      : null;
-  return (
-    activeEl === searchInput ||
-    (activeEl instanceof HTMLElement && activeEl.classList.contains("cw-row"))
-  );
-}
-
-function resolveBackLabel(
-  isSearching: boolean,
-  effectiveView: WorkbenchView,
-): string {
-  if (effectiveView === "hubs") return "Hubs";
-  if (isSearching) return "Results";
-  if (effectiveView === "waiting") return "Waiting";
-  return effectiveView === "search" ? "Search" : "Inbox";
-}
-
-function resolveVisibleToast(
-  activeToast: DelayedSendEntry | null,
-  selected: WorkbenchItem | null,
-): DelayedSendEntry | null {
-  if (!activeToast || selected?.kind !== "thread") return null;
-  if (
-    activeToast.targetId === selected.targetId &&
-    activeToast.threadId === selected.threadId
-  ) {
-    return activeToast;
-  }
-  return null;
 }
 
 const selectIsNarrow = (snap: { readonly narrow: boolean }): boolean =>
@@ -717,6 +682,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     hubBase: props.hubBase ?? "",
     currentArtifactId: props.artifactId,
     query,
+    refreshSignal: props.hubsRefreshSignal,
     onClose: props.onClose,
   });
   const handleMoveActiveList = (delta: number): void =>
@@ -758,12 +724,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         handleWorkbenchDialogKeyDown(ev, {
           selected,
           draft: draftCtrl.currentDraft,
-          hasActiveToast: delayed.activeToast !== null,
+          hasActiveToast:
+            delayed.activeToast !== null ||
+            (modeMeta.isHubsView && hubsCtrl.archiveToast !== null),
           hasOpenFilterMenu: openFilterMenu !== null,
           currentView: data.effectiveView,
           isQueryEmpty: query.length === 0,
           onChangeView: handleChangeView,
-          onUndo: () => handleUndo(),
+          onUndo: () =>
+            modeMeta.isHubsView && hubsCtrl.archiveToast
+              ? hubsCtrl.undoArchive()
+              : handleUndo(),
           onActivateSelected: handleActivateActive,
           onPickOption: (opt) => {
             if (!modeMeta.isHubsView && selected?.kind === "thread") {
@@ -790,6 +761,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         inboxCount={data.inboxCount}
         waitingCount={data.waitingCount}
         hubsCount={hubsCtrl.activeCount}
+        hubsUpdateCount={hubsCtrl.unseenUpdateCount}
         searchMatchCount={visibleItems.length}
         matchTotal={matchNav.matchTotal}
         matchIndex={matchNav.matchIndex}

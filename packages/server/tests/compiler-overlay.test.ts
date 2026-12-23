@@ -893,10 +893,93 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
 
   const rawStream = await eventsPromise;
   assert.doesNotMatch(rawStream, /"revision":9/);
-  assert.doesNotMatch(rawStream, /"other-sess"/);
+  assert.doesNotMatch(
+    rawStream,
+    /event: (?:collection|progress):updated\ndata: [^\n]*"other-sess"/,
+  );
+  assert.match(rawStream, /"type":"hubs_changed","targetId":"other-sess"/);
+  assert.match(rawStream, /"type":"inbox_changed","targetId":"other-sess"/);
   assert.match(rawStream, /"type":"updated","revision":2,"hasPrevious":true/);
   assert.match(rawStream, /"type":"updated","revision":3,"hasPrevious":true/);
   assert.match(rawStream, /event: collection:updated\ndata: .*"pages:seen"/);
   assert.match(rawStream, /event: progress:updated\ndata: .*"sess-live"/);
   assert.match(rawStream, /event: feedback:created\ndata: .*"sess-live"/);
+});
+
+async function fetchEnrichedThreadStatus(
+  baseUrl: string,
+  threadId: string,
+): Promise<unknown> {
+  const payload: unknown = await (
+    await fetch(`${baseUrl}/__pair/api/threads`)
+  ).json();
+  const list =
+    typeof payload === "object" &&
+    payload !== null &&
+    "threads" in payload &&
+    Array.isArray(payload.threads)
+      ? payload.threads
+      : [];
+  const found = list.find(
+    (entry: unknown) =>
+      typeof entry === "object" &&
+      entry !== null &&
+      "id" in entry &&
+      entry.id === threadId,
+  );
+  return typeof found === "object" &&
+    found !== null &&
+    "activeStatusText" in found
+    ? found.activeStatusText
+    : undefined;
+}
+
+void test("GET /__pair/api/threads enriches cross-hub threads with live activeStatusText", async (t) => {
+  const env = await startRealAssetServer(t);
+  const art = env.server.store.createArtifact({
+    title: "Cross-Hub Target",
+    kind: "html",
+    content: "<p>Hi</p>",
+    lease: {
+      holderId: "agent-live",
+      cli: "Claude Code",
+      startedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    },
+  });
+  const thread = env.server.store.createThread(art.id, {
+    anchor: { type: "page" },
+    text: "Check cross-hub working status",
+  });
+
+  const runRes = await fetch(`${env.url}/api/targets/${art.id}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      threadId: thread.id,
+      state: "running",
+      text: "Auditing Inbox parity",
+    }),
+  });
+  assert.equal(runRes.status, 200);
+  assert.equal(
+    await fetchEnrichedThreadStatus(env.url, thread.id),
+    "Auditing Inbox parity",
+  );
+
+  env.server.store.addThreadMessage(art.id, thread.id, {
+    author: "agent",
+    text: "All verified.",
+  });
+  const doneRes = await fetch(`${env.url}/api/targets/${art.id}/status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      threadId: thread.id,
+      state: "done",
+      text: "Finished",
+    }),
+  });
+  assert.equal(doneRes.status, 200);
+  assert.equal(await fetchEnrichedThreadStatus(env.url, thread.id), undefined);
 });

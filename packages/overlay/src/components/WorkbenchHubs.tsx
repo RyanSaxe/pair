@@ -1,8 +1,8 @@
 /**
- * Option B: Hubs tab list and calm, editorial, core-generic destination pane
- * inside the Bell/Search CommandSheet workbench. Works identically for
- * standalone HTML/TSX artifacts, attach_url proxied local apps, generic
- * multi-page collections, and plugin collections — zero KPI card clutter.
+ * Hubs tab list and controller inside the Bell/Search CommandSheet workbench.
+ * Exact Workbench Parity: zero traffic-light dots, shared 34px left rail
+ * (`8px` `.cw-unread-gutter` + `14px` monochrome kind icon), single quiet
+ * trailing token, and live unseen-update tracking.
  */
 import type { ReactElement, RefObject } from "react";
 import {
@@ -13,29 +13,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { useListFlip } from "../hooks/useMotionPrimitives.ts";
+import { Archive, Check, FileText, Globe, Layers } from "lucide-react";
+import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
 import {
-  Archive,
-  ArrowUpRight,
-  Check,
-  FileText,
-  Globe,
-  MessageSquare,
-  RotateCcw,
-  StickyNote,
-} from "lucide-react";
-import type {
-  ArtifactIndexDraftSummary,
-  ArtifactIndexEntry,
-  ArtifactIndexPageSummary,
-  ArtifactIndexThreadSummary,
-} from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  formatHubContextLabel,
   formatHubPaneKindLabel,
   formatHubSubtitle,
-  formatProxyHost,
-  formatRelativeAge,
   groupHubEntries,
   isHubCollectionEntry,
   isHubWorking,
@@ -44,6 +26,16 @@ import {
   useHubIndex,
   type HubGroups,
 } from "../hooks/useHubIndex.ts";
+import { useListFlip } from "../hooks/useMotionPrimitives.ts";
+import { formatCompactAge } from "../hooks/workbenchTypes.ts";
+import {
+  computeHubUnseenDelta,
+  computeTotalHubUnseenCount,
+  markAllHubsSeen,
+  recordHubSeen,
+  useHubSeenMap,
+  type HubUnseenDelta,
+} from "../state/hubSeen.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { isCoarsePointer } from "../viewport.ts";
 import {
@@ -52,179 +44,156 @@ import {
   type HubStatusFilter,
   type OpenHubFilterMenu,
 } from "./WorkbenchHubFilterBar.tsx";
+import {
+  WorkbenchHubPane,
+  type HubArchiveToast,
+  type WorkbenchHubPaneProps,
+} from "./WorkbenchHubPane.tsx";
+
+export { WorkbenchHubPane };
+export type { HubArchiveToast, WorkbenchHubPaneProps };
+
+const EMPTY_UNSEEN_PAGES: ReadonlySet<string> = new Set();
 
 function preventFinePointerFocus(ev: { preventDefault: () => void }): void {
   if (!isCoarsePointer()) ev.preventDefault();
 }
 
-function resolveHubDotClass(item: ArtifactIndexEntry): string {
-  if (isHubWorking(item)) return "hs-dot is-working";
-  return resolveHubLiveness(item) === "live"
-    ? "hs-dot is-live"
-    : "hs-dot is-offline";
+function HubKindIcon(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly isArchived: boolean;
+}): ReactElement {
+  if (props.isArchived) return <Archive size={14} />;
+  if (props.item.format === "proxy") return <Globe size={14} />;
+  if (isHubCollectionEntry(props.item)) return <Layers size={14} />;
+  return <FileText size={14} />;
 }
 
-function HubDot(props: { readonly item: ArtifactIndexEntry }): ReactElement {
-  const liveness = resolveHubLiveness(props.item);
-  if (liveness === "archived") {
+function HubRowTrail(props: {
+  readonly item: ArtifactIndexEntry;
+}): ReactElement | null {
+  const { unreadCount, draftCount } = props.item;
+  if (unreadCount > 0) {
+    const label = unreadCount === 1 ? "1 reply" : `${unreadCount} replies`;
+    return <span className="cw-hub-trail">{label}</span>;
+  }
+  if (draftCount > 0) {
+    const label = draftCount === 1 ? "1 draft" : `${draftCount} drafts`;
+    return <span className="cw-hub-trail">{label}</span>;
+  }
+  return null;
+}
+
+function HubRowSubline(props: {
+  readonly item: ArtifactIndexEntry;
+  readonly delta: HubUnseenDelta;
+  readonly working: boolean;
+  readonly subtitle: string;
+}): ReactElement {
+  const { item, delta, working, subtitle } = props;
+  if (working) {
+    const runCount = item.activeRunCount ?? 1;
+    const prefix = runCount > 1 ? `${runCount} working` : "Working";
+    const step = item.statusText?.trim();
     return (
-      <span className="hs-status-ic is-archived" aria-hidden="true">
-        <Archive size={13} />
+      <span className="cw-row-sub">
+        <span className="working cw-hub-working-tag">{prefix}</span>
+        {step && (
+          <>
+            {" · "}
+            <span>{step}</span>
+          </>
+        )}
       </span>
     );
   }
-  return (
-    <span className="hs-status-ic" aria-hidden="true">
-      <span className={resolveHubDotClass(props.item)} />
-    </span>
-  );
-}
-
-function formatLivenessLabel(item: ArtifactIndexEntry): string {
-  const liveness = resolveHubLiveness(item);
-  if (liveness === "archived") return "Archived";
-  if (liveness === "offline") return "Offline";
-  return isHubWorking(item) ? "Working" : "Live";
-}
-
-function formatPaneContextToken(item: ArtifactIndexEntry): string | null {
-  if (item.format === "proxy") return formatProxyHost(item.proxyTarget);
-  if (isHubCollectionEntry(item)) {
-    const contextLabel = formatHubContextLabel(item);
-    if (contextLabel) return contextLabel;
-    if (typeof item.pageCount === "number") {
-      return item.pageCount === 1 ? "1 page" : `${item.pageCount} pages`;
-    }
-    return null;
+  if (delta.deltaLabel) {
+    return (
+      <span className="cw-row-sub">
+        <span className="cw-hub-delta">{delta.deltaLabel}</span>
+        {" · "}
+        <span>{subtitle}</span>
+      </span>
+    );
   }
-  return `v${item.revision}`;
-}
-
-function buildPaneHeaderMeta(item: ArtifactIndexEntry): string {
-  const parts = [formatLivenessLabel(item), formatHubPaneKindLabel(item)];
-  const ctx = formatPaneContextToken(item);
-  if (ctx) parts.push(ctx);
-  const age = formatRelativeAge(item.updatedAt);
-  if (age) parts.push(age);
-  return parts.join(" · ");
+  return <span className="cw-row-sub">{subtitle}</span>;
 }
 
 export interface WorkbenchHubListProps {
   readonly groups: HubGroups;
   readonly loaded: boolean;
   readonly currentArtifactId: string;
-  readonly lastVisitedId: string | null;
   readonly selectedHubId: string | null;
-  readonly busyId: string | null;
   readonly isSearching: boolean;
+  readonly getDelta: (item: ArtifactIndexEntry) => HubUnseenDelta;
   readonly onSelectHub: (
     item: ArtifactIndexEntry,
     fromPointer: boolean,
   ) => void;
   readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-  readonly onArchiveHub: (item: ArtifactIndexEntry, archived: boolean) => void;
-}
-
-function resolvePrimaryHubTag(props: {
-  readonly working: boolean;
-  readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
-}): { readonly label: string; readonly cls: string } | null {
-  if (props.working) return { label: "Working", cls: "cw-hub-mini is-working" };
-  if (props.isCurrent) {
-    return { label: "Current", cls: "cw-hub-mini is-current" };
-  }
-  if (props.isLastVisited) return { label: "Last", cls: "cw-hub-mini" };
-  return null;
-}
-
-function HubRowTags(props: {
-  readonly working: boolean;
-  readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
-  readonly draftCount: number;
-}): ReactElement {
-  const primaryTag = resolvePrimaryHubTag(props);
-  const draftLabel =
-    props.draftCount > 0
-      ? `${props.draftCount} ${props.draftCount === 1 ? "draft" : "drafts"}`
-      : null;
-  return (
-    <span className="cw-hub-row-tags">
-      {primaryTag && <span className={primaryTag.cls}>{primaryTag.label}</span>}
-      {draftLabel && <span className="cw-hub-mini is-draft">{draftLabel}</span>}
-    </span>
-  );
 }
 
 function WorkbenchHubRow(props: {
   readonly item: ArtifactIndexEntry;
+  readonly delta: HubUnseenDelta;
   readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
   readonly selected: boolean;
-  readonly busy: boolean;
   readonly onSelect: () => void;
   readonly onOpen: () => void;
-  readonly onArchive: (archived: boolean) => void;
 }): ReactElement {
-  const { item } = props;
+  const { item, delta } = props;
   const liveness = resolveHubLiveness(item);
   const isArchived = liveness === "archived";
+  const isMuted = liveness !== "live";
   const working = isHubWorking(item);
-  const age = formatRelativeAge(item.updatedAt);
+  const age = formatCompactAge(item.updatedAt);
   const subtitle = formatHubSubtitle(item);
-  const showPhoneAction = isArchived || !props.isCurrent;
+  const hasUnseen = delta.deltaCount > 0;
 
   return (
-    <div className="cw-hub-row-wrap" data-flip-key={item.artifactId}>
-      <button
-        type="button"
-        role="tab"
-        className={
-          isArchived ? "cw-row cw-hub-row is-archived" : "cw-row cw-hub-row"
-        }
-        aria-selected={props.selected}
-        data-unread={item.unreadCount > 0 ? "" : undefined}
-        data-hub-id={item.artifactId}
-        title={item.title}
-        onMouseDown={preventFinePointerFocus}
-        onClick={props.onSelect}
-        onDoubleClick={props.onOpen}
-      >
-        <span className="cw-row-top">
-          <HubDot item={item} />
-          <span className="cw-row-t">{item.title}</span>
-          <span className="cw-row-end">
-            {item.unreadCount > 0 && (
-              <span className="cw-hub-unread-pill">{item.unreadCount}</span>
-            )}
-            {age && <span className="cw-row-age">{age}</span>}
-          </span>
+    <button
+      type="button"
+      role="tab"
+      className="cw-row cw-hub-row"
+      aria-selected={props.selected}
+      data-flip-key={item.artifactId}
+      data-unread={hasUnseen ? "" : undefined}
+      data-muted={isMuted ? "" : undefined}
+      data-hub-id={item.artifactId}
+      title={item.title}
+      onMouseDown={preventFinePointerFocus}
+      onClick={props.onSelect}
+      onDoubleClick={props.onOpen}
+    >
+      <span className="cw-row-top">
+        <span className="cw-unread-gutter" aria-hidden="true">
+          {hasUnseen && <span className="cw-dot" />}
         </span>
-        <span className="cw-row-bottom cw-hub-row-bottom">
-          <span className="cw-row-sub">{subtitle}</span>
-          <HubRowTags
-            working={working}
-            isCurrent={props.isCurrent}
-            isLastVisited={props.isLastVisited}
-            draftCount={item.draftCount}
-          />
+        <span className="ic" aria-hidden="true">
+          <HubKindIcon item={item} isArchived={isArchived} />
         </span>
-      </button>
-      {showPhoneAction && (
-        <button
-          type="button"
-          className="icon-btn cw-hub-phone-act"
-          disabled={props.busy}
-          aria-label={
-            isArchived ? `Restore ${item.title}` : `Archive ${item.title}`
-          }
-          onClick={() => props.onArchive(!isArchived)}
-        >
-          {isArchived ? <RotateCcw size={15} /> : <Archive size={15} />}
-        </button>
-      )}
-    </div>
+        <span className="cw-row-t">{item.title}</span>
+        <span className="cw-row-end">
+          {age && <span className="cw-row-age">{age}</span>}
+          {props.isCurrent && (
+            <Check
+              size={11}
+              className="cw-hub-cur-ic"
+              aria-label="Current hub"
+            />
+          )}
+        </span>
+      </span>
+      <span className="cw-row-bottom">
+        <HubRowSubline
+          item={item}
+          delta={delta}
+          working={working}
+          subtitle={subtitle}
+        />
+        <HubRowTrail item={item} />
+      </span>
+    </button>
   );
 }
 
@@ -254,6 +223,7 @@ export function WorkbenchHubList(props: WorkbenchHubListProps): ReactElement {
     { key: "offline", title: "Offline", items: props.groups.offline },
     { key: "archived", title: "Archived", items: props.groups.archived },
   ].filter((sec) => sec.items.length > 0);
+  const omitLiveHeader = sections.length === 1 && sections[0]?.key === "live";
   const flipOrder = sections
     .map(
       (sec) => `${sec.key}:${sec.items.map((it) => it.artifactId).join(",")}`,
@@ -272,21 +242,21 @@ export function WorkbenchHubList(props: WorkbenchHubListProps): ReactElement {
         >
           {sections.map((section) => (
             <Fragment key={section.key}>
-              <div className="cw-sec cw-hub-sec">
-                <span>{section.title}</span>
-                <span className="cw-hub-sec-n">{section.items.length}</span>
-              </div>
+              {!omitLiveHeader && (
+                <div className="cw-sec cw-hub-sec">
+                  <span>{section.title}</span>
+                  <span className="cw-hub-sec-n">{section.items.length}</span>
+                </div>
+              )}
               {section.items.map((item) => (
                 <WorkbenchHubRow
                   key={item.artifactId}
                   item={item}
+                  delta={props.getDelta(item)}
                   isCurrent={item.artifactId === props.currentArtifactId}
-                  isLastVisited={item.artifactId === props.lastVisitedId}
                   selected={item.artifactId === props.selectedHubId}
-                  busy={props.busyId === item.artifactId}
                   onSelect={() => props.onSelectHub(item, true)}
                   onOpen={() => props.onOpenHub(item)}
-                  onArchive={(archived) => props.onArchiveHub(item, archived)}
                 />
               ))}
             </Fragment>
@@ -301,424 +271,6 @@ export function WorkbenchHubList(props: WorkbenchHubListProps): ReactElement {
   );
 }
 
-export interface WorkbenchHubPaneProps {
-  readonly paneRef: RefObject<HTMLElement | null>;
-  readonly item: ArtifactIndexEntry | null;
-  readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
-  readonly busy: boolean;
-  readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-  readonly onArchiveHub: (item: ArtifactIndexEntry, archived: boolean) => void;
-  readonly onReturnToSearch?: () => void;
-}
-
-function openHref(href: string): void {
-  if (isOriginRelativeHref(href)) {
-    window.location.assign(href);
-  }
-}
-
-function HubPagesList(props: {
-  readonly pages: readonly ArtifactIndexPageSummary[];
-}): ReactElement {
-  return (
-    <section className="cw-hub-section" aria-label="Pages">
-      <div className="cw-hub-section-hd">
-        <span>Pages</span>
-        <span className="cw-hub-sec-n">{props.pages.length}</span>
-      </div>
-      <div className="cw-hub-flat-list">
-        {props.pages.map((page) => (
-          <button
-            key={page.id}
-            type="button"
-            className="cw-hub-page-row"
-            onClick={() => openHref(page.href)}
-          >
-            <FileText size={13} className="cw-hub-item-ic" aria-hidden="true" />
-            <span className="cw-hub-page-title">{page.title}</span>
-            <ArrowUpRight
-              size={13}
-              className="cw-hub-page-go"
-              aria-hidden="true"
-            />
-          </button>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function HubThreadMark(props: {
-  readonly state: ArtifactIndexThreadSummary["state"];
-}): ReactElement {
-  if (props.state === "unread") return <span className="cw-dot" />;
-  if (props.state === "resolved") return <Check size={12} />;
-  return <MessageSquare size={12} />;
-}
-
-function HubThreadsList(props: {
-  readonly hubUrl: string;
-  readonly threads: readonly ArtifactIndexThreadSummary[];
-}): ReactElement {
-  return (
-    <section className="cw-hub-section" aria-label="Recent threads">
-      <div className="cw-hub-section-hd">
-        <span>Recent threads</span>
-        <span className="cw-hub-sec-n">{props.threads.length}</span>
-      </div>
-      <div className="cw-hub-flat-list">
-        {props.threads.map((thread) => {
-          const isUnread = thread.state === "unread";
-          const age = formatRelativeAge(thread.updatedAt);
-          const href = `${props.hubUrl}#thread=${encodeURIComponent(thread.id)}`;
-          return (
-            <button
-              key={thread.id}
-              type="button"
-              className="cw-hub-thread-row"
-              data-unread={isUnread ? "" : undefined}
-              onClick={() => openHref(href)}
-            >
-              <span className="cw-hub-thread-top">
-                <span className="cw-hub-thread-mark" aria-hidden="true">
-                  <HubThreadMark state={thread.state} />
-                </span>
-                <span className="cw-hub-thread-title">{thread.title}</span>
-                {age && <span className="cw-row-age">{age}</span>}
-              </span>
-              {thread.excerpt && (
-                <span className="cw-hub-thread-sub">
-                  {thread.author === "agent" ? "Agent: " : "You: "}
-                  {thread.excerpt}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-function HubDraftsList(props: {
-  readonly item: ArtifactIndexEntry;
-  readonly drafts: readonly ArtifactIndexDraftSummary[];
-  readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-}): ReactElement {
-  return (
-    <section className="cw-hub-section" aria-label="Unsent drafts">
-      <div className="cw-hub-section-hd">
-        <span>Unsent drafts</span>
-        <span className="cw-hub-sec-n">{props.drafts.length}</span>
-      </div>
-      <div className="cw-hub-flat-list">
-        {props.drafts.map((draft) => {
-          const age = formatRelativeAge(draft.updatedAt);
-          return (
-            <button
-              key={draft.id}
-              type="button"
-              className="cw-hub-draft-row"
-              onClick={() => props.onOpenHub(props.item)}
-            >
-              <StickyNote
-                size={13}
-                className="cw-hub-draft-ic"
-                aria-hidden="true"
-              />
-              <span className="cw-hub-draft-text">{draft.text}</span>
-              {age && <span className="cw-row-age">{age}</span>}
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-function buildPreviewHref(url: string): string {
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}__pair_preview=1`;
-}
-
-function HubLivePreview(props: {
-  readonly item: ArtifactIndexEntry;
-  readonly liveness: "live" | "offline" | "archived";
-  readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-}): ReactElement {
-  const { item, liveness } = props;
-  if (item.format === "proxy" && liveness !== "live") {
-    const host = formatProxyHost(item.proxyTarget) ?? "upstream";
-    return (
-      <p className="cw-hub-muted-note">
-        Proxied app at <code>{host}</code> is currently offline.
-      </p>
-    );
-  }
-  const previewSrc = buildPreviewHref(item.url);
-  return (
-    <button
-      type="button"
-      className="cw-hub-preview-btn"
-      aria-label={`Open ${item.title}`}
-      onClick={() => props.onOpenHub(item)}
-    >
-      <span className="cw-hub-preview-stage" aria-hidden="true">
-        <iframe
-          key={previewSrc}
-          src={previewSrc}
-          title={`${item.title} preview`}
-          className="cw-hub-preview-frame"
-          sandbox="allow-scripts"
-          tabIndex={-1}
-          loading="lazy"
-        />
-      </span>
-      <span className="cw-hub-preview-badge" aria-hidden="true">
-        <span>Open</span>
-        <ArrowUpRight size={12} />
-      </span>
-    </button>
-  );
-}
-
-function HubPaneArchiveAction(props: {
-  readonly isArchived: boolean;
-  readonly isCurrent: boolean;
-  readonly busy: boolean;
-  readonly onStartArchive: () => void;
-  readonly onRestore: () => void;
-}): ReactElement | null {
-  if (props.isArchived) {
-    return (
-      <button
-        type="button"
-        className="btn"
-        disabled={props.busy}
-        onClick={props.onRestore}
-      >
-        <RotateCcw size={13} aria-hidden="true" />
-        <span>Restore</span>
-      </button>
-    );
-  }
-  if (props.isCurrent) return null;
-  return (
-    <button
-      type="button"
-      className="btn"
-      disabled={props.busy}
-      onClick={props.onStartArchive}
-    >
-      <Archive size={13} aria-hidden="true" />
-      <span>Archive</span>
-    </button>
-  );
-}
-
-function HubPaneActions(props: {
-  readonly item: ArtifactIndexEntry;
-  readonly isArchived: boolean;
-  readonly isCurrent: boolean;
-  readonly confirming: boolean;
-  readonly busy: boolean;
-  readonly onStartArchive: () => void;
-  readonly onCancelArchive: () => void;
-  readonly onArchiveHub: (item: ArtifactIndexEntry, archived: boolean) => void;
-  readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-}): ReactElement {
-  if (props.confirming) {
-    return (
-      <span className="cw-hub-confirm">
-        <span className="cw-hub-confirm-lbl">Archive hub?</span>
-        <button
-          type="button"
-          className="hs-confirm-btn is-danger"
-          disabled={props.busy}
-          onClick={() => props.onArchiveHub(props.item, true)}
-        >
-          Confirm
-        </button>
-        <button
-          type="button"
-          className="hs-confirm-btn"
-          disabled={props.busy}
-          onClick={props.onCancelArchive}
-        >
-          Cancel
-        </button>
-      </span>
-    );
-  }
-  return (
-    <>
-      <HubPaneArchiveAction
-        isArchived={props.isArchived}
-        isCurrent={props.isCurrent}
-        busy={props.busy}
-        onStartArchive={props.onStartArchive}
-        onRestore={() => props.onArchiveHub(props.item, false)}
-      />
-      {props.isCurrent ? (
-        <span className="cw-hub-current-pill">
-          <Check size={13} aria-hidden="true" />
-          <span>Current</span>
-        </span>
-      ) : (
-        <button
-          type="button"
-          className="btn primary"
-          onClick={() => props.onOpenHub(props.item)}
-        >
-          <span>Open</span>
-          <ArrowUpRight size={13} aria-hidden="true" />
-        </button>
-      )}
-    </>
-  );
-}
-
-function HubPaneHeaderBlock(props: {
-  readonly item: ArtifactIndexEntry;
-  readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
-}): ReactElement {
-  const { item } = props;
-  const workingText = isHubWorking(item) ? item.statusText : undefined;
-  return (
-    <header className="cw-hub-head">
-      <div className="cw-hub-title-row">
-        <h2 className="cw-h">{item.title}</h2>
-        {props.isLastVisited && !props.isCurrent && (
-          <span className="cw-hub-last-note">Last visited</span>
-        )}
-      </div>
-      {workingText && (
-        <p className="cw-hub-working-line">
-          <span className="hs-pulse" aria-hidden="true" />
-          <span>{workingText}</span>
-        </p>
-      )}
-      {item.format === "proxy" && item.proxyTarget && (
-        <p className="cw-hub-origin">
-          <Globe size={12} aria-hidden="true" />
-          <span>{item.proxyTarget}</span>
-        </p>
-      )}
-      {item.revisionSummary && (
-        <p className="cw-hub-summary">{item.revisionSummary}</p>
-      )}
-    </header>
-  );
-}
-
-function HubPaneBody(props: {
-  readonly item: ArtifactIndexEntry;
-  readonly isCurrent: boolean;
-  readonly isLastVisited: boolean;
-  readonly liveness: "live" | "offline" | "archived";
-  readonly onOpenHub: (item: ArtifactIndexEntry) => void;
-}): ReactElement {
-  const { item, liveness } = props;
-  const pages = item.pages ?? [];
-  const threads = item.recentThreads ?? [];
-  const drafts = item.drafts ?? [];
-
-  return (
-    <div className="cw-scroll cw-hub-scroll">
-      <HubPaneHeaderBlock
-        item={item}
-        isCurrent={props.isCurrent}
-        isLastVisited={props.isLastVisited}
-      />
-
-      {pages.length > 0 ? (
-        <HubPagesList pages={pages} />
-      ) : (
-        <HubLivePreview
-          item={item}
-          liveness={liveness}
-          onOpenHub={props.onOpenHub}
-        />
-      )}
-
-      {threads.length > 0 && (
-        <HubThreadsList hubUrl={item.url} threads={threads} />
-      )}
-      {drafts.length > 0 && (
-        <HubDraftsList
-          item={item}
-          drafts={drafts}
-          onOpenHub={props.onOpenHub}
-        />
-      )}
-    </div>
-  );
-}
-
-export function WorkbenchHubPane(props: WorkbenchHubPaneProps): ReactElement {
-  const { item, isCurrent, isLastVisited, busy } = props;
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
-
-  if (!item) {
-    return (
-      <section
-        ref={props.paneRef}
-        className="cw-pane"
-        tabIndex={-1}
-        aria-label="Hub details"
-      >
-        <div className="cw-scroll" />
-      </section>
-    );
-  }
-
-  const liveness = resolveHubLiveness(item);
-  const isArchived = liveness === "archived";
-
-  return (
-    <section
-      ref={props.paneRef}
-      className="cw-pane"
-      tabIndex={-1}
-      aria-label={`Hub details for ${item.title}`}
-    >
-      <div className="cw-pane-bar">
-        <p className="cw-meta cw-hub-pane-meta">
-          <HubDot item={item} />
-          <span>{buildPaneHeaderMeta(item)}</span>
-        </p>
-
-        <div className="cw-open">
-          <HubPaneActions
-            item={item}
-            isArchived={isArchived}
-            isCurrent={isCurrent}
-            confirming={confirmingId === item.artifactId}
-            busy={busy}
-            onStartArchive={() => setConfirmingId(item.artifactId)}
-            onCancelArchive={() => setConfirmingId(null)}
-            onArchiveHub={(target, archived) => {
-              setConfirmingId(null);
-              props.onArchiveHub(target, archived);
-            }}
-            onOpenHub={props.onOpenHub}
-          />
-        </div>
-      </div>
-
-      <HubPaneBody
-        item={item}
-        isCurrent={isCurrent}
-        isLastVisited={isLastVisited}
-        liveness={liveness}
-        onOpenHub={props.onOpenHub}
-      />
-    </section>
-  );
-}
-
 export interface WorkbenchHubsController {
   readonly groups: HubGroups;
   readonly loaded: boolean;
@@ -726,6 +278,7 @@ export interface WorkbenchHubsController {
   readonly lastVisitedId: string | null;
   readonly liveCount: number;
   readonly activeCount: number;
+  readonly unseenUpdateCount: number;
   readonly statusFilter: HubStatusFilter;
   readonly statusCounts: {
     readonly all: number;
@@ -738,10 +291,14 @@ export interface WorkbenchHubsController {
   readonly setStatusFilter: (next: HubStatusFilter) => void;
   readonly setSelectedKind: (next: string | null) => void;
   readonly selectedHub: ArtifactIndexEntry | null;
+  readonly archiveToast: HubArchiveToast | null;
+  readonly getDelta: (item: ArtifactIndexEntry) => HubUnseenDelta;
+  readonly markAllSeen: () => void;
   readonly selectHub: (item: ArtifactIndexEntry) => void;
   readonly moveSelection: (delta: number) => void;
   readonly openHub: (item: ArtifactIndexEntry | null) => void;
   readonly setArchived: (item: ArtifactIndexEntry, archived: boolean) => void;
+  readonly undoArchive: () => void;
 }
 
 function collectHubKindCounts(
@@ -778,6 +335,7 @@ export function useWorkbenchHubsController(opts: {
   readonly hubBase: string;
   readonly currentArtifactId: string;
   readonly query: string;
+  readonly refreshSignal?: number;
   readonly onClose: () => void;
 }): WorkbenchHubsController {
   const hubIndex = useHubIndex(
@@ -785,10 +343,59 @@ export function useWorkbenchHubsController(opts: {
     opts.currentArtifactId,
     opts.enabled,
   );
+  const seenMap = useHubSeenMap();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<HubStatusFilter>("all");
   const [selectedKind, setSelectedKind] = useState<string | null>(null);
+  const [archiveToast, setArchiveToast] = useState<HubArchiveToast | null>(
+    null,
+  );
+  const toastTimerRef = useRef<number | null>(null);
+  const prevSignalRef = useRef(opts.refreshSignal ?? 0);
   const needle = opts.query.trim().toLowerCase();
+
+  useEffect(() => {
+    const next = opts.refreshSignal ?? 0;
+    if (next === prevSignalRef.current) return;
+    prevSignalRef.current = next;
+    hubIndex.refresh();
+  }, [opts.refreshSignal, hubIndex]);
+
+  useEffect(() => {
+    const current = hubIndex.hubs.find(
+      (item) => item.artifactId === opts.currentArtifactId,
+    );
+    if (current) recordHubSeen(current);
+  }, [hubIndex.hubs, opts.currentArtifactId]);
+
+  useEffect(
+    () => (): void => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const unseenUpdateCount = useMemo(
+    () =>
+      computeTotalHubUnseenCount(
+        hubIndex.hubs,
+        seenMap,
+        opts.currentArtifactId,
+      ),
+    [hubIndex.hubs, seenMap, opts.currentArtifactId],
+  );
+
+  const getDelta = useCallback(
+    (item: ArtifactIndexEntry): HubUnseenDelta =>
+      computeHubUnseenDelta(item, seenMap, opts.currentArtifactId),
+    [seenMap, opts.currentArtifactId],
+  );
+
+  const markAllSeen = useCallback((): void => {
+    markAllHubsSeen(hubIndex.hubs);
+  }, [hubIndex.hubs]);
 
   const baseGroups = useMemo(
     () =>
@@ -893,10 +500,32 @@ export function useWorkbenchHubsController(opts: {
 
   const setArchived = useCallback(
     (item: ArtifactIndexEntry, archived: boolean): void => {
-      void hubIndex.setArchived(item, archived);
+      void hubIndex.setArchived(item, archived).then((ok) => {
+        if (!ok) return;
+        if (toastTimerRef.current !== null) {
+          window.clearTimeout(toastTimerRef.current);
+        }
+        setArchiveToast({ item, archived });
+        toastTimerRef.current = window.setTimeout(() => {
+          toastTimerRef.current = null;
+          setArchiveToast(null);
+        }, 4500);
+      });
     },
     [hubIndex],
   );
+
+  const undoArchive = useCallback((): void => {
+    if (!archiveToast) return;
+    const { item, archived } = archiveToast;
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setArchiveToast(null);
+    setSelectedId(item.artifactId);
+    void hubIndex.setArchived(item, !archived);
+  }, [archiveToast, hubIndex]);
 
   return {
     groups,
@@ -905,6 +534,7 @@ export function useWorkbenchHubsController(opts: {
     lastVisitedId: hubIndex.lastVisitedId,
     liveCount: hubIndex.liveCount,
     activeCount: hubIndex.activeCount,
+    unseenUpdateCount,
     statusFilter,
     statusCounts,
     kindCounts,
@@ -912,10 +542,14 @@ export function useWorkbenchHubsController(opts: {
     setStatusFilter,
     setSelectedKind,
     selectedHub,
+    archiveToast,
+    getDelta,
+    markAllSeen,
     selectHub,
     moveSelection,
     openHub,
     setArchived,
+    undoArchive,
   };
 }
 
@@ -932,6 +566,9 @@ export function WorkbenchHubsSplit(props: {
 }): ReactElement {
   const { hubsCtrl, artifactId, openMenu, onOpenMenuChange } = props;
   const selectedHub = hubsCtrl.selectedHub;
+  const selectedUnseenPages = selectedHub
+    ? hubsCtrl.getDelta(selectedHub).unseenPageIds
+    : EMPTY_UNSEEN_PAGES;
   const isFiltered =
     props.query.trim().length > 0 ||
     hubsCtrl.statusFilter !== "all" ||
@@ -943,42 +580,45 @@ export function WorkbenchHubsSplit(props: {
         statusCounts={hubsCtrl.statusCounts}
         kindCounts={hubsCtrl.kindCounts}
         selectedKind={hubsCtrl.selectedKind}
+        hubsUpdateCount={hubsCtrl.unseenUpdateCount}
         openMenu={openMenu}
         onOpenMenuChange={onOpenMenuChange}
         onSelectStatus={hubsCtrl.setStatusFilter}
         onSelectKind={hubsCtrl.setSelectedKind}
+        onMarkAllSeen={hubsCtrl.markAllSeen}
         onReturnFocus={props.onFocusSearch}
       />
       <WorkbenchHubList
         groups={hubsCtrl.groups}
         loaded={hubsCtrl.loaded}
         currentArtifactId={artifactId}
-        lastVisitedId={hubsCtrl.lastVisitedId}
         selectedHubId={selectedHub?.artifactId ?? null}
-        busyId={hubsCtrl.busyId}
         isSearching={isFiltered}
+        getDelta={hubsCtrl.getDelta}
         onSelectHub={(item, fromPointer) => {
           onOpenMenuChange(null);
+          hubsCtrl.selectHub(item);
           if (fromPointer && props.isPhone()) {
-            hubsCtrl.openHub(item);
+            props.onMobileDetail();
             return;
           }
-          hubsCtrl.selectHub(item);
           if (fromPointer && !props.isPhone()) props.onFocusSearch();
         }}
         onOpenHub={(item) => hubsCtrl.openHub(item)}
-        onArchiveHub={hubsCtrl.setArchived}
       />
       <WorkbenchHubPane
         paneRef={props.paneRef}
         item={selectedHub}
         isCurrent={selectedHub?.artifactId === artifactId}
         isLastVisited={selectedHub?.artifactId === hubsCtrl.lastVisitedId}
+        unseenPageIds={selectedUnseenPages}
         busy={
           selectedHub !== null && hubsCtrl.busyId === selectedHub.artifactId
         }
+        archiveToast={hubsCtrl.archiveToast}
         onOpenHub={(item) => hubsCtrl.openHub(item)}
         onArchiveHub={hubsCtrl.setArchived}
+        onUndoArchive={hubsCtrl.undoArchive}
         onReturnToSearch={props.onFocusSearch}
       />
     </>

@@ -5,6 +5,7 @@
 import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
+  DeliveryReceipt,
   Note,
   NoteOutcome,
   Thread,
@@ -37,6 +38,7 @@ export interface WorkbenchMessage {
   readonly agreed?: boolean;
   readonly reactions?: string[];
   readonly selectedOptionId?: string;
+  readonly delivery?: DeliveryReceipt;
   readonly attachments: readonly Attachment[];
   readonly createdAt: string;
 }
@@ -57,6 +59,8 @@ export interface RemoteEnrichedThread {
   readonly anchorBranch?: string;
   readonly anchorHref?: string;
   readonly agreedMessageId?: string;
+  readonly activeStatusText?: string;
+  readonly acknowledgedMessageId?: string;
   readonly revision: number | null;
   readonly options: readonly ThreadOption[];
   readonly messages: readonly WorkbenchMessage[];
@@ -90,6 +94,8 @@ export interface WorkbenchThreadItem {
   readonly pinDocId: string;
   readonly revision: number | null;
   readonly agreedMessageId?: string;
+  readonly activeStatusText?: string;
+  readonly acknowledgedMessageId?: string;
   readonly updatedAt: string;
 }
 
@@ -273,11 +279,35 @@ function parseAttachment(raw: unknown): Attachment | null {
   return rec.scene === undefined ? out : { ...out, scene: rec.scene };
 }
 
+const DELIVERY_STATES = new Set<DeliveryReceipt["state"]>([
+  "waking",
+  "delivered",
+  "wake_failed",
+  "wake_unavailable",
+]);
+
+function parseDeliveryReceipt(raw: unknown): DeliveryReceipt | undefined {
+  const rec = toRecord(raw);
+  if (!rec) return undefined;
+  const state = rec.state;
+  if (typeof state !== "string") return undefined;
+  const valid = [...DELIVERY_STATES].find((s) => s === state);
+  if (!valid) return undefined;
+  return {
+    state: valid,
+    harness: optStr(rec, "harness"),
+    reason: optStr(rec, "reason"),
+    fallbackPrompt: optStr(rec, "fallbackPrompt"),
+    updatedAt: str(rec, "updatedAt") ?? new Date().toISOString(),
+  };
+}
+
 function parseMessage(raw: unknown): WorkbenchMessage | null {
   const rec = toRecord(raw);
   if (!rec) return null;
   const id = str(rec, "id");
   if (!id) return null;
+  const delivery = parseDeliveryReceipt(rec.delivery);
   return {
     id,
     author: rec.author === "agent" ? "agent" : "reviewer",
@@ -290,6 +320,7 @@ function parseMessage(raw: unknown): WorkbenchMessage | null {
     ),
     ...(rec.agreed === true ? { agreed: true } : {}),
     selectedOptionId: optStr(rec, "selectedOptionId"),
+    ...(delivery ? { delivery } : {}),
     attachments: parseList(rec.attachments, parseAttachment),
     createdAt: str(rec, "createdAt") ?? new Date().toISOString(),
   };
@@ -338,6 +369,8 @@ export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     state: parseThreadState(rec.state),
     ...parseAnchorFields(rec.anchor),
     agreedMessageId: findAgreedMessageId(rec, messages),
+    activeStatusText: optStr(rec, "activeStatusText"),
+    acknowledgedMessageId: optStr(rec, "acknowledgedMessageId"),
     revision: resolveEnrichedRevision(rec, rawHref),
     options: parseList(rec.options, parseOption),
     messages,

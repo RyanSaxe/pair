@@ -45,7 +45,11 @@ import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
 import { ReplyFrame } from "./ReplyFrame.tsx";
-import { resolveVisibleStatusText } from "./ThreadMessages.tsx";
+import {
+  isWakeDeliveryFailed,
+  MessageDeliveryFooter,
+  resolveVisibleStatusText,
+} from "./ThreadMessages.tsx";
 import {
   HighlightedProse,
   PaneMetaBar,
@@ -364,7 +368,7 @@ function resolveWorkbenchThreadLiveMeta(props: {
   readonly localThreads?: readonly Thread[];
 }): { readonly statusText?: string; readonly acknowledgedMessageId?: string } {
   const local = props.localThreads?.find((t) => t.id === props.item.threadId);
-  const rawStatus =
+  const localStatus =
     local && props.artifactId
       ? activeThreadStatus(
           { kind: "thread", thread: local },
@@ -372,10 +376,23 @@ function resolveWorkbenchThreadLiveMeta(props: {
           { artifactId: props.artifactId, runs: props.feedbackRuns },
         )
       : undefined;
+  const rawStatus = local ? localStatus : props.item.activeStatusText;
   return {
     statusText: resolveVisibleStatusText(props.item.messages, rawStatus),
-    acknowledgedMessageId: local?.acknowledgedMessageId,
+    acknowledgedMessageId:
+      local?.acknowledgedMessageId ?? props.item.acknowledgedMessageId,
   };
+}
+
+function isLastMessageAcked(
+  lastMsg: WorkbenchMessage | undefined,
+  acknowledgedMessageId?: string,
+): boolean {
+  return (
+    lastMsg?.author === "reviewer" &&
+    acknowledgedMessageId !== undefined &&
+    acknowledgedMessageId === lastMsg.id
+  );
 }
 
 function ThreadLiveFooter(props: {
@@ -384,34 +401,39 @@ function ThreadLiveFooter(props: {
   readonly statusText?: string;
   readonly acknowledgedMessageId?: string;
 }): ReactElement | null {
+  if (props.statusText) {
+    return (
+      <div className="cw-msg is-agent" data-working-row="true">
+        <div className="cw-msg-who">
+          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+          <b>Agent</b>
+        </div>
+        <div className="working">{props.statusText}</div>
+      </div>
+    );
+  }
+  if (props.pendingCount > 0) return null;
   const lastMsg = props.item.messages.at(-1);
-  const showAck =
-    props.pendingCount === 0 &&
-    !props.statusText &&
-    lastMsg?.author === "reviewer" &&
-    props.acknowledgedMessageId === lastMsg.id;
-  if (!showAck && !props.statusText) return null;
-  return (
-    <>
-      {showAck && (
-        <div className="msg-foot">
-          <output className="msg-ack">
-            <Check size={12} aria-hidden="true" />
-            <span>Sent to agent</span>
-          </output>
-        </div>
-      )}
-      {props.statusText && (
-        <div className="cw-msg is-agent" data-working-row="true">
-          <div className="cw-msg-who">
-            <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
-            <b>Agent</b>
-          </div>
-          <div className="working">{props.statusText}</div>
-        </div>
-      )}
-    </>
-  );
+  if (isLastMessageAcked(lastMsg, props.acknowledgedMessageId)) {
+    return (
+      <div className="msg-foot">
+        <output className="msg-ack">
+          <Check size={12} aria-hidden="true" />
+          <span>Sent to agent</span>
+        </output>
+      </div>
+    );
+  }
+  if (lastMsg?.delivery && isWakeDeliveryFailed(lastMsg)) {
+    return (
+      <MessageDeliveryFooter
+        threadId={props.item.threadId}
+        messageId={lastMsg.id}
+        receipt={lastMsg.delivery}
+      />
+    );
+  }
+  return null;
 }
 
 function isPendingAlreadyDelivered(
@@ -526,7 +548,7 @@ function ThreadReadingDoc(props: {
         ))}
         <ThreadLiveFooter
           item={item}
-          pendingCount={props.pending.length}
+          pendingCount={visiblePending.length}
           statusText={props.statusText}
           acknowledgedMessageId={props.acknowledgedMessageId}
         />

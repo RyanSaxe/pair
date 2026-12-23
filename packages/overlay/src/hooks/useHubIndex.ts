@@ -81,7 +81,14 @@ function parsePageSummary(raw: unknown): ArtifactIndexPageSummary | null {
   const title = strField(rec, "title");
   const href = strField(rec, "href");
   if (!id || !title || !href || !isOriginRelativeHref(href)) return null;
-  return { id, title, href };
+  const out: ArtifactIndexPageSummary = { id, title, href };
+  const latestRevision = numField(rec, "latestRevision");
+  if (latestRevision !== null && latestRevision > 0) {
+    out.latestRevision = Math.floor(latestRevision);
+  }
+  const updatedAt = strField(rec, "updatedAt");
+  if (updatedAt) out.updatedAt = updatedAt;
+  return out;
 }
 
 function parseThreadState(

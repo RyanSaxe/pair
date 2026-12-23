@@ -23,6 +23,7 @@ import type { DockOverflowItem } from "./DockOverflow.tsx";
 export interface DockIconItemsInput {
   readonly dockActions?: readonly DockActionConfig[];
   readonly bellUnreadCount: number;
+  readonly hubsUpdateCount?: number;
   readonly pageCommentCount?: number;
   readonly commentMode: boolean;
   readonly captureMode?: boolean;
@@ -170,6 +171,10 @@ function buildCommentsIconItem(props: DockIconItemsInput): DockOverflowItem {
 
 function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
   const open = props.switcherOpen === true;
+  const updates = props.hubsUpdateCount ?? 0;
+  const badge = formatSendBadgeCount(updates);
+  const tip = updates > 0 ? `Hubs (${updates} updates) · J` : "Hubs · J";
+  const ariaLabel = updates > 0 ? `Hubs (${updates} updates)` : "Hubs";
   return [
     {
       id: "switcher",
@@ -177,13 +182,14 @@ function buildSwitcherIconItems(props: DockIconItemsInput): DockOverflowItem[] {
       group: "nav",
       priority: DOCK_ICON_PRIORITIES.switcher,
       label: "Hubs",
-      tip: "Hubs · J",
-      ariaLabel: "Hubs",
+      tip,
+      ariaLabel,
       dataAct: "switcher",
       className: open ? "pill switcher-btn on" : "pill switcher-btn",
       active: open,
       ariaExpanded: open,
       shortcut: "J",
+      badge,
       icon: <LayoutGrid size={16} />,
       onClick: () => props.onToggleSwitcher?.(),
     },

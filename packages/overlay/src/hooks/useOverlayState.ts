@@ -104,6 +104,7 @@ export interface OverlaySyncState {
   hasUnreadSubmissionReply: boolean;
   hasUnread: boolean;
   inboxSignal: number;
+  hubsSignal: number;
   theme: PageTheme;
   inputMeta: ReadonlyMap<string, InputDescriptor>;
   summary: string;
@@ -281,6 +282,7 @@ export function useOverlaySync(options: {
     readSeenState(config.artifactId),
   );
   const [inboxSeq, setInboxSeq] = useState(0);
+  const [hubsSeq, setHubsSeq] = useState(0);
   const [docVisible, setDocVisible] = useState<boolean>(isDocumentVisible);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
   const [summary, setSummaryState] = useState(() =>
@@ -645,6 +647,8 @@ export function useOverlaySync(options: {
         }
         case "inbox_changed":
           return setInboxSeq((n) => n + 1);
+        case "hubs_changed":
+          return setHubsSeq((n) => n + 1);
       }
     };
 
@@ -942,6 +946,7 @@ export function useOverlaySync(options: {
     hasUnreadSubmissionReply,
     hasUnread,
     inboxSignal: visibleFeedback.lastEventId + inboxSeq,
+    hubsSignal: inboxSeq + hubsSeq,
     theme,
     inputMeta,
     summary,

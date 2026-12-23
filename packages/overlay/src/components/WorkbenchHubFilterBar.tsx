@@ -28,10 +28,12 @@ export interface WorkbenchHubFilterBarProps {
   };
   readonly kindCounts: readonly HubKindCountOption[];
   readonly selectedKind: string | null;
+  readonly hubsUpdateCount?: number;
   readonly openMenu: OpenHubFilterMenu;
   readonly onOpenMenuChange: (next: OpenHubFilterMenu) => void;
   readonly onSelectStatus: (next: HubStatusFilter) => void;
   readonly onSelectKind: (next: string | null) => void;
+  readonly onMarkAllSeen?: () => void;
   readonly onReturnFocus: () => void;
 }
 
@@ -347,6 +349,20 @@ export function WorkbenchHubFilterBar(
         }}
         onClose={handleDismiss}
       />
+      {(props.hubsUpdateCount ?? 0) > 0 && props.onMarkAllSeen && (
+        <button
+          type="button"
+          className="cw-hub-mark-seen"
+          onMouseDown={preventMouseSteal}
+          onClick={() => {
+            props.onOpenMenuChange(null);
+            props.onMarkAllSeen?.();
+            props.onReturnFocus();
+          }}
+        >
+          Mark seen
+        </button>
+      )}
     </div>
   );
 }

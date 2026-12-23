@@ -136,6 +136,7 @@ function toWorkbenchMessages(messages: Thread["messages"]): WorkbenchMessage[] {
     html: msg.html,
     tsx: msg.tsx,
     selectedOptionId: msg.selectedOptionId,
+    ...(msg.delivery ? { delivery: msg.delivery } : {}),
     attachments: msg.attachments,
     createdAt: msg.createdAt,
   }));
@@ -207,6 +208,28 @@ function computeRemoteThreadFlags(
   };
 }
 
+function pickThreadMessages(
+  remote: RemoteEnrichedThread,
+  localThread: Thread | undefined,
+): readonly WorkbenchMessage[] {
+  if (localThread && localThread.messages.length >= remote.messages.length) {
+    return toWorkbenchMessages(localThread.messages);
+  }
+  return remote.messages;
+}
+
+function resolveRemoteThreadRevision(
+  remote: RemoteEnrichedThread,
+  localThread: Thread | undefined,
+  anchorRoute: string | null,
+): number | null {
+  return (
+    readOptionalRevision(localThread) ??
+    remote.revision ??
+    (anchorRoute ? parseRevisionFromHref(anchorRoute) : null)
+  );
+}
+
 function remoteThreadToItem(
   remote: RemoteEnrichedThread,
   localThread: Thread | undefined,
@@ -240,16 +263,16 @@ function remoteThreadToItem(
     anchorQuote: remote.anchorQuote ?? null,
     canLocateOnPage: flags.canLocateOnPage,
     options: remote.options,
-    messages: remote.messages,
+    messages: pickThreadMessages(remote, localThread),
     unread: flags.unread,
     resolved: flags.resolved,
     isPinned: ctx.pinnedDocIds.has(pinDocId),
     pinDocId,
-    revision:
-      readOptionalRevision(localThread) ??
-      remote.revision ??
-      (anchorRoute ? parseRevisionFromHref(anchorRoute) : null),
+    revision: resolveRemoteThreadRevision(remote, localThread, anchorRoute),
     agreedMessageId: localThread?.agreedMessageId ?? remote.agreedMessageId,
+    activeStatusText: remote.activeStatusText,
+    acknowledgedMessageId:
+      localThread?.acknowledgedMessageId ?? remote.acknowledgedMessageId,
     updatedAt: remote.updatedAt,
   };
 }
@@ -340,6 +363,7 @@ function localThreadToItem(
       (source.anchorRoute ? parseRevisionFromHref(source.anchorRoute) : null) ??
       ctx.revision,
     agreedMessageId: thread.agreedMessageId,
+    acknowledgedMessageId: thread.acknowledgedMessageId,
     updatedAt: thread.updatedAt,
   };
 }

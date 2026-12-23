@@ -454,7 +454,7 @@ function findAgreedMessageId(
   return undefined;
 }
 
-function resolveAckMessageId(
+export function resolveAckMessageId(
   thread: ProtocolThread,
   extra?: ThreadExtra,
 ): string | undefined {

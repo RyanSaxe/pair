@@ -19,7 +19,11 @@ import {
   handlePingRun,
   handleWakeRetry,
 } from "./overlay-actions.ts";
-import { buildArtifactIndexEntries } from "./overlay-index.ts";
+import {
+  buildArtifactIndexEntries,
+  enrichOverlayThread,
+  listEnrichedOverlayThreads,
+} from "./overlay-index.ts";
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
@@ -45,7 +49,6 @@ import type { AssetMeta } from "./overlay-store.ts";
 import { serveReplyView } from "./routes-assets.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
-import { enrichThread, listEnrichedThreads } from "./thread-meta.ts";
 import {
   formatNewThreadWakeMessage,
   formatSubmissionWakeMessage,
@@ -381,7 +384,7 @@ async function handleAddOverlayThreadMessage(options: {
   ctx.sse.broadcast("thread:updated", { targetId, thread: updated });
   if (enriched) {
     sendJson(ctx.res, 200, {
-      thread: enrichThread(ctx.store, updated),
+      thread: enrichOverlayThread(ctx.store, updated),
       message: updated.messages.at(-1),
       feedback,
     });
@@ -516,7 +519,7 @@ async function handleUpdateOverlayThread(
   ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
   sendJson(ctx.res, 200, {
     thread: feedback.threads.find((t) => t.id === threadId),
-    enrichedThread: thread ? enrichThread(ctx.store, thread) : undefined,
+    enrichedThread: thread ? enrichOverlayThread(ctx.store, thread) : undefined,
     feedback,
   });
 }
@@ -915,7 +918,7 @@ async function handleGlobalOverlayRoute(
     return true;
   }
   if (ctx.method === "GET" && ctx.pathname === "/__pair/api/threads") {
-    sendJson(ctx.res, 200, { threads: listEnrichedThreads(ctx.store) });
+    sendJson(ctx.res, 200, { threads: listEnrichedOverlayThreads(ctx.store) });
     return true;
   }
   if (ctx.method === "POST") {

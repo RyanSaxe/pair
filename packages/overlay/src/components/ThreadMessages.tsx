@@ -153,7 +153,7 @@ function InlineCopyPromptButton(props: { prompt: string }): ReactElement {
   );
 }
 
-function MessageDeliveryFooter(props: {
+export function MessageDeliveryFooter(props: {
   threadId: string;
   messageId: string;
   receipt: DeliveryReceipt;
@@ -210,7 +210,7 @@ function MessageDeliveryFooter(props: {
   );
 }
 
-function isWakeDeliveryFailed(
+export function isWakeDeliveryFailed(
   msg:
     | {
         readonly author: "reviewer" | "agent";

@@ -420,6 +420,7 @@ function renderSheet(
       remoteThreads={notifications.remoteThreads}
       onUpsertRemoteThread={notifications.upsertRemoteThread}
       onRefreshThreads={notifications.refresh}
+      hubsRefreshSignal={sync.hubsSignal}
       currentRoute={ctx.currentRoute}
       escapeHandlerRef={ctx.sheetEscapeRef}
       onMarkNotificationRead={notifications.markRead}

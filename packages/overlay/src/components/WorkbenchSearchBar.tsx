@@ -39,6 +39,7 @@ export interface WorkbenchSearchBarProps {
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsCount?: number;
+  readonly hubsUpdateCount?: number;
   readonly searchMatchCount?: number;
   readonly matchTotal?: number;
   readonly matchIndex?: number;
@@ -67,6 +68,7 @@ function WorkbenchTabButton(props: {
   readonly label: string;
   readonly active: boolean;
   readonly count?: number;
+  readonly showDot?: boolean;
   readonly icon?: ReactElement;
   readonly onSelect: (next: WorkbenchView) => void;
 }): ReactElement {
@@ -86,6 +88,7 @@ function WorkbenchTabButton(props: {
       {props.count !== undefined && (
         <span className="cw-tab-n">({props.count})</span>
       )}
+      {props.showDot && <span className="cw-dot" aria-hidden="true" />}
     </button>
   );
 }
@@ -95,6 +98,7 @@ export function WorkbenchTabs(props: {
   readonly inboxCount: number;
   readonly waitingCount: number;
   readonly hubsCount?: number;
+  readonly hubsUpdateCount?: number;
   readonly searchMatchCount?: number;
   readonly query?: string;
   readonly onChangeView: (next: WorkbenchView) => void;
@@ -125,6 +129,7 @@ export function WorkbenchTabs(props: {
           label="Hubs"
           active={props.effectiveView === "hubs"}
           count={props.hubsCount ?? 0}
+          showDot={(props.hubsUpdateCount ?? 0) > 0}
           onSelect={props.onChangeView}
         />
         <span className="cw-tabs-sep" aria-hidden="true" />
@@ -540,6 +545,7 @@ export function WorkbenchSearchBar(
           inboxCount={props.inboxCount}
           waitingCount={props.waitingCount}
           hubsCount={props.hubsCount}
+          hubsUpdateCount={props.hubsUpdateCount}
           searchMatchCount={props.searchMatchCount}
           query={props.query}
           onChangeView={props.onChangeView}

@@ -20,6 +20,7 @@ import {
   buildArtifactRouteUrl,
   resolveAnchorRoute,
 } from "../route.ts";
+import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
@@ -924,6 +925,45 @@ export function isWorkbenchBusyResizing(
   sheetDragging: boolean,
 ): boolean {
   return resizing || sheetDragging;
+}
+
+export function isSearchOrRowFocused(
+  dialog: HTMLDialogElement | null,
+  searchInput: HTMLInputElement | null,
+): boolean {
+  const rootNode = dialog?.getRootNode();
+  const activeEl =
+    rootNode instanceof ShadowRoot || rootNode instanceof Document
+      ? rootNode.activeElement
+      : null;
+  return (
+    activeEl === searchInput ||
+    (activeEl instanceof HTMLElement && activeEl.classList.contains("cw-row"))
+  );
+}
+
+export function resolveBackLabel(
+  isSearching: boolean,
+  effectiveView: WorkbenchView,
+): string {
+  if (effectiveView === "hubs") return "Hubs";
+  if (isSearching) return "Results";
+  if (effectiveView === "waiting") return "Waiting";
+  return effectiveView === "search" ? "Search" : "Inbox";
+}
+
+export function resolveVisibleToast(
+  activeToast: DelayedSendEntry | null,
+  selected: WorkbenchItem | null,
+): DelayedSendEntry | null {
+  if (!activeToast || selected?.kind !== "thread") return null;
+  if (
+    activeToast.targetId === selected.targetId &&
+    activeToast.threadId === selected.threadId
+  ) {
+    return activeToast;
+  }
+  return null;
 }
 
 export function resolveRowDestination(

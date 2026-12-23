@@ -10,8 +10,13 @@ import type {
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { readOverlaySidecar, type OverlaySidecar } from "./overlay-store.ts";
+import {
+  readOverlaySidecar,
+  resolveAckMessageId,
+  type OverlaySidecar,
+} from "./overlay-store.ts";
 import type { PairStore } from "./storage.ts";
+import { enrichThread, type EnrichedThread } from "./thread-meta.ts";
 
 const MAX_RECENT_THREADS = 3;
 const MAX_EXCERPT_LEN = 120;
@@ -156,11 +161,19 @@ function buildCollectionIndexEntry(
     lease: collection.lease,
   });
   const meta = countTargetActivity(store, collection.id, liveness);
-  const pages: ArtifactIndexPageSummary[] = collection.pages.map((page) => ({
-    id: page.id,
-    title: page.title,
-    href: page.href,
-  }));
+  const pages: ArtifactIndexPageSummary[] = collection.pages.map((page) => {
+    const backing = store.getArtifact(page.artifactId);
+    const summary: ArtifactIndexPageSummary = {
+      id: page.id,
+      title: page.title,
+      href: page.href,
+    };
+    if (backing) {
+      summary.latestRevision = backing.currentRevision;
+      if (backing.updatedAt) summary.updatedAt = backing.updatedAt;
+    }
+    return summary;
+  });
   const entry: ArtifactIndexEntry = {
     artifactId: collection.id,
     title: collection.title,
@@ -244,4 +257,115 @@ export function buildArtifactIndexEntries(
   }
 
   return entries.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export type OverlayEnrichedThread = EnrichedThread & {
+  readonly activeStatusText?: string;
+  readonly acknowledgedMessageId?: string;
+};
+
+function resolveRunningStepText(
+  threadId: string,
+  sidecar: OverlaySidecar,
+): string | undefined {
+  const run = sidecar.runs?.[`thread:${threadId}`];
+  if (!run || run.state !== "running") return undefined;
+  for (let i = run.steps.length - 1; i >= 0; i -= 1) {
+    const text = run.steps[i]?.text.trim();
+    if (text) return text;
+  }
+  return run.label.trim() || "Working";
+}
+
+function isThreadRunDone(threadId: string, sidecar: OverlaySidecar): boolean {
+  if (sidecar.runs?.[`thread:${threadId}`]?.state === "done") return true;
+  return (
+    sidecar.status?.targetId === threadId && sidecar.status.state === "done"
+  );
+}
+
+function resolveDirectSidecarStatusText(
+  thread: Thread,
+  sidecar: OverlaySidecar,
+): string | undefined {
+  const status = sidecar.status;
+  if (!status || (status.state !== undefined && status.state !== "running")) {
+    return undefined;
+  }
+  const lastAuthor = thread.messages.at(-1)?.author;
+  if (lastAuthor === "agent") return undefined;
+  const matchesTarget =
+    status.targetId === thread.id ||
+    (status.targetId === thread.targetId && lastAuthor === "reviewer");
+  return matchesTarget ? status.text.trim() || undefined : undefined;
+}
+
+function resolveDeliveredFallbackText(
+  thread: Thread,
+  sidecar: OverlaySidecar,
+): string | undefined {
+  const last = thread.messages.at(-1);
+  if (last?.author !== "reviewer") return undefined;
+  const deliveryState =
+    sidecar.threadExtras[thread.id]?.messageDeliveries?.[last.id]?.state;
+  return deliveryState === "delivered" || deliveryState === "waking"
+    ? "Sent to agent"
+    : undefined;
+}
+
+function resolveOverlayThreadActiveStatus(
+  thread: Thread,
+  sidecar: OverlaySidecar,
+): string | undefined {
+  const runText = resolveRunningStepText(thread.id, sidecar);
+  if (runText) return runText;
+  if (isThreadRunDone(thread.id, sidecar)) return undefined;
+  return (
+    resolveDirectSidecarStatusText(thread, sidecar) ??
+    resolveDeliveredFallbackText(thread, sidecar)
+  );
+}
+
+function readCachedSidecar(
+  store: PairStore,
+  targetId: string,
+  cache?: Map<string, OverlaySidecar>,
+): OverlaySidecar {
+  const hit = cache?.get(targetId);
+  if (hit) return hit;
+  const loaded = readOverlaySidecar(store, targetId);
+  cache?.set(targetId, loaded);
+  return loaded;
+}
+
+export function enrichOverlayThread(
+  store: PairStore,
+  thread: Thread,
+  sidecarCache?: Map<string, OverlaySidecar>,
+): OverlayEnrichedThread {
+  const base = enrichThread(store, thread);
+  const sidecar = readCachedSidecar(store, thread.targetId, sidecarCache);
+  const activeStatusText = resolveOverlayThreadActiveStatus(thread, sidecar);
+  const extra = sidecar.threadExtras[thread.id];
+  const acknowledgedMessageId = resolveAckMessageId(thread, extra);
+  const deliveries = extra?.messageDeliveries;
+  const messages = base.messages.map((msg) => {
+    const delivery = deliveries?.[msg.id];
+    return delivery ? { ...msg, delivery } : msg;
+  });
+  return {
+    ...base,
+    messages,
+    ...(activeStatusText ? { activeStatusText } : {}),
+    ...(acknowledgedMessageId ? { acknowledgedMessageId } : {}),
+  };
+}
+
+export function listEnrichedOverlayThreads(
+  store: PairStore,
+): OverlayEnrichedThread[] {
+  const cache = new Map<string, OverlaySidecar>();
+  return store
+    .listAllThreads()
+    .map((thread) => enrichOverlayThread(store, thread, cache));
 }

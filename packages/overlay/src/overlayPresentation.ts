@@ -648,6 +648,20 @@ export function toDataFlag(active: boolean): "true" | undefined {
   return active ? "true" : undefined;
 }
 
+export const selectSheetMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): boolean => snap.surfaceMode === "sheet";
+
+export const selectViewportLayoutKey = (snap: {
+  readonly width: number;
+  readonly height: number;
+  readonly top: number;
+  readonly left: number;
+  readonly coarse: boolean;
+  readonly keyboardOpen: boolean;
+}): string =>
+  `${snap.width}x${snap.height}@${snap.left},${snap.top}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
+
 export function resolveActiveOpenThreadId(
   popoverThreadId: string | null,
   surfaceKind: OverlaySurface["kind"],

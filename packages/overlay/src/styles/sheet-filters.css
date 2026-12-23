@@ -254,7 +254,7 @@
   gap: 1px;
 }
 
-.ov-root[data-vv-narrow="true"] .cw-fanchor:last-child .cw-fmenu {
+.ov-root[data-vv-narrow="true"] .cw-fanchor:last-of-type .cw-fmenu {
   left: auto;
   right: 0;
 }

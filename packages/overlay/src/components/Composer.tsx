@@ -14,6 +14,7 @@ import type {
   PointerEvent as ReactPointerEvent,
   ReactElement,
   ReactNode,
+  RefObject,
 } from "react";
 import { useRef, useState } from "react";
 import {
@@ -35,8 +36,10 @@ export interface ComposerProps {
   value: string;
   placeholder: string;
   submitLabel: string;
-  attachments: Attachment[];
+  attachments: readonly Attachment[];
   apiBase: string;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  disabled?: boolean;
   focusOnOpen?: boolean;
   fill?: boolean;
   includeInReview?: boolean;
@@ -44,6 +47,7 @@ export interface ComposerProps {
   onChange: (value: string) => void;
   onSubmit: () => void;
   onUploadImage?: (file: File) => void;
+  onUploadFiles?: (files: readonly File[]) => void;
   onRemoveAttachment?: (attachmentId: string) => void;
   onPreviewAttachment?: (attachment: Attachment) => void;
   onEditDrawing?: (attachment: Attachment) => void;
@@ -66,7 +70,7 @@ function extractImageFiles(files: FileList | null | undefined): File[] {
 }
 
 function ComposerAttachments(props: {
-  attachments: Attachment[];
+  attachments: readonly Attachment[];
   apiBase: string;
   onPreviewAttachment?: (att: Attachment) => void;
   onEditDrawing?: (att: Attachment) => void;
@@ -278,15 +282,99 @@ function ComposerFooterMeta(props: {
   );
 }
 
+function extractPastedImages(data: DataTransfer | null): File[] {
+  if (!data) return [];
+  const fromFiles = extractImageFiles(data.files);
+  if (fromFiles.length > 0) return fromFiles;
+  const out: File[] = [];
+  for (const item of Array.from(data.items ?? [])) {
+    if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+    const file = item.getAsFile();
+    if (file) out.push(file);
+  }
+  return out;
+}
+
+function dispatchUploadedFiles(
+  files: readonly File[],
+  onUploadFiles?: (files: readonly File[]) => void,
+  onUploadImage?: (file: File) => void,
+): void {
+  if (files.length === 0) return;
+  if (onUploadFiles) {
+    onUploadFiles(files);
+    return;
+  }
+  if (!onUploadImage) return;
+  for (const file of files) onUploadImage(file);
+}
+
+function ComposerTools(props: {
+  readonly canUpload: boolean;
+  readonly fileRef: RefObject<HTMLInputElement | null>;
+  readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  readonly onOpenDraw?: () => void;
+}): ReactElement {
+  return (
+    <span className="strip-tools">
+      {props.canUpload && (
+        <>
+          <input
+            ref={props.fileRef}
+            type="file"
+            multiple
+            hidden
+            onChange={props.onFileChange}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            data-tip="Attach file"
+            aria-label="Attach file"
+            onClick={() => props.fileRef.current?.click()}
+          >
+            <span className="ic">
+              <Paperclip size={15} />
+            </span>
+          </button>
+        </>
+      )}
+      {props.onOpenDraw && (
+        <button
+          type="button"
+          className="icon-btn"
+          data-tip="Draw"
+          aria-label="Draw"
+          onClick={props.onOpenDraw}
+        >
+          <span className="ic">
+            <Pencil size={15} />
+          </span>
+        </button>
+      )}
+    </span>
+  );
+}
+
+function shouldUseCheckIcon(props: ComposerProps): boolean {
+  return (
+    props.mode === "note" &&
+    !props.onModeChange &&
+    !props.onToggleIncludeInReview
+  );
+}
+
 export function Composer(props: ComposerProps): ReactElement {
   const fileRef = useRef<HTMLInputElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaRef = props.textareaRef ?? internalTextareaRef;
   const focusSnapshotRef = useRef<{
     focused: boolean;
     start: number | null;
     end: number | null;
   }>({ focused: false, start: null, end: null });
   const [draggingOver, setDraggingOver] = useState(false);
+  const canUpload = Boolean(props.onUploadFiles ?? props.onUploadImage);
   useTextareaAutosize(textareaRef, props.value, {
     autoFocus: props.focusOnOpen !== false,
     fill: props.fill,
@@ -318,7 +406,8 @@ export function Composer(props: ComposerProps): ReactElement {
     }
   };
   const canSubmit =
-    props.value.trim().length > 0 || props.attachments.length > 0;
+    !props.disabled &&
+    (props.value.trim().length > 0 || props.attachments.length > 0);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.nativeEvent.isComposing) return;
@@ -337,21 +426,23 @@ export function Composer(props: ComposerProps): ReactElement {
   };
 
   const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
-    const files = extractImageFiles(event.clipboardData?.files);
-    if (files.length > 0 && props.onUploadImage) {
-      event.preventDefault();
-      for (const file of files) props.onUploadImage(file);
-    }
+    if (!canUpload) return;
+    const files = extractPastedImages(event.clipboardData);
+    if (files.length === 0) return;
+    event.preventDefault();
+    dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
   };
 
   const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
     setDraggingOver(false);
-    const files = extractImageFiles(event.dataTransfer?.files);
-    if (files.length > 0 && props.onUploadImage) {
-      for (const file of files) props.onUploadImage(file);
-      textareaRef.current?.focus({ preventScroll: true });
-    }
+    if (!canUpload) return;
+    const files = props.onUploadFiles
+      ? Array.from(event.dataTransfer?.files ?? [])
+      : extractImageFiles(event.dataTransfer?.files);
+    if (files.length === 0) return;
+    dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+    textareaRef.current?.focus({ preventScroll: true });
   };
 
   const handleDragLeave = (event: DragEvent<HTMLDivElement>): void => {
@@ -364,65 +455,10 @@ export function Composer(props: ComposerProps): ReactElement {
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const files = event.target.files ? Array.from(event.target.files) : [];
-    if (files.length > 0 && props.onUploadImage) {
-      for (const file of files) props.onUploadImage(file);
-    }
+    dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
     event.target.value = "";
     textareaRef.current?.focus({ preventScroll: true });
   };
-
-  const tools = (
-    <span className="strip-tools">
-      {props.onUploadImage && (
-        <>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            hidden
-            onChange={handleFileChange}
-          />
-          <button
-            type="button"
-            className="icon-btn"
-            data-tip="Attach file"
-            aria-label="Attach file"
-            onClick={() => fileRef.current?.click()}
-          >
-            <span className="ic">
-              <Paperclip size={15} />
-            </span>
-          </button>
-        </>
-      )}
-      {props.onOpenDraw && (
-        <button
-          type="button"
-          className="icon-btn"
-          data-tip="Draw"
-          aria-label="Draw"
-          onClick={props.onOpenDraw}
-        >
-          <span className="ic">
-            <Pencil size={15} />
-          </span>
-        </button>
-      )}
-    </span>
-  );
-
-  const submitButton = (
-    <ComposerSubmitButton
-      canSubmit={canSubmit}
-      useCheckIcon={
-        props.mode === "note" &&
-        !props.onModeChange &&
-        !props.onToggleIncludeInReview
-      }
-      label={props.submitLabel}
-      onSubmit={props.onSubmit}
-    />
-  );
 
   return (
     <div
@@ -430,7 +466,7 @@ export function Composer(props: ComposerProps): ReactElement {
       data-mode={props.mode}
       data-fill={props.fill ? "true" : undefined}
       onDragOver={(event) => {
-        if (!props.onUploadImage) return;
+        if (!canUpload) return;
         event.preventDefault();
         setDraggingOver(true);
       }}
@@ -463,10 +499,20 @@ export function Composer(props: ComposerProps): ReactElement {
             </div>
           )}
           <div className="composer-bar">
-            {tools}
+            <ComposerTools
+              canUpload={canUpload}
+              fileRef={fileRef}
+              onFileChange={handleFileChange}
+              onOpenDraw={props.onOpenDraw}
+            />
             <span className="grow" />
             {props.rightSlot}
-            {submitButton}
+            <ComposerSubmitButton
+              canSubmit={canSubmit}
+              useCheckIcon={shouldUseCheckIcon(props)}
+              label={props.submitLabel}
+              onSubmit={props.onSubmit}
+            />
           </div>
         </div>
       </div>

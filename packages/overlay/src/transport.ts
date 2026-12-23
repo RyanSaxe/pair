@@ -126,6 +126,7 @@ const VALID_EVENT_TYPES = new Set([
   "reply_feedback",
   "delivery",
   "inbox_changed",
+  "hubs_changed",
 ]);
 
 const VALID_DELIVERY_STATES = new Set([

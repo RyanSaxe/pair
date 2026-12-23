@@ -13,6 +13,7 @@ import {
   ChevronUp,
   Home,
   Layers,
+  LayoutGrid,
   Menu,
   MessageSquare,
   PanelLeft,
@@ -27,8 +28,13 @@ import { useVisualViewportSelect } from "../viewport.ts";
 
 export interface DockSummaryChip {
   readonly id: string;
-  readonly kind: "host" | "bell" | "send" | "comments";
-  readonly icon: DockActionConfig["icon"] | "bell" | "send" | "comments";
+  readonly kind: "host" | "hubs" | "bell" | "send" | "comments";
+  readonly icon:
+    | DockActionConfig["icon"]
+    | "hubs"
+    | "bell"
+    | "send"
+    | "comments";
   readonly badge: string;
   readonly label: string;
   readonly tone: "accent" | "send" | "muted";
@@ -47,6 +53,7 @@ function formatHostBadge(badge: string | number | undefined): string | null {
 
 export function buildDockSummaryChips(opts: {
   readonly dockActions?: readonly DockActionConfig[];
+  readonly hubsUpdateCount?: number;
   readonly unreadCount: number;
   readonly reviewCount: number;
   readonly pageCommentCount: number;
@@ -61,6 +68,17 @@ export function buildDockSummaryChips(opts: {
       icon: action.icon,
       badge,
       label: `${badge} ${action.label.toLowerCase()}`,
+      tone: "accent",
+    });
+  }
+  const hubsBadge = formatSendBadgeCount(opts.hubsUpdateCount ?? 0);
+  if (hubsBadge) {
+    chips.push({
+      id: "hubs",
+      kind: "hubs",
+      icon: "hubs",
+      badge: hubsBadge,
+      label: `${hubsBadge} hub updates`,
       tone: "accent",
     });
   }
@@ -107,6 +125,8 @@ export function buildDockSummaryKey(chips: readonly DockSummaryChip[]): string {
 
 function renderSummaryIcon(icon: DockSummaryChip["icon"]): ReactElement {
   switch (icon) {
+    case "hubs":
+      return <LayoutGrid size={11} aria-hidden="true" />;
     case "bell":
       return <Bell size={11} aria-hidden="true" />;
     case "send":

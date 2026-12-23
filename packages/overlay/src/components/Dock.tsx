@@ -82,6 +82,7 @@ export interface DockProps {
   frameEdges?: readonly FrameSeamEdge[];
   reviewCount: number;
   bellUnreadCount: number;
+  hubsUpdateCount?: number;
   pageCommentCount?: number;
   commentMode: boolean;
   captureMode?: boolean;
@@ -623,6 +624,7 @@ function resolveDockSummaryChips(props: DockProps): {
 } {
   const chips = buildDockSummaryChips({
     dockActions: props.dockActions,
+    hubsUpdateCount: props.hubsUpdateCount ?? 0,
     unreadCount: props.bellUnreadCount,
     reviewCount: props.readOnlyNotes ? 0 : props.reviewCount,
     pageCommentCount: props.pageCommentCount ?? 0,

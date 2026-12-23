@@ -164,6 +164,19 @@ function buildUpdatedOutline(
   return buildArtifactOutlineConfig(artifact, artifact.currentRevision);
 }
 
+function isBackingArtifactOfTarget(
+  ctx: ServerRouteContext,
+  targetId: string,
+  artifactId: string,
+): boolean {
+  const collection = ctx.store.getCollection(targetId);
+  if (!collection) return false;
+  return (
+    collection.pages.some((p) => p.artifactId === artifactId) ||
+    artifactId.startsWith(`${collection.id}--`)
+  );
+}
+
 function forwardArtifactUpdatedEvent(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -181,7 +194,12 @@ function forwardArtifactUpdatedEvent(options: {
       targetId,
       artifactId,
     );
-    if (!matchedPageId) return;
+    if (!matchedPageId) {
+      if (!isBackingArtifactOfTarget(ctx, targetId, artifactId)) {
+        writeEvent({ type: "hubs_changed", targetId: artifactId });
+      }
+      return;
+    }
     pageId = matchedPageId;
   }
   const rev = extractRecordField(artifact, "currentRevision");
@@ -247,6 +265,54 @@ function forwardTargetHubEvent(options: {
   }
 }
 
+function isCrossTargetInboxEvent(eventName: SseEventName): boolean {
+  return eventName === "thread:updated" || eventName === "progress:updated";
+}
+
+function forwardCollectionUpdatedEvent(options: {
+  ctx: ServerRouteContext;
+  targetId: string;
+  payload: unknown;
+  writeEvent: (ev: ServerEvent) => void;
+}): void {
+  const { ctx, targetId, payload, writeEvent } = options;
+  const update = extractCollectionUpdate(payload, ctx);
+  if (update && update.id === targetId) {
+    const outline = buildUpdatedOutline(ctx, targetId);
+    writeEvent({
+      type: "updated",
+      revision: update.revision,
+      hasPrevious: update.hasPrevious,
+      ...(outline ? { outline } : {}),
+    });
+    return;
+  }
+  const otherId =
+    update?.id ??
+    (typeof extractRecordField(payload, "targetId") === "string"
+      ? String(extractRecordField(payload, "targetId"))
+      : undefined);
+  if (otherId && otherId !== targetId) {
+    writeEvent({ type: "hubs_changed", targetId: otherId });
+  }
+}
+
+function emitCrossTargetHubChange(
+  eventName: SseEventName,
+  payload: unknown,
+  writeEvent: (ev: ServerEvent) => void,
+): void {
+  if (isCrossTargetInboxEvent(eventName)) {
+    emitInboxChanged(payload, writeEvent);
+  }
+  if (eventName === "progress:updated") {
+    const otherId = extractRecordField(payload, "targetId");
+    if (typeof otherId === "string" && otherId.length > 0) {
+      writeEvent({ type: "hubs_changed", targetId: otherId });
+    }
+  }
+}
+
 function forwardHubEventToOverlay(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -260,16 +326,7 @@ function forwardHubEventToOverlay(options: {
     return;
   }
   if (eventName === "collection:updated") {
-    const update = extractCollectionUpdate(payload, ctx);
-    if (update && update.id === targetId) {
-      const outline = buildUpdatedOutline(ctx, targetId);
-      writeEvent({
-        type: "updated",
-        revision: update.revision,
-        hasPrevious: update.hasPrevious,
-        ...(outline ? { outline } : {}),
-      });
-    }
+    forwardCollectionUpdatedEvent({ ctx, targetId, payload, writeEvent });
     return;
   }
   if (
@@ -280,7 +337,7 @@ function forwardHubEventToOverlay(options: {
     return;
   }
   if (extractRecordField(payload, "targetId") !== targetId) {
-    if (eventName === "thread:updated") emitInboxChanged(payload, writeEvent);
+    emitCrossTargetHubChange(eventName, payload, writeEvent);
     return;
   }
   forwardTargetHubEvent(options);

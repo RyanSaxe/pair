@@ -279,6 +279,8 @@ export interface ArtifactIndexPageSummary {
   id: string;
   title: string;
   href: string;
+  latestRevision?: number;
+  updatedAt?: string;
 }
 
 export interface ArtifactIndexThreadSummary {
@@ -348,7 +350,8 @@ export type ServerEvent =
       messageId?: string;
       receipt: DeliveryReceipt;
     }
-  | { type: "inbox_changed"; targetId?: string };
+  | { type: "inbox_changed"; targetId?: string }
+  | { type: "hubs_changed"; targetId?: string };
 
 export interface DockActionConfig {
   id: string;

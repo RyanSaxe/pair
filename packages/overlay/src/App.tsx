@@ -61,6 +61,8 @@ import {
   resolveActiveOpenThreadId,
   resolveDefaultMode,
   resolveOutlineBadgeState,
+  selectSheetMode,
+  selectViewportLayoutKey,
   shouldShowOutlineTrigger,
   toDataFlag,
 } from "./overlayPresentation.ts";
@@ -75,6 +77,7 @@ import {
   useOverlayRouteConfig,
   useSidebarOpenAttr,
 } from "./state/hubHistory.ts";
+import { useHubUnseenSummary } from "./state/hubSeen.ts";
 import {
   countUnifiedInboxItems,
   isOriginRelativeHref,
@@ -129,20 +132,6 @@ export interface OverlayAppProps {
 function nowTimestampMs(): number {
   return performance.now();
 }
-
-const selectSheetMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): boolean => snap.surfaceMode === "sheet";
-
-const selectViewportLayoutKey = (snap: {
-  readonly width: number;
-  readonly height: number;
-  readonly top: number;
-  readonly left: number;
-  readonly coarse: boolean;
-  readonly keyboardOpen: boolean;
-}): string =>
-  `${snap.width}x${snap.height}@${snap.left},${snap.top}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
 
 export function OverlayApp(props: OverlayAppProps): ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -232,6 +221,11 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     hubBase,
     artifactId: props.config.artifactId,
     refreshSignal: sync.inboxSignal,
+  });
+  const hubsSummary = useHubUnseenSummary({
+    hubBase,
+    currentArtifactId: props.config.artifactId,
+    refreshSignal: sync.hubsSignal,
   });
   const sendUploads = useSendFileUploads({
     hubBase,
@@ -326,6 +320,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       return;
     }
     notifications.refresh();
+    hubsSummary.refresh();
     switchToSurface(HUBS_SHEET_SURFACE);
   };
   const toggleSend = (): void => {
@@ -941,6 +936,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         frameEdges={props.config.frameEdges}
         reviewCount={sendDraftCount}
         bellUnreadCount={bellUnreadCount}
+        hubsUpdateCount={hubsSummary.updateCount}
         pageCommentCount={pageCommentCount}
         commentMode={pickMode}
         captureMode={captureMode}
