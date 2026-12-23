@@ -569,19 +569,15 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     if (typeof scheduleSseRefreshFn === "function") scheduleSseRefreshFn();
   }
 
-  /* Live SSE updates for rounds, Agreed, Work, and page mutations */
+  /* Live SSE updates for rounds, Agreed, Work, and page mutations (shared via overlay SSE) */
   function installLiveSessionEvents() {
     if (
-      typeof EventSource !== "function" ||
       new URLSearchParams(window.location.search).get("__pair_preview") === "1"
     ) {
       return;
     }
-    let source = null;
     let refreshTimer = null;
     let resumeTimer = null;
-    let hasConnectedOnce = false;
-    let disconnected = false;
 
     async function refreshFromSse() {
       if (pendingNavigation) {
@@ -732,97 +728,53 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       }, 800);
     }
 
-    function connectEventSource() {
-      if (source) {
-        try {
-          source.close();
-        } catch {}
-        source = null;
+    function handleHubEvent(evt) {
+      const detail = evt && evt.detail;
+      if (!detail || typeof detail !== "object") return;
+      const type = detail.type;
+      const payload = detail.payload;
+      if (!payload || typeof payload !== "object") return;
+      if (type === "collection:updated") {
+        const targetId =
+          payload.sessionId ||
+          payload.collectionId ||
+          (payload.collection && payload.collection.id);
+        if (targetId !== BOOT.sessionId) return;
+        if (payload.kind === "pages:seen") {
+          applyServerSeenPages(payload.round, payload.seenPages);
+          syncNavNewBadges();
+          return;
+        }
+        scheduleRefresh();
+        return;
       }
-      try {
-        const nextSource = new EventSource("/api/events");
-        source = nextSource;
-        nextSource.addEventListener("open", () => {
-          if (nextSource !== source) return;
-          if (hasConnectedOnce && disconnected) {
-            disconnected = false;
-            scheduleRefresh();
-          } else {
-            hasConnectedOnce = true;
-            disconnected = false;
-          }
-        });
-        nextSource.addEventListener("error", () => {
-          if (nextSource !== source) return;
-          if (hasConnectedOnce) disconnected = true;
-        });
-        nextSource.addEventListener("collection:updated", (evt) => {
-          if (nextSource !== source) return;
-          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
-            return;
-          }
-          try {
-            const payload = JSON.parse(evt.data);
-            if (!payload || typeof payload !== "object") return;
-            const targetId =
-              payload.sessionId ||
-              payload.collectionId ||
-              (payload.collection && payload.collection.id);
-            if (targetId !== BOOT.sessionId) return;
-            if (payload.kind === "pages:seen") {
-              applyServerSeenPages(payload.round, payload.seenPages);
-              syncNavNewBadges();
-              return;
-            }
-            scheduleRefresh();
-          } catch {}
-        });
-        nextSource.addEventListener("progress:updated", (evt) => {
-          if (nextSource !== source) return;
-          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
-            return;
-          }
-          try {
-            const payload = JSON.parse(evt.data);
-            if (!payload || typeof payload !== "object") return;
-            if (payload.targetId !== BOOT.sessionId) return;
-            applyLiveRunsToDom(payload.runs);
-            const route = parseSameSessionRoute(window.location.pathname);
-            if (
-              (route && route.view === "work") ||
-              document.querySelector(".pair-doc .pair-loading-card")
-            ) {
-              scheduleRefresh();
-            }
-          } catch {}
-        });
-        nextSource.addEventListener("feedback:created", (evt) => {
-          if (nextSource !== source) return;
-          if (!(evt instanceof MessageEvent) || typeof evt.data !== "string") {
-            return;
-          }
-          try {
-            const payload = JSON.parse(evt.data);
-            if (!payload || typeof payload !== "object") return;
-            if (payload.targetId !== BOOT.sessionId) return;
-            const route = parseSameSessionRoute(window.location.pathname);
-            if (route && route.view === "work") {
-              scheduleRefresh();
-            }
-          } catch {}
-        });
-      } catch {}
+      if (type === "progress:updated") {
+        if (payload.targetId !== BOOT.sessionId) return;
+        applyLiveRunsToDom(payload.runs);
+        const route = parseSameSessionRoute(window.location.pathname);
+        if (
+          (route && route.view === "work") ||
+          document.querySelector(".pair-doc .pair-loading-card")
+        ) {
+          scheduleRefresh();
+        }
+        return;
+      }
+      if (type === "feedback:created") {
+        if (payload.targetId !== BOOT.sessionId) return;
+        const route = parseSameSessionRoute(window.location.pathname);
+        if (route && route.view === "work") {
+          scheduleRefresh();
+        }
+      }
     }
 
     function handleResume() {
-      if (!source || source.readyState === EventSource.CLOSED) {
-        disconnected = hasConnectedOnce;
-        connectEventSource();
-      }
       scheduleResumeRefresh();
     }
 
-    connectEventSource();
+    window.addEventListener("pair:hub-event", handleHubEvent);
+    window.addEventListener("pair:hub-reconnected", scheduleRefresh);
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
         handleResume();
@@ -834,7 +786,6 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     window.addEventListener("beforeunload", () => {
       if (refreshTimer) clearTimeout(refreshTimer);
       if (resumeTimer) clearTimeout(resumeTimer);
-      if (source) source.close();
     });
   }
 

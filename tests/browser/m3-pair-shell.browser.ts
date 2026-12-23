@@ -70,6 +70,8 @@ async function setupFullPairHub(): Promise<{
   hubUrl: string;
   liveSessionId: string;
   offlineSessionId: string;
+  sseClientCount: () => number;
+  broadcastCollectionUpdated: () => void;
   close: () => Promise<void>;
 }> {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-m3-shell-"));
@@ -180,6 +182,16 @@ export default function SecondTsx() {
     hubUrl: hub.url,
     liveSessionId: "pair-1-launch",
     offlineSessionId: "offline-research",
+    sseClientCount: () => hub.sse.clientCount(),
+    broadcastCollectionUpdated: () => {
+      hub.sse.broadcast("collection:updated", {
+        collectionId: "pair-1-launch",
+        sessionId: "pair-1-launch",
+        round: 1,
+        kind: "pages:seen",
+        seenPages: ["interactive-cards", "second-tsx"],
+      });
+    },
     close: async () => {
       await hub.close();
       rmSync(dir, { recursive: true, force: true });
@@ -563,4 +575,93 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
   );
 
   assert.deepEqual(errors, []);
+});
+
+async function setPageVisibility(
+  page: Page,
+  state: "visible" | "hidden",
+): Promise<void> {
+  await page.evaluate((nextState) => {
+    Object.defineProperty(document, "visibilityState", {
+      configurable: true,
+      get: () => nextState,
+    });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, state);
+}
+
+async function waitForSseCount(
+  getCount: () => number,
+  expected: number,
+  timeoutMs = 5000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (getCount() === expected) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(getCount(), expected);
+}
+
+void test("pair session tab holds one shared SSE stream, pauses when hidden, and keeps multi-tab fetches responsive", async (t) => {
+  const env = await setupFullPairHub();
+  t.after(async () => {
+    await env.close();
+  });
+
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 800 },
+  });
+
+  const tabs: Page[] = [];
+  const first = await context.newPage();
+  tabs.push(first);
+  await first.goto(`${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`, {
+    waitUntil: "load",
+  });
+  await first.waitForSelector("#__pair_overlay_host__", { state: "attached" });
+  await waitForSseCount(env.sseClientCount, 1);
+
+  // Shared overlay SSE forwards collection:updated (pages:seen) to the shell without a second EventSource
+  env.broadcastCollectionUpdated();
+  await first.waitForFunction(
+    () =>
+      document.querySelectorAll(".pair-nav-new-dot:not([hidden])").length === 0,
+    { timeout: 3000 },
+  );
+  assert.equal(env.sseClientCount(), 1);
+
+  // Opening 6 tabs in one browser context where 5 background tabs become hidden frees their SSE sockets
+  for (let i = 0; i < 5; i += 1) {
+    const prev = tabs.at(-1);
+    if (prev) await setPageVisibility(prev, "hidden");
+    const next = await context.newPage();
+    tabs.push(next);
+    await next.goto(
+      `${env.hubUrl}/s/${env.liveSessionId}/p/interactive-cards`,
+      {
+        waitUntil: "load",
+      },
+    );
+    await next.waitForSelector("#__pair_overlay_host__", { state: "attached" });
+  }
+  await waitForSseCount(env.sseClientCount, 1, 6000);
+
+  // Active 6th tab fetches immediately without hitting the HTTP/1.1 6-connection cap
+  const activeTab = tabs.at(-1);
+  assert.ok(activeTab);
+  const healthOk = await activeTab.evaluate(async () => {
+    const res = await fetch("/health", { cache: "no-store" });
+    return res.ok;
+  });
+  assert.equal(healthOk, true);
+
+  // Returning to a paused background tab reconnects cleanly
+  await setPageVisibility(activeTab, "hidden");
+  await setPageVisibility(first, "visible");
+  await waitForSseCount(env.sseClientCount, 1, 6000);
 });

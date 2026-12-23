@@ -268,6 +268,55 @@ function parseSseEvent(msg: Event): ServerEvent | null {
   }
 }
 
+const FORWARDED_HUB_EVENTS = [
+  "collection:updated",
+  "progress:updated",
+  "feedback:created",
+] as const;
+
+const HIDDEN_DISCONNECT_MS = 2_500;
+
+function isDocumentHidden(): boolean {
+  return (
+    typeof document !== "undefined" && document.visibilityState === "hidden"
+  );
+}
+
+function dispatchHubEvent(type: string, rawData: string): void {
+  try {
+    const payload: unknown = JSON.parse(rawData);
+    window.dispatchEvent(
+      new CustomEvent("pair:hub-event", { detail: { type, payload } }),
+    );
+  } catch {
+    // Ignore malformed hub event
+  }
+}
+
+function dispatchHubReconnected(): void {
+  window.dispatchEvent(new CustomEvent("pair:hub-reconnected"));
+}
+
+function attachForwardedHubEvents(
+  source: EventSource,
+  isActive: () => boolean,
+): () => void {
+  const cleanups: Array<() => void> = [];
+  for (const eventName of FORWARDED_HUB_EVENTS) {
+    const handler = (msg: Event): void => {
+      if (!isActive() || !(msg instanceof MessageEvent)) return;
+      if (typeof msg.data === "string") {
+        dispatchHubEvent(eventName, msg.data);
+      }
+    };
+    source.addEventListener(eventName, handler);
+    cleanups.push(() => source.removeEventListener(eventName, handler));
+  }
+  return (): void => {
+    for (const cleanup of cleanups) cleanup();
+  };
+}
+
 function subscribeSse(
   apiBase: string,
   listener: (event: ServerEvent) => void,
@@ -277,11 +326,13 @@ function subscribeSse(
   let consecutiveErrors = 0;
   let backoffIndex = 0;
   let closed = false;
+  let pausedForHidden = false;
   let source: EventSource | null = null;
   let detachCurrent: (() => void) | null = null;
   let reconnectTimer: number | null = null;
   let reconnectGraceTimer: number | null = null;
-  let lastResumeReconnectAt = 0;
+  let hiddenDisconnectTimer: number | null = null;
+  let lastResumeReconnectAt = Date.now();
 
   const setState = (next: ConnectionState): void => {
     if (state === next) return;
@@ -289,6 +340,13 @@ function subscribeSse(
     options?.onConnectionChange?.(next);
   };
   options?.onConnectionChange?.(state);
+
+  const clearHiddenDisconnectTimer = (): void => {
+    if (hiddenDisconnectTimer !== null) {
+      window.clearTimeout(hiddenDisconnectTimer);
+      hiddenDisconnectTimer = null;
+    }
+  };
 
   const clearReconnectGraceTimer = (): void => {
     if (reconnectGraceTimer !== null) {
@@ -320,26 +378,54 @@ function subscribeSse(
     source = null;
   };
 
+  const pauseForHidden = (): void => {
+    clearHiddenDisconnectTimer();
+    clearReconnectTimer();
+    clearReconnectGraceTimer();
+    closeCurrentSource();
+    pausedForHidden = true;
+  };
+
+  const scheduleHiddenPause = (): void => {
+    if (closed || pausedForHidden || hiddenDisconnectTimer !== null) return;
+    hiddenDisconnectTimer = window.setTimeout(() => {
+      hiddenDisconnectTimer = null;
+      if (!closed && isDocumentHidden()) pauseForHidden();
+    }, HIDDEN_DISCONNECT_MS);
+  };
+
+  const notifyReconnect = (): void => {
+    options?.onReconnect?.();
+    dispatchHubReconnected();
+  };
+
   const scheduleReconnect = (): void => {
     if (closed || reconnectTimer !== null) return;
+    if (isDocumentHidden()) {
+      pauseForHidden();
+      return;
+    }
     const idx = Math.min(backoffIndex, RECONNECT_BACKOFF_MS.length - 1);
     const delay = RECONNECT_BACKOFF_MS[idx] ?? 5000;
     backoffIndex += 1;
     reconnectTimer = window.setTimeout(() => {
       reconnectTimer = null;
-      if (!closed) connectSource();
+      if (!closed && !isDocumentHidden()) connectSource();
     }, delay);
   };
 
   const connectSource = (): void => {
     if (closed) return;
+    clearHiddenDisconnectTimer();
     clearReconnectTimer();
     closeCurrentSource();
+    pausedForHidden = false;
     const next = new EventSource(`${apiBase}/events`);
     source = next;
+    const isActive = (): boolean => !closed && source === next;
 
     const onMessage = (msg: Event): void => {
-      if (closed || source !== next) return;
+      if (!isActive()) return;
       const parsed = parseSseEvent(msg);
       clearReconnectGraceTimer();
       consecutiveErrors = 0;
@@ -350,17 +436,17 @@ function subscribeSse(
       if (parsed) listener(parsed);
     };
     const onOpen = (): void => {
-      if (closed || source !== next) return;
+      if (!isActive()) return;
       clearReconnectTimer();
       clearReconnectGraceTimer();
       backoffIndex = 0;
       const recovering = state === "reconnecting" || state === "offline";
       consecutiveErrors = 0;
       setState("connected");
-      if (recovering) options?.onReconnect?.();
+      if (recovering) notifyReconnect();
     };
     const onError = (): void => {
-      if (closed || source !== next) return;
+      if (!isActive()) return;
       consecutiveErrors += 1;
       const offline =
         !navigator.onLine || consecutiveErrors >= OFFLINE_ERROR_THRESHOLD;
@@ -374,7 +460,7 @@ function subscribeSse(
     };
 
     const onConfigUpdated = (msg: Event): void => {
-      if (closed || source !== next || !(msg instanceof MessageEvent)) return;
+      if (!isActive() || !(msg instanceof MessageEvent)) return;
       if (typeof msg.data !== "string") return;
       try {
         const parsed: unknown = JSON.parse(msg.data);
@@ -385,11 +471,13 @@ function subscribeSse(
       }
     };
 
+    const detachForwarded = attachForwardedHubEvents(next, isActive);
     next.addEventListener("message", onMessage);
     next.addEventListener("config:updated", onConfigUpdated);
     next.addEventListener("open", onOpen);
     next.addEventListener("error", onError);
     detachCurrent = (): void => {
+      detachForwarded();
       next.removeEventListener("message", onMessage);
       next.removeEventListener("config:updated", onConfigUpdated);
       next.removeEventListener("open", onOpen);
@@ -398,12 +486,14 @@ function subscribeSse(
     };
   };
 
-  const ensureLiveSource = (): void => {
+  const ensureLiveSource = (): boolean => {
     if (!source || source.readyState === EventSource.CLOSED) {
       backoffIndex = 0;
       if (state === "offline") setState("reconnecting");
       connectSource();
+      return true;
     }
+    return false;
   };
 
   const onNetworkChange = (ev: Event): void => {
@@ -413,43 +503,83 @@ function subscribeSse(
       return;
     }
     consecutiveErrors = 0;
+    if (isDocumentHidden()) {
+      pausedForHidden = true;
+      return;
+    }
     if (source?.readyState === EventSource.OPEN) {
       const recovering = state !== "connected";
       setState("connected");
-      if (recovering) options?.onReconnect?.();
+      if (recovering) notifyReconnect();
       return;
     }
     if (state === "offline") setState("reconnecting");
     ensureLiveSource();
   };
 
-  const handleResume = (): void => {
-    if (closed) return;
-    ensureLiveSource();
+  const shouldThrottleResume = (now: number, forceSync: boolean): boolean =>
+    !forceSync && now - lastResumeReconnectAt < RESUME_RECONNECT_DEBOUNCE_MS;
+
+  const handleResume = (forceResync = false): void => {
+    if (closed || isDocumentHidden()) return;
+    clearHiddenDisconnectTimer();
+    const wasPaused = pausedForHidden;
+    pausedForHidden = false;
+    const reconnected = ensureLiveSource() || wasPaused;
     const now = Date.now();
-    if (now - lastResumeReconnectAt < RESUME_RECONNECT_DEBOUNCE_MS) return;
+    if (shouldThrottleResume(now, forceResync || reconnected)) return;
     lastResumeReconnectAt = now;
     options?.onReconnect?.();
+    if (reconnected) dispatchHubReconnected();
   };
 
   const onVisibilityChange = (): void => {
-    if (document.visibilityState === "visible") handleResume();
+    if (isDocumentHidden()) {
+      scheduleHiddenPause();
+    } else {
+      handleResume(false);
+    }
   };
 
-  connectSource();
+  const onPageShow = (ev: PageTransitionEvent): void => {
+    if (
+      !ev.persisted &&
+      !pausedForHidden &&
+      source &&
+      source.readyState !== EventSource.CLOSED
+    ) {
+      return;
+    }
+    handleResume(ev.persisted);
+  };
+
+  const onPageHide = (): void => {
+    pauseForHidden();
+  };
+
+  if (isDocumentHidden()) {
+    pausedForHidden = true;
+  } else {
+    connectSource();
+  }
   window.addEventListener("offline", onNetworkChange);
   window.addEventListener("online", onNetworkChange);
   document.addEventListener("visibilitychange", onVisibilityChange);
-  window.addEventListener("pageshow", handleResume);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("beforeunload", onPageHide);
   return (): void => {
     closed = true;
+    clearHiddenDisconnectTimer();
     clearReconnectTimer();
     clearReconnectGraceTimer();
     closeCurrentSource();
     window.removeEventListener("offline", onNetworkChange);
     window.removeEventListener("online", onNetworkChange);
     document.removeEventListener("visibilitychange", onVisibilityChange);
-    window.removeEventListener("pageshow", handleResume);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("pagehide", onPageHide);
+    window.removeEventListener("beforeunload", onPageHide);
   };
 }
 

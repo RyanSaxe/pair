@@ -846,7 +846,12 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => {
         buf += chunk;
-        if (buf.includes('"revision":2') && buf.includes('"revision":3')) {
+        if (
+          buf.includes('"revision":2') &&
+          buf.includes('"revision":3') &&
+          buf.includes("event: progress:updated") &&
+          buf.includes("event: feedback:created")
+        ) {
           req.destroy();
           resolve(buf);
         }
@@ -859,22 +864,39 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
 
   await new Promise((r) => setTimeout(r, 30));
 
-  // Unrelated collection is ignored
+  // Unrelated targets are ignored for both overlay messages and named host events
   env.server.sse.broadcast("collection:updated", {
     collectionId: "other-sess",
     round: 9,
   });
-  // Matching collectionId and nested collection.id both emit overlay updated events
+  env.server.sse.broadcast("progress:updated", {
+    targetId: "other-sess",
+    runs: {},
+  });
+  // Matching collectionId and nested collection.id emit overlay updated + named collection:updated
   env.server.sse.broadcast("collection:updated", {
     collectionId: "sess-live",
     round: 2,
+    kind: "pages:seen",
+    seenPages: ["overview"],
   });
   env.server.sse.broadcast("collection:updated", {
     collection: { id: "sess-live", round: 3 },
   });
+  env.server.sse.broadcast("progress:updated", {
+    targetId: "sess-live",
+    runs: {},
+  });
+  env.server.sse.broadcast("feedback:created", {
+    targetId: "sess-live",
+  });
 
   const rawStream = await eventsPromise;
   assert.doesNotMatch(rawStream, /"revision":9/);
+  assert.doesNotMatch(rawStream, /"other-sess"/);
   assert.match(rawStream, /"type":"updated","revision":2,"hasPrevious":true/);
   assert.match(rawStream, /"type":"updated","revision":3,"hasPrevious":true/);
+  assert.match(rawStream, /event: collection:updated\ndata: .*"pages:seen"/);
+  assert.match(rawStream, /event: progress:updated\ndata: .*"sess-live"/);
+  assert.match(rawStream, /event: feedback:created\ndata: .*"sess-live"/);
 });

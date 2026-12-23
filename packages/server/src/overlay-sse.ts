@@ -286,6 +286,40 @@ function forwardHubEventToOverlay(options: {
   forwardTargetHubEvent(options);
 }
 
+function extractCollectionTargetId(payload: unknown): string | null {
+  const direct = extractRecordField(payload, "collectionId");
+  if (typeof direct === "string") return direct;
+  const collection = extractRecordField(payload, "collection");
+  const nested = extractRecordField(collection, "id");
+  return typeof nested === "string" ? nested : null;
+}
+
+function forwardNamedTargetEvent(options: {
+  targetId: string;
+  eventName: SseEventName;
+  payload: unknown;
+  writeNamedEvent: (name: string, payload: unknown) => void;
+}): void {
+  const { targetId, eventName, payload, writeNamedEvent } = options;
+  if (eventName === "config:updated") {
+    writeNamedEvent("config:updated", payload);
+    return;
+  }
+  if (
+    eventName === "collection:updated" &&
+    extractCollectionTargetId(payload) === targetId
+  ) {
+    writeNamedEvent("collection:updated", payload);
+    return;
+  }
+  if (
+    (eventName === "progress:updated" || eventName === "feedback:created") &&
+    extractRecordField(payload, "targetId") === targetId
+  ) {
+    writeNamedEvent(eventName, payload);
+  }
+}
+
 export function sendOverlaySse(
   ctx: ServerRouteContext,
   targetId: string,
@@ -311,10 +345,8 @@ export function sendOverlaySse(
     snapshot: buildArtifactSnapshot(ctx.store, targetId),
   });
   const unsubscribe = ctx.sse.subscribe((eventName, payload) => {
-    if (eventName === "config:updated") {
-      writeNamedEvent("config:updated", payload);
-      return;
-    }
+    forwardNamedTargetEvent({ targetId, eventName, payload, writeNamedEvent });
+    if (eventName === "config:updated") return;
     forwardHubEventToOverlay({
       ctx,
       targetId,
