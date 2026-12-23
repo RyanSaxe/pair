@@ -521,15 +521,33 @@ export function formatPairMcpHelp(): string {
   ].join("\n");
 }
 
-async function notifyRunningHubIfPresent(
-  env: NodeJS.ProcessEnv,
-): Promise<boolean> {
-  const { port, bindHost } = resolveCliHubEndpoint({}, env);
+async function restartRunningHubIfPresent(io: ResolvedCliIo): Promise<boolean> {
+  const { port, bindHost } = resolveCliHubEndpoint({}, io.env);
   if (port === 0) return false;
   const baseUrl = `http://${formatHostForUrl(bindHost)}:${port}`;
   const health = await probePairHealth(baseUrl, 500);
   if (!health) return false;
-  return requestHubShutdown(baseUrl, 1000);
+  if (io.env.PAIR_HUB_DAEMON === "0") {
+    return requestHubShutdown(baseUrl, 1000);
+  }
+  const stateDir = io.stateDir ?? resolveStateDir(io.env);
+  const entrypoint = resolveDefaultEntrypoint(io.daemonEntrypoint);
+  const fp = await computeDaemonFingerprintContext({
+    configDir: io.configDir,
+    env: io.env,
+    entrypoint,
+    defaultPluginFactories: io.defaultPluginFactories,
+  });
+  await stopDaemonHub({ baseUrl, stateDir });
+  await ensureDaemonHub({
+    baseUrl,
+    expectedFingerprint: fp.expectedFingerprint,
+    stateDir,
+    configDir: io.configDir,
+    env: io.env,
+    entrypoint,
+  });
+  return true;
 }
 
 function formatUptimeMs(uptimeMs: number): string {
@@ -561,6 +579,12 @@ function formatStatusLines(status: DaemonStatus): string[] {
   return lines;
 }
 
+function sanitizeDaemonStatusForJson(status: DaemonStatus): unknown {
+  if (!status.stateFile) return status;
+  const { rpcToken: _redacted, ...safeStateFile } = status.stateFile;
+  return { ...status, stateFile: safeStateFile };
+}
+
 async function runStatusSubcommand(
   rest: readonly string[],
   io: ResolvedCliIo,
@@ -571,7 +595,7 @@ async function runStatusSubcommand(
   const stateDir = io.stateDir ?? resolveStateDir(io.env);
   const status = await getDaemonStatus({ baseUrl, stateDir });
   if (asJson) {
-    io.stdout(JSON.stringify(status, null, 2));
+    io.stdout(JSON.stringify(sanitizeDaemonStatusForJson(status), null, 2));
   } else {
     for (const line of formatStatusLines(status)) {
       io.stdout(line);
@@ -730,7 +754,7 @@ async function dispatchSubcommand(
           env: io.env,
           configDir: io.configDir,
           stateDir: io.stateDir,
-          notifyRunningHub: () => notifyRunningHubIfPresent(io.env),
+          notifyRunningHub: () => restartRunningHubIfPresent(io),
         }),
       io.stderr,
     );

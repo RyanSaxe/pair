@@ -34,6 +34,23 @@ export function parsePositiveInt(raw: string | null): number | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
+const INLINE_SAFE_MIME_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "application/pdf",
+  "text/plain",
+]);
+
+function uploadContentDisposition(mimeType: string, fileName: string): string {
+  const baseType = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  const safeName = fileName.replace(/["\\\r\n]/g, "_");
+  const mode = INLINE_SAFE_MIME_TYPES.has(baseType) ? "inline" : "attachment";
+  return `${mode}; filename="${safeName}"`;
+}
+
 export function sendContainedFile(
   res: ServerResponse,
   options: {
@@ -64,7 +81,12 @@ export function sendContainedFile(
     ...(options.cors ? { "Access-Control-Allow-Origin": "*" } : {}),
     "Content-Type": options.mimeType,
     "Content-Length": size,
-    "Content-Disposition": `inline; filename="${options.fileName}"`,
+    "Content-Disposition": uploadContentDisposition(
+      options.mimeType,
+      options.fileName,
+    ),
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
     "Cache-Control": "private, max-age=3600",
   });
   return new Promise((resolve, reject) => {

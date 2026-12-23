@@ -259,9 +259,24 @@ export class PairIndexDb {
 
   private openFreshConnection(): DatabaseSync {
     ensureDir(path.dirname(this.dbPath));
-    const db = new DatabaseSync(this.dbPath);
-    db.exec(SCHEMA_SQL);
-    return db;
+    let db: DatabaseSync | null = null;
+    try {
+      db = new DatabaseSync(this.dbPath);
+      db.exec(SCHEMA_SQL);
+      return db;
+    } catch {
+      try {
+        db?.close();
+      } catch {
+        // Ignore close failure on corrupted handle.
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        rmSync(`${this.dbPath}${suffix}`, { force: true });
+      }
+      const fresh = new DatabaseSync(this.dbPath);
+      fresh.exec(SCHEMA_SQL);
+      return fresh;
+    }
   }
 
   close(): void {

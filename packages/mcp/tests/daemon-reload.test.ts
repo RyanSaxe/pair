@@ -222,9 +222,11 @@ void test("detached daemon persists across MCP client close, deduplicates attach
     stderr: () => undefined,
   });
   assert.equal(statusCode, 0);
+  const statusJsonText = statusOut.join("\n");
+  assert.doesNotMatch(statusJsonText, /"rpcToken"/);
   const parsedStatus = z
     .object({ running: z.literal(true), pid: z.number(), baseUrl: z.string() })
-    .parse(JSON.parse(statusOut.join("\n")));
+    .parse(JSON.parse(statusJsonText));
   assert.equal(parsedStatus.pid, first.pid);
   assert.equal(parsedStatus.baseUrl, ctx.baseUrl);
 

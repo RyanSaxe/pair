@@ -163,3 +163,97 @@ void test("PairStore lazily materializes legacy embedded threads and reactions f
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("PairIndexDb deletes and rebuilds a corrupted cache/index.sqlite on boot", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-corrupt-fts-"));
+  try {
+    const { createPairServer } = await import("../src/server.ts");
+    const first = createPairServer({
+      stateDir: dir,
+      configDir: dir,
+      port: 0,
+      loadSettingsPlugins: false,
+    });
+    const created = first.store.createArtifact({
+      title: "Recoverable Alpha",
+      kind: "html",
+      content: "<p>Searchable phoenix token</p>",
+    });
+    first.indexDb.upsertDocument(
+      first.store.buildArtifactSearchDocument(created),
+    );
+    await first.close();
+
+    writeFileSync(
+      path.join(dir, "cache", "index.sqlite"),
+      "CORRUPTED_NOT_A_SQLITE_DB_0123456789",
+    );
+
+    const second = createPairServer({
+      stateDir: dir,
+      configDir: dir,
+      port: 0,
+      loadSettingsPlugins: false,
+    });
+    try {
+      const hits = second.indexDb.search({ text: "phoenix" });
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0]?.document.targetId, created.id);
+    } finally {
+      await second.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+void test("upload downloads send nosniff + sandbox CSP, force attachment on SVG/HTML, and /a/ traversal returns 400", async (t) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-sec-headers-"));
+  const { createPairServer } = await import("../src/server.ts");
+  const hub = createPairServer({
+    stateDir: dir,
+    configDir: dir,
+    port: 0,
+    loadSettingsPlugins: false,
+  });
+  await hub.listen();
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const art = hub.store.createArtifact({
+    title: "Upload Security",
+    kind: "html",
+    content: "<p>Hello</p>",
+  });
+
+  const traversal = await fetch(`${hub.url}/a/..%2f..%2fpackage.json`);
+  assert.equal(traversal.status, 400);
+
+  const svgUpload = await fetch(
+    `${hub.url}/__pair/api/artifacts/${art.id}/assets?filename=xss.svg`,
+    {
+      method: "POST",
+      headers: { "content-type": "image/svg+xml" },
+      body: `<svg xmlns="http://www.w3.org/2000/svg" onload="window.__xss=1"/>`,
+    },
+  );
+  assert.equal(svgUpload.status, 201);
+  const svgJson: { id?: string } = await svgUpload.json();
+  assert.ok(svgJson.id);
+
+  const svgDownload = await fetch(
+    `${hub.url}/api/uploads/${art.id}/${svgJson.id}`,
+  );
+  assert.equal(svgDownload.status, 200);
+  assert.equal(svgDownload.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(
+    svgDownload.headers.get("content-security-policy"),
+    "default-src 'none'; sandbox",
+  );
+  assert.match(
+    svgDownload.headers.get("content-disposition") ?? "",
+    /^attachment;/,
+  );
+});

@@ -152,7 +152,7 @@ async function runPluginAdd(
     env: io.env,
   });
   const signaled = await io.notifyRunningHub();
-  const restartNote = signaled ? " (signaled running hub to restart)" : "";
+  const restartNote = signaled ? " (restarted running hub)" : "";
   io.stdout(
     added
       ? `Added plugin "${normalized}"${restartNote}`
@@ -198,7 +198,7 @@ async function runPluginRemove(
     return 1;
   }
   const signaled = await io.notifyRunningHub();
-  const restartNote = signaled ? " (signaled running hub to restart)" : "";
+  const restartNote = signaled ? " (restarted running hub)" : "";
   io.stdout(`Removed plugin "${target}"${restartNote}`);
   return 0;
 }

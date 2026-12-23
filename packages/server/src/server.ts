@@ -14,6 +14,7 @@ import {
   resolveStateDir,
 } from "./config.ts";
 import type { ServerConfig } from "./config.ts";
+import { InvalidIdError } from "./fs-utils.ts";
 import {
   DEFAULT_OVERLAY_SCRIPT_URL,
   HttpError,
@@ -180,6 +181,10 @@ function formatErrorResponse(res: ServerResponse, error: unknown): void {
   }
   if (error instanceof HttpError) {
     sendError(res, error.statusCode, error.message);
+    return;
+  }
+  if (error instanceof InvalidIdError) {
+    sendError(res, 400, error.message);
     return;
   }
   if (error instanceof ZodError) {

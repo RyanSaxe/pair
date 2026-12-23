@@ -12,11 +12,18 @@ import { getErrorCode } from "@ryansaxe/pair-wake";
 
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
+export class InvalidIdError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidIdError";
+  }
+}
+
 export function assertSafeId(value: string, label = "id"): string {
   if (SAFE_ID_RE.test(value)) {
     return value;
   }
-  throw new Error(`Invalid ${label}: "${value}".`);
+  throw new InvalidIdError(`Invalid ${label}: "${value}".`);
 }
 
 export function isSafeId(value: string): boolean {
