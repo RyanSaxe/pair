@@ -65,13 +65,13 @@ async function seedHeroArtifact(_baseUrl, server) {
   });
   const artifactId = created.id;
 
-  updateTargetStatus(server.store, server.sse, artifactId, {
+  updateTargetStatus({ store: server.store, sse: server.sse }, artifactId, {
     runId: "eval-suite",
     label: "Eval suite",
     state: "done",
     text: "18/18 across 3 CLIs",
   });
-  updateTargetStatus(server.store, server.sse, artifactId, {
+  updateTargetStatus({ store: server.store, sse: server.sse }, artifactId, {
     runId: "browser-qa",
     label: "Browser QA",
     state: "running",
