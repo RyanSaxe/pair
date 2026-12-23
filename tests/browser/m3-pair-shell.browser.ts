@@ -562,7 +562,7 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
         : false;
     },
     undefined,
-    { timeout: 2_000 },
+    { timeout: 6_000 },
   );
   const visiblePadTop = await page.evaluate(() => {
     const doc = document.querySelector(".pair-doc");

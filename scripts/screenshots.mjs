@@ -11,7 +11,7 @@ import path from "node:path";
 import { chromium } from "playwright-core";
 import { createPairPlugin, PairSessionStore } from "@ryansaxe/pair";
 import { createToolHandlers } from "@ryansaxe/pair-mcp";
-import { createPairServer } from "@ryansaxe/pair-server";
+import { createPairServer, updateTargetStatus } from "@ryansaxe/pair-server";
 import {
   FAILURE_MODES_HTML,
   HUB_WAKE_FLOW_TSX,
@@ -34,18 +34,6 @@ function tick() {
   return new Promise((resolve) => setTimeout(resolve, 5));
 }
 
-async function postJson(url, body) {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    throw new Error(`POST ${url} failed (${res.status}): ${await res.text()}`);
-  }
-  return res.json();
-}
-
 async function writeIfChanged(outPath, nextBytes) {
   await mkdir(path.dirname(outPath), { recursive: true });
   if (existsSync(outPath)) {
@@ -58,7 +46,7 @@ async function writeIfChanged(outPath, nextBytes) {
   return true;
 }
 
-async function seedHeroArtifact(baseUrl, server) {
+async function seedHeroArtifact(_baseUrl, server) {
   const lease = {
     holderId: "demo-agent",
     cli: "Claude Code",
@@ -66,7 +54,7 @@ async function seedHeroArtifact(baseUrl, server) {
     expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
   };
 
-  const created = await postJson(`${baseUrl}/api/artifacts`, {
+  const created = server.store.createArtifact({
     title: "pair-mcp: TSX compiler & overlay pipeline",
     kind: "tsx",
     content: HUB_WAKE_FLOW_TSX,
@@ -75,26 +63,20 @@ async function seedHeroArtifact(baseUrl, server) {
       "Local esbuild TSX compilation, lazy vendor import-map bundle sizes, and Shadow DOM overlay isolation",
     lease,
   });
-  const artifactId = created.artifact?.id ?? created.id;
+  const artifactId = created.id;
 
-  await postJson(
-    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
-    {
-      runId: "eval-suite",
-      label: "Eval suite",
-      state: "done",
-      text: "18/18 across 3 CLIs",
-    },
-  );
-  await postJson(
-    `${baseUrl}/api/targets/${encodeURIComponent(artifactId)}/status`,
-    {
-      runId: "browser-qa",
-      label: "Browser QA",
-      state: "running",
-      text: "8/8 Chrome + WebKit",
-    },
-  );
+  updateTargetStatus(server.store, server.sse, artifactId, {
+    runId: "eval-suite",
+    label: "Eval suite",
+    state: "done",
+    text: "18/18 across 3 CLIs",
+  });
+  updateTargetStatus(server.store, server.sse, artifactId, {
+    runId: "browser-qa",
+    label: "Browser QA",
+    state: "running",
+    text: "8/8 Chrome + WebKit",
+  });
 
   const heroThread = server.store.createThread(artifactId, {
     revision: 1,

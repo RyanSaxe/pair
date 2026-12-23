@@ -186,10 +186,11 @@ function assertPackedPackage(
 }
 
 void test("npm pack --workspaces ships required runtime assets and excludes src/tests", () => {
+  const npmCmd = process.platform === "win32" ? "npm.cmd" : "npm";
   const result = spawnSync(
-    "npm",
+    npmCmd,
     ["pack", "--workspaces", "--dry-run", "--json"],
-    { encoding: "utf8" },
+    { encoding: "utf8", shell: process.platform === "win32" },
   );
   assert.equal(
     result.status,
