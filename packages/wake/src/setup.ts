@@ -179,6 +179,10 @@ async function checkReadonlySymlink(
     const stat = await fs.lstat(targetPath);
     if (!stat.isSymbolicLink()) return { isSymlink: false, readonly: false };
     try {
+      const targetStat = await fs.stat(targetPath);
+      if ((targetStat.mode & 0o222) === 0) {
+        return { isSymlink: true, readonly: true };
+      }
       await fs.access(targetPath, fsConstants.W_OK);
       return { isSymlink: true, readonly: false };
     } catch {
@@ -213,7 +217,9 @@ async function writeJsonConfigSafe(
     if (code && READONLY_ERR_CODES.has(code)) {
       return {
         ok: false,
-        detail: `Cannot write ${configPath} (${code}). Configure it manually using the snippet.`,
+        detail: linkInfo.isSymlink
+          ? `${configPath} is a read-only symlink (for example, managed by Nix). Configure it manually using the snippet.`
+          : `Cannot write ${configPath} (${code}). Configure it manually using the snippet.`,
       };
     }
     throw err;

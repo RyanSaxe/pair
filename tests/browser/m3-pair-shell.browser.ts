@@ -510,6 +510,16 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
   await page
     .locator('#__pair_overlay_host__ .tec[data-idle="true"][data-phase="open"]')
     .waitFor({ state: "visible" });
+  await page.waitForFunction(
+    () => {
+      const doc = document.querySelector(".pair-doc");
+      return doc
+        ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) >= 54
+        : false;
+    },
+    undefined,
+    { timeout: 2_000 },
+  );
   const visiblePadTop = await page.evaluate(() => {
     const doc = document.querySelector(".pair-doc");
     return doc ? Math.round(parseFloat(getComputedStyle(doc).paddingTop)) : 0;

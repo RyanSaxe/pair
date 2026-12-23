@@ -9,6 +9,7 @@ export async function waitForSurfaceSettled(surface: Locator): Promise<void> {
     while (el.getAttribute("data-phase") !== "open") {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
+    await new Promise((resolve) => requestAnimationFrame(resolve));
     await Promise.allSettled(el.getAnimations().map((a) => a.finished));
   });
 }
