@@ -2,11 +2,15 @@
  * Notifications and cross-target thread inbox hook: fetches
  * `${hubBase}/api/notifications?targetId=${artifactId}` and
  * `${hubBase}/__pair/api/threads` together so Dock Bell and Workbench Inbox
- * always read the same unified unread state, while deduplicating concurrent
- * in-flight fetches and coalescing rapid bursts within 200ms.
+ * always read the same unified unread state, using the explicit
+ * `createCoalescedPoll` state machine (`idle` | `in_flight` | `rerun_queued`).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
+import {
+  createCoalescedPoll,
+  type CoalescedPollController,
+} from "../state/coalescedPoll.ts";
 import {
   parseNotificationListPayload,
   reconcileMarkedReadNotifications,
@@ -17,14 +21,6 @@ import {
 } from "./workbenchTypes.ts";
 
 const NOTIFICATION_BURST_COALESCE_MS = 200;
-
-interface PollDedupState {
-  key: string;
-  inFlight: Promise<void> | null;
-  queued: boolean;
-  lastStartedAt: number;
-  timerId: number | null;
-}
 
 export interface NotificationsController {
   readonly notifications: readonly NotificationItem[];
@@ -64,88 +60,6 @@ async function fetchRemoteThreadsList(
   }
 }
 
-function clearPollTimer(state: PollDedupState): void {
-  if (state.timerId !== null) {
-    window.clearTimeout(state.timerId);
-    state.timerId = null;
-  }
-}
-
-function resetPollStateForKey(state: PollDedupState, nextKey: string): void {
-  if (state.key === nextKey) return;
-  clearPollTimer(state);
-  state.key = nextKey;
-  state.inFlight = null;
-  state.queued = false;
-  state.lastStartedAt = 0;
-}
-
-function runCoalescedFetch(
-  state: PollDedupState,
-  ctx: {
-    readonly hubBase: string;
-    readonly artifactId: string;
-    readonly key: string;
-    readonly isMounted: () => boolean;
-    readonly onItems: (items: NotificationItem[]) => void;
-    readonly onThreads: (threads: RemoteEnrichedThread[]) => void;
-  },
-): void {
-  clearPollTimer(state);
-  state.lastStartedAt = Date.now();
-  state.queued = false;
-  const task = Promise.all([
-    fetchNotificationsList(ctx.hubBase, ctx.artifactId),
-    fetchRemoteThreadsList(ctx.hubBase),
-  ])
-    .then(([items, threads]) => {
-      if (!ctx.isMounted() || state.key !== ctx.key) return;
-      if (items) ctx.onItems(items);
-      if (threads) ctx.onThreads(threads);
-    })
-    .finally(() => {
-      if (state.inFlight === task) state.inFlight = null;
-      if (!ctx.isMounted() || state.key !== ctx.key) return;
-      if (state.queued) {
-        state.queued = false;
-        scheduleCoalescedFetch(state, ctx);
-      }
-    });
-  state.inFlight = task;
-}
-
-function scheduleCoalescedFetch(
-  state: PollDedupState,
-  ctx: {
-    readonly hubBase: string;
-    readonly artifactId: string;
-    readonly key: string;
-    readonly isMounted: () => boolean;
-    readonly onItems: (items: NotificationItem[]) => void;
-    readonly onThreads: (threads: RemoteEnrichedThread[]) => void;
-  },
-): void {
-  resetPollStateForKey(state, ctx.key);
-  if (state.inFlight !== null) {
-    state.queued = true;
-    return;
-  }
-  const elapsed = Date.now() - state.lastStartedAt;
-  if (state.lastStartedAt > 0 && elapsed < NOTIFICATION_BURST_COALESCE_MS) {
-    if (state.timerId === null) {
-      const waitMs = Math.max(10, NOTIFICATION_BURST_COALESCE_MS - elapsed);
-      state.timerId = window.setTimeout(() => {
-        state.timerId = null;
-        if (ctx.isMounted() && state.key === ctx.key) {
-          runCoalescedFetch(state, ctx);
-        }
-      }, waitMs);
-    }
-    return;
-  }
-  runCoalescedFetch(state, ctx);
-}
-
 export function useNotifications(options: {
   hubBase: string;
   artifactId: string;
@@ -156,44 +70,46 @@ export function useNotifications(options: {
   const [remoteThreads, setRemoteThreads] = useState<RemoteEnrichedThread[]>(
     [],
   );
-  const mountedRef = useRef(true);
   const markedReadIdsRef = useRef<Set<string>>(new Set());
-  const pollRef = useRef<PollDedupState>({
-    key: `${hubBase}\0${artifactId}`,
-    inFlight: null,
-    queued: false,
-    lastStartedAt: 0,
-    timerId: null,
-  });
+  const pollRef = useRef<CoalescedPollController | null>(null);
+  const refreshSignalRef = useRef(refreshSignal);
 
   useEffect(() => {
-    mountedRef.current = true;
-    const state = pollRef.current;
-    return (): void => {
-      mountedRef.current = false;
-      clearPollTimer(state);
-    };
-  }, []);
+    refreshSignalRef.current = refreshSignal;
+    if (refreshSignal >= 0) pollRef.current?.schedule();
+  }, [refreshSignal]);
 
-  const requestRefresh = useCallback((): void => {
-    scheduleCoalescedFetch(pollRef.current, {
-      hubBase,
-      artifactId,
-      key: `${hubBase}\0${artifactId}`,
-      isMounted: () => mountedRef.current,
-      onItems: (items) => {
-        setNotifications(
-          reconcileMarkedReadNotifications(items, markedReadIdsRef.current),
-        );
+  useEffect(() => {
+    let active = true;
+    const poll = createCoalescedPoll({
+      coalesceMs: NOTIFICATION_BURST_COALESCE_MS,
+      shouldRun: () => active,
+      run: async () => {
+        const [items, threads] = await Promise.all([
+          fetchNotificationsList(hubBase, artifactId),
+          fetchRemoteThreadsList(hubBase),
+        ]);
+        if (!active) return;
+        if (items) {
+          setNotifications(
+            reconcileMarkedReadNotifications(items, markedReadIdsRef.current),
+          );
+        }
+        if (threads) setRemoteThreads(threads);
       },
-      onThreads: setRemoteThreads,
     });
+    pollRef.current = poll;
+    if (refreshSignalRef.current >= 0) poll.schedule();
+    return (): void => {
+      active = false;
+      poll.dispose();
+      if (pollRef.current === poll) pollRef.current = null;
+    };
   }, [hubBase, artifactId]);
 
-  useEffect(() => {
-    if (refreshSignal < 0) return;
-    requestRefresh();
-  }, [refreshSignal, requestRefresh]);
+  const requestRefresh = useCallback((): void => {
+    pollRef.current?.schedule();
+  }, []);
 
   const markRead = useCallback(
     (id: string): void => {

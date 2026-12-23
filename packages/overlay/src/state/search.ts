@@ -9,6 +9,7 @@ import type {
   SearchHit,
   SearchTier,
 } from "@ryansaxe/pair-protocol";
+import { readString as strField, toRecord } from "./decode.ts";
 
 export interface SnippetSegment {
   readonly text: string;
@@ -128,18 +129,6 @@ function parseTier(raw: unknown): SearchTier {
     }
   }
   return "live";
-}
-
-function toRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return { ...raw };
-}
-
-function strField(rec: Record<string, unknown>, key: string): string | null {
-  const val = rec[key];
-  return typeof val === "string" ? val : null;
 }
 
 function strOrDefault(

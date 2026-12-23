@@ -15,6 +15,12 @@ import {
   type HostModalCommand,
   type HostModalSpec,
 } from "./hostModalTypes.ts";
+import {
+  readOptionalFiniteNumber as optionalFiniteNumber,
+  readOptionalTrimmed as optionalTrimmed,
+  readTrimmedString as trimmedString,
+  toRecord,
+} from "./state/decode.ts";
 
 export type HostStatusKind = "state" | "activity" | "event";
 export type HostStatusTone = "neutral" | "accent" | "ok" | "warn" | "danger";
@@ -96,26 +102,6 @@ function parseIcon(raw: unknown): DockActionConfig["icon"] {
     }
   }
   return "custom";
-}
-
-function toRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return { ...raw };
-}
-
-function trimmedString(raw: unknown): string {
-  return typeof raw === "string" ? raw.trim() : "";
-}
-
-function optionalTrimmed(raw: unknown): string | undefined {
-  const value = trimmedString(raw);
-  return value || undefined;
-}
-
-function optionalFiniteNumber(raw: unknown): number | undefined {
-  return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
 function parseSafeActionHref(raw: unknown): string | undefined {

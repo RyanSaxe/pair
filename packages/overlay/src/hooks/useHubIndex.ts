@@ -11,6 +11,15 @@ import type {
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import {
+  createCoalescedPoll,
+  type CoalescedPollController,
+} from "../state/coalescedPoll.ts";
+import {
+  readFiniteNumber,
+  readNonEmptyString as strField,
+  toRecord,
+} from "../state/decode.ts";
 import { readLastVisitedHubId } from "../state/hubHistory.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 
@@ -40,20 +49,8 @@ export interface UseHubIndexResult {
   readonly refresh: () => void;
 }
 
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? { ...value }
-    : null;
-}
-
-function strField(rec: Record<string, unknown>, key: string): string | null {
-  const val = rec[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
 function numField(rec: Record<string, unknown>, key: string): number | null {
-  const val = rec[key];
-  return typeof val === "number" && Number.isFinite(val) ? val : null;
+  return readFiniteNumber(rec[key]);
 }
 
 function parseHubFormat(raw: unknown): ArtifactIndexEntry["format"] {
@@ -436,84 +433,42 @@ export interface HubIndexSnapshot {
 interface HubIndexBucket {
   snapshot: HubIndexSnapshot;
   listeners: Set<() => void>;
-  inFlight: boolean;
-  queued: boolean;
-  lastStartedAt: number;
-  timer: number | null;
+  poll: CoalescedPollController;
 }
 
 const hubBuckets = new Map<string, HubIndexBucket>();
-
-function getHubBucket(hubBase: string): HubIndexBucket {
-  let bucket = hubBuckets.get(hubBase);
-  if (!bucket) {
-    bucket = {
-      snapshot: { hubs: [], loaded: false },
-      listeners: new Set(),
-      inFlight: false,
-      queued: false,
-      lastStartedAt: 0,
-      timer: null,
-    };
-    hubBuckets.set(hubBase, bucket);
-  }
-  return bucket;
-}
 
 function emitHubBucket(bucket: HubIndexBucket): void {
   for (const listener of bucket.listeners) listener();
 }
 
-function runHubBucketFetch(hubBase: string, bucket: HubIndexBucket): void {
-  if (bucket.timer !== null && typeof window !== "undefined") {
-    window.clearTimeout(bucket.timer);
-    bucket.timer = null;
+function getHubBucket(hubBase: string): HubIndexBucket {
+  let bucket = hubBuckets.get(hubBase);
+  if (!bucket) {
+    const created: HubIndexBucket = {
+      snapshot: { hubs: [], loaded: false },
+      listeners: new Set(),
+      poll: createCoalescedPoll({
+        coalesceMs: HUB_FETCH_COALESCE_MS,
+        shouldRun: () => created.listeners.size > 0,
+        run: async () => {
+          const entries = await fetchHubIndex(hubBase);
+          created.snapshot = { hubs: entries, loaded: true };
+          emitHubBucket(created);
+        },
+      }),
+    };
+    bucket = created;
+    hubBuckets.set(hubBase, bucket);
   }
-  bucket.inFlight = true;
-  bucket.queued = false;
-  bucket.lastStartedAt = Date.now();
-  void fetchHubIndex(hubBase)
-    .then((entries) => {
-      bucket.snapshot = { hubs: entries, loaded: true };
-      emitHubBucket(bucket);
-    })
-    .finally(() => {
-      bucket.inFlight = false;
-      if (bucket.queued && bucket.listeners.size > 0) {
-        bucket.queued = false;
-        requestHubIndexRefresh(hubBase);
-      }
-    });
+  return bucket;
 }
 
 export function requestHubIndexRefresh(
   hubBase: string,
   immediate = false,
 ): void {
-  const bucket = getHubBucket(hubBase);
-  if (bucket.inFlight) {
-    bucket.queued = true;
-    return;
-  }
-  const elapsed = Date.now() - bucket.lastStartedAt;
-  if (
-    !immediate &&
-    bucket.lastStartedAt > 0 &&
-    elapsed < HUB_FETCH_COALESCE_MS &&
-    typeof window !== "undefined"
-  ) {
-    if (bucket.timer === null) {
-      bucket.timer = window.setTimeout(
-        () => {
-          bucket.timer = null;
-          if (bucket.listeners.size > 0) runHubBucketFetch(hubBase, bucket);
-        },
-        Math.max(10, HUB_FETCH_COALESCE_MS - elapsed),
-      );
-    }
-    return;
-  }
-  runHubBucketFetch(hubBase, bucket);
+  getHubBucket(hubBase).poll.schedule(immediate);
 }
 
 export function useSharedHubIndex(

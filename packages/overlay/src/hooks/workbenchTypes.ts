@@ -18,6 +18,12 @@ import {
   isOriginRelativeHref,
   type UnifiedInboxThreadInput,
 } from "../state/notifications.ts";
+import {
+  readList as parseList,
+  readNonEmptyString as str,
+  readOptionalString as optStr,
+  toRecord,
+} from "../state/decode.ts";
 import { isWaitingOnYouMessages } from "../state/threadCycle.ts";
 
 export {
@@ -162,18 +168,6 @@ export type WorkbenchItem =
   | WorkbenchNoteItem
   | WorkbenchPageItem;
 
-function toRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return { ...raw };
-}
-
-function str(rec: Record<string, unknown>, key: string): string | null {
-  const val = rec[key];
-  return typeof val === "string" && val.length > 0 ? val : null;
-}
-
 function parseThreadState(
   raw: unknown,
 ): "unread" | "replying" | "waiting" | "resolved" {
@@ -211,15 +205,6 @@ function parseOption(raw: unknown): ThreadOption | null {
   if (!id || !label) return null;
   const description = str(rec, "description") ?? undefined;
   return { id, label, ...(description ? { description } : {}) };
-}
-
-function optStr(rec: Record<string, unknown>, key: string): string | undefined {
-  return str(rec, key) ?? undefined;
-}
-
-function parseList<T>(raw: unknown, parse: (item: unknown) => T | null): T[] {
-  if (!Array.isArray(raw)) return [];
-  return raw.map(parse).filter((item): item is T => item !== null);
 }
 
 function parseAnchorFields(rawAnchor: unknown): {

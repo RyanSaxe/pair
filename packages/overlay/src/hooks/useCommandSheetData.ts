@@ -21,6 +21,7 @@ import {
   setActiveDomHighlight,
 } from "../searchDomHighlight.ts";
 import { notificationMatchesThread } from "../state/notifications.ts";
+import { readString, toRecord } from "../state/decode.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
 import {
   isNeedsAnswerItem,
@@ -31,17 +32,6 @@ import {
 export interface CommandSheetRemoteData {
   artifacts: ArtifactIndexEntry[];
   artifactsLoaded: boolean;
-}
-
-function toRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? { ...value }
-    : null;
-}
-
-function stringField(rec: Record<string, unknown>, key: string): string | null {
-  const val = rec[key];
-  return typeof val === "string" ? val : null;
 }
 
 function numberField(rec: Record<string, unknown>, key: string): number {
@@ -57,10 +47,10 @@ function parseFormat(raw: unknown): ArtifactFormat {
 function parseArtifactEntry(raw: unknown): ArtifactIndexEntry | null {
   const rec = toRecord(raw);
   if (!rec) return null;
-  const artifactId = stringField(rec, "artifactId");
-  const title = stringField(rec, "title");
-  const url = stringField(rec, "url");
-  const updatedAt = stringField(rec, "updatedAt");
+  const artifactId = readString(rec, "artifactId");
+  const title = readString(rec, "title");
+  const url = readString(rec, "url");
+  const updatedAt = readString(rec, "updatedAt");
   if (!artifactId || !title || !url || !updatedAt) return null;
   return {
     artifactId,

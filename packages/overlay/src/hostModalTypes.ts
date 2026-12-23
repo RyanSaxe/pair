@@ -53,6 +53,13 @@ export interface HostModalToggle {
   readonly label: string;
 }
 
+import {
+  readOptionalFiniteNumber as optionalFiniteNumber,
+  readOptionalPositiveInt as optionalPositiveInt,
+  readTrimmedString as trimmedString,
+  toRecord,
+} from "./state/decode.ts";
+
 export interface HostModalAction {
   readonly id: string;
   readonly label: string;
@@ -91,29 +98,8 @@ export type HostModalCommand =
   | { readonly kind: "open"; readonly spec: HostModalSpec }
   | { readonly kind: "close"; readonly id?: string };
 
-function toRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return { ...raw };
-}
-
-function trimmedString(raw: unknown): string {
-  return typeof raw === "string" ? raw.trim() : "";
-}
-
 function optionalString(raw: unknown): string | undefined {
   return typeof raw === "string" && raw.length > 0 ? raw : undefined;
-}
-
-function optionalPositiveInt(raw: unknown): number | undefined {
-  return typeof raw === "number" && Number.isSafeInteger(raw) && raw > 0
-    ? raw
-    : undefined;
-}
-
-function optionalFiniteNumber(raw: unknown): number | undefined {
-  return typeof raw === "number" && Number.isFinite(raw) ? raw : undefined;
 }
 
 function parseRadioOptions(raw: unknown): HostModalRadioOption[] {

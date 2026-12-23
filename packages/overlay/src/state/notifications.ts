@@ -7,6 +7,7 @@ import type {
   NotificationItem,
 } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { readNonEmptyString, toRecord } from "./decode.ts";
 
 export function resolveHubBase(
   config: Pick<OverlayConfig, "hubBase" | "apiBase">,
@@ -137,33 +138,21 @@ function parseCategory(raw: unknown): NotificationCategory {
   return "status";
 }
 
-function toRecord(raw: unknown): Record<string, unknown> | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  return { ...raw };
-}
-
-function strField(rec: Record<string, unknown>, key: string): string | null {
-  const value = rec[key];
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
 function strOrDefault(
   rec: Record<string, unknown>,
   key: string,
   fallback: string,
 ): string {
-  return strField(rec, key) ?? fallback;
+  return readNonEmptyString(rec, key) ?? fallback;
 }
 
 function parseNotificationItem(raw: unknown): NotificationItem | null {
   const rec = toRecord(raw);
   if (!rec) return null;
-  const id = strField(rec, "id");
-  const targetId = strField(rec, "targetId");
-  const title = strField(rec, "title");
-  const rawHref = strField(rec, "href");
+  const id = readNonEmptyString(rec, "id");
+  const targetId = readNonEmptyString(rec, "targetId");
+  const title = readNonEmptyString(rec, "title");
+  const rawHref = readNonEmptyString(rec, "href");
   if (!id || !targetId || !title || !rawHref) return null;
   const rawFallback = strOrDefault(rec, "fallbackHref", rawHref);
   const safeFallback = isOriginRelativeHref(rawFallback) ? rawFallback : "/";
