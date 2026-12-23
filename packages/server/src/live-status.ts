@@ -1,20 +1,17 @@
+import {
+  TargetStatusUpdateInputSchema,
+  type LiveRunState,
+  type OverlaySidecar,
+  type TargetStatusUpdateInput,
+  type TargetStatusUpdateResult,
+} from "@ryansaxe/pair-protocol";
 import type {
   LiveRun,
   LiveRunStep,
   StatusLine,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import type { z } from "zod";
-import {
-  TargetStatusUpdateInputSchema,
-  readOverlaySidecar,
-  writeOverlaySidecar,
-} from "./overlay-store.ts";
-import type {
-  LiveRunState,
-  OverlaySidecar,
-  TargetStatusUpdateInput,
-  TargetStatusUpdateResult,
-} from "./overlay-store.ts";
+import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
 

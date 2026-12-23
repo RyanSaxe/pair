@@ -10,8 +10,10 @@ import {
   NotificationItemSchema,
   SearchDocumentSchema,
   ThreadSchema,
+  deriveInitialThreadState,
   deriveLiveness,
   resolveNamespace,
+  transitionThread,
 } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
@@ -55,7 +57,6 @@ import {
   hasCollectionContentChange,
   isLeaseOnlyArtifactPatch,
   mergeCollectionUpdate,
-  updateAgreedMessages,
 } from "./storage-schemas.ts";
 import type {
   AddRevisionInput,
@@ -131,24 +132,6 @@ function nowIso(): string {
 
 function generateId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 12)}`;
-}
-
-function deriveNextThreadState(
-  input: z.output<typeof AddThreadMessageInputSchema>,
-): ThreadState {
-  if (input.author === "reviewer") {
-    if (input.state) return input.state;
-    return input.agreed ? "resolved" : "waiting";
-  }
-  const hasBody = Boolean(input.text || input.html || input.tsx);
-  if (hasBody) {
-    return input.state === "resolved" ? "resolved" : "unread";
-  }
-  if (input.state) return input.state;
-  if (input.ack) {
-    return "waiting";
-  }
-  return "unread";
 }
 
 function buildLeaseFromHeartbeat(
@@ -634,8 +617,7 @@ export class PairStore {
     const id = assertSafeId(input.id ?? generateId("thr"), "threadId");
     const timestamp = nowIso();
     const firstMsg = buildThreadMessage({ ...input, id: undefined }, timestamp);
-    const initialState: ThreadState =
-      input.author === "reviewer" ? "waiting" : "unread";
+    const initialState = deriveInitialThreadState(input.author);
     const thread = ThreadSchema.parse({
       id,
       targetId: safeTarget,
@@ -665,11 +647,11 @@ export class PairStore {
     const input = AddThreadMessageInputSchema.parse(rawInput);
     const timestamp = nowIso();
     const message = buildThreadMessage(input, timestamp);
-    const updated = ThreadSchema.parse({
-      ...existing,
-      state: deriveNextThreadState(input),
-      messages: [...existing.messages, message],
-      updatedAt: timestamp,
+    const updated = transitionThread(existing, {
+      type: "append_message",
+      message,
+      ...(input.state ? { state: input.state } : {}),
+      now: timestamp,
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;
@@ -680,21 +662,14 @@ export class PairStore {
     threadId: string,
     input: { messageId: string; emoji: string },
   ): Thread | null {
-    const thread = this.getThread(targetId, threadId);
-    const message = thread?.messages.find((m) => m.id === input.messageId);
-    if (!thread || !message) return null;
-    const reactions = new Set(message.reactions);
-    if (!reactions.delete(input.emoji)) reactions.add(input.emoji);
-    message.reactions = [...reactions];
-    if (
-      thread.state === "unread" &&
-      message === thread.messages.at(-1) &&
-      message.author === "agent"
-    ) {
-      thread.state = "waiting";
-    }
-    thread.updatedAt = nowIso();
-    const updated = ThreadSchema.parse(thread);
+    const existing = this.getThread(targetId, threadId);
+    if (!existing?.messages.some((m) => m.id === input.messageId)) return null;
+    const updated = transitionThread(existing, {
+      type: "toggle_reaction",
+      messageId: input.messageId,
+      emoji: input.emoji,
+      now: nowIso(),
+    });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;
   }
@@ -707,17 +682,12 @@ export class PairStore {
     const existing = this.getThread(targetId, threadId);
     if (!existing) return null;
     const input = AgreeThreadInputSchema.parse(rawInput ?? {});
-    const timestamp = nowIso();
-    const nextMessages = updateAgreedMessages(
-      existing.messages,
-      input,
-      timestamp,
-    );
-    const updated = ThreadSchema.parse({
-      ...existing,
-      state: "resolved",
-      messages: nextMessages,
-      updatedAt: timestamp,
+    const updated = transitionThread(existing, {
+      type: "agree",
+      ...(input.messageId ? { messageId: input.messageId } : {}),
+      ...(input.text === undefined ? {} : { text: input.text }),
+      generatedMessageId: generateId("msg"),
+      now: nowIso(),
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;
@@ -730,13 +700,10 @@ export class PairStore {
   ): Thread | null {
     const existing = this.getThread(targetId, threadId);
     if (!existing) return null;
-    const preserveTimestamp =
-      existing.state === state ||
-      (existing.state === "unread" && state === "waiting");
-    const updated = ThreadSchema.parse({
-      ...existing,
+    const updated = transitionThread(existing, {
+      type: "set_state",
       state,
-      updatedAt: preserveTimestamp ? existing.updatedAt : nowIso(),
+      now: nowIso(),
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;
@@ -745,20 +712,9 @@ export class PairStore {
   unagreeThread(targetId: string, threadId: string): Thread | null {
     const existing = this.getThread(targetId, threadId);
     if (!existing) return null;
-    const nextMessages = existing.messages.map((msg) => {
-      const { agreed: _agreed, ...rest } = msg;
-      return rest;
-    });
-    const lastMessage = existing.messages.at(-1);
-    const reopenState: ThreadState =
-      lastMessage?.author === "agent" ? "unread" : "waiting";
-    const nextState: ThreadState =
-      existing.state === "resolved" ? reopenState : existing.state;
-    const updated = ThreadSchema.parse({
-      ...existing,
-      state: nextState,
-      messages: nextMessages,
-      updatedAt: nowIso(),
+    const updated = transitionThread(existing, {
+      type: "unagree",
+      now: nowIso(),
     });
     writeJsonAtomic(this.threadPath(targetId, threadId), updated);
     return updated;

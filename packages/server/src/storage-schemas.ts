@@ -268,45 +268,6 @@ export function buildThreadMessage(
   });
 }
 
-export function updateAgreedMessages(
-  messages: readonly ThreadMessage[],
-  input: z.output<typeof AgreeThreadInputSchema>,
-  timestamp: string,
-): ThreadMessage[] {
-  const targetId = input.messageId;
-  if (targetId) {
-    return messages.map((msg) =>
-      msg.id === targetId ? { ...msg, agreed: true } : msg,
-    );
-  }
-  for (let idx = messages.length - 1; idx >= 0; idx -= 1) {
-    const current = messages[idx];
-    if (current && current.author === "agent") {
-      return messages.map((msg, i) =>
-        i === idx ? { ...msg, agreed: true } : msg,
-      );
-    }
-  }
-  const trimmedText = input.text?.trim();
-  if (trimmedText) {
-    const agreedMsg = ThreadMessageSchema.parse({
-      id: `msg-${randomUUID().slice(0, 12)}`,
-      author: "reviewer",
-      agreed: true,
-      text: trimmedText,
-      createdAt: timestamp,
-    });
-    return [...messages, agreedMsg];
-  }
-  const lastIdx = messages.length - 1;
-  if (lastIdx >= 0) {
-    return messages.map((msg, i) =>
-      i === lastIdx ? { ...msg, agreed: true } : msg,
-    );
-  }
-  return [...messages];
-}
-
 export interface RevisionReadResult {
   readonly artifact: Artifact;
   readonly revision: Revision;

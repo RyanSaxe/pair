@@ -191,10 +191,17 @@ export {
   LiveRunStepSchema,
   StatusLineSchema,
   TargetStatusUpdateInputSchema,
+} from "@ryansaxe/pair-protocol";
+export type {
+  LiveRunState,
+  TargetStatusUpdateInput,
+  TargetStatusUpdateResult,
+} from "@ryansaxe/pair-protocol";
+export {
   buildArtifactSnapshot,
   buildFeedbackState,
   readOverlaySidecar,
-} from "./overlay-store.ts";
+} from "./target-state.ts";
 export {
   formatThreadRunId,
   pruneCompletedRuns,
@@ -202,11 +209,6 @@ export {
   resolveThreadRunLabel,
   updateTargetStatus,
 } from "./live-status.ts";
-export type {
-  LiveRunState,
-  TargetStatusUpdateInput,
-  TargetStatusUpdateResult,
-} from "./overlay-store.ts";
 
 export {
   buildThreadSearchDocument,

@@ -1,14 +1,14 @@
 import type {
   Attachment as ProtocolAttachment,
   FeedbackItem,
+  InputDescriptorSchema,
 } from "@ryansaxe/pair-protocol";
 import type {
   Attachment as OverlayAttachment,
   Note as OverlayNote,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
-import { overlayAnchorToProtocol } from "./overlay-store.ts";
-import type { InputDescriptorSchema } from "./overlay-store.ts";
+import { overlayAnchorToProtocol } from "./target-state.ts";
 
 type InputDescriptor = z.output<typeof InputDescriptorSchema>;
 

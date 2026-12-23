@@ -2,8 +2,18 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  type AssetMeta,
+  InputDescriptorSchema,
+  OverlayAnchorSchema,
+  OverlayAttachmentSchema,
+  PinOffsetSchema,
   ReactionSchema,
   type Attachment as ProtocolAttachment,
+  applyPinOffsetToAnchor,
+  buildAgreedExtraPatch,
+  buildSubmissionThreadExtras,
+  buildThreadReviewPatch,
+  deriveReopenThreadState,
 } from "@ryansaxe/pair-protocol";
 import type {
   Attachment as OverlayAttachment,
@@ -34,16 +44,8 @@ import {
 import { buildSubmissionFeedbackItems } from "./overlay-inputs.ts";
 import { sendOverlaySse } from "./overlay-sse.ts";
 import {
-  InputDescriptorSchema,
-  OverlayAnchorSchema,
-  OverlayAttachmentSchema,
-  PinOffsetSchema,
-  applyPinOffsetToAnchor,
-  buildAgreedExtraPatch,
   buildArtifactSnapshot,
   buildFeedbackState,
-  buildSubmissionThreadExtras,
-  buildThreadReviewPatch,
   collectSubmissionThreads,
   markThreadActiveForReview,
   normalizeOverlayAnchor,
@@ -51,8 +53,7 @@ import {
   protocolAttachmentToOverlay,
   readOverlaySidecar,
   writeOverlaySidecar,
-} from "./overlay-store.ts";
-import type { AssetMeta } from "./overlay-store.ts";
+} from "./target-state.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import {
@@ -391,14 +392,6 @@ async function handleAddOverlayThreadMessage(options: {
   });
 }
 
-function resolveNextResolvedThreadState(
-  resolved: boolean,
-  messages: readonly { readonly author: string }[],
-): "resolved" | "unread" | "waiting" {
-  if (resolved) return "resolved";
-  return messages.at(-1)?.author === "agent" ? "unread" : "waiting";
-}
-
 function applyThreadStatePatch(options: {
   ctx: ServerRouteContext;
   targetId: string;
@@ -423,7 +416,7 @@ function applyThreadStatePatch(options: {
     ctx.store.updateThreadState(
       targetId,
       threadId,
-      resolveNextResolvedThreadState(input.resolved, current.messages),
+      input.resolved ? "resolved" : deriveReopenThreadState(current.messages),
     );
     if (input.resolved) markThreadNotificationsRead(ctx, targetId, threadId);
     return true;

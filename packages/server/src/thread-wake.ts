@@ -12,7 +12,7 @@ import {
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, WakeResult } from "@ryansaxe/pair-wake";
 import type { PairIndexDb } from "./index-db.ts";
-import { readOverlaySidecar, writeOverlaySidecar } from "./overlay-store.ts";
+import { readOverlaySidecar, writeOverlaySidecar } from "./target-state.ts";
 import type { SseBroker } from "./sse.ts";
 import type { PairStore } from "./storage.ts";
 import { buildThreadSearchDocument, shouldIndexThread } from "./thread-meta.ts";

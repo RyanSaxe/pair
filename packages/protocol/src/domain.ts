@@ -118,6 +118,7 @@ export const ThreadSchema = z.object({
   options: z.array(ThreadOptionSchema).optional(),
   lease: AgentLeaseSchema.optional(),
   state: ThreadStateSchema,
+  pinned: z.boolean().optional(),
   messages: z.array(ThreadMessageSchema).min(1),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

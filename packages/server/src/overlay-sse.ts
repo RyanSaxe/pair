@@ -1,16 +1,15 @@
+import { LiveRunSchema, StatusLineSchema } from "@ryansaxe/pair-protocol";
 import type {
   OverlayOutlineConfig,
   ServerEvent,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
 import {
-  LiveRunSchema,
-  StatusLineSchema,
   buildArtifactSnapshot,
   buildFeedbackState,
   protocolMessageToOverlay,
   readOverlaySidecar,
-} from "./overlay-store.ts";
+} from "./target-state.ts";
 import { buildArtifactOutlineConfig } from "./routes-artifact-views.ts";
 import { buildCollectionOutline } from "./routes-lifecycle.ts";
 import type { ServerRouteContext } from "./routes-system.ts";

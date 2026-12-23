@@ -1,7 +1,9 @@
 import {
   deriveLiveness,
+  resolveAckMessageId,
   type Artifact,
   type Collection,
+  type OverlaySidecar,
   type Thread,
 } from "@ryansaxe/pair-protocol";
 import { resolveThreadActiveStatus } from "@ryansaxe/pair-protocol/format";
@@ -11,11 +13,7 @@ import type {
   ArtifactIndexPageSummary,
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  readOverlaySidecar,
-  resolveAckMessageId,
-  type OverlaySidecar,
-} from "./overlay-store.ts";
+import { readOverlaySidecar } from "./target-state.ts";
 import type { PairStore } from "./storage.ts";
 import { enrichThread, type EnrichedThread } from "./thread-meta.ts";
 

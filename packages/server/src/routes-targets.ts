@@ -12,10 +12,8 @@ import {
   recordWakeMilestoneIfLive,
   updateTargetStatus,
 } from "./live-status.ts";
-import {
-  TargetStatusUpdateInputSchema,
-  markThreadActiveForReview,
-} from "./overlay-store.ts";
+import { TargetStatusUpdateInputSchema } from "@ryansaxe/pair-protocol";
+import { markThreadActiveForReview } from "./target-state.ts";
 import {
   computeArtifactLiveness,
   createTargetNotification,
