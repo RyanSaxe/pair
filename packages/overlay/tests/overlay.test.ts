@@ -540,8 +540,8 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   assert.equal(stacked.text, "Updated to v3");
   assert.equal(stacked.persistent, true);
   assert.ok(stacked.dismissKey);
-  assert.equal(stacked.extraStates?.length, 1);
-  const second = stacked.extraStates?.[0];
+  assert.equal(stacked.shelves?.length, 1);
+  const second = stacked.shelves?.[0];
   assert.ok(second);
   assert.equal(second.text, "No live agent · notes stay as drafts");
   assert.equal(second.copyLabel, "Copy for agent");
@@ -560,7 +560,7 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   });
   assert.ok(afterDismiss);
   assert.equal(afterDismiss.text, "No live agent · notes stay as drafts");
-  assert.equal(afterDismiss.extraStates, undefined);
+  assert.equal(afterDismiss.shelves, undefined);
 
   const nextRev = selectStatusPill({
     connectionState: "connected",
@@ -574,7 +574,7 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   });
   assert.ok(nextRev);
   assert.equal(nextRev.text, "Updated to v4");
-  assert.equal(nextRev.extraStates?.length, 1);
+  assert.equal(nextRev.shelves?.length, 1);
 
   const undoPill = selectStatusPill({
     connectionState: "connected",

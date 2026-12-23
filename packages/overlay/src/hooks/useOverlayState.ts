@@ -26,7 +26,7 @@ import { applyOptimisticFeedback } from "../state/optimistic.ts";
 import {
   deriveCalmLiveStatus,
   nextRunsMinuteBoundaryMs,
-} from "../state/calmStatus.ts";
+} from "../state/consoleModel.ts";
 import {
   applyDeliveryEvent,
   buildIdleStatusPill,

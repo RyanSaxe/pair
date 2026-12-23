@@ -1,9 +1,6 @@
 /**
- * Unified Top-Edge Console: floating .ink sibling of the Pair dock.
- * Renders live agent runs (with unified single-click run rows and aligned step
- * timelines), attached hairline shelves (thread reply jump, past round/revision
- * read-only notice, stacked alerts), offline copy fallback, delete undo drain,
- * and floating micro-pill minimization with zero host layout shift.
+ * Unified Top-Edge Console: floating .ink sibling of the Pair dock driven by
+ * the flat `deriveConsoleModel` view model.
  */
 import type { ReactElement } from "react";
 import {
@@ -16,8 +13,19 @@ import {
 } from "react";
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
-import type { CalmRunSummary } from "../state/calmStatus.ts";
-import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
+import { useBoxMorph } from "../hooks/useBoxMorph.ts";
+import { usePresencePhase } from "../hooks/usePresencePhase.ts";
+import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
+import {
+  deriveConsoleModel,
+  hasInlineChips,
+  resolveRunAction,
+  resolveStatusSlotAttrs,
+  resolveUnsuppressedStatus,
+  type CalmRunSummary,
+  type ConsoleViewModel,
+} from "../state/consoleModel.ts";
+import type { StatusSlot } from "../state/dockModel.ts";
 import {
   readActiveStatusSlot,
   readActiveStatusVisibility,
@@ -26,49 +34,17 @@ import {
   type ActivityBarMode,
   type StatusVisibility,
 } from "../state/overlayPrefs.ts";
-import type { StatusSlot } from "../state/dockModel.ts";
+import type { StatusPillAction, StatusPillModel } from "../state/status.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import { useBoxMorph } from "../hooks/useBoxMorph.ts";
-import { usePresencePhase } from "../hooks/usePresencePhase.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
-import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
 import {
-  buildReplyShelfData,
-  canRetractStatus,
   ConsoleShelves,
   CopyFallbackPanel,
-  hasInlineChips,
-  hasShelves,
-  hasStatusDrawer,
   OfflineDrawerBody,
-  resolveRunAction,
-  resolveUnsuppressedStatus,
   RunRow,
   StatusActionButtons,
-  statusAttentionKey,
   StatusPips,
-  type ReplyShelfData,
 } from "./TopEdgeConsoleParts.tsx";
-
-interface ConsoleActionCallbacks {
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-  readonly onDismissWake?: (key: string) => void;
-  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
-  readonly onCopyFallback: (text: string) => void;
-}
-
-interface ConsoleExpandedCallbacks extends Omit<
-  ConsoleActionCallbacks,
-  "onCopyFallback"
-> {
-  readonly onDismissReply: (key: string) => void;
-  readonly onToggleDrawer: () => void;
-  readonly onTuck: () => void;
-  readonly onBeforeLayoutChange: () => void;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
-  readonly onPingRun?: (runId: string) => Promise<void> | void;
-  readonly onCopyFallback: (text: string | null) => void;
-}
 
 export interface TopEdgeConsoleProps {
   readonly status: StatusPillModel | null;
@@ -182,17 +158,18 @@ function PrimaryLabel(props: {
   );
 }
 
-function renderConsoleHairline(
-  status: StatusPillModel,
-  activityBar: ActivityBarMode,
-): ReactElement {
+function ConsoleHairline(props: {
+  readonly status: StatusPillModel;
+  readonly activityBar: ActivityBarMode;
+}): ReactElement {
+  const { status, activityBar } = props;
   const draining = Boolean(status.drainDurationMs);
   const active =
     draining ||
     (activityBar !== "off" && (status.busy || status.tone === "danger"));
-  let railClass = "tec-rail";
-  if (draining) railClass = "tec-rail is-draining is-active";
-  else if (active) railClass = "tec-rail is-active";
+  const railClass = draining
+    ? "tec-rail is-draining is-active"
+    : "tec-rail" + (active ? " is-active" : "");
   let fillClass = "tec-fill";
   if (draining) fillClass = "tec-fill is-draining";
   else if (status.busy) fillClass = `tec-fill is-busy is-${activityBar}`;
@@ -216,7 +193,7 @@ function renderConsoleHairline(
   );
 }
 
-function primaryRowTransitionKey(status: StatusPillModel): string {
+function primaryRowKey(status: StatusPillModel): string {
   return [
     status.tone,
     status.busy ? "1" : "0",
@@ -226,22 +203,23 @@ function primaryRowTransitionKey(status: StatusPillModel): string {
   ].join("|");
 }
 
-function PrimaryRow(
-  props: ConsoleActionCallbacks & {
-    readonly status: StatusPillModel;
-    readonly hasDrawer: boolean;
-    readonly drawerOpen: boolean;
-    readonly retractable: boolean;
-    readonly onToggleDrawer: () => void;
-    readonly onTuck: () => void;
-  },
-): ReactElement {
+function PrimaryRow(props: {
+  readonly status: StatusPillModel;
+  readonly hasDrawer: boolean;
+  readonly drawerOpen: boolean;
+  readonly retractable: boolean;
+  readonly onToggleDrawer: () => void;
+  readonly onTuck: () => void;
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
+  readonly onCopyFallback: (text: string) => void;
+}): ReactElement {
   const { status, hasDrawer, drawerOpen, retractable } = props;
-  const showWindowControls = hasDrawer || retractable;
-  const showChipSep = hasInlineChips(status) && showWindowControls;
+  const showSep = hasInlineChips(status) && (hasDrawer || retractable);
   return (
     <div
-      key={primaryRowTransitionKey(status)}
+      key={primaryRowKey(status)}
       className="tec-row"
       data-tone={status.tone}
     >
@@ -252,16 +230,15 @@ function PrimaryRow(
           aria-expanded={drawerOpen}
           onClick={props.onToggleDrawer}
         >
-          <StatusPips status={status} />
+          <StatusPips busy={status.busy} tone={status.tone} />
           <PrimaryLabel status={status} />
         </button>
       ) : (
         <div className="tec-left">
-          <StatusPips status={status} />
+          <StatusPips busy={status.busy} tone={status.tone} />
           <PrimaryLabel status={status} />
         </div>
       )}
-
       <div className="tec-actions">
         <StatusActionButtons
           item={status}
@@ -270,7 +247,7 @@ function PrimaryRow(
           onRetryWake={props.onRetryWake}
           onCopyFallback={props.onCopyFallback}
         />
-        {showChipSep && <span className="tec-sep" aria-hidden="true" />}
+        {showSep && <span className="tec-sep" aria-hidden="true" />}
         {hasDrawer && (
           <button
             type="button"
@@ -319,7 +296,7 @@ function ConsoleTuckedContent(props: {
       }
       onClick={props.onExpand}
     >
-      <StatusPips status={props.status} />
+      <StatusPips busy={props.status.busy} tone={props.status.tone} />
       {props.narrow ? (
         <ChevronDown
           size={12}
@@ -347,10 +324,7 @@ function useConsoleDismiss(
     if (!active) return undefined;
     const onPointerDown = (ev: PointerEvent): void => {
       const node = consoleRef.current;
-      if (!node) return;
-      if (!ev.composedPath().includes(node)) {
-        onDismiss();
-      }
+      if (node && !ev.composedPath().includes(node)) onDismiss();
     };
     const onKeyDown = (ev: KeyboardEvent): void => {
       if (ev.key !== "Escape") return;
@@ -367,255 +341,15 @@ function useConsoleDismiss(
   }, [active, consoleRef, onDismiss]);
 }
 
-function buildMorphKey(opts: {
-  readonly status: StatusPillModel | null;
-  readonly pastRevision: PastRevisionConsoleInfo | null;
-  readonly replyShelfKey: string;
-  readonly ui: ConsoleDerivedState;
-  readonly visible: boolean;
-  readonly drawerMorphTick: number;
-}): string {
-  if (!opts.visible || (!opts.status && !opts.pastRevision)) return "hidden";
-  const s = opts.status;
-  return JSON.stringify([
-    opts.ui.tucked,
-    opts.ui.drawerOpen,
-    Boolean(opts.ui.copyFallbackText),
-    s && [
-      s.tone,
-      Boolean(s.busy),
-      s.calmLabel,
-      s.text,
-      s.elapsedText,
-      s.action?.kind,
-      s.dismissKey,
-      hasStatusDrawer(s),
-      canRetractStatus(s),
-      s.runs?.map(
-        (r) => `${r.runId}:${r.state}:${r.recentSteps.length}:${r.currentStep}`,
-      ),
-      s.extraStates?.map(
-        (x) =>
-          `${x.dismissKey ?? ""}:${x.tone}:${x.text}:${x.action?.kind ?? ""}`,
-      ),
-    ],
-    opts.pastRevision?.currentRevision,
-    opts.pastRevision?.latestRevision,
-    opts.replyShelfKey,
-    opts.drawerMorphTick,
-  ]);
-}
-
-interface ConsoleBodyProps extends ConsoleExpandedCallbacks {
-  readonly status: StatusPillModel | null;
-  readonly pastRevision: PastRevisionConsoleInfo | null;
-  readonly replyShelf: ReplyShelfData | null;
-  readonly drawerOpen: boolean;
-  readonly staleRunMinutes: number;
-  readonly copyFallbackText: string | null;
-  readonly openThreadId?: string | null;
-}
-
-function ConsoleExpandedBody(
-  props: ConsoleBodyProps & { readonly hasDrawer: boolean },
-): ReactElement {
-  const { status, hasDrawer, drawerOpen, copyFallbackText } = props;
-  const onCopyText = (text: string): void => props.onCopyFallback(text);
-  return (
-    <>
-      {status && (
-        <PrimaryRow
-          status={status}
-          hasDrawer={hasDrawer}
-          drawerOpen={drawerOpen}
-          retractable={canRetractStatus(status)}
-          onToggleDrawer={props.onToggleDrawer}
-          onTuck={props.onTuck}
-          onStatusAction={props.onStatusAction}
-          onDismissWake={props.onDismissWake}
-          onRetryWake={props.onRetryWake}
-          onCopyFallback={onCopyText}
-        />
-      )}
-      <ConsoleShelves
-        status={status}
-        pastRevision={props.pastRevision}
-        replyShelf={props.replyShelf}
-        onDismissReply={props.onDismissReply}
-        onStatusAction={props.onStatusAction}
-        onDismissWake={props.onDismissWake}
-        onRetryWake={props.onRetryWake}
-        onCopyFallback={onCopyText}
-      />
-      {status && drawerOpen && (
-        <RunDrawer
-          status={status}
-          openThreadId={props.openThreadId}
-          staleRunMinutes={props.staleRunMinutes}
-          onBeforeLayoutChange={props.onBeforeLayoutChange}
-          onOpenRun={props.onOpenRun}
-          onPingRun={props.onPingRun}
-          onCopyFallback={onCopyText}
-        />
-      )}
-      {copyFallbackText && (
-        <CopyFallbackPanel
-          text={copyFallbackText}
-          onClose={() => props.onCopyFallback(null)}
-        />
-      )}
-    </>
-  );
-}
-
-function resolveStatusSlotAttrs(slot: StatusSlot): {
-  readonly edge: "top" | "bottom";
-  readonly align: "left" | "center" | "right";
-} {
-  const edge = slot.startsWith("b") ? "bottom" : "top";
-  if (slot.endsWith("l")) return { edge, align: "left" };
-  if (slot.endsWith("r")) return { edge, align: "right" };
-  return { edge, align: "center" };
-}
-
-function resolveShellTone(
-  status: StatusPillModel | null,
-  pastRevision: ConsoleBodyProps["pastRevision"],
-): StatusPillModel["tone"] {
-  return status?.tone ?? (pastRevision ? "warn" : "neutral");
-}
-
-function deriveShellViewFlags(
-  props: Pick<
-    ConsoleBodyProps,
-    "status" | "pastRevision" | "replyShelf" | "drawerOpen" | "copyFallbackText"
-  > & { readonly tucked: boolean },
-) {
-  const {
-    status,
-    pastRevision,
-    replyShelf,
-    tucked,
-    drawerOpen,
-    copyFallbackText,
-  } = props;
-  const hasDrawer = status !== null && hasStatusDrawer(status);
-  const showDrawer = drawerOpen && hasDrawer;
-  const shelfActive = hasShelves(status, pastRevision, replyShelf);
-  const effectiveTucked = tucked && status !== null && !shelfActive;
-  const isCard =
-    !effectiveTucked &&
-    (showDrawer || Boolean(copyFallbackText) || shelfActive);
-  const shellClass = effectiveTucked
-    ? "tec is-tucked"
-    : "tec" + (isCard ? " is-card" : "");
-  return {
-    hasDrawer,
-    showDrawer,
-    effectiveTucked,
-    shellClass,
-    shellTone: resolveShellTone(status, pastRevision),
-  };
-}
-
-function ConsoleShell(
-  props: ConsoleBodyProps & {
-    readonly tucked: boolean;
-    readonly visible: boolean;
-    readonly statusSlot: StatusSlot;
-    readonly activityBar: ActivityBarMode;
-    readonly consoleRef: { current: HTMLOutputElement | null };
-    readonly onExpand: () => void;
-  },
-): ReactElement {
-  const { status } = props;
-  const narrow = useVisualViewportSelect((snap) => snap.narrow);
-  const view = deriveShellViewFlags(props);
-  const { edge, align } = resolveStatusSlotAttrs(props.statusSlot);
-  return (
-    <div
-      className="tec-stage"
-      data-pair-ignore="1"
-      data-edge={edge}
-      data-align={align}
-      aria-hidden={props.visible ? undefined : "true"}
-      inert={!props.visible || undefined}
-    >
-      <output
-        ref={props.consoleRef}
-        className={view.shellClass}
-        aria-live="polite"
-        data-tone={view.shellTone}
-        data-edge={edge}
-        data-activity-bar={props.activityBar}
-        data-busy={status?.busy ? "true" : undefined}
-        data-idle={status?.idle ? "true" : undefined}
-      >
-        {view.effectiveTucked && status ? (
-          <ConsoleTuckedContent
-            status={status}
-            narrow={narrow}
-            edge={edge}
-            onExpand={props.onExpand}
-          />
-        ) : (
-          <ConsoleExpandedBody
-            {...props}
-            hasDrawer={view.hasDrawer}
-            drawerOpen={view.showDrawer}
-          />
-        )}
-        {status && renderConsoleHairline(status, props.activityBar)}
-      </output>
-    </div>
-  );
-}
-
-interface ConsoleDerivedState {
-  readonly attentionKey: string;
-  readonly drawerOpen: boolean;
-  readonly tucked: boolean;
-  readonly copyFallbackText: string | null;
-}
-
-function deriveConsoleUiState(
-  status: StatusPillModel | null,
-  keys: {
-    drawerOpen: boolean;
-    tuckedForKey: string | null;
-    expandedForKey: string | null;
-    statusVisibility: StatusVisibility;
-    copyFallback: { key: string; text: string } | null;
-  },
-): ConsoleDerivedState {
-  const attentionKey = statusAttentionKey(status);
-  if (!status) {
-    return {
-      attentionKey,
-      drawerOpen: false,
-      tucked: false,
-      copyFallbackText: null,
-    };
-  }
-  const retractable = canRetractStatus(status);
-  const tucked =
-    retractable &&
-    (keys.statusVisibility === "tucked"
-      ? keys.expandedForKey !== attentionKey
-      : keys.tuckedForKey === attentionKey);
-  return {
-    attentionKey,
-    drawerOpen: hasStatusDrawer(status) && keys.drawerOpen,
-    tucked,
-    copyFallbackText:
-      keys.copyFallback?.key === attentionKey ? keys.copyFallback.text : null,
-  };
-}
-
 const selectViewportSizeKey = (snap: {
   readonly width: number;
   readonly height: number;
 }): string => `${Math.round(snap.width)}x${Math.round(snap.height)}`;
+
+const selectViewportClassKey = (snap: {
+  readonly narrow: boolean;
+  readonly coarse: boolean;
+}): string => `${snap.narrow ? 1 : 0}:${snap.coarse ? 1 : 0}`;
 
 function useConsolePreferences(): {
   readonly statusSlot: StatusSlot;
@@ -624,8 +358,8 @@ function useConsolePreferences(): {
   readonly staleRunMinutes: number;
 } {
   const vpKey = useVisualViewportSelect(selectViewportSizeKey);
-  const [, setPrefsTick] = useState(0);
-  useEffect(() => subscribeOverlayPrefs(() => setPrefsTick((n) => n + 1)), []);
+  const [, setTick] = useState(0);
+  useEffect(() => subscribeOverlayPrefs(() => setTick((n) => n + 1)), []);
   const [vw, vh] = vpKey.split("x").map((v) => Number(v) || undefined);
   const prefs = readOverlayPrefs();
   return {
@@ -636,7 +370,7 @@ function useConsolePreferences(): {
   };
 }
 
-function readConsoleShortcutAction(event: Event): string | null {
+function readShortcutAction(event: Event): string | null {
   const detail: unknown = event instanceof CustomEvent ? event.detail : null;
   const action =
     typeof detail === "object" && detail !== null
@@ -647,9 +381,7 @@ function readConsoleShortcutAction(event: Event): string | null {
 
 function useConsoleShortcuts(opts: {
   readonly visible: boolean;
-  readonly canDrawer: boolean;
-  readonly canTuck: boolean;
-  readonly tucked: boolean;
+  readonly model: ConsoleViewModel;
   readonly onToggleDrawer: () => void;
   readonly onUntuckAndOpen: () => void;
   readonly onTuck: () => void;
@@ -663,15 +395,13 @@ function useConsoleShortcuts(opts: {
     const onShortcut = (event: Event): void => {
       const cur = optsRef.current;
       if (!cur.visible) return;
-      const action = readConsoleShortcutAction(event);
+      const action = readShortcutAction(event);
       if (action === "toggle_tuck") {
-        if (cur.tucked) cur.onExpand();
-        else if (cur.canTuck) cur.onTuck();
-        return;
-      }
-      if (action === "toggle_drawer") {
-        if (cur.tucked) cur.onUntuckAndOpen();
-        else if (cur.canDrawer) cur.onToggleDrawer();
+        if (cur.model.tucked) cur.onExpand();
+        else if (cur.model.canRetract) cur.onTuck();
+      } else if (action === "toggle_drawer") {
+        if (cur.model.tucked) cur.onUntuckAndOpen();
+        else if (cur.model.hasDrawer) cur.onToggleDrawer();
       }
     };
     window.addEventListener("pair-overlay:console-shortcut", onShortcut);
@@ -686,187 +416,31 @@ interface ShownConsoleSnapshot {
   readonly past: PastRevisionConsoleInfo | null;
 }
 
-const EMPTY_SHOWN_CONSOLE: ShownConsoleSnapshot = { status: null, past: null };
+const EMPTY_SHOWN: ShownConsoleSnapshot = { status: null, past: null };
 
 function useShownConsole(opts: {
   readonly status: StatusPillModel | null;
   readonly pastRevision: PastRevisionConsoleInfo | null;
   readonly hidden: boolean;
   readonly consoleRef: { current: HTMLOutputElement | null };
-}): {
-  readonly shownStatus: StatusPillModel | null;
-  readonly shownPast: PastRevisionConsoleInfo | null;
-  readonly visible: boolean;
-} {
+}) {
   const { status, pastRevision, hidden, consoleRef } = opts;
   const visible = (status !== null || pastRevision !== null) && !hidden;
-  const [shown, setShown] = useState<ShownConsoleSnapshot>(() =>
-    visible ? { status, past: pastRevision } : EMPTY_SHOWN_CONSOLE,
+  const [shown, setShown] = useState(() =>
+    visible ? { status, past: pastRevision } : EMPTY_SHOWN,
   );
   if (visible && (shown.status !== status || shown.past !== pastRevision)) {
     setShown({ status, past: pastRevision });
   }
   const active = visible ? { status, past: pastRevision } : shown;
-  const present = active.status !== null || active.past !== null;
-  const handleExited = useCallback((): void => {
-    setShown(EMPTY_SHOWN_CONSOLE);
-  }, []);
+  const handleExited = useCallback(() => setShown(EMPTY_SHOWN), []);
   usePresencePhase({
     targets: [consoleRef],
-    present,
+    present: active.status !== null || active.past !== null,
     closing: !visible,
     onExited: handleExited,
   });
-  return {
-    shownStatus: active.status,
-    shownPast: active.past,
-    visible,
-  };
-}
-
-const selectViewportClassKey = (snap: {
-  readonly narrow: boolean;
-  readonly coarse: boolean;
-}): string => `${snap.narrow ? 1 : 0}:${snap.coarse ? 1 : 0}`;
-
-function useDismissedReplyKeys(): {
-  readonly dismissed: ReadonlySet<string>;
-  readonly dismiss: (key: string) => void;
-} {
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const dismiss = useCallback((key: string): void => {
-    setDismissed((prev) => (prev.has(key) ? prev : new Set([...prev, key])));
-  }, []);
-  return { dismissed, dismiss };
-}
-
-function isConsoleDismissActive(
-  visible: boolean,
-  ui: ConsoleDerivedState,
-): boolean {
-  return visible && !ui.tucked && Boolean(ui.drawerOpen || ui.copyFallbackText);
-}
-
-function useConsoleInteractiveState(opts: {
-  readonly status: StatusPillModel | null;
-  readonly pastRevision: PastRevisionConsoleInfo | null;
-  readonly statusVisibility: StatusVisibility;
-  readonly statusSlot: StatusSlot;
-  readonly visible: boolean;
-  readonly consoleRef: { current: HTMLOutputElement | null };
-  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
-}) {
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
-  const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
-  const [drawerMorphTick, setDrawerMorphTick] = useState(0);
-  const [copyFallback, setCopyFallback] = useState<{
-    key: string;
-    text: string;
-  } | null>(null);
-  const replies = useDismissedReplyKeys();
-  const canOpenDrawer = opts.status !== null && hasStatusDrawer(opts.status);
-  const canTuck = opts.status !== null && canRetractStatus(opts.status);
-  const effectiveDrawerOpen = drawerOpen && canOpenDrawer;
-  if (drawerOpen && !canOpenDrawer) setDrawerOpen(false);
-  const replyShelf = useMemo(
-    () => buildReplyShelfData(opts.status, replies.dismissed),
-    [opts.status, replies.dismissed],
-  );
-  const ui = deriveConsoleUiState(opts.status, {
-    drawerOpen: effectiveDrawerOpen,
-    tuckedForKey,
-    expandedForKey,
-    statusVisibility: opts.statusVisibility,
-    copyFallback,
-  });
-  const morphKey = buildMorphKey({
-    status: opts.status,
-    pastRevision: opts.pastRevision,
-    replyShelfKey: replyShelf?.key ?? "",
-    ui,
-    visible: Boolean(opts.status || opts.pastRevision),
-    drawerMorphTick,
-  });
-  const { captureRect } = useBoxMorph(opts.consoleRef, {
-    morphKey,
-    resetKey: opts.statusSlot,
-    observeResize: true,
-    disabled: morphKey === "hidden",
-    requireOpenPhase: true,
-  });
-  const onBeforeLayoutChange = useCallback((): void => {
-    captureRect();
-    setDrawerMorphTick((n) => n + 1);
-  }, [captureRect]);
-  const collapse = useCallback((): void => {
-    captureRect();
-    setDrawerOpen(false);
-    setCopyFallback(null);
-  }, [captureRect]);
-  const onExpand = useCallback((): void => {
-    captureRect();
-    setTuckedForKey(null);
-    setExpandedForKey(ui.attentionKey);
-  }, [captureRect, ui.attentionKey]);
-  const onToggleDrawer = useCallback((): void => {
-    captureRect();
-    setDrawerOpen((prev) => !prev);
-  }, [captureRect]);
-  const onTuck = useCallback((): void => {
-    collapse();
-    setTuckedForKey(ui.attentionKey);
-    setExpandedForKey(null);
-  }, [collapse, ui.attentionKey]);
-  const onUntuckAndOpen = useCallback((): void => {
-    onExpand();
-    if (canOpenDrawer) setDrawerOpen(true);
-  }, [onExpand, canOpenDrawer]);
-  const onOpenRun = useCallback(
-    (run: CalmRunSummary): void => {
-      const action = resolveRunAction(run);
-      if (!action) return;
-      captureRect();
-      setDrawerOpen(false);
-      opts.onStatusAction(action);
-    },
-    [captureRect, opts],
-  );
-  const onCopyFallback = useCallback(
-    (text: string | null): void => {
-      captureRect();
-      setCopyFallback(text ? { key: ui.attentionKey, text } : null);
-    },
-    [captureRect, ui.attentionKey],
-  );
-  useConsoleShortcuts({
-    visible: opts.visible,
-    canDrawer: canOpenDrawer,
-    canTuck,
-    tucked: ui.tucked,
-    onToggleDrawer,
-    onUntuckAndOpen,
-    onTuck,
-    onExpand,
-  });
-  useConsoleDismiss(
-    isConsoleDismissActive(opts.visible, ui),
-    opts.consoleRef,
-    collapse,
-  );
-  return {
-    ui,
-    replyShelf,
-    onDismissReply: replies.dismiss,
-    onExpand,
-    onToggleDrawer,
-    onTuck,
-    onBeforeLayoutChange,
-    onOpenRun,
-    onCopyFallback,
-  };
+  return { shownStatus: active.status, shownPast: active.past, visible };
 }
 
 function resolveSteadyStatusHeight(opts: {
@@ -925,6 +499,247 @@ function useSyncStatusClearanceVars(opts: {
   );
 }
 
+function useConsoleController(opts: {
+  readonly status: StatusPillModel | null;
+  readonly pastRevision: PastRevisionConsoleInfo | null;
+  readonly statusVisibility: StatusVisibility;
+  readonly statusSlot: StatusSlot;
+  readonly visible: boolean;
+  readonly consoleRef: { current: HTMLOutputElement | null };
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+}) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [tuckedForKey, setTuckedForKey] = useState<string | null>(null);
+  const [expandedForKey, setExpandedForKey] = useState<string | null>(null);
+  const [drawerMorphTick, setDrawerMorphTick] = useState(0);
+  const [dismissedReplies, setDismissedReplies] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [copyFallback, setCopyFallback] = useState<{
+    key: string;
+    text: string;
+  } | null>(null);
+
+  const model = deriveConsoleModel({
+    status: opts.status,
+    pastRevision: opts.pastRevision,
+    dismissedReplies,
+    statusVisibility: opts.statusVisibility,
+    drawerOpen,
+    tuckedForKey,
+    expandedForKey,
+    copyFallback,
+    drawerMorphTick,
+  });
+  if (drawerOpen && !model.hasDrawer) setDrawerOpen(false);
+
+  const { captureRect } = useBoxMorph(opts.consoleRef, {
+    morphKey: model.morphKey,
+    resetKey: opts.statusSlot,
+    observeResize: true,
+    disabled: model.morphKey === "hidden",
+    requireOpenPhase: true,
+  });
+  const onBeforeLayoutChange = useCallback((): void => {
+    captureRect();
+    setDrawerMorphTick((n) => n + 1);
+  }, [captureRect]);
+  const collapse = useCallback((): void => {
+    captureRect();
+    setDrawerOpen(false);
+    setCopyFallback(null);
+  }, [captureRect]);
+  const onExpand = useCallback((): void => {
+    captureRect();
+    setTuckedForKey(null);
+    setExpandedForKey(model.attentionKey);
+  }, [captureRect, model.attentionKey]);
+  const onToggleDrawer = useCallback((): void => {
+    captureRect();
+    setDrawerOpen((prev) => !prev);
+  }, [captureRect]);
+  const onTuck = useCallback((): void => {
+    collapse();
+    setTuckedForKey(model.attentionKey);
+    setExpandedForKey(null);
+  }, [collapse, model.attentionKey]);
+  const onUntuckAndOpen = useCallback((): void => {
+    onExpand();
+    if (model.hasDrawer) setDrawerOpen(true);
+  }, [onExpand, model.hasDrawer]);
+  const onOpenRun = useCallback(
+    (run: CalmRunSummary): void => {
+      const action = resolveRunAction(run);
+      if (!action) return;
+      captureRect();
+      setDrawerOpen(false);
+      opts.onStatusAction(action);
+    },
+    [captureRect, opts],
+  );
+  const onCopyFallback = useCallback(
+    (text: string | null): void => {
+      captureRect();
+      setCopyFallback(text ? { key: model.attentionKey, text } : null);
+    },
+    [captureRect, model.attentionKey],
+  );
+  const onDismissReply = useCallback((key: string): void => {
+    setDismissedReplies((prev) =>
+      prev.has(key) ? prev : new Set([...prev, key]),
+    );
+  }, []);
+
+  useConsoleShortcuts({
+    visible: opts.visible,
+    model,
+    onToggleDrawer,
+    onUntuckAndOpen,
+    onTuck,
+    onExpand,
+  });
+  useConsoleDismiss(
+    opts.visible &&
+      !model.tucked &&
+      Boolean(model.showDrawer || model.copyFallbackText),
+    opts.consoleRef,
+    collapse,
+  );
+  return {
+    model,
+    onDismissReply,
+    onExpand,
+    onToggleDrawer,
+    onTuck,
+    onBeforeLayoutChange,
+    onOpenRun,
+    onCopyFallback,
+  };
+}
+
+function ConsoleExpandedBody(props: {
+  readonly model: ConsoleViewModel;
+  readonly openThreadId?: string | null;
+  readonly staleRunMinutes: number;
+  readonly ctrl: ReturnType<typeof useConsoleController>;
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}): ReactElement {
+  const { model, ctrl } = props;
+  const onCopyText = (text: string): void => ctrl.onCopyFallback(text);
+  return (
+    <>
+      {model.primary && (
+        <PrimaryRow
+          status={model.primary}
+          hasDrawer={model.hasDrawer}
+          drawerOpen={model.showDrawer}
+          retractable={model.canRetract}
+          onToggleDrawer={ctrl.onToggleDrawer}
+          onTuck={ctrl.onTuck}
+          onStatusAction={props.onStatusAction}
+          onDismissWake={props.onDismissWake}
+          onRetryWake={props.onRetryWake}
+          onCopyFallback={onCopyText}
+        />
+      )}
+      <ConsoleShelves
+        hasPrimary={model.primary !== null}
+        shelves={model.shelves}
+        pastRevision={model.pastRevision}
+        replyShelf={model.replyShelf}
+        onDismissReply={ctrl.onDismissReply}
+        onStatusAction={props.onStatusAction}
+        onDismissWake={props.onDismissWake}
+        onRetryWake={props.onRetryWake}
+        onCopyFallback={onCopyText}
+      />
+      {model.primary && model.showDrawer && (
+        <RunDrawer
+          status={model.primary}
+          openThreadId={props.openThreadId}
+          staleRunMinutes={props.staleRunMinutes}
+          onBeforeLayoutChange={ctrl.onBeforeLayoutChange}
+          onOpenRun={ctrl.onOpenRun}
+          onPingRun={props.onPingRun}
+          onCopyFallback={onCopyText}
+        />
+      )}
+      {model.copyFallbackText && (
+        <CopyFallbackPanel
+          text={model.copyFallbackText}
+          onClose={() => ctrl.onCopyFallback(null)}
+        />
+      )}
+    </>
+  );
+}
+
+function ConsoleStage(props: {
+  readonly model: ConsoleViewModel;
+  readonly visible: boolean;
+  readonly narrow: boolean;
+  readonly edge: "top" | "bottom";
+  readonly align: "left" | "center" | "right";
+  readonly activityBar: ActivityBarMode;
+  readonly staleRunMinutes: number;
+  readonly openThreadId?: string | null;
+  readonly consoleRef: { current: HTMLOutputElement | null };
+  readonly ctrl: ReturnType<typeof useConsoleController>;
+  readonly onStatusAction: TopEdgeConsoleProps["onStatusAction"];
+  readonly onDismissWake?: (key: string) => void;
+  readonly onRetryWake: TopEdgeConsoleProps["onRetryWake"];
+  readonly onPingRun?: (runId: string) => Promise<void> | void;
+}): ReactElement {
+  const { model, visible, edge, align, activityBar, ctrl } = props;
+  return (
+    <div
+      className="tec-stage"
+      data-pair-ignore="1"
+      data-edge={edge}
+      data-align={align}
+      aria-hidden={visible ? undefined : "true"}
+      inert={!visible || undefined}
+    >
+      <output
+        ref={props.consoleRef}
+        className={model.shellClass}
+        aria-live="polite"
+        data-tone={model.shellTone}
+        data-edge={edge}
+        data-activity-bar={activityBar}
+        data-busy={model.primary?.busy ? "true" : undefined}
+        data-idle={model.primary?.idle ? "true" : undefined}
+      >
+        {model.tucked && model.primary ? (
+          <ConsoleTuckedContent
+            status={model.primary}
+            narrow={props.narrow}
+            edge={edge}
+            onExpand={ctrl.onExpand}
+          />
+        ) : (
+          <ConsoleExpandedBody
+            model={model}
+            openThreadId={props.openThreadId}
+            staleRunMinutes={props.staleRunMinutes}
+            ctrl={ctrl}
+            onStatusAction={props.onStatusAction}
+            onDismissWake={props.onDismissWake}
+            onRetryWake={props.onRetryWake}
+            onPingRun={props.onPingRun}
+          />
+        )}
+        {model.primary && (
+          <ConsoleHairline status={model.primary} activityBar={activityBar} />
+        )}
+      </output>
+    </div>
+  );
+}
+
 export function TopEdgeConsole(
   props: TopEdgeConsoleProps,
 ): ReactElement | null {
@@ -935,6 +750,7 @@ export function TopEdgeConsole(
   const [narrowFlag, coarseFlag] = useVisualViewportSelect(
     selectViewportClassKey,
   ).split(":");
+  const narrow = narrowFlag === "1";
   const consoleRef = useRef<HTMLOutputElement | null>(null);
   const effectiveStatus = useMemo(
     () =>
@@ -950,7 +766,7 @@ export function TopEdgeConsole(
     hidden: Boolean(hidden),
     consoleRef,
   });
-  const ctrl = useConsoleInteractiveState({
+  const ctrl = useConsoleController({
     status: shownStatus,
     pastRevision: shownPast,
     statusVisibility,
@@ -959,34 +775,32 @@ export function TopEdgeConsole(
     consoleRef,
     onStatusAction,
   });
+  const { edge, align } = resolveStatusSlotAttrs(statusSlot);
   useSyncStatusClearanceVars({
     consoleRef,
     active: Boolean(effectiveStatus || pastRevision),
-    edge: resolveStatusSlotAttrs(statusSlot).edge,
-    tucked: Boolean(ctrl.ui.tucked && shownStatus),
-    narrow: narrowFlag === "1",
+    edge,
+    tucked: Boolean(ctrl.model.tucked && shownStatus),
+    narrow,
     coarse: coarseFlag === "1",
   });
-
-  if (!shownStatus && !shownPast) return null;
+  if (!ctrl.model.primary && !ctrl.model.pastRevision) return null;
   return (
-    <ConsoleShell
-      {...ctrl}
-      status={shownStatus}
-      pastRevision={shownPast}
-      tucked={ctrl.ui.tucked}
+    <ConsoleStage
+      model={ctrl.model}
       visible={visible}
-      drawerOpen={ctrl.ui.drawerOpen}
-      staleRunMinutes={staleRunMinutes}
-      copyFallbackText={ctrl.ui.copyFallbackText}
-      openThreadId={openThreadId}
-      statusSlot={statusSlot}
+      narrow={narrow}
+      edge={edge}
+      align={align}
       activityBar={activityBar}
+      staleRunMinutes={staleRunMinutes}
+      openThreadId={openThreadId}
       consoleRef={consoleRef}
-      onPingRun={props.onPingRun}
+      ctrl={ctrl}
       onStatusAction={onStatusAction}
       onDismissWake={props.onDismissWake}
       onRetryWake={props.onRetryWake}
+      onPingRun={props.onPingRun}
     />
   );
 }

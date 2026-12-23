@@ -27,7 +27,7 @@ import {
   MAX_DRAWER_STEPS,
   msUntilNextMinuteBoundary,
   nextRunsMinuteBoundaryMs,
-} from "../src/state/calmStatus.ts";
+} from "../src/state/consoleModel.ts";
 import {
   computeDockVisibleLimit,
   computeOverflowMenuPosition,
@@ -113,7 +113,6 @@ void test("calm minute-step elapsed formatting, mobile short text, and minute-bo
   const zero = formatCalmElapsed(0);
   assert.equal(zero.text, "just now");
   assert.equal(zero.isJustNow, true);
-  assert.equal(zero.isHourScale, false);
 
   const subMinute = formatCalmElapsed(59_999);
   assert.equal(subMinute.text, "just now");
@@ -126,20 +125,16 @@ void test("calm minute-step elapsed formatting, mobile short text, and minute-bo
   const threeMin = formatCalmElapsed(3 * 60_000 + 42_000);
   assert.equal(threeMin.text, "3 min");
   assert.equal(threeMin.isJustNow, false);
-  assert.equal(threeMin.isHourScale, false);
   assert.equal(formatCalmMobileText("Working", threeMin), "Working · 3 min");
 
   const fiftyNineMin = formatCalmElapsed(59 * 60_000 + 1_000);
   assert.equal(fiftyNineMin.text, "59 min");
-  assert.equal(fiftyNineMin.isHourScale, false);
 
   const exactHour = formatCalmElapsed(60 * 60_000);
   assert.equal(exactHour.text, "1 h");
-  assert.equal(exactHour.isHourScale, true);
 
   const hourFive = formatCalmElapsed(65 * 60_000 + 15_000);
   assert.equal(hourFive.text, "1 h 5 min");
-  assert.equal(hourFive.isHourScale, true);
 
   // Minute-boundary wakeup (zero per-second ticking)
   const t0 = Date.parse("2026-12-12T00:00:00.000Z");

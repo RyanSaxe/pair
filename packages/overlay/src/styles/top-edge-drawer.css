@@ -255,11 +255,6 @@
   padding: 3px 0;
 }
 
-.tec-tl-exiting {
-  overflow: hidden;
-  pointer-events: none;
-}
-
 .tec-tl-item[data-state="running"] {
   color: var(--fg);
   font-weight: 500;

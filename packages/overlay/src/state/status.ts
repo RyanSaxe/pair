@@ -1,9 +1,6 @@
 /**
  * Pure status pill priority selector, unread reply key derivation, wake
- * failure lookup, and harness display-name formatter. Resolves the single
- * highest-priority status pill from connection health, in-flight sends, action
- * errors, live agent status, reply banners (suppressing open/seen threads),
- * delete-undo toast, dismissible wake delivery receipts, and waiting state.
+ * failure lookup, and harness display-name formatter.
  */
 import type {
   ConnectionState,
@@ -16,7 +13,6 @@ import type {
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { WakeRetryRequest } from "../transport.ts";
-import { readStorageJson, writeStorageJson } from "./storage.ts";
 import {
   deriveCalmLiveStatus,
   DONE_PILL_DRAIN_MS,
@@ -25,7 +21,8 @@ import {
   groupRunsForDrawer,
   type CalmRunSummary,
   type CalmStatusSummary,
-} from "./calmStatus.ts";
+} from "./consoleModel.ts";
+import { readStorageJson, writeStorageJson } from "./storage.ts";
 
 export type StatusPillTone = "warn" | "accent" | "ok" | "neutral" | "danger";
 
@@ -42,33 +39,36 @@ export type StatusPillAction =
 export const UNDO_DELETE_DURATION_MS = 3500;
 export const SENT_TOAST_DURATION_MS = 3000;
 
-export interface StatusPillModel {
-  tone: StatusPillTone;
-  text: string;
-  shortText?: string;
+/** Flat, non-recursive shelf notice attached beneath the primary console row. */
+export interface StatusShelfItem {
+  readonly tone: StatusPillTone;
+  readonly text: string;
+  readonly shortText?: string;
+  readonly busy?: boolean;
+  readonly copyText?: string;
+  readonly copyLabel?: string;
+  readonly copyFallback?: boolean;
+  readonly retryTarget?: WakeRetryRequest;
+  readonly actionLabel?: string;
+  readonly actionTone?: "accent" | "ok" | "neutral";
+  readonly action?: StatusPillAction;
+  readonly dismissKey?: string;
+  readonly persistent?: boolean;
+  readonly bypassSuppress?: boolean;
+  readonly drainDurationMs?: number;
+}
+
+export interface StatusPillModel extends StatusShelfItem {
   calmLabel?: string;
   elapsedText?: string;
   elapsedIsJustNow?: boolean;
-  elapsedIsHourScale?: boolean;
   runs?: readonly CalmRunSummary[];
   drawerEnabled?: boolean;
   drawerOfflineHandoff?: boolean;
-  busy?: boolean;
   idle?: boolean;
-  copyText?: string;
-  copyLabel?: string;
-  copyFallback?: boolean;
-  retryTarget?: WakeRetryRequest;
-  actionLabel?: string;
-  actionTone?: "accent" | "ok" | "neutral";
-  action?: StatusPillAction;
   secondaryLabel?: string;
   secondaryAction?: StatusPillAction;
-  dismissKey?: string;
-  persistent?: boolean;
-  bypassSuppress?: boolean;
-  drainDurationMs?: number;
-  extraStates?: readonly StatusPillModel[];
+  shelves?: readonly StatusShelfItem[];
 }
 
 export type StatusBanner =
@@ -102,6 +102,19 @@ export interface StatusPillInput {
   nowMs?: number;
 }
 
+export interface SeenRepliesState {
+  threads: Record<string, string>;
+  submissionReplyId: string | null;
+}
+
+export interface WakeFailureSummary {
+  key: string;
+  receipt: DeliveryReceipt;
+  retryTarget: WakeRetryRequest;
+}
+
+// ── Seen replies & delivery receipts ──
+
 export function threadLatestAgentReplyKey(thread: Thread): string | null {
   let agentCount = 0;
   let lastId = "";
@@ -124,11 +137,6 @@ export function latestSubmissionReplyId(
     if (reply) return reply.id;
   }
   return null;
-}
-
-export interface SeenRepliesState {
-  threads: Record<string, string>;
-  submissionReplyId: string | null;
 }
 
 export function readSeenState(artifactId: string): SeenRepliesState {
@@ -154,6 +162,31 @@ export function writeSeenState(
   next: SeenRepliesState,
 ): void {
   writeStorageJson("session", `pair-mcp:seen:${artifactId}`, next);
+}
+
+function patchThreadDelivery(
+  thread: Thread,
+  receipt: DeliveryReceipt,
+  messageId?: string,
+): Thread {
+  let idx = messageId
+    ? thread.messages.findIndex((m) => m.id === messageId)
+    : -1;
+  if (idx === -1 && !messageId) {
+    for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
+      if (thread.messages[i]?.author === "reviewer") {
+        idx = i;
+        break;
+      }
+    }
+  }
+  if (idx === -1) return thread;
+  return {
+    ...thread,
+    messages: thread.messages.map((msg, i) =>
+      i === idx ? { ...msg, delivery: receipt } : msg,
+    ),
+  };
 }
 
 export function applyDeliveryEvent(
@@ -189,31 +222,6 @@ export function applyDeliveryEvent(
   return patched;
 }
 
-function patchThreadDelivery(
-  thread: Thread,
-  receipt: DeliveryReceipt,
-  messageId?: string,
-): Thread {
-  let msgIndex = -1;
-  if (messageId) {
-    msgIndex = thread.messages.findIndex((m) => m.id === messageId);
-  } else {
-    for (let i = thread.messages.length - 1; i >= 0; i -= 1) {
-      if (thread.messages[i]?.author === "reviewer") {
-        msgIndex = i;
-        break;
-      }
-    }
-  }
-  if (msgIndex === -1) return thread;
-  return {
-    ...thread,
-    messages: thread.messages.map((msg, i) =>
-      i === msgIndex ? { ...msg, delivery: receipt } : msg,
-    ),
-  };
-}
-
 export function computeUnreadThreadIds(
   feedback: FeedbackState,
   seenThreadReplyKeys: Readonly<Record<string, string>>,
@@ -229,13 +237,6 @@ export function computeUnreadThreadIds(
   return unread;
 }
 
-interface PendingTarget {
-  kind: "submission" | "thread";
-  timestamp: string;
-  receipt?: DeliveryReceipt;
-  retryTarget: WakeRetryRequest;
-}
-
 const HARNESS_LABELS: Readonly<Record<string, string>> = {
   codex: "Codex",
   "claude-code": "Claude Code",
@@ -248,14 +249,24 @@ const HARNESS_LABELS: Readonly<Record<string, string>> = {
 
 export function formatHarness(harness: string): string {
   const key = harness.trim().toLowerCase();
-  const known = HARNESS_LABELS[key];
-  if (known) return known;
-  return harness
-    .trim()
-    .split(/[-_\s]+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+  return (
+    HARNESS_LABELS[key] ??
+    harness
+      .trim()
+      .split(/[-_\s]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(" ")
+  );
+}
+
+// ── Pending targets & wake failure ──
+
+interface PendingTarget {
+  kind: "submission" | "thread";
+  timestamp: string;
+  receipt?: DeliveryReceipt;
+  retryTarget: WakeRetryRequest;
 }
 
 function latestPendingSubmission(
@@ -279,15 +290,13 @@ function unansweredThreadMessage(thread: Thread): ThreadMessage | null {
   if (thread.resolved) return null;
   const last = thread.messages.at(-1);
   if (!last || last.author !== "reviewer") return null;
-  if (thread.acknowledgedMessageId === last.id) return null;
-  return last;
+  return thread.acknowledgedMessageId === last.id ? null : last;
 }
 
 function collectPendingTargets(feedback: FeedbackState): PendingTarget[] {
   const targets: PendingTarget[] = [];
   const pendingSub = latestPendingSubmission(feedback.submissions);
   if (pendingSub) targets.push(pendingSub);
-
   for (const thread of feedback.threads) {
     const msg = unansweredThreadMessage(thread);
     if (!msg) continue;
@@ -308,44 +317,21 @@ function collectPendingTargets(feedback: FeedbackState): PendingTarget[] {
 function pickLatest(targets: readonly PendingTarget[]): PendingTarget | null {
   let latest: PendingTarget | null = null;
   for (const item of targets) {
-    if (!latest || item.timestamp >= latest.timestamp) {
-      latest = item;
-    }
+    if (!latest || item.timestamp >= latest.timestamp) latest = item;
   }
   return latest;
-}
-
-function selectConnectionPill(
-  connectionState: ConnectionState,
-): StatusPillModel | null {
-  if (connectionState === "offline") {
-    return {
-      tone: "warn",
-      text: "Disconnected · Reconnecting…",
-      busy: true,
-    };
-  }
-  if (connectionState === "reconnecting") {
-    return { tone: "warn", text: "Reconnecting…", busy: true };
-  }
-  return null;
 }
 
 function latestDeliveryFailure(
   targets: readonly PendingTarget[],
 ): PendingTarget | null {
-  const failed = targets.filter(
-    (t) =>
-      t.receipt?.state === "wake_unavailable" ||
-      t.receipt?.state === "wake_failed",
+  return pickLatest(
+    targets.filter(
+      (t) =>
+        t.receipt?.state === "wake_unavailable" ||
+        t.receipt?.state === "wake_failed",
+    ),
   );
-  return pickLatest(failed);
-}
-
-export interface WakeFailureSummary {
-  key: string;
-  receipt: DeliveryReceipt;
-  retryTarget: WakeRetryRequest;
 }
 
 export function latestWakeFailure(
@@ -360,22 +346,7 @@ export function latestWakeFailure(
   };
 }
 
-function formatDeliveryFailurePill(target: PendingTarget): StatusPillModel {
-  const receipt = target.receipt;
-  const text =
-    receipt?.state === "wake_unavailable"
-      ? "Saved · Agent not connected"
-      : "Saved · Couldn't reach agent";
-  return {
-    tone: "warn",
-    text,
-    copyText: receipt?.fallbackPrompt,
-    copyLabel: "Copy prompt",
-    retryTarget: target.retryTarget,
-    dismissKey: `${target.kind}:${target.retryTarget.targetId}:${target.timestamp}`,
-    persistent: true,
-  };
-}
+// ── Priority status pill selection ──
 
 interface UnreadReplySummary {
   threadId: string;
@@ -387,8 +358,10 @@ interface UnreadReplySummary {
 function hasAgentReplyAfterReviewer(thread: Thread): boolean {
   if (thread.resolved || !thread.unread) return false;
   const last = thread.messages.at(-1);
-  if (!last || last.author !== "agent") return false;
-  return thread.messages.some((msg) => msg.author === "reviewer");
+  return (
+    last?.author === "agent" &&
+    thread.messages.some((msg) => msg.author === "reviewer")
+  );
 }
 
 function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
@@ -398,12 +371,10 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
     input.openThreadId,
   );
   if (unreadIds.size === 0) return null;
-  const unreadThreads = input.feedback.threads
+  const first = input.feedback.threads
     .filter((t) => unreadIds.has(t.id) && hasAgentReplyAfterReviewer(t))
-    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  const first = unreadThreads[0];
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
   if (!first) return null;
-  const latestKey = threadLatestAgentReplyKey(first) ?? first.updatedAt;
   const numbers = computeItemNumbers(
     input.feedback.notes,
     input.feedback.threads,
@@ -412,8 +383,8 @@ function listUnreadReplies(input: StatusPillInput): UnreadReplySummary | null {
   return {
     threadId: first.id,
     number: numbers.get(first.id) ?? 1,
-    count: unreadThreads.length,
-    latestKey,
+    count: unreadIds.size,
+    latestKey: threadLatestAgentReplyKey(first) ?? first.updatedAt,
   };
 }
 
@@ -422,26 +393,26 @@ function isStatusSupersededByFailure(
   latestFailure: PendingTarget | null,
 ): boolean {
   if (!latestFailure) return false;
-  const hasNewerRun = Object.values(feedback.runs ?? {}).some(
-    (run) => run.updatedAt >= latestFailure.timestamp,
-  );
-  if (hasNewerRun) return false;
+  if (
+    Object.values(feedback.runs ?? {}).some(
+      (run) => run.updatedAt >= latestFailure.timestamp,
+    )
+  ) {
+    return false;
+  }
   const { status } = feedback;
-  if (!status?.text) return true;
-  if (status.text === "Waiting for agent…") return true;
+  if (!status?.text || status.text === "Waiting for agent…") return true;
   return status.updatedAt < latestFailure.timestamp;
 }
 
 function toneForCalmStatus(kind: CalmStatusSummary["kind"]): StatusPillTone {
   if (kind === "done") return "ok";
   if (kind === "waiting_for_you") return "warn";
-  if (kind === "error") return "danger";
-  return "accent";
+  return kind === "error" ? "danger" : "accent";
 }
 
-function buildCalmStatusPill(summary: CalmStatusSummary): StatusPillModel {
-  const isBusy = summary.kind === "working" || summary.kind === "multi_working";
-  const elapsed = summary.elapsed;
+function buildCalmPill(summary: CalmStatusSummary): StatusPillModel {
+  const { elapsed } = summary;
   return {
     tone: toneForCalmStatus(summary.kind),
     text: formatCalmPillText(summary.label, elapsed),
@@ -451,10 +422,9 @@ function buildCalmStatusPill(summary: CalmStatusSummary): StatusPillModel {
           calmLabel: summary.label,
           elapsedText: elapsed.text,
           elapsedIsJustNow: elapsed.isJustNow,
-          elapsedIsHourScale: elapsed.isHourScale,
         }
       : {}),
-    busy: isBusy,
+    busy: summary.kind === "working" || summary.kind === "multi_working",
     ...(summary.kind === "done" ? { drainDurationMs: DONE_PILL_DRAIN_MS } : {}),
     ...(summary.runs.length > 0 ? { runs: summary.runs } : {}),
     ...(summary.hasDrawer ? { drawerEnabled: true } : {}),
@@ -472,11 +442,11 @@ function selectLiveStatusPill(
   if (isStatusSupersededByFailure(feedback, ctx.latestFailure)) return null;
   const summary = deriveCalmLiveStatus(feedback, ctx.nowMs);
   if (!summary) return null;
-  const pill = buildCalmStatusPill(summary);
-  const suppressedByRunningStatus =
+  const pill = buildCalmPill(summary);
+  const suppressedByRun =
     feedback.status?.state === "running" &&
     ctx.unread?.threadId === feedback.status.targetId;
-  if (ctx.unread && !suppressedByRunningStatus) {
+  if (ctx.unread && !suppressedByRun) {
     pill.secondaryLabel = `#${ctx.unread.number} replied ↗`;
     pill.secondaryAction = {
       kind: "open_thread",
@@ -486,13 +456,11 @@ function selectLiveStatusPill(
   return pill;
 }
 
-function isStateDismissed(
-  key: string | undefined,
-  input: StatusPillInput,
-): boolean {
+function isDismissed(key: string | undefined, input: StatusPillInput): boolean {
   if (!key) return false;
-  if (input.dismissedWakeKey === key) return true;
-  return input.dismissedStates?.has(key) === true;
+  return (
+    input.dismissedWakeKey === key || input.dismissedStates?.has(key) === true
+  );
 }
 
 function resolveRevisionReadyNumber(input: StatusPillInput): number | null {
@@ -522,7 +490,7 @@ function selectRevisionReadyState(
   if (rev === null) return null;
   const text = `Updated to v${rev}`;
   const dismissKey = `state:revision_ready:${text}`;
-  if (isStateDismissed(dismissKey, input)) return null;
+  if (isDismissed(dismissKey, input)) return null;
   const pill: StatusPillModel = {
     tone: "ok",
     text,
@@ -537,115 +505,6 @@ function selectRevisionReadyState(
     pill.secondaryAction = { kind: "open_thread", threadId: unread.threadId };
   }
   return pill;
-}
-
-function isWaitingTarget(target: PendingTarget): boolean {
-  const state = target.receipt?.state;
-  if (state === "waking" || state === "delivered") return true;
-  return target.kind === "submission" && state === undefined;
-}
-
-function selectWaitingPill(
-  targets: readonly PendingTarget[],
-  input: StatusPillInput,
-): StatusPillModel | null {
-  const latest = pickLatest(targets.filter(isWaitingTarget));
-  if (!latest) return null;
-  const harness = latest.receipt?.harness;
-  if (latest.kind === "thread") {
-    const threadId = latest.retryTarget.targetId;
-    const numbers = computeItemNumbers(
-      input.feedback.notes,
-      input.feedback.threads,
-      input.feedback.artifactId,
-    );
-    const num = numbers.get(threadId);
-    const shortText =
-      num === undefined ? "Waiting on agent" : `Waiting on agent · #${num}`;
-    const text = harness
-      ? `Sent to ${formatHarness(harness)} · Waiting on #${num ?? "thread"}`
-      : shortText;
-    const openAction =
-      input.openThreadId === threadId
-        ? {}
-        : {
-            actionLabel: "Open ↗",
-            actionTone: "accent" as const,
-            action: { kind: "open_thread" as const, threadId },
-          };
-    return {
-      tone: "accent",
-      text,
-      shortText,
-      busy: true,
-      ...openAction,
-    };
-  }
-  const text = harness
-    ? `Sent to ${formatHarness(harness)} · Waiting for reply…`
-    : "Waiting on agent · Review";
-  return {
-    tone: "accent",
-    text,
-    shortText: "Waiting on agent · Review",
-    busy: true,
-  };
-}
-
-function selectTransientBannerPill(
-  banner: StatusBanner | null | undefined,
-  unread: UnreadReplySummary | null,
-): StatusPillModel | null {
-  if (
-    !banner ||
-    banner.kind === "revision_ready" ||
-    banner.kind === "feedback_sent"
-  ) {
-    return null;
-  }
-  if (banner.kind === "thread_reply") {
-    const countSuffix =
-      unread && unread.count > 1 ? ` (${unread.count} unread)` : "";
-    return {
-      tone: "accent",
-      text: `Thread #${banner.threadNumber} replied${countSuffix}`,
-      actionLabel: `Jump to #${banner.threadNumber} ↗`,
-      actionTone: "accent",
-      action: { kind: "open_thread", threadId: banner.threadId },
-    };
-  }
-  return {
-    tone: "ok",
-    text: banner.summary,
-    action: { kind: "open_sheet" },
-  };
-}
-
-function selectUndoDeletePill(
-  undoDelete: UndoDeleteToast | null | undefined,
-): StatusPillModel | null {
-  if (!undoDelete) return null;
-  return {
-    tone: "neutral",
-    text: `Note ${undoDelete.noteNumber} deleted`,
-    actionLabel: "Undo",
-    action: { kind: "undo_delete", noteId: undoDelete.noteId },
-    drainDurationMs: UNDO_DELETE_DURATION_MS,
-  };
-}
-
-function isSeenThreadBanner(
-  banner: StatusBanner,
-  input: StatusPillInput,
-): boolean {
-  if (banner.kind !== "thread_reply") return false;
-  if (input.openThreadId === banner.threadId) return true;
-  const thread = input.feedback.threads.find((t) => t.id === banner.threadId);
-  if (!thread || !thread.unread) return true;
-  const seenKey = input.seenThreadReplyKeys?.[banner.threadId];
-  if (!seenKey) return false;
-  const latestKey = threadLatestAgentReplyKey(thread);
-  return latestKey !== null && seenKey === latestKey;
 }
 
 function formatHostStatusPill(msg: HostStatusMessage): StatusPillModel {
@@ -667,16 +526,6 @@ function formatHostStatusPill(msg: HostStatusMessage): StatusPillModel {
   };
 }
 
-function selectVisibleTransientBanner(
-  input: StatusPillInput,
-  unread: UnreadReplySummary | null,
-): StatusPillModel | null {
-  const banner = input.banner;
-  if (!banner || banner.kind === "revision_ready") return null;
-  if (isSeenThreadBanner(banner, input)) return null;
-  return selectTransientBannerPill(banner, unread);
-}
-
 function selectFailurePill(
   input: StatusPillInput,
   latestFailure: PendingTarget | null,
@@ -688,8 +537,20 @@ function selectFailurePill(
   ) {
     return null;
   }
-  const pill = formatDeliveryFailurePill(latestFailure);
-  return isStateDismissed(pill.dismissKey, input) ? null : pill;
+  const dismissKey = `${latestFailure.kind}:${latestFailure.retryTarget.targetId}:${latestFailure.timestamp}`;
+  if (isDismissed(dismissKey, input)) return null;
+  return {
+    tone: "warn",
+    text:
+      latestFailure.receipt.state === "wake_unavailable"
+        ? "Saved · Agent not connected"
+        : "Saved · Couldn't reach agent",
+    copyText: latestFailure.receipt.fallbackPrompt,
+    copyLabel: "Copy prompt",
+    retryTarget: latestFailure.retryTarget,
+    dismissKey,
+    persistent: true,
+  };
 }
 
 function selectOfflineState(input: StatusPillInput): StatusPillModel | null {
@@ -698,7 +559,7 @@ function selectOfflineState(input: StatusPillInput): StatusPillModel | null {
   }
   const text = "No live agent · notes stay as drafts";
   const dismissKey = `state:offline:${input.liveness}:${text}`;
-  if (isStateDismissed(dismissKey, input)) return null;
+  if (isDismissed(dismissKey, input)) return null;
   return {
     tone: "danger",
     text,
@@ -721,7 +582,7 @@ function selectHostPersistentState(
   const dismissKey = msg.bypassSuppress
     ? undefined
     : `state:host:${msg.key ?? ""}:${msg.text}`;
-  if (isStateDismissed(dismissKey, input)) return null;
+  if (isDismissed(dismissKey, input)) return null;
   return {
     ...formatHostStatusPill(msg),
     ...(dismissKey ? { dismissKey } : {}),
@@ -729,36 +590,94 @@ function selectHostPersistentState(
   };
 }
 
-function combinePersistentStates(
-  states: readonly StatusPillModel[],
+function selectWaitingPill(
+  targets: readonly PendingTarget[],
+  input: StatusPillInput,
 ): StatusPillModel | null {
-  const first = states[0];
-  if (!first) return null;
-  return states.length > 1 ? { ...first, extraStates: states.slice(1) } : first;
+  const latest = pickLatest(
+    targets.filter((t) => {
+      const s = t.receipt?.state;
+      return (
+        s === "waking" ||
+        s === "delivered" ||
+        (t.kind === "submission" && s === undefined)
+      );
+    }),
+  );
+  if (!latest) return null;
+  const harness = latest.receipt?.harness;
+  if (latest.kind === "thread") {
+    const threadId = latest.retryTarget.targetId;
+    const num = computeItemNumbers(
+      input.feedback.notes,
+      input.feedback.threads,
+      input.feedback.artifactId,
+    ).get(threadId);
+    const shortText =
+      num === undefined ? "Waiting on agent" : `Waiting on agent · #${num}`;
+    return {
+      tone: "accent",
+      text: harness
+        ? `Sent to ${formatHarness(harness)} · Waiting on #${num ?? "thread"}`
+        : shortText,
+      shortText,
+      busy: true,
+      ...(input.openThreadId === threadId
+        ? {}
+        : {
+            actionLabel: "Open ↗",
+            actionTone: "accent" as const,
+            action: { kind: "open_thread" as const, threadId },
+          }),
+    };
+  }
+  return {
+    tone: "accent",
+    text: harness
+      ? `Sent to ${formatHarness(harness)} · Waiting for reply…`
+      : "Waiting on agent · Review",
+    shortText: "Waiting on agent · Review",
+    busy: true,
+  };
 }
 
-function collectPersistentStates(
+function isSeenThreadBanner(
+  banner: Extract<StatusBanner, { kind: "thread_reply" }>,
   input: StatusPillInput,
-  ctx: {
-    latestFailure: PendingTarget | null;
-    unread: UnreadReplySummary | null;
-  },
-): {
-  revisionReady: StatusPillModel | null;
-  urgent: StatusPillModel[];
-  passive: StatusPillModel[];
-} {
-  const revisionReady = selectRevisionReadyState(input, ctx.unread);
-  const urgent: StatusPillModel[] = [];
-  const passive: StatusPillModel[] = [];
-  if (revisionReady) urgent.push(revisionReady);
-  const fail = selectFailurePill(input, ctx.latestFailure);
-  if (fail) urgent.push(fail);
-  const offline = selectOfflineState(input);
-  if (offline) passive.push(offline);
-  const hostState = selectHostPersistentState(input);
-  if (hostState) passive.push(hostState);
-  return { revisionReady, urgent, passive };
+): boolean {
+  if (input.openThreadId === banner.threadId) return true;
+  const thread = input.feedback.threads.find((t) => t.id === banner.threadId);
+  if (!thread || !thread.unread) return true;
+  const seenKey = input.seenThreadReplyKeys?.[banner.threadId];
+  const latestKey = threadLatestAgentReplyKey(thread);
+  return Boolean(seenKey && latestKey !== null && seenKey === latestKey);
+}
+
+function selectVisibleTransientBanner(
+  input: StatusPillInput,
+  unread: UnreadReplySummary | null,
+): StatusPillModel | null {
+  const { banner } = input;
+  if (
+    !banner ||
+    banner.kind === "revision_ready" ||
+    banner.kind === "feedback_sent"
+  ) {
+    return null;
+  }
+  if (banner.kind === "thread_reply") {
+    if (isSeenThreadBanner(banner, input)) return null;
+    const suffix =
+      unread && unread.count > 1 ? ` (${unread.count} unread)` : "";
+    return {
+      tone: "accent",
+      text: `Thread #${banner.threadNumber} replied${suffix}`,
+      actionLabel: `Jump to #${banner.threadNumber} ↗`,
+      actionTone: "accent",
+      action: { kind: "open_thread", threadId: banner.threadId },
+    };
+  }
+  return { tone: "ok", text: banner.summary, action: { kind: "open_sheet" } };
 }
 
 function selectUnreadReplyCue(
@@ -767,11 +686,11 @@ function selectUnreadReplyCue(
 ): StatusPillModel | null {
   if (!unread) return null;
   const dismissKey = `unread:${unread.threadId}:${unread.latestKey}`;
-  if (isStateDismissed(dismissKey, input)) return null;
-  const countSuffix = unread.count > 1 ? ` (${unread.count} unread)` : "";
+  if (isDismissed(dismissKey, input)) return null;
+  const suffix = unread.count > 1 ? ` (${unread.count} unread)` : "";
   return {
     tone: "accent",
-    text: `Thread #${unread.number} replied${countSuffix}`,
+    text: `Thread #${unread.number} replied${suffix}`,
     actionLabel: "Open ↗",
     actionTone: "accent",
     action: { kind: "open_thread", threadId: unread.threadId },
@@ -780,12 +699,71 @@ function selectUnreadReplyCue(
   };
 }
 
-function selectHostStatusByKind(
-  msg: HostStatusMessage | null | undefined,
-  expected: "event" | "activity",
+function attachShelves(
+  primary: StatusPillModel,
+  items: readonly (StatusShelfItem | null)[],
+): StatusPillModel {
+  const active = items.filter((item): item is StatusShelfItem => item !== null);
+  if (active.length === 0) return primary;
+  const bypassSuppress =
+    Boolean(primary.bypassSuppress) ||
+    active.some((item) => Boolean(item.bypassSuppress));
+  return {
+    ...primary,
+    ...(bypassSuppress ? { bypassSuppress: true } : {}),
+    shelves: [...(primary.shelves ?? []), ...active],
+  };
+}
+
+function combineStates(
+  states: readonly StatusPillModel[],
 ): StatusPillModel | null {
-  if (!msg) return null;
-  return (msg.kind ?? "event") === expected ? formatHostStatusPill(msg) : null;
+  const [first, ...rest] = states;
+  return first ? attachShelves(first, rest) : null;
+}
+
+export function buildIdleStatusPill(
+  feedback: FeedbackState,
+  liveness?: "live" | "offline" | "archived",
+  nowMs: number = Date.now(),
+): StatusPillModel | null {
+  if (liveness === "offline" || liveness === "archived") return null;
+  const recentDone = groupRunsForDrawer(feedback, nowMs)
+    .filter((run) => run.state === "done")
+    .slice(0, 6);
+  return {
+    tone: "neutral",
+    text: "No agents working",
+    shortText: "No agents working",
+    busy: false,
+    idle: true,
+    persistent: true,
+    ...(recentDone.length > 0 ? { runs: recentDone, drawerEnabled: true } : {}),
+  };
+}
+
+function selectBlockingStatus(input: StatusPillInput): StatusPillModel | null {
+  if (input.connectionState === "offline") {
+    return { tone: "warn", text: "Disconnected · Reconnecting…", busy: true };
+  }
+  if (input.connectionState === "reconnecting") {
+    return { tone: "warn", text: "Reconnecting…", busy: true };
+  }
+  return input.sending
+    ? { tone: "accent", text: "Sending…", busy: true }
+    : null;
+}
+
+function selectNoticeStatus(input: StatusPillInput): StatusPillModel | null {
+  if (input.errorMessage) return { tone: "warn", text: input.errorMessage };
+  if (!input.undoDelete) return null;
+  return {
+    tone: "neutral",
+    text: `Note ${input.undoDelete.noteNumber} deleted`,
+    actionLabel: "Undo",
+    action: { kind: "undo_delete", noteId: input.undoDelete.noteId },
+    drainDurationMs: UNDO_DELETE_DURATION_MS,
+  };
 }
 
 function selectFeedbackSentPill(
@@ -801,96 +779,76 @@ function selectFeedbackSentPill(
   };
 }
 
-export function buildIdleStatusPill(
-  feedback: FeedbackState,
-  liveness?: "live" | "offline" | "archived",
-  nowMs: number = Date.now(),
-): StatusPillModel | null {
-  if (liveness === "offline" || liveness === "archived") {
-    return null;
-  }
-  const recentDone = groupRunsForDrawer(feedback, nowMs)
-    .filter((run) => run.state === "done")
-    .slice(0, 6);
-  return {
-    tone: "neutral",
-    text: "No agents working",
-    shortText: "No agents working",
-    busy: false,
-    idle: true,
-    persistent: true,
-    ...(recentDone.length > 0 ? { runs: recentDone, drawerEnabled: true } : {}),
-  };
-}
-
-function attachShelvesToBusyLive(
-  liveStatus: StatusPillModel,
-  shelves: readonly (StatusPillModel | null)[],
-): StatusPillModel {
-  const active = shelves.filter(
-    (item): item is StatusPillModel => item !== null,
-  );
-  if (active.length === 0) return liveStatus;
-  const bypassSuppress =
-    Boolean(liveStatus.bypassSuppress) ||
-    active.some((item) => Boolean(item.bypassSuppress));
-  return {
-    ...liveStatus,
-    ...(bypassSuppress ? { bypassSuppress: true } : {}),
-    extraStates: [...(liveStatus.extraStates ?? []), ...active],
-  };
-}
-
-function selectFallbackAfterLive(
+function selectPersistentGroups(
   input: StatusPillInput,
-  pendingTargets: readonly PendingTarget[],
   ctx: {
-    latestFailure: PendingTarget | null;
-    unread: UnreadReplySummary | null;
-    persistent: ReturnType<typeof collectPersistentStates>;
+    readonly latestFailure: PendingTarget | null;
+    readonly unread: UnreadReplySummary | null;
   },
-): StatusPillModel | null {
-  const hostEvent = selectHostStatusByKind(input.hostStatus, "event");
-  if (hostEvent) return hostEvent;
-  if (ctx.persistent.urgent.length > 0) {
-    return combinePersistentStates([
-      ...ctx.persistent.urgent,
-      ...ctx.persistent.passive,
-    ]);
-  }
-  const suppressWaiting =
+): {
+  readonly revisionReady: StatusPillModel | null;
+  readonly urgent: readonly StatusPillModel[];
+  readonly passive: readonly StatusPillModel[];
+} {
+  const revisionReady = selectRevisionReadyState(input, ctx.unread);
+  const urgent = [
+    revisionReady,
+    selectFailurePill(input, ctx.latestFailure),
+  ].filter((s): s is StatusPillModel => s !== null);
+  const passive = [
+    selectOfflineState(input),
+    selectHostPersistentState(input),
+  ].filter((s): s is StatusPillModel => s !== null);
+  return { revisionReady, urgent, passive };
+}
+
+function isWaitingSuppressed(
+  input: StatusPillInput,
+  latestFailure: PendingTarget | null,
+): boolean {
+  return (
     input.liveness === "offline" ||
     input.liveness === "archived" ||
-    ctx.latestFailure?.receipt?.state === "wake_unavailable";
-  return (
-    (suppressWaiting ? null : selectWaitingPill(pendingTargets, input)) ??
-    combinePersistentStates(ctx.persistent.passive) ??
-    selectUnreadReplyCue(input, ctx.unread)
+    latestFailure?.receipt?.state === "wake_unavailable"
   );
 }
 
-function selectBlockingOrTransient(input: StatusPillInput): {
-  readonly blocking: StatusPillModel | null;
-  readonly notice: StatusPillModel | null;
-} {
-  const blocking =
-    selectConnectionPill(input.connectionState) ??
-    (input.sending ? { tone: "accent", text: "Sending…", busy: true } : null);
-  const notice: StatusPillModel | null = input.errorMessage
-    ? { tone: "warn", text: input.errorMessage }
-    : selectUndoDeletePill(input.undoDelete);
-  return { blocking, notice };
+function selectFallbackStatus(
+  input: StatusPillInput,
+  ctx: {
+    readonly pending: readonly PendingTarget[];
+    readonly latestFailure: PendingTarget | null;
+    readonly unread: UnreadReplySummary | null;
+    readonly urgent: readonly StatusPillModel[];
+    readonly passive: readonly StatusPillModel[];
+  },
+): StatusPillModel | null {
+  if (input.hostStatus && (input.hostStatus.kind ?? "event") === "event") {
+    return formatHostStatusPill(input.hostStatus);
+  }
+  if (ctx.urgent.length > 0) {
+    return combineStates([...ctx.urgent, ...ctx.passive]);
+  }
+  const waiting = isWaitingSuppressed(input, ctx.latestFailure)
+    ? null
+    : selectWaitingPill(ctx.pending, input);
+  return (
+    waiting ??
+    combineStates(ctx.passive) ??
+    selectUnreadReplyCue(input, ctx.unread)
+  );
 }
 
 export function selectStatusPill(
   input: StatusPillInput,
 ): StatusPillModel | null {
-  const { blocking, notice } = selectBlockingOrTransient(input);
+  const blocking = selectBlockingStatus(input);
   if (blocking) return blocking;
 
+  const notice = selectNoticeStatus(input);
   const unread = listUnreadReplies(input);
-  const pendingTargets = collectPendingTargets(input.feedback);
-  const latestFailure = latestDeliveryFailure(pendingTargets);
+  const pending = collectPendingTargets(input.feedback);
+  const latestFailure = latestDeliveryFailure(pending);
   const liveStatus = selectLiveStatusPill(input.feedback, {
     latestFailure,
     unread,
@@ -899,7 +857,7 @@ export function selectStatusPill(
   const feedbackSent = selectFeedbackSentPill(input.banner);
 
   if (liveStatus?.busy) {
-    return attachShelvesToBusyLive(liveStatus, [
+    return attachShelves(liveStatus, [
       selectHostPersistentState(input),
       selectRevisionReadyState(input, unread),
       notice,
@@ -908,25 +866,28 @@ export function selectStatusPill(
   }
   if (notice) return notice;
 
-  const persistent = collectPersistentStates(input, { latestFailure, unread });
-  if (persistent.revisionReady) {
-    return combinePersistentStates([
-      ...persistent.urgent,
-      ...persistent.passive,
-    ]);
-  }
+  const { revisionReady, urgent, passive } = selectPersistentGroups(input, {
+    latestFailure,
+    unread,
+  });
+  if (revisionReady) return combineStates([...urgent, ...passive]);
+
   const nonBusy = [
     selectVisibleTransientBanner(input, unread),
     feedbackSent,
     liveStatus,
-    selectHostStatusByKind(input.hostStatus, "activity"),
+    input.hostStatus?.kind === "activity"
+      ? formatHostStatusPill(input.hostStatus)
+      : null,
   ].find((item) => item !== null);
   return (
     nonBusy ??
-    selectFallbackAfterLive(input, pendingTargets, {
+    selectFallbackStatus(input, {
+      pending,
       latestFailure,
       unread,
-      persistent,
+      urgent,
+      passive,
     })
   );
 }

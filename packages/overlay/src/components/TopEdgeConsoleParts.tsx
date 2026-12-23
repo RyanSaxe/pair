@@ -1,8 +1,9 @@
 /**
- * Subcomponents and pure helpers for the Unified Top-Edge Console.
+ * Subcomponents for the Unified Top-Edge Console: action chips, run drawer rows
+ * and timelines, attached hairline shelves, and offline/copy fallback panels.
  */
 import type { ReactElement } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   BellRing,
@@ -18,55 +19,28 @@ import type {
   LiveRunStep,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { copyTextSafely } from "../clipboard.ts";
-import {
-  MOTION_EASE,
-  MOTION_ENTER_MS,
-  animateOpenHeight,
-  prefersReducedMotion,
-} from "../hooks/useMotionPrimitives.ts";
+import { useFoldPresence } from "../hooks/usePresencePhase.ts";
 import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
-import type { CalmRunSummary } from "../state/calmStatus.ts";
-import type {
-  StatusPillAction,
-  StatusPillModel,
-  StatusPillTone,
-} from "../state/status.ts";
-import type { WakeRetryRequest } from "../transport.ts";
 import {
   formatUpdatedAgo,
   isRunCurrentlyOpen,
   isRunJumpable,
   resolveChipClass,
   resolveRunFreshness,
+  type CalmRunSummary,
   type ReplyShelfData,
   type RunFreshness,
-} from "./topEdgeConsoleModel.ts";
-
-export {
-  buildReplyShelfData,
-  canRetractStatus,
-  hasInlineChips,
-  hasShelves,
-  hasStatusDrawer,
-  isRunCurrentlyOpen,
-  isRunJumpable,
-  isRunStale,
-  isUrgentStatus,
-  resolveChipClass,
-  resolveRunAction,
-  resolveRunFreshness,
-  resolveUnsuppressedStatus,
-  runThreadId,
-  statusAttentionKey,
-  type ReplyShelfData,
-  type RunFreshness,
-} from "./topEdgeConsoleModel.ts";
+} from "../state/consoleModel.ts";
+import type {
+  StatusPillAction,
+  StatusPillTone,
+  StatusShelfItem,
+} from "../state/status.ts";
+import type { WakeRetryRequest } from "../transport.ts";
 
 const INLINE_COPY_CONFIRM_MS = 1500;
 const PING_CONFIRM_MS = 2500;
-import { FoldShelf, FoldShelfList } from "./TopEdgeShelves.tsx";
-
-export { FoldShelf };
+const SHELF_FOLD_MS = 190;
 
 function formatStepClock(iso: string): string {
   const ms = Date.parse(iso);
@@ -95,14 +69,12 @@ export function CopyChip(props: {
 }): ReactElement {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number | null>(null);
-
   useEffect(
     () => (): void => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     },
     [],
   );
-
   return (
     <button
       type="button"
@@ -161,117 +133,22 @@ export function RetryChip(props: {
 }
 
 export function StatusPips(props: {
-  readonly status: StatusPillModel;
+  readonly busy?: boolean;
+  readonly tone: StatusPillTone;
 }): ReactElement | null {
-  if (props.status.busy) return null;
-  return (
-    <span
-      className="tec-dot"
-      data-tone={props.status.tone}
-      aria-hidden="true"
-    />
-  );
-}
-
-interface PrevTimelineSnap {
-  keys: Set<string>;
-  nodes: Map<string, { readonly clone: HTMLElement; readonly height: number }>;
-}
-
-function stepKey(step: LiveRunStep): string {
-  return `${step.at}:${step.text}`;
-}
-
-function mountExitingStepGhost(
-  ol: HTMLOListElement,
-  clone: HTMLElement,
-  height: number,
-): void {
-  if (height <= 0 || typeof clone.animate !== "function") return;
-  clone.removeAttribute("data-step-key");
-  clone.setAttribute("data-step-ghost", "1");
-  clone.setAttribute("aria-hidden", "true");
-  clone.classList.add("tec-tl-exiting");
-  ol.insertBefore(clone, ol.firstChild);
-  const anim = clone.animate(
-    [
-      { height: `${height}px`, opacity: 1, transform: "translateY(0)" },
-      { height: "0px", opacity: 0, transform: "translateY(-4px)" },
-    ],
-    { duration: MOTION_ENTER_MS, easing: MOTION_EASE },
-  );
-  const cleanup = (): void => {
-    if (clone.parentNode) clone.remove();
-  };
-  anim.addEventListener("finish", cleanup, { once: true });
-  anim.addEventListener("cancel", cleanup, { once: true });
-}
-
-function animateTimelineDelta(
-  ol: HTMLOListElement,
-  prev: PrevTimelineSnap | null,
-  nextKeys: ReadonlySet<string>,
-): void {
-  for (const ghost of ol.querySelectorAll("[data-step-ghost]")) {
-    ghost.remove();
-  }
-  if (!prev || prefersReducedMotion()) return;
-  for (const [key, entry] of prev.nodes.entries()) {
-    if (!nextKeys.has(key)) {
-      mountExitingStepGhost(ol, entry.clone, entry.height);
-    }
-  }
-  for (const li of ol.querySelectorAll<HTMLElement>("[data-step-key]")) {
-    const key = li.getAttribute("data-step-key");
-    if (key && !prev.keys.has(key)) {
-      animateOpenHeight(li, {
-        durationMs: MOTION_ENTER_MS,
-        translateY: 4,
-        fromOpacity: 0,
-      });
-    }
-  }
-}
-
-function snapshotTimelineNodes(ol: HTMLOListElement): PrevTimelineSnap {
-  const keys = new Set<string>();
-  const nodes = new Map<
-    string,
-    { readonly clone: HTMLElement; readonly height: number }
-  >();
-  for (const li of ol.querySelectorAll<HTMLElement>("[data-step-key]")) {
-    const key = li.getAttribute("data-step-key");
-    if (!key) continue;
-    keys.add(key);
-    const clone = li.cloneNode(true);
-    if (clone instanceof HTMLElement) {
-      nodes.set(key, { clone, height: li.getBoundingClientRect().height });
-    }
-  }
-  return { keys, nodes };
+  if (props.busy) return null;
+  return <span className="tec-dot" data-tone={props.tone} aria-hidden="true" />;
 }
 
 function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   const { run } = props;
-  const steps = run.recentSteps;
-  const listRef = useRef<HTMLOListElement | null>(null);
-  const prevSnapRef = useRef<PrevTimelineSnap | null>(null);
-
-  useLayoutEffect(() => {
-    const ol = listRef.current;
-    if (!ol) return;
-    const nextKeys = new Set(steps.map(stepKey));
-    animateTimelineDelta(ol, prevSnapRef.current, nextKeys);
-    prevSnapRef.current = snapshotTimelineNodes(ol);
-  }, [steps]);
-
   return (
-    <ol ref={listRef} className="tec-tl" aria-label={`${run.label} steps`}>
-      {steps.map((step, idx) => {
-        const key = stepKey(step);
+    <ol className="tec-tl" aria-label={`${run.label} steps`}>
+      {run.recentSteps.map((step, idx) => {
+        const key = `${step.at}:${step.text}`;
         const state = resolveStepState(
           step,
-          idx === steps.length - 1,
+          idx === run.recentSteps.length - 1,
           run.state,
         );
         const clock = formatStepClock(step.at);
@@ -293,50 +170,6 @@ function RunTimeline(props: { readonly run: CalmRunSummary }): ReactElement {
   );
 }
 
-function RunStateGlyph(props: {
-  readonly state: CalmRunSummary["state"];
-}): ReactElement {
-  if (props.state === "done") {
-    return (
-      <span className="tec-run-check" aria-hidden="true">
-        <Check size={13} strokeWidth={2.5} />
-      </span>
-    );
-  }
-  return (
-    <span
-      className="tec-dot"
-      data-tone={props.state === "error" ? "danger" : "accent"}
-      aria-hidden="true"
-    />
-  );
-}
-
-function RunRowTrailing(props: {
-  readonly jumpable: boolean;
-  readonly currentlyOpen: boolean;
-  readonly expandable: boolean;
-}): ReactElement | null {
-  if (props.jumpable) {
-    return (
-      <span className="tec-row-jump" aria-hidden="true">
-        <ArrowUpRight size={14} />
-      </span>
-    );
-  }
-  if (props.currentlyOpen) {
-    return <span className="tec-row-viewing">Viewing</span>;
-  }
-  if (props.expandable) {
-    return (
-      <span className="tec-row-chev" aria-hidden="true">
-        <ChevronDown size={13} />
-      </span>
-    );
-  }
-  return null;
-}
-
 function PingRunButton(props: {
   readonly runId: string;
   readonly label: string;
@@ -344,14 +177,12 @@ function PingRunButton(props: {
 }): ReactElement {
   const [phase, setPhase] = useState<"idle" | "sending" | "pinged">("idle");
   const timerRef = useRef<number | null>(null);
-
   useEffect(
     () => (): void => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     },
     [],
   );
-
   const handleClick = (event: { stopPropagation: () => void }): void => {
     event.stopPropagation();
     if (phase === "sending") return;
@@ -365,12 +196,9 @@ function PingRunButton(props: {
           setPhase("idle");
         }, PING_CONFIRM_MS);
       },
-      () => {
-        setPhase("idle");
-      },
+      () => setPhase("idle"),
     );
   };
-
   return (
     <button
       type="button"
@@ -398,40 +226,6 @@ function PingRunButton(props: {
   );
 }
 
-function buildRunRowClasses(opts: {
-  jumpable: boolean;
-  done: boolean;
-  interactive: boolean;
-}): string {
-  return [
-    "tec-run-row",
-    opts.jumpable ? "is-nav" : "",
-    opts.done ? "is-done" : "",
-    opts.interactive ? "" : "is-static",
-  ]
-    .filter(Boolean)
-    .join(" ");
-}
-
-function RunTimelineFold(props: {
-  readonly run: CalmRunSummary;
-  readonly visible: boolean;
-  readonly open: boolean;
-}): ReactElement | null {
-  if (!props.visible) return null;
-  return (
-    <div
-      className="tec-timeline-fold"
-      data-open={props.open ? "true" : "false"}
-      aria-hidden={!props.open}
-    >
-      <div className="tec-timeline-fold-inner">
-        <RunTimeline run={props.run} />
-      </div>
-    </div>
-  );
-}
-
 function RunRowCopy(props: {
   readonly run: CalmRunSummary;
   readonly freshness: RunFreshness;
@@ -439,8 +233,8 @@ function RunRowCopy(props: {
   readonly showTimeline: boolean;
 }): ReactElement {
   const { run, freshness, nowMs, showTimeline } = props;
-  const isRunning = run.state === "running";
-  const updatedLabel = isRunning ? formatUpdatedAgo(run.updatedAt, nowMs) : "";
+  const updatedLabel =
+    run.state === "running" ? formatUpdatedAgo(run.updatedAt, nowMs) : "";
   const showStep = Boolean(run.currentStep && !showTimeline);
   return (
     <span className="tec-run-copy">
@@ -469,29 +263,88 @@ function RunRowCopy(props: {
   );
 }
 
-function renderRunInteractiveRow(opts: {
+function RunRowTrailing(props: {
+  readonly jumpable: boolean;
+  readonly currentlyOpen: boolean;
+  readonly expandable: boolean;
+}): ReactElement | null {
+  if (props.jumpable) {
+    return (
+      <span className="tec-row-jump" aria-hidden="true">
+        <ArrowUpRight size={14} />
+      </span>
+    );
+  }
+  if (props.currentlyOpen) {
+    return <span className="tec-row-viewing">Viewing</span>;
+  }
+  if (props.expandable) {
+    return (
+      <span className="tec-row-chev" aria-hidden="true">
+        <ChevronDown size={13} />
+      </span>
+    );
+  }
+  return null;
+}
+
+function RunStateGlyph(props: {
+  readonly state: CalmRunSummary["state"];
+}): ReactElement {
+  if (props.state === "done") {
+    return (
+      <span className="tec-run-check" aria-hidden="true">
+        <Check size={13} strokeWidth={2.5} />
+      </span>
+    );
+  }
+  return (
+    <span
+      className="tec-dot"
+      data-tone={props.state === "error" ? "danger" : "accent"}
+      aria-hidden="true"
+    />
+  );
+}
+
+function buildRunRowClasses(opts: {
+  readonly jumpable: boolean;
+  readonly done: boolean;
+  readonly interactive: boolean;
+}): string {
+  return [
+    "tec-run-row",
+    opts.jumpable ? "is-nav" : "",
+    opts.done ? "is-done" : "",
+    opts.interactive ? "" : "is-static",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function RunRowButton(props: {
   readonly run: CalmRunSummary;
   readonly interactive: boolean;
   readonly jumpable: boolean;
   readonly expanded: boolean;
   readonly rowClasses: string;
   readonly inner: ReactElement;
-  readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onToggle: () => void;
+  readonly onOpenRun: (run: CalmRunSummary) => void;
 }): ReactElement {
-  if (!opts.interactive) {
-    return <div className={opts.rowClasses}>{opts.inner}</div>;
+  if (!props.interactive) {
+    return <div className={props.rowClasses}>{props.inner}</div>;
   }
   return (
     <button
       type="button"
-      className={opts.rowClasses}
-      aria-expanded={opts.jumpable ? undefined : opts.expanded}
+      className={props.rowClasses}
+      aria-expanded={props.jumpable ? undefined : props.expanded}
       onClick={() =>
-        opts.jumpable ? opts.onOpenRun(opts.run) : opts.onToggle()
+        props.jumpable ? props.onOpenRun(props.run) : props.onToggle()
       }
     >
-      {opts.inner}
+      {props.inner}
     </button>
   );
 }
@@ -507,7 +360,7 @@ export function RunRow(props: {
   readonly onOpenRun: (run: CalmRunSummary) => void;
   readonly onPingRun?: (runId: string) => Promise<void> | void;
 }): ReactElement {
-  const { run, expanded, canToggle, openThreadId, onOpenRun } = props;
+  const { run, expanded, canToggle, openThreadId } = props;
   const jumpable = isRunJumpable(run, openThreadId);
   const currentlyOpen = isRunCurrentlyOpen(run, openThreadId);
   const interactive = jumpable || canToggle;
@@ -523,7 +376,6 @@ export function RunRow(props: {
     done: run.state === "done",
     interactive,
   });
-
   const inner = (
     <>
       <span className="tec-run-glyph" aria-hidden="true">
@@ -542,20 +394,19 @@ export function RunRow(props: {
       />
     </>
   );
-
   return (
     <div className="tec-run-group">
       <div className="tec-run-row-shell">
-        {renderRunInteractiveRow({
-          run,
-          interactive,
-          jumpable,
-          expanded,
-          rowClasses,
-          inner,
-          onOpenRun,
-          onToggle: props.onToggle,
-        })}
+        <RunRowButton
+          run={run}
+          interactive={interactive}
+          jumpable={jumpable}
+          expanded={expanded}
+          rowClasses={rowClasses}
+          inner={inner}
+          onToggle={props.onToggle}
+          onOpenRun={props.onOpenRun}
+        />
         {freshness === "stale" && props.onPingRun && (
           <PingRunButton
             runId={run.runId}
@@ -564,24 +415,33 @@ export function RunRow(props: {
           />
         )}
       </div>
-      <RunTimelineFold run={run} visible={hasTimeline} open={showTimeline} />
+      {hasTimeline && (
+        <div
+          className="tec-timeline-fold"
+          data-open={showTimeline ? "true" : "false"}
+          aria-hidden={!showTimeline}
+        >
+          <div className="tec-timeline-fold-inner">
+            <RunTimeline run={run} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function ActionTrigger(props: {
-  readonly item: StatusPillModel;
+function ActionButton(props: {
+  readonly item: StatusShelfItem;
   readonly onStatusAction: (action: StatusPillAction) => void;
 }): ReactElement | null {
   const { item, onStatusAction } = props;
   if (!item.actionLabel || !item.action) return null;
   const action = item.action;
-  const primary = item.actionTone === "accent" && item.tone === "danger";
   return (
     <button
       type="button"
       className={resolveChipClass(item.tone, {
-        primary,
+        primary: item.actionTone === "accent" && item.tone === "danger",
         actionTone: item.actionTone,
       })}
       onClick={() => onStatusAction(action)}
@@ -592,7 +452,7 @@ function ActionTrigger(props: {
 }
 
 export function StatusActionButtons(props: {
-  readonly item: StatusPillModel;
+  readonly item: StatusShelfItem;
   readonly onStatusAction: (action: StatusPillAction) => void;
   readonly onDismissWake?: (key: string) => void;
   readonly onRetryWake: (
@@ -621,7 +481,7 @@ export function StatusActionButtons(props: {
           onFallback={item.copyFallback ? onCopyFallback : undefined}
         />
       )}
-      <ActionTrigger item={item} onStatusAction={onStatusAction} />
+      <ActionButton item={item} onStatusAction={onStatusAction} />
       {dismissKey && onDismissWake && (
         <button
           type="button"
@@ -660,8 +520,25 @@ export function OfflineDrawerBody(props: {
   );
 }
 
-export function ShelfRow(props: {
-  readonly item: StatusPillModel;
+function FoldShelf<T>(props: {
+  readonly value: T | null;
+  readonly render: (value: T) => ReactElement;
+}): ReactElement | null {
+  const { mounted, open, value } = useFoldPresence(props.value, SHELF_FOLD_MS);
+  if (!mounted || value === null) return null;
+  return (
+    <div
+      className="tec-fold-shelf"
+      data-open={open ? "true" : "false"}
+      aria-hidden={!open}
+    >
+      <div className="tec-fold-shelf-inner">{props.render(value)}</div>
+    </div>
+  );
+}
+
+function ShelfRow(props: {
+  readonly item: StatusShelfItem;
   readonly onStatusAction: (action: StatusPillAction) => void;
   readonly onDismissWake?: (key: string) => void;
   readonly onRetryWake: (
@@ -704,11 +581,7 @@ export function ShelfRow(props: {
   );
 }
 
-function stripTrailingArrow(label: string): string {
-  return label.replace(/\s*↗\s*$/, "").trim();
-}
-
-export function PastRevisionShelf(props: {
+function PastRevisionShelf(props: {
   readonly info: PastRevisionConsoleInfo;
   readonly solo?: boolean;
   readonly onStatusAction: (action: StatusPillAction) => void;
@@ -770,13 +643,12 @@ export function PastRevisionShelf(props: {
   );
 }
 
-export function SecondaryReplyShelf(props: {
-  readonly label: string;
-  readonly action: StatusPillAction;
+function SecondaryReplyShelf(props: {
+  readonly reply: ReplyShelfData;
   readonly onStatusAction: (action: StatusPillAction) => void;
-  readonly onDismiss?: () => void;
+  readonly onDismiss: () => void;
 }): ReactElement {
-  const cleanLabel = stripTrailingArrow(props.label);
+  const cleanLabel = props.reply.label.replace(/\s*↗\s*$/, "").trim();
   return (
     <div className="tec-shelf" data-tone="accent" data-reply-shelf="true">
       <div className="tec-left">
@@ -788,24 +660,20 @@ export function SecondaryReplyShelf(props: {
           <button
             type="button"
             className="tec-fused-main"
-            onClick={() => props.onStatusAction(props.action)}
+            onClick={() => props.onStatusAction(props.reply.action)}
           >
             <span>{cleanLabel}</span>
             <ArrowUpRight size={12} aria-hidden="true" />
           </button>
-          {props.onDismiss && (
-            <>
-              <span className="tec-fused-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="tec-fused-close"
-                aria-label="Dismiss reply notice"
-                onClick={props.onDismiss}
-              >
-                <X size={12} aria-hidden="true" />
-              </button>
-            </>
-          )}
+          <span className="tec-fused-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="tec-fused-close"
+            aria-label="Dismiss reply notice"
+            onClick={props.onDismiss}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
         </div>
       </div>
     </div>
@@ -813,7 +681,8 @@ export function SecondaryReplyShelf(props: {
 }
 
 export function ConsoleShelves(props: {
-  readonly status: StatusPillModel | null;
+  readonly hasPrimary: boolean;
+  readonly shelves: readonly StatusShelfItem[];
   readonly pastRevision: PastRevisionConsoleInfo | null;
   readonly replyShelf: ReplyShelfData | null;
   readonly onDismissReply: (key: string) => void;
@@ -824,8 +693,6 @@ export function ConsoleShelves(props: {
   ) => Promise<DeliveryReceipt | undefined> | void;
   readonly onCopyFallback: (text: string) => void;
 }): ReactElement {
-  const extraStates = props.status?.extraStates ?? [];
-  const soloPast = props.status === null;
   return (
     <>
       <FoldShelf
@@ -833,7 +700,7 @@ export function ConsoleShelves(props: {
         render={(info) => (
           <PastRevisionShelf
             info={info}
-            solo={soloPast}
+            solo={!props.hasPrimary}
             onStatusAction={props.onStatusAction}
           />
         )}
@@ -842,25 +709,29 @@ export function ConsoleShelves(props: {
         value={props.replyShelf}
         render={(reply) => (
           <SecondaryReplyShelf
-            label={reply.label}
-            action={reply.action}
+            reply={reply}
             onStatusAction={props.onStatusAction}
             onDismiss={() => props.onDismissReply(reply.key)}
           />
         )}
       />
-      <FoldShelfList
-        items={extraStates}
-        renderItem={(item) => (
-          <ShelfRow
-            item={item}
-            onStatusAction={props.onStatusAction}
-            onDismissWake={props.onDismissWake}
-            onRetryWake={props.onRetryWake}
-            onCopyFallback={props.onCopyFallback}
-          />
-        )}
-      />
+      {props.shelves.map((item) => (
+        <div
+          key={item.dismissKey ?? `${item.tone}:${item.text}`}
+          className="tec-fold-shelf"
+          data-open="true"
+        >
+          <div className="tec-fold-shelf-inner">
+            <ShelfRow
+              item={item}
+              onStatusAction={props.onStatusAction}
+              onDismissWake={props.onDismissWake}
+              onRetryWake={props.onRetryWake}
+              onCopyFallback={props.onCopyFallback}
+            />
+          </div>
+        </div>
+      ))}
     </>
   );
 }
