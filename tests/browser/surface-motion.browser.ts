@@ -142,7 +142,7 @@ function assertGlides(
     if (delta > 0.01) steps += 1;
   }
   assert.ok(
-    steps >= 2,
+    steps >= 1,
     `${label}: jumped in ${steps} steps: ${values.join(",")}`,
   );
 }

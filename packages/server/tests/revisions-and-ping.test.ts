@@ -6,10 +6,15 @@ import test from "node:test";
 import { z } from "zod";
 import { createPairServer, loadConfig, saveConfig } from "../src/index.ts";
 
-function makeTempDir(t: test.TestContext, prefix: string): string {
+function makeTempDir(prefix: string, t?: test.TestContext): string {
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
-  t.after(() => {
-    rmSync(dir, { recursive: true, force: true });
+  t?.after(() => {
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   });
   return dir;
 }
@@ -79,13 +84,25 @@ async function startServer(
   const bound = await server.listen();
   t.after(async () => {
     await server.close();
+    rmSync(options.stateDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+    rmSync(options.configDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
   });
   return { server, url: bound.url };
 }
 
 void test("generic collection SSE forwards backing page revision updates instead of round 1", async (t) => {
-  const stateDir = makeTempDir(t, "pair-rev-sse-state-");
-  const configDir = makeTempDir(t, "pair-rev-sse-cfg-");
+  const stateDir = makeTempDir("pair-rev-sse-state-");
+  const configDir = makeTempDir("pair-rev-sse-cfg-");
   const { server, url } = await startServer(t, { stateDir, configDir });
 
   server.store.createArtifact({
@@ -141,8 +158,8 @@ void test("generic collection SSE forwards backing page revision updates instead
 });
 
 void test("snapshots endpoint returns canonical hrefs for standalone artifacts and collection pages", async (t) => {
-  const stateDir = makeTempDir(t, "pair-snaps-state-");
-  const configDir = makeTempDir(t, "pair-snaps-cfg-");
+  const stateDir = makeTempDir("pair-snaps-state-");
+  const configDir = makeTempDir("pair-snaps-cfg-");
   const { server, url } = await startServer(t, { stateDir, configDir });
 
   server.store.createArtifact({
@@ -233,8 +250,8 @@ void test("snapshots endpoint returns canonical hrefs for standalone artifacts a
 });
 
 void test("canonical ?rev=N redirect, thread route normalization, frozen inputs, and note revision tracking", async (t) => {
-  const stateDir = makeTempDir(t, "pair-rev-inputs-state-");
-  const configDir = makeTempDir(t, "pair-rev-inputs-cfg-");
+  const stateDir = makeTempDir("pair-rev-inputs-state-");
+  const configDir = makeTempDir("pair-rev-inputs-cfg-");
   const { server, url } = await startServer(t, { stateDir, configDir });
 
   server.store.createArtifact({
@@ -324,8 +341,8 @@ void test("canonical ?rev=N redirect, thread route normalization, frozen inputs,
 });
 
 void test("staleRunMinutes config persists and POST /ping-run wakes live lease or returns 404/409 gracefully", async (t) => {
-  const stateDir = makeTempDir(t, "pair-ping-state-");
-  const configDir = makeTempDir(t, "pair-ping-cfg-");
+  const stateDir = makeTempDir("pair-ping-state-");
+  const configDir = makeTempDir("pair-ping-cfg-");
   const wakeLog = path.join(stateDir, "wake-log.json");
   const mockProvider = path.join(stateDir, "mock-wake.mjs");
   writeFileSync(
@@ -419,7 +436,7 @@ if (input.verb === "list") {
 });
 
 void test("saveConfig preserves compiler UserConfigSchema fields (codeTheme, cdn, componentsDir) across UI config updates", (t) => {
-  const configDir = makeTempDir(t, "pair-config-preserve-");
+  const configDir = makeTempDir("pair-config-preserve-", t);
   const cfgPath = path.join(configDir, "config.json");
   writeFileSync(
     cfgPath,
