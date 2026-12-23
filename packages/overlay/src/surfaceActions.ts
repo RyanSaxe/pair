@@ -15,6 +15,7 @@ import type {
 import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
+import * as stageSessionOps from "./drawing/stageSession.ts";
 import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
@@ -70,32 +71,11 @@ export function resolveInitialOverlaySurface(): OverlaySurface {
   };
 }
 
-const STAGE_LOAD_ERROR =
-  "Could not load drawing tool — reload the page to retry";
-
-let stageOpsPromise: Promise<StageOpsModule> | null = null;
-
-function loadStageOps(): Promise<StageOpsModule> {
-  if (!stageOpsPromise) {
-    stageOpsPromise = import("./drawing/stageSession.ts").catch(
-      (err: unknown) => {
-        stageOpsPromise = null;
-        throw err;
-      },
-    );
-  }
-  return stageOpsPromise;
-}
-
 export function runStageOps(
-  onError: (msg: string) => void,
+  _onError: (msg: string) => void,
   fn: (ops: StageOpsModule) => void,
 ): void {
-  void loadStageOps()
-    .then(fn)
-    .catch(() => {
-      onError(STAGE_LOAD_ERROR);
-    });
+  fn(stageSessionOps);
 }
 
 function findHiddenTabDetail(

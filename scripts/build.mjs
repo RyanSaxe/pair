@@ -18,8 +18,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { build, transform } from "esbuild";
 import {
   WORKSPACE_PACKAGE_DIRS,
@@ -83,6 +82,7 @@ const OVERLAY_PREACT_ALIAS = {
 };
 
 const BROWSER_COMMON = {
+  absWorkingDir: rootDir,
   bundle: true,
   platform: "browser",
   format: "esm",
@@ -120,93 +120,93 @@ export default rdc;
 export const { createRoot, hydrateRoot } = rdc;
 `;
 
-const shimDir = join(tmpdir(), `pair-v1-shims-${process.pid}`);
-await mkdir(shimDir, { recursive: true });
-await Promise.all([
-  writeFile(join(shimDir, "react.js"), REACT_SHIM, "utf8"),
-  writeFile(join(shimDir, "react-jsx-runtime.js"), JSX_RUNTIME_SHIM, "utf8"),
-  writeFile(
-    join(shimDir, "react-dom-client.js"),
-    REACT_DOM_CLIENT_SHIM,
-    "utf8",
-  ),
-  writeFile(
-    join(shimDir, "lucide-react.js"),
-    'export * from "lucide-react";\n',
-    "utf8",
-  ),
-]);
+const VENDOR_SHIM_SOURCES = {
+  "pair-shim:react": REACT_SHIM,
+  "pair-shim:react-jsx-runtime": JSX_RUNTIME_SHIM,
+  "pair-shim:react-dom-client": REACT_DOM_CLIENT_SHIM,
+  "pair-shim:lucide-react": 'export * from "lucide-react";\n',
+};
 
-try {
-  await Promise.all([
-    build({
-      ...BROWSER_COMMON,
-      entryPoints: [resolve(rootDir, "packages/overlay/src/entry.tsx")],
-      outdir: overlayDistDir,
-      splitting: true,
-      entryNames: "overlay",
-      chunkNames: "chunks/[name]-[hash]",
-      sourcemap,
-      alias: OVERLAY_PREACT_ALIAS,
-      plugins: [minifyCssTextPlugin],
-    }),
-    build({
-      ...BROWSER_COMMON,
-      splitting: true,
-      nodePaths: [resolve(rootDir, "node_modules")],
-      entryPoints: {
-        react: join(shimDir, "react.js"),
-        "react-jsx-runtime": join(shimDir, "react-jsx-runtime.js"),
-        "react-dom-client": join(shimDir, "react-dom-client.js"),
-        "lucide-react": join(shimDir, "lucide-react.js"),
-        kit: resolve(rootDir, "packages/ui/src/index.ts"),
-        radix: resolve(rootDir, "packages/ui/src/radix.ts"),
-      },
-      external: ["echarts", "@observablehq/plot", "pele", "temml"],
-      outdir: vendorDir,
-    }),
-    build({
-      ...BROWSER_COMMON,
-      stdin: {
-        contents: 'export * from "echarts";',
-        resolveDir: rootDir,
-        loader: "js",
-      },
-      outfile: resolve(vendorDir, "echarts.js"),
-    }),
-    build({
-      ...BROWSER_COMMON,
-      stdin: {
-        contents: 'export * from "@observablehq/plot";',
-        resolveDir: rootDir,
-        loader: "js",
-      },
-      outfile: resolve(vendorDir, "plot.js"),
-    }),
-    copyFile(
-      resolve(rootDir, "node_modules/pele/dist/pele.js"),
-      resolve(vendorDir, "pele.js"),
-    ),
-    build({
-      ...BROWSER_COMMON,
-      stdin: {
-        contents:
-          'import temml from "temml/dist/temml.mjs"; export default temml; export const { render, renderToString, renderMathInElement, postProcess, ParseError, definePreamble } = temml;',
-        resolveDir: rootDir,
-        loader: "js",
-      },
-      outfile: resolve(vendorDir, "temml.js"),
-    }),
-    build({
-      entryPoints: [resolve(rootDir, "packages/ui/src/styles/index.css")],
-      bundle: true,
-      minify: true,
-      outfile: resolve(vendorDir, "kit.css"),
-    }),
-  ]);
-} finally {
-  await rm(shimDir, { recursive: true, force: true });
-}
+const vendorShimsPlugin = {
+  name: "vendor-shims",
+  setup(b) {
+    b.onResolve({ filter: /^pair-shim:/ }, (args) => ({
+      path: args.path,
+      namespace: "pair-vendor-shim",
+    }));
+    b.onLoad({ filter: /.*/, namespace: "pair-vendor-shim" }, (args) => ({
+      contents: VENDOR_SHIM_SOURCES[args.path],
+      resolveDir: rootDir,
+      loader: "js",
+    }));
+  },
+};
+
+await Promise.all([
+  build({
+    ...BROWSER_COMMON,
+    entryPoints: [resolve(rootDir, "packages/overlay/src/entry.tsx")],
+    outfile: resolve(overlayDistDir, "overlay.js"),
+    sourcemap,
+    alias: OVERLAY_PREACT_ALIAS,
+    plugins: [minifyCssTextPlugin],
+  }),
+  build({
+    ...BROWSER_COMMON,
+    splitting: true,
+    nodePaths: [resolve(rootDir, "node_modules")],
+    entryPoints: {
+      react: "pair-shim:react",
+      "react-jsx-runtime": "pair-shim:react-jsx-runtime",
+      "react-dom-client": "pair-shim:react-dom-client",
+      "lucide-react": "pair-shim:lucide-react",
+      kit: resolve(rootDir, "packages/ui/src/index.ts"),
+      radix: resolve(rootDir, "packages/ui/src/radix.ts"),
+    },
+    external: ["echarts", "@observablehq/plot", "pele", "temml"],
+    outdir: vendorDir,
+    plugins: [vendorShimsPlugin],
+  }),
+  build({
+    ...BROWSER_COMMON,
+    stdin: {
+      contents: 'export * from "echarts";',
+      resolveDir: rootDir,
+      loader: "js",
+    },
+    outfile: resolve(vendorDir, "echarts.js"),
+  }),
+  build({
+    ...BROWSER_COMMON,
+    stdin: {
+      contents: 'export * from "@observablehq/plot";',
+      resolveDir: rootDir,
+      loader: "js",
+    },
+    outfile: resolve(vendorDir, "plot.js"),
+  }),
+  copyFile(
+    resolve(rootDir, "node_modules/pele/dist/pele.js"),
+    resolve(vendorDir, "pele.js"),
+  ),
+  build({
+    ...BROWSER_COMMON,
+    stdin: {
+      contents:
+        'import temml from "temml/dist/temml.mjs"; export default temml; export const { render, renderToString, renderMathInElement, postProcess, ParseError, definePreamble } = temml;',
+      resolveDir: rootDir,
+      loader: "js",
+    },
+    outfile: resolve(vendorDir, "temml.js"),
+  }),
+  build({
+    absWorkingDir: rootDir,
+    entryPoints: [resolve(rootDir, "packages/ui/src/styles/index.css")],
+    bundle: true,
+    minify: true,
+    outfile: resolve(vendorDir, "kit.css"),
+  }),
+]);
 
 async function hashAsset(filePath) {
   const bytes = await readFile(filePath);

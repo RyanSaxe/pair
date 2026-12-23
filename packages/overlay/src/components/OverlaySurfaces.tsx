@@ -4,7 +4,6 @@
  * OverlaySurface state machine.
  */
 import type { CSSProperties, Dispatch, ReactElement, RefObject } from "react";
-import { lazy } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Attachment,
@@ -48,7 +47,9 @@ import { resolveTargetApiBase, uploadBinaryFile } from "../transport.ts";
 import { CommandSheet } from "./CommandSheet.tsx";
 import { CommentsDrawer } from "./CommentsDrawer.tsx";
 import { CompareModal } from "./CompareModal.tsx";
+import { DrawingStage } from "./DrawingStage.tsx";
 import { HostModal } from "./HostModal.tsx";
+import { Lightbox } from "./Lightbox.tsx";
 import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
@@ -56,14 +57,8 @@ import { SettingsModal } from "./SettingsModal.tsx";
 
 export type StageOpsModule = typeof import("../drawing/stageSession.ts");
 
-const LazyDrawingStage = lazy(() =>
-  import("./DrawingStage.tsx").then((m) => ({
-    default: m.DrawingStage,
-  })),
-);
-const LazyLightbox = lazy(() =>
-  import("./Lightbox.tsx").then((m) => ({ default: m.Lightbox })),
-);
+const LazyDrawingStage = DrawingStage;
+const LazyLightbox = Lightbox;
 
 export interface DockLayoutInfo {
   place: DockPlace;

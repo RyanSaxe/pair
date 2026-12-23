@@ -14,6 +14,7 @@ export interface ChunkErrorBoundaryProps {
 
 interface ChunkErrorBoundaryState {
   failedKey: string | null;
+  hasError: boolean;
 }
 
 export class ChunkErrorBoundary extends Component<
@@ -22,20 +23,35 @@ export class ChunkErrorBoundary extends Component<
 > {
   constructor(props: ChunkErrorBoundaryProps) {
     super(props);
-    this.state = { failedKey: null };
+    this.state = { failedKey: null, hasError: false };
   }
 
-  static getDerivedStateFromError(): ChunkErrorBoundaryState {
-    return { failedKey: "error" };
+  static getDerivedStateFromError(): Partial<ChunkErrorBoundaryState> {
+    return { hasError: true };
+  }
+
+  static getDerivedStateFromProps(
+    props: ChunkErrorBoundaryProps,
+    state: ChunkErrorBoundaryState,
+  ): Partial<ChunkErrorBoundaryState> | null {
+    if (state.hasError && state.failedKey === null) {
+      return { failedKey: props.resetKey };
+    }
+    if (state.failedKey !== null && state.failedKey !== props.resetKey) {
+      return { failedKey: null, hasError: false };
+    }
+    return null;
   }
 
   override componentDidCatch(): void {
-    this.setState({ failedKey: this.props.resetKey });
+    this.setState({ failedKey: this.props.resetKey, hasError: true });
     this.props.onChunkError();
   }
 
   override render(): ReactNode {
-    if (this.state.failedKey === this.props.resetKey) return null;
+    if (this.state.hasError && this.state.failedKey === this.props.resetKey) {
+      return null;
+    }
     return this.props.children;
   }
 }
