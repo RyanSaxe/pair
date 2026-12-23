@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
-import os from "node:os";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
-import { createPairServer } from "../../packages/server/src/index.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const SHOT_DIR = process.env.PAIR_V1_M2_SHOT_DIR ?? "";
 
@@ -92,17 +91,9 @@ async function setupLiveHub(): Promise<{
   artifactId: string;
   close: () => Promise<void>;
 }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-m2-browser-"));
-  const stateDir = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
+  const { dir, hub, close } = await startTestHub({
+    prefix: "pair-v1-m2-browser-",
   });
-  await hub.listen();
   try {
     const createRes = await fetch(`${hub.url}/api/artifacts`, {
       method: "POST",
@@ -156,14 +147,10 @@ async function setupLiveHub(): Promise<{
       dir,
       url: `${hub.url}/a/${artifactId}`,
       artifactId,
-      close: async () => {
-        await hub.close();
-        rmSync(dir, { recursive: true, force: true });
-      },
+      close,
     };
   } catch (err) {
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
+    await close();
     throw err;
   }
 }
@@ -418,19 +405,7 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
 });
 
 void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped count bubble, and non-modal dialog", async (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-scroll-marks-"));
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(dir, "state"),
-    configDir: path.join(dir, "config"),
-    heartbeatMs: 0,
-  });
-  await hub.listen();
-  t.after(async () => {
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  const { hub } = await startTestHub({ prefix: "pair-v1-scroll-marks-", t });
 
   const html = `<!doctype html><html><head><meta charset="utf-8"/><style>
     *{box-sizing:border-box} html,body{height:100%;margin:0;overflow:hidden;font:14px/1.5 -apple-system,sans-serif}
@@ -624,20 +599,10 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
 });
 
 void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus and prevents mobile popover from jumping", async (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mode-focus-"));
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(dir, "state"),
-    configDir: path.join(dir, "config"),
-    heartbeatMs: 0,
-  });
-  await hub.listen();
+  const { hub } = await startTestHub({ prefix: "pair-mode-focus-", t });
   const browser = await webkit.launch({ headless: true });
   t.after(async () => {
     await browser.close();
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
   });
 
   const artifact = hub.store.createArtifact({
@@ -708,20 +673,10 @@ void test("390px WebKit: toggling Note and Ask in Composer keeps textarea focus 
 });
 
 void test("Cross-hub Inbox shows live working status + unified Composer, and Hubs A1 shows Working alongside unread replies", async (t) => {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-inbox-parity-"));
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(dir, "state"),
-    configDir: path.join(dir, "config"),
-    heartbeatMs: 0,
-  });
-  await hub.listen();
+  const { hub } = await startTestHub({ prefix: "pair-v1-inbox-parity-", t });
   const browser = await chromium.launch({ headless: true });
   t.after(async () => {
     await browser.close();
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
   });
 
   const lease = {

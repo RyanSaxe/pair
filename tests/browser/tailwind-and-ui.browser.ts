@@ -1,15 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
-import {
-  PairSessionStore,
-  createPairPlugin,
-} from "../../packages/pair/src/index.ts";
-import { createPairServer } from "../../packages/server/src/index.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const FRAGMENT_HTML = `
 <div id="tw-grid" class="bg-card grid grid-cols-2 gap-4 p-6">
@@ -140,24 +133,12 @@ export default function TailwindRadixDemo() {
 async function setupBrowserHub(t: TestContext): Promise<{
   readonly url: string;
 }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-tw-browser-"));
-  const stateDir = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions, configDir });
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-    plugins: [plugin],
+  const { hub, sessions } = await startTestHub({
+    prefix: "pair-tw-browser-",
+    withPairPlugin: true,
+    t,
   });
-  await hub.listen();
-  t.after(async () => {
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
-  });
+  assert.ok(sessions);
 
   const artifacts = [
     {

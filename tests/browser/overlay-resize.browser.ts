@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   chromium,
@@ -11,8 +8,8 @@ import {
   type Locator,
   type Page,
 } from "playwright-core";
-import { createPairServer } from "../../packages/server/src/index.ts";
 import { waitForSurfaceSettled } from "./surface-settled.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const PAGE_HTML = `<!doctype html><html><body style="margin:0;padding:48px;font:16px/1.6 system-ui">
 <h1>Resize harness</h1>
@@ -32,20 +29,10 @@ async function openHarness(
   browserType: BrowserType,
   options: BrowserContextOptions,
 ): Promise<{ page: Page; feedback: () => Promise<string> }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-resize-browser-"));
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir: path.join(dir, "state"),
-    configDir: path.join(dir, "config"),
-    heartbeatMs: 0,
-  });
-  await hub.listen();
+  const { hub } = await startTestHub({ prefix: "pair-resize-browser-", t });
   const browser = await browserType.launch({ headless: true });
   t.after(async () => {
     await browser.close();
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
   });
   const res = await fetch(`${hub.url}/api/artifacts`, {
     method: "POST",

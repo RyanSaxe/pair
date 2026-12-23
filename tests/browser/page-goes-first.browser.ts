@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import { chromium, webkit } from "playwright-core";
-import { createPairServer } from "../../packages/server/src/index.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const INTERACTIVE_TSX = `
 import { useRef, useState } from "react";
@@ -85,20 +82,9 @@ export default function PageGoesFirstHarness() {
 `;
 
 async function setupHarness(t: TestContext): Promise<{ url: string }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-pgf-browser-"));
-  const stateDir = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  const server = createPairServer({
-    host: "127.0.0.1",
-    port: 0,
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-  });
-  await server.listen();
-  t.after(async () => {
-    await server.close();
-    rmSync(dir, { recursive: true, force: true });
+  const { hub: server } = await startTestHub({
+    prefix: "pair-pgf-browser-",
+    t,
   });
   const res = await fetch(`${server.url}/api/artifacts`, {
     method: "POST",

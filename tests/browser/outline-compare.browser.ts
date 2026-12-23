@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
-import {
-  PairSessionStore,
-  createPairPlugin,
-} from "../../packages/pair/src/index.ts";
-import { createPairServer } from "../../packages/server/src/index.ts";
+import { startTestHub } from "./test-hub.ts";
 
 interface TestFixture {
   readonly dir: string;
@@ -42,23 +35,10 @@ const BENCHMARKS_V1 = `<article>
 </article>`;
 
 async function createTestFixture(): Promise<TestFixture> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-outline-compare-"));
-  const stateDir = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions });
-
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-    plugins: [plugin],
-    loadSettingsPlugins: false,
+  const { dir, hub, close } = await startTestHub({
+    prefix: "pair-v1-outline-compare-",
+    withPairPlugin: true,
   });
-  plugin.attachServer(hub);
-  await hub.listen();
 
   const tools = createToolHandlers({ hub });
 
@@ -147,10 +127,7 @@ async function createTestFixture(): Promise<TestFixture> {
         summary: "Second draft",
       });
     },
-    close: async () => {
-      await hub.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
+    close,
   };
 }
 

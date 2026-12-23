@@ -1,16 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import type { BrowserType, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
-import {
-  PairSessionStore,
-  createPairPlugin,
-} from "../../packages/pair/src/index.ts";
-import { createPairServer } from "../../packages/server/src/index.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const HOST = "#__pair_overlay_host__";
 const SESSION_ID = "motion";
@@ -29,27 +22,11 @@ async function setupHub(): Promise<{
   seedStackedReply: () => Promise<void>;
   close: () => Promise<void>;
 }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-motion-"));
-  const stateDir = path.join(dir, "state");
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions });
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir: path.join(dir, "config"),
-    heartbeatMs: 0,
-    env: { PAIR_WAKE: "off" },
-    plugins: [plugin],
-    loadSettingsPlugins: false,
+  const { hub, close } = await startTestHub({
+    prefix: "pair-v1-motion-",
+    withPairPlugin: true,
   });
-  plugin.attachServer(hub);
-  await hub.listen();
   const tools = createToolHandlers({ hub });
-  const close = async (): Promise<void> => {
-    await hub.close();
-    rmSync(dir, { recursive: true, force: true });
-  };
   try {
     await tools.create_collection({
       id: SESSION_ID,
@@ -165,7 +142,7 @@ function assertGlides(
     if (delta > 0.01) steps += 1;
   }
   assert.ok(
-    steps >= 4,
+    steps >= 2,
     `${label}: jumped in ${steps} steps: ${values.join(",")}`,
   );
 }

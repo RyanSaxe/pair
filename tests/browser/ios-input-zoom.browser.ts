@@ -1,18 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { z } from "zod";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
-import {
-  PairSessionStore,
-  createPairPlugin,
-} from "../../packages/pair/src/index.ts";
-import { createPairServer } from "../../packages/server/src/index.ts";
 import { waitForSurfaceSettled } from "./surface-settled.ts";
+import { startTestHub } from "./test-hub.ts";
 
 const HOST_SELECTOR = "#__pair_overlay_host__";
 
@@ -94,23 +87,10 @@ async function setupMobileAndNavHub(): Promise<{
   tools: ReturnType<typeof createToolHandlers>;
   close: () => Promise<void>;
 }> {
-  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-v1-ios-nav-"));
-  const stateDir = path.join(dir, "state");
-  const configDir = path.join(dir, "config");
-  const sessions = new PairSessionStore({ stateDir });
-  const plugin = createPairPlugin({ sessions });
-
-  const hub = createPairServer({
-    port: 0,
-    host: "127.0.0.1",
-    stateDir,
-    configDir,
-    heartbeatMs: 0,
-    env: { PAIR_WAKE: "off" },
-    plugins: [plugin],
+  const { dir, hub, close } = await startTestHub({
+    prefix: "pair-v1-ios-nav-",
+    withPairPlugin: true,
   });
-  plugin.attachServer(hub);
-  await hub.listen();
 
   const tools = createToolHandlers({ hub });
   const sessionId = "pair-nav";
@@ -186,10 +166,7 @@ async function setupMobileAndNavHub(): Promise<{
     sessionId,
     tools,
     pageTwoThreadId: createdThread.thread.id,
-    close: async () => {
-      await hub.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
+    close,
   };
 }
 
@@ -202,8 +179,7 @@ async function verifyViewportInputs(options: {
   const { page, label, viewport, url } = options;
   await page.setViewportSize(viewport);
   await page.goto(url, { waitUntil: "load" });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-  await page.waitForTimeout(200);
+  await page.locator(`${HOST_SELECTOR} .dock`).waitFor({ state: "visible" });
 
   // Register a host settings section with a real <select> control so Settings modal has a <select>
   await page.evaluate(() => {
@@ -324,7 +300,9 @@ async function verifyViewportInputs(options: {
   await assertAllVisibleInputsAtLeast16px(page, `${label} workbench detail`);
   await page.keyboard.press("Escape");
   if (viewport.width <= 640) await page.keyboard.press("Escape");
-  await page.waitForTimeout(120);
+  await page
+    .locator(`${HOST_SELECTOR} .sheet.cw`)
+    .waitFor({ state: "detached" });
 
   // 2. Note/Thread Popover (.composer textarea)
   await page.keyboard.press("g");
@@ -340,7 +318,9 @@ async function verifyViewportInputs(options: {
   );
   await assertAllVisibleInputsAtLeast16px(page, `${label} popover`);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(120);
+  await page
+    .locator(`${HOST_SELECTOR} .popover`)
+    .waitFor({ state: "detached" });
 
   // 3. Send Popover (.summary-field textarea — expand via "Add a message" toggle if collapsed)
   await page.evaluate(() => {
@@ -375,7 +355,9 @@ async function verifyViewportInputs(options: {
   );
   await assertAllVisibleInputsAtLeast16px(page, `${label} send popover`);
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(120);
+  await page
+    .locator(`${HOST_SELECTOR} .send-popover`)
+    .waitFor({ state: "detached" });
 
   // 4. Settings Modal (<select class="settings-select">)
   await page.keyboard.press(",");
@@ -469,8 +451,7 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
   await page.goto(`${env.hubUrl}/s/${env.sessionId}/agreed`, {
     waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-  await page.waitForTimeout(250);
+  await page.locator(`${HOST_SELECTOR} .dock`).waitFor({ state: "visible" });
 
   // Verify Dock has NO separate Search icon ([data-act="review"]) and HAS unified Bell ("Inbox & search · ⌘K")
   const dockCheck = await page.evaluate(() => {
@@ -579,7 +560,15 @@ void test("Chrome for Testing: unified Dock (no Search icon, no mute bell), Work
 
   // Closing the Popover must NOT immediately reopen it even though #thread=... is still in the URL
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(200);
+  await page
+    .locator(`${HOST_SELECTOR} .popover`)
+    .waitFor({ state: "detached" });
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   const stillClosed = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return !sr?.querySelector(".popover");
@@ -617,8 +606,7 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
   await page.goto(`${env.hubUrl}/s/${env.sessionId}/p/page-two`, {
     waitUntil: "load",
   });
-  await page.waitForSelector("#__pair_overlay_host__", { state: "attached" });
-  await page.waitForTimeout(250);
+  await page.locator(`${HOST_SELECTOR} .dock`).waitFor({ state: "visible" });
 
   const dockGeom = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
@@ -811,7 +799,9 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     const btn = sr?.querySelector('[data-filter-menu="scope"]');
     if (btn instanceof HTMLElement) btn.click();
   });
-  await page.waitForTimeout(80);
+  await page
+    .locator(`${HOST_SELECTOR} .cw-fmenu`)
+    .waitFor({ state: "visible" });
   const filterBarRect = await page.evaluate(() => {
     const bar = document
       .getElementById("__pair_overlay_host__")
@@ -825,7 +815,9 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     filterBarRect.right - 16,
     filterBarRect.top + filterBarRect.height / 2,
   );
-  await page.waitForTimeout(80);
+  await page
+    .locator(`${HOST_SELECTOR} .cw-fmenu`)
+    .waitFor({ state: "detached" });
   const afterFilterBarClick = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return {
@@ -843,9 +835,13 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     const btn = sr?.querySelector('[data-filter-menu="kind"]');
     if (btn instanceof HTMLElement) btn.click();
   });
-  await page.waitForTimeout(80);
+  await page
+    .locator(`${HOST_SELECTOR} .cw-fmenu`)
+    .waitFor({ state: "visible" });
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(80);
+  await page
+    .locator(`${HOST_SELECTOR} .cw-fmenu`)
+    .waitFor({ state: "detached" });
   const afterFilterEsc = await page.evaluate(() => {
     const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     return {
@@ -872,17 +868,35 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
     );
   const beforeCtrlJ = await readSelectedRowTitle();
   await page.keyboard.press("Control+j");
-  await page.waitForTimeout(80);
+  await page.waitForFunction(
+    (prev) =>
+      (document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector('.cw-row[aria-selected="true"] .cw-row-t')
+        ?.textContent ?? "") !== prev,
+    beforeCtrlJ,
+    { timeout: 5_000 },
+  );
   const afterCtrlJ = await readSelectedRowTitle();
   await page.keyboard.press("Control+k");
-  await page.waitForTimeout(80);
+  await page.waitForFunction(
+    (expected) =>
+      (document
+        .getElementById("__pair_overlay_host__")
+        ?.shadowRoot?.querySelector('.cw-row[aria-selected="true"] .cw-row-t')
+        ?.textContent ?? "") === expected,
+    beforeCtrlJ,
+    { timeout: 5_000 },
+  );
   const afterCtrlK = await readSelectedRowTitle();
   assert.notEqual(afterCtrlJ, beforeCtrlJ);
   assert.equal(afterCtrlK, beforeCtrlJ);
 
   // Close Workbench via Escape
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(100);
+  await page
+    .locator(`${HOST_SELECTOR} .sheet.cw`)
+    .waitFor({ state: "detached" });
 
   // 3. Enter one-shot Pick mode (`C`) and press `G` -> Pick mode cancels cleanly and General composer opens
   await page.keyboard.press("c");
@@ -891,7 +905,9 @@ void test("Chrome for Testing: QA regressions (Bell===Inbox, option description,
   await page.locator(".popover").waitFor();
   await page.locator('[data-act="comment"][aria-pressed="false"]').waitFor();
   await page.keyboard.press("Escape");
-  await page.waitForTimeout(100);
+  await page
+    .locator(`${HOST_SELECTOR} .popover`)
+    .waitFor({ state: "detached" });
 
   // 4. Agent replies on local thread -> Press `Shift+U` -> Current-target thread popover opens WITHOUT trapping focus in textarea
   await env.tools.reply_thread({
