@@ -12,7 +12,6 @@ import type {
   FeedbackState,
   InputDescriptor,
   OverlayConfig,
-  PinOffset,
   ServerEvent,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
@@ -24,13 +23,6 @@ import {
   notifyLiveOutlineUpdate,
 } from "../state/hubHistory.ts";
 import { applyOptimisticFeedback } from "../state/optimistic.ts";
-import {
-  applyPendingPinMoves,
-  buildPinPatchRequest,
-  pruneDeletedPinMoves,
-  reconcilePinPatchFeedback,
-  type PendingPinMove,
-} from "../state/pinMoves.ts";
 import {
   deriveCalmLiveStatus,
   nextRunsMinuteBoundaryMs,
@@ -119,7 +111,6 @@ export interface OverlaySyncState {
   resolveThread: (threadId: string, resolved: boolean) => void;
   toggleReaction: (threadId: string, messageId: string, emoji: string) => void;
   toggleThreadInclude: (threadId: string, includeInReview: boolean) => void;
-  movePin: (kind: "note" | "thread", id: string, pinOffset: PinOffset) => void;
   reportError: (message: string) => void;
   sendReview: (
     summary: string,
@@ -270,9 +261,6 @@ export function useOverlaySync(options: {
   const [pendingDeleteIds, setPendingDeleteIds] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
-  const [pendingPinMoves, setPendingPinMoves] = useState<
-    ReadonlyMap<string, PendingPinMove>
-  >(() => new Map());
   const [undoDelete, setUndoDelete] = useState<UndoDeleteToast | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [dismissedStates, setDismissedStates] = useState<ReadonlySet<string>>(
@@ -312,10 +300,6 @@ export function useOverlaySync(options: {
   const ackedReadByThreadRef = useRef<Map<string, string>>(new Map());
   const pendingDeletesRef = useRef<Map<string, PendingDeleteEntry>>(new Map());
   const inFlightDeletesRef = useRef<Map<string, Promise<void>>>(new Map());
-  const pinMoveSeqRef = useRef(0);
-  const pendingPinMovesRef = useRef<Map<string, PendingPinMove>>(new Map());
-  const inFlightPinPatchesRef = useRef<Set<string>>(new Set());
-  const queuedPinPatchesRef = useRef<Map<string, PendingPinMove>>(new Map());
 
   const reportError = useCallback((message: string): void => {
     setActionError(message);
@@ -494,15 +478,6 @@ export function useOverlaySync(options: {
         setPendingDeleteIds((ids) => removeSetItems(ids, cancelled));
         setUndoDelete(latestPendingToast(pendingDeletesRef.current));
       }
-      if (
-        pruneDeletedPinMoves(
-          pendingPinMovesRef.current,
-          queuedPinPatchesRef.current,
-          sanitized,
-        )
-      ) {
-        setPendingPinMoves(new Map(pendingPinMovesRef.current));
-      }
       if (clearToastOnNew && hasNewFeedbackContent(prev, sanitized)) {
         setUndoDelete(null);
       }
@@ -679,10 +654,7 @@ export function useOverlaySync(options: {
   useEffect(() => subscribeDocumentTheme(setTheme), []);
 
   const visibleFeedback = applyOptimisticFeedback(
-    applyPendingPinMoves(
-      filterPendingNotes(feedback, pendingDeleteIds),
-      pendingPinMoves,
-    ),
+    filterPendingNotes(feedback, pendingDeleteIds),
     optimistic.state,
     resolveAliasedId,
   );
@@ -844,38 +816,6 @@ export function useOverlaySync(options: {
     }
   };
 
-  const stepPinPatchQueue = (key: string): void => {
-    const move = queuedPinPatchesRef.current.get(key);
-    if (!move) {
-      inFlightPinPatchesRef.current.delete(key);
-      return;
-    }
-    queuedPinPatchesRef.current.delete(key);
-    const { action, base } = buildPinPatchRequest(feedbackRef.current, move);
-    const finishIfLatest = (ok: boolean): void => {
-      if (queuedPinPatchesRef.current.has(key)) {
-        stepPinPatchQueue(key);
-        return;
-      }
-      inFlightPinPatchesRef.current.delete(key);
-      if (pendingPinMovesRef.current.get(key)?.seq !== move.seq) return;
-      if (ok) {
-        setFeedback((prev) => {
-          const next = reconcilePinPatchFeedback(prev, move, base);
-          feedbackRef.current = next;
-          return next;
-        });
-      }
-      pendingPinMovesRef.current.delete(key);
-      setPendingPinMoves(new Map(pendingPinMovesRef.current));
-      if (!ok) reportError("Could not move pin. Check connection.");
-    };
-    void transport.send(action).then(
-      () => finishIfLatest(true),
-      () => finishIfLatest(false),
-    );
-  };
-
   const { handoffText, effectiveBanner } = deriveBannerAndHandoff({
     config,
     feedback: visibleFeedback,
@@ -976,23 +916,6 @@ export function useOverlaySync(options: {
     },
     toggleThreadInclude: (threadId: string, includeInReview: boolean): void =>
       patchThreadFlag(threadId, "includeInReview", includeInReview),
-    movePin: (kind, id, pinOffset): void => {
-      const key = `${kind}:${id}`;
-      pinMoveSeqRef.current += 1;
-      const move: PendingPinMove = {
-        kind,
-        id,
-        pinOffset,
-        seq: pinMoveSeqRef.current,
-      };
-      pendingPinMovesRef.current.set(key, move);
-      setPendingPinMoves(new Map(pendingPinMovesRef.current));
-      queuedPinPatchesRef.current.set(key, move);
-      if (!inFlightPinPatchesRef.current.has(key)) {
-        inFlightPinPatchesRef.current.add(key);
-        stepPinPatchQueue(key);
-      }
-    },
     reportError,
     sendReview,
     retryWake,

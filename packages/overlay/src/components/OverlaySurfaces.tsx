@@ -241,8 +241,7 @@ function buildPopoverAskNowHandler(
       env,
       sync,
       ui,
-      onAliasThreadKey: (fromId, toId) =>
-        actions.aliasItemKey(fromId, toId, sync.movePin),
+      onAliasThreadKey: (fromId, toId) => actions.aliasItemKey(fromId, toId),
     });
 }
 
@@ -296,10 +295,9 @@ function renderPopover(
           env,
           sync,
           ui,
-          onAliasNoteKey: (fromId, toId) =>
-            actions.aliasItemKey(fromId, toId, sync.movePin),
+          onAliasNoteKey: (fromId, toId) => actions.aliasItemKey(fromId, toId),
           onAliasThreadKey: (fromId, toId) =>
-            actions.aliasItemKey(fromId, toId, sync.movePin),
+            actions.aliasItemKey(fromId, toId),
         })
       }
       onAskNow={onAskNow}

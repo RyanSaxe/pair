@@ -1,7 +1,7 @@
 /**
  * Overlay action helpers: PopoverTarget/ActiveSelection types, anchor
- * scrolling with top-layer scroll sync, optimistic item key aliasing &
- * deferred pin moves, draft persistence, review/send badge summarization,
+ * scrolling with top-layer scroll sync, optimistic item key aliasing,
+ * draft persistence, review/send badge summarization,
  * submitted note outcome lookup, review queue partitioning, and popover
  * submission.
  */
@@ -13,7 +13,6 @@ import type {
   InputDescriptor,
   Note,
   NoteOutcome,
-  PinOffset,
   ReplyCard,
   Submission,
   Thread,
@@ -752,10 +751,6 @@ export function openFeedbackSelection(
 
 const stableItemKeys = new Map<string, string>();
 const resolvedItemIds = new Map<string, string>();
-const deferredPinMoves = new Map<
-  string,
-  { kind: "note" | "thread"; offset: PinOffset }
->();
 
 export function stableItemKey(id: string): string {
   const existing = stableItemKeys.get(id);
@@ -768,35 +763,10 @@ export function resolveAliasedId(id: string): string {
   return resolvedItemIds.get(id) ?? id;
 }
 
-export function getDeferredPinOffset(id: string): PinOffset | undefined {
-  return deferredPinMoves.get(id)?.offset;
-}
-
-export function deferPinMove(
-  kind: "note" | "thread",
-  id: string,
-  offset: PinOffset,
-): void {
-  deferredPinMoves.set(id, { kind, offset });
-}
-
-export function aliasItemKey(
-  fromId: string,
-  toId: string,
-  onFlushMove?: (
-    kind: "note" | "thread",
-    id: string,
-    offset: PinOffset,
-  ) => void,
-): void {
+export function aliasItemKey(fromId: string, toId: string): void {
   resolvedItemIds.set(fromId, toId);
   if (!stableItemKeys.has(toId)) {
     stableItemKeys.set(toId, stableItemKey(fromId));
-  }
-  const deferred = deferredPinMoves.get(fromId);
-  if (deferred && onFlushMove) {
-    deferredPinMoves.delete(fromId);
-    onFlushMove(deferred.kind, toId, deferred.offset);
   }
 }
 
