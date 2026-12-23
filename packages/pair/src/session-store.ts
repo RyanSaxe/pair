@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import {
   NotificationItemSchema,
@@ -13,69 +7,51 @@ import {
 } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
+  Artifact,
+  ArtifactKind,
   LivenessState,
   NotificationItem,
   SearchDocument,
 } from "@ryansaxe/pair-protocol";
-import { readOverlaySidecar } from "@ryansaxe/pair-server";
-import type { PairIndexDb, PairStore } from "@ryansaxe/pair-server";
-import { PlanBundleSchema } from "./workflow.ts";
-import type { PlanBundle, SessionPhase } from "./workflow.ts";
+import { PairStore, readOverlaySidecar } from "@ryansaxe/pair-server";
+import type { PairIndexDb, RevisionReadResult } from "@ryansaxe/pair-server";
 import {
   ReviewerProposalError,
-  assertCanDeleteSavedWorkItem,
-  buildProposalAfterAction,
-  buildReviewerWorkItemProposal,
   buildSyncedProposalsMetadata,
-  mergeAgentUpsertProposal,
 } from "./proposal-helpers.ts";
+import {
+  StoredPairPluginStateSchema,
+  assertSafeSessionId,
+  createInitialPairState,
+  stripSessionToPluginState,
+  transitionPairState,
+} from "./round-state.ts";
+import type {
+  PairStateEvent,
+  PairSyncScope,
+  StoredPairPagePointer,
+  StoredPairPluginState,
+} from "./round-state.ts";
 import {
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
-  buildPageFromInput,
   buildPageSearchDoc,
   buildPlanHandoffPrompt,
-  buildRoundTimestamps,
   buildWorkSearchDoc,
   countOpenDecisions,
   countRoundOpenDecisions,
   livenessToSearchTier,
-  mergeRoundIntoList,
-  normalizeLatestRoundLabels,
-  normalizeSteps,
   renderAgreedStaticHtml,
   toCollectionPages,
 } from "./session-helpers.ts";
-
-export {
-  ReviewerProposalError,
-  buildOfflineHandoffPrompt,
-  buildPlanHandoffPrompt,
-  countOpenDecisions,
-  countRoundOpenDecisions,
-  renderAgreedStaticHtml,
-};
-import {
-  CreateAgreedInputSchema,
-  CreateProposalInputSchema,
-  CreateRoundInputSchema,
-  CreateSessionInputSchema,
-  PairProposalSchema,
-  PairRoundSchema,
-  PairSessionSchema,
-  UpdatePhaseInputSchema,
-  UpsertPageInputSchema,
-  UpsertProposalInputSchema,
-} from "./session-types.ts";
+import { PairSessionSchema } from "./session-types.ts";
 import type {
   CreateAgreedInput,
   CreateProposalInput,
   CreateRoundInput,
   CreateSessionInput,
   CreateWorkItemInput,
-  PairAgreed,
   PairPage,
-  PairProgressEntry,
   PairProposal,
   PairRound,
   PairSession,
@@ -85,8 +61,20 @@ import type {
   UpsertPageInput,
   UpsertProposalInput,
 } from "./session-types.ts";
+import { PlanBundleSchema } from "./workflow.ts";
+import type { PlanBundle, SessionPhase } from "./workflow.ts";
 
-const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+export {
+  ReviewerProposalError,
+  assertSafeSessionId,
+  buildOfflineHandoffPrompt,
+  buildPlanHandoffPrompt,
+  countOpenDecisions,
+  countRoundOpenDecisions,
+  renderAgreedStaticHtml,
+};
+
+const PAIR_PLUGIN_ID = "pair";
 
 export class PlanSnapshotError extends Error {
   readonly statusCode: number;
@@ -118,24 +106,10 @@ export interface PairSessionStoreOptions {
   readonly indexDb?: PairIndexDb;
 }
 
-function clearUpdatedPageSeen(
-  seenPages: Record<string, string[]>,
-  roundNum: number,
-  input: {
-    readonly id: string;
-    readonly status: string;
-    readonly updated?: boolean;
-  },
-): Record<string, string[]> {
-  if (input.status !== "published" || input.updated !== true) return seenPages;
-  const roundKey = String(roundNum);
-  const existing = seenPages[roundKey];
-  if (!existing?.includes(input.id)) return seenPages;
-  return {
-    ...seenPages,
-    [roundKey]: existing.filter((id) => id !== input.id),
-  };
-}
+type PagePersistTarget =
+  | "none"
+  | "all"
+  | { readonly roundNumber: number; readonly pageIds?: ReadonlySet<string> };
 
 function nowIso(): string {
   return new Date().toISOString();
@@ -143,13 +117,6 @@ function nowIso(): string {
 
 function generateId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 10)}`;
-}
-
-export function assertSafeSessionId(raw: string, label: string): string {
-  if (!SAFE_ID_RE.test(raw) || raw === "." || raw === "..") {
-    throw new Error(`Invalid ${label}: "${raw}".`);
-  }
-  return raw;
 }
 
 function isEnoent(error: unknown): boolean {
@@ -161,17 +128,6 @@ function isEnoent(error: unknown): boolean {
   );
 }
 
-function writeJsonAtomic(filePath: string, data: unknown): void {
-  const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const tempPath = path.join(
-    dir,
-    `.${path.basename(filePath)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`,
-  );
-  writeFileSync(tempPath, `${JSON.stringify(data, null, 2)}\n`, "utf8");
-  renameSync(tempPath, filePath);
-}
-
 function readJsonIfExists(filePath: string): unknown {
   try {
     return JSON.parse(readFileSync(filePath, "utf8"));
@@ -181,108 +137,224 @@ function readJsonIfExists(filePath: string): unknown {
   }
 }
 
-function createValidatedPage(
-  input: UpsertPageInput,
-  timestamp: string,
-  existing?: PairPage,
-): PairPage {
-  const safeId = assertSafeSessionId(input.id, "pageId");
-  return buildPageFromInput({ input, safeId, timestamp, existing });
+function toBackingKind(kind: ArtifactKind): "html" | "tsx" {
+  return kind === "tsx" ? "tsx" : "html";
 }
 
-function updateRoundWithPage(
-  round: PairRound,
-  input: UpsertPageInput,
-  timestamp: string,
-): PairRound {
-  const existingPage = round.pages.find((p) => p.id === input.id);
-  const page = createValidatedPage(input, timestamp, existingPage);
-  const idx = round.pages.findIndex((p) => p.id === page.id);
-  const nextPages =
-    idx >= 0
-      ? round.pages.map((p, i) => (i === idx ? page : p))
-      : [...round.pages, page];
-  const timings = buildRoundTimestamps(nextPages, timestamp, round);
-  return PairRoundSchema.parse({
-    ...round,
-    phase: input.phase ?? round.phase,
-    pages: nextPages,
-    startedAt: timings.startedAt,
-    completedAt: timings.completedAt,
-    updatedAt: timestamp,
-  });
+function sameOptionalJson(left: unknown, right: unknown): boolean {
+  if (left === undefined && right === undefined) return true;
+  if (left === undefined || right === undefined) return false;
+  return JSON.stringify(left) === JSON.stringify(right);
 }
 
-function syncProgressForPublishedPages(
-  progress: readonly PairProgressEntry[],
-  publishedIds: ReadonlySet<string>,
-  timestamp: string,
-): PairProgressEntry[] {
-  if (publishedIds.size === 0 || progress.length === 0) {
-    return [...progress];
-  }
-  return progress.map((entry) =>
-    publishedIds.has(entry.id) && entry.status !== "done"
-      ? { ...entry, status: "done", updatedAt: timestamp }
-      : entry,
+function revisionMatchesPage(
+  read: RevisionReadResult,
+  page: PairPage,
+  backingKind: "html" | "tsx",
+): boolean {
+  return (
+    read.content === page.content &&
+    read.title === page.title &&
+    read.revision.kind === backingKind &&
+    sameOptionalJson(read.hasData ? read.data : undefined, page.data)
   );
 }
 
-function buildNotificationRecord(options: {
-  readonly title: string;
-  readonly summary: string;
-  readonly category: PairSessionNotification["category"];
-  readonly href: string;
-  readonly fallbackHref: string;
-}): PairSessionNotification {
+function shouldPersistPageBody(page: PairPage): boolean {
+  return (
+    page.status === "published" ||
+    page.content.trim().length > 0 ||
+    page.data !== undefined
+  );
+}
+
+function findMatchingMigrationRevision(options: {
+  readonly pairStore: PairStore;
+  readonly artifact: Artifact;
+  readonly page: PairPage;
+  readonly roundNumber: number;
+}): number | null {
+  const { pairStore, artifact, page, roundNumber } = options;
+  const backingKind = toBackingKind(page.kind);
+  let fallback: number | null = null;
+  for (let i = artifact.revisions.length - 1; i >= 0; i -= 1) {
+    const revMeta = artifact.revisions[i];
+    if (!revMeta) continue;
+    const read = pairStore.readRevision(artifact.id, revMeta.number);
+    if (!read) continue;
+    if (
+      read.content !== page.content ||
+      read.revision.kind !== backingKind ||
+      !sameOptionalJson(read.hasData ? read.data : undefined, page.data)
+    ) {
+      continue;
+    }
+    if (revMeta.round === roundNumber) return revMeta.number;
+    if (fallback === null) fallback = revMeta.number;
+  }
+  return fallback;
+}
+
+function findExistingRevisionForPage(options: {
+  readonly pairStore: PairStore;
+  readonly artifact: Artifact;
+  readonly page: PairPage;
+  readonly roundNumber: number;
+  readonly backingKind: "html" | "tsx";
+  readonly matchHistory?: boolean;
+}): number | null {
+  const { pairStore, artifact, page, roundNumber, backingKind, matchHistory } =
+    options;
+  if (matchHistory) {
+    return findMatchingMigrationRevision({
+      pairStore,
+      artifact,
+      page,
+      roundNumber,
+    });
+  }
+  const latest = pairStore.readRevision(artifact.id, artifact.currentRevision);
+  return latest && revisionMatchesPage(latest, page, backingKind)
+    ? latest.revision.number
+    : null;
+}
+
+function persistPageBody(options: {
+  readonly pairStore: PairStore;
+  readonly session: PairSession;
+  readonly roundNumber: number;
+  readonly page: PairPage;
+  readonly matchHistory?: boolean;
+}): PairPage {
+  const { pairStore, session, roundNumber, page, matchHistory } = options;
+  if (!shouldPersistPageBody(page)) return page;
+
+  const targetId = page.artifactId ?? `${session.id}--${page.id}`;
+  const backingKind = toBackingKind(page.kind);
+  const existing = pairStore.getArtifact(targetId);
+
+  if (existing) {
+    const reused = findExistingRevisionForPage({
+      pairStore,
+      artifact: existing,
+      page,
+      roundNumber,
+      backingKind,
+      matchHistory,
+    });
+    if (reused !== null) {
+      return { ...page, artifactId: existing.id, revision: reused };
+    }
+    const updated = pairStore.addRevision(existing.id, {
+      title: page.title,
+      kind: backingKind,
+      content: page.content,
+      ...(page.data === undefined ? {} : { data: page.data }),
+      round: roundNumber,
+    });
+    return {
+      ...page,
+      artifactId: existing.id,
+      revision: updated ? updated.currentRevision : existing.currentRevision,
+    };
+  }
+
+  const created = pairStore.createArtifact({
+    id: targetId,
+    title: page.title,
+    kind: backingKind,
+    content: page.content,
+    ...(page.data === undefined ? {} : { data: page.data }),
+    round: roundNumber,
+    providerId: PAIR_PLUGIN_ID,
+    namespace: session.namespace,
+    lease: session.lease,
+  });
   return {
-    id: generateId("pnotif"),
-    title: options.title,
-    summary: options.summary,
-    category: options.category,
-    href: options.href,
-    fallbackHref: options.fallbackHref,
-    unread: true,
-    createdAt: nowIso(),
+    ...page,
+    artifactId: created.id,
+    revision: created.currentRevision,
   };
 }
 
-function cloneAgreed(agreed: PairAgreed): PairAgreed {
-  return structuredClone(agreed);
-}
-
-function syncAgreedOnLatestRound(
-  rounds: readonly PairRound[],
-  latestRoundNum: number,
-  agreed: PairAgreed,
-): PairRound[] {
-  return rounds.map((r) =>
-    r.number === latestRoundNum ? { ...r, agreed: cloneAgreed(agreed) } : r,
-  );
-}
-
-function resolveAgreedUpdate(
-  current: PairAgreed,
-  input: CreateAgreedInput | undefined,
-  timestamp: string,
-): PairAgreed {
-  if (!input) return current;
-  const parsed = CreateAgreedInputSchema.parse(input);
+function hydratePagePointer(
+  pairStore: PairStore,
+  pointer: StoredPairPagePointer,
+): PairPage {
+  let content = "";
+  let data: unknown;
+  if (pointer.artifactId) {
+    let read: RevisionReadResult | null = null;
+    if (pointer.revision !== undefined) {
+      read = pairStore.readRevision(pointer.artifactId, pointer.revision);
+    } else if (pointer.status === "published") {
+      read = pairStore.readRevision(pointer.artifactId);
+    }
+    if (read) {
+      content = read.content;
+      if (read.hasData) data = read.data;
+    }
+  }
   return {
-    ...(parsed.task ? { task: parsed.task } : {}),
-    items: parsed.items,
-    updatedAt: timestamp,
+    ...pointer,
+    content,
+    ...(data === undefined ? {} : { data }),
+  };
+}
+
+function hydratePluginState(
+  pairStore: PairStore,
+  stored: StoredPairPluginState,
+): PairSession {
+  const rounds: PairRound[] = [];
+  for (const round of stored.rounds) {
+    const pages: PairPage[] = [];
+    for (const pointer of round.pages) {
+      pages.push(hydratePagePointer(pairStore, pointer));
+    }
+    rounds.push({ ...round, pages });
+  }
+  return PairSessionSchema.parse({ ...stored, rounds });
+}
+
+function toNotificationItem(
+  session: PairSession,
+  notif: PairSessionNotification,
+): NotificationItem {
+  return NotificationItemSchema.parse({
+    id: notif.id,
+    providerId: PAIR_PLUGIN_ID,
+    namespace: session.namespace,
+    targetId: session.id,
+    title: notif.title,
+    summary: notif.summary,
+    category: notif.category,
+    href: notif.href,
+    fallbackHref: notif.fallbackHref,
+    unread: notif.unread,
+    createdAt: notif.createdAt,
+  });
+}
+
+function buildSyncedCollectionMetadata(
+  session: PairSession,
+): Record<string, unknown> {
+  return {
+    phase: session.phase,
+    searchSubtitle: `round ${session.round}`,
+    agreedCount: session.agreed.items.length,
+    proposals: buildSyncedProposalsMetadata(session.proposals),
   };
 }
 
 export class PairSessionStore {
   readonly stateDir: string;
-  private pairStore: PairStore | null;
+  private pairStore: PairStore;
   private indexDb: PairIndexDb | null;
 
   constructor(options: PairSessionStoreOptions) {
     this.stateDir = path.resolve(options.stateDir);
-    this.pairStore = options.pairStore ?? null;
+    this.pairStore = options.pairStore ?? new PairStore(this.stateDir);
     this.indexDb = options.indexDb ?? null;
   }
 
@@ -294,26 +366,202 @@ export class PairSessionStore {
     if (options.indexDb) this.indexDb = options.indexDb;
   }
 
-  private sessionsRoot(): string {
+  private legacySessionsRoot(): string {
     return path.join(this.stateDir, "pair-sessions");
   }
 
-  private sessionPath(id: string): string {
+  private legacySessionPath(id: string): string {
     const safeId = assertSafeSessionId(id, "sessionId");
-    return path.join(this.sessionsRoot(), safeId, "session.json");
+    return path.join(this.legacySessionsRoot(), safeId, "session.json");
   }
 
-  private saveSession(session: PairSession): PairSession {
-    const validated = PairSessionSchema.parse(session);
-    writeJsonAtomic(this.sessionPath(validated.id), validated);
-    this.syncSessionToServer(validated);
+  private persistSessionPages(
+    session: PairSession,
+    target: PagePersistTarget,
+    matchHistory = false,
+  ): PairSession {
+    if (target === "none") return session;
+    const rounds: PairRound[] = [];
+    for (const round of session.rounds) {
+      const shouldSyncRound =
+        target === "all" || round.number === target.roundNumber;
+      if (!shouldSyncRound) {
+        rounds.push(round);
+        continue;
+      }
+      const pages: PairPage[] = [];
+      for (const page of round.pages) {
+        const shouldSyncPage =
+          target === "all" ||
+          target.pageIds === undefined ||
+          target.pageIds.has(page.id);
+        pages.push(
+          shouldSyncPage
+            ? persistPageBody({
+                pairStore: this.pairStore,
+                session,
+                roundNumber: round.number,
+                page,
+                matchHistory,
+              })
+            : page,
+        );
+      }
+      rounds.push({ ...round, pages });
+    }
+    return { ...session, rounds };
+  }
+
+  private upsertCollectionRecord(session: PairSession) {
+    const pages = toCollectionPages(session);
+    const metadata = buildSyncedCollectionMetadata(session);
+    const existing = this.pairStore.getCollection(session.id);
+    if (existing) {
+      return this.pairStore.updateCollection(session.id, {
+        title: session.title,
+        namespace: session.namespace,
+        round: session.round,
+        metadata,
+        archived: session.archived,
+        lease: session.lease,
+        pages,
+      });
+    }
+    return this.pairStore.createCollection({
+      id: session.id,
+      title: session.title,
+      providerId: PAIR_PLUGIN_ID,
+      namespace: session.namespace,
+      round: session.round,
+      metadata,
+      archived: session.archived,
+      lease: session.lease,
+      pages,
+    });
+  }
+
+  private syncWorkDocument(
+    session: PairSession,
+    notificationId?: string,
+  ): void {
+    const indexDb = this.indexDb;
+    if (!indexDb) return;
+    const tier = livenessToSearchTier(this.getSessionLiveness(session));
+    if (session.proposals.some((prop) => !prop.savedDraft)) {
+      indexDb.upsertDocument(buildWorkSearchDoc(session, tier));
+    } else {
+      indexDb.deleteDocument(`pair:${session.id}:work`);
+    }
+    if (notificationId) {
+      const notif = session.notifications.find((n) => n.id === notificationId);
+      if (notif) indexDb.upsertNotification(toNotificationItem(session, notif));
+    }
+  }
+
+  private syncSinglePageDocument(session: PairSession, pageId: string): void {
+    const indexDb = this.indexDb;
+    if (!indexDb) return;
+    const currentRound = session.rounds.find((r) => r.number === session.round);
+    const page = currentRound?.pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const artifactId = page.artifactId ?? `${session.id}--${page.id}`;
+    indexDb.deleteDocument(`artifact:${artifactId}`);
+    const tier = livenessToSearchTier(this.getSessionLiveness(session));
+    indexDb.upsertDocument(buildPageSearchDoc({ session, page, tier }));
+  }
+
+  private syncFullIndex(
+    session: PairSession,
+    syncedCollection: ReturnType<PairStore["getCollection"]>,
+  ): void {
+    const indexDb = this.indexDb;
+    if (!indexDb) return;
+    if (syncedCollection) {
+      for (const page of syncedCollection.pages) {
+        indexDb.deleteDocument(`artifact:${page.artifactId}`);
+      }
+    }
+    for (const doc of this.buildSessionSearchDocuments(session)) {
+      indexDb.upsertDocument(doc);
+    }
+    if (!session.proposals.some((prop) => !prop.savedDraft)) {
+      indexDb.deleteDocument(`pair:${session.id}:work`);
+    }
+    for (const notif of this.buildSessionNotifications(session)) {
+      indexDb.upsertNotification(notif);
+    }
+  }
+
+  private syncIndexedDocuments(
+    session: PairSession,
+    scope: PairSyncScope,
+    syncedCollection: ReturnType<PairStore["getCollection"]>,
+  ): void {
+    const indexDb = this.indexDb;
+    if (!indexDb) return;
+    if (syncedCollection) {
+      indexDb.upsertDocument(
+        this.pairStore.buildCollectionSearchDocument(syncedCollection),
+      );
+    }
+    if (scope.kind === "collection") return;
+    if (scope.kind === "agreed") {
+      const tier = livenessToSearchTier(this.getSessionLiveness(session));
+      indexDb.upsertDocument(buildAgreedSearchDoc(session, tier));
+      return;
+    }
+    if (scope.kind === "page") {
+      this.syncSinglePageDocument(session, scope.pageId);
+      return;
+    }
+    if (scope.kind === "work") {
+      this.syncWorkDocument(session, scope.notificationId);
+      return;
+    }
+    this.syncFullIndex(session, syncedCollection);
+  }
+
+  private syncScopeToServer(session: PairSession, scope: PairSyncScope): void {
+    if (scope.kind === "none") return;
+    if (scope.kind === "lease_only") {
+      this.pairStore.updateCollection(session.id, { lease: session.lease });
+      return;
+    }
+    if (scope.kind === "notification") {
+      const notif = session.notifications.find(
+        (n) => n.id === scope.notificationId,
+      );
+      if (notif && this.indexDb) {
+        this.indexDb.upsertNotification(toNotificationItem(session, notif));
+      }
+      return;
+    }
+    const syncedCollection = this.upsertCollectionRecord(session);
+    this.syncIndexedDocuments(session, scope, syncedCollection);
+  }
+
+  private persistSession(options: {
+    readonly session: PairSession;
+    readonly syncScope: PairSyncScope;
+    readonly persistPages?: PagePersistTarget;
+  }): PairSession {
+    const withPointers = this.persistSessionPages(
+      options.session,
+      options.persistPages ?? "none",
+    );
+    const validated = PairSessionSchema.parse(withPointers);
+    this.pairStore.writeCollectionPluginState(
+      validated.id,
+      PAIR_PLUGIN_ID,
+      stripSessionToPluginState(validated),
+    );
+    this.syncScopeToServer(validated, options.syncScope);
     return validated;
   }
 
   private mergeServerLease(session: PairSession): PairSession {
-    if (!this.pairStore) return session;
     const collection = this.pairStore.getCollection(session.id);
-    if (!collection || !collection.lease) return session;
+    if (!collection?.lease) return session;
     const serverExpiry = Date.parse(collection.lease.expiresAt);
     const localExpiry = session.lease ? Date.parse(session.lease.expiresAt) : 0;
     if (serverExpiry > localExpiry) {
@@ -322,103 +570,109 @@ export class PairSessionStore {
     return session;
   }
 
-  private freezePreviousRoundInputs(
-    rounds: readonly PairRound[],
+  private readPreviousRoundInputs(
     session: PairSession,
     nextRoundNum: number,
-  ): PairRound[] {
-    if (!this.pairStore || nextRoundNum <= session.round) return [...rounds];
-    const liveInputs = readOverlaySidecar(this.pairStore, session.id).inputs;
-    const frozen = { ...liveInputs };
-    return rounds.map((r) =>
-      r.number === session.round && r.snapshotInputs === undefined
-        ? { ...r, snapshotInputs: frozen }
-        : r,
-    );
+  ): Record<string, unknown> | undefined {
+    if (nextRoundNum <= session.round) return undefined;
+    return readOverlaySidecar(this.pairStore, session.id).inputs;
   }
 
-  private buildSyncedCollectionMetadata(
-    session: PairSession,
-  ): Record<string, unknown> {
-    return {
-      phase: session.phase,
-      searchSubtitle: `round ${session.round}`,
-      agreedCount: session.agreed.items.length,
-      proposals: buildSyncedProposalsMetadata(session.proposals),
-    };
-  }
-
-  syncSessionToServer(session: PairSession): void {
-    let syncedCollection = null;
-    if (this.pairStore) {
-      const pages = toCollectionPages(session);
-      const metadata = this.buildSyncedCollectionMetadata(session);
-      const existing = this.pairStore.getCollection(session.id);
-      syncedCollection = existing
-        ? this.pairStore.updateCollection(session.id, {
-            title: session.title,
-            namespace: session.namespace,
-            round: session.round,
-            metadata,
-            archived: session.archived,
-            lease: session.lease,
-            pages,
-          })
-        : this.pairStore.createCollection({
-            id: session.id,
-            title: session.title,
-            providerId: "pair",
-            namespace: session.namespace,
-            round: session.round,
-            metadata,
-            archived: session.archived,
-            lease: session.lease,
-            pages,
-          });
-    }
-    if (this.indexDb) {
-      if (syncedCollection && this.pairStore) {
-        this.indexDb.upsertDocument(
-          this.pairStore.buildCollectionSearchDocument(syncedCollection),
-        );
-        for (const page of syncedCollection.pages) {
-          this.indexDb.deleteDocument(`artifact:${page.artifactId}`);
-        }
-      }
-      for (const doc of this.buildSessionSearchDocuments(session)) {
-        this.indexDb.upsertDocument(doc);
-      }
-      for (const notif of this.buildSessionNotifications(session)) {
-        this.indexDb.upsertNotification(notif);
-      }
-    }
-  }
-
-  getSession(id: string): PairSession | null {
-    const raw = readJsonIfExists(this.sessionPath(id));
+  private migrateLegacySession(safeId: string): PairSession | null {
+    const raw = readJsonIfExists(this.legacySessionPath(safeId));
     if (raw === null) return null;
     const parsed = PairSessionSchema.parse(raw);
-    return this.mergeServerLease(parsed);
+    const ordered = {
+      ...parsed,
+      rounds: [...parsed.rounds].toSorted((a, b) => a.number - b.number),
+    };
+    const migrated = PairSessionSchema.parse(
+      this.persistSessionPages(ordered, "all", true),
+    );
+    this.pairStore.writeCollectionPluginState(
+      migrated.id,
+      PAIR_PLUGIN_ID,
+      stripSessionToPluginState(migrated),
+    );
+    if (!this.pairStore.getCollection(migrated.id)) {
+      this.upsertCollectionRecord(migrated);
+    }
+    return this.mergeServerLease(migrated);
   }
 
-  listSessions(): PairSession[] {
-    let entries: string[];
+  private listLegacySessionIds(): string[] {
     try {
-      entries = readdirSync(this.sessionsRoot(), { withFileTypes: true })
+      const root = this.legacySessionsRoot();
+      return readdirSync(root, { withFileTypes: true })
         .filter((d) => d.isDirectory())
-        .map((d) => d.name);
+        .map((d) => d.name)
+        .filter((id) => existsSync(path.join(root, id, "session.json")));
     } catch (error) {
       if (isEnoent(error)) return [];
       throw error;
     }
+  }
+
+  private requireSession(sessionId: string): PairSession {
+    const session = this.getSession(sessionId);
+    if (!session) throw new Error(`Session "${sessionId}" not found.`);
+    return session;
+  }
+
+  private applyTransition(
+    sessionId: string,
+    event: PairStateEvent,
+    persistPages: PagePersistTarget = "none",
+  ): {
+    readonly session: PairSession;
+    readonly changed: boolean;
+    readonly proposal?: PairProposal;
+  } {
+    const current = this.requireSession(sessionId);
+    const result = transitionPairState(current, event);
+    if (!result.changed) {
+      return { session: result.session, changed: false };
+    }
+    const saved = this.persistSession({
+      session: result.session,
+      syncScope: result.syncScope,
+      persistPages,
+    });
+    return {
+      session: saved,
+      changed: true,
+      ...(result.proposal ? { proposal: result.proposal } : {}),
+    };
+  }
+
+  syncSessionToServer(session: PairSession): void {
+    this.syncScopeToServer(session, { kind: "full" });
+  }
+
+  getSession(id: string): PairSession | null {
+    const safeId = assertSafeSessionId(id, "sessionId");
+    const stored = this.pairStore.readCollectionPluginState(
+      safeId,
+      PAIR_PLUGIN_ID,
+      (raw) => StoredPairPluginStateSchema.parse(raw),
+    );
+    if (stored !== null) {
+      return this.mergeServerLease(hydratePluginState(this.pairStore, stored));
+    }
+    return this.migrateLegacySession(safeId);
+  }
+
+  listSessions(): PairSession[] {
+    const ids = new Set<string>(
+      this.pairStore.listCollectionIdsWithPluginState(PAIR_PLUGIN_ID),
+    );
+    for (const legacyId of this.listLegacySessionIds()) {
+      ids.add(legacyId);
+    }
     const sessions: PairSession[] = [];
-    for (const id of entries) {
-      const raw = readJsonIfExists(
-        path.join(this.sessionsRoot(), id, "session.json"),
-      );
-      if (raw !== null) {
-        sessions.push(this.mergeServerLease(PairSessionSchema.parse(raw)));
-      }
+    for (const id of ids) {
+      const session = this.getSession(id);
+      if (session) sessions.push(session);
     }
     return sessions.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   }
@@ -432,212 +686,85 @@ export class PairSessionStore {
   }
 
   createSession(rawInput: CreateSessionInput): PairSession {
-    const input = CreateSessionInputSchema.parse(rawInput);
-    const id = assertSafeSessionId(input.id ?? generateId("ses"), "sessionId");
-    const timestamp = nowIso();
-    const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
-    const timings = buildRoundTimestamps(pages, timestamp);
-    const initialRound = input.round;
-    const agreed: PairAgreed = {
-      ...(input.agreed?.task ? { task: input.agreed.task } : {}),
-      items: input.agreed?.items ?? [],
-      updatedAt: timestamp,
-    };
-    const round: PairRound = PairRoundSchema.parse({
-      number: initialRound,
-      phase: input.phase,
-      label: "Latest",
-      pages,
-      agreed: cloneAgreed(agreed),
-      startedAt: timings.startedAt,
-      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    });
-    const session: PairSession = {
+    const id = assertSafeSessionId(
+      rawInput.id ?? generateId("ses"),
+      "sessionId",
+    );
+    const initial = createInitialPairState({
       id,
-      title: input.title,
-      namespace: input.namespace,
-      round: initialRound,
-      phase: input.phase,
-      archived: input.archived,
-      lease: input.lease,
-      agreed,
-      rounds: [round],
-      proposals: [],
-      progress: [],
-      notifications: [],
-      seenPages: {},
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-    return this.saveSession(session);
+      input: rawInput,
+      timestamp: nowIso(),
+    });
+    return this.persistSession({
+      session: initial,
+      syncScope: { kind: "full" },
+      persistPages: "all",
+    });
   }
 
   updateAgreed(sessionId: string, rawInput: CreateAgreedInput): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = CreateAgreedInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const agreed: PairAgreed = {
-      ...(input.task ? { task: input.task } : {}),
-      items: input.items,
-      updatedAt: timestamp,
-    };
-    const rounds = syncAgreedOnLatestRound(
-      session.rounds,
-      session.round,
-      agreed,
-    );
-    return this.saveSession({
-      ...session,
-      agreed,
-      rounds,
-      updatedAt: timestamp,
-    });
+    return this.applyTransition(sessionId, {
+      type: "update_agreed",
+      input: rawInput,
+      timestamp: nowIso(),
+    }).session;
   }
 
   updateSessionMeta(
     sessionId: string,
     patch: { title?: string; archived?: boolean; lease?: AgentLease | null },
   ): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    const leaseOnly =
-      patch.lease !== undefined &&
-      patch.title === undefined &&
-      patch.archived === undefined;
-    const next = PairSessionSchema.parse({
-      ...session,
-      ...(patch.title === undefined ? {} : { title: patch.title }),
-      ...(patch.archived === undefined ? {} : { archived: patch.archived }),
-      ...(patch.lease === undefined ? {} : { lease: patch.lease }),
-      updatedAt: leaseOnly ? session.updatedAt : nowIso(),
-    });
-    if (leaseOnly) {
-      writeJsonAtomic(this.sessionPath(next.id), next);
-      this.pairStore?.updateCollection(next.id, { lease: next.lease });
-      return next;
-    }
-    return this.saveSession(next);
+    return this.applyTransition(sessionId, {
+      type: "update_meta",
+      patch,
+      timestamp: nowIso(),
+    }).session;
   }
 
   createRound(sessionId: string, rawInput: CreateRoundInput): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = CreateRoundInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const nextNum = input.number ?? session.round + 1;
-    const nextPhase = input.phase ?? session.phase;
-    const pages = input.pages.map((p) => createValidatedPage(p, timestamp));
-    const timings = buildRoundTimestamps(pages, timestamp);
-    const agreed = resolveAgreedUpdate(session.agreed, input.agreed, timestamp);
-    const round = PairRoundSchema.parse({
-      number: nextNum,
-      phase: nextPhase,
-      label: input.label ?? "Latest",
-      pages,
-      agreed: cloneAgreed(agreed),
-      startedAt: timings.startedAt,
-      ...(timings.completedAt ? { completedAt: timings.completedAt } : {}),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    });
-    const baseRounds = this.freezePreviousRoundInputs(
-      session.rounds,
-      session,
+    const current = this.requireSession(sessionId);
+    const nextNum = rawInput.number ?? current.round + 1;
+    const previousRoundSnapshotInputs = this.readPreviousRoundInputs(
+      current,
       nextNum,
     );
-    const rounds = mergeRoundIntoList(baseRounds, round);
-    const publishedPages = pages.filter((p) => p.status === "published");
-    const publishedIds = new Set(publishedPages.map((p) => p.id));
-    const nextProgress = syncProgressForPublishedPages(
-      session.progress,
-      publishedIds,
-      timestamp,
-    );
-    return this.saveSession({
-      ...session,
-      round: Math.max(session.round, nextNum),
-      phase: nextPhase,
-      agreed,
-      rounds,
-      progress: nextProgress,
-      updatedAt: timestamp,
+    const result = transitionPairState(current, {
+      type: "create_round",
+      input: rawInput,
+      timestamp: nowIso(),
+      ...(previousRoundSnapshotInputs === undefined
+        ? {}
+        : { previousRoundSnapshotInputs }),
+    });
+    return this.persistSession({
+      session: result.session,
+      syncScope: result.syncScope,
+      persistPages: { roundNumber: nextNum },
     });
   }
 
   upsertPage(sessionId: string, rawInput: UpsertPageInput): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = UpsertPageInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const targetRoundNum = input.round ?? session.round;
-    const baseRounds = this.freezePreviousRoundInputs(
-      session.rounds,
-      session,
+    const current = this.requireSession(sessionId);
+    const targetRoundNum = rawInput.round ?? current.round;
+    const previousRoundSnapshotInputs = this.readPreviousRoundInputs(
+      current,
       targetRoundNum,
     );
-    const roundExists = baseRounds.some((r) => r.number === targetRoundNum);
-    const rawRounds = roundExists
-      ? baseRounds.map((r) =>
-          r.number === targetRoundNum
-            ? updateRoundWithPage(r, input, timestamp)
-            : r,
-        )
-      : [
-          ...baseRounds,
-          (() => {
-            const page = createValidatedPage(input, timestamp);
-            const timings = buildRoundTimestamps([page], timestamp);
-            return PairRoundSchema.parse({
-              number: targetRoundNum,
-              phase: input.phase ?? session.phase,
-              label: "Latest",
-              pages: [page],
-              agreed: cloneAgreed(session.agreed),
-              startedAt: timings.startedAt,
-              ...(timings.completedAt
-                ? { completedAt: timings.completedAt }
-                : {}),
-              createdAt: timestamp,
-              updatedAt: timestamp,
-            });
-          })(),
-        ];
-    const updatedRounds = normalizeLatestRoundLabels(rawRounds);
-    const nextProgress =
-      input.status === "published"
-        ? syncProgressForPublishedPages(
-            session.progress,
-            new Set([input.id]),
-            timestamp,
-          )
-        : session.progress;
-    const nextPhase =
-      input.phase && targetRoundNum >= session.round
-        ? input.phase
-        : session.phase;
-    const nextSeenPages = clearUpdatedPageSeen(
-      session.seenPages,
-      targetRoundNum,
-      input,
-    );
-
-    return this.saveSession({
-      ...session,
-      round: Math.max(session.round, targetRoundNum),
-      phase: nextPhase,
-      rounds: updatedRounds,
-      progress: nextProgress,
-      seenPages: nextSeenPages,
-      updatedAt: timestamp,
+    const result = transitionPairState(current, {
+      type: "upsert_page",
+      input: rawInput,
+      timestamp: nowIso(),
+      ...(previousRoundSnapshotInputs === undefined
+        ? {}
+        : { previousRoundSnapshotInputs }),
+    });
+    return this.persistSession({
+      session: result.session,
+      syncScope: result.syncScope,
+      persistPages: {
+        roundNumber: targetRoundNum,
+        pageIds: new Set([rawInput.id]),
+      },
     });
   }
 
@@ -646,74 +773,32 @@ export class PairSessionStore {
     round: number,
     pageIds: readonly string[],
   ): { readonly session: PairSession; readonly changed: boolean } {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const roundKey = String(round);
-    const prev = session.seenPages[roundKey] ?? [];
-    const seen = new Set(prev);
-    let changed = false;
-    for (const raw of pageIds) {
-      const id = raw.trim();
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      changed = true;
-    }
-    if (!changed) return { session, changed: false };
-    const saved = this.saveSession({
-      ...session,
-      seenPages: {
-        ...session.seenPages,
-        [roundKey]: Array.from(seen),
-      },
+    const result = this.applyTransition(sessionId, {
+      type: "mark_pages_seen",
+      round,
+      pageIds,
     });
-    return { session: saved, changed: true };
+    return { session: result.session, changed: result.changed };
   }
 
   updatePhase(sessionId: string, rawInput: UpdatePhaseInput): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = UpdatePhaseInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const targetRoundNum = input.round ?? session.round;
-    const baseRounds = this.freezePreviousRoundInputs(
-      session.rounds,
-      session,
+    const current = this.requireSession(sessionId);
+    const targetRoundNum = rawInput.round ?? current.round;
+    const previousRoundSnapshotInputs = this.readPreviousRoundInputs(
+      current,
       targetRoundNum,
     );
-    const roundExists = baseRounds.some((r) => r.number === targetRoundNum);
-    const rawRounds = roundExists
-      ? baseRounds.map((r) =>
-          r.number === targetRoundNum
-            ? PairRoundSchema.parse({
-                ...r,
-                phase: input.phase,
-                updatedAt: timestamp,
-              })
-            : r,
-        )
-      : [
-          ...baseRounds,
-          PairRoundSchema.parse({
-            number: targetRoundNum,
-            phase: input.phase,
-            label: "Latest",
-            pages: [],
-            agreed: cloneAgreed(session.agreed),
-            startedAt: timestamp,
-            createdAt: timestamp,
-            updatedAt: timestamp,
-          }),
-        ];
-    return this.saveSession({
-      ...session,
-      round: Math.max(session.round, targetRoundNum),
-      phase: targetRoundNum >= session.round ? input.phase : session.phase,
-      rounds: normalizeLatestRoundLabels(rawRounds),
-      updatedAt: timestamp,
+    const result = transitionPairState(current, {
+      type: "update_phase",
+      input: rawInput,
+      timestamp: nowIso(),
+      ...(previousRoundSnapshotInputs === undefined
+        ? {}
+        : { previousRoundSnapshotInputs }),
+    });
+    return this.persistSession({
+      session: result.session,
+      syncScope: result.syncScope,
     });
   }
 
@@ -721,119 +806,60 @@ export class PairSessionStore {
     sessionId: string,
     rawInput: CreateProposalInput,
   ): { readonly session: PairSession; readonly proposal: PairProposal } {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const input = CreateProposalInputSchema.parse(rawInput);
-    const timestamp = nowIso();
-    const id = assertSafeSessionId(
-      input.id ?? generateId("prop"),
-      "proposalId",
-    );
-    const proposal = PairProposalSchema.parse({
+    const id = rawInput.id ?? generateId("prop");
+    const result = this.applyTransition(sessionId, {
+      type: "create_proposal",
+      input: rawInput,
       id,
-      title: input.title,
-      delivers: input.delivers,
-      steps: normalizeSteps(input.steps),
-      recommend: input.recommend,
-      planItFirst: input.planItFirst,
-      state: input.state,
-      createdAt: timestamp,
-      updatedAt: timestamp,
+      notificationId: generateId("pnotif"),
+      timestamp: nowIso(),
     });
-    const notif = buildNotificationRecord({
-      title: `Proposal: ${proposal.title}`,
-      summary: proposal.delivers,
-      category: "proposal",
-      href: `/s/${session.id}/work#proposal=${encodeURIComponent(proposal.id)}`,
-      fallbackHref: `/s/${session.id}/work`,
-    });
-    const updated = this.saveSession({
-      ...session,
-      proposals: [...session.proposals, proposal],
-      notifications: [notif, ...session.notifications].slice(0, 50),
-      updatedAt: timestamp,
-    });
-    return { session: updated, proposal };
+    if (!result.proposal) {
+      throw new Error(`Proposal "${id}" was not created.`);
+    }
+    return { session: result.session, proposal: result.proposal };
   }
 
   upsertProposal(
     sessionId: string,
     rawInput: UpsertProposalInput,
   ): { readonly session: PairSession; readonly proposal: PairProposal } {
-    const session = this.getSession(sessionId);
-    if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    const input = UpsertProposalInputSchema.parse(rawInput);
-    const existing = input.id
-      ? session.proposals.find((p) => p.id === input.id)
-      : undefined;
-    if (!existing) return this.createProposal(sessionId, input);
-    const timestamp = nowIso();
-    const proposal = mergeAgentUpsertProposal({
-      existing,
-      rawInput: input,
-      timestamp,
+    const result = this.applyTransition(sessionId, {
+      type: "upsert_proposal",
+      input: rawInput,
+      idIfCreated: generateId("prop"),
+      notificationIdIfCreated: generateId("pnotif"),
+      timestamp: nowIso(),
     });
-    const proposals = session.proposals.map((p) =>
-      p.id === existing.id ? proposal : p,
-    );
-    return {
-      session: this.saveSession({
-        ...session,
-        proposals,
-        updatedAt: timestamp,
-      }),
-      proposal,
-    };
+    if (!result.proposal) {
+      throw new Error(`Proposal upsert did not return a proposal.`);
+    }
+    return { session: result.session, proposal: result.proposal };
   }
 
   createWorkItem(
     sessionId: string,
     rawInput: CreateWorkItemInput,
   ): { readonly session: PairSession; readonly proposal: PairProposal } {
-    const session = this.getSession(sessionId);
-    if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    const timestamp = nowIso();
-    const id = assertSafeSessionId(
-      rawInput.id ?? generateId("work"),
-      "proposalId",
-    );
-    if (session.proposals.some((p) => p.id === id)) {
-      throw new ReviewerProposalError(
-        `Session "${sessionId}" already has work item "${id}".`,
-      );
-    }
-    const proposal = buildReviewerWorkItemProposal({
+    const id = rawInput.id ?? generateId("work");
+    const result = this.applyTransition(sessionId, {
+      type: "create_work_item",
+      input: rawInput,
       id,
-      rawInput,
-      timestamp,
+      timestamp: nowIso(),
     });
-    const updated = this.saveSession({
-      ...session,
-      proposals: [...session.proposals, proposal],
-      updatedAt: timestamp,
-    });
-    return { session: updated, proposal };
+    if (!result.proposal) {
+      throw new Error(`Work item "${id}" was not created.`);
+    }
+    return { session: result.session, proposal: result.proposal };
   }
 
   deleteSavedWorkItem(sessionId: string, proposalId: string): PairSession {
-    const session = this.getSession(sessionId);
-    if (!session) throw new Error(`Session "${sessionId}" not found.`);
-    const existing = session.proposals.find((p) => p.id === proposalId);
-    if (!existing) {
-      throw new Error(
-        `Proposal "${proposalId}" not found in session "${sessionId}".`,
-      );
-    }
-    assertCanDeleteSavedWorkItem(existing);
-    const timestamp = nowIso();
-    const proposals = session.proposals.filter((p) => p.id !== proposalId);
-    return this.saveSession({
-      ...session,
-      proposals,
-      updatedAt: timestamp,
-    });
+    return this.applyTransition(sessionId, {
+      type: "delete_saved_work_item",
+      proposalId,
+      timestamp: nowIso(),
+    }).session;
   }
 
   applyProposalAction(
@@ -841,38 +867,20 @@ export class PairSessionStore {
     proposalId: string,
     rawInput: ProposalActionInput,
   ): { readonly session: PairSession; readonly proposal: PairProposal } {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
-    const existing = session.proposals.find((p) => p.id === proposalId);
-    if (!existing) {
-      throw new Error(
-        `Proposal "${proposalId}" not found in session "${sessionId}".`,
-      );
-    }
-    const timestamp = nowIso();
-    const updatedProposal = buildProposalAfterAction({
-      existing,
-      rawInput,
-      timestamp,
+    const result = this.applyTransition(sessionId, {
+      type: "apply_proposal_action",
+      proposalId,
+      input: rawInput,
+      timestamp: nowIso(),
     });
-    const proposals = session.proposals.map((p) =>
-      p.id === proposalId ? updatedProposal : p,
-    );
-    const updated = this.saveSession({
-      ...session,
-      proposals,
-      updatedAt: timestamp,
-    });
-    return { session: updated, proposal: updatedProposal };
+    if (!result.proposal) {
+      throw new Error(`Proposal "${proposalId}" action did not return item.`);
+    }
+    return { session: result.session, proposal: result.proposal };
   }
 
   buildPlanBundle(sessionId: string): PlanBundleResult {
-    const session = this.getSession(sessionId);
-    if (!session) {
-      throw new Error(`Session "${sessionId}" not found.`);
-    }
+    const session = this.requireSession(sessionId);
     if (session.phase !== "plan") {
       throw new PlanSnapshotError({
         message: `Session "${session.id}" is in "${session.phase}" phase, not "plan" phase.`,
@@ -904,12 +912,11 @@ export class PairSessionStore {
         phase: session.phase,
       });
     }
-    const agreedHtml = renderAgreedStaticHtml(session.agreed);
     const bundle = PlanBundleSchema.parse({
       collectionId: session.id,
       title: session.title,
       round: session.round,
-      agreedHtml,
+      agreedHtml: renderAgreedStaticHtml(session.agreed),
       pages: publishedPages.map((p) => ({
         id: p.id,
         title: p.title,
@@ -919,8 +926,7 @@ export class PairSessionStore {
       openDecisionCount: 0,
       generatedAt: nowIso(),
     });
-    const handoffPrompt = buildPlanHandoffPrompt(session, bundle);
-    return { bundle, handoffPrompt };
+    return { bundle, handoffPrompt: buildPlanHandoffPrompt(session, bundle) };
   }
 
   buildSessionSearchDocuments(session: PairSession): SearchDocument[] {
@@ -946,21 +952,7 @@ export class PairSessionStore {
   }
 
   buildSessionNotifications(session: PairSession): NotificationItem[] {
-    return session.notifications.map((n) =>
-      NotificationItemSchema.parse({
-        id: n.id,
-        providerId: "pair",
-        namespace: session.namespace,
-        targetId: session.id,
-        title: n.title,
-        summary: n.summary,
-        category: n.category,
-        href: n.href,
-        fallbackHref: n.fallbackHref,
-        unread: n.unread,
-        createdAt: n.createdAt,
-      }),
-    );
+    return session.notifications.map((n) => toNotificationItem(session, n));
   }
 
   listAllNotifications(): NotificationItem[] {
@@ -975,10 +967,10 @@ export class PairSessionStore {
     for (const session of this.listSessions()) {
       const found = session.notifications.some((n) => n.id === notificationId);
       if (found) {
-        const notifications = session.notifications.map((n) =>
-          n.id === notificationId ? { ...n, unread: false } : n,
-        );
-        this.saveSession({ ...session, notifications });
+        this.applyTransition(session.id, {
+          type: "mark_notification_read",
+          notificationId,
+        });
         return true;
       }
     }

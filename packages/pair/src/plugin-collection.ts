@@ -13,6 +13,7 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import type { PairStore } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import type { PairMutationKind } from "./plugin-api.ts";
 import { assertAgentProposalsAllowed } from "./proposal-helpers.ts";
 import { PlanSnapshotError, countOpenDecisions } from "./session-store.ts";
 import type { PairSessionStore } from "./session-store.ts";
@@ -40,14 +41,7 @@ export interface PairCollectionHookDeps {
   ) => void;
 }
 
-export type PairCollectionMutationKind =
-  | "session:created"
-  | "agreed:updated"
-  | "round:created"
-  | "page:upserted"
-  | "phase:updated"
-  | "proposal:created"
-  | "proposal:updated";
+export type PairCollectionMutationKind = PairMutationKind;
 
 const AgreedMetadataSchema = z
   .object({

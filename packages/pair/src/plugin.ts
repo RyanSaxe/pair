@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type {
   PairPlugin,
   PairPluginContext,
@@ -10,7 +9,11 @@ import type {
   ThemeConfig,
 } from "@ryansaxe/pair-protocol";
 import type { SnapshotSummary } from "@ryansaxe/pair-protocol/overlay-types";
-import { TsxCompiler, compileTailwindCss } from "@ryansaxe/pair-server";
+import {
+  TsxCompiler,
+  compileTailwindCss,
+  readPackageVersion,
+} from "@ryansaxe/pair-server";
 import type {
   ExtendedPluginContext,
   PairIndexDb,
@@ -25,10 +28,8 @@ import type {
 import type { OverlayOutlineConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { getPairClientManifest, readPairClientAsset } from "./client-assets.ts";
 import {
-  buildSessionPageRevisions,
   parsePositiveRevisionParam,
   resolvePairPageRevision,
-  resolvePairSnapshotInputs,
 } from "./page-revisions.ts";
 import {
   decodeSegment,
@@ -36,7 +37,7 @@ import {
   findLatestRound,
   handlePairApiRoute,
   handleRouteError,
-  readSessionLiveContext,
+  prepareShellViewContext,
   renderPlanSnapshotHtml,
   sendJson,
 } from "./plugin-api.ts";
@@ -53,6 +54,7 @@ import {
   handlePairValidateSubmission,
 } from "./plugin-collection.ts";
 import { buildPairAfterToolGuidance } from "./plugin-guidance.ts";
+import { findLatestRoundWithPage as findRoundForPage } from "./round-state.ts";
 import { PairSessionStore } from "./session-store.ts";
 import type { PairPage, PairRound, PairSession } from "./session-types.ts";
 import { renderPairShellPage } from "./shell.ts";
@@ -97,28 +99,6 @@ function handlePairShellAssetRoute(ctx: PluginRouteContext): boolean {
   });
   ctx.res.end(bytes);
   return true;
-}
-
-let cachedPairVersion: string | null = null;
-
-function getPairPackageVersion(): string {
-  if (cachedPairVersion !== null) return cachedPairVersion;
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const pkgPath = path.resolve(here, "..", "package.json");
-    const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (typeof parsed === "object" && parsed !== null) {
-      const version = Reflect.get(parsed, "version");
-      if (typeof version === "string" && version.trim().length > 0) {
-        cachedPairVersion = version.trim();
-        return cachedPairVersion;
-      }
-    }
-  } catch {
-    // Fall back to default version string.
-  }
-  cachedPairVersion = "0.0.0-v1";
-  return cachedPairVersion;
 }
 
 export interface CreatePairPluginOptions {
@@ -255,36 +235,13 @@ async function renderShellResponse(options: {
   const { state, res, session, round, view, pageRevision, outline } = options;
   const theme = state.getTheme();
   const userThemeCss = readUserThemeCss(state.configDir, theme);
-  const tsxProps =
-    view.kind === "page"
-      ? await resolveTsxRenderProps({
-          state,
-          session,
-          round,
-          page: view.page,
-          revision: pageRevision,
-        })
-      : {};
-  const tailwindCss =
-    view.kind === "page" && view.page.status === "published"
-      ? await compileTailwindCss(view.page.content)
-      : "";
-
-  const live = readSessionLiveContext(state, session, round);
-  const activePage = view.kind === "page" ? view.page : undefined;
-  const pageRevisions = buildSessionPageRevisions({
-    pairStore: state.pairStore,
+  const viewCtx = await prepareShellViewContext({
+    state,
     session,
     round,
-    activePageId: activePage?.id,
-    activePageRevision: pageRevision,
-  });
-  const snapshotInputs = resolvePairSnapshotInputs({
-    pairStore: state.pairStore,
-    session,
-    round,
-    page: activePage,
+    view,
     pageRevision,
+    resolveTsxRenderProps,
   });
   const html = renderPairShellPage({
     session,
@@ -293,13 +250,13 @@ async function renderShellResponse(options: {
     view,
     theme,
     userThemeCss,
-    tailwindCss,
+    tailwindCss: viewCtx.tailwindCss,
     overlayScriptUrl: state.overlayScriptUrl,
-    tsxModuleUrl: tsxProps.tsxModuleUrl,
-    tsxCompileError: tsxProps.tsxCompileError,
-    snapshotInputs,
-    live,
-    pageRevisions,
+    tsxModuleUrl: viewCtx.tsxModuleUrl,
+    tsxCompileError: viewCtx.tsxCompileError,
+    snapshotInputs: viewCtx.snapshotInputs,
+    live: viewCtx.live,
+    pageRevisions: viewCtx.pageRevisions,
     overlayPrefs: state.getOverlayPrefs?.(),
     ...(outline ? { outline } : {}),
   });
@@ -319,16 +276,9 @@ function findLatestRoundWithPage(
   session: PairSession,
   rawPageId: string,
 ): PairRound | undefined {
-  const latest = findLatestRound(session);
-  if (latest && findPageInRound(latest, rawPageId)) return latest;
   const pageId = decodeSegment(rawPageId);
-  if (!pageId) return latest ?? undefined;
-  const sorted = [...session.rounds].toSorted((a, b) => b.number - a.number);
-  return (
-    sorted.find((round) => round.pages.some((p) => p.id === pageId)) ??
-    latest ??
-    undefined
-  );
+  if (!pageId) return findLatestRound(session) ?? undefined;
+  return findRoundForPage(session, pageId) ?? undefined;
 }
 
 async function renderSessionPageOr404(options: {
@@ -719,7 +669,7 @@ export function createPairPlugin(
   return {
     id: "pair",
     kindLabel: "Pair session",
-    version: getPairPackageVersion(),
+    version: readPackageVersion(import.meta.url),
     namespace: "pair",
     register(context: PairPluginContext): void {
       if (isExtendedPluginContext(context) && context.server) {

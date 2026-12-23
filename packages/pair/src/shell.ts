@@ -6,6 +6,7 @@ import {
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { LivenessState, ThemeConfig } from "@ryansaxe/pair-protocol";
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type {
   OverlayConfig,
   OverlayOutlineConfig,
@@ -156,15 +157,6 @@ try {
     root.style.setProperty("--sidebar-saved", sidebar + "px");
 } catch {}
 </script>`;
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
 
 function safeJsonForScript(value: unknown): string {
   return JSON.stringify(value).replaceAll("<", "\\u003c");

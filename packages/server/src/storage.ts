@@ -1,8 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
-  AgentLeaseSchema,
   ArtifactSchema,
   AttachmentSchema,
   CollectionSchema,
@@ -16,7 +15,6 @@ import {
   transitionThread,
 } from "@ryansaxe/pair-protocol";
 import type {
-  AgentLease,
   Artifact,
   Attachment,
   Collection,
@@ -28,7 +26,6 @@ import type {
   Thread,
   ThreadState,
 } from "@ryansaxe/pair-protocol";
-import type { z } from "zod";
 import {
   assertSafeId,
   isSafeId,
@@ -53,6 +50,7 @@ import {
   RevisionMetaSidecarSchema,
   UpdateArtifactInputSchema,
   UpdateCollectionInputSchema,
+  buildLeaseFromHeartbeat,
   buildThreadMessage,
   hasCollectionContentChange,
   isLeaseOnlyArtifactPatch,
@@ -124,31 +122,12 @@ export type {
   UpdateCollectionInput,
 } from "./storage-schemas.ts";
 
-const DEFAULT_LEASE_TTL_MS = 60_000;
-
 function nowIso(): string {
   return new Date().toISOString();
 }
 
 function generateId(prefix: string): string {
   return `${prefix}-${randomUUID().slice(0, 12)}`;
-}
-
-function buildLeaseFromHeartbeat(
-  input: z.output<typeof LeaseHeartbeatInputSchema>,
-): AgentLease {
-  const nowMs = Date.now();
-  const ttlMs = input.ttlMs ?? DEFAULT_LEASE_TTL_MS;
-  const startedAt = input.startedAt ?? new Date(nowMs).toISOString();
-  const expiresAt = input.expiresAt ?? new Date(nowMs + ttlMs).toISOString();
-  return AgentLeaseSchema.parse({
-    holderId: input.holderId,
-    cli: input.cli,
-    ...(input.pid === undefined ? {} : { pid: input.pid }),
-    ...(input.host === undefined ? {} : { host: input.host }),
-    startedAt,
-    expiresAt,
-  });
 }
 
 export class PairStore {
@@ -176,6 +155,18 @@ export class PairStore {
       "collections",
       assertSafeId(id, "collectionId"),
       "meta.json",
+    );
+  }
+
+  private collectionPluginStatePath(
+    collectionId: string,
+    pluginId: string,
+  ): string {
+    return path.join(
+      this.stateDir,
+      "collections",
+      assertSafeId(collectionId, "collectionId"),
+      `plugin-${assertSafeId(pluginId, "pluginId")}.json`,
     );
   }
 
@@ -517,6 +508,45 @@ export class PairStore {
       });
     }
     return updated;
+  }
+
+  readCollectionPluginState(collectionId: string, pluginId: string): unknown;
+  readCollectionPluginState<T>(
+    collectionId: string,
+    pluginId: string,
+    parse: (raw: unknown) => T,
+  ): T | null;
+  readCollectionPluginState<T>(
+    collectionId: string,
+    pluginId: string,
+    parse?: (raw: unknown) => T,
+  ): unknown {
+    const raw = readJsonIfExists(
+      this.collectionPluginStatePath(collectionId, pluginId),
+    );
+    if (raw === null) return null;
+    return parse ? parse(raw) : raw;
+  }
+
+  writeCollectionPluginState<T>(
+    collectionId: string,
+    pluginId: string,
+    state: T,
+  ): T {
+    writeJsonAtomic(
+      this.collectionPluginStatePath(collectionId, pluginId),
+      state,
+    );
+    return state;
+  }
+
+  listCollectionIdsWithPluginState(pluginId: string): string[] {
+    const safePlugin = assertSafeId(pluginId, "pluginId");
+    const root = path.join(this.stateDir, "collections");
+    const fileName = `plugin-${safePlugin}.json`;
+    return listDirNames(root).filter((id) =>
+      existsSync(path.join(root, id, fileName)),
+    );
   }
 
   heartbeatLease(

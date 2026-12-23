@@ -1,3 +1,4 @@
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import { PAIR_CARDS_CSS } from "../client-assets.ts";
 import type {
   PairAgreedItem,
@@ -80,15 +81,6 @@ export interface RoundTimingSummaryInput {
   readonly startedAt: string;
   readonly completedAt: string;
   readonly pages: readonly RoundTimingPageItem[];
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }
 
 function renderRoundStateIcon(state: RoundProgressItem["state"]): string {

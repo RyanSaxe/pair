@@ -71,3 +71,45 @@ void test("readOverlaySidecar lazily upgrades legacy disk state without mutating
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+void test("PairStore reads, writes, and lists generic collection plugin state files", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "pair-plugin-state-"));
+  try {
+    const store = new PairStore(dir);
+    assert.equal(store.readCollectionPluginState("col-1", "custom"), null);
+    assert.deepEqual(store.listCollectionIdsWithPluginState("custom"), []);
+
+    store.writeCollectionPluginState("col-1", "custom", {
+      version: 1,
+      items: ["a", "b"],
+    });
+    const diskPath = path.join(
+      dir,
+      "collections",
+      "col-1",
+      "plugin-custom.json",
+    );
+    assert.deepEqual(JSON.parse(readFileSync(diskPath, "utf8")), {
+      version: 1,
+      items: ["a", "b"],
+    });
+
+    const parsed = store.readCollectionPluginState("col-1", "custom", (raw) => {
+      if (typeof raw !== "object" || raw === null) {
+        throw new Error("expected object");
+      }
+      const version = Reflect.get(raw, "version");
+      if (typeof version !== "number") throw new Error("expected version");
+      return { version };
+    });
+    assert.deepEqual(parsed, { version: 1 });
+    assert.deepEqual(store.listCollectionIdsWithPluginState("custom"), [
+      "col-1",
+    ]);
+    assert.deepEqual(store.listCollectionIdsWithPluginState("other"), []);
+    assert.throws(() => store.readCollectionPluginState("../escape", "custom"));
+    assert.throws(() => store.readCollectionPluginState("col-1", "../escape"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

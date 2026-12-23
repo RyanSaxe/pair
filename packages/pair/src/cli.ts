@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readPackageVersion } from "@ryansaxe/pair-server";
 import {
   checkCodexRules,
   installCodexRules,
@@ -16,28 +17,6 @@ import { parseCliArgs, resolveCliIo } from "./cli-args.ts";
 import type { PairCliIo, ParsedCliArgs, ResolvedCliIo } from "./cli-args.ts";
 
 export type { PairCliIo };
-
-let cachedCliVersion: string | null = null;
-
-function getPairCliVersion(): string {
-  if (cachedCliVersion !== null) return cachedCliVersion;
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const pkgPath = path.resolve(here, "..", "package.json");
-    const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (typeof parsed === "object" && parsed !== null) {
-      const version = Reflect.get(parsed, "version");
-      if (typeof version === "string" && version.trim().length > 0) {
-        cachedCliVersion = version.trim();
-        return cachedCliVersion;
-      }
-    }
-  } catch {
-    // Fall back if package.json is unavailable.
-  }
-  cachedCliVersion = "0.0.0-v1";
-  return cachedCliVersion;
-}
 
 const HELP_TEXT = [
   "Usage: pair <command> [options]",
@@ -283,7 +262,7 @@ function resolveHelpCommand(
     return 0;
   }
   if (TOP_LEVEL_VERSION.has(command)) {
-    io.out(getPairCliVersion());
+    io.out(readPackageVersion(import.meta.url));
     return 0;
   }
   if (command === "help") {

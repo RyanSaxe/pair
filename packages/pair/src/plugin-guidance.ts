@@ -81,6 +81,7 @@ const GUIDANCE_BY_MOMENT: Readonly<Record<string, string>> = {
     "- Answer the question they asked in a few sentences. Leave out background and alternatives they did not ask for, and explain each new term in plain words.",
     "- When showing visual or UI options in a thread, pass html or tsx to reply_thread to render them directly in the thread instead of listing visual choices in prose.",
     "- Pass ack: true when a message asks for nothing and you have nothing to add. Do not reply to a message of yours with agreed: true, because it is settled.",
+    "- Emoji reactions stay quiet: they do not wake the agent or resolve the thread, and they arrive in the review payload on Send.",
     "- When work for a thread takes more than a few seconds, call set_status with targetId, threadId, and a short text update at each phase (for example, editing, running tests, or verifying).",
     "- When the answer needs a decision or more than a few blocks, say what you will show, and put it on a page in the next round.",
     "- When the thread settles a decision, record it on Agreed with the thread in sourceLabel and the reviewer's words in sourceQuote.",

@@ -268,6 +268,25 @@ export function buildThreadMessage(
   });
 }
 
+const DEFAULT_LEASE_TTL_MS = 60_000;
+
+export function buildLeaseFromHeartbeat(
+  input: z.output<typeof LeaseHeartbeatInputSchema>,
+): AgentLease {
+  const nowMs = Date.now();
+  const ttlMs = input.ttlMs ?? DEFAULT_LEASE_TTL_MS;
+  const startedAt = input.startedAt ?? new Date(nowMs).toISOString();
+  const expiresAt = input.expiresAt ?? new Date(nowMs + ttlMs).toISOString();
+  return AgentLeaseSchema.parse({
+    holderId: input.holderId,
+    cli: input.cli,
+    ...(input.pid === undefined ? {} : { pid: input.pid }),
+    ...(input.host === undefined ? {} : { host: input.host }),
+    startedAt,
+    expiresAt,
+  });
+}
+
 export interface RevisionReadResult {
   readonly artifact: Artifact;
   readonly revision: Revision;

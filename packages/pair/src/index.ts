@@ -87,6 +87,27 @@ export {
 } from "./tsx-mount.ts";
 
 export {
+  StoredPairPagePointerSchema,
+  StoredPairPluginStateSchema,
+  StoredPairRoundSchema,
+  createInitialPairState,
+  findFallbackRoundForPage,
+  findLatestRound,
+  findLatestRoundWithPage,
+  stripPageToPointer,
+  stripSessionToPluginState,
+  transitionPairState,
+} from "./round-state.ts";
+export type {
+  PairStateEvent,
+  PairStateTransitionResult,
+  PairSyncScope,
+  StoredPairPagePointer,
+  StoredPairPluginState,
+  StoredPairRound,
+} from "./round-state.ts";
+
+export {
   PairSessionStore,
   PlanSnapshotError,
   ReviewerProposalError,

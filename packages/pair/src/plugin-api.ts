@@ -1,15 +1,19 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { Attachment, ThemeConfig } from "@ryansaxe/pair-protocol";
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   escapeInlineStyleCss,
   formatInlineStyleTag,
 } from "@ryansaxe/pair-protocol";
 import {
+  HttpError,
   buildFeedbackState,
   compileTailwindCss,
+  readJsonBody,
   readOverlaySidecar,
   resolveConfigDir,
+  sendJson,
   updateTargetStatus,
   wakeTargetWithMessage,
 } from "@ryansaxe/pair-server";
@@ -27,6 +31,7 @@ import {
   resolvePairSnapshotInputs,
 } from "./page-revisions.ts";
 import { RoundAdvanceError } from "./plugin-collection.ts";
+import { findFallbackRoundForPage, findLatestRound } from "./round-state.ts";
 import type { PairSessionStore, PlanBundleResult } from "./session-store.ts";
 import { PlanSnapshotError, ReviewerProposalError } from "./session-store.ts";
 import type {
@@ -77,18 +82,7 @@ export interface PluginState {
   getOverlayPrefs?: () => OverlayConfig["overlayPrefs"];
 }
 
-export function sendJson(
-  res: ServerResponse,
-  statusCode: number,
-  data: unknown,
-): void {
-  const body = JSON.stringify(data);
-  res.writeHead(statusCode, {
-    "Content-Type": "application/json; charset=utf-8",
-    "Content-Length": Buffer.byteLength(body),
-  });
-  res.end(body);
-}
+export { findLatestRound, sendJson };
 
 export function sendNoStoreJson(
   res: ServerResponse,
@@ -107,61 +101,20 @@ export function decodeSegment(raw: string): string | null {
   }
 }
 
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function readJsonBody(req: IncomingMessage): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    let settled = false;
-
-    const fail = (err: Error): void => {
-      if (settled) return;
-      settled = true;
-      reject(err);
-    };
-
-    req.on("data", (chunk: Buffer | string) => {
-      if (settled) return;
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
-      total += buf.length;
-      if (total > MAX_JSON_BYTES) {
-        fail(new Error("Request body too large."));
-        return;
-      }
-      chunks.push(buf);
-    });
-
-    req.on("end", () => {
-      if (settled) return;
-      settled = true;
-      const text = Buffer.concat(chunks).toString("utf8").trim();
-      if (text.length === 0) {
-        resolve({});
-        return;
-      }
-      try {
-        resolve(JSON.parse(text));
-      } catch {
-        reject(new SyntaxError("Invalid JSON request body."));
-      }
-    });
-
-    req.on("error", fail);
-  });
-}
-
 function isBadRequestError(error: unknown): error is Error {
   return (
     error instanceof SyntaxError ||
     (error instanceof Error && error.message.startsWith("Invalid sessionId"))
+  );
+}
+
+function isStatusCodeError(
+  error: unknown,
+): error is RoundAdvanceError | ReviewerProposalError | HttpError {
+  return (
+    error instanceof RoundAdvanceError ||
+    error instanceof ReviewerProposalError ||
+    error instanceof HttpError
   );
 }
 
@@ -174,11 +127,7 @@ export function handleRouteError(res: ServerResponse, error: unknown): void {
     });
     return;
   }
-  if (error instanceof RoundAdvanceError) {
-    sendJson(res, error.statusCode, { error: error.message });
-    return;
-  }
-  if (error instanceof ReviewerProposalError) {
+  if (isStatusCodeError(error)) {
     sendJson(res, error.statusCode, { error: error.message });
     return;
   }
@@ -275,14 +224,6 @@ export function readSessionLiveContext(
       : {}),
     ...(pendingFeedback.length > 0 ? { pendingFeedback } : {}),
   };
-}
-
-export function findLatestRound(session: PairSession): PairRound | null {
-  return (
-    session.rounds.find((r) => r.number === session.round) ??
-    session.rounds[session.rounds.length - 1] ??
-    null
-  );
 }
 
 export function loadSessionOr404(
@@ -391,16 +332,6 @@ function resolveViewRound(
   return { round: found };
 }
 
-function findFallbackRoundForPage(
-  session: PairSession,
-  pageId: string,
-): PairRound | null {
-  const sorted = [...session.rounds].toSorted((a, b) => b.number - a.number);
-  return (
-    sorted.find((round) => round.pages.some((p) => p.id === pageId)) ?? null
-  );
-}
-
 function resolvePageInSession(options: {
   readonly session: PairSession;
   readonly round: PairRound;
@@ -502,18 +433,24 @@ function resolveEffectiveViewAndRev(options: {
   };
 }
 
-async function buildViewFragmentForRequest(options: {
+export async function prepareShellViewContext(options: {
   readonly state: PluginState;
   readonly session: PairSession;
   readonly round: PairRound;
   readonly view: ShellView;
-  readonly requestedRev: number | undefined;
+  readonly pageRevision?: number;
   readonly resolveTsxRenderProps: ResolveTsxPropsFn;
-}): Promise<ReturnType<typeof renderPairViewFragment>> {
-  const { state, session, round, view, requestedRev, resolveTsxRenderProps } =
+}): Promise<{
+  readonly tsxModuleUrl?: string;
+  readonly tsxCompileError?: string;
+  readonly tailwindCss: string;
+  readonly live: ShellLiveContext;
+  readonly pageRevisions: ReturnType<typeof buildSessionPageRevisions>;
+  readonly snapshotInputs: ReturnType<typeof resolvePairSnapshotInputs>;
+}> {
+  const { state, session, round, view, pageRevision, resolveTsxRenderProps } =
     options;
-  const { effectiveView, activePage, pageRevision, outline } =
-    resolveEffectiveViewAndRev({ state, session, round, view, requestedRev });
+  const activePage = view.kind === "page" ? view.page : undefined;
   const tsxProps = activePage
     ? await resolveTsxRenderProps({
         state,
@@ -523,7 +460,7 @@ async function buildViewFragmentForRequest(options: {
         revision: pageRevision,
       })
     : {};
-  const tailwindCss = await compileEffectivePageCss(effectiveView);
+  const tailwindCss = await compileEffectivePageCss(view);
   const live = readSessionLiveContext(state, session, round);
   const pageRevisions = buildSessionPageRevisions({
     pairStore: state.pairStore,
@@ -539,16 +476,51 @@ async function buildViewFragmentForRequest(options: {
     page: activePage,
     pageRevision,
   });
+  return {
+    tsxModuleUrl: tsxProps.tsxModuleUrl,
+    tsxCompileError: tsxProps.tsxCompileError,
+    tailwindCss,
+    live,
+    pageRevisions,
+    snapshotInputs,
+  };
+}
+
+async function buildViewFragmentForRequest(options: {
+  readonly state: PluginState;
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly view: ShellView;
+  readonly requestedRev: number | undefined;
+  readonly resolveTsxRenderProps: ResolveTsxPropsFn;
+}): Promise<ReturnType<typeof renderPairViewFragment>> {
+  const { state, session, round, view, requestedRev, resolveTsxRenderProps } =
+    options;
+  const { effectiveView, pageRevision, outline } = resolveEffectiveViewAndRev({
+    state,
+    session,
+    round,
+    view,
+    requestedRev,
+  });
+  const viewCtx = await prepareShellViewContext({
+    state,
+    session,
+    round,
+    view: effectiveView,
+    pageRevision,
+    resolveTsxRenderProps,
+  });
   return renderPairViewFragment({
     session,
     round,
     view: effectiveView,
-    tsxModuleUrl: tsxProps.tsxModuleUrl,
-    tsxCompileError: tsxProps.tsxCompileError,
-    tailwindCss,
-    snapshotInputs,
-    live,
-    pageRevisions,
+    tsxModuleUrl: viewCtx.tsxModuleUrl,
+    tsxCompileError: viewCtx.tsxCompileError,
+    tailwindCss: viewCtx.tailwindCss,
+    snapshotInputs: viewCtx.snapshotInputs,
+    live: viewCtx.live,
+    pageRevisions: viewCtx.pageRevisions,
     ...(outline ? { outline } : {}),
   });
 }
@@ -788,7 +760,7 @@ async function dispatchApiProposalRoute(
   const sessionId = decodeSegment(match[1] ?? "");
   const propId = decodeSegment(match[2] ?? "");
   if (!sessionId || !propId) return false;
-  const raw = await readJsonBody(ctx.req);
+  const raw = await readJsonBody(ctx.req, MAX_JSON_BYTES);
   const parsed = ProposalActionInputSchema.parse(raw);
   const result = state.sessions.applyProposalAction(sessionId, propId, parsed);
   emitMutation(state, "proposal:updated", result.session);
@@ -811,7 +783,7 @@ async function dispatchApiCreateWorkItemRoute(
 ): Promise<boolean> {
   const sessionId = decodeSegment(match[1] ?? "");
   if (!sessionId) return false;
-  const raw = await readJsonBody(ctx.req);
+  const raw = await readJsonBody(ctx.req, MAX_JSON_BYTES);
   const parsed = CreateWorkItemInputSchema.parse(raw);
   const result = state.sessions.createWorkItem(sessionId, parsed);
   emitSessionMutation({
@@ -853,7 +825,7 @@ async function dispatchApiMarkSeenRoute(
 ): Promise<boolean> {
   const sessionId = decodeSegment(match[1] ?? "");
   if (!sessionId) return false;
-  const raw = await readJsonBody(ctx.req);
+  const raw = await readJsonBody(ctx.req, MAX_JSON_BYTES);
   const parsed = MarkSeenPagesInputSchema.parse(raw);
   const result = state.sessions.markPagesSeen(
     sessionId,
