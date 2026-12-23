@@ -140,7 +140,12 @@ async function setupBrowserHub(t: TestContext): Promise<{
   });
   assert.ok(sessions);
 
-  const artifacts = [
+  const artifacts: ReadonlyArray<{
+    id: string;
+    title: string;
+    kind: "html" | "tsx";
+    content: string;
+  }> = [
     {
       id: "frag-tw",
       title: "Fragment TW",
@@ -167,12 +172,7 @@ async function setupBrowserHub(t: TestContext): Promise<{
     },
   ];
   for (const body of artifacts) {
-    const res = await fetch(`${hub.url}/api/artifacts`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    assert.equal(res.status, 201, `Failed creating artifact ${body.id}`);
+    hub.store.createArtifact(body);
   }
 
   sessions.createSession({

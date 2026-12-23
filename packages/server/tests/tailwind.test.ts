@@ -252,18 +252,17 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   const env = await startServer(t);
   const handlers = createToolHandlers({ hub: env.server, baseUrl: env.url });
 
-  // HTTP POST /api/artifacts rejects unclosed <script> with 400
-  const badHtmlPost = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "bad-html",
-      title: "Bad HTML",
-      kind: "html",
-      content: "<h1>Broken</h1><script>console.log(1)",
-    }),
-  });
-  assert.equal(badHtmlPost.status, 400);
+  // MCP create_artifact rejects unclosed <script> without saving
+  await assert.rejects(
+    () =>
+      handlers.create_artifact({
+        id: "bad-html",
+        title: "Bad HTML",
+        kind: "html",
+        content: "<h1>Broken</h1><script>console.log(1)",
+      }),
+    /unclosed <script>/i,
+  );
   assert.equal(env.server.store.getArtifact("bad-html"), null);
 
   // MCP create_artifact & update_artifact reject invalid HTML
@@ -304,23 +303,18 @@ void test("server routes + MCP enforce HTML validation, emit TSX/HTML Tailwind C
   assert.match(exportedHtml, /\.p-6\{/);
 
   // TSX artifact serves <style id="__pair_tw__"> after kit.css & __pair_user_theme__, plus radix.js in importmap
-  const tsxCreate = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "tsx-tw",
-      title: "TSX Tailwind + Radix",
-      kind: "tsx",
-      content: `
-        import { Card, Page } from "@/ui";
-        import { Switch } from "@/ui/radix";
-        export default function App() {
-          return <Page title="Demo"><Card className="p-8 bg-card"><Switch label="Enabled" /></Card></Page>;
-        }
-      `,
-    }),
+  await handlers.create_artifact({
+    id: "tsx-tw",
+    title: "TSX Tailwind + Radix",
+    kind: "tsx",
+    content: `
+      import { Card, Page } from "@/ui";
+      import { Switch } from "@/ui/radix";
+      export default function App() {
+        return <Page title="Demo"><Card className="p-8 bg-card"><Switch label="Enabled" /></Card></Page>;
+      }
+    `,
   });
-  assert.equal(tsxCreate.status, 201);
   const tsxHtml = await (await fetch(`${env.url}/a/tsx-tw`)).text();
   const kitIdx = tsxHtml.indexOf("kit.css");
   const themeIdx = tsxHtml.indexOf('id="__pair_user_theme__"');

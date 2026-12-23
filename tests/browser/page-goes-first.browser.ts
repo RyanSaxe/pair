@@ -87,17 +87,12 @@ async function setupHarness(t: TestContext): Promise<{ url: string }> {
     prefix: "pair-pgf-browser-",
     t,
   });
-  const res = await fetch(`${server.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: "pgf-harness",
-      title: "Page Goes First Harness",
-      kind: "tsx",
-      content: INTERACTIVE_TSX,
-    }),
+  server.store.createArtifact({
+    id: "pgf-harness",
+    title: "Page Goes First Harness",
+    kind: "tsx",
+    content: INTERACTIVE_TSX,
   });
-  assert.equal(res.status, 201);
   return { url: `${server.url}/a/pgf-harness` };
 }
 

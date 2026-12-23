@@ -26,12 +26,12 @@ import {
   renderArtifactHtml,
   renderEmptyRootHtml,
   renderInboxPageForTarget,
-  validateHtmlContent,
 } from "./html.ts";
 import {
   HttpError,
   parsePositiveInt,
   readJsonBody,
+  sendContainedFile,
   sendError,
   sendHtml,
   sendJson,
@@ -41,12 +41,8 @@ import type { CurationTier, PairIndexDb } from "./index-db.ts";
 import type { PluginHost } from "./plugins.ts";
 import { checkUpstreamReachable } from "./proxy.ts";
 import type { SseBroker } from "./sse.ts";
-import {
-  AddRevisionInputSchema,
-  CreateArtifactInputSchema,
-} from "./storage.ts";
 import type { PairStore } from "./storage.ts";
-import { resolveThreadMeta } from "./thread-meta.ts";
+import { listEnrichedThreads, resolveThreadMeta } from "./thread-meta.ts";
 
 export interface HubRpcRequest {
   readonly method: string;
@@ -522,6 +518,13 @@ export async function dispatchRouteRules(
 const DISCOVERY_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET"],
+    pattern: /^\/api\/threads$/,
+    handle: (ctx) => {
+      sendJson(ctx.res, 200, { threads: listEnrichedThreads(ctx.store) });
+    },
+  },
+  {
+    methods: ["GET"],
     pattern: /^\/api\/notifications$/,
     handle: (ctx) => handleListNotifications(ctx),
   },
@@ -548,123 +551,23 @@ export function handleDiscoveryRoutes(
   return dispatchRouteRules(ctx, DISCOVERY_ROUTES);
 }
 
-async function validateArtifactContentOrThrowHttp400(
-  compiler: TsxCompiler,
-  kind: string,
-  source: string,
-): Promise<string[]> {
-  try {
-    if (kind === "tsx") {
-      const compiled = await compiler.compile(source);
-      return compiled.warnings ?? [];
-    } else if (kind === "html") {
-      validateHtmlContent(source);
-    }
-    return [];
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    throw new HttpError(400, message);
-  }
-}
-
-async function handleCreateArtifact(ctx: ServerRouteContext): Promise<void> {
-  const raw = await readJsonBody(ctx.req);
-  const input = CreateArtifactInputSchema.parse(raw);
-  const warnings = await validateArtifactContentOrThrowHttp400(
-    ctx.tsxCompiler,
-    input.kind,
-    input.content,
-  );
-  const artifact = ctx.store.createArtifact(input);
-  if (!ctx.store.isPluginManagedPageArtifact(artifact.id)) {
-    const doc = ctx.store.buildArtifactSearchDocument(artifact);
-    ctx.indexDb.upsertDocument(doc);
-  }
-  const liveness = await computeArtifactLiveness(
-    artifact,
-    ctx.upstreamTimeoutMs,
-  );
-  ctx.sse.broadcast("artifact:updated", { artifact, liveness });
-  sendJson(ctx.res, 201, {
-    artifact,
-    liveness,
-    href: `/a/${artifact.id}`,
-    ...(warnings.length > 0 ? { warnings } : {}),
-  });
-}
-
-async function handleAddRevision(
+function handleDownloadUpload(
   ctx: ServerRouteContext,
-  artifactId: string,
+  rawTargetId: string,
+  rawAttachmentId: string,
 ): Promise<void> {
-  const raw = await readJsonBody(ctx.req);
-  const input = AddRevisionInputSchema.parse(raw);
-  const existing = ctx.store.getArtifact(artifactId);
-  if (!existing) {
-    sendError(ctx.res, 404, "Artifact not found.");
-    return;
+  const targetId = decodeSegment(rawTargetId);
+  const attachmentId = decodeSegment(rawAttachmentId);
+  const attachment = ctx.store.getAttachment(targetId, attachmentId);
+  if (!attachment) {
+    sendError(ctx.res, 404, "Attachment not found.");
+    return Promise.resolve();
   }
-  const nextKind = input.kind ?? existing.kind;
-  const warnings = await validateArtifactContentOrThrowHttp400(
-    ctx.tsxCompiler,
-    nextKind,
-    input.content,
-  );
-  const artifact = ctx.store.addRevision(artifactId, input);
-  if (!artifact) {
-    sendError(ctx.res, 404, "Artifact not found.");
-    return;
-  }
-  if (!ctx.store.isPluginManagedPageArtifact(artifact.id)) {
-    const doc = ctx.store.buildArtifactSearchDocument(artifact);
-    ctx.indexDb.upsertDocument(doc);
-  }
-  const liveness = await computeArtifactLiveness(
-    artifact,
-    ctx.upstreamTimeoutMs,
-  );
-  const revision = artifact.revisions[artifact.revisions.length - 1];
-  ctx.sse.broadcast("artifact:updated", { artifact, revision, liveness });
-  sendJson(ctx.res, 201, {
-    artifact,
-    revision,
-    liveness,
-    ...(warnings.length > 0 ? { warnings } : {}),
-  });
-}
-
-async function handleListArtifacts(ctx: ServerRouteContext): Promise<void> {
-  const artifacts = ctx.store.listArtifacts();
-  const items = [];
-  for (const artifact of artifacts) {
-    const liveness = await computeArtifactLiveness(
-      artifact,
-      ctx.upstreamTimeoutMs,
-    );
-    items.push({ artifact, liveness, href: `/a/${artifact.id}` });
-  }
-  sendJson(ctx.res, 200, { artifacts: items });
-}
-
-async function handleGetArtifact(
-  ctx: ServerRouteContext,
-  rawId: string,
-): Promise<void> {
-  const id = decodeSegment(rawId);
-  const current = ctx.store.readRevision(id);
-  if (!current) {
-    sendError(ctx.res, 404, "Artifact not found.");
-    return;
-  }
-  const liveness = await computeArtifactLiveness(
-    current.artifact,
-    ctx.upstreamTimeoutMs,
-  );
-  sendJson(ctx.res, 200, {
-    artifact: current.artifact,
-    liveness,
-    content: current.content,
-    ...(current.hasData ? { data: current.data } : {}),
+  return sendContainedFile(ctx.res, {
+    rootDir: ctx.store.stateDir,
+    relPath: attachment.path,
+    mimeType: attachment.mimeType,
+    fileName: attachment.name,
   });
 }
 
@@ -721,28 +624,13 @@ async function handleExportArtifact(
 const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["GET"],
-    pattern: /^\/api\/artifacts$/,
-    handle: (ctx) => handleListArtifacts(ctx),
-  },
-  {
-    methods: ["POST"],
-    pattern: /^\/api\/artifacts$/,
-    handle: (ctx) => handleCreateArtifact(ctx),
-  },
-  {
-    methods: ["GET"],
     pattern: /^\/api\/artifacts\/([^/]+)\/export$/,
     handle: (ctx, m) => handleExportArtifact(ctx, m[1] ?? ""),
   },
   {
-    methods: ["POST"],
-    pattern: /^\/api\/artifacts\/([^/]+)\/revisions$/,
-    handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
-  },
-  {
     methods: ["GET"],
-    pattern: /^\/api\/artifacts\/([^/]+)$/,
-    handle: (ctx, m) => handleGetArtifact(ctx, m[1] ?? ""),
+    pattern: /^\/api\/uploads\/([^/]+)\/([^/]+)$/,
+    handle: (ctx, m) => handleDownloadUpload(ctx, m[1] ?? "", m[2] ?? ""),
   },
 ];
 

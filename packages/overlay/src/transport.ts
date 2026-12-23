@@ -862,7 +862,7 @@ export async function uploadBinaryFile(options: {
   transport?: OverlayTransport;
   onProgress?: (pct: number) => void;
 }): Promise<Attachment | null> {
-  const url = `${options.hubBase}/api/targets/${encodeURIComponent(options.artifactId)}/uploads`;
+  const url = `${options.hubBase}/__pair/api/artifacts/${encodeURIComponent(options.artifactId)}/assets`;
   const result = await sendBinaryXhr({
     url,
     file: options.file,

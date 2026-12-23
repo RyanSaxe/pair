@@ -12,15 +12,17 @@ import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
 import {
-  ArtifactSchema,
-  AttachmentSchema,
-  FeedbackBatchSchema,
   NotificationItemSchema,
+  OverlayAttachmentSchema,
   SearchDocumentSchema,
-  ThreadSchema,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
-import { createPairServer, loadConfig } from "../src/index.ts";
+import {
+  computeArtifactLiveness,
+  createPairServer,
+  createTargetNotification,
+  loadConfig,
+} from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
 
 interface TestEnv {
@@ -139,47 +141,24 @@ void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:
   assert.equal(overlayRes.status, 200);
   assert.match(await overlayRes.text(), /__pairOverlayLoaded/);
 
-  const createSchema = z.object({
-    artifact: ArtifactSchema,
-    liveness: z.string(),
-    href: z.string(),
+  const created = env.server.store.createArtifact({
+    id: "spec-doc",
+    title: "Architecture Spec",
+    kind: "html",
+    namespace: "core-app",
+    content: "<!doctype html><html><body><h1>Rev 1</h1></body></html>",
+    data: { version: 1, metrics: [10, 20] },
+    summary: "Initial draft",
   });
-  const created = await fetchJson(`${env.url}/api/artifacts`, createSchema, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "spec-doc",
-      title: "Architecture Spec",
-      kind: "html",
-      namespace: "core-app",
-      content: "<!doctype html><html><body><h1>Rev 1</h1></body></html>",
-      data: { version: 1, metrics: [10, 20] },
-      summary: "Initial draft",
-    }),
-  });
-  assert.equal(created.status, 201);
-  assert.equal(created.data.artifact.currentRevision, 1);
-  assert.equal(created.data.href, "/a/spec-doc");
+  assert.equal(created.currentRevision, 1);
 
-  const revSchema = z.object({
-    artifact: ArtifactSchema,
-    liveness: z.string(),
+  const rev2 = env.server.store.addRevision("spec-doc", {
+    content: "<!doctype html><html><body><h1>Rev 2</h1></body></html>",
+    data: { version: 2, metrics: [30, 40] },
+    summary: "Second draft",
   });
-  const rev2 = await fetchJson(
-    `${env.url}/api/artifacts/spec-doc/revisions`,
-    revSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        content: "<!doctype html><html><body><h1>Rev 2</h1></body></html>",
-        data: { version: 2, metrics: [30, 40] },
-        summary: "Second draft",
-      }),
-    },
-  );
-  assert.equal(rev2.status, 201);
-  assert.equal(rev2.data.artifact.currentRevision, 2);
+  assert.ok(rev2);
+  assert.equal(rev2.currentRevision, 2);
 
   const curRes = await fetch(`${env.url}/a/spec-doc`);
   assert.equal(curRes.headers.get("cache-control"), "no-store");
@@ -248,7 +227,10 @@ void test("search: FTS5 namespace filtering, tier ranking (pinned > live > archi
       content: "<p>Quantum invoice ledger analytics</p>",
     },
   ]) {
-    await jsonReq(`${env.url}/api/artifacts`, doc);
+    const art = env.server.store.createArtifact(doc);
+    env.server.indexDb.upsertDocument(
+      env.server.store.buildArtifactSearchDocument(art),
+    );
   }
 
   const pinRes = await jsonReq(
@@ -335,8 +317,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   const maxBytes = 1024;
   const env = await startTestServer(t, { maxUploadBytes: maxBytes });
 
-  const uploadSchema = z.object({
-    attachment: AttachmentSchema,
+  const uploadSchema = OverlayAttachmentSchema.extend({
     url: z.string(),
   });
 
@@ -345,7 +326,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01, 0x02, 0xff,
   ]);
   const pngUp = await fetchJson(
-    `${env.url}/api/targets/t-up/uploads?filename=diagram.png`,
+    `${env.url}/__pair/api/artifacts/t-up/assets?filename=diagram.png`,
     uploadSchema,
     {
       method: "POST",
@@ -354,8 +335,8 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     },
   );
   assert.equal(pngUp.status, 201);
-  assert.equal(pngUp.data.attachment.kind, "image");
-  assert.equal(pngUp.data.attachment.bytes, pngBytes.length);
+  assert.equal(pngUp.data.kind, "image");
+  assert.equal(pngUp.data.bytes, pngBytes.length);
 
   const pngDown = await fetch(`${env.url}${pngUp.data.url}`);
   assert.equal(pngDown.status, 200);
@@ -366,7 +347,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   // Upload raw PDF bytes via X-Filename header
   const pdfBytes = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
   const pdfUp = await fetchJson(
-    `${env.url}/api/targets/t-up/uploads`,
+    `${env.url}/__pair/api/artifacts/t-up/assets`,
     uploadSchema,
     {
       method: "POST",
@@ -378,8 +359,8 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     },
   );
   assert.equal(pdfUp.status, 201);
-  assert.equal(pdfUp.data.attachment.kind, "file");
-  assert.equal(pdfUp.data.attachment.name, "notes.pdf");
+  assert.equal(pdfUp.data.kind, "file");
+  assert.match(pdfUp.data.fileName, /notes\.pdf$/);
 
   const pdfDown = await fetch(`${env.url}${pdfUp.data.url}`);
   assert.equal(pdfDown.status, 200);
@@ -388,7 +369,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   // Early 413 check via Content-Length
   const tooBig = Buffer.alloc(maxBytes + 256, 0x61);
   const earlyReject = await fetch(
-    `${env.url}/api/targets/t-big/uploads?filename=huge.bin`,
+    `${env.url}/__pair/api/artifacts/t-big/assets?filename=huge.bin`,
     {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
@@ -400,7 +381,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
   // Streaming 413 check (chunked transfer without Content-Length) + verify partial file cleanup
   const streamStatus = await new Promise<number>((resolve, reject) => {
     const req = http.request(
-      `${env.url}/api/targets/t-stream-cap/uploads?filename=overflow.bin`,
+      `${env.url}/__pair/api/artifacts/t-stream-cap/assets?filename=overflow.bin`,
       {
         method: "POST",
         headers: {
@@ -433,7 +414,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     new File([pngBytes], "capture.png", { type: "image/png" }),
   );
   const multipartUp = await fetchJson(
-    `${env.url}/api/targets/t-multipart/uploads`,
+    `${env.url}/__pair/api/artifacts/t-multipart/assets`,
     uploadSchema,
     {
       method: "POST",
@@ -441,10 +422,10 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     },
   );
   assert.equal(multipartUp.status, 201);
-  assert.equal(multipartUp.data.attachment.name, "capture.png");
-  assert.equal(multipartUp.data.attachment.mimeType, "image/png");
-  assert.equal(multipartUp.data.attachment.kind, "image");
-  assert.equal(multipartUp.data.attachment.bytes, pngBytes.length);
+  assert.match(multipartUp.data.fileName, /capture\.png$/);
+  assert.equal(multipartUp.data.mimeType, "image/png");
+  assert.equal(multipartUp.data.kind, "image");
+  assert.equal(multipartUp.data.bytes, pngBytes.length);
 
   const multipartDown = await fetch(`${env.url}${multipartUp.data.url}`);
   assert.equal(multipartDown.status, 200);
@@ -460,7 +441,7 @@ void test("uploads: raw binary streaming (.png and .pdf), byte-exact retrieval, 
     }),
   );
   const bigMultipartRes = await fetch(
-    `${env.url}/api/targets/t-multipart-big/uploads`,
+    `${env.url}/__pair/api/artifacts/t-multipart-big/assets`,
     {
       method: "POST",
       body: bigForm,
@@ -544,61 +525,44 @@ void test("notifications, Here vs Elsewhere grouping, mark-read, and plugin Noti
   assert.equal(pluginRouteRes.status, 200);
   assert.deepEqual(await pluginRouteRes.json(), { plugin: "ok" });
 
-  // Create a thread on target t-here which emits a notification with origin-relative href
-  const threadSchema = z.object({ thread: ThreadSchema });
-  const threadRes = await fetchJson(
-    `${env.url}/api/targets/t-here/threads`,
-    threadSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        revision: 1,
-        anchor: { type: "page" },
-        author: "reviewer",
-        text: "Please check this section",
-      }),
-    },
-  );
-  assert.equal(threadRes.status, 201);
-  assert.equal(threadRes.data.thread.state, "waiting");
+  // Create a thread on target t-here and exercise ack -> reply -> agree + notification
+  const createdThread = env.server.store.createThread("t-here", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "reviewer",
+    text: "Please check this section",
+  });
+  assert.equal(createdThread.state, "waiting");
 
-  // Agent ack -> waiting (quiet receipt), then reply -> unread, then agree -> resolved
-  const ackRes = await fetchJson(
-    `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/messages`,
-    threadSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", ack: true }),
-    },
-  );
-  assert.equal(ackRes.data.thread.state, "waiting");
+  const acked = env.server.store.addThreadMessage("t-here", createdThread.id, {
+    author: "agent",
+    ack: true,
+  });
+  assert.equal(acked?.state, "waiting");
 
-  const replyRes = await fetchJson(
-    `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/messages`,
-    threadSchema,
+  const replied = env.server.store.addThreadMessage(
+    "t-here",
+    createdThread.id,
     {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", text: "Fixed it!" }),
+      author: "agent",
+      text: "Fixed it!",
     },
   );
-  assert.equal(replyRes.data.thread.state, "unread");
+  assert.equal(replied?.state, "unread");
+  assert.ok(replied);
+  createTargetNotification(env.server, {
+    targetId: "t-here",
+    title: "Agent replied",
+    summary: "Fixed it!",
+    category: "reply",
+    thread: replied,
+  });
 
-  const agreeRes = await fetchJson(
-    `${env.url}/api/targets/t-here/threads/${threadRes.data.thread.id}/agree`,
-    threadSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({}),
-    },
-  );
-  assert.equal(agreeRes.data.thread.state, "resolved");
-  assert.equal(agreeRes.data.thread.messages.length, 3);
+  const agreed = env.server.store.agreeThread("t-here", createdThread.id, {});
+  assert.equal(agreed?.state, "resolved");
+  assert.equal(agreed?.messages.length, 3);
   assert.equal(
-    agreeRes.data.thread.messages.some((m) => m.agreed === true),
+    agreed?.messages.some((m) => m.agreed === true),
     true,
   );
 
@@ -727,32 +691,19 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
   const upstream = await startUpstreamHttpServer(t);
 
   const futureExpiry = new Date(Date.now() + 60_000).toISOString();
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "dev-app",
-      title: "Local Dev App",
-      kind: "url",
-      upstreamUrl: upstream.url,
-      lease: {
-        holderId: "agent-dev",
-        cli: "codex",
-        startedAt: new Date().toISOString(),
-        expiresAt: futureExpiry,
-      },
-    }),
+  const devArt = env.server.store.createArtifact({
+    id: "dev-app",
+    title: "Local Dev App",
+    kind: "url",
+    upstreamUrl: upstream.url,
+    lease: {
+      holderId: "agent-dev",
+      cli: "codex",
+      startedAt: new Date().toISOString(),
+      expiresAt: futureExpiry,
+    },
   });
-
-  const artifactDetailSchema = z.object({
-    artifact: ArtifactSchema,
-    liveness: z.enum(["live", "offline", "archived"]),
-  });
-  const liveDetail = await fetchJson(
-    `${env.url}/api/artifacts/dev-app`,
-    artifactDetailSchema,
-  );
-  assert.equal(liveDetail.data.liveness, "live");
+  assert.equal(await computeArtifactLiveness(devArt, 500), "live");
 
   // Proxied HTML injects overlay config + module script right before </body>
   const proxiedHtml = await (await fetch(`${env.url}/a/dev-app`)).text();
@@ -780,39 +731,26 @@ void test("liveness and attach_url reverse proxy: lease expiry, HTML overlay inj
 
   // Expired lease transitions liveness to offline
   const pastExpiry = new Date(Date.now() - 5000).toISOString();
-  const leaseRes = await fetch(`${env.url}/api/targets/dev-app/lease`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      holderId: "agent-dev",
-      cli: "codex",
-      expiresAt: pastExpiry,
-    }),
+  env.server.store.heartbeatLease("dev-app", {
+    holderId: "agent-dev",
+    cli: "codex",
+    expiresAt: pastExpiry,
   });
-  assert.equal(leaseRes.status, 200);
-  const expiredDetail = await fetchJson(
-    `${env.url}/api/artifacts/dev-app`,
-    artifactDetailSchema,
-  );
-  assert.equal(expiredDetail.data.liveness, "offline");
+  const expiredArt = env.server.store.getArtifact("dev-app");
+  assert.ok(expiredArt);
+  assert.equal(await computeArtifactLiveness(expiredArt, 500), "offline");
 
   // Restore active lease, then shut down upstream -> liveness offline + 502 on proxy
-  await fetch(`${env.url}/api/targets/dev-app/lease`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      holderId: "agent-dev",
-      cli: "codex",
-      ttlMs: 60_000,
-    }),
+  env.server.store.heartbeatLease("dev-app", {
+    holderId: "agent-dev",
+    cli: "codex",
+    ttlMs: 60_000,
   });
   await upstream.close();
 
-  const downDetail = await fetchJson(
-    `${env.url}/api/artifacts/dev-app`,
-    artifactDetailSchema,
-  );
-  assert.equal(downDetail.data.liveness, "offline");
+  const downArt = env.server.store.getArtifact("dev-app");
+  assert.ok(downArt);
+  assert.equal(await computeArtifactLiveness(downArt, 500), "offline");
 
   const badGateway = await fetch(`${env.url}/a/dev-app`);
   assert.equal(badGateway.status, 502);
@@ -850,52 +788,26 @@ void test("feedback batches and strict CSRF Origin rejection on cross-origin mut
   }
 
   // Feedback batch creation keeps intent optional & generic + reply outcome
-  const fbSchema = z.object({ feedback: FeedbackBatchSchema });
-  const withoutIntent = await fetchJson(
-    `${env.url}/api/targets/fb-target/feedback`,
-    fbSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        revision: 1,
-        summary: "Quick check without intent",
-        items: [],
-      }),
-    },
-  );
-  assert.equal(withoutIntent.status, 201);
-  assert.equal(withoutIntent.data.feedback.intent, undefined);
+  const withoutIntent = env.server.store.createFeedback("fb-target", {
+    revision: 1,
+    summary: "Quick check without intent",
+    items: [],
+  });
+  assert.equal(withoutIntent.intent, undefined);
 
-  const createdFb = await fetchJson(
-    `${env.url}/api/targets/fb-target/feedback`,
-    fbSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        revision: 1,
-        intent: "custom-approve",
-        summary: "Adjust milestone 2",
-        items: [{ id: "i-1", kind: "note", text: "Split phase 2" }],
-      }),
-    },
-  );
-  assert.equal(createdFb.status, 201);
-  assert.equal(createdFb.data.feedback.intent, "custom-approve");
+  const createdFb = env.server.store.createFeedback("fb-target", {
+    revision: 1,
+    intent: "custom-approve",
+    summary: "Adjust milestone 2",
+    items: [{ id: "i-1", kind: "note", text: "Split phase 2" }],
+  });
+  assert.equal(createdFb.intent, "custom-approve");
 
-  const repliedFb = await fetchJson(
-    `${env.url}/api/targets/fb-target/feedback/${createdFb.data.feedback.id}/reply`,
-    fbSchema,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ outcome: "updated" }),
-    },
-  );
-  assert.equal(repliedFb.status, 200);
-  assert.equal(repliedFb.data.feedback.outcome, "updated");
-  assert.ok(repliedFb.data.feedback.repliedAt);
+  const repliedFb = env.server.store.replyFeedback("fb-target", createdFb.id, {
+    outcome: "updated",
+  });
+  assert.equal(repliedFb?.outcome, "updated");
+  assert.ok(repliedFb?.repliedAt);
 });
 
 void test("SSE: GET /api/events streams typed broadcasts in real time", async (t) => {
@@ -937,27 +849,16 @@ void test("SSE: GET /api/events streams typed broadcasts in real time", async (t
 void test("GET /api/artifacts/:id/export returns clean self-contained downloadable HTML without overlay script", async (t) => {
   const env = await startTestServer(t);
 
-  const createRes = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "export-doc",
-      title: "Exportable Spec",
-      kind: "html",
-      content: "<main><h1>Spec v1</h1><p>Initial draft.</p></main>",
-    }),
+  env.server.store.createArtifact({
+    id: "export-doc",
+    title: "Exportable Spec",
+    kind: "html",
+    content: "<main><h1>Spec v1</h1><p>Initial draft.</p></main>",
   });
-  assert.equal(createRes.status, 201);
-
-  const rev2Res = await fetch(`${env.url}/api/artifacts/export-doc/revisions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: "Exportable Spec v2",
-      content: "<main><h1>Spec v2</h1><p>Final release.</p></main>",
-    }),
+  env.server.store.addRevision("export-doc", {
+    title: "Exportable Spec v2",
+    content: "<main><h1>Spec v2</h1><p>Final release.</p></main>",
   });
-  assert.equal(rev2Res.status, 201);
 
   const latestRes = await fetch(`${env.url}/api/artifacts/export-doc/export`);
   assert.equal(latestRes.status, 200);

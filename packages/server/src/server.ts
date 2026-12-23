@@ -40,7 +40,6 @@ import {
   handleSystemRoutes,
 } from "./routes-system.ts";
 import type { HubRpcHandler, ServerRouteContext } from "./routes-system.ts";
-import { handleTargetApiRoutes } from "./routes-targets.ts";
 import { SseBroker } from "./sse.ts";
 import { PairStore } from "./storage.ts";
 import { DEFAULT_MAX_UPLOAD_BYTES, PayloadTooLargeError } from "./uploads.ts";
@@ -207,7 +206,6 @@ const CORE_ROUTE_HANDLERS: ReadonlyArray<
   handleDiscoveryRoutes,
   handleOverlayBridgeRoutes,
   handleArtifactApiRoutes,
-  handleTargetApiRoutes,
   handleArtifactViewRoutes,
 ];
 

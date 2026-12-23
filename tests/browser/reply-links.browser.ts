@@ -12,17 +12,12 @@ async function setupThreadWithLinks(
     t,
   });
 
-  const res = await fetch(`${server.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: "reply-links",
-      title: "Reply Links",
-      kind: "html",
-      content: "<h1>Reply links</h1><p>Target page.</p>",
-    }),
+  server.store.createArtifact({
+    id: "reply-links",
+    title: "Reply Links",
+    kind: "html",
+    content: "<h1>Reply links</h1><p>Target page.</p>",
   });
-  assert.equal(res.status, 201);
 
   const thread = server.store.createThread("reply-links", {
     revision: 1,

@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
+  PairStore,
   computeDiskBuildHash,
   computeHubFingerprint,
   computeRuntimeBuildHash,
@@ -447,19 +448,11 @@ function parseFirstJsonBlock(result: unknown): unknown {
   return JSON.parse(readFirstTextBlock(result));
 }
 
-const ArtifactLeaseResponseSchema = z.object({
-  artifact: z.object({
-    lease: z.object({ pid: z.number() }).nullish(),
-  }),
-});
-
-async function fetchArtifactLeasePid(
-  baseUrl: string,
+function readArtifactLeasePid(
+  stateDir: string,
   artifactId: string,
-): Promise<number | undefined> {
-  const res = await fetch(`${baseUrl}/api/artifacts/${artifactId}`);
-  const parsed = ArtifactLeaseResponseSchema.parse(await res.json());
-  return parsed.artifact.lease?.pid;
+): number | undefined {
+  return new PairStore(stateDir).getArtifact(artifactId)?.lease?.pid;
 }
 
 void test("thin MCP proxy routes tools and resources through the daemon, preserves caller PID on leases, survives daemon restart with rotated rpcToken, and releases leases on close", async (t) => {
@@ -529,10 +522,7 @@ void test("thin MCP proxy routes tools and resources through the daemon, preserv
   assert.equal(statusRes.isError, undefined);
   await sse.waitForEvent("progress:updated");
 
-  assert.equal(
-    await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"),
-    process.pid,
-  );
+  assert.equal(readArtifactLeasePid(ctx.stateDir, "rpc-doc"), process.pid);
 
   const refRes = await client.callTool({
     name: "get_component_reference",
@@ -566,10 +556,7 @@ void test("thin MCP proxy routes tools and resources through the daemon, preserv
   assert.notEqual(stateAfter.rpcToken, tokenBefore);
 
   // Existing lease survives daemon restart
-  assert.equal(
-    await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"),
-    process.pid,
-  );
+  assert.equal(readArtifactLeasePid(ctx.stateDir, "rpc-doc"), process.pid);
 
   // Already-connected MCP client transparently recovers on the rotated rpcToken + new daemon PID
   const updateRes = await client.callTool({
@@ -592,7 +579,7 @@ void test("thin MCP proxy routes tools and resources through the daemon, preserv
   const healthAfterClose = await probePairHealth(ctx.baseUrl);
   assert.ok(healthAfterClose);
   assert.equal(healthAfterClose.pid, stateAfter.pid);
-  assert.equal(await fetchArtifactLeasePid(ctx.baseUrl, "rpc-doc"), undefined);
+  assert.equal(readArtifactLeasePid(ctx.stateDir, "rpc-doc"), undefined);
 });
 
 void test("POST /api/system/rpc rejects missing or invalid token, browser Origin headers, and hubs without RPC enabled", async (t) => {

@@ -9,10 +9,12 @@ import { fileURLToPath } from "node:url";
 import esbuild from "esbuild";
 import { z } from "zod";
 import {
+  CreateFeedbackInputSchema,
   UI_VALUE_EXPORTS,
   compileTsxArtifact,
   createPairServer,
   extractIndexableText,
+  updateTargetStatus,
 } from "../src/index.ts";
 import type { PairServerHandle, PairServerOptions } from "../src/index.ts";
 
@@ -88,18 +90,13 @@ void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", as
     }
   `;
 
-  const createRes = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "tsx-demo",
-      title: "TSX Demo v1",
-      kind: "tsx",
-      content: tsxSource,
-      data: { label: "Live Metrics" },
-    }),
+  env.server.store.createArtifact({
+    id: "tsx-demo",
+    title: "TSX Demo v1",
+    kind: "tsx",
+    content: tsxSource,
+    data: { label: "Live Metrics" },
   });
-  assert.equal(createRes.status, 201);
 
   const htmlRes = await fetch(`${env.url}/a/tsx-demo`);
   assert.equal(htmlRes.status, 200);
@@ -412,17 +409,13 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.match(indexHtml, /@media \(prefers-color-scheme: dark\)/);
 
   // Raw HTML without viewport meta gets viewport meta AND #pair-revision-data BEFORE body <script>
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "raw-doc",
-      title: "Title Rev 1",
-      kind: "html",
-      content:
-        "<!doctype html><html><head><title>Raw</title></head><body><script>window.readData = document.getElementById('pair-revision-data');</script></body></html>",
-      data: { k: "v1" },
-    }),
+  env.server.store.createArtifact({
+    id: "raw-doc",
+    title: "Title Rev 1",
+    kind: "html",
+    content:
+      "<!doctype html><html><head><title>Raw</title></head><body><script>window.readData = document.getElementById('pair-revision-data');</script></body></html>",
+    data: { k: "v1" },
   });
   const rawHtml = await (await fetch(`${env.url}/a/raw-doc`)).text();
   assert.match(rawHtml, /name="viewport"/);
@@ -431,24 +424,20 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.ok(dataIdx > 0 && scriptIdx > dataIdx);
 
   // Historical revision <title> on fragment artifacts
-  await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "hist-doc",
-      title: "Original Title",
-      kind: "html",
-      content: "<p>Nebula quantum search body text</p>",
-    }),
+  env.server.store.createArtifact({
+    id: "hist-doc",
+    title: "Original Title",
+    kind: "html",
+    content: "<p>Nebula quantum search body text</p>",
   });
-  await fetch(`${env.url}/api/artifacts/hist-doc/revisions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title: "Renamed Title v2",
-      content: "<p>Updated nebula quantum body</p>",
-    }),
+  const histV2 = env.server.store.addRevision("hist-doc", {
+    title: "Renamed Title v2",
+    content: "<p>Updated nebula quantum body</p>",
   });
+  assert.ok(histV2);
+  env.server.indexDb.upsertDocument(
+    env.server.store.buildArtifactSearchDocument(histV2),
+  );
   const rev1Html = await (await fetch(`${env.url}/a/hist-doc/rev/1`)).text();
   const rev2Html = await (await fetch(`${env.url}/a/hist-doc`)).text();
   assert.match(rev1Html, /<title>Original Title<\/title>/);
@@ -462,32 +451,26 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
   assert.ok(searchJson.hits.length >= 1);
   assert.match(searchJson.hits[0]?.snippet ?? "", /\[nebula\]/i);
 
-  // Strict feedback body rejects unknown top-level keys with 400
-  const badFb = await fetch(`${env.url}/api/targets/hist-doc/feedback`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ comment: "wrong key name" }),
-  });
-  assert.equal(badFb.status, 400);
+  // Strict feedback schema rejects unknown top-level keys
+  assert.throws(() =>
+    CreateFeedbackInputSchema.parse({ comment: "wrong key name" }),
+  );
 
   // No self-notifications when reviewer creates a thread or submits feedback
-  await fetch(`${env.url}/api/targets/hist-doc/threads`, {
+  await fetch(`${env.url}/__pair/api/artifacts/hist-doc/threads`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: env.url },
     body: JSON.stringify({
       revision: 1,
-      anchor: { type: "page" },
-      author: "reviewer",
+      anchor: { kind: "page" },
       text: "Reviewer question",
     }),
   });
-  await fetch(`${env.url}/api/targets/hist-doc/feedback`, {
+  await fetch(`${env.url}/__pair/api/artifacts/hist-doc/submissions`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Origin: env.url },
     body: JSON.stringify({
-      revision: 1,
       summary: "Reviewer feedback",
-      items: [],
     }),
   });
   const notifsRes = await fetch(
@@ -503,23 +486,14 @@ void test("Explorer A/B/C server fixes: revision-data order, viewport meta, syst
 void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and overlay bridge fallbacks", async (t) => {
   const env = await startRealAssetServer(t);
 
-  // 1. Eager TSX compile validation rejects broken TSX on POST /api/artifacts without saving
-  const badCreate = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "broken-tsx",
-      title: "Broken TSX",
-      kind: "tsx",
-      content: "export default function Broken() { return <div><span>; }",
-    }),
-  });
-  assert.equal(badCreate.status, 400);
-  const badCreateBody = z
-    .object({ error: z.string() })
-    .parse(await badCreate.json());
-  assert.match(badCreateBody.error, /TSX compile error/i);
-  assert.equal(env.server.store.getArtifact("broken-tsx"), null);
+  // 1. Eager TSX compile validation rejects broken TSX
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        "export default function Broken() { return <div><span>; }",
+      ),
+    /TSX compile error/i,
+  );
 
   // 2. Valid TSX artifact indexes readable text (Decision props & JSX children) without boilerplate
   const tsxThemePage = `
@@ -561,17 +535,15 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.doesNotMatch(extracted, /export default function/);
   assert.doesNotMatch(extracted, /<Decision/);
 
-  const goodCreate = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "theme-tsx",
-      title: "Theme Review",
-      kind: "tsx",
-      content: tsxThemePage,
-    }),
+  const themeArt = env.server.store.createArtifact({
+    id: "theme-tsx",
+    title: "Theme Review",
+    kind: "tsx",
+    content: tsxThemePage,
   });
-  assert.equal(goodCreate.status, 201);
+  env.server.indexDb.upsertDocument(
+    env.server.store.buildArtifactSearchDocument(themeArt),
+  );
 
   const tsxSearch = await fetch(`${env.url}/api/search?q=Catppuccin`);
   assert.equal(tsxSearch.status, 200);
@@ -590,26 +562,20 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
   assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
 
-  // 3. POST /api/artifacts/:id/revisions rejects broken TSX with 400 and preserves rev 1
-  const badPut = await fetch(`${env.url}/api/artifacts/theme-tsx/revisions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      content: "export default function Oops() { return <Page>; }",
-    }),
-  });
-  assert.equal(badPut.status, 400);
+  // 3. Broken TSX revision fails compiler validation and preserves rev 1
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        "export default function Oops() { return <Page>; }",
+      ),
+    /TSX compile error/i,
+  );
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 1);
 
-  // Valid POST /api/artifacts/:id/revisions succeeds and bumps revision to 2
-  const goodPut = await fetch(`${env.url}/api/artifacts/theme-tsx/revisions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      content: `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`,
-    }),
-  });
-  assert.equal(goodPut.status, 201);
+  // Valid revision succeeds and bumps revision to 2
+  const v2Src = `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`;
+  await env.server.tsxCompiler.compile(v2Src);
+  env.server.store.addRevision("theme-tsx", { content: v2Src });
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 2);
 
   // 4. Canonical overlay index & reply view routes
@@ -663,24 +629,19 @@ void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-t
 void test("TSX publish-time validation rejects invalid @/ui imports and missing entry exports with HTTP 400", async (t) => {
   const env = await startRealAssetServer(t);
 
-  // Invalid @/ui named import fails POST /api/artifacts with HTTP 400 and lists valid exports
-  const badStack = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "bad-ui-import",
-      title: "Bad UI Import",
-      kind: "tsx",
-      content: `import { Page, Stack } from "@/ui"; export default function A() { return <Page title="T"><Stack>hi</Stack></Page>; }`,
-    }),
-  });
-  assert.equal(badStack.status, 400);
-  const badStackBody = z
-    .object({ error: z.string() })
-    .parse(await badStack.json());
-  assert.match(badStackBody.error, /Invalid @\/ui import.*"Stack"/);
-  assert.match(badStackBody.error, /Valid @\/ui exports:.*Badge.*Page.*Tabs/);
-  assert.equal(env.server.store.getArtifact("bad-ui-import"), null);
+  // Invalid @/ui named import fails validation and lists valid exports
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        `import { Page, Stack } from "@/ui"; export default function A() { return <Page title="T"><Stack>hi</Stack></Page>; }`,
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Invalid @\/ui import.*"Stack"/);
+      assert.match(error.message, /Valid @\/ui exports:.*Badge.*Page.*Tabs/);
+      return true;
+    },
+  );
 
   // Typo suggests closest valid export
   await assert.rejects(
@@ -760,26 +721,21 @@ void test("TSX publish-time validation rejects invalid @/ui imports and missing 
     /Invalid import "@ryansaxe\/pair-server": import built-in UI components from "@\/ui"/,
   );
 
-  // Unbound UI components fail publish-time POST /api/artifacts with HTTP 400 and crisp fix hint
-  const unboundRes = await fetch(`${env.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      id: "unbound-decision",
-      title: "Unbound Decision",
-      kind: "tsx",
-      content: `export default function A() { return <Decision id="d" label="Pick" options={[]} />; }`,
-    }),
-  });
-  assert.equal(unboundRes.status, 400);
-  const unboundBody = z
-    .object({ error: z.string() })
-    .parse(await unboundRes.json());
-  assert.equal(
-    unboundBody.error,
-    'Unbound UI component <Decision>: add import { Decision } from "@/ui".',
+  // Unbound UI components fail compile validation with crisp fix hint
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        `export default function A() { return <Decision id="d" label="Pick" options={[]} />; }`,
+      ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        'Unbound UI component <Decision>: add import { Decision } from "@/ui".',
+      );
+      return true;
+    },
   );
-  assert.equal(env.server.store.getArtifact("unbound-decision"), null);
 
   await assert.rejects(
     () =>
@@ -933,16 +889,11 @@ void test("GET /__pair/api/threads enriches cross-hub threads with live activeSt
     text: "Check cross-hub working status",
   });
 
-  const runRes = await fetch(`${env.url}/api/targets/${art.id}/status`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      threadId: thread.id,
-      state: "running",
-      text: "Auditing Inbox parity",
-    }),
+  updateTargetStatus(env.server, art.id, {
+    threadId: thread.id,
+    state: "running",
+    text: "Auditing Inbox parity",
   });
-  assert.equal(runRes.status, 200);
   assert.equal(
     await fetchEnrichedThreadStatus(env.url, thread.id),
     "Auditing Inbox parity",
@@ -952,15 +903,10 @@ void test("GET /__pair/api/threads enriches cross-hub threads with live activeSt
     author: "agent",
     text: "All verified.",
   });
-  const doneRes = await fetch(`${env.url}/api/targets/${art.id}/status`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      threadId: thread.id,
-      state: "done",
-      text: "Finished",
-    }),
+  updateTargetStatus(env.server, art.id, {
+    threadId: thread.id,
+    state: "done",
+    text: "Finished",
   });
-  assert.equal(doneRes.status, 200);
   assert.equal(await fetchEnrichedThreadStatus(env.url, thread.id), undefined);
 });

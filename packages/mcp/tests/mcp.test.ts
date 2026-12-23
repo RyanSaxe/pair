@@ -29,7 +29,7 @@ interface TestHubEnv {
 }
 
 const UploadResponseSchema = z.object({
-  attachment: AttachmentSchema,
+  id: z.string(),
   url: z.string(),
 });
 
@@ -75,6 +75,7 @@ async function startUpstreamServer(t: TestContext): Promise<{ url: string }> {
 }
 
 async function uploadFixture(options: {
+  hub: PairServerHandle;
   baseUrl: string;
   targetId: string;
   filename: string;
@@ -82,7 +83,7 @@ async function uploadFixture(options: {
   bytes: Buffer;
 }): Promise<z.infer<typeof AttachmentSchema>> {
   const res = await fetch(
-    `${options.baseUrl}/api/targets/${options.targetId}/uploads?filename=${encodeURIComponent(options.filename)}`,
+    `${options.baseUrl}/__pair/api/artifacts/${options.targetId}/assets?filename=${encodeURIComponent(options.filename)}`,
     {
       method: "POST",
       headers: {
@@ -93,8 +94,10 @@ async function uploadFixture(options: {
     },
   );
   assert.equal(res.status, 201);
-  const raw: unknown = await res.json();
-  return UploadResponseSchema.parse(raw).attachment;
+  const parsed = UploadResponseSchema.parse(await res.json());
+  const stored = options.hub.store.getAttachment(options.targetId, parsed.id);
+  assert.ok(stored);
+  return AttachmentSchema.parse(stored);
 }
 
 void test("create_artifact, update_artifact with revision data, and reject update_artifact on attach_url proxy", async (t) => {
@@ -210,6 +213,7 @@ void test("read_feedback returns native MCP image block for uploaded PNG and loc
   );
 
   const pngAtt = await uploadFixture({
+    hub: env.hub,
     baseUrl: env.url,
     targetId: "design-mock",
     filename: "screenshot.png",
@@ -217,6 +221,7 @@ void test("read_feedback returns native MCP image block for uploaded PNG and loc
     bytes: pngBytes,
   });
   const pdfAtt = await uploadFixture({
+    hub: env.hub,
     baseUrl: env.url,
     targetId: "design-mock",
     filename: "spec.pdf",
@@ -578,6 +583,7 @@ void test("createPairMcpServer registers core tools and reference resources clea
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
   ]);
   const pngAtt = await uploadFixture({
+    hub: env.hub,
     baseUrl: env.url,
     targetId: "mcp-e2e",
     filename: "shot.png",

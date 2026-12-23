@@ -3,6 +3,10 @@ import test from "node:test";
 import type { BrowserType, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import {
+  updateTargetStatus,
+  type PairServerHandle,
+} from "../../packages/server/src/index.ts";
 import { startTestHub } from "./test-hub.ts";
 
 const HOST = "#__pair_overlay_host__";
@@ -18,6 +22,7 @@ interface MotionFrame {
 }
 
 async function setupHub(): Promise<{
+  hub: PairServerHandle;
   hubUrl: string;
   seedStackedReply: () => Promise<void>;
   close: () => Promise<void>;
@@ -64,7 +69,7 @@ async function setupHub(): Promise<{
       text: "Stacked cleanly under idle status.",
     });
   };
-  return { hubUrl: hub.url, seedStackedReply, close };
+  return { hub, hubUrl: hub.url, seedStackedReply, close };
 }
 
 const RECORD_MS = 1100;
@@ -204,19 +209,15 @@ void test("a phone sheet slides up and back down at one size and unmounts only a
 
 async function verifyOverflowingConsoleExpand(
   page: Page,
-  hubUrl: string,
+  hub: PairServerHandle,
 ): Promise<void> {
   // Seed enough runs to overflow the 340px drawer so any scrollbar toggle on morph settle would shift row width and line-wrap height.
   for (let i = 1; i <= 12; i += 1) {
-    await fetch(`${hubUrl}/api/targets/${SESSION_ID}/status`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        runId: `overflow-${i}`,
-        label: `Long running verification task ${i} with enough words to wrap on width shift`,
-        state: "running",
-        text: `Checking layout stability for overflowing working status drawer row ${i}`,
-      }),
+    updateTargetStatus(hub, SESSION_ID, {
+      runId: `overflow-${i}`,
+      label: `Long running verification task ${i} with enough words to wrap on width shift`,
+      state: "running",
+      text: `Checking layout stability for overflowing working status drawer row ${i}`,
     });
   }
   await page
@@ -306,9 +307,9 @@ async function verifyOverflowingConsoleExpand(
 }
 
 void test("a desktop modal fades in and out without changing size, and the console slides away and back with it", async () => {
-  const { hubUrl, close } = await setupHub();
+  const { hub, hubUrl, close } = await setupHub();
   // Start with active-only desktop status so `.tec` is guaranteed absent until
-  // POST /status arrives, avoiding a race with the initial idle console slide-in.
+  // status update arrives, avoiding a race with the initial idle console slide-in.
   await fetch(`${hubUrl}/api/config`, {
     method: "PATCH",
     headers: { "content-type": "application/json" },
@@ -326,17 +327,14 @@ void test("a desktop modal fades in and out without changing size, and the conso
     const { [CONSOLE]: consoleIn = [] } = await recordMotion(
       page,
       [CONSOLE],
-      async () => {
-        await fetch(`${hubUrl}/api/targets/${SESSION_ID}/status`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            runId: "main",
-            label: "Motion run",
-            state: "running",
-            text: "Working",
-          }),
+      () => {
+        updateTargetStatus(hub, SESSION_ID, {
+          runId: "main",
+          label: "Motion run",
+          state: "running",
+          text: "Working",
         });
+        return Promise.resolve();
       },
     );
     assertSteadySize("console in", consoleIn);
@@ -373,7 +371,7 @@ void test("a desktop modal fades in and out without changing size, and the conso
     );
     assert.equal(await page.locator(`${HOST} ${SHEET}`).count(), 0);
 
-    await verifyOverflowingConsoleExpand(page, hubUrl);
+    await verifyOverflowingConsoleExpand(page, hub);
   } finally {
     await session.close();
     await close();

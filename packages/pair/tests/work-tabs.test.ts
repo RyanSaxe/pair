@@ -33,12 +33,10 @@ const PNG_1X1 = Buffer.from(
 );
 
 const UploadResponseSchema = z.object({
+  id: z.string(),
+  fileName: z.string(),
+  mimeType: z.string(),
   url: z.string(),
-  attachment: z.object({
-    id: z.string(),
-    name: z.string(),
-    mimeType: z.string(),
-  }),
 });
 
 const ListedProposalsSchema = z.array(
@@ -112,13 +110,21 @@ async function startWorkHarness(t: TestContext): Promise<WorkTestHarness> {
 }
 
 async function uploadTestImage(url: string, sessionId: string, name: string) {
-  const res = await fetch(`${url}/api/targets/${sessionId}/uploads`, {
+  const res = await fetch(`${url}/__pair/api/artifacts/${sessionId}/assets`, {
     method: "POST",
     headers: { "Content-Type": "image/png", "X-Filename": name },
     body: PNG_1X1,
   });
   assert.equal(res.status, 201);
-  return UploadResponseSchema.parse(await res.json());
+  const parsed = UploadResponseSchema.parse(await res.json());
+  return {
+    url: parsed.url,
+    attachment: {
+      id: parsed.id,
+      name: parsed.fileName,
+      mimeType: parsed.mimeType,
+    },
+  };
 }
 
 async function readAgentVisibleProposals(

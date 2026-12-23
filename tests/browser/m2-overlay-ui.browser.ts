@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import type { Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
+import { updateTargetStatus } from "../../packages/server/src/index.ts";
 import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
@@ -96,34 +97,19 @@ async function setupLiveHub(): Promise<{
     prefix: "pair-v1-m2-browser-",
   });
   try {
-    const createRes = await fetch(`${hub.url}/api/artifacts`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        title: "Real TSX Showcase",
-        kind: "tsx",
-        content: TSX_SHOWCASE_SOURCE,
-        namespace: "artifact",
-        lease: {
-          holderId: "agent-m2",
-          cli: "claude-code",
-          startedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-        },
-      }),
+    const created = hub.store.createArtifact({
+      title: "Real TSX Showcase",
+      kind: "tsx",
+      content: TSX_SHOWCASE_SOURCE,
+      namespace: "artifact",
+      lease: {
+        holderId: "agent-m2",
+        cli: "claude-code",
+        startedAt: new Date().toISOString(),
+        expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      },
     });
-    assert.equal(createRes.status, 201);
-    const created: unknown = await createRes.json();
-    assert.ok(
-      typeof created === "object" &&
-        created !== null &&
-        "artifact" in created &&
-        typeof created.artifact === "object" &&
-        created.artifact !== null &&
-        "id" in created.artifact &&
-        typeof created.artifact.id === "string",
-    );
-    const artifactId = created.artifact.id;
+    const artifactId = created.id;
 
     hub.store.createThread(artifactId, {
       anchor: { type: "element", selector: "#demo-anchored-block" },
@@ -441,18 +427,13 @@ void test("Inner-scroll ScrollTimeline lock, container clip, borderless grouped 
     <dialog id="non-modal" open style="position:fixed;bottom:56px;left:16px">Non-modal notice</dialog>
   </div></body></html>`;
 
-  const created = await fetch(`${hub.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      id: "scroll-marks-test",
-      title: "Scroll & Marks Test",
-      kind: "html",
-      content: html,
-      namespace: "artifact",
-    }),
+  hub.store.createArtifact({
+    id: "scroll-marks-test",
+    title: "Scroll & Marks Test",
+    kind: "html",
+    content: html,
+    namespace: "artifact",
   });
-  assert.equal(created.status, 201);
   const thr1 = hub.store.createThread("scroll-marks-test", {
     anchor: { type: "element", selector: "#c2", label: "Card 2" },
     text: "First thread on Card 2",
@@ -756,14 +737,10 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
   await page.goto(`${hub.url}/a/${currentArt.id}`, { waitUntil: "load" });
   await page.locator("#__pair_overlay_host__ .dock").waitFor();
 
-  await fetch(`${hub.url}/api/targets/${otherArt.id}/status`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      threadId: activeThread.id,
-      state: "running",
-      text: "Running cross-hub check",
-    }),
+  updateTargetStatus(hub, otherArt.id, {
+    threadId: activeThread.id,
+    state: "running",
+    text: "Running cross-hub check",
   });
 
   // Open Inbox -> Waiting from Current Page, select Other Live Hub's thread, verify live Agent working row + unified Composer

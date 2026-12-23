@@ -3,6 +3,10 @@ import test from "node:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { chromium, webkit } from "playwright-core";
 import { createToolHandlers } from "../../packages/mcp/src/index.ts";
+import {
+  updateTargetStatus,
+  type PairServerHandle,
+} from "../../packages/server/src/index.ts";
 import { waitForFrames, waitForSurfaceSettled } from "./surface-settled.ts";
 import { startTestHub } from "./test-hub.ts";
 
@@ -170,6 +174,7 @@ interface SurfaceCheckResult {
 }
 
 async function setupHub(): Promise<{
+  hub: PairServerHandle;
   hubUrl: string;
   sessionId: string;
   close: () => Promise<void>;
@@ -311,6 +316,7 @@ async function setupHub(): Promise<{
   }
 
   return {
+    hub,
     hubUrl: hub.url,
     sessionId,
     close,
@@ -747,7 +753,7 @@ void test("multi-geometry overlay surfaces, visualViewport keyboard bounds, and 
 });
 
 void test("Pair shell geometry-driven dock clearance, short-landscape drawer, and modal-aware PinsLayer", async () => {
-  const { hubUrl, sessionId, close } = await setupHub();
+  const { hub, hubUrl, sessionId, close } = await setupHub();
   const browsers = {
     chromium: await chromium.launch(),
     webkit: await webkit.launch(),
@@ -848,15 +854,11 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       const baselineHeadingTop = await readHeadingTop();
 
       // Expanded single-run drawer renders one timeline, never clips, and never shifts page layout
-      await fetch(`${hubUrl}/api/targets/${sessionId}/status`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          runId: "main",
-          label: "Verification run",
-          state: "running",
-          text: "Checking a long status message that must wrap cleanly inside the Top-Edge Console without clipping past the border",
-        }),
+      updateTargetStatus(hub, sessionId, {
+        runId: "main",
+        label: "Verification run",
+        state: "running",
+        text: "Checking a long status message that must wrap cleanly inside the Top-Edge Console without clipping past the border",
       });
       const toggleRunBtn = page.locator(
         '#__pair_overlay_host__ button[aria-label="Toggle run list"]',
@@ -886,10 +888,10 @@ void test("Pair shell geometry-driven dock clearance, short-landscape drawer, an
       assert.ok(drawerCheck.scrollOverflow <= 1);
       assert.equal(drawerCheck.textClipsRight, false);
       assert.equal(await readHeadingTop(), baselineHeadingTop);
-      await fetch(`${hubUrl}/api/targets/${sessionId}/status`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ runId: "main", state: "done", text: "Done" }),
+      updateTargetStatus(hub, sessionId, {
+        runId: "main",
+        state: "done",
+        text: "Done",
       });
       await page
         .locator('#__pair_overlay_host__ .tec[data-idle="true"]')

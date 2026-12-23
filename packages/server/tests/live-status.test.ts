@@ -10,16 +10,15 @@ import {
   LiveRunSchema,
   StatusLineSchema,
   createPairServer,
+  formatThreadRunId,
   pruneCompletedRuns,
   updateTargetStatus,
 } from "../src/index.ts";
-import type { PairServerHandle } from "../src/index.ts";
-
-const StatusResponseSchema = z.object({
-  ok: z.literal(true),
-  status: StatusLineSchema.optional(),
-  runs: z.record(LiveRunSchema),
-});
+import type {
+  PairServerHandle,
+  TargetStatusUpdateInput,
+  TargetStatusUpdateResult,
+} from "../src/index.ts";
 
 const OverlayFeedbackStatusSchema = z.object({
   status: StatusLineSchema.optional(),
@@ -56,18 +55,47 @@ async function startTestServer(
   return { root, stateDir, configDir, server, url: bound.url };
 }
 
-async function postStatus(
-  baseUrl: string,
+function postStatus(
+  server: PairServerHandle,
   targetId: string,
-  body: Record<string, unknown>,
-): Promise<z.infer<typeof StatusResponseSchema>> {
-  const res = await fetch(`${baseUrl}/api/targets/${targetId}/status`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: baseUrl },
-    body: JSON.stringify(body),
+  body: TargetStatusUpdateInput,
+): TargetStatusUpdateResult {
+  return updateTargetStatus(server, targetId, {
+    ...body,
+    guardUnansweredThread: true,
   });
-  assert.equal(res.status, 200);
-  return StatusResponseSchema.parse(await res.json());
+}
+
+function replyAsAgent(options: {
+  readonly server: PairServerHandle;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly text?: string;
+  readonly ack?: boolean;
+}): void {
+  const { server, targetId, threadId, text, ack } = options;
+  const updated = server.store.addThreadMessage(targetId, threadId, {
+    author: "agent",
+    ...(text === undefined ? {} : { text }),
+    ...(ack === undefined ? {} : { ack }),
+  });
+  assert.ok(updated);
+  server.sse.broadcast("thread:updated", { targetId, thread: updated });
+  if (text) {
+    updateTargetStatus(server, targetId, {
+      text: "Replied to thread",
+      state: "done",
+      runId: formatThreadRunId(threadId),
+      threadId,
+    });
+  } else if (ack) {
+    updateTargetStatus(server, targetId, {
+      text: "Acknowledged",
+      state: "done",
+      runId: formatThreadRunId(threadId),
+      threadId,
+    });
+  }
 }
 
 function isStatusEvent(value: unknown): boolean {
@@ -108,7 +136,7 @@ function collectOverlayStatusEvents(
   });
 }
 
-void test("POST /api/targets/:id/status handles concurrent runIds, restores on reload, and forwards over overlay SSE", async (t) => {
+void test("updateTargetStatus handles concurrent runIds, restores on reload, and forwards over overlay SSE", async (t) => {
   const env = await startTestServer(t);
   env.server.store.createArtifact({
     id: "live-art",
@@ -123,7 +151,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   );
   await new Promise((r) => setTimeout(r, 30));
 
-  const r1 = await postStatus(env.url, "live-art", {
+  const r1 = postStatus(env.server, "live-art", {
     runId: "worker-a",
     label: "API worker",
     text: "Inspecting routes",
@@ -134,7 +162,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   const runA1 = r1.runs["worker-a"];
   assert.ok(runA1);
 
-  const r2 = await postStatus(env.url, "live-art", {
+  const r2 = postStatus(env.server, "live-art", {
     runId: "worker-b",
     label: "UI worker",
     text: "Building overlay",
@@ -144,7 +172,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   assert.equal(r2.status.startedAt, runA1.startedAt);
   assert.equal(Object.keys(r2.runs).length, 2);
 
-  const r3 = await postStatus(env.url, "live-art", {
+  const r3 = postStatus(env.server, "live-art", {
     runId: "worker-a",
     text: "Routes ready",
     state: "done",
@@ -165,7 +193,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   assert.equal(restored.status.state, "running");
   assert.equal(restored.runs["worker-b"]?.state, "running");
 
-  const r4 = await postStatus(env.url, "live-art", {
+  const r4 = postStatus(env.server, "live-art", {
     runId: "worker-b",
     text: "Overlay built",
     state: "done",
@@ -178,7 +206,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   assert.equal(statusEvents.length, 4);
 });
 
-void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 20, and clears cleanly", async (t) => {
+void test("updateTargetStatus deduplicates consecutive steps, caps at 20, and clears cleanly", async (t) => {
   const env = await startTestServer(t);
   env.server.store.createArtifact({
     id: "cap-art",
@@ -187,11 +215,11 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
     content: "<p>Cap</p>",
   });
 
-  const first = await postStatus(env.url, "cap-art", {
+  const first = postStatus(env.server, "cap-art", {
     runId: "capped",
     text: "Step 1",
   });
-  const dup = await postStatus(env.url, "cap-art", {
+  const dup = postStatus(env.server, "cap-art", {
     runId: "capped",
     text: "Step 1",
   });
@@ -202,7 +230,7 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
   assert.equal(dupRun.startedAt, firstRun.startedAt);
 
   for (let i = 2; i <= 25; i += 1) {
-    await postStatus(env.url, "cap-art", {
+    postStatus(env.server, "cap-art", {
       runId: "capped",
       text: `Step ${i}`,
     });
@@ -224,7 +252,7 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
     ["done", "running"],
   );
 
-  const cleared = await postStatus(env.url, "cap-art", { text: null });
+  const cleared = postStatus(env.server, "cap-art", { text: null });
   assert.equal(cleared.status, undefined);
   assert.deepEqual(cleared.runs, {});
 });
@@ -240,21 +268,15 @@ async function fetchFeedbackStatus(
   );
 }
 
-async function assertAgentThreadReplyTracksOwnRun(
-  url: string,
-  targetId: string,
-  threadId: string,
-): Promise<void> {
+async function assertAgentThreadReplyTracksOwnRun(options: {
+  readonly server: PairServerHandle;
+  readonly url: string;
+  readonly targetId: string;
+  readonly threadId: string;
+}): Promise<void> {
+  const { server, url, targetId, threadId } = options;
   const threadRunId = `thread:${threadId}`;
-  const ackRes = await fetch(
-    `${url}/api/targets/${targetId}/threads/${threadId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", ack: true }),
-    },
-  );
-  assert.equal(ackRes.status, 200);
+  replyAsAgent({ server, targetId, threadId, ack: true });
   const ackState = await fetchFeedbackStatus(url, targetId);
   assert.ok(ackState.status && ackState.runs);
   assert.equal(ackState.runs[threadRunId]?.state, "done");
@@ -262,15 +284,7 @@ async function assertAgentThreadReplyTracksOwnRun(
   assert.equal(ackState.runs.main?.state, "running");
   assert.equal(ackState.status.state, "running");
 
-  const replyRes = await fetch(
-    `${url}/api/targets/${targetId}/threads/${threadId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", text: "Here is the update." }),
-    },
-  );
-  assert.equal(replyRes.status, 200);
+  replyAsAgent({ server, targetId, threadId, text: "Here is the update." });
   const repliedState = await fetchFeedbackStatus(url, targetId);
   assert.ok(repliedState.status && repliedState.runs);
   const threadRun = repliedState.runs[threadRunId];
@@ -334,11 +348,12 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
   const createdThread = z
     .object({ thread: z.object({ id: z.string() }) })
     .parse(await threadRes.json());
-  await assertAgentThreadReplyTracksOwnRun(
-    env.url,
-    "live-owned",
-    createdThread.thread.id,
-  );
+  await assertAgentThreadReplyTracksOwnRun({
+    server: env.server,
+    url: env.url,
+    targetId: "live-owned",
+    threadId: createdThread.thread.id,
+  });
 
   const retryRes = await fetch(
     `${env.url}/__pair/api/artifacts/live-owned/wake-retry`,
@@ -479,10 +494,11 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
     ["First question", "Second question"],
   );
 
-  await fetch(`${env.url}/api/targets/multi-thread/threads/${t1}/messages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ author: "agent", text: "Answer 1" }),
+  replyAsAgent({
+    server: env.server,
+    targetId: "multi-thread",
+    threadId: t1,
+    text: "Answer 1",
   });
   const runs2 = await fetchFeedbackRuns(env.url, "multi-thread");
   assert.equal(runs2[`thread:${t1}`]?.state, "done");
@@ -502,16 +518,17 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
   assert.equal(runs3[`thread:${t1}`], undefined);
   assert.equal(runs3[`thread:${t2}`]?.state, "running");
 
-  await fetch(`${env.url}/api/targets/multi-thread/threads/${t2}/messages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ author: "agent", ack: true }),
+  replyAsAgent({
+    server: env.server,
+    targetId: "multi-thread",
+    threadId: t2,
+    ack: true,
   });
   const runsAfterAck = await fetchFeedbackRuns(env.url, "multi-thread");
   assert.equal(runsAfterAck[`thread:${t2}`]?.state, "done");
 
   for (let i = 1; i <= 8; i += 1) {
-    await postStatus(env.url, "multi-thread", {
+    postStatus(env.server, "multi-thread", {
       runId: `worker-${i}`,
       text: `Done ${i}`,
       state: "done",
@@ -525,27 +542,6 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
   assert.equal(runs4["worker-1"], undefined);
   assert.ok(runs4["worker-8"]);
 });
-
-async function createTargetReviewerThread(
-  url: string,
-  targetId: string,
-  text: string,
-): Promise<string> {
-  const res = await fetch(`${url}/api/targets/${targetId}/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      revision: 1,
-      anchor: { type: "page" },
-      author: "reviewer",
-      text,
-    }),
-  });
-  assert.equal(res.status, 201);
-  return z
-    .object({ thread: z.object({ id: z.string() }) })
-    .parse(await res.json()).thread.id;
-}
 
 async function assertIsolatedThreadRunRunning(
   url: string,
@@ -564,7 +560,7 @@ async function assertIsolatedThreadRunRunning(
   assert.equal(run.label, "Can we tighten the retry cap?");
 }
 
-void test("POST /api/targets/:id/threads and /messages record isolated thread:<id> live runs for reviewer messages", async (t) => {
+void test("overlay thread creation and follow-up replies record isolated thread:<id> live runs for reviewer messages", async (t) => {
   const env = await startTestServer(t, { PAIR_WAKE: "off" });
   const futureExpiry = new Date(Date.now() + 10 * 60_000).toISOString();
 
@@ -587,7 +583,7 @@ void test("POST /api/targets/:id/threads and /messages record isolated thread:<i
     content: "<p>Offline</p>",
   });
 
-  const createdId = await createTargetReviewerThread(
+  const createdId = await createOverlayThread(
     env.url,
     "api-thread-live",
     "Can we tighten the retry cap?",
@@ -595,37 +591,29 @@ void test("POST /api/targets/:id/threads and /messages record isolated thread:<i
   const runId = `thread:${createdId}`;
   await assertIsolatedThreadRunRunning(env.url, "api-thread-live", runId);
 
-  const agentReplyRes = await fetch(
-    `${env.url}/api/targets/api-thread-live/threads/${createdId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", text: "Capped at 3 retries." }),
-    },
-  );
-  assert.equal(agentReplyRes.status, 200);
+  replyAsAgent({
+    server: env.server,
+    targetId: "api-thread-live",
+    threadId: createdId,
+    text: "Capped at 3 retries.",
+  });
   const afterAgentReply = await fetchFeedbackRuns(env.url, "api-thread-live");
   assert.equal(afterAgentReply[runId]?.state, "done");
 
   const followUpRes = await fetch(
-    `${env.url}/api/targets/api-thread-live/threads/${createdId}/messages`,
+    `${env.url}/__pair/api/artifacts/api-thread-live/threads/${createdId}/messages`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: env.url },
       body: JSON.stringify({
-        author: "reviewer",
-        text: "Also add jitter to each retry.",
+        markdown: "Also add jitter to each retry.",
       }),
     },
   );
   assert.equal(followUpRes.status, 200);
   await assertIsolatedThreadRunRunning(env.url, "api-thread-live", runId);
 
-  await createTargetReviewerThread(
-    env.url,
-    "api-thread-offline",
-    "Offline note",
-  );
+  await createOverlayThread(env.url, "api-thread-offline", "Offline note");
   const offlineState = await fetchFeedbackStatus(env.url, "api-thread-offline");
   assert.equal(offlineState.status, undefined);
   assert.deepEqual(offlineState.runs ?? {}, {});
@@ -733,15 +721,12 @@ void test("reviewer follow-up after agent disconnects clears stale done thread r
     "Initial question",
   );
   const runId = `thread:${threadId}`;
-  const replyRes = await fetch(
-    `${env.url}/api/targets/stale-thread-art/threads/${threadId}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ author: "agent", text: "Answered." }),
-    },
-  );
-  assert.equal(replyRes.status, 200);
+  replyAsAgent({
+    server: env.server,
+    targetId: "stale-thread-art",
+    threadId,
+    text: "Answered.",
+  });
   const afterReply = await fetchFeedbackStatus(env.url, "stale-thread-art");
   assert.equal(afterReply.runs?.[runId]?.state, "done");
 

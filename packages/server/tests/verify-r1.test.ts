@@ -10,6 +10,7 @@ import {
   extractIndexableText,
   loadMcpSettings,
   resolveMcpSettingsPath,
+  updateTargetStatus,
 } from "../src/index.ts";
 import type { PairServerHandle } from "../src/index.ts";
 
@@ -220,26 +221,16 @@ void test("B09 + B12 + B15 + B16: generic collection overlay, lease-only timesta
     initialContentAt,
   );
 
-  // B15: HTTP thread message API rejects unbound TSX <Callout> with 400
-  const thread = env.server.store.createThread("gen-col", {
-    revision: 1,
-    anchor: { type: "page" },
-    author: "reviewer",
-    text: "Check this",
-  });
-  const badReply = await fetch(
-    `${env.url}/api/targets/gen-col/threads/${thread.id}/messages`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: env.url },
-      body: JSON.stringify({
-        author: "agent",
-        tsx: `export default function R() { return <Callout title="Oops">Unbound</Callout>; }`,
-      }),
-    },
+  // B15: reply TSX compiler rejects unbound <Callout>
+  await assert.rejects(
+    () =>
+      env.server.tsxCompiler.compile(
+        `export default function R() { return <Callout title="Oops">Unbound</Callout>; }`,
+        undefined,
+        { kind: "reply" },
+      ),
+    /Unbound UI component.*Callout/i,
   );
-  assert.equal(badReply.status, 400);
-  assert.match(await badReply.text(), /Unbound UI component.*Callout/i);
 });
 
 void test("search: exact page-title query ranks page ahead of parent collection and separates collection page titles", async (t) => {
@@ -511,11 +502,11 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
     },
   );
   const targetReplyRes = await fetch(
-    `${env.url}/api/targets/scope-art/threads/${tActive.id}/messages`,
+    `${env.url}/__pair/api/artifacts/scope-art/threads/${tActive.id}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },
-      body: JSON.stringify({ author: "reviewer", text: "Follow-up" }),
+      body: JSON.stringify({ text: "Follow-up" }),
     },
   );
   assert.equal(targetReplyRes.status, 200);
@@ -544,8 +535,11 @@ void test("handleCreateSubmission preserves concurrent sidecar status updates wr
     `const url = process.argv[2];
 const res = await fetch(url, {
   method: "POST",
-  headers: { "Content-Type": "application/json", Origin: new URL(url).origin },
-  body: JSON.stringify({ text: "Agent started during wake", state: "running", runId: "worker-wake" }),
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    method: "set_status",
+    params: { targetId: "race-art", text: "Agent started during wake", state: "running", runId: "worker-wake" },
+  }),
 });
 if (!res.ok) process.exit(1);
 process.stdout.write(JSON.stringify({ ok: true }));
@@ -559,6 +553,17 @@ process.stdout.write(JSON.stringify({ ok: true }));
     configDir,
     env: { ...process.env, PAIR_WAKE: "" },
     heartbeatMs: 0,
+  });
+  server.setRpcHandler((req) => {
+    if (req.method === "set_status") {
+      updateTargetStatus(server, "race-art", {
+        text: "Agent started during wake",
+        state: "running",
+        runId: "worker-wake",
+      });
+      return { ok: true };
+    }
+    return { ok: false, statusCode: 404, error: "Unknown method" };
   });
   const bound = await server.listen();
   const serverUrl = bound.url;
@@ -575,7 +580,7 @@ process.stdout.write(JSON.stringify({ ok: true }));
         provider: [
           process.execPath,
           helperScript,
-          `${serverUrl}/api/targets/race-art/status`,
+          `${serverUrl}/api/system/rpc`,
         ],
       },
     }),

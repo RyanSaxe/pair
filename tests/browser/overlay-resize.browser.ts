@@ -37,19 +37,13 @@ async function openHarness(
   t.after(async () => {
     await browser.close();
   });
-  const res = await fetch(`${hub.url}/api/artifacts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      title: "Resize harness",
-      kind: "html",
-      content: PAGE_HTML,
-      namespace: "artifact",
-    }),
+  const created = hub.store.createArtifact({
+    title: "Resize harness",
+    kind: "html",
+    content: PAGE_HTML,
+    namespace: "artifact",
   });
-  assert.equal(res.status, 201);
-  const id = /"id":"([^"]+)"/.exec(await res.text())?.[1];
-  assert.ok(id);
+  const id = created.id;
   const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(`${hub.url}/a/${id}`, { waitUntil: "load" });

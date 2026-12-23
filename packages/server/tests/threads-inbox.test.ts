@@ -5,10 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import { ThreadSchema } from "@ryansaxe/pair-protocol";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
-import { createPairServer, resolveThreadMeta } from "../src/index.ts";
+import {
+  createPairServer,
+  createTargetNotification,
+  resolveThreadMeta,
+} from "../src/index.ts";
 import type { PairServerHandle, PluginServerContext } from "../src/index.ts";
 
 interface TestEnv {
@@ -143,46 +146,44 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
   });
 
   // Thread 1 has its own thread.lease that takes precedence over target lease
-  const createRes1 = await fetch(`${env.url}/api/targets/spec-1/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      revision: 1,
-      anchor: { type: "page" },
-      title: "Pick strategy",
-      options: [{ id: "opt-a", label: "Option A" }],
-      lease: {
-        holderId: "claude-code:thread-asker",
-        cli: "claude-code",
-        startedAt: now,
-        expiresAt,
-      },
-      author: "agent",
-      text: "Which strategy?",
-    }),
+  const t1 = env.server.store.createThread("spec-1", {
+    revision: 1,
+    anchor: { type: "page" },
+    title: "Pick strategy",
+    options: [{ id: "opt-a", label: "Option A" }],
+    lease: {
+      holderId: "claude-code:thread-asker",
+      cli: "claude-code",
+      startedAt: now,
+      expiresAt,
+    },
+    author: "agent",
+    text: "Which strategy?",
   });
-  assert.equal(createRes1.status, 201);
-  const t1 = z
-    .object({ thread: ThreadSchema })
-    .parse(await createRes1.json()).thread;
   assert.equal(t1.state, "unread");
+  createTargetNotification(env.server, {
+    targetId: "spec-1",
+    title: "Pick strategy",
+    summary: "Which strategy?",
+    category: "reply",
+    thread: t1,
+  });
 
   // Thread 2 has NO thread.lease -> should fall back to spec-1's target lease
-  const createRes2 = await fetch(`${env.url}/api/targets/spec-1/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      revision: 1,
-      anchor: { type: "page" },
-      title: "Check copy",
-      author: "agent",
-      text: "Does the heading read clearly?",
-    }),
+  const t2 = env.server.store.createThread("spec-1", {
+    revision: 1,
+    anchor: { type: "page" },
+    title: "Check copy",
+    author: "agent",
+    text: "Does the heading read clearly?",
   });
-  assert.equal(createRes2.status, 201);
-  const t2 = z
-    .object({ thread: ThreadSchema })
-    .parse(await createRes2.json()).thread;
+  createTargetNotification(env.server, {
+    targetId: "spec-1",
+    title: "Check copy",
+    summary: "Does the heading read clearly?",
+    category: "reply",
+    thread: t2,
+  });
 
   // Reply to thread 1 via overlay artifact /messages endpoint with selectedOptionId only
   const reply1 = await fetch(
@@ -198,14 +199,13 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
   assert.equal(updated1?.messages.at(-1)?.selectedOptionId, "opt-a");
   assert.equal(updated1?.messages.at(-1)?.text, "Option A");
 
-  // Reply to thread 2 via /api/targets/:id/threads/:tid/messages
+  // Reply to thread 2 via cross-target /__pair/api/threads/:targetId/:tid/reply
   const reply2 = await fetch(
-    `${env.url}/api/targets/spec-1/threads/${t2.id}/messages`,
+    `${env.url}/__pair/api/threads/spec-1/${t2.id}/reply`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Origin: env.url },
       body: JSON.stringify({
-        author: "reviewer",
         text: "Looks crisp.",
       }),
     },
@@ -873,7 +873,7 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
   assert.equal(readRes.status, 200);
   assert.deepEqual(markedIds, ["vanguard-sla:gate-4092"]);
 
-  // 3. Zod validation errors include field path (e.g. anchor.type)
+  // 3. Zod validation errors include field path (e.g. anchor.kind)
   env.server.store.createArtifact({
     id: "art-zod-path",
     title: "Zod test",
@@ -881,13 +881,13 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
     content: "<p>Hi</p>",
   });
   const badThreadRes = await fetch(
-    `${env.url}/api/targets/art-zod-path/threads`,
+    `${env.url}/__pair/api/artifacts/art-zod-path/threads`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },
       body: JSON.stringify({
         revision: 1,
-        anchor: { kind: "page" },
+        anchor: { type: "page" },
         text: "Hello",
       }),
     },
@@ -896,7 +896,7 @@ void test("namespaced NotificationProvider markRead, buildOverlayHtml, proxy shi
   const badBody = z
     .object({ error: z.string() })
     .parse(await badThreadRes.json());
-  assert.match(badBody.error, /anchor\.type/);
+  assert.match(badBody.error, /anchor\.kind/);
 
   // 4. attach_url proxy runtime shim bypasses overlay /api/config, /api/notifications, /api/targets/ and wraps EventSource
   const upstream = http.createServer((_req, res) => {
@@ -936,23 +936,19 @@ void test("deleting an unread thread marks Bell read with notification:read SSE 
     kind: "html",
     content: "<p>Hello</p>",
   });
-  const createRes = await fetch(
-    `${env.url}/api/targets/ghost-bell-art/threads`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        revision: 1,
-        anchor: { type: "page" },
-        author: "agent",
-        text: "Unread question",
-      }),
-    },
-  );
-  assert.equal(createRes.status, 201);
-  const thread = z
-    .object({ thread: ThreadSchema })
-    .parse(await createRes.json()).thread;
+  const thread = env.server.store.createThread("ghost-bell-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "agent",
+    text: "Unread question",
+  });
+  createTargetNotification(env.server, {
+    targetId: "ghost-bell-art",
+    title: "Agent started a thread",
+    summary: "Unread question",
+    category: "reply",
+    thread,
+  });
 
   const before = env.server.indexDb.listNotifications({ unreadOnly: true });
   assert.equal(before.unreadCount, 1);

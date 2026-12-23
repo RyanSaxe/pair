@@ -623,11 +623,11 @@ async function handleUploadAsset(
     filename: queryName,
     maxBytes: ctx.maxUploadBytes,
   });
-  const saved = ctx.store.saveAttachment(targetId, {
-    ...canonical,
-    name: `${canonical.id}-${canonical.name}`,
+  const saved = ctx.store.saveAttachment(targetId, canonical);
+  sendJson(ctx.res, 201, {
+    ...protocolAttachmentToOverlay(saved),
+    url: `/api/uploads/${encodeURIComponent(targetId)}/${encodeURIComponent(saved.id)}`,
   });
-  sendJson(ctx.res, 201, protocolAttachmentToOverlay(saved));
 }
 
 function handleGetAsset(
@@ -637,7 +637,9 @@ function handleGetAsset(
 ): Promise<void> {
   const all = ctx.store.listAttachments(targetId);
   const match =
-    all.find((a) => a.id === fileOrId) ?? all.find((a) => a.name === fileOrId);
+    all.find((a) => a.id === fileOrId) ??
+    all.find((a) => a.name === fileOrId) ??
+    all.find((a) => path.posix.basename(a.path) === fileOrId);
   if (!match) {
     sendError(ctx.res, 404, "Attachment not found.");
     return Promise.resolve();
