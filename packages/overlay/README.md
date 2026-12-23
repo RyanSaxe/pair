@@ -14,5 +14,5 @@ apps, and session pages.
 - Displays live agent runs, thread reply jumps, delete undo, offline handoff,
   and past-revision or host status notices in one visualViewport-pinned Top-Edge
   Console with an expandable run list and ceiling retraction.
-- Accepts host extensions through `dockActions`, `pushStatus`, and
-  `suppressStatusPill`.
+- Accepts host extensions through `dockActions`, `hostOwnsNavigation`,
+  `pushStatus`, `sendDisabledReason`, and `suppressStatusPill`.

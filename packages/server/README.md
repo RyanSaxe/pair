@@ -19,4 +19,5 @@ local web apps, feedback batches, threads, live status, uploads, and search.
   clients detect stale hubs.
 - Hosts plugins through `PairPlugin`, `NotificationProvider`, `SearchAdapter`,
   collection lifecycle hooks (`onCreateCollection`, `onUpdateCollection`,
-  `onUpsertCollectionPage`), and scoped `afterTool` guidance hooks.
+  `onUpsertCollectionPage`), submission hooks (`validateSubmission`,
+  `onFeedbackSubmitted`), and scoped `afterTool` guidance hooks.
