@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { RemoteEnrichedThread } from "../src/hooks/workbenchTypes.ts";
+import { countUnifiedInboxItems } from "../src/state/notifications.ts";
 import {
-  countUnifiedInboxItems,
   isWaitingOnYouMessages,
   pickNextUnreadOrWaitingTarget,
-} from "../src/index.ts";
+} from "../src/state/threadCycle.ts";
 
 function makeRemoteThread(
   overrides: Partial<RemoteEnrichedThread> & {

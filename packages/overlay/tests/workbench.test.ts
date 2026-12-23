@@ -1,32 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
+import { createBlankScene } from "../src/drawing/scene.ts";
+import { sortWorkbenchItems } from "../src/hooks/useWorkbenchData.ts";
 import {
-  appendInboxThreadQuery,
-  applyNamespaceCompletion,
   buildRowSubline,
-  detectNamespaceCompletion,
   getWorkbenchItemPinDocId,
   groupWorkbenchListSections,
   isWorkbenchItemPinned,
-  parseInboxLocationParams,
-  parseOverlayHashTarget,
-  parsePinnedIdsPayload,
-  parseWorkbenchQuery,
-  resolveNotificationTypeLabel,
-  resolveTargetApiBase,
-  resolveThreadTypeLabel,
-  sortWorkbenchItems,
-} from "../src/index.ts";
-import { createBlankScene } from "../src/drawing/scene.ts";
-import {
   parseEnrichedThread,
+  resolveNotificationTypeLabel,
+  resolveThreadTypeLabel,
   summarizeLine,
   type WorkbenchItem,
   type WorkbenchNotificationItem,
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
 } from "../src/hooks/workbenchTypes.ts";
+import {
+  appendInboxThreadQuery,
+  parseOverlayHashTarget,
+} from "../src/route.ts";
+import { parsePinnedIdsPayload } from "../src/state/search.ts";
 import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
 import {
   collectAvailableRevisions,
@@ -35,6 +30,13 @@ import {
   hasNamespaceToken,
   setNamespaceInQuery,
 } from "../src/state/workbenchFilters.ts";
+import {
+  applyNamespaceCompletion,
+  detectNamespaceCompletion,
+  parseInboxLocationParams,
+  parseWorkbenchQuery,
+} from "../src/state/workbenchQuery.ts";
+import { resolveTargetApiBase } from "../src/transport.ts";
 
 void test("parseWorkbenchQuery extracts inline in:<ns>, preserves text, and flags unknown namespaces", () => {
   const known = ["ask", "docs", "payments"];

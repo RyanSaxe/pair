@@ -6,31 +6,36 @@ import type {
   Note,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { countSendItems, formatSendBadgeCount } from "../src/actions.ts";
+import { resolveEffectiveDockPlace } from "../src/hooks/useDockPosition.ts";
+import {
+  evaluateEdgeCandidate,
+  MAX_EDGE_INSET_PX,
+} from "../src/hooks/useSafeRect.ts";
+import {
+  computeDockSelectionPillPlacement,
+  computeSelectionBarPosition,
+  MOBILE_SELECTION_BELOW_GAP_PX,
+  SELECTION_BAR_HEIGHT_PX,
+} from "../src/selectionLayout.ts";
+import {
+  deriveCalmLiveStatus,
+  DONE_PILL_DRAIN_MS,
+  formatCalmElapsed,
+  formatCalmMobileText,
+  groupRunsForDrawer,
+  MAX_DRAWER_STEPS,
+  msUntilNextMinuteBoundary,
+  nextRunsMinuteBoundaryMs,
+} from "../src/state/calmStatus.ts";
 import {
   computeDockVisibleLimit,
   computeOverflowMenuPosition,
-  computeSelectionBarPosition,
   CORE_DOCK_VISIBLE_ICONS,
-  countSendItems,
-  deriveCalmLiveStatus,
   DOCK_ICON_PRIORITIES,
-  DONE_PILL_DRAIN_MS,
-  evaluateEdgeCandidate,
-  formatCalmElapsed,
-  formatCalmMobileText,
-  formatSendBadgeCount,
-  groupRunsForDrawer,
   MAX_DOCK_VISIBLE_ICONS,
-  MAX_DRAWER_STEPS,
-  MAX_EDGE_INSET_PX,
-  MOBILE_SELECTION_BELOW_GAP_PX,
-  msUntilNextMinuteBoundary,
-  nextRunsMinuteBoundaryMs,
   partitionByPriority,
-  resolveEffectiveDockPlace,
-  SELECTION_BAR_HEIGHT_PX,
-} from "../src/index.ts";
-import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
+} from "../src/state/dockPriority.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 
 function makeFeedback(overrides: Partial<FeedbackState> = {}): FeedbackState {
@@ -925,72 +930,60 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
 });
 
 void test("computeDockSelectionPillPlacement anchors above bottom docks, below top docks, and bottom-center for side-rail or folded docks", () => {
-  const safe = { top: 0, right: 0, bottom: 0, left: 0 };
-
-  // Bottom center dock: 8px above dock
+  const base = {
+    safe: { top: 0, right: 0, bottom: 0, left: 0 },
+    viewportWidth: 375,
+    viewportHeight: 812,
+  };
   const bc = computeDockSelectionPillPlacement({
+    ...base,
     place: "bc",
     folded: false,
     coord: { x: 32, y: 752 },
     size: { w: 312, h: 48 },
-    safe,
-    viewportWidth: 375,
-    viewportHeight: 812,
   });
   assert.equal(bc.direction, "above");
   assert.equal(bc.style.bottom, "68px");
   assert.equal(bc.style.marginInline, "auto");
 
-  // Top center dock: 8px below dock
   const tc = computeDockSelectionPillPlacement({
+    ...base,
     place: "tc",
     folded: false,
     coord: { x: 32, y: 12 },
     size: { w: 312, h: 48 },
-    safe,
-    viewportWidth: 375,
-    viewportHeight: 812,
   });
   assert.equal(tc.direction, "below");
   assert.equal(tc.style.top, "68px");
 
-  // Side rail (mr): bottom-center safe edge
   const mr = computeDockSelectionPillPlacement({
+    ...base,
     place: "mr",
     folded: false,
     coord: { x: 319, y: 260 },
     size: { w: 48, h: 240 },
-    safe,
-    viewportWidth: 375,
-    viewportHeight: 812,
   });
   assert.equal(mr.direction, "above");
   assert.equal(mr.style.bottom, "8px");
   assert.equal(mr.style.marginInline, "auto");
 
-  // Folded bottom-right corner dock: bottom-center safe edge (clear of corner circle)
   const brFolded = computeDockSelectionPillPlacement({
+    ...base,
     place: "br",
     folded: true,
     coord: { x: 319, y: 756 },
     size: { w: 48, h: 48 },
-    safe,
-    viewportWidth: 375,
-    viewportHeight: 812,
   });
   assert.equal(brFolded.direction, "above");
   assert.equal(brFolded.style.bottom, "8px");
   assert.equal(brFolded.style.marginInline, "auto");
 
-  // Folded bottom-center dock: 8px above the centered folded circle
   const bcFolded = computeDockSelectionPillPlacement({
+    ...base,
     place: "bc",
     folded: true,
     coord: { x: 164, y: 756 },
     size: { w: 48, h: 48 },
-    safe,
-    viewportWidth: 375,
-    viewportHeight: 812,
   });
   assert.equal(bcFolded.direction, "above");
   assert.equal(bcFolded.style.bottom, "64px");

@@ -13,17 +13,42 @@ import {
   listChangedFilledInputs,
   partitionReviewQueue,
 } from "../src/actions.ts";
+import { isIgnoredElement, OVERLAY_HOST_ID } from "../src/chromeIgnore.ts";
+import {
+  createDockActionRegistry,
+  parseDockActionConfig,
+  parseSettingsSectionConfig,
+} from "../src/dockActions.ts";
 import {
   computePlaceCoord,
+  DEFAULT_DESKTOP_PLACE,
+  DEFAULT_MOBILE_PLACE,
+  defaultDockPlace,
   estimateDockSize,
   ZERO_INSETS,
 } from "../src/hooks/useDockPosition.ts";
+import { readOverlayDistFile } from "../src/index.ts";
 import {
   buildArtifactRouteUrl,
   buildRevisionHref,
   countDistinctItemRoutes,
   groupItemsByRoute,
 } from "../src/route.ts";
+import {
+  formatActionTip,
+  formatAnswersCount,
+  formatNotesCount,
+  formatThreadsCount,
+} from "../src/state/dockPriority.ts";
+import {
+  cycleUnreadNotification,
+  isOriginRelativeHref,
+  resolveHubBase,
+} from "../src/state/notifications.ts";
+import {
+  collectNamespaces,
+  parseSnippetHighlights,
+} from "../src/state/search.ts";
 import {
   buildIdleStatusPill,
   selectStatusPill,
@@ -38,29 +63,12 @@ import {
   type PopoverSurface,
 } from "../src/state/surface.ts";
 import { closePopoverDraft } from "../src/surfaceActions.ts";
-import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
 import {
-  collectNamespaces,
-  createDockActionRegistry,
-  cycleUnreadNotification,
-  DEFAULT_DESKTOP_PLACE,
-  DEFAULT_MOBILE_PLACE,
-  defaultDockPlace,
-  formatActionTip,
-  formatAnswersCount,
-  formatNotesCount,
-  formatThreadsCount,
-  isIgnoredElement,
-  isOriginRelativeHref,
-  OVERLAY_HOST_ID,
-  parseDockActionConfig,
-  parseSettingsSectionConfig,
-  parseSnippetHighlights,
-  readOverlayDistFile,
   resolveArtifactsIndexUrl,
-  resolveHubBase,
   resolveReplyBase,
-} from "../src/index.ts";
+  type OverlayAction,
+  type OverlayTransport,
+} from "../src/transport.ts";
 
 interface MockNode {
   readonly nodeType: number;

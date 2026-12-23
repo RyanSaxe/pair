@@ -4,23 +4,20 @@ import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import { openFeedbackSelection } from "../src/actions.ts";
 import { pickNextUnreadWorkbenchItem } from "../src/components/commandSheetHelpers.ts";
 import {
-  anchorMatchesRoute,
-  buildRowSubline,
-  countUnifiedInboxItems,
-  isNeedsAnswerItem,
-  resolveAnchorRoute,
-  resolveNotificationTypeLabel,
-  summarizeUnifiedThreads,
-} from "../src/index.ts";
-import {
   applyOptimisticRemotePatch,
+  buildRowSubline,
   cleanPagePreviewSnippet,
+  isNeedsAnswerItem,
   parseEnrichedThread,
   resolveHubHitRevision,
+  resolveNotificationTypeLabel,
+  summarizeUnifiedThreads,
   type WorkbenchNotificationItem,
   type WorkbenchThreadItem,
 } from "../src/hooks/workbenchTypes.ts";
+import { anchorMatchesRoute, resolveAnchorRoute } from "../src/route.ts";
 import {
+  countUnifiedInboxItems,
   notificationMatchesThread,
   reconcileMarkedReadNotifications,
 } from "../src/state/notifications.ts";
