@@ -136,8 +136,7 @@ export function shouldShowOutlineTrigger(
   liveOutline: OverlayOutlineConfig | undefined = config.outline,
 ): boolean {
   if (config.hostOwnsNavigation === true) return false;
-  if (!liveOutline) return false;
-  return liveOutline.pages.length > 1 || liveOutline.latestRevision > 1;
+  return Boolean(liveOutline);
 }
 
 export interface PastRevisionConsoleInfo {

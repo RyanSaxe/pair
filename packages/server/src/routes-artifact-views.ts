@@ -72,8 +72,7 @@ export function buildArtifactRevisionEntries(
 export function buildArtifactOutlineConfig(
   artifact: Artifact,
   revision: number,
-): OverlayOutlineConfig | undefined {
-  if (artifact.revisions.length <= 1) return undefined;
+): OverlayOutlineConfig {
   const latestHref = `/a/${encodeURIComponent(artifact.id)}`;
   return {
     kind: "artifact",

@@ -19,6 +19,7 @@ interface TestFixture {
   readonly soloMultiRevId: string;
   readonly soloSingleRevId: string;
   readonly pairSessionId: string;
+  readonly addSoloRevision: () => Promise<void>;
   readonly close: () => Promise<void>;
 }
 
@@ -138,6 +139,14 @@ async function createTestFixture(): Promise<TestFixture> {
     soloMultiRevId: "solo-multi",
     soloSingleRevId: "solo-single",
     pairSessionId: "pair-hosted",
+    addSoloRevision: async () => {
+      await tools.update_artifact({
+        id: "solo-single",
+        content:
+          "<article><h1>Quick Note</h1><p>Updated v2 body.</p></article>",
+        summary: "Second draft",
+      });
+    },
     close: async () => {
       await hub.close();
       rmSync(dir, { recursive: true, force: true });
@@ -259,17 +268,27 @@ async function verifySoloArtifactsAndPhoneSheet(
   page: Page,
   fx: TestFixture,
 ): Promise<void> {
-  // Single-revision standalone artifact hides Outline trigger
+  // Single-revision standalone artifact mounts Outline in a fixed slot from rev 1 and never shifts slots on rev 2
   await page.goto(`${fx.hubUrl}/a/${fx.soloSingleRevId}`, {
     waitUntil: "networkidle",
   });
   await waitForOverlayDock(page);
-  assert.equal(
-    await page
-      .locator('#__pair_overlay_host__ button[data-act="outline"]')
-      .count(),
-    0,
+  const readDockSlots = (): Promise<string[]> =>
+    page.evaluate(() => {
+      const sr = document.getElementById("__pair_overlay_host__")?.shadowRoot;
+      return Array.from(
+        sr?.querySelectorAll(".dock button[data-act]") ?? [],
+      ).map((btn) => btn.getAttribute("data-act") ?? "");
+    });
+  const slotsBefore = await readDockSlots();
+  assert.ok(
+    slotsBefore.includes("outline"),
+    `Expected outline in fixed dock slot on rev 1: ${slotsBefore.join(",")}`,
   );
+  await fx.addSoloRevision();
+  await page.waitForTimeout(150);
+  const slotsAfter = await readDockSlots();
+  assert.deepEqual(slotsAfter, slotsBefore);
 
   // Multi-revision standalone artifact shows Outline trigger + revision list
   await page.goto(`${fx.hubUrl}/a/${fx.soloMultiRevId}`, {
