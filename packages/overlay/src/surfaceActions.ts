@@ -15,6 +15,7 @@ import type {
 import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
+import { cropRegionSceneForExport } from "./drawing/scene.ts";
 import * as stageSessionOps from "./drawing/stageSession.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
@@ -462,7 +463,7 @@ export function handleEscapeAction(
   if (esc.kind === "attach_stage") {
     const exportScene =
       esc.stage.mode === "region"
-        ? actions.cropRegionSceneForExport(esc.stage.scene)
+        ? cropRegionSceneForExport(esc.stage.scene)
         : esc.stage.scene;
     stageSessionOps.attachStageAndUpload(esc.stage, exportScene, env);
   } else if (esc.kind === "close_popover") {

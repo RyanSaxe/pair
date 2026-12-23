@@ -15,7 +15,6 @@ import type { BoxRect } from "../hooks/useCommentMode.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   IDLE_SURFACE,
-  type HostModalSurface,
   type PopoverSurface,
   type StageMode,
   type StageOrigin,
@@ -114,13 +113,20 @@ export async function loadEditableDrawingScene(
   });
 }
 
-export async function uploadDrawingScene(
+async function buildDrawingUploadPayload(
   scene: ExcalidrawScene,
   theme: PageTheme,
-  transport: OverlayTransport,
-): Promise<Attachment | null> {
+): Promise<{
+  type: "upload_asset";
+  kind: "drawing";
+  mimeType: "image/png";
+  dataBase64: string;
+  width: number;
+  height: number;
+  scene: ExcalidrawScene;
+}> {
   const exported = await exportSceneToPngBase64(scene, theme);
-  const res = await transport.send({
+  return {
     type: "upload_asset",
     kind: "drawing",
     mimeType: "image/png",
@@ -128,7 +134,16 @@ export async function uploadDrawingScene(
     width: exported.width,
     height: exported.height,
     scene,
-  });
+  };
+}
+
+export async function uploadDrawingScene(
+  scene: ExcalidrawScene,
+  theme: PageTheme,
+  transport: OverlayTransport,
+): Promise<Attachment | null> {
+  const payload = await buildDrawingUploadPayload(scene, theme);
+  const res = await transport.send(payload);
   return isAttachment(res) ? res : null;
 }
 
@@ -137,19 +152,11 @@ async function uploadDrawingSceneToTarget(
   theme: PageTheme,
   targetApiBase: string,
 ): Promise<Attachment | null> {
-  const exported = await exportSceneToPngBase64(scene, theme);
+  const payload = await buildDrawingUploadPayload(scene, theme);
   const res = await fetch(`${targetApiBase}/assets`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      type: "upload_asset",
-      kind: "drawing",
-      mimeType: "image/png",
-      dataBase64: exported.dataBase64,
-      width: exported.width,
-      height: exported.height,
-      scene,
-    }),
+    body: JSON.stringify(payload),
   });
   if (!res.ok) {
     throw new Error(`Upload failed (${res.status})`);
@@ -230,8 +237,13 @@ export function launchRegionStage(
   });
 }
 
-export function launchBlankDrawingStage(
-  popover: PopoverSurface,
+export type SheetStageOriginInput = Omit<
+  Extract<StageOrigin, { kind: "sheet" }>,
+  "kind"
+>;
+
+export function launchBlankStage(
+  origin: StageOrigin,
   dispatch: Dispatch<SurfaceAction>,
 ): void {
   setStageAttachStatus({ kind: "idle" });
@@ -243,7 +255,7 @@ export function launchBlankDrawingStage(
       mode: "blank",
       scene: blank,
       scenes: { blank },
-      origin: { kind: "popover", popover },
+      origin,
     },
   });
 }
@@ -272,6 +284,16 @@ function resolvePopoverStageTarget(
   return rect ? { rect, mermaidSource: mermaid?.source } : null;
 }
 
+function isDiagramScene(scene: ExcalidrawScene): boolean {
+  if (scene.backgroundDataUrl) return false;
+  return scene.elements.some(
+    (el) =>
+      el.id.startsWith("node-") ||
+      el.id.startsWith("edge-") ||
+      Boolean(el.fromId || el.toId),
+  );
+}
+
 function classifyEditableSceneMode(scene: ExcalidrawScene): StageMode {
   if (isDiagramScene(scene)) return "diagram";
   if (scene.backgroundDataUrl) return "region";
@@ -284,7 +306,7 @@ export function launchPopoverDrawingStage(
 ): void {
   const target = resolvePopoverStageTarget(popover, env.feedback);
   if (!target) {
-    launchBlankDrawingStage(popover, env.dispatch);
+    launchBlankStage({ kind: "popover", popover }, env.dispatch);
     return;
   }
 
@@ -314,23 +336,17 @@ export function launchPopoverDrawingStage(
   });
 }
 
-function isDiagramScene(scene: ExcalidrawScene): boolean {
-  if (scene.backgroundDataUrl) return false;
-  return scene.elements.some(
-    (el) =>
-      el.id.startsWith("node-") ||
-      el.id.startsWith("edge-") ||
-      Boolean(el.fromId || el.toId),
-  );
-}
-
-export function launchEditDrawingStage(
+export function launchEditStage(
   attachment: Attachment,
-  popover: PopoverSurface,
+  origin: Exclude<StageOrigin, { kind: "region" }>,
   env: StageEnv,
 ): void {
   setStageAttachStatus({ kind: "idle" });
-  void loadEditableDrawingScene(attachment, env.apiBase).then((scene) => {
+  const apiBase =
+    origin.kind === "sheet"
+      ? resolveTargetApiBase(env.apiBase, origin.targetId)
+      : env.apiBase;
+  void loadEditableDrawingScene(attachment, apiBase).then((scene) => {
     const mode = classifyEditableSceneMode(scene);
     env.dispatch({
       type: "set_surface",
@@ -339,140 +355,7 @@ export function launchEditDrawingStage(
         mode,
         scene,
         scenes: { [mode]: scene },
-        origin: {
-          kind: "popover",
-          popover,
-          replaceAttachmentId: attachment.id,
-        },
-      },
-    });
-  });
-}
-
-export function launchHostModalDrawingStage(
-  modal: HostModalSurface,
-  dispatch: Dispatch<SurfaceAction>,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  const blank = createBlankScene({ width: 520, height: 320 });
-  dispatch({
-    type: "set_surface",
-    next: {
-      kind: "stage",
-      mode: "blank",
-      scene: blank,
-      scenes: { blank },
-      origin: { kind: "host-modal", modal },
-    },
-  });
-}
-
-export function launchEditHostModalDrawingStage(
-  attachment: Attachment,
-  modal: HostModalSurface,
-  env: StageEnv,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  void loadEditableDrawingScene(attachment, env.apiBase).then((scene) => {
-    const mode = classifyEditableSceneMode(scene);
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "stage",
-        mode,
-        scene,
-        scenes: { [mode]: scene },
-        origin: {
-          kind: "host-modal",
-          modal,
-          replaceAttachmentId: attachment.id,
-        },
-      },
-    });
-  });
-}
-
-export function launchSendDrawingStage(
-  dispatch: Dispatch<SurfaceAction>,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  const blank = createBlankScene({ width: 520, height: 320 });
-  dispatch({
-    type: "set_surface",
-    next: {
-      kind: "stage",
-      mode: "blank",
-      scene: blank,
-      scenes: { blank },
-      origin: { kind: "send" },
-    },
-  });
-}
-
-export function launchEditSendDrawingStage(
-  attachment: Attachment,
-  env: StageEnv,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  void loadEditableDrawingScene(attachment, env.apiBase).then((scene) => {
-    const mode = classifyEditableSceneMode(scene);
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "stage",
-        mode,
-        scene,
-        scenes: { [mode]: scene },
-        origin: { kind: "send", replaceAttachmentId: attachment.id },
-      },
-    });
-  });
-}
-
-export type SheetStageOriginInput = Omit<
-  Extract<StageOrigin, { kind: "sheet" }>,
-  "kind"
->;
-
-export function launchSheetDrawingStage(
-  origin: SheetStageOriginInput,
-  dispatch: Dispatch<SurfaceAction>,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  const blank = createBlankScene({ width: 520, height: 320 });
-  dispatch({
-    type: "set_surface",
-    next: {
-      kind: "stage",
-      mode: "blank",
-      scene: blank,
-      scenes: { blank },
-      origin: { kind: "sheet", ...origin },
-    },
-  });
-}
-
-export function launchEditSheetDrawingStage(
-  attachment: Attachment,
-  origin: Omit<SheetStageOriginInput, "replaceAttachmentId">,
-  env: StageEnv,
-): void {
-  setStageAttachStatus({ kind: "idle" });
-  const targetApiBase = resolveTargetApiBase(env.apiBase, origin.targetId);
-  void loadEditableDrawingScene(attachment, targetApiBase).then((scene) => {
-    const mode = classifyEditableSceneMode(scene);
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "stage",
-        mode,
-        scene,
-        scenes: { [mode]: scene },
-        origin: {
-          kind: "sheet",
-          ...origin,
-          replaceAttachmentId: attachment.id,
-        },
+        origin: { ...origin, replaceAttachmentId: attachment.id },
       },
     });
   });

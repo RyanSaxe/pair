@@ -26,7 +26,6 @@ import {
   resolveAnchorGeometry,
   resolveUnclippedAnchorGeometry,
 } from "./anchors.ts";
-import type { ExcalidrawScene, SceneElement } from "./drawing/scene.ts";
 import type { BoxRect } from "./hooks/commentTargeting.ts";
 import { computeItemNumbers } from "./itemNumbers.ts";
 import { collectTopStickyBars, stickyBottomForElement } from "./sticky.ts";
@@ -765,85 +764,6 @@ function reconcilePendingThreads(
       aliasItemKey(opt.id, match.id);
     }
   }
-}
-
-function sceneElementBounds(el: SceneElement): {
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
-} {
-  if (el.type === "freedraw" && el.points && el.points.length > 0) {
-    let minX = Number.POSITIVE_INFINITY;
-    let minY = Number.POSITIVE_INFINITY;
-    let maxX = Number.NEGATIVE_INFINITY;
-    let maxY = Number.NEGATIVE_INFINITY;
-    for (const pt of el.points) {
-      minX = Math.min(minX, el.x + pt[0]);
-      minY = Math.min(minY, el.y + pt[1]);
-      maxX = Math.max(maxX, el.x + pt[0]);
-      maxY = Math.max(maxY, el.y + pt[1]);
-    }
-    return { minX: minX - 4, minY: minY - 4, maxX: maxX + 4, maxY: maxY + 4 };
-  }
-  if (el.type === "text") {
-    return {
-      minX: el.x - 2,
-      minY: el.y - 2,
-      maxX: el.x + Math.max(24, el.width) + 2,
-      maxY: el.y + Math.max(20, el.height) + 2,
-    };
-  }
-  const pad = el.type === "arrow" ? 12 + Math.abs(el.curveOffset ?? 0) : 4;
-  return {
-    minX: Math.min(el.x, el.x + el.width) - pad,
-    minY: Math.min(el.y, el.y + el.height) - pad,
-    maxX: Math.max(el.x, el.x + el.width) + pad,
-    maxY: Math.max(el.y, el.y + el.height) + pad,
-  };
-}
-
-export function cropRegionSceneForExport(
-  scene: ExcalidrawScene,
-): ExcalidrawScene {
-  const bg = scene.backgroundRect;
-  if (!scene.backgroundDataUrl || !bg || bg.w < 1 || bg.h < 1) return scene;
-  let minX = bg.x;
-  let minY = bg.y;
-  let maxX = bg.x + bg.w;
-  let maxY = bg.y + bg.h;
-  for (const el of scene.elements) {
-    const b = sceneElementBounds(el);
-    minX = Math.min(minX, b.minX);
-    minY = Math.min(minY, b.minY);
-    maxX = Math.max(maxX, b.maxX);
-    maxY = Math.max(maxY, b.maxY);
-  }
-  const cMinX = Math.max(0, Math.floor(minX));
-  const cMinY = Math.max(0, Math.floor(minY));
-  const cMaxX = Math.min(Math.round(scene.canvasWidth), Math.ceil(maxX));
-  const cMaxY = Math.min(Math.round(scene.canvasHeight), Math.ceil(maxY));
-  const nextW = Math.max(1, cMaxX - cMinX);
-  const nextH = Math.max(1, cMaxY - cMinY);
-  if (
-    cMinX === 0 &&
-    cMinY === 0 &&
-    nextW === Math.round(scene.canvasWidth) &&
-    nextH === Math.round(scene.canvasHeight)
-  ) {
-    return scene;
-  }
-  return {
-    ...scene,
-    canvasWidth: nextW,
-    canvasHeight: nextH,
-    backgroundRect: { x: bg.x - cMinX, y: bg.y - cMinY, w: bg.w, h: bg.h },
-    elements: scene.elements.map((el) => ({
-      ...el,
-      x: el.x - cMinX,
-      y: el.y - cMinY,
-    })),
-  };
 }
 
 function matchThreadOptimisticMessages(

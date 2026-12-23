@@ -350,7 +350,7 @@ function renderPopover(
         )
       }
       onEditDrawing={(att) =>
-        stageOps.launchEditDrawingStage(att, popover, env)
+        stageOps.launchEditStage(att, { kind: "popover", popover }, env)
       }
       onOpenDraw={() => stageOps.launchPopoverDrawingStage(popover, env)}
       onRetryWake={sync.retryWake}
@@ -455,10 +455,10 @@ function renderSheet(
         }).catch(() => null)
       }
       onOpenDraw={(origin) =>
-        stageOps.launchSheetDrawingStage(origin, env.dispatch)
+        stageOps.launchBlankStage({ kind: "sheet", ...origin }, env.dispatch)
       }
       onEditDrawing={(att, origin) =>
-        stageOps.launchEditSheetDrawingStage(att, origin, env)
+        stageOps.launchEditStage(att, { kind: "sheet", ...origin }, env)
       }
       onPreviewAttachment={(req) =>
         openLightboxSurface(
@@ -506,8 +506,12 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
         sync.setSummary(val);
       }}
       onUploadFiles={sendState.onUploadFiles}
-      onOpenDraw={() => stageOps.launchSendDrawingStage(env.dispatch)}
-      onEditDrawing={(att) => stageOps.launchEditSendDrawingStage(att, env)}
+      onOpenDraw={() =>
+        stageOps.launchBlankStage({ kind: "send" }, env.dispatch)
+      }
+      onEditDrawing={(att) =>
+        stageOps.launchEditStage(att, { kind: "send" }, env)
+      }
       onRemoveAttachment={sendState.onRemoveAttachment}
       onClearUploadError={sendState.onClearUploadError}
       onUndoDelete={sync.cancelPendingDelete}
@@ -594,12 +598,12 @@ function buildLightboxEditHandler(
   if (returnTo.kind === "popover" && returnTo.editable) {
     const pop = returnTo.popover;
     return (att: Attachment): void =>
-      stageOps.launchEditDrawingStage(att, pop, env);
+      stageOps.launchEditStage(att, { kind: "popover", popover: pop }, env);
   }
   if (returnTo.kind === "host-modal" && returnTo.editable) {
     const modal = returnTo.modal;
     return (att: Attachment): void =>
-      stageOps.launchEditHostModalDrawingStage(att, modal, env);
+      stageOps.launchEditStage(att, { kind: "host-modal", modal }, env);
   }
   if (
     returnTo.kind === "sheet" &&
@@ -613,9 +617,10 @@ function buildLightboxEditHandler(
     const targetId = returnTo.targetId;
     const initialTab = returnTo.initialTab;
     return (att: Attachment): void =>
-      stageOps.launchEditSheetDrawingStage(
+      stageOps.launchEditStage(
         att,
         {
+          kind: "sheet",
           initialTab,
           threadKey: draft.threadKey,
           threadId,
@@ -749,7 +754,10 @@ function renderHostModal(
         }
       }}
       onOpenDraw={() =>
-        stageOps.launchHostModalDrawingStage(surface, env.dispatch)
+        stageOps.launchBlankStage(
+          { kind: "host-modal", modal: surface },
+          env.dispatch,
+        )
       }
       onPreviewAttachment={(att, editable) =>
         openLightboxSurface(

@@ -8,7 +8,7 @@ import {
   detectDocumentTheme,
   type PageTheme,
 } from "@ryansaxe/pair-protocol/page-theme";
-import { cropRegionSceneForExport } from "../actions.ts";
+import { cropRegionSceneForExport } from "../drawing/scene.ts";
 import {
   commitTextToScene,
   createDraftElement,
