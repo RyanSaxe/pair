@@ -1,13 +1,10 @@
 /**
- * Compact generic filter dropdown bar (Scope / Revision / Kinds) for the Split
- * Command Workbench. Driven purely by generic primitives (`artifactId`,
- * `knownNamespaces`, `snapshots`, and dynamic `item.typeLabel` counts), with
- * optional host display labels (`scopeLabel`, `revisionLabel`).
+ * Unified filter dropdown toolbars for the Split Command Workbench (Scope /
+ * Kinds for Inbox & Search; Status / Type for Hubs), built on the shared
+ * `<DropdownMenu>` primitive.
  */
-import type { ReactElement, RefObject } from "react";
-import { useCallback, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
-import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import type { ReactElement } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { WorkbenchItem } from "../hooks/workbenchTypes.ts";
 import {
   collectKindCounts,
@@ -16,6 +13,8 @@ import {
   pluralizeKind,
   type KindCountOption,
 } from "../state/workbenchFilters.ts";
+import { isCoarsePointer } from "../viewport.ts";
+import { DropdownMenu, type DropdownMenuOption } from "./DropdownMenu.tsx";
 
 export interface WorkbenchFilterController {
   readonly localOnly: boolean;
@@ -41,12 +40,10 @@ export function useWorkbenchFilters(options: {
     () => filterItemsByScope(items, localOnly, artifactId),
     [items, localOnly, artifactId],
   );
-
   const kindCounts = useMemo(
     () => collectKindCounts(scopedItems),
     [scopedItems],
   );
-
   const filteredItems = useMemo(
     () => filterWorkbenchItems(items, { localOnly, selectedKinds }, artifactId),
     [items, localOnly, selectedKinds, artifactId],
@@ -83,6 +80,13 @@ export function useWorkbenchFilters(options: {
 }
 
 export type OpenFilterMenu = "scope" | "kind" | "status" | null;
+export type HubStatusFilter = "all" | "live" | "offline" | "archived";
+export type OpenHubFilterMenu = OpenFilterMenu;
+
+export interface HubKindCountOption {
+  readonly label: string;
+  readonly count: number;
+}
 
 export interface WorkbenchFilterBarProps {
   readonly scopeLabel?: string;
@@ -102,13 +106,13 @@ export interface WorkbenchFilterBarProps {
   readonly onReturnFocus?: () => void;
 }
 
-function formatScopeButtonLabel(opts: {
-  localOnly: boolean;
-  activeNamespace: string | null;
-  scopeWord: string;
-}): string {
-  if (opts.localOnly) return `This ${opts.scopeWord}`;
-  if (opts.activeNamespace) return `in:${opts.activeNamespace}`;
+function formatScopeButtonLabel(
+  localOnly: boolean,
+  activeNamespace: string | null,
+  scopeWord: string,
+): string {
+  if (localOnly) return `This ${scopeWord}`;
+  if (activeNamespace) return `in:${activeNamespace}`;
   return "All scopes";
 }
 
@@ -121,195 +125,10 @@ function formatKindsButtonLabel(selectedKinds: readonly string[]): string {
   return `${selectedKinds.length} kinds`;
 }
 
-function ScopeDropdown(props: {
-  readonly open: boolean;
-  readonly anchorRef?: RefObject<HTMLDivElement | null>;
-  readonly label: string;
-  readonly isSet: boolean;
-  readonly scopeWord: string;
-  readonly localOnly: boolean;
-  readonly activeNamespace: string | null;
-  readonly knownNamespaces: readonly string[];
-  readonly onToggle: () => void;
-  readonly onSelect: (next: {
-    localOnly: boolean;
-    namespace: string | null;
-  }) => void;
-}): ReactElement {
-  return (
-    <div ref={props.anchorRef} className="cw-fanchor">
-      <button
-        type="button"
-        className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
-        data-filter-menu="scope"
-        aria-expanded={props.open}
-        aria-haspopup="menu"
-        onClick={props.onToggle}
-      >
-        <span>{props.label}</span>
-        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
-      </button>
-      {props.open && (
-        <div className="cw-fmenu" role="menu" aria-label="Scope filter">
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={!props.localOnly && !props.activeNamespace}
-            className="cw-fm-row"
-            data-selected={
-              !props.localOnly && !props.activeNamespace ? "" : undefined
-            }
-            onClick={() =>
-              props.onSelect({ localOnly: false, namespace: null })
-            }
-          >
-            <span className="cw-fm-lbl">
-              <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-              <span>All scopes</span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitemradio"
-            aria-checked={props.localOnly}
-            className="cw-fm-row"
-            data-selected={props.localOnly ? "" : undefined}
-            onClick={() => props.onSelect({ localOnly: true, namespace: null })}
-          >
-            <span className="cw-fm-lbl">
-              <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-              <span>This {props.scopeWord}</span>
-            </span>
-          </button>
-          {props.knownNamespaces.length > 0 && <div className="cw-fm-sep" />}
-          {props.knownNamespaces.map((ns) => {
-            const on = !props.localOnly && props.activeNamespace === ns;
-            return (
-              <button
-                key={ns}
-                type="button"
-                role="menuitemradio"
-                aria-checked={on}
-                className="cw-fm-row"
-                data-selected={on ? "" : undefined}
-                onClick={() =>
-                  props.onSelect({ localOnly: false, namespace: ns })
-                }
-              >
-                <span className="cw-fm-lbl">
-                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-                  <span>{ns}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function handleMenuArrowKey(ev: React.KeyboardEvent<HTMLDivElement>): void {
-  if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
-  ev.preventDefault();
-  ev.stopPropagation();
-  const items = Array.from(
-    ev.currentTarget.querySelectorAll<HTMLButtonElement>("button.cw-fm-row"),
-  );
-  if (items.length === 0) return;
-  const root = ev.currentTarget.getRootNode();
-  const active =
-    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-  const cur = active instanceof HTMLButtonElement ? items.indexOf(active) : -1;
-  const delta = ev.key === "ArrowDown" ? 1 : -1;
-  let next: number;
-  if (cur < 0) {
-    next = delta > 0 ? 0 : items.length - 1;
-  } else {
-    next = (cur + delta + items.length) % items.length;
-  }
-  items[next]?.focus();
-}
-
-function KindsDropdown(props: {
-  readonly open: boolean;
-  readonly anchorRef?: RefObject<HTMLDivElement | null>;
-  readonly label: string;
-  readonly isSet: boolean;
-  readonly kindCounts: readonly KindCountOption[];
-  readonly totalScopedCount: number;
-  readonly selectedKinds: readonly string[];
-  readonly onToggle: () => void;
-  readonly onToggleKind: (label: string | null) => void;
-}): ReactElement {
-  const selectedSet = new Set(props.selectedKinds);
-  return (
-    <div ref={props.anchorRef} className="cw-fanchor">
-      <button
-        type="button"
-        className={props.isSet ? "cw-fbtn is-set" : "cw-fbtn"}
-        data-filter-menu="kind"
-        aria-expanded={props.open}
-        aria-haspopup="menu"
-        onClick={props.onToggle}
-      >
-        <span>{props.label}</span>
-        <ChevronDown size={12} className="cw-fchev" aria-hidden="true" />
-      </button>
-      {props.open && (
-        <div
-          className="cw-fmenu"
-          role="menu"
-          tabIndex={-1}
-          aria-label="Kind filter"
-          onKeyDown={handleMenuArrowKey}
-        >
-          <button
-            type="button"
-            role="menuitemcheckbox"
-            aria-checked={selectedSet.size === 0}
-            className="cw-fm-row"
-            data-selected={selectedSet.size === 0 ? "" : undefined}
-            onClick={() => props.onToggleKind(null)}
-          >
-            <span className="cw-fm-lbl">
-              <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-              <span>All kinds</span>
-            </span>
-            <b>{props.totalScopedCount}</b>
-          </button>
-          {props.kindCounts.length > 0 && <div className="cw-fm-sep" />}
-          {props.kindCounts.map((opt) => {
-            const on = selectedSet.has(opt.label);
-            return (
-              <button
-                key={opt.label}
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={on}
-                className="cw-fm-row"
-                data-selected={on ? "" : undefined}
-                onClick={() => props.onToggleKind(opt.label)}
-              >
-                <span className="cw-fm-lbl">
-                  <Check size={12} className="cw-fm-chk" aria-hidden="true" />
-                  <span>{opt.plural}</span>
-                </span>
-                <b>{opt.count}</b>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function WorkbenchFilterBar(
   props: WorkbenchFilterBarProps,
 ): ReactElement {
   const { openMenu, onOpenMenuChange, onReturnFocus } = props;
-  const activeAnchorRef = useRef<HTMLDivElement | null>(null);
   const dismissMenu = useCallback(
     (viaKeyboard: boolean): void => {
       onOpenMenuChange(null);
@@ -317,43 +136,219 @@ export function WorkbenchFilterBar(
     },
     [onOpenMenuChange, onReturnFocus],
   );
-  useMenuDismiss(openMenu !== null, activeAnchorRef, dismissMenu);
-
   const scopeWord = props.scopeLabel?.trim() || "page";
   const scopeSet = props.localOnly || props.activeNamespace !== null;
+  const selectScope = (next: {
+    localOnly: boolean;
+    namespace: string | null;
+  }): void => {
+    props.onSelectScope(next);
+    onOpenMenuChange(null);
+  };
+  const scopeItems: DropdownMenuOption[] = [
+    {
+      key: "__all__",
+      label: "All scopes",
+      selected: !props.localOnly && !props.activeNamespace,
+      onSelect: () => selectScope({ localOnly: false, namespace: null }),
+    },
+    {
+      key: "__local__",
+      label: `This ${scopeWord}`,
+      selected: props.localOnly,
+      onSelect: () => selectScope({ localOnly: true, namespace: null }),
+    },
+    ...props.knownNamespaces.map((ns, idx) => ({
+      key: `ns:${ns}`,
+      label: ns,
+      selected: !props.localOnly && props.activeNamespace === ns,
+      separatorBefore: idx === 0,
+      onSelect: () => selectScope({ localOnly: false, namespace: ns }),
+    })),
+  ];
+  const selectedSet = new Set(props.selectedKinds);
+  const kindItems: DropdownMenuOption[] = [
+    {
+      key: "__all_kinds__",
+      label: "All kinds",
+      role: "menuitemcheckbox",
+      selected: selectedSet.size === 0,
+      count: props.totalScopedCount,
+      onSelect: () => props.onToggleKind(null),
+    },
+    ...props.kindCounts.map((opt, idx) => ({
+      key: opt.label,
+      label: opt.plural,
+      role: "menuitemcheckbox" as const,
+      selected: selectedSet.has(opt.label),
+      count: opt.count,
+      separatorBefore: idx === 0,
+      onSelect: () => props.onToggleKind(opt.label),
+    })),
+  ];
 
   return (
     <div className="cw-filters" role="toolbar" aria-label="Filters">
-      <ScopeDropdown
-        open={openMenu === "scope"}
-        anchorRef={openMenu === "scope" ? activeAnchorRef : undefined}
-        label={formatScopeButtonLabel({
-          localOnly: props.localOnly,
-          activeNamespace: props.activeNamespace,
+      <DropdownMenu
+        label={formatScopeButtonLabel(
+          props.localOnly,
+          props.activeNamespace,
           scopeWord,
-        })}
+        )}
         isSet={scopeSet}
-        scopeWord={scopeWord}
-        localOnly={props.localOnly}
-        activeNamespace={props.activeNamespace}
-        knownNamespaces={props.knownNamespaces}
+        open={openMenu === "scope"}
+        menuAriaLabel="Scope filter"
+        triggerDataAttrs={{ "data-filter-menu": "scope" }}
+        items={scopeItems}
         onToggle={() => onOpenMenuChange(openMenu === "scope" ? null : "scope")}
-        onSelect={(next) => {
-          props.onSelectScope(next);
-          onOpenMenuChange(null);
-        }}
+        onDismiss={dismissMenu}
       />
-      <KindsDropdown
-        open={openMenu === "kind"}
-        anchorRef={openMenu === "kind" ? activeAnchorRef : undefined}
+      <DropdownMenu
         label={formatKindsButtonLabel(props.selectedKinds)}
         isSet={props.selectedKinds.length > 0}
-        kindCounts={props.kindCounts}
-        totalScopedCount={props.totalScopedCount}
-        selectedKinds={props.selectedKinds}
+        open={openMenu === "kind"}
+        menuAriaLabel="Kind filter"
+        triggerDataAttrs={{ "data-filter-menu": "kind" }}
+        items={kindItems}
         onToggle={() => onOpenMenuChange(openMenu === "kind" ? null : "kind")}
-        onToggleKind={props.onToggleKind}
+        onDismiss={dismissMenu}
       />
+    </div>
+  );
+}
+
+export interface WorkbenchHubFilterBarProps {
+  readonly statusFilter: HubStatusFilter;
+  readonly statusCounts: {
+    readonly all: number;
+    readonly live: number;
+    readonly offline: number;
+    readonly archived: number;
+  };
+  readonly kindCounts: readonly HubKindCountOption[];
+  readonly selectedKind: string | null;
+  readonly hubsUpdateCount?: number;
+  readonly openMenu: OpenHubFilterMenu;
+  readonly onOpenMenuChange: (next: OpenHubFilterMenu) => void;
+  readonly onSelectStatus: (next: HubStatusFilter) => void;
+  readonly onSelectKind: (next: string | null) => void;
+  readonly onMarkAllSeen?: () => void;
+  readonly onReturnFocus: () => void;
+}
+
+const HUB_STATUS_LABELS: Readonly<Record<HubStatusFilter, string>> = {
+  all: "All statuses",
+  live: "Live",
+  offline: "Offline",
+  archived: "Archived",
+};
+const HUB_STATUS_OPTIONS: readonly HubStatusFilter[] = [
+  "all",
+  "live",
+  "offline",
+  "archived",
+];
+
+function preventMouseSteal(ev: { preventDefault: () => void }): void {
+  if (!isCoarsePointer()) ev.preventDefault();
+}
+
+export function WorkbenchHubFilterBar(
+  props: WorkbenchHubFilterBarProps,
+): ReactElement {
+  const dismiss = (viaKeyboard: boolean): void => {
+    props.onOpenMenuChange(null);
+    if (viaKeyboard) props.onReturnFocus();
+  };
+  const statusActive = props.statusFilter !== "all";
+  const statusItems: DropdownMenuOption[] = HUB_STATUS_OPTIONS.map((opt) => ({
+    key: opt,
+    label: HUB_STATUS_LABELS[opt],
+    selected: props.statusFilter === opt,
+    count: props.statusCounts[opt],
+    onSelect: () => {
+      props.onSelectStatus(opt);
+      props.onOpenMenuChange(null);
+      props.onReturnFocus();
+    },
+  }));
+  const kindActive = props.selectedKind !== null;
+  const showKindMenu = props.kindCounts.length > 1 || kindActive;
+  const kindItems: DropdownMenuOption[] = [
+    {
+      key: "__all_types__",
+      label: "All types",
+      selected: !kindActive,
+      count: props.statusCounts.all,
+      onSelect: () => {
+        props.onSelectKind(null);
+        props.onOpenMenuChange(null);
+        props.onReturnFocus();
+      },
+    },
+    ...props.kindCounts.map((opt) => ({
+      key: opt.label,
+      label: opt.label,
+      selected: props.selectedKind === opt.label,
+      count: opt.count,
+      onSelect: () => {
+        props.onSelectKind(opt.label);
+        props.onOpenMenuChange(null);
+        props.onReturnFocus();
+      },
+    })),
+  ];
+
+  return (
+    <div className="cw-filters" role="toolbar" aria-label="Hub filters">
+      <DropdownMenu
+        label={HUB_STATUS_LABELS[props.statusFilter]}
+        isSet={statusActive}
+        open={props.openMenu === "status"}
+        menuAriaLabel="Filter hubs by status"
+        triggerDataAttrs={{
+          "data-filter": "hub-status",
+          "data-active": statusActive ? "" : undefined,
+        }}
+        preventMouseSteal
+        items={statusItems}
+        onToggle={() =>
+          props.onOpenMenuChange(props.openMenu === "status" ? null : "status")
+        }
+        onDismiss={dismiss}
+      />
+      {showKindMenu && (
+        <DropdownMenu
+          label={props.selectedKind ?? "All types"}
+          isSet={kindActive}
+          open={props.openMenu === "kind"}
+          menuAriaLabel="Filter hubs by type"
+          triggerDataAttrs={{
+            "data-filter": "hub-kind",
+            "data-active": kindActive ? "" : undefined,
+          }}
+          preventMouseSteal
+          items={kindItems}
+          onToggle={() =>
+            props.onOpenMenuChange(props.openMenu === "kind" ? null : "kind")
+          }
+          onDismiss={dismiss}
+        />
+      )}
+      {(props.hubsUpdateCount ?? 0) > 0 && props.onMarkAllSeen && (
+        <button
+          type="button"
+          className="cw-hub-mark-seen"
+          onMouseDown={preventMouseSteal}
+          onClick={() => {
+            props.onOpenMenuChange(null);
+            props.onMarkAllSeen?.();
+            props.onReturnFocus();
+          }}
+        >
+          Mark seen
+        </button>
+      )}
     </div>
   );
 }

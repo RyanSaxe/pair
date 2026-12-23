@@ -43,7 +43,7 @@ import {
   type HubKindCountOption,
   type HubStatusFilter,
   type OpenHubFilterMenu,
-} from "./WorkbenchHubFilterBar.tsx";
+} from "./WorkbenchFilterBar.tsx";
 import {
   WorkbenchHubPane,
   type HubArchiveToast,

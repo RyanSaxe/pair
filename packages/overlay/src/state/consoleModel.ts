@@ -437,20 +437,7 @@ export function resolveRunFreshness(
   return quietMs >= agingMinutes * MINUTE_MS ? "aging" : "fresh";
 }
 
-export function formatUpdatedAgo(updatedAt: string, nowMs?: number): string {
-  const updatedMs = parseTs(updatedAt);
-  if (updatedMs === null) return "";
-  const totalMin = Math.floor(
-    Math.max(0, (nowMs ?? updatedMs) - updatedMs) / MINUTE_MS,
-  );
-  if (totalMin < 1) return "Updated just now";
-  if (totalMin < 60) return `Updated ${totalMin} min ago`;
-  const hours = Math.floor(totalMin / 60);
-  const remMin = totalMin % 60;
-  return remMin > 0
-    ? `Updated ${hours} h ${remMin} min ago`
-    : `Updated ${hours} h ago`;
-}
+export { formatUpdatedAgo } from "./timeFormat.ts";
 
 export function runThreadId(run: CalmRunSummary): string | undefined {
   return run.threadId ?? extractThreadIdFromRunId(run.runId);
