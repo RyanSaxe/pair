@@ -7,27 +7,15 @@ import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { ThreadOption } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   isWaitingOnYouItem,
-  parseRevisionFromHref,
-  resolveItemDistance,
   type WorkbenchItem,
-  type WorkbenchListSection,
-  type WorkbenchPageItem,
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
-import {
-  appendInboxThreadQuery,
-  buildArtifactRouteUrl,
-  resolveAnchorRoute,
-} from "../route.ts";
+import { appendInboxThreadQuery, buildArtifactRouteUrl } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
-import {
-  isAttachedUrlPage,
-  isStandaloneArtifactPage,
-} from "../state/workbenchFilters.ts";
 
 import { NARROW_VIEWPORT_MAX_PX, readVisualViewport } from "../viewport.ts";
 
@@ -570,13 +558,6 @@ export function isParsedQueryActive(parsed: {
   );
 }
 
-export interface FrozenWorkbenchOrderState {
-  readonly epochKey: string;
-  readonly rankByKey: ReadonlyMap<string, number>;
-  readonly sectionByKey: ReadonlyMap<string, string | null>;
-  readonly sectionOrder: readonly (string | null)[];
-}
-
 export function buildOrderEpochKey(opts: {
   readonly effectiveView: WorkbenchView;
   readonly parsedQuery: {
@@ -586,7 +567,6 @@ export function buildOrderEpochKey(opts: {
   };
   readonly filters: {
     readonly localOnly: boolean;
-    readonly revisionFilter: number | null;
     readonly selectedKinds: readonly string[];
   };
 }): string {
@@ -597,299 +577,14 @@ export function buildOrderEpochKey(opts: {
     parsedQuery.activeNamespace ?? "",
     parsedQuery.unknownNamespace ?? "",
     filters.localOnly ? "1" : "0",
-    filters.revisionFilter ?? "",
     filters.selectedKinds.join(","),
   ].join("|");
-}
-
-export function createFrozenOrderState(
-  epochKey: string,
-): FrozenWorkbenchOrderState {
-  return {
-    epochKey,
-    rankByKey: new Map(),
-    sectionByKey: new Map(),
-    sectionOrder: [],
-  };
-}
-
-function hasUnseenKeysOrSections(
-  rawSections: readonly WorkbenchListSection[],
-  state: FrozenWorkbenchOrderState,
-): boolean {
-  for (const section of rawSections) {
-    if (!state.sectionOrder.includes(section.title)) return true;
-    for (const item of section.items) {
-      if (!state.rankByKey.has(item.key)) return true;
-    }
-  }
-  return false;
-}
-
-export function reconcileFrozenOrderState(
-  prev: FrozenWorkbenchOrderState,
-  rawSections: readonly WorkbenchListSection[],
-  epochKey: string,
-): FrozenWorkbenchOrderState {
-  const base =
-    prev.epochKey === epochKey ? prev : createFrozenOrderState(epochKey);
-  if (
-    prev.epochKey === epochKey &&
-    !hasUnseenKeysOrSections(rawSections, base)
-  ) {
-    return prev;
-  }
-  const rankByKey = new Map(base.rankByKey);
-  const sectionByKey = new Map(base.sectionByKey);
-  const sectionOrder = [...base.sectionOrder];
-  for (const section of rawSections) {
-    if (!sectionOrder.includes(section.title)) {
-      sectionOrder.push(section.title);
-    }
-    for (const item of section.items) {
-      if (!rankByKey.has(item.key)) {
-        rankByKey.set(item.key, rankByKey.size);
-        sectionByKey.set(item.key, section.title);
-      }
-    }
-  }
-  return { epochKey, rankByKey, sectionByKey, sectionOrder };
-}
-
-export function projectFrozenWorkbenchSections(
-  rawSections: readonly WorkbenchListSection[],
-  state: FrozenWorkbenchOrderState,
-): WorkbenchListSection[] {
-  const buckets = new Map<string | null, WorkbenchItem[]>();
-  for (const section of rawSections) {
-    for (const item of section.items) {
-      const title = state.sectionByKey.get(item.key) ?? section.title;
-      const list = buckets.get(title);
-      if (list) list.push(item);
-      else buckets.set(title, [item]);
-    }
-  }
-  const out: WorkbenchListSection[] = [];
-  for (const title of state.sectionOrder) {
-    const list = buckets.get(title);
-    if (!list || list.length === 0) continue;
-    list.sort(
-      (a, b) =>
-        (state.rankByKey.get(a.key) ?? 0) - (state.rankByKey.get(b.key) ?? 0),
-    );
-    out.push({ title, items: list });
-  }
-  return out;
-}
-
-export interface RowDestinationBadge {
-  readonly label: string;
-  readonly navigates: boolean;
-}
-
-export interface RowDestinationContext {
-  readonly artifactId: string;
-  readonly currentRoute: string;
-  readonly revisionLabel?: string;
-  readonly currentRevision?: number;
-}
-
-function capitalizeWord(word: string): string {
-  const trimmed = word.trim();
-  if (!trimmed) return "";
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
-}
-
-function humanizeSlug(slug: string): string {
-  let decoded = slug;
-  try {
-    decoded = decodeURIComponent(slug);
-  } catch {
-    decoded = slug;
-  }
-  const words = decoded.replaceAll(/[-_]+/g, " ").trim();
-  return capitalizeWord(words);
-}
-
-const INTERNAL_DEST_NAMESPACES = new Set([
-  "default",
-  "artifact",
-  "collection",
-  "pair",
-  "ask",
-]);
-
-function isInternalDestNamespace(value: string): boolean {
-  return INTERNAL_DEST_NAMESPACES.has(value.trim().toLowerCase());
-}
-
-function nonInternalText(value: string | null | undefined): string | null {
-  const trimmed = value?.trim() ?? "";
-  if (!trimmed || isInternalDestNamespace(trimmed)) return null;
-  return trimmed;
-}
-
-function isIgnoredSubtitleHead(head: string): boolean {
-  return (
-    /^(?:round|rev|html|tsx|url|markdown|md)\b/i.test(head) ||
-    /^\d+\s+proposals?$/i.test(head) ||
-    isInternalDestNamespace(head)
-  );
-}
-
-function extractRouteLeaf(href: string): string | null {
-  const clean = (href.split(/[?#]/, 1)[0] ?? "").replace(/\/+$/, "");
-  if (!clean || clean === "/") return null;
-  const pageMatch = /\/p\/([^/]+)$/.exec(clean);
-  if (pageMatch?.[1]) return humanizeSlug(pageMatch[1]);
-  if (/^\/(?:a\/[^/]+\/rev|s\/[^/]+\/r)\/\d+$/.test(clean)) return null;
-  const segs = clean.split("/").filter(Boolean);
-  const last = segs.at(-1);
-  if (!last || segs.length <= 2) return null;
-  return humanizeSlug(last);
-}
-
-function formatRevPrefix(
-  rev: number | null,
-  ctx: Pick<RowDestinationContext, "revisionLabel" | "currentRevision">,
-): string | null {
-  if (rev === null) return null;
-  if (ctx.currentRevision !== undefined && rev === ctx.currentRevision) {
-    return null;
-  }
-  const word = capitalizeWord(ctx.revisionLabel?.trim() || "Rev");
-  return `${word} ${rev}`;
-}
-
-function joinDestinationParts(
-  revPrefix: string | null,
-  leaf: string | null,
-): string | null {
-  if (revPrefix && leaf) return `${revPrefix} › ${leaf}`;
-  return leaf ?? revPrefix;
-}
-
-function extractSubtitleContainer(item: WorkbenchPageItem): string | null {
-  const head = item.subtitle?.trim().split(" · ")[0]?.trim() ?? "";
-  if (!head || isIgnoredSubtitleHead(head)) return null;
-  if (head.toLowerCase() === item.title.trim().toLowerCase()) return null;
-  return head;
-}
-
-function extractSessionTitleFromPage(item: WorkbenchPageItem): string {
-  const trimmed = item.title.trim();
-  const stripped = trimmed.replace(/:\s*(?:Agreed|Work)$/i, "").trim();
-  return stripped || trimmed;
-}
-
-function resolveScopeThreadLabel(
-  item: WorkbenchThreadItem,
-  ctx: RowDestinationContext,
-): string {
-  const route = item.anchorRoute ?? item.sourceHref ?? "";
-  const rev = item.revision ?? (route ? parseRevisionFromHref(route) : null);
-  const revPrefix = formatRevPrefix(rev, ctx);
-  const leaf =
-    (route ? extractRouteLeaf(route) : null) ??
-    nonInternalText(item.sourceLabel) ??
-    nonInternalText(item.targetTitle);
-  return joinDestinationParts(revPrefix, leaf) ?? "Open";
-}
-
-function resolveScopePageLabel(
-  item: WorkbenchPageItem,
-  ctx: RowDestinationContext,
-): string {
-  const rev = item.revision ?? parseRevisionFromHref(item.href);
-  const leaf = extractRouteLeaf(item.href) ?? item.title;
-  return joinDestinationParts(formatRevPrefix(rev, ctx), leaf) ?? item.title;
-}
-
-function resolveScopeDestinationLabel(
-  item: WorkbenchItem,
-  ctx: RowDestinationContext,
-): string {
-  if (item.kind === "page") return resolveScopePageLabel(item, ctx);
-  if (item.kind === "thread") return resolveScopeThreadLabel(item, ctx);
-  if (item.kind === "note") {
-    const route = resolveAnchorRoute(item.note.anchor, ctx.artifactId) ?? "";
-    return (route ? extractRouteLeaf(route) : null) ?? "Other page";
-  }
-  return extractRouteLeaf(item.notification.href) ?? "Open";
-}
-
-function formatCollectionPageLabel(
-  item: WorkbenchPageItem,
-  rev: number | null,
-  ctx: RowDestinationContext,
-): string | null {
-  if (!item.href.startsWith("/s/") && !item.docId.startsWith("collection:")) {
-    return null;
-  }
-  const sessionTitle = extractSessionTitleFromPage(item);
-  if (!sessionTitle) return null;
-  if (rev !== null && sessionTitle === item.title.trim()) {
-    const label = ctx.revisionLabel?.trim();
-    return label
-      ? `${capitalizeWord(label)} ${rev} · ${sessionTitle}`
-      : `v${rev} · ${sessionTitle}`;
-  }
-  return sessionTitle;
-}
-
-function resolveElsewherePageLabel(
-  item: WorkbenchPageItem,
-  ctx: RowDestinationContext,
-): string {
-  if (isAttachedUrlPage(item)) return "Attached page";
-  if (isStandaloneArtifactPage(item) || item.href.startsWith("/a/")) {
-    return "Standalone";
-  }
-  const container = extractSubtitleContainer(item);
-  if (container) return container;
-  const rev = item.revision ?? parseRevisionFromHref(item.href);
-  const collectionLabel = formatCollectionPageLabel(item, rev, ctx);
-  if (collectionLabel) return collectionLabel;
-  const ns = nonInternalText(item.namespace);
-  return joinDestinationParts(formatRevPrefix(rev, ctx), ns) ?? item.title;
-}
-
-function resolveElsewhereThreadLabel(item: WorkbenchThreadItem): string {
-  const target = nonInternalText(item.targetTitle);
-  if (target && target !== "Question") return target;
-  const source = nonInternalText(item.sourceLabel);
-  if (source) return source;
-  if (item.sourceHref?.startsWith("/a/")) return "Standalone";
-  return nonInternalText(item.namespace) ?? "Other";
-}
-
-function resolveElsewhereDestinationLabel(
-  item: WorkbenchItem,
-  ctx: RowDestinationContext,
-): string {
-  if (item.kind === "thread") return resolveElsewhereThreadLabel(item);
-  if (item.kind === "page") return resolveElsewherePageLabel(item, ctx);
-  if (item.kind === "notification") {
-    const leaf = extractRouteLeaf(item.notification.href);
-    if (leaf) return leaf;
-    return isInternalDestNamespace(item.notification.namespace)
-      ? "Other"
-      : item.notification.namespace;
-  }
-  return "Other";
 }
 
 export function resolveWorkbenchPlacement(
   surfaceMode: "floating" | "sheet",
 ): "sheet-bottom" | "center" {
   return surfaceMode === "sheet" ? "sheet-bottom" : "center";
-}
-
-export function isWorkbenchBusyResizing(
-  resizing: boolean,
-  sheetDragging: boolean,
-): boolean {
-  return resizing || sheetDragging;
 }
 
 export function isSearchOrRowFocused(
@@ -915,24 +610,4 @@ export function resolveBackLabel(
   if (isSearching) return "Results";
   if (effectiveView === "waiting") return "Waiting";
   return effectiveView === "search" ? "Search" : "Inbox";
-}
-
-export function resolveRowDestination(
-  item: WorkbenchItem,
-  ctx: RowDestinationContext,
-): RowDestinationBadge {
-  const dist = resolveItemDistance(item, ctx);
-  if (dist === "here") return { label: "Here", navigates: false };
-  if (!hasNavigableTarget(item)) {
-    const ns =
-      item.namespace && !isInternalDestNamespace(item.namespace)
-        ? item.namespace
-        : "Inbox";
-    return { label: ns, navigates: false };
-  }
-  const label =
-    dist === "scope"
-      ? resolveScopeDestinationLabel(item, ctx)
-      : resolveElsewhereDestinationLabel(item, ctx);
-  return { label, navigates: true };
 }

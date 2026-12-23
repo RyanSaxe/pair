@@ -15,7 +15,6 @@ import type {
   ArtifactFormat,
   ArtifactIndexEntry,
   Attachment,
-  SnapshotSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   applyDomSearchHighlights,
@@ -75,20 +74,6 @@ function parseArtifactEntry(raw: unknown): ArtifactIndexEntry | null {
   };
 }
 
-function parseSnapshotSummary(raw: unknown): SnapshotSummary | null {
-  const rec = toRecord(raw);
-  if (!rec) return null;
-  const updatedAt = stringField(rec, "updatedAt");
-  const title = stringField(rec, "title");
-  if (typeof rec.revision !== "number" || !updatedAt || !title) return null;
-  return {
-    revision: rec.revision,
-    format: rec.format === "tsx" ? "tsx" : "html",
-    updatedAt,
-    title,
-  };
-}
-
 async function fetchJsonArray(url: string): Promise<unknown[] | null> {
   try {
     const res = await fetch(url, { cache: "no-store" });
@@ -97,7 +82,6 @@ async function fetchJsonArray(url: string): Promise<unknown[] | null> {
     if (Array.isArray(parsed)) return parsed;
     const rec = toRecord(parsed);
     if (rec && Array.isArray(rec.artifacts)) return rec.artifacts;
-    if (rec && Array.isArray(rec.snapshots)) return rec.snapshots;
     return null;
   } catch {
     return null;
@@ -131,32 +115,6 @@ export function useCommandSheetData(
     };
   }, [apiBase, revision]);
   return { artifacts, artifactsLoaded };
-}
-
-export function usePageVersions(
-  apiBase: string,
-  revision: number | null,
-): number[] {
-  const [versions, setVersions] = useState<number[]>([]);
-  useEffect(() => {
-    let active = true;
-    void fetchJsonArray(apiBase + "/snapshots").then((list) => {
-      if (!active || !list) return;
-      const revisions = list
-        .map(parseSnapshotSummary)
-        .filter((item): item is SnapshotSummary => item !== null)
-        .map((item) => item.revision);
-      const current = revision ?? Math.max(...revisions);
-      setVersions(
-        revisions.filter((n) => n < current).toSorted((a, b) => b - a),
-      );
-    });
-    return (): void => {
-      active = false;
-    };
-  }, [apiBase, revision]);
-
-  return versions;
 }
 
 export function useMenuDismiss(

@@ -67,7 +67,6 @@ import {
   resolveBackLabel,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
-  resolveRowDestination,
   resolveSelectedWorkbenchItem,
   resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
@@ -158,8 +157,6 @@ function resolveSheetModeMeta(opts: {
   readonly initialThreadId?: string;
   readonly completion: ReturnType<typeof detectNamespaceCompletion>;
   readonly menuOpen: boolean;
-  readonly selected: WorkbenchItem | null;
-  readonly props: CommandSheetProps;
 }): {
   readonly isHubsView: boolean;
   readonly paneVisible: boolean;
@@ -168,19 +165,10 @@ function resolveSheetModeMeta(opts: {
   readonly modalAutoFocus: boolean;
   readonly activeCompletion: ReturnType<typeof detectNamespaceCompletion>;
   readonly activeMenuOpen: boolean;
-  readonly openNavigates: boolean;
 } {
   const isHubsView = opts.effectiveView === "hubs";
   const paneVisible =
     (!opts.isNarrow || opts.mobileView === "detail") && !isHubsView;
-  const openNavigates =
-    opts.selected !== null &&
-    resolveRowDestination(opts.selected, {
-      artifactId: opts.props.artifactId,
-      currentRoute: opts.props.currentRoute,
-      revisionLabel: opts.props.revisionLabel,
-      currentRevision: opts.props.revision,
-    }).navigates;
   return {
     isHubsView,
     paneVisible,
@@ -193,7 +181,6 @@ function resolveSheetModeMeta(opts: {
     modalAutoFocus: !isCoarsePointer() && !opts.initialThreadId,
     activeCompletion: isHubsView ? null : opts.completion,
     activeMenuOpen: !isHubsView && opts.menuOpen,
-    openNavigates,
   };
 }
 
@@ -273,10 +260,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const filters = useWorkbenchFilters({
     items: baseVisibleItems,
-    allItems: data.allItems,
-    activeNamespace: data.parsedQuery.activeNamespace,
     artifactId: props.artifactId,
-    revisionLabel: props.revisionLabel,
   });
   const isSearching = isParsedQueryActive(data.parsedQuery);
   const isFiltered = isSearching || filters.hasActiveFilters;
@@ -425,8 +409,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     initialThreadId: props.initialThreadId,
     completion,
     menuOpen,
-    selected,
-    props,
   });
   useActivePaneSync({
     paneVisible: modeMeta.paneVisible,
@@ -789,8 +771,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             artifactId={props.artifactId}
             currentRoute={props.currentRoute}
             scopeLabel={props.scopeLabel}
-            revisionLabel={props.revisionLabel}
-            currentRevision={props.revision}
             incomingUnreadCount={inboxOrder.deferredUnreadCount}
             incomingPulseSeq={inboxOrder.pillPulseSeq}
             incomingAnimKeys={inboxOrder.incomingAnimKeys}
@@ -817,7 +797,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             feedbackRuns={props.feedback.runs}
             localThreads={props.feedback.threads}
             item={selected}
-            openNavigates={modeMeta.openNavigates}
             hasVisibleItems={visibleItems.length > 0}
             isSearching={isFiltered}
             effectiveView={data.effectiveView}

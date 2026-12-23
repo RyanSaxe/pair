@@ -24,7 +24,6 @@ import {
 import { parsePinnedIdsPayload } from "../src/state/search.ts";
 import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
 import {
-  collectAvailableRevisions,
   collectKindCounts,
   filterWorkbenchItems,
   hasNamespaceToken,
@@ -729,13 +728,10 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
     ],
   );
 
-  // Available revisions sorted descending
-  assert.deepEqual(collectAvailableRevisions(all), [2, 1]);
-
   // Local scope keeps only items belonging to current artifactId
   const localOnly = filterWorkbenchItems(
     all,
-    { localOnly: true, selectedKinds: [], revisionFilter: null },
+    { localOnly: true, selectedKinds: [] },
     "doc-1",
   );
   assert.deepEqual(
@@ -749,33 +745,12 @@ void test("WorkbenchFilterBar helpers filter by local scope, revision, dynamic k
     {
       localOnly: false,
       selectedKinds: ["Thread", "Proposal"],
-      revisionFilter: null,
     },
     "doc-1",
   );
   assert.deepEqual(
     threadsAndProposals.map((item) => item.key),
     [localThread.key, proposal.key],
-  );
-
-  // Revision filter retains both threads and pages belonging to the selected revision
-  const rev1Only = filterWorkbenchItems(
-    all,
-    { localOnly: false, selectedKinds: [], revisionFilter: 1 },
-    "doc-1",
-  );
-  assert.deepEqual(
-    rev1Only.map((item) => item.key),
-    [remoteAsk.key, pageRev1.key],
-  );
-  const rev2Only = filterWorkbenchItems(
-    all,
-    { localOnly: false, selectedKinds: [], revisionFilter: 2 },
-    "doc-1",
-  );
-  assert.deepEqual(
-    rev2Only.map((item) => item.key),
-    [localThread.key, pageRev2.key],
   );
 
   // Scope dropdown <-> in:<ns> search syntax stays cleanly in sync

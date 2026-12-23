@@ -1,6 +1,6 @@
 /**
- * Pure Bell inbox helpers: unified unread counting, U/Shift+U unread cycling,
- * substantive-reply detection, and safe notification payload parsing.
+ * Pure Bell inbox helpers: unified unread counting, substantive-reply
+ * detection, and safe notification payload parsing.
  */
 import type {
   NotificationCategory,
@@ -10,10 +10,6 @@ import type {
   OverlayConfig,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-
-export interface CycleNotificationOptions {
-  readonly direction: "next" | "prev";
-}
 
 export function resolveHubBase(
   config: Pick<OverlayConfig, "hubBase" | "apiBase">,
@@ -99,33 +95,6 @@ export function countUnifiedInboxItems(options: {
     count += 1;
   }
   return count;
-}
-
-function pickEdgeItem(
-  items: readonly NotificationItem[],
-  direction: "next" | "prev",
-): NotificationItem | null {
-  return direction === "prev" ? (items.at(-1) ?? null) : (items[0] ?? null);
-}
-
-export function cycleUnreadNotification(
-  notifications: readonly NotificationItem[],
-  currentId: string | null,
-  directionOrOptions: "next" | "prev" | CycleNotificationOptions,
-): NotificationItem | null {
-  const opts: CycleNotificationOptions =
-    typeof directionOrOptions === "string"
-      ? { direction: directionOrOptions }
-      : directionOrOptions;
-  const unread = notifications.filter((item) => item.unread);
-  if (unread.length === 0) return null;
-  const idx = currentId
-    ? unread.findIndex((item) => item.id === currentId)
-    : -1;
-  if (idx === -1) return pickEdgeItem(unread, opts.direction);
-  const delta = opts.direction === "prev" ? -1 : 1;
-  const nextIdx = (idx + delta + unread.length) % unread.length;
-  return unread[nextIdx] ?? null;
 }
 
 function hasTextBody(msg: Thread["messages"][number]): boolean {

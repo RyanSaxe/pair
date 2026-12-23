@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { NotificationItem, SearchHit } from "@ryansaxe/pair-protocol";
+import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type {
   FeedbackState,
   Thread,
@@ -33,7 +33,6 @@ import {
   formatThreadsCount,
 } from "../src/state/dockPriority.ts";
 import {
-  cycleUnreadNotification,
   isOriginRelativeHref,
   resolveHubBase,
 } from "../src/state/notifications.ts";
@@ -91,24 +90,6 @@ function makeMockElement(options: {
       if (selector === "[invalid") throw new SyntaxError("Invalid selector");
       return selSet.has(selector);
     },
-  };
-}
-
-function makeNotification(
-  overrides: Partial<NotificationItem> & { id: string; targetId: string },
-): NotificationItem {
-  return {
-    id: overrides.id,
-    providerId: overrides.providerId ?? "hub",
-    namespace: overrides.namespace ?? "default",
-    targetId: overrides.targetId,
-    title: overrides.title ?? `Title ${overrides.id}`,
-    summary: overrides.summary ?? `Summary ${overrides.id}`,
-    category: overrides.category ?? "reply",
-    href: overrides.href ?? `/a/${overrides.targetId}#${overrides.id}`,
-    fallbackHref: overrides.fallbackHref ?? `/a/${overrides.targetId}`,
-    unread: overrides.unread ?? true,
-    createdAt: overrides.createdAt ?? "2026-12-09T20:00:00.000Z",
   };
 }
 
@@ -192,40 +173,6 @@ void test("readOverlayDistFile rejects path traversal and reads built overlay bu
 
   const bundle = readOverlayDistFile("overlay.js");
   assert.ok(bundle && bundle.length > 1000, "Expected built overlay.js bundle");
-});
-
-void test("cycleUnreadNotification handles U and Shift+U wrapping", () => {
-  const notifications: NotificationItem[] = [
-    makeNotification({ id: "n-here-1", targetId: "here", unread: true }),
-    makeNotification({ id: "n-read", targetId: "here", unread: false }),
-    makeNotification({ id: "n-else-1", targetId: "other", unread: true }),
-    makeNotification({ id: "n-here-2", targetId: "here", unread: true }),
-  ];
-
-  assert.equal(
-    cycleUnreadNotification(notifications, null, "next")?.id,
-    "n-here-1",
-  );
-  assert.equal(
-    cycleUnreadNotification(notifications, "n-here-1", "next")?.id,
-    "n-else-1",
-  );
-  assert.equal(
-    cycleUnreadNotification(notifications, "n-else-1", "next")?.id,
-    "n-here-2",
-  );
-  assert.equal(
-    cycleUnreadNotification(notifications, "n-here-2", "next")?.id,
-    "n-here-1",
-  );
-  assert.equal(
-    cycleUnreadNotification(notifications, "n-here-1", "prev")?.id,
-    "n-here-2",
-  );
-  assert.equal(
-    cycleUnreadNotification(notifications, null, "prev")?.id,
-    "n-here-2",
-  );
 });
 
 void test("uncommitted draft notes are excluded from Send, activeThreadStatus ignores done status, feedback_sent toast bypasses suppress, and route titles resolve cleanly", () => {

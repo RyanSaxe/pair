@@ -72,7 +72,6 @@ export interface WorkbenchPaneProps {
   readonly feedbackRuns?: FeedbackState["runs"];
   readonly localThreads?: readonly Thread[];
   readonly item: WorkbenchItem | null;
-  readonly openNavigates?: boolean;
   readonly hasVisibleItems?: boolean;
   readonly isSearching?: boolean;
   readonly effectiveView?: WorkbenchView;
@@ -745,7 +744,6 @@ function WorkbenchPaneHeader(props: {
       />
       <WorkbenchPaneActions
         item={item}
-        navigates={paneProps.openNavigates}
         apiBase={paneProps.apiBase}
         revision={paneProps.revision}
         hasPrevious={paneProps.hasPrevious}

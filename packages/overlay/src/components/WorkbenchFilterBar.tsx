@@ -10,9 +10,8 @@ import { Check, ChevronDown } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
 import type { WorkbenchItem } from "../hooks/workbenchTypes.ts";
 import {
-  collectAvailableRevisions,
   collectKindCounts,
-  filterItemsByScopeAndRevision,
+  filterItemsByScope,
   filterWorkbenchItems,
   pluralizeKind,
   type KindCountOption,
@@ -21,63 +20,26 @@ import {
 export interface WorkbenchFilterController {
   readonly localOnly: boolean;
   readonly selectedKinds: readonly string[];
-  readonly revisionFilter: number | null;
-  readonly availableRevisions: readonly number[];
   readonly kindCounts: readonly KindCountOption[];
   readonly totalScopedCount: number;
   readonly filteredItems: readonly WorkbenchItem[];
   readonly hasActiveFilters: boolean;
   readonly setLocalOnly: (next: boolean) => void;
-  readonly setRevisionFilter: (rev: number | null) => void;
   readonly toggleKind: (label: string | null) => void;
   readonly clearFilters: () => void;
 }
 
-function selectRevisionSourceItems(
-  items: readonly WorkbenchItem[],
-  allItems: readonly WorkbenchItem[] | undefined,
-  activeNamespace: string | null | undefined,
-): readonly WorkbenchItem[] {
-  if (!allItems) return items;
-  if (!activeNamespace) return allItems;
-  const lower = activeNamespace.toLowerCase();
-  return allItems.filter((item) => item.namespace.toLowerCase() === lower);
-}
-
 export function useWorkbenchFilters(options: {
   readonly items: readonly WorkbenchItem[];
-  readonly allItems?: readonly WorkbenchItem[];
-  readonly activeNamespace?: string | null;
   readonly artifactId: string;
-  readonly revisionLabel?: string;
 }): WorkbenchFilterController {
-  const { items, allItems, activeNamespace, artifactId, revisionLabel } =
-    options;
+  const { items, artifactId } = options;
   const [localOnly, setLocalOnly] = useState(false);
   const [selectedKinds, setSelectedKinds] = useState<string[]>([]);
-  const [revisionFilter, setRevisionFilter] = useState<number | null>(null);
-
-  const availableRevisions = useMemo(
-    () =>
-      collectAvailableRevisions(
-        selectRevisionSourceItems(items, allItems, activeNamespace),
-        { artifactId, revisionLabel },
-      ),
-    [items, allItems, activeNamespace, artifactId, revisionLabel],
-  );
-  const activeRevisionFilter =
-    revisionFilter !== null && availableRevisions.includes(revisionFilter)
-      ? revisionFilter
-      : null;
 
   const scopedItems = useMemo(
-    () =>
-      filterItemsByScopeAndRevision(
-        items,
-        { localOnly, revisionFilter: activeRevisionFilter, revisionLabel },
-        artifactId,
-      ),
-    [items, localOnly, activeRevisionFilter, artifactId, revisionLabel],
+    () => filterItemsByScope(items, localOnly, artifactId),
+    [items, localOnly, artifactId],
   );
 
   const kindCounts = useMemo(
@@ -86,25 +48,8 @@ export function useWorkbenchFilters(options: {
   );
 
   const filteredItems = useMemo(
-    () =>
-      filterWorkbenchItems(
-        items,
-        {
-          localOnly,
-          selectedKinds,
-          revisionFilter: activeRevisionFilter,
-          revisionLabel,
-        },
-        artifactId,
-      ),
-    [
-      items,
-      localOnly,
-      selectedKinds,
-      activeRevisionFilter,
-      artifactId,
-      revisionLabel,
-    ],
+    () => filterWorkbenchItems(items, { localOnly, selectedKinds }, artifactId),
+    [items, localOnly, selectedKinds, artifactId],
   );
 
   const toggleKind = useCallback((label: string | null): void => {
@@ -122,21 +67,16 @@ export function useWorkbenchFilters(options: {
   const clearFilters = useCallback((): void => {
     setLocalOnly(false);
     setSelectedKinds([]);
-    setRevisionFilter(null);
   }, []);
 
   return {
     localOnly,
     selectedKinds,
-    revisionFilter: activeRevisionFilter,
-    availableRevisions,
     kindCounts,
     totalScopedCount: scopedItems.length,
     filteredItems,
-    hasActiveFilters:
-      localOnly || selectedKinds.length > 0 || activeRevisionFilter !== null,
+    hasActiveFilters: localOnly || selectedKinds.length > 0,
     setLocalOnly,
-    setRevisionFilter,
     toggleKind,
     clearFilters,
   };

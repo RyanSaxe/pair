@@ -30,7 +30,6 @@ import {
 } from "../hooks/workbenchTypes.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
 import { isCoarsePointer } from "../viewport.ts";
-import { type RowDestinationContext } from "./commandSheetHelpers.ts";
 
 export interface WorkbenchListProps {
   readonly items: readonly WorkbenchItem[];
@@ -45,8 +44,6 @@ export interface WorkbenchListProps {
   readonly artifactId?: string;
   readonly currentRoute?: string;
   readonly scopeLabel?: string;
-  readonly revisionLabel?: string;
-  readonly currentRevision?: number;
   readonly incomingUnreadCount?: number;
   readonly incomingPulseSeq?: number;
   readonly incomingAnimKeys?: ReadonlySet<string>;
@@ -150,7 +147,6 @@ function WorkbenchRow(props: {
   readonly incoming: boolean;
   readonly searchText: string;
   readonly scopedNamespace: string | null;
-  readonly destinationCtx: RowDestinationContext | null;
   readonly onSelect: (item: WorkbenchItem) => void;
   readonly onActivate?: (item: WorkbenchItem) => void;
 }): ReactElement {
@@ -242,21 +238,6 @@ function WorkbenchRow(props: {
   );
 }
 
-function buildDestinationContext(
-  props: Pick<
-    WorkbenchListProps,
-    "artifactId" | "currentRoute" | "revisionLabel" | "currentRevision"
-  >,
-): RowDestinationContext | null {
-  if (!props.artifactId || !props.currentRoute) return null;
-  return {
-    artifactId: props.artifactId,
-    currentRoute: props.currentRoute,
-    revisionLabel: props.revisionLabel,
-    currentRevision: props.currentRevision,
-  };
-}
-
 function renderListItems(props: {
   readonly items: readonly WorkbenchItem[];
   readonly sections?: readonly WorkbenchListSection[];
@@ -267,7 +248,8 @@ function renderListItems(props: {
   readonly scopedNamespace: string | null;
   readonly stickyKeys?: ReadonlySet<string>;
   readonly incomingAnimKeys?: ReadonlySet<string>;
-  readonly destinationCtx: RowDestinationContext | null;
+  readonly artifactId?: string;
+  readonly currentRoute?: string;
   readonly scopeLabel?: string;
   readonly onSelectItem: (item: WorkbenchItem) => void;
   readonly onActivateItem?: (item: WorkbenchItem) => void;
@@ -278,13 +260,14 @@ function renderListItems(props: {
       view: props.effectiveView,
       isSearching: props.isSearching,
       stickyKeys: props.stickyKeys,
-      distance: props.destinationCtx
-        ? {
-            artifactId: props.destinationCtx.artifactId,
-            currentRoute: props.destinationCtx.currentRoute,
-            scopeLabel: props.scopeLabel,
-          }
-        : undefined,
+      distance:
+        props.artifactId && props.currentRoute
+          ? {
+              artifactId: props.artifactId,
+              currentRoute: props.currentRoute,
+              scopeLabel: props.scopeLabel,
+            }
+          : undefined,
     });
 
   return (
@@ -300,7 +283,6 @@ function renderListItems(props: {
               incoming={Boolean(props.incomingAnimKeys?.has(item.key))}
               searchText={props.searchText}
               scopedNamespace={props.scopedNamespace}
-              destinationCtx={props.destinationCtx}
               onSelect={props.onSelectItem}
               onActivate={props.onActivateItem}
             />
@@ -373,7 +355,6 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
     search: "Search",
   };
   const label = VIEW_LABELS[props.effectiveView];
-  const destinationCtx = buildDestinationContext(props);
 
   return (
     <nav
@@ -414,7 +395,8 @@ export function WorkbenchList(props: WorkbenchListProps): ReactElement {
             scopedNamespace: props.scopedNamespace,
             stickyKeys: props.stickyKeys,
             incomingAnimKeys: props.incomingAnimKeys,
-            destinationCtx,
+            artifactId: props.artifactId,
+            currentRoute: props.currentRoute,
             scopeLabel: props.scopeLabel,
             onSelectItem: (item) => props.onSelectItem(item, true),
             onActivateItem: props.onActivateItem,

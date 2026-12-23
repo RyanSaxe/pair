@@ -32,7 +32,6 @@ export interface PageVersionEntry {
 
 export interface PaneActionsProps {
   readonly item: WorkbenchItem;
-  readonly navigates?: boolean;
   readonly apiBase?: string;
   readonly revision?: number;
   readonly hasPrevious?: boolean;
