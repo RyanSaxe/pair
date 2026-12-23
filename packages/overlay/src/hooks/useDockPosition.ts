@@ -2,13 +2,17 @@
  * Free-placement floating dock state (defaulting to vertical center-right on
  * desktop and horizontal bottom-center on mobile), safe-area inset measurement,
  * touch/desktop dock sizing, Vertical/Horizontal orientation sync, localStorage
- * persistence per artifact, manual fold toggle, and global capture-phase
- * keyboard shortcuts (Escape, H, C, S, G, B, O, Shift+O, U/Shift+U, ,,
- * Cmd/Ctrl+,, Cmd/Ctrl+K, Cmd/Ctrl+Enter, and host dockAction shortcuts).
+ * persistence per artifact, manual fold toggle, and host popup overlap sensing.
  */
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { isVisibleHostPopup } from "../overlayShortcuts.ts";
+import {
+  readStorageJson,
+  readStorageString,
+  writeStorageJson,
+  writeStorageString,
+} from "../state/storage.ts";
 import {
   isCoarsePointer,
   isShortLandscapeTouchViewport,
@@ -288,20 +292,12 @@ function isDockOrientation(raw: unknown): raw is DockOrientation {
 }
 
 function readGlobalOrientation(): DockOrientation | null {
-  try {
-    const raw = window.localStorage.getItem(GLOBAL_DOCK_ORIENTATION_KEY);
-    return isDockOrientation(raw) ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = readStorageString("local", GLOBAL_DOCK_ORIENTATION_KEY);
+  return isDockOrientation(raw) ? raw : null;
 }
 
 function writeGlobalOrientation(orientation: DockOrientation): void {
-  try {
-    window.localStorage.setItem(GLOBAL_DOCK_ORIENTATION_KEY, orientation);
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageString("local", GLOBAL_DOCK_ORIENTATION_KEY, orientation);
 }
 
 function parseFiniteCoord(raw: unknown): number | null {
@@ -324,46 +320,33 @@ function defaultStoredDock(): StoredDock {
 function readStoredDock(artifactId: string): StoredDock {
   activeDockSession.artifactId = artifactId;
   const fallback = defaultStoredDock();
-  try {
-    const raw = window.localStorage.getItem(`pair-mcp:dock:${artifactId}`);
-    if (!raw) return fallback;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return fallback;
-    const rawPlace = Reflect.get(parsed, "place");
-    const place = PLACES.find((item) => item === rawPlace) ?? fallback.place;
-    const rawOrientation = Reflect.get(parsed, "orientation");
-    const orientation = isDockOrientation(rawOrientation)
-      ? rawOrientation
-      : orientationFromPlace(place);
-    const folded = Reflect.get(parsed, "folded") === true;
-    const x = parseFiniteCoord(Reflect.get(parsed, "x"));
-    const y = parseFiniteCoord(Reflect.get(parsed, "y"));
-    return { x, y, orientation, folded, place };
-  } catch {
-    return fallback;
-  }
+  const parsed = readStorageJson("local", `pair-mcp:dock:${artifactId}`);
+  if (typeof parsed !== "object" || parsed === null) return fallback;
+  const rawPlace = Reflect.get(parsed, "place");
+  const place = PLACES.find((item) => item === rawPlace) ?? fallback.place;
+  const rawOrientation = Reflect.get(parsed, "orientation");
+  const orientation = isDockOrientation(rawOrientation)
+    ? rawOrientation
+    : orientationFromPlace(place);
+  const folded = Reflect.get(parsed, "folded") === true;
+  const x = parseFiniteCoord(Reflect.get(parsed, "x"));
+  const y = parseFiniteCoord(Reflect.get(parsed, "y"));
+  return { x, y, orientation, folded, place };
 }
 
 function writeStoredDock(artifactId: string, data: StoredDock): void {
-  try {
-    const payload: Record<string, unknown> = {
-      orientation: data.orientation,
-      folded: data.folded,
-      place: data.place,
-    };
-    if (data.x !== null && Number.isFinite(data.x)) {
-      payload.x = Math.round(data.x);
-    }
-    if (data.y !== null && Number.isFinite(data.y)) {
-      payload.y = Math.round(data.y);
-    }
-    window.localStorage.setItem(
-      `pair-mcp:dock:${artifactId}`,
-      JSON.stringify(payload),
-    );
-  } catch {
-    // Ignore restricted storage frames
+  const payload: Record<string, unknown> = {
+    orientation: data.orientation,
+    folded: data.folded,
+    place: data.place,
+  };
+  if (data.x !== null && Number.isFinite(data.x)) {
+    payload.x = Math.round(data.x);
   }
+  if (data.y !== null && Number.isFinite(data.y)) {
+    payload.y = Math.round(data.y);
+  }
+  writeStorageJson("local", `pair-mcp:dock:${artifactId}`, payload);
 }
 
 export function readDockOrientation(): DockOrientation {
@@ -442,349 +425,20 @@ export function writeActiveDockLayout(next: {
   });
 }
 
-const NON_TEXT_INPUT_TYPES = new Set([
-  "checkbox",
-  "radio",
-  "button",
-  "submit",
-  "reset",
-  "range",
-  "color",
-]);
-
-function isEditableEventTarget(event: KeyboardEvent): boolean {
-  const first = event.composedPath()[0];
-  if (!(first instanceof HTMLElement)) return false;
-  if (first instanceof HTMLInputElement) {
-    return !NON_TEXT_INPUT_TYPES.has(first.type);
-  }
-  return (
-    first.tagName === "TEXTAREA" ||
-    first.tagName === "SELECT" ||
-    first.isContentEditable
-  );
-}
-
-function matchesDockActionShortcut(
-  event: KeyboardEvent,
-  shortcut: string,
-): boolean {
-  const key = shortcut.trim();
-  if (!key) return false;
-  if (/^[a-z]$/i.test(key)) {
-    return !event.shiftKey && event.key.toLowerCase() === key.toLowerCase();
-  }
-  return event.key === key;
-}
-
-function findMatchingDockAction(
-  event: KeyboardEvent,
-  dockActions: readonly DockActionConfig[] | undefined,
-): DockActionConfig | null {
-  if (!dockActions || dockActions.length === 0) return null;
-  for (const action of dockActions) {
-    if (action.shortcut && matchesDockActionShortcut(event, action.shortcut)) {
-      return action;
-    }
-  }
-  return null;
-}
-
-function isWorkbenchSheetOpen(hostElement?: HTMLElement): boolean {
-  return Boolean(
-    hostElement?.shadowRoot?.querySelector(
-      '.sheet.cw:not([data-closing="true"])',
-    ),
-  );
-}
-
-function isSheetToggleShortcut(
-  event: KeyboardEvent,
-  sheetOpen: boolean,
-): boolean {
-  if (event.altKey || event.key.toLowerCase() !== "k") return false;
-  return !(sheetOpen && event.ctrlKey && !event.metaKey);
-}
-
-function resolveModifierHandler(
-  event: KeyboardEvent,
-  handlers: {
-    hostElement?: HTMLElement;
-    onToggleSheet?: () => void;
-    onToggleSettings?: () => void;
-    onSendHotkey: () => void;
-  },
-): (() => void) | null {
-  const sheetOpen = isWorkbenchSheetOpen(handlers.hostElement);
-  if (isSheetToggleShortcut(event, sheetOpen)) {
-    return handlers.onToggleSheet ?? null;
-  }
-  if (!event.altKey && !event.shiftKey && event.key === ",") {
-    return handlers.onToggleSettings ?? null;
-  }
-  if (event.key === "Enter" && !sheetOpen && !isEditableEventTarget(event)) {
-    return handlers.onSendHotkey;
-  }
-  return null;
-}
-
-function dispatchModifierKey(
-  event: KeyboardEvent,
-  handlers: {
-    hostElement?: HTMLElement;
-    onToggleSheet?: () => void;
-    onToggleSettings?: () => void;
-    onSendHotkey: () => void;
-  },
-): boolean {
-  if (!event.metaKey && !event.ctrlKey) return false;
-  const handler = resolveModifierHandler(event, handlers);
-  if (!handler) return false;
-  event.preventDefault();
-  event.stopPropagation();
-  handler();
-  return true;
-}
-
-const POPUP_TYPEAHEAD_ROLE_SELECTOR = [
-  '[role="listbox"]',
-  '[role="option"]',
-  '[role="menu"]',
-  '[role="menuitem"]',
-  '[role="menuitemcheckbox"]',
-  '[role="menuitemradio"]',
-  '[role="combobox"]',
-  '[role="tree"]',
-  '[role="treeitem"]',
-  "[data-radix-popper-content-wrapper]",
-].join(", ");
-
-const OPEN_POPUP_SELECTOR = '[role="listbox"], [role="menu"]';
-const OVERLAP_POPUP_SELECTOR =
-  '[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]';
-
-function isHiddenPopupAttributes(el: Element): boolean {
-  return (
-    el.hasAttribute("hidden") ||
-    el.getAttribute("aria-hidden") === "true" ||
-    el.getAttribute("data-state") === "closed"
-  );
-}
-
-function isVisiblePopupElement(
-  el: Element,
-  hostElement?: HTMLElement,
-): boolean {
-  if (hostElement && (el === hostElement || hostElement.contains(el))) {
-    return false;
-  }
-  if (isHiddenPopupAttributes(el)) return false;
-  const cs = window.getComputedStyle(el);
-  if (
-    cs.display === "none" ||
-    cs.visibility === "hidden" ||
-    cs.opacity === "0"
-  ) {
-    return false;
-  }
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
-}
-
-function hasVisibleOpenPopup(hostElement?: HTMLElement): boolean {
-  if (typeof document === "undefined") return false;
-  const popups = document.querySelectorAll(OPEN_POPUP_SELECTOR);
-  for (const popup of Array.from(popups)) {
-    if (isVisiblePopupElement(popup, hostElement)) return true;
-  }
-  return false;
-}
-
-function isPopupTypeaheadActive(
-  event: KeyboardEvent,
-  hostElement?: HTMLElement,
-): boolean {
-  const first = event.composedPath()[0];
-  if (
-    first instanceof Element &&
-    first.closest(POPUP_TYPEAHEAD_ROLE_SELECTOR) !== null
-  ) {
-    return true;
-  }
-  const active =
-    typeof document === "undefined" ? null : document.activeElement;
-  if (active && active.closest(POPUP_TYPEAHEAD_ROLE_SELECTOR) !== null) {
-    return true;
-  }
-  return hasVisibleOpenPopup(hostElement);
-}
-
-const OPEN_OVERLAY_SURFACE_SELECTOR = [
-  '.popover:not([data-closing="true"])',
-  '.send-popover:not([data-closing="true"])',
-  '.outline-popover:not([data-closing="true"])',
-  '.comments-drawer:not([data-closing="true"])',
-  '.sheet:not([data-closing="true"])',
-  '.settings-modal:not([data-closing="true"])',
-].join(", ");
-const NON_OUTLINE_SURFACE_SELECTOR = [
-  '.popover:not([data-closing="true"])',
-  '.send-popover:not([data-closing="true"])',
-  '.comments-drawer:not([data-closing="true"])',
-  '.sheet:not([data-closing="true"])',
-  '.settings-modal:not([data-closing="true"])',
-].join(", ");
-
-function hasOpenOverlaySurface(hostElement?: HTMLElement): boolean {
-  return Boolean(
-    hostElement?.shadowRoot?.querySelector(OPEN_OVERLAY_SURFACE_SELECTOR),
-  );
-}
-
-function hasNonOutlineOverlaySurface(hostElement?: HTMLElement): boolean {
-  return Boolean(
-    hostElement?.shadowRoot?.querySelector(NON_OUTLINE_SURFACE_SELECTOR),
-  );
-}
-
-function dispatchOutlineHotkey(
-  event: KeyboardEvent,
-  handlers: {
-    hostElement?: HTMLElement;
-    onToggleOutline?: () => void;
-  },
-): boolean {
-  if (
-    !handlers.onToggleOutline ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.altKey ||
-    event.shiftKey ||
-    event.key.toLowerCase() !== "o"
-  ) {
-    return false;
-  }
-  if (hasNonOutlineOverlaySurface(handlers.hostElement)) return false;
-  if (
-    isEditableEventTarget(event) ||
-    isPopupTypeaheadActive(event, handlers.hostElement)
-  ) {
-    return false;
-  }
-  event.preventDefault();
-  event.stopPropagation();
-  handlers.onToggleOutline();
-  return true;
-}
-
-function shouldIgnoreSingleKey(
-  event: KeyboardEvent,
-  hostElement?: HTMLElement,
-): boolean {
-  if (event.metaKey || event.ctrlKey || event.altKey) return true;
-  if (hasOpenOverlaySurface(hostElement)) return true;
-  return (
-    isEditableEventTarget(event) || isPopupTypeaheadActive(event, hostElement)
-  );
-}
-
-function emitConsoleShortcut(action: "toggle_drawer" | "toggle_tuck"): void {
-  window.dispatchEvent(
-    new CustomEvent("pair-overlay:console-shortcut", { detail: { action } }),
-  );
-}
-
-function dispatchShiftSingleKey(event: KeyboardEvent): boolean {
-  if (!event.shiftKey) return false;
-  const k = event.key.toLowerCase();
-  if (k !== "o" && k !== "w") return false;
-  event.preventDefault();
-  event.stopPropagation();
-  if (k === "o") toggleDockOrientation();
-  else emitConsoleShortcut("toggle_tuck");
-  return true;
-}
-
-function dispatchSingleKey(
-  event: KeyboardEvent,
-  handlers: {
-    hostElement?: HTMLElement;
-    toggleFolded: () => void;
-    onToggleComment: () => void;
-    onToggleCapture?: () => void;
-    onToggleOutline?: () => void;
-    onToggleComments?: () => void;
-    onToggleSwitcher?: () => void;
-    onToggleBell?: () => void;
-    onToggleSheet?: () => void;
-    onToggleSettings?: () => void;
-    onOpenGeneral?: () => void;
-    dockActions?: readonly DockActionConfig[];
-    onTriggerDockAction?: (action: DockActionConfig) => void;
-  },
-): void {
-  if (dispatchOutlineHotkey(event, handlers)) return;
-  if (shouldIgnoreSingleKey(event, handlers.hostElement)) return;
-  if (dispatchShiftSingleKey(event)) return;
-  if (!event.shiftKey) {
-    const keyMap: Record<string, (() => void) | undefined> = {
-      h: handlers.toggleFolded,
-      w: () => emitConsoleShortcut("toggle_drawer"),
-      j: handlers.onToggleSwitcher,
-      c: handlers.onToggleComment,
-      s: handlers.onToggleCapture,
-      m: handlers.onToggleComments,
-      g: handlers.onOpenGeneral,
-      b: handlers.onToggleBell,
-      "/": handlers.onToggleSheet,
-      ",": handlers.onToggleSettings,
-    };
-    const fn = keyMap[event.key.toLowerCase()];
-    if (fn) {
-      event.preventDefault();
-      event.stopPropagation();
-      fn();
-      return;
-    }
-  }
-  const matchedAction = findMatchingDockAction(event, handlers.dockActions);
-  if (matchedAction && handlers.onTriggerDockAction) {
-    event.preventDefault();
-    event.stopPropagation();
-    handlers.onTriggerDockAction(matchedAction);
-  }
-}
-
-export function useDockAndHotkeys(options: {
-  artifactId: string;
-  hostElement?: HTMLElement;
-  dockActions?: readonly DockActionConfig[];
-  onTriggerDockAction?: (action: DockActionConfig) => void;
-  onEscape: () => boolean;
-  onToggleComment: () => void;
-  onToggleCapture?: () => void;
-  onToggleOutline?: () => void;
-  onToggleComments?: () => void;
-  onToggleSwitcher?: () => void;
-  onToggleBell?: () => void;
-  onToggleSettings?: () => void;
-  onToggleSheet?: () => void;
-  onSendHotkey: () => void;
-  onOpenGeneral?: () => void;
-}): {
+export function useDockPlace(artifactId: string): {
   place: DockPlace;
   folded: boolean;
   setPlace: (place: DockPlace) => void;
   toggleFolded: () => void;
 } {
-  const [stored] = useState(() => readStoredDock(options.artifactId));
+  const [stored] = useState(() => readStoredDock(artifactId));
   const [place, setPlaceState] = useState<DockPlace>(stored.place);
   const [folded, setFoldedState] = useState<boolean>(stored.folded);
-  const stateRef = useRef({ ...options, place, folded });
+  const stateRef = useRef({ artifactId, place, folded });
 
   useEffect(() => {
-    activeDockSession.artifactId = options.artifactId;
-    stateRef.current = { ...options, place, folded };
+    activeDockSession.artifactId = artifactId;
+    stateRef.current = { artifactId, place, folded };
   });
 
   useEffect(
@@ -823,66 +477,11 @@ export function useDockAndHotkeys(options: {
     });
   }, []);
 
-  useEffect(() => {
-    const onKeyDownCapture = (event: KeyboardEvent): void => {
-      if (event.isComposing) return;
-      const cur = stateRef.current;
-      if (event.key === "Escape") {
-        if (!cur.onEscape()) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (
-          document.activeElement instanceof HTMLElement &&
-          document.activeElement !== cur.hostElement
-        ) {
-          document.activeElement.blur();
-        }
-        return;
-      }
-      dispatchModifierKey(event, {
-        hostElement: cur.hostElement,
-        onToggleSheet: cur.onToggleSheet,
-        onToggleSettings: cur.onToggleSettings,
-        onSendHotkey: cur.onSendHotkey,
-      });
-    };
-
-    const onKeyDownBubble = (event: KeyboardEvent): void => {
-      if (event.isComposing || event.defaultPrevented) return;
-      const cur = stateRef.current;
-      dispatchSingleKey(event, {
-        hostElement: cur.hostElement,
-        toggleFolded,
-        onToggleComment: cur.onToggleComment,
-        onToggleCapture: cur.onToggleCapture,
-        onToggleOutline: cur.onToggleOutline,
-        onToggleComments: cur.onToggleComments,
-        onToggleSwitcher: cur.onToggleSwitcher,
-        onToggleBell: cur.onToggleBell,
-        onToggleSheet: cur.onToggleSheet,
-        onToggleSettings: cur.onToggleSettings,
-        onOpenGeneral: cur.onOpenGeneral,
-        dockActions: cur.dockActions,
-        onTriggerDockAction: cur.onTriggerDockAction,
-      });
-    };
-
-    const onShadowBubble = (event: Event): void => {
-      if (event instanceof KeyboardEvent) onKeyDownBubble(event);
-    };
-    const shadow = stateRef.current.hostElement?.shadowRoot ?? null;
-    document.addEventListener("keydown", onKeyDownCapture, true);
-    window.addEventListener("keydown", onKeyDownBubble, false);
-    shadow?.addEventListener("keydown", onShadowBubble, false);
-    return (): void => {
-      document.removeEventListener("keydown", onKeyDownCapture, true);
-      window.removeEventListener("keydown", onKeyDownBubble, false);
-      shadow?.removeEventListener("keydown", onShadowBubble, false);
-    };
-  }, [toggleFolded]);
-
   return { place, folded, setPlace, toggleFolded };
 }
+
+const OVERLAP_POPUP_SELECTOR =
+  '[role="listbox"], [role="menu"], [data-radix-popper-content-wrapper]';
 
 function rectsIntersect(a: DOMRect, b: DOMRect): boolean {
   return (
@@ -909,7 +508,7 @@ function hasOverlappingHostPopup(dockEl: HTMLElement | null): boolean {
   const popups = document.querySelectorAll(OVERLAP_POPUP_SELECTOR);
   for (const popup of Array.from(popups)) {
     if (
-      isVisiblePopupElement(popup, hostEl) &&
+      isVisibleHostPopup(popup, hostEl) &&
       rectsIntersect(dockRect, popup.getBoundingClientRect())
     ) {
       return true;

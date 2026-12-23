@@ -11,6 +11,7 @@ import { computeItemNumbers } from "../itemNumbers.ts";
 import { normalizeRoutePath } from "../route.ts";
 import type { OverlayTransport } from "../transport.ts";
 import type { StatusBanner, UndoDeleteToast } from "./status.ts";
+import { readStorageString, writeStorageString } from "./storage.ts";
 
 export type RawBanner =
   | { kind: "thread_reply"; threadId: string }
@@ -25,23 +26,15 @@ export interface PendingDeleteEntry {
 }
 
 export function readStoredSummary(artifactId: string): string {
-  try {
-    return (
-      window.sessionStorage.getItem(`pair-mcp:summary:${artifactId}`) ?? ""
-    );
-  } catch {
-    return "";
-  }
+  return readStorageString("session", `pair-mcp:summary:${artifactId}`) ?? "";
 }
 
 export function writeStoredSummary(artifactId: string, value: string): void {
-  const key = `pair-mcp:summary:${artifactId}`;
-  try {
-    if (value) window.sessionStorage.setItem(key, value);
-    else window.sessionStorage.removeItem(key);
-  } catch {
-    // Ignore private-mode storage errors
-  }
+  writeStorageString(
+    "session",
+    `pair-mcp:summary:${artifactId}`,
+    value || null,
+  );
 }
 
 export function isNothingToSubmitError(err: unknown): boolean {

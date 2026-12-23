@@ -11,6 +11,8 @@ import type {
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 
+import { readStorageJson, writeStorageJson } from "./storage.ts";
+
 const HUB_VISIT_STORAGE_KEY = "pair-overlay:hub-visit";
 
 interface StoredHubVisit {
@@ -19,45 +21,31 @@ interface StoredHubVisit {
 }
 
 function readStoredHubVisit(): StoredHubVisit | null {
-  try {
-    const raw = window.localStorage.getItem(HUB_VISIT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      Array.isArray(parsed)
-    ) {
-      return null;
-    }
-    const currentId: unknown = Reflect.get(parsed, "currentId");
-    const lastVisitedId: unknown = Reflect.get(parsed, "lastVisitedId");
-    if (typeof currentId !== "string" || !currentId) return null;
-    return {
-      currentId,
-      lastVisitedId:
-        typeof lastVisitedId === "string" && lastVisitedId.length > 0
-          ? lastVisitedId
-          : null,
-    };
-  } catch {
+  const parsed = readStorageJson("local", HUB_VISIT_STORAGE_KEY);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return null;
   }
+  const currentId: unknown = Reflect.get(parsed, "currentId");
+  const lastVisitedId: unknown = Reflect.get(parsed, "lastVisitedId");
+  if (typeof currentId !== "string" || !currentId) return null;
+  return {
+    currentId,
+    lastVisitedId:
+      typeof lastVisitedId === "string" && lastVisitedId.length > 0
+        ? lastVisitedId
+        : null,
+  };
 }
 
 export function recordHubVisit(artifactId: string): void {
   if (!artifactId) return;
-  try {
-    const prev = readStoredHubVisit();
-    if (prev && prev.currentId === artifactId) return;
-    const next: StoredHubVisit = {
-      currentId: artifactId,
-      lastVisitedId: prev?.currentId ?? null,
-    };
-    window.localStorage.setItem(HUB_VISIT_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore restricted storage frames
-  }
+  const prev = readStoredHubVisit();
+  if (prev && prev.currentId === artifactId) return;
+  const next: StoredHubVisit = {
+    currentId: artifactId,
+    lastVisitedId: prev?.currentId ?? null,
+  };
+  writeStorageJson("local", HUB_VISIT_STORAGE_KEY, next);
 }
 
 export function readLastVisitedHubId(currentArtifactId: string): string | null {

@@ -25,6 +25,7 @@ import {
   computeFreeDockAnchoredStyle,
   readLiveDockMetrics,
 } from "../dockAnchorLayout.ts";
+import { isEditableNode } from "../overlayShortcuts.ts";
 import {
   dockEdgeMargin,
   dockSide,
@@ -422,13 +423,6 @@ function resolveFooterSteps(
   return resolveMultiPageSteps(outline.pages);
 }
 
-function isEditableKeyTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
-
 function useOutlineStepShortcuts(
   prevHref: string | null,
   nextHref: string | null,
@@ -437,7 +431,7 @@ function useOutlineStepShortcuts(
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableKeyTarget(event.target)) return;
+      if (isEditableNode(event.target)) return;
       if (event.key === "[" && prevHref) {
         event.preventDefault();
         event.stopPropagation();

@@ -1,3 +1,5 @@
+import { readStorageJson, writeStorageJson } from "../state/storage.ts";
+
 export const categories = {
   Reactions: {
     "👍": "thumbs up yes agree",
@@ -110,29 +112,22 @@ const recentKey = "pair-overlay:recent-emojis";
 const catalog = new Set(Object.values(categories).flatMap(Object.keys));
 
 export function recentEmojis(): string[] {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(recentKey) ?? "[]");
-    if (Array.isArray(saved)) {
-      const valid = saved.filter(
-        (value): value is string =>
-          typeof value === "string" && catalog.has(value),
-      );
-      return [...new Set([...valid, ...defaults])].slice(0, defaults.length);
-    }
-  } catch {
-    // Storage may be disabled or contain malformed JSON on the host page.
+  const saved = readStorageJson("local", recentKey);
+  if (Array.isArray(saved)) {
+    const valid = saved.filter(
+      (value): value is string =>
+        typeof value === "string" && catalog.has(value),
+    );
+    return [...new Set([...valid, ...defaults])].slice(0, defaults.length);
   }
   return defaults;
 }
 
 export function rememberEmoji(emoji: string): void {
   const recent = recentEmojis().filter((item) => item !== emoji);
-  try {
-    localStorage.setItem(
-      recentKey,
-      JSON.stringify([emoji, ...recent].slice(0, defaults.length)),
-    );
-  } catch {
-    // Reactions still work when the browser blocks storage.
-  }
+  writeStorageJson(
+    "local",
+    recentKey,
+    [emoji, ...recent].slice(0, defaults.length),
+  );
 }

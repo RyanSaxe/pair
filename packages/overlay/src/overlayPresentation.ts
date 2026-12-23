@@ -13,6 +13,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
+import { readStorageJson, writeStorageJson } from "./state/storage.ts";
 import {
   dockEdgeMargin,
   dockSide,
@@ -215,15 +216,9 @@ function parseSeenRevisionMap(raw: unknown): Record<string, number> {
 export function readOutlineSeenRevisions(
   outlineId: string,
 ): Readonly<Record<string, number>> {
-  if (!outlineId || typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(
-      `${OUTLINE_SEEN_PREFIX}${outlineId}`,
-    );
-    return raw ? parseSeenRevisionMap(JSON.parse(raw)) : {};
-  } catch {
-    return {};
-  }
+  if (!outlineId) return {};
+  const parsed = readStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outlineId}`);
+  return parsed ? parseSeenRevisionMap(parsed) : {};
 }
 
 export function markOutlinePageSeen(
@@ -236,14 +231,7 @@ export function markOutlinePageSeen(
   const nextVal = Math.max(prev[current.id] ?? 0, current.latestRevision);
   if (prev[current.id] === nextVal) return prev;
   const next: Record<string, number> = { ...prev, [current.id]: nextVal };
-  try {
-    window.localStorage.setItem(
-      `${OUTLINE_SEEN_PREFIX}${outline.id}`,
-      JSON.stringify(next),
-    );
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outline.id}`, next);
   return next;
 }
 
@@ -465,32 +453,22 @@ export function isHostThemedElement(hostElement?: HTMLElement | null): boolean {
 }
 
 export function readStoredOverlayTheme(): OverlayThemeSelection | null {
-  try {
-    const raw = window.localStorage.getItem(OVERLAY_THEME_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const rawPreset: unknown = Reflect.get(parsed, "preset");
-    const rawMode: unknown = Reflect.get(parsed, "mode");
-    if (!isThemePresetId(rawPreset) && !isThemeMode(rawMode)) return null;
-    return {
-      preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
-      mode: isThemeMode(rawMode) ? rawMode : "system",
-    };
-  } catch {
-    return null;
-  }
+  const parsed = readStorageJson("local", OVERLAY_THEME_STORAGE_KEY);
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const rawPreset: unknown = Reflect.get(parsed, "preset");
+  const rawMode: unknown = Reflect.get(parsed, "mode");
+  if (!isThemePresetId(rawPreset) && !isThemeMode(rawMode)) return null;
+  return {
+    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
+    mode: isThemeMode(rawMode) ? rawMode : "system",
+  };
 }
 
 export function writeStoredOverlayTheme(theme: OverlayThemeSelection): void {
-  try {
-    window.localStorage.setItem(
-      OVERLAY_THEME_STORAGE_KEY,
-      JSON.stringify({ preset: theme.preset, mode: theme.mode }),
-    );
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageJson("local", OVERLAY_THEME_STORAGE_KEY, {
+    preset: theme.preset,
+    mode: theme.mode,
+  });
 }
 
 function readThemeFromElement(

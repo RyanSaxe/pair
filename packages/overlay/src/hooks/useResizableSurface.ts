@@ -13,6 +13,11 @@ import {
   useState,
   type PointerEvent,
 } from "react";
+import {
+  readStorageJson,
+  removeStorageKey,
+  writeStorageJson,
+} from "../state/storage.ts";
 import { readVisualViewport, subscribeVisualViewport } from "../viewport.ts";
 
 export type ResizableSurfaceKey =
@@ -147,32 +152,19 @@ function positiveNumber(value: unknown): number | undefined {
 }
 
 function readStoredSize(key: ResizableSurfaceKey): SurfaceSize | null {
-  try {
-    const raw: unknown = JSON.parse(
-      window.localStorage.getItem(storageKey(key)) ?? "null",
-    );
-    if (typeof raw !== "object" || raw === null) return null;
-    const width = positiveNumber(Reflect.get(raw, "width"));
-    const height = positiveNumber(Reflect.get(raw, "height"));
-    return width || height ? { width, height } : null;
-  } catch {
-    return null;
-  }
+  const raw = readStorageJson("local", storageKey(key));
+  if (typeof raw !== "object" || raw === null) return null;
+  const width = positiveNumber(Reflect.get(raw, "width"));
+  const height = positiveNumber(Reflect.get(raw, "height"));
+  return width || height ? { width, height } : null;
 }
 
 function writeStoredSize(
   key: ResizableSurfaceKey,
   size: SurfaceSize | null,
 ): void {
-  try {
-    if (size) {
-      window.localStorage.setItem(storageKey(key), JSON.stringify(size));
-    } else {
-      window.localStorage.removeItem(storageKey(key));
-    }
-  } catch {
-    // Storage can be blocked, in which case the size lasts until close
-  }
+  if (size) writeStorageJson("local", storageKey(key), size);
+  else removeStorageKey("local", storageKey(key));
 }
 
 function readResizeViewport(): ResizeViewport {

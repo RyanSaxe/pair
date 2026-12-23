@@ -17,7 +17,6 @@ import {
   Check,
   ChevronRight,
   Copy,
-  FileText,
   Paperclip,
   Pencil,
   Plus,
@@ -42,7 +41,7 @@ import {
   formatThreadsCount,
 } from "../state/dockPriority.ts";
 import { resolveRouteDisplayTitle } from "../state/syncHelpers.ts";
-import { attachmentUrl } from "../transport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 
 function readNavLinkLabel(link: Element): string {
   const spanText = link.querySelector("span")?.textContent;
@@ -70,25 +69,13 @@ function NoteRowThumbs(props: {
   attachments: readonly Attachment[];
   apiBase: string;
 }): ReactElement | null {
-  if (props.attachments.length === 0) return null;
   return (
-    <span className="send-row-thumbs">
-      {props.attachments.map((att) =>
-        att.kind === "file" ? (
-          <span key={att.id} className="att-file-chip">
-            <FileText size={12} aria-hidden="true" />
-            <span>{att.fileName}</span>
-          </span>
-        ) : (
-          <img
-            key={att.id}
-            className="send-row-thumb"
-            src={attachmentUrl(att, props.apiBase)}
-            alt={att.fileName || "Attachment"}
-          />
-        ),
-      )}
-    </span>
+    <AttachmentStrip
+      attachments={props.attachments}
+      apiBase={props.apiBase}
+      variant="compact"
+      fileIconSize={12}
+    />
   );
 }
 

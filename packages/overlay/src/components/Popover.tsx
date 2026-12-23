@@ -9,7 +9,6 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   EyeOff,
-  FileText,
   MessageSquare,
   RotateCcw,
   Sparkles,
@@ -76,7 +75,8 @@ import {
   tryInPlaceHostNavigation,
 } from "../route.ts";
 import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
-import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
+import { type WakeRetryRequest } from "../transport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
@@ -248,37 +248,13 @@ function SubmittedNoteView(props: {
           {renderBlockMarkdown(note.text)}
         </div>
       )}
-      {note.attachments.length > 0 && (
-        <div className="sh-atts">
-          {note.attachments.map((att) =>
-            att.kind === "file" ? (
-              <a
-                key={att.id}
-                href={attachmentUrl(att, props.apiBase)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="att-file-chip"
-              >
-                <FileText size={13} aria-hidden="true" />
-                <span>{att.fileName}</span>
-              </a>
-            ) : (
-              <button
-                key={att.id}
-                type="button"
-                className="sh-att"
-                aria-label="Preview attachment"
-                onClick={() => props.onPreviewAttachment(att, false)}
-              >
-                <img
-                  src={attachmentUrl(att, props.apiBase)}
-                  alt={att.fileName || "Attachment"}
-                />
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      <AttachmentStrip
+        attachments={note.attachments}
+        apiBase={props.apiBase}
+        className="sh-atts"
+        itemClassName="sh-att"
+        onPreviewAttachment={(att) => props.onPreviewAttachment(att, false)}
+      />
       <div className="submitted-note-ft">
         <span>{footerLabel}</span>
         {!props.readOnlyNotes && (

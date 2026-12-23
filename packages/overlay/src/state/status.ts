@@ -16,6 +16,7 @@ import type {
 import type { HostStatusMessage } from "../dockActions.ts";
 import { computeItemNumbers } from "../itemNumbers.ts";
 import type { WakeRetryRequest } from "../transport.ts";
+import { readStorageJson, writeStorageJson } from "./storage.ts";
 import {
   deriveCalmLiveStatus,
   DONE_PILL_DRAIN_MS,
@@ -132,40 +133,27 @@ export interface SeenRepliesState {
 
 export function readSeenState(artifactId: string): SeenRepliesState {
   const empty: SeenRepliesState = { threads: {}, submissionReplyId: null };
-  try {
-    const raw = window.sessionStorage.getItem(`pair-mcp:seen:${artifactId}`);
-    if (!raw) return empty;
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return empty;
-    const rawThreads: unknown = Reflect.get(parsed, "threads");
-    const threads: Record<string, string> = {};
-    if (typeof rawThreads === "object" && rawThreads !== null) {
-      for (const [k, v] of Object.entries(rawThreads)) {
-        if (typeof v === "string") threads[k] = v;
-      }
+  const parsed = readStorageJson("session", `pair-mcp:seen:${artifactId}`);
+  if (typeof parsed !== "object" || parsed === null) return empty;
+  const rawThreads: unknown = Reflect.get(parsed, "threads");
+  const threads: Record<string, string> = {};
+  if (typeof rawThreads === "object" && rawThreads !== null) {
+    for (const [k, v] of Object.entries(rawThreads)) {
+      if (typeof v === "string") threads[k] = v;
     }
-    const rawSub: unknown = Reflect.get(parsed, "submissionReplyId");
-    return {
-      threads,
-      submissionReplyId: typeof rawSub === "string" ? rawSub : null,
-    };
-  } catch {
-    return empty;
   }
+  const rawSub: unknown = Reflect.get(parsed, "submissionReplyId");
+  return {
+    threads,
+    submissionReplyId: typeof rawSub === "string" ? rawSub : null,
+  };
 }
 
 export function writeSeenState(
   artifactId: string,
   next: SeenRepliesState,
 ): void {
-  try {
-    window.sessionStorage.setItem(
-      `pair-mcp:seen:${artifactId}`,
-      JSON.stringify(next),
-    );
-  } catch {
-    // Ignore private-mode storage errors
-  }
+  writeStorageJson("session", `pair-mcp:seen:${artifactId}`, next);
 }
 
 export function applyDeliveryEvent(

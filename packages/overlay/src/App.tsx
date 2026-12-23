@@ -34,7 +34,8 @@ import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
 import {
   resolveEffectiveDockPlace,
-  useDockAndHotkeys,
+  toggleDockOrientation,
+  useDockPlace,
 } from "./hooks/useDockPosition.ts";
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
@@ -599,12 +600,18 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     };
   }, [props.hostElement.id, escapeRef]);
 
-  const dock = useDockAndHotkeys({
-    artifactId: props.config.artifactId,
+  const dock = useDockPlace(props.config.artifactId);
+
+  useOverlayShortcuts({
+    surface,
     hostElement: props.hostElement,
     dockActions: dockActions.actions,
     onTriggerDockAction: triggerDockAction,
     onEscape: handleOverlayEscape,
+    onToggleSheet: toggleSheet,
+    onToggleFolded: dock.toggleFolded,
+    onToggleOrientation: toggleDockOrientation,
+    onToggleShortcuts: toggleShortcuts,
     onToggleComment: () => {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       togglePickMode();
@@ -626,14 +633,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;
       openGeneralComposer();
     },
-  });
-
-  useOverlayShortcuts({
-    surface,
-    hostElement: props.hostElement,
-    onToggleSheet: toggleSheet,
-    onToggleFolded: dock.toggleFolded,
-    onToggleShortcuts: toggleShortcuts,
     onCycleUnread: cycleUnread,
   });
 

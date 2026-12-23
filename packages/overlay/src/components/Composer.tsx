@@ -20,16 +20,14 @@ import { useRef, useState } from "react";
 import {
   Check,
   CornerDownLeft,
-  FileText,
   MessageSquare,
   Paperclip,
   Pencil,
   Sparkles,
-  X,
 } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
-import { attachmentUrl } from "../transport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 
 export interface ComposerProps {
   mode: "note" | "ask";
@@ -67,76 +65,6 @@ function extractImageFiles(files: FileList | null | undefined): File[] {
     }
   }
   return images;
-}
-
-function ComposerAttachments(props: {
-  attachments: readonly Attachment[];
-  apiBase: string;
-  onPreviewAttachment?: (att: Attachment) => void;
-  onEditDrawing?: (att: Attachment) => void;
-  onRemoveAttachment?: (id: string) => void;
-}): ReactElement | null {
-  if (props.attachments.length === 0) return null;
-  return (
-    <div className="atts">
-      {props.attachments.map((att) =>
-        att.kind === "file" ? (
-          <div key={att.id} className="att-file-chip">
-            <FileText size={13} aria-hidden="true" />
-            <span>{att.fileName}</span>
-            {props.onRemoveAttachment && (
-              <button
-                type="button"
-                className="att-file-rm"
-                aria-label={`Remove ${att.fileName}`}
-                onClick={() => props.onRemoveAttachment?.(att.id)}
-              >
-                <X size={10} />
-              </button>
-            )}
-          </div>
-        ) : (
-          <div key={att.id} className="att">
-            <button
-              type="button"
-              style={{ width: "100%", height: "100%", display: "block" }}
-              aria-label="Preview attachment"
-              onClick={() => props.onPreviewAttachment?.(att)}
-            >
-              <img
-                src={attachmentUrl(att, props.apiBase)}
-                alt={
-                  att.kind === "drawing"
-                    ? "Drawing"
-                    : att.fileName || "Attachment"
-                }
-              />
-            </button>
-            {att.kind === "drawing" && props.onEditDrawing && (
-              <button
-                type="button"
-                className="ed"
-                aria-label="Edit drawing"
-                onClick={() => props.onEditDrawing?.(att)}
-              >
-                <Pencil size={10} />
-              </button>
-            )}
-            {props.onRemoveAttachment && (
-              <button
-                type="button"
-                className="rm"
-                aria-label="Remove attachment"
-                onClick={() => props.onRemoveAttachment?.(att.id)}
-              >
-                <X size={10} />
-              </button>
-            )}
-          </div>
-        ),
-      )}
-    </div>
-  );
 }
 
 function isShiftTabModeToggle(
@@ -489,7 +417,8 @@ export function Composer(props: ComposerProps): ReactElement {
         <div className="composer-footer">
           {props.attachments.length > 0 && (
             <div className="composer-atts-shelf">
-              <ComposerAttachments
+              <AttachmentStrip
+                variant="editable"
                 attachments={props.attachments}
                 apiBase={props.apiBase}
                 onPreviewAttachment={props.onPreviewAttachment}

@@ -17,6 +17,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
+import { readStorageString, writeStorageString } from "../state/storage.ts";
 import {
   readVisualViewport,
   SHORT_VIEWPORT_MAX_PX,
@@ -145,23 +146,15 @@ function ratioToDetent(ratio: number): SheetDetent {
 
 function readStoredDetent(key: SheetResizeKey, tall: boolean): SheetDetent {
   if (tall) return "expanded";
-  try {
-    const raw = window.localStorage.getItem(storageKey(key));
-    if (raw === null) return "fit";
-    const parsed = Number.parseFloat(raw);
-    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) return "fit";
-    return ratioToDetent(parsed);
-  } catch {
-    return "fit";
-  }
+  const raw = readStorageString("local", storageKey(key));
+  if (raw === null) return "fit";
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) return "fit";
+  return ratioToDetent(parsed);
 }
 
 function writeStoredRatio(key: SheetResizeKey, ratio: number): void {
-  try {
-    window.localStorage.setItem(storageKey(key), String(ratio));
-  } catch {
-    // Storage may be unavailable in private browsing contexts
-  }
+  writeStorageString("local", storageKey(key), String(ratio));
 }
 
 function readSheetMetrics(): SheetViewportMetrics {

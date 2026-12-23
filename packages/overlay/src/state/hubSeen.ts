@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ArtifactIndexEntry } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolveHubLiveness, useSharedHubIndex } from "../hooks/useHubIndex.ts";
+import { readStorageJson, writeStorageJson } from "./storage.ts";
 
 export const HUB_SEEN_STORAGE_KEY = "pair-overlay:hub-seen";
 const HUB_SEEN_CHANGED_EVENT = "pair-overlay:hub-seen-changed";
@@ -75,30 +76,19 @@ function parseSeenRecord(raw: unknown): HubSeenRecord | null {
 }
 
 export function readHubSeenMap(): HubSeenMap {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(HUB_SEEN_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (!isPlainRecord(parsed)) return {};
-    const out: Record<string, HubSeenRecord> = {};
-    for (const [hubId, val] of Object.entries(parsed)) {
-      const rec = parseSeenRecord(val);
-      if (rec) out[hubId] = rec;
-    }
-    return out;
-  } catch {
-    return {};
+  const parsed = readStorageJson("local", HUB_SEEN_STORAGE_KEY);
+  if (!isPlainRecord(parsed)) return {};
+  const out: Record<string, HubSeenRecord> = {};
+  for (const [hubId, val] of Object.entries(parsed)) {
+    const rec = parseSeenRecord(val);
+    if (rec) out[hubId] = rec;
   }
+  return out;
 }
 
 function writeHubSeenMap(next: HubSeenMap): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(HUB_SEEN_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageJson("local", HUB_SEEN_STORAGE_KEY, next);
   window.dispatchEvent(new CustomEvent(HUB_SEEN_CHANGED_EVENT));
 }
 

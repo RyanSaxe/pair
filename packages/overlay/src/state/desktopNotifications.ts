@@ -3,6 +3,8 @@
  * Web Audio chime for background agent replies when `document.hidden` is true.
  */
 
+import { readStorageString, writeStorageString } from "./storage.ts";
+
 export const NOTIF_DESKTOP_KEY = "pair:notif-desktop";
 export const NOTIF_SOUND_KEY = "pair:notif-sound";
 
@@ -13,35 +15,19 @@ function isEnabledRaw(raw: string | null): boolean {
 }
 
 export function readDesktopNotifEnabled(): boolean {
-  try {
-    return isEnabledRaw(window.localStorage.getItem(NOTIF_DESKTOP_KEY));
-  } catch {
-    return false;
-  }
+  return isEnabledRaw(readStorageString("local", NOTIF_DESKTOP_KEY));
 }
 
 export function writeDesktopNotifEnabled(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(NOTIF_DESKTOP_KEY, enabled ? "on" : "off");
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageString("local", NOTIF_DESKTOP_KEY, enabled ? "on" : "off");
 }
 
 export function readNotifSoundEnabled(): boolean {
-  try {
-    return isEnabledRaw(window.localStorage.getItem(NOTIF_SOUND_KEY));
-  } catch {
-    return false;
-  }
+  return isEnabledRaw(readStorageString("local", NOTIF_SOUND_KEY));
 }
 
 export function writeNotifSoundEnabled(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(NOTIF_SOUND_KEY, enabled ? "on" : "off");
-  } catch {
-    // Ignore restricted storage frames
-  }
+  writeStorageString("local", NOTIF_SOUND_KEY, enabled ? "on" : "off");
 }
 
 export function getDesktopNotifPermission(): DesktopNotifPermission {

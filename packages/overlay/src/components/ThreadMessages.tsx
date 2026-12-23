@@ -7,7 +7,7 @@ import { Acknowledgment, MessageReactions } from "./MessageReactions.tsx";
  */
 import type { ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDown, Check, FileText, Sparkles } from "lucide-react";
+import { ArrowDown, Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -30,7 +30,8 @@ import {
 } from "../markdown.tsx";
 import { applyDomSearchHighlights } from "../searchDomHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
-import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
+import { type WakeRetryRequest } from "../transport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { ReplyFrame } from "./ReplyFrame.tsx";
 
 export interface ThreadMessagesProps {
@@ -399,37 +400,11 @@ function ThreadMessageItem(props: {
         apiBase={props.apiBase}
         theme={props.theme}
       />
-      {msg.attachments.length > 0 && (
-        <div className="atts">
-          {msg.attachments.map((att) =>
-            att.kind === "file" ? (
-              <a
-                key={att.id}
-                href={attachmentUrl(att, props.apiBase)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="att-file-chip"
-              >
-                <FileText size={13} aria-hidden="true" />
-                <span>{att.fileName}</span>
-              </a>
-            ) : (
-              <button
-                key={att.id}
-                type="button"
-                className="att"
-                aria-label="Preview attachment"
-                onClick={() => props.onPreviewAttachment(att)}
-              >
-                <img
-                  src={attachmentUrl(att, props.apiBase)}
-                  alt={att.fileName || "Attachment"}
-                />
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      <AttachmentStrip
+        attachments={msg.attachments}
+        apiBase={props.apiBase}
+        onPreviewAttachment={props.onPreviewAttachment}
+      />
       {sourceChips.length > 0 && (
         <div className="reply-sources">{sourceChips}</div>
       )}

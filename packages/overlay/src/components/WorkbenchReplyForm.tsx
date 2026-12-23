@@ -3,9 +3,8 @@
  * Thread modals) and message attachment renderer.
  */
 import type { ReactElement, RefObject } from "react";
-import { FileText } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import { attachmentUrl } from "../transport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 
 export interface WorkbenchReplyFormProps {
@@ -29,41 +28,15 @@ export function WorkbenchMessageAttachments(props: {
   readonly targetApiBase: string;
   readonly onPreviewAttachment: (att: Attachment) => void;
 }): ReactElement | null {
-  if (props.attachments.length === 0) return null;
   return (
-    <div className="atts cw-msg-atts">
-      {props.attachments.map((att) =>
-        att.kind === "file" ? (
-          <a
-            key={att.id}
-            href={attachmentUrl(att, props.targetApiBase)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="att-file-chip"
-          >
-            <FileText size={12} aria-hidden="true" />
-            <span>{att.fileName}</span>
-          </a>
-        ) : (
-          <button
-            key={att.id}
-            type="button"
-            className="att att-open"
-            aria-label={`Preview ${att.fileName || "attachment"}`}
-            onClick={() => props.onPreviewAttachment(att)}
-          >
-            <img
-              src={attachmentUrl(att, props.targetApiBase)}
-              alt={
-                att.kind === "drawing"
-                  ? "Drawing"
-                  : att.fileName || "Attachment"
-              }
-            />
-          </button>
-        ),
-      )}
-    </div>
+    <AttachmentStrip
+      attachments={props.attachments}
+      apiBase={props.targetApiBase}
+      className="atts cw-msg-atts"
+      itemClassName="att att-open"
+      fileIconSize={12}
+      onPreviewAttachment={props.onPreviewAttachment}
+    />
   );
 }
 

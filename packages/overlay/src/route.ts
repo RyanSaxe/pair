@@ -5,6 +5,11 @@
  */
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import {
+  consumeStorageJson,
+  removeStorageKey,
+  writeStorageJson,
+} from "./state/storage.ts";
 
 function stripLegacyRevisionSegment(rest: string): string {
   const match = /^\/rev\/\d+(\/.*)?$/.exec(rest);
@@ -389,41 +394,25 @@ export function savePendingOpen(
   artifactId: string,
   item: PendingOpenItem,
 ): void {
-  try {
-    window.sessionStorage.setItem(
-      `pair-mcp:pending-open:${artifactId}`,
-      JSON.stringify(item),
-    );
-  } catch {
-    // Ignore storage-restricted frames
-  }
+  writeStorageJson("session", `pair-mcp:pending-open:${artifactId}`, item);
 }
 
 export function clearPendingOpen(artifactId: string): void {
-  try {
-    window.sessionStorage.removeItem(`pair-mcp:pending-open:${artifactId}`);
-  } catch {
-    // Ignore storage-restricted frames
-  }
+  removeStorageKey("session", `pair-mcp:pending-open:${artifactId}`);
 }
 
 export function consumePendingOpen(artifactId: string): PendingOpenItem | null {
-  try {
-    const key = `pair-mcp:pending-open:${artifactId}`;
-    const raw = window.sessionStorage.getItem(key);
-    if (!raw) return null;
-    window.sessionStorage.removeItem(key);
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null) return null;
-    const kind = Reflect.get(parsed, "kind");
-    const id = Reflect.get(parsed, "id");
-    if ((kind === "note" || kind === "thread") && typeof id === "string") {
-      return { kind, id };
-    }
-    return null;
-  } catch {
-    return null;
+  const parsed = consumeStorageJson(
+    "session",
+    `pair-mcp:pending-open:${artifactId}`,
+  );
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const kind = Reflect.get(parsed, "kind");
+  const id = Reflect.get(parsed, "id");
+  if ((kind === "note" || kind === "thread") && typeof id === "string") {
+    return { kind, id };
   }
+  return null;
 }
 
 export interface PendingNewDraft {
@@ -546,36 +535,21 @@ export function savePendingDraft(
   artifactId: string,
   pending: PendingNewDraft,
 ): void {
-  try {
-    window.sessionStorage.setItem(
-      `pair-mcp:pending-draft:${artifactId}`,
-      JSON.stringify(pending),
-    );
-  } catch {
-    // Ignore storage-restricted frames
-  }
+  writeStorageJson("session", `pair-mcp:pending-draft:${artifactId}`, pending);
 }
 
 export function clearPendingDraft(artifactId: string): void {
-  try {
-    window.sessionStorage.removeItem(`pair-mcp:pending-draft:${artifactId}`);
-  } catch {
-    // Ignore storage-restricted frames
-  }
+  removeStorageKey("session", `pair-mcp:pending-draft:${artifactId}`);
 }
 
 export function consumePendingDraft(
   artifactId: string,
 ): PendingNewDraft | null {
-  try {
-    const key = `pair-mcp:pending-draft:${artifactId}`;
-    const raw = window.sessionStorage.getItem(key);
-    if (!raw) return null;
-    window.sessionStorage.removeItem(key);
-    return parsePendingNewDraft(JSON.parse(raw));
-  } catch {
-    return null;
-  }
+  const parsed = consumeStorageJson(
+    "session",
+    `pair-mcp:pending-draft:${artifactId}`,
+  );
+  return parsed ? parsePendingNewDraft(parsed) : null;
 }
 
 function normalizeUrlPathAndSearch(url: URL): string {
