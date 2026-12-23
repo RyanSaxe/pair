@@ -66,6 +66,26 @@ function resolveDockIsVertical(
   return dockPlace === "ml" || dockPlace === "mr";
 }
 
+function readTransformTranslation(el: HTMLElement): { x: number; y: number } {
+  if (
+    typeof getComputedStyle === "undefined" ||
+    typeof DOMMatrixReadOnly === "undefined"
+  ) {
+    return { x: 0, y: 0 };
+  }
+  const raw = getComputedStyle(el).transform;
+  if (!raw || raw === "none") return { x: 0, y: 0 };
+  try {
+    const m = new DOMMatrixReadOnly(raw);
+    if (m.a === 1 && m.b === 0 && m.c === 0 && m.d === 1) {
+      return { x: m.e, y: m.f };
+    }
+  } catch {
+    // Ignore unparseable transform strings in non-browser stubs
+  }
+  return { x: 0, y: 0 };
+}
+
 export function readLiveDockMetrics(
   dockPlace: DockPlace,
 ): LiveDockMetrics | null {
@@ -76,10 +96,14 @@ export function readLiveDockMetrics(
   if (!(dock instanceof HTMLElement)) return null;
   const rect = dock.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return null;
+  // .dock uses CSS `translate` for its resting layout slot and `transform`
+  // solely for transient hide/show slide transitions; subtract in-flight
+  // transform offsets so panels opened mid-reveal anchor to the resting dock.
+  const shift = readTransformTranslation(dock);
   return {
     rect: {
-      left: rect.left,
-      top: rect.top,
+      left: rect.left - shift.x,
+      top: rect.top - shift.y,
       width: rect.width,
       height: rect.height,
     },
