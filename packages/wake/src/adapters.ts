@@ -18,9 +18,51 @@ const DEFAULT_HTTP_TIMEOUT_MS = 3000;
 const DEFAULT_EXEC_TIMEOUT_MS = 15_000;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
-function trimEnv(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  const value = env[key]?.trim();
-  return value || undefined;
+type StringIdentityField =
+  | "id"
+  | "sessionId"
+  | "threadId"
+  | "conversationId"
+  | "socket"
+  | "url"
+  | "token"
+  | "address"
+  | "agentapi";
+
+interface EnvDetectSpec {
+  readonly fields: Partial<Record<StringIdentityField, readonly string[]>>;
+  readonly pidVar?: string;
+  readonly requireAll?: readonly StringIdentityField[];
+  readonly requireAny?: readonly StringIdentityField[];
+  readonly idFrom: readonly StringIdentityField[];
+  readonly extra?: (
+    found: Partial<Record<StringIdentityField, string>>,
+    env: NodeJS.ProcessEnv,
+  ) => Partial<AgentIdentity>;
+}
+
+interface AdapterSpec {
+  readonly cli: AgentCli;
+  readonly name: string;
+  readonly command: string;
+  readonly env: EnvDetectSpec;
+  readonly launchArgs?: (options: LaunchArgsOptions) => readonly string[];
+  readonly wake: (
+    target: AgentIdentity,
+    message: string,
+    options?: WakeOptions,
+  ) => Promise<WakeResult>;
+}
+
+function firstEnv(
+  env: NodeJS.ProcessEnv,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = env[key]?.trim();
+    if (value) return value;
+  }
+  return undefined;
 }
 
 function parsePositivePid(value: string | undefined): number | undefined {
@@ -30,30 +72,97 @@ function parsePositivePid(value: string | undefined): number | undefined {
 }
 
 function endOptions(args?: readonly string[]): readonly string[] {
-  if (!args || args.length === 0) return [];
-  return [...args, "--"];
+  return args && args.length > 0 ? [...args, "--"] : [];
 }
 
-function socketResultToWake(
+function wakeDelivered(
+  cli: AgentCli,
+  via: string,
+  steerable = true,
+): WakeResult {
+  return { ok: true, mode: "delivered", cli, via, steerable };
+}
+
+function wakeFailed(cli: AgentCli, reason: string): WakeResult {
+  return { ok: false, mode: "failed", cli, reason };
+}
+
+function wakeUnavailable(cli: AgentCli, reason: string): WakeResult {
+  return { ok: false, mode: "unavailable", cli, reason };
+}
+
+function socketToWake(
   cli: AgentCli,
   via: string,
   result: SocketSendResult,
 ): WakeResult {
-  if (result.ok) {
-    return { ok: true, mode: "delivered", cli, via, steerable: true };
-  }
-  return { ok: false, mode: "failed", cli, reason: result.reason };
+  return result.ok
+    ? wakeDelivered(cli, via, true)
+    : wakeFailed(cli, result.reason);
 }
 
-function validateLoopbackHttpUrl(rawUrl: string): string {
-  const parsed = new URL(rawUrl);
-  if (parsed.protocol !== "http:") {
-    throw new Error(`Wake URL must use http:// loopback: ${rawUrl}`);
+async function wakeSocket(
+  cli: AgentCli,
+  via: string,
+  opts: {
+    readonly socketPath: string;
+    readonly payload: unknown;
+    readonly timeoutMs?: number;
+  },
+): Promise<WakeResult> {
+  const result = await sendSocketRequest(opts.socketPath, opts.payload, {
+    timeoutMs: opts.timeoutMs,
+  });
+  return socketToWake(cli, via, result);
+}
+
+function collectEnvFields(
+  fields: EnvDetectSpec["fields"],
+  env: NodeJS.ProcessEnv,
+): Partial<Record<StringIdentityField, string>> {
+  const found: Partial<Record<StringIdentityField, string>> = {};
+  for (const [field, keys] of Object.entries(fields)) {
+    const value = keys ? firstEnv(env, keys) : undefined;
+    if (value !== undefined) Reflect.set(found, field, value);
   }
-  if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
-    throw new Error(`Wake URL must target loopback host: ${rawUrl}`);
+  return found;
+}
+
+function detectFromEnvSpec(
+  cli: AgentCli,
+  spec: EnvDetectSpec,
+  ctx: { readonly env: NodeJS.ProcessEnv; readonly cwd?: string },
+): AgentIdentity | null {
+  const found = collectEnvFields(spec.fields, ctx.env);
+  if (spec.requireAll?.some((f) => !found[f])) return null;
+  if (spec.requireAny && !spec.requireAny.some((f) => Boolean(found[f]))) {
+    return null;
   }
-  return parsed.toString();
+  const id = spec.idFrom.map((f) => found[f]).find(Boolean);
+  if (!id) return null;
+  const pid = spec.pidVar
+    ? parsePositivePid(ctx.env[spec.pidVar]?.trim())
+    : undefined;
+  return {
+    ...found,
+    ...spec.extra?.(found, ctx.env),
+    cli,
+    id,
+    ...(pid === undefined ? {} : { pid }),
+    cwd: ctx.cwd,
+  };
+}
+
+function defineWakeAdapter(spec: AdapterSpec): WakeAdapter {
+  return {
+    cli: spec.cli,
+    name: spec.name,
+    command: spec.command,
+    detectEnv: (env, cwd) =>
+      detectFromEnvSpec(spec.cli, spec.env, { env, cwd }),
+    ...(spec.launchArgs ? { launchArgs: spec.launchArgs } : {}),
+    wake: spec.wake,
+  };
 }
 
 async function postLoopbackJson(input: {
@@ -64,14 +173,16 @@ async function postLoopbackJson(input: {
 }): Promise<WakeResult> {
   let targetUrl: string;
   try {
-    targetUrl = validateLoopbackHttpUrl(input.url);
+    const parsed = new URL(input.url);
+    if (parsed.protocol !== "http:") {
+      throw new Error(`Wake URL must use http:// loopback: ${input.url}`);
+    }
+    if (!LOOPBACK_HOSTS.has(parsed.hostname)) {
+      throw new Error(`Wake URL must target loopback host: ${input.url}`);
+    }
+    targetUrl = parsed.toString();
   } catch (err) {
-    return {
-      ok: false,
-      mode: "failed",
-      cli: input.cli,
-      reason: getErrorMessage(err),
-    };
+    return wakeFailed(input.cli, getErrorMessage(err));
   }
   try {
     const response = await fetch(targetUrl, {
@@ -80,28 +191,14 @@ async function postLoopbackJson(input: {
       body: JSON.stringify(input.body),
       signal: AbortSignal.timeout(input.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS),
     });
-    if (response.ok) {
-      return {
-        ok: true,
-        mode: "delivered",
-        cli: input.cli,
-        via: "http",
-        steerable: true,
-      };
-    }
-    return {
-      ok: false,
-      mode: "failed",
-      cli: input.cli,
-      reason: `Wake endpoint returned HTTP ${response.status} (${targetUrl})`,
-    };
+    return response.ok
+      ? wakeDelivered(input.cli, "http", true)
+      : wakeFailed(
+          input.cli,
+          `Wake endpoint returned HTTP ${response.status} (${targetUrl})`,
+        );
   } catch (err) {
-    return {
-      ok: false,
-      mode: "failed",
-      cli: input.cli,
-      reason: getErrorMessage(err),
-    };
+    return wakeFailed(input.cli, getErrorMessage(err));
   }
 }
 
@@ -118,80 +215,9 @@ function parseAgentApiError(raw: string): string {
   return raw;
 }
 
-export const claudeCodeAdapter: WakeAdapter = {
-  cli: "claude-code",
-  name: "Claude Code",
-  command: "claude",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const messagingSocket = trimEnv(env, "CLAUDE_CODE_MESSAGING_SOCKET");
-    const token = trimEnv(env, "CLAUDE_CODE_MESSAGING_TOKEN");
-    const inboxSocket =
-      trimEnv(env, "CLAUDE_CODE_INBOX_SOCKET") ??
-      trimEnv(env, "PAIR_CLAUDE_SOCKET");
-    const socket = messagingSocket ?? inboxSocket;
-    if (!socket) return null;
-    const sessionId =
-      trimEnv(env, "CLAUDE_CODE_SESSION_ID") ??
-      trimEnv(env, "CLAUDE_SESSION_ID");
-    return {
-      cli: "claude-code",
-      id: sessionId ?? socket,
-      sessionId,
-      socket,
-      token,
-      cwd,
-    };
-  },
-
-  launchArgs({ name, prompt, args }: LaunchArgsOptions): readonly string[] {
-    const nameArgs = name ? ["--name", name] : [];
-    return ["claude", ...nameArgs, ...endOptions(args), prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    if (!target.socket) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "claude-code",
-        reason: "No Claude Code inbox socket configured",
-      };
-    }
-    if (target.token) {
-      const result = await sendSocketLines(
-        target.socket,
-        [
-          JSON.stringify({ type: "auth", token: target.token }),
-          JSON.stringify({
-            type: "user",
-            message: { role: "user", content: message },
-          }),
-        ],
-        { timeoutMs: options?.timeoutMs },
-      );
-      return socketResultToWake("claude-code", "inbox", result);
-    }
-    const result = await sendSocketRequest(
-      target.socket,
-      {
-        type: "message",
-        sessionId: target.sessionId ?? "",
-        text: message,
-      },
-      { timeoutMs: options?.timeoutMs },
-    );
-    return socketResultToWake("claude-code", "socket", result);
-  },
-};
-
 function defaultCodexSocket(env: NodeJS.ProcessEnv): string {
   const codexHome =
-    trimEnv(env, "CODEX_HOME") ?? path.join(os.homedir(), ".codex");
+    firstEnv(env, ["CODEX_HOME"]) ?? path.join(os.homedir(), ".codex");
   return path.join(codexHome, "app-server-control", "app-server-control.sock");
 }
 
@@ -206,29 +232,10 @@ async function wakeCodexQueue(
       env: options?.env ?? process.env,
       timeoutMs: options?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
     });
-    return {
-      ok: true,
-      mode: "delivered",
-      cli: "codex",
-      via: "queue",
-      steerable: false,
-    };
+    return wakeDelivered("codex", "queue", false);
   } catch (err) {
-    return {
-      ok: false,
-      mode: "failed",
-      cli: "codex",
-      reason: getErrorMessage(err),
-    };
+    return wakeFailed("codex", getErrorMessage(err));
   }
-}
-
-function shouldTryCodexDaemon(
-  target: AgentIdentity,
-  options?: WakeOptions,
-): boolean {
-  if (!options?.runProcess) return true;
-  return Boolean(target.socket && existsSync(target.socket));
 }
 
 async function wakeCodexThread(
@@ -236,7 +243,9 @@ async function wakeCodexThread(
   message: string,
   options?: WakeOptions,
 ): Promise<WakeResult> {
-  if (shouldTryCodexDaemon(target, options)) {
+  const tryDaemon =
+    !options?.runProcess || Boolean(target.socket && existsSync(target.socket));
+  if (tryDaemon) {
     const socketPath =
       target.socket ?? defaultCodexSocket(options?.env ?? process.env);
     const daemonResult = await wakeCodexDaemon({
@@ -249,272 +258,6 @@ async function wakeCodexThread(
   }
   return wakeCodexQueue(target.threadId, message, options);
 }
-
-export const codexAdapter: WakeAdapter = {
-  cli: "codex",
-  name: "Codex",
-  command: "codex",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const threadId = trimEnv(env, "CODEX_THREAD_ID");
-    const explicitSocket =
-      trimEnv(env, "CODEX_CONTROL_SOCKET") ?? trimEnv(env, "CODEX_WAKE_SOCKET");
-    if (!threadId && !explicitSocket) return null;
-    const sessionId = trimEnv(env, "CODEX_SESSION_ID") ?? threadId;
-    const socket = explicitSocket ?? defaultCodexSocket(env);
-    return {
-      cli: "codex",
-      id: threadId ?? sessionId ?? socket,
-      sessionId,
-      threadId,
-      socket,
-      cwd,
-    };
-  },
-
-  launchArgs({ prompt, args }: LaunchArgsOptions): readonly string[] {
-    return ["codex", ...endOptions(args), prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    if (target.threadId) {
-      return wakeCodexThread(
-        { ...target, threadId: target.threadId },
-        message,
-        options,
-      );
-    }
-    if (!target.socket) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "codex",
-        reason: "No Codex thread ID or control socket configured",
-      };
-    }
-    const result = await sendSocketRequest(
-      target.socket,
-      {
-        type: "user_message",
-        session_id: target.sessionId ?? "",
-        text: message,
-      },
-      { timeoutMs: options?.timeoutMs },
-    );
-    return socketResultToWake("codex", "socket", result);
-  },
-};
-
-interface AntigravityConfig {
-  readonly conversationId: string;
-  readonly address: string;
-  readonly token: string;
-  readonly agentapi: string;
-}
-
-function readAntigravityConfig(
-  target: AgentIdentity,
-): AntigravityConfig | null {
-  const { conversationId, address, token, agentapi } = target;
-  if (!conversationId || !address || !token || !agentapi) return null;
-  return { conversationId, address, token, agentapi };
-}
-
-export const antigravityAdapter: WakeAdapter = {
-  cli: "antigravity",
-  name: "Antigravity CLI",
-  command: "agy",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const conversationId = trimEnv(env, "ANTIGRAVITY_CONVERSATION_ID");
-    const address = trimEnv(env, "ANTIGRAVITY_LS_ADDRESS");
-    const token = trimEnv(env, "ANTIGRAVITY_CSRF_TOKEN");
-    const agentapi = trimEnv(env, "ANTIGRAVITY_AGENTAPI_EXE");
-    if (!conversationId || !address || !token || !agentapi) return null;
-    return {
-      cli: "antigravity",
-      id: conversationId,
-      conversationId,
-      address,
-      token,
-      agentapi,
-      cwd,
-    };
-  },
-
-  launchArgs({ prompt, args }: LaunchArgsOptions): readonly string[] {
-    return ["agy", ...(args ?? []), "-i", prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    const config = readAntigravityConfig(target);
-    if (!config) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "antigravity",
-        reason: "Incomplete Antigravity wake identity",
-      };
-    }
-    const run = options?.runProcess ?? defaultRunProcess;
-    const baseEnv = options?.env ?? process.env;
-    try {
-      await run(
-        config.agentapi,
-        ["agentapi", "send-message", config.conversationId, message],
-        {
-          env: {
-            ...baseEnv,
-            ANTIGRAVITY_LS_ADDRESS: config.address,
-            ANTIGRAVITY_CSRF_TOKEN: config.token,
-          },
-          timeoutMs: options?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
-        },
-      );
-      return {
-        ok: true,
-        mode: "delivered",
-        cli: "antigravity",
-        via: "send-message",
-        steerable: true,
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        mode: "failed",
-        cli: "antigravity",
-        reason: parseAgentApiError(getErrorMessage(err)),
-      };
-    }
-  },
-};
-
-export const opencodeAdapter: WakeAdapter = {
-  cli: "opencode",
-  name: "opencode",
-  command: "opencode",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const socket = trimEnv(env, "PAIR_OPENCODE_SOCKET");
-    const url = trimEnv(env, "OPENCODE_SERVER_URL");
-    if (!socket && !url) return null;
-    const sessionId =
-      trimEnv(env, "PAIR_OPENCODE_SESSION") ??
-      trimEnv(env, "OPENCODE_SESSION_ID");
-    const pid = parsePositivePid(trimEnv(env, "PAIR_OPENCODE_PID"));
-    const id = sessionId ?? socket ?? url;
-    if (!id) return null;
-    return {
-      cli: "opencode",
-      id,
-      sessionId,
-      socket,
-      url,
-      pid,
-      cwd,
-    };
-  },
-
-  launchArgs({ prompt, args }: LaunchArgsOptions): readonly string[] {
-    return ["opencode", ...(args ?? []), "--prompt", prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    if (target.socket) {
-      const payload = target.subagent
-        ? {
-            session: target.sessionId,
-            text: message,
-            subagent: target.subagent,
-          }
-        : { session: target.sessionId, text: message };
-      const result = await sendSocketRequest(target.socket, payload, {
-        timeoutMs: options?.timeoutMs,
-      });
-      return socketResultToWake("opencode", "prompt", result);
-    }
-    if (target.url) {
-      const sessionPath = target.sessionId
-        ? `/session/${encodeURIComponent(target.sessionId)}/message`
-        : "/message";
-      const endpoint = `${target.url.replace(/\/$/, "")}${sessionPath}`;
-      return postLoopbackJson({
-        cli: "opencode",
-        url: endpoint,
-        body: { text: message },
-        timeoutMs: options?.timeoutMs,
-      });
-    }
-    return {
-      ok: false,
-      mode: "unavailable",
-      cli: "opencode",
-      reason: "No opencode socket or server URL configured",
-    };
-  },
-};
-
-export const piAdapter: WakeAdapter = {
-  cli: "pi",
-  name: "pi",
-  command: "pi",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const socket =
-      trimEnv(env, "PAIR_PI_SOCKET") ??
-      trimEnv(env, "PI_SOCKET_PATH") ??
-      trimEnv(env, "PI_WAKE_SOCKET");
-    if (!socket) return null;
-    const sessionId = trimEnv(env, "PAIR_PI_SESSION");
-    const pid = parsePositivePid(trimEnv(env, "PAIR_PI_PID"));
-    return {
-      cli: "pi",
-      id: sessionId ?? socket,
-      sessionId,
-      socket,
-      pid,
-      cwd,
-    };
-  },
-
-  launchArgs({ name, prompt, args }: LaunchArgsOptions): readonly string[] {
-    const nameArgs = name ? ["--name", name] : [];
-    return ["pi", ...nameArgs, ...endOptions(args), prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    if (!target.socket) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "pi",
-        reason: "No pi wake socket configured",
-      };
-    }
-    const result = await sendSocketRequest(
-      target.socket,
-      { text: message },
-      { timeoutMs: options?.timeoutMs },
-    );
-    return socketResultToWake("pi", "steer", result);
-  },
-};
 
 const COPILOT_SDK_WAKE_SCRIPT = [
   'import { pathToFileURL } from "node:url";',
@@ -535,28 +278,19 @@ const COPILOT_SDK_WAKE_SCRIPT = [
   "}",
 ].join("\n");
 
-interface CopilotSdkConfig {
-  readonly sessionId: string;
-  readonly port: number;
-  readonly sdk: string;
-}
-
-function readCopilotSdkConfig(target: AgentIdentity): CopilotSdkConfig | null {
-  const { sessionId, port, sdk } = target;
-  if (!sessionId || !port || !sdk) return null;
-  return { sessionId, port, sdk };
-}
-
 async function wakeCopilotSdk(
-  config: CopilotSdkConfig,
+  config: {
+    readonly sessionId: string;
+    readonly port: number;
+    readonly sdk: string;
+  },
   message: string,
   options?: WakeOptions,
 ): Promise<WakeResult> {
-  const opts = options ?? {};
-  const run = opts.runProcess ?? defaultRunProcess;
+  const run = options?.runProcess ?? defaultRunProcess;
   const runOpts = {
-    env: opts.env ?? process.env,
-    timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+    env: options?.env ?? process.env,
+    timeoutMs: options?.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
   };
   const send = (mode: "immediate" | "enqueue") =>
     run(
@@ -576,121 +310,322 @@ async function wakeCopilotSdk(
     );
   try {
     await send("immediate");
-    return {
-      ok: true,
-      mode: "delivered",
-      cli: "copilot",
-      via: "immediate",
-      steerable: true,
-    };
+    return wakeDelivered("copilot", "immediate", true);
   } catch {
     try {
       await send("enqueue");
-      return {
-        ok: true,
-        mode: "delivered",
-        cli: "copilot",
-        via: "enqueue",
-        steerable: false,
-      };
+      return wakeDelivered("copilot", "enqueue", false);
     } catch (err) {
-      return {
-        ok: false,
-        mode: "failed",
-        cli: "copilot",
-        reason: getErrorMessage(err),
-      };
+      return wakeFailed("copilot", getErrorMessage(err));
     }
   }
 }
 
-export const copilotAdapter: WakeAdapter = {
+export const claudeCodeAdapter = defineWakeAdapter({
+  cli: "claude-code",
+  name: "Claude Code",
+  command: "claude",
+  env: {
+    fields: {
+      socket: [
+        "CLAUDE_CODE_MESSAGING_SOCKET",
+        "CLAUDE_CODE_INBOX_SOCKET",
+        "PAIR_CLAUDE_SOCKET",
+      ],
+      token: ["CLAUDE_CODE_MESSAGING_TOKEN"],
+      sessionId: ["CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"],
+    },
+    requireAll: ["socket"],
+    idFrom: ["sessionId", "socket"],
+  },
+  launchArgs: ({ name, prompt, args }) => [
+    "claude",
+    ...(name ? ["--name", name] : []),
+    ...endOptions(args),
+    prompt,
+  ],
+  async wake(target, message, options) {
+    if (!target.socket) {
+      return wakeUnavailable(
+        "claude-code",
+        "No Claude Code inbox socket configured",
+      );
+    }
+    if (target.token) {
+      const result = await sendSocketLines(
+        target.socket,
+        [
+          JSON.stringify({ type: "auth", token: target.token }),
+          JSON.stringify({
+            type: "user",
+            message: { role: "user", content: message },
+          }),
+        ],
+        { timeoutMs: options?.timeoutMs },
+      );
+      return socketToWake("claude-code", "inbox", result);
+    }
+    return wakeSocket("claude-code", "socket", {
+      socketPath: target.socket,
+      payload: {
+        type: "message",
+        sessionId: target.sessionId ?? "",
+        text: message,
+      },
+      timeoutMs: options?.timeoutMs,
+    });
+  },
+});
+
+export const codexAdapter = defineWakeAdapter({
+  cli: "codex",
+  name: "Codex",
+  command: "codex",
+  env: {
+    fields: {
+      threadId: ["CODEX_THREAD_ID"],
+      socket: ["CODEX_CONTROL_SOCKET", "CODEX_WAKE_SOCKET"],
+      sessionId: ["CODEX_SESSION_ID", "CODEX_THREAD_ID"],
+    },
+    requireAny: ["threadId", "socket"],
+    idFrom: ["threadId", "sessionId", "socket"],
+    extra: (found, env) => ({
+      socket: found.socket ?? defaultCodexSocket(env),
+    }),
+  },
+  launchArgs: ({ prompt, args }) => ["codex", ...endOptions(args), prompt],
+  wake(target, message, options) {
+    if (target.threadId) {
+      return wakeCodexThread(
+        { ...target, threadId: target.threadId },
+        message,
+        options,
+      );
+    }
+    if (!target.socket) {
+      return Promise.resolve(
+        wakeUnavailable(
+          "codex",
+          "No Codex thread ID or control socket configured",
+        ),
+      );
+    }
+    return wakeSocket("codex", "socket", {
+      socketPath: target.socket,
+      payload: {
+        type: "user_message",
+        session_id: target.sessionId ?? "",
+        text: message,
+      },
+      timeoutMs: options?.timeoutMs,
+    });
+  },
+});
+
+export const antigravityAdapter = defineWakeAdapter({
+  cli: "antigravity",
+  name: "Antigravity CLI",
+  command: "agy",
+  env: {
+    fields: {
+      conversationId: ["ANTIGRAVITY_CONVERSATION_ID"],
+      address: ["ANTIGRAVITY_LS_ADDRESS"],
+      token: ["ANTIGRAVITY_CSRF_TOKEN"],
+      agentapi: ["ANTIGRAVITY_AGENTAPI_EXE"],
+    },
+    requireAll: ["conversationId", "address", "token", "agentapi"],
+    idFrom: ["conversationId"],
+  },
+  launchArgs: ({ prompt, args }) => ["agy", ...(args ?? []), "-i", prompt],
+  async wake(target, message, options) {
+    const { conversationId, address, token, agentapi } = target;
+    if (!(conversationId && address && token && agentapi)) {
+      return wakeUnavailable(
+        "antigravity",
+        "Incomplete Antigravity wake identity",
+      );
+    }
+    const opts = options ?? {};
+    const run = opts.runProcess ?? defaultRunProcess;
+    try {
+      await run(
+        agentapi,
+        ["agentapi", "send-message", conversationId, message],
+        {
+          env: {
+            ...(opts.env ?? process.env),
+            ANTIGRAVITY_LS_ADDRESS: address,
+            ANTIGRAVITY_CSRF_TOKEN: token,
+          },
+          timeoutMs: opts.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+        },
+      );
+      return wakeDelivered("antigravity", "send-message", true);
+    } catch (err) {
+      return wakeFailed(
+        "antigravity",
+        parseAgentApiError(getErrorMessage(err)),
+      );
+    }
+  },
+});
+
+export const opencodeAdapter = defineWakeAdapter({
+  cli: "opencode",
+  name: "opencode",
+  command: "opencode",
+  env: {
+    fields: {
+      socket: ["PAIR_OPENCODE_SOCKET"],
+      url: ["OPENCODE_SERVER_URL"],
+      sessionId: ["PAIR_OPENCODE_SESSION", "OPENCODE_SESSION_ID"],
+    },
+    pidVar: "PAIR_OPENCODE_PID",
+    requireAny: ["socket", "url"],
+    idFrom: ["sessionId", "socket", "url"],
+  },
+  launchArgs: ({ prompt, args }) => [
+    "opencode",
+    ...(args ?? []),
+    "--prompt",
+    prompt,
+  ],
+  wake(target, message, options) {
+    if (target.socket) {
+      const payload = target.subagent
+        ? {
+            session: target.sessionId,
+            text: message,
+            subagent: target.subagent,
+          }
+        : { session: target.sessionId, text: message };
+      return wakeSocket("opencode", "prompt", {
+        socketPath: target.socket,
+        payload,
+        timeoutMs: options?.timeoutMs,
+      });
+    }
+    if (target.url) {
+      const sessionPath = target.sessionId
+        ? `/session/${encodeURIComponent(target.sessionId)}/message`
+        : "/message";
+      return postLoopbackJson({
+        cli: "opencode",
+        url: `${target.url.replace(/\/$/, "")}${sessionPath}`,
+        body: { text: message },
+        timeoutMs: options?.timeoutMs,
+      });
+    }
+    return Promise.resolve(
+      wakeUnavailable(
+        "opencode",
+        "No opencode socket or server URL configured",
+      ),
+    );
+  },
+});
+
+export const piAdapter = defineWakeAdapter({
+  cli: "pi",
+  name: "pi",
+  command: "pi",
+  env: {
+    fields: {
+      socket: ["PAIR_PI_SOCKET", "PI_SOCKET_PATH", "PI_WAKE_SOCKET"],
+      sessionId: ["PAIR_PI_SESSION"],
+    },
+    pidVar: "PAIR_PI_PID",
+    requireAll: ["socket"],
+    idFrom: ["sessionId", "socket"],
+  },
+  launchArgs: ({ name, prompt, args }) => [
+    "pi",
+    ...(name ? ["--name", name] : []),
+    ...endOptions(args),
+    prompt,
+  ],
+  wake(target, message, options) {
+    if (!target.socket) {
+      return Promise.resolve(
+        wakeUnavailable("pi", "No pi wake socket configured"),
+      );
+    }
+    return wakeSocket("pi", "steer", {
+      socketPath: target.socket,
+      payload: { text: message },
+      timeoutMs: options?.timeoutMs,
+    });
+  },
+});
+
+export const copilotAdapter = defineWakeAdapter({
   cli: "copilot",
   name: "Copilot CLI",
   command: "copilot",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const socket = trimEnv(env, "COPILOT_WAKE_SOCKET");
-    const sessionId = trimEnv(env, "COPILOT_AGENT_SESSION_ID");
-    const id = sessionId ?? socket;
-    if (!id) return null;
-    return {
-      cli: "copilot",
-      id,
-      sessionId,
-      socket,
-      cwd,
-    };
+  env: {
+    fields: {
+      socket: ["COPILOT_WAKE_SOCKET"],
+      sessionId: ["COPILOT_AGENT_SESSION_ID"],
+    },
+    requireAny: ["sessionId", "socket"],
+    idFrom: ["sessionId", "socket"],
   },
-
-  launchArgs({ prompt, args }: LaunchArgsOptions): readonly string[] {
-    return ["copilot", "--ui-server", ...(args ?? []), "-i", prompt];
-  },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
-    const sdkConfig = readCopilotSdkConfig(target);
-    if (sdkConfig) {
-      return wakeCopilotSdk(sdkConfig, message, options);
+  launchArgs: ({ prompt, args }) => [
+    "copilot",
+    "--ui-server",
+    ...(args ?? []),
+    "-i",
+    prompt,
+  ],
+  wake(target, message, options) {
+    if (target.sessionId && target.port && target.sdk) {
+      return wakeCopilotSdk(
+        { sessionId: target.sessionId, port: target.port, sdk: target.sdk },
+        message,
+        options,
+      );
     }
     if (!target.socket) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "copilot",
-        reason: "No Copilot wake socket or SDK server configured",
-      };
+      return Promise.resolve(
+        wakeUnavailable(
+          "copilot",
+          "No Copilot wake socket or SDK server configured",
+        ),
+      );
     }
-    const result = await sendSocketRequest(
-      target.socket,
-      { text: message },
-      { timeoutMs: options?.timeoutMs },
-    );
-    return socketResultToWake("copilot", "socket", result);
+    return wakeSocket("copilot", "socket", {
+      socketPath: target.socket,
+      payload: { text: message },
+      timeoutMs: options?.timeoutMs,
+    });
   },
-};
+});
 
-export const genericAdapter: WakeAdapter = {
+export const genericAdapter = defineWakeAdapter({
   cli: "generic",
   name: "Generic Agent",
   command: "generic",
-
-  detectEnv(env: NodeJS.ProcessEnv, cwd?: string): AgentIdentity | null {
-    const socket = trimEnv(env, "PAIR_WAKE_SOCKET");
-    if (!socket) return null;
-    const id = trimEnv(env, "PAIR_AGENT_ID") ?? socket;
-    return {
-      cli: "generic",
-      id,
-      socket,
-      cwd,
-    };
+  env: {
+    fields: {
+      socket: ["PAIR_WAKE_SOCKET"],
+      id: ["PAIR_AGENT_ID"],
+    },
+    requireAll: ["socket"],
+    idFrom: ["id", "socket"],
   },
-
-  async wake(
-    target: AgentIdentity,
-    message: string,
-    options?: WakeOptions,
-  ): Promise<WakeResult> {
+  wake(target, message, options) {
     if (!target.socket) {
-      return {
-        ok: false,
-        mode: "unavailable",
-        cli: "generic",
-        reason: "No generic wake socket configured",
-      };
+      return Promise.resolve(
+        wakeUnavailable("generic", "No generic wake socket configured"),
+      );
     }
-    const result = await sendSocketRequest(
-      target.socket,
-      { text: message },
-      { timeoutMs: options?.timeoutMs },
-    );
-    return socketResultToWake("generic", "socket", result);
+    return wakeSocket("generic", "socket", {
+      socketPath: target.socket,
+      payload: { text: message },
+      timeoutMs: options?.timeoutMs,
+    });
   },
-};
+});
 
 export const BUILTIN_ADAPTERS: readonly WakeAdapter[] = [
   claudeCodeAdapter,

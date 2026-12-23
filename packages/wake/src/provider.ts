@@ -5,7 +5,7 @@ import path from "node:path";
 import { z } from "zod";
 import { getErrorCode, getErrorMessage } from "./process.ts";
 import { AgentCliSchema, RegisteredAgentSchema } from "./types.ts";
-import type { RegisteredAgent, WakeResult } from "./types.ts";
+import type { WakeResult } from "./types.ts";
 
 export const WAKE_PROVIDER_PROTOCOL_VERSION = 1;
 export const WAKE_PROVIDER_UNSUPPORTED_EXIT_CODE = 64;
@@ -291,12 +291,33 @@ export function invokeWakeProvider(
   });
 }
 
-export function parseProviderAgents(data: unknown): RegisteredAgent[] {
-  const parsed = ProviderListResponseSchema.safeParse(data);
+export interface TryWakeProviderInput<T> extends ResolveWakeProviderOptions {
+  readonly verb: WakeProviderVerb;
+  readonly schema: z.ZodType<T, z.ZodTypeDef, unknown>;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly timeoutMs?: number;
+}
+
+export async function tryWakeProvider<T>(
+  input: TryWakeProviderInput<T>,
+): Promise<T | null> {
+  const provider = await resolveWakeProvider(input);
+  if (!provider) return null;
+  const result = await invokeWakeProvider({
+    provider,
+    verb: input.verb,
+    payload: input.payload,
+    env: input.env,
+    timeoutMs: input.timeoutMs,
+  });
+  if (result.kind === "unsupported") return null;
+  if (result.kind === "error") throw new Error(result.message);
+  const parsed = input.schema.safeParse(result.data);
   if (!parsed.success) {
+    const issue = parsed.error.issues[0]?.message ?? "schema mismatch";
     throw new Error(
-      `Wake provider "list" returned invalid payload: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
+      `Wake provider "${input.verb}" returned invalid payload: ${issue}`,
     );
   }
-  return parsed.data.agents;
+  return parsed.data;
 }

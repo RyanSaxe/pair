@@ -5,19 +5,156 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { canonicalAgentId, parseRegisteredAgentData } from "./legacy-agent.ts";
+import { z } from "zod";
 import { getErrorCode, isProcessAlive } from "./process.ts";
 import {
+  ProviderListResponseSchema,
   ProviderRegisterResponseSchema,
-  invokeWakeProvider,
-  parseProviderAgents,
-  resolveWakeProvider,
+  tryWakeProvider,
 } from "./provider.ts";
 import { RegisteredAgentSchema } from "./types.ts";
-import type { AgentIdentity, RegisteredAgent } from "./types.ts";
+import type { AgentCli, AgentIdentity, RegisteredAgent } from "./types.ts";
 
 const execFileAsync = promisify(execFile);
 const AGENT_NAME_PATTERN = /^[\p{L}\p{N}][\p{L}\p{N}-]{0,63}$/u;
+
+const LegacyHarnessSchema = z.enum([
+  "antigravity",
+  "claude-code",
+  "claude",
+  "codex",
+  "opencode",
+  "pi",
+  "copilot",
+  "generic",
+]);
+const LegacyV0Schema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  cli: LegacyHarnessSchema.optional(),
+  directory: z.string().min(1),
+  branch: z.string().nullable().optional().default(null),
+  pid: z.number().int().positive(),
+  registeredAt: z.string().datetime(),
+  target: z.object({
+    harness: LegacyHarnessSchema,
+    conversation: z.string().min(1).optional(),
+    address: z.string().min(1).optional(),
+    token: z.string().min(1).optional(),
+    agentapi: z.string().min(1).optional(),
+    socket: z.string().min(1).optional(),
+    thread: z.string().min(1).optional(),
+    session: z.string().min(1).optional(),
+    sessionId: z.string().min(1).optional(),
+    url: z.string().min(1).optional(),
+    port: z.number().int().positive().optional(),
+    sdk: z.string().min(1).optional(),
+    subagent: z.string().min(1).optional(),
+    id: z.string().min(1).optional(),
+  }),
+});
+type LegacyTarget = z.output<typeof LegacyV0Schema>["target"];
+
+const LEGACY_NORMALIZERS: Record<
+  AgentCli,
+  (t: LegacyTarget) => Partial<AgentIdentity> & { id?: string }
+> = {
+  antigravity: (t) => ({
+    id: t.conversation,
+    conversationId: t.conversation,
+    address: t.address,
+    token: t.token,
+    agentapi: t.agentapi,
+  }),
+  "claude-code": (t) => {
+    const sessionId = t.session ?? t.sessionId;
+    return {
+      id: sessionId ?? t.socket,
+      sessionId,
+      socket: t.socket,
+      token: t.token,
+    };
+  },
+  codex: (t) => {
+    const sessionId = t.session ?? t.sessionId ?? t.thread;
+    return {
+      id: t.thread ?? sessionId ?? t.socket,
+      sessionId,
+      threadId: t.thread,
+      socket: t.socket,
+    };
+  },
+  opencode: (t) => {
+    const sessionId = t.session ?? t.sessionId;
+    return {
+      id: sessionId ?? t.socket ?? t.url,
+      sessionId,
+      socket: t.socket,
+      url: t.url,
+      subagent: t.subagent,
+    };
+  },
+  pi: (t) => {
+    const sessionId = t.session ?? t.sessionId;
+    return { id: sessionId ?? t.socket, sessionId, socket: t.socket };
+  },
+  copilot: (t) => {
+    const sessionId = t.sessionId ?? t.session;
+    return {
+      id: sessionId ?? t.socket,
+      sessionId,
+      port: t.port,
+      sdk: t.sdk,
+      socket: t.socket,
+    };
+  },
+  generic: (t) => ({ id: t.id ?? t.session ?? t.socket, socket: t.socket }),
+};
+
+function canonicalAgentId(identity: AgentIdentity): string {
+  const prefix = `${identity.cli}:`;
+  return identity.id.startsWith(prefix)
+    ? identity.id
+    : `${prefix}${identity.id}`;
+}
+
+function normalizeLegacyCli(
+  harness: z.output<typeof LegacyHarnessSchema>,
+): AgentCli {
+  return harness === "claude" ? "claude-code" : harness;
+}
+
+function parseRegisteredAgentData(raw: unknown): RegisteredAgent | null {
+  const v1 = RegisteredAgentSchema.safeParse(raw);
+  if (v1.success) return v1.data;
+  const parsed = LegacyV0Schema.safeParse(raw);
+  if (!parsed.success) return null;
+  const legacy = parsed.data;
+  const cli = normalizeLegacyCli(legacy.target.harness);
+  if (legacy.cli !== undefined && normalizeLegacyCli(legacy.cli) !== cli) {
+    return null;
+  }
+  const fields = LEGACY_NORMALIZERS[cli](legacy.target);
+  if (!fields.id) return null;
+  const identity: AgentIdentity = {
+    ...fields,
+    cli,
+    id: fields.id,
+    pid: legacy.pid,
+    cwd: legacy.directory,
+  };
+  const res = RegisteredAgentSchema.safeParse({
+    id: canonicalAgentId(identity),
+    name: legacy.name,
+    cli,
+    directory: legacy.directory,
+    branch: legacy.branch ?? null,
+    pid: legacy.pid,
+    identity,
+    registeredAt: legacy.registeredAt,
+  });
+  return res.success ? res.data : null;
+}
 
 export interface StateDirOptions {
   readonly stateDir?: string;
@@ -264,22 +401,16 @@ function resolveDefaultAgentsDir(env?: NodeJS.ProcessEnv): string {
 async function tryProviderListAgents(
   options?: RegistryOptions,
 ): Promise<RegisteredAgent[] | null> {
-  const provider = await resolveWakeProvider({
+  const res = await tryWakeProvider({
+    verb: "list",
+    schema: ProviderListResponseSchema,
+    payload: { stateDir: resolveStateDir(options) },
     configDir: options?.configDir,
     provider: options?.provider,
     env: options?.env,
-  });
-  if (!provider) return null;
-  const result = await invokeWakeProvider({
-    provider,
-    verb: "list",
-    payload: { stateDir: resolveStateDir(options) },
-    env: options?.env,
     timeoutMs: options?.timeoutMs,
   });
-  if (result.kind === "unsupported") return null;
-  if (result.kind === "error") throw new Error(result.message);
-  return parseProviderAgents(result.data);
+  return res ? res.agents : null;
 }
 
 export async function listAgents(
@@ -466,20 +597,16 @@ function resolveDefaultAgentPid(options: RegisterAgentOptions): number {
   return process.pid;
 }
 
-async function tryProviderRegisterAgent(
+export async function registerAgent(
   options: RegisterAgentOptions,
-  directory: string,
-  pid: number,
-): Promise<RegisteredAgent | null> {
-  const provider = await resolveWakeProvider({
-    configDir: options.configDir,
-    provider: options.provider,
-    env: options.env,
-  });
-  if (!provider) return null;
-  const result = await invokeWakeProvider({
-    provider,
+): Promise<RegisteredAgent> {
+  const directory = path.resolve(
+    options.directory ?? options.identity.cwd ?? process.cwd(),
+  );
+  const pid = resolveDefaultAgentPid(options);
+  const fromProvider = await tryWakeProvider({
     verb: "register",
+    schema: ProviderRegisterResponseSchema,
     payload: {
       stateDir: resolveStateDir(options),
       identity: options.identity,
@@ -488,29 +615,12 @@ async function tryProviderRegisterAgent(
       ...(options.name === undefined ? {} : { name: options.name }),
       ...(options.branch === undefined ? {} : { branch: options.branch }),
     },
+    configDir: options.configDir,
+    provider: options.provider,
     env: options.env,
     timeoutMs: options.timeoutMs,
   });
-  if (result.kind === "unsupported") return null;
-  if (result.kind === "error") throw new Error(result.message);
-  const parsed = ProviderRegisterResponseSchema.safeParse(result.data);
-  if (!parsed.success) {
-    throw new Error(
-      `Wake provider "register" returned invalid payload: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
-    );
-  }
-  return parsed.data.agent;
-}
-
-export async function registerAgent(
-  options: RegisterAgentOptions,
-): Promise<RegisteredAgent> {
-  const directory = path.resolve(
-    options.directory ?? options.identity.cwd ?? process.cwd(),
-  );
-  const pid = resolveDefaultAgentPid(options);
-  const fromProvider = await tryProviderRegisterAgent(options, directory, pid);
-  if (fromProvider !== null) return fromProvider;
+  if (fromProvider !== null) return fromProvider.agent;
 
   const id = canonicalAgentId(options.identity);
   const running = await listAgents({ ...options, provider: null });

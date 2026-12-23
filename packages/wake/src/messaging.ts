@@ -6,9 +6,9 @@ import { defaultRunProcess } from "./process.ts";
 import {
   ProviderMessageResponseSchema,
   ProviderSpawnResponseSchema,
-  invokeWakeProvider,
-  resolveWakeProvider,
+  tryWakeProvider,
 } from "./provider.ts";
+import type { ProviderMessageResponse } from "./provider.ts";
 import {
   findAgent,
   listAgents,
@@ -89,52 +89,16 @@ function formatMessageLine(input: {
   return `${header}:\n\n${input.text}`;
 }
 
-async function tryProviderSendMessage(input: {
-  readonly options: SendMessageOptions;
-  readonly env: NodeJS.ProcessEnv;
-  readonly session: string;
-  readonly subagent: string | null;
-  readonly text: string | null;
-  readonly from: string;
-  readonly line: string;
-}): Promise<SendMessageResult | null> {
-  const { options, env, session, subagent, text, from, line } = input;
-  const provider = await resolveWakeProvider({
-    configDir: options.configDir,
-    provider: options.provider,
-    env,
-  });
-  if (!provider) return null;
-  const result = await invokeWakeProvider({
-    provider,
-    verb: "message",
-    payload: {
-      stateDir: resolveStateDir({ stateDir: options.stateDir, env }),
-      to: options.to,
-      session,
-      subagent,
-      text,
-      ack: options.ack === true,
-      from,
-      line,
-    },
-    env,
-    timeoutMs: options.timeoutMs,
-  });
-  if (result.kind === "unsupported") return null;
-  if (result.kind === "error") throw new Error(result.message);
-  const parsed = ProviderMessageResponseSchema.safeParse(result.data);
-  if (!parsed.success) {
-    throw new Error(
-      `Wake provider "message" returned invalid payload: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
-    );
-  }
+function toProviderMessageResult(
+  res: ProviderMessageResponse,
+  subagent: string | null,
+  line: string,
+): SendMessageResult {
   return {
-    agent: parsed.data.agent,
-    subagent:
-      parsed.data.subagent === undefined ? subagent : parsed.data.subagent,
-    line: parsed.data.line ?? line,
-    wake: parsed.data.wake,
+    agent: res.agent,
+    subagent: res.subagent === undefined ? subagent : res.subagent,
+    line: res.line ?? line,
+    wake: res.wake,
   };
 }
 
@@ -147,27 +111,38 @@ export async function sendMessageToAgent(
   const from = options.from?.trim() || "pair";
   const line = formatMessageLine({ from, text, subagent });
   const wakeOff = isWakeOff(env, options);
-
-  if (!wakeOff) {
-    const fromProvider = await tryProviderSendMessage({
-      options,
-      env,
-      session,
-      subagent,
-      text,
-      from,
-      line,
-    });
-    if (fromProvider !== null) return fromProvider;
-  }
-
   const providerOpt = wakeOff ? null : options.provider;
-  const agent = await findAgent(session, {
+  const shared = {
     stateDir: options.stateDir,
     configDir: options.configDir,
     provider: providerOpt,
     timeoutMs: options.timeoutMs,
     env,
+  };
+
+  if (!wakeOff) {
+    const fromProvider = await tryWakeProvider({
+      verb: "message",
+      schema: ProviderMessageResponseSchema,
+      payload: {
+        stateDir: resolveStateDir({ stateDir: options.stateDir, env }),
+        to: options.to,
+        session,
+        subagent,
+        text,
+        ack: options.ack === true,
+        from,
+        line,
+      },
+      ...shared,
+    });
+    if (fromProvider !== null) {
+      return toProviderMessageResult(fromProvider, subagent, line);
+    }
+  }
+
+  const agent = await findAgent(session, {
+    ...shared,
     isPidAlive: options.isPidAlive,
   });
   if (!agent) {
@@ -175,22 +150,15 @@ export async function sendMessageToAgent(
       `No running agent matches "${session}". Register an agent first or check active agents.`,
     );
   }
-
   const targetIdentity: AgentIdentity = subagent
     ? { ...agent.identity, subagent }
     : agent.identity;
-
   const wake = await wakeAgent(targetIdentity, line, {
-    stateDir: options.stateDir,
-    configDir: options.configDir,
-    provider: providerOpt,
-    timeoutMs: options.timeoutMs,
-    env,
+    ...shared,
     wakeMode: options.wakeMode,
     adapters: options.adapters,
     runProcess: options.runProcess,
   });
-
   return { agent, subagent, line, wake };
 }
 
@@ -275,7 +243,7 @@ function buildSpawnProviderPayload(input: {
   readonly cli: string;
   readonly command?: readonly string[];
 }): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
+  return {
     stateDir: resolveStateDir({
       stateDir: input.options.stateDir,
       env: input.env,
@@ -283,49 +251,14 @@ function buildSpawnProviderPayload(input: {
     cli: input.cli,
     directory: input.directory,
     fullPrompt: input.fullPrompt,
-  };
-  if (input.options.name !== undefined) payload.name = input.options.name;
-  if (input.options.prompt !== undefined) payload.prompt = input.options.prompt;
-  if (input.options.args !== undefined) payload.args = [...input.options.args];
-  if (input.command !== undefined) payload.command = [...input.command];
-  return payload;
-}
-
-async function tryProviderSpawnAgent(input: {
-  readonly options: SpawnAgentOptions;
-  readonly env: NodeJS.ProcessEnv;
-  readonly directory: string;
-  readonly fullPrompt: string;
-  readonly cli: string;
-  readonly command?: readonly string[];
-}): Promise<SpawnAgentResult | null> {
-  const { options, env, directory } = input;
-  const provider = await resolveWakeProvider({
-    configDir: options.configDir,
-    provider: options.provider,
-    env,
-  });
-  if (!provider) return null;
-  const result = await invokeWakeProvider({
-    provider,
-    verb: "spawn",
-    payload: buildSpawnProviderPayload(input),
-    env,
-    timeoutMs: options.timeoutMs,
-  });
-  if (result.kind === "unsupported") return null;
-  if (result.kind === "error") throw new Error(result.message);
-  const parsed = ProviderSpawnResponseSchema.safeParse(result.data);
-  if (!parsed.success) {
-    throw new Error(
-      `Wake provider "spawn" returned invalid payload: ${parsed.error.issues[0]?.message ?? "schema mismatch"}`,
-    );
-  }
-  return {
-    cli: parsed.data.cli,
-    command: parsed.data.command,
-    directory: parsed.data.directory ?? directory,
-    agent: parsed.data.agent,
+    ...(input.options.name === undefined ? {} : { name: input.options.name }),
+    ...(input.options.prompt === undefined
+      ? {}
+      : { prompt: input.options.prompt }),
+    ...(input.options.args === undefined
+      ? {}
+      : { args: [...input.options.args] }),
+    ...(input.command === undefined ? {} : { command: [...input.command] }),
   };
 }
 
@@ -380,30 +313,44 @@ async function spawnAgentBuiltin(input: {
   return { cli, command, directory, agent };
 }
 
-export async function spawnAgent(
-  options: SpawnAgentOptions,
-): Promise<SpawnAgentResult> {
+function resolveSpawnContext(options: SpawnAgentOptions) {
   if (options.name !== undefined) validateAgentName(options.name);
   const env = options.env ?? process.env;
   const directory = path.resolve(options.dir ?? process.cwd());
   const adapter = findAdapterByCliOrCommand(options.cli, options.adapters);
-  const prompt = buildSpawnPrompt(options.name, options.prompt);
+  const fullPrompt = buildSpawnPrompt(options.name, options.prompt);
   const command = adapter?.launchArgs?.({
     name: options.name,
-    prompt,
+    prompt: fullPrompt,
     args: options.args,
   });
+  return { env, directory, adapter, fullPrompt, command };
+}
 
-  const fromProvider = await tryProviderSpawnAgent({
-    options,
+export async function spawnAgent(
+  options: SpawnAgentOptions,
+): Promise<SpawnAgentResult> {
+  const { env, directory, adapter, fullPrompt, command } =
+    resolveSpawnContext(options);
+  const fromProvider = await tryWakeProvider({
+    verb: "spawn",
+    schema: ProviderSpawnResponseSchema,
+    payload: buildSpawnProviderPayload({
+      options,
+      env,
+      directory,
+      fullPrompt,
+      cli: adapter?.cli ?? options.cli,
+      command,
+    }),
+    configDir: options.configDir,
+    provider: options.provider,
     env,
-    directory,
-    fullPrompt: prompt,
-    cli: adapter ? adapter.cli : options.cli,
-    command,
+    timeoutMs: options.timeoutMs,
   });
-  if (fromProvider !== null) return fromProvider;
-
+  if (fromProvider !== null) {
+    return { ...fromProvider, directory: fromProvider.directory ?? directory };
+  }
   if (!adapter || !command) {
     throw new Error(
       `Unsupported spawn CLI "${options.cli}". Supported CLIs: claude, codex, copilot, pi, opencode, agy.`,

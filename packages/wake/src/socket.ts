@@ -7,6 +7,7 @@ import { getErrorCode, getErrorMessage } from "./process.ts";
 
 const DEFAULT_SOCKET_TIMEOUT_MS = 5000;
 const EXITED_CODES = new Set(["ENOENT", "ECONNREFUSED"]);
+const MAX_UNIX_SOCKET_PATH_BYTES = 96;
 
 export interface SocketListenerOptions {
   readonly socketPath?: string;
@@ -26,7 +27,7 @@ export type SocketSendResult =
   | { readonly ok: true; readonly value?: unknown }
   | { readonly ok: false; readonly code?: string; readonly reason: string };
 
-const MAX_UNIX_SOCKET_PATH_BYTES = 96;
+export type SocketDeliverHandler = (payload: unknown) => unknown;
 
 function resolveSocketBaseDir(requestedDir?: string): string {
   const candidate = requestedDir ?? os.tmpdir();
@@ -45,16 +46,15 @@ function allocateSocketPath(options?: SocketListenerOptions): {
   if (options?.socketPath) {
     return { socketPath: options.socketPath, ownedDir: null };
   }
-  const baseDir = resolveSocketBaseDir(options?.dir);
-  const ownedDir = mkdtempSync(path.join(baseDir, "pw-"));
+  const ownedDir = mkdtempSync(
+    path.join(resolveSocketBaseDir(options?.dir), "pw-"),
+  );
   const socketPath =
     process.platform === "win32"
       ? `\\\\.\\pipe\\${path.basename(ownedDir)}`
       : path.join(ownedDir, "w.sock");
   return { socketPath, ownedDir };
 }
-
-export type SocketDeliverHandler = (payload: unknown) => unknown;
 
 function handleSocketConnection(
   connection: net.Socket,
@@ -69,25 +69,17 @@ function handleSocketConnection(
     const newline = buffer.indexOf("\n");
     if (newline < 0) return;
     handled = true;
-    const raw = buffer.slice(0, newline);
-    void dispatchPayload(connection, raw, deliver);
+    void (async () => {
+      try {
+        const value = await deliver(JSON.parse(buffer.slice(0, newline)));
+        connection.end(
+          value === undefined ? "ok\n" : `ok ${JSON.stringify(value)}\n`,
+        );
+      } catch (err) {
+        connection.end(`${getErrorMessage(err)}\n`);
+      }
+    })();
   });
-}
-
-async function dispatchPayload(
-  connection: net.Socket,
-  raw: string,
-  deliver: SocketDeliverHandler,
-): Promise<void> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    const value = await deliver(parsed);
-    const reply =
-      value === undefined ? "ok\n" : `ok ${JSON.stringify(value)}\n`;
-    connection.end(reply);
-  } catch (err) {
-    connection.end(`${getErrorMessage(err)}\n`);
-  }
 }
 
 export function listenSocket(
@@ -113,9 +105,7 @@ export function listenSocket(
           });
           if (ownedDir) {
             await rm(ownedDir, { recursive: true, force: true });
-            return;
-          }
-          if (process.platform !== "win32") {
+          } else if (process.platform !== "win32") {
             await rm(socketPath, { force: true });
           }
         },
@@ -158,25 +148,24 @@ function parseReply(reply: string): SocketSendResult {
   }
 }
 
-export function sendSocketRequest(
+function runSocketClient(
   socketPath: string,
-  payload: unknown,
-  options?: SocketSendOptions,
+  options: SocketSendOptions | undefined,
+  setup: (
+    client: net.Socket,
+    finish: (result: SocketSendResult) => void,
+  ) => void,
 ): Promise<SocketSendResult> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
   return new Promise((resolve) => {
-    let reply = "";
     let settled = false;
     const client = net.connect(socketPath);
-
-    function finish(result: SocketSendResult): void {
+    const finish = (result: SocketSendResult): void => {
       if (settled) return;
       settled = true;
       client.destroy();
       resolve(result);
-    }
-
-    client.setEncoding("utf8");
+    };
     client.setTimeout(timeoutMs, () => {
       finish({
         ok: false,
@@ -184,11 +173,23 @@ export function sendSocketRequest(
         reason: `Wake socket timed out after ${timeoutMs}ms (${socketPath})`,
       });
     });
-    client.on("data", (chunk: string) => {
-      reply += chunk;
-    });
     client.on("error", (err) => {
       finish(describeSocketError(err, socketPath));
+    });
+    setup(client, finish);
+  });
+}
+
+export function sendSocketRequest(
+  socketPath: string,
+  payload: unknown,
+  options?: SocketSendOptions,
+): Promise<SocketSendResult> {
+  return runSocketClient(socketPath, options, (client, finish) => {
+    let reply = "";
+    client.setEncoding("utf8");
+    client.on("data", (chunk: string) => {
+      reply += chunk;
     });
     client.on("end", () => {
       finish(parseReply(reply));
@@ -202,28 +203,7 @@ export function sendSocketLines(
   lines: readonly string[],
   options?: SocketSendOptions,
 ): Promise<SocketSendResult> {
-  const timeoutMs = options?.timeoutMs ?? DEFAULT_SOCKET_TIMEOUT_MS;
-  return new Promise((resolve) => {
-    let settled = false;
-    const client = net.connect(socketPath);
-
-    function finish(result: SocketSendResult): void {
-      if (settled) return;
-      settled = true;
-      client.destroy();
-      resolve(result);
-    }
-
-    client.setTimeout(timeoutMs, () => {
-      finish({
-        ok: false,
-        code: "ETIMEDOUT",
-        reason: `Wake socket timed out after ${timeoutMs}ms (${socketPath})`,
-      });
-    });
-    client.on("error", (err) => {
-      finish(describeSocketError(err, socketPath));
-    });
+  return runSocketClient(socketPath, options, (client, finish) => {
     client.on("close", () => {
       finish({ ok: true });
     });

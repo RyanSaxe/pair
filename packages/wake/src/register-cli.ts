@@ -1,4 +1,6 @@
 import path from "node:path";
+import { parseArgs } from "node:util";
+import { getErrorMessage } from "./process.ts";
 import { registerAgent } from "./registry.ts";
 import { AgentCliSchema, AgentIdentitySchema } from "./types.ts";
 import type { AgentIdentity } from "./types.ts";
@@ -36,9 +38,6 @@ interface ResolvedRegisterIo {
   readonly programName: string;
 }
 
-const VALUE_FLAGS = new Set(["name", "cli", "id", "dir", "branch", "pid"]);
-const BOOLEAN_FLAGS = new Set(["hook", "help"]);
-
 export function formatRegisterHelp(programName = "pair-mcp"): string {
   return [
     `Usage: ${programName} register [--name NAME] [--cli CLI] [--id ID] [--dir DIR] [--branch BRANCH] [--pid PID] [--hook]`,
@@ -67,59 +66,36 @@ function parseOptionalPidFlag(raw: string | undefined): number | undefined {
   throw new Error(`Invalid --pid value: "${raw}".`);
 }
 
-function defaultLocalAgentId(explicitPid: number | undefined): string {
-  const pid = explicitPid ?? (process.ppid > 0 ? process.ppid : process.pid);
-  return `local-${pid}`;
-}
-
-function pickDetectedIdentity(
-  detected: AgentIdentity | null,
-  explicitCli: string | undefined,
-  explicitId: string | undefined,
-): AgentIdentity | null {
-  if (!detected) return null;
-  if (explicitCli !== undefined && explicitCli !== detected.cli) return null;
-  if (explicitId !== undefined && explicitId !== detected.id) return null;
-  return detected;
-}
-
-function mergeHookIdIntoDetected(
-  base: AgentIdentity | null,
-  hookId: string | undefined,
-): AgentIdentity | null {
-  if (!base || !hookId) return base;
-  const id = base.cli === "codex" ? (base.threadId ?? hookId) : hookId;
+function applyHookId(detected: AgentIdentity, hookId: string): AgentIdentity {
+  const id = detected.cli === "codex" ? (detected.threadId ?? hookId) : hookId;
+  const extra =
+    detected.cli === "antigravity"
+      ? { conversationId: detected.conversationId ?? hookId }
+      : {};
   return {
-    ...base,
+    ...detected,
     id,
-    sessionId: base.sessionId ?? hookId,
-    ...(base.cli === "antigravity"
-      ? { conversationId: base.conversationId ?? hookId }
-      : {}),
+    sessionId: detected.sessionId ?? hookId,
+    ...extra,
   };
 }
 
 function resolveBaseIdentity(
   detected: AgentIdentity | null,
   cliOptions: RegisterCliOptions,
-  hookId: string | undefined,
+  hookId?: string,
 ): AgentIdentity | null {
-  const picked = pickDetectedIdentity(detected, cliOptions.cli, cliOptions.id);
-  if (cliOptions.id) return picked;
-  return mergeHookIdIntoDetected(picked, hookId);
+  if (!detected) return null;
+  const cliMismatch =
+    cliOptions.cli !== undefined && cliOptions.cli !== detected.cli;
+  const idMismatch =
+    cliOptions.id !== undefined && cliOptions.id !== detected.id;
+  if (cliMismatch || idMismatch) return null;
+  return !cliOptions.id && hookId ? applyHookId(detected, hookId) : detected;
 }
 
-function resolveIdentityId(
-  cliOptions: RegisterCliOptions,
-  base: AgentIdentity | null,
-  fallback: { readonly hookId?: string; readonly explicitPid?: number },
-): string {
-  return (
-    cliOptions.id ??
-    base?.id ??
-    fallback.hookId ??
-    defaultLocalAgentId(fallback.explicitPid)
-  );
+function defaultLocalId(explicitPid: number | undefined): string {
+  return `local-${explicitPid ?? (process.ppid || process.pid)}`;
 }
 
 function resolveRegisterIdentity(options: {
@@ -130,14 +106,18 @@ function resolveRegisterIdentity(options: {
   readonly explicitPid: number | undefined;
 }): AgentIdentity {
   const { cliOptions, hookId, io, directory, explicitPid } = options;
-  const detected = detectCurrentAgent(io.env, { cwd: directory });
-  const base = resolveBaseIdentity(detected, cliOptions, hookId);
-  const cli = AgentCliSchema.parse(cliOptions.cli ?? base?.cli ?? "generic");
-  const id = resolveIdentityId(cliOptions, base, { hookId, explicitPid });
+  const base = resolveBaseIdentity(
+    detectCurrentAgent(io.env, { cwd: directory }),
+    cliOptions,
+    hookId,
+  );
   const pid = explicitPid ?? base?.pid;
+  const id =
+    [cliOptions.id, base?.id, hookId].find(Boolean) ??
+    defaultLocalId(explicitPid);
   return AgentIdentitySchema.parse({
     ...base,
-    cli,
+    cli: AgentCliSchema.parse(cliOptions.cli ?? base?.cli ?? "generic"),
     id,
     ...(pid === undefined ? {} : { pid }),
     cwd: directory,
@@ -160,15 +140,9 @@ function parseHookPayload(raw: string): { id?: string; cwd?: string } {
   try {
     const parsed: unknown = JSON.parse(trimmed);
     if (typeof parsed !== "object" || parsed === null) return {};
-    const idCandidates = [
-      Reflect.get(parsed, "session_id"),
-      Reflect.get(parsed, "sessionId"),
-      Reflect.get(parsed, "conversation_id"),
-      Reflect.get(parsed, "conversationId"),
-    ];
-    const id = idCandidates.find(
-      (v): v is string => typeof v === "string" && v.trim().length > 0,
-    );
+    const id = ["session_id", "sessionId", "conversation_id", "conversationId"]
+      .map((k) => Reflect.get(parsed, k))
+      .find((v): v is string => typeof v === "string" && v.trim().length > 0);
     const rawCwd: unknown = Reflect.get(parsed, "cwd");
     const cwd =
       typeof rawCwd === "string" && rawCwd.trim().length > 0
@@ -222,93 +196,51 @@ export async function registerFromCliOptions(
   }
 }
 
-function parseBooleanValue(key: string, val: string): boolean {
-  const normalized = val.trim().toLowerCase();
-  if (normalized === "true" || normalized === "1") return true;
-  if (normalized === "false" || normalized === "0") return false;
-  throw new Error(
-    `Invalid boolean value "${val}" for "--${key}". Expected true or false.`,
-  );
-}
-
-interface ParsedRegisterArgv {
+function parseRegisterArgv(argv: readonly string[]): {
   readonly help: boolean;
   readonly options: RegisterCliOptions;
-}
-
-function applyRegisterFlag(state: {
-  readonly key: string;
-  readonly inlineValue?: string;
-  readonly nextToken?: string;
-  readonly values: Map<string, string>;
-  readonly booleans: Set<string>;
-  readonly programName: string;
-}): boolean {
-  const { key, inlineValue, nextToken, values, booleans, programName } = state;
-  if (BOOLEAN_FLAGS.has(key)) {
-    const enabled =
-      inlineValue === undefined ? true : parseBooleanValue(key, inlineValue);
-    if (enabled) booleans.add(key);
-    else booleans.delete(key);
-    return false;
-  }
-  if (!VALUE_FLAGS.has(key)) {
-    throw new Error(
-      `Unknown flag "--${key}" for "${programName} register". Run "${programName} register --help".`,
-    );
-  }
-  if (inlineValue !== undefined) {
-    values.set(key, inlineValue);
-    return false;
-  }
-  if (nextToken === undefined || nextToken === "--") {
-    throw new Error(`Flag "--${key}" requires a value.`);
-  }
-  values.set(key, nextToken);
-  return true;
-}
-
-function parseRegisterArgv(
-  argv: readonly string[],
-  programName: string,
-): ParsedRegisterArgv {
-  const values = new Map<string, string>();
-  const booleans = new Set<string>();
-  for (let i = 0; i < argv.length; i += 1) {
-    const token = argv[i];
-    if (token === undefined) continue;
-    if (token === "-h" || token === "--help") {
-      booleans.add("help");
+} {
+  const normalized: string[] = [];
+  for (const token of argv) {
+    const m = /^--(hook|help)=(.+)$/i.exec(token);
+    if (!m) {
+      normalized.push(token);
       continue;
     }
-    if (!token.startsWith("--")) {
+    const key = m[1] ?? "";
+    const val = (m[2] ?? "").trim().toLowerCase();
+    if (val === "true" || val === "1") normalized.push(`--${key}`);
+    else if (val !== "false" && val !== "0") {
       throw new Error(
-        `Unexpected argument "${token}" for "${programName} register". Run "${programName} register --help".`,
+        `Invalid boolean value "${m[2]}" for "--${key}". Expected true or false.`,
       );
     }
-    const eq = token.indexOf("=");
-    const key = eq > 2 ? token.slice(2, eq) : token.slice(2);
-    const inlineValue = eq > 2 ? token.slice(eq + 1) : undefined;
-    const consumedNext = applyRegisterFlag({
-      key,
-      inlineValue,
-      nextToken: argv[i + 1],
-      values,
-      booleans,
-      programName,
-    });
-    if (consumedNext) i += 1;
   }
-  return {
-    help: booleans.has("help"),
+  const { values } = parseArgs({
+    args: normalized,
     options: {
-      name: values.get("name"),
-      cli: values.get("cli"),
-      id: values.get("id"),
-      dir: values.get("dir"),
-      branch: values.get("branch"),
-      pid: values.get("pid"),
-      hook: booleans.has("hook"),
+      help: { type: "boolean", short: "h", default: false },
+      hook: { type: "boolean", default: false },
+      name: { type: "string" },
+      cli: { type: "string" },
+      id: { type: "string" },
+      dir: { type: "string" },
+      branch: { type: "string" },
+      pid: { type: "string" },
+    },
+    strict: true,
+    allowPositionals: false,
+  });
+  return {
+    help: values.help,
+    options: {
+      name: values.name,
+      cli: values.cli,
+      id: values.id,
+      dir: values.dir,
+      branch: values.branch,
+      pid: values.pid,
+      hook: values.hook,
     },
   };
 }
@@ -322,7 +254,7 @@ export async function runRegisterCli(
     (token) => token === "--hook" || token === "--hook=true",
   );
   try {
-    const parsed = parseRegisterArgv(argv, resolvedIo.programName);
+    const parsed = parseRegisterArgv(argv);
     if (parsed.help) {
       resolvedIo.out(formatRegisterHelp(resolvedIo.programName));
       return 0;
@@ -330,8 +262,7 @@ export async function runRegisterCli(
     return await registerFromCliOptions(parsed.options, io);
   } catch (error) {
     if (isHookHint) return 0;
-    const message = error instanceof Error ? error.message : String(error);
-    resolvedIo.err(message);
+    resolvedIo.err(getErrorMessage(error));
     return 1;
   }
 }
