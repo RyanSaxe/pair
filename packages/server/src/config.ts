@@ -3,6 +3,7 @@ import path from "node:path";
 import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
+import { UserConfigSchema } from "./compiler/settings.ts";
 import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 
 export const DEFAULT_HUB_PORT = 4747;
@@ -81,12 +82,12 @@ export const OverlayPreferencesSchema = z.object({
 
 export type OverlayPreferencesConfig = z.infer<typeof OverlayPreferencesSchema>;
 
-export const ServerConfigSchema = z.object({
+export const ServerConfigSchema = UserConfigSchema.extend({
   theme: ThemeConfigSchema.default({}),
   host: z.string().min(1).optional(),
   wake: WakeConfigSchema.optional(),
   overlay: OverlayPreferencesSchema.optional(),
-});
+}).passthrough();
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
 
@@ -288,7 +289,14 @@ export function saveConfig(
     current.overlay,
     parsedPatch.overlay,
   );
+  const {
+    host: _prevHost,
+    wake: _prevWake,
+    overlay: _prevOverlay,
+    ...preserved
+  } = current;
   const nextConfig = ServerConfigSchema.parse({
+    ...preserved,
     theme: nextTheme,
     ...(nextHost ? { host: nextHost } : {}),
     ...(nextWake ? { wake: nextWake } : {}),

@@ -417,3 +417,34 @@ if (input.verb === "list") {
   assert.match(logged.message, /Do not post in any review thread/);
   assert.match(logged.message, /set_status/);
 });
+
+void test("saveConfig preserves compiler UserConfigSchema fields (codeTheme, cdn, componentsDir) across UI config updates", (t) => {
+  const configDir = makeTempDir(t, "pair-config-preserve-");
+  const cfgPath = path.join(configDir, "config.json");
+  writeFileSync(
+    cfgPath,
+    JSON.stringify({
+      codeTheme: { light: "github-light", dark: "catppuccin-mocha" },
+      cdn: "off",
+      componentsDir: "~/custom-components",
+    }),
+    "utf8",
+  );
+
+  const saved = saveConfig(
+    { theme: { preset: "tokyo-night", mode: "dark" } },
+    configDir,
+  );
+  assert.deepEqual(saved.codeTheme, {
+    light: "github-light",
+    dark: "catppuccin-mocha",
+  });
+  assert.equal(saved.cdn, "off");
+  assert.equal(saved.componentsDir, "~/custom-components");
+
+  const reloaded = loadConfig(configDir);
+  assert.deepEqual(reloaded.codeTheme, saved.codeTheme);
+  assert.equal(reloaded.cdn, "off");
+  assert.equal(reloaded.componentsDir, "~/custom-components");
+  assert.equal(reloaded.theme.preset, "tokyo-night");
+});

@@ -19,7 +19,7 @@ export interface UserConfig {
   componentsDir?: string;
 }
 
-const UserConfigSchema = z.object({
+export const UserConfigSchema = z.object({
   codeTheme: z
     .object({
       light: z.string().optional(),
