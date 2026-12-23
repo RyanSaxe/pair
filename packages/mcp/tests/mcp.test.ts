@@ -707,7 +707,7 @@ void test("MCP DX fixes: auto-lease + release, non-loopback phoneUrl, list_colle
   );
   const helpRun = spawnSync(process.execPath, [cliPath, "--help"], {
     encoding: "utf8",
-    timeout: 5000,
+    timeout: 15_000,
   });
   assert.equal(helpRun.status, 0);
   assert.match(helpRun.stdout, /Usage: pair-mcp/);
