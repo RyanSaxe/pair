@@ -13,6 +13,7 @@ import { formatOverlayThemeCss, renderArtifactHtml } from "./html.ts";
 import {
   buildOverlayInjectionHtml,
   escapeHtml,
+  parsePositiveInt,
   readJsonBody,
   sendError,
   sendHtml,
@@ -45,26 +46,35 @@ function parseRelayableSseEvent(value: unknown): SseEventName | null {
   return RELAYABLE_SSE_EVENTS.get(value) ?? null;
 }
 
-let cachedHubVersion: string | null = null;
+const cachedPackageVersions = new Map<string, string>();
 
-export function getHubPackageVersion(): string {
-  if (cachedHubVersion !== null) return cachedHubVersion;
+export function readPackageVersion(
+  importMetaUrl: string,
+  fallback = "0.0.0-v1",
+): string {
+  const cached = cachedPackageVersions.get(importMetaUrl);
+  if (cached !== undefined) return cached;
   try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
+    const here = path.dirname(fileURLToPath(importMetaUrl));
     const pkgPath = path.resolve(here, "..", "package.json");
     const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
     if (typeof parsed === "object" && parsed !== null) {
       const version = Reflect.get(parsed, "version");
       if (typeof version === "string" && version.trim().length > 0) {
-        cachedHubVersion = version.trim();
-        return cachedHubVersion;
+        const trimmed = version.trim();
+        cachedPackageVersions.set(importMetaUrl, trimmed);
+        return trimmed;
       }
     }
   } catch {
     // Fall back to default version string if package.json is unavailable.
   }
-  cachedHubVersion = "0.0.0-v1";
-  return cachedHubVersion;
+  cachedPackageVersions.set(importMetaUrl, fallback);
+  return fallback;
+}
+
+export function getHubPackageVersion(): string {
+  return readPackageVersion(import.meta.url);
 }
 
 const MAX_RPC_BODY_BYTES = 16 * 1024 * 1024;
@@ -179,10 +189,7 @@ export function handleLifecycleRoutes(
   if (method !== "POST") return false;
   if (pathname === "/api/system/broadcast") return handleBroadcastRelay(ctx);
   if (pathname === "/api/system/rpc") return handleSystemRpc(ctx);
-  if (
-    pathname === "/api/system/shutdown" ||
-    pathname === "/api/system/restart"
-  ) {
+  if (pathname === "/api/system/shutdown") {
     return handleShutdownRoute(ctx);
   }
   return false;
@@ -191,12 +198,6 @@ export function handleLifecycleRoutes(
 const GENERIC_COLLECTION_RE = /^\/s\/([^/]+)$/;
 const GENERIC_COLLECTION_PAGE_RE =
   /^\/s\/([^/]+)\/p\/([^/]+)(?:\/(module\.js|data\.json))?$/;
-
-function parsePositiveRev(raw: string | null): number | undefined {
-  if (!raw || !/^\d+$/.test(raw)) return undefined;
-  const parsed = Number(raw);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
-}
 
 export function buildCollectionOutline(options: {
   ctx: ServerRouteContext;
@@ -345,12 +346,12 @@ async function handleGenericCollectionPage(options: {
     serveRevisionDataJson(
       ctx,
       page.artifactId,
-      parsePositiveRev(ctx.url.searchParams.get("rev")),
+      parsePositiveInt(ctx.url.searchParams.get("rev")),
     );
     return true;
   }
 
-  const queryRev = parsePositiveRev(ctx.url.searchParams.get("rev"));
+  const queryRev = parsePositiveInt(ctx.url.searchParams.get("rev"));
   const read = ctx.store.readRevision(page.artifactId, queryRev);
   if (!read) {
     sendError(ctx.res, 404, "Collection page revision not found.");

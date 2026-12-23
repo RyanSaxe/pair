@@ -3,11 +3,7 @@ import type { ServerResponse } from "node:http";
 import { readOverlayDistFile } from "@ryansaxe/pair-overlay";
 import type { ThreadMessage } from "@ryansaxe/pair-protocol";
 import { readUiVendorFile } from "@ryansaxe/pair-ui/vendor";
-import {
-  HighlightBatchRequestSchema,
-  HighlightDiffRequestSchema,
-  HighlightRequestSchema,
-} from "./compiler/highlight.ts";
+import { HighlightBatchRequestSchema } from "./compiler/highlight.ts";
 import {
   buildHtmlReplyShellHtml,
   buildTsxReplyShellHtml,
@@ -119,11 +115,8 @@ function serveVendorAsset(ctx: ServerRouteContext, relPath: string): boolean {
 
 function isCorsStaticOrComputePath(pathname: string): boolean {
   return (
-    pathname === "/assets/overlay.js" ||
     pathname.startsWith("/__pair/overlay/") ||
     pathname.startsWith("/__pair/vendor/") ||
-    pathname === "/__pair/highlight" ||
-    pathname === "/__pair/highlight-diff" ||
     pathname === "/__pair/api/highlight-batch" ||
     pathname.startsWith("/__pair/reply/")
   );
@@ -133,25 +126,11 @@ async function handleHighlightRoutes(
   ctx: ServerRouteContext,
 ): Promise<boolean> {
   if (ctx.method !== "POST") return false;
-  if (ctx.pathname === "/__pair/highlight") {
-    const raw = await readJsonBody(ctx.req);
-    const input = HighlightRequestSchema.parse(raw);
-    const result = await ctx.highlighter.highlight(input);
-    sendJsonWithCors(ctx.res, 200, result);
-    return true;
-  }
   if (ctx.pathname === "/__pair/api/highlight-batch") {
     const raw = await readJsonBody(ctx.req);
     const input = HighlightBatchRequestSchema.parse(raw);
     const results = await ctx.highlighter.highlightBatch(input.items);
     sendJsonWithCors(ctx.res, 200, { results });
-    return true;
-  }
-  if (ctx.pathname === "/__pair/highlight-diff") {
-    const raw = await readJsonBody(ctx.req);
-    const input = HighlightDiffRequestSchema.parse(raw);
-    const result = await ctx.highlighter.highlightDiff(input);
-    sendJsonWithCors(ctx.res, 200, result);
     return true;
   }
   return false;
@@ -291,9 +270,6 @@ async function handleReplyView(
 
 function handleStaticAssetGet(ctx: ServerRouteContext): boolean {
   if (ctx.method !== "GET") return false;
-  if (ctx.pathname === "/assets/overlay.js") {
-    return serveOverlayAsset(ctx, "overlay.js");
-  }
   if (ctx.pathname.startsWith("/__pair/overlay/")) {
     const relPath = decodeSegment(
       ctx.pathname.slice("/__pair/overlay/".length),

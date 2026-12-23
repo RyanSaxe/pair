@@ -184,9 +184,9 @@ void test("reviewer replies across all reply endpoints wake thread.lease first, 
     .object({ thread: ThreadSchema })
     .parse(await createRes2.json()).thread;
 
-  // Reply to thread 1 via overlay artifact /reply endpoint with selectedOptionId only
+  // Reply to thread 1 via overlay artifact /messages endpoint with selectedOptionId only
   const reply1 = await fetch(
-    `${env.url}/__pair/api/artifacts/spec-1/threads/${t1.id}/reply`,
+    `${env.url}/__pair/api/artifacts/spec-1/threads/${t1.id}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },

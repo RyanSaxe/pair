@@ -11,6 +11,7 @@ import type {
   LivenessState,
   NotificationCategory,
   NotificationItem,
+  Thread,
 } from "@ryansaxe/pair-protocol";
 import { z } from "zod";
 import type { ShikiHighlightService } from "./compiler/highlight.ts";
@@ -29,6 +30,7 @@ import {
 } from "./html.ts";
 import {
   HttpError,
+  parsePositiveInt,
   readJsonBody,
   sendError,
   sendHtml,
@@ -44,6 +46,7 @@ import {
   CreateArtifactInputSchema,
 } from "./storage.ts";
 import type { PairStore } from "./storage.ts";
+import { resolveThreadMeta } from "./thread-meta.ts";
 
 export interface HubRpcRequest {
   readonly method: string;
@@ -125,11 +128,17 @@ export async function computeArtifactLiveness(
   });
 }
 
+export interface TargetNotificationHub {
+  readonly store: PairStore;
+  readonly indexDb: PairIndexDb;
+  readonly sse: SseBroker;
+}
+
 function resolveTargetNotificationMeta(
-  ctx: ServerRouteContext,
+  hub: TargetNotificationHub,
   targetId: string,
 ): { baseHref: string; providerId: string; namespace: string } {
-  const artifact = ctx.store.getArtifact(targetId);
+  const artifact = hub.store.getArtifact(targetId);
   if (artifact) {
     return {
       baseHref: `/a/${targetId}`,
@@ -137,7 +146,7 @@ function resolveTargetNotificationMeta(
       namespace: resolveNamespace(artifact.namespace, artifact.providerId),
     };
   }
-  const collection = ctx.store.getCollection(targetId);
+  const collection = hub.store.getCollection(targetId);
   if (collection) {
     return {
       baseHref: collection.baseHref ?? `/s/${targetId}`,
@@ -153,39 +162,55 @@ function resolveTargetNotificationMeta(
 }
 
 export function createTargetNotification(
-  ctx: ServerRouteContext,
+  hub: TargetNotificationHub,
   options: {
     targetId: string;
     title: string;
     summary: string;
     category: NotificationCategory;
     fragment?: string;
+    thread?: Thread;
     href?: string;
     fallbackHref?: string;
     namespace?: string;
     providerId?: string;
   },
 ): NotificationItem {
-  const meta = resolveTargetNotificationMeta(ctx, options.targetId);
-  const defaultHref = options.fragment
-    ? `${meta.baseHref}#${options.fragment}`
-    : meta.baseHref;
+  let defaultHref: string;
+  let defaultFallbackHref: string;
+  let defaultProviderId: string;
+  let defaultNamespace: string;
+  if (options.thread) {
+    const meta = resolveThreadMeta(hub.store, options.thread);
+    defaultHref = meta.href;
+    defaultFallbackHref = meta.fallbackHref;
+    defaultProviderId = meta.providerId;
+    defaultNamespace = meta.namespace;
+  } else {
+    const meta = resolveTargetNotificationMeta(hub, options.targetId);
+    defaultHref = options.fragment
+      ? `${meta.baseHref}#${options.fragment}`
+      : meta.baseHref;
+    defaultFallbackHref = meta.baseHref;
+    defaultProviderId = meta.providerId;
+    defaultNamespace = meta.namespace;
+  }
   const item = NotificationItemSchema.parse({
     id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: options.providerId ?? meta.providerId,
-    namespace: options.namespace ?? meta.namespace,
+    providerId: options.providerId ?? defaultProviderId,
+    namespace: options.namespace ?? defaultNamespace,
     targetId: options.targetId,
     title: options.title,
-    summary: options.summary,
+    summary: options.summary.trim() || options.title,
     category: options.category,
     href: options.href ?? defaultHref,
-    fallbackHref: options.fallbackHref ?? meta.baseHref,
+    fallbackHref: options.fallbackHref ?? defaultFallbackHref,
     unread: true,
     createdAt: new Date().toISOString(),
   });
-  ctx.store.saveNotification(item);
-  ctx.indexDb.upsertNotification(item);
-  ctx.sse.broadcast("notification:created", item);
+  hub.store.saveNotification(item);
+  hub.indexDb.upsertNotification(item);
+  hub.sse.broadcast("notification:created", item);
   return item;
 }
 
@@ -440,12 +465,6 @@ async function handleMarkNotificationRead(
   await ctx.plugins.markProviderNotificationRead(id);
   ctx.sse.broadcast("notification:read", { id });
   sendJson(ctx.res, 200, { ok: true, id });
-}
-
-export function parsePositiveInt(raw: string | null): number | undefined {
-  if (!raw) return undefined;
-  const parsed = Number(raw);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 async function handleSearchQuery(ctx: ServerRouteContext): Promise<void> {
@@ -718,11 +737,6 @@ const ARTIFACT_API_ROUTES: readonly RouteRule[] = [
   {
     methods: ["POST"],
     pattern: /^\/api\/artifacts\/([^/]+)\/revisions$/,
-    handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
-  },
-  {
-    methods: ["PUT"],
-    pattern: /^\/api\/artifacts\/([^/]+)$/,
     handle: (ctx, m) => handleAddRevision(ctx, decodeSegment(m[1] ?? "")),
   },
   {

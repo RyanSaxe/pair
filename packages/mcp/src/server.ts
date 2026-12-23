@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { readPackageVersion } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { buildComponentReference } from "./component-reference.ts";
 import type { DaemonRpcExecutor } from "./daemon-rpc.ts";
@@ -58,26 +59,8 @@ export interface CreatePairMcpServerOptions {
   readonly remoteExecutor?: DaemonRpcExecutor;
 }
 
-let cachedMcpVersion: string | null = null;
-
 export function getMcpPackageVersion(): string {
-  if (cachedMcpVersion !== null) return cachedMcpVersion;
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const pkgPath = path.resolve(here, "..", "package.json");
-    const parsed: unknown = JSON.parse(readFileSync(pkgPath, "utf8"));
-    if (typeof parsed === "object" && parsed !== null) {
-      const version = Reflect.get(parsed, "version");
-      if (typeof version === "string" && version.trim().length > 0) {
-        cachedMcpVersion = version.trim();
-        return cachedMcpVersion;
-      }
-    }
-  } catch {
-    // Fall back to default version string if package.json is unavailable.
-  }
-  cachedMcpVersion = "0.0.0-v1";
-  return cachedMcpVersion;
+  return readPackageVersion(import.meta.url);
 }
 
 function defaultReferencesDir(): string {

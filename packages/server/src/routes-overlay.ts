@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createReadStream, statSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   ReactionSchema,
@@ -10,8 +10,13 @@ import type {
   Note as OverlayNote,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { z } from "zod";
-import { assertSafeId, ensureDir, isEnoent } from "./fs-utils.ts";
-import { readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import { assertSafeId, ensureDir } from "./fs-utils.ts";
+import {
+  readJsonBody,
+  sendContainedFile,
+  sendError,
+  sendJson,
+} from "./http-utils.ts";
 import { recordWakeMilestoneIfLive } from "./live-status.ts";
 import { handleArchiveTarget } from "./overlay-archive.ts";
 import {
@@ -48,7 +53,6 @@ import {
   writeOverlaySidecar,
 } from "./overlay-store.ts";
 import type { AssetMeta } from "./overlay-store.ts";
-import { serveReplyView } from "./routes-assets.ts";
 import { decodeSegment } from "./routes-system.ts";
 import type { ServerRouteContext } from "./routes-system.ts";
 import {
@@ -129,27 +133,14 @@ const JsonAssetUploadBodySchema = z.object({
 });
 
 const TARGET_ARTIFACTS_PREFIX = "/__pair/api/artifacts/";
-const TARGET_SHORT_PREFIX = "/__pair/api/";
 
 function parseOverlayTargetPath(
   pathname: string,
 ): { targetId: string; subPath: string } | null {
-  if (
-    pathname === "/__pair/api/artifacts" ||
-    pathname === "/__pair/api/threads" ||
-    pathname.startsWith("/__pair/api/threads/") ||
-    pathname === "/__pair/api/highlight-batch"
-  ) {
+  if (!pathname.startsWith(TARGET_ARTIFACTS_PREFIX)) {
     return null;
   }
-  let rest: string;
-  if (pathname.startsWith(TARGET_ARTIFACTS_PREFIX)) {
-    rest = pathname.slice(TARGET_ARTIFACTS_PREFIX.length);
-  } else if (pathname.startsWith(TARGET_SHORT_PREFIX)) {
-    rest = pathname.slice(TARGET_SHORT_PREFIX.length);
-  } else {
-    return null;
-  }
+  const rest = pathname.slice(TARGET_ARTIFACTS_PREFIX.length);
   const slash = rest.indexOf("/");
   if (slash <= 0) return null;
   const targetId = decodeSegment(rest.slice(0, slash));
@@ -658,34 +649,12 @@ function handleGetAsset(
     sendError(ctx.res, 404, "Attachment not found.");
     return Promise.resolve();
   }
-  const absPath = path.resolve(ctx.store.stateDir, match.path);
-  const prefix = `${ctx.store.stateDir}${path.sep}`;
-  if (!absPath.startsWith(prefix)) {
-    sendError(ctx.res, 403, "Invalid attachment path.");
-    return Promise.resolve();
-  }
-  let size: number;
-  try {
-    size = statSync(absPath).size;
-  } catch (error) {
-    if (isEnoent(error)) {
-      sendError(ctx.res, 404, "Attachment file missing.");
-      return Promise.resolve();
-    }
-    throw error;
-  }
-  ctx.res.writeHead(200, {
-    "Access-Control-Allow-Origin": "*",
-    "Content-Type": match.mimeType,
-    "Content-Length": size,
-    "Content-Disposition": `inline; filename="${match.name}"`,
-    "Cache-Control": "private, max-age=3600",
-  });
-  return new Promise((resolve, reject) => {
-    const stream = createReadStream(absPath);
-    stream.on("end", resolve);
-    stream.on("error", reject);
-    stream.pipe(ctx.res);
+  return sendContainedFile(ctx.res, {
+    rootDir: ctx.store.stateDir,
+    relPath: match.path,
+    mimeType: match.mimeType,
+    fileName: match.name,
+    cors: true,
   });
 }
 
@@ -774,22 +743,14 @@ async function handleCreateSubmission(
 
 const NOTE_ID_RE = /^\/notes\/([^/]+)$/;
 const THREAD_ID_RE = /^\/threads\/([^/]+)$/;
-const THREAD_MSG_RE = /^\/threads\/([^/]+)\/(?:messages|reply)$/;
+const THREAD_MSG_RE = /^\/threads\/([^/]+)\/messages$/;
 const CROSS_TARGET_REPLY_RE =
   /^\/__pair\/api\/threads\/([^/]+)\/([^/]+)\/reply$/;
-const ASSET_ID_RE = /^\/(?:assets|attachments)\/([^/]+)$/;
-const SHORT_REPLY_VIEW_RE = /^\/([^/]+)\/([^/]+)$/;
+const ASSET_ID_RE = /^\/assets\/([^/]+)$/;
 
 const OVERLAY_GET_HANDLERS: Readonly<
   Record<string, (ctx: ServerRouteContext, targetId: string) => void>
 > = {
-  "/artifacts": (ctx) => {
-    sendJson(ctx.res, 200, {
-      artifacts: buildArtifactIndexEntries(ctx.store, {
-        resolveKindLabel: (id) => ctx.plugins.getPlugin(id)?.kindLabel,
-      }),
-    });
-  },
   "/state": (ctx, targetId) => {
     sendJson(ctx.res, 200, buildArtifactSnapshot(ctx.store, targetId));
   },
@@ -830,17 +791,6 @@ async function handleOverlayGet(
     await handleGetAsset(ctx, targetId, decodeSegment(assetMatch[1] ?? ""));
     return true;
   }
-  if (ctx.url.searchParams.has("kind")) {
-    const replyMatch = SHORT_REPLY_VIEW_RE.exec(subPath);
-    if (replyMatch) {
-      await serveReplyView(ctx, {
-        targetId,
-        threadId: decodeSegment(replyMatch[1] ?? ""),
-        messageId: decodeSegment(replyMatch[2] ?? ""),
-      });
-      return true;
-    }
-  }
   return false;
 }
 
@@ -854,9 +804,7 @@ const OVERLAY_POST_HANDLERS: Readonly<
   "/threads": handleCreateOverlayThread,
   "/inputs": handleMergeInputs,
   "/assets": handleUploadAsset,
-  "/attachments": handleUploadAsset,
   "/submissions": handleCreateSubmission,
-  "/submit": handleCreateSubmission,
   "/wake-retry": handleWakeRetry,
   "/ping-run": handlePingRun,
   "/archive": handleArchiveTarget,

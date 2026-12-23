@@ -1,30 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import {
-  NotificationItemSchema,
-  deriveLiveness,
-  resolveNamespace,
-} from "@ryansaxe/pair-protocol";
+import { deriveLiveness } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
-  Artifact,
   Attachment,
   Collection,
   FeedbackBatch,
-  LivenessState,
   Thread,
 } from "@ryansaxe/pair-protocol";
-import {
-  checkUpstreamReachable,
-  isLoopbackUrl,
-  resolveThreadMeta,
-} from "@ryansaxe/pair-server";
+import { createTargetNotification, isLoopbackUrl } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import {
   detectCurrentAgent,
   findAgentByAncestorPids,
   getAncestorPids,
+  isProcessAlive,
   registerAgent,
 } from "@ryansaxe/pair-wake";
 import type { AgentIdentity, RegisteredAgent } from "@ryansaxe/pair-wake";
@@ -160,20 +151,6 @@ function canonicalHolderId(detected: AgentIdentity | null): string {
     : `${prefix}${detected.id}`;
 }
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      error && typeof error === "object" && "code" in error
-        ? String(Reflect.get(error, "code"))
-        : "";
-    return code === "EPERM";
-  }
-}
-
 function isLeaseOwnedByLiveOtherProcess(
   lease: AgentLease | null | undefined,
   selfPid: number,
@@ -181,7 +158,7 @@ function isLeaseOwnedByLiveOtherProcess(
   if (!lease || lease.pid === undefined || lease.pid === selfPid) return false;
   const expiresAtMs = Date.parse(lease.expiresAt);
   if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return false;
-  return isPidAlive(lease.pid);
+  return isProcessAlive(lease.pid);
 }
 
 function canRefreshTargetLease(
@@ -202,7 +179,7 @@ function canReleaseTargetLease(
 ): boolean {
   if (!lease || lease.holderId !== holderId) return false;
   if (lease.pid === undefined || lease.pid === selfPid) return true;
-  return !isPidAlive(lease.pid);
+  return !isProcessAlive(lease.pid);
 }
 
 function applyArtifactLeaseBroadcast(
@@ -265,7 +242,7 @@ function isLeaseLive(lease: AgentLease | null | undefined): boolean {
   if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
     return false;
   }
-  return lease.pid === undefined || isPidAlive(lease.pid);
+  return lease.pid === undefined || isProcessAlive(lease.pid);
 }
 
 interface ClaimSingleContext {
@@ -682,66 +659,6 @@ export function createLeaseSessionManager(
   };
 }
 
-function resolveNotificationTargetMeta(
-  hub: PairServerHandle,
-  targetId: string,
-): { baseHref: string; providerId: string; namespace: string } {
-  const artifact = hub.store.getArtifact(targetId);
-  if (artifact) {
-    return {
-      baseHref: `/a/${targetId}`,
-      providerId: artifact.providerId,
-      namespace: resolveNamespace(artifact.namespace, artifact.providerId),
-    };
-  }
-  const collection = hub.store.getCollection(targetId);
-  if (collection) {
-    return {
-      baseHref:
-        collection.baseHref ?? `/s/${encodeURIComponent(collection.id)}`,
-      providerId: collection.providerId,
-      namespace: resolveNamespace(collection.namespace, collection.providerId),
-    };
-  }
-  return {
-    baseHref: `/a/${targetId}`,
-    providerId: "artifact",
-    namespace: "artifact",
-  };
-}
-
-interface ResolvedNotificationRoute {
-  readonly href: string;
-  readonly fallbackHref: string;
-  readonly providerId: string;
-  readonly namespace: string;
-}
-
-function resolveNotificationRoute(options: {
-  hub: PairServerHandle;
-  targetId: string;
-  fragment?: string;
-  thread?: Thread;
-}): ResolvedNotificationRoute {
-  const { hub, targetId, fragment, thread } = options;
-  if (thread) {
-    const meta = resolveThreadMeta(hub.store, thread);
-    return {
-      href: meta.href,
-      fallbackHref: meta.fallbackHref,
-      providerId: meta.providerId,
-      namespace: meta.namespace,
-    };
-  }
-  const meta = resolveNotificationTargetMeta(hub, targetId);
-  return {
-    href: fragment ? `${meta.baseHref}#${fragment}` : meta.baseHref,
-    fallbackHref: meta.baseHref,
-    providerId: meta.providerId,
-    namespace: meta.namespace,
-  };
-}
-
 export function saveAgentReplyNotification(options: {
   hub: PairServerHandle;
   targetId: string;
@@ -754,24 +671,8 @@ export function saveAgentReplyNotification(options: {
   namespace?: string;
   providerId?: string;
 }): void {
-  const { hub, targetId, title, summary } = options;
-  const route = resolveNotificationRoute(options);
-  const item = NotificationItemSchema.parse({
-    id: `notif-${randomUUID().slice(0, 12)}`,
-    providerId: options.providerId ?? route.providerId,
-    namespace: options.namespace ?? route.namespace,
-    targetId,
-    title,
-    summary: summary.trim() || title,
-    category: "reply",
-    href: options.href ?? route.href,
-    fallbackHref: options.fallbackHref ?? route.fallbackHref,
-    unread: true,
-    createdAt: new Date().toISOString(),
-  });
-  hub.store.saveNotification(item);
-  hub.indexDb.upsertNotification(item);
-  hub.sse.broadcast("notification:created", item);
+  const { hub, ...rest } = options;
+  createTargetNotification(hub, { ...rest, category: "reply" });
 }
 
 export function resolveContainedPath(
@@ -912,28 +813,6 @@ export function assertUpdatedRevisionAfterBatch(
   throw new Error(
     `Cannot reply with outcome "updated" for batch "${batch.id}": no revision was created chronologically after ${batch.createdAt}.`,
   );
-}
-
-export async function computeArtifactLiveness(
-  artifact: Artifact,
-  upstreamTimeoutMs?: number,
-): Promise<LivenessState> {
-  if (artifact.archived) return "archived";
-  if (artifact.kind === "url" && artifact.upstreamUrl) {
-    const reachable = await checkUpstreamReachable(
-      artifact.upstreamUrl,
-      upstreamTimeoutMs,
-    );
-    return deriveLiveness({
-      archived: artifact.archived,
-      lease: artifact.lease,
-      upstreamReachable: reachable,
-    });
-  }
-  return deriveLiveness({
-    archived: artifact.archived,
-    lease: artifact.lease,
-  });
 }
 
 export {

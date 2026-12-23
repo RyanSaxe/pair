@@ -5,6 +5,7 @@ import type { Artifact, FeedbackBatch } from "@ryansaxe/pair-protocol";
 import {
   buildThreadSearchDocument,
   checkUpstreamReachable,
+  computeArtifactLiveness,
   formatThreadRunId,
   isLoopbackUrl,
   readTargetLiveStatus,
@@ -29,7 +30,6 @@ import {
   buildReadFeedbackNextHint,
   buildTargetUrls,
   collectBatchAttachments,
-  computeArtifactLiveness,
   createLeaseSessionManager,
   formatWakeResultFields,
   resolveContainedPath,

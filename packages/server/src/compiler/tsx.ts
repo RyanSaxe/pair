@@ -400,18 +400,6 @@ export class TsxCompiler {
     return compiled.code;
   }
 
-  async prewarm(
-    artifactId: string,
-    revision: number,
-    source: string,
-  ): Promise<void> {
-    try {
-      await this.compile(source, `${artifactId}:rev:${revision}`);
-    } catch {
-      // Leave invalid TSX uncached so opening the artifact renders the compile error overlay.
-    }
-  }
-
   async renderDocument(
     meta: ArtifactMeta,
     source: string,
@@ -429,38 +417,6 @@ export class TsxCompiler {
   ): Promise<string> {
     const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/module.js?rev=${meta.revision}`;
     const cacheKey = `${meta.artifactId}:rev:${meta.revision}`;
-    return this.renderWithModuleUrl(meta, source, {
-      data: options.data,
-      hasData: options.hasData,
-      rawData: options.rawData,
-      moduleUrl,
-      cacheKey,
-      userKitCss: options.userKitCss,
-      tailwindCss: options.tailwindCss,
-      htmlThemeAttrs: options.htmlThemeAttrs,
-      overlayHtml: options.overlayHtml,
-      readOnly: options.readOnly,
-      snapshotInputs: options.snapshotInputs,
-    });
-  }
-
-  async renderPreviousDocument(
-    meta: ArtifactMeta,
-    source: string,
-    options: {
-      data: Record<string, unknown>;
-      hasData?: boolean;
-      rawData?: unknown;
-      userKitCss?: string;
-      tailwindCss?: string;
-      htmlThemeAttrs?: string;
-      overlayHtml?: string;
-      readOnly?: boolean;
-      snapshotInputs?: Record<string, unknown>;
-    },
-  ): Promise<string> {
-    const moduleUrl = `/a/${encodeURIComponent(meta.artifactId)}/previous/module.js?rev=${meta.revision}`;
-    const cacheKey = `${meta.artifactId}:prev:${meta.revision}`;
     return this.renderWithModuleUrl(meta, source, {
       data: options.data,
       hasData: options.hasData,

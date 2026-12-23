@@ -73,7 +73,7 @@ void test("B04 + B11: overlay Send preserves note attachments and structured inp
   // Upload an image attachment and attach it to a general note
   const pngBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
   const uploadRes = await fetch(
-    `${env.url}/__pair/api/att-art/attachments?filename=shot.png`,
+    `${env.url}/__pair/api/artifacts/att-art/assets?filename=shot.png`,
     {
       method: "POST",
       headers: { "Content-Type": "image/png", Origin: env.url },
@@ -91,7 +91,7 @@ void test("B04 + B11: overlay Send preserves note attachments and structured inp
     })
     .parse(await uploadRes.json());
 
-  const noteRes = await fetch(`${env.url}/__pair/api/att-art/notes`, {
+  const noteRes = await fetch(`${env.url}/__pair/api/artifacts/att-art/notes`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: env.url },
     body: JSON.stringify({
@@ -103,41 +103,47 @@ void test("B04 + B11: overlay Send preserves note attachments and structured inp
   assert.equal(noteRes.status, 201);
 
   // Merge both structured input objects and plain inputs with inputMeta
-  const inputsRes = await fetch(`${env.url}/__pair/api/att-art/inputs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({
-      inputs: {
-        cap: {
-          value: "60s",
-          label: "Maximum delay",
-          valueLabel: "60 seconds",
-          kind: "decision",
-          pageId: "change",
+  const inputsRes = await fetch(
+    `${env.url}/__pair/api/artifacts/att-art/inputs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({
+        inputs: {
+          cap: {
+            value: "60s",
+            label: "Maximum delay",
+            valueLabel: "60 seconds",
+            kind: "decision",
+            pageId: "change",
+          },
+          reason: {
+            value: "Three failed charges.",
+            label: "Failure scenario",
+            kind: "text",
+            pageId: "change",
+          },
+          legacy_check: ["a", "b"],
         },
-        reason: {
-          value: "Three failed charges.",
-          label: "Failure scenario",
-          kind: "text",
-          pageId: "change",
+        inputMeta: {
+          legacy_check: {
+            label: "Preflight",
+            options: { a: "Runbook updated", b: "Alerts ready" },
+          },
         },
-        legacy_check: ["a", "b"],
-      },
-      inputMeta: {
-        legacy_check: {
-          label: "Preflight",
-          options: { a: "Runbook updated", b: "Alerts ready" },
-        },
-      },
-    }),
-  });
+      }),
+    },
+  );
   assert.equal(inputsRes.status, 200);
 
-  const subRes = await fetch(`${env.url}/__pair/api/att-art/submissions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ summary: "Batch with attachments and labels" }),
-  });
+  const subRes = await fetch(
+    `${env.url}/__pair/api/artifacts/att-art/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ summary: "Batch with attachments and labels" }),
+    },
+  );
   assert.equal(subRes.status, 201);
 
   const batches = env.server.store.listFeedback("att-art");
@@ -357,11 +363,14 @@ void test("archive SSE payloads include liveness and past standalone revisions s
   assert.match(tsxPast, /<html[^>]*data-pair-readonly="1"/);
   assert.doesNotMatch(tsxLatest, /data-pair-readonly="1"/);
 
-  const archArtRes = await fetch(`${env.url}/__pair/api/arch-art/archive`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ archived: true }),
-  });
+  const archArtRes = await fetch(
+    `${env.url}/__pair/api/artifacts/arch-art/archive`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ archived: true }),
+    },
+  );
   assert.equal(archArtRes.status, 200);
   const parsedArtEv = z
     .object({
@@ -372,11 +381,14 @@ void test("archive SSE payloads include liveness and past standalone revisions s
   assert.equal(parsedArtEv.artifact.id, "arch-art");
   assert.equal(parsedArtEv.artifact.archived, true);
 
-  const archColRes = await fetch(`${env.url}/__pair/api/arch-col/archive`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ archived: true }),
-  });
+  const archColRes = await fetch(
+    `${env.url}/__pair/api/artifacts/arch-col/archive`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ archived: true }),
+    },
+  );
   assert.equal(archColRes.status, 200);
   const parsedColEv = z
     .object({
@@ -436,7 +448,7 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
   assert.match(tsxReplyDoc, /--page: #1a1b26;/);
 
   const agreePatchRes = await fetch(
-    `${env.url}/__pair/api/scope-art/threads/${tAgreed.id}`,
+    `${env.url}/__pair/api/artifacts/scope-art/threads/${tAgreed.id}`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Origin: env.url },
@@ -454,7 +466,7 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
   const comboMsg = tCombo.messages[0];
   assert.ok(comboMsg);
   const comboPatchRes = await fetch(
-    `${env.url}/__pair/api/scope-art/threads/${tCombo.id}`,
+    `${env.url}/__pair/api/artifacts/scope-art/threads/${tCombo.id}`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Origin: env.url },
@@ -470,11 +482,14 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
   assert.equal(comboAfter.state, "resolved");
   assert.deepEqual(comboAfter.messages[0]?.reactions, ["👍"]);
 
-  const sendRes = await fetch(`${env.url}/__pair/api/scope-art/submissions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ summary: "Check resolved threads" }),
-  });
+  const sendRes = await fetch(
+    `${env.url}/__pair/api/artifacts/scope-art/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ summary: "Check resolved threads" }),
+    },
+  );
   assert.equal(sendRes.status, 201);
   const batch = env.server.store.listFeedback("scope-art").at(-1);
   assert.ok(batch && batch.threads);
@@ -487,11 +502,14 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
     author: "reviewer",
     text: "Initial question",
   });
-  await fetch(`${env.url}/__pair/api/scope-art/threads/${tActive.id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ includeInReview: false }),
-  });
+  await fetch(
+    `${env.url}/__pair/api/artifacts/scope-art/threads/${tActive.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ includeInReview: false }),
+    },
+  );
   const targetReplyRes = await fetch(
     `${env.url}/api/targets/scope-art/threads/${tActive.id}/messages`,
     {
@@ -508,7 +526,9 @@ void test("themed reply views and thread Send-scoping cover agreed, combined rea
       ),
     })
     .parse(
-      await (await fetch(`${env.url}/__pair/api/scope-art/feedback`)).json(),
+      await (
+        await fetch(`${env.url}/__pair/api/artifacts/scope-art/feedback`)
+      ).json(),
     );
   const activeEntry = fbAfter.threads.find((tr) => tr.id === tActive.id);
   assert.equal(activeEntry?.includeInReview, true);
@@ -575,11 +595,14 @@ process.stdout.write(JSON.stringify({ ok: true }));
     },
   });
 
-  const subRes = await fetch(`${serverUrl}/__pair/api/race-art/submissions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: serverUrl },
-    body: JSON.stringify({ summary: "Review submitted" }),
-  });
+  const subRes = await fetch(
+    `${serverUrl}/__pair/api/artifacts/race-art/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: serverUrl },
+      body: JSON.stringify({ summary: "Review submitted" }),
+    },
+  );
   assert.equal(subRes.status, 201);
   const fb = z
     .object({
@@ -593,7 +616,9 @@ process.stdout.write(JSON.stringify({ ok: true }));
         .optional(),
     })
     .parse(
-      await (await fetch(`${serverUrl}/__pair/api/race-art/feedback`)).json(),
+      await (
+        await fetch(`${serverUrl}/__pair/api/artifacts/race-art/feedback`)
+      ).json(),
     );
   const wakeRun = fb.runs?.["worker-wake"];
   assert.ok(wakeRun);

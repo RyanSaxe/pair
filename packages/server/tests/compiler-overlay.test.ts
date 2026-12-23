@@ -43,7 +43,7 @@ async function startRealAssetServer(
   return { rootDir, server, url: bound.url };
 }
 
-void test("auto-serves /__pair/overlay/*, /assets/overlay.js, and /__pair/vendor/* with CORS out of the box", async (t) => {
+void test("auto-serves /__pair/overlay/* and /__pair/vendor/* with CORS out of the box", async (t) => {
   const env = await startRealAssetServer(t);
 
   const overlayRes = await fetch(`${env.url}/__pair/overlay/overlay.js`);
@@ -54,13 +54,6 @@ void test("auto-serves /__pair/overlay/*, /assets/overlay.js, and /__pair/vendor
   );
   assert.equal(overlayRes.headers.get("access-control-allow-origin"), "*");
   assert.ok((await overlayRes.text()).length > 1000);
-
-  const legacyOverlayRes = await fetch(`${env.url}/assets/overlay.js`);
-  assert.equal(legacyOverlayRes.status, 200);
-  assert.equal(
-    legacyOverlayRes.headers.get("access-control-allow-origin"),
-    "*",
-  );
 
   const vendorKitJs = await fetch(`${env.url}/__pair/vendor/kit.js`);
   assert.equal(vendorKitJs.status, 200);
@@ -131,62 +124,34 @@ void test("TSX compiler compiles & serves kind: tsx artifacts and module.js", as
   assert.match(modCode, /from "@\/ui"/);
 });
 
-void test("Shiki highlight, highlight-batch, highlight-diff, and ReplyFrame html/tsx endpoints work with CORS", async (t) => {
+void test("Shiki highlight-batch and ReplyFrame html/tsx endpoints work with CORS", async (t) => {
   const env = await startRealAssetServer(t);
-
-  const hlRes = await fetch(`${env.url}/__pair/highlight`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      code: "const answer: number = 42;",
-      language: "ts",
-      theme: "dark",
-    }),
-  });
-  assert.equal(hlRes.status, 200);
-  assert.equal(hlRes.headers.get("access-control-allow-origin"), "*");
-  const hlJson = z
-    .object({
-      lines: z.array(z.array(z.object({ content: z.string() }))),
-      themeName: z.string(),
-    })
-    .parse(await hlRes.json());
-  assert.equal(hlJson.lines.length, 1);
-  assert.equal(hlJson.themeName, "catppuccin-mocha");
 
   const batchRes = await fetch(`${env.url}/__pair/api/highlight-batch`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      items: [{ code: "let x = 1;", language: "js", theme: "light" }],
+      items: [
+        { code: "const answer: number = 42;", language: "ts", theme: "dark" },
+        { code: "let x = 1;", language: "js", theme: "light" },
+      ],
     }),
   });
   assert.equal(batchRes.status, 200);
+  assert.equal(batchRes.headers.get("access-control-allow-origin"), "*");
   const batchJson = z
-    .object({ results: z.array(z.object({ themeName: z.string() })) })
-    .parse(await batchRes.json());
-  assert.equal(batchJson.results[0]?.themeName, "catppuccin-latte");
-
-  const diffRes = await fetch(`${env.url}/__pair/highlight-diff`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      before: "const a = 1;",
-      after: "const a = 2;",
-      language: "ts",
-      theme: "dark",
-    }),
-  });
-  assert.equal(diffRes.status, 200);
-  const diffJson = z
     .object({
-      before: z.object({ lines: z.array(z.unknown()) }),
-      after: z.object({ lines: z.array(z.unknown()) }),
-      theme: z.literal("dark"),
+      results: z.array(
+        z.object({
+          lines: z.array(z.array(z.object({ content: z.string() }))),
+          themeName: z.string(),
+        }),
+      ),
     })
-    .parse(await diffRes.json());
-  assert.equal(diffJson.before.lines.length, 1);
-  assert.equal(diffJson.after.lines.length, 1);
+    .parse(await batchRes.json());
+  assert.equal(batchJson.results[0]?.lines.length, 1);
+  assert.equal(batchJson.results[0]?.themeName, "catppuccin-mocha");
+  assert.equal(batchJson.results[1]?.themeName, "catppuccin-latte");
 
   // ReplyFrame HTML & TSX rendering
   const thread = env.server.store.createThread("reply-target", {
@@ -270,20 +235,23 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
 
   // SSE stream delivers initial snapshot and live feedback update
   const sseText = new Promise<string>((resolve, reject) => {
-    const req = http.get(`${env.url}/__pair/api/ov-art/events`, (res) => {
-      let buf = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk: string) => {
-        buf += chunk;
-        if (
-          buf.includes('"type":"snapshot"') &&
-          buf.includes('"type":"feedback"')
-        ) {
-          req.destroy();
-          resolve(buf);
-        }
-      });
-    });
+    const req = http.get(
+      `${env.url}/__pair/api/artifacts/ov-art/events`,
+      (res) => {
+        let buf = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          buf += chunk;
+          if (
+            buf.includes('"type":"snapshot"') &&
+            buf.includes('"type":"feedback"')
+          ) {
+            req.destroy();
+            resolve(buf);
+          }
+        });
+      },
+    );
     req.on("error", (err) => {
       if (!err.message.includes("socket hang up")) reject(err);
     });
@@ -308,7 +276,7 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
     .parse(await noteRes.json());
 
   const patchNote = await fetch(
-    `${env.url}/__pair/api/ov-art/notes/${createdNote.note.id}`,
+    `${env.url}/__pair/api/artifacts/ov-art/notes/${createdNote.note.id}`,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -317,48 +285,57 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
   );
   assert.equal(patchNote.status, 200);
 
-  const inputsRes = await fetch(`${env.url}/__pair/api/ov-art/inputs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      inputs: { choice_a: "option-1" },
-      inputMeta: { choice_a: { label: "Choice A" } },
-    }),
-  });
+  const inputsRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/inputs`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        inputs: { choice_a: "option-1" },
+        inputMeta: { choice_a: { label: "Choice A" } },
+      }),
+    },
+  );
   assert.equal(inputsRes.status, 200);
 
-  const assetRes = await fetch(`${env.url}/__pair/api/ov-art/attachments`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      kind: "drawing",
-      mimeType: "image/png",
-      dataBase64: Buffer.from("fake-png").toString("base64"),
-      width: 200,
-      height: 100,
-    }),
-  });
+  const assetRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/assets`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "drawing",
+        mimeType: "image/png",
+        dataBase64: Buffer.from("fake-png").toString("base64"),
+        width: 200,
+        height: 100,
+      }),
+    },
+  );
   assert.equal(assetRes.status, 201);
   const uploaded = z
     .object({ id: z.string(), fileName: z.string() })
     .parse(await assetRes.json());
 
   const fetchedAsset = await fetch(
-    `${env.url}/__pair/api/ov-art/attachments/${uploaded.id}`,
+    `${env.url}/__pair/api/artifacts/ov-art/assets/${uploaded.id}`,
   );
   assert.equal(fetchedAsset.status, 200);
   assert.equal(await fetchedAsset.text(), "fake-png");
 
-  const threadRes = await fetch(`${env.url}/__pair/api/ov-art/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      anchor: { kind: "page" },
-      markdown: "Question from overlay",
-      attachments: [],
-      includeInReview: true,
-    }),
-  });
+  const threadRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        markdown: "Question from overlay",
+        attachments: [],
+        includeInReview: true,
+      }),
+    },
+  );
   assert.equal(threadRes.status, 201);
   const createdThread = z
     .object({ thread: z.object({ id: z.string() }) })
@@ -368,18 +345,21 @@ void test("overlay bridge API routes sync notes, threads, inputs, assets, submis
     "waiting",
   );
 
-  const submitRes = await fetch(`${env.url}/__pair/api/ov-art/submit`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      summary: "Ready for round 2",
-      intent: "keep-iterating",
-    }),
-  });
+  const submitRes = await fetch(
+    `${env.url}/__pair/api/artifacts/ov-art/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: "Ready for round 2",
+        intent: "keep-iterating",
+      }),
+    },
+  );
   assert.equal(submitRes.status, 201);
   assert.equal(env.server.store.listFeedback("ov-art").length, 1);
 
-  const stateRes = await fetch(`${env.url}/__pair/api/ov-art/state`);
+  const stateRes = await fetch(`${env.url}/__pair/api/artifacts/ov-art/state`);
   assert.equal(stateRes.status, 200);
   const stateJson = z
     .object({
@@ -610,9 +590,9 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.match(tsxSearchJson.hits[0]?.snippet ?? "", /\[Catppuccin\]/);
   assert.doesNotMatch(tsxSearchJson.hits[0]?.snippet ?? "", /\bimport\b/);
 
-  // 3. PUT /api/artifacts/:id rejects broken TSX with 400 and preserves rev 1
-  const badPut = await fetch(`${env.url}/api/artifacts/theme-tsx`, {
-    method: "PUT",
+  // 3. POST /api/artifacts/:id/revisions rejects broken TSX with 400 and preserves rev 1
+  const badPut = await fetch(`${env.url}/api/artifacts/theme-tsx/revisions`, {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       content: "export default function Oops() { return <Page>; }",
@@ -621,9 +601,9 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.equal(badPut.status, 400);
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 1);
 
-  // Valid PUT /api/artifacts/:id succeeds and bumps revision to 2
-  const goodPut = await fetch(`${env.url}/api/artifacts/theme-tsx`, {
-    method: "PUT",
+  // Valid POST /api/artifacts/:id/revisions succeeds and bumps revision to 2
+  const goodPut = await fetch(`${env.url}/api/artifacts/theme-tsx/revisions`, {
+    method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       content: `import { Page } from "@/ui"; export default function V2() { return <Page title="Theme v2"><p>Updated</p></Page>; }`,
@@ -632,10 +612,8 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   assert.equal(goodPut.status, 201);
   assert.equal(env.server.store.getArtifact("theme-tsx")?.currentRevision, 2);
 
-  // 4. Overlay bridge fallback: GET /__pair/api/:targetId/artifacts and short reply view
-  const fallbackListRes = await fetch(
-    `${env.url}/__pair/api/theme-tsx/artifacts`,
-  );
+  // 4. Canonical overlay index & reply view routes
+  const fallbackListRes = await fetch(`${env.url}/__pair/api/artifacts`);
   assert.equal(fallbackListRes.status, 200);
   const fallbackList = z
     .object({ artifacts: z.array(z.object({ artifactId: z.string() })) })
@@ -650,15 +628,15 @@ void test("Round 2 server fixes: eager TSX compile 400, TSX FTS5 extraction, and
   });
   const withReply = env.server.store.addThreadMessage("theme-tsx", thread.id, {
     author: "agent",
-    html: "<p>Short reply view works</p>",
+    html: "<p>Reply view works</p>",
   });
   const replyMsg = withReply?.messages.at(-1);
   assert.ok(replyMsg);
-  const shortReplyRes = await fetch(
-    `${env.url}/__pair/api/theme-tsx/${thread.id}/${replyMsg.id}?kind=html&theme=dark`,
+  const replyViewRes = await fetch(
+    `${env.url}/__pair/reply/theme-tsx/${thread.id}/${replyMsg.id}?kind=html&theme=dark`,
   );
-  assert.equal(shortReplyRes.status, 200);
-  assert.match(await shortReplyRes.text(), /Short reply view works/);
+  assert.equal(replyViewRes.status, 200);
+  assert.match(await replyViewRes.text(), /Reply view works/);
 });
 
 void test("UI_VALUE_EXPORTS matches packages/ui/src/index.ts runtime exports 1-to-1", async () => {
@@ -841,22 +819,25 @@ void test("overlay SSE forwards collection:updated as updated event with revisio
   });
 
   const eventsPromise = new Promise<string>((resolve, reject) => {
-    const req = http.get(`${env.url}/__pair/api/sess-live/events`, (res) => {
-      let buf = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk: string) => {
-        buf += chunk;
-        if (
-          buf.includes('"revision":2') &&
-          buf.includes('"revision":3') &&
-          buf.includes("event: progress:updated") &&
-          buf.includes("event: feedback:created")
-        ) {
-          req.destroy();
-          resolve(buf);
-        }
-      });
-    });
+    const req = http.get(
+      `${env.url}/__pair/api/artifacts/sess-live/events`,
+      (res) => {
+        let buf = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk: string) => {
+          buf += chunk;
+          if (
+            buf.includes('"revision":2') &&
+            buf.includes('"revision":3') &&
+            buf.includes("event: progress:updated") &&
+            buf.includes("event: feedback:created")
+          ) {
+            req.destroy();
+            resolve(buf);
+          }
+        });
+      },
+    );
     req.on("error", (err) => {
       if (!err.message.includes("socket hang up")) reject(err);
     });

@@ -135,7 +135,7 @@ void test("artifacts: create, add revision with data.json, serve /a/:id and /a/:
   assert.equal(health.status, 200);
   assert.deepEqual(health.data.plugins, []);
 
-  const overlayRes = await fetch(`${env.url}/assets/overlay.js`);
+  const overlayRes = await fetch(`${env.url}/__pair/overlay/overlay.js`);
   assert.equal(overlayRes.status, 200);
   assert.match(await overlayRes.text(), /__pairOverlayLoaded/);
 

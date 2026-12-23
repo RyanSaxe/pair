@@ -1,5 +1,11 @@
+import { createReadStream, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import path from "node:path";
+import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
+import { isEnoent } from "./fs-utils.ts";
+
+export { escapeHtml };
 
 export const DEFAULT_OVERLAY_SCRIPT_URL = "/__pair/overlay/overlay.js";
 
@@ -16,13 +22,57 @@ export class HttpError extends Error {
   }
 }
 
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+export function formatHostForUrl(host: string): string {
+  if (host === "0.0.0.0") return "127.0.0.1";
+  if (host === "::" || host === "[::]") return "[::1]";
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
+export function parsePositiveInt(raw: string | null): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+}
+
+export function sendContainedFile(
+  res: ServerResponse,
+  options: {
+    readonly rootDir: string;
+    readonly relPath: string;
+    readonly mimeType: string;
+    readonly fileName: string;
+    readonly cors?: boolean;
+  },
+): Promise<void> {
+  const absPath = path.resolve(options.rootDir, options.relPath);
+  const prefix = `${path.resolve(options.rootDir)}${path.sep}`;
+  if (!absPath.startsWith(prefix)) {
+    sendError(res, 403, "Invalid attachment path.");
+    return Promise.resolve();
+  }
+  let size: number;
+  try {
+    size = statSync(absPath).size;
+  } catch (error) {
+    if (isEnoent(error)) {
+      sendError(res, 404, "Attachment file missing.");
+      return Promise.resolve();
+    }
+    throw error;
+  }
+  res.writeHead(200, {
+    ...(options.cors ? { "Access-Control-Allow-Origin": "*" } : {}),
+    "Content-Type": options.mimeType,
+    "Content-Length": size,
+    "Content-Disposition": `inline; filename="${options.fileName}"`,
+    "Cache-Control": "private, max-age=3600",
+  });
+  return new Promise((resolve, reject) => {
+    const stream = createReadStream(absPath);
+    stream.on("end", resolve);
+    stream.on("error", reject);
+    stream.pipe(res);
+  });
 }
 
 export function escapeJsonForScript(value: unknown): string {

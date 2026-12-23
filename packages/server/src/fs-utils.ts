@@ -8,6 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { getErrorCode } from "@ryansaxe/pair-wake";
 
 const SAFE_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
 
@@ -26,11 +27,18 @@ export function ensureDir(dirPath: string): void {
   mkdirSync(dirPath, { recursive: true });
 }
 
-export function writeFileAtomic(filePath: string, content: string): void {
+export function writeFileAtomic(
+  filePath: string,
+  content: string,
+  mode?: number,
+): void {
   ensureDir(path.dirname(filePath));
   const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(tmpPath, content, "utf8");
+    writeFileSync(tmpPath, content, {
+      encoding: "utf8",
+      ...(mode === undefined ? {} : { mode }),
+    });
     renameSync(tmpPath, filePath);
   } catch (error) {
     rmSync(tmpPath, { force: true });
@@ -38,14 +46,16 @@ export function writeFileAtomic(filePath: string, content: string): void {
   }
 }
 
-export function writeJsonAtomic(filePath: string, value: unknown): void {
-  writeFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`);
+export function writeJsonAtomic(
+  filePath: string,
+  value: unknown,
+  mode?: number,
+): void {
+  writeFileAtomic(filePath, `${JSON.stringify(value, null, 2)}\n`, mode);
 }
 
 export function isEnoent(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  if (!("code" in error)) return false;
-  return error.code === "ENOENT";
+  return getErrorCode(error) === "ENOENT";
 }
 
 export function readTextIfExists(filePath: string): string | null {

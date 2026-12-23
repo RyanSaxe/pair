@@ -118,7 +118,7 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   });
 
   const ssePromise = collectOverlayStatusEvents(
-    `${env.url}/__pair/api/live-art/events`,
+    `${env.url}/__pair/api/artifacts/live-art/events`,
     4,
   );
   await new Promise((r) => setTimeout(r, 30));
@@ -156,7 +156,9 @@ void test("POST /api/targets/:id/status handles concurrent runIds, restores on r
   assert.equal(r3.status.text, "Building overlay");
 
   const restored = OverlayFeedbackStatusSchema.parse(
-    await (await fetch(`${env.url}/__pair/api/live-art/feedback`)).json(),
+    await (
+      await fetch(`${env.url}/__pair/api/artifacts/live-art/feedback`)
+    ).json(),
   );
   assert.ok(restored.status);
   assert.ok(restored.runs);
@@ -206,7 +208,9 @@ void test("POST /api/targets/:id/status deduplicates consecutive steps, caps at 
     });
   }
   const afterCap = OverlayFeedbackStatusSchema.parse(
-    await (await fetch(`${env.url}/__pair/api/cap-art/feedback`)).json(),
+    await (
+      await fetch(`${env.url}/__pair/api/artifacts/cap-art/feedback`)
+    ).json(),
   );
   const capped = afterCap.runs?.capped;
   assert.ok(capped);
@@ -230,7 +234,9 @@ async function fetchFeedbackStatus(
   targetId: string,
 ): Promise<z.infer<typeof OverlayFeedbackStatusSchema>> {
   return OverlayFeedbackStatusSchema.parse(
-    await (await fetch(`${url}/__pair/api/${targetId}/feedback`)).json(),
+    await (
+      await fetch(`${url}/__pair/api/artifacts/${targetId}/feedback`)
+    ).json(),
   );
 }
 
@@ -298,24 +304,32 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
     content: "<p>Offline</p>",
   });
 
-  const liveSub = await fetch(`${env.url}/__pair/api/live-owned/submissions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ summary: "Check layout" }),
-  });
+  const liveSub = await fetch(
+    `${env.url}/__pair/api/artifacts/live-owned/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ summary: "Check layout" }),
+    },
+  );
   assert.equal(liveSub.status, 201);
   const liveState = OverlayFeedbackStatusSchema.parse(
-    await (await fetch(`${env.url}/__pair/api/live-owned/feedback`)).json(),
+    await (
+      await fetch(`${env.url}/__pair/api/artifacts/live-owned/feedback`)
+    ).json(),
   );
   assert.equal(liveState.status?.state, "running");
   assert.equal(liveState.status?.text, "Sent to agent");
   assert.equal(liveState.runs?.main?.state, "running");
 
-  const threadRes = await fetch(`${env.url}/__pair/api/live-owned/threads`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Need info" }),
-  });
+  const threadRes = await fetch(
+    `${env.url}/__pair/api/artifacts/live-owned/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ anchor: { kind: "page" }, markdown: "Need info" }),
+    },
+  );
   assert.equal(threadRes.status, 201);
   const createdThread = z
     .object({ thread: z.object({ id: z.string() }) })
@@ -326,11 +340,14 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
     createdThread.thread.id,
   );
 
-  const retryRes = await fetch(`${env.url}/__pair/api/live-owned/wake-retry`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ targetKind: "submission" }),
-  });
+  const retryRes = await fetch(
+    `${env.url}/__pair/api/artifacts/live-owned/wake-retry`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ targetKind: "submission" }),
+    },
+  );
   assert.equal(retryRes.status, 200);
   const retryBody = z
     .object({ receipt: z.object({ state: z.string() }) })
@@ -345,7 +362,7 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
   assert.match(hubLog, /Need info/);
 
   const offlineSub = await fetch(
-    `${env.url}/__pair/api/offline-owned/submissions`,
+    `${env.url}/__pair/api/artifacts/offline-owned/submissions`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },
@@ -354,12 +371,14 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
   );
   assert.equal(offlineSub.status, 201);
   const offlineState = OverlayFeedbackStatusSchema.parse(
-    await (await fetch(`${env.url}/__pair/api/offline-owned/feedback`)).json(),
+    await (
+      await fetch(`${env.url}/__pair/api/artifacts/offline-owned/feedback`)
+    ).json(),
   );
   assert.equal(offlineState.status, undefined);
 
   const offlineRetry = await fetch(
-    `${env.url}/__pair/api/offline-owned/wake-retry`,
+    `${env.url}/__pair/api/artifacts/offline-owned/wake-retry`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },
@@ -386,7 +405,7 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
     },
   });
   const unavailSub = await fetch(
-    `${unavailEnv.url}/__pair/api/generic-live/submissions`,
+    `${unavailEnv.url}/__pair/api/artifacts/generic-live/submissions`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: unavailEnv.url },
@@ -396,7 +415,9 @@ void test("overlay submission, new thread, and /wake-retry wake agent and only r
   assert.equal(unavailSub.status, 201);
   const unavailState = OverlayFeedbackStatusSchema.parse(
     await (
-      await fetch(`${unavailEnv.url}/__pair/api/generic-live/feedback`)
+      await fetch(
+        `${unavailEnv.url}/__pair/api/artifacts/generic-live/feedback`,
+      )
     ).json(),
   );
   assert.equal(unavailState.status, undefined);
@@ -407,7 +428,7 @@ async function createOverlayThread(
   targetId: string,
   text: string,
 ): Promise<string> {
-  const res = await fetch(`${url}/__pair/api/${targetId}/threads`, {
+  const res = await fetch(`${url}/__pair/api/artifacts/${targetId}/threads`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: url },
     body: JSON.stringify({ anchor: { kind: "page" }, markdown: text }),
@@ -467,11 +488,14 @@ void test("concurrent thread wakes use isolated thread:<id> runs and prune compl
   assert.equal(runs2[`thread:${t1}`]?.state, "done");
   assert.equal(runs2[`thread:${t2}`]?.state, "running");
 
-  const subRes = await fetch(`${env.url}/__pair/api/multi-thread/submissions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Origin: env.url },
-    body: JSON.stringify({ summary: "Round 2 feedback" }),
-  });
+  const subRes = await fetch(
+    `${env.url}/__pair/api/artifacts/multi-thread/submissions`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: env.url },
+      body: JSON.stringify({ summary: "Round 2 feedback" }),
+    },
+  );
   assert.equal(subRes.status, 201);
   const runs3 = await fetchFeedbackRuns(env.url, "multi-thread");
   assert.equal(runs3.main?.state, "running");
@@ -724,7 +748,7 @@ void test("reviewer follow-up after agent disconnects clears stale done thread r
   // Agent disconnects; reviewer posts follow-up -> stale done thread run must be removed
   env.server.store.updateArtifact("stale-thread-art", { lease: null });
   const followUpRes = await fetch(
-    `${env.url}/__pair/api/stale-thread-art/threads/${threadId}/messages`,
+    `${env.url}/__pair/api/artifacts/stale-thread-art/threads/${threadId}/messages`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: env.url },

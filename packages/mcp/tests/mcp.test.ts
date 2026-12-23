@@ -939,7 +939,7 @@ void test("Send snapshots quiet reactions on included messages for read_feedback
     author: "agent",
     text: "Yes",
   });
-  const base = url + "/__pair/api/" + targetId;
+  const base = url + "/__pair/api/artifacts/" + targetId;
   const headers = { Origin: url, "Content-Type": "application/json" };
   const react = async (messageId: string, emoji: string) =>
     fetch(base + "/threads/" + thread.id, {

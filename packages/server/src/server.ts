@@ -18,6 +18,7 @@ import {
   DEFAULT_OVERLAY_SCRIPT_URL,
   HttpError,
   buildOverlayInjectionHtml,
+  formatHostForUrl,
   sendError,
   sendJson,
   validateCsrf,
@@ -291,14 +292,6 @@ function noopAsync(): Promise<void> {
   return Promise.resolve();
 }
 
-function loopbackUrlHost(bindHost: string): string {
-  if (bindHost === "0.0.0.0") return "127.0.0.1";
-  if (bindHost === "::" || bindHost === "[::]") return "[::1]";
-  return bindHost.includes(":") && !bindHost.startsWith("[")
-    ? `[${bindHost}]`
-    : bindHost;
-}
-
 export function createPairServer(
   options: PairServerOptions = {},
 ): PairServerHandle {
@@ -366,7 +359,7 @@ export function createPairServer(
   ): Promise<void> => {
     const method = (req.method ?? "GET").toUpperCase();
     const rawUrl = req.url ?? "/";
-    const urlHost = loopbackUrlHost(bindHost);
+    const urlHost = formatHostForUrl(bindHost);
     const parsedUrl = new URL(rawUrl, `http://${urlHost}:${boundPort}`);
     const pathname = parsedUrl.pathname;
 
@@ -454,7 +447,7 @@ export function createPairServer(
       boundPort = addr.port;
     }
     isListening = true;
-    const url = `http://${loopbackUrlHost(bindHost)}:${boundPort}`;
+    const url = `http://${formatHostForUrl(bindHost)}:${boundPort}`;
     return { url, port: boundPort };
   };
 
@@ -494,7 +487,7 @@ export function createPairServer(
     },
     get url(): string {
       return isListening
-        ? `http://${loopbackUrlHost(bindHost)}:${boundPort}`
+        ? `http://${formatHostForUrl(bindHost)}:${boundPort}`
         : "";
     },
     get port(): number {

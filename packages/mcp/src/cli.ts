@@ -12,6 +12,7 @@ import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
   computeHubFingerprint,
   createPairServer,
+  formatHostForUrl,
   getHubPackageVersion,
   loadConfiguredPlugins,
   loadMcpSettings,
@@ -26,14 +27,13 @@ import type {
   PairServerHandle,
   PluginDescriptor,
 } from "@ryansaxe/pair-server";
-import { runRegisterCli, runSetupCli } from "@ryansaxe/pair-wake";
+import { getErrorCode, runRegisterCli, runSetupCli } from "@ryansaxe/pair-wake";
 import { runPluginSubcommand } from "./cli-plugins.ts";
 import { preflightDaemonEntrypoint } from "./daemon-preflight.ts";
 import {
   checkHubDaemon,
   createEnsureFreshDaemon,
   ensureDaemonHub,
-  formatHostForUrl,
   getDaemonStatus,
   probePairHealth,
   readHubStateFile,
@@ -100,9 +100,7 @@ type ResolvedCliIo = Required<Pick<PairMcpCliIo, "stdout" | "stderr" | "env">> &
   >;
 
 function isAddrInUseError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  if (!("code" in error)) return false;
-  return error.code === "EADDRINUSE";
+  return getErrorCode(error) === "EADDRINUSE";
 }
 
 function resolveCliHubEndpoint(

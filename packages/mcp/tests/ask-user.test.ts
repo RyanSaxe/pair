@@ -308,7 +308,7 @@ void test("ask_user -> reviewer reply with selectedOptionId wakes thread.lease o
   const question = env.hub.store.getThread(targetId, threadId)?.messages[0];
   assert.ok(question);
   const reaction = await fetch(
-    env.url + "/__pair/api/" + targetId + "/threads/" + threadId,
+    env.url + "/__pair/api/artifacts/" + targetId + "/threads/" + threadId,
     {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Origin: env.url },

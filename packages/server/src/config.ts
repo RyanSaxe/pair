@@ -2,6 +2,10 @@ import os from "node:os";
 import path from "node:path";
 import { ThemeConfigSchema } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig } from "@ryansaxe/pair-protocol";
+import {
+  resolveConfigDir as resolveWakeConfigDir,
+  resolveStateDir as resolveWakeStateDir,
+} from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import { UserConfigSchema } from "./compiler/settings.ts";
 import { readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
@@ -124,19 +128,11 @@ export const ServerConfigPatchSchema = z.object({
 export type ServerConfigPatch = z.infer<typeof ServerConfigPatchSchema>;
 
 export function resolveStateDir(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = env.PAIR_STATE_DIR?.trim();
-  if (explicit) return path.resolve(explicit);
-  const xdgState = env.XDG_STATE_HOME?.trim();
-  if (xdgState) return path.join(path.resolve(xdgState), "pair");
-  return path.join(os.homedir(), ".local", "state", "pair");
+  return resolveWakeStateDir({ env });
 }
 
 export function resolveConfigDir(env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = env.PAIR_CONFIG_DIR?.trim();
-  if (explicit) return path.resolve(explicit);
-  const xdgConfig = env.XDG_CONFIG_HOME?.trim();
-  if (xdgConfig) return path.join(path.resolve(xdgConfig), "pair");
-  return path.join(os.homedir(), ".config", "pair");
+  return resolveWakeConfigDir({ env });
 }
 
 export function resolveHubPort(env: NodeJS.ProcessEnv = process.env): number {

@@ -19,17 +19,13 @@ export interface CustomComponentEntry {
   importPath: string;
   entryPath: string;
   cssPaths: string[];
-  exports: string[];
   hasDefaultExport: boolean;
-  summary?: string;
-  propsSignature?: string;
 }
 
 interface BuildEntryInput {
   name: string;
   entryPath: string;
   cssCandidates: readonly string[];
-  docPath: string;
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -45,87 +41,6 @@ function isWithinDir(parentDir: string, candidatePath: string): boolean {
   const base = resolve(parentDir);
   const target = resolve(candidatePath);
   return target === base || target.startsWith(`${base}${sep}`);
-}
-
-function collectExportListNames(source: string, names: Set<string>): void {
-  for (const match of source.matchAll(/\bexport\s+\{([^}]+)\}/g)) {
-    const block = match[1] ?? "";
-    for (const rawItem of block.split(",")) {
-      const item = rawItem.trim();
-      if (!item || item.startsWith("type ")) continue;
-      const parts = item.split(/\s+as\s+/);
-      const exported = (parts[1] ?? parts[0] ?? "").trim();
-      if (exported) names.add(exported);
-    }
-  }
-}
-
-function extractExports(source: string): {
-  exports: string[];
-  hasDefaultExport: boolean;
-} {
-  const names = new Set<string>();
-  const hasDefaultExport = /\bexport\s+default\b/.test(source);
-  if (hasDefaultExport) names.add("default");
-
-  for (const match of source.matchAll(
-    /\bexport\s+(?:async\s+)?(?:function|const|let|var|class)\s+([A-Za-z_$][A-Za-z0-9_$]*)/g,
-  )) {
-    if (match[1]) names.add(match[1]);
-  }
-  collectExportListNames(source, names);
-  return { exports: [...names], hasDefaultExport };
-}
-
-function cleanDocBlock(raw: string): string | undefined {
-  const lines = raw
-    .split("\n")
-    .map((line) => line.replace(/^\s*\*?\s?/, "").trim())
-    .filter((line) => line.length > 0 && !line.startsWith("@"));
-  if (lines.length === 0) return undefined;
-  const joined = lines.join(" ").replace(/\s+/g, " ").trim();
-  return joined.length > 180 ? `${joined.slice(0, 177)}...` : joined;
-}
-
-function extractMarkdownSummary(markdown: string): string | undefined {
-  const lines = markdown
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.startsWith("#"));
-  if (lines.length === 0) return undefined;
-  const text = lines.slice(0, 2).join(" ").replace(/\s+/g, " ").trim();
-  return text.length > 180 ? `${text.slice(0, 177)}...` : text;
-}
-
-function extractPropsSignature(source: string): string | undefined {
-  const match =
-    /\b(?:export\s+)?interface\s+[A-Za-z0-9_]*Props\s*\{([^}]{1,280})\}/.exec(
-      source,
-    );
-  const body = match?.[1];
-  if (!body) return undefined;
-  const compact = body
-    .split("\n")
-    .map((line) => line.replace(/\/\/.*$/, "").trim())
-    .filter((line) => line.length > 0)
-    .join(" ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!compact) return undefined;
-  return `{ ${compact.length > 160 ? `${compact.slice(0, 157)}...` : compact} }`;
-}
-
-async function readOptionalSummary(
-  source: string,
-  docPath: string,
-): Promise<string | undefined> {
-  if (await fileExists(docPath)) {
-    const md = await readFile(docPath, "utf8").catch(() => "");
-    const fromMd = extractMarkdownSummary(md);
-    if (fromMd) return fromMd;
-  }
-  const jsDoc = /^\s*\/\*\*([\s\S]*?)\*\//.exec(source);
-  return jsDoc?.[1] ? cleanDocBlock(jsDoc[1]) : undefined;
 }
 
 async function collectAutoCssPaths(
@@ -154,21 +69,13 @@ async function buildEntryFromFile(
   input: BuildEntryInput,
 ): Promise<CustomComponentEntry> {
   const source = await readFile(input.entryPath, "utf8");
-  const { exports, hasDefaultExport } = extractExports(source);
-  const [cssPaths, summary] = await Promise.all([
-    collectAutoCssPaths(source, input.cssCandidates),
-    readOptionalSummary(source, input.docPath),
-  ]);
-  const propsSignature = extractPropsSignature(source);
+  const cssPaths = await collectAutoCssPaths(source, input.cssCandidates);
   return {
     name: input.name,
     importPath: `${CUSTOM_COMPONENT_PREFIX}${input.name}`,
     entryPath: input.entryPath,
     cssPaths,
-    exports,
-    hasDefaultExport,
-    ...(summary ? { summary } : {}),
-    ...(propsSignature ? { propsSignature } : {}),
+    hasDefaultExport: /\bexport\s+default\b/.test(source),
   };
 }
 
@@ -190,7 +97,6 @@ async function discoverDirectoryComponent(
       join(dirPath, "styles.css"),
       join(dirPath, `${dirName}.css`),
     ],
-    docPath: join(dirPath, "README.md"),
   });
 }
 
@@ -217,7 +123,6 @@ async function discoverDirent(
     name,
     entryPath: join(componentsDir, dirent.name),
     cssCandidates: [join(componentsDir, `${name}.css`)],
-    docPath: join(componentsDir, `${name}.md`),
   });
 }
 

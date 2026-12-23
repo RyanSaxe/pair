@@ -289,7 +289,7 @@ async function setupHub(): Promise<{
       text: "Work header pin for menu-isolation check.",
     });
 
-    await fetch(`${hub.url}/__pair/api/${sessionId}/notes`, {
+    await fetch(`${hub.url}/__pair/api/artifacts/${sessionId}/notes`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({

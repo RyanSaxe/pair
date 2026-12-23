@@ -67,32 +67,6 @@ export const HighlightBatchRequestSchema = z.object({
   items: z.array(HighlightRequestSchema).max(MAX_HIGHLIGHT_BATCH),
 });
 
-export const HighlightDiffRequestSchema = z
-  .object({
-    before: z.string().max(400_000).optional(),
-    after: z.string().max(400_000).optional(),
-    code: z.string().max(400_000).optional(),
-    language: z.string().max(64).optional(),
-    lang: z.string().max(64).optional(),
-    theme: z.enum(["light", "dark"]).optional(),
-  })
-  .refine(
-    (val) =>
-      val.code !== undefined ||
-      val.before !== undefined ||
-      val.after !== undefined,
-    { message: "Expected either code or before/after strings." },
-  );
-
-export type HighlightDiffRequest = z.infer<typeof HighlightDiffRequestSchema>;
-
-export interface HighlightDiffResult {
-  readonly before?: HighlightResult;
-  readonly after?: HighlightResult;
-  readonly diff?: HighlightResult;
-  readonly theme: "light" | "dark";
-}
-
 const LANG_ALIASES: Readonly<Record<string, BundledLanguage>> = {
   ts: "typescript",
   js: "javascript",
@@ -386,27 +360,5 @@ export class ShikiHighlightService {
         return pending;
       }),
     );
-  }
-
-  async highlightDiff(req: HighlightDiffRequest): Promise<HighlightDiffResult> {
-    const theme = req.theme ?? "light";
-    const language = req.language ?? req.lang;
-    if (
-      req.code !== undefined &&
-      req.before === undefined &&
-      req.after === undefined
-    ) {
-      const diff = await this.highlight({
-        code: req.code,
-        language: language ?? "diff",
-        theme,
-      });
-      return { diff, theme };
-    }
-    const [before, after] = await Promise.all([
-      this.highlight({ code: req.before ?? "", language, theme }),
-      this.highlight({ code: req.after ?? "", language, theme }),
-    ]);
-    return { before, after, theme };
   }
 }

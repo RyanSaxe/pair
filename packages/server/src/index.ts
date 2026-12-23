@@ -113,7 +113,12 @@ export type {
   PairPluginFactoryContext,
 } from "./plugin-loader.ts";
 
-export { getHubPackageVersion } from "./routes-lifecycle.ts";
+export { writeJsonAtomic } from "./fs-utils.ts";
+
+export {
+  getHubPackageVersion,
+  readPackageVersion,
+} from "./routes-lifecycle.ts";
 
 export {
   DEFAULT_OVERLAY_SCRIPT_URL,
@@ -122,6 +127,7 @@ export {
   buildOverlayInjectionHtml,
   escapeHtml,
   escapeJsonForScript,
+  formatHostForUrl,
   formatOverlayScriptTag,
   readJsonBody,
   sendError,
@@ -163,13 +169,10 @@ export type {
 
 export {
   HighlightBatchRequestSchema,
-  HighlightDiffRequestSchema,
   HighlightRequestSchema,
   ShikiHighlightService,
 } from "./compiler/highlight.ts";
 export type {
-  HighlightDiffRequest,
-  HighlightDiffResult,
   HighlightRequest,
   HighlightResult,
   HighlightToken,
@@ -239,10 +242,15 @@ export type {
   PairServerHandle,
   PairServerOptions,
 } from "./server.ts";
+export {
+  computeArtifactLiveness,
+  createTargetNotification,
+} from "./routes-system.ts";
 export type {
   HubRpcHandler,
   HubRpcRequest,
   HubRpcResponse,
+  TargetNotificationHub,
 } from "./routes-system.ts";
 
 export const PACKAGE_NAME = "@ryansaxe/pair-server";

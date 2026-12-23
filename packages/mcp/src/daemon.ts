@@ -1,15 +1,13 @@
 import { spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
   closeSync,
   mkdirSync,
   openSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
 import http from "node:http";
@@ -19,16 +17,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { PairPlugin } from "@ryansaxe/pair-protocol";
 import {
   createPairServer,
+  formatHostForUrl,
   resolveConfigDir,
   resolveEffectiveBuildHash,
   resolveHubHost,
   resolveHubPort,
   resolveStateDir,
+  writeJsonAtomic,
 } from "@ryansaxe/pair-server";
 import type {
   PairPluginFactory,
   PairServerHandle,
 } from "@ryansaxe/pair-server";
+import { getErrorCode, isProcessAlive } from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import {
   preflightDaemonEntrypoint,
@@ -168,12 +169,6 @@ function noopAsync(): Promise<void> {
   return Promise.resolve();
 }
 
-function getErrorCode(error: unknown): string | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
-  const code = Reflect.get(error, "code");
-  return typeof code === "string" ? code : undefined;
-}
-
 export function resolveRealPath(filePath: string): string {
   try {
     return realpathSync(filePath);
@@ -182,39 +177,7 @@ export function resolveRealPath(filePath: string): string {
   }
 }
 
-export function formatHostForUrl(host: string): string {
-  if (host === "0.0.0.0") return "127.0.0.1";
-  if (host === "::" || host === "[::]") return "[::1]";
-  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-}
-
-function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return getErrorCode(error) === "EPERM";
-  }
-}
-
-function writeJsonAtomic(
-  filePath: string,
-  value: unknown,
-  mode?: number,
-): void {
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(tmpPath, `${JSON.stringify(value, null, 2)}\n`, {
-      encoding: "utf8",
-      ...(mode === undefined ? {} : { mode }),
-    });
-    renameSync(tmpPath, filePath);
-  } catch (error) {
-    rmSync(tmpPath, { force: true });
-    throw error;
-  }
-}
+export { formatHostForUrl };
 
 export function readHubStateFile(stateDir: string): HubStateFile | null {
   const filePath = path.join(stateDir, "hub.json");

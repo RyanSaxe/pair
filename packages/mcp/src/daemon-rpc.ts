@@ -10,7 +10,11 @@ import type {
   HubRpcResponse,
   PairServerHandle,
 } from "@ryansaxe/pair-server";
-import { getAncestorPids } from "@ryansaxe/pair-wake";
+import {
+  getAncestorPids,
+  getErrorCode,
+  isProcessAlive,
+} from "@ryansaxe/pair-wake";
 import { z } from "zod";
 import { buildComponentReference } from "./component-reference.ts";
 import { createToolHandlers } from "./tools.ts";
@@ -112,19 +116,6 @@ export interface DaemonRpcExecutor {
 function defaultReferencesDir(): string {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
   return path.resolve(currentDir, "..", "references");
-}
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    const code =
-      typeof error === "object" && error !== null
-        ? Reflect.get(error, "code")
-        : undefined;
-    return code === "EPERM";
-  }
 }
 
 function serializeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
@@ -264,7 +255,7 @@ export function createDaemonMcpRpcHandler(
 
   const reapDeadSessions = (): void => {
     for (const [clientId, session] of sessions) {
-      if (!isPidAlive(session.pid)) {
+      if (!isProcessAlive(session.pid)) {
         session.handlers.releaseLeases();
         sessions.delete(clientId);
       }
@@ -408,8 +399,7 @@ function postSystemRpc(options: {
 }
 
 function isRetryableRpcTransportError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) return false;
-  const code = Reflect.get(error, "code");
+  const code = getErrorCode(error);
   return (
     code === "ECONNREFUSED" ||
     code === "ECONNRESET" ||

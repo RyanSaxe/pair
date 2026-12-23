@@ -15,6 +15,7 @@ import {
 } from "./html.ts";
 import {
   buildOverlayInjectionHtml,
+  parsePositiveInt,
   sendError,
   sendHtml,
   sendJson,
@@ -25,7 +26,6 @@ import {
   decodeSegment,
   dispatchRouteRules,
   formatLastTargetCookie,
-  parsePositiveInt,
 } from "./routes-system.ts";
 import type { RouteRule, ServerRouteContext } from "./routes-system.ts";
 import type { PairStore } from "./storage.ts";
@@ -143,21 +143,15 @@ export async function serveTsxModule(options: {
   ctx: ServerRouteContext;
   artifactId: string;
   revisionNum?: number;
-  previous?: boolean;
 }): Promise<void> {
-  const { ctx, artifactId, revisionNum, previous } = options;
+  const { ctx, artifactId, revisionNum } = options;
   const artifact = ctx.store.getArtifact(artifactId);
   if (!artifact) {
     sendError(ctx.res, 404, "Artifact not found.");
     return;
   }
-  let targetRev = revisionNum;
-  if (previous) {
-    const prevEntry = artifact.revisions[artifact.revisions.length - 2];
-    targetRev = prevEntry?.number;
-  } else if (targetRev === undefined) {
-    targetRev = parsePositiveInt(ctx.url.searchParams.get("rev"));
-  }
+  const targetRev =
+    revisionNum ?? parsePositiveInt(ctx.url.searchParams.get("rev"));
   const read = ctx.store.readRevision(artifactId, targetRev);
   if (!read || read.revision.kind !== "tsx") {
     sendError(ctx.res, 404, "TSX revision not found.");
@@ -379,16 +373,6 @@ const ARTIFACT_VIEW_ROUTES: readonly RouteRule[] = [
         ctx,
         artifactId: decodeSegment(m[1] ?? ""),
         revisionNum: Number(m[2]),
-      }),
-  },
-  {
-    methods: ["GET"],
-    pattern: /^\/a\/([^/]+)\/previous\/module\.js$/,
-    handle: (ctx, m) =>
-      serveTsxModule({
-        ctx,
-        artifactId: decodeSegment(m[1] ?? ""),
-        previous: true,
       }),
   },
   {

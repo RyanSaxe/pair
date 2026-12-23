@@ -1,8 +1,12 @@
-import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
-import { isEnoent } from "./fs-utils.ts";
 import { validateHtmlContent } from "./html.ts";
-import { HttpError, readJsonBody, sendError, sendJson } from "./http-utils.ts";
+import {
+  HttpError,
+  readJsonBody,
+  sendContainedFile,
+  sendError,
+  sendJson,
+} from "./http-utils.ts";
 import {
   formatThreadRunId,
   recordWakeMilestoneIfLive,
@@ -118,33 +122,11 @@ function handleDownloadUpload(
     sendError(ctx.res, 404, "Attachment not found.");
     return Promise.resolve();
   }
-  const absPath = path.resolve(ctx.store.stateDir, attachment.path);
-  const prefix = `${ctx.store.stateDir}${path.sep}`;
-  if (!absPath.startsWith(prefix)) {
-    sendError(ctx.res, 403, "Invalid attachment path.");
-    return Promise.resolve();
-  }
-  let size: number;
-  try {
-    size = statSync(absPath).size;
-  } catch (error) {
-    if (isEnoent(error)) {
-      sendError(ctx.res, 404, "Attachment file missing.");
-      return Promise.resolve();
-    }
-    throw error;
-  }
-  ctx.res.writeHead(200, {
-    "Content-Type": attachment.mimeType,
-    "Content-Length": size,
-    "Content-Disposition": `inline; filename="${attachment.name}"`,
-    "Cache-Control": "private, max-age=3600",
-  });
-  return new Promise((resolve, reject) => {
-    const stream = createReadStream(absPath);
-    stream.on("end", resolve);
-    stream.on("error", reject);
-    stream.pipe(ctx.res);
+  return sendContainedFile(ctx.res, {
+    rootDir: ctx.store.stateDir,
+    relPath: attachment.path,
+    mimeType: attachment.mimeType,
+    fileName: attachment.name,
   });
 }
 
