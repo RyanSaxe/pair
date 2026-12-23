@@ -4,6 +4,14 @@
  * @ryansaxe/pair-ui and that the module exports a renderable React component.
  */
 
+import {
+  isIdentChar,
+  skipBlockComment,
+  skipJsTokenAt,
+  skipLineComment,
+  skipQuotedSpan,
+} from "./tsx-scan.ts";
+
 const UI_EXPORT_NAMES = [
   "Accordion",
   "Alert",
@@ -130,78 +138,6 @@ function extractModuleClause(
   return clause.length > 0 ? clause : null;
 }
 
-function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
-}
-
-function skipLineComment(code: string, start: number): number {
-  const nl = code.indexOf("\n", start + 2);
-  return nl === -1 ? code.length : nl + 1;
-}
-
-function skipBlockComment(code: string, start: number): number {
-  const end = code.indexOf("*/", start + 2);
-  return end === -1 ? code.length : end + 2;
-}
-
-function skipQuotedString(code: string, start: number, quote: string): number {
-  let i = start + 1;
-  while (i < code.length) {
-    const ch = code[i];
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return i + 1;
-    i += 1;
-  }
-  return code.length;
-}
-
-function skipTemplateLiteral(code: string, start: number): number {
-  let i = start + 1;
-  while (i < code.length) {
-    const ch = code[i];
-    if (ch === "\\") {
-      i += 2;
-      continue;
-    }
-    if (ch === "`") return i + 1;
-    if (ch === "$" && code[i + 1] === "{") {
-      i = skipTemplateExpression(code, i + 2);
-      continue;
-    }
-    i += 1;
-  }
-  return code.length;
-}
-
-function skipTokenAt(code: string, i: number): number | null {
-  const ch = code[i];
-  const next = code[i + 1];
-  if (ch === "/" && next === "/") return skipLineComment(code, i);
-  if (ch === "/" && next === "*") return skipBlockComment(code, i);
-  if (ch === "'" || ch === '"') return skipQuotedString(code, i, ch);
-  if (ch === "`") return skipTemplateLiteral(code, i);
-  return null;
-}
-
-function skipTemplateExpression(code: string, start: number): number {
-  let i = start;
-  let depth = 1;
-  while (i < code.length && depth > 0) {
-    const skipped = skipTokenAt(code, i);
-    if (skipped !== null) {
-      i = skipped;
-      continue;
-    }
-    if (code[i] === "{") depth += 1;
-    else if (code[i] === "}") depth -= 1;
-    i += 1;
-  }
-  return i;
-}
-
 function matchesKeywordAt(
   code: string,
   pos: number,
@@ -224,7 +160,7 @@ function readTopLevelStatementEnd(code: string, start: number): number {
   let i = start;
   let braceDepth = 0;
   while (i < code.length) {
-    const skipped = skipTokenAt(code, i);
+    const skipped = skipJsTokenAt(code, i);
     if (skipped !== null) {
       i = skipped;
       continue;
@@ -246,7 +182,7 @@ function extractTopLevelModuleStatements(code: string): string[] {
   let braceDepth = 0;
 
   while (i < body.length) {
-    const skipped = skipTokenAt(body, i);
+    const skipped = skipJsTokenAt(body, i);
     if (skipped !== null) {
       i = skipped;
       continue;
@@ -561,7 +497,7 @@ function stripSingleNonCodeToken(
     return end;
   }
   if (ch === "'" || ch === '"') {
-    const end = skipQuotedString(code, i, ch);
+    const end = skipQuotedSpan(code, i, ch);
     out.push(" ".repeat(end - i));
     return end;
   }

@@ -6,6 +6,12 @@
  * like `bg-white` / `text-black` without a `dark:` variant).
  */
 
+import {
+  isIdentChar,
+  readQuotedSpan,
+  skipJsComment,
+  skipSpaces,
+} from "./tsx-scan.ts";
 import { collectUiPropWarnings } from "./tsx-ui-prop-warnings.ts";
 
 interface WarningRule {
@@ -87,41 +93,6 @@ function stripVariantAndOpacity(rawToken: string): {
   return { base, hasDarkVariant };
 }
 
-function skipComment(source: string, i: number): number | null {
-  const ch = source[i];
-  const next = source[i + 1];
-  if (ch === "/" && next === "/") {
-    const nl = source.indexOf("\n", i + 2);
-    return nl === -1 ? source.length : nl + 1;
-  }
-  if (ch === "/" && next === "*") {
-    const end = source.indexOf("*/", i + 2);
-    return end === -1 ? source.length : end + 2;
-  }
-  return null;
-}
-
-function readQuoted(
-  source: string,
-  start: number,
-  quote: string,
-): { readonly text: string; readonly end: number } {
-  let i = start + 1;
-  let text = "";
-  while (i < source.length) {
-    const ch = source[i];
-    if (ch === "\\") {
-      text += source[i + 1] ?? "";
-      i += 2;
-      continue;
-    }
-    if (ch === quote) return { text, end: i + 1 };
-    text += ch;
-    i += 1;
-  }
-  return { text, end: source.length };
-}
-
 function readTemplateLiteral(
   source: string,
   start: number,
@@ -164,14 +135,14 @@ function readBracedExpression(
   let depth = 1;
 
   while (i < source.length && depth > 0) {
-    const skipped = skipComment(source, i);
+    const skipped = skipJsComment(source, i);
     if (skipped !== null) {
       i = skipped;
       continue;
     }
     const ch = source[i];
     if (ch === '"' || ch === "'") {
-      const q = readQuoted(source, i, ch);
+      const q = readQuotedSpan(source, i, ch);
       literals.push(q.text);
       i = q.end;
       continue;
@@ -189,16 +160,6 @@ function readBracedExpression(
   return { literals, end: i };
 }
 
-function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /[A-Za-z0-9_$]/.test(ch);
-}
-
-function skipWhitespace(source: string, start: number): number {
-  let i = start;
-  while (i < source.length && /\s/.test(source[i] ?? "")) i += 1;
-  return i;
-}
-
 function tryReadClassNameAttr(
   source: string,
   start: number,
@@ -208,12 +169,12 @@ function tryReadClassNameAttr(
     source.startsWith(name, start),
   );
   if (!attrName) return null;
-  const eqPos = skipWhitespace(source, start + attrName.length);
+  const eqPos = skipSpaces(source, start + attrName.length);
   if (source[eqPos] !== "=") return null;
-  const valPos = skipWhitespace(source, eqPos + 1);
+  const valPos = skipSpaces(source, eqPos + 1);
   const valStart = source[valPos];
   if (valStart === '"' || valStart === "'") {
-    const q = readQuoted(source, valPos, valStart);
+    const q = readQuotedSpan(source, valPos, valStart);
     return { literals: [q.text], end: q.end };
   }
   if (valStart === "{") {
@@ -227,14 +188,14 @@ function extractClassNameGroups(source: string): string[][] {
   let i = 0;
 
   while (i < source.length) {
-    const skipped = skipComment(source, i);
+    const skipped = skipJsComment(source, i);
     if (skipped !== null) {
       i = skipped;
       continue;
     }
     const ch = source[i];
     if (ch === '"' || ch === "'" || ch === "`") {
-      i = readQuoted(source, i, ch).end;
+      i = readQuotedSpan(source, i, ch).end;
       continue;
     }
     const attr = tryReadClassNameAttr(source, i);

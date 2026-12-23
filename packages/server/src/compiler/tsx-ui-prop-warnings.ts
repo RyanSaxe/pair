@@ -8,6 +8,13 @@
 const UI_SPECIFIER_RE =
   /import\s*\{([^}]+)\}\s*from\s*["'](?:@\/ui(?:\/radix)?|@ryansaxe\/pair-ui(?:\/radix)?|@pair-mcp\/sdk)["']/g;
 
+import {
+  skipBracedSpan,
+  skipJsComment,
+  skipQuotedSpan,
+  skipSpaces,
+} from "./tsx-scan.ts";
+
 interface ParsedAttr {
   readonly name: string;
   readonly stringValue: string | null;
@@ -324,58 +331,6 @@ function parseImportedUiComponents(source: string): Map<string, string> {
     }
   }
   return map;
-}
-
-function skipJsComment(source: string, i: number): number | null {
-  if (source[i] === "/" && source[i + 1] === "/") {
-    const nl = source.indexOf("\n", i + 2);
-    return nl === -1 ? source.length : nl + 1;
-  }
-  if (source[i] === "/" && source[i + 1] === "*") {
-    const end = source.indexOf("*/", i + 2);
-    return end === -1 ? source.length : end + 2;
-  }
-  return null;
-}
-
-function skipQuotedSpan(source: string, start: number, quote: string): number {
-  let i = start + 1;
-  while (i < source.length) {
-    if (source[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (source[i] === quote) return i + 1;
-    i += 1;
-  }
-  return source.length;
-}
-
-function skipBracedSpan(source: string, start: number): number {
-  let i = start + 1;
-  let depth = 1;
-  while (i < source.length && depth > 0) {
-    const commentEnd = skipJsComment(source, i);
-    if (commentEnd !== null) {
-      i = commentEnd;
-      continue;
-    }
-    const ch = source[i];
-    if (ch === '"' || ch === "'" || ch === "`") {
-      i = skipQuotedSpan(source, i, ch);
-      continue;
-    }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") depth -= 1;
-    i += 1;
-  }
-  return i;
-}
-
-function skipSpaces(source: string, start: number): number {
-  let i = start;
-  while (i < source.length && /\s/.test(source[i] ?? "")) i += 1;
-  return i;
 }
 
 function readAttrValue(
