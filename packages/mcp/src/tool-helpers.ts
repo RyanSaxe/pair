@@ -855,6 +855,21 @@ export function buildImageContentBlocks(
   return blocks;
 }
 
+export function buildReadFeedbackNextHint(options: {
+  readonly pendingCount: number;
+  readonly guidance?: string;
+  readonly targetId: string;
+  readonly owningCollectionId: string | null;
+}): string | undefined {
+  if (options.pendingCount > 0 && !options.guidance) {
+    return "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback.";
+  }
+  if (options.pendingCount === 0 && options.owningCollectionId) {
+    return `Note: "${options.targetId}" is a page inside collection "${options.owningCollectionId}". Feedback for collection pages is stored on the collection; call read_feedback({ targetId: "${options.owningCollectionId}" }).`;
+  }
+  return undefined;
+}
+
 export function assertUpdatedRevisionAfterBatch(
   hub: PairServerHandle,
   targetId: string,
@@ -875,6 +890,19 @@ export function assertUpdatedRevisionAfterBatch(
     return;
   }
   const collection = hub.store.getCollection(targetId);
+  if (collection) {
+    const unfinished = collection.pages.filter(
+      (page) => page.status === "pending" || page.status === "started",
+    );
+    if (unfinished.length > 0) {
+      const list = unfinished
+        .map((page) => `"${page.id}" (${page.status})`)
+        .join(", ");
+      throw new Error(
+        `Cannot reply with outcome "updated" for batch "${batch.id}": collection "${targetId}" still has unpublished page(s) in progress (${list}). Publish all planned pages before closing feedback.`,
+      );
+    }
+  }
   const contentUpdatedAt = collection
     ? hub.store.getCollectionContentUpdatedAt(targetId)
     : null;

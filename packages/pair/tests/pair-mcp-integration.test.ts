@@ -732,3 +732,151 @@ void test("B02 + B03 + B05 + B06 + B10 + B11 + B13 + B16: pair plugin end-to-end
     /has all .* steps marked done/,
   );
 });
+
+void test("streaming plan rounds: open Work progress, plugin guidance without generic next, multi-moment guidance, and reply_feedback unfinished guard", async (t) => {
+  const rootDir = mkdtempSync(path.join(os.tmpdir(), "pair-w41-stream-"));
+  const stateDir = path.join(rootDir, "state");
+  const configDir = path.join(rootDir, "config");
+  const env: NodeJS.ProcessEnv = { PAIR_WAKE: "off" };
+
+  const pairPlugin = createPairAppPlugin({ stateDir, configDir, env });
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir,
+    configDir,
+    env,
+    heartbeatMs: 0,
+    plugins: [pairPlugin],
+    loadSettingsPlugins: false,
+  });
+  const bound = await hub.listen();
+  const mcpServer = createPairMcpServer({ hub, baseUrl: bound.url, env });
+  const client = new Client({ name: "w41-client", version: "1.0.0" });
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await mcpServer.connect(serverTransport);
+  await client.connect(clientTransport);
+  t.after(async () => {
+    await client.close();
+    await mcpServer.close();
+    await hub.close();
+    rmSync(rootDir, { recursive: true, force: true });
+  });
+
+  await client.callTool({
+    name: "create_collection",
+    arguments: {
+      id: "stream-plan",
+      title: "Streaming Plan Session",
+      providerId: "pair",
+      pages: [{ id: "overview", title: "Overview", content: "<p>Draft</p>" }],
+    },
+  });
+
+  // Reviewer submits feedback so Round 2 can open
+  const batch = hub.store.createFeedback("stream-plan", {
+    revision: 1,
+    intent: "write-plan",
+    summary: "Write the final plan",
+    items: [],
+  });
+
+  // 2. read_feedback suppresses generic `next` when plugin guidance is present
+  const fb = parseToolJson(
+    await client.callTool({
+      name: "read_feedback",
+      arguments: { targetId: "stream-plan" },
+    }),
+  );
+  assert.equal(fb.pendingCount, 1);
+  assert.equal(fb.next, undefined);
+  assert.ok(typeof fb.guidance === "string" && fb.guidance.length > 0);
+
+  // 3 + 4. Open Round 2 in `plan` phase with `started`/`pending` page slots + agreed
+  const openedPlan = parseToolJson(
+    await client.callTool({
+      name: "update_collection",
+      arguments: {
+        collectionId: "stream-plan",
+        round: 2,
+        metadata: {
+          phase: "plan",
+          agreed: {
+            items: [{ title: "Streaming rounds", detail: "Keep slots live" }],
+          },
+        },
+        pages: [
+          { id: "arch", title: "Architecture", status: "started" },
+          { id: "rollout", title: "Rollout", status: "pending" },
+        ],
+      },
+    }),
+  );
+  assert.equal(openedPlan.phase, "plan");
+  assert.equal(openedPlan.streaming, true);
+  assert.match(String(openedPlan.guidance), /planUrl/);
+  assert.match(String(openedPlan.guidance), /Agreed/i);
+
+  // 1. Active Work progress card renders `<details ... open>` while pages are in progress
+  const workHtml = await (
+    await fetch(`${bound.url}/s/stream-plan/work`)
+  ).text();
+  assert.match(
+    workHtml,
+    /<details[^>]*data-round-progress="active"[^>]*\bopen\b/,
+  );
+
+  // 5. reply_feedback(outcome: "updated") is blocked while any page is started/pending
+  const blockedReply = await client.callTool({
+    name: "reply_feedback",
+    arguments: {
+      targetId: "stream-plan",
+      batchId: batch.id,
+      outcome: "updated",
+      text: "Tried closing too early",
+    },
+  });
+  assert.equal(blockedReply.isError, true);
+  assert.match(
+    JSON.stringify(blockedReply),
+    /unpublished page\(s\) in progress/i,
+  );
+
+  // Publish both pages -> reply_feedback succeeds and /plan exports cleanly
+  await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      collectionId: "stream-plan",
+      pageId: "arch",
+      title: "Architecture",
+      content: "<h1>Architecture</h1><p>Settled.</p>",
+    },
+  });
+  await client.callTool({
+    name: "create_artifact",
+    arguments: {
+      collectionId: "stream-plan",
+      pageId: "rollout",
+      title: "Rollout",
+      content: "<h1>Rollout</h1><p>Settled.</p>",
+    },
+  });
+
+  const okReply = parseToolJson(
+    await client.callTool({
+      name: "reply_feedback",
+      arguments: {
+        targetId: "stream-plan",
+        batchId: batch.id,
+        outcome: "updated",
+        text: "Published both plan pages.",
+      },
+    }),
+  );
+  assert.ok(typeof okReply.feedback === "object" && okReply.feedback !== null);
+  assert.equal(Reflect.get(okReply.feedback, "outcome"), "updated");
+
+  const planRes = await fetch(`${bound.url}/s/stream-plan/plan`);
+  assert.equal(planRes.status, 200);
+});

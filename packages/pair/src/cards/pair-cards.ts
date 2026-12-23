@@ -580,16 +580,22 @@ export function renderIdleWorkProgressCard(input?: {
 </details>`;
 }
 
+function formatElapsedTag(
+  startedAt: string | undefined,
+  nowMs: number,
+): string {
+  if (!startedAt) return "";
+  const startedMs = Date.parse(startedAt);
+  if (!Number.isFinite(startedMs)) return "";
+  return `<time class="pair-round-elapsed" data-started-at="${escapeHtml(startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`;
+}
+
 export function renderRoundProgressCard(input: RoundProgressCardInput): string {
   const nowMs = input.nowMs ?? Date.now();
   const title = resolveRoundProgressTitle(input);
   const threadItems = input.threadItems ?? [];
   const allItems = [...input.items, ...threadItems];
-  const startedMs = input.startedAt ? Date.parse(input.startedAt) : Number.NaN;
-  const elapsedTag =
-    input.startedAt && Number.isFinite(startedMs)
-      ? `<time class="pair-round-elapsed" data-started-at="${escapeHtml(input.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, nowMs - startedMs)))}</time>`
-      : "";
+  const elapsedTag = formatElapsedTag(input.startedAt, nowMs);
   const hasRunning = allItems.some((item) => item.state === "now");
   const statusIcon = hasRunning
     ? '<span class="pk-pulse" aria-hidden="true"></span>'
@@ -613,7 +619,7 @@ export function renderRoundProgressCard(input: RoundProgressCardInput): string {
       ? ""
       : ` id="round-progress-r${input.roundNumber}"`;
 
-  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active">
+  return `<details${idAttr} class="pair-card pair-round-progress" data-round-progress="active"${hasRunning ? " open" : ""}>
   <summary class="pair-round-progress-head">
     ${statusIcon}
     <span class="pair-round-progress-title">${escapeHtml(title)}</span>

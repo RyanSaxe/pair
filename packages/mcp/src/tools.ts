@@ -26,6 +26,7 @@ import {
   assertUpdatedRevisionAfterBatch,
   buildArtifactUrls,
   buildImageContentBlocks,
+  buildReadFeedbackNextHint,
   buildTargetUrls,
   collectBatchAttachments,
   computeArtifactLiveness,
@@ -494,13 +495,6 @@ function buildReadFeedbackHandler(
         runId: "main",
       });
     }
-    let next: string | undefined;
-    if (pendingCount > 0) {
-      next =
-        "Next: if work is multi-step, call set_status with a brief phase update. Fetch current source with read_artifact before calling update_artifact, then close with reply_feedback.";
-    } else if (owningCollectionId) {
-      next = `Note: "${input.targetId}" is a page inside collection "${owningCollectionId}". Feedback for collection pages is stored on the collection; call read_feedback({ targetId: "${owningCollectionId}" }).`;
-    }
     const guidance = await runPluginAfterTool({
       hub,
       tool: "read_feedback",
@@ -511,6 +505,12 @@ function buildReadFeedbackHandler(
         pendingCount,
         batches: resolvedBatches,
       },
+    });
+    const next = buildReadFeedbackNextHint({
+      pendingCount,
+      guidance,
+      targetId: input.targetId,
+      owningCollectionId,
     });
     const textPayload = {
       targetId: input.targetId,

@@ -121,24 +121,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function resolveUpdateCollectionMoment(
+function resolveUpdateCollectionMoments(
   input: Record<string, unknown>,
-): string | null {
+): string[] {
+  const moments = new Set<string>();
   const metadata = input.metadata;
   if (isRecord(metadata)) {
     const phase = Reflect.get(metadata, "phase");
-    if (phase === "build") return "build-review";
-    if (phase === "plan") return "plan";
-    if (Reflect.get(metadata, "agreed") !== undefined) return "agreed";
-    if (phase === "iterate") return "iterate";
+    if (phase === "build") moments.add("build-review");
+    else if (phase === "plan") moments.add("plan");
+    else if (phase === "iterate") moments.add("iterate");
+    if (Reflect.get(metadata, "agreed") !== undefined) moments.add("agreed");
+    if (metadata.proposals !== undefined) moments.add("proposals");
   }
   if (input.pages !== undefined || input.round !== undefined) {
-    return "publish";
+    moments.add("publish");
   }
-  if (isRecord(metadata) && metadata.proposals !== undefined) {
-    return "proposals";
-  }
-  return null;
+  return [...moments];
 }
 
 const STATIC_TOOL_MOMENTS: Readonly<Record<string, string>> = {
@@ -171,10 +170,10 @@ function selectMomentNames(event: PluginAfterToolEvent): string[] {
       ? []
       : ["read-thread"];
   }
-  const momentName =
-    event.tool === "update_collection"
-      ? resolveUpdateCollectionMoment(event.input)
-      : STATIC_TOOL_MOMENTS[event.tool];
+  if (event.tool === "update_collection") {
+    return resolveUpdateCollectionMoments(event.input);
+  }
+  const momentName = STATIC_TOOL_MOMENTS[event.tool];
   return momentName ? [momentName] : [];
 }
 

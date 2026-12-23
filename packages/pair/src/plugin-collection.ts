@@ -209,7 +209,10 @@ function assertCandidatePagesValidForPlan(options: {
   const published = pages.filter(
     (p) => p.status === "published" && p.content.trim().length > 0,
   );
-  if (published.length === 0) {
+  const inProgress = pages.filter(
+    (p) => p.status === "started" || p.status === "pending",
+  );
+  if (published.length === 0 && inProgress.length === 0) {
     throw new PlanSnapshotError({
       message: `Cannot enter "plan" phase: Round ${roundNum} has no published pages.`,
       statusCode: 409,
@@ -312,14 +315,22 @@ function buildCollectionMutationResult(
 
 function buildPlanExtras(
   deps: PairCollectionHookDeps,
-  sessionId: string,
+  session: PairSession,
 ): Record<string, unknown> {
-  const plan = deps.sessions.buildPlanBundle(sessionId);
+  const planUrl = `/s/${encodeURIComponent(session.id)}/plan`;
+  const currentRound = session.rounds.find((r) => r.number === session.round);
+  const hasInProgressPages = (currentRound?.pages ?? []).some(
+    (p) => p.status === "started" || p.status === "pending",
+  );
+  if (hasInProgressPages) {
+    return { phase: "plan", planUrl, streaming: true };
+  }
+  const plan = deps.sessions.buildPlanBundle(session.id);
   return {
     phase: "plan",
     planBundle: plan.bundle,
     handoffPrompt: plan.handoffPrompt,
-    planUrl: `/s/${encodeURIComponent(sessionId)}/plan`,
+    planUrl,
   };
 }
 
@@ -366,7 +377,7 @@ export function handlePairCreateCollection(
   session = upsertProposalsOnSession(deps, session, meta.proposals);
   const extra =
     session.phase === "plan"
-      ? buildPlanExtras(deps, session.id)
+      ? buildPlanExtras(deps, session)
       : { phase: session.phase };
   return buildCollectionMutationResult(deps, session, extra);
 }
@@ -423,7 +434,7 @@ function applyPhaseTransition(options: {
   const updated = deps.sessions.updatePhase(session.id, { phase, round });
   deps.onMutate("phase:updated", updated);
   if (phase === "plan") {
-    return { session: updated, extra: buildPlanExtras(deps, session.id) };
+    return { session: updated, extra: buildPlanExtras(deps, updated) };
   }
   return { session: updated, extra: { phase } };
 }
