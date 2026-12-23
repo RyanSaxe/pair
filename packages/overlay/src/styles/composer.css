@@ -79,8 +79,7 @@
   background: var(--page);
 }
 
-.composer-atts-shelf .atts,
-.composer-atts-shelf .hm-thumbs {
+.composer-atts-shelf .atts {
   padding: 0;
   margin: 0;
   flex-wrap: nowrap;
@@ -90,13 +89,11 @@
   gap: 8px;
 }
 
-.composer-atts-shelf .atts::-webkit-scrollbar,
-.composer-atts-shelf .hm-thumbs::-webkit-scrollbar {
+.composer-atts-shelf .atts::-webkit-scrollbar {
   display: none;
 }
 
-.composer-atts-shelf .att,
-.composer-atts-shelf .hm-thumb {
+.composer-atts-shelf .att {
   width: 44px;
   height: 44px;
   border-radius: 8px;
@@ -105,8 +102,7 @@
   box-shadow: inset 0 0 0 1px var(--line-2);
 }
 
-.composer-atts-shelf .att::after,
-.composer-atts-shelf .hm-thumb::after {
+.composer-atts-shelf .att::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -115,15 +111,13 @@
   pointer-events: none;
 }
 
-.composer-atts-shelf .att img,
-.composer-atts-shelf .hm-thumb img {
+.composer-atts-shelf .att img {
   border-radius: 8px;
   box-shadow: none;
 }
 
 .composer-atts-shelf .att .rm,
-.composer-atts-shelf .att .ed,
-.composer-atts-shelf .hm-thumb-remove {
+.composer-atts-shelf .att .ed {
   width: 18px;
   height: 18px;
   border-radius: 50%;
@@ -134,8 +128,7 @@
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
-.composer-atts-shelf .att .rm,
-.composer-atts-shelf .hm-thumb-remove {
+.composer-atts-shelf .att .rm {
   top: 3px;
   right: 3px;
 }
@@ -147,8 +140,7 @@
 
 @media (hover: hover) {
   .composer-atts-shelf .att .rm:hover,
-  .composer-atts-shelf .att .ed:hover,
-  .composer-atts-shelf .hm-thumb-remove:hover {
+  .composer-atts-shelf .att .ed:hover {
     background: var(--thumb-btn-bg-hover);
   }
 }
@@ -190,15 +182,13 @@
   }
 }
 
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att,
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb {
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att {
   width: 52px;
   height: 52px;
 }
 
 .ov-root[data-vv-coarse="true"] .composer-atts-shelf .att .rm,
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att .ed,
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb-remove {
+.ov-root[data-vv-coarse="true"] .composer-atts-shelf .att .ed {
   width: 20px;
   height: 20px;
 }
@@ -206,8 +196,7 @@
 .ov-root[data-vv-coarse="true"]
   .composer-atts-shelf
   .att:not(:has(.ed))
-  .rm::before,
-.ov-root[data-vv-coarse="true"] .composer-atts-shelf .hm-thumb-remove::before {
+  .rm::before {
   content: "";
   position: absolute;
   top: -3px;
@@ -248,16 +237,14 @@
   padding: 6px 8px 2px;
 }
 
-.ov-root[data-vv-short="true"] .composer-atts-shelf .att,
-.ov-root[data-vv-short="true"] .composer-atts-shelf .hm-thumb {
+.ov-root[data-vv-short="true"] .composer-atts-shelf .att {
   width: 38px;
   height: 38px;
 }
 
-.ov-root[data-vv-coarse="true"][data-vv-short="true"] .composer-atts-shelf .att,
 .ov-root[data-vv-coarse="true"][data-vv-short="true"]
   .composer-atts-shelf
-  .hm-thumb {
+  .att {
   width: 44px;
   height: 44px;
 }

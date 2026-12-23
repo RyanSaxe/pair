@@ -7,7 +7,7 @@
  */
 import type { ReactElement, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FileText, Pencil, Plus, X } from "lucide-react";
+import { Plus } from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -31,8 +31,9 @@ import {
   type UndoDeleteToast,
   type WakeFailureSummary,
 } from "../state/status.ts";
-import { attachmentUrl, type WakeRetryRequest } from "../transport.ts";
+import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
@@ -172,117 +173,11 @@ export interface SendPopoverProps {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
-function formatBytes(bytes: number | undefined): string {
-  if (bytes === undefined || bytes <= 0) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 function resolveDefaultIntent(
   intents: readonly SendIntentOption[] | undefined,
 ): string | undefined {
   if (!intents || intents.length === 0) return undefined;
   return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
-}
-
-function isVisualAttachment(att: Attachment): boolean {
-  return (
-    att.kind === "image" ||
-    att.kind === "drawing" ||
-    att.mimeType.startsWith("image/")
-  );
-}
-
-function SendAttachmentThumb(props: {
-  att: Attachment;
-  apiBase: string;
-  label: string;
-  sizeText: string;
-  onEditDrawing?: (att: Attachment) => void;
-  onRemoveAttachment: (id: string) => void;
-}): ReactElement {
-  const { att, label, sizeText } = props;
-  const src = attachmentUrl(att, props.apiBase);
-  const title = sizeText ? `${label} (${sizeText})` : label;
-  const editable = att.kind === "drawing" && Boolean(props.onEditDrawing);
-  return (
-    <div className="send-att-thumb">
-      {editable ? (
-        <button
-          type="button"
-          className="send-att-thumb-preview"
-          aria-label={`Edit ${label}`}
-          title={title}
-          onClick={() => props.onEditDrawing?.(att)}
-        >
-          <img src={src} alt={label} />
-          <span className="send-att-thumb-ed" aria-hidden="true">
-            <Pencil size={10} />
-          </span>
-        </button>
-      ) : (
-        <img src={src} alt={label} title={title} />
-      )}
-      <button
-        type="button"
-        className="send-att-thumb-rm"
-        aria-label={`Remove ${label}`}
-        onClick={() => props.onRemoveAttachment(att.id)}
-      >
-        <X size={10} />
-      </button>
-    </div>
-  );
-}
-
-function SendAttachmentChips(props: {
-  attachments: readonly Attachment[];
-  apiBase: string;
-  onEditDrawing?: (att: Attachment) => void;
-  onRemoveAttachment: (id: string) => void;
-}): ReactElement | null {
-  if (props.attachments.length === 0) return null;
-  return (
-    <div className="send-att-chips" aria-label="Attached files">
-      {props.attachments.map((att) => {
-        const sizeText = formatBytes(att.bytes);
-        const label =
-          att.fileName ||
-          (att.kind === "drawing" ? "Drawing.png" : "Attachment");
-        if (isVisualAttachment(att)) {
-          return (
-            <SendAttachmentThumb
-              key={att.id}
-              att={att}
-              apiBase={props.apiBase}
-              label={label}
-              sizeText={sizeText}
-              onEditDrawing={props.onEditDrawing}
-              onRemoveAttachment={props.onRemoveAttachment}
-            />
-          );
-        }
-        return (
-          <span key={att.id} className="att-file-chip send-att-chip">
-            <FileText size={13} className="send-file-ic" aria-hidden="true" />
-            <span>
-              {label}
-              {sizeText ? ` · ${sizeText}` : ""}
-            </span>
-            <button
-              type="button"
-              className="att-file-rm"
-              aria-label={`Remove ${label}`}
-              onClick={() => props.onRemoveAttachment(att.id)}
-            >
-              <X size={11} />
-            </button>
-          </span>
-        );
-      })}
-    </div>
-  );
 }
 
 function SendIntentsFieldset(props: {
@@ -603,9 +498,13 @@ function SendComposeSection(
           onSelect={props.onSelectIntent}
         />
       )}
-      <SendAttachmentChips
+      <AttachmentStrip
+        variant="editable"
         attachments={props.attachments}
         apiBase={props.apiBase}
+        className="atts send-att-chips"
+        ariaLabel="Attached files"
+        showBytes
         onEditDrawing={props.onEditDrawing}
         onRemoveAttachment={props.onRemoveAttachment}
       />

@@ -1,6 +1,6 @@
 /**
  * Shared attachment strip for read-only message/note previews, editable
- * composer drafts, and compact send-row thumbnails.
+ * composer/send/host-modal drafts, and compact send-row thumbnails.
  */
 import type { ReactElement } from "react";
 import { FileText, Pencil, X } from "lucide-react";
@@ -12,7 +12,10 @@ export interface AttachmentStripProps {
   readonly apiBase: string;
   readonly className?: string;
   readonly itemClassName?: string;
+  readonly ariaLabel?: string;
   readonly fileIconSize?: number;
+  readonly showBytes?: boolean;
+  readonly itemDataAttr?: "hm";
   readonly variant?: "readonly" | "editable" | "compact";
   readonly onPreviewAttachment?: (att: Attachment) => void;
   readonly onEditDrawing?: (att: Attachment) => void;
@@ -24,43 +27,120 @@ function attachmentAlt(att: Attachment): string {
   return att.fileName || "Attachment";
 }
 
+function formatBytes(bytes: number | undefined): string {
+  if (bytes === undefined || bytes <= 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isVisualAttachment(att: Attachment): boolean {
+  return (
+    att.kind === "image" ||
+    att.kind === "drawing" ||
+    att.mimeType.startsWith("image/")
+  );
+}
+
+function EditableFileChip(props: {
+  readonly att: Attachment;
+  readonly fileIconSize: number;
+  readonly showBytes?: boolean;
+  readonly onRemoveAttachment?: (id: string) => void;
+}): ReactElement {
+  const { att } = props;
+  const label = att.fileName || "Attachment";
+  const sizeText = props.showBytes ? formatBytes(att.bytes) : "";
+  return (
+    <div className="att-file-chip">
+      <FileText size={props.fileIconSize} aria-hidden="true" />
+      <span>
+        {label}
+        {sizeText ? ` · ${sizeText}` : ""}
+      </span>
+      {props.onRemoveAttachment && (
+        <button
+          type="button"
+          className="att-file-rm"
+          aria-label={`Remove ${label}`}
+          onClick={() => props.onRemoveAttachment?.(att.id)}
+        >
+          <X size={10} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function resolveEditablePreview(
+  att: Attachment,
+  onPreviewAttachment?: (att: Attachment) => void,
+  onEditDrawing?: (att: Attachment) => void,
+): { readonly onClick: () => void; readonly ariaLabel: string } | null {
+  const label = attachmentAlt(att);
+  if (onPreviewAttachment) {
+    return {
+      onClick: () => onPreviewAttachment(att),
+      ariaLabel: `Preview ${label}`,
+    };
+  }
+  if (att.kind === "drawing" && onEditDrawing) {
+    return {
+      onClick: () => onEditDrawing(att),
+      ariaLabel: `Edit ${label}`,
+    };
+  }
+  return null;
+}
+
 function EditableAttachmentItem(props: {
   readonly att: Attachment;
   readonly apiBase: string;
   readonly fileIconSize: number;
+  readonly showBytes?: boolean;
+  readonly itemDataAttr?: "hm";
   readonly onPreviewAttachment?: (att: Attachment) => void;
   readonly onEditDrawing?: (att: Attachment) => void;
   readonly onRemoveAttachment?: (id: string) => void;
 }): ReactElement {
   const { att } = props;
-  if (att.kind === "file") {
+  if (!isVisualAttachment(att)) {
     return (
-      <div className="att-file-chip">
-        <FileText size={props.fileIconSize} aria-hidden="true" />
-        <span>{att.fileName}</span>
-        {props.onRemoveAttachment && (
-          <button
-            type="button"
-            className="att-file-rm"
-            aria-label={`Remove ${att.fileName}`}
-            onClick={() => props.onRemoveAttachment?.(att.id)}
-          >
-            <X size={10} />
-          </button>
-        )}
-      </div>
+      <EditableFileChip
+        att={att}
+        fileIconSize={props.fileIconSize}
+        showBytes={props.showBytes}
+        onRemoveAttachment={props.onRemoveAttachment}
+      />
     );
   }
+  const src = attachmentUrl(att, props.apiBase);
+  const label = attachmentAlt(att);
+  const sizeText = props.showBytes ? formatBytes(att.bytes) : "";
+  const title = sizeText ? `${label} (${sizeText})` : undefined;
+  const preview = resolveEditablePreview(
+    att,
+    props.onPreviewAttachment,
+    props.onEditDrawing,
+  );
   return (
-    <div className="att">
-      <button
-        type="button"
-        style={{ width: "100%", height: "100%", display: "block" }}
-        aria-label="Preview attachment"
-        onClick={() => props.onPreviewAttachment?.(att)}
-      >
-        <img src={attachmentUrl(att, props.apiBase)} alt={attachmentAlt(att)} />
-      </button>
+    <div
+      className="att"
+      data-hm-attachment={props.itemDataAttr === "hm" ? att.id : undefined}
+    >
+      {preview ? (
+        <button
+          type="button"
+          style={{ width: "100%", height: "100%", display: "block" }}
+          aria-label={preview.ariaLabel}
+          title={title}
+          onClick={preview.onClick}
+        >
+          <img src={src} alt={label} />
+        </button>
+      ) : (
+        <img src={src} alt={label} title={title} />
+      )}
       {att.kind === "drawing" && props.onEditDrawing && (
         <button
           type="button"
@@ -75,7 +155,7 @@ function EditableAttachmentItem(props: {
         <button
           type="button"
           className="rm"
-          aria-label="Remove attachment"
+          aria-label={`Remove ${label}`}
           onClick={() => props.onRemoveAttachment?.(att.id)}
         >
           <X size={10} />
@@ -150,7 +230,7 @@ export function AttachmentStrip(
   const containerClass = props.className ?? "atts";
   const itemClass = props.itemClassName ?? "att";
   return (
-    <div className={containerClass}>
+    <div className={containerClass} aria-label={props.ariaLabel}>
       {props.attachments.map((att) =>
         variant === "editable" ? (
           <EditableAttachmentItem
@@ -158,6 +238,8 @@ export function AttachmentStrip(
             att={att}
             apiBase={props.apiBase}
             fileIconSize={fileIconSize}
+            showBytes={props.showBytes}
+            itemDataAttr={props.itemDataAttr}
             onPreviewAttachment={props.onPreviewAttachment}
             onEditDrawing={props.onEditDrawing}
             onRemoveAttachment={props.onRemoveAttachment}

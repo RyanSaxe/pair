@@ -132,61 +132,6 @@
   color: var(--fg-3);
 }
 
-.hm-thumbs {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 8px;
-}
-
-.hm-thumb {
-  position: relative;
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  overflow: hidden;
-  background: var(--card);
-  flex: none;
-}
-
-.hm-thumb-preview {
-  display: block;
-  width: 100%;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.hm-thumb-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.hm-thumb-remove {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  border: 0;
-  background: var(--thumb-btn-bg);
-  color: var(--thumb-btn-fg);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  padding: 0;
-}
-
-@media (hover: hover) {
-  .hm-thumb-remove:hover {
-    background: var(--thumb-btn-bg-hover);
-  }
-}
-
 .hm-radios {
   border: 0;
   margin: 0;

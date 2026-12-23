@@ -62,7 +62,7 @@ import {
   WorkbenchPaneActions,
   type PageVersionEntry,
 } from "./WorkbenchPaneActions.tsx";
-import { WorkbenchReplyForm } from "./WorkbenchReplyForm.tsx";
+import { Composer } from "./Composer.tsx";
 
 export interface WorkbenchPaneProps {
   readonly paneRef: RefObject<HTMLElement | null>;
@@ -622,6 +622,44 @@ function WorkbenchPaneHeader(props: {
   );
 }
 
+function PaneReplyBox(props: {
+  readonly paneProps: WorkbenchPaneProps;
+  readonly targetApiBase: string;
+}): ReactElement {
+  const { paneProps: p } = props;
+  return (
+    <div className="cw-reply">
+      {(p.uploading || p.uploadError) && (
+        <div
+          className={
+            p.uploadError ? "cw-reply-status is-err" : "cw-reply-status"
+          }
+        >
+          {p.uploadError ?? "Uploading…"}
+        </div>
+      )}
+      <Composer
+        mode="ask"
+        value={p.draft}
+        placeholder="Reply…"
+        submitLabel="Send reply"
+        attachments={p.attachments}
+        apiBase={props.targetApiBase}
+        textareaRef={p.composerRef}
+        disabled={p.uploading}
+        focusOnOpen={false}
+        onChange={p.onDraftChange}
+        onSubmit={p.onSubmitReply}
+        onUploadFiles={p.onUploadFiles}
+        onRemoveAttachment={p.onRemoveAttachment}
+        onPreviewAttachment={(att) => p.onPreviewAttachment(att, true)}
+        onEditDrawing={p.onEditDrawing}
+        onOpenDraw={p.onOpenDraw}
+      />
+    </div>
+  );
+}
+
 export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [theme, setTheme] = useState<PageTheme>(detectDocumentTheme);
@@ -710,21 +748,7 @@ export function WorkbenchPane(props: WorkbenchPaneProps): ReactElement {
         </output>
       )}
       {state.showComposer && (
-        <WorkbenchReplyForm
-          composerRef={props.composerRef}
-          draft={props.draft}
-          attachments={props.attachments}
-          targetApiBase={state.targetApiBase}
-          uploading={props.uploading}
-          uploadError={props.uploadError}
-          onDraftChange={props.onDraftChange}
-          onUploadFiles={props.onUploadFiles}
-          onRemoveAttachment={props.onRemoveAttachment}
-          onPreviewAttachment={props.onPreviewAttachment}
-          onEditDrawing={props.onEditDrawing}
-          onOpenDraw={props.onOpenDraw}
-          onSubmit={props.onSubmitReply}
-        />
+        <PaneReplyBox paneProps={props} targetApiBase={state.targetApiBase} />
       )}
     </section>
   );

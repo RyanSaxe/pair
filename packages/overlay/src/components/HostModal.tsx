@@ -8,15 +8,11 @@ import {
   useEffect,
   useRef,
   useState,
-  type ChangeEvent,
   type FormEvent,
-  type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { Paperclip, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
-import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import type {
   HostModalAction,
   HostModalAttachment,
@@ -30,6 +26,7 @@ import type {
 import type { HostModalEdit } from "../state/surface.ts";
 import { attachmentUrl } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { Composer } from "./Composer.tsx";
 import { OverlayCheckbox } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
@@ -108,102 +105,6 @@ function TextFieldRow(props: {
   );
 }
 
-function AttachmentThumbStrip(props: {
-  readonly attachments: readonly Attachment[];
-  readonly apiBase: string;
-  readonly onPreview: (att: Attachment, editable: boolean) => void;
-  readonly onRemove: (id: string) => void;
-}): ReactElement | null {
-  if (props.attachments.length === 0) return null;
-  return (
-    <div className="hm-thumbs">
-      {props.attachments.map((att) => {
-        const href = attachmentUrl(att, props.apiBase);
-        const editable = att.kind === "drawing";
-        return (
-          <div key={att.id} className="hm-thumb" data-hm-attachment={att.id}>
-            <button
-              type="button"
-              className="hm-thumb-preview"
-              aria-label={`Preview ${att.fileName}`}
-              onClick={() => props.onPreview(att, editable)}
-            >
-              <img src={href} alt={att.fileName} />
-            </button>
-            <button
-              type="button"
-              className="hm-thumb-remove"
-              aria-label={`Remove ${att.fileName}`}
-              onClick={() => props.onRemove(att.id)}
-            >
-              <X size={12} />
-            </button>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function ComposerToolbar(props: {
-  readonly field: HostModalComposerField;
-  readonly uploading: boolean;
-  readonly disabled: boolean;
-  readonly onUploadFiles: (files: readonly File[]) => void;
-  readonly onOpenDraw: () => void;
-}): ReactElement | null {
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  if (!props.field.allowAttach && !props.field.allowDraw && !props.uploading) {
-    return null;
-  }
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    if (files.length > 0) props.onUploadFiles(files);
-    event.target.value = "";
-  };
-  return (
-    <div className="composer-bar">
-      {props.field.allowAttach && (
-        <>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept={props.field.accept ?? "image/*"}
-            multiple
-            hidden
-            onChange={handleFileChange}
-          />
-          <button
-            type="button"
-            className="icon-btn hm-tool-btn"
-            data-hm-tool="attach"
-            data-tip="Attach image"
-            aria-label="Attach image"
-            disabled={props.disabled}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip size={15} />
-          </button>
-        </>
-      )}
-      {props.field.allowDraw && (
-        <button
-          type="button"
-          className="icon-btn hm-tool-btn"
-          data-hm-tool="draw"
-          data-tip="Draw"
-          aria-label="Draw"
-          disabled={props.disabled}
-          onClick={props.onOpenDraw}
-        >
-          <Pencil size={15} />
-        </button>
-      )}
-      {props.uploading && <span className="hm-upload-status">Uploading…</span>}
-    </div>
-  );
-}
-
 function shouldShowCounter(
   field: HostModalComposerField,
   len: number,
@@ -212,45 +113,6 @@ function shouldShowCounter(
   const threshold =
     field.counterThreshold ?? Math.floor(field.maxLength * 0.75);
   return len >= threshold;
-}
-
-function ComposerFieldFooter(props: {
-  readonly field: HostModalComposerField;
-  readonly attachments: readonly Attachment[];
-  readonly apiBase: string;
-  readonly uploading: boolean;
-  readonly disabled: boolean;
-  readonly onUploadFiles: (files: readonly File[]) => void;
-  readonly onOpenDraw: () => void;
-  readonly onPreviewAttachment: (att: Attachment, editable: boolean) => void;
-  readonly onRemoveAttachment: (id: string) => void;
-}): ReactElement | null {
-  const hasToolbar =
-    Boolean(props.field.allowAttach) ||
-    Boolean(props.field.allowDraw) ||
-    props.uploading;
-  if (props.attachments.length === 0 && !hasToolbar) return null;
-  return (
-    <div className="composer-footer">
-      {props.attachments.length > 0 && (
-        <div className="composer-atts-shelf">
-          <AttachmentThumbStrip
-            attachments={props.attachments}
-            apiBase={props.apiBase}
-            onPreview={props.onPreviewAttachment}
-            onRemove={props.onRemoveAttachment}
-          />
-        </div>
-      )}
-      <ComposerToolbar
-        field={props.field}
-        uploading={props.uploading}
-        disabled={props.disabled}
-        onUploadFiles={props.onUploadFiles}
-        onOpenDraw={props.onOpenDraw}
-      />
-    </div>
-  );
 }
 
 function ComposerFieldRow(props: {
@@ -268,22 +130,12 @@ function ComposerFieldRow(props: {
   readonly onRemoveAttachment: (id: string) => void;
   readonly onSubmitShortcut: () => void;
 }): ReactElement {
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const inputId = `ov-hm-${props.modalId}-${props.field.id}`;
-  useTextareaAutosize(textareaRef, props.value, { autoFocus: false });
-
   const maxLen = props.field.maxLength;
   const showCounter = shouldShowCounter(props.field, props.value.length);
   const atAttachCap =
     props.field.maxAttachments !== undefined &&
     props.attachments.length >= props.field.maxAttachments;
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-      event.preventDefault();
-      props.onSubmitShortcut();
-    }
-  };
 
   return (
     <div className="hm-field">
@@ -297,33 +149,31 @@ function ComposerFieldRow(props: {
           </span>
         )}
       </div>
-      <div className="composer">
-        <div className="composer-scroll hm-composer-scroll">
-          <textarea
-            ref={textareaRef}
-            id={inputId}
-            className="hm-textarea"
-            data-hm-field={props.field.id}
-            rows={3}
-            value={props.value}
-            maxLength={maxLen}
-            placeholder={props.field.placeholder}
-            onInput={(e) => props.onChange(e.currentTarget.value)}
-            onKeyDown={handleKeyDown}
-          />
-        </div>
-        <ComposerFieldFooter
-          field={props.field}
-          attachments={props.attachments}
-          apiBase={props.apiBase}
-          uploading={props.uploading}
-          disabled={props.uploading || props.submitting || atAttachCap}
-          onUploadFiles={props.onUploadFiles}
-          onOpenDraw={props.onOpenDraw}
-          onPreviewAttachment={props.onPreviewAttachment}
-          onRemoveAttachment={props.onRemoveAttachment}
-        />
-      </div>
+      <Composer
+        variant="embedded"
+        inputId={inputId}
+        fieldId={props.field.id}
+        rows={3}
+        value={props.value}
+        maxLength={maxLen}
+        accept={props.field.accept ?? "image/*"}
+        placeholder={props.field.placeholder ?? ""}
+        attachments={props.attachments}
+        apiBase={props.apiBase}
+        uploading={props.uploading}
+        attachDisabled={props.uploading || props.submitting || atAttachCap}
+        submitOnCtrlEnterOnly
+        onChange={props.onChange}
+        onSubmit={props.onSubmitShortcut}
+        onUploadFiles={
+          props.field.allowAttach ? props.onUploadFiles : undefined
+        }
+        onOpenDraw={props.field.allowDraw ? props.onOpenDraw : undefined}
+        onPreviewAttachment={(att) =>
+          props.onPreviewAttachment(att, att.kind === "drawing")
+        }
+        onRemoveAttachment={props.onRemoveAttachment}
+      />
     </div>
   );
 }
