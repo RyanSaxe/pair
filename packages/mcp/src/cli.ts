@@ -24,7 +24,9 @@ import type {
 } from "@ryansaxe/pair-server";
 import { runRegisterCli, runSetupCli } from "@ryansaxe/pair-wake";
 import { runPluginSubcommand } from "./cli-plugins.ts";
+import { preflightDaemonEntrypoint } from "./daemon-preflight.ts";
 import {
+  checkHubDaemon,
   createEnsureFreshDaemon,
   ensureDaemonHub,
   formatHostForUrl,
@@ -627,13 +629,17 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
   const stateDir = io.stateDir ?? resolveStateDir(io.env);
   const entrypoint = resolveDefaultEntrypoint(io.daemonEntrypoint);
 
-  await stopDaemonHub({ baseUrl, stateDir });
   const fp = await computeDaemonFingerprintContext({
     configDir: io.configDir,
     env: io.env,
     entrypoint,
     defaultPluginFactories: io.defaultPluginFactories,
   });
+  await preflightDaemonEntrypoint({
+    entrypoint,
+    env: io.configDir ? { ...io.env, PAIR_CONFIG_DIR: io.configDir } : io.env,
+  });
+  await stopDaemonHub({ baseUrl, stateDir });
   const ensured = await ensureDaemonHub({
     baseUrl,
     expectedFingerprint: fp.expectedFingerprint,
@@ -647,13 +653,23 @@ async function runRestartSubcommand(io: ResolvedCliIo): Promise<number> {
   return 0;
 }
 
-async function runHubSubcommand(io: ResolvedCliIo): Promise<number> {
-  await runHubDaemon({
+async function runHubSubcommand(
+  args: readonly string[],
+  io: ResolvedCliIo,
+): Promise<number> {
+  const common = {
     env: io.env,
     stateDir: io.stateDir,
     configDir: io.configDir,
     defaultPluginFactories: io.defaultPluginFactories,
     entrypoint: resolveDefaultEntrypoint(io.daemonEntrypoint),
+  };
+  if (args.includes("--check")) {
+    await checkHubDaemon(common);
+    return 0;
+  }
+  await runHubDaemon({
+    ...common,
     onLog: (line) => io.stderr(line),
   });
   return 0;
@@ -700,7 +716,10 @@ async function dispatchSubcommand(
 ): Promise<number | null> {
   const command = argv[0];
   if (command === "hub") {
-    return runSubcommandCatching(() => runHubSubcommand(io), io.stderr);
+    return runSubcommandCatching(
+      () => runHubSubcommand(argv.slice(1), io),
+      io.stderr,
+    );
   }
   if (command === "status") {
     return runSubcommandCatching(

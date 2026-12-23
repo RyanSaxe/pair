@@ -462,11 +462,16 @@ export function createPairServer(
     sse.close();
     if (server.listening) {
       await new Promise<void>((resolve, reject) => {
+        const forceCloseTimer = setTimeout(() => {
+          server.closeAllConnections();
+        }, 300);
+        forceCloseTimer.unref();
         server.close((err) => {
+          clearTimeout(forceCloseTimer);
           if (err) reject(err);
           else resolve();
         });
-        server.closeAllConnections();
+        server.closeIdleConnections();
       });
     }
     isListening = false;

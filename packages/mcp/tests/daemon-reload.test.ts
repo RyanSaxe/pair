@@ -674,3 +674,76 @@ void test("POST /api/system/rpc rejects missing or invalid token, browser Origin
   });
   assert.equal(disabledRes.status, 404);
 });
+
+void test("broken entrypoint preflight leaves existing hub running and surfaces startup error", async (t) => {
+  const ctx = await setupIsolatedDaemonEnv(t, "pair-daemon-preflight-");
+  const version = getHubPackageVersion();
+  const fpA = computeHubFingerprint(version, [], "aaa111");
+  const fpB = computeHubFingerprint(version, [], "bbb222");
+
+  const daemonA = await ensureDaemonHub({
+    baseUrl: ctx.baseUrl,
+    expectedFingerprint: fpA,
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    env: { ...ctx.env, PAIR_BUILD_HASH_OVERRIDE: "aaa111" },
+    entrypoint: CLI_ENTRYPOINT,
+  });
+  ctx.trackPid(daemonA.pid);
+  assert.ok(daemonA.pid);
+
+  const brokenEntrypoint = path.join(ctx.rootDir, "broken-hub.mjs");
+  writeFileSync(
+    brokenEntrypoint,
+    'console.error("SyntaxError: simulated broken build"); process.exit(1);\n',
+    "utf8",
+  );
+
+  await assert.rejects(
+    () =>
+      ensureDaemonHub({
+        baseUrl: ctx.baseUrl,
+        expectedFingerprint: fpB,
+        stateDir: ctx.stateDir,
+        configDir: ctx.configDir,
+        env: { ...ctx.env, PAIR_BUILD_HASH_OVERRIDE: "bbb222" },
+        entrypoint: brokenEntrypoint,
+      }),
+    /existing hub left running.*SyntaxError: simulated broken build/s,
+  );
+
+  const stillAlive = await probePairHealth(ctx.baseUrl);
+  assert.ok(stillAlive);
+  assert.equal(stillAlive.pid, daemonA.pid);
+
+  const restartErr: string[] = [];
+  const restartCode = await runPairMcpCli(["restart"], {
+    env: { ...ctx.env, PAIR_BUILD_HASH_OVERRIDE: "aaa111" },
+    stateDir: ctx.stateDir,
+    configDir: ctx.configDir,
+    daemonEntrypoint: brokenEntrypoint,
+    stdout: () => undefined,
+    stderr: (line) => restartErr.push(line),
+  });
+  assert.equal(restartCode, 1);
+  assert.match(restartErr.join("\n"), /SyntaxError: simulated broken build/);
+
+  const stillAliveAfterRestart = await probePairHealth(ctx.baseUrl);
+  assert.ok(stillAliveAfterRestart);
+  assert.equal(stillAliveAfterRestart.pid, daemonA.pid);
+
+  // Cold-start failure surfaces log excerpt and hub.log path
+  await stopDaemonHub({ baseUrl: ctx.baseUrl, stateDir: ctx.stateDir });
+  await assert.rejects(
+    () =>
+      ensureDaemonHub({
+        baseUrl: ctx.baseUrl,
+        expectedFingerprint: fpB,
+        stateDir: ctx.stateDir,
+        configDir: ctx.configDir,
+        env: { ...ctx.env, PAIR_BUILD_HASH_OVERRIDE: "bbb222" },
+        entrypoint: brokenEntrypoint,
+      }),
+    /SyntaxError: simulated broken build.*hub\.log/s,
+  );
+});

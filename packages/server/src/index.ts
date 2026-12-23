@@ -118,6 +118,7 @@ export { getHubPackageVersion } from "./routes-lifecycle.ts";
 export {
   DEFAULT_OVERLAY_SCRIPT_URL,
   HttpError,
+  SUBRESOURCE_RETRY_JS,
   buildOverlayInjectionHtml,
   escapeHtml,
   escapeJsonForScript,

@@ -30,6 +30,11 @@ import type {
   PairServerHandle,
 } from "@ryansaxe/pair-server";
 import { z } from "zod";
+import {
+  preflightDaemonEntrypoint,
+  readLogOffset,
+  readLogSinceOffset,
+} from "./daemon-preflight.ts";
 import { createDaemonMcpRpcHandler } from "./daemon-rpc.ts";
 
 const LOCK_STALE_MS = 15_000;
@@ -437,6 +442,35 @@ function resolveDaemonConfig(options: RunHubDaemonOptions): {
   };
 }
 
+export async function checkHubDaemon(
+  options: RunHubDaemonOptions = {},
+): Promise<void> {
+  const cfg = resolveDaemonConfig(options);
+  const defaultPlugins = await instantiatePlugins({
+    defaultPlugins: options.defaultPlugins,
+    defaultPluginFactories: options.defaultPluginFactories,
+    stateDir: cfg.stateDir,
+    configDir: cfg.configDir,
+    env: cfg.env,
+  });
+  const hub = createPairServer({
+    port: 0,
+    host: "127.0.0.1",
+    stateDir: cfg.stateDir,
+    configDir: options.configDir,
+    env: cfg.env,
+    buildHash: options.buildHash,
+    plugins: options.plugins,
+    defaultPlugins,
+    loadSettingsPlugins: options.loadSettingsPlugins,
+  });
+  try {
+    await hub.prepare();
+  } finally {
+    await hub.close();
+  }
+}
+
 export async function runHubDaemon(
   options: RunHubDaemonOptions = {},
 ): Promise<void> {
@@ -635,19 +669,9 @@ function buildDaemonEnv(options: EnsureDaemonHubOptions): NodeJS.ProcessEnv {
   return baseEnv;
 }
 
-function readLogTail(logPath: string): string {
-  try {
-    const lines = readFileSync(logPath, "utf8")
-      .trim()
-      .split("\n")
-      .filter((line) => line.length > 0);
-    return lines.slice(-6).join(" | ");
-  } catch {
-    return "";
-  }
-}
-
 interface SpawnedDaemonMonitor {
+  readonly logPath: string;
+  readonly logOffset: number;
   readonly getSpawnError: () => Error | null;
   readonly getEarlyExitCode: () => number | null;
   readonly detach: () => void;
@@ -661,6 +685,7 @@ function spawnDetachedHub(options: {
 }): SpawnedDaemonMonitor {
   mkdirSync(options.stateDir, { recursive: true });
   const logPath = path.join(options.stateDir, "hub.log");
+  const logOffset = readLogOffset(logPath);
   const logFd = openSync(logPath, "a");
   let spawnError: Error | null = null;
   let earlyExitCode: number | null = null;
@@ -689,6 +714,8 @@ function spawnDetachedHub(options: {
   child.unref();
 
   return {
+    logPath,
+    logOffset,
     getSpawnError: () => spawnError,
     getEarlyExitCode: () => earlyExitCode,
     detach: () => {
@@ -711,13 +738,11 @@ function buildEnsureResult(
 async function waitForDaemonReady(options: {
   readonly baseUrl: string;
   readonly expectedFingerprint: string;
-  readonly stateDir: string;
   readonly hadStaleHub: boolean;
   readonly startTimeoutMs: number;
   readonly monitor: SpawnedDaemonMonitor;
 }): Promise<EnsureDaemonHubResult> {
-  const { baseUrl, expectedFingerprint, stateDir, hadStaleHub, monitor } =
-    options;
+  const { baseUrl, expectedFingerprint, hadStaleHub, monitor } = options;
   const deadline = Date.now() + options.startTimeoutMs;
   let lastFingerprint: string | undefined;
 
@@ -738,23 +763,23 @@ async function waitForDaemonReady(options: {
     }
     const exitCode = monitor.getEarlyExitCode();
     if (exitCode !== null) {
-      const logTail = readLogTail(path.join(stateDir, "hub.log"));
-      const detail = logTail ? ` Log: ${logTail}` : "";
+      const logExcerpt = readLogSinceOffset(monitor.logPath, monitor.logOffset);
+      const detail = logExcerpt ? ` Log: ${logExcerpt}` : "";
       throw new Error(
-        `Pair hub daemon exited early with code ${exitCode} before becoming healthy at ${baseUrl}.${detail}`,
+        `Pair hub daemon exited early with code ${exitCode} before becoming healthy at ${baseUrl}.${detail} (See ${monitor.logPath})`,
       );
     }
     await delay(POLL_INTERVAL_MS);
   }
 
   monitor.detach();
-  const logTail = readLogTail(path.join(stateDir, "hub.log"));
+  const logExcerpt = readLogSinceOffset(monitor.logPath, monitor.logOffset);
   const seen = lastFingerprint
     ? ` (last fingerprint: "${lastFingerprint}")`
     : "";
-  const detail = logTail ? ` Log: ${logTail}` : "";
+  const detail = logExcerpt ? ` Log: ${logExcerpt}` : "";
   throw new Error(
-    `Timed out waiting for pair hub daemon at ${baseUrl} with fingerprint "${expectedFingerprint}"${seen}.${detail}`,
+    `Timed out waiting for pair hub daemon at ${baseUrl} with fingerprint "${expectedFingerprint}"${seen}.${detail} (See ${monitor.logPath})`,
   );
 }
 
@@ -800,22 +825,27 @@ export async function ensureDaemonHub(
       return buildEnsureResult(options.baseUrl, false, rechecked.pid);
     }
 
+    const entrypoint = requireEntrypoint(options.entrypoint);
+    const daemonArgs = options.daemonArgs ?? ["hub"];
+    const daemonEnv = buildDaemonEnv(options);
     const hadStaleHub = rechecked !== null;
     if (rechecked) {
+      if (daemonArgs.length === 1 && daemonArgs[0] === "hub") {
+        await preflightDaemonEntrypoint({ entrypoint, env: daemonEnv });
+      }
       await stopStaleHubForRestart(options, rechecked);
     }
 
     const monitor = spawnDetachedHub({
-      entrypoint: requireEntrypoint(options.entrypoint),
-      daemonArgs: options.daemonArgs ?? ["hub"],
+      entrypoint,
+      daemonArgs,
       stateDir: options.stateDir,
-      env: buildDaemonEnv(options),
+      env: daemonEnv,
     });
 
     return await waitForDaemonReady({
       baseUrl: options.baseUrl,
       expectedFingerprint: options.expectedFingerprint,
-      stateDir: options.stateDir,
       hadStaleHub,
       startTimeoutMs: options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS,
       monitor,

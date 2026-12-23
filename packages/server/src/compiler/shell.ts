@@ -5,6 +5,7 @@
 import { escapeHtml } from "@ryansaxe/pair-protocol/format";
 import type { ArtifactMeta } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatInlineStyleTag } from "@ryansaxe/pair-protocol/user-theme";
+import { SUBRESOURCE_RETRY_JS } from "../http-utils.ts";
 
 export function vendorAssetUrl(
   fileName: string,
@@ -103,6 +104,7 @@ export function buildTsxShellHtml(options: {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>${escapeHtml(options.meta.title)}</title>
+  <script>${SUBRESOURCE_RETRY_JS}</script>
   <link rel="stylesheet" href="${kitCssUrl}" />${themeStyle}${tailwindStyle}
   <script type="importmap">${importMapJson}</script>${revisionDataTag}
 </head>
@@ -164,8 +166,21 @@ export function buildTsxShellHtml(options: {
       }
     }
 
+    async function importWithRetry(url) {
+      const delays = [250, 500, 900, 1400];
+      for (let i = 0; ; i += 1) {
+        try {
+          const target = i === 0 ? url : url + (url.includes("?") ? "&" : "?") + "retry=" + i;
+          return await import(target);
+        } catch (err) {
+          if (i >= delays.length || !(err instanceof TypeError)) throw err;
+          await new Promise((r) => setTimeout(r, delays[i]));
+        }
+      }
+    }
+
     try {
-      const mod = await import(${safeModuleUrl});
+      const mod = await importWithRetry(${safeModuleUrl});
       const ArtifactView = mod.default || mod.Artifact || mod.App;
       if (typeof ArtifactView !== "function") {
         throw new Error("TSX artifact must export a default React component.");
