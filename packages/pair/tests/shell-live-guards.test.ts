@@ -4,14 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { TestContext } from "node:test";
-import vm from "node:vm";
 import { createToolHandlers } from "@ryansaxe/pair-mcp";
 import type { PairToolHandlers } from "@ryansaxe/pair-mcp";
 import { createPairServer } from "@ryansaxe/pair-server";
 import type { PairServerHandle } from "@ryansaxe/pair-server";
 import { z } from "zod";
 import { PairSessionStore, createPairPlugin } from "../src/index.ts";
-import { SHELL_CLIENT_DISMISS_SCRIPT } from "../src/shell-client-chrome.ts";
 
 interface TestHarness {
   readonly sessions: PairSessionStore;
@@ -727,89 +725,6 @@ void test("new agent proposals broadcast notification:created over SSE without d
   );
   assert.equal(workRes.status, 201);
   assert.equal(createdNotifs.length, 1);
-});
-
-void test("Escape closes an open mobile sidebar drawer in SHELL_CLIENT_DISMISS_SCRIPT", () => {
-  let keydownHandler: ((evt: Record<string, unknown>) => void) | null = null;
-  let mobile = true;
-  let railCollapsed = false;
-  let openDialog = false;
-  let openPop: string | null = null;
-  const collapseCalls: Array<[boolean, boolean]> = [];
-
-  const sandbox = {
-    openPop,
-    newWorkPanelOpen: false,
-    swallowNextOutsideClick: false,
-    clearOutsideClickSwallow: () => {},
-    armOutsideClickSwallow: () => {},
-    hasOpenProposalMenu: () => false,
-    isInsideOpenPopOrTrigger: () => false,
-    closeAllPops: () => {
-      openPop = null;
-      sandbox.openPop = null;
-    },
-    closeProposalMenus: () => {},
-    setNewWorkPanelOpen: () => {},
-    handleProposalKeydown: () => {},
-    isMobileViewport: () => mobile,
-    isRailCollapsed: () => railCollapsed,
-    hasOpenDialog: () => openDialog,
-    setRailCollapsed: (collapsed: boolean, persist: boolean) => {
-      railCollapsed = collapsed;
-      collapseCalls.push([collapsed, persist]);
-    },
-    Node: Object,
-    HTMLButtonElement: Object,
-    document: {
-      getElementById: () => null,
-      querySelector: () => null,
-    },
-    window: {
-      addEventListener: (
-        type: string,
-        fn: (evt: Record<string, unknown>) => void,
-      ) => {
-        if (type === "keydown") keydownHandler = fn;
-      },
-    },
-  };
-
-  vm.runInNewContext(SHELL_CLIENT_DISMISS_SCRIPT, sandbox);
-  assert.ok(keydownHandler);
-
-  const fireEscape = (): { prevented: boolean; stopped: boolean } => {
-    let prevented = false;
-    let stopped = false;
-    keydownHandler?.({
-      key: "Escape",
-      preventDefault: () => {
-        prevented = true;
-      },
-      stopPropagation: () => {
-        stopped = true;
-      },
-      stopImmediatePropagation: () => {},
-    });
-    return { prevented, stopped };
-  };
-
-  // Desktop viewport does not collapse the rail on Escape
-  mobile = false;
-  assert.deepEqual(fireEscape(), { prevented: false, stopped: false });
-  assert.equal(collapseCalls.length, 0);
-
-  // Open dialog takes precedence over mobile drawer
-  mobile = true;
-  openDialog = true;
-  assert.deepEqual(fireEscape(), { prevented: false, stopped: false });
-  assert.equal(collapseCalls.length, 0);
-
-  // Mobile open drawer closes on Escape
-  openDialog = false;
-  assert.deepEqual(fireEscape(), { prevented: true, stopped: true });
-  assert.deepEqual(collapseCalls, [[true, false]]);
-  assert.equal(railCollapsed, true);
 });
 
 void test("Pair SSR emits compact edge clearance CSS vars matching config across visible, active, tucked, and hidden", async (t) => {

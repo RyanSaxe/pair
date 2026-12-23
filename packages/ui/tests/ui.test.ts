@@ -356,6 +356,40 @@ void test("formulaTex helpers validate annotated parts, rewrite to Temml data, s
   assert.match(mathml, /data-tone="rose"/);
   assert.match(mathml, /<msup>/);
 
+  // Omitted/loose fields and tex/description aliases normalize safely (B49)
+  const looseParts = resolveFormulaParts([
+    { symbol: "E", label: "Energy", text: "Total rest energy" },
+    { id: "cap", label: "Cap", description: "Maximum backoff window" },
+    { id: "base", tex: "T_0", label: "Base", description: "Initial delay" },
+    {},
+  ]);
+  assert.deepEqual(
+    looseParts.map(({ id, symbol, label, text }) => ({
+      id,
+      symbol,
+      label,
+      text,
+    })),
+    [
+      { id: "part-0", symbol: "E", label: "Energy", text: "Total rest energy" },
+      { id: "cap", symbol: "", label: "Cap", text: "Maximum backoff window" },
+      { id: "base", symbol: "T_0", label: "Base", text: "Initial delay" },
+      { id: "part-3", symbol: "", label: "", text: "" },
+    ],
+  );
+  const looseMathml = temml.renderToString(
+    rewritePartsToTemmlData(
+      "\\part{cap}{T_{\\max}} + \\part{base}{T_0}",
+      looseParts,
+    ),
+    {
+      displayMode: true,
+      throwOnError: true,
+      trust: (ctx) => ctx.command === "\\data",
+    },
+  );
+  assert.match(looseMathml, /data-part="base"/);
+
   // Validation errors on duplicate IDs, unknown part references, and > max parts
   assert.throws(
     () =>

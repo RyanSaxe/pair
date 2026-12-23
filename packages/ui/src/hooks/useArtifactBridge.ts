@@ -68,7 +68,7 @@ function readAttrPageId(el: Element | null | undefined): string | undefined {
   return val || undefined;
 }
 
-export function readPageId(): string | undefined {
+function readPageId(): string | undefined {
   if (typeof document === "undefined") return undefined;
   const query =
     typeof document.querySelector === "function"
@@ -101,7 +101,7 @@ export function isReadOnlyDocument(): boolean {
   return Boolean(document.querySelector('[data-pair-readonly="1"]'));
 }
 
-export function readSnapshotInputs(): Record<string, unknown> | null {
+function readSnapshotInputs(): Record<string, unknown> | null {
   if (typeof document === "undefined") return null;
   const el = document.getElementById("__pair_snapshot_inputs__");
   if (!el?.textContent) return null;
@@ -113,7 +113,7 @@ export function readSnapshotInputs(): Record<string, unknown> | null {
   }
 }
 
-export function unwrapInputValue(raw: unknown): unknown {
+function unwrapInputValue(raw: unknown): unknown {
   if (!isPlainObject(raw) || !("value" in raw)) return raw;
   const keys = Object.keys(raw);
   if (keys.every((k) => ENVELOPE_KEYS.has(k))) {
@@ -135,7 +135,7 @@ function compactEnvelopeFields(
   return fields;
 }
 
-export function buildPersistedInput(
+function buildPersistedInput(
   value: unknown,
   meta?: FeedbackInputMeta,
 ): unknown {
@@ -158,7 +158,7 @@ function valuesEqual(a: unknown, b: unknown): boolean {
   return Object.is(a, b) || serializeValueKey(a) === serializeValueKey(b);
 }
 
-export interface InputSyncController<T> {
+interface InputSyncController<T> {
   write: (
     next: T,
     payload: unknown,
@@ -168,7 +168,7 @@ export interface InputSyncController<T> {
   dispose: () => void;
 }
 
-export function createInputSyncController<T>(
+function createInputSyncController<T>(
   initialValue: T,
   settleMs = SETTLE_WINDOW_MS,
 ): InputSyncController<T> {

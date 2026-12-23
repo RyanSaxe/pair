@@ -490,6 +490,22 @@ void test("Playwright WebKit (375px iPhone): quiet pair 1.0 shell + dock sidebar
     afterClose: false,
   });
 
+  // Escape closes an open mobile sidebar drawer in the real browser shell
+  await page
+    .locator('#__pair_overlay_host__ [data-act="action:pair-sidebar"]')
+    .click();
+  await page.waitForFunction(
+    () => document.documentElement.dataset.sidebar === "open",
+    undefined,
+    { timeout: 5_000 },
+  );
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(
+    () => document.documentElement.dataset.sidebar !== "open",
+    undefined,
+    { timeout: 5_000 },
+  );
+
   // Live Pair sessions show calm idle status and collapse edge padding when Hidden on mobile
   await page
     .locator('#__pair_overlay_host__ .tec[data-idle="true"][data-phase="open"]')

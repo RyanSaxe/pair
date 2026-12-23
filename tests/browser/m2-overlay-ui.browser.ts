@@ -803,3 +803,56 @@ void test("Cross-hub Inbox shows live working status + unified Composer, and Hub
   assert.equal(hubState.barStatusText, "Working");
   assert.equal(hubState.barIsWorking, true);
 });
+
+void test("B45 Playwright: rapid typing in @/ui Input with 200ms delayed /inputs echoes preserves 100% of characters", async (t) => {
+  const { hub } = await startTestHub({ prefix: "pair-v1-b45-typing-", t });
+  const browser = await chromium.launch({ headless: true });
+  t.after(async () => {
+    await browser.close();
+  });
+
+  const tsx = `
+import { Input, Page, Section, useFeedbackState } from "@/ui";
+export default function TypingPage() {
+  const [note, setNote] = useFeedbackState("retry-note", "");
+  return (
+    <Page title="Rapid typing">
+      <Section title="Input">
+        <Input id="rapid-input" label="Retry note" value={note} onChange={(e) => setNote(e.target.value)} />
+      </Section>
+    </Page>
+  );
+}
+`;
+  const art = hub.store.createArtifact({
+    title: "Rapid Typing Harness",
+    kind: "tsx",
+    content: tsx,
+  });
+  const page = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  await page.route("**/__pair/api/artifacts/*/inputs", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await route.continue();
+  });
+  await page.goto(`${hub.url}/a/${art.id}`, { waitUntil: "load" });
+  const input = page.locator("#rapid-input");
+  await input.waitFor({ state: "visible" });
+  const phrase = "Three failed charges in a row.";
+  await input.click();
+  await input.pressSequentially(phrase, { delay: 25 });
+  await page.waitForFunction(
+    async ({ baseUrl, id, expected }) => {
+      const res = await fetch(`${baseUrl}/__pair/api/artifacts/${id}/feedback`);
+      const data = await res.json();
+      const raw = data?.inputs?.["retry-note"];
+      const val =
+        raw && typeof raw === "object" && "value" in raw ? raw.value : raw;
+      return val === expected;
+    },
+    { baseUrl: hub.url, id: art.id, expected: phrase },
+    { timeout: 10_000 },
+  );
+  assert.equal(await input.inputValue(), phrase);
+});
