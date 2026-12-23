@@ -382,7 +382,9 @@ void test("Playwright WebKit (375px iPhone): real TSX @/ui kit + Preact @ryansax
     if (el instanceof HTMLElement) el.style.display = "none";
     window.dispatchEvent(new Event("resize"));
   });
-  await page.waitForTimeout(150);
+  await page
+    .locator("#__pair_overlay_host__ .pop-hidden-strip")
+    .waitFor({ state: "visible", timeout: 5_000 });
   const hiddenInfo = await page.evaluate(() => {
     const shadow = document.getElementById("__pair_overlay_host__")?.shadowRoot;
     const pop = shadow?.querySelector(".popover");

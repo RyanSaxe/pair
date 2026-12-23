@@ -179,7 +179,6 @@ function createExtensibilityTestPlugins(): PairPlugin[] {
 
 void test("plugin baseHref persists across list/search/switcher, getOverlayConfig injects sendIntents on /s/:id, and read_feedback returns machine values", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-ext-wave-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const hub = createPairServer({
     port: 0,
@@ -191,17 +190,22 @@ void test("plugin baseHref persists across list/search/switcher, getOverlayConfi
     loadSettingsPlugins: false,
   });
   const bound = await hub.listen();
-  t.after(async () => {
-    await hub.close();
-  });
-
   const handlers = createToolHandlers({
     hub,
     baseUrl: bound.url,
     openBrowserUrl: () => {},
     env: { PAIR_WAKE: "off" },
   });
-  t.after(() => handlers.releaseLeases());
+  t.after(async () => {
+    handlers.releaseLeases();
+    await hub.close();
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
 
   const created = await handlers.create_collection({
     id: "pr-900",
@@ -301,7 +305,6 @@ void test("plugin baseHref persists across list/search/switcher, getOverlayConfi
 
 void test("plugin lifecycle hooks preserve generic persistence, baseHref, extra fields, and strict search_all keys", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-hooks-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const lifecyclePlugin: PairPlugin = {
     id: "hook-fallthrough",
@@ -336,7 +339,15 @@ void test("plugin lifecycle hooks preserve generic persistence, baseHref, extra 
     heartbeatMs: 0,
   });
   const bound = await hub.listen();
-  t.after(() => hub.close());
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
 
   const handlers = createToolHandlers({
     hub,
@@ -390,7 +401,6 @@ void test("plugin lifecycle hooks preserve generic persistence, baseHref, extra 
 
 void test("rejected onUpsertCollectionPage leaves backing artifact untouched and blank unpublished generic pages skip blank revisions", async (t) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "pair-mcp-reject-page-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
 
   const guardPlugin: PairPlugin = {
     id: "guard-plug",
@@ -416,7 +426,15 @@ void test("rejected onUpsertCollectionPage leaves backing artifact untouched and
     heartbeatMs: 0,
   });
   const bound = await hub.listen();
-  t.after(() => hub.close());
+  t.after(async () => {
+    await hub.close();
+    rmSync(dir, {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+      retryDelay: 50,
+    });
+  });
 
   const handlers = createToolHandlers({
     hub,

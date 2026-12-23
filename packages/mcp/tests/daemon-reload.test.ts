@@ -113,7 +113,12 @@ async function setupIsolatedDaemonEnv(
     for (const pid of trackedPids) {
       killPidBestEffort(pid);
     }
-    rmSync(rootDir, { recursive: true, force: true });
+    rmSync(rootDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
   });
 
   return {
@@ -660,19 +665,19 @@ void test("POST /api/system/rpc rejects missing or invalid token, browser Origin
     env: ctx.env,
   });
   const bound = await plainHub.listen();
-  t.after(async () => {
+  try {
+    const disabledRes = await fetch(`${bound.url}/api/system/rpc`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-pair-rpc-token": token,
+      },
+      body: payload,
+    });
+    assert.equal(disabledRes.status, 404);
+  } finally {
     await plainHub.close();
-  });
-
-  const disabledRes = await fetch(`${bound.url}/api/system/rpc`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      "x-pair-rpc-token": token,
-    },
-    body: payload,
-  });
-  assert.equal(disabledRes.status, 404);
+  }
 });
 
 void test("broken entrypoint preflight leaves existing hub running and surfaces startup error", async (t) => {
