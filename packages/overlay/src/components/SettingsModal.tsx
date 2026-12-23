@@ -32,7 +32,7 @@ import {
   isStatusSlot,
   type DockSlot,
   type StatusSlot,
-} from "../state/dockSlots.ts";
+} from "../state/dockModel.ts";
 import {
   readOverlayPrefs,
   resolveLayoutBucket,

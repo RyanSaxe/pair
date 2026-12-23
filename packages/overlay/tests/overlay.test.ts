@@ -19,14 +19,6 @@ import {
   parseDockActionConfig,
   parseSettingsSectionConfig,
 } from "../src/dockActions.ts";
-import {
-  computePlaceCoord,
-  DEFAULT_DESKTOP_PLACE,
-  DEFAULT_MOBILE_PLACE,
-  defaultDockPlace,
-  estimateDockSize,
-  ZERO_INSETS,
-} from "../src/hooks/useDockPosition.ts";
 import { readOverlayDistFile } from "../src/index.ts";
 import {
   buildArtifactRouteUrl,
@@ -600,13 +592,7 @@ void test("status slot supports persistent dismiss, undo interrupt, and multi-st
   assert.equal(UNDO_DELETE_DURATION_MS, 3500);
 });
 
-void test("defaultDockPlace, dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
-  assert.equal(DEFAULT_DESKTOP_PLACE, "bc");
-  assert.equal(DEFAULT_MOBILE_PLACE, "bc");
-  assert.equal(defaultDockPlace(1280), "bc");
-  assert.equal(defaultDockPlace(640), "bc");
-  assert.equal(defaultDockPlace(375), "bc");
-
+void test("dock action shortcut/priority parsing, mobile priority overflow, settings sections, and Send section labels", () => {
   const parsedAction = parseDockActionConfig({
     id: "sidebar",
     label: "Sidebar",
@@ -687,91 +673,6 @@ void test("defaultDockPlace, dock action shortcut/priority parsing, mobile prior
   assert.equal(selectSurfaceFlags(SETTINGS_SURFACE).pinsHidden, true);
   assert.deepEqual(selectEscapeAction(SETTINGS_SURFACE), {
     kind: "close_settings",
-  });
-});
-
-function withMockViewport<T>(
-  viewport: {
-    innerWidth: number;
-    innerHeight: number;
-  },
-  fn: () => T,
-): T {
-  const prevWindow: unknown = Reflect.get(globalThis, "window");
-  Reflect.set(globalThis, "window", viewport);
-  try {
-    return fn();
-  } finally {
-    if (prevWindow === undefined) {
-      Reflect.deleteProperty(globalThis, "window");
-    } else {
-      Reflect.set(globalThis, "window", prevWindow);
-    }
-  }
-}
-
-void test("mr and ml side rails fold with 0px vertical jump across default, custom height, touch, and pinned railY", () => {
-  withMockViewport({ innerWidth: 1440, innerHeight: 900 }, () => {
-    for (const place of ["mr", "ml"] as const) {
-      const expanded = computePlaceCoord(
-        place,
-        estimateDockSize(place, false, false),
-      );
-      const folded = computePlaceCoord(
-        place,
-        estimateDockSize(place, true, false),
-        { ...ZERO_INSETS, folded: true },
-      );
-      assert.equal(folded.y, expanded.y);
-      if (place === "ml") assert.equal(folded.x, expanded.x);
-
-      const customExpanded = computePlaceCoord(place, { w: 42, h: 348 });
-      const customFolded = computePlaceCoord(
-        place,
-        estimateDockSize(place, true, false),
-        { ...ZERO_INSETS, folded: true, expandedRailHeight: 348 },
-      );
-      assert.equal(customFolded.y, customExpanded.y);
-
-      const pinnedExpanded = computePlaceCoord(
-        place,
-        estimateDockSize(place, false, false),
-        { ...ZERO_INSETS, railY: 164 },
-      );
-      const pinnedFolded = computePlaceCoord(
-        place,
-        estimateDockSize(place, true, false),
-        { ...ZERO_INSETS, railY: 164, folded: true },
-      );
-      assert.equal(pinnedExpanded.y, 164);
-      assert.equal(pinnedFolded.y, 164);
-    }
-  });
-
-  withMockViewport({ innerWidth: 390, innerHeight: 844 }, () => {
-    const touchExpanded = computePlaceCoord(
-      "mr",
-      estimateDockSize("mr", false, true),
-    );
-    const touchFolded = computePlaceCoord(
-      "mr",
-      estimateDockSize("mr", true, true),
-      { ...ZERO_INSETS, folded: true, compact: true },
-    );
-    assert.equal(touchFolded.y, touchExpanded.y);
-
-    // Dropping a folded circle near the bottom still clamps against expanded rail height
-    const lowExpanded = computePlaceCoord(
-      "mr",
-      estimateDockSize("mr", false, true),
-      { ...ZERO_INSETS, railY: 700, compact: true },
-    );
-    const lowFolded = computePlaceCoord(
-      "mr",
-      estimateDockSize("mr", true, true),
-      { ...ZERO_INSETS, railY: 700, folded: true, compact: true },
-    );
-    assert.equal(lowFolded.y, lowExpanded.y);
   });
 });
 

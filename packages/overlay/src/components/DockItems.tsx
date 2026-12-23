@@ -15,6 +15,22 @@ import {
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
 import {
+  computeFrameSeamCoordForEdge,
+  computeSlotCoord,
+  edgeOfSlot,
+  estimateDockSize,
+  frameSeamEdgeToFlush,
+  frameSeamEdgeToOrientation,
+  orientationOfSlot,
+  type DockCoord,
+  type DockEdgeFlush,
+  type DockOrientation,
+  type DockSlot,
+  type FrameSeamEdge,
+  type FrameSeamSnapshot,
+  type SafeInsets,
+} from "../state/dockModel.ts";
+import {
   DOCK_ICON_PRIORITIES,
   formatActionTip,
 } from "../state/dockPriority.ts";
@@ -300,4 +316,93 @@ export function buildDockIconItems(
     },
   ];
   return [...startItems, ...coreItems, ...endItems];
+}
+
+export interface SettledExpandedSizes {
+  compact: boolean;
+  bar: { w: number; h: number } | null;
+  railH: number | null;
+}
+
+function resolveGhostSize(opts: {
+  readonly orientation: DockOrientation;
+  readonly folded: boolean;
+  readonly compact: boolean;
+  readonly settled: SettledExpandedSizes;
+}): { readonly w: number; readonly h: number } {
+  const fallback = estimateDockSize(
+    opts.orientation,
+    opts.folded,
+    opts.compact,
+  );
+  if (opts.folded) return fallback;
+  if (opts.orientation === "vertical" && opts.settled.railH) {
+    return { w: fallback.w, h: opts.settled.railH };
+  }
+  if (opts.orientation === "horizontal" && opts.settled.bar) {
+    return opts.settled.bar;
+  }
+  return fallback;
+}
+
+export function DockDragPreviewGhost(props: {
+  readonly dragging: boolean;
+  readonly previewFrameSeamEdge: FrameSeamEdge | null;
+  readonly previewSlot: DockSlot | null;
+  readonly seamSnapshot: FrameSeamSnapshot | null;
+  readonly folded: boolean;
+  readonly compact: boolean;
+  readonly viewport: { readonly w: number; readonly h: number };
+  readonly safe: SafeInsets;
+  readonly settled: SettledExpandedSizes;
+}): ReactElement | null {
+  if (!props.dragging) return null;
+  let edge: DockEdgeFlush;
+  let pos: DockCoord;
+  let size: { readonly w: number; readonly h: number };
+  if (props.previewFrameSeamEdge && props.seamSnapshot) {
+    edge = frameSeamEdgeToFlush(props.previewFrameSeamEdge);
+    size = resolveGhostSize({
+      orientation: frameSeamEdgeToOrientation(props.previewFrameSeamEdge),
+      folded: props.folded,
+      compact: props.compact,
+      settled: props.settled,
+    });
+    pos = computeFrameSeamCoordForEdge({
+      edge: props.previewFrameSeamEdge,
+      snapshot: props.seamSnapshot,
+      size,
+      viewport: props.viewport,
+      safe: props.safe,
+    });
+  } else if (props.previewSlot) {
+    edge = edgeOfSlot(props.previewSlot);
+    size = resolveGhostSize({
+      orientation: orientationOfSlot(props.previewSlot),
+      folded: props.folded,
+      compact: props.compact,
+      settled: props.settled,
+    });
+    pos = computeSlotCoord({
+      slot: props.previewSlot,
+      size,
+      viewport: props.viewport,
+      safe: props.safe,
+    });
+  } else {
+    return null;
+  }
+  return (
+    <div
+      className={props.folded ? "dock-snap-ghost is-min" : "dock-snap-ghost"}
+      data-edge-flush={edge}
+      aria-hidden="true"
+      style={{
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        width: `${size.w}px`,
+        height: `${size.h}px`,
+      }}
+    />
+  );
 }

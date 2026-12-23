@@ -7,12 +7,13 @@ import type { CSSProperties } from "react";
 import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
 import {
   dockEdgeMargin,
-  dockSide,
+  edgeOfSlot,
+  orientationOfSlot,
   readSafeInsets,
-  type DockPlace,
+  type DockSlot,
   type SafeInsets,
-} from "./hooks/useDockPosition.ts";
-import { readViewportSize } from "./viewport.ts";
+} from "./state/dockModel.ts";
+import { readViewportSize, readVisualViewport } from "./viewport.ts";
 
 export interface LiveDockMetrics {
   readonly rect: {
@@ -58,12 +59,12 @@ function chooseSideBySpace(
 function resolveDockIsVertical(
   dock: HTMLElement,
   rect: DOMRect,
-  dockPlace: DockPlace,
+  dockSlot: DockSlot,
 ): boolean {
   if (dock.classList.contains("rail")) return true;
   if (rect.height > rect.width * 1.2) return true;
   if (rect.width > rect.height * 1.2) return false;
-  return dockPlace === "ml" || dockPlace === "mr";
+  return orientationOfSlot(dockSlot) === "vertical";
 }
 
 function readTransformTranslation(el: HTMLElement): { x: number; y: number } {
@@ -87,7 +88,7 @@ function readTransformTranslation(el: HTMLElement): { x: number; y: number } {
 }
 
 export function readLiveDockMetrics(
-  dockPlace: DockPlace,
+  dockSlot: DockSlot,
 ): LiveDockMetrics | null {
   if (typeof document === "undefined") return null;
   const dock = document
@@ -107,7 +108,7 @@ export function readLiveDockMetrics(
       width: rect.width,
       height: rect.height,
     },
-    isVertical: resolveDockIsVertical(dock, rect, dockPlace),
+    isVertical: resolveDockIsVertical(dock, rect, dockSlot),
   };
 }
 
@@ -264,20 +265,38 @@ export function computeFreeDockAnchoredStyle(
 }
 
 export interface DesktopDockPanelStyleOptions {
-  readonly dockPlace: DockPlace;
+  readonly dockSlot: DockSlot;
   readonly dockFolded: boolean;
   readonly defaultWidth: number;
   readonly maxHeightCap?: number;
+  readonly dockSafe?: SafeInsets;
   readonly size?: { readonly width?: number; readonly height?: number };
 }
 
-function applyPanelSize(
+function fitInset(
+  inset: CSSProperties["top"],
+  extent: number | undefined,
+  viewportExtent: number,
+): CSSProperties["top"] {
+  if (extent === undefined || inset === undefined || inset === "auto") {
+    return inset;
+  }
+  const furthest = viewportExtent - 12 - extent;
+  return `${Math.max(12, Math.min(Number.parseFloat(String(inset)), furthest))}px`;
+}
+
+export function fitFixedPanelSize(
   base: CSSProperties,
   size?: { readonly width?: number; readonly height?: number },
 ): CSSProperties {
   if (!size) return base;
+  const vp = readViewportSize();
   return {
     ...base,
+    left: fitInset(base.left, size.width, vp.width),
+    right: fitInset(base.right, size.width, vp.width),
+    top: fitInset(base.top, size.height, vp.height),
+    bottom: fitInset(base.bottom, size.height, vp.height),
     ...(size.width ? { width: `${size.width}px` } : {}),
     ...(size.height
       ? { height: `${size.height}px`, maxHeight: `${size.height}px` }
@@ -285,26 +304,28 @@ function applyPanelSize(
   };
 }
 
-function desktopFallbackHorizontal(
-  dockPlace: DockPlace,
-  dockFolded: boolean,
-  defaultWidth: number,
-): CSSProperties {
-  const safe = readSafeInsets();
+function desktopFallbackHorizontal(opts: {
+  readonly dockSlot: DockSlot;
+  readonly dockFolded: boolean;
+  readonly defaultWidth: number;
+  readonly safe: SafeInsets;
+}): CSSProperties {
+  const { dockSlot, dockFolded, defaultWidth, safe } = opts;
   const vpW = readViewportSize().width;
   const edge = dockEdgeMargin(vpW);
   const railOffset = dockFolded ? 56 : 68;
-  if (dockPlace === "mr") {
+  const side = edgeOfSlot(dockSlot);
+  if (side === "right") {
     return { left: "auto", right: `${railOffset + safe.right}px` };
   }
-  if (dockPlace === "ml") {
+  if (side === "left") {
     return { left: `${railOffset + safe.left}px`, right: "auto" };
   }
-  if (dockPlace === "tc" || dockPlace === "bc") {
+  if (dockSlot === "tc" || dockSlot === "bc") {
     const width = Math.min(defaultWidth, vpW - 24);
     return { left: `${Math.round((vpW - width) / 2)}px`, right: "auto" };
   }
-  if (dockPlace === "tl" || dockPlace === "bl") {
+  if (dockSlot === "tl" || dockSlot === "bl") {
     return { left: `${edge + safe.left}px`, right: "auto" };
   }
   return { left: "auto", right: `${edge + safe.right}px` };
@@ -313,12 +334,12 @@ function desktopFallbackHorizontal(
 export function computeDesktopDockPanelStyle(
   opts: DesktopDockPanelStyleOptions,
 ): CSSProperties {
-  const safe = readSafeInsets();
+  const safe = opts.dockSafe ?? readSafeInsets();
   const vp = readViewportSize();
   const width = opts.size?.width ?? Math.min(opts.defaultWidth, vp.width - 24);
-  const liveDock = readLiveDockMetrics(opts.dockPlace);
+  const liveDock = readLiveDockMetrics(opts.dockSlot);
   if (liveDock) {
-    return applyPanelSize(
+    return fitFixedPanelSize(
       computeFreeDockAnchoredStyle({
         dock: liveDock,
         width,
@@ -330,26 +351,56 @@ export function computeDesktopDockPanelStyle(
     );
   }
   const edge = dockEdgeMargin(vp.width);
-  const side = dockSide(opts.dockPlace);
-  const horiz = desktopFallbackHorizontal(
-    opts.dockPlace,
-    opts.dockFolded,
-    opts.defaultWidth,
-  );
+  const side = edgeOfSlot(opts.dockSlot);
+  const horiz = desktopFallbackHorizontal({
+    dockSlot: opts.dockSlot,
+    dockFolded: opts.dockFolded,
+    defaultWidth: opts.defaultWidth,
+    safe,
+  });
+  const maxHeightCap = opts.maxHeightCap ?? DEFAULT_MAX_HEIGHT;
   if (side === "left" || side === "right") {
-    return applyPanelSize(
-      { ...horiz, top: "50%", bottom: "auto", translate: "0 -50%" },
+    return fitFixedPanelSize(
+      {
+        position: "fixed",
+        width: `${width}px`,
+        ...horiz,
+        top: "50%",
+        bottom: "auto",
+        translate: "0 -50%",
+        maxHeight: `min(${maxHeightCap}px, calc(var(--vv-h, 100dvh) - 96px))`,
+      },
       opts.size,
     );
   }
-  if (side === "top") {
-    return applyPanelSize(
-      { ...horiz, top: `${edge + safe.top + 54}px`, bottom: "auto" },
-      opts.size,
-    );
-  }
-  return applyPanelSize(
-    { ...horiz, top: "auto", bottom: `${edge + safe.bottom + 54}px` },
+  const vertical: CSSProperties =
+    side === "top"
+      ? { top: `${edge + safe.top + 54}px`, bottom: "auto" }
+      : { top: "auto", bottom: `${edge + safe.bottom + 54}px` };
+  return fitFixedPanelSize(
+    {
+      position: "fixed",
+      width: `${width}px`,
+      maxHeight: `min(${maxHeightCap}px, calc(var(--vv-h, 100dvh) - 96px))`,
+      ...horiz,
+      ...vertical,
+    },
     opts.size,
   );
+}
+
+export function sendPopoverStyle(options: {
+  dockSlot: DockSlot;
+  dockFolded: boolean;
+  dockSafe?: SafeInsets;
+  size?: { readonly width?: number; readonly height?: number };
+}): CSSProperties {
+  if (readVisualViewport().surfaceMode === "sheet") return {};
+  return computeDesktopDockPanelStyle({
+    dockSlot: options.dockSlot,
+    dockFolded: options.dockFolded,
+    dockSafe: options.dockSafe,
+    defaultWidth: 360,
+    size: options.size,
+  });
 }

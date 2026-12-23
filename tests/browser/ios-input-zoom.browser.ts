@@ -615,7 +615,7 @@ void test("Playwright WebKit (landscape 844x340, hasTouch): dock fits as bottom 
     const r = dock.getBoundingClientRect();
     return {
       isRail: dock.classList.contains("rail"),
-      place: dock.getAttribute("data-place"),
+      place: dock.getAttribute("data-slot"),
       top: r.top,
       bottom: r.bottom,
       left: r.left,

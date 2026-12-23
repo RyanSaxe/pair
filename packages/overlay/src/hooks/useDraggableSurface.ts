@@ -22,7 +22,7 @@ import {
   readVisualViewport,
   subscribeVisualViewport,
 } from "../viewport.ts";
-import { ZERO_INSETS, type SafeInsets } from "./useDockPosition.ts";
+import { ZERO_INSETS, type SafeInsets } from "../state/dockModel.ts";
 import type { SurfaceSize } from "./useResizableSurface.ts";
 import { measureSafeRect } from "./useSafeRect.ts";
 

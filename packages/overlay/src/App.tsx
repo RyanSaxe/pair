@@ -32,10 +32,8 @@ import {
 import type { DockActionRegistry } from "./dockActions.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
-import {
-  resolveEffectiveDockPlace,
-  useDockPlace,
-} from "./hooks/useDockPosition.ts";
+import { useActiveDockSlot } from "./hooks/useDockController.ts";
+import { useDockFolded } from "./state/dockModel.ts";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
@@ -601,7 +599,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     };
   }, [props.hostElement.id, escapeRef]);
 
-  const dock = useDockPlace(props.config.artifactId);
+  const dockFold = useDockFolded(props.config.artifactId);
+  const activeDockSlot = useActiveDockSlot();
 
   useOverlayShortcuts({
     surface,
@@ -610,7 +609,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onTriggerDockAction: triggerDockAction,
     onEscape: handleOverlayEscape,
     onToggleSheet: toggleSheet,
-    onToggleFolded: dock.toggleFolded,
+    onToggleFolded: dockFold.toggleFolded,
     onToggleOrientation: toggleDockSlotEdge,
     onToggleShortcuts: toggleShortcuts,
     onToggleComment: () => {
@@ -735,10 +734,9 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   });
 
   const visibleSel = pres.allowSelectionBar ? sel.selection : null;
-  const effectiveDockPlace = resolveEffectiveDockPlace(dock.place);
   const selectionDockTop = computeSelectionDockTop(
-    effectiveDockPlace,
-    dock.folded,
+    activeDockSlot,
+    dockFold.folded,
     safeRect.bottom,
   );
   const pageCommentCount = countCurrentRouteComments({
@@ -884,8 +882,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
                 uploads: sendUploads,
               }),
               dockLayout: {
-                place: effectiveDockPlace,
-                folded: dock.folded,
+                slot: activeDockSlot,
+                folded: dockFold.folded,
                 safe: safeRect,
               },
               onJumpNotification: jumpToNotification,
@@ -931,8 +929,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
       />
       <Dock
         hidden={!flags.dockVisible || dockActions.dockHidden}
-        place={dock.place}
-        folded={dock.folded}
+        folded={dockFold.folded}
         frameSelector={props.config.frameSelector}
         frameEdges={props.config.frameEdges}
         reviewCount={sendDraftCount}
@@ -954,8 +951,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         dockActions={dockActions.actions}
         readOnlyNotes={readOnlyNotes}
         safe={safeRect}
-        onPlaceChange={dock.setPlace}
-        onToggleFold={dock.toggleFolded}
+        onToggleFold={dockFold.toggleFolded}
         onGuardPageClick={(ms) => {
           guardPageClickUntilRef.current = performance.now() + ms;
         }}

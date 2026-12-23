@@ -19,7 +19,7 @@ import {
   type ActivityBarMode,
   type StatusVisibility,
 } from "../state/overlayPrefs.ts";
-import type { StatusSlot } from "../state/dockSlots.ts";
+import type { StatusSlot } from "../state/dockModel.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import {
   useConsoleMorph,

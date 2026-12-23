@@ -5,7 +5,11 @@
  */
 import type { CSSProperties, RefObject } from "react";
 import { computeDesktopDockPanelStyle } from "../dockAnchorLayout.ts";
-import { dockSide, readSafeInsets, type DockPlace } from "./useDockPosition.ts";
+import {
+  edgeOfSlot,
+  readSafeInsets,
+  type DockSlot,
+} from "../state/dockModel.ts";
 import {
   surfaceSizeKey,
   useDraggableSurface,
@@ -25,7 +29,7 @@ import {
 export interface DockAnchoredPanelOptions {
   readonly surfaceKey: ResizableSurfaceKey & SheetResizeKey;
   readonly dialogRef: RefObject<HTMLElement | null>;
-  readonly dockPlace: DockPlace;
+  readonly dockSlot: DockSlot;
   readonly dockFolded: boolean;
   readonly defaultWidth: number;
   readonly maxHeightCap?: number;
@@ -48,11 +52,11 @@ export interface DockAnchoredPanelResult {
 }
 
 function resolveDockBottomClear(
-  dockPlace: DockPlace,
+  dockSlot: DockSlot,
   dockFolded: boolean,
   openClearPx: number,
 ): number {
-  if (dockSide(dockPlace) !== "bottom") return 0;
+  if (edgeOfSlot(dockSlot) !== "bottom") return 0;
   return dockFolded ? 56 : openClearPx;
 }
 
@@ -61,7 +65,7 @@ export function useDockAnchoredPanel(
 ): DockAnchoredPanelResult {
   const safe = readSafeInsets();
   const bottomClear = resolveDockBottomClear(
-    opts.dockPlace,
+    opts.dockSlot,
     opts.dockFolded,
     opts.openBottomClearPx ?? 68,
   );
@@ -77,7 +81,7 @@ export function useDockAnchoredPanel(
     onCollapse: opts.onClose,
   });
   const floatingRaw = computeDesktopDockPanelStyle({
-    dockPlace: opts.dockPlace,
+    dockSlot: opts.dockSlot,
     dockFolded: opts.dockFolded,
     defaultWidth: opts.defaultWidth,
     maxHeightCap: opts.maxHeightCap,

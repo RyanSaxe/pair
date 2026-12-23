@@ -22,8 +22,7 @@ import {
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
-import type { DockOrientation } from "../hooks/useDockPosition.ts";
-import type { DockEdgeFlush } from "../state/dockSlots.ts";
+import type { DockEdgeFlush, DockOrientation } from "../state/dockModel.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 
 export interface DockSummaryChip {

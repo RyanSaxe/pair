@@ -1,16 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  computeFrameSeamCoord,
   computeFrameSeamCoordForEdge,
   findNearestFrameSeamEdge,
   FRAME_SEAM_ATTACH_GAP_PX,
   FRAME_SEAM_DETACH_GAP_PX,
-  isPointerNearFrameSeam,
-  resolveFrameSeamAttached,
+  resolveFrameSeamEdgeAvailable,
+  ZERO_INSETS,
   type FrameSeamSnapshot,
-} from "../src/hooks/useFrameSeam.ts";
-import { ZERO_INSETS } from "../src/hooks/useDockPosition.ts";
+} from "../src/state/dockModel.ts";
 import {
   applyServerOverlayPrefs,
   clearDesktopDockOverride,
@@ -21,95 +19,66 @@ import {
   setBarPlacementSlot,
 } from "../src/state/overlayPrefs.ts";
 
-void test("resolveFrameSeamAttached enforces attach/detach hysteresis so boundary drags never flicker", () => {
+function makeSnap(rightSpace: number): FrameSeamSnapshot {
+  return {
+    left: 60,
+    right: 1280 - rightSpace,
+    top: 0,
+    bottom: 800,
+    width: 1220 - rightSpace,
+    height: 800,
+    leftSpace: 60,
+    rightSpace,
+    topSpace: 0,
+    bottomSpace: 0,
+    surfaceBg: null,
+  };
+}
+
+void test("resolveFrameSeamEdgeAvailable enforces attach/detach hysteresis so boundary drags never flicker", () => {
   const railWidth = 44;
-  // 1280px viewport with 1160px centered frame -> 60px rightSpace >= 44 + 12 = 56px
   assert.equal(
-    resolveFrameSeamAttached({
+    resolveFrameSeamEdgeAvailable({
+      edge: "right",
       wasAttached: false,
-      snapshot: { right: 1220, width: 1160, rightSpace: 60 },
-      railWidth,
+      snapshot: makeSnap(60),
+      barThickness: railWidth,
     }),
     true,
   );
-  // Just below attach threshold (55px) does not attach from detached state
   assert.equal(
-    resolveFrameSeamAttached({
+    resolveFrameSeamEdgeAvailable({
+      edge: "right",
       wasAttached: false,
-      snapshot: {
-        right: 1225,
-        width: 1170,
-        rightSpace: railWidth + FRAME_SEAM_ATTACH_GAP_PX - 1,
-      },
-      railWidth,
-    }),
-    false,
-  );
-  // Inside hysteresis band (50px) stays attached once already attached
-  assert.equal(
-    resolveFrameSeamAttached({
-      wasAttached: true,
-      snapshot: {
-        right: 1230,
-        width: 1180,
-        rightSpace: railWidth + FRAME_SEAM_DETACH_GAP_PX + 2,
-      },
-      railWidth,
-    }),
-    true,
-  );
-  // Below detach threshold detaches cleanly to fallback slot
-  assert.equal(
-    resolveFrameSeamAttached({
-      wasAttached: true,
-      snapshot: {
-        right: 1233,
-        width: 1186,
-        rightSpace: railWidth + FRAME_SEAM_DETACH_GAP_PX - 1,
-      },
-      railWidth,
+      snapshot: makeSnap(railWidth + FRAME_SEAM_ATTACH_GAP_PX - 1),
+      barThickness: railWidth,
     }),
     false,
   );
   assert.equal(
-    resolveFrameSeamAttached({
+    resolveFrameSeamEdgeAvailable({
+      edge: "right",
+      wasAttached: true,
+      snapshot: makeSnap(railWidth + FRAME_SEAM_DETACH_GAP_PX + 2),
+      barThickness: railWidth,
+    }),
+    true,
+  );
+  assert.equal(
+    resolveFrameSeamEdgeAvailable({
+      edge: "right",
+      wasAttached: true,
+      snapshot: makeSnap(railWidth + FRAME_SEAM_DETACH_GAP_PX - 1),
+      barThickness: railWidth,
+    }),
+    false,
+  );
+  assert.equal(
+    resolveFrameSeamEdgeAvailable({
+      edge: "right",
       wasAttached: true,
       snapshot: null,
-      railWidth,
-    }),
-    false,
-  );
-});
-
-void test("computeFrameSeamCoord kisses frameRight - 1 and isPointerNearFrameSeam yields to far-right wall", () => {
-  const pos = computeFrameSeamCoord({
-    frameRight: 1300,
-    size: { w: 43, h: 360 },
-    viewport: { w: 1440, h: 900 },
-    safe: ZERO_INSETS,
-  });
-  assert.equal(pos.x, 1299);
-  assert.equal(pos.y, 270);
-
-  // Near frame seam center (1300 + 22 = 1322) hits seam
-  assert.equal(
-    isPointerNearFrameSeam({
-      pointerX: 1320,
-      pointerY: 450,
-      frameRight: 1300,
-      viewport: { w: 1440, h: 900 },
-      railWidth: 44,
-    }),
-    true,
-  );
-  // Near far right wall (1430) yields to rm wall slot
-  assert.equal(
-    isPointerNearFrameSeam({
-      pointerX: 1430,
-      pointerY: 450,
-      frameRight: 1300,
-      viewport: { w: 1440, h: 900 },
-      railWidth: 44,
+      barThickness: railWidth,
     }),
     false,
   );

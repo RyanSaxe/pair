@@ -23,7 +23,7 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { isEditableNode } from "../overlayShortcuts.ts";
 import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
-import type { DockPlace } from "../hooks/useDockPosition.ts";
+import type { DockSlot } from "../state/dockModel.ts";
 import {
   buildOutlineExportHref,
   countUnreadRepliesForPage,
@@ -55,7 +55,7 @@ export interface OutlinePopoverProps {
   readonly threads: readonly Thread[];
   readonly unreadThreadIds: ReadonlySet<string>;
   readonly seenRevisions: Readonly<Record<string, number>>;
-  readonly dockPlace: DockPlace;
+  readonly dockSlot: DockSlot;
   readonly dockFolded: boolean;
   readonly onOpenCompare?: () => void;
   readonly onExportHtml?: (href: string) => void;
@@ -487,7 +487,7 @@ function OutlineBody(props: {
 }
 
 export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
-  const { outline, dockPlace, dockFolded, onClose } = props;
+  const { outline, dockSlot, dockFolded, onClose } = props;
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
   const vpWidth = useVisualViewportSelect(selectViewportWidth);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -504,7 +504,7 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   } = useDockAnchoredPanel({
     surfaceKey: "outline",
     dialogRef,
-    dockPlace,
+    dockSlot,
     dockFolded,
     defaultWidth: OUTLINE_PANEL_WIDTH,
     openBottomClearPx: 64,

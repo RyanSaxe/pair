@@ -21,7 +21,7 @@ import type {
   BoxRect,
   ShieldPointerHandlers,
 } from "../hooks/useCommentMode.ts";
-import type { DockPlace, SafeInsets } from "../hooks/useDockPosition.ts";
+import type { DockSlot, SafeInsets } from "../state/dockModel.ts";
 import type { NotificationsController } from "../hooks/useNotifications.ts";
 import type { OverlaySyncState } from "../hooks/useOverlayState.ts";
 import {
@@ -61,7 +61,7 @@ const LazyDrawingStage = DrawingStage;
 const LazyLightbox = Lightbox;
 
 export interface DockLayoutInfo {
-  place: DockPlace;
+  slot: DockSlot;
   folded: boolean;
   safe?: SafeInsets;
 }
@@ -271,7 +271,7 @@ function renderPopover(
       submissions={sync.feedback.submissions}
       artifactId={env.artifactId}
       currentRoute={currentRoute}
-      dockPlace={dockLayout.place}
+      dockSlot={dockLayout.slot}
       dockFolded={dockLayout.folded}
       dockSafe={dockLayout.safe}
       apiBase={env.apiBase}
@@ -497,7 +497,7 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
   return (
     <SendPopover
       apiBase={env.apiBase}
-      dockPlace={dockLayout.place}
+      dockSlot={dockLayout.slot}
       dockFolded={dockLayout.folded}
       dockSafe={dockLayout.safe}
       feedback={sync.feedback}
@@ -696,7 +696,7 @@ function renderOutlinePopover(ctx: SurfaceRenderContext): ReactElement | null {
       threads={ctx.sync.feedback.threads}
       unreadThreadIds={ctx.sync.unreadThreadIds}
       seenRevisions={ctx.outlineSeenRevisions ?? {}}
-      dockPlace={ctx.dockLayout.place}
+      dockSlot={ctx.dockLayout.slot}
       dockFolded={ctx.dockLayout.folded}
       onOpenCompare={ctx.onOpenCompare}
       onExportHtml={ctx.onExportHtml}
@@ -738,7 +738,7 @@ function renderCommentsDrawer(
       artifactId={ctx.env.artifactId}
       activeId={ctx.activeMarkId}
       filterIds={surface.filterIds}
-      dockPlace={ctx.dockLayout.place}
+      dockSlot={ctx.dockLayout.slot}
       dockFolded={ctx.dockLayout.folded}
       onJumpToItem={ctx.onJumpPageComment}
       escapeHandlerRef={ctx.sheetEscapeRef}

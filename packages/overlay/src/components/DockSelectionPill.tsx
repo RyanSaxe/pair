@@ -5,11 +5,7 @@
  */
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { MessageSquare, Sparkles, X } from "lucide-react";
-import type {
-  DockCoord,
-  DockPlace,
-  SafeInsets,
-} from "../hooks/useDockPosition.ts";
+import type { DockCoord, DockSlot, SafeInsets } from "../state/dockModel.ts";
 import { computeDockSelectionPillPlacement } from "../selectionLayout.ts";
 import { useVisualViewport } from "../viewport.ts";
 
@@ -20,7 +16,7 @@ function preventMousePointerDown(
 }
 
 export interface DockSelectionPillProps {
-  place: DockPlace;
+  slot: DockSlot;
   folded: boolean;
   coord: DockCoord;
   size: { w: number; h: number };
@@ -33,7 +29,7 @@ export interface DockSelectionPillProps {
 export function DockSelectionPill(props: DockSelectionPillProps): ReactElement {
   const vp = useVisualViewport();
   const { style, direction } = computeDockSelectionPillPlacement({
-    place: props.place,
+    slot: props.slot,
     folded: props.folded,
     coord: props.coord,
     size: props.size,

@@ -16,10 +16,11 @@ import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
 import { readStorageJson, writeStorageJson } from "./state/storage.ts";
 import {
   dockEdgeMargin,
-  dockSide,
+  edgeOfSlot,
   estimateDockSize,
-  type DockPlace,
-} from "./hooks/useDockPosition.ts";
+  orientationOfSlot,
+  type DockSlot,
+} from "./state/dockModel.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
 import {
   anchorMatchesRoute,
@@ -31,13 +32,17 @@ import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import { isCoarsePointer, readVisualViewport } from "./viewport.ts";
 
 export function computeSelectionDockTop(
-  place: DockPlace,
+  slot: DockSlot,
   folded: boolean,
   safeBottom: number,
 ): number {
   const vp = readVisualViewport();
-  if (dockSide(place) !== "bottom") return vp.height - safeBottom;
-  const dockH = estimateDockSize(place, folded, vp.surfaceMode === "sheet").h;
+  if (edgeOfSlot(slot) !== "bottom") return vp.height - safeBottom;
+  const dockH = estimateDockSize(
+    orientationOfSlot(slot),
+    folded,
+    vp.surfaceMode === "sheet",
+  ).h;
   return vp.height - dockEdgeMargin() - safeBottom - dockH;
 }
 

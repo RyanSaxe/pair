@@ -7,11 +7,11 @@
 
 import {
   dockEdgeMargin,
-  dockSide,
+  edgeOfSlot,
   type DockCoord,
-  type DockPlace,
+  type DockSlot,
   type SafeInsets,
-} from "./hooks/useDockPosition.ts";
+} from "./state/dockModel.ts";
 
 export const MOBILE_SELECTION_BELOW_GAP_PX = 36;
 export const SELECTION_BAR_HEIGHT_PX = 38;
@@ -104,7 +104,7 @@ export function computeSelectionBarPosition(
 }
 
 export interface DockSelectionPillLayoutInput {
-  place: DockPlace;
+  slot: DockSlot;
   folded: boolean;
   coord: DockCoord;
   size: { w: number; h: number };
@@ -146,14 +146,14 @@ function horizontalBarAnchor(
   input: DockSelectionPillLayoutInput,
   edge: number,
 ): DockSelectionPillStyle {
-  if (input.place.endsWith("r")) {
+  if (input.slot === "br" || input.slot === "tr") {
     const right = Math.max(
       edge + input.safe.right,
       input.viewportWidth - (input.coord.x + input.size.w),
     );
     return { right: `${right}px` };
   }
-  if (input.place.endsWith("c")) {
+  if (input.slot === "bc" || input.slot === "tc") {
     return centeredSafeAnchor(edge, input.safe);
   }
   return { left: `${Math.max(edge + input.safe.left, input.coord.x)}px` };
@@ -178,10 +178,10 @@ export function computeDockSelectionPillPlacement(
       direction: "above",
     };
   }
-  const side = dockSide(input.place);
+  const side = edgeOfSlot(input.slot);
   if (input.folded) {
     const bottom =
-      input.place === "bc"
+      input.slot === "bc"
         ? Math.max(
             edge + input.safe.bottom,
             input.viewportHeight - input.coord.y + 8,

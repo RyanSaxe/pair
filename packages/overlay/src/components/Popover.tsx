@@ -34,11 +34,11 @@ import {
 } from "../actions.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import {
-  dockSide,
+  edgeOfSlot,
   readSafeInsets,
-  type DockPlace,
+  type DockSlot,
   type SafeInsets,
-} from "../hooks/useDockPosition.ts";
+} from "../state/dockModel.ts";
 import {
   surfaceSizeKey,
   useDraggableSurface,
@@ -91,7 +91,7 @@ export interface PopoverProps {
   submissions?: readonly Submission[];
   artifactId?: string;
   currentRoute?: string;
-  dockPlace?: DockPlace;
+  dockSlot?: DockSlot;
   dockFolded?: boolean;
   dockSafe?: SafeInsets;
   statusText?: string;
@@ -602,10 +602,10 @@ function HiddenAnchorStrip(props: {
 }
 
 function resolvePopoverSheetClear(
-  dockPlace: DockPlace | undefined,
+  dockSlot: DockSlot | undefined,
   dockFolded: boolean | undefined,
 ): { topClear: number; bottomClear: number } {
-  const side = dockSide(dockPlace ?? "mr");
+  const side = edgeOfSlot(dockSlot ?? "rm");
   if (side === "top") return { topClear: 58, bottomClear: 0 };
   if (side === "bottom") {
     return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
@@ -664,7 +664,7 @@ function ExpandedPopover(props: {
   });
   const surfaceMode = useVisualViewportSelect((v) => v.surfaceMode);
   const { topClear, bottomClear } = resolvePopoverSheetClear(
-    p.dockPlace,
+    p.dockSlot,
     p.dockFolded,
   );
 
@@ -787,7 +787,7 @@ export function Popover(props: PopoverProps): ReactElement {
   );
   const safe = props.dockSafe ?? readSafeInsets();
   const { bottomClear } = resolvePopoverSheetClear(
-    props.dockPlace,
+    props.dockSlot,
     props.dockFolded,
   );
   const sheetResize = useSheetResize({
@@ -799,7 +799,7 @@ export function Popover(props: PopoverProps): ReactElement {
     target: props.target,
     idKey,
     wide,
-    dockPlace: props.dockPlace,
+    dockSlot: props.dockSlot,
     dockFolded: props.dockFolded,
     dockSafe: props.dockSafe,
     currentRoute: props.currentRoute,

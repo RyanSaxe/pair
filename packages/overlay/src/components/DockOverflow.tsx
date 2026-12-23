@@ -8,11 +8,11 @@ import type { CSSProperties, ReactElement, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   dockEdgeMargin,
-  dockSide,
+  edgeOfSlot,
   type DockCoord,
-  type DockPlace,
+  type DockSlot,
   type SafeInsets,
-} from "../hooks/useDockPosition.ts";
+} from "../state/dockModel.ts";
 import {
   computeOverflowMenuPosition,
   formatShortcutBadge,
@@ -89,14 +89,14 @@ function sameMeasurement(a: MenuMeasurement, b: MenuMeasurement): boolean {
 }
 
 function overflowMenuStyle(input: {
-  place: DockPlace;
+  slot: DockSlot;
   coord: DockCoord;
   size: { w: number; h: number };
   safe: SafeInsets;
   measured: MenuMeasurement;
 }): CSSProperties {
   const pos = computeOverflowMenuPosition({
-    place: input.place,
+    slot: input.slot,
     coord: input.coord,
     dockSize: input.size,
     menuSize: { w: input.measured.menuW, h: input.measured.menuH },
@@ -115,7 +115,7 @@ function overflowMenuStyle(input: {
 
 export function DockOverflowMenu(props: {
   items: readonly DockOverflowItem[];
-  place: DockPlace;
+  slot: DockSlot;
   coord: DockCoord;
   size: { w: number; h: number };
   safe: SafeInsets;
@@ -176,11 +176,11 @@ export function DockOverflowMenu(props: {
     <div
       ref={menuRef}
       className="dock-overflow-menu ink"
-      data-side={dockSide(props.place)}
+      data-side={edgeOfSlot(props.slot)}
       role="menu"
       aria-label="More dock actions"
       style={overflowMenuStyle({
-        place: props.place,
+        slot: props.slot,
         coord: props.coord,
         size: props.size,
         safe: props.safe,

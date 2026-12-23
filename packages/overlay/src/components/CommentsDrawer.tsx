@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
-import type { DockPlace } from "../hooks/useDockPosition.ts";
+import type { DockSlot } from "../state/dockModel.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
@@ -38,7 +38,7 @@ export interface CommentsDrawerProps {
   readonly artifactId?: string;
   readonly activeId: string | null;
   readonly filterIds?: readonly string[];
-  readonly dockPlace: DockPlace;
+  readonly dockSlot: DockSlot;
   readonly dockFolded: boolean;
   readonly onJumpToItem: (
     kind: "note" | "thread",
@@ -298,7 +298,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     artifactId,
     activeId,
     filterIds,
-    dockPlace,
+    dockSlot,
     dockFolded,
     onJumpToItem,
     onClose,
@@ -344,7 +344,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   const panel = useDockAnchoredPanel({
     surfaceKey: "comments",
     dialogRef,
-    dockPlace,
+    dockSlot,
     dockFolded,
     defaultWidth: DRAWER_DEFAULT_WIDTH,
     maxHeightCap: 440,

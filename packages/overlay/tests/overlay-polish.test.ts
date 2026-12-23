@@ -10,10 +10,7 @@ import { resolveRowDestination } from "../src/components/commandSheetHelpers.ts"
 import { computeFreeDockAnchoredStyle } from "../src/dockAnchorLayout.ts";
 import { computeDockSelectionPillPlacement } from "../src/selectionLayout.ts";
 import { normalizeVisualViewportOffsets } from "../src/viewport.ts";
-import {
-  clampFreeDockCoord,
-  computeDefaultFreeCoord,
-} from "../src/hooks/useDockDrag.ts";
+import { clampFreeDockCoord } from "../src/state/dockModel.ts";
 import { selectStatusPill } from "../src/state/status.ts";
 import {
   IDLE_SURFACE,
@@ -491,35 +488,22 @@ void test("savePendingDraft, consumePendingDraft, and clearPendingDraft preserve
   }
 });
 
-void test("phone dock defaults 18px clear of iOS home-indicator safe area, allows dragging down to 8px, and still clears host fixed bottom bars", () => {
+void test("phone dock drag allows dragging down to 8px and still clears host fixed bottom bars", () => {
   const viewport = { w: 390, h: 844 };
   const dockSize = { w: 344, h: 48 };
 
-  // Face ID iPhone with viewport-fit=cover (env bottom = 34px, no host bottom bar)
   const iosSafe = { top: 59, right: 0, bottom: 34, left: 0, domBottom: 0 };
-  const defaultCoord = computeDefaultFreeCoord("horizontal", dockSize, {
-    safe: iosSafe,
-    viewport,
-  });
-  assert.equal(viewport.h - (defaultCoord.y + dockSize.h), 18);
-
   const draggedBottom = clampFreeDockCoord({ x: 20, y: 9999 }, dockSize, {
     safe: iosSafe,
     viewport,
   });
   assert.equal(viewport.h - (draggedBottom.y + dockSize.h), 8);
 
-  // Host page with a 56px fixed bottom bar still pushes both default and drag above the bar
   const hostBarSafe = { top: 0, right: 0, bottom: 56, left: 0, domBottom: 56 };
-  const aboveBarDefault = computeDefaultFreeCoord("horizontal", dockSize, {
-    safe: hostBarSafe,
-    viewport,
-  });
   const aboveBarDragged = clampFreeDockCoord({ x: 20, y: 9999 }, dockSize, {
     safe: hostBarSafe,
     viewport,
   });
-  assert.equal(viewport.h - (aboveBarDefault.y + dockSize.h), 64);
   assert.equal(viewport.h - (aboveBarDragged.y + dockSize.h), 64);
 });
 
@@ -767,7 +751,7 @@ void test("selectStatusPill keeps reply shelf on done status and surfaces dismis
 
 void test("computeDockSelectionPillPlacement lifts above the software keyboard", () => {
   const lifted = computeDockSelectionPillPlacement({
-    place: "bc",
+    slot: "bc",
     folded: false,
     coord: { x: 32, y: 780 },
     size: { w: 326, h: 48 },

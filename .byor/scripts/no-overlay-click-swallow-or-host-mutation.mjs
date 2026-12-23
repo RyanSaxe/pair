@@ -20,7 +20,7 @@ const OVERLAY_SRC_RE = /^packages\/overlay\/src\/.*\.tsx?$/;
 
 const ALLOWED_CLEARANCE_VAR_FILES = new Set([
   "packages/overlay/src/hooks/useConsoleMorph.ts",
-  "packages/overlay/src/hooks/useDockDrag.ts",
+  "packages/overlay/src/hooks/useDockController.ts",
 ]);
 
 const ALLOWED_MODAL_OVERFLOW_LOCK_FILES = new Set([

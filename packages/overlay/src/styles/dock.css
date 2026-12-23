@@ -188,15 +188,15 @@
     visibility 0s linear var(--ov-motion-out);
 }
 
-.dock[data-at="top"][data-dock-hidden="true"] {
+.dock[data-edge="top"][data-dock-hidden="true"] {
   transform: translateY(calc(-100% - 16px));
 }
 
-.dock[data-at="left"][data-dock-hidden="true"] {
+.dock[data-edge="left"][data-dock-hidden="true"] {
   transform: translateX(calc(-100% - 16px));
 }
 
-.dock[data-at="right"][data-dock-hidden="true"] {
+.dock[data-edge="right"][data-dock-hidden="true"] {
   transform: translateX(calc(100% + 16px));
 }
 
@@ -349,7 +349,8 @@
   right: auto;
 }
 
-.dock.rail[data-at="left"]:not(.min) .pill:not(.primary):not(.grip).on::before,
+.dock.rail[data-edge="left"]:not(.min)
+  .pill:not(.primary):not(.grip).on::before,
 .dock.rail[data-frame-seam="right"]:not(.min)
   .pill:not(.primary):not(.grip).on::before {
   left: -5px;
@@ -719,35 +720,35 @@
 }
 
 /* Tooltips positioned cleanly inward from flush edges */
-.dock[data-at="left"] [data-tip]::after,
-.dock[data-at="right"] [data-tip]::after {
+.dock[data-edge="left"] [data-tip]::after,
+.dock[data-edge="right"] [data-tip]::after {
   bottom: auto;
   top: 50%;
   translate: 0 -50%;
 }
 
-.dock[data-at="left"] [data-tip]::after {
+.dock[data-edge="left"] [data-tip]::after {
   left: calc(100% + 12px);
 }
 
-.dock[data-at="right"] [data-tip]::after {
+.dock[data-edge="right"] [data-tip]::after {
   left: auto;
   right: calc(100% + 12px);
 }
 
-.dock[data-place="br"] .grip[data-tip]::after {
+.dock[data-slot="br"] .grip[data-tip]::after {
   left: auto;
   right: 0;
   translate: 0 2px;
 }
 
-.dock.min[data-place="bl"] .grip[data-tip]::after {
+.dock.min[data-slot="bl"] .grip[data-tip]::after {
   left: 0;
   right: auto;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .dock[data-place="br"] .grip[data-tip]:hover::after {
+  .dock[data-slot="br"] .grip[data-tip]:hover::after {
     translate: 0 0;
   }
 }

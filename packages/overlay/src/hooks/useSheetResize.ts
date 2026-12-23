@@ -23,7 +23,7 @@ import {
   SHORT_VIEWPORT_MAX_PX,
   subscribeVisualViewport,
 } from "../viewport.ts";
-import { readSafeInsets } from "./useDockPosition.ts";
+import { readSafeInsets } from "../state/dockModel.ts";
 
 export type SheetResizeKey =
   | "popover"

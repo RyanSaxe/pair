@@ -7,7 +7,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { countSendItems, formatSendBadgeCount } from "../src/actions.ts";
-import { resolveEffectiveDockPlace } from "../src/hooks/useDockPosition.ts";
+import { resolveEffectiveDockSlot } from "../src/state/dockModel.ts";
 import {
   evaluateEdgeCandidate,
   MAX_EDGE_INSET_PX,
@@ -33,7 +33,6 @@ import {
   computeOverflowMenuPosition,
   CORE_DOCK_VISIBLE_ICONS,
   DOCK_ICON_PRIORITIES,
-  MAX_DOCK_VISIBLE_ICONS,
   partitionByPriority,
 } from "../src/state/dockPriority.ts";
 import { selectStatusPill } from "../src/state/status.ts";
@@ -669,7 +668,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
 
   // Landscape 844x390 desktop vertical rail: 6 and 7 icons fit with ZERO overflow
   const landscapeRailLimit = computeDockVisibleLimit(sixHostedIcons, {
-    place: "mr",
+    slot: "rm",
     viewport: { w: 844, h: 390 },
     compact: false,
   });
@@ -685,7 +684,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
 
   // Desktop and touch vertical rail (vh = 500): >= 8 slots -> ALL icons fit, zero overflow
   const laptopRailLimit = computeDockVisibleLimit(fullHostedIcons, {
-    place: "mr",
+    slot: "rm",
     viewport: { w: 1280, h: 500 },
     compact: false,
   });
@@ -695,7 +694,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
     0,
   );
   const touchRailLimit = computeDockVisibleLimit(fullHostedIcons, {
-    place: "ml",
+    slot: "lm",
     viewport: { w: 1024, h: 500 },
     compact: true,
   });
@@ -706,12 +705,11 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
   );
 
   // Default desktop limit fits all standard icons with zero needless overflow
-  assert.ok(MAX_DOCK_VISIBLE_ICONS >= 8);
   assert.equal(partitionByPriority(fullHostedIcons).overflow.length, 0);
 
   // Desktop and tablet horizontal bars (vw >= 520): ALL icons fit directly, zero overflow
   const desktopBarLimit = computeDockVisibleLimit(fullHostedIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 1280, h: 800 },
     compact: false,
   });
@@ -721,7 +719,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
   );
 
   const tabletBarLimit = computeDockVisibleLimit(fullHostedIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 520, h: 800 },
     compact: true,
   });
@@ -733,7 +731,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
 
   // 390px phone horizontal bar: 6 and 7 icons fit directly with ZERO `...` overflow
   const phoneSixLimit = computeDockVisibleLimit(sixHostedIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 390, h: 844 },
     compact: true,
     edge: 8,
@@ -769,7 +767,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
     })),
   ];
   const phoneEightLimit = computeDockVisibleLimit(pairSessionIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 390, h: 844 },
     compact: true,
     edge: 8,
@@ -794,7 +792,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
 
   // 320px ultra-narrow phone keeps Sidebar, Page comments (M), Screenshot (S), and Bell
   const narrowLimit = computeDockVisibleLimit(pairSessionIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 320, h: 568 },
     compact: true,
     edge: 6,
@@ -812,7 +810,7 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
 
   // Ultra-tiny 260px viewport still preserves CORE_DOCK_VISIBLE_ICONS floor
   const tinyLimit = computeDockVisibleLimit(fullHostedIcons, {
-    place: "bc",
+    slot: "bc",
     viewport: { w: 260, h: 568 },
     compact: true,
     edge: 6,
@@ -820,10 +818,10 @@ void test("viewport-aware dock fits all icons on desktop/tablet rails and bars a
   assert.equal(tinyLimit, CORE_DOCK_VISIBLE_ICONS);
 
   // Live window resize (<= 640px) coerces side rails onto bottom-center bar
-  assert.equal(resolveEffectiveDockPlace("mr", 844, 390), "bc");
-  assert.equal(resolveEffectiveDockPlace("ml", 844, 640), "bc");
-  assert.equal(resolveEffectiveDockPlace("mr", 800, 1280), "mr");
-  assert.equal(resolveEffectiveDockPlace("tc", 844, 390), "tc");
+  assert.equal(resolveEffectiveDockSlot("rm", 390, 844), "bc");
+  assert.equal(resolveEffectiveDockSlot("lm", 640, 844), "bc");
+  assert.equal(resolveEffectiveDockSlot("rm", 1280, 800), "rm");
+  assert.equal(resolveEffectiveDockSlot("tc", 390, 844), "tc");
 
   // Explicit maxVisible keeps priority partitioning with Capture/General/Bell over Comment/Settings
   const explicit = partitionByPriority(coreIcons, 3);
@@ -844,7 +842,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Desktop mr rail: opens to the left with 8px gap, aligned to More trigger
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "mr",
+      slot: "rm",
       coord: { x: 1384, y: 337 },
       dockSize: { w: 42, h: 226 },
       menuSize,
@@ -859,7 +857,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Desktop mr rail near bottom clamps vertically inside viewport
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "mr",
+      slot: "rm",
       coord: { x: 1384, y: 660 },
       dockSize: { w: 42, h: 226 },
       menuSize,
@@ -874,7 +872,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Desktop ml rail: opens to the right with 8px gap
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "ml",
+      slot: "lm",
       coord: { x: 14, y: 337 },
       dockSize: { w: 42, h: 226 },
       menuSize,
@@ -889,7 +887,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Mobile bc bar: opens 8px above bar, right-aligned to dock
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "bc",
+      slot: "bc",
       coord: { x: 64, y: 752 },
       dockSize: { w: 248, h: 48 },
       menuSize,
@@ -903,7 +901,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Narrow bl bar: right-aligned menu clamps inside left viewport edge
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "bl",
+      slot: "bl",
       coord: { x: 8, y: 752 },
       dockSize: { w: 180, h: 48 },
       menuSize: { w: 220, h: 124 },
@@ -917,7 +915,7 @@ void test("computeOverflowMenuPosition anchors beside mr/ml side rails and align
   // Top bar (tc): opens 8px below bar, right-aligned to dock
   assert.deepEqual(
     computeOverflowMenuPosition({
-      place: "tc",
+      slot: "tc",
       coord: { x: 598, y: 14 },
       dockSize: { w: 245, h: 42 },
       menuSize,
@@ -937,7 +935,7 @@ void test("computeDockSelectionPillPlacement anchors above bottom docks, below t
   };
   const bc = computeDockSelectionPillPlacement({
     ...base,
-    place: "bc",
+    slot: "bc",
     folded: false,
     coord: { x: 32, y: 752 },
     size: { w: 312, h: 48 },
@@ -948,7 +946,7 @@ void test("computeDockSelectionPillPlacement anchors above bottom docks, below t
 
   const tc = computeDockSelectionPillPlacement({
     ...base,
-    place: "tc",
+    slot: "tc",
     folded: false,
     coord: { x: 32, y: 12 },
     size: { w: 312, h: 48 },
@@ -958,7 +956,7 @@ void test("computeDockSelectionPillPlacement anchors above bottom docks, below t
 
   const mr = computeDockSelectionPillPlacement({
     ...base,
-    place: "mr",
+    slot: "rm",
     folded: false,
     coord: { x: 319, y: 260 },
     size: { w: 48, h: 240 },
@@ -969,7 +967,7 @@ void test("computeDockSelectionPillPlacement anchors above bottom docks, below t
 
   const brFolded = computeDockSelectionPillPlacement({
     ...base,
-    place: "br",
+    slot: "br",
     folded: true,
     coord: { x: 319, y: 756 },
     size: { w: 48, h: 48 },
@@ -980,7 +978,7 @@ void test("computeDockSelectionPillPlacement anchors above bottom docks, below t
 
   const bcFolded = computeDockSelectionPillPlacement({
     ...base,
-    place: "bc",
+    slot: "bc",
     folded: true,
     coord: { x: 164, y: 756 },
     size: { w: 48, h: 48 },

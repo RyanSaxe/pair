@@ -14,7 +14,7 @@ import {
   readSafeInsets,
   ZERO_INSETS,
   type SafeInsets,
-} from "./useDockPosition.ts";
+} from "../state/dockModel.ts";
 
 export type ViewportEdge = "top" | "right" | "bottom" | "left";
 

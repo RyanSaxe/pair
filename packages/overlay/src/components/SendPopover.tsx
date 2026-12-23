@@ -17,11 +17,11 @@ import type {
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
 import {
-  dockSide,
+  edgeOfSlot,
   readSafeInsets,
-  type DockPlace,
+  type DockSlot,
   type SafeInsets,
-} from "../hooks/useDockPosition.ts";
+} from "../state/dockModel.ts";
 import {
   surfaceSizeKey,
   useDraggableSurface,
@@ -144,7 +144,7 @@ function applyOptimisticSentState(feedback: FeedbackState): FeedbackState {
 
 export interface SendPopoverProps {
   apiBase: string;
-  dockPlace: DockPlace;
+  dockSlot: DockSlot;
   dockFolded: boolean;
   dockSafe?: SafeInsets;
   feedback: FeedbackState;
@@ -702,10 +702,10 @@ function deriveSendState(
 }
 
 function resolveSendSheetBottomClear(
-  dockPlace: DockPlace,
+  dockSlot: DockSlot,
   dockFolded: boolean,
 ): number {
-  if (dockSide(dockPlace) !== "bottom") return 0;
+  if (edgeOfSlot(dockSlot) !== "bottom") return 0;
   return dockFolded ? 56 : 64;
 }
 
@@ -784,7 +784,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   );
   const safe = props.dockSafe ?? readSafeInsets();
   const bottomClear = resolveSendSheetBottomClear(
-    props.dockPlace,
+    props.dockSlot,
     props.dockFolded,
   );
   const resize = useResizableSurface("send");
@@ -870,7 +870,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     resolvedThreads,
   });
   const floatingStyle = sendPopoverStyle({
-    dockPlace: props.dockPlace,
+    dockSlot: props.dockSlot,
     dockFolded: props.dockFolded,
     dockSafe: props.dockSafe,
     size: resize.size,

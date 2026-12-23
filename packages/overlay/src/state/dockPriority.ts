@@ -7,8 +7,9 @@
  * directly).
  */
 
+import { edgeOfSlot, orientationOfSlot, type DockSlot } from "./dockModel.ts";
+
 export const CORE_DOCK_VISIBLE_ICONS = 3;
-export const MAX_DOCK_VISIBLE_ICONS = 16;
 export const HIGH_PRIORITY_HOST_THRESHOLD = 80;
 
 const DESKTOP_RAIL_CHROME_PX = 96;
@@ -56,7 +57,7 @@ export interface PriorityItem {
 }
 
 export interface DockVisibleCapacityInput {
-  readonly place: "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
+  readonly slot: DockSlot;
   readonly viewport: { readonly w: number; readonly h: number };
   readonly safe?: {
     readonly top: number;
@@ -69,7 +70,7 @@ export interface DockVisibleCapacityInput {
 }
 
 const DEFAULT_CAPACITY: DockVisibleCapacityInput = {
-  place: "mr",
+  slot: "rm",
   viewport: { w: 1280, h: 800 },
   compact: false,
 };
@@ -126,7 +127,7 @@ function computeRawDockSlots(capacity: DockVisibleCapacityInput): number {
   const safe = capacity.safe ?? { top: 0, right: 0, bottom: 0, left: 0 };
   const edge = resolveEdgeMargin(capacity.viewport.w, capacity.edge);
   const compact = capacity.compact === true;
-  const isRail = capacity.place === "ml" || capacity.place === "mr";
+  const isRail = orientationOfSlot(capacity.slot) === "vertical";
 
   if (isRail) {
     const { chromePx, stridePx } = resolveRailMetrics(
@@ -181,7 +182,7 @@ export function partitionByPriority<T extends PriorityItem>(
 }
 
 export interface OverflowMenuLayoutInput {
-  readonly place: "br" | "bc" | "bl" | "tr" | "tc" | "tl" | "ml" | "mr";
+  readonly slot: DockSlot;
   readonly coord: { readonly x: number; readonly y: number };
   readonly dockSize: { readonly w: number; readonly h: number };
   readonly menuSize: { readonly w: number; readonly h: number };
@@ -230,13 +231,14 @@ export function computeOverflowMenuPosition(
     input.viewport.h - minTop - input.menuSize.h,
   );
 
-  if (input.place === "ml" || input.place === "mr") {
+  const side = edgeOfSlot(input.slot);
+  if (side === "left" || side === "right") {
     const rawTop =
       input.triggerTop === undefined
         ? input.coord.y
         : input.triggerTop - RAIL_TRIGGER_OFFSET_PX;
     const top = Math.round(Math.max(minTop, Math.min(maxTop, rawTop)));
-    if (input.place === "ml") {
+    if (side === "left") {
       const left = Math.round(
         Math.max(
           minLeft,
@@ -258,7 +260,7 @@ export function computeOverflowMenuPosition(
   const right = Math.round(
     Math.max(minRight, Math.min(maxRight, desiredRight)),
   );
-  if (input.place.startsWith("t")) {
+  if (side === "top") {
     const top = Math.round(
       Math.max(
         minTop,

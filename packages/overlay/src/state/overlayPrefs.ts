@@ -9,16 +9,16 @@ import type {
   OverlayPreferences,
   OverlayStatusVisibility,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { isCoarseOrNarrowHorizontalOnly } from "../hooks/useDockPosition.ts";
 import {
   DOCK_SLOT_META,
+  isCoarseOrNarrowHorizontalOnly,
   isCompactSlot,
   isDockSlot,
   isStatusSlot,
   type CompactSlot,
   type DockSlot,
   type StatusSlot,
-} from "./dockSlots.ts";
+} from "./dockModel.ts";
 
 export type ActivityBarMode = OverlayActivityBarMode;
 export type DefaultCommentMode = OverlayCommentMode;
