@@ -13,8 +13,6 @@ import {
   GripVertical,
   Search,
 } from "lucide-react";
-import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
-import type { SheetHeaderHandle } from "../hooks/useSheetResize.ts";
 import type { WorkbenchView } from "../hooks/workbenchTypes.ts";
 import type {
   MirrorSegment,
@@ -55,8 +53,6 @@ export interface WorkbenchSearchBarProps {
   readonly onActivateSelected: () => void;
   readonly onBack: () => void;
   readonly onClose: () => void;
-  readonly dragHandleProps?: DragHandleProps;
-  readonly sheetHandle?: SheetHeaderHandle;
 }
 
 function preventMouseFocusSteal(ev: { preventDefault: () => void }): void {
@@ -467,8 +463,6 @@ export function WorkbenchSearchBar(
         className="cw-hd"
         closeLabel="Close"
         closeTip="Close"
-        dragHandleProps={props.dragHandleProps}
-        sheetHandle={props.sheetHandle}
         onClose={props.onClose}
       >
         <div className="cw-hd-search">

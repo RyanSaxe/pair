@@ -1,19 +1,12 @@
 /** Root component for the Shadow DOM annotation overlay. */
 import type { ReactElement } from "react";
-import {
-  Suspense,
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { measureSelectorBox } from "./anchors.ts";
-import { ChunkErrorBoundary } from "./components/ChunkErrorBoundary.tsx";
+import * as stageOps from "./drawing/stageSession.ts";
 import { Dock } from "./components/Dock.tsx";
 import { SurfaceLayers } from "./components/surfacePresence.ts";
 import {
@@ -113,7 +106,6 @@ import {
   openNewPopoverSurface,
   openReviewSheet,
   resolveInitialOverlaySurface,
-  runStageOps,
   smoothJumpToFeedbackItem,
   useOverlayShortcuts,
   useStagePersistDispatch,
@@ -713,23 +705,17 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         },
         dispatch,
       );
-      if (meta.captureCrop) {
-        runStageOps(sync.reportError, (ops) => {
-          ops.attachElementCrop(rect, env);
-        });
-      }
+      if (meta.captureCrop) stageOps.attachElementCrop(rect, env);
     },
     onPickRegion: (info) => {
       setCaptureMode(false);
       if (surface.kind === "popover") {
         closePopoverDraft(surface, env, sync);
       }
-      runStageOps(sync.reportError, (ops) => {
-        ops.launchRegionStage(
-          { ...info, anchor: attachRouteToAnchor(info.anchor, routeCtx) },
-          env,
-        );
-      });
+      stageOps.launchRegionStage(
+        { ...info, anchor: attachRouteToAnchor(info.anchor, routeCtx) },
+        env,
+      );
     },
   });
 
@@ -837,77 +823,66 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onChoose={chooseSelection}
         />
       )}
-      <ChunkErrorBoundary
-        resetKey={surface.kind}
-        onChunkError={() => {
-          dispatch({ type: "set_surface", next: IDLE_SURFACE });
-          sync.reportError(pres.chunkErrMsg);
-        }}
-      >
-        <Suspense fallback={null}>
-          <SurfaceLayers kind={surface.kind}>
-            {renderOverlaySurface(surface, {
-              artifactTitle: props.config.title,
-              hubBase,
-              hostElement: props.hostElement,
-              namespace: props.config.namespace,
-              scopeLabel: props.config.scopeLabel,
-              revisionLabel: props.config.revisionLabel,
-              revisionHrefTemplate: props.config.revisionHrefTemplate,
-              hideRevisionFooter: props.config.hideRevisionFooter,
-              readOnlyNotes,
-              routeComments,
-              isProxy: sync.isProxy,
-              outline,
-              outlineSeenRevisions: outlineBadge.seen,
-              onOpenCompare: () => switchToSurface(COMPARE_SURFACE),
-              onExportHtml: (href) => window.location.assign(href),
+      <SurfaceLayers kind={surface.kind}>
+        {renderOverlaySurface(surface, {
+          artifactTitle: props.config.title,
+          hubBase,
+          hostElement: props.hostElement,
+          namespace: props.config.namespace,
+          scopeLabel: props.config.scopeLabel,
+          revisionLabel: props.config.revisionLabel,
+          revisionHrefTemplate: props.config.revisionHrefTemplate,
+          hideRevisionFooter: props.config.hideRevisionFooter,
+          readOnlyNotes,
+          routeComments,
+          isProxy: sync.isProxy,
+          outline,
+          outlineSeenRevisions: outlineBadge.seen,
+          onOpenCompare: () => switchToSurface(COMPARE_SURFACE),
+          onExportHtml: (href) => window.location.assign(href),
+          env,
+          sync,
+          ui,
+          currentRoute,
+          notifications,
+          sendSubmitRef,
+          sheetEscapeRef,
+          settingsSections: dockActions.settingsSections,
+          dockActions: dockActions.actions,
+          hostOwnsNavigation: props.config.hostOwnsNavigation,
+          hasFrameSeam: Boolean(props.config.frameSelector),
+          onSettingChange: dockActions.triggerSettingChange,
+          sendState: buildSendSurfaceState({
+            sendIntents,
+            sendDisabledReason,
+            liveness: props.config.liveness,
+            handoffText,
+            uploads: sendUploads,
+          }),
+          dockLayout: {
+            slot: activeDockSlot,
+            folded: dockFold.folded,
+            safe: safeRect,
+          },
+          onJumpNotification: jumpToNotification,
+          onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
+          onOpenFeedbackItem: (kind, id) => {
+            if (kind === "thread") markMatchingNotificationsRead(id);
+            openFeedbackItem(kind, id, { env, sync, openSeqRef });
+          },
+          onJumpPageComment: (kind, id, highlightQuery) => {
+            setPopoverError(null);
+            smoothJumpToFeedbackItem(kind, id, {
               env,
               sync,
-              ui,
-              currentRoute,
-              notifications,
-              sendSubmitRef,
-              sheetEscapeRef,
-              settingsSections: dockActions.settingsSections,
-              dockActions: dockActions.actions,
-              hostOwnsNavigation: props.config.hostOwnsNavigation,
-              hasFrameSeam: Boolean(props.config.frameSelector),
-              onSettingChange: dockActions.triggerSettingChange,
-              sendState: buildSendSurfaceState({
-                sendIntents,
-                sendDisabledReason,
-                liveness: props.config.liveness,
-                handoffText,
-                uploads: sendUploads,
-              }),
-              dockLayout: {
-                slot: activeDockSlot,
-                folded: dockFold.folded,
-                safe: safeRect,
-              },
-              onJumpNotification: jumpToNotification,
-              onRunStageOps: (fn) => runStageOps(sync.reportError, fn),
-              onClosePopover: (pop) => closePopoverDraft(pop, env, sync),
-              onOpenFeedbackItem: (kind, id) => {
-                if (kind === "thread") markMatchingNotificationsRead(id);
-                openFeedbackItem(kind, id, { env, sync, openSeqRef });
-              },
-              onJumpPageComment: (kind, id, highlightQuery) => {
-                setPopoverError(null);
-                smoothJumpToFeedbackItem(kind, id, {
-                  env,
-                  sync,
-                  openSeqRef,
-                  highlightQuery,
-                });
-              },
-              activeMarkId: flags.activeId,
-              onActiveThreadChange: setActiveWorkbenchThreadId,
-            })}
-          </SurfaceLayers>
-        </Suspense>
-      </ChunkErrorBoundary>
+              openSeqRef,
+              highlightQuery,
+            });
+          },
+          activeMarkId: flags.activeId,
+          onActiveThreadChange: setActiveWorkbenchThreadId,
+        })}
+      </SurfaceLayers>
       <TopEdgeConsole
         status={pres.consoleStatus}
         idleStatus={sync.idleStatus}

@@ -22,13 +22,8 @@ import {
   type DockSlot,
   type SafeInsets,
 } from "../state/dockModel.ts";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
+import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
-import { useResizableSurface } from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
 import {
   UNDO_DELETE_DURATION_MS,
@@ -787,14 +782,9 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     props.dockSlot,
     props.dockFolded,
   );
-  const resize = useResizableSurface("send");
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    clampKey: surfaceSizeKey(resize.size),
-    pauseClamp: resize.resizing,
-  });
-  const sheetResize = useSheetResize({
+  const interaction = useSurfaceInteraction({
     key: "send",
+    surfaceRef: dialogRef,
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: props.onClose,
   });
@@ -873,7 +863,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
     dockSlot: props.dockSlot,
     dockFolded: props.dockFolded,
     dockSafe: props.dockSafe,
-    size: resize.size,
+    size: interaction.size,
   });
 
   const handleToggleThreadInclude = (
@@ -894,11 +884,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       scrim="sheet"
       stageBottomClear={bottomClear}
       floatingStyle={floatingStyle}
-      sheetStyle={sheetResize.style}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      interaction={interaction}
       ariaLabel="Send feedback"
       modalFocus={{
         autoFocus: !isCoarsePointer(),
@@ -927,8 +913,6 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
           </span>
         }
         closeLabel="Close send popover"
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onClose={props.onClose}
       />
       <div className="send-scroll">

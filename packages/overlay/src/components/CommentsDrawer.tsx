@@ -14,7 +14,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
+import { useDockAnchoredSurface } from "../hooks/useSurfaceInteraction.ts";
 import type { DockSlot } from "../state/dockModel.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
@@ -341,7 +341,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     entries.length === 0
       ? -1
       : Math.max(0, Math.min(selectedIndex, entries.length - 1));
-  const panel = useDockAnchoredPanel({
+  const panel = useDockAnchoredSurface({
     surfaceKey: "comments",
     dialogRef,
     dockSlot,
@@ -352,7 +352,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
     clampTag: String(baseEntries.length),
     onClose,
   });
-  const { resize, drag, sheetResize, bottomClear } = panel;
+  const { interaction, bottomClear } = panel;
 
   useEffect(() => {
     if (isCoarsePointer()) return;
@@ -438,7 +438,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
   const { floatingBaseTranslate, floatingStyle: floatingBaseStyle } = panel;
   const floatingStyle =
     applyLockedHeight(floatingBaseStyle, lockedHeight) ?? floatingBaseStyle;
-  const sheetStyle = applyLockedHeight(sheetResize.style, lockedHeight);
+  const sheetStyle = applyLockedHeight(interaction.sheetStyle, lockedHeight);
 
   return (
     <OverlaySurface
@@ -452,10 +452,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       floatingStyle={floatingStyle}
       floatingBaseTranslate={floatingBaseTranslate}
       sheetStyle={sheetStyle}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      interaction={interaction}
       dialogAttrs={isQueryActive ? { "data-filtering": "true" } : undefined}
       ariaLabel={headingText}
       modalFocus={{
@@ -470,8 +467,6 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
       <SurfaceHeader
         closeLabel="Close page comments"
         closeClassName="cd-close"
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onClose={onClose}
       >
         <CommentsDrawerHeaderFilter

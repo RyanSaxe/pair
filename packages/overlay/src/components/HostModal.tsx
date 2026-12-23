@@ -15,12 +15,7 @@ import {
 } from "react";
 import { Paperclip, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
-import { useResizableSurface } from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import type {
   HostModalAction,
@@ -421,14 +416,9 @@ export function HostModal(props: HostModalProps): ReactElement {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const resize = useResizableSurface("host-modal");
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    clampKey: surfaceSizeKey(resize.size),
-    pauseClamp: resize.resizing,
-  });
-  const sheetResize = useSheetResize({
+  const interaction = useSurfaceInteraction({
     key: "host-modal",
+    surfaceRef: dialogRef,
     tall: true,
     onCollapse: props.onClose,
   });
@@ -574,12 +564,8 @@ export function HostModal(props: HostModalProps): ReactElement {
         "data-host-modal": props.spec.id,
         "data-tray-tall": "true",
       }}
-      floatingStyle={{ ...resize.size, outline: "none" }}
-      sheetStyle={sheetResize.style}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      floatingStyle={{ ...interaction.size, outline: "none" }}
+      interaction={interaction}
       modalFocus={{
         autoFocus: !isCoarsePointer() && !firstTextFieldId,
         focusContainer: true,
@@ -590,8 +576,6 @@ export function HostModal(props: HostModalProps): ReactElement {
       <SurfaceHeader
         title={<span className="hm-title">{props.spec.title}</span>}
         closeLabel={`Close ${props.spec.title}`}
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onClose={props.onClose}
       />
       <form className="hm-form" noValidate onSubmit={handleFormSubmit}>

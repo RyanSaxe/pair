@@ -40,19 +40,9 @@ import {
   type SafeInsets,
 } from "../state/dockModel.ts";
 import {
-  surfaceSizeKey,
-  useDraggableSurface,
-  type DragHandleProps,
-} from "../hooks/useDraggableSurface.ts";
-import {
-  useResizableSurface,
-  type ResizableSurface,
-} from "../hooks/useResizableSurface.ts";
-import {
-  useSheetResize,
-  type SheetHeaderHandle,
-  type SheetResizeState,
-} from "../hooks/useSheetResize.ts";
+  useSurfaceInteraction,
+  type SurfaceInteraction,
+} from "../hooks/useSurfaceInteraction.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
@@ -150,8 +140,6 @@ function PopoverWhisperHeader(props: {
   mode: "note" | "ask";
   anchorText: string;
   readOnlyNotes?: boolean;
-  dragHandleProps: DragHandleProps;
-  sheetHandle?: SheetHeaderHandle;
   onToggleResolve?: () => void;
   onDelete: () => void;
   onClose: () => void;
@@ -187,8 +175,6 @@ function PopoverWhisperHeader(props: {
       actionsClassName="pop-whisper-actions"
       actions={extraActions}
       closeLabel="Close"
-      dragHandleProps={props.dragHandleProps}
-      sheetHandle={props.sheetHandle}
       onClose={props.onClose}
     >
       <span className="ctx pop-whisper-quote">
@@ -475,11 +461,12 @@ function shouldRestoreExternalFocus(): boolean {
 
 function shouldFillComposer(
   thread: Thread | null,
-  resize: ResizableSurface,
-  sheetResize: SheetResizeState,
+  interaction: SurfaceInteraction,
 ): boolean {
   if (thread) return false;
-  return resize.size?.height !== undefined || sheetResize.hasExplicitHeight;
+  return (
+    interaction.size?.height !== undefined || interaction.hasExplicitHeight
+  );
 }
 
 function resolveDialogAttrs(opts: {
@@ -615,24 +602,16 @@ function resolvePopoverSheetClear(
 
 function ExpandedPopover(props: {
   p: PopoverProps;
-  idKey: string;
+  dialogRef: { current: HTMLDialogElement | null };
   meta: PopoverMeta;
   anchorText: string;
   anchorHidden: boolean;
   wide: boolean;
   style: CSSProperties;
-  resize: ResizableSurface;
-  sheetResize: SheetResizeState;
+  interaction: SurfaceInteraction;
   prevExternalFocus: HTMLElement | null;
 }): ReactElement {
-  const { p, meta, wide, style, resize, sheetResize } = props;
-  const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    resetKey: props.idKey,
-    clampKey: surfaceSizeKey(resize.size),
-    pauseClamp: resize.resizing,
-  });
+  const { p, dialogRef, meta, wide, style, interaction } = props;
   const { thread, submittedNote, canCompose } = resolveExpandedParts(
     p.target,
     p.readOnlyNotes,
@@ -641,7 +620,7 @@ function ExpandedPopover(props: {
   useEffect(() => {
     if (!suppressComposerFocus) return;
     dialogRef.current?.focus({ preventScroll: true });
-  }, [suppressComposerFocus]);
+  }, [suppressComposerFocus, dialogRef]);
   useEffect(() => {
     const prevFocus = props.prevExternalFocus;
     return (): void => {
@@ -652,15 +631,15 @@ function ExpandedPopover(props: {
   }, [props.prevExternalFocus]);
 
   const offlineAskNotice = shouldShowOfflineAskNotice(p, meta, thread);
-  const fillComposer = shouldFillComposer(thread, resize, sheetResize);
+  const fillComposer = shouldFillComposer(thread, interaction);
   const isDocAnchored = style.position === "absolute";
   const dialogAttrs = resolveDialogAttrs({
     mode: meta.mode,
     hasThread: Boolean(thread),
     wide,
     anchoredDoc: isDocAnchored,
-    resizing: resize.resizing || sheetResize.dragging,
-    dragging: drag.dragging,
+    resizing: interaction.resizing,
+    dragging: interaction.dragging,
   });
   const surfaceMode = useVisualViewportSelect((v) => v.surfaceMode);
   const { topClear, bottomClear } = resolvePopoverSheetClear(
@@ -679,10 +658,7 @@ function ExpandedPopover(props: {
       stageBottomClear={bottomClear}
       floatingStyle={style}
       dialogAttrs={dialogAttrs}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing}
+      interaction={interaction}
       modalFocus={
         surfaceMode === "sheet"
           ? { autoFocus: false, focusContainer: false, lockScroll: true }
@@ -694,7 +670,6 @@ function ExpandedPopover(props: {
         mode={meta.mode}
         anchorText={props.anchorText}
         readOnlyNotes={p.readOnlyNotes}
-        dragHandleProps={drag.handleProps}
         onToggleResolve={p.onToggleResolve}
         onDelete={p.onDelete}
         onClose={p.onClose}
@@ -778,8 +753,8 @@ export function Popover(props: PopoverProps): ReactElement {
   const wide = threadNeedsWideWidth(
     props.target.kind === "thread" ? props.target.thread : null,
   );
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
   const surfaceKey = props.target.kind === "thread" ? "thread" : "popover";
-  const resize = useResizableSurface(surfaceKey);
   const anchorHidden = isTargetAnchorHidden(
     props.target,
     props.currentRoute,
@@ -790,8 +765,10 @@ export function Popover(props: PopoverProps): ReactElement {
     props.dockSlot,
     props.dockFolded,
   );
-  const sheetResize = useSheetResize({
+  const interaction = useSurfaceInteraction({
     key: surfaceKey,
+    surfaceRef: dialogRef,
+    resetKey: idKey,
     bottomPad: bottomClear + safe.bottom + 12,
     onCollapse: props.onClose,
   });
@@ -804,7 +781,7 @@ export function Popover(props: PopoverProps): ReactElement {
     dockSafe: props.dockSafe,
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
-    size: resize.size,
+    size: interaction.size,
   };
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
@@ -835,14 +812,13 @@ export function Popover(props: PopoverProps): ReactElement {
       />
       <ExpandedPopover
         p={props}
-        idKey={idKey}
+        dialogRef={dialogRef}
         meta={meta}
         anchorText={anchorText}
         anchorHidden={anchorHidden}
         wide={wide}
         style={expandedStyle}
-        resize={resize}
-        sheetResize={sheetResize}
+        interaction={interaction}
         prevExternalFocus={prevExternalFocus}
       />
     </>

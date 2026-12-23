@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveDragRelease } from "../src/hooks/useSheetResize.ts";
+import { resolveDragRelease } from "../src/hooks/useSurfaceInteraction.ts";
 
 void test("resolveDragRelease handles 2-detent (fit/expanded) + tall tray dismiss without micro-jitter collapse", () => {
   const detentHeights = { fit: 420, expanded: 640 };

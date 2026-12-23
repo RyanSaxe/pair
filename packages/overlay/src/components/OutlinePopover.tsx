@@ -22,7 +22,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { isEditableNode } from "../overlayShortcuts.ts";
-import { useDockAnchoredPanel } from "../hooks/useAnchoredPanel.ts";
+import { useDockAnchoredSurface } from "../hooks/useSurfaceInteraction.ts";
 import type { DockSlot } from "../state/dockModel.ts";
 import {
   buildOutlineExportHref,
@@ -494,23 +494,17 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const [expandedPageIds, setExpandedPageIds] = useState<ReadonlySet<string>>(
     () => initialExpandedPageIds(outline),
   );
-  const {
-    resize,
-    drag,
-    sheetResize,
-    floatingStyle,
-    floatingBaseTranslate,
-    bottomClear,
-  } = useDockAnchoredPanel({
-    surfaceKey: "outline",
-    dialogRef,
-    dockSlot,
-    dockFolded,
-    defaultWidth: OUTLINE_PANEL_WIDTH,
-    openBottomClearPx: 64,
-    clampTag: Array.from(expandedPageIds).toSorted().join(","),
-    onClose,
-  });
+  const { interaction, floatingStyle, floatingBaseTranslate, bottomClear } =
+    useDockAnchoredSurface({
+      surfaceKey: "outline",
+      dialogRef,
+      dockSlot,
+      dockFolded,
+      defaultWidth: OUTLINE_PANEL_WIDTH,
+      openBottomClearPx: 64,
+      clampTag: Array.from(expandedPageIds).toSorted().join(","),
+      onClose,
+    });
 
   const isSinglePage = outline.kind === "artifact" || outline.pages.length <= 1;
   const steps = resolveFooterSteps(outline, isSinglePage);
@@ -542,11 +536,7 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
       stageBottomClear={bottomClear}
       floatingStyle={floatingStyle}
       floatingBaseTranslate={floatingBaseTranslate}
-      sheetStyle={sheetResize.style}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      interaction={interaction}
       ariaLabel={isSinglePage ? "Revisions" : "Pages and history"}
       modalFocus={{
         autoFocus: !isCoarsePointer(),
@@ -560,8 +550,6 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         title={<span className="outline-title-text">{outline.title}</span>}
         closeLabel="Close outline"
         closeClassName="outline-close"
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onClose={onClose}
       />
       <OutlineBody

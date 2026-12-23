@@ -18,7 +18,7 @@ import {
 } from "./dockAnchorLayout.ts";
 import { splitCodeViewRanges } from "./highlights.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
-import type { SurfaceSize } from "./hooks/useResizableSurface.ts";
+import type { SurfaceSize } from "./hooks/useSurfaceInteraction.ts";
 import { anchorMatchesRoute } from "./route.ts";
 import {
   edgeOfSlot,

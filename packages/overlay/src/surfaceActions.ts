@@ -16,7 +16,6 @@ import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import * as stageSessionOps from "./drawing/stageSession.ts";
-import type { StageOpsModule } from "./components/OverlaySurfaces.tsx";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
@@ -69,13 +68,6 @@ export function resolveInitialOverlaySurface(): OverlaySurface {
     initialTab: "updates",
     ...(threadId ? { initialThreadId: threadId } : {}),
   };
-}
-
-export function runStageOps(
-  _onError: (msg: string) => void,
-  fn: (ops: StageOpsModule) => void,
-): void {
-  fn(stageSessionOps);
 }
 
 function findHiddenTabDetail(
@@ -472,9 +464,7 @@ export function handleEscapeAction(
       esc.stage.mode === "region"
         ? actions.cropRegionSceneForExport(esc.stage.scene)
         : esc.stage.scene;
-    runStageOps(sync.reportError, (ops) => {
-      ops.attachStageAndUpload(esc.stage, exportScene, env);
-    });
+    stageSessionOps.attachStageAndUpload(esc.stage, exportScene, env);
   } else if (esc.kind === "close_popover") {
     closePopoverDraft(esc.popover, env, sync);
   } else if (esc.kind === "close_host_modal") {

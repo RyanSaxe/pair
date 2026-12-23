@@ -49,12 +49,7 @@ import {
   type PlacementTarget,
   type StatusVisibility,
 } from "../state/overlayPrefs.ts";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
-import { useResizableSurface } from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
 import {
   applyOverlayThemeToDom,
   parseThemeConfigResponse,
@@ -807,14 +802,9 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
   const selectTab = (next: string): void =>
     setTabPick({ base: props.initialTab, tab: next });
   const overlayPrefs = useSettingsOverlayPrefs();
-  const resize = useResizableSurface("settings");
-  const drag = useDraggableSurface({
-    surfaceRef: dialogRef,
-    clampKey: surfaceSizeKey(resize.size),
-    pauseClamp: resize.resizing,
-  });
-  const sheetResize = useSheetResize({
+  const interaction = useSurfaceInteraction({
     key: "settings",
+    surfaceRef: dialogRef,
     tall: true,
     onCollapse: props.onClose,
   });
@@ -859,12 +849,8 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       ariaLabel="Settings"
       ariaModal
       dialogAttrs={{ "data-tray-tall": "true" }}
-      floatingStyle={{ ...resize.size, outline: "none" }}
-      sheetStyle={sheetResize.style}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={resize.resizing || sheetResize.dragging}
+      floatingStyle={{ ...interaction.size, outline: "none" }}
+      interaction={interaction}
       modalFocus={{
         autoFocus: !isCoarsePointer(),
         focusContainer: true,
@@ -875,8 +861,6 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
       <SurfaceHeader
         title={<span className="settings-title">Settings</span>}
         closeLabel="Close settings"
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
         onClose={props.onClose}
       />
       <div className="settings-layout">

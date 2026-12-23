@@ -1,21 +1,15 @@
 /**
  * Shared `.ink`-tinted editorial header bar for all overlay surfaces.
- *
- * In desktop floating mode, acts as the header drag handle (`dragHandleProps`).
- * In sheet mode (`surfaceMode === "sheet"`), renders an integrated centered
- * 32x3.5px top drag pill (which never hides when the virtual keyboard opens)
- * and serves directly as the touch drag/dismiss handle (`sheetHandle`),
- * ignoring pointerdowns on buttons, links, or inputs inside the header.
+ * Automatically consumes `dragHandleProps` and `sheetHandle` from the enclosing
+ * `OverlaySurface` via `useSurfaceChrome()`.
  */
 import type { ReactElement, ReactNode } from "react";
 import { X } from "lucide-react";
-import type { DragHandleProps } from "../hooks/useDraggableSurface.ts";
-import type { SheetHeaderHandle } from "../hooks/useSheetResize.ts";
-import { useVisualViewportSelect } from "../viewport.ts";
-
-const selectSurfaceMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => snap.surfaceMode;
+import type {
+  DragHandleProps,
+  SheetHeaderHandle,
+} from "../hooks/useSurfaceInteraction.ts";
+import { useSurfaceChrome } from "./OverlaySurface.tsx";
 
 export interface SurfaceHeaderProps {
   readonly className?: string;
@@ -55,46 +49,31 @@ function resolveHeaderHandleProps(
   };
 }
 
-function SurfaceCloseButton(props: {
-  readonly className?: string;
-  readonly label?: string;
-  readonly tip?: string;
-  readonly onClose?: () => void;
-}): ReactElement | null {
-  if (!props.onClose) return null;
-  return (
+export function SurfaceHeader(props: SurfaceHeaderProps): ReactElement {
+  const chrome = useSurfaceChrome();
+  const isSheet = chrome.surfaceMode === "sheet";
+  const dragHandleProps = props.dragHandleProps ?? chrome.dragHandleProps;
+  const sheetHandle = props.sheetHandle ?? chrome.sheetHandle;
+  const pointerProps = resolveHeaderHandleProps(
+    isSheet,
+    sheetHandle,
+    dragHandleProps,
+  );
+  const closeButton = props.onClose ? (
     <button
       type="button"
-      className={joinClass("icon-btn ov-close", props.className)}
-      aria-label={props.label ?? "Close"}
-      data-tip={props.tip}
+      className={joinClass("icon-btn ov-close", props.closeClassName)}
+      aria-label={props.closeLabel ?? "Close"}
+      data-tip={props.closeTip}
       onClick={props.onClose}
     >
       <X size={15} />
     </button>
-  );
-}
-
-export function SurfaceHeader(props: SurfaceHeaderProps): ReactElement {
-  const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
-  const isSheet = surfaceMode === "sheet";
-  const pointerProps = resolveHeaderHandleProps(
-    isSheet,
-    props.sheetHandle,
-    props.dragHandleProps,
-  );
-  const closeButton = (
-    <SurfaceCloseButton
-      className={props.closeClassName}
-      label={props.closeLabel}
-      tip={props.closeTip}
-      onClose={props.onClose}
-    />
-  );
+  ) : null;
 
   return (
     <header className={joinClass("ov-hd", props.className)} {...pointerProps}>
-      {isSheet && props.sheetHandle?.enabled && (
+      {isSheet && sheetHandle?.enabled && (
         <span className="ov-hd-pill" aria-hidden="true" />
       )}
       {props.children ?? <div className="ov-hd-title">{props.title}</div>}

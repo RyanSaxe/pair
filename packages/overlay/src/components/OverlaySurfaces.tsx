@@ -15,6 +15,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "../actions.ts";
+import * as stageOps from "../drawing/stageSession.ts";
 import type { StageEnv } from "../drawing/stageSession.ts";
 import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
 import type {
@@ -54,11 +55,6 @@ import { OutlinePopover } from "./OutlinePopover.tsx";
 import { Popover } from "./Popover.tsx";
 import { SendPopover } from "./SendPopover.tsx";
 import { SettingsModal } from "./SettingsModal.tsx";
-
-export type StageOpsModule = typeof import("../drawing/stageSession.ts");
-
-const LazyDrawingStage = DrawingStage;
-const LazyLightbox = Lightbox;
 
 export interface DockLayoutInfo {
   slot: DockSlot;
@@ -157,7 +153,6 @@ export interface SurfaceRenderContext {
     value: unknown,
   ) => void;
   onJumpNotification: (item: NotificationItem) => void;
-  onRunStageOps: (fn: (ops: StageOpsModule) => void) => void;
   onClosePopover: (popover: PopoverSurface) => void;
   onOpenFeedbackItem: (kind: "note" | "thread", id: string) => void;
   onJumpPageComment: (
@@ -354,16 +349,10 @@ function renderPopover(
           env.dispatch,
         )
       }
-      onEditDrawing={(att) => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchEditDrawingStage(att, popover, env);
-        });
-      }}
-      onOpenDraw={() => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchPopoverDrawingStage(popover, env);
-        });
-      }}
+      onEditDrawing={(att) =>
+        stageOps.launchEditDrawingStage(att, popover, env)
+      }
+      onOpenDraw={() => stageOps.launchPopoverDrawingStage(popover, env)}
       onRetryWake={sync.retryWake}
     />
   );
@@ -464,16 +453,12 @@ function renderSheet(
           transport: targetId === env.artifactId ? env.transport : undefined,
         }).catch(() => null)
       }
-      onOpenDraw={(origin) => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchSheetDrawingStage(origin, env.dispatch);
-        });
-      }}
-      onEditDrawing={(att, origin) => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchEditSheetDrawingStage(att, origin, env);
-        });
-      }}
+      onOpenDraw={(origin) =>
+        stageOps.launchSheetDrawingStage(origin, env.dispatch)
+      }
+      onEditDrawing={(att, origin) =>
+        stageOps.launchEditSheetDrawingStage(att, origin, env)
+      }
       onPreviewAttachment={(req) =>
         openLightboxSurface(
           req.attachment,
@@ -520,16 +505,8 @@ function renderSendPopover(ctx: SurfaceRenderContext): ReactElement {
         sync.setSummary(val);
       }}
       onUploadFiles={sendState.onUploadFiles}
-      onOpenDraw={() => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchSendDrawingStage(env.dispatch);
-        });
-      }}
-      onEditDrawing={(att) => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchEditSendDrawingStage(att, env);
-        });
-      }}
+      onOpenDraw={() => stageOps.launchSendDrawingStage(env.dispatch)}
+      onEditDrawing={(att) => stageOps.launchEditSendDrawingStage(att, env)}
       onRemoveAttachment={sendState.onRemoveAttachment}
       onClearUploadError={sendState.onClearUploadError}
       onUndoDelete={sync.cancelPendingDelete}
@@ -591,21 +568,19 @@ function renderStage(
   const modeOrder: StageMode[] = ["diagram", "region", "blank"];
   const availableModes = modeOrder.filter((m) => Boolean(surface.scenes[m]));
   return (
-    <LazyDrawingStage
+    <DrawingStage
       scene={surface.scene}
       stageMode={surface.mode}
       availableModes={availableModes}
       title={deriveStageTitle(surface)}
       theme={env.theme}
       onEdit={(edit) => env.dispatch({ type: "stage_edit", edit })}
-      onAttach={(scene) => {
-        ctx.onRunStageOps((ops) => {
-          ops.attachStageAndUpload(surface, scene, {
-            ...env,
-            onSendAttached: ctx.sendState.onUpsertAttachment,
-          });
-        });
-      }}
+      onAttach={(scene) =>
+        stageOps.attachStageAndUpload(surface, scene, {
+          ...env,
+          onSendAttached: ctx.sendState.onUpsertAttachment,
+        })
+      }
     />
   );
 }
@@ -617,19 +592,13 @@ function buildLightboxEditHandler(
   const { env } = ctx;
   if (returnTo.kind === "popover" && returnTo.editable) {
     const pop = returnTo.popover;
-    return (att: Attachment): void => {
-      ctx.onRunStageOps((ops) => {
-        ops.launchEditDrawingStage(att, pop, env);
-      });
-    };
+    return (att: Attachment): void =>
+      stageOps.launchEditDrawingStage(att, pop, env);
   }
   if (returnTo.kind === "host-modal" && returnTo.editable) {
     const modal = returnTo.modal;
-    return (att: Attachment): void => {
-      ctx.onRunStageOps((ops) => {
-        ops.launchEditHostModalDrawingStage(att, modal, env);
-      });
-    };
+    return (att: Attachment): void =>
+      stageOps.launchEditHostModalDrawingStage(att, modal, env);
   }
   if (
     returnTo.kind === "sheet" &&
@@ -642,22 +611,19 @@ function buildLightboxEditHandler(
     const threadId = returnTo.initialThreadId;
     const targetId = returnTo.targetId;
     const initialTab = returnTo.initialTab;
-    return (att: Attachment): void => {
-      ctx.onRunStageOps((ops) => {
-        ops.launchEditSheetDrawingStage(
-          att,
-          {
-            initialTab,
-            threadKey: draft.threadKey,
-            threadId,
-            targetId,
-            draftText: draft.text,
-            attachments: draft.attachments,
-          },
-          env,
-        );
-      });
-    };
+    return (att: Attachment): void =>
+      stageOps.launchEditSheetDrawingStage(
+        att,
+        {
+          initialTab,
+          threadKey: draft.threadKey,
+          threadId,
+          targetId,
+          draftText: draft.text,
+          attachments: draft.attachments,
+        },
+        env,
+      );
   }
   return undefined;
 }
@@ -672,7 +638,7 @@ function renderLightbox(
       ? resolveTargetApiBase(env.apiBase, surface.returnTo.targetId)
       : env.apiBase;
   return (
-    <LazyLightbox
+    <Lightbox
       attachment={surface.attachment}
       image={surface.image}
       apiBase={lightboxApiBase}
@@ -781,11 +747,9 @@ function renderHostModal(
           }
         }
       }}
-      onOpenDraw={() => {
-        ctx.onRunStageOps((ops) => {
-          ops.launchHostModalDrawingStage(surface, env.dispatch);
-        });
-      }}
+      onOpenDraw={() =>
+        stageOps.launchHostModalDrawingStage(surface, env.dispatch)
+      }
       onPreviewAttachment={(att, editable) =>
         openLightboxSurface(
           att,

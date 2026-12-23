@@ -23,12 +23,7 @@ import {
   useWorkbenchMatchNav,
   type PendingWorkbenchReply,
 } from "../hooks/useCommandSheetData.ts";
-import {
-  surfaceSizeKey,
-  useDraggableSurface,
-} from "../hooks/useDraggableSurface.ts";
-import { useResizableSurface } from "../hooks/useResizableSurface.ts";
-import { useSheetResize } from "../hooks/useSheetResize.ts";
+import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
 import {
   useWorkbenchDrafts,
@@ -69,7 +64,6 @@ import {
   isSearchOrRowFocused,
   openWorkbenchItemAction,
   pickNextUnreadWorkbenchItem,
-  isWorkbenchBusyResizing,
   resolveBackLabel,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
@@ -229,11 +223,14 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const paneRef = useRef<HTMLElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const resize = useResizableSurface("sheet");
-  const drag = useDraggableSurface({
+  const handleClose = useCallback((): void => {
+    props.onClose();
+  }, [props]);
+  const interaction = useSurfaceInteraction({
+    key: "sheet",
     surfaceRef: dialogRef,
-    clampKey: surfaceSizeKey(resize.size),
-    pauseClamp: resize.resizing,
+    tall: true,
+    onCollapse: handleClose,
   });
 
   const data = useWorkbenchData({
@@ -361,15 +358,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   );
 
   const pendingReplies = usePendingWorkbenchReplies(commitSend);
-
-  const handleClose = useCallback((): void => {
-    props.onClose();
-  }, [props]);
-  const sheetResize = useSheetResize({
-    key: "sheet",
-    tall: true,
-    onCollapse: handleClose,
-  });
 
   const handleOpenItem = useCallback(
     (item: WorkbenchItem): void => {
@@ -662,12 +650,8 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       ariaLabel={modeMeta.dialogLabel}
       ariaModal
       dialogAttrs={modeMeta.dialogAttrs}
-      floatingStyle={resize.size}
-      sheetStyle={sheetResize.style}
-      drag={drag}
-      resizeShift={resize.shift}
-      resizeHandles={resize.handles}
-      resizing={isWorkbenchBusyResizing(resize.resizing, sheetResize.dragging)}
+      floatingStyle={interaction.size}
+      interaction={interaction}
       modalFocus={{
         autoFocus: modeMeta.modalAutoFocus,
         restoreSelector: '[data-act="bell"]',
@@ -754,8 +738,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
           setMobileView("list");
         }}
         onClose={handleClose}
-        dragHandleProps={drag.handleProps}
-        sheetHandle={sheetResize.handle}
       />
 
       {modeMeta.isHubsView ? (

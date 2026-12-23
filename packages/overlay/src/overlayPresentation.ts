@@ -46,11 +46,6 @@ export function computeSelectionDockTop(
   return vp.height - dockEdgeMargin() - safeBottom - dockH;
 }
 
-const STAGE_LOAD_ERROR =
-  "Could not load drawing tool — reload the page to retry";
-const LIGHTBOX_LOAD_ERROR =
-  "Could not load image preview — reload the page to retry";
-
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
   "outline",
@@ -375,7 +370,6 @@ export function deriveOverlayPresentation(input: {
   selectionDisabled: boolean;
   allowSelectionBar: boolean;
   liveStatusText: string;
-  chunkErrMsg: string;
 } {
   const {
     surface,
@@ -409,8 +403,6 @@ export function deriveOverlayPresentation(input: {
       pickMode,
       captureMode,
     ),
-    chunkErrMsg:
-      surface.kind === "lightbox" ? LIGHTBOX_LOAD_ERROR : STAGE_LOAD_ERROR,
   };
 }
 
