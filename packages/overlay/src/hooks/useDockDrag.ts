@@ -39,7 +39,6 @@ import {
 } from "./useDockPosition.ts";
 
 const FLOATING_DOCK_DEFAULT_ENV_BOTTOM_CAP_PX = 18;
-const EDGE_FLUSH_SNAP_PX = 20;
 
 export type { DockEdgeFlush };
 
@@ -89,55 +88,6 @@ export function clampFreeDockCoord(
   };
 }
 
-export function snapFreeDockCoord(input: {
-  readonly coord: DockCoord;
-  readonly size: { readonly w: number; readonly h: number };
-  readonly orientation: DockOrientation;
-  readonly safe?: SafeInsets;
-  readonly viewport?: { readonly w: number; readonly h: number };
-}): DockCoord {
-  const safe = input.safe ?? ZERO_INSETS;
-  const { vw, vh } = resolveViewportDims(input.viewport);
-  const flushX = input.orientation === "vertical";
-  const clamped = clampFreeDockCoord(input.coord, input.size, {
-    safe,
-    viewport: { w: vw, h: vh },
-    flushX,
-  });
-  if (input.orientation !== "vertical") return clamped;
-  const minX = safe.left;
-  const maxX = Math.max(minX, vw - input.size.w - safe.right);
-  if (maxX - clamped.x <= EDGE_FLUSH_SNAP_PX) {
-    return { x: Math.round(maxX), y: clamped.y };
-  }
-  if (clamped.x - minX <= EDGE_FLUSH_SNAP_PX) {
-    return { x: Math.round(minX), y: clamped.y };
-  }
-  return clamped;
-}
-
-export function resolveDockEdgeFlush(input: {
-  readonly coord: DockCoord;
-  readonly size: { readonly w: number; readonly h: number };
-  readonly orientation: DockOrientation;
-  readonly safe: SafeInsets;
-  readonly viewport: { readonly w: number; readonly h: number };
-  readonly dragging: boolean;
-}): DockEdgeFlush {
-  if (input.dragging) return "none";
-  if (input.orientation === "vertical") {
-    const rightEdge = input.viewport.w - input.safe.right;
-    if (input.coord.x + input.size.w >= rightEdge - 2) return "right";
-    if (input.coord.x <= input.safe.left + 2) return "left";
-    return "none";
-  }
-  const bottomFloor = Math.max(0, input.safe.domBottom ?? 0);
-  if (input.coord.y + input.size.h >= input.viewport.h - bottomFloor - 2) {
-    return "bottom";
-  }
-  return "none";
-}
-
 export function computeDefaultFreeCoord(
   orientation: DockOrientation,
   expandedSize: { w: number; h: number },
@@ -161,25 +111,6 @@ export function computeDefaultFreeCoord(
     viewport: { w: vw, h: vh },
     flushX: orientation === "vertical",
   });
-}
-
-export function deriveDockPlace(input: {
-  coord: DockCoord;
-  size: { w: number; h: number };
-  orientation: DockOrientation;
-  viewport?: { w: number; h: number };
-}): DockPlace {
-  const { vw, vh } = resolveViewportDims(input.viewport);
-  const cx = input.coord.x + input.size.w / 2;
-  const cy = input.coord.y + input.size.h / 2;
-  if (input.orientation === "vertical") {
-    return cx < vw / 2 ? "ml" : "mr";
-  }
-  const row = cy < vh / 2 ? "t" : "b";
-  let col: "l" | "c" | "r" = "c";
-  if (cx < vw / 3) col = "l";
-  else if (cx > (vw * 2) / 3) col = "r";
-  return `${row}${col}`;
 }
 
 export interface FrameSeamSnapTarget {
@@ -759,37 +690,6 @@ const EDGE_CLEARANCE_PROXIMITY_PX = 40;
  * `--pair-dock-bottom`) on `document.documentElement` so host shells can clear
  * the floating dock geometrically without hardcoded viewport width media queries.
  */
-export function resolveRotatedCoord(opts: {
-  readonly currentCoord: DockCoord;
-  readonly currentSize: { readonly w: number; readonly h: number };
-  readonly nextSize: { readonly w: number; readonly h: number };
-  readonly nextOrientation: DockOrientation;
-  readonly safe: SafeInsets;
-  readonly viewport: { readonly w: number; readonly h: number };
-}): DockCoord {
-  const {
-    currentCoord,
-    currentSize,
-    nextSize,
-    nextOrientation,
-    safe,
-    viewport,
-  } = opts;
-  if (nextOrientation === "vertical") {
-    const centerX = currentCoord.x + currentSize.w / 2;
-    const snapRight = centerX >= viewport.w / 2;
-    const targetX = snapRight
-      ? viewport.w - nextSize.w - safe.right
-      : safe.left;
-    return clampFreeDockCoord({ x: targetX, y: currentCoord.y }, nextSize, {
-      safe,
-      viewport,
-      flushX: true,
-    });
-  }
-  return clampFreeDockCoord(currentCoord, nextSize, { safe, viewport });
-}
-
 export function useSyncDockClearanceVars(opts: {
   readonly orientation: DockOrientation;
   readonly coord: DockCoord;

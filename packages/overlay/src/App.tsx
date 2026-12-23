@@ -34,9 +34,9 @@ import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
 import {
   resolveEffectiveDockPlace,
-  toggleDockOrientation,
   useDockPlace,
 } from "./hooks/useDockPosition.ts";
+import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
   useDockActionsState,
@@ -610,7 +610,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onEscape: handleOverlayEscape,
     onToggleSheet: toggleSheet,
     onToggleFolded: dock.toggleFolded,
-    onToggleOrientation: toggleDockOrientation,
+    onToggleOrientation: toggleDockSlotEdge,
     onToggleShortcuts: toggleShortcuts,
     onToggleComment: () => {
       if (surface.kind === "stage" || surface.kind === "lightbox") return;

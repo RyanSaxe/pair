@@ -24,7 +24,6 @@ import {
   dockSide,
   estimateDockSize,
   isCoarseOrNarrowHorizontalOnly,
-  subscribeDockOrientation,
   useDockHostEffects,
   type DockOrientation,
   type DockPlace,
@@ -585,18 +584,6 @@ function useDockLayoutPrefs(
         setPrefsTick((n) => n + 1);
       }),
     [morphCaptureRef],
-  );
-  useEffect(
-    () =>
-      subscribeDockOrientation((nextOrientation) => {
-        const nextSlot: DockSlot = nextOrientation === "vertical" ? "rm" : "bc";
-        setBarPlacementSlot({
-          bucket: "desktop",
-          target: "dock",
-          slot: nextSlot,
-        });
-      }),
-    [],
   );
   const bucket = resolveLayoutBucket(viewport.w, viewport.h);
   const slot = readActiveDockSlot(viewport.w, viewport.h);

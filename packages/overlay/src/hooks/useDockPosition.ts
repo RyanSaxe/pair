@@ -7,12 +7,7 @@
 import type { RefObject } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isVisibleHostPopup } from "../overlayShortcuts.ts";
-import {
-  readStorageJson,
-  readStorageString,
-  writeStorageJson,
-  writeStorageString,
-} from "../state/storage.ts";
+import { readStorageJson, writeStorageJson } from "../state/storage.ts";
 import {
   isCoarsePointer,
   isShortLandscapeTouchViewport,
@@ -49,8 +44,6 @@ export const ZERO_INSETS: SafeInsets = {
 export const DEFAULT_DESKTOP_PLACE: DockPlace = "bc";
 export const DEFAULT_MOBILE_PLACE: DockPlace = "bc";
 const MOBILE_BREAKPOINT_PX = 640;
-const DOCK_ORIENTATION_EVENT = "pair-overlay:dock-orientation-changed";
-const GLOBAL_DOCK_ORIENTATION_KEY = "pair-mcp:dock:orientation";
 
 const VERTICAL_DOCK_MIN_TOUCH_HEIGHT_PX = 420;
 
@@ -278,150 +271,27 @@ export function computePlaceCoord(
 }
 
 export interface StoredDock {
-  x: number | null;
-  y: number | null;
-  orientation: DockOrientation;
   folded: boolean;
   place: DockPlace;
 }
 
-const activeDockSession: { artifactId: string | null } = { artifactId: null };
-
-function isDockOrientation(raw: unknown): raw is DockOrientation {
-  return raw === "vertical" || raw === "horizontal";
-}
-
-function readGlobalOrientation(): DockOrientation | null {
-  const raw = readStorageString("local", GLOBAL_DOCK_ORIENTATION_KEY);
-  return isDockOrientation(raw) ? raw : null;
-}
-
-function writeGlobalOrientation(orientation: DockOrientation): void {
-  writeStorageString("local", GLOBAL_DOCK_ORIENTATION_KEY, orientation);
-}
-
-function parseFiniteCoord(raw: unknown): number | null {
-  return typeof raw === "number" && Number.isFinite(raw)
-    ? Math.round(raw)
-    : null;
-}
-
-function orientationFromPlace(place: DockPlace): DockOrientation {
-  return place === "ml" || place === "mr" ? "vertical" : "horizontal";
-}
-
-function defaultStoredDock(): StoredDock {
-  const globalOrientation = readGlobalOrientation();
-  const orientation = globalOrientation ?? defaultDockOrientation();
-  const place: DockPlace = orientation === "vertical" ? "mr" : "bc";
-  return { x: null, y: null, orientation, folded: false, place };
-}
-
 function readStoredDock(artifactId: string): StoredDock {
-  activeDockSession.artifactId = artifactId;
-  const fallback = defaultStoredDock();
+  const fallback: StoredDock = {
+    folded: false,
+    place: defaultDockPlace(),
+  };
   const parsed = readStorageJson("local", `pair-mcp:dock:${artifactId}`);
   if (typeof parsed !== "object" || parsed === null) return fallback;
   const rawPlace = Reflect.get(parsed, "place");
   const place = PLACES.find((item) => item === rawPlace) ?? fallback.place;
-  const rawOrientation = Reflect.get(parsed, "orientation");
-  const orientation = isDockOrientation(rawOrientation)
-    ? rawOrientation
-    : orientationFromPlace(place);
   const folded = Reflect.get(parsed, "folded") === true;
-  const x = parseFiniteCoord(Reflect.get(parsed, "x"));
-  const y = parseFiniteCoord(Reflect.get(parsed, "y"));
-  return { x, y, orientation, folded, place };
+  return { folded, place };
 }
 
 function writeStoredDock(artifactId: string, data: StoredDock): void {
-  const payload: Record<string, unknown> = {
-    orientation: data.orientation,
+  writeStorageJson("local", `pair-mcp:dock:${artifactId}`, {
     folded: data.folded,
     place: data.place,
-  };
-  if (data.x !== null && Number.isFinite(data.x)) {
-    payload.x = Math.round(data.x);
-  }
-  if (data.y !== null && Number.isFinite(data.y)) {
-    payload.y = Math.round(data.y);
-  }
-  writeStorageJson("local", `pair-mcp:dock:${artifactId}`, payload);
-}
-
-export function readDockOrientation(): DockOrientation {
-  const id = activeDockSession.artifactId;
-  if (id) return readStoredDock(id).orientation;
-  return readGlobalOrientation() ?? defaultDockOrientation();
-}
-
-export function setDockOrientation(next: DockOrientation): void {
-  writeGlobalOrientation(next);
-  const id = activeDockSession.artifactId;
-  if (id) {
-    const cur = readStoredDock(id);
-    const place: DockPlace = next === "vertical" ? "mr" : "bc";
-    writeStoredDock(id, { ...cur, orientation: next, place });
-  }
-  if (typeof window !== "undefined") {
-    window.dispatchEvent(
-      new CustomEvent(DOCK_ORIENTATION_EVENT, {
-        detail: { orientation: next },
-      }),
-    );
-  }
-}
-
-export function toggleDockOrientation(): DockOrientation {
-  const next: DockOrientation =
-    readDockOrientation() === "vertical" ? "horizontal" : "vertical";
-  setDockOrientation(next);
-  return next;
-}
-
-export function subscribeDockOrientation(
-  onChange: (next: DockOrientation) => void,
-): () => void {
-  if (typeof window === "undefined") return () => undefined;
-  const handler = (event: Event): void => {
-    const detail: unknown = event instanceof CustomEvent ? event.detail : null;
-    const raw: unknown =
-      typeof detail === "object" && detail !== null
-        ? Reflect.get(detail, "orientation")
-        : undefined;
-    if (isDockOrientation(raw)) onChange(raw);
-  };
-  window.addEventListener(DOCK_ORIENTATION_EVENT, handler);
-  return (): void => {
-    window.removeEventListener(DOCK_ORIENTATION_EVENT, handler);
-  };
-}
-
-export function readActiveDockCoord(): DockCoord | null {
-  const id = activeDockSession.artifactId;
-  if (!id) return null;
-  const stored = readStoredDock(id);
-  return stored.x !== null && stored.y !== null
-    ? { x: stored.x, y: stored.y }
-    : null;
-}
-
-export function writeActiveDockLayout(next: {
-  x: number;
-  y: number;
-  orientation: DockOrientation;
-  place: DockPlace;
-}): void {
-  writeGlobalOrientation(next.orientation);
-  const id = activeDockSession.artifactId;
-  if (!id) return;
-  const cur = readStoredDock(id);
-  writeStoredDock(id, {
-    ...cur,
-    x: Math.round(next.x),
-    y: Math.round(next.y),
-    orientation: next.orientation,
-    place: next.place,
   });
 }
 
@@ -437,27 +307,13 @@ export function useDockPlace(artifactId: string): {
   const stateRef = useRef({ artifactId, place, folded });
 
   useEffect(() => {
-    activeDockSession.artifactId = artifactId;
     stateRef.current = { artifactId, place, folded };
   });
-
-  useEffect(
-    () =>
-      subscribeDockOrientation((nextOrientation) => {
-        const nextPlace: DockPlace =
-          nextOrientation === "vertical" ? "mr" : "bc";
-        setPlaceState(nextPlace);
-        stateRef.current.place = nextPlace;
-      }),
-    [],
-  );
 
   const setPlace = useCallback((next: DockPlace): void => {
     setPlaceState(next);
     stateRef.current.place = next;
-    const storedCur = readStoredDock(stateRef.current.artifactId);
     writeStoredDock(stateRef.current.artifactId, {
-      ...storedCur,
       place: next,
       folded: stateRef.current.folded,
     });
@@ -467,9 +323,7 @@ export function useDockPlace(artifactId: string): {
     setFoldedState((prev) => {
       const next = !prev;
       stateRef.current.folded = next;
-      const storedCur = readStoredDock(stateRef.current.artifactId);
       writeStoredDock(stateRef.current.artifactId, {
-        ...storedCur,
         place: stateRef.current.place,
         folded: next,
       });
