@@ -18,13 +18,6 @@ import type {
   SnapshotSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
-  attachDelayedSendUnloadFlush,
-  createDelayedSendQueue,
-  type DelayedSendCommitOptions,
-  type DelayedSendEntry,
-  type DelayedSendQueue,
-} from "../state/delayedSend.ts";
-import {
   applyDomSearchHighlights,
   setActiveDomHighlight,
 } from "../searchDomHighlight.ts";
@@ -206,9 +199,22 @@ export function markThreadNotificationsRead(
   }
 }
 
+export interface PendingWorkbenchReplyPayload {
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly text: string;
+  readonly selectedOptionId?: string;
+  readonly attachments?: readonly Attachment[];
+}
+
+export interface PendingWorkbenchReply extends PendingWorkbenchReplyPayload {
+  readonly id: string;
+  readonly status: "sending" | "failed";
+  readonly createdAt: string;
+}
+
 export async function commitWorkbenchReply(opts: {
-  readonly entry: DelayedSendEntry;
-  readonly commitOpts?: DelayedSendCommitOptions;
+  readonly entry: PendingWorkbenchReply;
   readonly artifactId: string;
   readonly notifications: readonly NotificationItem[];
   readonly sendCrossTargetReply: (input: {
@@ -227,14 +233,13 @@ export async function commitWorkbenchReply(opts: {
   readonly onMarkNotificationRead: (id: string) => void;
   readonly onMarkThreadRead: (threadId: string) => void;
 }): Promise<boolean> {
-  const { entry, commitOpts } = opts;
+  const { entry } = opts;
   const result = await opts.sendCrossTargetReply({
     targetId: entry.targetId,
     threadId: entry.threadId,
     text: entry.text,
     selectedOptionId: entry.selectedOptionId,
     attachments: entry.attachments,
-    keepalive: commitOpts?.keepalive,
   });
   if (result.ok) {
     markThreadNotificationsRead(
@@ -466,44 +471,71 @@ export function useActivePaneSync(opts: {
   );
 }
 
-export function useDelayedSendController(
-  commitFn: (
-    entry: DelayedSendEntry,
-    opts?: DelayedSendCommitOptions,
-  ) => Promise<boolean>,
+export function usePendingWorkbenchReplies(
+  commitFn: (entry: PendingWorkbenchReply) => Promise<boolean>,
 ): {
-  readonly queue: DelayedSendQueue;
-  readonly entries: readonly DelayedSendEntry[];
-  readonly activeToast: DelayedSendEntry | null;
+  readonly entries: readonly PendingWorkbenchReply[];
+  readonly send: (payload: PendingWorkbenchReplyPayload) => void;
+  readonly retry: (entryId: string) => void;
 } {
-  const [snapshot, setSnapshot] = useState<{
-    entries: readonly DelayedSendEntry[];
-    activeToast: DelayedSendEntry | null;
-  }>({ entries: [], activeToast: null });
-
-  const [queue] = useState<DelayedSendQueue>(() => {
-    const created = createDelayedSendQueue({
-      delayMs: 0,
-      onCommit: async () => false,
-      onChange: () => {
-        setSnapshot({
-          entries: created.getEntries(),
-          activeToast: null,
-        });
-      },
-    });
-    return created;
-  });
+  const [entries, setEntries] = useState<readonly PendingWorkbenchReply[]>([]);
+  const entriesRef = useRef(entries);
+  const commitRef = useRef(commitFn);
+  const seqRef = useRef(0);
 
   useEffect(() => {
-    queue.setCommitHandler(commitFn);
-  }, [queue, commitFn]);
+    entriesRef.current = entries;
+  }, [entries]);
 
-  useEffect(() => attachDelayedSendUnloadFlush(queue), [queue]);
+  useEffect(() => {
+    commitRef.current = commitFn;
+  }, [commitFn]);
 
-  return {
-    queue,
-    entries: snapshot.entries,
-    activeToast: snapshot.activeToast,
-  };
+  const commitEntry = useCallback(async (entry: PendingWorkbenchReply) => {
+    let ok = false;
+    try {
+      ok = await commitRef.current(entry);
+    } catch {
+      ok = false;
+    }
+    setEntries((prev) =>
+      ok
+        ? prev.filter((item) => item.id !== entry.id)
+        : prev.map((item) =>
+            item.id === entry.id ? { ...item, status: "failed" } : item,
+          ),
+    );
+  }, []);
+
+  const send = useCallback(
+    (payload: PendingWorkbenchReplyPayload): void => {
+      seqRef.current += 1;
+      const entry: PendingWorkbenchReply = {
+        ...payload,
+        id: `wb-send-${seqRef.current}`,
+        status: "sending",
+        createdAt: new Date().toISOString(),
+      };
+      setEntries((prev) => [...prev, entry]);
+      void commitEntry(entry);
+    },
+    [commitEntry],
+  );
+
+  const retry = useCallback(
+    (entryId: string): void => {
+      const target = entriesRef.current.find(
+        (item) => item.id === entryId && item.status === "failed",
+      );
+      if (!target) return;
+      const next: PendingWorkbenchReply = { ...target, status: "sending" };
+      setEntries((prev) =>
+        prev.map((item) => (item.id === entryId ? next : item)),
+      );
+      void commitEntry(next);
+    },
+    [commitEntry],
+  );
+
+  return { entries, send, retry };
 }

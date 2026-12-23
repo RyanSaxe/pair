@@ -3,14 +3,17 @@ import { WorkbenchPagePreview } from "./WorkbenchPagePreview.tsx";
 /**
  * Right live reading & reply pane of the Split Command Workbench (`.cw-pane`,
  * the ONLY `--raise` surface): editorial Ask/Thread view with bare numbered
- * quick-picks, conversation history with clickable attachments, real 3.5s
- * delayed-send Undo toast, per-thread draft composer with file upload & draw,
+ * quick-picks, conversation history with clickable attachments,
+ * per-thread draft composer with file upload & draw,
  * and Page/Note/Notification previews.
  */
 import type { ReactElement, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 import { ArrowDown, Check, Sparkles } from "lucide-react";
-import { useDomSearchMatchStepper } from "../hooks/useCommandSheetData.ts";
+import {
+  useDomSearchMatchStepper,
+  type PendingWorkbenchReply,
+} from "../hooks/useCommandSheetData.ts";
 import {
   useThreadLiveMotion,
   type ThreadMotionEntry,
@@ -41,7 +44,6 @@ import {
 } from "../hooks/workbenchTypes.ts";
 import { renderBlockMarkdown } from "../markdown.tsx";
 import { isOriginRelativeHref } from "../state/notifications.ts";
-import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { resolveTargetApiBase } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";
 import { ReplyFrame } from "./ReplyFrame.tsx";
@@ -86,8 +88,7 @@ export interface WorkbenchPaneProps {
   readonly attachments: readonly Attachment[];
   readonly uploading: boolean;
   readonly uploadError: string | null;
-  readonly pendingForItem: readonly DelayedSendEntry[];
-  readonly activeToast: DelayedSendEntry | null;
+  readonly pendingForItem: readonly PendingWorkbenchReply[];
   readonly revision: number;
   readonly hasPrevious: boolean;
   readonly revisionHrefTemplate?: string;
@@ -101,7 +102,6 @@ export interface WorkbenchPaneProps {
   readonly onOpenDraw: () => void;
   readonly onSubmitReply: () => void;
   readonly onPickOption: (option: ThreadOption) => void;
-  readonly onUndoSend: (entryId?: string) => void;
   readonly onRetrySend: (entryId: string) => void;
   readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onResolveThread: (item: WorkbenchThreadItem) => void;
@@ -155,7 +155,7 @@ function EditorialProse(props: { readonly text: string }): ReactElement | null {
 
 function findAnsweredOptionId(
   item: WorkbenchThreadItem,
-  pending: readonly DelayedSendEntry[],
+  pending: readonly PendingWorkbenchReply[],
 ): string | null {
   for (const entry of pending.toReversed()) {
     if (entry.selectedOptionId) return entry.selectedOptionId;
@@ -438,7 +438,7 @@ function ThreadLiveFooter(props: {
 
 function isPendingAlreadyDelivered(
   messages: readonly WorkbenchMessage[],
-  entry: DelayedSendEntry,
+  entry: PendingWorkbenchReply,
 ): boolean {
   if (entry.status !== "sending") return false;
   const entryTs = Date.parse(entry.createdAt);
@@ -465,8 +465,8 @@ function isPendingAlreadyDelivered(
 
 function filterUndeliveredPending(
   messages: readonly WorkbenchMessage[],
-  pending: readonly DelayedSendEntry[],
-): readonly DelayedSendEntry[] {
+  pending: readonly PendingWorkbenchReply[],
+): readonly PendingWorkbenchReply[] {
   if (pending.length === 0) return pending;
   const filtered = pending.filter(
     (entry) => !isPendingAlreadyDelivered(messages, entry),
@@ -478,7 +478,7 @@ function ThreadReadingDoc(props: {
   readonly item: WorkbenchThreadItem;
   readonly targetApiBase: string;
   readonly theme: PageTheme;
-  readonly pending: readonly DelayedSendEntry[];
+  readonly pending: readonly PendingWorkbenchReply[];
   readonly statusText?: string;
   readonly acknowledgedMessageId?: string;
   readonly onPickOption: (option: ThreadOption) => void;

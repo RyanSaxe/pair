@@ -59,10 +59,6 @@ export {
   parseSnippetHighlights,
 } from "./state/search.ts";
 export {
-  createDelayedSendQueue,
-  DELAYED_SEND_MS,
-} from "./state/delayedSend.ts";
-export {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
   parseInboxLocationParams,

@@ -20,7 +20,6 @@ import {
   buildArtifactRouteUrl,
   resolveAnchorRoute,
 } from "../route.ts";
-import type { DelayedSendEntry } from "../state/delayedSend.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
@@ -485,28 +484,11 @@ export {
   resolveSelectedWorkbenchItem,
 } from "./commandSheetSelection.ts";
 
-function formatPickToastLabel(optionLabel: string): string {
-  const short =
-    optionLabel.length > 28
-      ? `${optionLabel.slice(0, 27).trimEnd()}…`
-      : optionLabel;
-  return `Answered “${short}”`;
-}
-
 export function addKeyToSet(prev: Set<string>, key: string): Set<string> {
   if (prev.has(key)) return prev;
   const next = new Set(prev);
   next.add(key);
   return next;
-}
-
-export function flushThenRun(
-  flushAll: () => Promise<void>,
-  fn: () => void,
-): void {
-  void flushAll()
-    .catch(() => undefined)
-    .finally(fn);
 }
 
 function resolveCrossRouteThreadHref(item: WorkbenchThreadItem): string | null {
@@ -527,21 +509,18 @@ function openWorkbenchThreadAction(
     readonly onSelectThread: (threadId: string) => void;
     readonly onClose?: () => void;
   },
-  flushAll: () => Promise<void>,
 ): void {
   if (item.isLocal && !item.isExternal && item.isOnCurrentRoute) {
-    void flushAll();
     handlers.onSelectThread(item.threadId);
     return;
   }
   const dest = resolveCrossRouteThreadHref(item);
   if (dest) {
     handlers.onClose?.();
-    flushThenRun(flushAll, () => navigateToHref(dest));
+    navigateToHref(dest);
     return;
   }
   if (item.isLocal && !item.isExternal) {
-    void flushAll();
     handlers.onSelectThread(item.threadId);
   }
 }
@@ -561,26 +540,22 @@ export function openWorkbenchItemAction(
     readonly onClose?: () => void;
     readonly searchText?: string;
   },
-  flushAll: () => Promise<void>,
 ): void {
   if (item.kind === "page") {
     const dest = appendFindHash(item.href, handlers.searchText);
     handlers.onClose?.();
-    flushThenRun(flushAll, () => navigateToHref(dest));
+    navigateToHref(dest);
     return;
   }
   if (item.kind === "note") {
-    void flushAll();
     handlers.onSelectNote(item.note.id);
     return;
   }
   if (item.kind === "notification") {
-    flushThenRun(flushAll, () =>
-      handlers.onJumpNotification(item.notification),
-    );
+    handlers.onJumpNotification(item.notification);
     return;
   }
-  openWorkbenchThreadAction(item, handlers, flushAll);
+  openWorkbenchThreadAction(item, handlers);
 }
 
 export function isParsedQueryActive(parsed: {
@@ -593,16 +568,6 @@ export function isParsedQueryActive(parsed: {
     parsed.activeNamespace !== null ||
     parsed.unknownNamespace !== null
   );
-}
-
-export function resolveReplyToastLabel(
-  selectedOption: ThreadOption | undefined,
-  text: string,
-  attachmentCount: number,
-): string {
-  if (selectedOption) return formatPickToastLabel(selectedOption.label);
-  if (text.trim().length > 0) return "Sent reply";
-  return attachmentCount === 1 ? "Sent attachment" : "Sent attachments";
 }
 
 export interface FrozenWorkbenchOrderState {
@@ -950,20 +915,6 @@ export function resolveBackLabel(
   if (isSearching) return "Results";
   if (effectiveView === "waiting") return "Waiting";
   return effectiveView === "search" ? "Search" : "Inbox";
-}
-
-export function resolveVisibleToast(
-  activeToast: DelayedSendEntry | null,
-  selected: WorkbenchItem | null,
-): DelayedSendEntry | null {
-  if (!activeToast || selected?.kind !== "thread") return null;
-  if (
-    activeToast.targetId === selected.targetId &&
-    activeToast.threadId === selected.threadId
-  ) {
-    return activeToast;
-  }
-  return null;
 }
 
 export function resolveRowDestination(

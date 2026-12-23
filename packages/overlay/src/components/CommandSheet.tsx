@@ -3,7 +3,7 @@
  * with inline `in:<ns>` query syntax, integrated `[Inbox N | All]` scope
  * control, 2-line semantic list with real Pinning,
  * `--raise` live reading & reply pane with bare numbered quick-picks,
- * image/file upload & Draw/Sketch stage, and 3.5s real delayed-send Undo.
+ * and image/file upload & Draw/Sketch stage.
  */
 import type { ReactElement, RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,8 +19,9 @@ import {
   markThreadNotificationsRead,
   resolveWorkbenchThread,
   useActivePaneSync,
-  useDelayedSendController,
+  usePendingWorkbenchReplies,
   useWorkbenchMatchNav,
+  type PendingWorkbenchReply,
 } from "../hooks/useCommandSheetData.ts";
 import {
   surfaceSizeKey,
@@ -42,10 +43,6 @@ import {
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
-import {
-  type DelayedSendCommitOptions,
-  type DelayedSendEntry,
-} from "../state/delayedSend.ts";
 import type {
   SheetInitialTab,
   SheetPendingReplyDraft,
@@ -76,10 +73,8 @@ import {
   resolveBackLabel,
   resolveInitialMobileView,
   resolveInitialWorkbenchView,
-  resolveReplyToastLabel,
   resolveRowDestination,
   resolveSelectedWorkbenchItem,
-  resolveVisibleToast,
   resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
 import { useInboxIncomingSections } from "../state/inboxIncoming.ts";
@@ -352,13 +347,9 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
 
   const commitSend = useCallback(
-    (
-      entry: DelayedSendEntry,
-      opts?: DelayedSendCommitOptions,
-    ): Promise<boolean> =>
+    (entry: PendingWorkbenchReply): Promise<boolean> =>
       commitWorkbenchReply({
         entry,
-        commitOpts: opts,
         artifactId: props.artifactId,
         notifications: props.notifications,
         sendCrossTargetReply: data.sendCrossTargetReply,
@@ -369,12 +360,11 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     [data, props],
   );
 
-  const delayed = useDelayedSendController(commitSend);
+  const pendingReplies = usePendingWorkbenchReplies(commitSend);
 
   const handleClose = useCallback((): void => {
-    void delayed.queue.flushAll({ keepalive: true });
     props.onClose();
-  }, [delayed.queue, props]);
+  }, [props]);
   const sheetResize = useSheetResize({
     key: "sheet",
     tall: true,
@@ -384,14 +374,12 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const handleOpenItem = useCallback(
     (item: WorkbenchItem): void => {
       const searchText = data.parsedQuery.searchText;
-      openWorkbenchItemAction(item, { ...props, searchText }, () =>
-        delayed.queue.flushAll({ keepalive: true }),
-      );
+      openWorkbenchItemAction(item, { ...props, searchText });
     },
-    [delayed.queue, props, data.parsedQuery.searchText],
+    [props, data.parsedQuery.searchText],
   );
 
-  const scheduleThreadSend = useCallback(
+  const sendThreadReply = useCallback(
     (
       thread: WorkbenchThreadItem,
       text: string,
@@ -402,46 +390,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     ): void => {
       const selectedOption = opts?.selectedOption;
       const sendAttachments = opts?.attachments ?? [];
-      const prevDraft = draftCtrl.getDraftForKey(thread.key);
-      const prevAttachments = draftCtrl.getAttachmentsForKey(thread.key);
       setStickyKeys((prev) => addKeyToSet(prev, thread.key));
       if (!selectedOption) draftCtrl.clearDraftForKey(thread.key);
-      delayed.queue.schedule({
+      pendingReplies.send({
         targetId: thread.targetId,
         threadId: thread.threadId,
         text,
         selectedOptionId: selectedOption?.id,
         attachments: sendAttachments,
-        previousDraft: selectedOption ? prevDraft : text,
-        previousAttachments: selectedOption ? prevAttachments : sendAttachments,
-        toastLabel: resolveReplyToastLabel(
-          selectedOption,
-          text,
-          sendAttachments.length,
-        ),
       });
     },
-    [delayed.queue, draftCtrl],
-  );
-
-  const handleUndo = useCallback(
-    (entryId?: string): void => {
-      const undone = delayed.queue.undo(entryId);
-      if (!undone) return;
-      const key = `thread:${undone.targetId}:${undone.threadId}`;
-      setSelectedKey(key);
-      if (!undone.selectedOptionId) {
-        draftCtrl.restoreDraftForKey(
-          key,
-          undone.restoredDraft,
-          undone.restoredAttachments,
-        );
-        queueMicrotask(() =>
-          composerRef.current?.focus({ preventScroll: true }),
-        );
-      }
-    },
-    [delayed.queue, draftCtrl],
+    [pendingReplies, draftCtrl],
   );
 
   const markItemRead = useCallback(
@@ -551,11 +510,10 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       );
       setSelectedKey(next.key);
       setOpenFilterMenu(null);
-      void delayed.queue.flushAll();
       markItemRead(next);
       if (!keepFocus) focusSearchHome();
     },
-    [visibleItems, selected, delayed.queue, markItemRead, focusSearchHome],
+    [visibleItems, selected, markItemRead, focusSearchHome],
   );
 
   const cycleUnreadInWorkbench = useCallback(
@@ -576,7 +534,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       }
       setSelectedKey(next.key);
       setOpenFilterMenu(null);
-      void delayed.queue.flushAll();
       markItemRead(next);
     },
     [
@@ -585,7 +542,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
       data.allItems,
       selected,
       filters,
-      delayed.queue,
       markItemRead,
     ],
   );
@@ -629,7 +585,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   const handleEscape = useCallback((): boolean => {
     if (dismissOpenMenu()) return true;
     if (isPhoneViewport() && mobileView === "detail") {
-      void delayed.queue.flushAll();
       setMobileView("list");
       return true;
     }
@@ -647,7 +602,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     }
     handleClose();
     return true;
-  }, [dismissOpenMenu, mobileView, query, filters, delayed.queue, handleClose]);
+  }, [dismissOpenMenu, mobileView, query, filters, handleClose]);
 
   useEffect(() => {
     const ref = props.escapeHandlerRef;
@@ -660,18 +615,17 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
 
   const pendingForSelected = useMemo(() => {
     if (!selected || selected.kind !== "thread") return [];
-    return delayed.entries.filter(
+    return pendingReplies.entries.filter(
       (entry) =>
         entry.targetId === selected.targetId &&
         entry.threadId === selected.threadId,
     );
-  }, [delayed.entries, selected]);
+  }, [pendingReplies.entries, selected]);
 
   const currentSheetTab: SheetInitialTab =
     data.effectiveView === "inbox" ? "updates" : "all";
 
   const handleChangeView = (next: WorkbenchView): void => {
-    void delayed.queue.flushAll();
     setView(next);
     setOpenFilterMenu(null);
     focusSearchHome();
@@ -691,7 +645,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     modeMeta.isHubsView
       ? hubsCtrl.openHub(hubsCtrl.selectedHub)
       : activateItem(selected);
-  const visibleToast = resolveVisibleToast(delayed.activeToast, selected);
   const backLabel = resolveBackLabel(isSearching, data.effectiveView);
   const matchNav = useWorkbenchMatchNav(
     data.parsedQuery.searchText,
@@ -724,21 +677,20 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         handleWorkbenchDialogKeyDown(ev, {
           selected,
           draft: draftCtrl.currentDraft,
-          hasActiveToast:
-            delayed.activeToast !== null ||
-            (modeMeta.isHubsView && hubsCtrl.archiveToast !== null),
+          hasActiveToast: modeMeta.isHubsView && hubsCtrl.archiveToast !== null,
           hasOpenFilterMenu: openFilterMenu !== null,
           currentView: data.effectiveView,
           isQueryEmpty: query.length === 0,
           onChangeView: handleChangeView,
-          onUndo: () =>
-            modeMeta.isHubsView && hubsCtrl.archiveToast
-              ? hubsCtrl.undoArchive()
-              : handleUndo(),
+          onUndo: () => {
+            if (modeMeta.isHubsView && hubsCtrl.archiveToast) {
+              hubsCtrl.undoArchive();
+            }
+          },
           onActivateSelected: handleActivateActive,
           onPickOption: (opt) => {
             if (!modeMeta.isHubsView && selected?.kind === "thread") {
-              scheduleThreadSend(selected, opt.label, {
+              sendThreadReply(selected, opt.label, {
                 selectedOption: opt,
               });
             }
@@ -799,7 +751,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
         onEnterPane={enterRightPane}
         onActivateSelected={handleActivateActive}
         onBack={() => {
-          void delayed.queue.flushAll();
           setMobileView("list");
         }}
         onClose={handleClose}
@@ -865,8 +816,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             onListScrollTop={inboxOrder.onListScrollTop}
             onRevealIncoming={inboxOrder.onRevealIncoming}
             onSelectItem={(item, fromPointer) => {
-              const alreadySelected = selectedKey === item.key;
-              if (!alreadySelected) void delayed.queue.flushAll();
               setSelectedKey(item.key);
               setOpenFilterMenu(null);
               draftCtrl.clearUploadError();
@@ -900,7 +849,6 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
             uploading={draftCtrl.uploading}
             uploadError={draftCtrl.uploadError}
             pendingForItem={pendingForSelected}
-            activeToast={visibleToast}
             revision={props.revision}
             hasPrevious={props.hasPrevious}
             revisionHrefTemplate={props.revisionHrefTemplate}
@@ -928,20 +876,19 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
               if (selected?.kind !== "thread") return;
               const trimmed = draftCtrl.currentDraft.trim();
               if (!trimmed && draftCtrl.currentAttachments.length === 0) return;
-              scheduleThreadSend(selected, trimmed, {
+              sendThreadReply(selected, trimmed, {
                 attachments: draftCtrl.currentAttachments,
               });
             }}
             onPickOption={(opt) => {
               if (selected?.kind === "thread") {
-                scheduleThreadSend(selected, opt.label, {
+                sendThreadReply(selected, opt.label, {
                   selectedOption: opt,
                 });
               }
             }}
-            onUndoSend={handleUndo}
             onRetrySend={(id) => {
-              void delayed.queue.retry(id);
+              pendingReplies.retry(id);
             }}
             onOpenItem={handleOpenItem}
             onResolveThread={(item) =>

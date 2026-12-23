@@ -7,7 +7,6 @@ import {
   anchorMatchesRoute,
   buildRowSubline,
   countUnifiedInboxItems,
-  createDelayedSendQueue,
   isNeedsAnswerItem,
   resolveAnchorRoute,
   resolveNotificationTypeLabel,
@@ -21,11 +20,6 @@ import {
   type WorkbenchNotificationItem,
   type WorkbenchThreadItem,
 } from "../src/hooks/workbenchTypes.ts";
-import type {
-  DelayedSendEntry,
-  DelayedSendTimers,
-  TimerHandle,
-} from "../src/state/delayedSend.ts";
 import {
   notificationMatchesThread,
   reconcileMarkedReadNotifications,
@@ -33,61 +27,6 @@ import {
 import { selectStatusPill } from "../src/state/status.ts";
 import { shouldSendThreadReadAck } from "../src/state/syncHelpers.ts";
 import type { OverlayAction, OverlayTransport } from "../src/transport.ts";
-
-function makeFakeTimers(): DelayedSendTimers {
-  const scheduled = new Map<TimerHandle, () => void>();
-  return {
-    setTimeout(fn) {
-      const handle: TimerHandle = globalThis.setTimeout(() => undefined, 0);
-      globalThis.clearTimeout(handle);
-      scheduled.set(handle, fn);
-      return handle;
-    },
-    clearTimeout(id) {
-      scheduled.delete(id);
-    },
-  };
-}
-
-void test("createDelayedSendQueue flushAll is idempotent across concurrent calls", async () => {
-  let calls = 0;
-  const releasers: Array<() => void> = [];
-  const queue = createDelayedSendQueue({
-    timers: makeFakeTimers(),
-    onChange: () => undefined,
-    onCommit: () => {
-      calls += 1;
-      return new Promise<boolean>((resolve) => {
-        releasers.push(() => resolve(true));
-      });
-    },
-  });
-
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-1",
-    text: "Ship it",
-    previousDraft: "Ship it",
-    toastLabel: "Sent reply",
-  });
-
-  const firstFlush = queue.flushAll();
-  const secondFlush = queue.flushAll();
-  assert.equal(calls, 1);
-
-  let bothDone = false;
-  const both = Promise.all([firstFlush, secondFlush]).then(() => {
-    bothDone = true;
-  });
-  await Promise.resolve();
-  assert.equal(bothDone, false);
-
-  releasers[0]?.();
-  await both;
-  assert.equal(calls, 1);
-  assert.equal(queue.getEntries().length, 0);
-  queue.dispose();
-});
 
 void test("unified inbox count deduplicates thread notifications, drops answered Asks from Needs answer, and isolates anchor pageId routes", () => {
   const ts = "2026-12-12T10:00:00Z";
@@ -562,65 +501,6 @@ void test("read-state acknowledgements are sent only for unread threads and dedu
     threadId: "th-unread",
     unread: false,
   });
-});
-
-void test("createDelayedSendQueue replaces pending option picks on the same thread without flushing discarded choices", async () => {
-  const committed: DelayedSendEntry[] = [];
-  const queue = createDelayedSendQueue({
-    timers: makeFakeTimers(),
-    onChange: () => undefined,
-    onCommit: async (entry) => {
-      committed.push(entry);
-      return true;
-    },
-  });
-
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-ask",
-    text: "Ship now",
-    selectedOptionId: "yes",
-    previousDraft: "",
-    toastLabel: "Answered “Ship now”",
-  });
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-ask",
-    text: "Delay launch",
-    selectedOptionId: "no",
-    previousDraft: "",
-    toastLabel: "Answered “Delay launch”",
-  });
-  await Promise.resolve();
-  assert.equal(committed.length, 0);
-  assert.equal(queue.getEntries().length, 1);
-  assert.equal(queue.getActiveToast()?.selectedOptionId, "no");
-
-  const undone = queue.undo();
-  assert.equal(undone?.selectedOptionId, "no");
-  assert.equal(queue.getEntries().length, 0);
-  assert.equal(committed.length, 0);
-
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-ask",
-    text: "Ship now",
-    selectedOptionId: "yes",
-    previousDraft: "",
-    toastLabel: "Answered “Ship now”",
-  });
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-ask",
-    text: "Delay launch",
-    selectedOptionId: "no",
-    previousDraft: "",
-    toastLabel: "Answered “Delay launch”",
-  });
-  await queue.flushAll();
-  assert.equal(committed.length, 1);
-  assert.equal(committed[0]?.selectedOptionId, "no");
-  queue.dispose();
 });
 
 void test("parseEnrichedThread, legacy agreement on reopen, revision parsing, notification labels, snippet cleanup, and unread cycling work cleanly", () => {

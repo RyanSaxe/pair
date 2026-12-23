@@ -5,8 +5,6 @@ import {
   appendInboxThreadQuery,
   applyNamespaceCompletion,
   buildRowSubline,
-  createDelayedSendQueue,
-  DELAYED_SEND_MS,
   detectNamespaceCompletion,
   getWorkbenchItemPinDocId,
   groupWorkbenchListSections,
@@ -29,11 +27,6 @@ import {
   type WorkbenchPageItem,
   type WorkbenchThreadItem,
 } from "../src/hooks/workbenchTypes.ts";
-import type {
-  DelayedSendEntry,
-  DelayedSendTimers,
-  TimerHandle,
-} from "../src/state/delayedSend.ts";
 import { overlayReducer, type OverlaySurface } from "../src/state/surface.ts";
 import {
   collectAvailableRevisions,
@@ -42,42 +35,6 @@ import {
   hasNamespaceToken,
   setNamespaceInQuery,
 } from "../src/state/workbenchFilters.ts";
-
-function makeFakeTimers(): {
-  timers: DelayedSendTimers;
-  pendingCount: () => number;
-  fireNext: () => void;
-  lastDelayMs: () => number | null;
-} {
-  let seq = 0;
-  let lastDelay: number | null = null;
-  const scheduled = new Map<TimerHandle, () => void>();
-  const timers: DelayedSendTimers = {
-    setTimeout(fn, ms) {
-      seq += 1;
-      lastDelay = ms;
-      const handle: TimerHandle = globalThis.setTimeout(() => undefined, 0);
-      globalThis.clearTimeout(handle);
-      scheduled.set(handle, fn);
-      return handle;
-    },
-    clearTimeout(id) {
-      scheduled.delete(id);
-    },
-  };
-  return {
-    timers,
-    pendingCount: () => scheduled.size,
-    fireNext: () => {
-      const first = scheduled.entries().next().value;
-      if (!first) return;
-      const [id, fn] = first;
-      scheduled.delete(id);
-      fn();
-    },
-    lastDelayMs: () => lastDelay,
-  };
-}
 
 void test("parseWorkbenchQuery extracts inline in:<ns>, preserves text, and flags unknown namespaces", () => {
   const known = ["ask", "docs", "payments"];
@@ -215,144 +172,6 @@ void test("parseInboxLocationParams reads ?inbox=1 and ?thread=<id>", () => {
     openInbox: true,
     threadId: "th-abc",
   });
-});
-
-void test("createDelayedSendQueue holds sends for 3.5s, supports real Undo, flushes on second send or close, and retries failures", async () => {
-  assert.equal(DELAYED_SEND_MS, 3500);
-  const fake = makeFakeTimers();
-  const committed: DelayedSendEntry[] = [];
-  let shouldSucceed = true;
-  let changeCount = 0;
-
-  const queue = createDelayedSendQueue({
-    timers: fake.timers,
-    onChange: () => {
-      changeCount += 1;
-    },
-    onCommit: async (entry) => {
-      committed.push(entry);
-      return shouldSucceed;
-    },
-  });
-
-  // 1. Schedule holds client-side for 3500ms; Undo cancels before any commit
-  const first = queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-1",
-    text: "Keep IDs for 7 days",
-    selectedOptionId: "opt-7d",
-    previousDraft: "",
-    toastLabel: "Answered “Keep IDs for 7 days”",
-  });
-  assert.equal(fake.lastDelayMs(), 3500);
-  assert.equal(committed.length, 0);
-  assert.equal(queue.getActiveToast()?.id, first.id);
-  assert.ok(changeCount >= 1);
-
-  const undone = queue.undo(first.id);
-  assert.ok(undone);
-  assert.equal(undone.threadId, "th-1");
-  assert.equal(queue.getEntries().length, 0);
-  assert.equal(fake.pendingCount(), 0);
-  assert.equal(committed.length, 0);
-
-  // 2. Scheduling a second send flushes the first pending send immediately
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-1",
-    text: "First reply",
-    previousDraft: "First reply",
-    toastLabel: "Sent reply",
-  });
-  assert.equal(committed.length, 0);
-  queue.schedule({
-    targetId: "ask-2",
-    threadId: "th-2",
-    text: "Second reply",
-    previousDraft: "Second reply",
-    toastLabel: "Sent reply",
-  });
-  await Promise.resolve();
-  assert.equal(committed.length, 1);
-  assert.equal(committed[0]?.text, "First reply");
-  assert.equal(queue.getActiveToast()?.text, "Second reply");
-
-  // 3. flushAll commits immediately (e.g. sheet close / pagehide)
-  await queue.flushAll();
-  assert.equal(committed.length, 2);
-  assert.equal(committed[1]?.text, "Second reply");
-  assert.equal(queue.getEntries().length, 0);
-
-  // 4. Failed commit stays visible as failed and Retry re-commits
-  shouldSucceed = false;
-  const third = queue.schedule({
-    targetId: "ask-3",
-    threadId: "th-3",
-    text: "Will fail once",
-    previousDraft: "Will fail once",
-    toastLabel: "Sent reply",
-  });
-  fake.fireNext();
-  await Promise.resolve();
-  assert.equal(queue.getEntries()[0]?.status, "failed");
-
-  shouldSucceed = true;
-  await queue.retry(third.id);
-  assert.equal(queue.getEntries().length, 0);
-  assert.equal(committed.length, 4);
-
-  queue.dispose();
-});
-
-void test("createDelayedSendQueue preserves attachments across schedule, Undo, and commit", async () => {
-  const fake = makeFakeTimers();
-  const committed: DelayedSendEntry[] = [];
-  const queue = createDelayedSendQueue({
-    timers: fake.timers,
-    onChange: () => undefined,
-    onCommit: async (entry) => {
-      committed.push(entry);
-      return true;
-    },
-  });
-
-  const sampleAtt: Attachment = {
-    id: "att-1",
-    kind: "image",
-    mimeType: "image/png",
-    fileName: "mockup.png",
-    filePath: "/api/targets/ask-1/uploads/att-1",
-    width: 400,
-    height: 300,
-  };
-  const withAtt = queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-att",
-    text: "",
-    attachments: [sampleAtt],
-    previousDraft: "",
-    previousAttachments: [sampleAtt],
-    toastLabel: "Sent attachment",
-  });
-  const undoneAtt = queue.undo(withAtt.id);
-  assert.ok(undoneAtt);
-  assert.equal(undoneAtt.restoredAttachments.length, 1);
-  assert.equal(undoneAtt.restoredAttachments[0]?.id, "att-1");
-
-  queue.schedule({
-    targetId: "ask-1",
-    threadId: "th-att",
-    text: "See sketch",
-    attachments: [sampleAtt],
-    previousDraft: "See sketch",
-    previousAttachments: [sampleAtt],
-    toastLabel: "Sent reply",
-  });
-  await queue.flushAll();
-  assert.equal(committed.at(-1)?.attachments?.length, 1);
-  assert.equal(committed.at(-1)?.attachments?.[0]?.id, "att-1");
-
-  queue.dispose();
 });
 
 function makePageItem(
