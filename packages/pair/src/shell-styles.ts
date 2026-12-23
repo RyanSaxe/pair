@@ -1,6 +1,7 @@
 import {
   THEME_TOKEN_KEYS,
   formatDesignScaleCssDecls,
+  formatKitAndShadcnAliasDecls,
   formatThemeCss,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
@@ -22,38 +23,7 @@ ${formatDesignScaleCssDecls("  ")}
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --pk-bg: var(--page);
-  --pk-surface: var(--raise);
-  --pk-surface-2: var(--wash);
-  --pk-fg: var(--fg);
-  --pk-muted: var(--fg-2);
-  --pk-border: var(--line);
-  --pk-border-strong: var(--line-2);
-  --pk-accent: var(--accent);
-  --pk-accent-fg: var(--on-accent);
-  --pk-accent-soft: var(--accent-soft);
-  --pk-ok: var(--ok);
-  --pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));
-  --pk-danger: var(--red);
-  --pk-radius: var(--radius-lg);
-  --pk-radius-sm: var(--radius-md);
-  --background: var(--page);
-  --foreground: var(--fg);
-  --card-foreground: var(--fg);
-  --popover: var(--raise);
-  --popover-foreground: var(--fg);
-  --primary: var(--accent);
-  --primary-foreground: var(--on-accent);
-  --secondary: var(--wash);
-  --secondary-foreground: var(--fg);
-  --muted: var(--wash);
-  --muted-foreground: var(--fg-2);
-  --border: var(--line);
-  --input: var(--line-2);
-  --ring: var(--accent);
-  --destructive: var(--red);
-  --destructive-foreground: var(--on-accent);
-  --radius: var(--radius-md);
+${formatKitAndShadcnAliasDecls("  ", { surfaceToken: "raise" })}
 `.trim();
 
 const DERIVED_DARK_VARS = `

@@ -9,16 +9,8 @@
  * `prefers-reduced-motion: reduce` bypass.
  */
 export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
-  const NAV_MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
   const NAV_ENTER_MS = 200;
   const NAV_EXIT_MS = 180;
-
-  function prefersReducedNavMotion() {
-    return Boolean(
-      window.matchMedia &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-  }
 
   function navChildKey(el) {
     if (!(el instanceof HTMLElement)) return "";
@@ -49,13 +41,6 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
     return Boolean(link && link.classList.contains("is-pending"));
   }
 
-  function cancelElementAnims(el) {
-    if (!el || typeof el.getAnimations !== "function") return;
-    for (const anim of el.getAnimations()) {
-      anim.cancel();
-    }
-  }
-
   function clearNavExitGhosts(container) {
     if (!container) return;
     for (const ghost of container.querySelectorAll("[data-nav-exit-ghost]")) {
@@ -76,7 +61,7 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
         { height: "0px", opacity: 0, transform: "translateY(-4px)" },
         { height: fullH + "px", opacity: 1, transform: "translateY(0)" },
       ],
-      { duration: NAV_ENTER_MS, easing: NAV_MOTION_EASE }
+      { duration: NAV_ENTER_MS, easing: SHELL_MOTION_EASE }
     );
     const restore = () => {
       el.style.overflow = prevOverflow;
@@ -87,34 +72,19 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
   }
 
   function animateNavAccentWash(el) {
-    if (!el || typeof el.animate !== "function") return;
+    if (!el) return;
     const target = el.matches("a.pair-nav-item")
       ? el
       : el.querySelector(".pair-nav-row") || el;
-    const cs = window.getComputedStyle(target);
-    target.animate(
-      [
-        { backgroundColor: "var(--accent-soft)" },
-        { backgroundColor: "var(--accent-soft)", offset: 0.28 },
-        { backgroundColor: cs.backgroundColor },
-      ],
-      { duration: 850, easing: "ease-out" }
-    );
+    animateShellAccentWash(target, 850, 0.28);
   }
 
   function animateNavFlip(el, prevTop) {
-    if (!el || prevTop === null || typeof el.animate !== "function") return;
-    const nextTop = el.getBoundingClientRect().top;
-    const deltaY = prevTop - nextTop;
-    if (Math.abs(deltaY) <= 0.5) return;
-    cancelElementAnims(el);
-    el.animate(
-      [
-        { transform: "translateY(" + deltaY + "px)" },
-        { transform: "translateY(0)" },
-      ],
-      { duration: NAV_ENTER_MS, easing: NAV_MOTION_EASE }
-    );
+    animateShellFlipY(el, prevTop, {
+      duration: NAV_ENTER_MS,
+      minDelta: 0.5,
+      cancelPrior: true,
+    });
   }
 
   function animateNavExitGhost(clone, parent, beforeNode, prevHeight) {
@@ -135,7 +105,7 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
         { height: prevHeight + "px", opacity: 1 },
         { height: "0px", opacity: 0 },
       ],
-      { duration: NAV_EXIT_MS, easing: NAV_MOTION_EASE }
+      { duration: NAV_EXIT_MS, easing: SHELL_MOTION_EASE }
     );
     const cleanup = () => {
       if (clone.parentNode) clone.remove();
@@ -187,7 +157,7 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
   function patchNavChromeSmooth(navEl, nextHtml) {
     if (!navEl || typeof nextHtml !== "string") return;
     clearNavExitGhosts(navEl);
-    if (prefersReducedNavMotion() || navEl.children.length === 0) {
+    if (prefersReducedShellMotion() || navEl.children.length === 0) {
       navEl.innerHTML = nextHtml;
       return;
     }
@@ -308,7 +278,7 @@ export const SHELL_CLIENT_NAV_MOTION_SCRIPT = `
   function patchRoundPopSmooth(roundPop, nextHtml) {
     if (!roundPop || typeof nextHtml !== "string") return;
     clearNavExitGhosts(roundPop);
-    if (roundPop.hidden || prefersReducedNavMotion() || roundPop.children.length === 0) {
+    if (roundPop.hidden || prefersReducedShellMotion() || roundPop.children.length === 0) {
       roundPop.innerHTML = nextHtml;
       return;
     }

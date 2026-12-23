@@ -4,14 +4,53 @@
  * state-changing proposal cards glide smoothly instead of snapping on innerHTML.
  */
 export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
-  const WORK_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const SHELL_MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
   const WORK_ENTER_MS = 220;
   const WORK_EXIT_MS = 200;
 
-  function prefersReducedWorkMotion() {
+  function prefersReducedShellMotion() {
     return Boolean(
       window.matchMedia &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function cancelElementAnims(el) {
+    if (!el || typeof el.getAnimations !== "function") return;
+    for (const anim of el.getAnimations()) {
+      anim.cancel();
+    }
+  }
+
+  function animateShellFlipY(el, prevTop, opts) {
+    if (!el || prevTop === null || typeof el.animate !== "function") return;
+    const nextTop = el.getBoundingClientRect().top;
+    const deltaY = prevTop - nextTop;
+    const minDelta = opts && typeof opts.minDelta === "number" ? opts.minDelta : 1;
+    if (Math.abs(deltaY) <= minDelta) return;
+    if (opts && opts.cancelPrior) cancelElementAnims(el);
+    el.animate(
+      [
+        { transform: "translateY(" + deltaY + "px)" },
+        { transform: "translateY(0)" },
+      ],
+      {
+        duration: (opts && opts.duration) || WORK_ENTER_MS,
+        easing: SHELL_MOTION_EASE,
+      }
+    );
+  }
+
+  function animateShellAccentWash(el, durationMs, holdOffset) {
+    if (!el || typeof el.animate !== "function") return;
+    const cs = window.getComputedStyle(el);
+    el.animate(
+      [
+        { backgroundColor: "var(--accent-soft)" },
+        { backgroundColor: "var(--accent-soft)", offset: holdOffset || 0.25 },
+        { backgroundColor: cs.backgroundColor },
+      ],
+      { duration: durationMs || 900, easing: "ease-out" }
     );
   }
 
@@ -30,7 +69,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
   }
 
   function snapshotWorkLiveMotion(docEl) {
-    if (!docEl || prefersReducedWorkMotion()) return null;
+    if (!docEl || prefersReducedShellMotion()) return null;
     const tabsWrap = docEl.querySelector("[data-work-tabs-wrap]");
     if (!tabsWrap) return null;
     clearWorkMotionGhosts(docEl);
@@ -89,17 +128,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
   }
 
   function animateFlipY(el, prevTop) {
-    if (!el || prevTop === null || typeof el.animate !== "function") return;
-    const nextTop = el.getBoundingClientRect().top;
-    const deltaY = prevTop - nextTop;
-    if (Math.abs(deltaY) <= 1) return;
-    el.animate(
-      [
-        { transform: "translateY(" + deltaY + "px)" },
-        { transform: "translateY(0)" },
-      ],
-      { duration: WORK_ENTER_MS, easing: WORK_EASE }
-    );
+    animateShellFlipY(el, prevTop, { duration: WORK_ENTER_MS, minDelta: 1 });
   }
 
   function animateExpandIn(el, withWash) {
@@ -130,7 +159,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
           transform: "translateY(0)",
         },
       ],
-      { duration: WORK_ENTER_MS, easing: WORK_EASE }
+      { duration: WORK_ENTER_MS, easing: SHELL_MOTION_EASE }
     );
     const restore = () => {
       el.style.overflow = prevOverflow;
@@ -139,14 +168,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
     anim.addEventListener("cancel", restore, { once: true });
 
     if (withWash) {
-      el.animate(
-        [
-          { backgroundColor: "var(--accent-soft)" },
-          { backgroundColor: "var(--accent-soft)", offset: 0.25 },
-          { backgroundColor: cs.backgroundColor },
-        ],
-        { duration: 900, easing: "ease-out" }
-      );
+      animateShellAccentWash(el, 900, 0.25);
     }
   }
 
@@ -184,7 +206,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
           opacity: 0,
         },
       ],
-      { duration: WORK_EXIT_MS, easing: WORK_EASE }
+      { duration: WORK_EXIT_MS, easing: SHELL_MOTION_EASE }
     );
     const cleanup = () => {
       if (clone.parentNode) clone.remove();
@@ -269,7 +291,7 @@ export const SHELL_CLIENT_WORK_MOTION_SCRIPT = `
   }
 
   function animateWorkLiveMotion(docEl, snap) {
-    if (!docEl || !snap || prefersReducedWorkMotion()) return;
+    if (!docEl || !snap || prefersReducedShellMotion()) return;
     const tabsWrap = docEl.querySelector("[data-work-tabs-wrap]");
     if (!tabsWrap) return;
 

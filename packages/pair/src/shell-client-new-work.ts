@@ -332,9 +332,7 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
     ) {
       return;
     }
-    const reduced =
-      typeof prefersReducedWorkMotion === "function" &&
-      prefersReducedWorkMotion();
+    const reduced = prefersReducedShellMotion();
     if (!animate || reduced) {
       tabList.setAttribute("data-ink-snap", "1");
     } else {
@@ -351,21 +349,14 @@ export const SHELL_CLIENT_NEW_WORK_SCRIPT = `
 
   function animateWorkTabSwitch(cardsEl) {
     if (!cardsEl || typeof cardsEl.animate !== "function") return;
-    if (
-      typeof prefersReducedWorkMotion === "function" &&
-      prefersReducedWorkMotion()
-    ) {
-      return;
-    }
-    if (typeof cardsEl.getAnimations === "function") {
-      for (const anim of cardsEl.getAnimations()) anim.cancel();
-    }
+    if (prefersReducedShellMotion()) return;
+    cancelElementAnims(cardsEl);
     cardsEl.animate(
       [
         { opacity: 0, transform: "translateY(4px)" },
         { opacity: 1, transform: "translateY(0)" },
       ],
-      { duration: 160, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      { duration: 160, easing: SHELL_MOTION_EASE },
     );
   }
 

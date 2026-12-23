@@ -317,6 +317,52 @@ export function formatDesignScaleCssDecls(indent = "  "): string {
   ].join("\n");
 }
 
+export function formatKitAndShadcnAliasDecls(
+  indent = "  ",
+  options?: {
+    readonly surfaceToken?: "card" | "raise";
+    readonly tokens?: ThemeTokens;
+  },
+): string {
+  const surfaceToken = options?.surfaceToken ?? "raise";
+  const t = options?.tokens;
+  const val = (key: ThemeTokenKey): string => (t ? t[key] : `var(--${key})`);
+  return [
+    `${indent}--pk-bg: ${val("page")};`,
+    `${indent}--pk-surface: ${val(surfaceToken)};`,
+    `${indent}--pk-surface-2: var(--wash);`,
+    `${indent}--pk-fg: ${val("fg")};`,
+    `${indent}--pk-muted: ${val("fg-2")};`,
+    `${indent}--pk-border: var(--line);`,
+    `${indent}--pk-border-strong: var(--line-2);`,
+    `${indent}--pk-accent: ${val("accent")};`,
+    `${indent}--pk-accent-fg: ${val("on-accent")};`,
+    `${indent}--pk-accent-soft: var(--accent-soft);`,
+    `${indent}--pk-ok: ${val("ok")};`,
+    `${indent}--pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));`,
+    `${indent}--pk-danger: ${val("red")};`,
+    `${indent}--pk-radius: var(--radius-lg);`,
+    `${indent}--pk-radius-sm: var(--radius-md);`,
+    `${indent}--background: ${val("page")};`,
+    `${indent}--foreground: ${val("fg")};`,
+    `${indent}--card-foreground: ${val("fg")};`,
+    `${indent}--popover: ${val("raise")};`,
+    `${indent}--popover-foreground: ${val("fg")};`,
+    `${indent}--primary: ${val("accent")};`,
+    `${indent}--primary-foreground: ${val("on-accent")};`,
+    `${indent}--secondary: var(--wash);`,
+    `${indent}--secondary-foreground: ${val("fg")};`,
+    `${indent}--muted: var(--wash);`,
+    `${indent}--muted-foreground: ${val("fg-2")};`,
+    `${indent}--border: var(--line);`,
+    `${indent}--input: var(--line-2);`,
+    `${indent}--ring: ${val("accent")};`,
+    `${indent}--destructive: ${val("red")};`,
+    `${indent}--destructive-foreground: ${val("on-accent")};`,
+    `${indent}--radius: var(--radius-md);`,
+  ].join("\n");
+}
+
 export function escapeInlineStyleCss(css: string): string {
   return css.replace(/<\/(style)/gi, "<\\/$1");
 }

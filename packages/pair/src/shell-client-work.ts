@@ -799,8 +799,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       navVersionAnims.delete(list);
     }
     const reduced =
-      typeof list.animate !== "function" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      typeof list.animate !== "function" || prefersReducedShellMotion();
     if (reduced) {
       list.hidden = !open;
       list.style.overflow = "";
@@ -815,7 +814,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
           { height: "0px", opacity: 0 },
           { height: endH + "px", opacity: 1 },
         ],
-        { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        { duration: 200, easing: SHELL_MOTION_EASE },
       );
       navVersionAnims.set(list, anim);
       anim.onfinish = () => {
@@ -833,7 +832,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
         { height: startH + "px", opacity: 1 },
         { height: "0px", opacity: 0 },
       ],
-      { duration: 180, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      { duration: 180, easing: SHELL_MOTION_EASE },
     );
     navVersionAnims.set(list, anim);
     anim.onfinish = () => {
@@ -869,10 +868,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     if (!(summary instanceof HTMLElement)) return;
     const details = summary.parentElement;
     if (!(details instanceof HTMLDetailsElement)) return;
-    if (
-      typeof details.animate !== "function" ||
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
+    if (typeof details.animate !== "function" || prefersReducedShellMotion()) {
       return;
     }
     evt.preventDefault();
@@ -895,7 +891,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
       const endH = details.getBoundingClientRect().height;
       const anim = details.animate(
         [{ height: startH + "px" }, { height: endH + "px" }],
-        { duration: 220, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        { duration: 220, easing: SHELL_MOTION_EASE },
       );
       workDetailsAnims.set(details, anim);
       anim.onfinish = () => {
@@ -911,7 +907,7 @@ export const SHELL_CLIENT_LIVE_SCRIPT = `
     details.dataset.animating = "closing";
     const anim = details.animate(
       [{ height: startH + "px" }, { height: endH + "px" }],
-      { duration: 200, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+      { duration: 200, easing: SHELL_MOTION_EASE },
     );
     workDetailsAnims.set(details, anim);
     anim.onfinish = () => {

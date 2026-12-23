@@ -3,6 +3,7 @@ import {
   escapeInlineStyleCss,
   formatDesignScaleCssDecls,
   formatInlineStyleTag,
+  formatKitAndShadcnAliasDecls,
   resolveThemePalettes,
 } from "@ryansaxe/pair-protocol";
 import type { ThemeConfig, ThemeTokens } from "@ryansaxe/pair-protocol";
@@ -155,44 +156,9 @@ function formatTokenDecls(
     `${indent}--accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);`,
     `${indent}--note-fg: ${mode === "dark" ? "var(--note)" : "color-mix(in srgb, var(--note) 70%, var(--fg))"};`,
     `${indent}--warn-fg: ${mode === "dark" ? "var(--warn)" : "color-mix(in srgb, var(--warn) 62%, #3d2200)"};`,
+    formatKitAndShadcnAliasDecls(indent, { surfaceToken: "card", tokens }),
   ];
-  const kit = [
-    `${indent}--pk-bg: ${tokens.page};`,
-    `${indent}--pk-surface: ${tokens.card};`,
-    `${indent}--pk-surface-2: var(--wash);`,
-    `${indent}--pk-fg: ${tokens.fg};`,
-    `${indent}--pk-muted: ${tokens["fg-2"]};`,
-    `${indent}--pk-border: var(--line);`,
-    `${indent}--pk-border-strong: var(--line-2);`,
-    `${indent}--pk-accent: ${tokens.accent};`,
-    `${indent}--pk-accent-fg: ${tokens["on-accent"]};`,
-    `${indent}--pk-accent-soft: var(--accent-soft);`,
-    `${indent}--pk-warn: var(--warn, light-dark(#df8e1d, #f9e2af));`,
-    `${indent}--pk-ok: ${tokens.ok};`,
-    `${indent}--pk-danger: ${tokens.red};`,
-    `${indent}--pk-radius: 12px;`,
-    `${indent}--pk-radius-sm: 8px;`,
-  ];
-  const shadcn = [
-    `${indent}--background: ${tokens.page};`,
-    `${indent}--foreground: ${tokens.fg};`,
-    `${indent}--card-foreground: ${tokens.fg};`,
-    `${indent}--popover: ${tokens.raise};`,
-    `${indent}--popover-foreground: ${tokens.fg};`,
-    `${indent}--primary: ${tokens.accent};`,
-    `${indent}--primary-foreground: ${tokens["on-accent"]};`,
-    `${indent}--secondary: var(--wash);`,
-    `${indent}--secondary-foreground: ${tokens.fg};`,
-    `${indent}--muted: var(--wash);`,
-    `${indent}--muted-foreground: ${tokens["fg-2"]};`,
-    `${indent}--border: var(--line);`,
-    `${indent}--input: var(--line-2);`,
-    `${indent}--ring: ${tokens.accent};`,
-    `${indent}--destructive: ${tokens.red};`,
-    `${indent}--destructive-foreground: ${tokens["on-accent"]};`,
-    `${indent}--radius: 8px;`,
-  ];
-  return [...base, ...derived, ...kit, ...shadcn].join("\n");
+  return [...base, ...derived].join("\n");
 }
 
 function formatThemeBlocks(
