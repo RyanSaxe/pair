@@ -75,7 +75,7 @@ export const PAIR_CARDS_CSS = `
   flex-wrap: wrap;
 }
 .pair-agreed-title {
-  font-weight: 580;
+  font-weight: 600;
   font-size: 14px;
   color: var(--fg);
 }
@@ -123,7 +123,7 @@ export const PAIR_CARDS_CSS = `
   gap: 6px;
   padding: 3px 9px;
   border-radius: 999px;
-  font: 550 11.5px/1.2 var(--sans);
+  font: 500 11.5px/1.2 var(--sans);
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -132,7 +132,7 @@ export const PAIR_CARDS_CSS = `
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  font: 550 11.5px/1.2 var(--sans);
+  font: 500 11.5px/1.2 var(--sans);
   background: var(--wash-2);
   color: var(--fg-3);
 }
@@ -427,7 +427,7 @@ export const PAIR_CARDS_CSS = `
 }
 .pair-prop-menu .pair-pop-row .pair-t {
   display: block;
-  font: 550 13px/18px var(--sans);
+  font: 500 13px/18px var(--sans);
   color: var(--fg);
   white-space: normal;
   overflow: visible;
@@ -452,7 +452,7 @@ export const PAIR_CARDS_CSS = `
 }
 .pair-proposal-card.is-declined .pair-card-title {
   color: var(--fg-2);
-  font-weight: 550;
+  font-weight: 500;
 }
 .pair-proposal-card.is-declined .pair-card-sub {
   color: var(--fg-3);
@@ -478,7 +478,7 @@ export const PAIR_CARDS_CSS = `
   stroke-linejoin: round;
 }
 .pair-round-elapsed {
-  font: 450 12px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -643,7 +643,7 @@ export const PAIR_CARDS_CSS = `
   justify-self: center;
 }
 .pair-prog-title {
-  font-weight: 560;
+  font-weight: 500;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -663,7 +663,7 @@ export const PAIR_CARDS_CSS = `
   font-weight: 500;
 }
 .pair-prog-meta {
-  font: 450 12px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--fg-3);
   flex: none;
   font-variant-numeric: tabular-nums;
@@ -692,7 +692,7 @@ export const PAIR_CARDS_CSS = `
   cursor: pointer;
   list-style: none;
   font-size: 13px;
-  font-weight: 520;
+  font-weight: 500;
   color: var(--fg-2);
 }
 .pair-round-summary-head::-webkit-details-marker {
@@ -721,7 +721,7 @@ export const PAIR_CARDS_CSS = `
 }
 .pair-round-summary-row .pair-prog-title {
   flex: 1;
-  font-weight: 450;
+  font-weight: 400;
 }
 @media (max-width: 560px) {
   .pair-card {

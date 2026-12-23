@@ -10,7 +10,7 @@ update_collection({
   round: 2,
   metadata: { agreed: { task, items } },
   pages: [
-    { id: "retry-policy", title: "Retry policy", kind: "tsx", status: "pending" },
+    { id: "retry-policy", title: "Retry policy", kind: "tsx", status: "started" },
     { id: "retry-metrics", title: "Retry metrics", kind: "tsx", status: "pending" },
   ],
 });
@@ -45,8 +45,8 @@ create_artifact({
 
 Before writing TSX, call `get_component_reference` for exact `@/ui` props. Pass
 `component: "Diagram"` for one entry or omit `component` for the full reference
-at `pair://references/components.md`. Check each prop name and value yourself.
-The compiler checks imports but does not check props.
+at `pair://references/components.md`. The compiler rejects unknown imports and
+structural prop mismatches on `@/ui` components.
 
 Use `kind: "tsx"` for a page with decisions, code, diagrams, or charts. Use
 `kind: "html"` for plain content or a self-contained prototype.
@@ -110,8 +110,10 @@ export default function RetryPolicy() {
 ## Ask decisions
 
 - Put each open choice in one `Decision` with a question as its `label`.
-- Give each `Decision`, each `Checklist`, and each option a stable ID. Keep the
-  IDs the same in later rounds, because feedback identifies an answer by them.
+- Give each `Decision`, each `Checklist`, and each option a stable semantic ID
+  that names the topic or choice (such as `id="retry-delay"` and
+  `value: "fixed-200ms"`, not `d1` or `q1`). Keep the IDs the same in later
+  rounds, because feedback identifies an answer by them.
 - Put the option you recommend first. Start its `description` with
   "Recommended." and give the reason.
 - Give each option one line of consequence that is specific to it.
@@ -121,7 +123,9 @@ export default function RetryPolicy() {
 - When the answer is prose, ask one question with a `Textarea` bound through
   `useFeedbackState`, and say what you will decide with the answer.
 - When a decision is settled, record it on Agreed and remove its `Decision` from
-  the next round.
+  the next round. Remove every `Decision` before switching to `phase: "plan"`.
+  You may keep a `Checklist` in `phase: "plan"` for rollout or verification
+  steps.
 
 ## Check the page
 

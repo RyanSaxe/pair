@@ -728,7 +728,7 @@ button.pair-pop-row:hover {
   min-width: 0;
 }
 .pair-pop-row .pair-t {
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -846,7 +846,7 @@ button.pair-pop-row:hover {
   line-height: 1.2;
   letter-spacing: -0.015em;
   margin: 0 0 12px;
-  font-weight: 650;
+  font-weight: 600;
 }
 .pair-doc .pair-lede {
   color: var(--fg-2);

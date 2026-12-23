@@ -281,7 +281,7 @@
 
 .cw-fm-row[data-selected] {
   background: var(--cw-sel);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--accent);
 }
 

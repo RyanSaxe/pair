@@ -4,7 +4,7 @@
  * Notifications (real Notification API toggle + localStorage chime toggle),
  * and host-registered extension tabs via settingsSections.
  */
-import type { ReactElement } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
 import { useEffect, useRef, useState } from "react";
 import {
   Bell,
@@ -70,6 +70,7 @@ import {
   writeNotifSoundEnabled,
   type DesktopNotifPermission,
 } from "../state/desktopNotifications.ts";
+import { OverlaySwitch, resolveTablistNextIndex } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { QuickReactionsSetting } from "./QuickReactionsSetting.tsx";
 import { SettingsShortcutsTab } from "./SettingsShortcutsTab.tsx";
@@ -277,17 +278,12 @@ function DockSlotPicker(props: {
               Fuse onto the page edge when outer space allows.
             </span>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Attach dock to page frame"
-            aria-checked={props.attachToFrame}
-            data-attach-frame-toggle="true"
-            className="settings-switch"
-            onClick={() => props.onToggleAttachToFrame(!props.attachToFrame)}
-          >
-            <span className="settings-switch-thumb" aria-hidden="true" />
-          </button>
+          <OverlaySwitch
+            label="Attach dock to page frame"
+            checked={props.attachToFrame}
+            dataAttr={{ "data-attach-frame-toggle": "true" }}
+            onChange={props.onToggleAttachToFrame}
+          />
         </div>
       )}
     </div>
@@ -539,33 +535,23 @@ function NotificationsTab(): ReactElement {
               <span className="settings-row-warn">{statusNote}</span>
             )}
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Desktop notifications"
-            aria-checked={desktopEnabled}
+          <OverlaySwitch
+            label="Desktop notifications"
+            checked={desktopEnabled}
             disabled={desktopDisabled}
-            className="settings-switch"
-            onClick={toggleDesktop}
-          >
-            <span className="settings-switch-thumb" aria-hidden="true" />
-          </button>
+            onChange={toggleDesktop}
+          />
         </div>
 
         <div className="settings-row">
           <div className="settings-row-copy">
             <span className="settings-row-label">Notification sound</span>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-label="Notification sound"
-            aria-checked={soundEnabled}
-            className="settings-switch"
-            onClick={toggleSound}
-          >
-            <span className="settings-switch-thumb" aria-hidden="true" />
-          </button>
+          <OverlaySwitch
+            label="Notification sound"
+            checked={soundEnabled}
+            onChange={toggleSound}
+          />
         </div>
       </div>
     </>
@@ -585,17 +571,12 @@ function ExtensionFieldControl(props: {
   const { field } = props;
   if (field.kind === "toggle") {
     return (
-      <button
-        type="button"
-        role="switch"
-        aria-label={field.label}
-        aria-checked={field.value}
+      <OverlaySwitch
+        label={field.label}
+        checked={field.value}
         disabled={field.disabled}
-        className="settings-switch"
-        onClick={() => props.onChange(!field.value)}
-      >
-        <span className="settings-switch-thumb" aria-hidden="true" />
-      </button>
+        onChange={props.onChange}
+      />
     );
   }
   if (field.kind === "select") {
@@ -844,6 +825,28 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
 
   const currentTabId = resolveSettingsTabId(activeTab, props.sections);
   const activeExtension = props.sections.find((s) => s.id === currentTabId);
+  const tabIds: readonly string[] = [
+    "appearance",
+    "notifications",
+    "shortcuts",
+    ...props.sections.map((s) => s.id),
+  ];
+
+  const handleRailKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const nextIdx = resolveTablistNextIndex(
+      e.key,
+      tabIds.indexOf(currentTabId),
+      tabIds.length,
+    );
+    const nextId = nextIdx >= 0 ? tabIds[nextIdx] : undefined;
+    if (!nextId) return;
+    e.preventDefault();
+    selectTab(nextId);
+    e.currentTarget
+      .querySelectorAll<HTMLButtonElement>('button[role="tab"]')
+      .item(nextIdx)
+      ?.focus();
+  };
 
   return (
     <OverlaySurface
@@ -880,7 +883,9 @@ export function SettingsModal(props: SettingsModalProps): ReactElement {
         <div
           className="settings-rail"
           role="tablist"
+          tabIndex={-1}
           aria-label="Settings categories"
+          onKeyDown={handleRailKeyDown}
         >
           <button
             type="button"

@@ -304,11 +304,11 @@
 }
 
 .cd-row.is-unread .cd-label {
-  font-weight: 650;
+  font-weight: 600;
 }
 
 .cd-row.is-unread .cd-general-text {
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg);
 }
 

@@ -41,7 +41,7 @@ export const PAIR_WORK_CSS = `
   border: 1px solid var(--line-2);
   background: var(--raise);
   color: var(--fg);
-  font: 550 12.5px/1 var(--sans);
+  font: 500 12.5px/1 var(--sans);
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -169,7 +169,7 @@ export const PAIR_WORK_CSS = `
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  font: 550 11.5px/1.2 var(--sans);
+  font: 500 11.5px/1.2 var(--sans);
   background: var(--wash-2);
   color: var(--fg-2);
 }
@@ -186,6 +186,7 @@ export const PAIR_WORK_CSS = `
 }
 .pair-prop-img-link {
   display: block;
+  margin: 0;
   width: 72px;
   height: 72px;
   border-radius: 8px;
@@ -193,6 +194,7 @@ export const PAIR_WORK_CSS = `
   border: 1px solid var(--line);
   background: var(--page);
   flex: none;
+  cursor: zoom-in;
 }
 .pair-prop-img-link img {
   width: 100%;

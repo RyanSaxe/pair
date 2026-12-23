@@ -13,7 +13,7 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { Check, Paperclip, Pencil, X } from "lucide-react";
+import { Paperclip, Pencil, X } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   surfaceSizeKey,
@@ -35,6 +35,7 @@ import type {
 import type { HostModalEdit } from "../state/surface.ts";
 import { attachmentUrl } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
+import { OverlayCheckbox } from "./OverlayControls.tsx";
 import { OverlaySurface } from "./OverlaySurface.tsx";
 import { SurfaceHeader } from "./SurfaceHeader.tsx";
 
@@ -385,18 +386,13 @@ function HostModalFooter(props: {
   return (
     <div className="hm-ft">
       {toggle ? (
-        <label className="hm-check">
-          <input
-            type="checkbox"
-            checked={checked}
-            data-hm-field={toggle.id}
-            onChange={(e) => props.onToggle(toggle.id, e.currentTarget.checked)}
-          />
-          <span className="hm-check-box" aria-hidden="true">
-            {checked && <Check size={11} strokeWidth={3} />}
-          </span>
-          <span>{toggle.label}</span>
-        </label>
+        <OverlayCheckbox
+          variant="host-modal"
+          fieldId={toggle.id}
+          label={toggle.label}
+          checked={checked}
+          onChange={(next) => props.onToggle(toggle.id, next)}
+        />
       ) : (
         <span />
       )}

@@ -224,7 +224,7 @@ function renderProposalImages(
     .map((img) => {
       const safeUrl = escapeHtml(img.url);
       const safeName = escapeHtml(img.name);
-      return `<a class="pair-prop-img-link" href="${safeUrl}" target="_blank" rel="noopener"><img src="${safeUrl}" alt="${safeName}" loading="lazy" /></a>`;
+      return `<figure class="pair-prop-img-link"><img src="${safeUrl}" alt="${safeName}" data-pair-zoom="1" loading="lazy" /></figure>`;
     })
     .join("");
   return `<div class="pair-prop-images">${items}</div>`;

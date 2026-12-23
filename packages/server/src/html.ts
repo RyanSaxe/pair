@@ -49,7 +49,7 @@ const FRAGMENT_BASE_CSS = `
   h1, h2, h3, h4, h5, h6 {
     color: var(--fg);
     line-height: 1.25;
-    font-weight: 650;
+    font-weight: 600;
     margin: 1.25em 0 0.5em;
   }
   h1 { font-size: 1.75rem; margin-top: 0; letter-spacing: -0.02em; }
@@ -113,7 +113,7 @@ const FRAGMENT_BASE_CSS = `
   }
   summary {
     cursor: pointer;
-    font-weight: 550;
+    font-weight: 500;
   }
   img, svg, video, canvas { max-width: 100%; height: auto; }
   input, textarea, select, button { font: inherit; color: inherit; }

@@ -221,7 +221,10 @@ void test("zero-dep form and data primitives render variants, validation, DataTa
     html,
     /role="separator" aria-orientation="vertical" data-orientation="vertical" class="pk-separator mx-2"/,
   );
-  assert.match(html, /role="alert" class="pk-alert mt-4" data-tone="danger"/);
+  assert.match(
+    html,
+    /role="alert" class="pk-callout pk-alert mt-4" data-tone="danger"/,
+  );
 
   // DataTable accepts string field key for rowKey without throwing
   const stringRowKeyHtml = renderToStaticMarkup(

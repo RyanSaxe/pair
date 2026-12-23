@@ -29,7 +29,7 @@
     color: var(--pk-accent-fg);
     font: inherit;
     font-size: 13px;
-    font-weight: 550;
+    font-weight: 500;
     line-height: 1;
     white-space: nowrap;
     cursor: pointer;
@@ -116,7 +116,7 @@
 
   .pk-field-label {
     font-size: 13px;
-    font-weight: 550;
+    font-weight: 500;
     color: var(--pk-fg);
   }
 
@@ -330,7 +330,7 @@
   }
 
   .pk-progress-label {
-    font-weight: 550;
+    font-weight: 500;
     color: var(--pk-fg);
   }
 
@@ -430,46 +430,6 @@
     width: 1px;
     align-self: stretch;
     min-height: 1em;
-  }
-
-  /* Alert */
-  .pk-alert {
-    border-radius: var(--pk-radius-sm);
-    border: 1px solid var(--pk-border);
-    background: var(--pk-surface);
-    padding: 13px 16px;
-    font-size: 13.5px;
-  }
-
-  .pk-alert[data-tone="accent"] {
-    background: var(--pk-accent-soft);
-    border-color: color-mix(in srgb, var(--pk-accent) 26%, transparent);
-  }
-
-  .pk-alert[data-tone="ok"] {
-    background: var(--pk-ok-soft);
-    border-color: color-mix(in srgb, var(--pk-ok) 26%, transparent);
-  }
-
-  .pk-alert[data-tone="warn"] {
-    background: var(--pk-warn-soft);
-    border-color: color-mix(in srgb, var(--pk-warn) 26%, transparent);
-  }
-
-  .pk-alert[data-tone="danger"] {
-    background: var(--pk-danger-soft);
-    border-color: color-mix(in srgb, var(--pk-danger) 26%, transparent);
-  }
-
-  .pk-alert-title {
-    font-weight: 600;
-    font-size: 13.5px;
-    margin-bottom: 3px;
-    color: var(--pk-fg);
-  }
-
-  .pk-alert-body {
-    color: var(--pk-fg);
   }
 
   @media (pointer: coarse), (max-width: 768px) {

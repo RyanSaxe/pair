@@ -469,6 +469,10 @@
   color: var(--on-accent);
 }
 
+.check:has(input:focus-visible) i {
+  box-shadow: var(--focus-ring);
+}
+
 .atts {
   display: flex;
   flex-wrap: wrap;
@@ -612,7 +616,7 @@
   color: var(--fg);
   border: 1px solid var(--line-2);
   box-shadow: var(--shadow-pop);
-  font: 550 12px/1 var(--sans);
+  font: 500 12px/1 var(--sans);
   cursor: pointer;
 }
 

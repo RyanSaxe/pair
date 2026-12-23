@@ -57,6 +57,9 @@ function resolvePageImageCaption(img: HTMLImageElement): string | undefined {
 function isLargeEnoughImage(img: HTMLImageElement): boolean {
   if (!img.complete) return false;
   const rect = img.getBoundingClientRect();
+  if (img.hasAttribute("data-pair-zoom")) {
+    return rect.width > 0 && rect.height > 0;
+  }
   const maxW = Math.max(img.naturalWidth, rect.width);
   return (
     maxW >= MIN_PAGE_IMAGE_NATURAL_W && rect.width >= MIN_PAGE_IMAGE_RENDERED_W

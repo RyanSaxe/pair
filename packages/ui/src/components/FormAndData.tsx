@@ -12,6 +12,7 @@ import type {
   TextareaHTMLAttributes,
 } from "react";
 import { useId, useMemo, useState } from "react";
+import { Callout, type CalloutProps } from "./Primitives.tsx";
 import { cx } from "./classNames.ts";
 
 export type ButtonVariant =
@@ -602,7 +603,7 @@ export function Separator(props: SeparatorProps): ReactElement {
   );
 }
 
-export type AlertTone = "default" | "accent" | "ok" | "warn" | "danger";
+export type AlertTone = NonNullable<CalloutProps["tone"]>;
 
 export interface AlertProps {
   id?: string;
@@ -617,15 +618,15 @@ export function Alert(props: AlertProps): ReactElement {
   const tone = props.tone ?? "default";
   const role = tone === "danger" || tone === "warn" ? "alert" : "status";
   return (
-    <div
+    <Callout
       id={props.id}
       role={role}
+      tone={tone}
+      title={props.title}
       className={cx("pk-alert", props.className)}
-      data-tone={tone}
       style={props.style}
     >
-      {props.title && <div className="pk-alert-title">{props.title}</div>}
-      <div className="pk-alert-body">{props.children}</div>
-    </div>
+      {props.children}
+    </Callout>
   );
 }

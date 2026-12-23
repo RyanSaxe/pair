@@ -28,6 +28,7 @@ import {
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
+import { OverlayCheckbox } from "./OverlayControls.tsx";
 
 export interface ComposerProps {
   mode: "note" | "ask";
@@ -191,21 +192,11 @@ function ComposerFooterMeta(props: {
   if (!props.onToggleIncludeInReview) return null;
   return (
     <div className="composer-meta">
-      <label
-        className="check"
-        data-checked={props.includeInReview ? "true" : "false"}
-      >
-        <input
-          type="checkbox"
-          checked={props.includeInReview}
-          onChange={props.onToggleIncludeInReview}
-          style={{ position: "absolute", opacity: 0, pointerEvents: "none" }}
-        />
-        <i>
-          <Check size={10} strokeWidth={3} />
-        </i>
-        <span>Include in review</span>
-      </label>
+      <OverlayCheckbox
+        label="Include in review"
+        checked={props.includeInReview ?? false}
+        onChange={() => props.onToggleIncludeInReview?.()}
+      />
     </div>
   );
 }

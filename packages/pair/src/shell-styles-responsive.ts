@@ -22,7 +22,7 @@ export const PAIR_SHELL_RESPONSIVE_CSS = `
 }
 .pair-loading-elapsed,
 .pair-loading-state {
-  font: 450 12px/1 var(--mono);
+  font: 400 12px/1 var(--mono);
   color: var(--fg-3);
   flex: none;
   font-variant-numeric: tabular-nums;

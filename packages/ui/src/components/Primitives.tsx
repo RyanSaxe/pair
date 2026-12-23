@@ -104,8 +104,9 @@ export function Badge(props: BadgeProps): ReactElement {
 
 export interface CalloutProps {
   id?: string;
-  tone?: "accent" | "ok" | "warn" | "danger";
+  tone?: "default" | "accent" | "ok" | "warn" | "danger";
   title?: string;
+  role?: "alert" | "status";
   children?: ReactNode;
   className?: string;
   style?: CSSProperties;
@@ -115,6 +116,7 @@ export function Callout(props: CalloutProps): ReactElement {
   return (
     <aside
       id={props.id}
+      role={props.role}
       className={cx("pk-callout", props.className)}
       data-tone={props.tone ?? "accent"}
       style={props.style}

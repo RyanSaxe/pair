@@ -353,9 +353,14 @@ export default function RetrySummary() {
 - Validate TSX and HTML before publishing. Invalid TSX or HTML with unclosed
   `<script>` or `<style>` tags is rejected immediately with a diagnostic.
 - Compare every prop name and value with this reference before publishing. The
-  compiler rejects unknown `"@/ui"` imports and emits non-blocking warnings for
-  common wrong `@/ui` props and broken theme tokens. Pass Mermaid text to
-  `Diagram` in `source`, not as children.
+  compiler rejects unknown `"@/ui"` imports and structural `@/ui` prop
+  mismatches, and it emits non-blocking warnings for broken theme tokens. Pass
+  Mermaid text to `Diagram` in `source`, not as children.
+- Give every `Decision`, `Checklist`, and option a stable semantic ID that names
+  the topic or choice (such as `id="retry-delay"` and `value: "fixed-200ms"`,
+  not `d1` or `q1`). Remove every `Decision` before switching a session to
+  `phase: "plan"`. `Checklist` is allowed in `phase: "plan"` for rollout or
+  verification steps.
 - Open a page that has a diagram, a chart, or custom script in a browser before
   you share it. Publishing does not check Mermaid syntax or runtime errors.
 
