@@ -1,11 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type {
-  FeedbackState,
-  LiveRun,
-  Note,
-  Thread,
-} from "@ryansaxe/pair-protocol/overlay-types";
 import { countSendItems, formatSendBadgeCount } from "../src/actions.ts";
 import { resolveEffectiveDockSlot } from "../src/state/dockModel.ts";
 import {
@@ -33,79 +27,8 @@ import {
   DOCK_ICON_PRIORITIES,
   partitionByPriority,
 } from "../src/state/dockPriority.ts";
+import { makeFeedback, makeNote, makeRun, makeThread } from "./fixtures.ts";
 import { selectStatusPill } from "../src/state/status.ts";
-
-function makeFeedback(overrides: Partial<FeedbackState> = {}): FeedbackState {
-  return {
-    artifactId: overrides.artifactId ?? "art-1",
-    lastEventId: overrides.lastEventId ?? 1,
-    notes: overrides.notes ?? [],
-    threads: overrides.threads ?? [],
-    submissions: overrides.submissions ?? [],
-    inputs: overrides.inputs ?? {},
-    status: overrides.status,
-    runs: overrides.runs,
-  };
-}
-
-function makeNote(id: string, overrides: Partial<Note> = {}): Note {
-  return {
-    id,
-    anchor: overrides.anchor ?? { kind: "page" },
-    text: overrides.text ?? `Note ${id}`,
-    draft: overrides.draft ?? false,
-    attachments: overrides.attachments ?? [],
-    createdAt: overrides.createdAt ?? "2026-12-12T00:00:00.000Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-12T00:00:00.000Z",
-    submittedIn: overrides.submittedIn,
-  };
-}
-
-function makeThread(id: string, overrides: Partial<Thread> = {}): Thread {
-  return {
-    id,
-    anchor: overrides.anchor ?? { kind: "page" },
-    messages: overrides.messages ?? [
-      {
-        id: `m-${id}`,
-        author: "reviewer",
-        markdown: "Question?",
-        attachments: [],
-        createdAt: "2026-12-12T00:00:00.000Z",
-      },
-      {
-        id: `m-${id}-reply`,
-        author: "agent",
-        markdown: "Answer.",
-        attachments: [],
-        createdAt: "2026-12-12T00:01:00.000Z",
-      },
-    ],
-    includeInReview: overrides.includeInReview ?? true,
-    resolved: overrides.resolved ?? false,
-    unread: overrides.unread ?? true,
-    createdAt: overrides.createdAt ?? "2026-12-12T00:00:00.000Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-12T00:01:00.000Z",
-  };
-}
-
-function makeRun(runId: string, overrides: Partial<LiveRun> = {}): LiveRun {
-  return {
-    runId,
-    label: overrides.label ?? `Agent ${runId}`,
-    state: overrides.state ?? "running",
-    startedAt: overrides.startedAt ?? "2026-12-12T00:00:00.000Z",
-    updatedAt: overrides.updatedAt ?? "2026-12-12T00:01:00.000Z",
-    steps: overrides.steps ?? [
-      { text: "Reading files", at: "2026-12-12T00:00:10.000Z", status: "done" },
-      {
-        text: "Running tests",
-        at: "2026-12-12T00:01:00.000Z",
-        status: "running",
-      },
-    ],
-  };
-}
 
 void test("calm minute-step elapsed formatting, mobile short text, and minute-boundary scheduling", () => {
   const zero = formatCalmElapsed(0);

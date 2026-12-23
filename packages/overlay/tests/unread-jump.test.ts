@@ -1,53 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { NotificationItem } from "@ryansaxe/pair-protocol";
-import type { RemoteEnrichedThread } from "../src/hooks/workbenchTypes.ts";
 import { countUnifiedInboxItems } from "../src/state/notifications.ts";
 import {
   isWaitingOnYouMessages,
   pickNextUnreadOrWaitingTarget,
 } from "../src/state/threadCycle.ts";
-
-function makeRemoteThread(
-  overrides: Partial<RemoteEnrichedThread> & {
-    id: string;
-    targetId: string;
-    updatedAt: string;
-  },
-): RemoteEnrichedThread {
-  return {
-    targetTitle: overrides.targetId,
-    namespace: "default",
-    href: `/s/${overrides.targetId}#thread=${overrides.id}`,
-    state: "waiting",
-    anchorType: "page",
-    revision: 1,
-    options: [],
-    messages: [],
-    createdAt: overrides.updatedAt,
-    ...overrides,
-  };
-}
-
-function makeNotif(
-  overrides: Partial<NotificationItem> & {
-    id: string;
-    targetId: string;
-    createdAt: string;
-  },
-): NotificationItem {
-  return {
-    providerId: "pair",
-    namespace: "default",
-    title: "Update",
-    summary: "Summary",
-    category: "round",
-    href: `/s/${overrides.targetId}`,
-    fallbackHref: `/s/${overrides.targetId}`,
-    unread: true,
-    ...overrides,
-  };
-}
+import { makeNotification as makeNotif, makeRemoteThread } from "./fixtures.ts";
 
 void test("U (global) and Shift+U (target) jump to newest unread first, then cycle read Waiting-on-you threads", () => {
   const remoteUnreadOther = makeRemoteThread({
