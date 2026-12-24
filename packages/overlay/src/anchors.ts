@@ -6,8 +6,7 @@
  * label formatting without mutating the artifact DOM.
  */
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
-import { isIgnoredElement } from "./chromeIgnore.ts";
-import { isElementVisible } from "./sticky.ts";
+import { isElementVisible, isIgnoredElement } from "./lib/dom.ts";
 
 const CONTEXT_LEN = 32;
 

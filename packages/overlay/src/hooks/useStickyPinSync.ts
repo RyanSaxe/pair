@@ -12,7 +12,7 @@ import {
   findStickyOrFixedAncestor,
   stickyBottomForElement,
   type StickyBar,
-} from "../sticky.ts";
+} from "../lib/dom.ts";
 
 function pinVisibilityToken(
   geom: { el: Element | null; rect: DOMRect },

@@ -1,39 +1,43 @@
 /**
  * Multi-route pathname normalization, anchor route tagging, route-based
- * pin/highlight matching, and cross-route navigation URLs with sessionStorage
- * pending-open handoff.
+ * pin/highlight matching, preview/read-only environment detection, and
+ * cross-route navigation URLs with sessionStorage pending-open handoff.
  */
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+import {
+  readEnum,
+  readFiniteOr,
+  readList,
+  readNonEmptyString,
+  readOptionalFiniteNumber,
+  toRecord,
+} from "./lib/decode.ts";
+import { OVERLAY_HOST_ID } from "./lib/dom.ts";
 import {
   consumeStorageJson,
   removeStorageKey,
   writeStorageJson,
 } from "./state/storage.ts";
 
-function stripLegacyRevisionSegment(rest: string): string {
+function stripLegacyRev(rest: string): string {
   const match = /^\/rev\/\d+(\/.*)?$/.exec(rest);
   return match ? (match[1] ?? "/") : rest;
 }
 
 function stripArtifactPrefix(path: string, artifactId?: string): string {
   if (artifactId) {
-    const encoded = `/a/${encodeURIComponent(artifactId)}`;
-    const raw = `/a/${artifactId}`;
-    if (path === encoded || path === raw) return "/";
-    if (path.startsWith(`${encoded}/`)) {
-      return stripLegacyRevisionSegment(path.slice(encoded.length));
-    }
-    if (path.startsWith(`${raw}/`)) {
-      return stripLegacyRevisionSegment(path.slice(raw.length));
+    for (const prefix of [
+      `/a/${encodeURIComponent(artifactId)}`,
+      `/a/${artifactId}`,
+    ]) {
+      if (path === prefix) return "/";
+      if (path.startsWith(`${prefix}/`)) {
+        return stripLegacyRev(path.slice(prefix.length));
+      }
     }
   }
   const match = /^\/a\/[^/]+(\/.*)?$/.exec(path);
-  return match ? stripLegacyRevisionSegment(match[1] ?? "/") : path;
-}
-
-function stripCollectionRevisionSegment(path: string): string {
-  return path.replace(/^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/, "$1$2");
+  return match ? stripLegacyRev(match[1] ?? "/") : path;
 }
 
 export function normalizeRoutePath(
@@ -43,7 +47,7 @@ export function normalizeRoutePath(
   const withoutQuery = pathname.split(/[?#]/, 1)[0] ?? "";
   let path = stripArtifactPrefix(withoutQuery || "/", artifactId);
   if (!path.startsWith("/")) path = `/${path}`;
-  path = stripCollectionRevisionSegment(path);
+  path = path.replace(/^(\/s\/[^/]+)\/r\/\d+(\/.*)?$/, "$1$2");
   if (path.length > 1 && path.endsWith("/")) {
     path = path.replace(/\/+$/, "") || "/";
   }
@@ -51,8 +55,17 @@ export function normalizeRoutePath(
 }
 
 export function currentNormalizedRoute(artifactId?: string): string {
-  if (typeof window === "undefined") return "/";
-  return normalizeRoutePath(window.location.pathname, artifactId);
+  return typeof window === "undefined"
+    ? "/"
+    : normalizeRoutePath(window.location.pathname, artifactId);
+}
+
+function safeDecode(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
 }
 
 function extractRoutePageId(route: string): string | null {
@@ -60,12 +73,7 @@ function extractRoutePageId(route: string): string | null {
   const match =
     /^\/s\/[^/]+(?:\/r\/\d+)?\/p\/([^/]+)$/.exec(clean) ??
     /^\/p\/([^/]+)$/.exec(clean);
-  if (!match?.[1]) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return match[1];
-  }
+  return match?.[1] ? safeDecode(match[1]) : null;
 }
 
 export function resolveAnchorRoute(
@@ -74,11 +82,10 @@ export function resolveAnchorRoute(
 ): string | undefined {
   if (anchor.route) return anchor.route;
   if (!anchor.pageId) return undefined;
-  const encodedPage = encodeURIComponent(anchor.pageId);
-  if (artifactId) {
-    return `/s/${encodeURIComponent(artifactId)}/p/${encodedPage}`;
-  }
-  return `/p/${encodedPage}`;
+  const page = encodeURIComponent(anchor.pageId);
+  return artifactId
+    ? `/s/${encodeURIComponent(artifactId)}/p/${page}`
+    : `/p/${page}`;
 }
 
 export function filterItemsByRevision<
@@ -95,12 +102,12 @@ export function filterItemsByRevision<
     return { notes: [...opts.notes], threads: [...opts.threads] };
   }
   const rev = opts.revision;
-  const notes = opts.notes.filter(
-    (note) =>
-      (!note.submittedIn && !opts.readOnlyNotes) || note.revision === rev,
-  );
-  const threads = opts.threads.filter((thread) => thread.revision === rev);
-  return { notes, threads };
+  return {
+    notes: opts.notes.filter(
+      (n) => (!n.submittedIn && !opts.readOnlyNotes) || n.revision === rev,
+    ),
+    threads: opts.threads.filter((t) => t.revision === rev),
+  };
 }
 
 export function anchorMatchesRoute(
@@ -114,9 +121,7 @@ export function anchorMatchesRoute(
       normalizeRoutePath(currentRoute, artifactId)
     );
   }
-  if (anchor.pageId) {
-    return extractRoutePageId(currentRoute) === anchor.pageId;
-  }
+  if (anchor.pageId) return extractRoutePageId(currentRoute) === anchor.pageId;
   return true;
 }
 
@@ -125,8 +130,7 @@ export function attachRouteToAnchor<T extends Anchor>(
   options: { currentRoute: string; isProxy: boolean },
 ): T {
   const route = normalizeRoutePath(options.currentRoute);
-  if (!options.isProxy && route === "/") return anchor;
-  return { ...anchor, route };
+  return !options.isProxy && route === "/" ? anchor : { ...anchor, route };
 }
 
 export interface RouteGroup<T> {
@@ -139,11 +143,8 @@ export function countDistinctItemRoutes(
   threads: ReadonlyArray<{ anchor: Anchor }>,
 ): number {
   const routes = new Set<string>();
-  for (const note of notes) {
-    routes.add(normalizeRoutePath(note.anchor.route ?? "/"));
-  }
-  for (const thread of threads) {
-    routes.add(normalizeRoutePath(thread.anchor.route ?? "/"));
+  for (const item of [...notes, ...threads]) {
+    routes.add(normalizeRoutePath(item.anchor.route ?? "/"));
   }
   return routes.size;
 }
@@ -173,14 +174,6 @@ export type OverlayHashTarget =
   | { readonly kind: "find"; readonly query: string }
   | { readonly kind: "element"; readonly id: string };
 
-function safeDecodeFragment(raw: string): string {
-  try {
-    return decodeURIComponent(raw);
-  } catch {
-    return raw;
-  }
-}
-
 export function parseOverlayHashTarget(
   hashOrHref: string,
 ): OverlayHashTarget | null {
@@ -188,111 +181,18 @@ export function parseOverlayHashTarget(
   if (hashIdx === -1) return null;
   const trimmed = hashOrHref.slice(hashIdx + 1).trim();
   if (!trimmed) return null;
-  if (trimmed.startsWith("thread=")) {
-    const id = safeDecodeFragment(trimmed.slice("thread=".length)).trim();
-    return id ? { kind: "thread", id } : null;
+  for (const prefix of ["thread=", "note=", "find="] as const) {
+    if (!trimmed.startsWith(prefix)) continue;
+    const value = safeDecode(trimmed.slice(prefix.length)).trim();
+    if (!value) return null;
+    if (prefix === "find=") return { kind: "find", query: value };
+    return { kind: prefix === "thread=" ? "thread" : "note", id: value };
   }
-  if (trimmed.startsWith("note=")) {
-    const id = safeDecodeFragment(trimmed.slice("note=".length)).trim();
-    return id ? { kind: "note", id } : null;
-  }
-  if (trimmed.startsWith("find=")) {
-    const query = safeDecodeFragment(trimmed.slice("find=".length)).trim();
-    return query ? { kind: "find", query } : null;
-  }
-  const id = safeDecodeFragment(trimmed).trim();
+  const id = safeDecode(trimmed).trim();
   return id ? { kind: "element", id } : null;
 }
 
-export function appendInboxThreadQuery(href: string, threadId: string): string {
-  const [withoutHash, hash = ""] = href.split("#", 2);
-  const [pathname, query = ""] = (withoutHash || "/").split("?", 2);
-  const params = new URLSearchParams(query);
-  params.set("inbox", "1");
-  params.set("thread", threadId);
-  const hashPart = hash ? `#${hash}` : "";
-  return `${pathname || "/"}?${params.toString()}${hashPart}`;
-}
-
-function sanitizeRootedPath(raw: string): string | null {
-  const withoutHash = raw.split("#")[0] ?? "";
-  const withoutQuery = withoutHash.split("?")[0] ?? "";
-  if (
-    !withoutQuery.startsWith("/") ||
-    withoutQuery.startsWith("//") ||
-    withoutQuery.startsWith("/\\")
-  ) {
-    return null;
-  }
-  const segments = withoutQuery.split("/").filter((s) => s.length > 0);
-  if (segments.some((s) => s === "." || s === "..")) return null;
-  return `/${segments.join("/")}`;
-}
-
-function isCurrentCollectionPathname(encodedId: string): boolean {
-  if (typeof window === "undefined") return false;
-  const pathname = window.location.pathname;
-  return (
-    pathname === `/s/${encodedId}` || pathname.startsWith(`/s/${encodedId}/`)
-  );
-}
-
-function isAlreadyTargetRooted(safeRooted: string, encodedId: string): boolean {
-  return (
-    safeRooted.startsWith(`/a/${encodedId}/`) ||
-    safeRooted === `/a/${encodedId}` ||
-    safeRooted.includes(`/${encodedId}/`) ||
-    safeRooted.endsWith(`/${encodedId}`)
-  );
-}
-
-export function buildArtifactRouteUrl(
-  artifactId: string,
-  route: string,
-): string {
-  const encodedId = encodeURIComponent(artifactId);
-  const safeRooted = sanitizeRootedPath(route);
-  if (safeRooted && isAlreadyTargetRooted(safeRooted, encodedId)) {
-    return safeRooted;
-  }
-  const normalized = normalizeRoutePath(route, artifactId);
-  const onCollectionPath = isCurrentCollectionPathname(encodedId);
-  const base = onCollectionPath ? `/s/${encodedId}` : `/a/${encodedId}`;
-  if (normalized === "/") return onCollectionPath ? base : `${base}/`;
-  return `${base}${normalized}`;
-}
-
-export function notifyOverlayNavPending(pending: boolean): void {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(
-    new CustomEvent("pair-overlay:nav-pending", { detail: { pending } }),
-  );
-}
-
-export function tryHostNavigate(href: string): boolean {
-  if (typeof window === "undefined") return false;
-  notifyOverlayNavPending(true);
-  const evt = new CustomEvent("pair-overlay:navigate", {
-    detail: { href },
-    cancelable: true,
-  });
-  return !window.dispatchEvent(evt);
-}
-
-export function navigateHostOrAssign(href: string): void {
-  if (typeof window === "undefined") return;
-  if (!tryHostNavigate(href)) {
-    notifyOverlayNavPending(true);
-    window.location.assign(href);
-  }
-}
-
-function splitHrefParts(href: string): {
-  readonly pathname: string;
-  readonly params: URLSearchParams;
-  readonly hashPart: string;
-  readonly hadLegacyRev: boolean;
-} {
+function splitHrefParts(href: string) {
   const [withoutHash, hash = ""] = href.split("#", 2);
   const [rawPath, query = ""] = (withoutHash || "/").split("?", 2);
   const legacyArt = /^(\/a\/[^/]+)\/rev\/\d+(?:\/.*)?$/.exec(rawPath || "/");
@@ -304,19 +204,32 @@ function splitHrefParts(href: string): {
   };
 }
 
-function formatHrefParts(
-  pathname: string,
-  params: URLSearchParams,
-  hashPart: string,
-): string {
-  const nextSearch = params.toString();
-  return `${pathname}${nextSearch ? `?${nextSearch}` : ""}${hashPart}`;
+function formatHref(p: {
+  pathname: string;
+  params: URLSearchParams;
+  hashPart: string;
+}): string {
+  const qs = p.params.toString();
+  return `${p.pathname}${qs ? `?${qs}` : ""}${p.hashPart}`;
+}
+
+export function appendInboxThreadQuery(href: string, threadId: string): string {
+  const parts = splitHrefParts(href);
+  parts.params.set("inbox", "1");
+  parts.params.set("thread", threadId);
+  return formatHref(parts);
+}
+
+export function appendPreviewParam(href: string): string {
+  const parts = splitHrefParts(href);
+  parts.params.set("__pair_preview", "1");
+  return formatHref(parts);
 }
 
 export function stripRevisionQuery(href: string): string {
   const parts = splitHrefParts(href);
   parts.params.delete("rev");
-  return formatHrefParts(parts.pathname, parts.params, parts.hashPart);
+  return formatHref(parts);
 }
 
 export function canonicalizeRevisionHref(
@@ -333,7 +246,74 @@ export function canonicalizeRevisionHref(
   ) {
     parts.params.set("rev", String(options.revision));
   }
-  return formatHrefParts(parts.pathname, parts.params, parts.hashPart);
+  return formatHref(parts);
+}
+
+function sanitizeRootedPath(raw: string): string | null {
+  const path = (raw.split("#")[0] ?? "").split("?")[0] ?? "";
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    path.startsWith("/\\")
+  ) {
+    return null;
+  }
+  const segs = path.split("/").filter(Boolean);
+  return segs.some((s) => s === "." || s === "..")
+    ? null
+    : `/${segs.join("/")}`;
+}
+
+function isAlreadyTargetRooted(safe: string, enc: string): boolean {
+  return (
+    safe === `/a/${enc}` ||
+    safe.startsWith(`/a/${enc}/`) ||
+    safe.includes(`/${enc}/`) ||
+    safe.endsWith(`/${enc}`)
+  );
+}
+
+export function buildArtifactRouteUrl(
+  artifactId: string,
+  route: string,
+): string {
+  const enc = encodeURIComponent(artifactId);
+  const safe = sanitizeRootedPath(route);
+  if (safe && isAlreadyTargetRooted(safe, enc)) return safe;
+  const normalized = normalizeRoutePath(route, artifactId);
+  const pathname =
+    typeof window === "undefined" ? "" : window.location.pathname;
+  const onCollection =
+    pathname === `/s/${enc}` || pathname.startsWith(`/s/${enc}/`);
+  const base = onCollection ? `/s/${enc}` : `/a/${enc}`;
+  if (normalized === "/") return onCollection ? base : `${base}/`;
+  return `${base}${normalized}`;
+}
+
+export function notifyOverlayNavPending(pending: boolean): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent("pair-overlay:nav-pending", { detail: { pending } }),
+  );
+}
+
+export function tryHostNavigate(href: string): boolean {
+  if (typeof window === "undefined") return false;
+  notifyOverlayNavPending(true);
+  return !window.dispatchEvent(
+    new CustomEvent("pair-overlay:navigate", {
+      detail: { href },
+      cancelable: true,
+    }),
+  );
+}
+
+export function navigateHostOrAssign(href: string): void {
+  if (typeof window === "undefined") return;
+  if (!tryHostNavigate(href)) {
+    notifyOverlayNavPending(true);
+    window.location.assign(href);
+  }
 }
 
 const AUTOMATED_BROWSER_UA_RE = /HeadlessChrome|Playwright/i;
@@ -348,23 +328,16 @@ export function isExplicitPreviewUrl(): boolean {
 
 export function isReadOnlyPreviewEnvironment(): boolean {
   if (typeof window === "undefined") return false;
-  if (isExplicitPreviewUrl()) {
-    return true;
-  }
+  if (isExplicitPreviewUrl()) return true;
   if (typeof navigator !== "undefined") {
-    if (navigator.webdriver) return true;
-    if (AUTOMATED_BROWSER_UA_RE.test(navigator.userAgent)) return true;
+    if (
+      navigator.webdriver ||
+      AUTOMATED_BROWSER_UA_RE.test(navigator.userAgent)
+    ) {
+      return true;
+    }
   }
   return false;
-}
-
-export function appendPreviewParam(href: string): string {
-  const [withoutHash, hash = ""] = href.split("#", 2);
-  const [pathname, query = ""] = (withoutHash || "/").split("?", 2);
-  const params = new URLSearchParams(query);
-  params.set("__pair_preview", "1");
-  const hashPart = hash ? `#${hash}` : "";
-  return `${pathname || "/"}?${params.toString()}${hashPart}`;
 }
 
 export function reloadLatestRevision(): void {
@@ -383,8 +356,8 @@ export function reloadLatestRevision(): void {
   const params = new URLSearchParams(search);
   if (params.has("rev")) {
     params.delete("rev");
-    const nextSearch = params.toString();
-    window.location.assign(nextSearch ? `${pathname}?${nextSearch}` : pathname);
+    const qs = params.toString();
+    window.location.assign(qs ? `${pathname}?${qs}` : pathname);
     return;
   }
   window.location.reload();
@@ -402,15 +375,13 @@ export function clearPendingOpen(artifactId: string): void {
 }
 
 export function consumePendingOpen(artifactId: string): PendingOpenItem | null {
-  const parsed = consumeStorageJson(
-    "session",
-    `pair-mcp:pending-open:${artifactId}`,
+  const rec = toRecord(
+    consumeStorageJson("session", `pair-mcp:pending-open:${artifactId}`),
   );
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const kind = Reflect.get(parsed, "kind");
-  const id = Reflect.get(parsed, "id");
-  if ((kind === "note" || kind === "thread") && typeof id === "string") {
-    return { kind, id };
+  if (!rec) return null;
+  const id = readNonEmptyString(rec, "id");
+  if ((rec.kind === "note" || rec.kind === "thread") && id) {
+    return { kind: rec.kind, id };
   }
   return null;
 }
@@ -424,110 +395,80 @@ export interface PendingNewDraft {
 }
 
 const VALID_ANCHOR_KINDS = new Set(["text", "element", "region", "page"]);
+const VALID_ATT_KINDS = new Set<Attachment["kind"]>([
+  "image",
+  "drawing",
+  "file",
+]);
 
-function isValidAnchorObject(raw: unknown): raw is Anchor {
-  if (typeof raw !== "object" || raw === null) return false;
-  const kind: unknown = Reflect.get(raw, "kind");
-  return typeof kind === "string" && VALID_ANCHOR_KINDS.has(kind);
+function isValidAnchor(raw: unknown): raw is Anchor {
+  const rec = toRecord(raw);
+  return Boolean(
+    rec && typeof rec.kind === "string" && VALID_ANCHOR_KINDS.has(rec.kind),
+  );
 }
 
-function parsePendingRect(
-  raw: unknown,
-): { left: number; top: number; width: number; height: number } | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const left: unknown = Reflect.get(raw, "left");
-  const top: unknown = Reflect.get(raw, "top");
-  const width: unknown = Reflect.get(raw, "width");
-  const height: unknown = Reflect.get(raw, "height");
+function parsePendingRect(raw: unknown) {
+  const rec = toRecord(raw);
   if (
-    typeof left !== "number" ||
-    typeof top !== "number" ||
-    typeof width !== "number" ||
-    typeof height !== "number"
+    !rec ||
+    typeof rec.left !== "number" ||
+    typeof rec.top !== "number" ||
+    typeof rec.width !== "number" ||
+    typeof rec.height !== "number"
   ) {
     return null;
   }
-  return { left, top, width, height };
-}
-
-function readStrField(obj: object, key: string): string | null {
-  const val: unknown = Reflect.get(obj, key);
-  return typeof val === "string" ? val : null;
-}
-
-function readNumField(obj: object, key: string): number | undefined {
-  const val: unknown = Reflect.get(obj, key);
-  return typeof val === "number" ? val : undefined;
-}
-
-function parseAttachmentKind(raw: unknown): Attachment["kind"] | null {
-  return raw === "image" || raw === "drawing" || raw === "file" ? raw : null;
-}
-
-function readRequiredAttachmentFields(
-  raw: object,
-): Pick<
-  Attachment,
-  "id" | "kind" | "mimeType" | "fileName" | "filePath"
-> | null {
-  const id = readStrField(raw, "id");
-  const kind = parseAttachmentKind(Reflect.get(raw, "kind"));
-  const mimeType = readStrField(raw, "mimeType");
-  const fileName = readStrField(raw, "fileName");
-  const filePath = readStrField(raw, "filePath");
-  if (!id || !kind || !mimeType || !fileName || !filePath) return null;
-  return { id, kind, mimeType, fileName, filePath };
+  return { left: rec.left, top: rec.top, width: rec.width, height: rec.height };
 }
 
 function parseDraftAttachment(raw: unknown): Attachment | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const req = readRequiredAttachmentFields(raw);
-  if (!req) return null;
-  const bytes = readNumField(raw, "bytes");
-  const scene: unknown = Reflect.get(raw, "scene");
-  return {
-    ...req,
-    width: readNumField(raw, "width") ?? 0,
-    height: readNumField(raw, "height") ?? 0,
-    ...(bytes === undefined ? {} : { bytes }),
-    ...(scene === undefined ? {} : { scene }),
+  const rec = toRecord(raw);
+  if (!rec) return null;
+  const id = readNonEmptyString(rec, "id");
+  const kind = readEnum(rec.kind, VALID_ATT_KINDS);
+  const mimeType = readNonEmptyString(rec, "mimeType");
+  const fileName = readNonEmptyString(rec, "fileName");
+  const filePath = readNonEmptyString(rec, "filePath");
+  if (!id || !kind || !mimeType || !fileName || !filePath) return null;
+  const out: Attachment = {
+    id,
+    kind,
+    mimeType,
+    fileName,
+    filePath,
+    width: readFiniteOr(rec.width, 0),
+    height: readFiniteOr(rec.height, 0),
   };
-}
-
-function parsePendingDraftBody(
-  raw: unknown,
-): { text: string; attachments: Attachment[] } | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const text: unknown = Reflect.get(raw, "text");
-  const rawAtts: unknown = Reflect.get(raw, "attachments");
-  if (typeof text !== "string" || !Array.isArray(rawAtts)) return null;
-  const attachments = rawAtts
-    .map(parseDraftAttachment)
-    .filter((att): att is Attachment => att !== null);
-  return { text, attachments };
+  const bytes = readOptionalFiniteNumber(rec.bytes);
+  if (bytes !== undefined) out.bytes = bytes;
+  if (rec.scene !== undefined) out.scene = rec.scene;
+  return out;
 }
 
 function parsePendingNewDraft(raw: unknown): PendingNewDraft | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const mode: unknown = Reflect.get(raw, "mode");
-  const anchor: unknown = Reflect.get(raw, "anchor");
-  const rect = parsePendingRect(Reflect.get(raw, "rect"));
-  const draft = parsePendingDraftBody(Reflect.get(raw, "draft"));
-  const route: unknown = Reflect.get(raw, "route");
+  const rec = toRecord(raw);
+  if (!rec || (rec.mode !== "note" && rec.mode !== "ask")) return null;
+  const rect = parsePendingRect(rec.rect);
+  const draftRec = toRecord(rec.draft);
   if (
-    (mode !== "note" && mode !== "ask") ||
-    !isValidAnchorObject(anchor) ||
+    !isValidAnchor(rec.anchor) ||
     !rect ||
-    !draft
+    !draftRec ||
+    typeof draftRec.text !== "string" ||
+    !Array.isArray(draftRec.attachments)
   ) {
     return null;
   }
   return {
-    mode,
-    anchor,
+    mode: rec.mode,
+    anchor: rec.anchor,
     rect,
-    draft,
-    ...(typeof route === "string" ? { route } : {}),
+    draft: {
+      text: draftRec.text,
+      attachments: readList(draftRec.attachments, parseDraftAttachment),
+    },
+    ...(typeof rec.route === "string" ? { route: rec.route } : {}),
   };
 }
 
@@ -565,8 +506,11 @@ function isMatchingHostAnchor(
   targetKey: string,
 ): el is HTMLAnchorElement {
   if (!(el instanceof HTMLAnchorElement)) return false;
-  if (el.closest(`#${OVERLAY_HOST_ID}`)) return false;
-  if (el.hasAttribute("download") || (el.target && el.target !== "_self")) {
+  if (
+    el.closest(`#${OVERLAY_HOST_ID}`) ||
+    el.hasAttribute("download") ||
+    (el.target && el.target !== "_self")
+  ) {
     return false;
   }
   try {
@@ -609,12 +553,13 @@ export function tryInPlaceHostNavigation(href: string): {
 } {
   const match = findMatchingHostNavLink(href);
   if (!match) return { dispatched: false, prevented: false };
-  const clickEv = new MouseEvent("click", {
-    bubbles: true,
-    cancelable: true,
-    view: window,
-    button: 0,
-  });
-  const notCanceled = match.dispatchEvent(clickEv);
+  const notCanceled = match.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      button: 0,
+    }),
+  );
   return { dispatched: true, prevented: !notCanceled };
 }

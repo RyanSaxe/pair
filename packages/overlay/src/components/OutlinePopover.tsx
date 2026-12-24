@@ -22,7 +22,7 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { isEditableNode } from "../overlayShortcuts.ts";
-import { useDockAnchoredSurface } from "../hooks/useSurfaceInteraction.ts";
+import { useDockAnchoredSurface } from "../dockAnchorLayout.ts";
 import type { DockSlot } from "../state/dockModel.ts";
 import {
   buildOutlineExportHref,

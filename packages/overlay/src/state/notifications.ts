@@ -7,7 +7,13 @@ import type {
   NotificationItem,
 } from "@ryansaxe/pair-protocol";
 import type { OverlayConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { readNonEmptyString, toRecord } from "./decode.ts";
+import {
+  readEnum,
+  readList,
+  readNonEmptyString,
+  readStringOr,
+  toRecord,
+} from "../lib/decode.ts";
 
 export function resolveHubBase(
   config: Pick<OverlayConfig, "hubBase" | "apiBase">,
@@ -23,9 +29,8 @@ export function resolveHubBase(
   return "";
 }
 
-export function isOriginRelativeHref(href: string): boolean {
-  return href.startsWith("/") && !href.startsWith("//");
-}
+export const isOriginRelativeHref = (href: string): boolean =>
+  href.startsWith("/") && !href.startsWith("//");
 
 export interface UnifiedInboxThreadInput {
   readonly id: string;
@@ -38,13 +43,12 @@ function notifHrefMatchesThreadId(href: string, id: string): boolean {
   try {
     const parsed = new URL(href, "http://127.0.0.1");
     if (parsed.searchParams.get("thread") === id) return true;
-    const hash = parsed.hash;
     const encoded = encodeURIComponent(id);
     return (
-      hash === `#${id}` ||
-      hash === `#${encoded}` ||
-      hash === `#thread=${id}` ||
-      hash === `#thread=${encoded}`
+      parsed.hash === `#${id}` ||
+      parsed.hash === `#${encoded}` ||
+      parsed.hash === `#thread=${id}` ||
+      parsed.hash === `#thread=${encoded}`
     );
   } catch {
     return false;
@@ -88,35 +92,33 @@ export function countUnifiedInboxItems(options: {
     if (!thread.resolved && thread.unread) count += 1;
   }
   for (const notif of options.notifications) {
-    if (!notif.unread) continue;
-    if (notificationMatchesThread(notif, threadIds)) continue;
-    count += 1;
+    if (notif.unread && !notificationMatchesThread(notif, threadIds)) {
+      count += 1;
+    }
   }
   return count;
 }
 
-export interface SubstantiveMessageLike {
-  readonly markdown?: string;
-  readonly html?: string;
-  readonly tsx?: string;
-  readonly attachments?: readonly unknown[];
-  readonly sources?: readonly unknown[];
-  readonly steps?: readonly unknown[];
-}
-
-function hasTextBody(msg: SubstantiveMessageLike): boolean {
-  return [msg.markdown, msg.html, msg.tsx].some(
-    (part) => typeof part === "string" && part.trim().length > 0,
-  );
-}
-
 export function hasSubstantiveContent(
-  msg: SubstantiveMessageLike | undefined,
+  msg:
+    | {
+        readonly markdown?: string;
+        readonly html?: string;
+        readonly tsx?: string;
+        readonly attachments?: readonly unknown[];
+        readonly sources?: readonly unknown[];
+        readonly steps?: readonly unknown[];
+      }
+    | undefined,
 ): boolean {
   if (!msg) return false;
-  if (hasTextBody(msg)) return true;
-  return [msg.attachments, msg.sources, msg.steps].some(
-    (list) => Array.isArray(list) && list.length > 0,
+  return (
+    [msg.markdown, msg.html, msg.tsx].some(
+      (p) => typeof p === "string" && p.trim().length > 0,
+    ) ||
+    [msg.attachments, msg.sources, msg.steps].some(
+      (list) => Array.isArray(list) && list.length > 0,
+    )
   );
 }
 
@@ -129,60 +131,40 @@ const VALID_CATEGORIES = new Set<NotificationCategory>([
   "status",
 ]);
 
-function parseCategory(raw: unknown): NotificationCategory {
-  if (typeof raw === "string") {
-    for (const valid of VALID_CATEGORIES) {
-      if (valid === raw) return valid;
-    }
-  }
-  return "status";
-}
-
-function strOrDefault(
-  rec: Record<string, unknown>,
-  key: string,
-  fallback: string,
-): string {
-  return readNonEmptyString(rec, key) ?? fallback;
-}
-
-function parseNotificationItem(raw: unknown): NotificationItem | null {
-  const rec = toRecord(raw);
-  if (!rec) return null;
+function parseNotificationRequired(rec: Record<string, unknown>) {
   const id = readNonEmptyString(rec, "id");
   const targetId = readNonEmptyString(rec, "targetId");
   const title = readNonEmptyString(rec, "title");
   const rawHref = readNonEmptyString(rec, "href");
-  if (!id || !targetId || !title || !rawHref) return null;
-  const rawFallback = strOrDefault(rec, "fallbackHref", rawHref);
+  return id && targetId && title && rawHref
+    ? { id, targetId, title, rawHref }
+    : null;
+}
+
+function parseNotificationItem(raw: unknown): NotificationItem | null {
+  const rec = toRecord(raw);
+  const req = rec ? parseNotificationRequired(rec) : null;
+  if (!rec || !req) return null;
+  const rawFallback = readStringOr(rec, "fallbackHref", req.rawHref);
   const safeFallback = isOriginRelativeHref(rawFallback) ? rawFallback : "/";
-  const safeHref = isOriginRelativeHref(rawHref) ? rawHref : safeFallback;
   return {
-    id,
-    providerId: strOrDefault(rec, "providerId", "hub"),
-    namespace: strOrDefault(rec, "namespace", "default"),
-    targetId,
-    title,
-    summary: strOrDefault(rec, "summary", title),
-    category: parseCategory(rec.category),
-    href: safeHref,
+    id: req.id,
+    providerId: readStringOr(rec, "providerId", "hub"),
+    namespace: readStringOr(rec, "namespace", "default"),
+    targetId: req.targetId,
+    title: req.title,
+    summary: readStringOr(rec, "summary", req.title),
+    category: readEnum(rec.category, VALID_CATEGORIES) ?? "status",
+    href: isOriginRelativeHref(req.rawHref) ? req.rawHref : safeFallback,
     fallbackHref: safeFallback,
     unread: rec.unread !== false,
-    createdAt: strOrDefault(rec, "createdAt", new Date().toISOString()),
+    createdAt: readStringOr(rec, "createdAt", new Date().toISOString()),
   };
 }
 
 export function parseNotificationListPayload(
   raw: unknown,
 ): NotificationItem[] | null {
-  if (Array.isArray(raw)) {
-    return raw
-      .map(parseNotificationItem)
-      .filter((item): item is NotificationItem => item !== null);
-  }
-  const rec = toRecord(raw);
-  if (!rec || !Array.isArray(rec.items)) return null;
-  return rec.items
-    .map(parseNotificationItem)
-    .filter((item): item is NotificationItem => item !== null);
+  const list = Array.isArray(raw) ? raw : toRecord(raw)?.items;
+  return Array.isArray(list) ? readList(list, parseNotificationItem) : null;
 }

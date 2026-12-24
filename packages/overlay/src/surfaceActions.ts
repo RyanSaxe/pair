@@ -1,25 +1,28 @@
 /**
- * Surface navigation and action helpers for OverlayApp: lazy drawing-stage
- * module loading, hidden-tab and cross-route anchor opening, draft-save on
- * popover close, Escape dispatch, and floating status-pill actions.
+ * Surface navigation and action helpers for OverlayApp: hidden-tab and
+ * cross-route anchor opening, draft-save on popover close, Escape dispatch,
+ * and floating status-pill actions.
  */
 import type { Dispatch } from "react";
-import { useCallback, useEffect, useRef } from "react";
 import type { NotificationItem } from "@ryansaxe/pair-protocol";
 import type {
   Anchor,
   Attachment,
   Note,
-  OverlayConfig,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as actions from "./actions.ts";
 import { resolveAnchorRect } from "./anchors.ts";
-import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import { cropRegionSceneForExport } from "./drawing/scene.ts";
 import * as stageSessionOps from "./drawing/stageSession.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
+import {
+  filterCurrentPageNotifications,
+  isDifferentNotificationRoute,
+  isSummaryOnlyNotification,
+  navigateToNotification,
+} from "./lib/navigation.ts";
 import {
   anchorMatchesRoute,
   buildArtifactRouteUrl,
@@ -32,12 +35,7 @@ import {
   tryHostNavigate,
 } from "./route.ts";
 import { isOriginRelativeHref } from "./state/notifications.ts";
-import {
-  filterCurrentPageNotifications,
-  isDifferentNotificationRoute,
-  isSummaryOnlyNotification,
-  navigateToNotification,
-} from "./notificationJump.ts";
+import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
 import type { StatusPillAction } from "./state/status.ts";
 import {
   EMPTY_DRAFT,
@@ -49,7 +47,6 @@ import {
   type StageOrigin,
   type SurfaceAction,
 } from "./state/surface.ts";
-import type { OverlayTransport } from "./transport.ts";
 import { parseInboxLocationParams } from "./state/workbenchQuery.ts";
 
 export { buildOfflineHandoffText } from "./state/syncHelpers.ts";
@@ -86,8 +83,9 @@ function findHiddenTabDetail(
   const tabId = el
     ?.closest("[data-pair-tab-id]")
     ?.getAttribute("data-pair-tab-id");
-  if (!tabId) return null;
-  return resolveAnchorRect(anchor) === null ? { tabId, selector } : null;
+  return tabId && resolveAnchorRect(anchor) === null
+    ? { tabId, selector }
+    : null;
 }
 
 function isPageHydrating(): boolean {
@@ -103,30 +101,18 @@ function waitForAnchorThenRun(
 ): void {
   let done = false;
   let observer: MutationObserver | null = null;
-  let timerId: number | null = null;
-  let idleTimerId: number | null = null;
-  let rafId: number | null = null;
+  let timerId = 0;
+  let idleTimerId = 0;
+  let rafId = 0;
   let revealedTab = false;
 
   const cleanup = (): void => {
-    if (observer) {
-      observer.disconnect();
-      observer = null;
-    }
-    if (timerId !== null) {
-      window.clearTimeout(timerId);
-      timerId = null;
-    }
-    if (idleTimerId !== null) {
-      window.clearTimeout(idleTimerId);
-      idleTimerId = null;
-    }
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
+    observer?.disconnect();
+    observer = null;
+    window.clearTimeout(timerId);
+    window.clearTimeout(idleTimerId);
+    window.cancelAnimationFrame(rafId);
   };
-
   const finish = (): void => {
     if (done) return;
     done = true;
@@ -136,8 +122,8 @@ function waitForAnchorThenRun(
     window.dispatchEvent(new Event("resize"));
     onReady();
   };
-
   const check = (): void => {
+    rafId = 0;
     if (done || isStale()) {
       cleanup();
       return;
@@ -156,37 +142,24 @@ function waitForAnchorThenRun(
       }
     }
   };
-
-  const resetIdleTimer = (): void => {
-    if (idleTimerId !== null) window.clearTimeout(idleTimerId);
-    idleTimerId = isPageHydrating() ? null : window.setTimeout(finish, 220);
+  const resetIdle = (): void => {
+    window.clearTimeout(idleTimerId);
+    idleTimerId = isPageHydrating() ? 0 : window.setTimeout(finish, 220);
   };
-
   if (typeof MutationObserver !== "undefined" && document.body) {
     observer = new MutationObserver(() => {
-      resetIdleTimer();
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        check();
-      });
+      resetIdle();
+      if (!rafId) rafId = window.requestAnimationFrame(check);
     });
     observer.observe(document.body, { childList: true, subtree: true });
   }
   timerId = window.setTimeout(finish, 2400);
-  resetIdleTimer();
-  rafId = window.requestAnimationFrame(() => {
-    rafId = null;
-    check();
-  });
+  resetIdle();
+  rafId = window.requestAnimationFrame(check);
 }
 
 export function openNewPopoverSurface(
-  options: {
-    anchor: Anchor;
-    rect: BoxRect;
-    mode?: "note" | "ask";
-  },
+  options: { anchor: Anchor; rect: BoxRect; mode?: "note" | "ask" },
   dispatch: Dispatch<SurfaceAction>,
 ): void {
   dispatch({
@@ -220,44 +193,54 @@ function mountItemPopover(options: {
     transport: env.transport,
     skipScroll,
   });
-  if (next) {
-    env.dispatch({
-      type: "set_surface",
-      next: {
-        kind: "popover",
-        ...next,
-        ...(autoFocusComposer === undefined ? {} : { autoFocusComposer }),
-        ...(highlightQuery ? { highlightQuery } : {}),
-      },
-    });
-  }
+  if (!next) return;
+  env.dispatch({
+    type: "set_surface",
+    next: {
+      kind: "popover",
+      ...next,
+      ...(autoFocusComposer === undefined ? {} : { autoFocusComposer }),
+      ...(highlightQuery ? { highlightQuery } : {}),
+    },
+  });
 }
 
-function redirectIfDifferentRoute(options: {
-  kind: "note" | "thread";
-  id: string;
-  anchor: Anchor | undefined;
-  artifactId: string;
-}): boolean {
-  const { kind, id, anchor, artifactId } = options;
-  if (!anchor) return false;
-  const targetRoute = resolveAnchorRoute(anchor, artifactId);
+function redirectIfDifferentRoute(
+  kind: "note" | "thread",
+  id: string,
+  ctx: { anchor: Anchor | undefined; artifactId: string },
+): boolean {
+  if (!ctx.anchor) return false;
+  const targetRoute = resolveAnchorRoute(ctx.anchor, ctx.artifactId);
   if (
     !targetRoute ||
-    anchorMatchesRoute(anchor, currentNormalizedRoute(artifactId), artifactId)
+    anchorMatchesRoute(
+      ctx.anchor,
+      currentNormalizedRoute(ctx.artifactId),
+      ctx.artifactId,
+    )
   ) {
     return false;
   }
-  const dest = buildArtifactRouteUrl(artifactId, targetRoute);
-  const href = `${dest}#${kind}=${encodeURIComponent(id)}`;
+  const href = `${buildArtifactRouteUrl(ctx.artifactId, targetRoute)}#${kind}=${encodeURIComponent(id)}`;
   if (!tryHostNavigate(href)) {
-    savePendingOpen(artifactId, { kind, id });
+    savePendingOpen(ctx.artifactId, { kind, id });
     window.location.assign(href);
   }
   return true;
 }
 
-export function openItemSurface(
+function findFeedbackAnchor(
+  kind: "note" | "thread",
+  id: string,
+  env: StageEnv,
+): Anchor | undefined {
+  return kind === "note"
+    ? env.feedback.notes.find((item) => item.id === id)?.anchor
+    : env.feedback.threads.find((item) => item.id === id)?.anchor;
+}
+
+function openItemSurface(
   kind: "note" | "thread",
   id: string,
   ctx: {
@@ -272,12 +255,9 @@ export function openItemSurface(
     ctx;
   openSeqRef.current += 1;
   const seq = openSeqRef.current;
-  const anchor =
-    kind === "note"
-      ? env.feedback.notes.find((item) => item.id === id)?.anchor
-      : env.feedback.threads.find((item) => item.id === id)?.anchor;
+  const anchor = findFeedbackAnchor(kind, id, env);
   if (
-    redirectIfDifferentRoute({ kind, id, anchor, artifactId: env.artifactId })
+    redirectIfDifferentRoute(kind, id, { anchor, artifactId: env.artifactId })
   ) {
     return;
   }
@@ -307,33 +287,25 @@ export function openItemSurface(
   });
 }
 
-function attachmentsDiffer(
-  a: readonly Attachment[],
-  b: readonly Attachment[],
-): boolean {
-  if (a.length !== b.length) return true;
-  return a.some((att, idx) => att.id !== b[idx]?.id);
-}
-
-function saveNewDraftSilently(popover: PopoverSurface, env: StageEnv): void {
-  if (
-    popover.selection.kind !== "new" ||
-    popover.selection.mode !== "note" ||
-    env.readOnlyNotes
-  ) {
-    return;
-  }
-  const text = popover.draft.text.trim();
-  if (text.length === 0 && popover.draft.attachments.length === 0) return;
-  void env.transport
-    .send({
-      type: "create_note",
-      anchor: popover.selection.anchor,
-      text,
-      draft: true,
-      attachments: popover.draft.attachments,
+function patchAndPersistNote(
+  note: Note,
+  next: { text: string; attachments: Attachment[]; draft: boolean },
+  ctx: {
+    env: StageEnv;
+    sync?: OverlaySyncState;
+    onError?: (msg: string) => void;
+  },
+): void {
+  ctx.sync?.optimistic.patchNote(note.id, next);
+  void ctx.env.transport
+    .send({ type: "update_note", noteId: note.id, ...next })
+    .then(() => {
+      ctx.sync?.optimistic.patchNote(note.id, null, { ...note, ...next });
     })
-    .catch(() => undefined);
+    .catch(() => {
+      ctx.sync?.optimistic.patchNote(note.id, null);
+      ctx.onError?.("Could not save. Check connection and try again.");
+    });
 }
 
 export function persistNoteAttachmentOnAttach(
@@ -355,84 +327,63 @@ export function persistNoteAttachmentOnAttach(
   const noteId = actions.resolveAliasedId(origin.popover.selection.noteId);
   const note = ctx.sync.feedback.notes.find((item) => item.id === noteId);
   if (!note || note.submittedIn) return;
-  const nextAttachments = actions.upsertAttachment(
-    origin.popover.draft.attachments,
-    attachment,
-    origin.replaceAttachmentId,
-  );
-  const nextText = origin.popover.draft.text.trim() || note.text;
-  ctx.sync.optimistic.patchNote(note.id, {
-    text: nextText,
-    attachments: nextAttachments,
-    draft: note.draft,
-  });
-  void ctx.env.transport
-    .send({
-      type: "update_note",
-      noteId: note.id,
-      text: nextText,
+  patchAndPersistNote(
+    note,
+    {
+      text: origin.popover.draft.text.trim() || note.text,
+      attachments: actions.upsertAttachment(
+        origin.popover.draft.attachments,
+        attachment,
+        origin.replaceAttachmentId,
+      ),
       draft: note.draft,
-      attachments: nextAttachments,
-    })
-    .then(() => {
-      ctx.sync.optimistic.patchNote(note.id, null, {
-        ...note,
-        text: nextText,
-        attachments: nextAttachments,
-      });
-    })
-    .catch(() => {
-      ctx.sync.optimistic.patchNote(note.id, null);
-      ctx.onError("Could not save. Check connection and try again.");
-    });
+    },
+    ctx,
+  );
 }
 
-function findEditableDraftNote(
-  popover: PopoverSurface,
-  env: StageEnv,
-): Note | null {
-  if (popover.selection.kind !== "note" || env.readOnlyNotes) return null;
-  const noteId = popover.selection.noteId;
-  const note = env.feedback.notes.find((item) => item.id === noteId);
-  return note && note.draft && !note.submittedIn ? note : null;
+function saveEditedDraftNote(
+  noteId: string,
+  draft: { text: string; attachments: Attachment[] },
+  ctx: { env: StageEnv; sync?: OverlaySyncState },
+): void {
+  const note = ctx.env.feedback.notes.find((item) => item.id === noteId);
+  if (!note || !note.draft || note.submittedIn) return;
+  const sameAtts =
+    draft.attachments.length === note.attachments.length &&
+    draft.attachments.every((a, i) => a.id === note.attachments[i]?.id);
+  if (draft.text === note.text.trim() && sameAtts) return;
+  patchAndPersistNote(note, { ...draft, draft: true }, ctx);
 }
 
-function saveReopenedDraftSilently(
+function savePopoverDraftSilently(
   popover: PopoverSurface,
   env: StageEnv,
   sync?: OverlaySyncState,
 ): void {
-  const note = findEditableDraftNote(popover, env);
-  if (!note) return;
+  if (env.readOnlyNotes) return;
   const text = popover.draft.text.trim();
-  const attachments = popover.draft.attachments;
+  const { attachments } = popover.draft;
   if (text.length === 0 && attachments.length === 0) return;
-  if (
-    text === note.text.trim() &&
-    !attachmentsDiffer(attachments, note.attachments)
-  ) {
+  if (popover.selection.kind === "new" && popover.selection.mode === "note") {
+    void env.transport
+      .send({
+        type: "create_note",
+        anchor: popover.selection.anchor,
+        text,
+        draft: true,
+        attachments,
+      })
+      .catch(() => undefined);
     return;
   }
-  sync?.optimistic.patchNote(note.id, { text, attachments, draft: true });
-  void env.transport
-    .send({
-      type: "update_note",
-      noteId: note.id,
-      text,
-      draft: true,
-      attachments,
-    })
-    .then(() => {
-      sync?.optimistic.patchNote(note.id, null, {
-        ...note,
-        text,
-        attachments,
-        draft: true,
-      });
-    })
-    .catch(() => {
-      sync?.optimistic.patchNote(note.id, null);
-    });
+  if (popover.selection.kind === "note") {
+    saveEditedDraftNote(
+      popover.selection.noteId,
+      { text, attachments },
+      { env, sync },
+    );
+  }
 }
 
 export function closePopoverDraft(
@@ -440,12 +391,8 @@ export function closePopoverDraft(
   env: StageEnv,
   sync?: OverlaySyncState,
 ): void {
-  saveNewDraftSilently(popover, env);
-  saveReopenedDraftSilently(popover, env, sync);
-  env.dispatch({
-    type: "set_surface",
-    next: IDLE_SURFACE,
-  });
+  savePopoverDraftSilently(popover, env, sync);
+  env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
 }
 
 export function handleEscapeAction(
@@ -468,10 +415,8 @@ export function handleEscapeAction(
     stageSessionOps.attachStageAndUpload(esc.stage, exportScene, env);
   } else if (esc.kind === "close_popover") {
     closePopoverDraft(esc.popover, env, sync);
-  } else if (esc.kind === "close_host_modal") {
-    esc.modal.spec.onClose?.();
-    env.dispatch({ type: "dismiss_escape" });
   } else {
+    if (esc.kind === "close_host_modal") esc.modal.spec.onClose?.();
     env.dispatch({ type: "dismiss_escape" });
   }
   return true;
@@ -490,13 +435,7 @@ export function openFeedbackItem(
   },
 ): void {
   if (kind === "thread") ctx.sync.markThreadSeen(id);
-  openItemSurface(kind, id, {
-    env: ctx.env,
-    openSeqRef: ctx.openSeqRef,
-    autoFocusComposer: ctx.autoFocusComposer,
-    highlightQuery: ctx.highlightQuery,
-    skipScroll: ctx.skipScroll,
-  });
+  openItemSurface(kind, id, ctx);
 }
 
 export function smoothJumpToFeedbackItem(
@@ -509,10 +448,7 @@ export function smoothJumpToFeedbackItem(
     highlightQuery?: string;
   },
 ): void {
-  const anchor =
-    kind === "note"
-      ? ctx.env.feedback.notes.find((item) => item.id === id)?.anchor
-      : ctx.env.feedback.threads.find((item) => item.id === id)?.anchor;
+  const anchor = findFeedbackAnchor(kind, id, ctx.env);
   if (!anchor || anchor.kind === "page") {
     openFeedbackItem(kind, id, ctx);
     return;
@@ -550,19 +486,14 @@ export function openReviewSheet(ctx: {
   ctx.env.dispatch({ type: "set_surface", next: SHEET_SURFACE });
 }
 
-function jumpToHashElement(id: string): boolean {
-  const el = document.getElementById(id);
-  if (!el) return false;
-  el.scrollIntoView({ block: "center", behavior: "smooth" });
-  return true;
-}
-
-function jumpToFallbackHashTarget(
+function jumpToHashFallback(
   target: { readonly kind: string; readonly id: string },
   item: NotificationItem,
 ): void {
-  if (target.kind === "element" && jumpToHashElement(target.id)) return;
-  if (item.href) navigateToNotification(item);
+  const el =
+    target.kind === "element" ? document.getElementById(target.id) : null;
+  if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
+  else if (item.href) navigateToNotification(item);
 }
 
 export function jumpOnCurrentPage(
@@ -580,12 +511,11 @@ export function jumpOnCurrentPage(
   }
   const target = parseOverlayHashTarget(item.href);
   if (!target || target.kind === "find") return;
-  const thread =
-    target.kind === "note"
-      ? undefined
-      : ctx.sync.feedback.threads.find((t) => t.id === target.id);
-  if (thread) {
-    openFeedbackItem("thread", thread.id, ctx);
+  if (
+    target.kind !== "note" &&
+    ctx.sync.feedback.threads.some((t) => t.id === target.id)
+  ) {
+    openFeedbackItem("thread", target.id, ctx);
     return;
   }
   if (target.kind === "thread") {
@@ -599,71 +529,23 @@ export function jumpOnCurrentPage(
     });
     return;
   }
-  const note = ctx.sync.feedback.notes.find((n) => n.id === target.id);
-  if (note) {
-    openFeedbackItem("note", note.id, ctx);
+  if (ctx.sync.feedback.notes.some((n) => n.id === target.id)) {
+    openFeedbackItem("note", target.id, ctx);
     return;
   }
-  jumpToFallbackHashTarget(target, item);
+  jumpToHashFallback(target, item);
 }
 
-function handleModeStatusAction(
+function handleModePillAction(
   action: Extract<
     StatusPillAction,
-    {
-      kind: "cancel_pick" | "cancel_capture" | "navigate_href";
-    }
+    { kind: "cancel_pick" | "cancel_capture" | "navigate_href" }
   >,
-  ctx: {
-    onCancelPick?: () => void;
-    onCancelCapture?: () => void;
-  },
+  ctx: { onCancelPick?: () => void; onCancelCapture?: () => void },
 ): void {
-  if (action.kind === "cancel_pick") {
-    ctx.onCancelPick?.();
-    return;
-  }
-  if (action.kind === "cancel_capture") {
-    ctx.onCancelCapture?.();
-    return;
-  }
-  if (isOriginRelativeHref(action.href)) {
-    navigateHostOrAssign(action.href);
-  }
-}
-
-export { useOverlayShortcuts } from "./overlayShortcuts.ts";
-
-export function useStagePersistDispatch(opts: {
-  config: OverlayConfig;
-  transport: OverlayTransport;
-  dispatch: Dispatch<SurfaceAction>;
-  sync: OverlaySyncState;
-  readOnlyNotes: boolean;
-  onError: (msg: string) => void;
-}): Dispatch<SurfaceAction> {
-  const ref = useRef(opts);
-  useEffect(() => {
-    ref.current = opts;
-  });
-  return useCallback((action: SurfaceAction): void => {
-    const cur = ref.current;
-    cur.dispatch(action);
-    if (action.type !== "stage_attached") return;
-    persistNoteAttachmentOnAttach(action.origin, action.attachment, {
-      env: {
-        artifactId: cur.config.artifactId,
-        apiBase: cur.config.apiBase,
-        theme: cur.sync.theme,
-        feedback: cur.sync.feedback,
-        transport: cur.transport,
-        dispatch: cur.dispatch,
-        readOnlyNotes: cur.readOnlyNotes,
-      },
-      sync: cur.sync,
-      onError: cur.onError,
-    });
-  }, []);
+  if (action.kind === "cancel_pick") ctx.onCancelPick?.();
+  else if (action.kind === "cancel_capture") ctx.onCancelCapture?.();
+  else if (isOriginRelativeHref(action.href)) navigateHostOrAssign(action.href);
 }
 
 export function handleStatusPillAction(
@@ -699,7 +581,7 @@ export function handleStatusPillAction(
     case "cancel_pick":
     case "cancel_capture":
     case "navigate_href":
-      handleModeStatusAction(action, ctx);
+      handleModePillAction(action, ctx);
       return;
     default: {
       const exhaustive: never = action;

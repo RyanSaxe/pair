@@ -22,7 +22,7 @@ import {
   setActiveDomHighlight,
 } from "../searchDomHighlight.ts";
 import { notificationMatchesThread } from "../state/notifications.ts";
-import { readString, toRecord } from "../state/decode.ts";
+import { readString, toRecord } from "../lib/decode.ts";
 import { resolveArtifactsIndexUrl } from "../transport.ts";
 import {
   isNeedsAnswerItem,

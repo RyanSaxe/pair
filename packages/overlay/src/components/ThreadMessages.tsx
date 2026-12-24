@@ -17,7 +17,8 @@ import type {
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { stableItemKey } from "../actions.ts";
-import { useThreadLiveMotion } from "../hooks/useThreadMotion.ts";
+import { useThreadLiveMotion } from "../hooks/surfaceMotion.ts";
+import { useReplyFrame } from "../hooks/useOverlayEffects.ts";
 import {
   formatFullTimestamp,
   formatMessageTimestamp,
@@ -26,14 +27,13 @@ import {
   isSafeLinkHref,
   renderBlockMarkdown,
   renderInlineMarkdown,
-} from "../markdown.tsx";
+} from "../lib/markdown.tsx";
 import { applyDomSearchHighlights } from "../searchDomHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
-import { type WakeRetryRequest } from "../transport.ts";
+import { resolveReplyBase, type WakeRetryRequest } from "../transport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { MessageReactions } from "./MessageReactions.tsx";
 import { CopyActionButton } from "./OverlayControls.tsx";
-import { ReplyFrame } from "./ReplyFrame.tsx";
 
 export interface ThreadMessageModel {
   readonly id?: string;
@@ -296,6 +296,52 @@ export function MessageAckBadge(props: {
       <Check size={12} aria-hidden="true" />
       <span>{props.label ?? "Acknowledged"}</span>
     </output>
+  );
+}
+
+function ReplyFrame(props: {
+  readonly apiBase: string;
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly kind: "html" | "tsx";
+  readonly theme: "light" | "dark";
+}): ReactElement {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const frameId = `${props.threadId}:${props.messageId}:${props.kind}`;
+  const { height, measured, revealed, onLoaded } = useReplyFrame(
+    iframeRef,
+    frameId,
+    props.theme,
+  );
+  const [initialTheme] = useState(() => props.theme);
+  const params = new URLSearchParams({
+    kind: props.kind,
+    theme: initialTheme,
+    frameId,
+  });
+  const src = `${resolveReplyBase(props.apiBase)}/${encodeURIComponent(props.threadId)}/${encodeURIComponent(props.messageId)}?${params.toString()}`;
+  return (
+    <iframe
+      ref={iframeRef}
+      className="reply-frame"
+      data-reply-kind={props.kind}
+      data-measured={measured ? "true" : "false"}
+      data-revealed={revealed ? "true" : "false"}
+      src={src}
+      sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+      scrolling="no"
+      title={
+        props.kind === "tsx" ? "Interactive component reply" : "Rich HTML reply"
+      }
+      style={{ height: `${height}px`, touchAction: "pan-y" }}
+      onLoad={() => {
+        onLoaded();
+        const win = iframeRef.current?.contentWindow;
+        if (!win) return;
+        win.postMessage({ type: "pair-reply-theme", theme: props.theme }, "*");
+        win.postMessage({ type: "pair-reply-measure" }, "*");
+      }}
+    />
   );
 }
 

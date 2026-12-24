@@ -12,14 +12,14 @@ import {
   resolveAnchorGeometry,
   resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
-import { OVERLAY_HOST_ID } from "../chromeIgnore.ts";
-import { anchorMatchesRoute } from "../route.ts";
 import {
   collectTopStickyBars,
   findStickyOrFixedAncestor,
+  OVERLAY_HOST_ID,
   stickyBottomForElement,
   type StickyBar,
-} from "../sticky.ts";
+} from "../lib/dom.ts";
+import { anchorMatchesRoute } from "../route.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 
 export interface MarkItem {

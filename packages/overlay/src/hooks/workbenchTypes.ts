@@ -23,7 +23,7 @@ import {
   readNonEmptyString as str,
   readOptionalString as optStr,
   toRecord,
-} from "../state/decode.ts";
+} from "../lib/decode.ts";
 import { isWaitingOnYouMessages } from "../state/threadCycle.ts";
 
 export {

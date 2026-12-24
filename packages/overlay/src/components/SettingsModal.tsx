@@ -49,7 +49,7 @@ import {
   type PlacementTarget,
   type StatusVisibility,
 } from "../state/overlayPrefs.ts";
-import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import {
   applyOverlayThemeToDom,
   parseThemeConfigResponse,

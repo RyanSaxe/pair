@@ -17,8 +17,8 @@ import {
   sendPopoverStyle,
 } from "./dockAnchorLayout.ts";
 import { splitCodeViewRanges } from "./highlights.ts";
+import type { SurfaceSize } from "./hooks/surfaceInteraction.ts";
 import type { BoxRect } from "./hooks/useCommentMode.ts";
-import type { SurfaceSize } from "./hooks/useSurfaceInteraction.ts";
 import { anchorMatchesRoute } from "./route.ts";
 import {
   edgeOfSlot,
@@ -29,9 +29,9 @@ import { readViewportSize, readVisualViewport } from "./viewport.ts";
 
 export { sendPopoverStyle };
 
-export type DesktopPlacementSide = "above" | "below";
+type DesktopPlacementSide = "above" | "below";
 
-export interface PopoverPlacement {
+interface PopoverPlacement {
   desktopSide?: DesktopPlacementSide;
   dockSlot?: DockSlot;
   dockFolded?: boolean;
@@ -50,34 +50,51 @@ export interface PopoverMeta {
   submitLabel: string;
 }
 
+export interface LockedDesktopLayout {
+  idKey: string;
+  fingerprint: string;
+  anchorDocLeft: number;
+  anchorDocTop: number;
+  anchorHeight: number;
+  side: DesktopPlacementSide;
+  style: CSSProperties;
+}
+
+interface LockedLayoutInput extends PopoverPlacement {
+  target: PopoverTarget;
+  idKey: string;
+  wide: boolean;
+}
+
 const HIDDEN_SAFE_BOTTOM = 112;
-const MIN_COMPOSER_CARD_HEIGHT = 220;
-const MIN_THREAD_CARD_HEIGHT = 380;
-const THREAD_MAX_HEIGHT = 640;
 const VIEWPORT_PAD = 12;
 
 function isNonEmptyRect(rect: BoxRect | null): rect is BoxRect {
   return rect !== null && (rect.width > 0 || rect.height > 0);
 }
 
-function estimatePopoverHeight(
-  target: PopoverTarget,
-  size?: SurfaceSize,
-): number {
-  if (size?.height) return size.height;
-  return target.kind === "thread"
-    ? Math.min(460, 220 + target.thread.messages.length * 76)
-    : 220;
+function anchorOfTarget(target: PopoverTarget): Anchor {
+  if (target.kind === "new") return target.anchor;
+  return target.kind === "note" ? target.note.anchor : target.thread.anchor;
+}
+
+function isOffRouteAnchor(
+  anchor: Anchor,
+  currentRoute?: string,
+  artifactId?: string,
+): boolean {
+  return (
+    currentRoute !== undefined &&
+    !anchorMatchesRoute(anchor, currentRoute, artifactId)
+  );
 }
 
 function minCardHeight(target: PopoverTarget, size?: SurfaceSize): number {
   if (size?.height) return size.height;
-  const cap = Math.max(180, readViewportSize().height - 96);
-  const desired =
-    target.kind === "thread"
-      ? MIN_THREAD_CARD_HEIGHT
-      : MIN_COMPOSER_CARD_HEIGHT;
-  return Math.min(desired, cap);
+  return Math.min(
+    target.kind === "thread" ? 380 : 220,
+    Math.max(180, readViewportSize().height - 96),
+  );
 }
 
 function sideDockClearance(
@@ -124,10 +141,6 @@ function toBoxRect(r: DOMRect): BoxRect {
   return { left: r.left, top: r.top, width: r.width, height: r.height };
 }
 
-function elementOfNode(node: Node): Element | null {
-  return node instanceof Element ? node : node.parentElement;
-}
-
 function clipSingleBox(containerEl: Element | null, raw: DOMRect): BoxRect[] {
   if (raw.width <= 0 || raw.height <= 0) return [];
   const clipped = clipRectToAncestors(containerEl, raw, true);
@@ -147,80 +160,51 @@ function mergeSameLineRects(rects: readonly BoxRect[]): BoxRect[] {
     const prevRight = prev ? prev.left + prev.width : 0;
     const prevBottom = prev ? prev.top + prev.height : 0;
     const rectBottom = rect.top + rect.height;
-    const sameBand =
-      prev !== undefined &&
-      Math.abs(prev.top - rect.top) <= 4 &&
-      Math.abs(prevBottom - rectBottom) <= 6 &&
-      rect.left <= prevRight + 4;
-    if (!sameBand) {
+    if (
+      !prev ||
+      Math.abs(prev.top - rect.top) > 4 ||
+      Math.abs(prevBottom - rectBottom) > 6 ||
+      rect.left > prevRight + 4
+    ) {
       merged.push(rect);
       continue;
     }
     const left = Math.min(prev.left, rect.left);
     const top = Math.min(prev.top, rect.top);
-    const right = Math.max(prevRight, rect.left + rect.width);
-    const bottom = Math.max(prevBottom, rectBottom);
     merged[merged.length - 1] = {
       left,
       top,
-      width: right - left,
-      height: bottom - top,
+      width: Math.max(prevRight, rect.left + rect.width) - left,
+      height: Math.max(prevBottom, rectBottom) - top,
     };
   }
   return merged;
 }
 
 function clipRangeLineRects(range: Range): BoxRect[] {
-  const containerEl = elementOfNode(range.commonAncestorContainer);
-
+  const node = range.commonAncestorContainer;
+  const containerEl = node instanceof Element ? node : node.parentElement;
   if (isRangeInsideMath(range)) {
-    const union =
+    return clipSingleBox(
+      containerEl,
       unionDomRects(Array.from(range.getClientRects())) ??
-      range.getBoundingClientRect();
-    return clipSingleBox(containerEl, union);
+        range.getBoundingClientRect(),
+    );
   }
-
   const tableBoxes = multiCellTableRects(range);
   if (tableBoxes) return tableBoxes;
-
-  const rawRects = splitCodeViewRanges(range).flatMap((sub) =>
-    Array.from(sub.getClientRects()),
-  );
-  const lines = rawRects
+  const lines = splitCodeViewRanges(range)
+    .flatMap((sub) => Array.from(sub.getClientRects()))
     .filter((r) => r.width > 0 && r.height > 0)
     .map((r) => clipRectToAncestors(containerEl, r, true))
     .filter((r): r is DOMRect => r !== null && r.width >= 1 && r.height >= 1)
     .map(toBoxRect);
-  if (lines.length > 0) return mergeSameLineRects(lines);
-  return clipSingleBox(containerEl, range.getBoundingClientRect());
+  return lines.length > 0
+    ? mergeSameLineRects(lines)
+    : clipSingleBox(containerEl, range.getBoundingClientRect());
 }
 
-export function resolveAnchorLineRects(anchor: Anchor): BoxRect[] {
-  if (anchor.kind === "text") {
-    const range = resolveTextAnchor(anchor);
-    return range ? clipRangeLineRects(range) : [];
-  }
-  const rect = resolveAnchorRect(anchor);
-  return isNonEmptyRect(rect) ? [toBoxRect(rect)] : [];
-}
-
-function anchorOfTarget(target: PopoverTarget): Anchor {
-  if (target.kind === "new") return target.anchor;
-  return target.kind === "note" ? target.note.anchor : target.thread.anchor;
-}
-
-function isOffRouteAnchor(
-  anchor: Anchor,
-  currentRoute?: string,
-  artifactId?: string,
-): boolean {
-  return (
-    currentRoute !== undefined &&
-    !anchorMatchesRoute(anchor, currentRoute, artifactId)
-  );
-}
-
-export function resolveTargetRect(
+function resolveTargetRect(
   target: PopoverTarget,
   currentRoute?: string,
   artifactId?: string,
@@ -248,8 +232,10 @@ export function isTargetAnchorHidden(
 ): boolean {
   const anchor = anchorOfTarget(target);
   if (anchor.kind === "page") return false;
-  if (isOffRouteAnchor(anchor, currentRoute, artifactId)) return true;
-  return !isAnchorVisibleInDom(anchor);
+  return (
+    isOffRouteAnchor(anchor, currentRoute, artifactId) ||
+    !isAnchorVisibleInDom(anchor)
+  );
 }
 
 export function resolveTargetLineRects(
@@ -269,7 +255,8 @@ export function resolveTargetLineRects(
     const range = resolveTextAnchor(anchor);
     return range ? clipRangeLineRects(range) : [];
   }
-  return resolveAnchorLineRects(anchor);
+  const rect = resolveAnchorRect(anchor);
+  return isNonEmptyRect(rect) ? [toBoxRect(rect)] : [];
 }
 
 function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
@@ -280,44 +267,21 @@ function verticalSpaceAround(rect: BoxRect): { above: number; below: number } {
   };
 }
 
-export function chooseDesktopSide(
+function pickDesktopSide(
   target: PopoverTarget,
-  placement: Pick<
-    PopoverPlacement,
-    "currentRoute" | "artifactId" | "size"
-  > = {},
+  rawRect: BoxRect,
+  size?: SurfaceSize,
 ): DesktopPlacementSide {
-  const rawRect = resolveTargetRect(
-    target,
-    placement.currentRoute,
-    placement.artifactId,
-  );
-  if (!rawRect) return "below";
-  const estHeight = estimatePopoverHeight(target, placement.size);
-  const minH = minCardHeight(target, placement.size);
+  const estHeight =
+    size?.height ??
+    (target.kind === "thread"
+      ? Math.min(460, 220 + target.thread.messages.length * 76)
+      : 220);
+  const minH = minCardHeight(target, size);
   const { above, below } = verticalSpaceAround(rawRect);
   return below >= estHeight || below >= above || above < minH
     ? "below"
     : "above";
-}
-
-export function shouldFlipDesktopSide(
-  target: PopoverTarget,
-  lockedSide: DesktopPlacementSide,
-  placement: Pick<
-    PopoverPlacement,
-    "currentRoute" | "artifactId" | "size"
-  > = {},
-): boolean {
-  if (lockedSide !== "above") return false;
-  const rawRect = resolveTargetRect(
-    target,
-    placement.currentRoute,
-    placement.artifactId,
-  );
-  if (!rawRect) return false;
-  const { above, below } = verticalSpaceAround(rawRect);
-  return above < minCardHeight(target, placement.size) && below > above;
 }
 
 function resolveBelowTop(
@@ -329,10 +293,9 @@ function resolveBelowTop(
   if (preferred + limits.minH <= limits.maxBottom) {
     return Math.max(12, preferred);
   }
-  const anchor = anchorOfTarget(target);
   const pinBelow = Math.max(12, rawRect.top + 36);
   if (
-    anchor.kind !== "text" &&
+    anchorOfTarget(target).kind !== "text" &&
     rawRect.height > 120 &&
     pinBelow + limits.minH <= limits.maxBottom
   ) {
@@ -347,11 +310,8 @@ function desktopPopoverWidth(
 ): number {
   if (placement.size?.width) return placement.size.width;
   const maxW = Math.max(260, readViewportSize().width - 24);
-  if (target.kind === "thread" && placement.wide) {
-    return Math.min(540, maxW);
-  }
   if (target.kind === "thread") {
-    return Math.min(460, maxW);
+    return Math.min(placement.wide ? 540 : 460, maxW);
   }
   return Math.min(376, maxW);
 }
@@ -372,27 +332,27 @@ function desktopAnchoredStyle(
     Math.max(leftMargin, vp.width - width - rightMargin),
     Math.max(VIEWPORT_PAD, vp.width - width - VIEWPORT_PAD),
   );
-  const docLeft = Math.round(clampedLeft + window.scrollX);
   const height = placement.size?.height;
-  const heightStyle = height === undefined ? {} : { height: `${height}px` };
   const minH = minCardHeight(target, placement.size);
   const maxHCap = height ?? Math.max(180, vp.height - 96);
-
   const base: CSSProperties = {
     position: "absolute",
-    left: `${docLeft}px`,
+    left: `${Math.round(clampedLeft + window.scrollX)}px`,
     width: `${width}px`,
-    ...heightStyle,
+    ...(height === undefined ? {} : { height: `${height}px` }),
   };
   if (placement.side === "above") {
-    const availAbove = Math.round(rawRect.top - 22);
-    const maxHeight = Math.min(maxHCap, Math.max(minH, availAbove));
+    const maxHeight = Math.min(
+      maxHCap,
+      Math.max(minH, Math.round(rawRect.top - 22)),
+    );
     const minBottomVp = Math.min(
       vp.height - (height === undefined ? 76 : VIEWPORT_PAD),
       12 + maxHeight,
     );
-    const bottomVp = Math.max(minBottomVp, rawRect.top - 10);
-    const docBottomY = Math.round(bottomVp + window.scrollY);
+    const docBottomY = Math.round(
+      Math.max(minBottomVp, rawRect.top - 10) + window.scrollY,
+    );
     return {
       ...base,
       top: "auto",
@@ -400,59 +360,68 @@ function desktopAnchoredStyle(
       maxHeight: `${maxHeight}px`,
     };
   }
-
   const maxBottom = Math.max(220, vp.height - 76);
   const vpTop = resolveBelowTop(target, rawRect, { maxBottom, minH });
-  const docTop = Math.round(vpTop + window.scrollY);
-  const maxHeight = Math.min(
-    maxHCap,
-    Math.max(minH, Math.round(maxBottom - vpTop)),
-  );
   return {
     ...base,
-    top: `${docTop}px`,
+    top: `${Math.round(vpTop + window.scrollY)}px`,
     bottom: "auto",
-    maxHeight: `${maxHeight}px`,
+    maxHeight: `${Math.min(maxHCap, Math.max(minH, Math.round(maxBottom - vpTop)))}px`,
   };
 }
 
-function pageDockAnchoredStyle(
+function buildPopoverStyle(
   target: PopoverTarget,
   placement: PopoverPlacement,
+  rawRect: BoxRect | null,
 ): CSSProperties {
-  return computeDesktopDockPanelStyle({
-    dockSlot: placement.dockSlot ?? "rm",
-    dockFolded: placement.dockFolded ?? false,
-    dockSafe: placement.dockSafe,
-    defaultWidth: desktopPopoverWidth(target, {
-      ...placement,
-      size: undefined,
-    }),
-    maxHeightCap: target.kind === "thread" ? THREAD_MAX_HEIGHT : 520,
-    size: placement.size,
+  if (readVisualViewport().surfaceMode === "sheet") return {};
+  if (anchorOfTarget(target).kind === "page") {
+    return computeDesktopDockPanelStyle({
+      dockSlot: placement.dockSlot ?? "rm",
+      dockFolded: placement.dockFolded ?? false,
+      dockSafe: placement.dockSafe,
+      defaultWidth: desktopPopoverWidth(target, {
+        ...placement,
+        size: undefined,
+      }),
+      maxHeightCap: target.kind === "thread" ? 640 : 520,
+      size: placement.size,
+    });
+  }
+  if (!rawRect) {
+    const vp = readViewportSize();
+    const width = desktopPopoverWidth(target, placement);
+    return fitFixedPanelSize(
+      {
+        position: "fixed",
+        left: `${Math.round(Math.max(12, (vp.width - width) / 2))}px`,
+        bottom: `${HIDDEN_SAFE_BOTTOM}px`,
+        top: "auto",
+        width: `${width}px`,
+        maxHeight: `${Math.max(minCardHeight(target), vp.height - HIDDEN_SAFE_BOTTOM - 16)}px`,
+      },
+      placement.size,
+    );
+  }
+  return desktopAnchoredStyle(target, rawRect, {
+    ...placement,
+    side:
+      placement.desktopSide ?? pickDesktopSide(target, rawRect, placement.size),
   });
 }
 
-export interface LockedDesktopLayout {
-  idKey: string;
-  fingerprint: string;
-  anchorDocLeft: number;
-  anchorDocTop: number;
-  anchorHeight: number;
-  side: DesktopPlacementSide;
-  style: CSSProperties;
-}
-
-export interface LockedLayoutInput {
-  target: PopoverTarget;
-  idKey: string;
-  wide: boolean;
-  dockSlot?: DockSlot;
-  dockFolded?: boolean;
-  dockSafe?: SafeInsets;
-  currentRoute?: string;
-  artifactId?: string;
-  size?: SurfaceSize;
+function isLockedCurrent(
+  locked: LockedDesktopLayout,
+  anchorRect: BoxRect,
+  fingerprint: string,
+): boolean {
+  return (
+    locked.fingerprint === fingerprint &&
+    Math.abs(locked.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
+    Math.abs(locked.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
+    Math.abs(locked.anchorHeight - anchorRect.height) <= 2
+  );
 }
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
@@ -469,17 +438,20 @@ function buildDesktopFingerprint(input: LockedLayoutInput): string {
   ].join("|");
 }
 
-function isLockedAnchorCurrent(
-  locked: LockedDesktopLayout,
+function resolveNextSide(
+  input: LockedLayoutInput,
+  prev: LockedDesktopLayout | null,
   anchorRect: BoxRect,
-  fingerprint: string,
-): boolean {
-  if (locked.fingerprint !== fingerprint) return false;
-  return (
-    Math.abs(locked.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
-    Math.abs(locked.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
-    Math.abs(locked.anchorHeight - anchorRect.height) <= 2
-  );
+): DesktopPlacementSide {
+  if (prev?.idKey === input.idKey) {
+    const space = verticalSpaceAround(anchorRect);
+    const shouldFlip =
+      prev.side === "above" &&
+      space.above < minCardHeight(input.target, input.size) &&
+      space.below > space.above;
+    if (!shouldFlip) return prev.side;
+  }
+  return pickDesktopSide(input.target, anchorRect, input.size);
 }
 
 export function resolveLockedPopoverLayout(
@@ -492,18 +464,21 @@ export function resolveLockedPopoverLayout(
     input.artifactId,
   );
   if (readVisualViewport().surfaceMode === "sheet" || !anchorRect) {
-    return { style: popoverStyle(input.target, input), nextLocked: null };
+    return {
+      style: buildPopoverStyle(input.target, input, anchorRect),
+      nextLocked: null,
+    };
   }
   const fingerprint = buildDesktopFingerprint(input);
-  if (prev && isLockedAnchorCurrent(prev, anchorRect, fingerprint)) {
+  if (prev && isLockedCurrent(prev, anchorRect, fingerprint)) {
     return { style: prev.style, nextLocked: prev };
   }
-  const side =
-    prev?.idKey === input.idKey &&
-    !shouldFlipDesktopSide(input.target, prev.side, input)
-      ? prev.side
-      : chooseDesktopSide(input.target, input);
-  const style = popoverStyle(input.target, { ...input, desktopSide: side });
+  const side = resolveNextSide(input, prev, anchorRect);
+  const style = buildPopoverStyle(
+    input.target,
+    { ...input, desktopSide: side },
+    anchorRect,
+  );
   return {
     style,
     nextLocked: {
@@ -516,43 +491,4 @@ export function resolveLockedPopoverLayout(
       style,
     },
   };
-}
-
-export function popoverStyle(
-  target: PopoverTarget,
-  placement: PopoverPlacement,
-): CSSProperties {
-  const rawRect = resolveTargetRect(
-    target,
-    placement.currentRoute,
-    placement.artifactId,
-  );
-  if (readVisualViewport().surfaceMode === "sheet") {
-    return {};
-  }
-  if (anchorOfTarget(target).kind === "page") {
-    return pageDockAnchoredStyle(target, placement);
-  }
-  if (!rawRect) {
-    const vp = readViewportSize();
-    const width = desktopPopoverWidth(target, placement);
-    const left = Math.round(Math.max(12, (vp.width - width) / 2));
-    const maxHeight = Math.max(
-      minCardHeight(target),
-      vp.height - HIDDEN_SAFE_BOTTOM - 16,
-    );
-    return fitFixedPanelSize(
-      {
-        position: "fixed",
-        left: `${left}px`,
-        bottom: `${HIDDEN_SAFE_BOTTOM}px`,
-        top: "auto",
-        width: `${width}px`,
-        maxHeight: `${maxHeight}px`,
-      },
-      placement.size,
-    );
-  }
-  const side = placement.desktopSide ?? chooseDesktopSide(target, placement);
-  return desktopAnchoredStyle(target, rawRect, { ...placement, side });
 }

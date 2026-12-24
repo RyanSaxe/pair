@@ -11,7 +11,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Minus, MoreHorizontal, Send } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
 import { formatSendBadgeCount } from "../actions.ts";
-import { useBoxMorph } from "../hooks/useBoxMorph.ts";
+import { useBoxMorph } from "../hooks/surfaceMotion.ts";
 import {
   applyDockTranslate,
   commitFrameSeamEdge,
@@ -23,7 +23,7 @@ import {
   useSyncDockTranslate,
   useViewportSize,
 } from "../hooks/useDockController.ts";
-import { useElementSize } from "../hooks/useElementSize.ts";
+import { useElementSize } from "../hooks/useOverlayEffects.ts";
 import { useSafeRect } from "../hooks/useSafeRect.ts";
 import {
   dockEdgeMargin,

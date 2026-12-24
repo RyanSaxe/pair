@@ -12,7 +12,7 @@ import {
   type ReactElement,
 } from "react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import type {
   HostModalAction,
   HostModalAttachment,
@@ -22,7 +22,7 @@ import type {
   HostModalSpec,
   HostModalState,
   HostModalTextField,
-} from "../hostModalTypes.ts";
+} from "../hostBridge.ts";
 import type { HostModalEdit } from "../state/surface.ts";
 import { attachmentUrl } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";

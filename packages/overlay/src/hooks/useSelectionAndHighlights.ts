@@ -14,7 +14,7 @@ import {
   invalidateAnchorTextCache,
   type TextAnchor,
 } from "../anchors.ts";
-import { isIgnoredElement } from "../chromeIgnore.ts";
+import { isIgnoredElement } from "../lib/dom.ts";
 import {
   ensureHighlightStyles,
   hitTestPaintedRange,

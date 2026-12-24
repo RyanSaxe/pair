@@ -1,8 +1,6 @@
 /**
- * Shared Hub index fetcher, rich payload parser, Live/Offline/Archived
- * grouping, metadata formatters (zero raw URL clutter), and archive/restore
- * mutation for the Workbench Hubs tab.
- * (CommandSheet Hubs tab).
+ * Shared Hub index fetcher, payload parser, Live/Offline/Archived grouping,
+ * metadata formatters, and archive/restore mutation for the Workbench Hubs tab.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
@@ -12,18 +10,24 @@ import type {
   ArtifactIndexThreadSummary,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  readEnum,
+  readFiniteNumber,
+  readNonEmptyString as strField,
+  readOptionalList,
+  readOptionalPositiveInt,
+  readOptionalTrimmed,
+  toRecord,
+} from "../lib/decode.ts";
+import {
   createCoalescedPoll,
   type CoalescedPollController,
 } from "../state/coalescedPoll.ts";
-import {
-  readFiniteNumber,
-  readNonEmptyString as strField,
-  toRecord,
-} from "../state/decode.ts";
-import { readLastVisitedHubId } from "../state/hubHistory.ts";
+import { readLastVisitedHubId } from "../lib/navigation.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 
-export type HubLiveness = "live" | "offline" | "archived";
+export { formatRelativeAge } from "../state/timeFormat.ts";
+
+type HubLiveness = "live" | "offline" | "archived";
 
 export interface HubGroups {
   readonly live: readonly ArtifactIndexEntry[];
@@ -33,43 +37,22 @@ export interface HubGroups {
   readonly allOrdered: readonly ArtifactIndexEntry[];
 }
 
-export interface UseHubIndexResult {
-  readonly hubs: readonly ArtifactIndexEntry[];
-  readonly loaded: boolean;
-  readonly busyId: string | null;
-  readonly lastVisitedId: string | null;
-  readonly liveCount: number;
-  readonly activeCount: number;
-  readonly offlineCount: number;
-  readonly archivedCount: number;
-  readonly setArchived: (
-    item: ArtifactIndexEntry,
-    archived: boolean,
-  ) => Promise<boolean>;
-  readonly refresh: () => void;
-}
-
-function numField(rec: Record<string, unknown>, key: string): number | null {
-  return readFiniteNumber(rec[key]);
-}
-
-function parseHubFormat(raw: unknown): ArtifactIndexEntry["format"] {
-  if (raw === "tsx" || raw === "proxy") return raw;
-  return "html";
-}
-
-function parseHubTargetKind(raw: unknown): ArtifactIndexEntry["targetKind"] {
-  return raw === "collection" || raw === "artifact" ? raw : undefined;
-}
-
-function parseHubLiveness(
-  raw: unknown,
-  archived: boolean,
-): HubLiveness | undefined {
-  if (archived) return "archived";
-  if (raw === "live" || raw === "offline" || raw === "archived") return raw;
-  return undefined;
-}
+const VALID_FORMATS = new Set<ArtifactIndexEntry["format"]>([
+  "html",
+  "tsx",
+  "proxy",
+]);
+const VALID_TARGET_KINDS = new Set<
+  NonNullable<ArtifactIndexEntry["targetKind"]>
+>(["collection", "artifact"]);
+const VALID_LIVENESS = new Set<HubLiveness>(["live", "offline", "archived"]);
+const VALID_THREAD_STATES = new Set<ArtifactIndexThreadSummary["state"]>([
+  "unread",
+  "replying",
+  "waiting",
+  "resolved",
+]);
+const VALID_AUTHORS = new Set<"agent" | "reviewer">(["agent", "reviewer"]);
 
 function parsePageSummary(raw: unknown): ArtifactIndexPageSummary | null {
   const rec = toRecord(raw);
@@ -78,28 +61,15 @@ function parsePageSummary(raw: unknown): ArtifactIndexPageSummary | null {
   const title = strField(rec, "title");
   const href = strField(rec, "href");
   if (!id || !title || !href || !isOriginRelativeHref(href)) return null;
-  const out: ArtifactIndexPageSummary = { id, title, href };
-  const latestRevision = numField(rec, "latestRevision");
-  if (latestRevision !== null && latestRevision > 0) {
-    out.latestRevision = Math.floor(latestRevision);
-  }
+  const latestRevision = readOptionalPositiveInt(rec.latestRevision);
   const updatedAt = strField(rec, "updatedAt");
-  if (updatedAt) out.updatedAt = updatedAt;
-  return out;
-}
-
-function parseThreadState(
-  raw: unknown,
-): ArtifactIndexThreadSummary["state"] | null {
-  if (
-    raw === "unread" ||
-    raw === "replying" ||
-    raw === "waiting" ||
-    raw === "resolved"
-  ) {
-    return raw;
-  }
-  return null;
+  return {
+    id,
+    title,
+    href,
+    ...(latestRevision ? { latestRevision } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
 }
 
 function parseThreadSummary(raw: unknown): ArtifactIndexThreadSummary | null {
@@ -107,126 +77,116 @@ function parseThreadSummary(raw: unknown): ArtifactIndexThreadSummary | null {
   if (!rec) return null;
   const id = strField(rec, "id");
   const title = strField(rec, "title");
-  const state = parseThreadState(rec.state);
+  const state = readEnum(rec.state, VALID_THREAD_STATES);
   const updatedAt = strField(rec, "updatedAt");
   if (!id || !title || !state || !updatedAt) return null;
-  const out: ArtifactIndexThreadSummary = { id, title, state, updatedAt };
-  if (rec.author === "agent" || rec.author === "reviewer") {
-    out.author = rec.author;
-  }
+  const author = readEnum(rec.author, VALID_AUTHORS);
   const excerpt = strField(rec, "excerpt");
-  if (excerpt) out.excerpt = excerpt;
-  return out;
-}
-
-function parseList<T>(
-  raw: unknown,
-  parser: (item: unknown) => T | null,
-): T[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const parsed = raw.map(parser).filter((item): item is T => item !== null);
-  return parsed.length > 0 ? parsed : undefined;
+  return {
+    id,
+    title,
+    state,
+    updatedAt,
+    ...(author ? { author } : {}),
+    ...(excerpt ? { excerpt } : {}),
+  };
 }
 
 function parseDraftSummary(raw: unknown): ArtifactIndexDraftSummary | null {
   const rec = toRecord(raw);
-  if (!rec) return null;
-  const id = strField(rec, "id");
-  const text = strField(rec, "text");
-  const updatedAt = strField(rec, "updatedAt");
-  if (!id || !text || !updatedAt) return null;
-  return { id, text, updatedAt };
+  const id = rec ? strField(rec, "id") : null;
+  const text = rec ? strField(rec, "text") : null;
+  const updatedAt = rec ? strField(rec, "updatedAt") : null;
+  return id && text && updatedAt ? { id, text, updatedAt } : null;
 }
 
-function attachHubDetails(
+const HUB_STRING_META_KEYS = [
+  "statusText",
+  "proxyTarget",
+  "revisionSummary",
+  "subtitle",
+  "contextLabel",
+  "roundLabel",
+] as const;
+
+function copyOptionalHubLists(
   entry: ArtifactIndexEntry,
   rec: Record<string, unknown>,
 ): void {
-  const proxyTarget = strField(rec, "proxyTarget");
-  const revisionSummary = strField(rec, "revisionSummary");
-  const subtitle = strField(rec, "subtitle");
-  const contextLabel = strField(rec, "contextLabel");
-  const roundLabel = strField(rec, "roundLabel");
-  const pages = parseList(rec.pages, parsePageSummary);
-  const recentThreads = parseList(rec.recentThreads, parseThreadSummary);
-  const drafts = parseList(rec.drafts, parseDraftSummary);
-  if (proxyTarget) entry.proxyTarget = proxyTarget;
-  if (revisionSummary) entry.revisionSummary = revisionSummary;
-  if (subtitle) Reflect.set(entry, "subtitle", subtitle);
-  if (contextLabel) Reflect.set(entry, "contextLabel", contextLabel);
-  if (roundLabel) Reflect.set(entry, "roundLabel", roundLabel);
+  for (const key of HUB_STRING_META_KEYS) {
+    const val = strField(rec, key);
+    if (val) Reflect.set(entry, key, val);
+  }
+  const pages = readOptionalList(rec.pages, parsePageSummary);
+  const recentThreads = readOptionalList(rec.recentThreads, parseThreadSummary);
+  const drafts = readOptionalList(rec.drafts, parseDraftSummary);
   if (pages) entry.pages = pages;
   if (recentThreads) entry.recentThreads = recentThreads;
   if (drafts) entry.drafts = drafts;
 }
 
-function attachHubOptionalFields(
+function copyOptionalHubMeta(
   entry: ArtifactIndexEntry,
   rec: Record<string, unknown>,
   archived: boolean,
 ): ArtifactIndexEntry {
-  const liveness = parseHubLiveness(rec.liveness, archived);
-  const round = numField(rec, "round");
-  const pageCount = numField(rec, "pageCount");
-  const openThreadCount = numField(rec, "openThreadCount");
-  const activeRunCount = numField(rec, "activeRunCount");
-  const statusText = strField(rec, "statusText");
+  const liveness = archived
+    ? "archived"
+    : readEnum(rec.liveness, VALID_LIVENESS);
   if (liveness) entry.liveness = liveness;
-  if (round !== null) entry.round = round;
-  if (pageCount !== null) entry.pageCount = pageCount;
-  if (openThreadCount !== null) entry.openThreadCount = openThreadCount;
+  for (const key of ["round", "pageCount", "openThreadCount"] as const) {
+    const val = readFiniteNumber(rec[key]);
+    if (val !== null) entry[key] = val;
+  }
+  const activeRunCount = readFiniteNumber(rec.activeRunCount);
   if (activeRunCount !== null && activeRunCount > 0) {
     entry.activeRunCount = activeRunCount;
   }
-  if (statusText) entry.statusText = statusText;
-  attachHubDetails(entry, rec);
+  copyOptionalHubLists(entry, rec);
   return entry;
 }
 
-function parseRequiredHubFields(rec: Record<string, unknown>): {
-  artifactId: string;
-  title: string;
-  url: string;
-  updatedAt: string;
-} | null {
+function parseRequiredHubBase(rec: Record<string, unknown>) {
   const artifactId = strField(rec, "artifactId");
   const title = strField(rec, "title");
   const url = strField(rec, "url");
   const updatedAt = strField(rec, "updatedAt");
-  if (!artifactId || !title || !url || !updatedAt) return null;
-  return { artifactId, title, url, updatedAt };
+  return artifactId && title && url && updatedAt
+    ? { artifactId, title, url, updatedAt }
+    : null;
 }
 
-export function parseHubEntry(raw: unknown): ArtifactIndexEntry | null {
+function parseHubEntry(raw: unknown): ArtifactIndexEntry | null {
   const rec = toRecord(raw);
-  const req = rec ? parseRequiredHubFields(rec) : null;
+  const req = rec ? parseRequiredHubBase(rec) : null;
   if (!rec || !req) return null;
   const archived = rec.archived === true;
-  const entry: ArtifactIndexEntry = {
-    artifactId: req.artifactId,
-    title: req.title,
-    format: parseHubFormat(rec.format),
-    url: isOriginRelativeHref(req.url) ? req.url : "/",
-    updatedAt: req.updatedAt,
-    revision: numField(rec, "revision") ?? 1,
-    unreadCount: numField(rec, "unreadCount") ?? 0,
-    draftCount: numField(rec, "draftCount") ?? 0,
+  return copyOptionalHubMeta(
+    {
+      artifactId: req.artifactId,
+      title: req.title,
+      format: readEnum(rec.format, VALID_FORMATS) ?? "html",
+      url: isOriginRelativeHref(req.url) ? req.url : "/",
+      updatedAt: req.updatedAt,
+      revision: readFiniteNumber(rec.revision) ?? 1,
+      unreadCount: readFiniteNumber(rec.unreadCount) ?? 0,
+      draftCount: readFiniteNumber(rec.draftCount) ?? 0,
+      archived,
+      kindLabel: strField(rec, "kindLabel") ?? undefined,
+      targetKind: readEnum(rec.targetKind, VALID_TARGET_KINDS),
+    },
+    rec,
     archived,
-    kindLabel: strField(rec, "kindLabel") ?? undefined,
-    targetKind: parseHubTargetKind(rec.targetKind),
-  };
-  return attachHubOptionalFields(entry, rec, archived);
+  );
 }
 
 export function resolveHubLiveness(item: ArtifactIndexEntry): HubLiveness {
   if (item.archived || item.liveness === "archived") return "archived";
-  if (item.liveness === "offline") return "offline";
-  return "live";
+  return item.liveness === "offline" ? "offline" : "live";
 }
 
-export function isHubWorking(item: ArtifactIndexEntry): boolean {
-  return resolveHubLiveness(item) === "live" && (item.activeRunCount ?? 0) > 0;
-}
+export const isHubWorking = (item: ArtifactIndexEntry): boolean =>
+  resolveHubLiveness(item) === "live" && (item.activeRunCount ?? 0) > 0;
 
 export function formatProxyHost(
   proxyTarget: string | undefined,
@@ -242,51 +202,38 @@ export function formatProxyHost(
   }
 }
 
-export function formatHubKindLabel(item: ArtifactIndexEntry): string {
+function formatHubKindLabel(item: ArtifactIndexEntry): string {
   if (item.format === "proxy") return "App";
   if (item.kindLabel) return item.kindLabel;
   if (item.targetKind === "collection" || item.url.startsWith("/s/")) {
     return "Collection";
   }
-  if (item.format === "tsx") return "TSX";
-  return "HTML";
+  return item.format === "tsx" ? "TSX" : "HTML";
 }
 
-export function formatHubPaneKindLabel(item: ArtifactIndexEntry): string {
-  if (item.format === "proxy") return "Proxied app";
-  return formatHubKindLabel(item);
-}
-
-function readOptionalStringProp(
-  item: ArtifactIndexEntry,
-  key: string,
-): string | null {
-  const val: unknown = Reflect.get(item, key);
-  if (typeof val !== "string") return null;
-  const trimmed = val.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
+export const formatHubPaneKindLabel = (item: ArtifactIndexEntry): string =>
+  item.format === "proxy" ? "Proxied app" : formatHubKindLabel(item);
 
 export function formatHubContextLabel(item: ArtifactIndexEntry): string | null {
+  const rec = toRecord(item);
+  if (!rec) return null;
   return (
-    readOptionalStringProp(item, "subtitle") ??
-    readOptionalStringProp(item, "contextLabel") ??
-    readOptionalStringProp(item, "roundLabel")
+    readOptionalTrimmed(rec.subtitle) ??
+    readOptionalTrimmed(rec.contextLabel) ??
+    readOptionalTrimmed(rec.roundLabel) ??
+    null
   );
 }
 
-export function isHubCollectionEntry(item: ArtifactIndexEntry): boolean {
-  return (
-    item.targetKind === "collection" ||
-    item.url.startsWith("/s/") ||
-    typeof item.pageCount === "number"
-  );
-}
+export const isHubCollectionEntry = (item: ArtifactIndexEntry): boolean =>
+  item.targetKind === "collection" ||
+  item.url.startsWith("/s/") ||
+  typeof item.pageCount === "number";
 
-export function formatHubMetaParts(item: ArtifactIndexEntry): string[] {
+export function formatHubSubtitle(item: ArtifactIndexEntry): string {
   if (item.format === "proxy") {
     const host = formatProxyHost(item.proxyTarget);
-    return host ? ["App", host] : ["Proxied app"];
+    return host ? `App · ${host}` : "Proxied app";
   }
   const parts: string[] = [formatHubKindLabel(item)];
   if (isHubCollectionEntry(item)) {
@@ -298,21 +245,12 @@ export function formatHubMetaParts(item: ArtifactIndexEntry): string[] {
   } else {
     parts.push(`v${item.revision}`);
   }
-  return parts;
+  return parts.join(" · ");
 }
 
-export function formatHubSubtitle(item: ArtifactIndexEntry): string {
-  return formatHubMetaParts(item).join(" · ");
-}
-
-export { formatRelativeAge } from "../state/timeFormat.ts";
-
-export function matchesHubQuery(
-  item: ArtifactIndexEntry,
-  needle: string,
-): boolean {
+function matchesHubQuery(item: ArtifactIndexEntry, needle: string): boolean {
   if (!needle) return true;
-  const fields = [
+  return [
     item.title,
     item.artifactId,
     formatHubKindLabel(item),
@@ -320,118 +258,91 @@ export function matchesHubQuery(
     isHubWorking(item) ? "working active" : "",
     item.statusText ?? "",
     formatProxyHost(item.proxyTarget) ?? "",
-  ];
-  return fields.some((field) => field.toLowerCase().includes(needle));
+  ].some((field) => field.toLowerCase().includes(needle));
 }
 
 function promoteLastVisited(
   items: readonly ArtifactIndexEntry[],
   lastVisitedId: string | null,
 ): ArtifactIndexEntry[] {
-  if (!lastVisitedId) return [...items];
-  const last = items.find((item) => item.artifactId === lastVisitedId);
-  if (!last) return [...items];
-  return [last, ...items.filter((item) => item.artifactId !== lastVisitedId)];
+  const last = lastVisitedId
+    ? items.find((item) => item.artifactId === lastVisitedId)
+    : undefined;
+  return last
+    ? [last, ...items.filter((item) => item.artifactId !== lastVisitedId)]
+    : [...items];
 }
 
 export function groupHubEntries(
   hubs: readonly ArtifactIndexEntry[],
-  opts: {
-    readonly needle: string;
-    readonly lastVisitedId: string | null;
-  },
+  opts: { readonly needle: string; readonly lastVisitedId: string | null },
 ): HubGroups {
   const matched = hubs.filter((item) => matchesHubQuery(item, opts.needle));
-  const rawLive = matched.filter((item) => resolveHubLiveness(item) === "live");
-  const rawOffline = matched.filter(
-    (item) => resolveHubLiveness(item) === "offline",
+  const promoteId = opts.needle ? null : opts.lastVisitedId;
+  const live = promoteLastVisited(
+    matched.filter((item) => resolveHubLiveness(item) === "live"),
+    promoteId,
+  );
+  const offline = promoteLastVisited(
+    matched.filter((item) => resolveHubLiveness(item) === "offline"),
+    promoteId,
   );
   const archived = matched.filter(
     (item) => resolveHubLiveness(item) === "archived",
   );
-
-  const promoteId = opts.needle ? null : opts.lastVisitedId;
-  const live = promoteLastVisited(rawLive, promoteId);
-  const offline = promoteLastVisited(rawOffline, promoteId);
   const activeOrdered = [...live, ...offline];
-  const allOrdered = [...activeOrdered, ...archived];
-  return { live, offline, archived, activeOrdered, allOrdered };
+  return {
+    live,
+    offline,
+    archived,
+    activeOrdered,
+    allOrdered: [...activeOrdered, ...archived],
+  };
 }
+
+const isHubActive = (item: ArtifactIndexEntry): boolean =>
+  resolveHubLiveness(item) !== "archived";
 
 export function pickInitialHubSelection(
   orderedItems: readonly ArtifactIndexEntry[],
   currentArtifactId: string,
   lastVisitedId: string | null,
 ): string | null {
-  if (lastVisitedId) {
-    const last = orderedItems.find(
-      (item) =>
-        item.artifactId === lastVisitedId &&
-        resolveHubLiveness(item) !== "archived",
-    );
-    if (last) return last.artifactId;
-  }
-  const otherActive = orderedItems.find(
-    (item) =>
-      item.artifactId !== currentArtifactId &&
-      resolveHubLiveness(item) !== "archived",
+  const last = lastVisitedId
+    ? orderedItems.find((i) => i.artifactId === lastVisitedId && isHubActive(i))
+    : undefined;
+  if (last) return last.artifactId;
+  const other = orderedItems.find(
+    (i) => i.artifactId !== currentArtifactId && isHubActive(i),
   );
-  if (otherActive) return otherActive.artifactId;
-  return orderedItems[0]?.artifactId ?? null;
+  return other?.artifactId ?? orderedItems[0]?.artifactId ?? null;
 }
 
-function extractArtifactList(parsed: unknown): unknown[] {
-  if (Array.isArray(parsed)) return parsed;
-  const rec = toRecord(parsed);
-  return rec && Array.isArray(rec.artifacts) ? rec.artifacts : [];
-}
-
-export async function fetchHubIndex(
-  hubBase: string,
-): Promise<ArtifactIndexEntry[]> {
+async function fetchHubIndex(hubBase: string): Promise<ArtifactIndexEntry[]> {
   try {
     const res = await fetch(`${hubBase}/__pair/api/artifacts`, {
       cache: "no-store",
     });
     if (!res.ok) return [];
     const parsed: unknown = await res.json();
-    return extractArtifactList(parsed)
-      .map(parseHubEntry)
-      .filter((entry): entry is ArtifactIndexEntry => entry !== null);
+    const list = Array.isArray(parsed)
+      ? parsed
+      : (toRecord(parsed)?.artifacts ?? []);
+    return Array.isArray(list)
+      ? list
+          .map(parseHubEntry)
+          .filter((e): e is ArtifactIndexEntry => e !== null)
+      : [];
   } catch {
     return [];
   }
 }
 
-export async function postHubArchive(
-  hubBase: string,
-  artifactId: string,
-  archived: boolean,
-): Promise<boolean> {
-  try {
-    const res = await fetch(
-      `${hubBase}/__pair/api/artifacts/${encodeURIComponent(artifactId)}/archive`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ archived }),
-      },
-    );
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
-const HUB_FETCH_COALESCE_MS = 250;
-
-export interface HubIndexSnapshot {
-  readonly hubs: readonly ArtifactIndexEntry[];
-  readonly loaded: boolean;
-}
-
 interface HubIndexBucket {
-  snapshot: HubIndexSnapshot;
+  snapshot: {
+    readonly hubs: readonly ArtifactIndexEntry[];
+    readonly loaded: boolean;
+  };
   listeners: Set<() => void>;
   poll: CoalescedPollController;
 }
@@ -449,11 +360,13 @@ function getHubBucket(hubBase: string): HubIndexBucket {
       snapshot: { hubs: [], loaded: false },
       listeners: new Set(),
       poll: createCoalescedPoll({
-        coalesceMs: HUB_FETCH_COALESCE_MS,
+        coalesceMs: 250,
         shouldRun: () => created.listeners.size > 0,
         run: async () => {
-          const entries = await fetchHubIndex(hubBase);
-          created.snapshot = { hubs: entries, loaded: true };
+          created.snapshot = {
+            hubs: await fetchHubIndex(hubBase),
+            loaded: true,
+          };
           emitHubBucket(created);
         },
       }),
@@ -464,43 +377,26 @@ function getHubBucket(hubBase: string): HubIndexBucket {
   return bucket;
 }
 
-export function requestHubIndexRefresh(
-  hubBase: string,
-  immediate = false,
-): void {
-  getHubBucket(hubBase).poll.schedule(immediate);
-}
-
-export function useSharedHubIndex(
-  hubBase: string,
-  enabled = true,
-): {
-  readonly hubs: readonly ArtifactIndexEntry[];
-  readonly loaded: boolean;
-  readonly refresh: (immediate?: boolean) => void;
-} {
-  const [snapshot, setSnapshot] = useState<HubIndexSnapshot>(
+export function useSharedHubIndex(hubBase: string, enabled = true) {
+  const [snapshot, setSnapshot] = useState(
     () => getHubBucket(hubBase).snapshot,
   );
-
   useEffect(() => {
     const bucket = getHubBucket(hubBase);
     const onChange = (): void => setSnapshot(bucket.snapshot);
     bucket.listeners.add(onChange);
     onChange();
-    if (enabled) requestHubIndexRefresh(hubBase);
+    if (enabled) bucket.poll.schedule(false);
     return (): void => {
       bucket.listeners.delete(onChange);
     };
   }, [hubBase, enabled]);
-
   const refresh = useCallback(
     (immediate = false): void => {
-      if (enabled) requestHubIndexRefresh(hubBase, immediate);
+      if (enabled) getHubBucket(hubBase).poll.schedule(immediate);
     },
     [hubBase, enabled],
   );
-
   return { hubs: snapshot.hubs, loaded: snapshot.loaded, refresh };
 }
 
@@ -508,19 +404,30 @@ export function useHubIndex(
   hubBase: string,
   currentArtifactId: string,
   enabled = true,
-): UseHubIndexResult {
+) {
   const { hubs, loaded, refresh } = useSharedHubIndex(hubBase, enabled);
   const [busyId, setBusyId] = useState<string | null>(null);
-
   const lastVisitedId = useMemo(
     () => readLastVisitedHubId(currentArtifactId),
     [currentArtifactId],
   );
-
   const setArchived = useCallback(
     async (item: ArtifactIndexEntry, archived: boolean): Promise<boolean> => {
       setBusyId(item.artifactId);
-      const ok = await postHubArchive(hubBase, item.artifactId, archived);
+      let ok = false;
+      try {
+        const res = await fetch(
+          `${hubBase}/__pair/api/artifacts/${encodeURIComponent(item.artifactId)}/archive`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ archived }),
+          },
+        );
+        ok = res.ok;
+      } catch {
+        ok = false;
+      }
       setBusyId(null);
       if (!ok) return false;
       const bucket = getHubBucket(hubBase);
@@ -537,12 +444,11 @@ export function useHubIndex(
         ),
       };
       emitHubBucket(bucket);
-      requestHubIndexRefresh(hubBase, true);
+      bucket.poll.schedule(true);
       return true;
     },
     [hubBase],
   );
-
   const counts = useMemo(() => {
     let liveCount = 0;
     let offlineCount = 0;
@@ -555,7 +461,6 @@ export function useHubIndex(
     }
     return { liveCount, offlineCount, archivedCount };
   }, [hubs]);
-
   return {
     hubs,
     loaded,

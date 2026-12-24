@@ -16,7 +16,7 @@ import {
 import {
   useThreadLiveMotion,
   type ThreadMotionEntry,
-} from "../hooks/useThreadMotion.ts";
+} from "../hooks/surfaceMotion.ts";
 import {
   detectDocumentTheme,
   subscribeDocumentTheme,
@@ -40,7 +40,7 @@ import {
   type WorkbenchThreadItem,
   type WorkbenchView,
 } from "../hooks/workbenchTypes.ts";
-import { renderBlockMarkdown } from "../markdown.tsx";
+import { renderBlockMarkdown } from "../lib/markdown.tsx";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { resolveTargetApiBase, type WakeRetryRequest } from "../transport.ts";
 import { isPaneReturnSearchKey } from "./commandSheetHelpers.ts";

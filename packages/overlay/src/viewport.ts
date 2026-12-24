@@ -11,7 +11,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { OVERLAY_HOST_ID } from "./chromeIgnore.ts";
+const OVERLAY_HOST_ID = "__pair_overlay_host__";
 
 export const XS_VIEWPORT_MAX_PX = 380;
 export const NARROW_VIEWPORT_MAX_PX = 640;

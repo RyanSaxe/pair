@@ -7,7 +7,7 @@ import type {
   FeedbackState,
   InputDescriptor,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { computeItemNumbers } from "../itemNumbers.ts";
+import { computeItemNumbers } from "../lib/dom.ts";
 import { normalizeRoutePath } from "../route.ts";
 import type { OverlayTransport } from "../transport.ts";
 import type { StatusBanner, UndoDeleteToast } from "./status.ts";
@@ -25,25 +25,20 @@ export interface PendingDeleteEntry {
   updatedAt: string;
 }
 
-export function readStoredSummary(artifactId: string): string {
-  return readStorageString("session", `pair-mcp:summary:${artifactId}`) ?? "";
-}
+export const readStoredSummary = (artifactId: string): string =>
+  readStorageString("session", `pair-mcp:summary:${artifactId}`) ?? "";
 
-export function writeStoredSummary(artifactId: string, value: string): void {
+export const writeStoredSummary = (artifactId: string, value: string): void =>
   writeStorageString(
     "session",
     `pair-mcp:summary:${artifactId}`,
     value || null,
   );
-}
 
-export function isNothingToSubmitError(err: unknown): boolean {
-  if (!(err instanceof Error)) return false;
-  return (
-    err.message.includes("(400)") &&
-    /nothing new to submit|already submitted/i.test(err.message)
-  );
-}
+export const isNothingToSubmitError = (err: unknown): boolean =>
+  err instanceof Error &&
+  err.message.includes("(400)") &&
+  /nothing new to submit|already submitted/i.test(err.message);
 
 export function hasNewFeedbackContent(
   prev: FeedbackState,
@@ -51,13 +46,12 @@ export function hasNewFeedbackContent(
 ): boolean {
   const prevNoteIds = new Set(prev.notes.map((n) => n.id));
   if (next.notes.some((n) => !prevNoteIds.has(n.id))) return true;
-  const prevThreadCounts = new Map(
+  const prevCounts = new Map(
     prev.threads.map((t) => [t.id, t.messages.length]),
   );
-  return next.threads.some((t) => {
-    const count = prevThreadCounts.get(t.id);
-    return count === undefined || t.messages.length > count;
-  });
+  return next.threads.some(
+    (t) => t.messages.length > (prevCounts.get(t.id) ?? -1),
+  );
 }
 
 export function reconcilePendingDeletes(
@@ -80,11 +74,8 @@ export function reconcilePendingDeletes(
   return cancelled;
 }
 
-export function isDocumentVisible(): boolean {
-  return (
-    typeof document === "undefined" || document.visibilityState === "visible"
-  );
-}
+export const isDocumentVisible = (): boolean =>
+  typeof document === "undefined" || document.visibilityState === "visible";
 
 export function removeSetItems(
   prev: ReadonlySet<string>,
@@ -96,15 +87,14 @@ export function removeSetItems(
   return next;
 }
 
-export function shouldSendThreadReadAck(options: {
+export const shouldSendThreadReadAck = (options: {
   readonly threadId: string;
   readonly messageId: string;
   readonly isUnread: boolean;
   readonly ackedByThread: ReadonlyMap<string, string>;
-}): boolean {
-  if (!options.isUnread) return false;
-  return options.ackedByThread.get(options.threadId) !== options.messageId;
-}
+}): boolean =>
+  options.isUnread &&
+  options.ackedByThread.get(options.threadId) !== options.messageId;
 
 export function maskOpenThreadUnread(
   feedback: FeedbackState,
@@ -125,10 +115,14 @@ export async function resyncFeedback(
   apply: (feedback: FeedbackState) => void,
 ): Promise<void> {
   try {
-    const fresh = await transport.fetchFeedback();
-    apply(maskOpenThreadUnread(fresh, openThreadRef.current));
+    apply(
+      maskOpenThreadUnread(
+        await transport.fetchFeedback(),
+        openThreadRef.current,
+      ),
+    );
   } catch {
-    // Next reconnect or SSE event will resync
+    // Next reconnect or SSE event will resync.
   }
 }
 
@@ -139,34 +133,39 @@ export function sameInputDescriptor(
   if (!a || a.label !== b.label || a.emptyText !== b.emptyText) return false;
   const aKeys = a.options ? Object.keys(a.options) : [];
   const bKeys = b.options ? Object.keys(b.options) : [];
-  if (aKeys.length !== bKeys.length) return false;
-  return aKeys.every((key) => a.options?.[key] === b.options?.[key]);
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every((key) => a.options?.[key] === b.options?.[key])
+  );
 }
 
 export function resolveStatusBanner(
   raw: RawBanner | null,
   feedback: FeedbackState,
 ): StatusBanner | null {
-  if (!raw) return null;
-  if (raw.kind !== "thread_reply") return raw;
+  if (!raw || raw.kind !== "thread_reply") return raw;
   const numbers = computeItemNumbers(
     feedback.notes,
     feedback.threads,
     feedback.artifactId,
   );
-  const threadNumber = numbers.get(raw.threadId) ?? 1;
-  return { kind: "thread_reply", threadId: raw.threadId, threadNumber };
+  return {
+    kind: "thread_reply",
+    threadId: raw.threadId,
+    threadNumber: numbers.get(raw.threadId) ?? 1,
+  };
 }
 
 export function filterPendingNotes(
   feedback: FeedbackState,
   pendingIds: ReadonlySet<string>,
 ): FeedbackState {
-  if (pendingIds.size === 0) return feedback;
-  return {
-    ...feedback,
-    notes: feedback.notes.filter((note) => !pendingIds.has(note.id)),
-  };
+  return pendingIds.size === 0
+    ? feedback
+    : {
+        ...feedback,
+        notes: feedback.notes.filter((n) => !pendingIds.has(n.id)),
+      };
 }
 
 export function clearTimer(ref: { current: number | null }): void {
@@ -192,10 +191,8 @@ export function buildOfflineHandoffText(options: {
   feedback: FeedbackState;
   summary: string;
 }): string {
-  if (options.handoffPrompt && options.handoffPrompt.trim().length > 0) {
-    return options.handoffPrompt;
-  }
-  const lines: string[] = [`# Feedback handoff: ${options.title || "Page"}`];
+  if (options.handoffPrompt?.trim()) return options.handoffPrompt;
+  const lines = [`# Feedback handoff: ${options.title || "Page"}`];
   if (options.summary.trim()) lines.push("", options.summary.trim());
   const unsent = options.feedback.notes.filter(
     (n) => !n.submittedIn && !n.draft,
@@ -210,9 +207,9 @@ export function buildOfflineHandoffText(options: {
 }
 
 function humanizeRouteSlug(route: string): string {
-  const pageMatch = /\/p\/([^/?#]+)$/.exec(route);
   const raw =
-    pageMatch?.[1] ?? route.split("/").findLast((part) => part.length > 0);
+    /\/p\/([^/?#]+)$/.exec(route)?.[1] ??
+    route.split("/").findLast((part) => part.length > 0);
   if (!raw) return route;
   let decoded = raw;
   try {
@@ -221,8 +218,7 @@ function humanizeRouteSlug(route: string): string {
     decoded = raw;
   }
   const spaced = decoded.replace(/[-_]+/g, " ").trim();
-  if (!spaced) return route;
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : route;
 }
 
 export function resolveRouteDisplayTitle(
@@ -230,20 +226,15 @@ export function resolveRouteDisplayTitle(
   routeTitles: ReadonlyMap<string, string>,
 ): string {
   const normalized = normalizeRoutePath(route);
-  const exact = routeTitles.get(normalized);
-  if (exact) return exact;
   const withoutRound = normalized.replace(
     /^(\/s\/[^/]+)\/r\/\d+(\/.*)$/,
     "$1$2",
   );
-  if (withoutRound !== normalized) {
-    const matched = routeTitles.get(withoutRound);
-    if (matched) return matched;
-  }
-  if (normalized.startsWith("/s/") || normalized.startsWith("/a/")) {
-    return humanizeRouteSlug(normalized);
-  }
-  return route;
+  const matched = routeTitles.get(normalized) ?? routeTitles.get(withoutRound);
+  if (matched) return matched;
+  return normalized.startsWith("/s/") || normalized.startsWith("/a/")
+    ? humanizeRouteSlug(normalized)
+    : route;
 }
 
 export function flushPendingDeletesOnUnload(

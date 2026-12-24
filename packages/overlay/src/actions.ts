@@ -1,9 +1,8 @@
 /**
  * Overlay action helpers: PopoverTarget/ActiveSelection types, anchor
  * scrolling with top-layer scroll sync, optimistic item key aliasing,
- * draft persistence, review/send badge summarization,
- * submitted note outcome lookup, review queue partitioning, and popover
- * submission.
+ * review/send badge summarization, submitted note outcome lookup, and review
+ * queue partitioning.
  */
 import {
   isDeliveredReviewerFallback,
@@ -27,8 +26,13 @@ import {
   resolveUnclippedAnchorGeometry,
 } from "./anchors.ts";
 import type { BoxRect } from "./hooks/commentTargeting.ts";
-import { computeItemNumbers } from "./itemNumbers.ts";
-import { collectTopStickyBars, stickyBottomForElement } from "./sticky.ts";
+import { readOptionalTrimmed, toRecord } from "./lib/decode.ts";
+import {
+  collectTopStickyBars,
+  computeItemNumbers,
+  OVERLAY_HOST_ID,
+  stickyBottomForElement,
+} from "./lib/dom.ts";
 import type { OverlayTransport } from "./transport.ts";
 import { readLayoutViewportSize } from "./viewport.ts";
 
@@ -42,19 +46,25 @@ export type PopoverTarget =
   | { kind: "note"; note: Note; number: number }
   | { kind: "thread"; thread: Thread; number: number };
 
+const SCROLLABLE_Y_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
+const INPUT_ENVELOPE_KEYS = new Set([
+  "value",
+  "label",
+  "valueLabel",
+  "kind",
+  "pageId",
+]);
+
 function syncTopLayerScrollVars(): void {
-  const host = document.getElementById("__pair_overlay_host__");
+  const host = document.getElementById(OVERLAY_HOST_ID);
   if (host?.hasAttribute("popover")) {
     host.style.setProperty("--pair-scroll-x", `${-window.scrollX}px`);
     host.style.setProperty("--pair-scroll-y", `${-window.scrollY}px`);
   }
 }
 
-const SCROLLABLE_Y_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
-
 export function findScrollContainer(el: Element | null): HTMLElement | null {
-  let cur: Element | null = el;
-  while (cur) {
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
     if (
       cur === document.body ||
       cur === document.documentElement ||
@@ -62,77 +72,60 @@ export function findScrollContainer(el: Element | null): HTMLElement | null {
     ) {
       return null;
     }
-    if (cur instanceof HTMLElement && cur.scrollHeight > cur.clientHeight + 1) {
-      if (SCROLLABLE_Y_OVERFLOW.has(window.getComputedStyle(cur).overflowY)) {
-        return cur;
-      }
+    if (
+      cur instanceof HTMLElement &&
+      cur.scrollHeight > cur.clientHeight + 1 &&
+      SCROLLABLE_Y_OVERFLOW.has(window.getComputedStyle(cur).overflowY)
+    ) {
+      return cur;
     }
-    cur = cur.parentElement;
   }
   return null;
 }
 
-function findFallbackScrollContainer(): HTMLElement | null {
-  const docEl = document.scrollingElement;
-  if (docEl && docEl.scrollHeight > docEl.clientHeight + 1) return null;
-  const pairScroll = document.querySelector(".pair-scroll");
-  if (
-    pairScroll instanceof HTMLElement &&
-    pairScroll.scrollHeight > pairScroll.clientHeight + 1
-  ) {
-    return pairScroll;
+function readScrollSurface(el: Element | null, rect: DOMRect) {
+  const container = findScrollContainer(el?.parentElement ?? null);
+  if (container) {
+    const cRect = container.getBoundingClientRect();
+    return {
+      container,
+      relTop: rect.top - cRect.top,
+      viewH: cRect.height,
+      scrollTop: container.scrollTop,
+      maxScroll: Math.max(0, container.scrollHeight - container.clientHeight),
+      safeTop: 16,
+      scrollTo: (top: number, behavior: ScrollBehavior) =>
+        container.scrollTo({ top, behavior }),
+    };
   }
-  return null;
-}
-
-function scrollRectInContainer(container: HTMLElement, rect: DOMRect): void {
-  const cRect = container.getBoundingClientRect();
-  const relTop = rect.top - cRect.top;
-  const safeTop = 16;
-  const bottomClipped =
-    rect.height < cRect.height * 0.6 &&
-    relTop + rect.height > cRect.height - 64;
-  if (relTop < safeTop || relTop > cRect.height - 120 || bottomClipped) {
-    const desiredTop = Math.max(safeTop, Math.round(cRect.height * 0.32));
-    const top = Math.max(0, container.scrollTop + relTop - desiredTop);
-    container.scrollTo({ top, behavior: "instant" });
-    syncTopLayerScrollVars();
-  }
+  const vh = readLayoutViewportSize().height;
+  const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
+  return {
+    container: null,
+    relTop: rect.top,
+    viewH: vh,
+    scrollTop: window.scrollY,
+    maxScroll: Math.max(0, document.documentElement.scrollHeight - vh),
+    safeTop: Math.max(16, stickyBottom + 16),
+    scrollTo: (top: number, behavior: ScrollBehavior) =>
+      window.scrollTo({ top, behavior }),
+  };
 }
 
 function scrollAnchorGeometry(anchor: Anchor): boolean {
   const geom =
     resolveAnchorGeometry(anchor) ?? resolveUnclippedAnchorGeometry(anchor);
   if (!geom) return false;
-  const { el, rect } = geom;
-  const container = findScrollContainer(el?.parentElement ?? null);
-  if (container) {
-    scrollRectInContainer(container, rect);
-    return true;
-  }
-  const vh = readLayoutViewportSize().height;
-  const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
-  const safeTop = Math.max(16, stickyBottom + 16);
+  const s = readScrollSurface(geom.el, geom.rect);
   const bottomClipped =
-    rect.height < vh * 0.6 && rect.top + rect.height > vh - 64;
-  if (rect.top < safeTop || rect.top > vh - 120 || bottomClipped) {
-    const desiredTop = Math.max(safeTop, Math.round(vh * 0.32));
-    const top = Math.max(0, window.scrollY + rect.top - desiredTop);
-    window.scrollTo({ top, behavior: "instant" });
+    geom.rect.height < s.viewH * 0.6 &&
+    s.relTop + geom.rect.height > s.viewH - 64;
+  if (s.relTop < s.safeTop || s.relTop > s.viewH - 120 || bottomClipped) {
+    const desiredTop = Math.max(s.safeTop, Math.round(s.viewH * 0.32));
+    s.scrollTo(Math.max(0, s.scrollTop + s.relTop - desiredTop), "instant");
     syncTopLayerScrollVars();
   }
   return true;
-}
-
-function resolveScrollBehavior(requested: ScrollBehavior): ScrollBehavior {
-  if (
-    requested === "smooth" &&
-    typeof window !== "undefined" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  ) {
-    return "instant";
-  }
-  return requested;
 }
 
 export function scrollAnchorToCenter(
@@ -141,62 +134,48 @@ export function scrollAnchorToCenter(
 ): { moved: boolean; container: HTMLElement | null } {
   const geom = resolveUnclippedAnchorGeometry(anchor);
   if (!geom) return { moved: false, container: null };
-  const behavior = resolveScrollBehavior(requestedBehavior);
-  const { el, rect } = geom;
-  const container = findScrollContainer(el?.parentElement ?? null);
-  if (container) {
-    const cRect = container.getBoundingClientRect();
-    const relTop = rect.top - cRect.top;
-    const focusH = Math.min(rect.height, cRect.height * 0.44);
-    const desiredTop = Math.max(24, Math.round((cRect.height - focusH) / 2));
-    const maxScroll = Math.max(
-      0,
-      container.scrollHeight - container.clientHeight,
-    );
-    const targetTop = Math.max(
-      0,
-      Math.min(
-        maxScroll,
-        Math.round(container.scrollTop + relTop - desiredTop),
-      ),
-    );
-    const moved = Math.abs(targetTop - container.scrollTop) >= 8;
-    if (moved) {
-      container.scrollTo({ top: targetTop, behavior });
-      syncTopLayerScrollVars();
-    }
-    return { moved, container };
-  }
-  const vh = readLayoutViewportSize().height;
-  const stickyBottom = stickyBottomForElement(collectTopStickyBars(), el);
-  const safeTop = Math.max(24, stickyBottom + 20);
-  const focusH = Math.min(rect.height, vh * 0.44);
-  const desiredTop = Math.max(safeTop, Math.round((vh - focusH) / 2));
-  const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+  const behavior: ScrollBehavior =
+    requestedBehavior === "smooth" &&
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : requestedBehavior;
+  const s = readScrollSurface(geom.el, geom.rect);
+  const safeTop = s.container ? 24 : Math.max(24, s.safeTop + 4);
+  const desiredTop = Math.max(
+    safeTop,
+    Math.round((s.viewH - Math.min(geom.rect.height, s.viewH * 0.44)) / 2),
+  );
   const targetTop = Math.max(
     0,
-    Math.min(maxScroll, Math.round(window.scrollY + rect.top - desiredTop)),
+    Math.min(s.maxScroll, Math.round(s.scrollTop + s.relTop - desiredTop)),
   );
-  const moved = Math.abs(targetTop - window.scrollY) >= 8;
+  const moved = Math.abs(targetTop - s.scrollTop) >= 8;
   if (moved) {
-    window.scrollTo({ top: targetTop, behavior });
+    s.scrollTo(targetTop, behavior);
     syncTopLayerScrollVars();
   }
-  return { moved, container: null };
+  return { moved, container: s.container };
 }
 
 export function scrollAnchorIfOffscreen(anchor: Anchor): void {
   if (scrollAnchorGeometry(anchor)) return;
   if (anchor.kind === "page" || typeof anchor.scrollY !== "number") return;
+  const docEl = document.scrollingElement;
+  const pairScroll =
+    docEl && docEl.scrollHeight > docEl.clientHeight + 1
+      ? null
+      : document.querySelector(".pair-scroll");
   const targetTop = Math.max(0, anchor.scrollY);
-  const fallback = findFallbackScrollContainer();
-  if (fallback) {
-    fallback.scrollTo({ top: targetTop, behavior: "instant" });
+  if (
+    pairScroll instanceof HTMLElement &&
+    pairScroll.scrollHeight > pairScroll.clientHeight + 1
+  ) {
+    pairScroll.scrollTo({ top: targetTop, behavior: "instant" });
   } else {
     window.scrollTo({ top: targetTop, behavior: "instant" });
   }
   syncTopLayerScrollVars();
-  // Give virtualized/recycled lists a moment to mount the row at scrollY, then refine.
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       if (scrollAnchorGeometry(anchor)) {
@@ -204,12 +183,6 @@ export function scrollAnchorIfOffscreen(anchor: Anchor): void {
       }
     });
   });
-}
-
-export function popoverKey(target: PopoverTarget): string {
-  if (target.kind === "note") return `note:${target.note.id}`;
-  if (target.kind === "thread") return `thread:${target.thread.id}`;
-  return "new";
 }
 
 export function popoverTargetIdentity(target: PopoverTarget): string {
@@ -231,7 +204,6 @@ export const OUTCOME_LABEL: Readonly<Record<NoteOutcome["result"], string>> = {
   answered: "Answered",
   unchanged: "Kept",
 };
-
 export const OUTCOME_DOT_CLASS: Readonly<
   Record<NoteOutcome["result"], string>
 > = {
@@ -244,11 +216,9 @@ export function extractCreatedId(
   value: unknown,
   key?: "thread" | "message",
 ): string | null {
-  if (typeof value !== "object" || value === null) return null;
-  const target: unknown = key ? Reflect.get(value, key) : value;
-  if (typeof target !== "object" || target === null) return null;
-  const id: unknown = Reflect.get(target, "id");
-  return typeof id === "string" ? id : null;
+  const rec = toRecord(value);
+  const target = rec && key ? toRecord(rec[key]) : rec;
+  return target && typeof target.id === "string" ? target.id : null;
 }
 
 export function activeItemId(active: ActiveSelection | null): string | null {
@@ -273,8 +243,7 @@ export function resolvePopoverTarget(
   notes: Note[],
   threads: Thread[],
 ): PopoverTarget | null {
-  if (!active) return null;
-  if (active.kind === "new") return active;
+  if (!active || active.kind === "new") return active;
   const numbers = computeItemNumbers(notes, threads);
   if (active.kind === "note") {
     const note = findItemById(notes, active.noteId);
@@ -291,13 +260,11 @@ export function resolvePopoverTarget(
 function normalizeStatusContext(
   context?:
     | string
-    | {
-        readonly artifactId?: string;
-        readonly runs?: FeedbackState["runs"];
-      },
-): { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] } {
-  if (typeof context === "string") return { artifactId: context };
-  return context ?? {};
+    | { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] },
+) {
+  return typeof context === "string"
+    ? { artifactId: context }
+    : (context ?? {});
 }
 
 export function activeThreadStatus(
@@ -335,85 +302,49 @@ export function activeThreadStatus(
   });
 }
 
-const INPUT_ENVELOPE_KEYS = new Set([
-  "value",
-  "label",
-  "valueLabel",
-  "kind",
-  "pageId",
-]);
-
-export interface ParsedInputEnvelope {
-  readonly value: unknown;
-  readonly label?: string;
-  readonly valueLabel?: string;
-  readonly kind?: string;
-  readonly pageId?: string;
-}
-
-function optTrimmedString(obj: object, key: string): string | undefined {
-  const val: unknown = Reflect.get(obj, key);
-  return typeof val === "string" && val.trim().length > 0
-    ? val.trim()
-    : undefined;
-}
-
-export function parseInputEnvelope(raw: unknown): ParsedInputEnvelope | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return null;
-  }
-  if (!("value" in raw)) return null;
-  const keys = Object.keys(raw);
-  if (!keys.every((k) => INPUT_ENVELOPE_KEYS.has(k))) return null;
+function parseInputEnvelope(raw: unknown) {
+  const rec = toRecord(raw);
+  if (!rec || !("value" in rec)) return null;
+  if (!Object.keys(rec).every((k) => INPUT_ENVELOPE_KEYS.has(k))) return null;
   return {
-    value: Reflect.get(raw, "value"),
-    label: optTrimmedString(raw, "label"),
-    valueLabel: optTrimmedString(raw, "valueLabel"),
-    kind: optTrimmedString(raw, "kind"),
-    pageId: optTrimmedString(raw, "pageId"),
+    value: rec.value,
+    label: readOptionalTrimmed(rec.label),
+    valueLabel: readOptionalTrimmed(rec.valueLabel),
   };
 }
 
-export function unwrapInputValue(raw: unknown): unknown {
-  const envelope = parseInputEnvelope(raw);
-  return envelope ? envelope.value : raw;
-}
+const unwrapInputValue = (raw: unknown): unknown => {
+  const env = parseInputEnvelope(raw);
+  return env ? env.value : raw;
+};
 
 export function cleanInputKey(key: string): string {
   const sep = key.indexOf("::");
-  if (sep < 0) return key;
-  const cleaned = key.slice(sep + 2).trim();
-  return cleaned || key;
-}
-
-function readObjectDisplayLabel(obj: object): string | null {
-  for (const field of ["valueLabel", "label", "title", "name"]) {
-    const val: unknown = Reflect.get(obj, field);
-    if (typeof val === "string" && val.trim().length > 0) return val.trim();
-  }
-  return null;
+  return sep < 0 ? key : key.slice(sep + 2).trim() || key;
 }
 
 function formatObjectInputValue(
-  value: object,
+  rec: Record<string, unknown>,
   options?: Readonly<Record<string, string>>,
 ): string {
-  const nested = parseInputEnvelope(value);
+  const nested = parseInputEnvelope(rec);
   if (nested) {
     return nested.valueLabel ?? formatInputValue(nested.value, options);
   }
-  const direct = readObjectDisplayLabel(value);
-  if (direct) return direct;
-  return Object.entries(value)
+  for (const field of ["valueLabel", "label", "title", "name"]) {
+    const label = readOptionalTrimmed(rec[field]);
+    if (label) return label;
+  }
+  return Object.entries(rec)
     .map(([k, v]) => {
       const formatted = formatInputValue(v, options);
       return formatted ? `${k}: ${formatted}` : "";
     })
-    .filter((part) => part.length > 0)
+    .filter(Boolean)
     .join(" · ");
 }
 
-export function formatInputValue(
+function formatInputValue(
   value: unknown,
   options?: Readonly<Record<string, string>>,
 ): string {
@@ -423,72 +354,49 @@ export function formatInputValue(
   if (Array.isArray(value)) {
     return value
       .map((item) => formatInputValue(item, options))
-      .filter((item) => item.length > 0)
+      .filter(Boolean)
       .join(" · ");
   }
-  if (typeof value === "object" && value !== null) {
-    return formatObjectInputValue(value, options);
-  }
-  return "";
-}
-
-function resolveInputLabel(
-  key: string,
-  envelopeLabel: string | undefined,
-  meta?: InputDescriptor,
-): string {
-  if (envelopeLabel) return envelopeLabel;
-  return meta?.label || cleanInputKey(key);
+  const rec = toRecord(value);
+  return rec ? formatObjectInputValue(rec, options) : "";
 }
 
 export function formatInputEntry(
   key: string,
   rawValue: unknown,
-  meta?: InputDescriptor,
+  meta: InputDescriptor = { label: "" },
 ): { label: string; display: string } {
-  const envelope = parseInputEnvelope(rawValue);
-  const label = resolveInputLabel(key, envelope?.label, meta);
-  if (envelope?.valueLabel) {
-    return { label, display: envelope.valueLabel };
-  }
-  const value = envelope ? envelope.value : rawValue;
-  const formatted = formatInputValue(value, meta?.options);
-  return { label, display: formatted || (meta?.emptyText ?? "None selected") };
+  const env = parseInputEnvelope(rawValue);
+  const label = env?.label || meta.label || cleanInputKey(key);
+  if (env?.valueLabel) return { label, display: env.valueLabel };
+  const formatted = formatInputValue(env ? env.value : rawValue, meta.options);
+  return { label, display: formatted || meta.emptyText || "None selected" };
 }
 
 function isFilledInputValue(raw: unknown): boolean {
   const value = unwrapInputValue(raw);
   if (value === null || value === undefined || value === false) return false;
   if (typeof value === "string") return value.trim().length > 0;
-  if (Array.isArray(value)) return value.length > 0;
-  return true;
+  return Array.isArray(value) ? value.length > 0 : true;
 }
 
 export function listChangedFilledInputs(
   feedback: FeedbackState,
 ): Array<[string, unknown]> {
   const prevInputs = feedback.submissions.at(-1)?.inputs ?? {};
-  const changed: Array<[string, unknown]> = [];
-  for (const [key, value] of Object.entries(feedback.inputs)) {
-    if (!isFilledInputValue(value)) continue;
-    if (
+  return Object.entries(feedback.inputs).filter(
+    ([key, value]) =>
+      isFilledInputValue(value) &&
       stableJson(unwrapInputValue(value)) !==
-      stableJson(unwrapInputValue(prevInputs[key]))
-    ) {
-      changed.push([key, value]);
-    }
-  }
-  return changed;
-}
-
-export function countChangedFilledInputs(feedback: FeedbackState): number {
-  return listChangedFilledInputs(feedback).length;
+        stableJson(unwrapInputValue(prevInputs[key])),
+  );
 }
 
 export function hasWideHtmlContent(html?: string, markdown?: string): boolean {
-  if (html && /<(?:table|pre)\b/i.test(html)) return true;
-  if (markdown && /```/.test(markdown)) return true;
-  return false;
+  return Boolean(
+    (html && /<(?:table|pre)\b/i.test(html)) ||
+    (markdown && /```/.test(markdown)),
+  );
 }
 
 export function findNoteOutcome(
@@ -496,15 +404,13 @@ export function findNoteOutcome(
   submissions: readonly Submission[],
 ): NoteOutcome | null {
   for (let i = submissions.length - 1; i >= 0; i -= 1) {
-    const outcomes = submissions[i]?.reply?.notes;
-    if (!outcomes) continue;
-    const match = outcomes.find((item) => item.noteId === noteId);
+    const match = submissions[i]?.reply?.notes?.find(
+      (n) => n.noteId === noteId,
+    );
     if (match) return match;
   }
   return null;
 }
-
-export const MAX_SEND_BADGE_COUNT = 99;
 
 export function countSendItems(
   feedback: FeedbackState,
@@ -513,54 +419,34 @@ export function countSendItems(
   const unsentNotes = feedback.notes.filter(
     (n) => !n.submittedIn && !n.draft,
   ).length;
-  const changedAnswers = countChangedFilledInputs(feedback);
   const files =
     Number.isFinite(attachedFileCount) && attachedFileCount > 0
       ? Math.floor(attachedFileCount)
       : 0;
-  return unsentNotes + changedAnswers + files;
+  return unsentNotes + listChangedFilledInputs(feedback).length + files;
 }
 
 export function formatSendBadgeCount(count: number): string {
   if (!Number.isFinite(count) || count <= 0) return "";
   const whole = Math.floor(count);
-  return whole > MAX_SEND_BADGE_COUNT ? `${MAX_SEND_BADGE_COUNT}+` : `${whole}`;
+  return whole > 99 ? "99+" : `${whole}`;
 }
 
-function isThreadNewlyResolved(thread: Thread): boolean {
-  if (!thread.resolved || !thread.resolvedAt) return false;
-  return !thread.lastSentAt || thread.resolvedAt > thread.lastSentAt;
-}
+const isThreadRelevant = (thread: Thread): boolean =>
+  !thread.resolved &&
+  (thread.includeInReview ||
+    !thread.lastSentAt ||
+    thread.updatedAt > thread.lastSentAt);
 
-function isThreadRelevantForSend(thread: Thread): boolean {
-  if (thread.resolved) return false;
-  if (thread.includeInReview) return true;
-  return !thread.lastSentAt || thread.updatedAt > thread.lastSentAt;
-}
-
-function hasSendableReview(input: {
-  noteCount: number;
-  includedThreadCount: number;
-  resolvedThreadCount: number;
-  feedback: FeedbackState;
-  summary: string;
-  options?: { attachmentCount?: number; hasIntent?: boolean };
-}): boolean {
-  return (
-    input.noteCount > 0 ||
-    input.includedThreadCount > 0 ||
-    input.resolvedThreadCount > 0 ||
-    countChangedFilledInputs(input.feedback) > 0 ||
-    (input.options?.attachmentCount ?? 0) > 0 ||
-    input.summary.trim().length > 0 ||
-    Boolean(input.options?.hasIntent)
-  );
-}
+const isThreadNewlyResolved = (thread: Thread): boolean =>
+  thread.resolved &&
+  Boolean(thread.resolvedAt) &&
+  (!thread.lastSentAt || (thread.resolvedAt ?? "") > thread.lastSentAt);
 
 export function partitionReviewQueue(
   feedback: FeedbackState,
   summary: string,
-  options?: { attachmentCount?: number; hasIntent?: boolean },
+  options: { attachmentCount?: number; hasIntent?: boolean } = {},
 ): {
   pending: Array<{ note: Note; num: number }>;
   drafts: Array<{ note: Note; num: number }>;
@@ -586,31 +472,26 @@ export function partitionReviewQueue(
     num: numbers.get(thread.id) ?? 1,
   }));
   const threads = numberedThreads.filter(({ thread }) =>
-    isThreadRelevantForSend(thread),
+    isThreadRelevant(thread),
   );
   const resolvedThreads = numberedThreads.filter(({ thread }) =>
     isThreadNewlyResolved(thread),
   );
-  const included = threads.filter(({ thread }) => thread.includeInReview);
-  const inputs = Object.entries(feedback.inputs);
-  const latestReply = feedback.submissions
-    .toReversed()
-    .find((s) => s.reply)?.reply;
-  const canSend = hasSendableReview({
-    noteCount: pending.length,
-    includedThreadCount: included.length,
-    resolvedThreadCount: resolvedThreads.length,
-    feedback,
-    summary,
-    options,
-  });
+  const canSend =
+    pending.length > 0 ||
+    threads.some(({ thread }) => thread.includeInReview) ||
+    resolvedThreads.length > 0 ||
+    listChangedFilledInputs(feedback).length > 0 ||
+    (options.attachmentCount ?? 0) > 0 ||
+    summary.trim().length > 0 ||
+    Boolean(options.hasIntent);
   return {
     pending,
     drafts,
     threads,
     resolvedThreads,
-    inputs,
-    latestReply,
+    inputs: Object.entries(feedback.inputs),
+    latestReply: feedback.submissions.toReversed().find((s) => s.reply)?.reply,
     canSend,
   };
 }
@@ -620,8 +501,9 @@ export function upsertAttachment(
   next: Attachment,
   replaceId?: string,
 ): Attachment[] {
-  if (!replaceId) return [...list, next];
-  return list.map((item) => (item.id === replaceId ? next : item));
+  return replaceId
+    ? list.map((item) => (item.id === replaceId ? next : item))
+    : [...list, next];
 }
 
 const sentThreadReadAcks = new WeakMap<OverlayTransport, Map<string, string>>();
@@ -630,7 +512,7 @@ function claimThreadReadAck(
   transport: OverlayTransport,
   thread: Thread | undefined,
 ): string | null {
-  if (!thread || !thread.unread) return null;
+  if (!thread?.unread) return null;
   let acked = sentThreadReadAcks.get(transport);
   if (!acked) {
     acked = new Map();
@@ -640,15 +522,6 @@ function claimThreadReadAck(
   if (acked.get(thread.id) === key) return null;
   acked.set(thread.id, key);
   return key;
-}
-
-function rollbackThreadReadAck(
-  transport: OverlayTransport,
-  threadId: string,
-  key: string,
-): void {
-  const acked = sentThreadReadAcks.get(transport);
-  if (acked?.get(threadId) === key) acked.delete(threadId);
 }
 
 export function openFeedbackSelection(
@@ -678,12 +551,11 @@ export function openFeedbackSelection(
   const ackKey = claimThreadReadAck(ctx.transport, thread);
   if (ackKey !== null) {
     void ctx.transport
-      .send({
-        type: "update_thread",
-        threadId: id,
-        unread: false,
-      })
-      .catch(() => rollbackThreadReadAck(ctx.transport, id, ackKey));
+      .send({ type: "update_thread", threadId: id, unread: false })
+      .catch(() => {
+        const acked = sentThreadReadAcks.get(ctx.transport);
+        if (acked?.get(id) === ackKey) acked.delete(id);
+      });
   }
   return {
     selection: { kind: "thread", threadId: id },
@@ -701,9 +573,8 @@ export function stableItemKey(id: string): string {
   return id;
 }
 
-export function resolveAliasedId(id: string): string {
-  return resolvedItemIds.get(id) ?? id;
-}
+export const resolveAliasedId = (id: string): string =>
+  resolvedItemIds.get(id) ?? id;
 
 export function aliasItemKey(fromId: string, toId: string): void {
   resolvedItemIds.set(fromId, toId);
@@ -712,53 +583,25 @@ export function aliasItemKey(fromId: string, toId: string): void {
   }
 }
 
-function reconcilePendingNotes(
-  prev: readonly Note[],
-  next: readonly Note[],
-  pending: readonly Note[],
+function reconcileOptimisticList<T extends { readonly id: string }>(
+  lists: {
+    readonly prev: readonly T[];
+    readonly next: readonly T[];
+    readonly pending: readonly T[];
+  },
+  isMatch: (opt: T, incoming: T) => boolean,
 ): void {
-  const prevIds = new Set(prev.map((n) => n.id));
-  const incoming = next.filter((n) => !prevIds.has(n.id));
+  const prevIds = new Set(lists.prev.map((item) => item.id));
+  const incoming = lists.next.filter((item) => !prevIds.has(item.id));
   if (incoming.length === 0) return;
   const used = new Set<string>();
-  const optNotes = [...prev.filter((n) => n.id.startsWith("opt-")), ...pending];
-  for (const opt of optNotes) {
-    if (resolvedItemIds.has(opt.id)) continue;
-    const match = incoming.find(
-      (n) =>
-        !used.has(n.id) &&
-        n.text === opt.text &&
-        n.anchor.kind === opt.anchor.kind,
-    );
-    if (match) {
-      used.add(match.id);
-      aliasItemKey(opt.id, match.id);
-    }
-  }
-}
-
-function reconcilePendingThreads(
-  prev: readonly Thread[],
-  next: readonly Thread[],
-  pending: readonly Thread[],
-): void {
-  const prevIds = new Set(prev.map((t) => t.id));
-  const incoming = next.filter((t) => !prevIds.has(t.id));
-  if (incoming.length === 0) return;
-  const used = new Set<string>();
-  const optThreads = [
-    ...prev.filter((t) => t.id.startsWith("opt-")),
-    ...pending,
+  const optItems = [
+    ...lists.prev.filter((item) => item.id.startsWith("opt-")),
+    ...lists.pending,
   ];
-  for (const opt of optThreads) {
+  for (const opt of optItems) {
     if (resolvedItemIds.has(opt.id)) continue;
-    const firstMd = opt.messages[0]?.markdown;
-    const match = incoming.find(
-      (t) =>
-        !used.has(t.id) &&
-        t.anchor.kind === opt.anchor.kind &&
-        t.messages[0]?.markdown === firstMd,
-    );
+    const match = incoming.find((it) => !used.has(it.id) && isMatch(opt, it));
     if (match) {
       used.add(match.id);
       aliasItemKey(opt.id, match.id);
@@ -766,44 +609,15 @@ function reconcilePendingThreads(
   }
 }
 
-function matchThreadOptimisticMessages(
-  incoming: readonly ThreadMessage[],
-  optMsgs: readonly ThreadMessage[],
-): void {
-  const used = new Set<string>();
-  for (const opt of optMsgs) {
-    if (resolvedItemIds.has(opt.id)) continue;
-    const match = incoming.find(
-      (m) =>
-        !used.has(m.id) &&
-        m.author === opt.author &&
-        m.markdown === opt.markdown,
-    );
-    if (match) {
-      used.add(match.id);
-      aliasItemKey(opt.id, match.id);
-    }
-  }
-}
+const matchOptNote = (opt: Note, item: Note): boolean =>
+  item.text === opt.text && item.anchor.kind === opt.anchor.kind;
 
-function reconcilePendingThreadMessages(
-  prev: readonly Thread[],
-  next: readonly Thread[],
-  pendingMap?: ReadonlyMap<string, readonly ThreadMessage[]>,
-): void {
-  const prevById = new Map(prev.map((t) => [t.id, t]));
-  for (const nextThread of next) {
-    const prevMsgs = prevById.get(nextThread.id)?.messages ?? [];
-    const prevMsgIds = new Set(prevMsgs.map((m) => m.id));
-    const incoming = nextThread.messages.filter((m) => !prevMsgIds.has(m.id));
-    if (incoming.length === 0) continue;
-    const optMsgs = [
-      ...prevMsgs.filter((m) => m.id.startsWith("opt-")),
-      ...(pendingMap?.get(nextThread.id) ?? []),
-    ];
-    if (optMsgs.length > 0) matchThreadOptimisticMessages(incoming, optMsgs);
-  }
-}
+const matchOptThread = (opt: Thread, item: Thread): boolean =>
+  item.anchor.kind === opt.anchor.kind &&
+  item.messages[0]?.markdown === opt.messages[0]?.markdown;
+
+const matchOptMsg = (opt: ThreadMessage, m: ThreadMessage): boolean =>
+  m.author === opt.author && m.markdown === opt.markdown;
 
 export function reconcileOptimisticAliases(
   prev: FeedbackState,
@@ -814,11 +628,24 @@ export function reconcileOptimisticAliases(
     threadMessages?: ReadonlyMap<string, readonly ThreadMessage[]>;
   },
 ): void {
-  reconcilePendingNotes(prev.notes, next.notes, pending?.notes ?? []);
-  reconcilePendingThreads(prev.threads, next.threads, pending?.threads ?? []);
-  reconcilePendingThreadMessages(
-    prev.threads,
-    next.threads,
-    pending?.threadMessages,
+  const p = pending ?? { notes: [], threads: [] };
+  reconcileOptimisticList(
+    { prev: prev.notes, next: next.notes, pending: p.notes },
+    matchOptNote,
   );
+  reconcileOptimisticList(
+    { prev: prev.threads, next: next.threads, pending: p.threads },
+    matchOptThread,
+  );
+  const prevById = new Map(prev.threads.map((t) => [t.id, t]));
+  for (const nextThread of next.threads) {
+    reconcileOptimisticList(
+      {
+        prev: prevById.get(nextThread.id)?.messages ?? [],
+        next: nextThread.messages,
+        pending: p.threadMessages?.get(nextThread.id) ?? [],
+      },
+      matchOptMsg,
+    );
+  }
 }

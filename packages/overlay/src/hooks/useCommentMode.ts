@@ -17,7 +17,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { findScrollContainer } from "../actions.ts";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
-import { ensureWindowGuard } from "../windowGuard.ts";
+import { ensureWindowGuard } from "../lib/dom.ts";
 import {
   buildRegionAnchor,
   hasActiveTextSelection,

@@ -1,7 +1,6 @@
 /**
- * Explicit OverlaySurface state machine (including SendPopover and multi-mode
- * StageMode), pure reducer, surface visibility selector, and Escape-key action
- * selector governing all overlay surfaces.
+ * Explicit OverlaySurface state machine, pure reducer, surface visibility
+ * selector, and Escape-key action selector governing all overlay surfaces.
  */
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import {
@@ -11,7 +10,7 @@ import {
 } from "../actions.ts";
 import type { ExcalidrawScene } from "../drawing/scene.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
-import type { HostModalSpec } from "../hostModalTypes.ts";
+import type { HostModalSpec } from "../hostBridge.ts";
 import { readDefaultCommentMode } from "./overlayPrefs.ts";
 
 export interface PopoverDraft {
@@ -97,13 +96,6 @@ export type LightboxReturn =
       editable?: boolean;
     };
 
-export interface LightboxSurface {
-  kind: "lightbox";
-  attachment?: Attachment;
-  image?: LightboxImage;
-  returnTo: LightboxReturn;
-}
-
 export type OverlaySurface =
   | { kind: "idle" }
   | PopoverSurface
@@ -116,19 +108,17 @@ export type OverlaySurface =
     }
   | { kind: "send" }
   | { kind: "outline" }
-  | {
-      kind: "compare";
-      leftRev?: number;
-      rightRev?: number;
-    }
-  | {
-      kind: "comments";
-      filterIds?: readonly string[];
-    }
+  | { kind: "compare"; leftRev?: number; rightRev?: number }
+  | { kind: "comments"; filterIds?: readonly string[] }
   | { kind: "settings"; initialTab?: string }
   | HostModalSurface
   | StageSurface
-  | LightboxSurface;
+  | {
+      kind: "lightbox";
+      attachment?: Attachment;
+      image?: LightboxImage;
+      returnTo: LightboxReturn;
+    };
 
 export type PopoverEdit =
   | { kind: "set_mode"; mode: "note" | "ask" }
@@ -159,7 +149,7 @@ export type SurfaceAction =
   | { type: "close_lightbox" }
   | { type: "dismiss_escape" };
 
-export interface SurfaceFlags {
+interface SurfaceFlags {
   selectionDisabled: boolean;
   selectionBarAllowed: boolean;
   dismissOutsideEnabled: boolean;
@@ -169,7 +159,7 @@ export interface SurfaceFlags {
   openThreadId: string | null;
 }
 
-export type EscapeAction =
+type EscapeAction =
   | { kind: "none" }
   | { kind: "close_lightbox" }
   | { kind: "attach_stage"; stage: StageSurface }
@@ -216,7 +206,6 @@ const BASE_FLAGS: SurfaceFlags = {
   activeId: null,
   openThreadId: null,
 };
-
 const MODAL_FLAGS: SurfaceFlags = {
   ...BASE_FLAGS,
   selectionDisabled: true,
@@ -224,26 +213,8 @@ const MODAL_FLAGS: SurfaceFlags = {
   dockVisible: false,
 };
 
-function restoreDraftIfEmpty(
-  surface: PopoverSurface,
-  draft: PopoverDraft,
-): PopoverSurface {
-  const isEmpty =
-    surface.draft.text.trim() === "" && surface.draft.attachments.length === 0;
-  return isEmpty ? { ...surface, draft } : surface;
-}
-
-function remapThreadSelection(
-  surface: OverlaySurface,
-  fromId: string,
-  toId: string,
-): OverlaySurface {
-  if (surface.kind !== "popover" || surface.selection.kind !== "thread") {
-    return surface;
-  }
-  if (surface.selection.threadId !== fromId) return surface;
-  return { ...surface, selection: { kind: "thread", threadId: toId } };
-}
+const hasDraftContent = (draft: PopoverDraft): boolean =>
+  draft.text.trim().length > 0 || draft.attachments.length > 0;
 
 function applyPopoverEdit(
   surface: OverlaySurface,
@@ -278,7 +249,9 @@ function applyPopoverEdit(
     case "clear_draft":
       return { ...surface, draft: EMPTY_DRAFT };
     case "restore_draft":
-      return restoreDraftIfEmpty(surface, edit.draft);
+      return hasDraftContent(surface.draft)
+        ? surface
+        : { ...surface, draft: edit.draft };
     default: {
       const exhaustive: never = edit;
       return exhaustive;
@@ -291,27 +264,22 @@ function applyHostModalEdit(
   edit: HostModalEdit,
 ): OverlaySurface {
   if (surface.kind !== "host-modal") return surface;
-  switch (edit.kind) {
-    case "set_value":
-      return {
-        ...surface,
-        values: { ...surface.values, [edit.fieldId]: edit.value },
-      };
-    case "add_attachment":
-      return {
-        ...surface,
-        attachments: [...surface.attachments, edit.attachment],
-      };
-    case "remove_attachment":
-      return {
-        ...surface,
-        attachments: surface.attachments.filter((a) => a.id !== edit.id),
-      };
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
+  if (edit.kind === "set_value") {
+    return {
+      ...surface,
+      values: { ...surface.values, [edit.fieldId]: edit.value },
+    };
   }
+  if (edit.kind === "add_attachment") {
+    return {
+      ...surface,
+      attachments: [...surface.attachments, edit.attachment],
+    };
+  }
+  return {
+    ...surface,
+    attachments: surface.attachments.filter((a) => a.id !== edit.id),
+  };
 }
 
 function cancelStageOrigin(origin: StageOrigin): OverlaySurface {
@@ -338,42 +306,34 @@ function applyStageEdit(
   edit: StageEdit,
 ): OverlaySurface {
   if (surface.kind !== "stage") return surface;
-  switch (edit.kind) {
-    case "switch_mode": {
-      const targetScene = surface.scenes[edit.mode];
-      if (surface.mode === edit.mode || !targetScene) return surface;
-      const syncedTarget =
-        edit.mode === "blank" && targetScene.elements.length === 0
-          ? {
-              ...targetScene,
-              canvasWidth: surface.scene.canvasWidth,
-              canvasHeight: surface.scene.canvasHeight,
-            }
-          : targetScene;
-      return {
-        ...surface,
-        mode: edit.mode,
-        scene: syncedTarget,
-        scenes: {
-          ...surface.scenes,
-          [surface.mode]: surface.scene,
-          [edit.mode]: syncedTarget,
-        },
-      };
-    }
-    case "set_scene":
-      return {
-        ...surface,
-        scene: edit.scene,
-        scenes: { ...surface.scenes, [surface.mode]: edit.scene },
-      };
-    case "cancel":
-      return cancelStageOrigin(surface.origin);
-    default: {
-      const exhaustive: never = edit;
-      return exhaustive;
-    }
+  if (edit.kind === "cancel") return cancelStageOrigin(surface.origin);
+  if (edit.kind === "set_scene") {
+    return {
+      ...surface,
+      scene: edit.scene,
+      scenes: { ...surface.scenes, [surface.mode]: edit.scene },
+    };
   }
+  const target = surface.scenes[edit.mode];
+  if (surface.mode === edit.mode || !target) return surface;
+  const synced =
+    edit.mode === "blank" && target.elements.length === 0
+      ? {
+          ...target,
+          canvasWidth: surface.scene.canvasWidth,
+          canvasHeight: surface.scene.canvasHeight,
+        }
+      : target;
+  return {
+    ...surface,
+    mode: edit.mode,
+    scene: synced,
+    scenes: {
+      ...surface.scenes,
+      [surface.mode]: surface.scene,
+      [edit.mode]: synced,
+    },
+  };
 }
 
 function applyStageAttached(
@@ -393,9 +353,7 @@ function applyStageAttached(
       draft: { text: "", attachments: [attachment] },
     };
   }
-  if (origin.kind === "send") {
-    return SEND_SURFACE;
-  }
+  if (origin.kind === "send") return SEND_SURFACE;
   if (origin.kind === "host-modal") {
     return {
       ...origin.modal,
@@ -461,70 +419,57 @@ function sameSelectionIdentity(
   if (a.kind === "thread" && b.kind === "thread") {
     return a.threadId === b.threadId;
   }
-  if (a.kind === "note" && b.kind === "note") {
-    return a.noteId === b.noteId;
-  }
-  return false;
+  return a.kind === "note" && b.kind === "note" && a.noteId === b.noteId;
 }
 
 function matchesRestoreGuard(
   surface: OverlaySurface,
   onlyIfIdleOrThreadId: string | undefined,
 ): boolean {
-  if (!onlyIfIdleOrThreadId) return true;
-  if (surface.kind === "idle") return true;
-  if (
+  if (!onlyIfIdleOrThreadId || surface.kind === "idle") return true;
+  return (
     surface.kind === "popover" &&
     surface.selection.kind === "thread" &&
     surface.selection.threadId === onlyIfIdleOrThreadId
-  ) {
-    return true;
-  }
-  return false;
-}
-
-function hasDraftContent(draft: PopoverDraft): boolean {
-  return draft.text.trim().length > 0 || draft.attachments.length > 0;
-}
-
-function mergePreservedPopoverDraft(
-  surface: OverlaySurface,
-  next: OverlaySurface,
-): OverlaySurface {
-  if (next.kind !== "popover" || surface.kind !== "popover") return next;
-  if (
-    !sameSelectionIdentity(surface.selection, next.selection) ||
-    !hasDraftContent(surface.draft)
-  ) {
-    return next;
-  }
-  return { ...next, draft: surface.draft };
+  );
 }
 
 function applySetSurface(
   surface: OverlaySurface,
-  action: {
-    next: OverlaySurface;
-    force?: boolean;
-    onlyIfIdleOrThreadId?: string;
-    onlyIfKind?: OverlaySurface["kind"];
-  },
+  action: Extract<SurfaceAction, { type: "set_surface" }>,
 ): OverlaySurface {
-  if (action.onlyIfKind && surface.kind !== action.onlyIfKind) {
-    return surface;
-  }
+  if (action.onlyIfKind && surface.kind !== action.onlyIfKind) return surface;
   if (!matchesRestoreGuard(surface, action.onlyIfIdleOrThreadId)) {
     return surface;
   }
-  if (action.force || action.next.kind === "idle") return action.next;
-  return mergePreservedPopoverDraft(surface, action.next);
+  if (
+    action.force ||
+    action.next.kind !== "popover" ||
+    surface.kind !== "popover"
+  ) {
+    return action.next;
+  }
+  return sameSelectionIdentity(surface.selection, action.next.selection) &&
+    hasDraftContent(surface.draft)
+    ? { ...action.next, draft: surface.draft }
+    : action.next;
+}
+
+function remapThreadId(
+  surface: OverlaySurface,
+  fromId: string,
+  toId: string,
+): OverlaySurface {
+  return surface.kind === "popover" &&
+    surface.selection.kind === "thread" &&
+    surface.selection.threadId === fromId
+    ? { ...surface, selection: { kind: "thread", threadId: toId } }
+    : surface;
 }
 
 function dismissEscape(surface: OverlaySurface): OverlaySurface {
   if (surface.kind === "lightbox") return closeLightbox(surface);
-  if (surface.kind === "stage") {
-    return applyStageEdit(surface, { kind: "cancel" });
-  }
+  if (surface.kind === "stage") return cancelStageOrigin(surface.origin);
   return IDLE_SURFACE;
 }
 
@@ -540,7 +485,7 @@ export function overlayReducer(
     case "host_modal_edit":
       return applyHostModalEdit(surface, action.edit);
     case "remap_thread_id":
-      return remapThreadSelection(surface, action.fromId, action.toId);
+      return remapThreadId(surface, action.fromId, action.toId);
     case "stage_edit":
       return applyStageEdit(surface, action.edit);
     case "stage_attached":
@@ -556,30 +501,18 @@ export function overlayReducer(
   }
 }
 
-function selectionIds(
-  selection: ActiveSelection,
-): Pick<SurfaceFlags, "activeId" | "openThreadId"> {
-  return {
-    activeId: activeItemId(selection),
-    openThreadId: selection.kind === "thread" ? selection.threadId : null,
-  };
-}
-
+const POPOVER_FLAGS: SurfaceFlags = {
+  ...BASE_FLAGS,
+  selectionDisabled: true,
+  dismissOutsideEnabled: true,
+};
 const STATIC_SURFACE_FLAGS: Readonly<
   Partial<Record<OverlaySurface["kind"], SurfaceFlags>>
 > = {
   idle: { ...BASE_FLAGS, selectionBarAllowed: true },
-  send: { ...BASE_FLAGS, selectionDisabled: true, dismissOutsideEnabled: true },
-  outline: {
-    ...BASE_FLAGS,
-    selectionDisabled: true,
-    dismissOutsideEnabled: true,
-  },
-  comments: {
-    ...BASE_FLAGS,
-    selectionDisabled: true,
-    dismissOutsideEnabled: true,
-  },
+  send: POPOVER_FLAGS,
+  outline: POPOVER_FLAGS,
+  comments: POPOVER_FLAGS,
   sheet: MODAL_FLAGS,
   compare: MODAL_FLAGS,
   settings: MODAL_FLAGS,
@@ -587,17 +520,20 @@ const STATIC_SURFACE_FLAGS: Readonly<
   stage: MODAL_FLAGS,
 };
 
+const selectionIds = (selection: ActiveSelection) => ({
+  activeId: activeItemId(selection),
+  openThreadId: selection.kind === "thread" ? selection.threadId : null,
+});
+
 export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
   const staticFlags = STATIC_SURFACE_FLAGS[surface.kind];
   if (staticFlags) return staticFlags;
   if (surface.kind === "popover") {
-    const ids = selectionIds(surface.selection);
     return {
       ...BASE_FLAGS,
       selectionBarAllowed: true,
       dismissOutsideEnabled: true,
-      activeId: ids.activeId,
-      openThreadId: ids.openThreadId,
+      ...selectionIds(surface.selection),
     };
   }
   if (surface.kind === "lightbox") {
@@ -607,14 +543,13 @@ export function selectSurfaceFlags(surface: OverlaySurface): SurfaceFlags {
     ) {
       return MODAL_FLAGS;
     }
-    if (surface.returnTo.kind === "idle") {
-      return { ...BASE_FLAGS, selectionDisabled: true };
-    }
-    return {
-      ...BASE_FLAGS,
-      selectionDisabled: true,
-      ...selectionIds(surface.returnTo.popover.selection),
-    };
+    return surface.returnTo.kind === "popover"
+      ? {
+          ...BASE_FLAGS,
+          selectionDisabled: true,
+          ...selectionIds(surface.returnTo.popover.selection),
+        }
+      : { ...BASE_FLAGS, selectionDisabled: true };
   }
   return BASE_FLAGS;
 }

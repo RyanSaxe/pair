@@ -2,54 +2,39 @@
  * Browser desktop notification preferences (localStorage-backed) and subtle
  * Web Audio chime for background agent replies when `document.hidden` is true.
  */
-
 import { readStorageString, writeStorageString } from "./storage.ts";
 
-export const NOTIF_DESKTOP_KEY = "pair:notif-desktop";
-export const NOTIF_SOUND_KEY = "pair:notif-sound";
+const NOTIF_DESKTOP_KEY = "pair:notif-desktop";
+const NOTIF_SOUND_KEY = "pair:notif-sound";
 
 export type DesktopNotifPermission = NotificationPermission | "unsupported";
 
-function isEnabledRaw(raw: string | null): boolean {
-  return raw === "on" || raw === "true" || raw === "1";
-}
+const isEnabledRaw = (raw: string | null): boolean =>
+  raw === "on" || raw === "true" || raw === "1";
 
-export function readDesktopNotifEnabled(): boolean {
-  return isEnabledRaw(readStorageString("local", NOTIF_DESKTOP_KEY));
-}
-
-export function writeDesktopNotifEnabled(enabled: boolean): void {
+export const readDesktopNotifEnabled = (): boolean =>
+  isEnabledRaw(readStorageString("local", NOTIF_DESKTOP_KEY));
+export const writeDesktopNotifEnabled = (enabled: boolean): void =>
   writeStorageString("local", NOTIF_DESKTOP_KEY, enabled ? "on" : "off");
-}
-
-export function readNotifSoundEnabled(): boolean {
-  return isEnabledRaw(readStorageString("local", NOTIF_SOUND_KEY));
-}
-
-export function writeNotifSoundEnabled(enabled: boolean): void {
+export const readNotifSoundEnabled = (): boolean =>
+  isEnabledRaw(readStorageString("local", NOTIF_SOUND_KEY));
+export const writeNotifSoundEnabled = (enabled: boolean): void =>
   writeStorageString("local", NOTIF_SOUND_KEY, enabled ? "on" : "off");
-}
 
 export function getDesktopNotifPermission(): DesktopNotifPermission {
-  if (
-    typeof window === "undefined" ||
+  return typeof window === "undefined" ||
     typeof window.Notification === "undefined"
-  ) {
-    return "unsupported";
-  }
-  return window.Notification.permission;
+    ? "unsupported"
+    : window.Notification.permission;
 }
 
 export async function requestDesktopNotifPermission(): Promise<DesktopNotifPermission> {
-  if (
-    typeof window === "undefined" ||
-    typeof window.Notification === "undefined"
-  ) {
-    return "unsupported";
-  }
+  if (getDesktopNotifPermission() === "unsupported") return "unsupported";
   try {
-    const result = await window.Notification.requestPermission();
-    return result || window.Notification.permission;
+    return (
+      (await window.Notification.requestPermission()) ||
+      window.Notification.permission
+    );
   } catch {
     return window.Notification.permission;
   }
@@ -82,11 +67,9 @@ function createAudioContext(): ChimeAudioContext | null {
     return new window.AudioContext();
   }
   const webkitCtor: unknown = Reflect.get(window, "webkitAudioContext");
-  if (typeof webkitCtor === "function") {
-    const constructed: unknown = Reflect.construct(webkitCtor, []);
-    return isChimeAudioContext(constructed) ? constructed : null;
-  }
-  return null;
+  if (typeof webkitCtor !== "function") return null;
+  const constructed: unknown = Reflect.construct(webkitCtor, []);
+  return isChimeAudioContext(constructed) ? constructed : null;
 }
 
 function scheduleChimeTones(ctx: ChimeAudioContext): void {
@@ -110,22 +93,16 @@ function scheduleChimeTones(ctx: ChimeAudioContext): void {
   window.setTimeout(closeOnce, 1000);
 }
 
-export function playNotificationChime(): void {
-  let ctx: ChimeAudioContext | null = null;
+function playNotificationChime(): void {
+  const ctx = createAudioContext();
+  if (!ctx) return;
   try {
-    ctx = createAudioContext();
-    if (!ctx) return;
     if (ctx.state === "suspended") {
       if (typeof ctx.resume === "function") {
-        const activeCtx = ctx;
         void ctx
           .resume()
-          .then(() => {
-            scheduleChimeTones(activeCtx);
-          })
-          .catch(() => {
-            void activeCtx.close().catch(() => undefined);
-          });
+          .then(() => scheduleChimeTones(ctx))
+          .catch(() => void ctx.close().catch(() => undefined));
       } else {
         void ctx.close().catch(() => undefined);
       }
@@ -133,7 +110,7 @@ export function playNotificationChime(): void {
     }
     scheduleChimeTones(ctx);
   } catch {
-    if (ctx) void ctx.close().catch(() => undefined);
+    void ctx.close().catch(() => undefined);
   }
 }
 
@@ -158,10 +135,8 @@ export function notifyBackgroundAgentReply(options: {
         { once: true },
       );
     } catch {
-      // Ignore Notification constructor errors in restricted contexts
+      // Ignore restricted Notification constructor errors.
     }
   }
-  if (readNotifSoundEnabled()) {
-    playNotificationChime();
-  }
+  if (readNotifSoundEnabled()) playNotificationChime();
 }

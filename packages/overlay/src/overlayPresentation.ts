@@ -9,19 +9,19 @@ import type {
   OverlayConfig,
   OverlayOutlineConfig,
   OverlayOutlinePage,
-  OverlayRevisionEntry,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
-import { readStorageJson, writeStorageJson } from "./state/storage.ts";
 import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
+import { readPositiveInt, readString, toRecord } from "./lib/decode.ts";
 import {
   anchorMatchesRoute,
   canonicalizeRevisionHref,
   stripRevisionQuery,
 } from "./route.ts";
-import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
 import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
+import { readStorageJson, writeStorageJson } from "./state/storage.ts";
+import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
 import { isCoarsePointer } from "./viewport.ts";
 
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
@@ -32,27 +32,11 @@ const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "sheet",
   "settings",
 ]);
-
-function buildPickStatus(): OverlaySyncState["statusPill"] {
-  return {
-    tone: "accent",
-    text: isCoarsePointer()
-      ? "Tap anything to comment"
-      : "Click anything to comment",
-    actionLabel: "Cancel",
-    action: { kind: "cancel_pick" },
-    bypassSuppress: true,
-  };
-}
-
-const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
-  tone: "accent",
-  text: "Drag to capture region",
-  actionLabel: "Cancel",
-  action: { kind: "cancel_capture" },
-  bypassSuppress: true,
-};
-
+const CONSOLE_HIDDEN_POPOVERS = new Set<OverlaySurface["kind"]>([
+  "comments",
+  "outline",
+  "send",
+]);
 export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "stage",
   "lightbox",
@@ -62,61 +46,13 @@ export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
   "host-modal",
 ]);
 
-function shouldHideConsole(
-  surface: OverlaySurface,
-  sidebarOpen?: boolean,
-  isSheetMode?: boolean,
-): boolean {
-  if (sidebarOpen) return true;
-  if (MODAL_BLOCKED_SURFACES.has(surface.kind)) return true;
-  if (isSheetMode && surface.kind === "popover") {
-    return true;
-  }
-  return (
-    surface.kind === "comments" ||
-    surface.kind === "outline" ||
-    surface.kind === "send"
-  );
-}
-
-function resolveLiveStatusText(
-  pillText: string | undefined,
-  pickMode: boolean,
-  captureMode: boolean,
-): string {
-  if (pillText) return pillText;
-  if (captureMode) return "Screenshot capture mode active";
-  return pickMode ? "Pick element to comment" : "";
-}
-
-function deriveInteractionFlags(input: {
-  surface: OverlaySurface;
-  flags: ReturnType<typeof selectSurfaceFlags>;
-  pickMode: boolean;
-  captureMode: boolean;
-}): {
-  commentActive: boolean;
-  allowShiftCapture: boolean;
-  selectionDisabled: boolean;
-  allowSelectionBar: boolean;
-} {
-  const { surface, flags, pickMode, captureMode } = input;
-  const shieldActive = pickMode || captureMode;
-  return {
-    commentActive: surface.kind === "idle",
-    allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
-    selectionDisabled: flags.selectionDisabled || shieldActive,
-    allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
-  };
-}
-
-export function shouldShowOutlineTrigger(
-  config: OverlayConfig,
-  liveOutline: OverlayOutlineConfig | undefined = config.outline,
-): boolean {
-  if (config.hostOwnsNavigation === true) return false;
-  return Boolean(liveOutline);
-}
+const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
+  tone: "accent",
+  text: "Drag to capture region",
+  actionLabel: "Cancel",
+  action: { kind: "cancel_capture" },
+  bypassSuppress: true,
+};
 
 export interface PastRevisionConsoleInfo {
   readonly currentRevision: number;
@@ -126,31 +62,14 @@ export interface PastRevisionConsoleInfo {
   readonly nextHref: string | null;
 }
 
-function canonicalEntryHref(
-  entry: OverlayRevisionEntry | undefined,
-  latestRevision: number,
-): string | null {
-  if (!entry) return null;
-  return canonicalizeRevisionHref(entry.href, {
-    revision: entry.revision,
-    isLatest: entry.revision === latestRevision,
-  });
+export function shouldShowOutlineTrigger(
+  config: OverlayConfig,
+  liveOutline: OverlayOutlineConfig | undefined = config.outline,
+): boolean {
+  return config.hostOwnsNavigation !== true && Boolean(liveOutline);
 }
 
-function findAdjacentRevisions(
-  revisions: readonly OverlayRevisionEntry[],
-  currentRevision: number,
-): {
-  readonly prev: OverlayRevisionEntry | undefined;
-  readonly next: OverlayRevisionEntry | undefined;
-} {
-  const asc = revisions.toSorted((a, b) => a.revision - b.revision);
-  const idx = asc.findIndex((r) => r.revision === currentRevision);
-  if (idx < 0) return { prev: undefined, next: undefined };
-  return { prev: asc[idx - 1], next: asc[idx + 1] };
-}
-
-export function buildPastRevisionConsoleInfo(
+function buildPastRevisionConsoleInfo(
   outline: OverlayOutlineConfig | undefined,
 ): PastRevisionConsoleInfo | null {
   if (!outline || outline.currentRevision >= outline.latestRevision) {
@@ -158,45 +77,48 @@ export function buildPastRevisionConsoleInfo(
   }
   const latestHref = stripRevisionQuery(outline.latestHref);
   const page = outline.pages.find((p) => p.current) ?? outline.pages[0];
-  const { prev, next } = findAdjacentRevisions(
-    page?.revisions ?? [],
-    outline.currentRevision,
+  const asc = (page?.revisions ?? []).toSorted(
+    (a, b) => a.revision - b.revision,
   );
-  const nextHref =
-    canonicalEntryHref(next, outline.latestRevision) ??
-    (outline.currentRevision + 1 === outline.latestRevision
-      ? latestHref
-      : null);
+  const idx = asc.findIndex((r) => r.revision === outline.currentRevision);
+  const toHref = (i: number): string | null => {
+    const entry = asc[i];
+    return entry
+      ? canonicalizeRevisionHref(entry.href, {
+          revision: entry.revision,
+          isLatest: entry.revision === outline.latestRevision,
+        })
+      : null;
+  };
   return {
     currentRevision: outline.currentRevision,
     latestRevision: outline.latestRevision,
     latestHref,
-    prevHref: canonicalEntryHref(prev, outline.latestRevision),
-    nextHref,
+    prevHref: idx > 0 ? toHref(idx - 1) : null,
+    nextHref:
+      (idx >= 0 ? toHref(idx + 1) : null) ??
+      (outline.currentRevision + 1 === outline.latestRevision
+        ? latestHref
+        : null),
   };
 }
 
 const OUTLINE_SEEN_PREFIX = "pair-overlay:outline-seen:";
 
-function parseSeenRevisionMap(raw: unknown): Record<string, number> {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    return {};
-  }
+function readOutlineSeenRevisions(
+  outlineId: string,
+): Readonly<Record<string, number>> {
+  const raw = outlineId
+    ? toRecord(readStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outlineId}`))
+    : null;
+  if (!raw) return {};
   const out: Record<string, number> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-      out[key] = Math.floor(value);
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) {
+      out[k] = Math.floor(v);
     }
   }
   return out;
-}
-
-export function readOutlineSeenRevisions(
-  outlineId: string,
-): Readonly<Record<string, number>> {
-  if (!outlineId) return {};
-  const parsed = readStorageJson("local", `${OUTLINE_SEEN_PREFIX}${outlineId}`);
-  return parsed ? parseSeenRevisionMap(parsed) : {};
 }
 
 export function markOutlinePageSeen(
@@ -222,18 +144,6 @@ export function isOutlinePageNew(
   return seenRev === undefined || page.latestRevision > seenRev;
 }
 
-export function countOutlineNewPages(
-  outline: OverlayOutlineConfig | undefined,
-  seen: Readonly<Record<string, number>>,
-): number {
-  if (!outline || outline.pages.length <= 1) return 0;
-  let count = 0;
-  for (const page of outline.pages) {
-    if (isOutlinePageNew(page, seen)) count += 1;
-  }
-  return count;
-}
-
 export function resolveOutlineBadgeState(
   outline: OverlayOutlineConfig | undefined,
 ): {
@@ -242,26 +152,23 @@ export function resolveOutlineBadgeState(
 } {
   if (!outline) return { seen: {}, badgeCount: 0 };
   const seen = readOutlineSeenRevisions(outline.id);
-  return { seen, badgeCount: countOutlineNewPages(outline, seen) };
+  const badgeCount =
+    outline.pages.length <= 1
+      ? 0
+      : outline.pages.filter((page) => isOutlinePageNew(page, seen)).length;
+  return { seen, badgeCount };
 }
 
-function threadTargetsOutlinePage(
+function threadTargetsPage(
   thread: Thread,
   page: OverlayOutlinePage,
   outlineId: string,
 ): boolean {
   if (thread.anchor.pageId) return thread.anchor.pageId === page.id;
-  if (!thread.anchor.route) return false;
-  return anchorMatchesRoute(thread.anchor, page.href, outlineId);
-}
-
-function readServerUnreadCount(page: OverlayOutlinePage): number {
-  const rawServer: unknown = Reflect.get(page, "unreadCount");
-  return typeof rawServer === "number" &&
-    Number.isFinite(rawServer) &&
-    rawServer > 0
-    ? Math.floor(rawServer)
-    : 0;
+  return Boolean(
+    thread.anchor.route &&
+    anchorMatchesRoute(thread.anchor, page.href, outlineId),
+  );
 }
 
 export function countUnreadRepliesForPage(opts: {
@@ -272,13 +179,17 @@ export function countUnreadRepliesForPage(opts: {
 }): number {
   let localCount = 0;
   for (const thread of opts.threads) {
-    if (thread.resolved || !opts.unreadThreadIds.has(thread.id)) continue;
-    if (thread.messages.at(-1)?.author !== "agent") continue;
-    if (threadTargetsOutlinePage(thread, opts.page, opts.outlineId)) {
+    if (
+      !thread.resolved &&
+      opts.unreadThreadIds.has(thread.id) &&
+      thread.messages.at(-1)?.author === "agent" &&
+      threadTargetsPage(thread, opts.page, opts.outlineId)
+    ) {
       localCount += 1;
     }
   }
-  return Math.max(localCount, readServerUnreadCount(opts.page));
+  const serverCount = readPositiveInt(toRecord(opts.page)?.unreadCount);
+  return Math.max(localCount, serverCount ?? 0);
 }
 
 export function buildOutlineExportHref(
@@ -286,44 +197,68 @@ export function buildOutlineExportHref(
   hubBase: string,
 ): string {
   const activePage = outline.pages.find((p) => p.current) ?? outline.pages[0];
-  const explicitArtifactId: unknown = activePage
-    ? Reflect.get(activePage, "artifactId")
+  const explicitId = activePage
+    ? readString(toRecord(activePage) ?? {}, "artifactId")
     : undefined;
   let exportId = outline.id;
-  if (typeof explicitArtifactId === "string" && explicitArtifactId.length > 0) {
-    exportId = explicitArtifactId;
+  if (explicitId) {
+    exportId = explicitId;
   } else if (outline.kind === "collection" && activePage) {
     exportId = `${outline.id}--${activePage.id}`;
   }
-  const rev = outline.currentRevision;
-  const base = hubBase.replace(/\/+$/, "");
-  return `${base}/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${rev}`;
+  return `${hubBase.replace(/\/+$/, "")}/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${outline.currentRevision}`;
 }
 
-function resolveConsoleStatus(input: {
-  pill: OverlaySyncState["statusPill"];
-  pickMode: boolean;
-  captureMode: boolean;
-}): OverlaySyncState["statusPill"] {
-  if (input.captureMode) return CAPTURE_STATUS_PILL;
-  if (input.pickMode) return buildPickStatus();
-  return input.pill;
+function resolveConsoleStatus(
+  pill: OverlaySyncState["statusPill"],
+  pickMode: boolean,
+  captureMode: boolean,
+): OverlaySyncState["statusPill"] {
+  if (captureMode) return CAPTURE_STATUS_PILL;
+  if (!pickMode) return pill;
+  return {
+    tone: "accent",
+    text: isCoarsePointer()
+      ? "Tap anything to comment"
+      : "Click anything to comment",
+    actionLabel: "Cancel",
+    action: { kind: "cancel_pick" },
+    bypassSuppress: true,
+  };
 }
 
-function isConsoleSuppressed(opts: {
-  readonly suppressStatusPill: boolean;
-  readonly consoleStatus: OverlaySyncState["statusPill"];
-  readonly pastRevision: PastRevisionConsoleInfo | null;
+function resolveLiveStatusText(
+  text: string | undefined,
+  pickMode: boolean,
+  captureMode: boolean,
+): string {
+  if (text) return text;
+  if (captureMode) return "Screenshot capture mode active";
+  return pickMode ? "Pick element to comment" : "";
+}
+
+function isConsoleHidden(input: {
+  surface: OverlaySurface;
+  sidebarOpen?: boolean;
+  isSheetMode?: boolean;
+  suppressStatusPill: boolean;
+  consoleStatus: OverlaySyncState["statusPill"];
+  pastRevision: PastRevisionConsoleInfo | null;
 }): boolean {
-  if (!opts.suppressStatusPill) return false;
-  return !opts.consoleStatus?.bypassSuppress && !opts.pastRevision;
-}
-
-function formatPastRevisionFallback(
-  pastRevision: PastRevisionConsoleInfo | null,
-): string | undefined {
-  if (!pastRevision) return undefined;
-  return `v${pastRevision.currentRevision} of ${pastRevision.latestRevision} · Read only`;
+  const { surface } = input;
+  if (
+    input.sidebarOpen ||
+    MODAL_BLOCKED_SURFACES.has(surface.kind) ||
+    CONSOLE_HIDDEN_POPOVERS.has(surface.kind) ||
+    (input.isSheetMode && surface.kind === "popover")
+  ) {
+    return true;
+  }
+  return (
+    input.suppressStatusPill &&
+    !input.consoleStatus?.bypassSuppress &&
+    !input.pastRevision
+  );
 }
 
 export function deriveOverlayPresentation(input: {
@@ -336,84 +271,73 @@ export function deriveOverlayPresentation(input: {
   sidebarOpen?: boolean;
   isSheetMode?: boolean;
   outline?: OverlayOutlineConfig;
-}): {
-  consoleStatus: OverlaySyncState["statusPill"];
-  pastRevision: PastRevisionConsoleInfo | null;
-  hideConsole: boolean;
-  hideDockTooltips: boolean;
-  outlineKind?: "artifact" | "collection";
-  outlineIsPast: boolean;
-  commentActive: boolean;
-  allowShiftCapture: boolean;
-  selectionDisabled: boolean;
-  allowSelectionBar: boolean;
-  liveStatusText: string;
-} {
-  const {
-    surface,
-    sync,
-    flags,
+}) {
+  const { surface, sync, flags, pickMode, captureMode, outline } = input;
+  const shieldActive = pickMode || captureMode;
+  const consoleStatus = resolveConsoleStatus(
+    sync.statusPill,
     pickMode,
     captureMode,
-    suppressStatusPill,
-    outline,
-  } = input;
-  const consoleStatus = resolveConsoleStatus({
-    pill: sync.statusPill,
-    pickMode,
-    captureMode,
-  });
-  const pastRevision =
-    pickMode || captureMode ? null : buildPastRevisionConsoleInfo(outline);
-  const hideConsole =
-    shouldHideConsole(surface, input.sidebarOpen, input.isSheetMode) ||
-    isConsoleSuppressed({ suppressStatusPill, consoleStatus, pastRevision });
+  );
+  const pastRevision = shieldActive
+    ? null
+    : buildPastRevisionConsoleInfo(outline);
+  const pastFallback = pastRevision
+    ? `v${pastRevision.currentRevision} of ${pastRevision.latestRevision} · Read only`
+    : undefined;
   return {
-    ...deriveInteractionFlags({ surface, flags, pickMode, captureMode }),
+    commentActive: surface.kind === "idle",
+    allowShiftCapture: !MODAL_BLOCKED_SURFACES.has(surface.kind) && !pickMode,
+    selectionDisabled: flags.selectionDisabled || shieldActive,
+    allowSelectionBar: flags.selectionBarAllowed && !shieldActive,
     consoleStatus,
     pastRevision,
-    hideConsole,
+    hideConsole: isConsoleHidden({
+      surface,
+      sidebarOpen: input.sidebarOpen,
+      isSheetMode: input.isSheetMode,
+      suppressStatusPill: input.suppressStatusPill,
+      consoleStatus,
+      pastRevision,
+    }),
     hideDockTooltips: DOCK_TOOLTIP_SUPPRESSED_SURFACES.has(surface.kind),
     outlineKind: outline?.kind,
     outlineIsPast: Boolean(pastRevision),
     liveStatusText: resolveLiveStatusText(
-      consoleStatus?.text ?? formatPastRevisionFallback(pastRevision),
+      consoleStatus?.text ?? pastFallback,
       pickMode,
       captureMode,
     ),
   };
 }
 
-export const OVERLAY_THEME_STORAGE_KEY = "pair-overlay:theme";
-export const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
+const OVERLAY_THEME_STORAGE_KEY = "pair-overlay:theme";
+const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
 export const SHADOW_THEME_STYLE_ID = "__pair_shadow_theme__";
 export const OVERLAY_THEME_CHANGED_EVENT = "pair-overlay:theme-changed";
 
-export interface OverlayThemeSelection {
+interface OverlayThemeSelection {
   readonly preset: ThemePresetId;
   readonly mode: ThemeMode;
 }
 
-export interface OverlayThemePayload extends OverlayThemeSelection {
+interface OverlayThemePayload extends OverlayThemeSelection {
   readonly themeCss?: string;
   readonly overlayThemeCss?: string;
 }
 
-export function isThemePresetId(raw: unknown): raw is ThemePresetId {
-  return (
-    typeof raw === "string" && THEME_PRESET_IDS.some((preset) => preset === raw)
-  );
+function isThemePresetId(raw: unknown): raw is ThemePresetId {
+  return typeof raw === "string" && THEME_PRESET_IDS.some((p) => p === raw);
 }
 
-export function isThemeMode(raw: unknown): raw is ThemeMode {
+function isThemeMode(raw: unknown): raw is ThemeMode {
   return raw === "system" || raw === "light" || raw === "dark";
 }
 
 export function isHostOptedIntoPairTheme(config?: {
   readonly proxyOrigin?: string;
 }): boolean {
-  if (config?.proxyOrigin) return false;
-  if (typeof document === "undefined") return false;
+  if (config?.proxyOrigin || typeof document === "undefined") return false;
   const root = document.documentElement;
   return (
     root.hasAttribute("data-theme-preset") ||
@@ -421,22 +345,10 @@ export function isHostOptedIntoPairTheme(config?: {
   );
 }
 
-export function isHostThemedElement(hostElement?: HTMLElement | null): boolean {
+function isHostThemedElement(hostElement?: HTMLElement | null): boolean {
   if (hostElement?.dataset.pairHostThemed === "true") return true;
   if (hostElement?.dataset.pairHostThemed === "false") return false;
   return isHostOptedIntoPairTheme();
-}
-
-export function readStoredOverlayTheme(): OverlayThemeSelection | null {
-  const parsed = readStorageJson("local", OVERLAY_THEME_STORAGE_KEY);
-  if (typeof parsed !== "object" || parsed === null) return null;
-  const rawPreset: unknown = Reflect.get(parsed, "preset");
-  const rawMode: unknown = Reflect.get(parsed, "mode");
-  if (!isThemePresetId(rawPreset) && !isThemeMode(rawMode)) return null;
-  return {
-    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
-    mode: isThemeMode(rawMode) ? rawMode : "system",
-  };
 }
 
 export function writeStoredOverlayTheme(theme: OverlayThemeSelection): void {
@@ -446,12 +358,11 @@ export function writeStoredOverlayTheme(theme: OverlayThemeSelection): void {
   });
 }
 
-function readThemeFromElement(
-  el: Element | null | undefined,
+function resolveThemeSelection(
+  rawPreset: unknown,
+  rawMode: unknown,
   fallback: OverlayThemeSelection,
 ): OverlayThemeSelection {
-  const rawPreset = el?.getAttribute("data-theme-preset");
-  const rawMode = el?.getAttribute("data-theme-mode");
   return {
     preset: isThemePresetId(rawPreset) ? rawPreset : fallback.preset,
     mode: isThemeMode(rawMode) ? rawMode : fallback.mode,
@@ -461,82 +372,84 @@ function readThemeFromElement(
 export function readInitialOverlayTheme(
   hostElement?: HTMLElement | null,
 ): OverlayThemeSelection {
-  const fallback = readStoredOverlayTheme() ?? {
+  const stored = toRecord(readStorageJson("local", OVERLAY_THEME_STORAGE_KEY));
+  const fallback = resolveThemeSelection(stored?.preset, stored?.mode, {
     preset: "catppuccin",
     mode: "system",
-  };
+  });
   const sourceEl =
     isHostThemedElement(hostElement) && typeof document !== "undefined"
       ? document.documentElement
       : hostElement;
-  return readThemeFromElement(sourceEl, fallback);
+  return resolveThemeSelection(
+    sourceEl?.getAttribute("data-theme-preset"),
+    sourceEl?.getAttribute("data-theme-mode"),
+    fallback,
+  );
 }
 
 export function formatShadowOverlayThemeCss(preset: ThemePresetId): string {
   const palettes = resolveThemePalettes({ preset });
-  const buildBlock = (
-    selector: string,
-    tokens: (typeof palettes)["light"],
+  const block = (
     scheme: "light" | "dark",
+    tokens: (typeof palettes)["light"],
   ): string => {
     const decls = [
       ...THEME_TOKEN_KEYS.map((key) => `  --${key}: ${tokens[key]};`),
       `  --blue: ${tokens.accent};`,
       `  color-scheme: ${scheme};`,
     ].join("\n");
-    return `${selector} {\n${decls}\n}`;
+    return `.ov-root[data-theme="${scheme}"] {\n${decls}\n}`;
   };
-  return [
-    buildBlock('.ov-root[data-theme="light"]', palettes.light, "light"),
-    buildBlock('.ov-root[data-theme="dark"]', palettes.dark, "dark"),
-  ].join("\n");
-}
-
-function asThemeRecord(raw: unknown): object | null {
-  return typeof raw === "object" && raw !== null ? raw : null;
+  return `${block("light", palettes.light)}\n${block("dark", palettes.dark)}`;
 }
 
 export function parseThemeConfigResponse(
   raw: unknown,
 ): OverlayThemePayload | null {
-  const root = asThemeRecord(raw);
-  const config = root ? asThemeRecord(Reflect.get(root, "config")) : null;
-  const theme = config ? asThemeRecord(Reflect.get(config, "theme")) : null;
+  const root = toRecord(raw);
+  const config = root ? toRecord(root.config) : null;
+  const theme = config ? toRecord(config.theme) : null;
   if (!root || !theme) return null;
-  const rawPreset: unknown = Reflect.get(theme, "preset");
-  const rawMode: unknown = Reflect.get(theme, "mode");
-  const themeCss: unknown = Reflect.get(root, "themeCss");
-  const overlayThemeCss: unknown = Reflect.get(root, "overlayThemeCss");
   return {
-    preset: isThemePresetId(rawPreset) ? rawPreset : "catppuccin",
-    mode: isThemeMode(rawMode) ? rawMode : "system",
-    themeCss: typeof themeCss === "string" ? themeCss : undefined,
+    preset: isThemePresetId(theme.preset) ? theme.preset : "catppuccin",
+    mode: isThemeMode(theme.mode) ? theme.mode : "system",
+    themeCss: typeof root.themeCss === "string" ? root.themeCss : undefined,
     overlayThemeCss:
-      typeof overlayThemeCss === "string" ? overlayThemeCss : undefined,
+      typeof root.overlayThemeCss === "string"
+        ? root.overlayThemeCss
+        : undefined,
   };
 }
 
-function upsertShadowThemeStyle(shadow: ShadowRoot, css: string): void {
-  let shadowStyle = shadow.getElementById(SHADOW_THEME_STYLE_ID);
-  if (!shadowStyle) {
-    shadowStyle = document.createElement("style");
-    shadowStyle.id = SHADOW_THEME_STYLE_ID;
-    shadow.append(shadowStyle);
+function upsertStyleTag(
+  parent: ShadowRoot | HTMLElement,
+  id: string,
+  css: string,
+): void {
+  const existing =
+    parent instanceof ShadowRoot
+      ? parent.getElementById(id)
+      : document.getElementById(id);
+  const tag = existing ?? document.createElement("style");
+  if (!existing) {
+    tag.id = id;
+    parent.append(tag);
   }
-  shadowStyle.textContent = css;
+  tag.textContent = css;
 }
 
-function upsertHostPageThemeStyle(css: string): void {
-  let liveStyle = document.getElementById(LIVE_THEME_STYLE_ID);
-  if (!liveStyle) {
-    liveStyle = document.createElement("style");
-    liveStyle.id = LIVE_THEME_STYLE_ID;
-    (document.head ?? document.documentElement).append(liveStyle);
+function applyThemeAttrs(el: HTMLElement, theme: OverlayThemeSelection): void {
+  el.setAttribute("data-theme-preset", theme.preset);
+  el.setAttribute("data-theme-mode", theme.mode);
+  if (theme.mode === "light" || theme.mode === "dark") {
+    el.setAttribute("data-theme", theme.mode);
+  } else {
+    el.removeAttribute("data-theme");
   }
-  liveStyle.textContent = css;
 }
 
-export function syncShadowRootThemeAttr(
+function syncShadowRootThemeAttr(
   hostElement: HTMLElement,
   shadow: ShadowRoot,
 ): void {
@@ -556,35 +469,27 @@ export function applyOverlayThemeToDom(
   hostElement: HTMLElement,
 ): void {
   writeStoredOverlayTheme({ preset: payload.preset, mode: payload.mode });
-  hostElement.setAttribute("data-theme-preset", payload.preset);
-  hostElement.setAttribute("data-theme-mode", payload.mode);
-  if (payload.mode === "light" || payload.mode === "dark") {
-    hostElement.setAttribute("data-theme", payload.mode);
-  } else {
-    hostElement.removeAttribute("data-theme");
-  }
-
+  applyThemeAttrs(hostElement, payload);
   const shadow = hostElement.shadowRoot;
   if (shadow) {
-    const css =
-      payload.overlayThemeCss || formatShadowOverlayThemeCss(payload.preset);
-    upsertShadowThemeStyle(shadow, css);
+    upsertStyleTag(
+      shadow,
+      SHADOW_THEME_STYLE_ID,
+      payload.overlayThemeCss || formatShadowOverlayThemeCss(payload.preset),
+    );
   }
-
   if (isHostThemedElement(hostElement)) {
-    const root = document.documentElement;
-    root.setAttribute("data-theme-preset", payload.preset);
-    root.setAttribute("data-theme-mode", payload.mode);
-    if (payload.mode === "light" || payload.mode === "dark") {
-      root.setAttribute("data-theme", payload.mode);
-    } else {
-      root.removeAttribute("data-theme");
+    applyThemeAttrs(document.documentElement, payload);
+    if (payload.themeCss) {
+      upsertStyleTag(
+        document.head ?? document.documentElement,
+        LIVE_THEME_STYLE_ID,
+        payload.themeCss,
+      );
     }
-    if (payload.themeCss) upsertHostPageThemeStyle(payload.themeCss);
   } else if (shadow) {
     syncShadowRootThemeAttr(hostElement, shadow);
   }
-
   window.dispatchEvent(
     new CustomEvent(OVERLAY_THEME_CHANGED_EVENT, {
       detail: {
@@ -619,8 +524,9 @@ export function resolveActiveOpenThreadId(
   surfaceKind: OverlaySurface["kind"],
   workbenchThreadId: string | null,
 ): string | null {
-  if (popoverThreadId) return popoverThreadId;
-  return surfaceKind === "sheet" ? workbenchThreadId : null;
+  return (
+    popoverThreadId ?? (surfaceKind === "sheet" ? workbenchThreadId : null)
+  );
 }
 
 export function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
@@ -651,9 +557,7 @@ export function installShadowThemeSync(
   hostElement: HTMLElement,
   shadow: ShadowRoot,
 ): () => void {
-  const sync = (): void => {
-    syncShadowRootThemeAttr(hostElement, shadow);
-  };
+  const sync = (): void => syncShadowRootThemeAttr(hostElement, shadow);
   const observer = new MutationObserver(sync);
   observer.observe(shadow, {
     childList: true,

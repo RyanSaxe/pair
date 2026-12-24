@@ -26,7 +26,7 @@ import {
   useHubIndex,
   type HubGroups,
 } from "../hooks/useHubIndex.ts";
-import { useListFlip } from "../hooks/useMotionPrimitives.ts";
+import { useListFlip } from "../hooks/surfaceMotion.ts";
 import { formatCompactAge } from "../hooks/workbenchTypes.ts";
 import {
   computeHubUnseenDelta,

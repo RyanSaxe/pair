@@ -4,10 +4,11 @@
  */
 import {
   createContext,
+  useCallback,
   useContext,
-  useEffect,
   useMemo,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -17,20 +18,84 @@ import {
   type RefObject,
 } from "react";
 import {
-  useModalFocus,
-  type ModalFocusOptions,
-} from "../hooks/useModalFocus.ts";
-import { usePresencePhase } from "../hooks/usePresencePhase.ts";
-import {
   composeSurfaceTranslate,
   type DragHandleProps,
   type ResizeEdge,
   type ResizeHandleControl,
   type SheetHeaderHandle,
   type SurfaceInteraction,
-} from "../hooks/useSurfaceInteraction.ts";
+} from "../hooks/surfaceInteraction.ts";
+import { useBlurOnClose, usePresencePhase } from "../hooks/surfaceMotion.ts";
+import {
+  useModalFocus,
+  type ModalFocusOptions,
+} from "../hooks/useModalFocus.ts";
+import type { OverlaySurface as OverlaySurfaceState } from "../state/surface.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
-import { SurfacePresenceContext } from "./surfacePresence.ts";
+
+export interface SurfacePresence {
+  readonly closing: boolean;
+  readonly onExited: () => void;
+}
+const OPEN_PRESENCE: SurfacePresence = { closing: false, onExited: () => {} };
+export const SurfacePresenceContext =
+  createContext<SurfacePresence>(OPEN_PRESENCE);
+
+type SurfaceKind = OverlaySurfaceState["kind"];
+const EXIT_ANIMATED_SURFACES = new Set<SurfaceKind>([
+  "sheet",
+  "send",
+  "outline",
+  "comments",
+  "settings",
+  "host-modal",
+  "popover",
+]);
+
+function SurfaceLayerSlot(props: {
+  readonly presence: SurfacePresence;
+  readonly children?: ReactNode;
+}): ReactElement {
+  const [lastOpen, setLastOpen] = useState(props.children);
+  if (!props.presence.closing && lastOpen !== props.children) {
+    setLastOpen(props.children);
+  }
+  return (
+    <SurfacePresenceContext.Provider value={props.presence}>
+      {props.presence.closing ? lastOpen : props.children}
+    </SurfacePresenceContext.Provider>
+  );
+}
+
+export function SurfaceLayers(props: {
+  readonly kind: SurfaceKind;
+  readonly children: ReactNode;
+}): ReactElement {
+  const [prevKind, setPrevKind] = useState(props.kind);
+  const [exiting, setExiting] = useState<SurfaceKind | null>(null);
+  if (prevKind !== props.kind) {
+    setPrevKind(props.kind);
+    let next: SurfaceKind | null = exiting === props.kind ? null : exiting;
+    if (EXIT_ANIMATED_SURFACES.has(prevKind)) next = prevKind;
+    if (next !== exiting) setExiting(next);
+  }
+  const onExited = useCallback((): void => setExiting(null), []);
+  const closingPresence = useMemo<SurfacePresence>(
+    () => ({ closing: true, onExited }),
+    [onExited],
+  );
+  const activeExit = exiting === props.kind ? null : exiting;
+  return (
+    <>
+      {activeExit !== null && (
+        <SurfaceLayerSlot key={activeExit} presence={closingPresence} />
+      )}
+      <SurfaceLayerSlot key={props.kind} presence={OPEN_PRESENCE}>
+        {props.children}
+      </SurfaceLayerSlot>
+    </>
+  );
+}
 
 const NO_MODAL_FOCUS: ModalFocusOptions = {
   autoFocus: false,
@@ -260,23 +325,6 @@ function SurfaceDialog(opts: {
       {isFloating && ix && <ResizeHandles control={ix.resizeHandles} />}
     </dialog>
   );
-}
-
-function useBlurOnClose(
-  closing: boolean,
-  dialogRef: RefObject<HTMLDialogElement | null>,
-): void {
-  useEffect(() => {
-    if (!closing) return;
-    const container = dialogRef.current;
-    if (!container) return;
-    const root = container.getRootNode();
-    const active =
-      root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-    if (active instanceof HTMLElement && container.contains(active)) {
-      active.blur();
-    }
-  }, [closing, dialogRef]);
 }
 
 function resolveStageProps(

@@ -8,7 +8,7 @@ import { X } from "lucide-react";
 import type {
   DragHandleProps,
   SheetHeaderHandle,
-} from "../hooks/useSurfaceInteraction.ts";
+} from "../hooks/surfaceInteraction.ts";
 import { useSurfaceChrome } from "./OverlaySurface.tsx";
 
 export interface SurfaceHeaderProps {

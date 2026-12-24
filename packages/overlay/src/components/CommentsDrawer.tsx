@@ -14,7 +14,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageSquare, Search, Sparkles } from "lucide-react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { useDockAnchoredSurface } from "../hooks/useSurfaceInteraction.ts";
+import { useDockAnchoredSurface } from "../dockAnchorLayout.ts";
 import type { DockSlot } from "../state/dockModel.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";

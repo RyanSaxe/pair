@@ -41,12 +41,61 @@ export interface SubmitUiState {
   setSheetError: (err: string | null) => void;
 }
 
-export interface PopoverSubmitContext {
+interface PopoverSubmitContext {
   env: StageEnv;
   sync: OverlaySyncState;
   ui: SubmitUiState;
   onAliasNoteKey?: (fromId: string, toId: string) => void;
   onAliasThreadKey?: (fromId: string, toId: string) => void;
+}
+
+function acquireSubmitGuard(ui: SubmitUiState): boolean {
+  if (ui.popoverSubmittingRef.current) return false;
+  ui.popoverSubmittingRef.current = true;
+  queueMicrotask(() => {
+    ui.popoverSubmittingRef.current = false;
+  });
+  ui.setPopoverError(null);
+  return true;
+}
+
+function readTrimmedDraft(draft: PopoverDraft): PopoverDraft | null {
+  const text = draft.text.trim();
+  if (text === "" && draft.attachments.length === 0) return null;
+  return { text, attachments: draft.attachments };
+}
+
+function makeOptimisticMessage(
+  markdown: string,
+  attachments: PopoverDraft["attachments"],
+  selectedOptionId?: string,
+): { msg: ThreadMessage; now: string } {
+  const now = new Date().toISOString();
+  return {
+    now,
+    msg: {
+      id: nextOptimisticId("msg"),
+      author: "reviewer",
+      markdown,
+      ...(selectedOptionId ? { selectedOptionId } : {}),
+      attachments,
+      delivery: { state: "waking", updatedAt: now },
+      createdAt: now,
+    },
+  };
+}
+
+function restorePopoverOnFailure(
+  ctx: PopoverSubmitContext,
+  targetId: string,
+  popover: PopoverSurface,
+): void {
+  ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
+  ctx.env.dispatch({
+    type: "set_surface",
+    onlyIfIdleOrThreadId: targetId,
+    next: popover,
+  });
 }
 
 function submitOptimisticNewNote(
@@ -85,11 +134,9 @@ function submitOptimisticNewNote(
     })
     .catch(() => {
       ctx.sync.optimistic.resolveNote(tempId);
-      ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
-      ctx.env.dispatch({
-        type: "set_surface",
-        onlyIfIdleOrThreadId: tempId,
-        next: { ...input.popover, draft: input.draft },
+      restorePopoverOnFailure(ctx, tempId, {
+        ...input.popover,
+        draft: input.draft,
       });
     });
 }
@@ -104,21 +151,15 @@ function submitOptimisticNewAsk(
   },
   ctx: PopoverSubmitContext,
 ): void {
-  const now = new Date().toISOString();
   const tempThreadId = nextOptimisticId("thread");
-  const tempMsgId = nextOptimisticId("msg");
-  const optimisticMsg: ThreadMessage = {
-    id: tempMsgId,
-    author: "reviewer",
-    markdown: input.draft.text,
-    attachments: input.draft.attachments,
-    delivery: { state: "waking", updatedAt: now },
-    createdAt: now,
-  };
+  const { msg, now } = makeOptimisticMessage(
+    input.draft.text,
+    input.draft.attachments,
+  );
   const optimisticThread: Thread = {
     id: tempThreadId,
     anchor: input.anchor,
-    messages: [optimisticMsg],
+    messages: [msg],
     includeInReview: true,
     resolved: false,
     unread: false,
@@ -146,11 +187,11 @@ function submitOptimisticNewAsk(
     })
     .then((res) => {
       const savedId = extractCreatedId(res, "thread");
-      const savedThread = savedId
-        ? { ...optimisticThread, id: savedId }
-        : undefined;
       if (savedId) ctx.onAliasThreadKey?.(tempThreadId, savedId);
-      ctx.sync.optimistic.resolveThread(tempThreadId, savedThread);
+      ctx.sync.optimistic.resolveThread(
+        tempThreadId,
+        savedId ? { ...optimisticThread, id: savedId } : undefined,
+      );
       if (savedId) {
         ctx.env.dispatch({
           type: "remap_thread_id",
@@ -162,90 +203,54 @@ function submitOptimisticNewAsk(
     })
     .catch(() => {
       ctx.sync.optimistic.resolveThread(tempThreadId);
-      ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
-      ctx.env.dispatch({
-        type: "set_surface",
-        onlyIfIdleOrThreadId: tempThreadId,
-        next: {
-          ...input.popover,
-          draft: input.draft,
-          mountKey: input.mountKey,
-        },
+      restorePopoverOnFailure(ctx, tempThreadId, {
+        ...input.popover,
+        draft: input.draft,
+        mountKey: input.mountKey,
       });
     });
 }
 
-function submitOptimisticEditNote(
-  input: { note: Note; popover: PopoverSurface; draft: PopoverDraft },
-  ctx: PopoverSubmitContext,
-): void {
-  ctx.sync.optimistic.patchNote(input.note.id, input.draft);
-  ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
-
-  void ctx.env.transport
-    .send({
-      type: "update_note",
-      noteId: input.note.id,
-      text: input.draft.text,
-      draft: false,
-      attachments: input.draft.attachments,
-    })
-    .then(() => {
-      ctx.sync.optimistic.patchNote(input.note.id, null);
-    })
-    .catch(() => {
-      ctx.sync.optimistic.patchNote(input.note.id, null);
-      ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
-      ctx.env.dispatch({
-        type: "set_surface",
-        onlyIfIdleOrThreadId: input.note.id,
-        next: { ...input.popover, draft: input.draft },
-      });
-    });
-}
-
-function submitOptimisticThreadReply(
+function sendOptimisticReply(
   thread: Thread,
-  draft: PopoverDraft,
+  payload: {
+    markdown: string;
+    attachments: PopoverDraft["attachments"];
+    selectedOptionId?: string;
+    onFail?: () => void;
+  },
   ctx: PopoverSubmitContext,
 ): void {
   if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return;
-  const now = new Date().toISOString();
-  const tempMsgId = nextOptimisticId("msg");
-  const optimisticMsg: ThreadMessage = {
-    id: tempMsgId,
-    author: "reviewer",
-    markdown: draft.text,
-    attachments: draft.attachments,
-    delivery: { state: "waking", updatedAt: now },
-    createdAt: now,
-  };
-  ctx.sync.optimistic.addThreadMessage(thread.id, optimisticMsg);
-  ctx.env.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
-
+  const { msg } = makeOptimisticMessage(
+    payload.markdown,
+    payload.attachments,
+    payload.selectedOptionId,
+  );
+  ctx.sync.optimistic.addThreadMessage(thread.id, msg);
   void ctx.env.transport
     .send({
       type: "add_thread_message",
       threadId: thread.id,
-      markdown: draft.text,
-      attachments: draft.attachments,
+      markdown: payload.markdown,
+      ...(payload.selectedOptionId
+        ? { selectedOptionId: payload.selectedOptionId }
+        : {}),
+      attachments: payload.attachments,
     })
     .then((res) => {
       const savedId = extractCreatedId(res, "message");
-      if (savedId) aliasItemKey(tempMsgId, savedId);
+      if (savedId) aliasItemKey(msg.id, savedId);
       ctx.sync.optimistic.resolveThreadMessage(
         thread.id,
-        tempMsgId,
-        savedId ? { ...optimisticMsg, id: savedId } : undefined,
+        msg.id,
+        savedId ? { ...msg, id: savedId } : undefined,
       );
     })
     .catch(() => {
-      ctx.sync.optimistic.resolveThreadMessage(thread.id, tempMsgId);
+      ctx.sync.optimistic.resolveThreadMessage(thread.id, msg.id);
       ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
-      ctx.env.dispatch({
-        type: "popover_edit",
-        edit: { kind: "restore_draft", draft },
-      });
+      payload.onFail?.();
     });
 }
 
@@ -254,18 +259,8 @@ export function submitPopoverSurface(
   popover: PopoverSurface,
   ctx: PopoverSubmitContext,
 ): void {
-  const trimmed = popover.draft.text.trim();
-  if (trimmed === "" && popover.draft.attachments.length === 0) return;
-  if (ctx.ui.popoverSubmittingRef.current) return;
-  ctx.ui.popoverSubmittingRef.current = true;
-  queueMicrotask(() => {
-    ctx.ui.popoverSubmittingRef.current = false;
-  });
-  ctx.ui.setPopoverError(null);
-  const draft: PopoverDraft = {
-    text: trimmed,
-    attachments: popover.draft.attachments,
-  };
+  const draft = readTrimmedDraft(popover.draft);
+  if (!draft || !acquireSubmitGuard(ctx.ui)) return;
   if (target.kind === "new") {
     if (target.mode === "note" && !ctx.env.readOnlyNotes) {
       submitOptimisticNewNote({ anchor: target.anchor, popover, draft }, ctx);
@@ -284,10 +279,38 @@ export function submitPopoverSurface(
   }
   if (target.kind === "note") {
     if (ctx.env.readOnlyNotes) return;
-    submitOptimisticEditNote({ note: target.note, popover, draft }, ctx);
+    ctx.sync.optimistic.patchNote(target.note.id, draft);
+    ctx.env.dispatch({ type: "set_surface", next: IDLE_SURFACE });
+    void ctx.env.transport
+      .send({
+        type: "update_note",
+        noteId: target.note.id,
+        text: draft.text,
+        draft: false,
+        attachments: draft.attachments,
+      })
+      .then(() => ctx.sync.optimistic.patchNote(target.note.id, null))
+      .catch(() => {
+        ctx.sync.optimistic.patchNote(target.note.id, null);
+        restorePopoverOnFailure(ctx, target.note.id, { ...popover, draft });
+      });
     return;
   }
-  submitOptimisticThreadReply(target.thread, draft, ctx);
+  if (target.thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return;
+  ctx.env.dispatch({ type: "popover_edit", edit: { kind: "clear_draft" } });
+  sendOptimisticReply(
+    target.thread,
+    {
+      markdown: draft.text,
+      attachments: draft.attachments,
+      onFail: () =>
+        ctx.env.dispatch({
+          type: "popover_edit",
+          edit: { kind: "restore_draft", draft },
+        }),
+    },
+    ctx,
+  );
 }
 
 export function convertNoteToAskThread(
@@ -296,27 +319,16 @@ export function convertNoteToAskThread(
   ctx: PopoverSubmitContext,
 ): void {
   if (note.submittedIn || ctx.env.readOnlyNotes) return;
-  const trimmed = popover.draft.text.trim();
-  if (trimmed === "" && popover.draft.attachments.length === 0) return;
-  if (ctx.ui.popoverSubmittingRef.current) return;
-  ctx.ui.popoverSubmittingRef.current = true;
-  queueMicrotask(() => {
-    ctx.ui.popoverSubmittingRef.current = false;
-  });
-  ctx.ui.setPopoverError(null);
-  const draft: PopoverDraft = {
-    text: trimmed,
-    attachments: popover.draft.attachments,
-  };
-  const mountKey =
-    popover.mountKey ??
-    popoverTargetIdentity({ kind: "note", note, number: 1 });
+  const draft = readTrimmedDraft(popover.draft);
+  if (!draft || !acquireSubmitGuard(ctx.ui)) return;
   submitOptimisticNewAsk(
     {
       anchor: note.anchor,
       popover,
       draft,
-      mountKey,
+      mountKey:
+        popover.mountKey ??
+        popoverTargetIdentity({ kind: "note", note, number: 1 }),
       onThreadCreated: () => {
         const resolvedId = resolveAliasedId(note.id);
         if (!resolvedId.startsWith(OPTIMISTIC_ID_PREFIX)) {
@@ -333,45 +345,19 @@ export function submitPopoverThreadOption(
   option: ThreadOption,
   ctx: PopoverSubmitContext,
 ): void {
-  if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return;
-  if (ctx.ui.popoverSubmittingRef.current) return;
-  ctx.ui.popoverSubmittingRef.current = true;
-  queueMicrotask(() => {
-    ctx.ui.popoverSubmittingRef.current = false;
-  });
-  ctx.ui.setPopoverError(null);
-  const now = new Date().toISOString();
-  const tempMsgId = nextOptimisticId("msg");
-  const optimisticMsg: ThreadMessage = {
-    id: tempMsgId,
-    author: "reviewer",
-    markdown: option.label,
-    selectedOptionId: option.id,
-    attachments: [],
-    delivery: { state: "waking", updatedAt: now },
-    createdAt: now,
-  };
-  ctx.sync.optimistic.addThreadMessage(thread.id, optimisticMsg);
-
-  void ctx.env.transport
-    .send({
-      type: "add_thread_message",
-      threadId: thread.id,
+  if (
+    thread.id.startsWith(OPTIMISTIC_ID_PREFIX) ||
+    !acquireSubmitGuard(ctx.ui)
+  ) {
+    return;
+  }
+  sendOptimisticReply(
+    thread,
+    {
       markdown: option.label,
       selectedOptionId: option.id,
       attachments: [],
-    })
-    .then((res) => {
-      const savedId = extractCreatedId(res, "message");
-      if (savedId) aliasItemKey(tempMsgId, savedId);
-      ctx.sync.optimistic.resolveThreadMessage(
-        thread.id,
-        tempMsgId,
-        savedId ? { ...optimisticMsg, id: savedId } : undefined,
-      );
-    })
-    .catch(() => {
-      ctx.sync.optimistic.resolveThreadMessage(thread.id, tempMsgId);
-      ctx.ui.setPopoverError(SAVE_ERROR_TEXT);
-    });
+    },
+    ctx,
+  );
 }

@@ -12,7 +12,7 @@ import {
   animateHighlightWash,
   animateOpenHeight,
   prefersReducedMotion,
-} from "../hooks/useMotionPrimitives.ts";
+} from "../hooks/surfaceMotion.ts";
 import {
   Check,
   ChevronRight,

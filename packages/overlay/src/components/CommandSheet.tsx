@@ -24,7 +24,7 @@ import {
   useWorkbenchMatchNav,
   type PendingWorkbenchReply,
 } from "../hooks/useCommandSheetData.ts";
-import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import { useWorkbenchData } from "../hooks/useWorkbenchData.ts";
 import {
   useWorkbenchDrafts,
@@ -72,7 +72,7 @@ import {
   resolveSelectedWorkbenchItem,
   resolveWorkbenchPlacement,
 } from "./commandSheetHelpers.ts";
-import { useInboxIncomingSections } from "../state/inboxIncoming.ts";
+import { useInboxIncomingSections } from "../hooks/useInboxIncoming.ts";
 import {
   useWorkbenchFilters,
   WorkbenchFilterBar,

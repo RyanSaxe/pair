@@ -6,7 +6,7 @@
 import type { ReactElement } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { copyTextSafely } from "../clipboard.ts";
+import { copyTextSafely } from "../lib/dom.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
 
 const DEFAULT_COPY_CONFIRM_MS = 1500;

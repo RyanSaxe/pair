@@ -42,10 +42,10 @@ import {
 import {
   useSurfaceInteraction,
   type SurfaceInteraction,
-} from "../hooks/useSurfaceInteraction.ts";
+} from "../hooks/surfaceInteraction.ts";
 import { useViewportTick } from "../hooks/useViewportTick.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
-import { renderBlockMarkdown, renderInlineMarkdown } from "../markdown.tsx";
+import { renderBlockMarkdown, renderInlineMarkdown } from "../lib/markdown.tsx";
 import {
   isTargetAnchorHidden,
   popoverMeta,

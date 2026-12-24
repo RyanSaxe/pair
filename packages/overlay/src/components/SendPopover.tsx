@@ -22,8 +22,8 @@ import {
   type DockSlot,
   type SafeInsets,
 } from "../state/dockModel.ts";
-import { useSurfaceInteraction } from "../hooks/useSurfaceInteraction.ts";
-import { useTextareaAutosize } from "../hooks/useTextareaAutosize.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useTextareaAutosize } from "../hooks/useOverlayEffects.ts";
 import { sendPopoverStyle } from "../popoverLayout.ts";
 import {
   UNDO_DELETE_DURATION_MS,

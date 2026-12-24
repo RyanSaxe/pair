@@ -16,12 +16,12 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { reconcileOptimisticAliases, resolveAliasedId } from "../actions.ts";
-import type { HostStatusMessage } from "../dockActions.ts";
-import { computeItemNumbers } from "../itemNumbers.ts";
+import type { HostStatusMessage } from "../hostBridge.ts";
+import { computeItemNumbers } from "../lib/dom.ts";
 import {
   matchesActiveCollectionPage,
   notifyLiveOutlineUpdate,
-} from "../state/hubHistory.ts";
+} from "../lib/navigation.ts";
 import { applyOptimisticFeedback } from "../state/optimistic.ts";
 import {
   deriveCalmLiveStatus,

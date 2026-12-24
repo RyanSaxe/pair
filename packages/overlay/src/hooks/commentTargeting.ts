@@ -5,7 +5,7 @@
  */
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
 import { computeStableSelector } from "../anchors.ts";
-import { isIgnoredElement } from "../chromeIgnore.ts";
+import { isIgnoredElement } from "../lib/dom.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 
 export interface BoxRect {

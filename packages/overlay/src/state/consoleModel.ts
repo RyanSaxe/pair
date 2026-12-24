@@ -9,6 +9,7 @@ import type {
   StatusLine,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
+import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
 import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
 import type { StatusSlot } from "./dockModel.ts";
 import { isOriginRelativeHref } from "./notifications.ts";
@@ -20,17 +21,18 @@ import type {
   StatusShelfItem,
 } from "./status.ts";
 
-export const MINUTE_MS = 60_000;
-export const DONE_PILL_DRAIN_MS = 8_000;
-const MAX_DRAWER_STEPS = 5;
+export { formatUpdatedAgo } from "./timeFormat.ts";
 
-export interface CalmElapsedFormat {
+const MINUTE_MS = 60_000;
+export const DONE_PILL_DRAIN_MS = 8_000;
+
+interface CalmElapsedFormat {
   readonly text: string;
   readonly isJustNow: boolean;
   readonly minutes: number;
 }
 
-export type CalmStatusKind =
+type CalmStatusKind =
   | "working"
   | "multi_working"
   | "waiting_for_you"
@@ -85,14 +87,12 @@ export interface ConsoleViewModel {
   readonly morphKey: string;
 }
 
-// ── Calm elapsed & per-agent run grouping ──
-
 const RUN_STATE_ORDER: Readonly<Record<LiveRun["state"], number>> = {
   running: 0,
   error: 1,
   done: 2,
 };
-const WAITING_FOR_YOU_PATTERN = /^waiting for (?:you|review)\b/i;
+const WAITING_FOR_YOU_RE = /^waiting for (?:you|review)\b/i;
 
 function formatCalmElapsed(elapsedMs: number): CalmElapsedFormat {
   const safeMs = Number.isFinite(elapsedMs) && elapsedMs > 0 ? elapsedMs : 0;
@@ -110,29 +110,18 @@ function formatCalmElapsed(elapsedMs: number): CalmElapsedFormat {
   };
 }
 
-export function formatCalmPillText(
+export const formatCalmPillText = (
   label: string,
   elapsed?: CalmElapsedFormat,
-): string {
-  return elapsed ? `${label} · ${elapsed.text}` : label;
-}
+): string => (elapsed ? `${label} · ${elapsed.text}` : label);
 
-export function formatCalmMobileText(
+export const formatCalmMobileText = (
   mobileLabel: string,
   elapsed?: CalmElapsedFormat,
-): string {
-  return !elapsed || elapsed.isJustNow
+): string =>
+  !elapsed || elapsed.isJustNow
     ? mobileLabel
     : `${mobileLabel} · ${elapsed.text}`;
-}
-
-function msUntilNextMinuteBoundary(startedAtMs: number, nowMs: number): number {
-  if (!Number.isFinite(startedAtMs) || !Number.isFinite(nowMs)) {
-    return MINUTE_MS;
-  }
-  const rem = Math.max(0, nowMs - startedAtMs) % MINUTE_MS;
-  return rem === 0 ? MINUTE_MS : MINUTE_MS - rem;
-}
 
 function parseTs(iso: string | undefined): number | null {
   if (!iso) return null;
@@ -145,18 +134,12 @@ function elapsedFromIso(
   endMs: number,
 ): CalmElapsedFormat {
   const startMs = parseTs(startedAt);
-  if (startMs === null || !Number.isFinite(endMs)) return formatCalmElapsed(0);
-  return formatCalmElapsed(Math.max(0, endMs - startMs));
+  return startMs === null || !Number.isFinite(endMs)
+    ? formatCalmElapsed(0)
+    : formatCalmElapsed(Math.max(0, endMs - startMs));
 }
 
-function readOptionalStr(obj: object, key: string): string | undefined {
-  const raw: unknown = Reflect.get(obj, key);
-  return typeof raw === "string" && raw.trim().length > 0
-    ? raw.trim()
-    : undefined;
-}
-
-export function extractThreadIdFromRunId(
+function extractThreadIdFromRunId(
   runId: string,
   threads?: readonly Thread[],
 ): string | undefined {
@@ -175,14 +158,12 @@ function fallbackStepText(state: LiveRun["state"]): string {
   return state === "error" ? "Stopped with an error" : "Working";
 }
 
-function resolveRunNav(
-  run: LiveRun,
-  threads?: readonly Thread[],
-): { threadId?: string; href?: string } {
+function resolveLiveRunNav(run: LiveRun, threads?: readonly Thread[]) {
+  const rec = toRecord(run);
   const threadId =
-    readOptionalStr(run, "threadId") ??
+    readOptionalTrimmed(rec?.threadId) ??
     extractThreadIdFromRunId(run.runId, threads);
-  const rawHref = readOptionalStr(run, "href");
+  const rawHref = readOptionalTrimmed(rec?.href);
   const href = rawHref && isOriginRelativeHref(rawHref) ? rawHref : undefined;
   return {
     ...(threadId ? { threadId } : {}),
@@ -197,7 +178,7 @@ function summarizeLiveRun(
 ): CalmRunSummary {
   const endMs =
     run.state === "running" ? nowMs : (parseTs(run.updatedAt) ?? nowMs);
-  const recentSteps = run.steps.slice(-MAX_DRAWER_STEPS);
+  const recentSteps = run.steps.slice(-5);
   return {
     runId: run.runId,
     label: run.label.trim() || "Agent",
@@ -207,7 +188,7 @@ function summarizeLiveRun(
     currentStep: recentSteps.at(-1)?.text.trim() || fallbackStepText(run.state),
     elapsed: elapsedFromIso(run.startedAt, endMs),
     recentSteps,
-    ...resolveRunNav(run, threads),
+    ...resolveLiveRunNav(run, threads),
   };
 }
 
@@ -238,11 +219,12 @@ function summarizeStatusLineRun(
 }
 
 function compareRuns(a: LiveRun, b: LiveRun): number {
-  const diff = RUN_STATE_ORDER[a.state] - RUN_STATE_ORDER[b.state];
-  if (diff !== 0) return diff;
-  return a.state === "running"
-    ? a.startedAt.localeCompare(b.startedAt)
-    : b.updatedAt.localeCompare(a.updatedAt);
+  return (
+    RUN_STATE_ORDER[a.state] - RUN_STATE_ORDER[b.state] ||
+    (a.state === "running"
+      ? a.startedAt.localeCompare(b.startedAt)
+      : b.updatedAt.localeCompare(a.updatedAt))
+  );
 }
 
 export function groupRunsForDrawer(
@@ -268,8 +250,12 @@ function extremaTimestamp(
   let acc: number | null = null;
   for (const run of runs) {
     const ms = parseTs(run[field]);
-    if (ms === null) continue;
-    if (acc === null || (mode === "min" ? ms < acc : ms > acc)) acc = ms;
+    if (
+      ms !== null &&
+      (acc === null || (mode === "min" ? ms < acc : ms > acc))
+    ) {
+      acc = ms;
+    }
   }
   return acc;
 }
@@ -282,28 +268,38 @@ function deriveDoneSummary(
   if (completedAtMs === null) return null;
   const sinceDone = Math.max(0, nowMs - completedAtMs);
   if (sinceDone >= DONE_PILL_DRAIN_MS) return null;
-  const recent = runs.filter((run) => {
-    const updated = parseTs(run.updatedAt);
+  const recent = runs.filter((r) => {
+    const updated = parseTs(r.updatedAt);
     return updated !== null && completedAtMs - updated <= DONE_PILL_DRAIN_MS;
   });
-  const activeWave = recent.length > 0 ? recent : runs.slice(0, 1);
-  if (activeWave.every((run) => Boolean(run.threadId))) return null;
-  const startMs =
-    extremaTimestamp(activeWave, "startedAt", "min") ?? completedAtMs;
+  const wave = recent.length > 0 ? recent : runs.slice(0, 1);
+  if (wave.every((run) => Boolean(run.threadId))) return null;
+  const startMs = extremaTimestamp(wave, "startedAt", "min") ?? completedAtMs;
   return {
     kind: "done",
     label: "Done",
     mobileLabel: "Done",
     elapsed: formatCalmElapsed(Math.max(0, completedAtMs - startMs)),
     drainRemainingMs: DONE_PILL_DRAIN_MS - sinceDone,
-    runs: activeWave,
-    hasDrawer: activeWave.length > 0,
+    runs: wave,
+    hasDrawer: wave.length > 0,
   };
+}
+
+function isWaitingForYouStatus(feedback: FeedbackState): boolean {
+  if (feedback.runs && Object.keys(feedback.runs).length > 0) return false;
+  const st = feedback.status;
+  return Boolean(
+    st?.text &&
+    st.state !== "done" &&
+    st.state !== "error" &&
+    WAITING_FOR_YOU_RE.test(st.text.trim()),
+  );
 }
 
 function deriveRunningSummary(
   running: readonly CalmRunSummary[],
-  allRuns: readonly CalmRunSummary[],
+  runs: readonly CalmRunSummary[],
   nowMs: number,
 ): CalmStatusSummary {
   if (running.length > 1) {
@@ -317,7 +313,7 @@ function deriveRunningSummary(
           ? formatCalmElapsed(0)
           : formatCalmElapsed(Math.max(0, nowMs - startMs)),
       tickAnchorMs: startMs ?? nowMs,
-      runs: allRuns,
+      runs,
       hasDrawer: true,
     };
   }
@@ -328,16 +324,9 @@ function deriveRunningSummary(
     mobileLabel: "Working",
     elapsed: single?.elapsed ?? formatCalmElapsed(0),
     tickAnchorMs: parseTs(single?.startedAt) ?? nowMs,
-    runs: allRuns,
+    runs,
     hasDrawer: true,
   };
-}
-
-function isWaitingForYouStatus(feedback: FeedbackState): boolean {
-  if (feedback.runs && Object.keys(feedback.runs).length > 0) return false;
-  const st = feedback.status;
-  if (!st?.text || st.state === "done" || st.state === "error") return false;
-  return WAITING_FOR_YOU_PATTERN.test(st.text.trim());
 }
 
 export function deriveCalmLiveStatus(
@@ -355,9 +344,9 @@ export function deriveCalmLiveStatus(
   }
   const runs = groupRunsForDrawer(feedback, nowMs);
   if (runs.length === 0) return null;
-  const running = runs.filter((run) => run.state === "running");
+  const running = runs.filter((r) => r.state === "running");
   if (running.length > 0) return deriveRunningSummary(running, runs, nowMs);
-  if (runs.some((run) => run.state === "error")) {
+  if (runs.some((r) => r.state === "error")) {
     return {
       kind: "error",
       label: "Agent stopped",
@@ -369,11 +358,12 @@ export function deriveCalmLiveStatus(
   return deriveDoneSummary(runs, nowMs);
 }
 
-function fallbackRunningStatusMs(feedback: FeedbackState): number | null {
+function fallbackStatusStartMs(feedback: FeedbackState): number | null {
   if (isWaitingForYouStatus(feedback)) return null;
   const st = feedback.status;
-  if (!st?.text || (st.state ?? "running") !== "running") return null;
-  return parseTs(st.startedAt ?? st.updatedAt);
+  return st?.text && (st.state ?? "running") === "running"
+    ? parseTs(st.startedAt ?? st.updatedAt)
+    : null;
 }
 
 function collectRunningStartMs(feedback: FeedbackState): number[] {
@@ -385,7 +375,7 @@ function collectRunningStartMs(feedback: FeedbackState): number[] {
     }
   }
   if (starts.length > 0) return starts;
-  const fallback = fallbackRunningStatusMs(feedback);
+  const fallback = fallbackStatusStartMs(feedback);
   return fallback === null ? [] : [fallback];
 }
 
@@ -395,13 +385,12 @@ export function nextRunsMinuteBoundaryMs(
 ): number | null {
   const starts = collectRunningStartMs(feedback);
   if (starts.length === 0) return null;
-  return starts.reduce(
-    (min, startMs) => Math.min(min, msUntilNextMinuteBoundary(startMs, nowMs)),
-    MINUTE_MS,
-  );
+  return starts.reduce((min, startMs) => {
+    if (!Number.isFinite(startMs) || !Number.isFinite(nowMs)) return min;
+    const rem = Math.max(0, nowMs - startMs) % MINUTE_MS;
+    return Math.min(min, rem === 0 ? MINUTE_MS : MINUTE_MS - rem);
+  }, MINUTE_MS);
 }
-
-// ── Top-Edge Console view model ──
 
 const CHIP_TONE_CLASS: Readonly<Record<StatusPillTone, string>> = {
   accent: "tec-chip is-accent",
@@ -430,15 +419,13 @@ export function resolveRunFreshness(
   if (updatedMs === null) return "fresh";
   const quietMs = Math.max(0, nowMs - updatedMs);
   if (quietMs >= staleRunMinutes * MINUTE_MS) return "stale";
-  const agingMinutes = Math.max(2, Math.floor(staleRunMinutes / 2));
-  return quietMs >= agingMinutes * MINUTE_MS ? "aging" : "fresh";
+  return quietMs >= Math.max(2, Math.floor(staleRunMinutes / 2)) * MINUTE_MS
+    ? "aging"
+    : "fresh";
 }
 
-export { formatUpdatedAgo } from "./timeFormat.ts";
-
-export function runThreadId(run: CalmRunSummary): string | undefined {
-  return run.threadId ?? extractThreadIdFromRunId(run.runId);
-}
+const runThreadId = (run: CalmRunSummary): string | undefined =>
+  run.threadId ?? extractThreadIdFromRunId(run.runId);
 
 export function isRunJumpable(
   run: CalmRunSummary,
@@ -474,28 +461,18 @@ export function resolveChipClass(
   return CHIP_TONE_CLASS[tone];
 }
 
-export function hasInlineChips(item: StatusShelfItem): boolean {
-  return Boolean(
+export const hasInlineChips = (item: StatusShelfItem): boolean =>
+  Boolean(
     item.retryTarget || item.copyText || (item.actionLabel && item.action),
   );
-}
 
-export function canRetractStatus(status: StatusPillModel): boolean {
-  if (status.dismissKey) return false;
-  const kind = status.action?.kind;
-  return (
-    kind !== "cancel_pick" &&
-    kind !== "cancel_capture" &&
-    kind !== "undo_delete"
-  );
-}
+const INTERACTIVE_TOOL_KINDS = new Set([
+  "cancel_pick",
+  "cancel_capture",
+  "undo_delete",
+]);
 
-export function hasStatusDrawer(status: StatusPillModel): boolean {
-  if (!status.drawerEnabled) return false;
-  return (status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true;
-}
-
-export function buildReplyShelfData(
+function buildReplyShelfData(
   status: StatusPillModel | null,
   dismissed: ReadonlySet<string>,
 ): ReplyShelfData | null {
@@ -510,28 +487,22 @@ export function buildReplyShelfData(
     : { key, label: status.secondaryLabel, action: status.secondaryAction };
 }
 
-function isUrgentStatus(status: StatusPillModel): boolean {
-  if (status.tone === "danger") return true;
-  if (status.tone === "warn" && !status.busy) return true;
-  const kind = status.action?.kind;
-  return kind === "reload_revision" || kind === "open_thread";
-}
+const isUrgentStatus = (status: StatusPillModel): boolean =>
+  status.tone === "danger" ||
+  (status.tone === "warn" && !status.busy) ||
+  status.action?.kind === "reload_revision" ||
+  status.action?.kind === "open_thread";
 
-function isPersistentAttentionShelf(item: StatusShelfItem): boolean {
-  return (
-    item.tone === "danger" ||
-    item.tone === "warn" ||
-    Boolean(item.action) ||
-    Boolean(item.retryTarget) ||
-    Boolean(item.copyText)
-  );
-}
+const isAttentionShelf = (item: StatusShelfItem): boolean =>
+  item.tone === "danger" ||
+  item.tone === "warn" ||
+  Boolean(item.action || item.retryTarget || item.copyText);
 
 function statusAttentionKey(status: StatusPillModel | null): string {
   if (!status) return "idle";
   const shelfKey = (status.shelves ?? [])
-    .filter(isPersistentAttentionShelf)
-    .map((item) => item.dismissKey ?? `${item.tone}:${item.text}`)
+    .filter(isAttentionShelf)
+    .map((i) => i.dismissKey ?? `${i.tone}:${i.text}`)
     .join("|");
   const secondaryKey = status.secondaryLabel ?? "";
   if (status.idle && !secondaryKey && !shelfKey) return "idle";
@@ -539,15 +510,6 @@ function statusAttentionKey(status: StatusPillModel | null): string {
     ? `${status.tone}:${status.text}:${status.action?.kind ?? ""}`
     : "calm";
   return `${urgentKey}#${secondaryKey}#${shelfKey}`;
-}
-
-function isInteractiveToolStatus(status: StatusPillModel): boolean {
-  const kind = status.action?.kind;
-  return (
-    kind === "cancel_pick" ||
-    kind === "cancel_capture" ||
-    kind === "undo_delete"
-  );
 }
 
 function stackUnderIdle(
@@ -569,6 +531,9 @@ function stackUnderIdle(
   };
 }
 
+const isInteractiveTool = (status: StatusPillModel | null): boolean =>
+  Boolean(status?.action && INTERACTIVE_TOOL_KINDS.has(status.action.kind));
+
 export function resolveUnsuppressedStatus(
   status: StatusPillModel | null,
   idleStatus: StatusPillModel | null | undefined,
@@ -578,19 +543,11 @@ export function resolveUnsuppressedStatus(
   },
 ): StatusPillModel | null {
   if (opts.hidden) return null;
-  const keepIdle =
-    opts.statusVisibility === "visible" || opts.statusVisibility === "tucked";
-  const raw = keepIdle
-    ? (stackUnderIdle(status, idleStatus) ?? status ?? idleStatus ?? null)
-    : status;
-  if (
-    raw &&
-    opts.statusVisibility === "hidden" &&
-    !isInteractiveToolStatus(raw)
-  ) {
-    return null;
+  if (opts.statusVisibility === "hidden") {
+    return isInteractiveTool(status) ? status : null;
   }
-  return raw;
+  if (opts.statusVisibility === "active") return status;
+  return stackUnderIdle(status, idleStatus) ?? status ?? idleStatus ?? null;
 }
 
 function buildConsoleMorphKey(opts: {
@@ -633,12 +590,12 @@ function buildConsoleMorphKey(opts: {
 }
 
 function resolveTuckedFlag(opts: {
-  readonly canRetract: boolean;
-  readonly hasAnyShelf: boolean;
-  readonly statusVisibility: StatusVisibility;
-  readonly attentionKey: string;
-  readonly tuckedForKey: string | null;
-  readonly expandedForKey: string | null;
+  canRetract: boolean;
+  hasAnyShelf: boolean;
+  statusVisibility: StatusVisibility;
+  attentionKey: string;
+  tuckedForKey: string | null;
+  expandedForKey: string | null;
 }): boolean {
   if (!opts.canRetract) return false;
   if (opts.tuckedForKey === opts.attentionKey) return true;
@@ -649,23 +606,39 @@ function resolveTuckedFlag(opts: {
   );
 }
 
-function resolveShellStyle(opts: {
-  readonly tucked: boolean;
-  readonly showDrawer: boolean;
-  readonly hasCopyFallback: boolean;
-  readonly hasAnyShelf: boolean;
-  readonly status: StatusPillModel | null;
-  readonly pastRevision: PastRevisionConsoleInfo | null;
-}): { readonly shellClass: string; readonly shellTone: StatusPillTone } {
+const hasStatusDrawer = (status: StatusPillModel | null): boolean =>
+  Boolean(
+    status?.drawerEnabled &&
+    ((status.runs?.length ?? 0) > 0 || status.drawerOfflineHandoff === true),
+  );
+
+const canRetractStatus = (status: StatusPillModel | null): boolean =>
+  Boolean(
+    status &&
+    !status.dismissKey &&
+    !INTERACTIVE_TOOL_KINDS.has(status.action?.kind ?? ""),
+  );
+
+function resolveShellClass(
+  tucked: boolean,
+  cardFlags: {
+    showDrawer: boolean;
+    hasCopyFallback: boolean;
+    hasAnyShelf: boolean;
+  },
+): string {
+  if (tucked) return "tec is-tucked";
   const isCard =
-    !opts.tucked &&
-    (opts.showDrawer || opts.hasCopyFallback || opts.hasAnyShelf);
-  const shellClass = opts.tucked
-    ? "tec is-tucked"
-    : "tec" + (isCard ? " is-card" : "");
-  const shellTone: StatusPillTone =
-    opts.status?.tone ?? (opts.pastRevision ? "warn" : "neutral");
-  return { shellClass, shellTone };
+    cardFlags.showDrawer || cardFlags.hasCopyFallback || cardFlags.hasAnyShelf;
+  return isCard ? "tec is-card" : "tec";
+}
+
+function resolveShellTone(
+  status: StatusPillModel | null,
+  pastRevision: PastRevisionConsoleInfo | null,
+): StatusPillTone {
+  if (status) return status.tone;
+  return pastRevision ? "warn" : "neutral";
 }
 
 function resolveCopyFallback(
@@ -673,8 +646,9 @@ function resolveCopyFallback(
   copyFallback: { readonly key: string; readonly text: string } | null,
   attentionKey: string,
 ): string | null {
-  if (!status || copyFallback?.key !== attentionKey) return null;
-  return copyFallback.text;
+  return status && copyFallback?.key === attentionKey
+    ? copyFallback.text
+    : null;
 }
 
 export function deriveConsoleModel(opts: {
@@ -692,8 +666,8 @@ export function deriveConsoleModel(opts: {
   const shelves = status?.shelves ?? [];
   const replyShelf = buildReplyShelfData(status, opts.dismissedReplies);
   const attentionKey = statusAttentionKey(status);
-  const hasDrawer = status !== null && hasStatusDrawer(status);
-  const canRetract = status !== null && canRetractStatus(status);
+  const hasDrawer = hasStatusDrawer(status);
+  const canRetract = canRetractStatus(status);
   const showDrawer = hasDrawer && opts.drawerOpen;
   const copyFallbackText = resolveCopyFallback(
     status,
@@ -709,14 +683,7 @@ export function deriveConsoleModel(opts: {
     tuckedForKey: opts.tuckedForKey,
     expandedForKey: opts.expandedForKey,
   });
-  const { shellClass, shellTone } = resolveShellStyle({
-    tucked,
-    showDrawer,
-    hasCopyFallback: copyFallbackText !== null,
-    hasAnyShelf,
-    status,
-    pastRevision,
-  });
+  const hasCopyFallback = copyFallbackText !== null;
   return {
     primary: status,
     shelves,
@@ -728,8 +695,12 @@ export function deriveConsoleModel(opts: {
     canRetract,
     tucked,
     copyFallbackText,
-    shellClass,
-    shellTone,
+    shellClass: resolveShellClass(tucked, {
+      showDrawer,
+      hasCopyFallback,
+      hasAnyShelf,
+    }),
+    shellTone: resolveShellTone(status, pastRevision),
     morphKey: buildConsoleMorphKey({
       primary: status,
       shelves,
@@ -737,7 +708,7 @@ export function deriveConsoleModel(opts: {
       replyShelfKey: replyShelf?.key ?? "",
       tucked,
       showDrawer,
-      hasCopyFallback: copyFallbackText !== null,
+      hasCopyFallback,
       drawerMorphTick: opts.drawerMorphTick,
     }),
   };

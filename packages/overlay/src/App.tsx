@@ -8,7 +8,7 @@ import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { measureSelectorBox } from "./anchors.ts";
 import * as stageOps from "./drawing/stageSession.ts";
 import { Dock } from "./components/Dock.tsx";
-import { SurfaceLayers } from "./components/surfacePresence.ts";
+import { SurfaceLayers } from "./components/OverlaySurface.tsx";
 import {
   buildSendSurfaceState,
   OverlayInteractionBoxes,
@@ -22,7 +22,7 @@ import {
   useSyncVisualViewportVars,
   useVisualViewportSelect,
 } from "./viewport.ts";
-import type { DockActionRegistry } from "./dockActions.ts";
+import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
 import type { StageEnv } from "./drawing/stageSession.ts";
 import { useCommentMode } from "./hooks/useCommentMode.ts";
 import { useActiveDockSlot } from "./hooks/useDockController.ts";
@@ -30,19 +30,23 @@ import { useDockFolded } from "./state/dockModel.ts";
 import { toggleDockSlotEdge } from "./state/overlayPrefs.ts";
 import { useSafeRect } from "./hooks/useSafeRect.ts";
 import {
-  useDockActionsState,
+  useHashTarget,
   useHostModalCommands,
+  useOverlayRouteConfig,
+  useOverlayShortcuts,
+  usePageImageLightbox,
+  usePendingOpen,
   useSendFileUploads,
-} from "./hooks/useHostOverlayBridge.ts";
+  useSidebarOpenAttr,
+  useStagePersistDispatch,
+} from "./hooks/useOverlayEffects.ts";
 import { NavProgressBar } from "./components/NavProgressBar.tsx";
 import { useNotifications } from "./hooks/useNotifications.ts";
-import { usePageImageLightbox } from "./hooks/usePageImageLightbox.ts";
 import { useOverlaySync } from "./hooks/useOverlayState.ts";
-import { useHashTarget } from "./hooks/useHashTarget.ts";
-import { usePendingOpen } from "./hooks/usePendingOpen.ts";
-import { useRoutePath } from "./hooks/useRoutePath.ts";
 import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import { summarizeUnifiedThreads } from "./hooks/workbenchTypes.ts";
+import { ensureWindowGuard } from "./lib/dom.ts";
+import { useRoutePath } from "./lib/navigation.ts";
 import {
   deriveOverlayPresentation,
   isDockPopoverSurface,
@@ -64,10 +68,6 @@ import {
   filterItemsByRevision,
   navigateHostOrAssign,
 } from "./route.ts";
-import {
-  useOverlayRouteConfig,
-  useSidebarOpenAttr,
-} from "./state/hubHistory.ts";
 import { useHubUnseenSummary } from "./state/hubSeen.ts";
 import {
   countUnifiedInboxItems,
@@ -106,11 +106,8 @@ import {
   openReviewSheet,
   resolveInitialOverlaySurface,
   smoothJumpToFeedbackItem,
-  useOverlayShortcuts,
-  useStagePersistDispatch,
 } from "./surfaceActions.ts";
 import type { OverlayTransport } from "./transport.ts";
-import { ensureWindowGuard } from "./windowGuard.ts";
 
 export interface OverlayAppProps {
   config: OverlayConfig;
