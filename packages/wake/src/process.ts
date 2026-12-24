@@ -8,6 +8,7 @@ import type {
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_ANCESTOR_DEPTH = 8;
 const PS_TIMEOUT_MS = 1000;
+const WIN_PS_TIMEOUT_MS = 4000;
 
 export function readErrorProp(err: unknown, key: string): unknown {
   if (typeof err === "object" && err !== null && key in err) {
@@ -37,13 +38,31 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 function readProcessStartMs(pid: number): number | null {
+  if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
-    const stdout = execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
-      encoding: "utf8",
-      env: { ...process.env, LC_ALL: "C" },
-      timeout: PS_TIMEOUT_MS,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    const stdout =
+      process.platform === "win32"
+        ? execFileSync(
+            "powershell.exe",
+            [
+              "-NoProfile",
+              "-NonInteractive",
+              "-Command",
+              `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToUniversalTime().ToString('o')`,
+            ],
+            {
+              encoding: "utf8",
+              timeout: WIN_PS_TIMEOUT_MS,
+              stdio: ["ignore", "pipe", "ignore"],
+              windowsHide: true,
+            },
+          )
+        : execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+            encoding: "utf8",
+            env: { ...process.env, LC_ALL: "C" },
+            timeout: PS_TIMEOUT_MS,
+            stdio: ["ignore", "pipe", "ignore"],
+          });
     const startMs = Date.parse(stdout.trim());
     return Number.isNaN(startMs) ? null : startMs;
   } catch {
@@ -57,7 +76,6 @@ function readProcessStartMs(pid: number): number | null {
  */
 export function isSameProcessSince(pid: number, sinceMs: number): boolean {
   if (!isProcessAlive(pid)) return false;
-  if (process.platform === "win32") return true;
   const startMs = readProcessStartMs(pid);
   return startMs !== null && startMs <= sinceMs;
 }
