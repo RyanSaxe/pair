@@ -185,21 +185,15 @@ function buildEval03Checks(options) {
 }
 
 async function injectEval03Feedback(sandbox, session) {
-  const fbRes = await postJson(
-    `${sandbox.url}/api/targets/${encodeURIComponent(session.id)}/feedback`,
-    {
-      revision: session.round,
-      summary: "Decision settled: use per-API-key rate limiting",
-      items: [
-        {
-          id: "note-1",
-          kind: "note",
-          text: "Decision settled: use per-API-key rate limiting. Update Agreed, remove all open decisions from the round pages, transition to plan phase via update_collection, and reply to this feedback batch.",
-        },
-      ],
-    },
-  );
-  return fbRes.json?.feedback?.id ?? null;
+  const base = `${sandbox.url}/__pair/api/artifacts/${encodeURIComponent(session.id)}`;
+  await postJson(`${base}/notes`, {
+    anchor: { kind: "page" },
+    text: "Decision settled: use per-API-key rate limiting. Update Agreed, remove all open decisions from the round pages, transition to plan phase via update_collection, and reply to this feedback batch.",
+  });
+  const subRes = await postJson(`${base}/submissions`, {
+    summary: "Decision settled: use per-API-key rate limiting",
+  });
+  return subRes.json?.submission?.id ?? null;
 }
 
 async function verifyEval03FinalState(options) {
@@ -365,39 +359,40 @@ const EMPTY_CHART_CHECK = {
 };
 
 async function seedEval05ArtifactAndSketch(sandbox) {
-  const created = await postJson(`${sandbox.url}/api/artifacts`, {
+  const created = sandbox.hub.store.createArtifact({
     title: "Service Telemetry",
     kind: "tsx",
     content: EVAL05_SEED_TSX,
     namespace: "telemetry",
   });
-  const artifactId = created.json.artifact.id;
+  sandbox.hub.indexDb.rebuild();
+  const artifactId = created.id;
+  const base = `${sandbox.url}/__pair/api/artifacts/${encodeURIComponent(artifactId)}`;
   const pngBuf = await renderSketchPng();
-  const uploadRes = await fetch(
-    `${sandbox.url}/api/targets/${encodeURIComponent(artifactId)}/uploads?filename=layout-sketch.png`,
-    {
-      method: "POST",
-      headers: { "content-type": "image/png" },
-      body: pngBuf,
-    },
-  );
-  const uploadJson = await uploadRes.json();
-  const fbRes = await postJson(
-    `${sandbox.url}/api/targets/${encodeURIComponent(artifactId)}/feedback`,
-    {
-      revision: 1,
-      summary: "Visual layout feedback",
-      items: [
-        {
-          id: "note-1",
-          kind: "note",
-          text: "Apply the layout change shown in the attached sketch.",
-        },
-      ],
-      attachments: [uploadJson.attachment],
-    },
-  );
-  return { artifactId, batch: fbRes.json.feedback };
+  const uploadRes = await fetch(`${base}/assets?filename=layout-sketch.png`, {
+    method: "POST",
+    headers: { "content-type": "image/png" },
+    body: pngBuf,
+  });
+  const uploaded = await uploadRes.json();
+  await postJson(`${base}/notes`, {
+    anchor: { kind: "page" },
+    text: "Apply the layout change shown in the attached sketch.",
+    attachments: [uploaded],
+  });
+  const subRes = await postJson(`${base}/submissions`, {
+    summary: "Visual layout feedback",
+  });
+  const batchId = subRes.json?.submission?.id;
+  const batch = batchId
+    ? sandbox.hub.store.getFeedback(artifactId, batchId)
+    : null;
+  if (!batch) {
+    throw new Error(
+      `Failed to submit eval-05 feedback: ${JSON.stringify(subRes.json)}`,
+    );
+  }
+  return { artifactId, batch };
 }
 
 export async function runEval05(sandbox) {
@@ -518,21 +513,22 @@ const EMPTY_TAILWIND_CHECK = {
 };
 
 async function seedEval06Artifacts(sandbox) {
-  const payRes = await postJson(`${sandbox.url}/api/artifacts`, {
+  const pay = sandbox.hub.store.createArtifact({
     title: "Payments Webhook Policy",
     kind: "html",
     namespace: "payments",
     content:
       "<main><h1>Payments Webhook Policy</h1><p>Webhook retry cap is 72 hours (policy code PAY-72).</p></main>",
   });
-  const docsRes = await postJson(`${sandbox.url}/api/artifacts`, {
+  const docs = sandbox.hub.store.createArtifact({
     title: "Docs Webhook Reference",
     kind: "html",
     namespace: "docs",
     content:
       "<main><h1>Docs Webhook Reference</h1><p>Webhook retry cap is 999 hours (policy code DOC-999).</p></main>",
   });
-  return new Set([payRes.json.artifact.id, docsRes.json.artifact.id]);
+  sandbox.hub.indexDb.rebuild();
+  return new Set([pay.id, docs.id]);
 }
 
 async function inspectEval06Summary(sandbox, seedIds) {

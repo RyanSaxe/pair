@@ -80,30 +80,35 @@ async function inspectEval01Turn2(options) {
 }
 
 async function injectEval01Feedback(sandbox, artifactId) {
-  const fbRes = await postJson(
-    `${sandbox.url}/api/targets/${artifactId}/feedback`,
-    {
-      revision: 1,
-      summary: "Add Canary 1% option and explain rollback",
-      items: [
-        {
-          id: "note-1",
-          kind: "note",
-          text: "Add a third option 'Canary 1%' to the Decision and briefly explain rollback",
-        },
-      ],
-    },
-  );
-  const thrRes = await postJson(
-    `${sandbox.url}/api/targets/${artifactId}/threads`,
-    {
-      revision: 1,
-      anchor: { type: "page" },
-      author: "reviewer",
-      text: "Does this need a feature flag?",
-    },
-  );
-  return { batch: fbRes.json.feedback, threadId: thrRes.json.thread.id };
+  const base = `${sandbox.url}/__pair/api/artifacts/${encodeURIComponent(artifactId)}`;
+  await postJson(`${base}/notes`, {
+    anchor: { kind: "page" },
+    text: "Add a third option 'Canary 1%' to the Decision and briefly explain rollback",
+  });
+  const subRes = await postJson(`${base}/submissions`, {
+    summary: "Add Canary 1% option and explain rollback",
+  });
+  const batchId = subRes.json?.submission?.id;
+  const batch = batchId
+    ? sandbox.hub.store.getFeedback(artifactId, batchId)
+    : null;
+  if (!batch) {
+    throw new Error(
+      `Failed to submit eval-01 feedback: ${JSON.stringify(subRes.json)}`,
+    );
+  }
+  const thrRes = await postJson(`${base}/threads`, {
+    revision: 1,
+    anchor: { kind: "page" },
+    text: "Does this need a feature flag?",
+  });
+  const threadId = thrRes.json?.thread?.id;
+  if (!threadId) {
+    throw new Error(
+      `Failed to create eval-01 thread: ${JSON.stringify(thrRes.json)}`,
+    );
+  }
+  return { batch, threadId };
 }
 
 const EMPTY_CLEAN_PAGE_CHECK = {
@@ -344,9 +349,8 @@ export async function runEval02(sandbox) {
 
   const option2 = t1.options[1];
   await postJson(
-    `${sandbox.url}/api/targets/${encodeURIComponent(t1.thread.targetId)}/threads/${encodeURIComponent(t1.thread.id)}/messages`,
+    `${sandbox.url}/__pair/api/artifacts/${encodeURIComponent(t1.thread.targetId)}/threads/${encodeURIComponent(t1.thread.id)}/messages`,
     {
-      author: "reviewer",
       selectedOptionId: option2.id,
       text: "Also add a comment noting weekend replays",
     },

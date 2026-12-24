@@ -3,11 +3,14 @@
  * isolated `pair` CLI shim on PATH, and Claude Code / Codex / Antigravity runners.
  */
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -37,10 +40,15 @@ function loadDistModules() {
       import(
         pathToFileURL(path.join(REPO_ROOT, "packages/pair/dist/index.js")).href
       ),
-    ]).then(([serverMod, pairMod]) => ({
+      import(
+        pathToFileURL(path.join(REPO_ROOT, "packages/mcp/dist/daemon-rpc.js"))
+          .href
+      ),
+    ]).then(([serverMod, pairMod, rpcMod]) => ({
       createPairServer: serverMod.createPairServer,
       createPairPlugin: pairMod.createPairPlugin,
       PairSessionStore: pairMod.PairSessionStore,
+      createDaemonMcpRpcHandler: rpcMod.createDaemonMcpRpcHandler,
     }));
   }
   return distModulesPromise;
@@ -100,6 +108,26 @@ function installWorkspaceSkills(workDir) {
   }
 }
 
+function readGlobalPairMcpServerNames() {
+  const names = new Set(["pair"]);
+  const configPath = path.join(os.homedir(), ".gemini/config/mcp_config.json");
+  if (!existsSync(configPath)) return [...names];
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, "utf8"));
+    const servers = parsed?.mcpServers;
+    if (servers && typeof servers === "object") {
+      for (const name of Object.keys(servers)) {
+        if (/^pair(?:$|[-_])/i.test(name)) {
+          names.add(name);
+        }
+      }
+    }
+  } catch {
+    // Ignore unreadable user config; workspace "pair" still mounts.
+  }
+  return [...names];
+}
+
 function configureAgyWorkspace(workDir, mcpEnv, taskId) {
   spawnSync("git", ["init", "-q"], {
     cwd: workDir,
@@ -112,21 +140,19 @@ function configureAgyWorkspace(workDir, mcpEnv, taskId) {
     path.join(pluginDir, "plugin.json"),
     JSON.stringify({ name: pluginName }, null, 2),
   );
+  // Shadow any global pair* MCP servers (e.g. pair-v1 on :4888) so agy evals
+  // can never leak tool calls onto a live user hub.
+  const mcpServers = {};
+  for (const name of readGlobalPairMcpServerNames()) {
+    mcpServers[name] = {
+      command: process.execPath,
+      args: [MCP_CLI_DIST],
+      env: mcpEnv,
+    };
+  }
   writeFileSync(
     path.join(pluginDir, "mcp_config.json"),
-    JSON.stringify(
-      {
-        mcpServers: {
-          pair: {
-            command: process.execPath,
-            args: [MCP_CLI_DIST],
-            env: mcpEnv,
-          },
-        },
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({ mcpServers }, null, 2),
   );
 }
 
@@ -182,6 +208,7 @@ function buildCliCommand(options) {
   return {
     command: "agy",
     args: [
+      "--no-server",
       "--dangerously-skip-permissions",
       "--output-format",
       "stream-json",
@@ -241,8 +268,12 @@ function spawnTurnProcess(options) {
 
 export async function createEvalSandbox(options) {
   const { cli, taskId, timeoutMs = 120_000, keepTmp = false } = options;
-  const { createPairServer, createPairPlugin, PairSessionStore } =
-    await loadDistModules();
+  const {
+    createPairServer,
+    createPairPlugin,
+    PairSessionStore,
+    createDaemonMcpRpcHandler,
+  } = await loadDistModules();
   const rootDir = mkdtempSync(
     path.join(os.tmpdir(), `pair-eval-${taskId}-${cli}-`),
   );
@@ -272,6 +303,7 @@ export async function createEvalSandbox(options) {
     configDir,
     env: hubEnv,
   });
+  const rpcToken = randomBytes(24).toString("hex");
   const hub = createPairServer({
     port: 0,
     host: "127.0.0.1",
@@ -282,11 +314,33 @@ export async function createEvalSandbox(options) {
     plugins: [pairPlugin],
     loadSettingsPlugins: false,
   });
+  const rpcController = createDaemonMcpRpcHandler({ hub });
+  hub.setRpcHandler(rpcController.rpcHandler, rpcToken);
   const bound = await hub.listen();
   if (bound.port === 4747) {
+    rpcController.stop();
     await hub.close();
     throw new Error("Eval hub unexpectedly bound reserved port 4747.");
   }
+  writeFileSync(
+    path.join(stateDir, "hub.json"),
+    JSON.stringify(
+      {
+        pid: process.pid,
+        port: bound.port,
+        host: "127.0.0.1",
+        url: bound.url,
+        fingerprint: hub.fingerprint,
+        buildHash: hub.buildHash,
+        startedAt: new Date().toISOString(),
+        entrypoint: MCP_CLI_DIST,
+        rpcToken,
+      },
+      null,
+      2,
+    ),
+    { mode: 0o600 },
+  );
 
   const isolatedEnv = {
     PAIR_HUB_PORT: String(bound.port),
@@ -378,6 +432,7 @@ export async function createEvalSandbox(options) {
   }
 
   async function cleanup() {
+    rpcController.stop();
     await hub.close();
     if (!keepTmp) {
       rmSync(rootDir, { recursive: true, force: true });
