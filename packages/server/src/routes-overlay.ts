@@ -22,6 +22,7 @@ import type {
 import { z } from "zod";
 import { assertSafeId, ensureDir } from "./fs-utils.ts";
 import {
+  isExplicitPreviewRequest,
   readJsonBody,
   sendContainedFile,
   sendError,
@@ -47,6 +48,7 @@ import {
   buildArtifactSnapshot,
   buildFeedbackState,
   collectSubmissionThreads,
+  ensureOverlayItemSeqs,
   markThreadActiveForReview,
   normalizeOverlayAnchor,
   overlayAnchorToProtocol,
@@ -188,7 +190,7 @@ async function handleCreateNote(
   targetId: string,
 ): Promise<void> {
   const input = CreateNoteBodySchema.parse(await readJsonBody(ctx.req));
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
+  const sidecar = ensureOverlayItemSeqs(ctx.store, targetId);
   const now = new Date().toISOString();
   const normalizedAnchor = normalizeOverlayAnchor(input.anchor);
   const revision =
@@ -271,6 +273,50 @@ function handleDeleteNote(
   sendJson(ctx.res, 200, { ok: true, noteId, feedback });
 }
 
+function persistCreatedThreadExtra(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly includeInReview: boolean;
+  readonly anchor: ReturnType<typeof normalizeOverlayAnchor>;
+  readonly firstMsgId?: string;
+  readonly delivery: ReturnType<typeof wakeResultToDeliveryReceipt>;
+}): void {
+  const {
+    ctx,
+    targetId,
+    threadId,
+    includeInReview,
+    anchor,
+    firstMsgId,
+    delivery,
+  } = options;
+  const sidecar = readOverlaySidecar(ctx.store, targetId);
+  const prevExtra = sidecar.threadExtras[threadId] ?? {};
+  const seq = prevExtra.seq ?? sidecar.nextSeq;
+  const nextSeq =
+    prevExtra.seq === undefined
+      ? Math.max(sidecar.nextSeq, seq + 1)
+      : sidecar.nextSeq;
+  writeOverlaySidecar(ctx.store, targetId, {
+    ...sidecar,
+    lastEventId: sidecar.lastEventId + 1,
+    nextSeq,
+    threadExtras: {
+      ...sidecar.threadExtras,
+      [threadId]: {
+        ...prevExtra,
+        seq,
+        includeInReview,
+        anchor,
+        ...(firstMsgId
+          ? { messageDeliveries: { [firstMsgId]: delivery } }
+          : {}),
+      },
+    },
+  });
+}
+
 async function handleCreateOverlayThread(
   ctx: ServerRouteContext,
   targetId: string,
@@ -295,24 +341,14 @@ async function handleCreateOverlayThread(
     thread,
     message: formatNewThreadWakeMessage({ targetId, thread, text }),
   });
-  const delivery = wakeResultToDeliveryReceipt(wakeResult, hasLease);
-  const firstMsgId = thread.messages.at(-1)?.id;
-  const sidecar = readOverlaySidecar(ctx.store, targetId);
-  writeOverlaySidecar(ctx.store, targetId, {
-    ...sidecar,
-    lastEventId: sidecar.lastEventId + 1,
-    nextSeq: sidecar.nextSeq + 1,
-    threadExtras: {
-      ...sidecar.threadExtras,
-      [thread.id]: {
-        seq: sidecar.nextSeq,
-        includeInReview: input.includeInReview,
-        anchor: normalizedAnchor,
-        ...(firstMsgId
-          ? { messageDeliveries: { [firstMsgId]: delivery } }
-          : {}),
-      },
-    },
+  persistCreatedThreadExtra({
+    ctx,
+    targetId,
+    threadId: thread.id,
+    includeInReview: input.includeInReview,
+    anchor: normalizedAnchor,
+    firstMsgId: thread.messages.at(-1)?.id,
+    delivery: wakeResultToDeliveryReceipt(wakeResult, hasLease),
   });
   recordWakeMilestoneIfLive(ctx, targetId, {
     woke: wakeResult?.ok === true,
@@ -448,36 +484,51 @@ function applyReaction(
   return true;
 }
 
-async function handleUpdateOverlayThread(
+type UpdateOverlayThreadInput = z.output<typeof UpdateOverlayThreadBodySchema>;
+
+function hasThreadPatchMutation(input: UpdateOverlayThreadInput): boolean {
+  return (
+    input.includeInReview !== undefined ||
+    input.resolved !== undefined ||
+    input.unread !== undefined ||
+    input.toggleReaction !== undefined ||
+    input.agreedMessageId !== undefined ||
+    input.pinOffset !== undefined
+  );
+}
+
+function sendPreviewThreadSnapshot(
   ctx: ServerRouteContext,
   targetId: string,
   threadId: string,
-): Promise<void> {
-  const input = UpdateOverlayThreadBodySchema.parse(
-    await readJsonBody(ctx.req),
-  );
-  if (input.toggleReaction) {
-    if (
-      !applyReaction(ctx, targetId, {
-        threadId,
-        toggleReaction: input.toggleReaction,
-      })
-    ) {
-      sendError(ctx.res, 404, "Thread message not found.");
-      return;
-    }
-  }
-  if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
+): void {
+  const existing = ctx.store.getThread(targetId, threadId);
+  if (!existing) {
     sendError(ctx.res, 404, "Thread not found.");
     return;
   }
+  const feedback = buildFeedbackState(ctx.store, targetId);
+  sendJson(ctx.res, 200, {
+    thread: feedback.threads.find((t) => t.id === threadId),
+    enrichedThread: enrichOverlayThread(ctx.store, existing),
+    feedback,
+  });
+}
+
+function persistUpdatedThreadSidecar(options: {
+  readonly ctx: ServerRouteContext;
+  readonly targetId: string;
+  readonly threadId: string;
+  readonly input: UpdateOverlayThreadInput;
+  readonly isResolvedNow: boolean;
+}): void {
+  const { ctx, targetId, threadId, input, isResolvedNow } = options;
   const sidecar = readOverlaySidecar(ctx.store, targetId);
   const prevExtra = sidecar.threadExtras[threadId] ?? {};
   const nextAnchor =
     input.pinOffset && prevExtra.anchor
       ? applyPinOffsetToAnchor(prevExtra.anchor, input.pinOffset)
       : prevExtra.anchor;
-  const threadAfter = ctx.store.getThread(targetId, threadId);
   const reviewPatch = buildThreadReviewPatch({
     prev: prevExtra,
     resolved: input.resolved,
@@ -485,7 +536,7 @@ async function handleUpdateOverlayThread(
     toggleReaction: Boolean(input.toggleReaction),
     includeInReview: input.includeInReview,
     nowIso: new Date().toISOString(),
-    isResolvedNow: threadAfter?.state === "resolved",
+    isResolvedNow,
   });
   writeOverlaySidecar(ctx.store, targetId, {
     ...sidecar,
@@ -500,7 +551,44 @@ async function handleUpdateOverlayThread(
       },
     },
   });
-  const thread = threadAfter;
+}
+
+async function handleUpdateOverlayThread(
+  ctx: ServerRouteContext,
+  targetId: string,
+  threadId: string,
+): Promise<void> {
+  const rawInput = UpdateOverlayThreadBodySchema.parse(
+    await readJsonBody(ctx.req),
+  );
+  const isPreview = isExplicitPreviewRequest(ctx.req, ctx.url);
+  const input = isPreview ? { ...rawInput, unread: undefined } : rawInput;
+  if (isPreview && !hasThreadPatchMutation(input)) {
+    sendPreviewThreadSnapshot(ctx, targetId, threadId);
+    return;
+  }
+  if (
+    input.toggleReaction &&
+    !applyReaction(ctx, targetId, {
+      threadId,
+      toggleReaction: input.toggleReaction,
+    })
+  ) {
+    sendError(ctx.res, 404, "Thread message not found.");
+    return;
+  }
+  if (!applyThreadStatePatch({ ctx, targetId, threadId, input })) {
+    sendError(ctx.res, 404, "Thread not found.");
+    return;
+  }
+  const thread = ctx.store.getThread(targetId, threadId);
+  persistUpdatedThreadSidecar({
+    ctx,
+    targetId,
+    threadId,
+    input,
+    isResolvedNow: thread?.state === "resolved",
+  });
   const feedback = buildFeedbackState(ctx.store, targetId);
   ctx.sse.broadcast("thread:updated", { targetId, thread, metadataOnly: true });
   sendJson(ctx.res, 200, {

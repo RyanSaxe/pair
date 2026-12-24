@@ -42,6 +42,7 @@ export interface CreatePairMcpServerOptions {
   readonly openBrowserUrl?: (url: string) => void;
   readonly ancestorPids?: readonly number[];
   readonly allowDefaultAgentsFallback?: boolean;
+  readonly unconfiguredWakeHint?: string;
   readonly onBeforeToolCall?: () => Promise<void> | void;
   readonly remoteExecutor?: DaemonRpcExecutor;
 }
@@ -180,6 +181,7 @@ export function createPairMcpServer(
       openBrowserUrl: options.openBrowserUrl,
       ancestorPids: options.ancestorPids,
       allowDefaultAgentsFallback: options.allowDefaultAgentsFallback,
+      unconfiguredWakeHint: options.unconfiguredWakeHint,
     });
   }
   const server = new McpServer(

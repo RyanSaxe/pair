@@ -245,7 +245,25 @@ void test("unconfigured wake environment returns wakeStatus unconfigured + wakeH
   for (const res of results) {
     assert.equal(res.wakeStatus, "unconfigured");
     assert.match(res.wakeHint ?? "", /pair-mcp setup/);
+    assert.doesNotMatch(res.wakeHint ?? "", /\bpair setup\b/);
   }
+
+  const customHandlers = createToolHandlers({
+    hub: ctx.hub,
+    env: {},
+    ancestorPids: [],
+    allowDefaultAgentsFallback: false,
+    unconfiguredWakeHint: "Custom wake configuration hint.",
+  });
+  t.after(() => customHandlers.releaseLeases());
+  const customRes = await customHandlers.create_artifact({
+    id: "custom-hint-art",
+    title: "Custom Hint",
+    kind: "html",
+    content: "<p>v1</p>",
+  });
+  assert.equal(customRes.wakeStatus, "unconfigured");
+  assert.equal(customRes.wakeHint, "Custom wake configuration hint.");
 });
 
 void test("createPairMcpServer invokes onBeforeToolCall before executing MCP tool handlers", async (t) => {

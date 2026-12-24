@@ -61,6 +61,8 @@ export const WORK_CARD_STATUS_LABELS: Readonly<
   error: "Error",
 };
 
+const PLAN_PENDING_PHASES = new Set(["plan", "iterate"]);
+
 export function resolveWorkCardStatus(input: {
   readonly state: "here" | "sub" | "agent" | "done";
   readonly planItFirst: boolean;
@@ -72,11 +74,10 @@ export function resolveWorkCardStatus(input: {
   if (input.state === "done") return "done";
   if (input.workRunState === "running") return "running";
   if (input.state !== "here") {
-    if (input.workRunState === "error") return "error";
-    return input.state;
+    return input.workRunState === "error" ? "error" : input.state;
   }
   if (input.hasRunningStep && input.hasAnySessionRunRunning) return "running";
-  if (input.planItFirst && input.sessionPhase === "plan") {
+  if (input.planItFirst && PLAN_PENDING_PHASES.has(input.sessionPhase)) {
     return "awaiting-plan";
   }
   return input.workRunState === "error" ? "error" : "idle";

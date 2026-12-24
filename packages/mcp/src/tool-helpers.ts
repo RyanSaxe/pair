@@ -103,8 +103,8 @@ export function buildArtifactUrls(
   return buildTargetUrls(options, `/a/${artifactId}`);
 }
 
-const UNCONFIGURED_WAKE_HINT =
-  'CLI wake is not configured for this process. Run "pair-mcp setup" (or "pair setup") so browser feedback and thread replies wake this agent.';
+const DEFAULT_UNCONFIGURED_WAKE_HINT =
+  'CLI wake is not configured for this process. Run "pair-mcp setup" or configure a wake provider so the hub can wake this agent on browser feedback and thread replies.';
 
 export interface WakeDiagnostics {
   readonly wakeStatus: "ready" | "unconfigured";
@@ -680,7 +680,7 @@ export function createLeaseSessionManager(
       wakeStatus: "unconfigured",
       holderId,
       cli,
-      wakeHint: UNCONFIGURED_WAKE_HINT,
+      wakeHint: options.unconfiguredWakeHint ?? DEFAULT_UNCONFIGURED_WAKE_HINT,
     };
   };
 

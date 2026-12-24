@@ -144,6 +144,115 @@ export function migrateOverlaySidecar(raw: unknown): OverlaySidecar {
   });
 }
 
+function isPositiveSeq(value: number | undefined): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0;
+}
+
+function computeNextFreeSeq(sidecar: OverlaySidecar): number {
+  let maxSeq = sidecar.nextSeq - 1;
+  for (const note of sidecar.notes) {
+    if (isPositiveSeq(note.seq) && note.seq > maxSeq) maxSeq = note.seq;
+  }
+  for (const extra of Object.values(sidecar.threadExtras)) {
+    if (isPositiveSeq(extra.seq) && extra.seq > maxSeq) maxSeq = extra.seq;
+  }
+  return Math.max(1, maxSeq + 1);
+}
+
+interface UnnumberedSeqItem {
+  readonly kind: "note" | "thread";
+  readonly id: string;
+  readonly createdAt: string;
+  readonly index: number;
+}
+
+function compareUnnumberedItems(
+  a: UnnumberedSeqItem,
+  b: UnnumberedSeqItem,
+): number {
+  const byTime = a.createdAt.localeCompare(b.createdAt);
+  if (byTime !== 0) return byTime;
+  if (a.kind === b.kind) return a.index - b.index;
+  return a.kind === "note" ? -1 : 1;
+}
+
+function collectUnnumberedItems(
+  sidecar: OverlaySidecar,
+  threads: readonly Thread[],
+): UnnumberedSeqItem[] {
+  const missing: UnnumberedSeqItem[] = [];
+  sidecar.notes.forEach((note, index) => {
+    if (!isPositiveSeq(note.seq)) {
+      missing.push({
+        kind: "note",
+        id: note.id,
+        createdAt: note.createdAt,
+        index,
+      });
+    }
+  });
+  threads.forEach((thread, index) => {
+    if (!isPositiveSeq(sidecar.threadExtras[thread.id]?.seq)) {
+      missing.push({
+        kind: "thread",
+        id: thread.id,
+        createdAt: thread.createdAt,
+        index,
+      });
+    }
+  });
+  missing.sort(compareUnnumberedItems);
+  return missing;
+}
+
+/**
+ * Ensures every note and thread on a target has a persistent monotonic `seq`
+ * in `overlay.json` and that `nextSeq` stays strictly above all assigned values.
+ * Performs no disk write when all items already have valid `seq` numbers.
+ */
+export function ensureTargetItemSeqs(
+  stateDir: string,
+  targetId: string,
+  threads: readonly Thread[],
+): OverlaySidecar {
+  const safeTarget = assertSafeId(targetId, "targetId");
+  const filePath = path.join(stateDir, "targets", safeTarget, "overlay.json");
+  const sidecar = migrateOverlaySidecar(readJsonIfExists(filePath));
+  let nextSeq = computeNextFreeSeq(sidecar);
+  const missing = collectUnnumberedItems(sidecar, threads);
+  if (missing.length === 0 && sidecar.nextSeq >= nextSeq) {
+    return sidecar;
+  }
+  const noteSeqs = new Map<string, number>();
+  const threadExtras: OverlaySidecar["threadExtras"] = {
+    ...sidecar.threadExtras,
+  };
+  for (const item of missing) {
+    const assigned = nextSeq;
+    nextSeq += 1;
+    if (item.kind === "note") {
+      noteSeqs.set(item.id, assigned);
+    } else {
+      threadExtras[item.id] = { ...threadExtras[item.id], seq: assigned };
+    }
+  }
+  const notes =
+    noteSeqs.size > 0
+      ? sidecar.notes.map((note) => {
+          const assigned = noteSeqs.get(note.id);
+          return assigned === undefined ? note : { ...note, seq: assigned };
+        })
+      : sidecar.notes;
+  const updated = OverlaySidecarSchema.parse({
+    ...sidecar,
+    nextSeq,
+    notes,
+    threadExtras,
+  });
+  writeJsonAtomic(filePath, updated);
+  return updated;
+}
+
 function nonEmptyString(value: unknown, fallback: string): string {
   return typeof value === "string" && value.length > 0 ? value : fallback;
 }

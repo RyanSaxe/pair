@@ -303,6 +303,7 @@ export interface CreateToolHandlersOptions {
   readonly callerPid?: number;
   readonly callerCwd?: string;
   readonly allowDefaultAgentsFallback?: boolean;
+  readonly unconfiguredWakeHint?: string;
 }
 
 export interface CreateArtifactResult {

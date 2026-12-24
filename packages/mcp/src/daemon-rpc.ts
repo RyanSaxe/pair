@@ -83,6 +83,7 @@ export interface CreateDaemonMcpRpcOptions {
   readonly hub: PairServerHandle;
   readonly referencesDir?: string;
   readonly upstreamTimeoutMs?: number;
+  readonly unconfiguredWakeHint?: string;
 }
 
 export interface CreateDaemonProxyOptions {
@@ -148,6 +149,7 @@ export function createDaemonMcpRpcHandler(
       callerPid: caller.pid,
       callerCwd: caller.cwd,
       allowDefaultAgentsFallback: true,
+      unconfiguredWakeHint: options.unconfiguredWakeHint,
     });
     const created: DaemonRpcSession = { pid: caller.pid, handlers };
     sessions.set(caller.clientId, created);

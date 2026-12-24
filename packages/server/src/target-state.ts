@@ -33,6 +33,7 @@ import { assertSafeId, readJsonIfExists, writeJsonAtomic } from "./fs-utils.ts";
 import type { PairStore } from "./storage.ts";
 import {
   buildLegacyThreadLastSentMap,
+  ensureTargetItemSeqs,
   migrateOverlaySidecar,
   normalizeOverlayAnchor,
 } from "./storage-migrate.ts";
@@ -54,6 +55,18 @@ export function readOverlaySidecar(
   targetId: string,
 ): OverlaySidecar {
   return migrateOverlaySidecar(readJsonIfExists(sidecarPath(store, targetId)));
+}
+
+export function ensureOverlayItemSeqs(
+  store: PairStore,
+  targetId: string,
+  threads?: readonly ProtocolThread[],
+): OverlaySidecar {
+  return ensureTargetItemSeqs(
+    store.stateDir,
+    targetId,
+    threads ?? store.listThreads(targetId),
+  );
 }
 
 export function writeOverlaySidecar(
@@ -338,11 +351,12 @@ export function buildFeedbackState(
   store: PairStore,
   targetId: string,
 ): FeedbackState {
-  const sidecar = readOverlaySidecar(store, targetId);
+  const rawThreads = store.listThreads(targetId);
+  const sidecar = ensureOverlayItemSeqs(store, targetId, rawThreads);
   const isCollection = store.getCollection(targetId) !== null;
   const batches = store.listFeedback(targetId);
   const legacyLastSent = buildLegacyThreadLastSentMap(batches, sidecar);
-  const threads = store.listThreads(targetId).map((thread) =>
+  const threads = rawThreads.map((thread) =>
     protocolThreadToOverlay(thread, sidecar, {
       isCollection,
       legacyLastSentAt: legacyLastSent.get(thread.id),

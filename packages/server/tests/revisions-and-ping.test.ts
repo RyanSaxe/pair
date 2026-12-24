@@ -454,4 +454,144 @@ void test("PairStore.replaceLatestRevision updates latest revision in place with
     server.indexDb.listNotifications({ unreadOnly: true }).items.length,
     0,
   );
+
+  // Explicit preview requests must never clear unread state on PATCH /threads/:id
+  const thread = server.store.createThread("self-fix-art", {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "agent",
+    text: "Please check this question.",
+  });
+  assert.equal(thread.state, "unread");
+  const threadNotif = server.store.saveNotification({
+    id: "notif-thread-preview-guard",
+    providerId: "artifact",
+    namespace: "artifact",
+    targetId: "self-fix-art",
+    title: "Agent question",
+    summary: "Please check this question.",
+    category: "reply",
+    href: `/a/self-fix-art#thread=${thread.id}`,
+    fallbackHref: "/a/self-fix-art",
+    unread: true,
+    createdAt: new Date().toISOString(),
+  });
+  server.indexDb.upsertNotification(threadNotif);
+
+  for (const c of previewCases) {
+    const res = await fetch(
+      `${url}/__pair/api/artifacts/self-fix-art/threads/${thread.id}${c.query}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: url,
+          ...c.headers,
+        },
+        body: JSON.stringify({ unread: false }),
+      },
+    );
+    assert.equal(res.status, 200);
+    const body: { thread?: { id: string; unread: boolean } } = await res.json();
+    assert.equal(body.thread?.id, thread.id);
+    assert.equal(body.thread?.unread, true);
+    assert.equal(
+      server.store.getThread("self-fix-art", thread.id)?.state,
+      "unread",
+    );
+    assert.equal(
+      server.indexDb.listNotifications({ unreadOnly: true }).items.length,
+      1,
+    );
+  }
+
+  const nonPreviewThreadRes = await fetch(
+    `${url}/__pair/api/artifacts/self-fix-art/threads/${thread.id}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({ unread: false }),
+    },
+  );
+  assert.equal(nonPreviewThreadRes.status, 200);
+  const nonPreviewBody: { thread?: { id: string; unread: boolean } } =
+    await nonPreviewThreadRes.json();
+  assert.equal(nonPreviewBody.thread?.unread, false);
+  assert.equal(
+    server.store.getThread("self-fix-art", thread.id)?.state,
+    "waiting",
+  );
+  assert.equal(
+    server.indexDb.listNotifications({ unreadOnly: true }).items.length,
+    0,
+  );
+});
+
+void test("thread seq is assigned monotonically on creation and never drifts as notes or threads are added", async (t) => {
+  const { server, url } = await startHub(t, { prefix: "pair-seq-stable-" });
+  const art = server.store.createArtifact({
+    id: "seq-art",
+    title: "Seq Stability",
+    kind: "html",
+    content: "<p>Hello</p>",
+  });
+
+  // Thread created directly (same path as ask_user) gets a persistent seq immediately
+  const askThread = server.store.createThread(art.id, {
+    revision: 1,
+    anchor: { type: "page" },
+    author: "agent",
+    text: "First question",
+  });
+
+  // Add several notes and an overlay thread via HTTP
+  const noteSeqs: number[] = [];
+  for (let i = 1; i <= 5; i += 1) {
+    const noteRes = await fetch(`${url}/__pair/api/artifacts/${art.id}/notes`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        text: `Note ${i}`,
+      }),
+    });
+    assert.equal(noteRes.status, 201);
+    const noteBody: {
+      note: { seq: number };
+      feedback: { threads: Array<{ id: string; seq?: number }> };
+    } = await noteRes.json();
+    noteSeqs.push(noteBody.note.seq);
+    const askAfter = noteBody.feedback.threads.find(
+      (tr) => tr.id === askThread.id,
+    );
+    assert.equal(askAfter?.seq, 1);
+  }
+  assert.deepEqual(noteSeqs, [2, 3, 4, 5, 6]);
+
+  const overlayThreadRes = await fetch(
+    `${url}/__pair/api/artifacts/${art.id}/threads`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: url },
+      body: JSON.stringify({
+        anchor: { kind: "page" },
+        markdown: "Overlay thread after notes",
+      }),
+    },
+  );
+  assert.equal(overlayThreadRes.status, 201);
+  const overlayThreadBody: {
+    thread: { id: string; seq: number };
+    feedback: {
+      nextSeq: number;
+      threads: Array<{ id: string; seq?: number }>;
+    };
+  } = await overlayThreadRes.json();
+  assert.equal(overlayThreadBody.thread.seq, 7);
+  assert.equal(overlayThreadBody.feedback.nextSeq, 8);
+  assert.equal(
+    overlayThreadBody.feedback.threads.find((tr) => tr.id === askThread.id)
+      ?.seq,
+    1,
+  );
 });

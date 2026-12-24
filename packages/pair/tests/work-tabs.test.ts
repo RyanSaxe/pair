@@ -552,4 +552,35 @@ void test("Active work cards reflect honest plan-approval, idle, and live work:<
     /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
   );
   assert.match(afterIdleCardHtml, /Snapshots removed/);
+
+  // Switching back to phase "iterate" keeps planItFirst active proposal as "Awaiting plan approval"
+  await h.tools.update_collection({
+    collectionId: "honest-work-ses",
+    metadata: { phase: "iterate" },
+  });
+  const iterateHtml = await fetchText(`${h.url}/s/honest-work-ses/work`);
+  const iteratePlanStart = iterateHtml.indexOf('data-proposal="plan-item"');
+  const iterateIdleStart = iterateHtml.indexOf('data-proposal="idle-item"');
+  assert.ok(iteratePlanStart > 0 && iterateIdleStart > iteratePlanStart);
+  assert.match(
+    iterateHtml.slice(iteratePlanStart, iterateIdleStart),
+    /data-work-badge="1" data-work-status="awaiting-plan">Awaiting plan approval<\/span>/,
+  );
+  assert.match(
+    iterateHtml.slice(iterateIdleStart),
+    /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
+  );
+
+  // Switching to phase "build" moves planItFirst active proposal out of awaiting-plan to Idle
+  await h.tools.update_collection({
+    collectionId: "honest-work-ses",
+    metadata: { phase: "build" },
+  });
+  const buildHtml = await fetchText(`${h.url}/s/honest-work-ses/work`);
+  const buildPlanStart = buildHtml.indexOf('data-proposal="plan-item"');
+  const buildIdleStart = buildHtml.indexOf('data-proposal="idle-item"');
+  assert.match(
+    buildHtml.slice(buildPlanStart, buildIdleStart),
+    /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
+  );
 });

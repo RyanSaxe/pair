@@ -77,7 +77,10 @@ import {
   readStoredRevisionInputs,
   snapshotCurrentInputsForRevision,
 } from "./revision-inputs.ts";
-import { materializeLegacyOverlayThreads } from "./storage-migrate.ts";
+import {
+  ensureTargetItemSeqs,
+  materializeLegacyOverlayThreads,
+} from "./storage-migrate.ts";
 import {
   buildArtifactSearchDoc,
   buildCollectionSearchDoc,
@@ -712,6 +715,11 @@ export class PairStore {
       updatedAt: timestamp,
     });
     writeJsonAtomic(this.threadPath(safeTarget, id), thread);
+    ensureTargetItemSeqs(
+      this.stateDir,
+      safeTarget,
+      this.listThreads(safeTarget),
+    );
     return thread;
   }
 

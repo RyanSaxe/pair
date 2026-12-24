@@ -164,11 +164,16 @@
     gap: 8px;
   }
   .pair-step-row {
-    display: flex;
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr);
     align-items: center;
     gap: 10px;
     font-size: 13.5px;
     color: var(--fg);
+  }
+  .pair-step-row > .pair-step-ic,
+  .pair-step-row > .pk-pulse {
+    justify-self: center;
   }
   .pair-step-row[data-status="queued"] .pair-step-label {
     color: var(--fg-2);
@@ -209,7 +214,8 @@
   .pair-step-ic.queued {
     width: 8px;
     height: 8px;
-    margin: 0 3px;
+    box-sizing: border-box;
+    margin: 0;
     border-radius: 50%;
     border: 1.5px solid var(--fg-3);
   }

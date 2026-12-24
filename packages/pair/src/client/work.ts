@@ -1,4 +1,7 @@
-import { parseSameSessionRoute } from "../shared/routes.ts";
+import {
+  hasPreviewQueryParam,
+  parseSameSessionRoute,
+} from "../shared/routes.ts";
 import type { ParsedSessionRoute } from "../shared/routes.ts";
 import {
   PROPOSAL_MENU_OPTIONS,
@@ -290,6 +293,125 @@ function dispatchHubEvent(evt: Event, ctx: HubEventContext): void {
 
 const MENU_NAV_KEYS = new Set(["ArrowDown", "ArrowUp", "Home", "End"]);
 
+export interface WorkFocusSnapshot {
+  readonly kind:
+    | "proposal-menu-toggle"
+    | "proposal-split-main"
+    | "proposal-action"
+    | "proposal-plan-first"
+    | "proposal-delete"
+    | "work-tab"
+    | "work-new-toggle";
+  readonly proposalId?: string;
+  readonly value?: string;
+}
+
+function snapshotProposalControlFocus(
+  active: HTMLElement,
+  proposalId: string,
+): WorkFocusSnapshot | null {
+  if (active.hasAttribute("data-proposal-menu-toggle")) {
+    return { kind: "proposal-menu-toggle", proposalId };
+  }
+  if (active.classList.contains("pair-prop-split-main")) {
+    return { kind: "proposal-split-main", proposalId };
+  }
+  if (active.hasAttribute("data-proposal-action")) {
+    return {
+      kind: "proposal-action",
+      proposalId,
+      value: active.getAttribute("data-proposal-action") ?? "",
+    };
+  }
+  if (active.hasAttribute("data-proposal-plan-first")) {
+    return { kind: "proposal-plan-first", proposalId };
+  }
+  if (active.hasAttribute("data-proposal-delete")) {
+    return { kind: "proposal-delete", proposalId };
+  }
+  return null;
+}
+
+function snapshotWorkFocus(docEl: Element): WorkFocusSnapshot | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !docEl.contains(active)) return null;
+  if (active.hasAttribute("data-work-new-toggle")) {
+    return { kind: "work-new-toggle" };
+  }
+  if (active.hasAttribute("data-work-tab-btn")) {
+    const value = active.getAttribute("data-work-tab-btn") ?? "";
+    return value ? { kind: "work-tab", value } : null;
+  }
+  const proposalId =
+    active.closest("[data-proposal]")?.getAttribute("data-proposal") ?? "";
+  return proposalId ? snapshotProposalControlFocus(active, proposalId) : null;
+}
+
+function findProposalCard(docEl: Element, proposalId: string): Element | null {
+  for (const el of docEl.querySelectorAll("[data-proposal]")) {
+    if (el.getAttribute("data-proposal") === proposalId) return el;
+  }
+  return null;
+}
+
+function findProposalFocusTarget(
+  card: Element,
+  snap: WorkFocusSnapshot,
+): Element | null {
+  if (snap.kind === "proposal-menu-toggle") {
+    return card.querySelector("[data-proposal-menu-toggle]");
+  }
+  if (snap.kind === "proposal-split-main") {
+    return card.querySelector(".pair-prop-split-main");
+  }
+  if (snap.kind === "proposal-plan-first") {
+    return card.querySelector("[data-proposal-plan-first]");
+  }
+  if (snap.kind === "proposal-delete") {
+    return card.querySelector("[data-proposal-delete]");
+  }
+  if (snap.kind === "proposal-action" && snap.value) {
+    for (const el of card.querySelectorAll("[data-proposal-action]")) {
+      if (el.getAttribute("data-proposal-action") === snap.value) return el;
+    }
+  }
+  return null;
+}
+
+function findWorkFocusTarget(
+  docEl: Element,
+  snap: WorkFocusSnapshot,
+): HTMLElement | null {
+  let target: Element | null = null;
+  if (snap.kind === "work-new-toggle") {
+    target = docEl.querySelector("[data-work-new-toggle]");
+  } else if (snap.kind === "work-tab" && snap.value) {
+    for (const el of docEl.querySelectorAll("[data-work-tab-btn]")) {
+      if (el.getAttribute("data-work-tab-btn") === snap.value) {
+        target = el;
+        break;
+      }
+    }
+  } else if (snap.proposalId) {
+    const card = findProposalCard(docEl, snap.proposalId);
+    target = card ? findProposalFocusTarget(card, snap) : null;
+  }
+  if (!(target instanceof HTMLElement) || target.closest("[hidden]")) {
+    return null;
+  }
+  return target;
+}
+
+function restoreWorkFocus(
+  docEl: Element,
+  snap: WorkFocusSnapshot | null,
+): void {
+  if (!snap) return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && docEl.contains(active)) return;
+  findWorkFocusTarget(docEl, snap)?.focus({ preventScroll: true });
+}
+
 export function createWorkController(deps: WorkControllerDeps) {
   const { boot } = deps;
   let selectedWorkTab: WorkTabId | null = null;
@@ -307,7 +429,11 @@ export function createWorkController(deps: WorkControllerDeps) {
         window.location.pathname,
         boot.sessionId,
       ) ?? { view: "work" };
-      void deps.navigate(window.location.pathname, parsed, "refresh");
+      void deps.navigate(
+        `${window.location.pathname}${window.location.search}`,
+        parsed,
+        "refresh",
+      );
     },
     onStateChange() {
       deps.syncHostDrawerPins();
@@ -507,7 +633,11 @@ export function createWorkController(deps: WorkControllerDeps) {
         window.location.pathname,
         boot.sessionId,
       ) ?? { view: "work" };
-      await deps.navigate(window.location.pathname, parsed, "refresh");
+      await deps.navigate(
+        `${window.location.pathname}${window.location.search}`,
+        parsed,
+        "refresh",
+      );
     } catch {
       revertToggle();
       pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
@@ -531,7 +661,11 @@ export function createWorkController(deps: WorkControllerDeps) {
         window.location.pathname,
         boot.sessionId,
       ) ?? { view: "work" };
-      await deps.navigate(window.location.pathname, parsed, "refresh");
+      await deps.navigate(
+        `${window.location.pathname}${window.location.search}`,
+        parsed,
+        "refresh",
+      );
     } catch {
       pushOverlayStatus("proposal-error", "warn", "Could not delete draft");
     }
@@ -747,6 +881,8 @@ export function createWorkController(deps: WorkControllerDeps) {
       pendingDeferredSseRefresh = true;
     },
     flushDeferredSseRefresh,
+    snapshotWorkFocus,
+    restoreWorkFocus,
     installLiveSessionEvents(
       onRefresh: () => Promise<void>,
       onSeenPages: (
@@ -754,11 +890,7 @@ export function createWorkController(deps: WorkControllerDeps) {
         seenPages: Readonly<Record<string, number>>,
       ) => void,
     ): void {
-      const searchParams = new URLSearchParams(window.location.search);
-      if (
-        searchParams.get("__pair_preview") === "1" ||
-        searchParams.get("pair_preview") === "1"
-      ) {
+      if (hasPreviewQueryParam(window.location.search)) {
         return;
       }
       let refreshTimer: number | null = null;

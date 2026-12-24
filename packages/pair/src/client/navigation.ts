@@ -1,5 +1,9 @@
 import type { TsxRootHandle } from "@ryansaxe/pair-ui/mount";
-import { parseSameSessionRoute } from "../shared/routes.ts";
+import {
+  parseSameSessionRoute,
+  preservePreviewHref,
+  preservePreviewSearch,
+} from "../shared/routes.ts";
 import type { ParsedSessionRoute } from "../shared/routes.ts";
 import {
   getInnerScrollPane,
@@ -32,7 +36,7 @@ import {
   snapshotWorkLiveMotion,
   tickLiveTimes,
 } from "./work-live.ts";
-import type { WorkController } from "./work.ts";
+import type { WorkController, WorkFocusSnapshot } from "./work.ts";
 
 export interface NavigationDeps {
   readonly boot: MutableShellBoot;
@@ -135,8 +139,13 @@ function buildViewApiUrl(
   params.set("view", parsed.view);
   if (parsed.page) params.set("page", parsed.page);
   if (parsed.round !== undefined) params.set("round", String(parsed.round));
-  const revParam = new URLSearchParams(search).get("rev");
+  const merged = new URLSearchParams(
+    preservePreviewSearch(search, window.location.search),
+  );
+  const revParam = merged.get("rev");
   if (revParam) params.set("rev", revParam);
+  if (merged.get("pair_preview") === "1") params.set("pair_preview", "1");
+  if (merged.get("__pair_preview") === "1") params.set("__pair_preview", "1");
   return `/api/pair/sessions/${encodeURIComponent(sessionId)}/view?${params.toString()}`;
 }
 
@@ -428,7 +437,10 @@ export function createNavigationController(deps: NavigationDeps) {
     opts: Pick<ApplyFragmentOpts, "href" | "pushState" | "replaceState">,
   ): string {
     const dest = opts.href ? new URL(opts.href, window.location.origin) : null;
-    const search = dest?.search ?? "";
+    const search = preservePreviewSearch(
+      dest?.search ?? "",
+      window.location.search,
+    );
     const hash = dest?.hash ?? "";
     if (isSameLocation(data.route, search, hash)) return hash;
     const targetUrl = `${data.route}${search}${hash}`;
@@ -529,6 +541,7 @@ export function createNavigationController(deps: NavigationDeps) {
     readonly hasPreloaded: boolean;
     readonly restoreScroll: () => void;
     readonly workMotionSnap: ReturnType<typeof snapshotWorkLiveMotion>;
+    readonly preservedWorkFocus: WorkFocusSnapshot | null;
   }): void {
     const { docEl, data, parsed, isReadOnly, opts } = input;
     const rail = deps.getRail();
@@ -540,6 +553,7 @@ export function createNavigationController(deps: NavigationDeps) {
     rail.syncCollapsedRailProgress(rail.isRailCollapsed());
     tickLiveTimes();
     work.initWorkView({ fresh: !opts.preserveScroll && !opts.fromSse });
+    work.restoreWorkFocus(docEl, input.preservedWorkFocus);
     if (input.workMotionSnap) {
       animateWorkLiveMotion(docEl, input.workMotionSnap);
     }
@@ -623,8 +637,11 @@ export function createNavigationController(deps: NavigationDeps) {
       isReadOnly,
       hasPreloaded: preloaded !== null,
     });
-    const preservedDetails =
-      opts.fromSse || opts.preserveScroll ? snapshotOpenDetails(docEl) : null;
+    const keepInPlace = Boolean(opts.fromSse || opts.preserveScroll);
+    const preservedDetails = keepInPlace ? snapshotOpenDetails(docEl) : null;
+    const preservedWorkFocus = keepInPlace
+      ? deps.getWork().snapshotWorkFocus(docEl)
+      : null;
     const workMotionSnap = captureWorkMotionSnapshot(docEl, parsed, opts);
     mountFragmentContent({
       docEl,
@@ -645,6 +662,7 @@ export function createNavigationController(deps: NavigationDeps) {
       hasPreloaded: preloaded !== null,
       restoreScroll,
       workMotionSnap,
+      preservedWorkFocus,
     });
     return true;
   }
@@ -686,6 +704,7 @@ export function createNavigationController(deps: NavigationDeps) {
     parsed: ParsedSessionRoute,
     modeOrOpts: NavigateModeOrOptions = "push",
   ): Promise<boolean> {
+    const resolvedHref = preservePreviewHref(href, window.location.search);
     const { mode, trustedGesture } = resolveNavigateParams(modeOrOpts);
     const navSeq = ++activeNavSeq;
     pendingNavigation?.abort();
@@ -698,7 +717,7 @@ export function createNavigationController(deps: NavigationDeps) {
 
     try {
       const applied = await fetchAndApplyNavigation({
-        href,
+        href: resolvedHref,
         parsed,
         mode,
         navSeq,
@@ -716,16 +735,21 @@ export function createNavigationController(deps: NavigationDeps) {
         dispatchOverlayEvent("pair-overlay:nav-pending", { pending: false });
       }
     }
-    if (!controller.signal.aborted) fallbackFullNavigation(mode, href);
+    if (!controller.signal.aborted) fallbackFullNavigation(mode, resolvedHref);
     return false;
   }
 
   async function fallbackDeletedPageToAgreed(seq: number): Promise<void> {
     try {
-      const res = await fetch(
-        `/api/pair/sessions/${encodeURIComponent(boot.sessionId)}/view?view=agreed`,
-        { headers: { Accept: "application/json" }, cache: "no-store" },
+      const apiUrl = buildViewApiUrl(
+        boot.sessionId,
+        { view: "agreed" },
+        window.location.search,
       );
+      const res = await fetch(apiUrl, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
       if (!res.ok || seq !== activeNavSeq) return;
       const fallback = parseViewFragment(await res.json());
       if (!fallback || seq !== activeNavSeq) return;
@@ -734,7 +758,7 @@ export function createNavigationController(deps: NavigationDeps) {
         { view: "agreed" },
         {
           navSeq: seq,
-          href: fallback.route,
+          href: preservePreviewHref(fallback.route, window.location.search),
           pushState: false,
           replaceState: true,
           preserveScroll: false,
@@ -909,10 +933,14 @@ export function createNavigationController(deps: NavigationDeps) {
       if (!parsed) return;
       evt.preventDefault();
       deps.getRail().closeAllPops();
-      const fullPath = `${dest.pathname}${dest.search}${dest.hash}`;
+      const nextSearch = preservePreviewSearch(
+        dest.search,
+        window.location.search,
+      );
+      const fullPath = `${dest.pathname}${nextSearch}${dest.hash}`;
       const samePage =
         dest.pathname === window.location.pathname &&
-        dest.search === window.location.search;
+        nextSearch === window.location.search;
       if (
         samePage &&
         dest.hash &&

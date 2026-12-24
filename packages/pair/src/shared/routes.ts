@@ -79,3 +79,50 @@ export function buildSessionRoute(
     ? `/s/${sid}/agreed`
     : `/s/${sid}/r/${route.round}/agreed`;
 }
+
+const PREVIEW_QUERY_KEYS = ["pair_preview", "__pair_preview"] as const;
+
+export function hasPreviewQueryParam(search: string): boolean {
+  try {
+    const params = new URLSearchParams(search);
+    return PREVIEW_QUERY_KEYS.some((key) => params.get(key) === "1");
+  } catch {
+    return false;
+  }
+}
+
+export function preservePreviewSearch(
+  targetSearch: string,
+  currentSearch: string,
+): string {
+  const cur = new URLSearchParams(currentSearch);
+  const next = new URLSearchParams(targetSearch);
+  let changed = false;
+  for (const key of PREVIEW_QUERY_KEYS) {
+    if (cur.get(key) === "1" && next.get(key) !== "1") {
+      next.set(key, "1");
+      changed = true;
+    }
+  }
+  if (!changed) return targetSearch;
+  const serialized = next.toString();
+  return serialized ? `?${serialized}` : "";
+}
+
+export function preservePreviewHref(
+  href: string,
+  currentSearch: string,
+): string {
+  if (!hasPreviewQueryParam(currentSearch)) return href;
+  try {
+    const parsed = new URL(href, "http://pair.local");
+    const nextSearch = preservePreviewSearch(parsed.search, currentSearch);
+    if (nextSearch === parsed.search) return href;
+    const isAbsolute = /^[a-z][a-z0-9+.-]*:/i.test(href);
+    return isAbsolute
+      ? `${parsed.origin}${parsed.pathname}${nextSearch}${parsed.hash}`
+      : `${parsed.pathname}${nextSearch}${parsed.hash}`;
+  } catch {
+    return href;
+  }
+}
