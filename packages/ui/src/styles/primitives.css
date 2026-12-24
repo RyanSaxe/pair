@@ -65,10 +65,15 @@
     padding: 18px 20px;
     min-width: 0;
     max-width: 100%;
+    overflow-wrap: anywhere;
   }
 
-  .pk-card + .pk-card {
+  :is(.pk-page, .pk-section) > .pk-card + .pk-card {
     margin-top: 12px;
+  }
+
+  .pk-page :not(pre) > code {
+    overflow-wrap: anywhere;
   }
 
   .pk-card-title {
