@@ -624,7 +624,10 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     } else if (historyAction === "redo") {
       event.preventDefault();
       performRedo();
-    } else if (event.key === "Enter") {
+    } else if (
+      event.key === "Enter" &&
+      !(event.target instanceof HTMLButtonElement)
+    ) {
       event.preventDefault();
       attemptAttach(scene);
     }

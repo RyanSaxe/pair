@@ -46,11 +46,26 @@ export function injectOverlayBeforeBodyClose(
   return `${html.slice(0, idx)}${scriptTag}\n${html.slice(idx)}`;
 }
 
-const STRIPPED_PROXY_QUERY_PARAMS = [
+const STRIPPED_PROXY_QUERY_PARAMS = new Set([
   "__pair_preview",
   "pair_preview",
   "__pair_theme",
-] as const;
+]);
+
+function stripPairProxyQueryParams(rawSearch: string): string {
+  const raw = rawSearch.startsWith("?") ? rawSearch.slice(1) : rawSearch;
+  if (!raw) return "";
+  const kept = raw.split("&").filter((segment) => {
+    const eqIdx = segment.indexOf("=");
+    const rawKey = eqIdx >= 0 ? segment.slice(0, eqIdx) : segment;
+    let decodedKey = rawKey;
+    try {
+      decodedKey = decodeURIComponent(rawKey);
+    } catch {}
+    return !STRIPPED_PROXY_QUERY_PARAMS.has(decodedKey);
+  });
+  return kept.length > 0 ? `?${kept.join("&")}` : "";
+}
 
 function buildTargetUrl(options: ProxyUpstreamOptions): URL {
   const base = new URL(options.upstreamUrl);
@@ -60,10 +75,7 @@ function buildTargetUrl(options: ProxyUpstreamOptions): URL {
       : `/${options.subPath}`;
   }
   if (options.search && options.search.length > 0) {
-    base.search = options.search;
-    for (const key of STRIPPED_PROXY_QUERY_PARAMS) {
-      base.searchParams.delete(key);
-    }
+    base.search = stripPairProxyQueryParams(options.search);
   }
   return base;
 }
