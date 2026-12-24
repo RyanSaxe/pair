@@ -11,7 +11,7 @@ import type {
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { resolvePopoverTarget } from "../store/reviewHelpers.ts";
-import type { BoxRect } from "../hooks/useCommentMode.ts";
+import type { BoxRect } from "../targeting/domTarget.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   IDLE_SURFACE,

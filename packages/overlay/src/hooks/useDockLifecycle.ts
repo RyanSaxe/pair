@@ -17,6 +17,10 @@ import {
 } from "react";
 import { computeDesktopDockPanelStyle } from "../dock/dockAnchor.ts";
 import {
+  subscribeDocumentAttributes,
+  subscribeHostMutations,
+} from "../lib/hostObserver.ts";
+import {
   clampFreeDockCoord,
   edgeOfSlot,
   estimateDockSize,
@@ -198,32 +202,22 @@ function subscribeFrameSeam(
   };
   const resizeObserver =
     typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
-  const rootObserver =
-    typeof MutationObserver === "undefined"
-      ? null
-      : new MutationObserver(schedule);
-  rootObserver?.observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: [
-      "style",
-      "data-page-full",
-      "data-edge-drag",
-      "data-theme",
-      "class",
-    ],
+  const unsubRoot = subscribeDocumentAttributes(
+    ["style", "data-page-full", "data-edge-drag", "data-theme", "class"],
+    schedule,
+  );
+  const unsubBody = subscribeHostMutations(schedule, {
+    scope: "body",
+    types: ["childList"],
+    directTargetOnly: true,
   });
-  const bodyObserver =
-    typeof MutationObserver === "undefined" || !document.body
-      ? null
-      : new MutationObserver(schedule);
-  if (document.body) bodyObserver?.observe(document.body, { childList: true });
   schedule();
   window.addEventListener("resize", schedule, { passive: true });
   return (): void => {
     if (rafId !== null) window.cancelAnimationFrame(rafId);
     resizeObserver?.disconnect();
-    rootObserver?.disconnect();
-    bodyObserver?.disconnect();
+    unsubRoot();
+    unsubBody();
     window.removeEventListener("resize", schedule);
   };
 }
@@ -593,15 +587,10 @@ function useDockDomSync(ctx: DockRuntimeContext, seamAttached: boolean): void {
         });
       });
     };
-    const observer =
-      typeof MutationObserver === "undefined"
-        ? null
-        : new MutationObserver(schedule);
-    observer?.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "data-state", "hidden"],
+    const unsubOverlap = subscribeHostMutations(schedule, {
+      scope: "body",
+      types: ["childList", "attributes"],
+      attributes: ["style", "data-state", "hidden"],
     });
     schedule();
     window.addEventListener("resize", schedule, { passive: true });
@@ -610,7 +599,7 @@ function useDockDomSync(ctx: DockRuntimeContext, seamAttached: boolean): void {
       passive: true,
     });
     return (): void => {
-      observer?.disconnect();
+      unsubOverlap();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);

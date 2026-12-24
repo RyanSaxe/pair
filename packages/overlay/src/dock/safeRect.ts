@@ -7,6 +7,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { OVERLAY_HOST_ID } from "../lib/dom.ts";
+import { subscribeHostMutations } from "../lib/hostObserver.ts";
 import {
   readLayoutViewportSize,
   readSafeInsets,
@@ -22,7 +23,6 @@ interface VpSize {
 
 const SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
 const LOCKED = new Set(["hidden", "clip"]);
-const SAFE_PROBE_ATTR = "data-pair-safe-probe";
 
 function isInsideScrollablePane(el: Element): boolean {
   for (
@@ -205,10 +205,6 @@ export function measureSafeRect(): SafeInsets {
   };
 }
 
-const isProbeOrHost = (node: Node, host: Element | null): boolean =>
-  (node instanceof Element && node.hasAttribute(SAFE_PROBE_ATTR)) ||
-  (host !== null && (node === host || host.contains(node)));
-
 const sameSafeInsets = (a: SafeInsets, b: SafeInsets): boolean =>
   a.top === b.top &&
   a.right === b.right &&
@@ -229,58 +225,47 @@ function refreshSafeRect(notify: boolean): void {
   if (notify) for (const listener of subscribers) listener();
 }
 
+const updateSafeRect = (): void => {
+  refreshSafeRect(true);
+};
+
 function attachSafeRectObservers(): () => void {
   let scrollTimer: number | null = null;
   let mutationTimer: number | null = null;
-  let observer: MutationObserver | null = null;
-  const update = (): void => {
-    refreshSafeRect(true);
-    observer?.takeRecords();
-  };
   const onScroll = (): void => {
     if (scrollTimer !== null) window.clearTimeout(scrollTimer);
     scrollTimer = window.setTimeout(() => {
       scrollTimer = null;
-      update();
+      updateSafeRect();
     }, 300);
   };
-  if (typeof MutationObserver !== "undefined" && document.body) {
-    observer = new MutationObserver((records) => {
-      const host = document.getElementById(OVERLAY_HOST_ID);
-      const external = records.some(
-        (rec) =>
-          !isProbeOrHost(rec.target, host) &&
-          (rec.type !== "childList" ||
-            [...rec.addedNodes, ...rec.removedNodes].some(
-              (n) => !isProbeOrHost(n, host),
-            )),
-      );
-      if (!external || mutationTimer !== null) return;
+  const unsubMutations = subscribeHostMutations(
+    () => {
+      if (mutationTimer !== null) return;
       mutationTimer = window.setTimeout(() => {
         mutationTimer = null;
-        update();
+        updateSafeRect();
       }, 80);
-    });
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["class", "style", "hidden"],
-    });
-  }
-  const rafId = window.requestAnimationFrame(update);
-  window.addEventListener("load", update);
-  window.addEventListener("resize", update);
-  window.addEventListener("orientationchange", update);
+    },
+    {
+      scope: "body",
+      types: ["childList", "attributes"],
+      attributes: ["class", "style", "hidden"],
+    },
+  );
+  const rafId = window.requestAnimationFrame(updateSafeRect);
+  window.addEventListener("load", updateSafeRect);
+  window.addEventListener("resize", updateSafeRect);
+  window.addEventListener("orientationchange", updateSafeRect);
   window.addEventListener("scroll", onScroll, { capture: true, passive: true });
   return (): void => {
-    observer?.disconnect();
+    unsubMutations();
     window.cancelAnimationFrame(rafId);
     if (scrollTimer !== null) window.clearTimeout(scrollTimer);
     if (mutationTimer !== null) window.clearTimeout(mutationTimer);
-    window.removeEventListener("load", update);
-    window.removeEventListener("resize", update);
-    window.removeEventListener("orientationchange", update);
+    window.removeEventListener("load", updateSafeRect);
+    window.removeEventListener("resize", updateSafeRect);
+    window.removeEventListener("orientationchange", updateSafeRect);
     window.removeEventListener("scroll", onScroll, true);
   };
 }

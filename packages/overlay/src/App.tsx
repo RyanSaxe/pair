@@ -12,8 +12,6 @@ import {
 } from "./dock/dockMachine.ts";
 import { useSafeRect } from "./dock/safeRect.ts";
 import { NavProgressBar } from "./components/NavProgressBar.tsx";
-import { countCurrentRouteComments } from "./components/pageComments.ts";
-import { PinsLayer, useHostDrawerOpen } from "./components/PinsLayer.tsx";
 import { SelectionBar } from "./components/SelectionBar.tsx";
 import {
   OverlayInteractionBoxes,
@@ -24,7 +22,11 @@ import { TopEdgeConsole } from "./console/TopEdgeConsole.tsx";
 import * as stageOps from "./drawing/stageSession.ts";
 import { scrollAndPulseFindQuery } from "./highlights.ts";
 import { useDockActionsState, type DockActionRegistry } from "./hostBridge.ts";
-import { useCommentMode } from "./hooks/useCommentMode.ts";
+import {
+  useHostDrawerOpen,
+  usePinEngineLifecycle,
+} from "./hooks/usePinLifecycle.ts";
+import { usePointerLifecycle } from "./hooks/usePointerLifecycle.ts";
 import {
   useHubUnseenSummary,
   useInboxDataSync,
@@ -39,13 +41,16 @@ import {
   useSendFileUploads,
   useSidebarOpenAttr,
 } from "./hooks/useOverlayEffects.ts";
-import { useSelectionAndHighlights } from "./hooks/useSelectionAndHighlights.ts";
 import {
   useCloseDockPopoverOnRouteChange,
   useMarkOutlineSeen,
   useOverlaySyncRuntime,
   useWindowEscapeGuard,
 } from "./hooks/useSurfaceLifecycle.ts";
+import { countCurrentRouteComments } from "./pins/pageComments.ts";
+import { createPinEngine } from "./pins/pinEngine.ts";
+import { PinsLayer } from "./pins/PinsLayer.tsx";
+import { createPointerStore } from "./targeting/pointerMachine.ts";
 import {
   isSummaryOnlyNotification,
   navigateToNotification,
@@ -399,6 +404,8 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
   const [dockStore] = useState(() => createDockStore(props.config.artifactId));
   const [consoleStore] = useState(() => createConsoleStore());
   const [workbenchStore] = useState(() => createWorkbenchStore());
+  const [pointerStore] = useState(() => createPointerStore());
+  const [pinEngine] = useState(() => createPinEngine());
   const { store, runtime, commands } = kernel;
   const state = useSyncExternalStore(
     store.subscribe,
@@ -579,19 +586,34 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     scopeByRevision: routeCfg.scopeCommentsByRevision,
     readOnlyNotes,
   });
-  const sel = useSelectionAndHighlights({
-    hostElement: props.hostElement,
-    ignoreSelectors: props.config.ignoreSelectors,
+  const pinsActive =
+    !flags.pinsHidden &&
+    !hostDrawerOpen &&
+    (routeComments.notes.length > 0 || routeComments.threads.length > 0);
+  usePinEngineLifecycle(pinEngine, {
     notes: routeComments.notes,
     threads: routeComments.threads,
     activeId: flags.activeId,
     hoveredId: state.hoveredMarkId,
     currentRoute,
     artifactId: props.config.artifactId,
+    pinsActive,
+  });
+
+  const routeCtx = { currentRoute, isProxy: state.isProxy };
+  const pointer = usePointerLifecycle({
+    store: pointerStore,
+    hostElement: props.hostElement,
+    ignoreSelectors: props.config.ignoreSelectors,
+    commentEnabled: pres.commentActive,
+    pickMode: state.pickMode,
+    captureMode: state.captureMode,
+    allowShiftCapture: pres.allowShiftCapture,
+    selectionDisabled: pres.selectionDisabled,
     dismissOutsideEnabled: flags.dismissOutsideEnabled,
-    disabled: pres.selectionDisabled,
-    captureEnabled: !state.pickMode && !state.captureMode,
-    onHitItem: (kind, id) => {
+    guardClickUntilRef: guardPageClickUntilRef,
+    hitTestHighlight: pinEngine.hitTestHighlight,
+    onHitHighlight: (kind, id) => {
       store.patch({ popoverError: null });
       commands.openFeedbackItem(kind, id);
     },
@@ -609,18 +631,6 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         store.dispatch({ type: "set_surface", next: IDLE_SURFACE });
       }
     },
-  });
-
-  const routeCtx = { currentRoute, isProxy: state.isProxy };
-  const comment = useCommentMode({
-    enabled: pres.commentActive,
-    pickMode: state.pickMode,
-    captureMode: state.captureMode,
-    allowShiftCapture: pres.allowShiftCapture,
-    hostElement: props.hostElement,
-    ignoreSelectors: props.config.ignoreSelectors,
-    guardClickUntilRef: guardPageClickUntilRef,
-    hasHighlightAt: sel.hasHighlightAt,
     onExitPick: () => store.patch({ pickMode: false }),
     onExitCapture: () => store.patch({ captureMode: false }),
     onPickElement: (anchor, rect, meta) => {
@@ -652,7 +662,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
 
   const openGeneralComposer = (): void => {
     store.patch({ pickMode: false, captureMode: false, popoverError: null });
-    sel.clearSelection();
+    pointer.clearSelection();
     window.getSelection()?.removeAllRanges();
     const route = currentNormalizedRoute(props.config.artifactId);
     openNewPopoverSurface(
@@ -705,7 +715,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     onCycleUnread: ctrl.cycleUnread,
   });
 
-  const visibleSel = pres.allowSelectionBar ? sel.selection : null;
+  const visibleSel = pres.allowSelectionBar ? pointer.selection : null;
   const pageCommentCount = countCurrentRouteComments({
     notes: routeComments.notes,
     threads: routeComments.threads,
@@ -731,7 +741,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
     if (surface.kind === "popover") {
       commands.closePopover(surface, readOnlyNotes);
     }
-    sel.clearSelection();
+    pointer.clearSelection();
     window.getSelection()?.removeAllRanges();
     openNewPopoverSurface(
       {
@@ -760,11 +770,12 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
         <OverlayInteractionBoxes
           pickMode={state.pickMode}
           captureMode={state.captureMode}
-          hoverRect={comment.hoverRect}
-          dragRect={comment.dragRect}
-          shieldHandlers={comment.shieldHandlers}
+          hoverRect={pointer.hoverRect}
+          dragRect={pointer.dragRect}
+          shieldHandlers={pointer.shieldHandlers}
         />
         <PinsLayer
+          engine={pinEngine}
           notes={routeComments.notes}
           threads={routeComments.threads}
           unreadThreadIds={state.unreadThreadIds}
@@ -890,7 +901,7 @@ export function OverlayApp(props: OverlayAppProps): ReactElement {
           onOpenOverflow={ctrl.dismissOpenPopover}
           onChooseSelection={chooseSelection}
           onCancelSelection={() => {
-            sel.clearSelection();
+            pointer.clearSelection();
             window.getSelection()?.removeAllRanges();
           }}
         />

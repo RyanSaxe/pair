@@ -1,12 +1,10 @@
 /**
- * Unified conversation message renderer shared across Ask thread popovers
- * (`variant="popover"`) and the Split Command Workbench Inbox
- * (`variant="workbench"`): markdown, sanitized rich HTML/TSX frames,
- * attachments, sources, status-dot steps, quick-picks, wake-delivery banners,
- * reactions, timestamps, and live working status.
+ * Zero-effect unified conversation message renderer shared across Ask thread
+ * popovers (`variant="popover"`) and the Command Workbench Inbox
+ * (`variant="workbench"`).
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowDown, Check, Sparkles } from "lucide-react";
 import type {
   Attachment,
@@ -16,21 +14,21 @@ import type {
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { stableItemKey } from "../store/overlayStore.ts";
 import { useThreadLiveMotion } from "../hooks/surfaceMotion.ts";
+import { useThreadSearchHighlight } from "../hooks/useAnnotationLifecycle.ts";
 import { useReplyFrame } from "../hooks/useOverlayEffects.ts";
-import {
-  formatFullTimestamp,
-  formatMessageTimestamp,
-} from "../workbench/workbenchModel.ts";
 import {
   isSafeLinkHref,
   renderBlockMarkdown,
   renderInlineMarkdown,
 } from "../lib/markdown.tsx";
-import { applyDomSearchHighlights } from "../workbench/domHighlight.ts";
 import { hasSubstantiveContent } from "../state/notifications.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
 import { resolveReplyBase, type WakeRetryRequest } from "../transport.ts";
+import {
+  formatFullTimestamp,
+  formatMessageTimestamp,
+} from "../workbench/workbenchModel.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { MessageReactions } from "./MessageReactions.tsx";
 import { CopyActionButton } from "./OverlayControls.tsx";
@@ -74,6 +72,12 @@ const STEP_META: Readonly<
   error: { dotClass: "status-dot is-red", label: "Error" },
   pending: { dotClass: "status-dot", label: "Pending" },
 };
+
+const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
+  "Sent to agent",
+  "Woke agent",
+  "Waiting for agent…",
+]);
 
 function firstStringField(obj: object, keys: readonly string[]): string {
   for (const key of keys) {
@@ -133,16 +137,6 @@ function renderStepRow(step: StepRef, idx: number): ReactElement | null {
   );
 }
 
-function resolveWakeBannerLabel(
-  state: DeliveryReceipt["state"],
-  savedPrefix: boolean,
-): string {
-  if (state === "wake_unavailable") {
-    return savedPrefix ? "Saved · Agent not connected" : "Agent not connected";
-  }
-  return savedPrefix ? "Saved · Couldn't reach agent" : "Couldn't reach agent";
-}
-
 function WakeRetryButton(props: {
   readonly retryTarget: WakeRetryRequest;
   readonly onRetryWake: (
@@ -166,6 +160,16 @@ function WakeRetryButton(props: {
       {retrying ? "Retrying…" : "Retry"}
     </button>
   );
+}
+
+function resolveWakeLabel(
+  state: DeliveryReceipt["state"],
+  saved: boolean,
+): string {
+  if (state === "wake_unavailable") {
+    return saved ? "Saved · Agent not connected" : "Agent not connected";
+  }
+  return saved ? "Saved · Couldn't reach agent" : "Couldn't reach agent";
 }
 
 function WakeBannerActions(props: {
@@ -216,7 +220,7 @@ export function WakeDeliveryBanner(props: {
     <div className={props.className ?? "msg-delivery-warn"}>
       <span className="status-dot is-warn" aria-hidden="true" />
       <span className={props.textClassName ?? "msg-delivery-text"}>
-        {resolveWakeBannerLabel(receipt.state, props.savedPrefix ?? true)}
+        {resolveWakeLabel(receipt.state, props.savedPrefix ?? true)}
       </span>
       <WakeBannerActions
         fallbackPrompt={receipt.fallbackPrompt}
@@ -237,15 +241,11 @@ export function isWakeDeliveryFailed(
     | undefined,
 ): boolean {
   if (msg?.author !== "reviewer") return false;
-  const state = msg.delivery?.state;
-  return state === "wake_failed" || state === "wake_unavailable";
+  return (
+    msg.delivery?.state === "wake_failed" ||
+    msg.delivery?.state === "wake_unavailable"
+  );
 }
-
-const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
-  "Sent to agent",
-  "Woke agent",
-  "Waiting for agent…",
-]);
 
 export function resolveVisibleStatusText(
   messages: readonly {
@@ -257,13 +257,7 @@ export function resolveVisibleStatusText(
   if (!statusText) return undefined;
   const lastMsg = messages.at(-1);
   if (
-    lastMsg?.author === "agent" &&
-    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
-  ) {
-    return undefined;
-  }
-  if (
-    isWakeDeliveryFailed(lastMsg) &&
+    (lastMsg?.author === "agent" || isWakeDeliveryFailed(lastMsg)) &&
     AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
   ) {
     return undefined;
@@ -276,12 +270,11 @@ export function MessageTimestamp(props: {
 }): ReactElement | null {
   const label = formatMessageTimestamp(props.createdAt);
   if (!label) return null;
-  const full = formatFullTimestamp(props.createdAt);
   return (
     <time
       className="msg-time"
       dateTime={props.createdAt}
-      title={full || undefined}
+      title={formatFullTimestamp(props.createdAt) || undefined}
     >
       {label}
     </time>
@@ -489,7 +482,7 @@ function EditorialProse(props: { readonly text: string }): ReactElement | null {
   const paragraphs = normalized
     .split(/\n{2,}/)
     .map((p) => p.trim())
-    .filter((p) => p.length > 0);
+    .filter(Boolean);
   if (paragraphs.length <= 1) {
     return <div className="cw-prose">{renderBlockMarkdown(normalized)}</div>;
   }
@@ -501,6 +494,46 @@ function EditorialProse(props: { readonly text: string }): ReactElement | null {
         </div>
       ))}
     </>
+  );
+}
+
+function MessageRowHeader(props: {
+  readonly variant: "popover" | "workbench";
+  readonly msg: ThreadMessageModel;
+  readonly onReaction?: (messageId: string, emoji: string) => void;
+}): ReactElement {
+  const { msg } = props;
+  const isAgent = msg.author === "agent";
+  const reactions =
+    isAgent && msg.id && props.onReaction ? (
+      <MessageReactions
+        message={{ id: msg.id, reactions: msg.reactions }}
+        onReaction={props.onReaction}
+      />
+    ) : null;
+  if (props.variant === "workbench") {
+    return (
+      <div className="cw-msg-who">
+        {isAgent && (
+          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
+        )}
+        <b>{isAgent ? "Agent" : "You"}</b>
+        <MessageTimestamp createdAt={msg.createdAt} />
+        {reactions}
+      </div>
+    );
+  }
+  return (
+    <div className="who">
+      {isAgent && (
+        <>
+          <Sparkles size={13} />
+          <b>Agent</b>
+          <MessageTimestamp createdAt={msg.createdAt} />
+        </>
+      )}
+      {reactions}
+    </div>
   );
 }
 
@@ -572,53 +605,6 @@ function PopoverMessageFooter(props: {
         />
       )}
     </>
-  );
-}
-
-function AgentReactionsControl(props: {
-  readonly msg: ThreadMessageModel;
-  readonly onReaction?: (messageId: string, emoji: string) => void;
-}): ReactElement | null {
-  if (props.msg.author !== "agent" || !props.msg.id || !props.onReaction) {
-    return null;
-  }
-  return (
-    <MessageReactions
-      message={{ id: props.msg.id, reactions: props.msg.reactions }}
-      onReaction={props.onReaction}
-    />
-  );
-}
-
-function MessageRowHeader(props: {
-  readonly variant: "popover" | "workbench";
-  readonly msg: ThreadMessageModel;
-  readonly onReaction?: (messageId: string, emoji: string) => void;
-}): ReactElement {
-  const isAgent = props.msg.author === "agent";
-  if (props.variant === "workbench") {
-    return (
-      <div className="cw-msg-who">
-        {isAgent && (
-          <Sparkles size={13} className="cw-agent-ic" aria-hidden="true" />
-        )}
-        <b>{isAgent ? "Agent" : "You"}</b>
-        <MessageTimestamp createdAt={props.msg.createdAt} />
-        <AgentReactionsControl msg={props.msg} onReaction={props.onReaction} />
-      </div>
-    );
-  }
-  return (
-    <div className="who">
-      {isAgent && (
-        <>
-          <Sparkles size={13} />
-          <b>Agent</b>
-          <MessageTimestamp createdAt={props.msg.createdAt} />
-        </>
-      )}
-      <AgentReactionsControl msg={props.msg} onReaction={props.onReaction} />
-    </div>
   );
 }
 
@@ -772,39 +758,14 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
     statusText: visibleStatusText,
     scrollToBottomOnOpen: highlightQuery.length === 0,
   });
-  const messageCount = props.messages.length;
-  useEffect(() => {
-    const el = scrollRef.current;
-    if (!el || !highlightQuery || messageCount === 0) return undefined;
-    const handle = applyDomSearchHighlights(el, highlightQuery, 0);
-    const active = handle.activeEl;
-    let rafId = 0;
-    let timerId = 0;
-    const centerActive = (): void => {
-      if (!active || !el.isConnected) return;
-      const box = el.getBoundingClientRect();
-      const hit = active.getBoundingClientRect();
-      if (box.height <= 0) return;
-      const delta = hit.top - box.top - box.height / 2 + hit.height / 2;
-      el.scrollTop = Math.max(0, el.scrollTop + delta);
-    };
-    if (active) {
-      rafId = window.requestAnimationFrame(centerActive);
-      timerId = window.setTimeout(centerActive, 90);
-    }
-    return (): void => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      if (timerId) window.clearTimeout(timerId);
-      handle.cleanup();
-    };
-  }, [highlightQuery, messageCount]);
+  useThreadSearchHighlight(scrollRef, highlightQuery, props.messages.length);
+
   return (
     <div ref={scrollRef} className="thread">
       {props.messages.map((msg, idx) => {
-        const isLast = idx === lastIndex;
         const msgKey = stableItemKey(msg.id);
         if (isPureAckMessage(msg)) return <MessageAckBadge key={msgKey} />;
-        const isLastReviewer = isLast && msg.author === "reviewer";
+        const isLastReviewer = idx === lastIndex && msg.author === "reviewer";
         const acknowledged =
           isLastReviewer &&
           props.acknowledgedMessageId === msg.id &&

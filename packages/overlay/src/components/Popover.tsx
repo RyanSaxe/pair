@@ -1,11 +1,10 @@
 /**
- * Document-anchored Note / Ask / Thread popover with whisper-quiet header
- * chrome, Claude-style hairline Composer, adaptive wide thread sizing (up to
- * 512px for tables/code), inline submitted-note outcome cards above folded
- * original notes, and per-line text target highlights.
+ * Zero-effect document-anchored Note / Ask / Thread popover with whisper-quiet
+ * header chrome, hairline Composer, adaptive wide thread sizing, inline
+ * submitted-note outcome cards, and per-line text target highlights.
  */
-import type { CSSProperties, MouseEvent, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { MouseEvent, ReactElement } from "react";
+import { useRef, useState } from "react";
 import {
   Check,
   EyeOff,
@@ -18,20 +17,10 @@ import type {
   Attachment,
   DeliveryReceipt,
   Note,
-  NoteOutcome,
   Submission,
   Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  findNoteOutcome,
-  hasWideHtmlContent,
-  OUTCOME_DOT_CLASS,
-  OUTCOME_LABEL,
-  popoverTargetIdentity,
-  scrollAnchorIfOffscreen,
-  type PopoverTarget,
-} from "../store/reviewHelpers.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import {
   edgeOfSlot,
@@ -39,12 +28,12 @@ import {
   type DockSlot,
   type SafeInsets,
 } from "../dock/dockGeometry.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import {
-  useSurfaceInteraction,
-  type SurfaceInteraction,
-} from "../hooks/surfaceInteraction.ts";
-import { useViewportTick } from "../hooks/useViewportTick.ts";
-import { useVisualViewportSelect } from "../viewport.ts";
+  captureExternalFocus,
+  usePopoverLifecycle,
+} from "../hooks/useAnnotationLifecycle.ts";
+import { useLayoutTick } from "../hooks/usePinLifecycle.ts";
 import { renderBlockMarkdown, renderInlineMarkdown } from "../lib/markdown.tsx";
 import {
   isTargetAnchorHidden,
@@ -65,7 +54,16 @@ import {
   tryInPlaceHostNavigation,
 } from "../route.ts";
 import type { PopoverDraft, PopoverEdit } from "../store/overlayStore.ts";
-import { type WakeRetryRequest } from "../transport.ts";
+import {
+  findNoteOutcome,
+  hasWideHtmlContent,
+  OUTCOME_DOT_CLASS,
+  OUTCOME_LABEL,
+  popoverTargetIdentity,
+  type PopoverTarget,
+} from "../store/reviewHelpers.ts";
+import type { WakeRetryRequest } from "../transport.ts";
+import { useVisualViewportSelect } from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
 import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
@@ -108,100 +106,155 @@ export interface PopoverProps {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
-function threadNeedsWideWidth(thread: Thread | null): boolean {
-  if (!thread) return false;
-  return thread.messages.some(
-    (msg) =>
-      Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown),
+const threadNeedsWideWidth = (thread: Thread | null): boolean =>
+  Boolean(
+    thread?.messages.some(
+      (msg) =>
+        Boolean(msg.tsx?.trim()) || hasWideHtmlContent(msg.html, msg.markdown),
+    ),
+  );
+
+function hasReviewerDeliveryFailure(thread: Thread): boolean {
+  const last = thread.messages.at(-1);
+  if (last?.author !== "reviewer") return false;
+  return (
+    last.delivery?.state === "wake_failed" ||
+    last.delivery?.state === "wake_unavailable"
   );
 }
 
-function PopoverResolveButton(props: {
-  resolved: boolean;
-  onToggleResolve: () => void;
-}): ReactElement {
-  const label = props.resolved ? "Reopen" : "Resolve";
-  return (
-    <button
-      type="button"
-      className="icon-btn"
-      data-tip={label}
-      aria-label={label}
-      onClick={props.onToggleResolve}
-    >
-      {props.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
-    </button>
-  );
+function shouldShowOfflineAskNotice(
+  p: PopoverProps,
+  meta: PopoverMeta,
+  thread: Thread | null,
+): boolean {
+  if (p.isLive !== false) return false;
+  if (p.target.kind === "new") return meta.mode === "ask";
+  if (!thread || hasReviewerDeliveryFailure(thread)) return false;
+  return thread.messages.at(-1)?.author === "reviewer" || !thread.resolved;
 }
 
-function PopoverWhisperHeader(props: {
-  target: PopoverTarget;
-  mode: "note" | "ask";
-  anchorText: string;
-  readOnlyNotes?: boolean;
-  onToggleResolve?: () => void;
-  onDelete: () => void;
-  onClose: () => void;
+function resolvePopoverSheetClear(
+  dockSlot: DockSlot | undefined,
+  dockFolded: boolean | undefined,
+): { topClear: number; bottomClear: number } {
+  const side = edgeOfSlot(dockSlot ?? "rm");
+  if (side === "top") return { topClear: 58, bottomClear: 0 };
+  if (side === "bottom") {
+    return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
+  }
+  return { topClear: 0, bottomClear: 0 };
+}
+
+function formatOriginRouteLabel(route: string, pageId?: string): string {
+  if (pageId) return pageId;
+  const match = /\/p\/([^/?#]+)$/.exec(route);
+  if (!match?.[1]) return route;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function buildHiddenOriginInfo(
+  p: PopoverProps,
+  meta: PopoverMeta,
+): { label: string; href: string } | null {
+  if (p.currentRoute === undefined || meta.anchor.kind === "page") return null;
+  if (anchorMatchesRoute(meta.anchor, p.currentRoute, p.artifactId)) {
+    return null;
+  }
+  const targetRoute = resolveAnchorRoute(meta.anchor, p.artifactId);
+  if (!targetRoute) return null;
+  const label = formatOriginRouteLabel(targetRoute, meta.anchor.pageId);
+  if (!p.artifactId) return { label, href: "" };
+  const baseHref = buildArtifactRouteUrl(p.artifactId, targetRoute);
+  if (p.target.kind === "note") {
+    return {
+      label,
+      href: `${baseHref}#note=${encodeURIComponent(p.target.note.id)}`,
+    };
+  }
+  if (p.target.kind === "thread") {
+    return {
+      label,
+      href: `${baseHref}#thread=${encodeURIComponent(p.target.thread.id)}`,
+    };
+  }
+  return { label, href: baseHref };
+}
+
+function persistJumpState(p: PopoverProps, clear = false): void {
+  if (!p.artifactId) return;
+  if (clear) {
+    if (p.target.kind === "new") clearPendingDraft(p.artifactId);
+    else clearPendingOpen(p.artifactId);
+    return;
+  }
+  if (p.target.kind === "new") {
+    savePendingDraft(p.artifactId, {
+      mode: p.target.mode,
+      anchor: p.target.anchor,
+      rect: p.target.rect,
+      draft: p.draft,
+      route: resolveAnchorRoute(p.target.anchor, p.artifactId),
+    });
+    return;
+  }
+  const id = p.target.kind === "note" ? p.target.note.id : p.target.thread.id;
+  savePendingOpen(p.artifactId, { kind: p.target.kind, id });
+}
+
+function HiddenAnchorStrip(props: {
+  p: PopoverProps;
+  meta: PopoverMeta;
 }): ReactElement {
-  const { target, mode } = props;
-  const thread = target.kind === "thread" ? target.thread : null;
-  const isEditableNote =
-    target.kind === "note" && !target.note.submittedIn && !props.readOnlyNotes;
-  const extraActions = (
-    <>
-      {thread && props.onToggleResolve && (
-        <PopoverResolveButton
-          resolved={thread.resolved}
-          onToggleResolve={props.onToggleResolve}
-        />
-      )}
-      {isEditableNote && (
-        <button
-          type="button"
-          className="icon-btn danger"
-          data-tip="Delete note"
-          aria-label="Delete note"
-          onClick={props.onDelete}
-        >
-          <Trash2 size={14} />
-        </button>
-      )}
-    </>
-  );
+  const origin = buildHiddenOriginInfo(props.p, props.meta);
+  const handleJump = (ev: MouseEvent<HTMLAnchorElement>): void => {
+    if (
+      !origin?.href ||
+      ev.button !== 0 ||
+      ev.metaKey ||
+      ev.ctrlKey ||
+      ev.shiftKey ||
+      ev.altKey
+    ) {
+      return;
+    }
+    persistJumpState(props.p, false);
+    if (tryInPlaceHostNavigation(origin.href).prevented) {
+      ev.preventDefault();
+      persistJumpState(props.p, true);
+    }
+  };
   return (
-    <SurfaceHeader
-      className="pop-whisper-hd"
-      actionsClassName="pop-whisper-actions"
-      actions={extraActions}
-      closeLabel="Close"
-      onClose={props.onClose}
-    >
-      <span className="ctx pop-whisper-quote">
-        {mode === "ask" ? (
-          <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
-        ) : (
-          <MessageSquare
-            size={13}
-            className="whisper-ic note"
-            aria-hidden="true"
-          />
-        )}
-        <q>{props.anchorText}</q>
+    <div className="pop-hidden-strip">
+      <EyeOff size={11} aria-hidden="true" />
+      <span className="pop-hidden-text">
+        {origin
+          ? `Hidden on this page · ${origin.label}`
+          : "Quoted item is hidden in the current view"}
       </span>
-      {thread?.resolved && <span className="pop-resolved-badge">Resolved</span>}
-    </SurfaceHeader>
+      {origin?.href && (
+        <a href={origin.href} className="pop-hidden-jump" onClick={handleJump}>
+          Go to page
+        </a>
+      )}
+    </div>
   );
 }
 
 function SubmittedNoteView(props: {
   note: Note;
-  outcome: NoteOutcome | null;
+  submissions: readonly Submission[];
   apiBase: string;
   readOnlyNotes?: boolean;
   onPreviewAttachment: (att: Attachment, editable: boolean) => void;
   onDelete: () => void;
 }): ReactElement {
-  const { note, outcome } = props;
+  const { note } = props;
+  const outcome = findNoteOutcome(note.id, props.submissions);
   const dotCls = outcome
     ? OUTCOME_DOT_CLASS[outcome.result]
     : "status-dot is-ok";
@@ -256,22 +309,141 @@ function SubmittedNoteView(props: {
   );
 }
 
-function hasLastReviewerDeliveryBanner(thread: Thread | null): boolean {
-  const last = thread?.messages.at(-1);
-  if (last?.author !== "reviewer") return false;
-  const state = last.delivery?.state;
-  return state === "wake_failed" || state === "wake_unavailable";
+function NewTargetBoxes(props: {
+  target: PopoverTarget;
+  mode: "note" | "ask";
+  anchorHidden: boolean;
+  currentRoute?: string;
+  artifactId?: string;
+}): ReactElement | null {
+  if (
+    props.anchorHidden ||
+    props.target.kind !== "new" ||
+    props.target.anchor.kind === "page"
+  ) {
+    return null;
+  }
+  const lineRects = resolveTargetLineRects(
+    props.target,
+    props.currentRoute,
+    props.artifactId,
+  );
+  if (lineRects.length === 0) return null;
+  return (
+    <>
+      {lineRects.map((rect) => (
+        <div
+          key={`${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
+          className="target-box"
+          data-kind={
+            props.target.kind === "new" ? props.target.anchor.kind : undefined
+          }
+          data-mode={props.mode}
+          style={{
+            left: `${rect.left + window.scrollX}px`,
+            top: `${rect.top + window.scrollY}px`,
+            width: `${rect.width}px`,
+            height: `${rect.height}px`,
+          }}
+        />
+      ))}
+    </>
+  );
 }
 
-function shouldShowOfflineAskNotice(
-  p: PopoverProps,
-  meta: PopoverMeta,
-  thread: Thread | null,
-): boolean {
-  if (p.isLive !== false) return false;
-  if (p.target.kind === "new") return meta.mode === "ask";
-  if (!thread || hasLastReviewerDeliveryBanner(thread)) return false;
-  return thread.messages.at(-1)?.author === "reviewer" || !thread.resolved;
+function renderAskNowSlot(p: PopoverProps): ReactElement | undefined {
+  if (
+    p.target.kind !== "note" ||
+    p.target.note.submittedIn ||
+    p.readOnlyNotes ||
+    !p.onAskNow
+  ) {
+    return undefined;
+  }
+  const disabled =
+    Boolean(p.submitting) ||
+    (p.draft.text.trim().length === 0 && p.draft.attachments.length === 0);
+  return (
+    <button
+      type="button"
+      className="pop-ask-now"
+      disabled={disabled}
+      data-tip="Ask the agent now"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={p.onAskNow}
+    >
+      <Sparkles size={12} aria-hidden="true" />
+      <span>Ask now</span>
+    </button>
+  );
+}
+
+function PopoverHeaderActions(props: {
+  p: PopoverProps;
+  thread: Thread | null;
+}): ReactElement {
+  const { p, thread } = props;
+  const isEditableNote =
+    p.target.kind === "note" && !p.target.note.submittedIn && !p.readOnlyNotes;
+  const resolveLabel = thread?.resolved ? "Reopen" : "Resolve";
+  return (
+    <>
+      {thread && p.onToggleResolve && (
+        <button
+          type="button"
+          className="icon-btn"
+          data-tip={resolveLabel}
+          aria-label={resolveLabel}
+          onClick={p.onToggleResolve}
+        >
+          {thread.resolved ? <RotateCcw size={14} /> : <Check size={15} />}
+        </button>
+      )}
+      {isEditableNote && (
+        <button
+          type="button"
+          className="icon-btn danger"
+          data-tip="Delete note"
+          aria-label="Delete note"
+          onClick={p.onDelete}
+        >
+          <Trash2 size={14} />
+        </button>
+      )}
+    </>
+  );
+}
+
+function PopoverHeader(props: {
+  p: PopoverProps;
+  mode: "note" | "ask";
+  thread: Thread | null;
+  anchorText: string;
+}): ReactElement {
+  const { p, mode, thread } = props;
+  return (
+    <SurfaceHeader
+      className="pop-whisper-hd"
+      actionsClassName="pop-whisper-actions"
+      actions={<PopoverHeaderActions p={p} thread={thread} />}
+      closeLabel="Close"
+      onClose={p.onClose}
+    >
+      <span className="ctx pop-whisper-quote">
+        {mode === "ask" ? (
+          <Sparkles size={13} className="whisper-ic ask" aria-hidden="true" />
+        ) : (
+          <MessageSquare
+            size={13}
+            className="whisper-ic note"
+            aria-hidden="true"
+          />
+        )}
+        <q>{props.anchorText}</q>
+      </span>
+      {thread?.resolved && <span className="pop-resolved-badge">Resolved</span>}
+    </SurfaceHeader>
+  );
 }
 
 function PopoverNotices(props: {
@@ -314,6 +486,44 @@ function PopoverNotices(props: {
   );
 }
 
+function PopoverComposerSlot(props: {
+  p: PopoverProps;
+  meta: PopoverMeta;
+  thread: Thread | null;
+  fillComposer: boolean;
+}): ReactElement {
+  const { p, meta, thread } = props;
+  return (
+    <Composer
+      mode={meta.mode}
+      value={p.draft.text}
+      placeholder={meta.placeholder}
+      submitLabel={meta.submitLabel}
+      attachments={p.draft.attachments}
+      apiBase={p.apiBase}
+      focusOnOpen={p.autoFocusComposer !== false}
+      fill={props.fillComposer}
+      includeInReview={thread?.includeInReview}
+      onModeChange={
+        p.target.kind === "new" && !p.readOnlyNotes
+          ? (mode): void => p.onEdit({ kind: "set_mode", mode })
+          : undefined
+      }
+      onChange={(text) => p.onEdit({ kind: "set_text", text })}
+      onSubmit={p.onSubmit}
+      onUploadImage={p.onUploadImage}
+      onRemoveAttachment={(id) => p.onEdit({ kind: "remove_attachment", id })}
+      onPreviewAttachment={(att) => p.onPreviewAttachment(att, true)}
+      onEditDrawing={p.onEditDrawing}
+      onOpenDraw={p.onOpenDraw}
+      onToggleIncludeInReview={
+        thread && !p.readOnlyNotes ? p.onToggleIncludeInReview : undefined
+      }
+      rightSlot={renderAskNowSlot(p)}
+    />
+  );
+}
+
 function PopoverBodyContent(props: {
   p: PopoverProps;
   thread: Thread | null;
@@ -339,11 +549,10 @@ function PopoverBodyContent(props: {
     );
   }
   if (!submittedNote) return null;
-  const outcome = findNoteOutcome(submittedNote.id, p.submissions ?? []);
   return (
     <SubmittedNoteView
       note={submittedNote}
-      outcome={outcome}
+      submissions={p.submissions ?? []}
       apiBase={p.apiBase}
       readOnlyNotes={p.readOnlyNotes}
       onPreviewAttachment={p.onPreviewAttachment}
@@ -352,124 +561,39 @@ function PopoverBodyContent(props: {
   );
 }
 
-function renderAskNowSlot(p: PopoverProps): ReactElement | undefined {
-  if (
-    p.target.kind !== "note" ||
-    p.target.note.submittedIn ||
-    p.readOnlyNotes ||
-    !p.onAskNow
-  ) {
-    return undefined;
-  }
-  const disabled =
-    Boolean(p.submitting) ||
-    (p.draft.text.trim().length === 0 && p.draft.attachments.length === 0);
-  return (
-    <button
-      type="button"
-      className="pop-ask-now"
-      disabled={disabled}
-      data-tip="Ask the agent now"
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={p.onAskNow}
-    >
-      <Sparkles size={12} aria-hidden="true" />
-      <span>Ask now</span>
-    </button>
-  );
-}
-
-function PopoverComposerSlot(props: {
+function PopoverBody(props: {
   p: PopoverProps;
   meta: PopoverMeta;
   thread: Thread | null;
-  fill: boolean;
+  fillComposer: boolean;
 }): ReactElement {
   const { p, meta, thread } = props;
-  return (
-    <Composer
-      mode={meta.mode}
-      value={p.draft.text}
-      placeholder={meta.placeholder}
-      submitLabel={meta.submitLabel}
-      attachments={p.draft.attachments}
-      apiBase={p.apiBase}
-      focusOnOpen={p.autoFocusComposer !== false}
-      fill={props.fill}
-      includeInReview={thread?.includeInReview}
-      onModeChange={
-        p.target.kind === "new" && !p.readOnlyNotes
-          ? (mode): void => p.onEdit({ kind: "set_mode", mode })
-          : undefined
-      }
-      onChange={(text) => p.onEdit({ kind: "set_text", text })}
-      onSubmit={p.onSubmit}
-      onUploadImage={p.onUploadImage}
-      onRemoveAttachment={(id) => p.onEdit({ kind: "remove_attachment", id })}
-      onPreviewAttachment={(att) => p.onPreviewAttachment(att, true)}
-      onEditDrawing={p.onEditDrawing}
-      onOpenDraw={p.onOpenDraw}
-      onToggleIncludeInReview={
-        thread && !p.readOnlyNotes ? p.onToggleIncludeInReview : undefined
-      }
-      rightSlot={renderAskNowSlot(p)}
-    />
-  );
-}
-
-function resolveExpandedParts(
-  target: PopoverTarget,
-  readOnlyNotes?: boolean,
-): {
-  thread: Thread | null;
-  submittedNote: Note | null;
-  canCompose: boolean;
-} {
-  const thread = target.kind === "thread" ? target.thread : null;
   const submittedNote =
-    target.kind === "note" && (target.note.submittedIn || readOnlyNotes)
-      ? target.note
+    p.target.kind === "note" && (p.target.note.submittedIn || p.readOnlyNotes)
+      ? p.target.note
       : null;
-  return {
-    thread,
-    submittedNote,
-    canCompose: !thread?.resolved && !submittedNote,
-  };
-}
-
-function captureExternalFocus(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement) || !active.isConnected) return null;
-  if (active === document.body || active === document.documentElement) {
-    return null;
-  }
-  if (active.id === "__pair_overlay_host__") return null;
-  return active;
-}
-
-function shouldRestoreExternalFocus(): boolean {
-  if (typeof document === "undefined") return false;
-  const cur = document.activeElement;
   return (
-    cur === null ||
-    cur === document.body ||
-    cur === document.documentElement ||
-    cur.id === "__pair_overlay_host__"
+    <div className="pop-body">
+      <PopoverBodyContent p={p} thread={thread} submittedNote={submittedNote} />
+      <PopoverNotices
+        offlineAskNotice={shouldShowOfflineAskNotice(p, meta, thread)}
+        errorMessage={p.errorMessage}
+        submitting={p.submitting}
+        onRetry={p.onSubmit}
+      />
+      {!thread?.resolved && !submittedNote && (
+        <PopoverComposerSlot
+          p={p}
+          meta={meta}
+          thread={thread}
+          fillComposer={props.fillComposer}
+        />
+      )}
+    </div>
   );
 }
 
-function shouldFillComposer(
-  thread: Thread | null,
-  interaction: SurfaceInteraction,
-): boolean {
-  if (thread) return false;
-  return (
-    interaction.size?.height !== undefined || interaction.hasExplicitHeight
-  );
-}
-
-function resolveDialogAttrs(opts: {
+function buildPopoverDialogAttrs(opts: {
   mode: "note" | "ask";
   hasThread: boolean;
   wide: boolean;
@@ -488,285 +612,37 @@ function resolveDialogAttrs(opts: {
   };
 }
 
-function formatOriginRouteLabel(route: string, pageId?: string): string {
-  if (pageId) return pageId;
-  const pageMatch = /\/p\/([^/?#]+)$/.exec(route);
-  if (pageMatch?.[1]) {
-    try {
-      return decodeURIComponent(pageMatch[1]);
-    } catch {
-      return pageMatch[1];
-    }
-  }
-  return route;
-}
-
-function buildHiddenOriginInfo(
-  p: PopoverProps,
-  meta: PopoverMeta,
-): { label: string; href: string } | null {
-  if (p.currentRoute === undefined || meta.anchor.kind === "page") return null;
-  if (anchorMatchesRoute(meta.anchor, p.currentRoute, p.artifactId)) {
-    return null;
-  }
-  const targetRoute = resolveAnchorRoute(meta.anchor, p.artifactId);
-  if (!targetRoute) return null;
-  const label = formatOriginRouteLabel(targetRoute, meta.anchor.pageId);
-  if (!p.artifactId) return { label, href: "" };
-  const baseHref = buildArtifactRouteUrl(p.artifactId, targetRoute);
-  if (p.target.kind === "note") {
-    return {
-      label,
-      href: `${baseHref}#note=${encodeURIComponent(p.target.note.id)}`,
-    };
-  }
-  if (p.target.kind === "thread") {
-    return {
-      label,
-      href: `${baseHref}#thread=${encodeURIComponent(p.target.thread.id)}`,
-    };
-  }
-  return { label, href: baseHref };
-}
-
-function persistJumpState(p: PopoverProps): void {
-  if (!p.artifactId) return;
-  if (p.target.kind === "new") {
-    savePendingDraft(p.artifactId, {
-      mode: p.target.mode,
-      anchor: p.target.anchor,
-      rect: p.target.rect,
-      draft: p.draft,
-      route: resolveAnchorRoute(p.target.anchor, p.artifactId),
-    });
-    return;
-  }
-  const id = p.target.kind === "note" ? p.target.note.id : p.target.thread.id;
-  savePendingOpen(p.artifactId, { kind: p.target.kind, id });
-}
-
-function clearPersistedJumpState(p: PopoverProps): void {
-  if (!p.artifactId) return;
-  if (p.target.kind === "new") clearPendingDraft(p.artifactId);
-  else clearPendingOpen(p.artifactId);
-}
-
-function isPlainPrimaryClick(ev: MouseEvent<HTMLAnchorElement>): boolean {
+function shouldFillComposer(
+  thread: Thread | null,
+  interaction: { size?: { height?: number }; hasExplicitHeight: boolean },
+): boolean {
+  if (thread) return false;
   return (
-    ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey
-  );
-}
-
-function HiddenAnchorStrip(props: {
-  p: PopoverProps;
-  meta: PopoverMeta;
-}): ReactElement {
-  const origin = buildHiddenOriginInfo(props.p, props.meta);
-  const { p } = props;
-  const handleJump = (ev: MouseEvent<HTMLAnchorElement>): void => {
-    if (!origin?.href || !isPlainPrimaryClick(ev)) return;
-    persistJumpState(p);
-    if (tryInPlaceHostNavigation(origin.href).prevented) {
-      ev.preventDefault();
-      clearPersistedJumpState(p);
-    }
-  };
-  return (
-    <div className="pop-hidden-strip">
-      <EyeOff size={11} aria-hidden="true" />
-      <span className="pop-hidden-text">
-        {origin
-          ? `Hidden on this page · ${origin.label}`
-          : "Quoted item is hidden in the current view"}
-      </span>
-      {origin?.href && (
-        <a href={origin.href} className="pop-hidden-jump" onClick={handleJump}>
-          Go to page
-        </a>
-      )}
-    </div>
-  );
-}
-
-function resolvePopoverSheetClear(
-  dockSlot: DockSlot | undefined,
-  dockFolded: boolean | undefined,
-): { topClear: number; bottomClear: number } {
-  const side = edgeOfSlot(dockSlot ?? "rm");
-  if (side === "top") return { topClear: 58, bottomClear: 0 };
-  if (side === "bottom") {
-    return { topClear: 0, bottomClear: dockFolded ? 56 : 64 };
-  }
-  return { topClear: 0, bottomClear: 0 };
-}
-
-function ExpandedPopover(props: {
-  p: PopoverProps;
-  dialogRef: { current: HTMLDialogElement | null };
-  meta: PopoverMeta;
-  anchorText: string;
-  anchorHidden: boolean;
-  wide: boolean;
-  style: CSSProperties;
-  interaction: SurfaceInteraction;
-  prevExternalFocus: HTMLElement | null;
-}): ReactElement {
-  const { p, dialogRef, meta, wide, style, interaction } = props;
-  const { thread, submittedNote, canCompose } = resolveExpandedParts(
-    p.target,
-    p.readOnlyNotes,
-  );
-  const suppressComposerFocus = p.autoFocusComposer === false;
-  useEffect(() => {
-    if (!suppressComposerFocus) return;
-    dialogRef.current?.focus({ preventScroll: true });
-  }, [suppressComposerFocus, dialogRef]);
-  useEffect(() => {
-    const prevFocus = props.prevExternalFocus;
-    return (): void => {
-      if (prevFocus && prevFocus.isConnected && shouldRestoreExternalFocus()) {
-        prevFocus.focus({ preventScroll: true });
-      }
-    };
-  }, [props.prevExternalFocus]);
-
-  const offlineAskNotice = shouldShowOfflineAskNotice(p, meta, thread);
-  const fillComposer = shouldFillComposer(thread, interaction);
-  const isDocAnchored = style.position === "absolute";
-  const dialogAttrs = resolveDialogAttrs({
-    mode: meta.mode,
-    hasThread: Boolean(thread),
-    wide,
-    anchoredDoc: isDocAnchored,
-    resizing: interaction.resizing,
-    dragging: interaction.dragging,
-  });
-  const surfaceMode = useVisualViewportSelect((v) => v.surfaceMode);
-  const { topClear, bottomClear } = resolvePopoverSheetClear(
-    p.dockSlot,
-    p.dockFolded,
-  );
-
-  return (
-    <OverlaySurface
-      dialogRef={dialogRef}
-      className="popover"
-      stageZIndex="var(--z-popover, 2147483020)"
-      placement={isDocAnchored ? "doc" : "sheet-top"}
-      scrim="none"
-      stageTopClear={topClear}
-      stageBottomClear={bottomClear}
-      floatingStyle={style}
-      dialogAttrs={dialogAttrs}
-      interaction={interaction}
-      modalFocus={
-        surfaceMode === "sheet"
-          ? { autoFocus: false, focusContainer: false, lockScroll: true }
-          : false
-      }
-    >
-      <PopoverWhisperHeader
-        target={p.target}
-        mode={meta.mode}
-        anchorText={props.anchorText}
-        readOnlyNotes={p.readOnlyNotes}
-        onToggleResolve={p.onToggleResolve}
-        onDelete={p.onDelete}
-        onClose={p.onClose}
-      />
-      {props.anchorHidden && <HiddenAnchorStrip p={p} meta={meta} />}
-      <div className="pop-body">
-        <PopoverBodyContent
-          p={p}
-          thread={thread}
-          submittedNote={submittedNote}
-        />
-        <PopoverNotices
-          offlineAskNotice={offlineAskNotice}
-          errorMessage={p.errorMessage}
-          submitting={p.submitting}
-          onRetry={p.onSubmit}
-        />
-        {canCompose && (
-          <PopoverComposerSlot
-            p={p}
-            meta={meta}
-            thread={thread}
-            fill={fillComposer}
-          />
-        )}
-      </div>
-    </OverlaySurface>
-  );
-}
-
-function NewTargetBoxes(props: {
-  target: PopoverTarget;
-  mode: "note" | "ask";
-  anchorHidden: boolean;
-  currentRoute?: string;
-  artifactId?: string;
-}): ReactElement | null {
-  if (
-    props.anchorHidden ||
-    props.target.kind !== "new" ||
-    props.target.anchor.kind === "page"
-  ) {
-    return null;
-  }
-  const anchorKind = props.target.anchor.kind;
-  const outset = 0;
-  const lineRects = resolveTargetLineRects(
-    props.target,
-    props.currentRoute,
-    props.artifactId,
-  );
-  if (lineRects.length === 0) return null;
-  return (
-    <>
-      {lineRects.map((rect) => (
-        <div
-          key={`${Math.round(rect.left)}:${Math.round(rect.top)}:${Math.round(rect.width)}:${Math.round(rect.height)}`}
-          className="target-box"
-          data-kind={anchorKind}
-          data-mode={props.mode}
-          style={{
-            left: `${rect.left + window.scrollX - outset}px`,
-            top: `${rect.top + window.scrollY - outset}px`,
-            width: `${rect.width + outset * 2}px`,
-            height: `${rect.height + outset * 2}px`,
-          }}
-        />
-      ))}
-    </>
+    interaction.size?.height !== undefined || interaction.hasExplicitHeight
   );
 }
 
 export function Popover(props: PopoverProps): ReactElement {
-  useViewportTick(true, {
-    trackPageScroll: false,
-  });
+  useLayoutTick(true);
   const [prevExternalFocus] = useState<HTMLElement | null>(
     captureExternalFocus,
   );
-  const idKey = props.instanceKey ?? popoverTargetIdentity(props.target);
-  const wide = threadNeedsWideWidth(
-    props.target.kind === "thread" ? props.target.thread : null,
-  );
   const dialogRef = useRef<HTMLDialogElement | null>(null);
-  const surfaceKey = props.target.kind === "thread" ? "thread" : "popover";
+  const idKey = props.instanceKey ?? popoverTargetIdentity(props.target);
+  const thread = props.target.kind === "thread" ? props.target.thread : null;
+  const wide = threadNeedsWideWidth(thread);
   const anchorHidden = isTargetAnchorHidden(
     props.target,
     props.currentRoute,
     props.artifactId,
   );
   const safe = props.dockSafe ?? readSafeInsets();
-  const { bottomClear } = resolvePopoverSheetClear(
+  const { topClear, bottomClear } = resolvePopoverSheetClear(
     props.dockSlot,
     props.dockFolded,
   );
   const interaction = useSurfaceInteraction({
-    key: surfaceKey,
+    key: thread ? "thread" : "popover",
     surfaceRef: dialogRef,
     resetKey: idKey,
     bottomPad: bottomClear + safe.bottom + 12,
@@ -786,20 +662,31 @@ export function Popover(props: PopoverProps): ReactElement {
   const [lockedLayout, setLockedLayout] = useState<LockedDesktopLayout | null>(
     () => resolveLockedPopoverLayout(layoutInput, null).nextLocked,
   );
-  const { style: expandedStyle, nextLocked } = resolveLockedPopoverLayout(
+  const { style, nextLocked } = resolveLockedPopoverLayout(
     layoutInput,
     lockedLayout,
   );
   if (nextLocked !== lockedLayout) setLockedLayout(nextLocked);
   const meta = popoverMeta(props.target);
-  const prevHiddenRef = useRef(anchorHidden);
-  useEffect(() => {
-    if (prevHiddenRef.current && !anchorHidden) {
-      scrollAnchorIfOffscreen(meta.anchor);
-    }
-    prevHiddenRef.current = anchorHidden;
-  }, [anchorHidden, meta.anchor]);
-  const anchorText = formatAnchorLabel(meta.anchor, true);
+
+  usePopoverLifecycle({
+    dialogRef,
+    suppressComposerFocus: props.autoFocusComposer === false,
+    prevExternalFocus,
+    anchorHidden,
+    anchor: meta.anchor,
+  });
+
+  const surfaceMode = useVisualViewportSelect((v) => v.surfaceMode);
+  const isDocAnchored = style.position === "absolute";
+  const dialogAttrs = buildPopoverDialogAttrs({
+    mode: meta.mode,
+    hasThread: Boolean(thread),
+    wide,
+    anchoredDoc: isDocAnchored,
+    resizing: interaction.resizing,
+    dragging: interaction.dragging,
+  });
 
   return (
     <>
@@ -810,17 +697,37 @@ export function Popover(props: PopoverProps): ReactElement {
         currentRoute={props.currentRoute}
         artifactId={props.artifactId}
       />
-      <ExpandedPopover
-        p={props}
+      <OverlaySurface
         dialogRef={dialogRef}
-        meta={meta}
-        anchorText={anchorText}
-        anchorHidden={anchorHidden}
-        wide={wide}
-        style={expandedStyle}
+        className="popover"
+        stageZIndex="var(--z-popover, 2147483020)"
+        placement={isDocAnchored ? "doc" : "sheet-top"}
+        scrim="none"
+        stageTopClear={topClear}
+        stageBottomClear={bottomClear}
+        floatingStyle={style}
+        dialogAttrs={dialogAttrs}
         interaction={interaction}
-        prevExternalFocus={prevExternalFocus}
-      />
+        modalFocus={
+          surfaceMode === "sheet"
+            ? { autoFocus: false, focusContainer: false, lockScroll: true }
+            : false
+        }
+      >
+        <PopoverHeader
+          p={props}
+          mode={meta.mode}
+          thread={thread}
+          anchorText={formatAnchorLabel(meta.anchor, true)}
+        />
+        {anchorHidden && <HiddenAnchorStrip p={props} meta={meta} />}
+        <PopoverBody
+          p={props}
+          meta={meta}
+          thread={thread}
+          fillComposer={shouldFillComposer(thread, interaction)}
+        />
+      </OverlaySurface>
     </>
   );
 }

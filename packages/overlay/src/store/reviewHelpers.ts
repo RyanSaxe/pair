@@ -24,7 +24,7 @@ import {
   resolveAnchorGeometry,
   resolveUnclippedAnchorGeometry,
 } from "../anchors.ts";
-import type { BoxRect } from "../hooks/commentTargeting.ts";
+import type { BoxRect } from "../targeting/domTarget.ts";
 import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
 import {
   collectTopStickyBars,

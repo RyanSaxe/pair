@@ -1,16 +1,13 @@
 /**
- * Claude-style hairline auto-growing composer shared across new notes, new
- * questions, edits, thread popovers, and inline Command Sheet replies.
- * Enter and Cmd/Ctrl+Enter submit via the inline return arrow; Shift+Enter
- * inserts newlines; Note/Ask toggle and Paperclip/Pencil utilities sit in one
- * quiet row below the hairline box.
+ * Zero-effect hairline auto-growing composer shared across new notes, new
+ * questions, edits, thread popovers, host modals, and inline Workbench replies.
+ * Preserves Bug 5 mobile keyboard Send tap (`onMouseDown` preventDefault).
  */
 import type {
   ChangeEvent,
   ClipboardEvent,
   DragEvent,
   KeyboardEvent,
-  MouseEvent as ReactMouseEvent,
   PointerEvent as ReactPointerEvent,
   ReactElement,
   ReactNode,
@@ -68,146 +65,8 @@ const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif)$/i;
 
 function extractImageFiles(files: FileList | null | undefined): File[] {
   if (!files) return [];
-  const images: File[] = [];
-  for (const file of Array.from(files)) {
-    if (file.type.startsWith("image/") || IMAGE_FILE_EXT_RE.test(file.name)) {
-      images.push(file);
-    }
-  }
-  return images;
-}
-
-function isShiftTabModeToggle(
-  event: KeyboardEvent<HTMLTextAreaElement>,
-): boolean {
-  return (
-    event.key === "Tab" &&
-    event.shiftKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey
-  );
-}
-
-function preventModeMouseDown(event: ReactMouseEvent<HTMLButtonElement>): void {
-  event.preventDefault();
-}
-
-function ModeToggle(props: {
-  mode: "note" | "ask";
-  onModeChange: (mode: "note" | "ask") => void;
-  onCaptureFocus?: () => void;
-  onRestoreFocus?: () => void;
-}): ReactElement {
-  const handlePointerDown = (
-    event: ReactPointerEvent<HTMLButtonElement>,
-  ): void => {
-    props.onCaptureFocus?.();
-    if (event.pointerType === "mouse") {
-      event.preventDefault();
-    }
-  };
-  const handleSelect = (next: "note" | "ask"): void => {
-    props.onModeChange(next);
-    props.onRestoreFocus?.();
-  };
-  return (
-    <fieldset className="mode-inline" aria-label="Annotation mode">
-      <button
-        type="button"
-        tabIndex={-1}
-        className={props.mode === "note" ? "mode-pill on note" : "mode-pill"}
-        aria-pressed={props.mode === "note"}
-        data-tip={props.mode === "note" ? undefined : "Note · Shift+Tab"}
-        onPointerDown={handlePointerDown}
-        onMouseDown={preventModeMouseDown}
-        onClick={() => handleSelect("note")}
-      >
-        <MessageSquare size={12} aria-hidden="true" />
-        <span>Note</span>
-      </button>
-      <button
-        type="button"
-        tabIndex={-1}
-        className={props.mode === "ask" ? "mode-pill on ask" : "mode-pill"}
-        aria-pressed={props.mode === "ask"}
-        data-tip={props.mode === "ask" ? undefined : "Ask · Shift+Tab"}
-        onPointerDown={handlePointerDown}
-        onMouseDown={preventModeMouseDown}
-        onClick={() => handleSelect("ask")}
-      >
-        <Sparkles size={12} aria-hidden="true" />
-        <span>Ask</span>
-      </button>
-    </fieldset>
-  );
-}
-
-function isTextareaElementFocused(el: HTMLTextAreaElement | null): boolean {
-  if (!el) return false;
-  const root = el.getRootNode();
-  const active =
-    root instanceof ShadowRoot ? root.activeElement : document.activeElement;
-  return active === el;
-}
-
-function ComposerSubmitButton(props: {
-  canSubmit: boolean;
-  useCheckIcon: boolean;
-  label: string;
-  onSubmit: () => void;
-}): ReactElement {
-  return (
-    <button
-      type="button"
-      className="enter"
-      disabled={!props.canSubmit}
-      data-ready={props.canSubmit ? "true" : undefined}
-      data-tip={props.label}
-      aria-label={props.label}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={props.onSubmit}
-    >
-      <span className="ic">
-        {props.useCheckIcon ? (
-          <Check size={15} strokeWidth={2.4} />
-        ) : (
-          <CornerDownLeft size={15} />
-        )}
-      </span>
-    </button>
-  );
-}
-
-function ComposerFooterMeta(props: {
-  mode: "note" | "ask";
-  onModeChange?: (mode: "note" | "ask") => void;
-  onCaptureFocus: () => void;
-  onRestoreFocus: () => void;
-  includeInReview: boolean;
-  onToggleIncludeInReview?: () => void;
-}): ReactElement | null {
-  if (props.onModeChange) {
-    return (
-      <div className="composer-meta">
-        <ModeToggle
-          mode={props.mode}
-          onModeChange={props.onModeChange}
-          onCaptureFocus={props.onCaptureFocus}
-          onRestoreFocus={props.onRestoreFocus}
-        />
-      </div>
-    );
-  }
-  if (!props.onToggleIncludeInReview) return null;
-  return (
-    <div className="composer-meta">
-      <OverlayCheckbox
-        label="Include in review"
-        checked={props.includeInReview ?? false}
-        onChange={() => props.onToggleIncludeInReview?.()}
-      />
-    </div>
+  return Array.from(files).filter(
+    (f) => f.type.startsWith("image/") || IMAGE_FILE_EXT_RE.test(f.name),
   );
 }
 
@@ -238,102 +97,28 @@ function dispatchUploadedFiles(
   for (const file of files) onUploadImage(file);
 }
 
-function ComposerTools(props: {
-  readonly canUpload: boolean;
-  readonly embedded: boolean;
-  readonly accept?: string;
-  readonly disabled?: boolean;
-  readonly fileRef: RefObject<HTMLInputElement | null>;
-  readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
-  readonly onOpenDraw?: () => void;
-}): ReactElement {
-  const btnClass = props.embedded ? "icon-btn hm-tool-btn" : "icon-btn";
-  const attachTip = props.embedded ? "Attach image" : "Attach file";
+function isTextareaFocused(el: HTMLTextAreaElement | null): boolean {
+  if (!el) return false;
+  const root = el.getRootNode();
   return (
-    <span className="strip-tools">
-      {props.canUpload && (
-        <>
-          <input
-            ref={props.fileRef}
-            type="file"
-            accept={props.accept}
-            multiple
-            hidden
-            onChange={props.onFileChange}
-          />
-          <button
-            type="button"
-            className={btnClass}
-            data-hm-tool={props.embedded ? "attach" : undefined}
-            data-tip={attachTip}
-            aria-label={attachTip}
-            disabled={props.disabled}
-            onClick={() => props.fileRef.current?.click()}
-          >
-            <span className="ic">
-              <Paperclip size={15} />
-            </span>
-          </button>
-        </>
-      )}
-      {props.onOpenDraw && (
-        <button
-          type="button"
-          className={btnClass}
-          data-hm-tool={props.embedded ? "draw" : undefined}
-          data-tip="Draw"
-          aria-label="Draw"
-          disabled={props.disabled}
-          onClick={props.onOpenDraw}
-        >
-          <span className="ic">
-            <Pencil size={15} />
-          </span>
-        </button>
-      )}
-    </span>
+    (root instanceof ShadowRoot
+      ? root.activeElement
+      : document.activeElement) === el
   );
 }
 
-function shouldUseCheckIcon(props: ComposerProps): boolean {
-  return (
-    (props.mode ?? "note") === "note" &&
-    !props.onModeChange &&
-    !props.onToggleIncludeInReview
-  );
-}
+const isShiftTabKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
+  event.key === "Tab" &&
+  event.shiftKey &&
+  !event.ctrlKey &&
+  !event.metaKey &&
+  !event.altKey;
 
-function ComposerAttachmentsShelf(props: {
-  readonly attachments: readonly Attachment[];
-  readonly apiBase: string;
-  readonly embedded: boolean;
-  readonly onPreviewAttachment?: (att: Attachment) => void;
-  readonly onEditDrawing?: (att: Attachment) => void;
-  readonly onRemoveAttachment?: (id: string) => void;
-}): ReactElement | null {
-  if (props.attachments.length === 0) return null;
-  return (
-    <div className="composer-atts-shelf">
-      <AttachmentStrip
-        variant="editable"
-        attachments={props.attachments}
-        apiBase={props.apiBase}
-        itemDataAttr={props.embedded ? "hm" : undefined}
-        onPreviewAttachment={props.onPreviewAttachment}
-        onEditDrawing={props.onEditDrawing}
-        onRemoveAttachment={props.onRemoveAttachment}
-      />
-    </div>
-  );
-}
+const isCtrlEnterKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
+  (event.metaKey || event.ctrlKey) && event.key === "Enter";
 
-function isCtrlEnterKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  return (event.metaKey || event.ctrlKey) && event.key === "Enter";
-}
-
-function isPlainEnterKey(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-  return event.key === "Enter" && !event.shiftKey && !event.altKey;
-}
+const isPlainEnterKey = (event: KeyboardEvent<HTMLTextAreaElement>): boolean =>
+  event.key === "Enter" && !event.shiftKey && !event.altKey;
 
 function handleComposerKeyDown(
   event: KeyboardEvent<HTMLTextAreaElement>,
@@ -353,7 +138,7 @@ function handleComposerKeyDown(
     }
     return;
   }
-  if (isShiftTabModeToggle(event) && opts.onModeChange) {
+  if (isShiftTabKey(event) && opts.onModeChange) {
     event.preventDefault();
     event.stopPropagation();
     opts.onModeChange(opts.mode === "note" ? "ask" : "note");
@@ -366,89 +151,191 @@ function handleComposerKeyDown(
   }
 }
 
-function useTextareaFocusSnapshot(
-  textareaRef: RefObject<HTMLTextAreaElement | null>,
-): {
-  readonly capture: () => void;
-  readonly restore: () => void;
-} {
-  const snapRef = useRef<{
-    focused: boolean;
-    start: number | null;
-    end: number | null;
-  }>({ focused: false, start: null, end: null });
-
-  const capture = (): void => {
-    const el = textareaRef.current;
-    const focused = isTextareaElementFocused(el);
-    snapRef.current = {
-      focused,
-      start: focused ? (el?.selectionStart ?? null) : null,
-      end: focused ? (el?.selectionEnd ?? null) : null,
-    };
+function ModeToggle(props: {
+  mode: "note" | "ask";
+  onModeChange: (mode: "note" | "ask") => void;
+  onCaptureFocus: () => void;
+  onRestoreFocus: () => void;
+}): ReactElement {
+  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    props.onCaptureFocus();
+    if (event.pointerType === "mouse") event.preventDefault();
   };
-
-  const restore = (): void => {
-    const snap = snapRef.current;
-    snapRef.current = { focused: false, start: null, end: null };
-    const el = textareaRef.current;
-    if (!snap.focused || !el || isTextareaElementFocused(el)) return;
-    el.focus({ preventScroll: true });
-    if (snap.start === null || snap.end === null) return;
-    try {
-      el.setSelectionRange(snap.start, snap.end);
-    } catch {
-      // Ignore selection errors on unsupported environments
-    }
+  const select = (next: "note" | "ask"): void => {
+    props.onModeChange(next);
+    props.onRestoreFocus();
   };
-
-  return { capture, restore };
+  return (
+    <fieldset className="mode-inline" aria-label="Annotation mode">
+      <button
+        type="button"
+        tabIndex={-1}
+        className={props.mode === "note" ? "mode-pill on note" : "mode-pill"}
+        aria-pressed={props.mode === "note"}
+        data-tip={props.mode === "note" ? undefined : "Note · Shift+Tab"}
+        onPointerDown={onPointerDown}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => select("note")}
+      >
+        <MessageSquare size={12} aria-hidden="true" />
+        <span>Note</span>
+      </button>
+      <button
+        type="button"
+        tabIndex={-1}
+        className={props.mode === "ask" ? "mode-pill on ask" : "mode-pill"}
+        aria-pressed={props.mode === "ask"}
+        data-tip={props.mode === "ask" ? undefined : "Ask · Shift+Tab"}
+        onPointerDown={onPointerDown}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => select("ask")}
+      >
+        <Sparkles size={12} aria-hidden="true" />
+        <span>Ask</span>
+      </button>
+    </fieldset>
+  );
 }
 
-function ComposerFooterBox(props: {
+function ComposerTools(props: {
+  readonly p: ComposerProps;
+  readonly embedded: boolean;
+  readonly canUpload: boolean;
+  readonly fileRef: RefObject<HTMLInputElement | null>;
+  readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
+}): ReactElement {
+  const { p, embedded, canUpload } = props;
+  const btnClass = embedded ? "icon-btn hm-tool-btn" : "icon-btn";
+  const attachTip = embedded ? "Attach image" : "Attach file";
+  return (
+    <span className="strip-tools">
+      {canUpload && (
+        <>
+          <input
+            ref={props.fileRef}
+            type="file"
+            accept={p.accept}
+            multiple
+            hidden
+            onChange={props.onFileChange}
+          />
+          <button
+            type="button"
+            className={btnClass}
+            data-hm-tool={embedded ? "attach" : undefined}
+            data-tip={attachTip}
+            aria-label={attachTip}
+            disabled={p.attachDisabled}
+            onClick={() => props.fileRef.current?.click()}
+          >
+            <span className="ic">
+              <Paperclip size={15} />
+            </span>
+          </button>
+        </>
+      )}
+      {p.onOpenDraw && (
+        <button
+          type="button"
+          className={btnClass}
+          data-hm-tool={embedded ? "draw" : undefined}
+          data-tip="Draw"
+          aria-label="Draw"
+          disabled={p.attachDisabled}
+          onClick={p.onOpenDraw}
+        >
+          <span className="ic">
+            <Pencil size={15} />
+          </span>
+        </button>
+      )}
+    </span>
+  );
+}
+
+function ComposerSubmitButton(props: {
+  readonly p: ComposerProps;
+  readonly canSubmit: boolean;
+}): ReactElement {
+  const { p, canSubmit } = props;
+  const useCheckIcon =
+    (p.mode ?? "note") === "note" &&
+    !p.onModeChange &&
+    !p.onToggleIncludeInReview;
+  const label = p.submitLabel ?? "Send";
+  return (
+    <button
+      type="button"
+      className="enter"
+      disabled={!canSubmit}
+      data-ready={canSubmit ? "true" : undefined}
+      data-tip={label}
+      aria-label={label}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={p.onSubmit}
+    >
+      <span className="ic">
+        {useCheckIcon ? (
+          <Check size={15} strokeWidth={2.4} />
+        ) : (
+          <CornerDownLeft size={15} />
+        )}
+      </span>
+    </button>
+  );
+}
+
+function hasFooterBar(
+  p: ComposerProps,
+  embedded: boolean,
+  canUpload: boolean,
+): boolean {
+  return (
+    !embedded || canUpload || Boolean(p.onOpenDraw) || Boolean(p.uploading)
+  );
+}
+
+function ComposerFooterBar(props: {
+  readonly p: ComposerProps;
   readonly embedded: boolean;
   readonly canUpload: boolean;
   readonly canSubmit: boolean;
-  readonly composerProps: ComposerProps;
   readonly fileRef: RefObject<HTMLInputElement | null>;
   readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
 }): ReactElement | null {
-  const { composerProps: p, embedded, canUpload } = props;
-  const hasBar =
-    !embedded || canUpload || Boolean(p.onOpenDraw) || Boolean(p.uploading);
+  const { p, embedded, canUpload } = props;
+  const hasBar = hasFooterBar(p, embedded, canUpload);
   if (p.attachments.length === 0 && !hasBar) return null;
   return (
     <div className="composer-footer">
-      <ComposerAttachmentsShelf
-        attachments={p.attachments}
-        apiBase={p.apiBase}
-        embedded={embedded}
-        onPreviewAttachment={p.onPreviewAttachment}
-        onEditDrawing={p.onEditDrawing}
-        onRemoveAttachment={p.onRemoveAttachment}
-      />
+      {p.attachments.length > 0 && (
+        <div className="composer-atts-shelf">
+          <AttachmentStrip
+            variant="editable"
+            attachments={p.attachments}
+            apiBase={p.apiBase}
+            itemDataAttr={embedded ? "hm" : undefined}
+            onPreviewAttachment={p.onPreviewAttachment}
+            onEditDrawing={p.onEditDrawing}
+            onRemoveAttachment={p.onRemoveAttachment}
+          />
+        </div>
+      )}
       {hasBar && (
         <div className="composer-bar">
           <ComposerTools
-            canUpload={canUpload}
+            p={p}
             embedded={embedded}
-            accept={p.accept}
-            disabled={p.attachDisabled}
+            canUpload={canUpload}
             fileRef={props.fileRef}
             onFileChange={props.onFileChange}
-            onOpenDraw={p.onOpenDraw}
           />
           {p.uploading && <span className="hm-upload-status">Uploading…</span>}
           {!embedded && (
             <>
               <span className="grow" />
               {p.rightSlot}
-              <ComposerSubmitButton
-                canSubmit={props.canSubmit}
-                useCheckIcon={shouldUseCheckIcon(p)}
-                label={p.submitLabel ?? "Send"}
-                onSubmit={p.onSubmit}
-              />
+              <ComposerSubmitButton p={p} canSubmit={props.canSubmit} />
             </>
           )}
         </div>
@@ -457,24 +344,129 @@ function ComposerFooterBox(props: {
   );
 }
 
-function resolveDroppedFiles(
-  data: DataTransfer | null,
-  acceptsAnyFile: boolean,
-): File[] {
-  return acceptsAnyFile
-    ? Array.from(data?.files ?? [])
-    : extractImageFiles(data?.files);
+function ComposerMetaRow(props: {
+  readonly p: ComposerProps;
+  readonly mode: "note" | "ask";
+  readonly onCaptureFocus: () => void;
+  readonly onRestoreFocus: () => void;
+}): ReactElement | null {
+  const { p, mode } = props;
+  if (p.onModeChange) {
+    return (
+      <div className="composer-meta">
+        <ModeToggle
+          mode={mode}
+          onModeChange={p.onModeChange}
+          onCaptureFocus={props.onCaptureFocus}
+          onRestoreFocus={props.onRestoreFocus}
+        />
+      </div>
+    );
+  }
+  if (!p.onToggleIncludeInReview) return null;
+  return (
+    <div className="composer-meta">
+      <OverlayCheckbox
+        label="Include in review"
+        checked={p.includeInReview === true}
+        onChange={() => p.onToggleIncludeInReview?.()}
+      />
+    </div>
+  );
+}
+
+function useComposerFileDrop(
+  props: ComposerProps,
+  uploadEnabled: boolean,
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+) {
+  const [draggingOver, setDraggingOver] = useState(false);
+  return {
+    draggingOver,
+    onDragOver: (event: DragEvent<HTMLDivElement>): void => {
+      if (!uploadEnabled) return;
+      event.preventDefault();
+      setDraggingOver(true);
+    },
+    onDragLeave: (event: DragEvent<HTMLDivElement>): void => {
+      if (
+        event.relatedTarget instanceof Node &&
+        event.currentTarget.contains(event.relatedTarget)
+      ) {
+        return;
+      }
+      setDraggingOver(false);
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>): void => {
+      event.preventDefault();
+      setDraggingOver(false);
+      if (!uploadEnabled) return;
+      const files = props.onUploadFiles
+        ? Array.from(event.dataTransfer?.files ?? [])
+        : extractImageFiles(event.dataTransfer?.files);
+      if (files.length === 0) return;
+      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+      textareaRef.current?.focus({ preventScroll: true });
+    },
+    onPaste: (event: ClipboardEvent<HTMLTextAreaElement>): void => {
+      if (!uploadEnabled) return;
+      const files = extractPastedImages(event.clipboardData);
+      if (files.length === 0) return;
+      event.preventDefault();
+      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+    },
+    onFileChange: (event: ChangeEvent<HTMLInputElement>): void => {
+      const files = event.target.files ? Array.from(event.target.files) : [];
+      dispatchUploadedFiles(files, props.onUploadFiles, props.onUploadImage);
+      event.target.value = "";
+      textareaRef.current?.focus({ preventScroll: true });
+    },
+  };
+}
+
+function useTextareaFocusSnapshot(
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+): { capture: () => void; restore: () => void } {
+  const snapRef = useRef<{
+    focused: boolean;
+    start: number | null;
+    end: number | null;
+  }>({ focused: false, start: null, end: null });
+  return {
+    capture: () => {
+      const el = textareaRef.current;
+      const focused = isTextareaFocused(el);
+      snapRef.current = {
+        focused,
+        start: focused ? (el?.selectionStart ?? null) : null,
+        end: focused ? (el?.selectionEnd ?? null) : null,
+      };
+    },
+    restore: () => {
+      const snap = snapRef.current;
+      snapRef.current = { focused: false, start: null, end: null };
+      const el = textareaRef.current;
+      if (!snap.focused || !el || isTextareaFocused(el)) return;
+      el.focus({ preventScroll: true });
+      if (snap.start === null || snap.end === null) return;
+      try {
+        el.setSelectionRange(snap.start, snap.end);
+      } catch {
+        // Ignore selection errors on unsupported environments
+      }
+    },
+  };
 }
 
 function ComposerTextarea(props: {
+  readonly p: ComposerProps;
   readonly embedded: boolean;
   readonly mode: "note" | "ask";
   readonly canSubmit: boolean;
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
-  readonly composerProps: ComposerProps;
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
 }): ReactElement {
-  const { composerProps: p, embedded } = props;
+  const { p, embedded, mode, canSubmit } = props;
   return (
     <div
       className={
@@ -495,8 +487,8 @@ function ComposerTextarea(props: {
         onKeyDown={(event) =>
           handleComposerKeyDown(event, {
             submitOnCtrlEnterOnly: p.submitOnCtrlEnterOnly,
-            mode: props.mode,
-            canSubmit: props.canSubmit,
+            mode,
+            canSubmit,
             onModeChange: p.onModeChange,
             onSubmit: p.onSubmit,
           })
@@ -507,92 +499,17 @@ function ComposerTextarea(props: {
   );
 }
 
-function useComposerFileDrop(opts: {
-  readonly uploadEnabled: boolean;
-  readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
-  readonly onUploadFiles?: (files: readonly File[]) => void;
-  readonly onUploadImage?: (file: File) => void;
-}): {
-  readonly draggingOver: boolean;
-  readonly onDragOver: (event: DragEvent<HTMLDivElement>) => void;
-  readonly onDragLeave: (event: DragEvent<HTMLDivElement>) => void;
-  readonly onDrop: (event: DragEvent<HTMLDivElement>) => void;
-  readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
-  readonly onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
-} {
-  const [draggingOver, setDraggingOver] = useState(false);
-
-  const onDragOver = (event: DragEvent<HTMLDivElement>): void => {
-    if (!opts.uploadEnabled) return;
-    event.preventDefault();
-    setDraggingOver(true);
-  };
-
-  const onDragLeave = (event: DragEvent<HTMLDivElement>): void => {
-    const related = event.relatedTarget;
-    if (related instanceof Node && event.currentTarget.contains(related)) {
-      return;
-    }
-    setDraggingOver(false);
-  };
-
-  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
-    event.preventDefault();
-    setDraggingOver(false);
-    if (!opts.uploadEnabled) return;
-    const files = resolveDroppedFiles(
-      event.dataTransfer,
-      Boolean(opts.onUploadFiles),
-    );
-    if (files.length === 0) return;
-    dispatchUploadedFiles(files, opts.onUploadFiles, opts.onUploadImage);
-    opts.textareaRef.current?.focus({ preventScroll: true });
-  };
-
-  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>): void => {
-    if (!opts.uploadEnabled) return;
-    const files = extractPastedImages(event.clipboardData);
-    if (files.length === 0) return;
-    event.preventDefault();
-    dispatchUploadedFiles(files, opts.onUploadFiles, opts.onUploadImage);
-  };
-
-  const onFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    dispatchUploadedFiles(files, opts.onUploadFiles, opts.onUploadImage);
-    event.target.value = "";
-    opts.textareaRef.current?.focus({ preventScroll: true });
-  };
-
-  return {
-    draggingOver,
-    onDragOver,
-    onDragLeave,
-    onDrop,
-    onPaste,
-    onFileChange,
-  };
-}
-
-function deriveComposerFlags(props: ComposerProps): {
-  readonly embedded: boolean;
-  readonly mode: "note" | "ask";
-  readonly canUpload: boolean;
-  readonly uploadEnabled: boolean;
-  readonly canSubmit: boolean;
-  readonly autoFocus: boolean;
-  readonly maxHeight: number | undefined;
-} {
+function deriveComposerFlags(props: ComposerProps) {
   const embedded = props.variant === "embedded";
   const canUpload = Boolean(props.onUploadFiles ?? props.onUploadImage);
-  const hasContent =
-    props.value.trim().length > 0 || props.attachments.length > 0;
   return {
     embedded,
     mode: props.mode ?? "note",
     canUpload,
     uploadEnabled: canUpload && !props.attachDisabled,
-    canSubmit: !props.disabled && hasContent,
+    canSubmit:
+      !props.disabled &&
+      (props.value.trim().length > 0 || props.attachments.length > 0),
     autoFocus: !embedded && props.focusOnOpen !== false,
     maxHeight: embedded ? undefined : 168,
   };
@@ -604,12 +521,8 @@ export function Composer(props: ComposerProps): ReactElement {
   const internalTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const textareaRef = props.textareaRef ?? internalTextareaRef;
   const focusSnap = useTextareaFocusSnapshot(textareaRef);
-  const files = useComposerFileDrop({
-    uploadEnabled: flags.uploadEnabled,
-    textareaRef,
-    onUploadFiles: props.onUploadFiles,
-    onUploadImage: props.onUploadImage,
-  });
+  const files = useComposerFileDrop(props, flags.uploadEnabled, textareaRef);
+
   useTextareaAutosize(textareaRef, props.value, {
     autoFocus: flags.autoFocus,
     fill: props.fill,
@@ -624,18 +537,18 @@ export function Composer(props: ComposerProps): ReactElement {
       onDrop={files.onDrop}
     >
       <ComposerTextarea
+        p={props}
         embedded={flags.embedded}
         mode={flags.mode}
         canSubmit={flags.canSubmit}
         textareaRef={textareaRef}
-        composerProps={props}
         onPaste={files.onPaste}
       />
-      <ComposerFooterBox
+      <ComposerFooterBar
+        p={props}
         embedded={flags.embedded}
         canUpload={flags.canUpload}
         canSubmit={flags.canSubmit}
-        composerProps={props}
         fileRef={fileRef}
         onFileChange={files.onFileChange}
       />
@@ -650,13 +563,11 @@ export function Composer(props: ComposerProps): ReactElement {
       data-fill={props.fill ? "true" : undefined}
     >
       {composerBox}
-      <ComposerFooterMeta
+      <ComposerMetaRow
+        p={props}
         mode={flags.mode}
-        onModeChange={props.onModeChange}
         onCaptureFocus={focusSnap.capture}
         onRestoreFocus={focusSnap.restore}
-        includeInReview={props.includeInReview === true}
-        onToggleIncludeInReview={props.onToggleIncludeInReview}
       />
     </div>
   );

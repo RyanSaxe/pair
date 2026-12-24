@@ -1,7 +1,6 @@
 /** Popover and Send drawer placement across desktop and mobile. */
 import type { CSSProperties } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
-import type { PopoverTarget } from "./store/reviewHelpers.ts";
 import {
   clipRectToAncestors,
   isAnchorVisibleInDom,
@@ -16,15 +15,16 @@ import {
   fitFixedPanelSize,
   sendPopoverStyle,
 } from "./dock/dockAnchor.ts";
-import { splitCodeViewRanges } from "./highlights.ts";
-import type { SurfaceSize } from "./hooks/surfaceInteraction.ts";
-import type { BoxRect } from "./hooks/useCommentMode.ts";
-import { anchorMatchesRoute } from "./route.ts";
 import {
   edgeOfSlot,
   type DockSlot,
   type SafeInsets,
 } from "./dock/dockGeometry.ts";
+import { splitCodeViewRanges } from "./highlights.ts";
+import type { SurfaceSize } from "./hooks/surfaceInteraction.ts";
+import { anchorMatchesRoute } from "./route.ts";
+import type { PopoverTarget } from "./store/reviewHelpers.ts";
+import type { BoxRect } from "./targeting/domTarget.ts";
 import { readViewportSize, readVisualViewport } from "./viewport.ts";
 
 export { sendPopoverStyle };
@@ -69,25 +69,21 @@ interface LockedLayoutInput extends PopoverPlacement {
 const HIDDEN_SAFE_BOTTOM = 112;
 const VIEWPORT_PAD = 12;
 
-function isNonEmptyRect(rect: BoxRect | null): rect is BoxRect {
-  return rect !== null && (rect.width > 0 || rect.height > 0);
-}
+const isNonEmptyRect = (rect: BoxRect | null): rect is BoxRect =>
+  rect !== null && (rect.width > 0 || rect.height > 0);
 
-function anchorOfTarget(target: PopoverTarget): Anchor {
+const anchorOfTarget = (target: PopoverTarget): Anchor => {
   if (target.kind === "new") return target.anchor;
   return target.kind === "note" ? target.note.anchor : target.thread.anchor;
-}
+};
 
-function isOffRouteAnchor(
+const isOffRouteAnchor = (
   anchor: Anchor,
   currentRoute?: string,
   artifactId?: string,
-): boolean {
-  return (
-    currentRoute !== undefined &&
-    !anchorMatchesRoute(anchor, currentRoute, artifactId)
-  );
-}
+): boolean =>
+  currentRoute !== undefined &&
+  !anchorMatchesRoute(anchor, currentRoute, artifactId);
 
 function minCardHeight(target: PopoverTarget, size?: SurfaceSize): number {
   if (size?.height) return size.height;
@@ -137,9 +133,12 @@ export function popoverMeta(target: PopoverTarget): PopoverMeta {
   };
 }
 
-function toBoxRect(r: DOMRect): BoxRect {
-  return { left: r.left, top: r.top, width: r.width, height: r.height };
-}
+const toBoxRect = (r: DOMRect): BoxRect => ({
+  left: r.left,
+  top: r.top,
+  width: r.width,
+  height: r.height,
+});
 
 function clipSingleBox(containerEl: Element | null, raw: DOMRect): BoxRect[] {
   if (raw.width <= 0 || raw.height <= 0) return [];
@@ -204,27 +203,6 @@ function clipRangeLineRects(range: Range): BoxRect[] {
     : clipSingleBox(containerEl, range.getBoundingClientRect());
 }
 
-function resolveTargetRect(
-  target: PopoverTarget,
-  currentRoute?: string,
-  artifactId?: string,
-): BoxRect | null {
-  const anchor = anchorOfTarget(target);
-  if (
-    anchor.kind === "page" ||
-    isOffRouteAnchor(anchor, currentRoute, artifactId)
-  ) {
-    return null;
-  }
-  const live = resolveAnchorRect(anchor);
-  if (isNonEmptyRect(live)) return live;
-  return target.kind === "new" &&
-    isAnchorVisibleInDom(anchor) &&
-    isNonEmptyRect(target.rect)
-    ? target.rect
-    : null;
-}
-
 export function isTargetAnchorHidden(
   target: PopoverTarget,
   currentRoute?: string,
@@ -277,11 +255,24 @@ function pickDesktopSide(
     (target.kind === "thread"
       ? Math.min(460, 220 + target.thread.messages.length * 76)
       : 220);
-  const minH = minCardHeight(target, size);
   const { above, below } = verticalSpaceAround(rawRect);
-  return below >= estHeight || below >= above || above < minH
+  return below >= estHeight ||
+    below >= above ||
+    above < minCardHeight(target, size)
     ? "below"
     : "above";
+}
+
+function desktopPopoverWidth(
+  target: PopoverTarget,
+  placement: PopoverPlacement,
+): number {
+  if (placement.size?.width) return placement.size.width;
+  const maxW = Math.max(260, readViewportSize().width - 24);
+  if (target.kind === "thread") {
+    return Math.min(placement.wide ? 540 : 460, maxW);
+  }
+  return Math.min(376, maxW);
 }
 
 function resolveBelowTop(
@@ -302,18 +293,6 @@ function resolveBelowTop(
     return pinBelow;
   }
   return Math.max(12, limits.maxBottom - limits.minH);
-}
-
-function desktopPopoverWidth(
-  target: PopoverTarget,
-  placement: PopoverPlacement,
-): number {
-  if (placement.size?.width) return placement.size.width;
-  const maxW = Math.max(260, readViewportSize().width - 24);
-  if (target.kind === "thread") {
-    return Math.min(placement.wide ? 540 : 460, maxW);
-  }
-  return Math.min(376, maxW);
 }
 
 function desktopAnchoredStyle(
@@ -411,17 +390,25 @@ function buildPopoverStyle(
   });
 }
 
-function isLockedCurrent(
-  locked: LockedDesktopLayout,
-  anchorRect: BoxRect,
-  fingerprint: string,
-): boolean {
-  return (
-    locked.fingerprint === fingerprint &&
-    Math.abs(locked.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
-    Math.abs(locked.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
-    Math.abs(locked.anchorHeight - anchorRect.height) <= 2
-  );
+function resolveTargetRect(
+  target: PopoverTarget,
+  currentRoute?: string,
+  artifactId?: string,
+): BoxRect | null {
+  const anchor = anchorOfTarget(target);
+  if (
+    anchor.kind === "page" ||
+    isOffRouteAnchor(anchor, currentRoute, artifactId)
+  ) {
+    return null;
+  }
+  const live = resolveAnchorRect(anchor);
+  if (isNonEmptyRect(live)) return live;
+  return target.kind === "new" &&
+    isAnchorVisibleInDom(anchor) &&
+    isNonEmptyRect(target.rect)
+    ? target.rect
+    : null;
 }
 
 function buildDesktopFingerprint(input: LockedLayoutInput): string {
@@ -436,6 +423,19 @@ function buildDesktopFingerprint(input: LockedLayoutInput): string {
     input.size?.width ?? "",
     input.size?.height ?? "",
   ].join("|");
+}
+
+function isLockedCurrent(
+  prev: LockedDesktopLayout,
+  anchorRect: BoxRect,
+  fingerprint: string,
+): boolean {
+  return (
+    prev.fingerprint === fingerprint &&
+    Math.abs(prev.anchorDocLeft - (anchorRect.left + window.scrollX)) <= 2 &&
+    Math.abs(prev.anchorDocTop - (anchorRect.top + window.scrollY)) <= 2 &&
+    Math.abs(prev.anchorHeight - anchorRect.height) <= 2
+  );
 }
 
 function resolveNextSide(

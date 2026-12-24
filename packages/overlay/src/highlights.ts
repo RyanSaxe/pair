@@ -1,10 +1,11 @@
 /**
- * CSS Custom Highlight API light/dark style injection, range painting, and
- * pointer hit-testing for anchored text notes and threads.
+ * CSS Custom Highlight API light/dark style injection, range painting,
+ * pointer hit-testing for anchored text notes/threads, and find-query pulse.
  */
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { isAnchorVisibleInDom, resolveTextAnchor } from "./anchors.ts";
+import { subscribeHostMutations } from "./lib/hostObserver.ts";
 import { anchorMatchesRoute } from "./route.ts";
 import { extractSearchTerms } from "./workbench/domHighlight.ts";
 
@@ -38,174 +39,84 @@ const DEFAULT_HL = {
   darkAccent: "#89b4fa",
 } as const;
 
+interface HighlightThemeSpec {
+  readonly note: string;
+  readonly ask: string;
+  readonly pcts: readonly [number, number, number, number];
+  readonly muted: string;
+  readonly findCss?: string;
+}
+
+function buildThemedHighlightRules(
+  prefix: string,
+  spec: HighlightThemeSpec,
+): string {
+  const sel = (name: string): string =>
+    prefix ? `${prefix} ::highlight(${name})` : `::highlight(${name})`;
+  const sel2 = (a: string, b: string): string =>
+    prefix
+      ? `${prefix} ::highlight(${a}), ${prefix} ::highlight(${b})`
+      : `::highlight(${a}), ::highlight(${b})`;
+  const [n1, a1, n2, a2] = spec.pcts;
+  return [
+    `${sel("ov-note")} { background-color: color-mix(in srgb, ${spec.note} ${n1}%, transparent); text-decoration-color: ${spec.note}; }`,
+    `${sel("ov-ask")} { background-color: color-mix(in srgb, ${spec.ask} ${a1}%, transparent); text-decoration-color: ${spec.ask}; }`,
+    `${sel("ov-active-note")} { background-color: color-mix(in srgb, ${spec.note} ${n2}%, transparent); text-decoration-color: ${spec.note}; }`,
+    `${sel("ov-active-ask")} { background-color: color-mix(in srgb, ${spec.ask} ${a2}%, transparent); text-decoration-color: ${spec.ask}; }`,
+    `${sel2("ov-done", "ov-draft")} { text-decoration-color: ${spec.muted}; }`,
+    spec.findCss ? `${sel("ov-find")} { ${spec.findCss} }` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function ensureHighlightStyles(colors?: HighlightColorTokens): void {
   const existing = document.getElementById("__pair_hl_styles__");
   if (existing && !colors) return;
-  const palette = { ...DEFAULT_HL, ...colors };
-  const lightNote = `var(--note, ${palette.lightNote})`;
-  const darkNote = `var(--note, ${palette.darkNote})`;
-  const lightAsk = `var(--accent, ${palette.lightAccent})`;
-  const darkAsk = `var(--accent, ${palette.darkAccent})`;
+  const p = { ...DEFAULT_HL, ...colors };
+  const light: HighlightThemeSpec = {
+    note: `var(--note, ${p.lightNote})`,
+    ask: `var(--accent, ${p.lightAccent})`,
+    pcts: [26, 18, 44, 32],
+    muted: "#7c7f93",
+  };
+  const dark: HighlightThemeSpec = {
+    note: `var(--note, ${p.darkNote})`,
+    ask: `var(--accent, ${p.darkAccent})`,
+    pcts: [22, 22, 36, 34],
+    muted: "#9399b2",
+    findCss:
+      "background-color: #f59e0b; color: #17120a; text-decoration-color: #fde68a;",
+  };
+  const baseUnderline =
+    "text-decoration: underline; text-decoration-thickness: 1.5px; text-underline-offset: 3px;";
   const style = existing ?? document.createElement("style");
   style.id = "__pair_hl_styles__";
-  style.textContent = `
-::highlight(ov-note) {
-  background-color: color-mix(in srgb, ${lightNote} 26%, transparent);
-  text-decoration: underline;
-  text-decoration-color: ${lightNote};
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-::highlight(ov-ask) {
-  background-color: color-mix(in srgb, ${lightAsk} 18%, transparent);
-  text-decoration: underline;
-  text-decoration-color: ${lightAsk};
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-::highlight(ov-active-note) {
-  background-color: color-mix(in srgb, ${lightNote} 44%, transparent);
-  text-decoration: underline;
-  text-decoration-color: ${lightNote};
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-::highlight(ov-active-ask) {
-  background-color: color-mix(in srgb, ${lightAsk} 32%, transparent);
-  text-decoration: underline;
-  text-decoration-color: ${lightAsk};
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-::highlight(ov-find) {
-  background-color: #ff9632;
-  color: #1a1105;
-  text-decoration: underline;
-  text-decoration-color: #d97706;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 2px;
-}
-::highlight(ov-done) {
-  text-decoration: underline dotted;
-  text-decoration-color: #7c7f93;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-::highlight(ov-draft) {
-  text-decoration: underline dashed;
-  text-decoration-color: #7c7f93;
-  text-decoration-thickness: 1.5px;
-  text-underline-offset: 3px;
-}
-@media (prefers-color-scheme: dark) {
-  ::highlight(ov-note) {
-    background-color: color-mix(in srgb, ${darkNote} 22%, transparent);
-    text-decoration-color: ${darkNote};
-  }
-  ::highlight(ov-ask) {
-    background-color: color-mix(in srgb, ${darkAsk} 22%, transparent);
-    text-decoration-color: ${darkAsk};
-  }
-  ::highlight(ov-active-note) {
-    background-color: color-mix(in srgb, ${darkNote} 36%, transparent);
-    text-decoration-color: ${darkNote};
-  }
-  ::highlight(ov-active-ask) {
-    background-color: color-mix(in srgb, ${darkAsk} 34%, transparent);
-    text-decoration-color: ${darkAsk};
-  }
-  ::highlight(ov-find) {
-    background-color: #f59e0b;
-    color: #17120a;
-    text-decoration-color: #fde68a;
-  }
-  ::highlight(ov-done),
-  ::highlight(ov-draft) {
-    text-decoration-color: #9399b2;
-  }
-}
-:root[data-theme="light" i] ::highlight(ov-note),
-:root.light ::highlight(ov-note) {
-  background-color: color-mix(in srgb, ${lightNote} 26%, transparent);
-  text-decoration-color: ${lightNote};
-}
-:root[data-theme="light" i] ::highlight(ov-ask),
-:root.light ::highlight(ov-ask) {
-  background-color: color-mix(in srgb, ${lightAsk} 18%, transparent);
-  text-decoration-color: ${lightAsk};
-}
-:root[data-theme="light" i] ::highlight(ov-active-note),
-:root.light ::highlight(ov-active-note) {
-  background-color: color-mix(in srgb, ${lightNote} 44%, transparent);
-  text-decoration-color: ${lightNote};
-}
-:root[data-theme="light" i] ::highlight(ov-active-ask),
-:root.light ::highlight(ov-active-ask) {
-  background-color: color-mix(in srgb, ${lightAsk} 32%, transparent);
-  text-decoration-color: ${lightAsk};
-}
-:root[data-theme="light" i] ::highlight(ov-done),
-:root.light ::highlight(ov-done),
-:root[data-theme="light" i] ::highlight(ov-draft),
-:root.light ::highlight(ov-draft) {
-  text-decoration-color: #7c7f93;
-}
-:root[data-theme="dark" i] ::highlight(ov-note),
-:root.dark ::highlight(ov-note) {
-  background-color: color-mix(in srgb, ${darkNote} 22%, transparent);
-  text-decoration-color: ${darkNote};
-}
-:root[data-theme="dark" i] ::highlight(ov-ask),
-:root.dark ::highlight(ov-ask) {
-  background-color: color-mix(in srgb, ${darkAsk} 22%, transparent);
-  text-decoration-color: ${darkAsk};
-}
-:root[data-theme="dark" i] ::highlight(ov-active-note),
-:root.dark ::highlight(ov-active-note) {
-  background-color: color-mix(in srgb, ${darkNote} 36%, transparent);
-  text-decoration-color: ${darkNote};
-}
-:root[data-theme="dark" i] ::highlight(ov-active-ask),
-:root.dark ::highlight(ov-active-ask) {
-  background-color: color-mix(in srgb, ${darkAsk} 34%, transparent);
-  text-decoration-color: ${darkAsk};
-}
-:root[data-theme="dark" i] ::highlight(ov-find),
-:root.dark ::highlight(ov-find) {
-  background-color: #f59e0b;
-  color: #17120a;
-  text-decoration-color: #fde68a;
-}
-:root[data-theme="dark" i] ::highlight(ov-done),
-:root.dark ::highlight(ov-done),
-:root[data-theme="dark" i] ::highlight(ov-draft),
-:root.dark ::highlight(ov-draft) {
-  text-decoration-color: #9399b2;
-}
-`;
+  style.textContent = [
+    `::highlight(ov-note), ::highlight(ov-ask), ::highlight(ov-active-note), ::highlight(ov-active-ask) { ${baseUnderline} }`,
+    "::highlight(ov-done) { text-decoration: underline dotted; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }",
+    "::highlight(ov-draft) { text-decoration: underline dashed; text-decoration-thickness: 1.5px; text-underline-offset: 3px; }",
+    "::highlight(ov-find) { background-color: #ff9632; color: #1a1105; text-decoration: underline; text-decoration-color: #d97706; text-decoration-thickness: 2px; text-underline-offset: 2px; }",
+    buildThemedHighlightRules("", light),
+    `@media (prefers-color-scheme: dark) {\n${buildThemedHighlightRules("", dark)}\n}`,
+    buildThemedHighlightRules(':root[data-theme="light" i]', light),
+    buildThemedHighlightRules(":root.light", light),
+    buildThemedHighlightRules(':root[data-theme="dark" i]', dark),
+    buildThemedHighlightRules(":root.dark", dark),
+  ].join("\n");
   if (!existing) document.head.append(style);
 }
 
-interface PaintBuckets {
-  note: Range[];
-  ask: Range[];
-  activeNote: Range[];
-  activeAsk: Range[];
-  done: Range[];
-  draft: Range[];
-}
-
 export function splitCodeViewRanges(range: Range): Range[] {
-  const ancestor = range.commonAncestorContainer;
-  const el = ancestor instanceof Element ? ancestor : ancestor.parentElement;
-  const codeBlock = el?.closest(".pk-code");
+  const anc = range.commonAncestorContainer;
+  const codeBlock = (anc instanceof Element ? anc : anc.parentElement)?.closest(
+    ".pk-code",
+  );
   if (!codeBlock) return [range];
-
   const cells = Array.from(codeBlock.querySelectorAll(".pk-code-text")).filter(
     (cell) => range.intersectsNode(cell),
   );
   if (cells.length === 0) return [range];
-
   const parts: Range[] = [];
   for (const cell of cells) {
     const sub = document.createRange();
@@ -221,78 +132,6 @@ export function splitCodeViewRanges(range: Range): Range[] {
   return parts.length > 0 ? parts : [range];
 }
 
-function isEmphasized(
-  id: string,
-  ctx: {
-    activeId: string | null;
-    hoveredId?: string | null;
-  },
-): boolean {
-  return id === ctx.activeId || id === ctx.hoveredId;
-}
-
-function classifyNote(
-  note: Note,
-  ranges: readonly Range[],
-  ctx: {
-    activeId: string | null;
-    hoveredId?: string | null;
-    buckets: PaintBuckets;
-  },
-): void {
-  if (isEmphasized(note.id, ctx)) ctx.buckets.activeNote.push(...ranges);
-  else if (note.draft) ctx.buckets.draft.push(...ranges);
-  else if (note.submittedIn) ctx.buckets.done.push(...ranges);
-  else ctx.buckets.note.push(...ranges);
-}
-
-function classifyThread(
-  thread: Thread,
-  ranges: readonly Range[],
-  ctx: {
-    activeId: string | null;
-    hoveredId?: string | null;
-    buckets: PaintBuckets;
-  },
-): void {
-  if (isEmphasized(thread.id, ctx)) ctx.buckets.activeAsk.push(...ranges);
-  else if (thread.resolved) ctx.buckets.done.push(...ranges);
-  else ctx.buckets.ask.push(...ranges);
-}
-
-function applyCssHighlights(buckets: PaintBuckets): void {
-  if (
-    typeof CSS === "undefined" ||
-    !("highlights" in CSS) ||
-    typeof Highlight === "undefined"
-  ) {
-    return;
-  }
-  for (const name of HIGHLIGHT_NAMES) CSS.highlights.delete(name);
-  const map: Record<HighlightName, Range[]> = {
-    "ov-note": buckets.note,
-    "ov-ask": buckets.ask,
-    "ov-active-note": buckets.activeNote,
-    "ov-active-ask": buckets.activeAsk,
-    "ov-done": buckets.done,
-    "ov-draft": buckets.draft,
-  };
-  for (const [name, ranges] of Object.entries(map)) {
-    if (ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
-  }
-}
-
-function matchesOptionalRoute(
-  anchor: Note["anchor"],
-  currentRoute: string | undefined,
-  artifactId?: string,
-): boolean {
-  return (
-    currentRoute === undefined ||
-    anchorMatchesRoute(anchor, currentRoute, artifactId)
-  );
-}
-
 function resolveItemRanges(
   anchor: Note["anchor"],
   currentRoute: string | undefined,
@@ -300,7 +139,8 @@ function resolveItemRanges(
 ): Range[] {
   if (
     anchor.kind !== "text" ||
-    !matchesOptionalRoute(anchor, currentRoute, artifactId) ||
+    (currentRoute !== undefined &&
+      !anchorMatchesRoute(anchor, currentRoute, artifactId)) ||
     !isAnchorVisibleInDom(anchor)
   ) {
     return [];
@@ -309,67 +149,110 @@ function resolveItemRanges(
   return range ? splitCodeViewRanges(range) : [];
 }
 
+function noteHighlightBucket(note: Note, emphasized: boolean): HighlightName {
+  if (emphasized) return "ov-active-note";
+  if (note.draft) return "ov-draft";
+  return note.submittedIn ? "ov-done" : "ov-note";
+}
+
+function threadHighlightBucket(
+  thread: Thread,
+  emphasized: boolean,
+): HighlightName {
+  if (emphasized) return "ov-active-ask";
+  return thread.resolved ? "ov-done" : "ov-ask";
+}
+
+function applyHighlightBuckets(buckets: Record<HighlightName, Range[]>): void {
+  if (
+    typeof CSS === "undefined" ||
+    !("highlights" in CSS) ||
+    typeof Highlight === "undefined"
+  ) {
+    return;
+  }
+  for (const name of HIGHLIGHT_NAMES) {
+    const ranges = buckets[name];
+    if (ranges.length > 0) CSS.highlights.set(name, new Highlight(...ranges));
+    else CSS.highlights.delete(name);
+  }
+}
+
 export function paintHighlights(options: {
-  notes: Note[];
-  threads: Thread[];
+  notes: readonly Note[];
+  threads: readonly Thread[];
   activeId: string | null;
   hoveredId?: string | null;
   currentRoute?: string;
   artifactId?: string;
 }): PaintedRange[] {
-  const buckets: PaintBuckets = {
-    note: [],
-    ask: [],
-    activeNote: [],
-    activeAsk: [],
-    done: [],
-    draft: [],
+  const buckets: Record<HighlightName, Range[]> = {
+    "ov-note": [],
+    "ov-ask": [],
+    "ov-active-note": [],
+    "ov-active-ask": [],
+    "ov-done": [],
+    "ov-draft": [],
   };
   const painted: PaintedRange[] = [];
-  const ctx = {
-    activeId: options.activeId,
-    hoveredId: options.hoveredId,
-    buckets,
+  const isEmph = (id: string): boolean =>
+    id === options.activeId || id === options.hoveredId;
+
+  const pushItem = (entry: {
+    itemType: "note" | "thread";
+    itemId: string;
+    ranges: readonly Range[];
+    bucket: HighlightName;
+  }): void => {
+    for (const range of entry.ranges) {
+      painted.push({ itemType: entry.itemType, itemId: entry.itemId, range });
+    }
+    buckets[entry.bucket].push(...entry.ranges);
   };
 
   for (const note of options.notes) {
-    const subRanges = resolveItemRanges(
+    const ranges = resolveItemRanges(
       note.anchor,
       options.currentRoute,
       options.artifactId,
     );
-    if (subRanges.length === 0) continue;
-    for (const range of subRanges) {
-      painted.push({ itemType: "note", itemId: note.id, range });
+    if (ranges.length > 0) {
+      pushItem({
+        itemType: "note",
+        itemId: note.id,
+        ranges,
+        bucket: noteHighlightBucket(note, isEmph(note.id)),
+      });
     }
-    classifyNote(note, subRanges, ctx);
   }
   for (const thread of options.threads) {
-    const subRanges = resolveItemRanges(
+    const ranges = resolveItemRanges(
       thread.anchor,
       options.currentRoute,
       options.artifactId,
     );
-    if (subRanges.length === 0) continue;
-    for (const range of subRanges) {
-      painted.push({ itemType: "thread", itemId: thread.id, range });
+    if (ranges.length > 0) {
+      pushItem({
+        itemType: "thread",
+        itemId: thread.id,
+        ranges,
+        bucket: threadHighlightBucket(thread, isEmph(thread.id)),
+      });
     }
-    classifyThread(thread, subRanges, ctx);
   }
-  applyCssHighlights(buckets);
+  applyHighlightBuckets(buckets);
   return painted;
 }
 
 export function hitTestPaintedRange(
-  painted: PaintedRange[],
+  painted: readonly PaintedRange[],
   clientX: number,
   clientY: number,
 ): PaintedRange | null {
   for (let i = painted.length - 1; i >= 0; i -= 1) {
     const item = painted[i];
     if (!item) continue;
-    const rects = item.range.getClientRects();
-    for (const rect of rects) {
+    for (const rect of item.range.getClientRects()) {
       if (
         clientX >= rect.left - 2 &&
         clientX <= rect.right + 2 &&
@@ -384,29 +267,15 @@ export function hitTestPaintedRange(
 }
 
 const FIND_HIGHLIGHT_NAME = "ov-find";
-const FIND_WAIT_TIMEOUT_MS = 2400;
-const FIND_PULSE_MS = 2800;
 const FIND_SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE"]);
 let activeFindCleanup: (() => void) | null = null;
-
-function buildFindNeedles(rawQuery: string): string[] {
-  const trimmed = rawQuery.trim().toLowerCase();
-  if (!trimmed) return [];
-  const out = [trimmed];
-  for (const term of extractSearchTerms(trimmed)) {
-    const lower = term.toLowerCase();
-    if (lower.length >= 2 && !out.includes(lower)) out.push(lower);
-  }
-  return out;
-}
 
 function isSkippedFindNode(
   node: Node,
   hostElement: HTMLElement | null,
 ): boolean {
   if (hostElement?.contains(node)) return true;
-  let el = node.parentElement;
-  while (el) {
+  for (let el = node.parentElement; el; el = el.parentElement) {
     if (
       FIND_SKIP_TAGS.has(el.tagName) ||
       el.hidden ||
@@ -414,7 +283,6 @@ function isSkippedFindNode(
     ) {
       return true;
     }
-    el = el.parentElement;
   }
   return false;
 }
@@ -424,20 +292,16 @@ function findTextRangeForNeedle(
   hostElement: HTMLElement | null,
 ): Range | null {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  let node = walker.nextNode();
-  while (node) {
-    if (!isSkippedFindNode(node, hostElement)) {
-      const idx = (node.nodeValue ?? "").toLowerCase().indexOf(needle);
-      const rect =
-        idx >= 0 ? node.parentElement?.getBoundingClientRect() : null;
-      if (rect && rect.width > 0 && rect.height > 0) {
-        const range = document.createRange();
-        range.setStart(node, idx);
-        range.setEnd(node, idx + needle.length);
-        return range;
-      }
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (isSkippedFindNode(node, hostElement)) continue;
+    const idx = (node.nodeValue ?? "").toLowerCase().indexOf(needle);
+    const rect = idx >= 0 ? node.parentElement?.getBoundingClientRect() : null;
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const range = document.createRange();
+      range.setStart(node, idx);
+      range.setEnd(node, idx + needle.length);
+      return range;
     }
-    node = walker.nextNode();
   }
   return null;
 }
@@ -447,7 +311,14 @@ function findMatchingDocumentRange(
   hostElement: HTMLElement | null,
 ): Range | null {
   if (typeof document === "undefined" || !document.body) return null;
-  for (const needle of buildFindNeedles(query)) {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) return null;
+  const needles = [trimmed];
+  for (const term of extractSearchTerms(trimmed)) {
+    const lower = term.toLowerCase();
+    if (lower.length >= 2 && !needles.includes(lower)) needles.push(lower);
+  }
+  for (const needle of needles) {
     const found = findTextRangeForNeedle(needle, hostElement);
     if (found) return found;
   }
@@ -473,7 +344,7 @@ function pulseFindRange(range: Range): number | null {
     typeof Highlight !== "undefined"
   ) {
     reg.set(FIND_HIGHLIGHT_NAME, new Highlight(range));
-    return window.setTimeout(clearFindPulse, FIND_PULSE_MS);
+    return window.setTimeout(clearFindPulse, 2800);
   }
   return null;
 }
@@ -487,14 +358,14 @@ export function scrollAndPulseFindQuery(
   activeFindCleanup = null;
 
   let done = false;
-  let observer: MutationObserver | null = null;
+  let unsubMutations: (() => void) | null = null;
   let waitTimer: number | null = null;
   let pulseTimer: number | null = null;
   let rafId: number | null = null;
 
   const stopWaiting = (): void => {
-    observer?.disconnect();
-    observer = null;
+    unsubMutations?.();
+    unsubMutations = null;
     if (waitTimer !== null) window.clearTimeout(waitTimer);
     if (rafId !== null) window.cancelAnimationFrame(rafId);
     waitTimer = null;
@@ -520,19 +391,19 @@ export function scrollAndPulseFindQuery(
 
   attempt();
   if (done) return;
-  if (typeof MutationObserver !== "undefined" && document.body) {
-    observer = new MutationObserver(() => {
+  unsubMutations = subscribeHostMutations(
+    () => {
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
         rafId = null;
         attempt();
       });
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
+    },
+    { scope: "body", types: ["childList"] },
+  );
   waitTimer = window.setTimeout(() => {
     waitTimer = null;
     attempt();
     stopWaiting();
-  }, FIND_WAIT_TIMEOUT_MS);
+  }, 2400);
 }

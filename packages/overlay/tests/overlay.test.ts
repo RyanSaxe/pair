@@ -22,6 +22,11 @@ import {
   createInitialDockState,
   reduceDockState,
 } from "../src/dock/dockMachine.ts";
+import {
+  createPointerStore,
+  IDLE_POINTER_PHASE,
+  reducePointerPhase,
+} from "../src/targeting/pointerMachine.ts";
 import { closePopoverDraft } from "../src/store/commands.ts";
 import type { PopoverSurface } from "../src/store/overlayStore.ts";
 import {
@@ -537,4 +542,72 @@ void test("reduceConsoleState owns drawer, run selection, ceiling tuck, and repl
   });
   assert.equal(afterDismiss.replyShelf, null);
   assert.equal(afterDismiss.showDrawer, false);
+});
+
+void test("reducePointerPhase transitions hover, drag-box, and selection cleanly without leaking stale rects", () => {
+  const rect = { left: 10, top: 20, width: 120, height: 40 };
+  let phase = reducePointerPhase(IDLE_POINTER_PHASE, {
+    type: "hover_set",
+    rect,
+  });
+  assert.equal(phase.kind, "hover");
+  assert.deepEqual(phase.rect, rect);
+
+  // Identical hover rect returns same reference (no-op re-render guard)
+  assert.equal(
+    reducePointerPhase(phase, { type: "hover_set", rect: { ...rect } }),
+    phase,
+  );
+
+  // Selection overrides hover and blocks subsequent hover updates until cleared
+  const draft = {
+    anchor: {
+      kind: "text" as const,
+      quote: "hello",
+      prefix: "",
+      suffix: "",
+      occurrence: 0,
+      selector: "p",
+    },
+    rect: { left: 10, top: 20, width: 50, height: 18, docLeft: 10, docTop: 20 },
+    docRect: { left: 10, top: 20, width: 50, height: 18 },
+  };
+  phase = reducePointerPhase(phase, { type: "selection_set", draft });
+  assert.equal(phase.kind, "selecting");
+  assert.equal(reducePointerPhase(phase, { type: "hover_set", rect }), phase);
+
+  // Drag respects movement threshold, updates marquee rect, and ends back in idle
+  const store = createPointerStore(phase);
+  let notifications = 0;
+  const unsub = store.subscribe(() => {
+    notifications += 1;
+  });
+  store.dispatch({
+    type: "drag_start",
+    source: "capture",
+    origin: { x: 100, y: 100 },
+  });
+  assert.equal(store.getState().kind, "dragging");
+  store.dispatch({
+    type: "drag_move",
+    point: { x: 103, y: 102 },
+    threshold: 6,
+  });
+  assert.equal(notifications, 1);
+  store.dispatch({
+    type: "drag_move",
+    point: { x: 140, y: 130 },
+    threshold: 6,
+  });
+  const dragging = store.getState();
+  assert.equal(dragging.kind, "dragging");
+  assert.deepEqual(dragging.rect, {
+    left: 100,
+    top: 100,
+    width: 40,
+    height: 30,
+  });
+  store.dispatch({ type: "drag_end" });
+  assert.equal(store.getState().kind, "idle");
+  unsub();
 });

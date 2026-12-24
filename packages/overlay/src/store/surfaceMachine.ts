@@ -3,7 +3,7 @@
  */
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import type { ExcalidrawScene } from "../drawing/scene.ts";
-import type { BoxRect } from "../hooks/commentTargeting.ts";
+import type { BoxRect } from "../targeting/domTarget.ts";
 import type { HostModalSpec } from "../hostBridge.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import { parseInboxLocationParams } from "../workbench/workbenchModel.ts";

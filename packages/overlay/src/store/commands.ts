@@ -20,7 +20,8 @@ import {
   attachStageAndUpload,
   type StageEnv,
 } from "../drawing/stageSession.ts";
-import type { BoxRect } from "../hooks/commentTargeting.ts";
+import type { BoxRect } from "../targeting/domTarget.ts";
+import { subscribeHostMutations } from "../lib/hostObserver.ts";
 import {
   isDifferentNotificationRoute,
   navigateToNotification,
@@ -108,15 +109,15 @@ function waitForAnchorThenRun(
   onReady: () => void,
 ): void {
   let done = false;
-  let observer: MutationObserver | null = null;
+  let unsubMutations: (() => void) | null = null;
   let timerId = 0;
   let idleTimerId = 0;
   let rafId = 0;
   let revealedTab = false;
 
   const cleanup = (): void => {
-    observer?.disconnect();
-    observer = null;
+    unsubMutations?.();
+    unsubMutations = null;
     window.clearTimeout(timerId);
     window.clearTimeout(idleTimerId);
     window.cancelAnimationFrame(rafId);
@@ -154,13 +155,13 @@ function waitForAnchorThenRun(
     window.clearTimeout(idleTimerId);
     idleTimerId = isPageHydrating() ? 0 : window.setTimeout(finish, 220);
   };
-  if (typeof MutationObserver !== "undefined" && document.body) {
-    observer = new MutationObserver(() => {
+  unsubMutations = subscribeHostMutations(
+    () => {
       resetIdle();
       if (!rafId) rafId = window.requestAnimationFrame(check);
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-  }
+    },
+    { scope: "body", types: ["childList"] },
+  );
   timerId = window.setTimeout(finish, 2400);
   resetIdle();
   rafId = window.requestAnimationFrame(check);

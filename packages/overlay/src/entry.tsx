@@ -16,6 +16,7 @@ import type {
 import type { HighlightColorTokens } from "@ryansaxe/pair-protocol/user-theme";
 import { OverlayApp } from "./App.tsx";
 import { ensureHighlightStyles } from "./highlights.ts";
+import { subscribeHostMutations } from "./lib/hostObserver.ts";
 import {
   createDockActionRegistry,
   installOverlayApi,
@@ -396,14 +397,12 @@ function promoteOverlayHost(host: HTMLElement): void {
   window.addEventListener("scroll", syncScrollVars, { passive: true });
   window.addEventListener("resize", syncScrollVars, { passive: true });
   syncReparent();
-  new MutationObserver((records) => {
-    if (!reparenting && hasDialogMutation(records, host)) syncReparent();
-  }).observe(document.documentElement, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ["open"],
-  });
+  subscribeHostMutations(
+    (records) => {
+      if (!reparenting && hasDialogMutation(records, host)) syncReparent();
+    },
+    { types: ["childList", "attributes"], attributes: ["open"] },
+  );
 }
 
 function rewriteProxyHref(

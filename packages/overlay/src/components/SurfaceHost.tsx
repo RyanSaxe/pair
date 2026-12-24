@@ -17,11 +17,11 @@ import type {
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import * as stageOps from "../drawing/stageSession.ts";
-import { ELEMENT_HIGHLIGHT_OUTSET } from "../hooks/commentTargeting.ts";
-import type {
-  BoxRect,
-  ShieldPointerHandlers,
-} from "../hooks/useCommentMode.ts";
+import type { ShieldPointerHandlers } from "../hooks/usePointerLifecycle.ts";
+import {
+  ELEMENT_HIGHLIGHT_OUTSET,
+  type BoxRect,
+} from "../targeting/domTarget.ts";
 import type { NotificationsController } from "../workbench/hubDataClient.ts";
 import { CommandSheet } from "../workbench/CommandSheet.tsx";
 import type { WorkbenchStore } from "../workbench/workbenchStore.ts";

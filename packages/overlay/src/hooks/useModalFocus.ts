@@ -1,13 +1,27 @@
 /**
  * Modal dialog accessibility hook: saves previously focused element (across
- * Shadow DOM), moves initial focus inside the modal if not already focused,
- * wraps Tab focus inside the modal, and restores focus on close.
+ * Shadow DOM), moves initial focus inside the modal, traps Tab focus, locks
+ * background scroll (preserving interactive button touch-taps for iOS keyboard
+ * Send), and restores focus on close.
  */
 import { useEffect, useRef, type RefObject } from "react";
+import { OVERLAY_HOST_ID } from "../lib/dom.ts";
 import { readClassicScrollbarWidth } from "../viewport.ts";
+
+export interface ModalFocusOptions {
+  autoFocus?: boolean;
+  focusContainer?: boolean;
+  restoreSelector?: string;
+  lockScroll?: boolean;
+}
 
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const SCROLLABLE_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
+const TOUCH_TAP_SLOP_PX = 8;
+
+let rootOverflowLockCount = 0;
+let savedRootOverflow = "";
 
 function activeOverlayElement(container: HTMLElement): HTMLElement | null {
   const root = container.getRootNode();
@@ -28,46 +42,35 @@ function listFocusable(container: HTMLElement): HTMLElement[] {
   );
 }
 
-export interface ModalFocusOptions {
-  autoFocus?: boolean;
-  focusContainer?: boolean;
-  restoreSelector?: string;
-  lockScroll?: boolean;
-}
-
-const SCROLLABLE_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
-
-function canElementScrollY(el: HTMLElement, deltaY: number): boolean {
-  if (el.scrollHeight <= el.clientHeight + 1) return false;
-  if (!SCROLLABLE_OVERFLOW.has(window.getComputedStyle(el).overflowY)) {
-    return false;
-  }
-  if (deltaY < 0) return el.scrollTop > 0;
-  if (deltaY > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
-  return true;
-}
-
-function canElementScrollX(el: HTMLElement, deltaX: number): boolean {
-  if (el.scrollWidth <= el.clientWidth + 1) return false;
-  if (!SCROLLABLE_OVERFLOW.has(window.getComputedStyle(el).overflowX)) {
-    return false;
-  }
-  if (deltaX < 0) return el.scrollLeft > 0;
-  if (deltaX > 0) return el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-  return true;
-}
-
-function canConsumeWheelInContainer(
-  event: WheelEvent,
-  container: HTMLElement,
+function canElementScrollAxis(
+  el: HTMLElement,
+  axis: "x" | "y",
+  delta: number,
 ): boolean {
-  const path = event.composedPath();
+  const scrollSize = axis === "y" ? el.scrollHeight : el.scrollWidth;
+  const clientSize = axis === "y" ? el.clientHeight : el.clientWidth;
+  if (scrollSize <= clientSize + 1) return false;
+  const cs = window.getComputedStyle(el);
+  if (!SCROLLABLE_OVERFLOW.has(axis === "y" ? cs.overflowY : cs.overflowX)) {
+    return false;
+  }
+  const pos = axis === "y" ? el.scrollTop : el.scrollLeft;
+  if (delta < 0) return pos > 0;
+  if (delta > 0) return pos + clientSize < scrollSize - 1;
+  return true;
+}
+
+function canConsumeScrollInContainer(
+  path: readonly EventTarget[],
+  container: HTMLElement,
+  delta: { readonly dx: number; readonly dy: number },
+): boolean {
   if (!path.includes(container)) return false;
   for (const node of path) {
     if (
       node instanceof HTMLElement &&
-      ((event.deltaY !== 0 && canElementScrollY(node, event.deltaY)) ||
-        (event.deltaX !== 0 && canElementScrollX(node, event.deltaX)))
+      ((delta.dy !== 0 && canElementScrollAxis(node, "y", delta.dy)) ||
+        (delta.dx !== 0 && canElementScrollAxis(node, "x", delta.dx)))
     ) {
       return true;
     }
@@ -76,46 +79,10 @@ function canConsumeWheelInContainer(
   return false;
 }
 
-function canNodeConsumeTouch(
-  node: EventTarget,
-  delta: { readonly dx: number; readonly dy: number },
-  verticalDominant: boolean,
-): boolean {
-  if (!(node instanceof HTMLElement)) return false;
-  return verticalDominant
-    ? delta.dy !== 0 && canElementScrollY(node, -delta.dy)
-    : delta.dx !== 0 && canElementScrollX(node, -delta.dx);
-}
-
-function canConsumeTouchScrollInContainer(
-  event: Event,
-  container: HTMLElement,
-  delta: { readonly dx: number; readonly dy: number },
-): boolean {
-  const path = event.composedPath();
-  if (!path.includes(container)) return false;
-  const verticalDominant = Math.abs(delta.dy) >= Math.abs(delta.dx);
-  for (const node of path) {
-    if (canNodeConsumeTouch(node, delta, verticalDominant)) return true;
-    if (node === container) break;
-  }
-  return false;
-}
-
-const TOUCH_TAP_SLOP_PX = 8;
-
-let rootOverflowLockCount = 0;
-let savedRootOverflow = "";
-
 function acquireRootOverflowLock(): () => void {
   const docEl = document.documentElement;
   if (rootOverflowLockCount === 0) {
-    // Only lock root overflow when the viewport uses overlay scrollbars
-    // (mobile Safari/WebKit, macOS), avoiding any horizontal shift from classic
-    // desktop scrollbars while preventing iOS's root scroll indicator from
-    // painting over an open modal sheet.
-    const classicScrollbarWidth = readClassicScrollbarWidth(docEl);
-    if (classicScrollbarWidth > 1) return (): void => {};
+    if (readClassicScrollbarWidth(docEl) > 1) return (): void => undefined;
     savedRootOverflow = docEl.style.overflow;
     docEl.style.overflow = "hidden";
   }
@@ -125,9 +92,7 @@ function acquireRootOverflowLock(): () => void {
     if (released) return;
     released = true;
     rootOverflowLockCount = Math.max(0, rootOverflowLockCount - 1);
-    if (rootOverflowLockCount === 0) {
-      docEl.style.overflow = savedRootOverflow;
-    }
+    if (rootOverflowLockCount === 0) docEl.style.overflow = savedRootOverflow;
   };
 }
 
@@ -154,8 +119,14 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     insideContainer: boolean;
     interactiveControl: boolean;
   } | null = null;
+
   const onWheel = (event: WheelEvent): void => {
-    if (!canConsumeWheelInContainer(event, container)) {
+    if (
+      !canConsumeScrollInContainer(event.composedPath(), container, {
+        dx: event.deltaX,
+        dy: event.deltaY,
+      })
+    ) {
       event.preventDefault();
     }
   };
@@ -191,9 +162,7 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     const dy = first.clientY - touchStart.lastY;
     touchStart.lastX = first.clientX;
     touchStart.lastY = first.clientY;
-    if (touchStart.interactiveControl) {
-      return;
-    }
+    if (touchStart.interactiveControl) return;
     if (
       touchStart.insideContainer &&
       Math.hypot(first.clientX - touchStart.x, first.clientY - touchStart.y) <
@@ -201,10 +170,15 @@ function attachModalScrollLock(container: HTMLElement): () => void {
     ) {
       return;
     }
-    if (!canConsumeTouchScrollInContainer(event, container, { dx, dy })) {
-      event.preventDefault();
-    }
+    const vertical = Math.abs(dy) >= Math.abs(dx);
+    const consumed = canConsumeScrollInContainer(
+      event.composedPath(),
+      container,
+      vertical ? { dx: 0, dy: -dy } : { dx: -dx, dy: 0 },
+    );
+    if (!consumed) event.preventDefault();
   };
+
   window.addEventListener("wheel", onWheel, { passive: false, capture: true });
   window.addEventListener("touchstart", onTouchStart, {
     passive: true,
@@ -236,10 +210,14 @@ function isRestorablePrevFocus(
   el: HTMLElement | null,
   container: HTMLElement,
 ): el is HTMLElement {
-  if (!el || !el.isConnected) return false;
-  if (el === document.body || el === document.documentElement) return false;
-  if (el.id === "__pair_overlay_host__") return false;
-  return !container.contains(el);
+  return Boolean(
+    el &&
+    el.isConnected &&
+    el !== document.body &&
+    el !== document.documentElement &&
+    el.id !== OVERLAY_HOST_ID &&
+    !container.contains(el),
+  );
 }
 
 function restoreModalFocus(

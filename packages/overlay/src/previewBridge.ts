@@ -5,6 +5,7 @@
  * primary match, scrolls straight to it, and notifies the parent preview cache.
  */
 import { readFiniteNumber, readRawString, toRecord } from "./lib/decode.ts";
+import { subscribeHostMutations } from "./lib/hostObserver.ts";
 import { matchStepDeltaForKey } from "./workbench/domHighlight.ts";
 
 export const PREVIEW_HIGHLIGHT_MSG = "pair-preview-highlight";
@@ -292,7 +293,7 @@ export function installPreviewMatchBridge(): void {
   let activeRequestId: number | undefined;
   let activeCandidates: MatchCandidate[] = [];
   let activeIndex = -1;
-  let hydrationObserver: MutationObserver | null = null;
+  let unsubHydration: (() => void) | null = null;
   let hydrationTimer: number | null = null;
 
   const postReady = (matchCount: number): void =>
@@ -305,8 +306,8 @@ export function installPreviewMatchBridge(): void {
     } satisfies PreviewReadyMessage);
 
   const stopHydration = (): void => {
-    hydrationObserver?.disconnect();
-    hydrationObserver = null;
+    unsubHydration?.();
+    unsubHydration = null;
     if (hydrationTimer !== null) {
       window.clearTimeout(hydrationTimer);
       hydrationTimer = null;
@@ -327,17 +328,16 @@ export function installPreviewMatchBridge(): void {
       postReady(count);
       return;
     }
-    hydrationObserver = new MutationObserver(() => {
-      const next = commitPass();
-      if (next > 0) {
-        stopHydration();
-        postReady(next);
-      }
-    });
-    hydrationObserver.observe(document.body ?? document.documentElement, {
-      childList: true,
-      subtree: true,
-    });
+    unsubHydration = subscribeHostMutations(
+      () => {
+        const next = commitPass();
+        if (next > 0) {
+          stopHydration();
+          postReady(next);
+        }
+      },
+      { types: ["childList"] },
+    );
     hydrationTimer = window.setTimeout(() => {
       stopHydration();
       postReady(commitPass());

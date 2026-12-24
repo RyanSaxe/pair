@@ -1,14 +1,16 @@
 /**
- * Renders borderless-at-rest comment marks (outline revealed on direct bubble
- * hover only), speech-bubble corner triggers showing comment counts, and
- * compositor-locked inner-scroll clipping — with zero host-page DOM mutations.
+ * Pure zero-effect UI renderer for borderless-at-rest comment marks,
+ * speech-bubble corner triggers showing comment counts, and compositor-locked
+ * inner-scroll clipping — with zero host-page DOM mutations.
  */
 import type { MouseEvent, PointerEvent, ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { useScrollContainerSync } from "../hooks/useScrollContainerSync.ts";
-import { useStickyPinSync } from "../hooks/useStickyPinSync.ts";
-import { useViewportTick } from "../hooks/useViewportTick.ts";
+import {
+  useHostDrawerOpen,
+  usePinEngineTick,
+  useScrollContainerSync,
+} from "../hooks/usePinLifecycle.ts";
 import {
   collectMarkItems,
   computeMarksLayout,
@@ -17,58 +19,24 @@ import {
   type MarkCluster,
   type MarkItem,
   type MarkViewport,
-} from "./markLayout.ts";
+  type PinEngine,
+} from "./pinEngine.ts";
 
 export interface PinsLayerProps {
-  notes: Note[];
-  threads: Thread[];
-  unreadThreadIds?: ReadonlySet<string>;
-  activeId: string | null;
-  hoveredId?: string | null;
-  currentRoute?: string;
-  artifactId?: string;
-  safeBottom?: number;
-  keyForId?: (id: string) => string;
-  hidden: boolean;
-  onSelect: (itemType: "note" | "thread", id: string) => void;
-  onOpenGroup?: (filterIds: readonly string[]) => void;
-  onHoverItem?: (id: string | null) => void;
-}
-
-function readHostDrawerOpenFromDom(): boolean {
-  return (
-    typeof document !== "undefined" &&
-    document.documentElement.dataset.pairHostDrawerOpen === "true"
-  );
-}
-
-export function useHostDrawerOpen(): boolean {
-  const [open, setOpen] = useState(readHostDrawerOpenFromDom);
-  useEffect(() => {
-    const onDrawer = (event: Event): void => {
-      const detail: unknown =
-        event instanceof CustomEvent ? event.detail : null;
-      const next: unknown =
-        typeof detail === "object" && detail !== null
-          ? Reflect.get(detail, "open")
-          : undefined;
-      setOpen(typeof next === "boolean" ? next : readHostDrawerOpenFromDom());
-    };
-    window.addEventListener("pair:host-drawer", onDrawer);
-    const observer =
-      typeof MutationObserver === "undefined"
-        ? null
-        : new MutationObserver(() => setOpen(readHostDrawerOpenFromDom()));
-    observer?.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-pair-host-drawer-open"],
-    });
-    return (): void => {
-      window.removeEventListener("pair:host-drawer", onDrawer);
-      observer?.disconnect();
-    };
-  }, []);
-  return open;
+  readonly engine: PinEngine;
+  readonly notes: Note[];
+  readonly threads: Thread[];
+  readonly unreadThreadIds?: ReadonlySet<string>;
+  readonly activeId: string | null;
+  readonly hoveredId?: string | null;
+  readonly currentRoute?: string;
+  readonly artifactId?: string;
+  readonly safeBottom?: number;
+  readonly keyForId?: (id: string) => string;
+  readonly hidden: boolean;
+  readonly onSelect: (itemType: "note" | "thread", id: string) => void;
+  readonly onOpenGroup?: (filterIds: readonly string[]) => void;
+  readonly onHoverItem?: (id: string | null) => void;
 }
 
 export function swallowTrailingPinClick(): void {
@@ -83,9 +51,7 @@ export function swallowTrailingPinClick(): void {
     ev.stopPropagation();
     ev.stopImmediatePropagation();
   };
-  const onNextPointerDown = (): void => {
-    clear();
-  };
+  const onNextPointerDown = (): void => clear();
   const timerId = window.setTimeout(clear, 400);
   window.addEventListener("click", onClick, true);
   window.addEventListener("pointerdown", onNextPointerDown, true);
@@ -97,9 +63,7 @@ function handleTriggerPointerDown(
 ): void {
   if (event.button !== 0) return;
   event.stopPropagation();
-  const pointerId = event.pointerId;
-  const startX = event.clientX;
-  const startY = event.clientY;
+  const { pointerId, clientX: startX, clientY: startY } = event;
   const cleanup = (): void => {
     window.removeEventListener("pointerup", onUp, true);
     window.removeEventListener("pointercancel", onCancel, true);
@@ -113,8 +77,7 @@ function handleTriggerPointerDown(
     onActivate();
   };
   const onCancel = (ev: globalThis.PointerEvent): void => {
-    if (ev.pointerId !== pointerId) return;
-    cleanup();
+    if (ev.pointerId === pointerId) cleanup();
   };
   window.addEventListener("pointerup", onUp, true);
   window.addEventListener("pointercancel", onCancel, true);
@@ -130,6 +93,14 @@ function handleTriggerKeyboardClick(
   onActivate();
 }
 
+interface MarksSharedProps {
+  readonly activeId: string | null;
+  readonly hoveredId?: string | null;
+  readonly keyForId?: (id: string) => string;
+  readonly onActivate: (cluster: MarkCluster) => void;
+  readonly onHoverItem?: (id: string | null) => void;
+}
+
 function CornerTrigger(props: {
   readonly cluster: MarkCluster;
   readonly active: boolean;
@@ -140,12 +111,10 @@ function CornerTrigger(props: {
   const { cluster, active, hovered, onActivate, onHoverItem } = props;
   const primary = cluster.primary.item;
   const count = cluster.items.length;
-  const countLabel = count > 99 ? "99+" : String(count);
   const ariaLabel =
     count > 1
       ? `${count} comments on ${primary.label.replace(/^Comment on /, "")}`
       : primary.label;
-
   return (
     <button
       type="button"
@@ -174,75 +143,26 @@ function CornerTrigger(props: {
         <path d="M21 11.5a8.5 8.5 0 0 1-12.5 7.5L3 20.5l1.6-4.7A8.5 8.5 0 1 1 21 11.5Z" />
       </svg>
       <span className="mark-bubble-count" aria-hidden="true">
-        {countLabel}
+        {count > 99 ? "99+" : String(count)}
       </span>
       {cluster.isUnread && <span className="mark-dot" aria-hidden="true" />}
     </button>
   );
 }
 
-function ClusterMarkFrame(props: {
-  readonly cluster: MarkCluster;
-  readonly active: boolean;
-  readonly hovered: boolean;
-  readonly keyId: string;
-  readonly offsetLeft: number;
-  readonly offsetTop: number;
-  readonly onActivate: (cluster: MarkCluster) => void;
-  readonly onHoverItem?: (id: string | null) => void;
-}): ReactElement {
-  const { cluster, active, hovered, offsetLeft, offsetTop } = props;
-  const kind =
-    cluster.primary.item.anchor.kind === "region" ? "region" : "element";
-  const allIds =
-    cluster.items.length > 1
-      ? cluster.items.map((i) => i.id).join(",")
-      : undefined;
-
-  return (
-    <div
-      key={props.keyId}
-      className={`mark-frame mark-${kind}`}
-      data-mark-id={cluster.primary.item.id}
-      data-mark-ids={allIds}
-      data-kind={kind}
-      data-variant={cluster.variant}
-      data-compact={cluster.compact ? "true" : undefined}
-      data-active={active ? "true" : undefined}
-      data-hovered={hovered ? "true" : undefined}
-      style={{
-        left: `${cluster.box.left - offsetLeft}px`,
-        top: `${cluster.box.top - offsetTop}px`,
-        width: `${cluster.box.width}px`,
-        height: `${cluster.box.height}px`,
-      }}
-    >
-      <CornerTrigger
-        cluster={cluster}
-        active={active}
-        hovered={hovered}
-        onActivate={props.onActivate}
-        onHoverItem={props.onHoverItem}
-      />
-    </div>
-  );
-}
-
-function MarksLayerContent(props: {
-  readonly clusters: readonly MarkCluster[];
-  readonly activeId: string | null;
-  readonly hoveredId?: string | null;
-  readonly offsetLeft?: number;
-  readonly offsetTop?: number;
-  readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster) => void;
-  readonly onHoverItem?: (id: string | null) => void;
-}): ReactElement {
+function MarksLayerContent(
+  props: MarksSharedProps & {
+    readonly clusters: readonly MarkCluster[];
+    readonly offsetLeft?: number;
+    readonly offsetTop?: number;
+  },
+): ReactElement {
   const offsetLeft = props.offsetLeft ?? 0;
   const offsetTop = props.offsetTop ?? 0;
   return (
     <>
       {props.clusters.map((cluster) => {
+        const primary = cluster.primary.item;
         const keyId = props.keyForId
           ? props.keyForId(cluster.key)
           : cluster.key;
@@ -250,18 +170,37 @@ function MarksLayerContent(props: {
         const hovered = cluster.items.some(
           (item) => item.id === props.hoveredId,
         );
+        const kind = primary.anchor.kind === "region" ? "region" : "element";
         return (
-          <ClusterMarkFrame
+          <div
             key={keyId}
-            keyId={keyId}
-            cluster={cluster}
-            active={active}
-            hovered={hovered}
-            offsetLeft={offsetLeft}
-            offsetTop={offsetTop}
-            onActivate={props.onActivate}
-            onHoverItem={props.onHoverItem}
-          />
+            className={`mark-frame mark-${kind}`}
+            data-mark-id={primary.id}
+            data-mark-ids={
+              cluster.items.length > 1
+                ? cluster.items.map((i) => i.id).join(",")
+                : undefined
+            }
+            data-kind={kind}
+            data-variant={cluster.variant}
+            data-compact={cluster.compact ? "true" : undefined}
+            data-active={active ? "true" : undefined}
+            data-hovered={hovered ? "true" : undefined}
+            style={{
+              left: `${cluster.box.left - offsetLeft}px`,
+              top: `${cluster.box.top - offsetTop}px`,
+              width: `${cluster.box.width}px`,
+              height: `${cluster.box.height}px`,
+            }}
+          >
+            <CornerTrigger
+              cluster={cluster}
+              active={active}
+              hovered={hovered}
+              onActivate={props.onActivate}
+              onHoverItem={props.onHoverItem}
+            />
+          </div>
         );
       })}
     </>
@@ -280,54 +219,43 @@ function scrollContainerKey(container: Element): string {
   return `sc-${id}`;
 }
 
-interface ContainerMarkGroup {
-  readonly container: Element;
-  readonly clusters: MarkCluster[];
-}
-
 function partitionDocGroups(docMarks: readonly MarkCluster[]): {
   readonly windowMarks: MarkCluster[];
-  readonly containerGroups: ContainerMarkGroup[];
+  readonly containerGroups: Array<{
+    readonly container: Element;
+    readonly clusters: MarkCluster[];
+  }>;
 } {
   const windowMarks: MarkCluster[] = [];
-  const byContainer = new Map<Element, ContainerMarkGroup>();
-  const ensureGroup = (container: Element): ContainerMarkGroup => {
-    const existing = byContainer.get(container);
-    if (existing) return existing;
-    const created: ContainerMarkGroup = {
-      container,
+  const byContainer = new Map<
+    Element,
+    { readonly container: Element; readonly clusters: MarkCluster[] }
+  >();
+  for (const cluster of docMarks) {
+    if (!cluster.scrollContainer) {
+      windowMarks.push(cluster);
+      continue;
+    }
+    const group = byContainer.get(cluster.scrollContainer) ?? {
+      container: cluster.scrollContainer,
       clusters: [],
     };
-    byContainer.set(container, created);
-    return created;
-  };
-  for (const cluster of docMarks) {
-    if (cluster.scrollContainer) {
-      ensureGroup(cluster.scrollContainer).clusters.push(cluster);
-    } else {
-      windowMarks.push(cluster);
-    }
+    group.clusters.push(cluster);
+    byContainer.set(cluster.scrollContainer, group);
   }
-  return {
-    windowMarks,
-    containerGroups: Array.from(byContainer.values()),
-  };
+  return { windowMarks, containerGroups: Array.from(byContainer.values()) };
 }
 
-function ScrollSyncedGroup(props: {
-  readonly container: Element;
-  readonly viewport: MarkViewport;
-  readonly clusters: readonly MarkCluster[];
-  readonly activeId: string | null;
-  readonly hoveredId?: string | null;
-  readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster) => void;
-  readonly onHoverItem?: (id: string | null) => void;
-}): ReactElement {
+function ScrollSyncedGroup(
+  props: MarksSharedProps & {
+    readonly container: Element;
+    readonly viewport: MarkViewport;
+    readonly clusters: readonly MarkCluster[];
+  },
+): ReactElement {
   const clipRef = useRef<HTMLDivElement | null>(null);
   const groupYRef = useRef<HTMLDivElement | null>(null);
   const groupXRef = useRef<HTMLDivElement | null>(null);
-
   useScrollContainerSync({
     source: props.container,
     clipRef,
@@ -335,16 +263,12 @@ function ScrollSyncedGroup(props: {
     groupXRef,
     fadeOnFallback: true,
   });
-
   const clip = computeScrollClipRect(
     props.container,
     props.viewport.stickyBars,
   );
   const clipDocLeft = clip.left + props.viewport.scrollX;
   const clipDocTop = clip.top + props.viewport.scrollY;
-  const originDocLeft = clipDocLeft - props.container.scrollLeft;
-  const originDocTop = clipDocTop - props.container.scrollTop;
-
   return (
     <div
       ref={clipRef}
@@ -359,14 +283,14 @@ function ScrollSyncedGroup(props: {
       <div ref={groupYRef} className="pins-scroll-group">
         <div ref={groupXRef} className="pins-scroll-group-x">
           <MarksLayerContent
-            clusters={props.clusters}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
-            offsetLeft={originDocLeft}
-            offsetTop={originDocTop}
             keyForId={props.keyForId}
             onActivate={props.onActivate}
             onHoverItem={props.onHoverItem}
+            clusters={props.clusters}
+            offsetLeft={clipDocLeft - props.container.scrollLeft}
+            offsetTop={clipDocTop - props.container.scrollTop}
           />
         </div>
       </div>
@@ -374,15 +298,12 @@ function ScrollSyncedGroup(props: {
   );
 }
 
-function WindowStickyClipGroup(props: {
-  readonly stickyTop: number;
-  readonly clusters: readonly MarkCluster[];
-  readonly activeId: string | null;
-  readonly hoveredId?: string | null;
-  readonly keyForId?: (id: string) => string;
-  readonly onActivate: (cluster: MarkCluster) => void;
-  readonly onHoverItem?: (id: string | null) => void;
-}): ReactElement {
+function WindowStickyClipGroup(
+  props: MarksSharedProps & {
+    readonly stickyTop: number;
+    readonly clusters: readonly MarkCluster[];
+  },
+): ReactElement {
   const clipRef = useRef<HTMLDivElement | null>(null);
   const groupYRef = useRef<HTMLDivElement | null>(null);
   const groupXRef = useRef<HTMLDivElement | null>(null);
@@ -390,7 +311,6 @@ function WindowStickyClipGroup(props: {
     typeof document === "undefined"
       ? null
       : (document.scrollingElement ?? document.documentElement);
-
   useScrollContainerSync({
     source: scroller,
     clipRef,
@@ -398,7 +318,6 @@ function WindowStickyClipGroup(props: {
     groupXRef,
     fadeOnFallback: false,
   });
-
   return (
     <div
       ref={clipRef}
@@ -408,14 +327,14 @@ function WindowStickyClipGroup(props: {
       <div ref={groupYRef} className="pins-scroll-group">
         <div ref={groupXRef} className="pins-scroll-group-x">
           <MarksLayerContent
-            clusters={props.clusters}
             activeId={props.activeId}
             hoveredId={props.hoveredId}
-            offsetLeft={0}
-            offsetTop={props.stickyTop}
             keyForId={props.keyForId}
             onActivate={props.onActivate}
             onHoverItem={props.onHoverItem}
+            clusters={props.clusters}
+            offsetLeft={0}
+            offsetTop={props.stickyTop}
           />
         </div>
       </div>
@@ -423,28 +342,22 @@ function WindowStickyClipGroup(props: {
   );
 }
 
-function readWindowStickyTop(viewport: MarkViewport): number {
-  let maxBottom = 0;
-  for (const bar of viewport.stickyBars) {
-    maxBottom = Math.max(maxBottom, bar.bottom);
-  }
-  return maxBottom;
-}
-
 function ActivePinsLayer(props: {
   readonly layerProps: PinsLayerProps;
   readonly items: readonly MarkItem[];
 }): ReactElement {
   const { layerProps, items } = props;
+  usePinEngineTick(layerProps.engine);
   const viewport = readMarkViewport(layerProps.safeBottom);
   const layout = computeMarksLayout(items, viewport);
   const docGroups = partitionDocGroups(layout.docMarks);
-  const hasFixed = layout.fixedMarks.length > 0;
-  const windowStickyTop = readWindowStickyTop(viewport);
+  let windowStickyTop = 0;
+  for (const bar of viewport.stickyBars) {
+    windowStickyTop = Math.max(windowStickyTop, bar.bottom);
+  }
   const useWindowStickyClip =
     windowStickyTop > 0 && docGroups.windowMarks.length > 0;
-
-  const handleActivate = (cluster: MarkCluster): void => {
+  const onActivate = (cluster: MarkCluster): void => {
     if (cluster.items.length <= 1 || !layerProps.onOpenGroup) {
       layerProps.onSelect(
         cluster.primary.item.itemType,
@@ -452,18 +365,15 @@ function ActivePinsLayer(props: {
       );
       return;
     }
-    const ids = cluster.items.map((item) => item.id);
-    layerProps.onOpenGroup(ids);
+    layerProps.onOpenGroup(cluster.items.map((item) => item.id));
   };
-
-  const shared = {
+  const shared: MarksSharedProps = {
     activeId: layerProps.activeId,
     hoveredId: layerProps.hoveredId,
     keyForId: layerProps.keyForId,
-    onActivate: handleActivate,
+    onActivate,
     onHoverItem: layerProps.onHoverItem,
   };
-
   return (
     <>
       <div className="pins-layer">
@@ -487,7 +397,7 @@ function ActivePinsLayer(props: {
           clusters={docGroups.windowMarks}
         />
       )}
-      {hasFixed && (
+      {layout.fixedMarks.length > 0 && (
         <div className="pins-fixed-layer">
           <MarksLayerContent {...shared} clusters={layout.fixedMarks} />
         </div>
@@ -505,19 +415,6 @@ export function PinsLayer(props: PinsLayerProps): ReactElement | null {
     currentRoute: props.currentRoute,
     artifactId: props.artifactId,
   });
-  const active = !props.hidden && !hostDrawerOpen && items.length > 0;
-  useViewportTick(active, {
-    trackPageScroll: false,
-    trackInnerScroll: false,
-    trackMotion: true,
-  });
-  useStickyPinSync({
-    enabled: active,
-    notes: props.notes,
-    threads: props.threads,
-    safeBottom: props.safeBottom,
-  });
-
-  if (!active) return null;
+  if (props.hidden || hostDrawerOpen || items.length === 0) return null;
   return <ActivePinsLayer layerProps={props} items={items} />;
 }
