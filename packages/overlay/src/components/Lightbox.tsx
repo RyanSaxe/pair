@@ -3,13 +3,14 @@
  * direct edit/annotate action for attachments, modal focus management, and
  * Escape / scrim dismissal.
  */
-import type { CSSProperties, ReactElement, RefObject } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactElement } from "react";
+import { useRef } from "react";
 import { Pencil, X, ZoomIn, ZoomOut } from "lucide-react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { isExcalidrawScene } from "../drawing/scene.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
-import type { LightboxImage } from "../state/surface.ts";
+import { useLightboxZoom } from "../hooks/useSurfaceLifecycle.ts";
+import type { LightboxImage } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
 
 export interface LightboxProps {
@@ -20,14 +21,7 @@ export interface LightboxProps {
   onClose: () => void;
 }
 
-interface ResolvedLightboxMedia {
-  readonly src: string;
-  readonly alt: string;
-  readonly caption?: string;
-  readonly isDrawing: boolean;
-}
-
-function resolveLightboxMedia(props: LightboxProps): ResolvedLightboxMedia {
+function resolveLightboxMedia(props: LightboxProps) {
   const src = props.attachment
     ? attachmentUrl(props.attachment, props.apiBase)
     : (props.image?.src ?? "");
@@ -37,62 +31,6 @@ function resolveLightboxMedia(props: LightboxProps): ResolvedLightboxMedia {
   const alt =
     props.image?.alt ?? (isDrawing ? "Drawing" : "Screenshot preview");
   return { src, alt, caption: props.image?.caption, isDrawing };
-}
-
-function computeZoomWidth(img: HTMLImageElement | null): number | null {
-  if (!img) return null;
-  const rectW = img.getBoundingClientRect().width;
-  const naturalW = img.naturalWidth;
-  const targetW = naturalW > rectW * 1.15 ? naturalW : Math.round(rectW * 1.8);
-  return Math.max(320, targetW);
-}
-
-function useLightboxZoom(imgRef: RefObject<HTMLImageElement | null>): {
-  readonly zoomed: boolean;
-  readonly style: CSSProperties | undefined;
-  readonly toggle: () => void;
-} {
-  const [zoomed, setZoomed] = useState(false);
-  const [zoomWidth, setZoomWidth] = useState<number | null>(null);
-
-  const zoomIn = useCallback((): void => {
-    setZoomWidth(computeZoomWidth(imgRef.current));
-    setZoomed(true);
-  }, [imgRef]);
-
-  const zoomOut = useCallback((): void => {
-    setZoomed(false);
-    setZoomWidth(null);
-  }, []);
-
-  const toggle = useCallback((): void => {
-    if (zoomed) {
-      zoomOut();
-    } else {
-      zoomIn();
-    }
-  }, [zoomed, zoomIn, zoomOut]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "+" || event.key === "=") {
-        event.preventDefault();
-        if (!zoomed) zoomIn();
-      } else if (event.key === "-" || event.key === "0") {
-        event.preventDefault();
-        if (zoomed) zoomOut();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return (): void => window.removeEventListener("keydown", onKeyDown);
-  }, [zoomed, zoomIn, zoomOut]);
-
-  const style: CSSProperties | undefined =
-    zoomed && zoomWidth
-      ? { width: `${zoomWidth}px`, maxWidth: "none", maxHeight: "none" }
-      : undefined;
-
-  return { zoomed, style, toggle };
 }
 
 function LightboxBar(props: {

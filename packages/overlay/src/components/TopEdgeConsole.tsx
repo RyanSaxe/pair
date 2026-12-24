@@ -14,7 +14,7 @@ import {
 import { ChevronDown, Minus } from "lucide-react";
 import type { DeliveryReceipt } from "@ryansaxe/pair-protocol/overlay-types";
 import { useBoxMorph, usePresencePhase } from "../hooks/surfaceMotion.ts";
-import type { PastRevisionConsoleInfo } from "../overlayPresentation.ts";
+import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
 import {
   deriveConsoleModel,
   hasInlineChips,

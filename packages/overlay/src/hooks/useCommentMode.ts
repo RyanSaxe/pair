@@ -15,7 +15,7 @@
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
-import { findScrollContainer } from "../actions.ts";
+import { findScrollContainer } from "../store/reviewHelpers.ts";
 import { clipRectToAncestors, computeStableSelector } from "../anchors.ts";
 import { ensureWindowGuard } from "../lib/dom.ts";
 import {

@@ -12,7 +12,7 @@ import type {
   FeedbackState,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { findNoteOutcome } from "../actions.ts";
+import { findNoteOutcome } from "../store/reviewHelpers.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import {
   anchorMatchesRoute,

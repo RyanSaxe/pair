@@ -25,7 +25,7 @@ import {
   listMoveDeltaForKey,
   resolveTabSwitchForKey,
 } from "./commandSheetHelpers.ts";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { SurfaceHeader } from "./OverlaySurface.tsx";
 
 export interface WorkbenchSearchBarProps {
   readonly inputRef: RefObject<HTMLInputElement | null>;

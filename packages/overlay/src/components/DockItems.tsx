@@ -13,7 +13,7 @@ import {
   Settings,
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { formatSendBadgeCount } from "../actions.ts";
+import { formatSendBadgeCount } from "../store/reviewHelpers.ts";
 import {
   computeFrameSeamCoordForEdge,
   computeSlotCoord,

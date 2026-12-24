@@ -34,9 +34,12 @@ import {
   recordHubVisit,
   resolveZoomablePageImage,
 } from "../lib/navigation.ts";
-import { OVERLAY_THEME_CHANGED_EVENT } from "../overlayPresentation.ts";
-import { persistNoteAttachmentOnAttach } from "../surfaceActions.ts";
-import type { OverlaySyncState } from "./useOverlayState.ts";
+import {
+  IDLE_SURFACE,
+  type OverlaySurface,
+  type SurfaceAction,
+} from "../store/overlayStore.ts";
+import { OVERLAY_THEME_CHANGED_EVENT } from "../store/presentation.ts";
 import {
   handleOverlayCaptureKey,
   handleOverlayShortcutKey,
@@ -51,11 +54,6 @@ import {
   type PendingNewDraft,
   type PendingOpenItem,
 } from "../route.ts";
-import {
-  IDLE_SURFACE,
-  type OverlaySurface,
-  type SurfaceAction,
-} from "../state/surface.ts";
 import { uploadBinaryFile, type OverlayTransport } from "../transport.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 
@@ -676,38 +674,6 @@ export function useReplyFrame(
     revealed: effective.revealed,
     onLoaded,
   };
-}
-
-export function useStagePersistDispatch(opts: {
-  config: OverlayConfig;
-  transport: OverlayTransport;
-  dispatch: Dispatch<SurfaceAction>;
-  sync: OverlaySyncState;
-  readOnlyNotes: boolean;
-  onError: (msg: string) => void;
-}): Dispatch<SurfaceAction> {
-  const ref = useRef(opts);
-  useEffect(() => {
-    ref.current = opts;
-  });
-  return useCallback((action: SurfaceAction): void => {
-    const cur = ref.current;
-    cur.dispatch(action);
-    if (action.type !== "stage_attached") return;
-    persistNoteAttachmentOnAttach(action.origin, action.attachment, {
-      env: {
-        artifactId: cur.config.artifactId,
-        apiBase: cur.config.apiBase,
-        theme: cur.sync.theme,
-        feedback: cur.sync.feedback,
-        transport: cur.transport,
-        dispatch: cur.dispatch,
-        readOnlyNotes: cur.readOnlyNotes,
-      },
-      sync: cur.sync,
-      onError: cur.onError,
-    });
-  }, []);
 }
 
 function isOutlineConfig(raw: unknown): raw is OverlayOutlineConfig {

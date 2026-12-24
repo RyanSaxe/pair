@@ -10,7 +10,7 @@ import type { MouseEvent, ReactElement, RefObject } from "react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Minus, MoreHorizontal, Send } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { formatSendBadgeCount } from "../actions.ts";
+import { formatSendBadgeCount } from "../store/reviewHelpers.ts";
 import { useBoxMorph } from "../hooks/surfaceMotion.ts";
 import {
   applyDockTranslate,

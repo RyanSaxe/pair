@@ -28,7 +28,7 @@ import type {
   LightboxImage,
   LightboxReturn,
   OverlaySurface,
-} from "../state/surface.ts";
+} from "../store/overlayStore.ts";
 import { readOptionalTrimmed, toRecord } from "./decode.ts";
 import { isPlainPrimaryClick, OVERLAY_HOST_ID } from "./dom.ts";
 

@@ -16,7 +16,7 @@ import type {
   ThreadMessage,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { stableItemKey } from "../actions.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
 import { useThreadLiveMotion } from "../hooks/surfaceMotion.ts";
 import { useReplyFrame } from "../hooks/useOverlayEffects.ts";
 import {

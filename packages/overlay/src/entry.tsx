@@ -49,7 +49,7 @@ import {
   readInitialOverlayTheme,
   SHADOW_THEME_STYLE_ID,
   writeStoredOverlayTheme,
-} from "./overlayPresentation.ts";
+} from "./store/presentation.ts";
 import { installPreviewMatchBridge } from "./previewBridge.ts";
 import { resolveHubBase } from "./state/notifications.ts";
 import {

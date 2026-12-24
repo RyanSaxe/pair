@@ -10,17 +10,18 @@ import type {
   Attachment,
   FeedbackState,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { resolvePopoverTarget, upsertAttachment } from "../actions.ts";
+import { resolvePopoverTarget } from "../store/reviewHelpers.ts";
 import type { BoxRect } from "../hooks/useCommentMode.ts";
 import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
 import {
   IDLE_SURFACE,
+  upsertAttachment,
   type PopoverSurface,
   type StageMode,
   type StageOrigin,
   type StageSurface,
   type SurfaceAction,
-} from "../state/surface.ts";
+} from "../store/overlayStore.ts";
 import {
   attachmentUrl,
   isAttachment,

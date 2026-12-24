@@ -1,29 +1,29 @@
 /**
  * Desktop-only (>= 900px) dual-iframe revision Compare modal.
  * Renders two live same-origin revision iframes (`__pair_preview=1` keeps the
- * nested overlay hidden) with clean pane headers (version `<select>` +
- * `Open vN ↗` only), Swap, and re-entrancy-guarded percentage Sync scroll.
+ * nested overlay hidden) with pane headers (version `<select>` + `Open vN ↗`),
+ * Swap, and re-entrancy-guarded percentage Sync scroll.
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { ArrowLeftRight, ArrowUpRight, Link2 } from "lucide-react";
 import type {
   OverlayOutlineConfig,
   OverlayRevisionEntry,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  useCompareMinWidthClose,
+  useSyncedCompareFrames,
+} from "../hooks/useSurfaceLifecycle.ts";
+import {
   appendPreviewParam,
   canonicalizeRevisionHref,
   navigateHostOrAssign,
 } from "../route.ts";
-import { PREVIEW_ESCAPE_MSG } from "../previewBridge.ts";
 import { useVisualViewportSelect } from "../viewport.ts";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 
 const COMPARE_MIN_VIEWPORT_WIDTH = 900;
-const COMPARE_SCROLL_MSG = "pair-compare-scroll";
-const COMPARE_SCROLL_TO_MSG = "pair-compare-scroll-to";
 
 const selectViewportWidth = (snap: { readonly width: number }): number =>
   snap.width;
@@ -49,111 +49,7 @@ function pickInitialRevs(opts: {
   const right = has(initialRight) ? initialRight : latest;
   const fallbackLeft =
     currentRevision < latest && has(currentRevision) ? currentRevision : second;
-  const left = has(initialLeft) ? initialLeft : fallbackLeft;
-  return { left, right };
-}
-
-function resolveRevisionEntry(
-  revisions: readonly OverlayRevisionEntry[],
-  rev: number,
-): OverlayRevisionEntry | undefined {
-  return revisions.find((entry) => entry.revision === rev) ?? revisions[0];
-}
-
-function readCompareScrollRatio(data: unknown): number | null {
-  if (typeof data !== "object" || data === null) return null;
-  if (Reflect.get(data, "type") !== COMPARE_SCROLL_MSG) return null;
-  const ratio: unknown = Reflect.get(data, "ratio");
-  if (typeof ratio !== "number" || !Number.isFinite(ratio)) return null;
-  return Math.min(1, Math.max(0, ratio));
-}
-
-function isPreviewEscapeEvent(data: unknown): boolean {
-  return (
-    typeof data === "object" &&
-    data !== null &&
-    Reflect.get(data, "type") === PREVIEW_ESCAPE_MSG
-  );
-}
-
-function postScrollRatio(
-  target: Window | null | undefined,
-  ratio: number,
-): void {
-  if (!target) return;
-  try {
-    target.postMessage({ type: COMPARE_SCROLL_TO_MSG, ratio }, "*");
-  } catch {
-    // Ignore detached iframe windows
-  }
-}
-
-function resolveCompareSource(
-  source: MessageEventSource | null,
-  leftWin: Window | null,
-  rightWin: Window | null,
-): {
-  readonly srcSide: "left" | "right";
-  readonly dstSide: "left" | "right";
-  readonly dstWin: Window | null;
-} | null {
-  if (leftWin && source === leftWin) {
-    return { srcSide: "left", dstSide: "right", dstWin: rightWin };
-  }
-  if (rightWin && source === rightWin) {
-    return { srcSide: "right", dstSide: "left", dstWin: leftWin };
-  }
-  return null;
-}
-
-function useSyncedCompareFrames(opts: {
-  readonly enabled: boolean;
-  readonly leftRef: { current: HTMLIFrameElement | null };
-  readonly rightRef: { current: HTMLIFrameElement | null };
-  readonly onEscape: () => void;
-}): void {
-  const { enabled, leftRef, rightRef, onEscape } = opts;
-  const syncingRef = useRef<"left" | "right" | null>(null);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const clearGuardSoon = (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        syncingRef.current = null;
-      }, 80);
-    };
-
-    const onMessage = (event: MessageEvent): void => {
-      const matched = resolveCompareSource(
-        event.source,
-        leftRef.current?.contentWindow ?? null,
-        rightRef.current?.contentWindow ?? null,
-      );
-      if (!matched) return;
-      if (isPreviewEscapeEvent(event.data)) {
-        onEscape();
-        return;
-      }
-      if (!enabled || syncingRef.current === matched.srcSide) return;
-      const ratio = readCompareScrollRatio(event.data);
-      if (ratio === null) return;
-      syncingRef.current = matched.dstSide;
-      clearGuardSoon();
-      postScrollRatio(matched.dstWin, ratio);
-    };
-
-    window.addEventListener("message", onMessage);
-    return (): void => {
-      window.removeEventListener("message", onMessage);
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      syncingRef.current = null;
-    };
-  }, [enabled, leftRef, rightRef, onEscape]);
+  return { left: has(initialLeft) ? initialLeft : fallbackLeft, right };
 }
 
 function ComparePane(props: {
@@ -166,14 +62,15 @@ function ComparePane(props: {
   readonly onChangeRev: (rev: number) => void;
   readonly onOpenRev: (href: string) => void;
 }): ReactElement {
-  const entry = resolveRevisionEntry(props.revisions, props.rev);
+  const entry =
+    props.revisions.find((item) => item.revision === props.rev) ??
+    props.revisions[0];
   const openHref = entry
     ? canonicalizeRevisionHref(entry.href, {
         revision: entry.revision,
         isLatest: entry.revision === props.latestRevision,
       })
     : "/";
-  const iframeSrc = appendPreviewParam(openHref);
   const sideLabel = props.side === "left" ? "Left" : "Right";
 
   return (
@@ -210,7 +107,7 @@ function ComparePane(props: {
           ref={props.iframeRef}
           className="compare-iframe"
           title={`${sideLabel} preview v${props.rev}`}
-          src={iframeSrc}
+          src={appendPreviewParam(openHref)}
           sandbox="allow-scripts"
         />
       </div>
@@ -237,28 +134,16 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
   const [leftRev, setLeftRev] = useState(initial.left);
   const [rightRev, setRightRev] = useState(initial.right);
   const [syncScroll, setSyncScroll] = useState(true);
-
   const leftRef = useRef<HTMLIFrameElement | null>(null);
   const rightRef = useRef<HTMLIFrameElement | null>(null);
 
-  useEffect(() => {
-    if (vpWidth > 0 && vpWidth < COMPARE_MIN_VIEWPORT_WIDTH) {
-      onClose();
-    }
-  }, [vpWidth, onClose]);
-
+  useCompareMinWidthClose(vpWidth, COMPARE_MIN_VIEWPORT_WIDTH, onClose);
   useSyncedCompareFrames({
     enabled: syncScroll,
     leftRef,
     rightRef,
     onEscape: onClose,
   });
-
-  const handleSwap = (): void => {
-    const prevLeft = leftRev;
-    setLeftRev(rightRev);
-    setRightRev(prevLeft);
-  };
 
   const handleOpenRev = (href: string): void => {
     onClose();
@@ -291,7 +176,10 @@ export function CompareModal(props: CompareModalProps): ReactElement | null {
             <button
               type="button"
               className="compare-ctl-btn"
-              onClick={handleSwap}
+              onClick={() => {
+                setLeftRev(rightRev);
+                setRightRev(leftRev);
+              }}
             >
               <ArrowLeftRight size={13} aria-hidden="true" />
               <span>Swap</span>

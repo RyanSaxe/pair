@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
-import { openFeedbackSelection } from "../src/actions.ts";
+import { openFeedbackSelection } from "../src/store/reviewHelpers.ts";
 import { summarizeUnifiedThreads } from "../src/hooks/workbenchTypes.ts";
 import {
   appendInboxThreadQuery,
@@ -12,7 +12,7 @@ import {
   notificationMatchesThread,
   reconcileMarkedReadNotifications,
 } from "../src/state/notifications.ts";
-import { shouldSendThreadReadAck } from "../src/state/syncHelpers.ts";
+import { shouldSendThreadReadAck } from "../src/store/syncEffects.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,

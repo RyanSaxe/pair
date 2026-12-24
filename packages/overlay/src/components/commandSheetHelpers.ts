@@ -15,7 +15,7 @@ import { appendInboxThreadQuery, buildArtifactRouteUrl } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import { navigateHostOrAssign } from "../route.ts";
 import { matchStepDeltaForKey } from "../searchDomHighlight.ts";
-import type { SheetInitialTab } from "../state/surface.ts";
+import type { SheetInitialTab } from "../store/overlayStore.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 
 import { NARROW_VIEWPORT_MAX_PX, readVisualViewport } from "../viewport.ts";

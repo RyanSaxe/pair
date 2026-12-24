@@ -32,7 +32,7 @@ import {
   type SceneElement,
 } from "../drawing/scene.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
-import type { StageEdit, StageMode } from "../state/surface.ts";
+import type { StageEdit, StageMode } from "../store/overlayStore.ts";
 import { readViewportSize } from "../viewport.ts";
 import { STAGE_SWATCHES, StageToolbar } from "./StageToolbar.tsx";
 

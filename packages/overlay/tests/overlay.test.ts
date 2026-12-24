@@ -7,7 +7,7 @@ import {
   formatInputEntry,
   listChangedFilledInputs,
   partitionReviewQueue,
-} from "../src/actions.ts";
+} from "../src/store/reviewHelpers.ts";
 import { readOverlayDistFile } from "../src/index.ts";
 import { createCoalescedPoll } from "../src/state/coalescedPoll.ts";
 import {
@@ -18,8 +18,8 @@ import {
   collectNamespaces,
   parseSnippetHighlights,
 } from "../src/state/search.ts";
-import type { PopoverSurface } from "../src/state/surface.ts";
-import { closePopoverDraft } from "../src/surfaceActions.ts";
+import { closePopoverDraft } from "../src/store/commands.ts";
+import type { PopoverSurface } from "../src/store/overlayStore.ts";
 import {
   createHttpTransport,
   type OverlayAction,

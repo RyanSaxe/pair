@@ -1,17 +1,32 @@
 /**
- * Explicit OverlaySurface state machine, pure reducer, surface visibility
- * selector, and Escape-key action selector governing all overlay surfaces.
+ * Pure OverlaySurface state machine, visibility flags, and Escape-key policy.
  */
 import type { Anchor, Attachment } from "@ryansaxe/pair-protocol/overlay-types";
-import {
-  activeItemId,
-  upsertAttachment,
-  type ActiveSelection,
-} from "../actions.ts";
 import type { ExcalidrawScene } from "../drawing/scene.ts";
-import type { BoxRect } from "../hooks/useCommentMode.ts";
+import type { BoxRect } from "../hooks/commentTargeting.ts";
 import type { HostModalSpec } from "../hostBridge.ts";
-import { readDefaultCommentMode } from "./overlayPrefs.ts";
+import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
+import { parseInboxLocationParams } from "../state/workbenchQuery.ts";
+
+export type ActiveSelection =
+  | { kind: "new"; mode: "note" | "ask"; anchor: Anchor; rect: BoxRect }
+  | { kind: "note"; noteId: string }
+  | { kind: "thread"; threadId: string };
+
+export function activeItemId(active: ActiveSelection | null): string | null {
+  if (active?.kind === "note") return active.noteId;
+  return active?.kind === "thread" ? active.threadId : null;
+}
+
+export function upsertAttachment(
+  list: Attachment[],
+  next: Attachment,
+  replaceId?: string,
+): Attachment[] {
+  return replaceId
+    ? list.map((item) => (item.id === replaceId ? next : item))
+    : [...list, next];
+}
 
 export interface PopoverDraft {
   text: string;
@@ -149,17 +164,17 @@ export type SurfaceAction =
   | { type: "close_lightbox" }
   | { type: "dismiss_escape" };
 
-interface SurfaceFlags {
-  selectionDisabled: boolean;
-  selectionBarAllowed: boolean;
-  dismissOutsideEnabled: boolean;
-  pinsHidden: boolean;
-  dockVisible: boolean;
-  activeId: string | null;
-  openThreadId: string | null;
+export interface SurfaceFlags {
+  readonly selectionDisabled: boolean;
+  readonly selectionBarAllowed: boolean;
+  readonly dismissOutsideEnabled: boolean;
+  readonly pinsHidden: boolean;
+  readonly dockVisible: boolean;
+  readonly activeId: string | null;
+  readonly openThreadId: string | null;
 }
 
-type EscapeAction =
+export type EscapeAction =
   | { kind: "none" }
   | { kind: "close_lightbox" }
   | { kind: "attach_stage"; stage: StageSurface }
@@ -197,6 +212,32 @@ export const SHORTCUTS_SETTINGS_SURFACE: OverlaySurface = {
   initialTab: "shortcuts",
 };
 
+export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
+  "stage",
+  "lightbox",
+  "sheet",
+  "compare",
+  "settings",
+  "host-modal",
+]);
+
+export function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
+  return kind === "send" || kind === "outline" || kind === "comments";
+}
+
+export function resolveInitialOverlaySurface(): OverlaySurface {
+  if (typeof window === "undefined") return IDLE_SURFACE;
+  const { openInbox, threadId } = parseInboxLocationParams(
+    window.location.search,
+  );
+  if (!openInbox) return IDLE_SURFACE;
+  return {
+    kind: "sheet",
+    initialTab: "updates",
+    ...(threadId ? { initialThreadId: threadId } : {}),
+  };
+}
+
 const BASE_FLAGS: SurfaceFlags = {
   selectionDisabled: false,
   selectionBarAllowed: false,
@@ -211,6 +252,24 @@ const MODAL_FLAGS: SurfaceFlags = {
   selectionDisabled: true,
   pinsHidden: true,
   dockVisible: false,
+};
+const POPOVER_FLAGS: SurfaceFlags = {
+  ...BASE_FLAGS,
+  selectionDisabled: true,
+  dismissOutsideEnabled: true,
+};
+const STATIC_SURFACE_FLAGS: Readonly<
+  Partial<Record<OverlaySurface["kind"], SurfaceFlags>>
+> = {
+  idle: { ...BASE_FLAGS, selectionBarAllowed: true },
+  send: POPOVER_FLAGS,
+  outline: POPOVER_FLAGS,
+  comments: POPOVER_FLAGS,
+  sheet: MODAL_FLAGS,
+  compare: MODAL_FLAGS,
+  settings: MODAL_FLAGS,
+  "host-modal": MODAL_FLAGS,
+  stage: MODAL_FLAGS,
 };
 
 const hasDraftContent = (draft: PopoverDraft): boolean =>
@@ -394,7 +453,7 @@ function applyStageAttached(
   };
 }
 
-function closeLightbox(surface: OverlaySurface): OverlaySurface {
+function closeLightboxSurface(surface: OverlaySurface): OverlaySurface {
   if (surface.kind !== "lightbox") return surface;
   if (surface.returnTo.kind === "idle") return IDLE_SURFACE;
   if (surface.returnTo.kind === "popover") return surface.returnTo.popover;
@@ -455,7 +514,7 @@ function applySetSurface(
     : action.next;
 }
 
-function remapThreadId(
+function remapSurfaceThreadId(
   surface: OverlaySurface,
   fromId: string,
   toId: string,
@@ -467,13 +526,13 @@ function remapThreadId(
     : surface;
 }
 
-function dismissEscape(surface: OverlaySurface): OverlaySurface {
-  if (surface.kind === "lightbox") return closeLightbox(surface);
+function dismissSurfaceEscape(surface: OverlaySurface): OverlaySurface {
+  if (surface.kind === "lightbox") return closeLightboxSurface(surface);
   if (surface.kind === "stage") return cancelStageOrigin(surface.origin);
   return IDLE_SURFACE;
 }
 
-export function overlayReducer(
+export function reduceSurface(
   surface: OverlaySurface,
   action: SurfaceAction,
 ): OverlaySurface {
@@ -485,40 +544,21 @@ export function overlayReducer(
     case "host_modal_edit":
       return applyHostModalEdit(surface, action.edit);
     case "remap_thread_id":
-      return remapThreadId(surface, action.fromId, action.toId);
+      return remapSurfaceThreadId(surface, action.fromId, action.toId);
     case "stage_edit":
       return applyStageEdit(surface, action.edit);
     case "stage_attached":
       return applyStageAttached(surface, action.origin, action.attachment);
     case "close_lightbox":
-      return closeLightbox(surface);
+      return closeLightboxSurface(surface);
     case "dismiss_escape":
-      return dismissEscape(surface);
+      return dismissSurfaceEscape(surface);
     default: {
       const exhaustive: never = action;
       return exhaustive;
     }
   }
 }
-
-const POPOVER_FLAGS: SurfaceFlags = {
-  ...BASE_FLAGS,
-  selectionDisabled: true,
-  dismissOutsideEnabled: true,
-};
-const STATIC_SURFACE_FLAGS: Readonly<
-  Partial<Record<OverlaySurface["kind"], SurfaceFlags>>
-> = {
-  idle: { ...BASE_FLAGS, selectionBarAllowed: true },
-  send: POPOVER_FLAGS,
-  outline: POPOVER_FLAGS,
-  comments: POPOVER_FLAGS,
-  sheet: MODAL_FLAGS,
-  compare: MODAL_FLAGS,
-  settings: MODAL_FLAGS,
-  "host-modal": MODAL_FLAGS,
-  stage: MODAL_FLAGS,
-};
 
 const selectionIds = (selection: ActiveSelection) => ({
   activeId: activeItemId(selection),

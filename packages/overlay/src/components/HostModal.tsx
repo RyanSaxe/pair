@@ -4,18 +4,15 @@
  * double-click reset, mobile bottom-sheet slide-up + swipe dismiss, native
  * file upload, and native `DrawingStage` sketching).
  */
-import {
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type ReactElement,
-} from "react";
+import { useRef, useState, type FormEvent, type ReactElement } from "react";
 import type { Attachment } from "@ryansaxe/pair-protocol/overlay-types";
 import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import {
+  useFocusOnOpen,
+  useHostModalDraftSync,
+} from "../hooks/useSurfaceLifecycle.ts";
 import type {
   HostModalAction,
-  HostModalAttachment,
   HostModalComposerField,
   HostModalField,
   HostModalRadioCardsField,
@@ -23,13 +20,12 @@ import type {
   HostModalState,
   HostModalTextField,
 } from "../hostBridge.ts";
-import type { HostModalEdit } from "../state/surface.ts";
+import type { HostModalEdit } from "../store/overlayStore.ts";
 import { attachmentUrl } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { Composer } from "./Composer.tsx";
 import { OverlayCheckbox } from "./OverlayControls.tsx";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 
 export interface HostModalProps {
   readonly spec: HostModalSpec;
@@ -47,23 +43,13 @@ const selectSurfaceMode = (snap: {
   readonly surfaceMode: "floating" | "sheet";
 }): "floating" | "sheet" => snap.surfaceMode;
 
-function decorateAttachments(
-  attachments: readonly Attachment[],
-  apiBase: string,
-): HostModalAttachment[] {
-  return attachments.map((att) => ({
-    ...att,
-    url: attachmentUrl(att, apiBase),
-  }));
-}
-
-function readStringValue(
+const readStringValue = (
   values: Readonly<Record<string, string | boolean>>,
   id: string,
-): string {
+): string => {
   const raw = values[id];
   return typeof raw === "string" ? raw : "";
-}
+};
 
 function TextFieldRow(props: {
   readonly modalId: string;
@@ -74,15 +60,7 @@ function TextFieldRow(props: {
 }): ReactElement {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const inputId = `ov-hm-${props.modalId}-${props.field.id}`;
-
-  useEffect(() => {
-    if (!props.focusOnOpen) return undefined;
-    const rafId = window.requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true });
-    });
-    return (): void => window.cancelAnimationFrame(rafId);
-  }, [props.focusOnOpen]);
-
+  useFocusOnOpen(inputRef, props.focusOnOpen);
   return (
     <div className="hm-field">
       <label className="hm-label" htmlFor={inputId}>
@@ -110,9 +88,7 @@ function shouldShowCounter(
   len: number,
 ): boolean {
   if (field.maxLength === undefined) return false;
-  const threshold =
-    field.counterThreshold ?? Math.floor(field.maxLength * 0.75);
-  return len >= threshold;
+  return len >= (field.counterThreshold ?? Math.floor(field.maxLength * 0.75));
 }
 
 function ComposerFieldRow(props: {
@@ -136,7 +112,6 @@ function ComposerFieldRow(props: {
   const atAttachCap =
     props.field.maxAttachments !== undefined &&
     props.attachments.length >= props.field.maxAttachments;
-
   return (
     <div className="hm-field">
       <div className="hm-label-row">
@@ -274,25 +249,11 @@ export function HostModal(props: HostModalProps): ReactElement {
     onCollapse: props.onClose,
   });
 
-  const draftSyncRef = useRef(props.spec.onDraftChange);
-  useEffect(() => {
-    draftSyncRef.current = props.spec.onDraftChange;
-  }, [props.spec.onDraftChange]);
-  const didMountRef = useRef(false);
-  useEffect(() => {
-    if (!didMountRef.current) {
-      didMountRef.current = true;
-      return;
-    }
-    draftSyncRef.current?.({
-      values: props.values,
-      attachments: decorateAttachments(props.attachments, props.apiBase),
-    });
-  }, [props.values, props.attachments, props.apiBase]);
-
-  const buildCurrentState = (): HostModalState => ({
+  useHostModalDraftSync({
     values: props.values,
-    attachments: decorateAttachments(props.attachments, props.apiBase),
+    attachments: props.attachments,
+    apiBase: props.apiBase,
+    onDraftChange: props.spec.onDraftChange,
   });
 
   const runAction = (action: HostModalAction): void => {
@@ -302,8 +263,15 @@ export function HostModal(props: HostModalProps): ReactElement {
       props.onClose();
       return;
     }
+    const state: HostModalState = {
+      values: props.values,
+      attachments: props.attachments.map((att) => ({
+        ...att,
+        url: attachmentUrl(att, props.apiBase),
+      })),
+    };
     setSubmitting(true);
-    void Promise.resolve(props.spec.onSubmit(action.id, buildCurrentState()))
+    void Promise.resolve(props.spec.onSubmit(action.id, state))
       .then((res) => {
         if (res?.error) {
           setError(res.error);
@@ -314,9 +282,7 @@ export function HostModal(props: HostModalProps): ReactElement {
       .catch((err: unknown) => {
         setError(err instanceof Error ? err.message : "Could not complete.");
       })
-      .finally(() => {
-        setSubmitting(false);
-      });
+      .finally(() => setSubmitting(false));
   };
 
   const primaryAction =
@@ -324,40 +290,33 @@ export function HostModal(props: HostModalProps): ReactElement {
     props.spec.actions.find((a) => a.primary) ??
     props.spec.actions.at(-1);
 
-  const handleFormSubmit = (event: FormEvent<HTMLFormElement>): void => {
-    event.preventDefault();
-    if (primaryAction) runAction(primaryAction);
-  };
-
   const handleUpload = (files: readonly File[]): void => {
     if (uploading) return;
     setError(null);
     setUploading(true);
     void props
       .onUploadFiles(files)
-      .catch(() => {
-        setError("Could not upload image. Check connection.");
-      })
-      .finally(() => {
-        setUploading(false);
-      });
+      .catch(() => setError("Could not upload image. Check connection."))
+      .finally(() => setUploading(false));
   };
 
   const firstTextFieldId = props.spec.fields.find((f) => f.kind === "text")?.id;
 
   const renderField = (field: HostModalField): ReactElement => {
+    const value = readStringValue(props.values, field.id);
+    const onChange = (next: string): void => {
+      if (error) setError(null);
+      props.onEdit({ kind: "set_value", fieldId: field.id, value: next });
+    };
     if (field.kind === "text") {
       return (
         <TextFieldRow
           key={field.id}
           modalId={props.spec.id}
           field={field}
-          value={readStringValue(props.values, field.id)}
+          value={value}
           focusOnOpen={!isCoarsePointer() && field.id === firstTextFieldId}
-          onChange={(value) => {
-            if (error) setError(null);
-            props.onEdit({ kind: "set_value", fieldId: field.id, value });
-          }}
+          onChange={onChange}
         />
       );
     }
@@ -367,15 +326,12 @@ export function HostModal(props: HostModalProps): ReactElement {
           key={field.id}
           modalId={props.spec.id}
           field={field}
-          value={readStringValue(props.values, field.id)}
+          value={value}
           attachments={props.attachments}
           apiBase={props.apiBase}
           uploading={uploading}
           submitting={submitting}
-          onChange={(value) => {
-            if (error) setError(null);
-            props.onEdit({ kind: "set_value", fieldId: field.id, value });
-          }}
+          onChange={onChange}
           onUploadFiles={handleUpload}
           onOpenDraw={props.onOpenDraw}
           onPreviewAttachment={props.onPreviewAttachment}
@@ -393,10 +349,8 @@ export function HostModal(props: HostModalProps): ReactElement {
         key={field.id}
         modalId={props.spec.id}
         field={field}
-        value={readStringValue(props.values, field.id)}
-        onChange={(value) =>
-          props.onEdit({ kind: "set_value", fieldId: field.id, value })
-        }
+        value={value}
+        onChange={onChange}
       />
     );
   };
@@ -429,7 +383,14 @@ export function HostModal(props: HostModalProps): ReactElement {
         closeLabel={`Close ${props.spec.title}`}
         onClose={props.onClose}
       />
-      <form className="hm-form" noValidate onSubmit={handleFormSubmit}>
+      <form
+        className="hm-form"
+        noValidate
+        onSubmit={(event: FormEvent<HTMLFormElement>) => {
+          event.preventDefault();
+          if (primaryAction) runAction(primaryAction);
+        }}
+      >
         <div className="hm-body">
           {props.spec.fields.map(renderField)}
           {error && (

@@ -18,8 +18,7 @@ import { useDockAnchoredSurface } from "../dockAnchorLayout.ts";
 import type { DockSlot } from "../state/dockModel.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { HighlightedText } from "./OverlayControls.tsx";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 import {
   collectPageComments,
   filterPageComments,

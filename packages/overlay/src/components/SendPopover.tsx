@@ -1,13 +1,19 @@
 /**
  * Compact anchored Send popover opened directly from the dock's Send button:
- * summarizes pending notes, included threads, filled interactive inputs, and
- * raw-binary attached files (with progress indicator), renders optional
- * host-supplied sendIntents radio options when configured, provides an optional
- * hairline overall note, and surfaces a quiet wake-offline notice when needed.
+ * collapsible queue sections (Notes, Threads, Resolved, Answers) with route
+ * grouping, optional host-supplied sendIntents, hairline optional message,
+ * file attachments, undo/wake/error banners, and offline handoff copy.
  */
-import type { ReactElement, ReactNode, RefObject } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import type { ChangeEvent, ReactElement, ReactNode, RefObject } from "react";
+import { useRef, useState } from "react";
+import {
+  Check,
+  ChevronRight,
+  Paperclip,
+  Pencil,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import type {
   Attachment,
   DeliveryReceipt,
@@ -15,138 +21,54 @@ import type {
   InputDescriptor,
   SendIntentOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { listChangedFilledInputs, partitionReviewQueue } from "../actions.ts";
+import { formatAnchorLabel } from "../anchors.ts";
+import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
+import { useTextareaAutosize } from "../hooks/useOverlayEffects.ts";
+import {
+  useFocusOnShow,
+  useSendNotesMotion,
+  useSubmitHandlerBinding,
+  useUnmountCallback,
+} from "../hooks/useSurfaceLifecycle.ts";
+import { sendPopoverStyle } from "../popoverLayout.ts";
+import { countDistinctItemRoutes, groupItemsByRoute } from "../route.ts";
 import {
   edgeOfSlot,
   readSafeInsets,
   type DockSlot,
   type SafeInsets,
 } from "../state/dockModel.ts";
-import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
-import { useTextareaAutosize } from "../hooks/useOverlayEffects.ts";
-import { sendPopoverStyle } from "../popoverLayout.ts";
 import {
-  UNDO_DELETE_DURATION_MS,
-  latestWakeFailure,
-  type UndoDeleteToast,
-  type WakeFailureSummary,
-} from "../state/status.ts";
+  formatAnswersCount,
+  formatNotesCount,
+  formatThreadsCount,
+} from "../state/dockPriority.ts";
+import { latestWakeFailure, UNDO_DELETE_DURATION_MS } from "../state/status.ts";
+import { useOverlayStore } from "../store/overlayStore.ts";
+import {
+  collectDocumentRouteTitles,
+  resolveRouteDisplayTitle,
+} from "../store/presentation.ts";
+import {
+  cleanInputKey,
+  deriveSendQueueView,
+  formatInputEntry,
+  resolveDefaultIntent,
+  type SendDerivedView,
+} from "../store/reviewHelpers.ts";
 import type { WakeRetryRequest } from "../transport.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SendFooterBar, SendQueueSections } from "./SendPopoverSections.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { CopyActionButton } from "./OverlayControls.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 import { WakeDeliveryBanner } from "./ThreadMessages.tsx";
-
-interface OptimisticSentSnapshot {
-  readonly lastEventId: number;
-  readonly submissionCount: number;
-  readonly sentNoteIds: ReadonlySet<string>;
-  readonly sentThreadUpdatedAt: ReadonlyMap<string, string>;
-  readonly sentInputs: Readonly<Record<string, unknown>>;
-}
-
-const optimisticSentByArtifact = new Map<string, OptimisticSentSnapshot>();
-const manualThreadIncludeByArtifact = new Map<string, Set<string>>();
-
-function getManualIncludes(artifactId: string): Set<string> {
-  let set = manualThreadIncludeByArtifact.get(artifactId);
-  if (!set) {
-    set = new Set();
-    manualThreadIncludeByArtifact.set(artifactId, set);
-  }
-  return set;
-}
-
-function isThreadSubmittedWithoutNewActivity(
-  thread: FeedbackState["threads"][number],
-  submissions: FeedbackState["submissions"],
-): boolean {
-  for (let i = submissions.length - 1; i >= 0; i -= 1) {
-    const sub = submissions[i];
-    if (sub && sub.threadIds.includes(thread.id)) {
-      return sub.createdAt >= thread.updatedAt;
-    }
-  }
-  return false;
-}
-
-function shouldMaskThreadInclude(
-  thread: FeedbackState["threads"][number],
-  opts: {
-    submissions: FeedbackState["submissions"];
-    snapshot: OptimisticSentSnapshot | undefined;
-    manualIncludes: ReadonlySet<string>;
-  },
-): boolean {
-  if (!thread.includeInReview || opts.manualIncludes.has(thread.id)) {
-    return false;
-  }
-  const snapAt = opts.snapshot?.sentThreadUpdatedAt.get(thread.id);
-  if (snapAt !== undefined && snapAt === thread.updatedAt) return true;
-  return isThreadSubmittedWithoutNewActivity(thread, opts.submissions);
-}
-
-function applyOptimisticSentState(feedback: FeedbackState): FeedbackState {
-  const snapshot = optimisticSentByArtifact.get(feedback.artifactId);
-  const manualIncludes =
-    manualThreadIncludeByArtifact.get(feedback.artifactId) ?? new Set<string>();
-  const serverCaughtUp =
-    snapshot !== undefined &&
-    (feedback.lastEventId > snapshot.lastEventId ||
-      feedback.submissions.length > snapshot.submissionCount);
-
-  const notes =
-    snapshot && !serverCaughtUp && snapshot.sentNoteIds.size > 0
-      ? feedback.notes.map((n) =>
-          snapshot.sentNoteIds.has(n.id) && !n.submittedIn
-            ? { ...n, submittedIn: "__optimistic__" }
-            : n,
-        )
-      : feedback.notes;
-
-  const threads = feedback.threads.map((thread) =>
-    shouldMaskThreadInclude(thread, {
-      submissions: feedback.submissions,
-      snapshot,
-      manualIncludes,
-    })
-      ? { ...thread, includeInReview: false }
-      : thread,
-  );
-
-  const submissions =
-    snapshot && !serverCaughtUp
-      ? [
-          ...feedback.submissions,
-          {
-            id: "__optimistic__",
-            eventId: String(snapshot.lastEventId),
-            summary: "",
-            noteIds: Array.from(snapshot.sentNoteIds),
-            threadIds: Array.from(snapshot.sentThreadUpdatedAt.keys()),
-            inputs: { ...snapshot.sentInputs },
-            createdAt: new Date().toISOString(),
-          },
-        ]
-      : feedback.submissions;
-
-  return { ...feedback, notes, threads, submissions };
-}
 
 export interface SendPopoverProps {
   apiBase: string;
   dockSlot: DockSlot;
   dockFolded: boolean;
   dockSafe?: SafeInsets;
-  feedback: FeedbackState;
-  inputMeta: ReadonlyMap<string, InputDescriptor>;
-  summary: string;
-  sending: boolean;
-  errorMessage?: string | null;
   uploadError?: string | null;
-  undoDelete?: UndoDeleteToast | null;
   sendIntents?: readonly SendIntentOption[];
   sendDisabledReason?: string;
   liveness?: "live" | "offline" | "archived";
@@ -173,47 +95,321 @@ export interface SendPopoverProps {
   ) => Promise<DeliveryReceipt | undefined> | void;
 }
 
-function resolveDefaultIntent(
-  intents: readonly SendIntentOption[] | undefined,
-): string | undefined {
-  if (!intents || intents.length === 0) return undefined;
-  return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
+const selectSurfaceMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): "floating" | "sheet" => snap.surfaceMode;
+
+function SendGroupedList<T>(props: {
+  readonly items: readonly T[];
+  readonly groupByRoute: boolean;
+  readonly routeTitles: ReadonlyMap<string, string>;
+  readonly listRef?: RefObject<HTMLDivElement | null>;
+  readonly getRoute: (item: T) => string | undefined;
+  readonly renderItem: (item: T) => ReactElement;
+}): ReactElement {
+  if (!props.groupByRoute) {
+    return (
+      <div ref={props.listRef} className="send-list">
+        {props.items.map(props.renderItem)}
+      </div>
+    );
+  }
+  const groups = groupItemsByRoute(props.items, props.getRoute);
+  return (
+    <div ref={props.listRef} className="send-list">
+      {groups.map((group) => (
+        <div key={group.route} className="send-route-group">
+          <div className="send-route-hd">
+            {resolveRouteDisplayTitle(group.route, props.routeTitles)}
+          </div>
+          {group.items.map(props.renderItem)}
+        </div>
+      ))}
+    </div>
+  );
 }
 
-function SendIntentsFieldset(props: {
-  intents: readonly SendIntentOption[];
-  selectedIntent: string | undefined;
-  onSelect: (id: string) => void;
-}): ReactElement | null {
-  if (props.intents.length === 0) return null;
+function SendNoteRow(props: {
+  note: FeedbackState["notes"][number];
+  num: number;
+  apiBase: string;
+  onSelectNote: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+}): ReactElement {
+  const { note, num } = props;
+  const anchorLabel = formatAnchorLabel(note.anchor);
+  const hasQuoteSub =
+    note.text.trim().length > 0 && note.anchor.kind !== "page";
   return (
-    <fieldset className="send-intents" aria-label="Send intent">
-      {props.intents.map((opt) => {
-        const checked = opt.id === props.selectedIntent;
-        const inputId = `pair-intent-${opt.id}`;
-        return (
-          <label
-            key={opt.id}
-            htmlFor={inputId}
-            aria-label={opt.label}
-            className={checked ? "send-intent-opt on" : "send-intent-opt"}
-          >
-            <input
-              id={inputId}
-              type="radio"
-              name="pair-send-intent"
-              value={opt.id}
-              checked={checked}
-              onChange={() => props.onSelect(opt.id)}
-            />
-            <span className="send-intent-copy">
-              <span className="send-intent-label">{opt.label}</span>
-              <span className="send-intent-desc">{opt.description}</span>
-            </span>
-          </label>
-        );
-      })}
-    </fieldset>
+    <div className="send-row" data-send-note-id={note.id}>
+      <span className="sh-num">{num}</span>
+      <button
+        type="button"
+        className="send-row-main"
+        onClick={() => props.onSelectNote(note.id)}
+      >
+        <span className="send-row-title-line">
+          <span className="send-row-text">{note.text || anchorLabel}</span>
+          {note.draft && <span className="send-draft-tag">Draft</span>}
+        </span>
+        {hasQuoteSub && <span className="send-row-sub">{anchorLabel}</span>}
+        <AttachmentStrip
+          attachments={note.attachments}
+          apiBase={props.apiBase}
+          variant="compact"
+          fileIconSize={12}
+        />
+      </button>
+      <button
+        type="button"
+        className="icon-btn danger"
+        aria-label="Delete note"
+        onClick={() => props.onDeleteNote(note.id)}
+      >
+        <Trash2 size={13} />
+      </button>
+    </div>
+  );
+}
+
+function SendThreadIncludeButton(props: {
+  readonly included: boolean;
+  readonly onToggle: () => void;
+}): ReactElement {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-label={
+        props.included
+          ? "Exclude thread from review"
+          : "Include thread in review"
+      }
+      onClick={props.onToggle}
+    >
+      {props.included ? <Check size={13} /> : <Plus size={13} />}
+    </button>
+  );
+}
+
+function SendThreadRow(props: {
+  thread: FeedbackState["threads"][number];
+  num: number;
+  resolvedOnly?: boolean;
+  onSelectThread?: (threadId: string) => void;
+  onToggleThreadInclude?: (threadId: string, include: boolean) => void;
+}): ReactElement {
+  const { thread, num, resolvedOnly, onToggleThreadInclude } = props;
+  const included = !resolvedOnly && thread.includeInReview;
+  const anchorLabel = formatAnchorLabel(thread.anchor);
+  const firstMsg = thread.messages[0]?.markdown.trim() ?? "";
+  const showSub = firstMsg.length > 0 && thread.anchor.kind !== "page";
+  return (
+    <div className={included ? "send-row ask" : "send-row ask excluded"}>
+      <span className="sh-num">{num}</span>
+      <button
+        type="button"
+        className="send-row-main"
+        onClick={() => props.onSelectThread?.(thread.id)}
+      >
+        <span className="send-row-title-line">
+          <span className="send-row-text">{firstMsg || anchorLabel}</span>
+        </span>
+        {showSub && <span className="send-row-sub">{anchorLabel}</span>}
+      </button>
+      {!resolvedOnly && onToggleThreadInclude && (
+        <SendThreadIncludeButton
+          included={included}
+          onToggle={() => onToggleThreadInclude(thread.id, !included)}
+        />
+      )}
+    </div>
+  );
+}
+
+function CollapsibleSendSection(props: {
+  id: string;
+  title: string;
+  countLabel: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}): ReactElement {
+  return (
+    <div
+      className="send-sec"
+      data-section={props.id}
+      data-open={props.open ? "true" : "false"}
+    >
+      <button
+        type="button"
+        className="send-sec-hd send-sec-toggle"
+        aria-expanded={props.open}
+        onClick={props.onToggle}
+      >
+        <span className="send-sec-left">
+          <ChevronRight
+            size={13}
+            className="send-sec-chev"
+            aria-hidden="true"
+          />
+          <span className="send-sec-title">{props.title}</span>
+        </span>
+        <span className="send-sec-count">{props.countLabel}</span>
+      </button>
+      <div
+        className="send-sec-fold"
+        aria-hidden={!props.open || undefined}
+        inert={!props.open || undefined}
+      >
+        <div className="send-sec-fold-inner">
+          <div className="send-sec-panel">{props.children}</div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SendQueueSections(props: {
+  readonly view: SendDerivedView;
+  readonly send: SendPopoverProps;
+  readonly inputMeta: ReadonlyMap<string, InputDescriptor>;
+}): ReactElement | null {
+  const { view, send, inputMeta } = props;
+  const [openSec, setOpenSec] = useState<Record<string, boolean>>({});
+  const notesListRef = useRef<HTMLDivElement | null>(null);
+  useSendNotesMotion(
+    notesListRef,
+    view.notes.map(({ note }) => note.id).join("\0"),
+  );
+  const toggle = (key: string): void =>
+    setOpenSec((prev) => ({ ...prev, [key]: !prev[key] }));
+  const totalCount =
+    view.notes.length +
+    view.threads.length +
+    view.resolvedThreads.length +
+    view.filledInputs.length;
+  if (totalCount === 0) {
+    return view.hasOtherPayload ? null : (
+      <div className="send-empty">
+        <span className="send-empty-title">Nothing to send yet</span>
+      </div>
+    );
+  }
+  const allThreads = [...view.threads, ...view.resolvedThreads].map(
+    (entry) => entry.thread,
+  );
+  const groupByRoute =
+    countDistinctItemRoutes(
+      view.notes.map((entry) => entry.note),
+      allThreads,
+    ) >= 2;
+  const routeTitles = groupByRoute
+    ? collectDocumentRouteTitles()
+    : new Map<string, string>();
+  const includedCount = view.threads.filter(
+    (t) => t.thread.includeInReview,
+  ).length;
+
+  return (
+    <>
+      {view.notes.length > 0 && (
+        <CollapsibleSendSection
+          id="notes"
+          title="Notes"
+          countLabel={formatNotesCount(view.notes.length)}
+          open={Boolean(openSec.notes)}
+          onToggle={() => toggle("notes")}
+        >
+          <SendGroupedList
+            items={view.notes}
+            groupByRoute={groupByRoute}
+            routeTitles={routeTitles}
+            listRef={notesListRef}
+            getRoute={(entry) => entry.note.anchor.route}
+            renderItem={({ note, num }) => (
+              <SendNoteRow
+                key={note.id}
+                note={note}
+                num={num}
+                apiBase={send.apiBase}
+                onSelectNote={send.onSelectNote}
+                onDeleteNote={send.onDeleteNote}
+              />
+            )}
+          />
+        </CollapsibleSendSection>
+      )}
+      {view.threads.length > 0 && (
+        <CollapsibleSendSection
+          id="threads"
+          title="Threads"
+          countLabel={formatThreadsCount(includedCount, view.threads.length)}
+          open={Boolean(openSec.threads)}
+          onToggle={() => toggle("threads")}
+        >
+          <SendGroupedList
+            items={view.threads}
+            groupByRoute={groupByRoute}
+            routeTitles={routeTitles}
+            getRoute={(entry) => entry.thread.anchor.route}
+            renderItem={({ thread, num }) => (
+              <SendThreadRow
+                key={thread.id}
+                thread={thread}
+                num={num}
+                onSelectThread={send.onSelectThread}
+                onToggleThreadInclude={send.onToggleThreadInclude}
+              />
+            )}
+          />
+        </CollapsibleSendSection>
+      )}
+      {view.resolvedThreads.length > 0 && (
+        <CollapsibleSendSection
+          id="resolved"
+          title="Resolved"
+          countLabel={`${view.resolvedThreads.length}`}
+          open={Boolean(openSec.resolved)}
+          onToggle={() => toggle("resolved")}
+        >
+          <div className="send-list">
+            {view.resolvedThreads.map(({ thread, num }) => (
+              <SendThreadRow
+                key={thread.id}
+                thread={thread}
+                num={num}
+                resolvedOnly
+                onSelectThread={send.onSelectThread}
+              />
+            ))}
+          </div>
+        </CollapsibleSendSection>
+      )}
+      {view.filledInputs.length > 0 && (
+        <CollapsibleSendSection
+          id="answers"
+          title="Answers"
+          countLabel={formatAnswersCount(view.filledInputs.length)}
+          open={Boolean(openSec.answers)}
+          onToggle={() => toggle("answers")}
+        >
+          <div className="send-list">
+            {view.filledInputs.map(([key, value]) => {
+              const meta =
+                inputMeta.get(key) ?? inputMeta.get(cleanInputKey(key));
+              const entry = formatInputEntry(key, value, meta);
+              return (
+                <div key={key} className="send-input-row">
+                  <span className="send-input-label">{entry.label}</span>
+                  <span className="send-input-val">{entry.display}</span>
+                </div>
+              );
+            })}
+          </div>
+        </CollapsibleSendSection>
+      )}
+    </>
   );
 }
 
@@ -225,15 +421,8 @@ function OptionalMessageField(props: {
   const pendingFocusRef = useRef(false);
   const summaryRef = useRef<HTMLTextAreaElement | null>(null);
   const showField = expanded || props.summary.length > 0;
-  useTextareaAutosize(summaryRef, props.summary, {
-    autoFocus: false,
-  });
-
-  useLayoutEffect(() => {
-    if (!showField || !pendingFocusRef.current) return;
-    pendingFocusRef.current = false;
-    summaryRef.current?.focus({ preventScroll: true });
-  }, [showField]);
+  useTextareaAutosize(summaryRef, props.summary, { autoFocus: false });
+  useFocusOnShow(summaryRef, showField, pendingFocusRef);
 
   if (!showField) {
     return (
@@ -280,128 +469,143 @@ function SendBannerFold(props: {
   );
 }
 
-function SendUndoBanner(props: {
-  readonly undo?: UndoDeleteToast | null;
-  readonly onUndoDelete?: (noteId: string) => void;
+function resolveStatusNotice(opts: {
+  readOnlyNotes?: boolean;
+  isOffline: boolean;
+  sendDisabledReason?: string;
+}): { text: string; disabledNotice?: true } | null {
+  if (opts.readOnlyNotes) {
+    return { text: "Read-only snapshot · Ask threads remain active." };
+  }
+  if (opts.isOffline) {
+    return { text: "No live agent connected. Notes stay saved as drafts." };
+  }
+  if (opts.sendDisabledReason) {
+    return { text: opts.sendDisabledReason, disabledNotice: true };
+  }
+  return null;
+}
+
+function SendIntentsFieldset(props: {
+  readonly intents: readonly SendIntentOption[];
+  readonly selectedIntent: string | undefined;
+  readonly onSelect: (id: string) => void;
 }): ReactElement {
-  const { undo, onUndoDelete } = props;
   return (
-    <SendBannerFold open={Boolean(undo && onUndoDelete)}>
-      {undo && onUndoDelete && (
-        <output key={undo.noteId} className="send-undo-row" aria-live="polite">
-          <span>Note {undo.noteNumber} deleted</span>
-          <button
-            type="button"
-            className="inline-warn-btn"
-            onClick={() => onUndoDelete(undo.noteId)}
+    <fieldset className="send-intents" aria-label="Send intent">
+      {props.intents.map((opt) => {
+        const checked = opt.id === props.selectedIntent;
+        const inputId = `pair-intent-${opt.id}`;
+        return (
+          <label
+            key={opt.id}
+            htmlFor={inputId}
+            aria-label={opt.label}
+            className={checked ? "send-intent-opt on" : "send-intent-opt"}
           >
-            Undo
-          </button>
-          <span
-            className="st-drain"
-            aria-hidden="true"
-            style={{ animationDuration: `${UNDO_DELETE_DURATION_MS}ms` }}
-          />
-        </output>
+            <input
+              id={inputId}
+              type="radio"
+              name="pair-send-intent"
+              value={opt.id}
+              checked={checked}
+              onChange={() => props.onSelect(opt.id)}
+            />
+            <span className="send-intent-copy">
+              <span className="send-intent-label">{opt.label}</span>
+              <span className="send-intent-desc">{opt.description}</span>
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+function SendErrorBanner(props: {
+  readonly message?: string | null;
+  readonly actionLabel?: string;
+  readonly actionDisabled?: boolean;
+  readonly onAction?: () => void;
+}): ReactElement {
+  return (
+    <SendBannerFold open={Boolean(props.message)}>
+      {props.message && (
+        <div className="inline-error" role="alert">
+          <span>{props.message}</span>
+          {props.actionLabel && props.onAction && (
+            <button
+              type="button"
+              className="inline-warn-btn"
+              disabled={props.actionDisabled}
+              onClick={props.onAction}
+            >
+              {props.actionLabel}
+            </button>
+          )}
+        </div>
       )}
     </SendBannerFold>
   );
 }
 
-interface SendBannersProps {
-  readonly isOffline: boolean;
-  readonly canSend: boolean;
-  readonly sending: boolean;
-  readonly uploadState?: { fileName: string; progress: number } | null;
-  readonly uploadError?: string | null;
-  readonly undoDelete?: UndoDeleteToast | null;
-  readonly wakeFailure: WakeFailureSummary | null;
-  readonly errorMessage?: string | null;
-  readonly onClearUploadError?: () => void;
-  readonly onUndoDelete?: (noteId: string) => void;
+function SendComposeBanners(props: {
+  readonly send: SendPopoverProps;
+  readonly view: SendDerivedView;
+  readonly store: ReturnType<typeof useOverlayStore>;
+  readonly wakeFailure: ReturnType<typeof latestWakeFailure>;
   readonly onSubmit: () => void;
-  readonly onRetryWake: (
-    req: WakeRetryRequest,
-  ) => Promise<DeliveryReceipt | undefined> | void;
-}
-
-function SendErrorBanners(
-  props: Pick<
-    SendBannersProps,
-    | "uploadError"
-    | "errorMessage"
-    | "sending"
-    | "canSend"
-    | "onClearUploadError"
-    | "onSubmit"
-  >,
-): ReactElement {
+}): ReactElement {
+  const { send, view, store, wakeFailure } = props;
+  const { undoDelete } = store;
+  const showWake = !view.isOffline && Boolean(wakeFailure);
   return (
     <>
-      <SendBannerFold open={Boolean(props.uploadError)}>
-        {props.uploadError && (
-          <div className="inline-error" role="alert">
-            <span>{props.uploadError}</span>
-            {props.onClearUploadError && (
-              <button
-                type="button"
-                className="inline-warn-btn"
-                onClick={props.onClearUploadError}
-              >
-                Dismiss
-              </button>
-            )}
-          </div>
-        )}
-      </SendBannerFold>
-      <SendBannerFold open={Boolean(props.errorMessage)}>
-        {props.errorMessage && (
-          <div className="inline-error" role="alert">
-            <span>{props.errorMessage}</span>
+      <SendBannerFold open={Boolean(undoDelete && send.onUndoDelete)}>
+        {undoDelete && send.onUndoDelete && (
+          <output
+            key={undoDelete.noteId}
+            className="send-undo-row"
+            aria-live="polite"
+          >
+            <span>Note {undoDelete.noteNumber} deleted</span>
             <button
               type="button"
               className="inline-warn-btn"
-              disabled={props.sending || !props.canSend}
-              onClick={props.onSubmit}
+              onClick={() => send.onUndoDelete?.(undoDelete.noteId)}
             >
-              Retry
+              Undo
             </button>
-          </div>
+            <span
+              className="st-drain"
+              aria-hidden="true"
+              style={{ animationDuration: `${UNDO_DELETE_DURATION_MS}ms` }}
+            />
+          </output>
         )}
       </SendBannerFold>
-    </>
-  );
-}
-
-function SendComposeBanners(props: SendBannersProps): ReactElement {
-  return (
-    <>
-      <SendUndoBanner
-        undo={props.undoDelete}
-        onUndoDelete={props.onUndoDelete}
-      />
-      <SendBannerFold open={Boolean(props.uploadState)}>
-        {props.uploadState && (
+      <SendBannerFold open={Boolean(send.uploadState)}>
+        {send.uploadState && (
           <div className="send-upload-progress" aria-live="polite">
             <span className="send-upload-label">
-              Uploading {props.uploadState.fileName}…{" "}
-              {props.uploadState.progress}%
+              Uploading {send.uploadState.fileName}… {send.uploadState.progress}
+              %
             </span>
             <div className="send-upload-bar">
               <div
                 className="send-upload-fill"
-                style={{ width: `${props.uploadState.progress}%` }}
+                style={{ width: `${send.uploadState.progress}%` }}
               />
             </div>
           </div>
         )}
       </SendBannerFold>
-      <SendBannerFold open={Boolean(!props.isOffline && props.wakeFailure)}>
-        {!props.isOffline && props.wakeFailure && (
+      <SendBannerFold open={showWake}>
+        {showWake && wakeFailure && (
           <WakeDeliveryBanner
-            receipt={props.wakeFailure.receipt}
-            retryTarget={props.wakeFailure.retryTarget}
-            onRetryWake={props.onRetryWake}
+            receipt={wakeFailure.receipt}
+            retryTarget={wakeFailure.retryTarget}
+            onRetryWake={send.onRetryWake}
             className="send-wake-note"
             textClassName="send-wake-text"
             actionsClassName="send-wake-actions"
@@ -409,76 +613,76 @@ function SendComposeBanners(props: SendBannersProps): ReactElement {
           />
         )}
       </SendBannerFold>
-      <SendErrorBanners {...props} />
+      <SendErrorBanner
+        message={send.uploadError}
+        actionLabel="Dismiss"
+        onAction={send.onClearUploadError}
+      />
+      <SendErrorBanner
+        message={store.sheetError}
+        actionLabel="Retry"
+        actionDisabled={store.sending || !view.canSend}
+        onAction={props.onSubmit}
+      />
     </>
   );
 }
 
-interface SendComposeSectionProps extends SendBannersProps {
-  readonly apiBase: string;
-  readonly sendIntents?: readonly SendIntentOption[];
-  readonly sendDisabledReason?: string;
-  readonly effectiveIntent: string | undefined;
-  readonly readOnlyNotes?: boolean;
-  readonly attachments: readonly Attachment[];
-  readonly onSelectIntent: (id: string) => void;
-  readonly onEditDrawing?: (att: Attachment) => void;
-  readonly onRemoveAttachment: (id: string) => void;
-}
-
-function resolveComposeStatusNotice(
-  props: Pick<
-    SendComposeSectionProps,
-    "readOnlyNotes" | "isOffline" | "sendDisabledReason"
-  >,
-): { text: string; disabledNotice?: true } | null {
-  if (props.readOnlyNotes) {
-    return { text: "Read-only snapshot · Ask threads remain active." };
-  }
-  if (props.isOffline) {
-    return { text: "No live agent connected. Notes stay saved as drafts." };
-  }
-  if (props.sendDisabledReason) {
-    return { text: props.sendDisabledReason, disabledNotice: true };
-  }
-  return null;
-}
-
-function hasComposeSectionContent(
-  props: SendComposeSectionProps & {
-    readonly showIntents: boolean;
-    readonly hasNotice: boolean;
-  },
+function hasAnyBanner(
+  send: SendPopoverProps,
+  store: ReturnType<typeof useOverlayStore>,
+  showWake: boolean,
 ): boolean {
   return Boolean(
-    props.hasNotice ||
-    props.showIntents ||
-    props.attachments.length > 0 ||
-    props.undoDelete ||
-    props.uploadState ||
-    (!props.isOffline && props.wakeFailure) ||
-    props.uploadError ||
-    props.errorMessage,
+    store.undoDelete ||
+    send.uploadState ||
+    showWake ||
+    send.uploadError ||
+    store.sheetError,
   );
 }
 
-function SendComposeSection(
-  props: SendComposeSectionProps,
-): ReactElement | null {
-  const showIntents =
-    !props.isOffline &&
-    !props.readOnlyNotes &&
-    Boolean(props.sendIntents?.length);
-  const notice = resolveComposeStatusNotice(props);
-  if (
-    !hasComposeSectionContent({
-      ...props,
-      showIntents,
-      hasNotice: Boolean(notice),
-    })
-  ) {
-    return null;
-  }
+function hasComposeSectionContent(opts: {
+  readonly notice: ReturnType<typeof resolveStatusNotice>;
+  readonly showIntents: boolean;
+  readonly send: SendPopoverProps;
+  readonly store: ReturnType<typeof useOverlayStore>;
+  readonly showWake: boolean;
+}): boolean {
+  return (
+    Boolean(opts.notice) ||
+    opts.showIntents ||
+    opts.send.attachments.length > 0 ||
+    hasAnyBanner(opts.send, opts.store, opts.showWake)
+  );
+}
+
+function SendComposeSection(props: {
+  readonly send: SendPopoverProps;
+  readonly view: SendDerivedView;
+  readonly store: ReturnType<typeof useOverlayStore>;
+  readonly onSelectIntent: (id: string) => void;
+  readonly onSubmit: () => void;
+}): ReactElement | null {
+  const { send, view, store } = props;
+  const wakeFailure = latestWakeFailure(store.feedback);
+  const intents =
+    !view.isOffline && !send.readOnlyNotes && send.sendIntents?.length
+      ? send.sendIntents
+      : null;
+  const notice = resolveStatusNotice({
+    readOnlyNotes: send.readOnlyNotes,
+    isOffline: view.isOffline,
+    sendDisabledReason: send.sendDisabledReason,
+  });
+  const hasContent = hasComposeSectionContent({
+    notice,
+    showIntents: Boolean(intents),
+    send,
+    store,
+    showWake: !view.isOffline && Boolean(wakeFailure),
+  });
+  if (!hasContent) return null;
   return (
     <div className="send-compose">
       {notice && (
@@ -491,159 +695,117 @@ function SendComposeSection(
           <span>{notice.text}</span>
         </output>
       )}
-      {showIntents && props.sendIntents && (
+      {intents && (
         <SendIntentsFieldset
-          intents={props.sendIntents}
-          selectedIntent={props.effectiveIntent}
+          intents={intents}
+          selectedIntent={view.effectiveIntent}
           onSelect={props.onSelectIntent}
         />
       )}
       <AttachmentStrip
         variant="editable"
-        attachments={props.attachments}
-        apiBase={props.apiBase}
+        attachments={send.attachments}
+        apiBase={send.apiBase}
         className="atts send-att-chips"
         ariaLabel="Attached files"
         showBytes
-        onEditDrawing={props.onEditDrawing}
-        onRemoveAttachment={props.onRemoveAttachment}
+        onEditDrawing={send.onEditDrawing}
+        onRemoveAttachment={send.onRemoveAttachment}
       />
-      <SendComposeBanners {...props} />
+      <SendComposeBanners
+        send={send}
+        view={view}
+        store={store}
+        wakeFailure={wakeFailure}
+        onSubmit={props.onSubmit}
+      />
     </div>
   );
 }
 
-function deriveSendState(
-  props: SendPopoverProps,
-  effectiveFeedback: FeedbackState,
-  selectedIntent: string | undefined,
-): {
-  notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
-  threads: ReturnType<typeof partitionReviewQueue>["threads"];
-  resolvedThreads: ReturnType<typeof partitionReviewQueue>["resolvedThreads"];
-  filledInputs: Array<[string, unknown]>;
-  isOffline: boolean;
-  uploading: boolean;
-  canSend: boolean;
-  effectiveIntent: string | undefined;
-} {
-  const effectiveIntent =
-    props.sendIntents && props.sendIntents.length > 0
-      ? (selectedIntent ?? resolveDefaultIntent(props.sendIntents))
-      : undefined;
-  const q = partitionReviewQueue(effectiveFeedback, props.summary, {
-    attachmentCount: props.attachments.length,
-    hasIntent: Boolean(effectiveIntent),
-  });
-  const notes = [...q.pending].toSorted((a, b) => a.num - b.num);
-  const filledInputs = listChangedFilledInputs(effectiveFeedback);
-  const isOffline =
-    props.liveness === "offline" || props.liveness === "archived";
-  const uploading = Boolean(props.uploadState);
-  return {
-    notes,
-    threads: q.threads,
-    resolvedThreads: q.resolvedThreads,
-    filledInputs,
-    isOffline,
-    uploading,
-    canSend:
-      !props.readOnlyNotes &&
-      !props.sendDisabledReason &&
-      !isOffline &&
-      !props.sending &&
-      !uploading &&
-      q.canSend,
-    effectiveIntent,
+function SendFooterBar(props: {
+  readonly send: SendPopoverProps;
+  readonly view: SendDerivedView;
+  readonly sending: boolean;
+  readonly onSubmit: () => void;
+}): ReactElement {
+  const { send, view, sending } = props;
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const handleFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
+    const files = event.target.files ? Array.from(event.target.files) : [];
+    if (files.length > 0) send.onUploadFiles(files);
+    event.target.value = "";
   };
+  return (
+    <div className="send-ft">
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        hidden
+        onChange={handleFileChange}
+      />
+      <div className="send-ft-tools">
+        <button
+          type="button"
+          className="icon-btn"
+          data-tip="Attach file"
+          aria-label="Attach file"
+          disabled={view.uploading}
+          onClick={() => fileInputRef.current?.click()}
+        >
+          <Paperclip size={15} />
+        </button>
+        {send.onOpenDraw && !send.readOnlyNotes && (
+          <button
+            type="button"
+            className="icon-btn"
+            data-tip="Draw"
+            aria-label="Draw"
+            disabled={view.uploading || sending}
+            onClick={send.onOpenDraw}
+          >
+            <Pencil size={15} />
+          </button>
+        )}
+      </div>
+      {view.isOffline ? (
+        <CopyActionButton
+          text={send.handoffText ?? ""}
+          label="Copy for agent"
+          className="btn lg primary send-submit-btn"
+          iconSize={13}
+          showIdleIcon
+        />
+      ) : (
+        <button
+          type="button"
+          className="btn lg primary send-submit-btn"
+          disabled={!view.canSend}
+          title={send.sendDisabledReason}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={props.onSubmit}
+        >
+          {sending ? "Sending…" : "Send to agent"}
+        </button>
+      )}
+    </div>
+  );
 }
 
-function resolveSendSheetBottomClear(
-  dockSlot: DockSlot,
-  dockFolded: boolean,
-): number {
-  if (edgeOfSlot(dockSlot) !== "bottom") return 0;
-  return dockFolded ? 56 : 64;
+function resolveSendBottomClear(slot: DockSlot, folded: boolean): number {
+  if (edgeOfSlot(slot) !== "bottom") return 0;
+  return folded ? 56 : 64;
 }
-
-function computeSendBodyFlags(opts: {
-  attachments: readonly unknown[];
-  summary: string;
-  effectiveIntent: string | undefined;
-  readOnlyNotes?: boolean;
-  notes: readonly unknown[];
-  threads: readonly unknown[];
-  filledInputs: readonly unknown[];
-  resolvedThreads: readonly unknown[];
-}): { hasOtherPayload: boolean; showQueueBody: boolean } {
-  const hasOtherPayload =
-    opts.attachments.length > 0 ||
-    opts.summary.trim().length > 0 ||
-    Boolean(opts.effectiveIntent);
-  const hasListItems =
-    opts.notes.length > 0 ||
-    opts.threads.length > 0 ||
-    opts.filledInputs.length > 0 ||
-    opts.resolvedThreads.length > 0;
-  return {
-    hasOtherPayload,
-    showQueueBody: hasListItems || (!hasOtherPayload && !opts.readOnlyNotes),
-  };
-}
-
-function recordOptimisticSendSnapshot(
-  feedback: FeedbackState,
-  notes: ReadonlyArray<{ note: FeedbackState["notes"][number] }>,
-  threads: ReadonlyArray<{ thread: FeedbackState["threads"][number] }>,
-): void {
-  const sentThreadUpdatedAt = new Map<string, string>();
-  for (const { thread } of threads) {
-    if (thread.includeInReview) {
-      sentThreadUpdatedAt.set(thread.id, thread.updatedAt);
-    }
-  }
-  getManualIncludes(feedback.artifactId).clear();
-  optimisticSentByArtifact.set(feedback.artifactId, {
-    lastEventId: feedback.lastEventId,
-    submissionCount: feedback.submissions.length,
-    sentNoteIds: new Set(notes.map((entry) => entry.note.id)),
-    sentThreadUpdatedAt,
-    sentInputs: { ...feedback.inputs },
-  });
-}
-
-function updateManualThreadInclude(
-  artifactId: string,
-  threadId: string,
-  include: boolean,
-): void {
-  const manual = getManualIncludes(artifactId);
-  if (include) manual.add(threadId);
-  else manual.delete(threadId);
-}
-
-const selectSurfaceMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): "floating" | "sheet" => snap.surfaceMode;
 
 export function SendPopover(props: SendPopoverProps): ReactElement {
+  const storeState = useOverlayStore();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const surfaceMode = useVisualViewportSelect(selectSurfaceMode);
-  const onClearUploadErrorRef = useRef(props.onClearUploadError);
-  useEffect(() => {
-    onClearUploadErrorRef.current = props.onClearUploadError;
-  });
-  useEffect(
-    () => (): void => {
-      onClearUploadErrorRef.current?.();
-    },
-    [],
-  );
+  useUnmountCallback(props.onClearUploadError);
+
   const safe = props.dockSafe ?? readSafeInsets();
-  const bottomClear = resolveSendSheetBottomClear(
-    props.dockSlot,
-    props.dockFolded,
-  );
+  const bottomClear = resolveSendBottomClear(props.dockSlot, props.dockFolded);
   const interaction = useSurfaceInteraction({
     key: "send",
     surfaceRef: dialogRef,
@@ -653,89 +815,22 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
   const [selectedIntent, setSelectedIntent] = useState<string | undefined>(() =>
     resolveDefaultIntent(props.sendIntents),
   );
-  const [, setOptimisticRev] = useState(0);
-
-  const effectiveFeedback = applyOptimisticSentState(props.feedback);
-  const {
-    notes,
-    threads,
-    resolvedThreads,
-    filledInputs,
-    isOffline,
-    uploading,
-    canSend,
-    effectiveIntent,
-  } = deriveSendState(props, effectiveFeedback, selectedIntent);
+  const view = deriveSendQueueView({
+    storeState,
+    sendIntents: props.sendIntents,
+    selectedIntent,
+    attachmentsCount: props.attachments.length,
+    liveness: props.liveness,
+    readOnlyNotes: props.readOnlyNotes,
+    sendDisabledReason: props.sendDisabledReason,
+    uploading: Boolean(props.uploadState),
+  });
 
   const submit = (): void => {
-    if (!canSend || isOffline || props.readOnlyNotes) return;
-    const artifactId = props.feedback.artifactId;
-    const snapNotes = notes;
-    const snapThreads = threads;
-    const snapFeedback = props.feedback;
-    const onFeedbackSent = (event: Event): void => {
-      const detail: unknown =
-        event instanceof CustomEvent ? event.detail : null;
-      const evArtifactId =
-        typeof detail === "object" && detail !== null
-          ? Reflect.get(detail, "artifactId")
-          : null;
-      if (evArtifactId === artifactId) {
-        recordOptimisticSendSnapshot(snapFeedback, snapNotes, snapThreads);
-        setOptimisticRev((n) => n + 1);
-      }
-    };
-    window.addEventListener("pair-overlay:feedback-sent", onFeedbackSent);
-    void Promise.resolve(props.onSend(props.summary, effectiveIntent)).finally(
-      () => {
-        window.removeEventListener(
-          "pair-overlay:feedback-sent",
-          onFeedbackSent,
-        );
-      },
-    );
+    if (!view.canSend || view.isOffline || props.readOnlyNotes) return;
+    void props.onSend(storeState.summary, view.effectiveIntent);
   };
-  const submitRef = useRef(submit);
-  useEffect(() => {
-    submitRef.current = submit;
-  });
-
-  const { submitHandlerRef } = props;
-  useEffect(() => {
-    if (!submitHandlerRef) return undefined;
-    submitHandlerRef.current = (): void => {
-      submitRef.current();
-    };
-    return (): void => {
-      submitHandlerRef.current = null;
-    };
-  }, [submitHandlerRef, submitRef]);
-
-  const { hasOtherPayload, showQueueBody } = computeSendBodyFlags({
-    attachments: props.attachments,
-    summary: props.summary,
-    effectiveIntent,
-    readOnlyNotes: props.readOnlyNotes,
-    notes,
-    threads,
-    filledInputs,
-    resolvedThreads,
-  });
-  const floatingStyle = sendPopoverStyle({
-    dockSlot: props.dockSlot,
-    dockFolded: props.dockFolded,
-    dockSafe: props.dockSafe,
-    size: interaction.size,
-  });
-
-  const handleToggleThreadInclude = (
-    threadId: string,
-    include: boolean,
-  ): void => {
-    updateManualThreadInclude(props.feedback.artifactId, threadId, include);
-    setOptimisticRev((n) => n + 1);
-    props.onToggleThreadInclude(threadId, include);
-  };
+  useSubmitHandlerBinding(props.submitHandlerRef, submit);
 
   return (
     <OverlaySurface
@@ -745,7 +840,12 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
       placement="sheet-bottom"
       scrim="sheet"
       stageBottomClear={bottomClear}
-      floatingStyle={floatingStyle}
+      floatingStyle={sendPopoverStyle({
+        dockSlot: props.dockSlot,
+        dockFolded: props.dockFolded,
+        dockSafe: props.dockSafe,
+        size: interaction.size,
+      })}
       interaction={interaction}
       ariaLabel="Send feedback"
       modalFocus={{
@@ -759,7 +859,7 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         if (
           (event.metaKey || event.ctrlKey) &&
           event.key === "Enter" &&
-          canSend
+          view.canSend
         ) {
           event.preventDefault();
           event.stopPropagation();
@@ -771,72 +871,42 @@ export function SendPopover(props: SendPopoverProps): ReactElement {
         className="send-hd"
         title={
           <span className="send-title">
-            {isOffline ? "Feedback drafts" : "Send"}
+            {view.isOffline ? "Feedback drafts" : "Send"}
           </span>
         }
         closeLabel="Close send popover"
         onClose={props.onClose}
       />
       <div className="send-scroll">
-        {showQueueBody && (
+        {view.showQueueBody && (
           <div className="send-body">
             <SendQueueSections
-              notes={notes}
-              threads={threads}
-              resolvedThreads={resolvedThreads}
-              filledInputs={filledInputs}
-              apiBase={props.apiBase}
-              hasOtherPayload={hasOtherPayload}
-              inputMeta={props.inputMeta}
-              onSelectNote={props.onSelectNote}
-              onSelectThread={props.onSelectThread}
-              onDeleteNote={props.onDeleteNote}
-              onToggleThreadInclude={handleToggleThreadInclude}
+              view={view}
+              send={props}
+              inputMeta={storeState.inputMeta}
             />
           </div>
         )}
         <SendComposeSection
-          apiBase={props.apiBase}
-          sendIntents={props.sendIntents}
-          sendDisabledReason={props.sendDisabledReason}
-          effectiveIntent={effectiveIntent}
-          canSend={canSend}
-          sending={props.sending}
-          isOffline={isOffline}
-          readOnlyNotes={props.readOnlyNotes}
-          attachments={props.attachments}
-          uploadState={props.uploadState}
-          uploadError={props.uploadError}
-          undoDelete={props.undoDelete}
-          wakeFailure={latestWakeFailure(props.feedback)}
-          errorMessage={props.errorMessage}
+          send={props}
+          view={view}
+          store={storeState}
           onSelectIntent={setSelectedIntent}
-          onEditDrawing={props.onEditDrawing}
-          onRemoveAttachment={props.onRemoveAttachment}
-          onClearUploadError={props.onClearUploadError}
-          onUndoDelete={props.onUndoDelete}
           onSubmit={submit}
-          onRetryWake={props.onRetryWake}
         />
       </div>
       {!props.readOnlyNotes && (
         <div className="send-msg-bar">
           <OptionalMessageField
-            summary={props.summary}
+            summary={storeState.summary}
             onChangeSummary={props.onChangeSummary}
           />
         </div>
       )}
       <SendFooterBar
-        uploading={uploading}
-        sending={props.sending}
-        canSend={canSend}
-        isOffline={isOffline}
-        readOnlyNotes={props.readOnlyNotes}
-        sendDisabledReason={props.sendDisabledReason}
-        handoffText={props.handoffText ?? ""}
-        onUploadFiles={props.onUploadFiles}
-        onOpenDraw={props.onOpenDraw}
+        send={props}
+        view={view}
+        sending={storeState.sending}
         onSubmit={submit}
       />
     </OverlaySurface>

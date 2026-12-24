@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { Note, Thread } from "@ryansaxe/pair-protocol/overlay-types";
-import { findScrollContainer } from "../actions.ts";
+import { findScrollContainer } from "../store/reviewHelpers.ts";
 import {
   captureTextAnchor,
   clipRectToAncestors,

@@ -16,7 +16,7 @@ import {
   X,
 } from "lucide-react";
 import type { DrawTool } from "../drawing/scene.ts";
-import type { StageMode } from "../state/surface.ts";
+import type { StageMode } from "../store/overlayStore.ts";
 
 export const STAGE_SWATCHES: readonly string[] = [
   "#d20f39",

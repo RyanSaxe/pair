@@ -12,7 +12,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { stableItemKey } from "../actions.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
 
 export const MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 export const MOTION_ENTER_MS = 200;

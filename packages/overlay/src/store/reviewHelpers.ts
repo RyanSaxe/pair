@@ -1,8 +1,7 @@
 /**
- * Overlay action helpers: PopoverTarget/ActiveSelection types, anchor
- * scrolling with top-layer scroll sync, optimistic item key aliasing,
- * review/send badge summarization, submitted note outcome lookup, and review
- * queue partitioning.
+ * Pure review/anchor/popover helpers: anchor scrolling, PopoverTarget
+ * resolution, active thread status, structured input formatting, review queue
+ * partitioning, send badge counts, and selection open with read-ack dedup.
  */
 import {
   isDeliveredReviewerFallback,
@@ -17,34 +16,50 @@ import type {
   Note,
   NoteOutcome,
   ReplyCard,
+  SendIntentOption,
   Submission,
   Thread,
-  ThreadMessage,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import {
   resolveAnchorGeometry,
   resolveUnclippedAnchorGeometry,
-} from "./anchors.ts";
-import type { BoxRect } from "./hooks/commentTargeting.ts";
-import { readOptionalTrimmed, toRecord } from "./lib/decode.ts";
+} from "../anchors.ts";
+import type { BoxRect } from "../hooks/commentTargeting.ts";
+import { readOptionalTrimmed, toRecord } from "../lib/decode.ts";
 import {
   collectTopStickyBars,
   computeItemNumbers,
   OVERLAY_HOST_ID,
   stickyBottomForElement,
-} from "./lib/dom.ts";
-import type { OverlayTransport } from "./transport.ts";
-import { readLayoutViewportSize } from "./viewport.ts";
-
-export type ActiveSelection =
-  | { kind: "new"; mode: "note" | "ask"; anchor: Anchor; rect: BoxRect }
-  | { kind: "note"; noteId: string }
-  | { kind: "thread"; threadId: string };
+} from "../lib/dom.ts";
+import type { OverlayTransport } from "../transport.ts";
+import { readLayoutViewportSize } from "../viewport.ts";
+import {
+  applyOptimisticSentState,
+  OPTIMISTIC_ID_PREFIX,
+  resolveAliasedId,
+  stableItemKey,
+  type ActiveSelection,
+  type OverlayState,
+} from "./overlayStore.ts";
 
 export type PopoverTarget =
   | { kind: "new"; mode: "note" | "ask"; anchor: Anchor; rect: BoxRect }
   | { kind: "note"; note: Note; number: number }
   | { kind: "thread"; thread: Thread; number: number };
+
+export const OUTCOME_LABEL: Readonly<Record<NoteOutcome["result"], string>> = {
+  changed: "Changed",
+  answered: "Answered",
+  unchanged: "Kept",
+};
+export const OUTCOME_DOT_CLASS: Readonly<
+  Record<NoteOutcome["result"], string>
+> = {
+  changed: "status-dot is-ok",
+  answered: "status-dot is-accent",
+  unchanged: "status-dot",
+};
 
 const SCROLLABLE_Y_OVERFLOW = new Set(["auto", "scroll", "overlay"]);
 const INPUT_ENVELOPE_KEYS = new Set([
@@ -199,19 +214,6 @@ export function popoverTargetIdentity(target: PopoverTarget): string {
   return `new:reg:${anchor.hostSelector}:${anchor.relBox.x}:${anchor.relBox.y}`;
 }
 
-export const OUTCOME_LABEL: Readonly<Record<NoteOutcome["result"], string>> = {
-  changed: "Changed",
-  answered: "Answered",
-  unchanged: "Kept",
-};
-export const OUTCOME_DOT_CLASS: Readonly<
-  Record<NoteOutcome["result"], string>
-> = {
-  changed: "status-dot is-ok",
-  answered: "status-dot is-accent",
-  unchanged: "status-dot",
-};
-
 export function extractCreatedId(
   value: unknown,
   key?: "thread" | "message",
@@ -219,11 +221,6 @@ export function extractCreatedId(
   const rec = toRecord(value);
   const target = rec && key ? toRecord(rec[key]) : rec;
   return target && typeof target.id === "string" ? target.id : null;
-}
-
-export function activeItemId(active: ActiveSelection | null): string | null {
-  if (active?.kind === "note") return active.noteId;
-  return active?.kind === "thread" ? active.threadId : null;
 }
 
 function findItemById<T extends { id: string }>(
@@ -282,11 +279,11 @@ export function activeThreadStatus(
     | { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] },
 ): string | undefined {
   if (target?.kind !== "thread") return undefined;
-  if (target.thread.id.startsWith("opt-")) return "Sending…";
+  if (target.thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return "Sending…";
   const lastMsg = target.thread.messages.at(-1);
   const lastAuthor = lastMsg?.author;
   const lastDeliveryState = lastMsg?.delivery?.state;
-  if (lastMsg?.id.startsWith("opt-")) {
+  if (lastMsg?.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
     return isDeliveredReviewerFallback(lastAuthor, lastDeliveryState)
       ? "Sent to agent"
       : undefined;
@@ -432,17 +429,6 @@ export function formatSendBadgeCount(count: number): string {
   return whole > 99 ? "99+" : `${whole}`;
 }
 
-const isThreadRelevant = (thread: Thread): boolean =>
-  !thread.resolved &&
-  (thread.includeInReview ||
-    !thread.lastSentAt ||
-    thread.updatedAt > thread.lastSentAt);
-
-const isThreadNewlyResolved = (thread: Thread): boolean =>
-  thread.resolved &&
-  Boolean(thread.resolvedAt) &&
-  (!thread.lastSentAt || (thread.resolvedAt ?? "") > thread.lastSentAt);
-
 export function partitionReviewQueue(
   feedback: FeedbackState,
   summary: string,
@@ -471,11 +457,18 @@ export function partitionReviewQueue(
     thread,
     num: numbers.get(thread.id) ?? 1,
   }));
-  const threads = numberedThreads.filter(({ thread }) =>
-    isThreadRelevant(thread),
+  const threads = numberedThreads.filter(
+    ({ thread }) =>
+      !thread.resolved &&
+      (thread.includeInReview ||
+        !thread.lastSentAt ||
+        thread.updatedAt > thread.lastSentAt),
   );
-  const resolvedThreads = numberedThreads.filter(({ thread }) =>
-    isThreadNewlyResolved(thread),
+  const resolvedThreads = numberedThreads.filter(
+    ({ thread }) =>
+      thread.resolved &&
+      Boolean(thread.resolvedAt) &&
+      (!thread.lastSentAt || (thread.resolvedAt ?? "") > thread.lastSentAt),
   );
   const canSend =
     pending.length > 0 ||
@@ -496,14 +489,110 @@ export function partitionReviewQueue(
   };
 }
 
-export function upsertAttachment(
-  list: Attachment[],
-  next: Attachment,
-  replaceId?: string,
-): Attachment[] {
-  return replaceId
-    ? list.map((item) => (item.id === replaceId ? next : item))
-    : [...list, next];
+export interface SendDerivedView {
+  readonly notes: Array<{ note: FeedbackState["notes"][number]; num: number }>;
+  readonly threads: Array<{
+    thread: FeedbackState["threads"][number];
+    num: number;
+  }>;
+  readonly resolvedThreads: Array<{
+    thread: FeedbackState["threads"][number];
+    num: number;
+  }>;
+  readonly filledInputs: Array<[string, unknown]>;
+  readonly effectiveIntent: string | undefined;
+  readonly isOffline: boolean;
+  readonly uploading: boolean;
+  readonly canSend: boolean;
+  readonly hasOtherPayload: boolean;
+  readonly showQueueBody: boolean;
+}
+
+export function resolveDefaultIntent(
+  intents: readonly SendIntentOption[] | undefined,
+): string | undefined {
+  if (!intents || intents.length === 0) return undefined;
+  return (intents.find((opt) => opt.isDefault) ?? intents[0])?.id;
+}
+
+function hasQueueListItems(
+  notesCount: number,
+  q: ReturnType<typeof partitionReviewQueue>,
+  inputsCount: number,
+): boolean {
+  return (
+    notesCount > 0 ||
+    q.threads.length > 0 ||
+    inputsCount > 0 ||
+    q.resolvedThreads.length > 0
+  );
+}
+
+function isReviewSendBlocked(opts: {
+  readonly readOnlyNotes?: boolean;
+  readonly sendDisabledReason?: string;
+  readonly isOffline: boolean;
+  readonly sending: boolean;
+  readonly uploading: boolean;
+}): boolean {
+  return (
+    Boolean(opts.readOnlyNotes) ||
+    Boolean(opts.sendDisabledReason) ||
+    opts.isOffline ||
+    opts.sending ||
+    opts.uploading
+  );
+}
+
+export function deriveSendQueueView(opts: {
+  readonly storeState: OverlayState;
+  readonly sendIntents?: readonly SendIntentOption[];
+  readonly selectedIntent: string | undefined;
+  readonly attachmentsCount: number;
+  readonly liveness?: "live" | "offline" | "archived";
+  readonly readOnlyNotes?: boolean;
+  readonly sendDisabledReason?: string;
+  readonly uploading: boolean;
+}): SendDerivedView {
+  const effectiveFeedback = applyOptimisticSentState(
+    opts.storeState.feedback,
+    opts.storeState.optimisticSent,
+    opts.storeState.manualThreadIncludes,
+  );
+  const effectiveIntent = opts.sendIntents?.length
+    ? (opts.selectedIntent ?? resolveDefaultIntent(opts.sendIntents))
+    : undefined;
+  const q = partitionReviewQueue(effectiveFeedback, opts.storeState.summary, {
+    attachmentCount: opts.attachmentsCount,
+    hasIntent: Boolean(effectiveIntent),
+  });
+  const notes = [...q.pending].toSorted((a, b) => a.num - b.num);
+  const filledInputs = listChangedFilledInputs(effectiveFeedback);
+  const isOffline = opts.liveness === "offline" || opts.liveness === "archived";
+  const hasOtherPayload =
+    opts.attachmentsCount > 0 ||
+    opts.storeState.summary.trim().length > 0 ||
+    Boolean(effectiveIntent);
+  const hasListItems = hasQueueListItems(notes.length, q, filledInputs.length);
+  const blocked = isReviewSendBlocked({
+    readOnlyNotes: opts.readOnlyNotes,
+    sendDisabledReason: opts.sendDisabledReason,
+    isOffline,
+    sending: opts.storeState.sending,
+    uploading: opts.uploading,
+  });
+  return {
+    notes,
+    threads: q.threads,
+    resolvedThreads: q.resolvedThreads,
+    filledInputs,
+    effectiveIntent,
+    isOffline,
+    uploading: opts.uploading,
+    canSend: !blocked && q.canSend,
+    hasOtherPayload,
+    showQueueBody: hasListItems || (!hasOtherPayload && !opts.readOnlyNotes),
+  };
 }
 
 const sentThreadReadAcks = new WeakMap<OverlayTransport, Map<string, string>>();
@@ -561,91 +650,4 @@ export function openFeedbackSelection(
     selection: { kind: "thread", threadId: id },
     draft: { text: "", attachments: [] },
   };
-}
-
-const stableItemKeys = new Map<string, string>();
-const resolvedItemIds = new Map<string, string>();
-
-export function stableItemKey(id: string): string {
-  const existing = stableItemKeys.get(id);
-  if (existing) return existing;
-  stableItemKeys.set(id, id);
-  return id;
-}
-
-export const resolveAliasedId = (id: string): string =>
-  resolvedItemIds.get(id) ?? id;
-
-export function aliasItemKey(fromId: string, toId: string): void {
-  resolvedItemIds.set(fromId, toId);
-  if (!stableItemKeys.has(toId)) {
-    stableItemKeys.set(toId, stableItemKey(fromId));
-  }
-}
-
-function reconcileOptimisticList<T extends { readonly id: string }>(
-  lists: {
-    readonly prev: readonly T[];
-    readonly next: readonly T[];
-    readonly pending: readonly T[];
-  },
-  isMatch: (opt: T, incoming: T) => boolean,
-): void {
-  const prevIds = new Set(lists.prev.map((item) => item.id));
-  const incoming = lists.next.filter((item) => !prevIds.has(item.id));
-  if (incoming.length === 0) return;
-  const used = new Set<string>();
-  const optItems = [
-    ...lists.prev.filter((item) => item.id.startsWith("opt-")),
-    ...lists.pending,
-  ];
-  for (const opt of optItems) {
-    if (resolvedItemIds.has(opt.id)) continue;
-    const match = incoming.find((it) => !used.has(it.id) && isMatch(opt, it));
-    if (match) {
-      used.add(match.id);
-      aliasItemKey(opt.id, match.id);
-    }
-  }
-}
-
-const matchOptNote = (opt: Note, item: Note): boolean =>
-  item.text === opt.text && item.anchor.kind === opt.anchor.kind;
-
-const matchOptThread = (opt: Thread, item: Thread): boolean =>
-  item.anchor.kind === opt.anchor.kind &&
-  item.messages[0]?.markdown === opt.messages[0]?.markdown;
-
-const matchOptMsg = (opt: ThreadMessage, m: ThreadMessage): boolean =>
-  m.author === opt.author && m.markdown === opt.markdown;
-
-export function reconcileOptimisticAliases(
-  prev: FeedbackState,
-  next: FeedbackState,
-  pending?: {
-    notes: readonly Note[];
-    threads: readonly Thread[];
-    threadMessages?: ReadonlyMap<string, readonly ThreadMessage[]>;
-  },
-): void {
-  const p = pending ?? { notes: [], threads: [] };
-  reconcileOptimisticList(
-    { prev: prev.notes, next: next.notes, pending: p.notes },
-    matchOptNote,
-  );
-  reconcileOptimisticList(
-    { prev: prev.threads, next: next.threads, pending: p.threads },
-    matchOptThread,
-  );
-  const prevById = new Map(prev.threads.map((t) => [t.id, t]));
-  for (const nextThread of next.threads) {
-    reconcileOptimisticList(
-      {
-        prev: prevById.get(nextThread.id)?.messages ?? [],
-        next: nextThread.messages,
-        pending: p.threadMessages?.get(nextThread.id) ?? [],
-      },
-      matchOptMsg,
-    );
-  }
 }

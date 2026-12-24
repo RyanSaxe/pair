@@ -9,7 +9,7 @@ import type { SheetStageOriginInput } from "../drawing/stageSession.ts";
 import type {
   SheetInitialTab,
   SheetPendingReplyDraft,
-} from "../state/surface.ts";
+} from "../store/overlayStore.ts";
 import type { WorkbenchItem } from "./workbenchTypes.ts";
 
 export interface SheetLightboxPayload {

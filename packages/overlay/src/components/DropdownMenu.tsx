@@ -4,9 +4,10 @@
  * ArrowDown/ArrowUp/Home/End keyboard navigation across Shadow DOM.
  */
 import type { KeyboardEvent as ReactKeyboardEvent, ReactElement } from "react";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useRef } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import { useMenuDismiss } from "../hooks/useCommandSheetData.ts";
+import { useDropdownKeyboardFocus } from "../hooks/useSurfaceLifecycle.ts";
 import { isCoarsePointer } from "../viewport.ts";
 
 export interface DropdownMenuOption {
@@ -103,13 +104,7 @@ export function DropdownMenu(props: DropdownMenuProps): ReactElement {
   const keyboardOpenRef = useRef<"selected" | "last" | null>(null);
 
   useMenuDismiss(props.open, anchorRef, props.onDismiss);
-
-  useEffect(() => {
-    if (!props.open || !keyboardOpenRef.current) return;
-    const target = keyboardOpenRef.current;
-    keyboardOpenRef.current = null;
-    focusMenuItem(menuRef.current, target);
-  }, [props.open]);
+  useDropdownKeyboardFocus(props.open, menuRef, keyboardOpenRef);
 
   const onMouseDown = props.preventMouseSteal
     ? preventStealOnDesktop

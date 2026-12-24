@@ -42,7 +42,7 @@ import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import type {
   SheetInitialTab,
   SheetPendingReplyDraft,
-} from "../state/surface.ts";
+} from "../store/overlayStore.ts";
 import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,

@@ -3,7 +3,7 @@
  * visibility checks, and half-page Ctrl+D/U scrolling for the overlay.
  */
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import type { OverlaySurface } from "./state/surface.ts";
+import type { OverlaySurface } from "./store/overlayStore.ts";
 import type { UnreadJumpScope } from "./state/threadCycle.ts";
 import { readLayoutViewportSize } from "./viewport.ts";
 

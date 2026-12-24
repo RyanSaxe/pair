@@ -1,3 +1,7 @@
+/**
+ * Overlay theme DOM bootstrap/synchronization, outline badge/unread/export
+ * helpers, and pure presentation selectors for console/dock visibility.
+ */
 import {
   resolveThemePalettes,
   THEME_PRESET_IDS,
@@ -6,23 +10,39 @@ import {
   type ThemePresetId,
 } from "@ryansaxe/pair-protocol";
 import type {
+  FeedbackState,
   OverlayConfig,
   OverlayOutlineConfig,
   OverlayOutlinePage,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
 import { detectDocumentTheme } from "@ryansaxe/pair-protocol/page-theme";
-import type { OverlaySyncState } from "./hooks/useOverlayState.ts";
-import { readPositiveInt, readString, toRecord } from "./lib/decode.ts";
+import type { HostStatusMessage } from "../hostBridge.ts";
+import { readPositiveInt, readString, toRecord } from "../lib/decode.ts";
+import { computeItemNumbers } from "../lib/dom.ts";
 import {
   anchorMatchesRoute,
   canonicalizeRevisionHref,
+  normalizeRoutePath,
   stripRevisionQuery,
-} from "./route.ts";
-import { readDefaultCommentMode } from "./state/overlayPrefs.ts";
-import { readStorageJson, writeStorageJson } from "./state/storage.ts";
-import type { OverlaySurface, selectSurfaceFlags } from "./state/surface.ts";
-import { isCoarsePointer } from "./viewport.ts";
+} from "../route.ts";
+import { readDefaultCommentMode } from "../state/overlayPrefs.ts";
+import {
+  buildIdleStatusPill,
+  latestSubmissionReplyId,
+  selectStatusPill,
+  type StatusBanner,
+  type StatusPillModel,
+} from "../state/status.ts";
+import { readStorageJson, writeStorageJson } from "../state/storage.ts";
+import { isCoarsePointer } from "../viewport.ts";
+import {
+  MODAL_BLOCKED_SURFACES,
+  type OverlayState,
+  type OverlaySurface,
+  type RawBanner,
+  type SurfaceFlags,
+} from "./overlayStore.ts";
 
 const DOCK_TOOLTIP_SUPPRESSED_SURFACES = new Set<OverlaySurface["kind"]>([
   "send",
@@ -37,16 +57,8 @@ const CONSOLE_HIDDEN_POPOVERS = new Set<OverlaySurface["kind"]>([
   "outline",
   "send",
 ]);
-export const MODAL_BLOCKED_SURFACES = new Set<OverlaySurface["kind"]>([
-  "stage",
-  "lightbox",
-  "sheet",
-  "compare",
-  "settings",
-  "host-modal",
-]);
 
-const CAPTURE_STATUS_PILL: OverlaySyncState["statusPill"] = {
+const CAPTURE_STATUS_PILL: StatusPillModel = {
   tone: "accent",
   text: "Drag to capture region",
   actionLabel: "Cancel",
@@ -200,20 +212,19 @@ export function buildOutlineExportHref(
   const explicitId = activePage
     ? readString(toRecord(activePage) ?? {}, "artifactId")
     : undefined;
-  let exportId = outline.id;
-  if (explicitId) {
-    exportId = explicitId;
-  } else if (outline.kind === "collection" && activePage) {
-    exportId = `${outline.id}--${activePage.id}`;
-  }
+  const exportId =
+    explicitId ||
+    (outline.kind === "collection" && activePage
+      ? `${outline.id}--${activePage.id}`
+      : outline.id);
   return `${hubBase.replace(/\/+$/, "")}/api/artifacts/${encodeURIComponent(exportId)}/export?rev=${outline.currentRevision}`;
 }
 
 function resolveConsoleStatus(
-  pill: OverlaySyncState["statusPill"],
+  pill: StatusPillModel | null,
   pickMode: boolean,
   captureMode: boolean,
-): OverlaySyncState["statusPill"] {
+): StatusPillModel | null {
   if (captureMode) return CAPTURE_STATUS_PILL;
   if (!pickMode) return pill;
   return {
@@ -242,7 +253,7 @@ function isConsoleHidden(input: {
   sidebarOpen?: boolean;
   isSheetMode?: boolean;
   suppressStatusPill: boolean;
-  consoleStatus: OverlaySyncState["statusPill"];
+  consoleStatus: StatusPillModel | null;
   pastRevision: PastRevisionConsoleInfo | null;
 }): boolean {
   const { surface } = input;
@@ -263,8 +274,8 @@ function isConsoleHidden(input: {
 
 export function deriveOverlayPresentation(input: {
   surface: OverlaySurface;
-  sync: OverlaySyncState;
-  flags: ReturnType<typeof selectSurfaceFlags>;
+  statusPill: StatusPillModel | null;
+  flags: SurfaceFlags;
   pickMode: boolean;
   captureMode: boolean;
   suppressStatusPill: boolean;
@@ -272,10 +283,10 @@ export function deriveOverlayPresentation(input: {
   isSheetMode?: boolean;
   outline?: OverlayOutlineConfig;
 }) {
-  const { surface, sync, flags, pickMode, captureMode, outline } = input;
+  const { surface, flags, pickMode, captureMode, outline } = input;
   const shieldActive = pickMode || captureMode;
   const consoleStatus = resolveConsoleStatus(
-    sync.statusPill,
+    input.statusPill,
     pickMode,
     captureMode,
   );
@@ -311,6 +322,8 @@ export function deriveOverlayPresentation(input: {
   };
 }
 
+// ── Theme DOM Bootstrap & Live Synchronization ──
+
 const OVERLAY_THEME_STORAGE_KEY = "pair-overlay:theme";
 const LIVE_THEME_STYLE_ID = "__pair_live_theme__";
 export const SHADOW_THEME_STYLE_ID = "__pair_shadow_theme__";
@@ -326,13 +339,11 @@ interface OverlayThemePayload extends OverlayThemeSelection {
   readonly overlayThemeCss?: string;
 }
 
-function isThemePresetId(raw: unknown): raw is ThemePresetId {
-  return typeof raw === "string" && THEME_PRESET_IDS.some((p) => p === raw);
-}
+const isThemePresetId = (raw: unknown): raw is ThemePresetId =>
+  typeof raw === "string" && THEME_PRESET_IDS.some((p) => p === raw);
 
-function isThemeMode(raw: unknown): raw is ThemeMode {
-  return raw === "system" || raw === "light" || raw === "dark";
-}
+const isThemeMode = (raw: unknown): raw is ThemeMode =>
+  raw === "system" || raw === "light" || raw === "dark";
 
 export function isHostOptedIntoPairTheme(config?: {
   readonly proxyOrigin?: string;
@@ -501,58 +512,6 @@ export function applyOverlayThemeToDom(
   );
 }
 
-export function toDataFlag(active: boolean): "true" | undefined {
-  return active ? "true" : undefined;
-}
-
-export const selectSheetMode = (snap: {
-  readonly surfaceMode: "floating" | "sheet";
-}): boolean => snap.surfaceMode === "sheet";
-
-export const selectViewportLayoutKey = (snap: {
-  readonly width: number;
-  readonly height: number;
-  readonly top: number;
-  readonly left: number;
-  readonly coarse: boolean;
-  readonly keyboardOpen: boolean;
-}): string =>
-  `${snap.width}x${snap.height}@${snap.left},${snap.top}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
-
-export function resolveActiveOpenThreadId(
-  popoverThreadId: string | null,
-  surfaceKind: OverlaySurface["kind"],
-  workbenchThreadId: string | null,
-): string | null {
-  return (
-    popoverThreadId ?? (surfaceKind === "sheet" ? workbenchThreadId : null)
-  );
-}
-
-export function isDockPopoverSurface(kind: OverlaySurface["kind"]): boolean {
-  return kind === "send" || kind === "outline" || kind === "comments";
-}
-
-export function resolveDefaultMode(readOnlyNotes: boolean): "note" | "ask" {
-  return readOnlyNotes ? "ask" : readDefaultCommentMode();
-}
-
-export function isEscapeBlockedByNestedControl(
-  hostElement: HTMLElement,
-  surface: OverlaySurface,
-): boolean {
-  const sr = hostElement.shadowRoot;
-  if (sr?.querySelector(".reaction-picker, .dock-overflow-menu, .tec-drawer")) {
-    return true;
-  }
-  const active = sr?.activeElement;
-  return (
-    surface.kind === "stage" &&
-    active instanceof HTMLInputElement &&
-    active.classList.contains("stage-text-input")
-  );
-}
-
 export function installShadowThemeSync(
   hostElement: HTMLElement,
   shadow: ShadowRoot,
@@ -570,5 +529,193 @@ export function installShadowThemeSync(
   return (): void => {
     observer.disconnect();
     window.removeEventListener(OVERLAY_THEME_CHANGED_EVENT, sync);
+  };
+}
+
+export const toDataFlag = (active: boolean): "true" | undefined =>
+  active ? "true" : undefined;
+
+export const selectSheetMode = (snap: {
+  readonly surfaceMode: "floating" | "sheet";
+}): boolean => snap.surfaceMode === "sheet";
+
+export const selectViewportLayoutKey = (snap: {
+  readonly width: number;
+  readonly height: number;
+  readonly top: number;
+  readonly left: number;
+  readonly coarse: boolean;
+  readonly keyboardOpen: boolean;
+}): string =>
+  `${snap.width}x${snap.height}@${snap.left},${snap.top}:${snap.coarse ? 1 : 0}:${snap.keyboardOpen ? 1 : 0}`;
+
+export const resolveDefaultMode = (readOnlyNotes: boolean): "note" | "ask" =>
+  readOnlyNotes ? "ask" : readDefaultCommentMode();
+
+export function isEscapeBlockedByNestedControl(
+  hostElement: HTMLElement,
+  surface: OverlaySurface,
+): boolean {
+  const sr = hostElement.shadowRoot;
+  if (sr?.querySelector(".reaction-picker, .dock-overflow-menu, .tec-drawer")) {
+    return true;
+  }
+  const active = sr?.activeElement;
+  return (
+    surface.kind === "stage" &&
+    active instanceof HTMLInputElement &&
+    active.classList.contains("stage-text-input")
+  );
+}
+
+// ── Handoff, Route Title, & Derived Status Pill Selectors ──
+
+export function buildOfflineHandoffText(options: {
+  title: string;
+  handoffPrompt?: string;
+  feedback: FeedbackState;
+  summary: string;
+}): string {
+  if (options.handoffPrompt?.trim()) return options.handoffPrompt;
+  const lines = [`# Feedback handoff: ${options.title || "Page"}`];
+  if (options.summary.trim()) lines.push("", options.summary.trim());
+  const unsent = options.feedback.notes.filter(
+    (n) => !n.submittedIn && !n.draft,
+  );
+  if (unsent.length > 0) {
+    lines.push("", "## Notes");
+    for (const note of unsent) {
+      if (note.text.trim()) lines.push(`- ${note.text.trim()}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function humanizeRouteSlug(route: string): string {
+  const raw =
+    /\/p\/([^/?#]+)$/.exec(route)?.[1] ??
+    route.split("/").findLast((part) => part.length > 0);
+  if (!raw) return route;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    decoded = raw;
+  }
+  const spaced = decoded.replace(/[-_]+/g, " ").trim();
+  return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : route;
+}
+
+export function resolveRouteDisplayTitle(
+  route: string,
+  routeTitles: ReadonlyMap<string, string>,
+): string {
+  const normalized = normalizeRoutePath(route);
+  const withoutRound = normalized.replace(
+    /^(\/s\/[^/]+)\/r\/\d+(\/.*)$/,
+    "$1$2",
+  );
+  const matched = routeTitles.get(normalized) ?? routeTitles.get(withoutRound);
+  if (matched) return matched;
+  return normalized.startsWith("/s/") || normalized.startsWith("/a/")
+    ? humanizeRouteSlug(normalized)
+    : route;
+}
+
+const readNavLinkLabel = (link: Element): string =>
+  (link.querySelector("span")?.textContent ?? link.textContent ?? "").trim();
+
+export function collectDocumentRouteTitles(): Map<string, string> {
+  const titles = new Map<string, string>();
+  if (typeof document === "undefined") return titles;
+  for (const link of document.querySelectorAll("nav a[href]")) {
+    const href = link.getAttribute("href");
+    const label = readNavLinkLabel(link);
+    if (href && label && !titles.has(normalizeRoutePath(href))) {
+      titles.set(normalizeRoutePath(href), label);
+    }
+  }
+  if (typeof window === "undefined") return titles;
+  const curRoute = normalizeRoutePath(window.location.pathname);
+  const docTitle = document.title.split(" · ")[0]?.trim();
+  if (docTitle && !titles.has(curRoute)) titles.set(curRoute, docTitle);
+  return titles;
+}
+
+function resolveStatusBanner(
+  raw: RawBanner | null,
+  feedback: FeedbackState,
+): StatusBanner | null {
+  if (!raw || raw.kind !== "thread_reply") return raw;
+  const numbers = computeItemNumbers(
+    feedback.notes,
+    feedback.threads,
+    feedback.artifactId,
+  );
+  return {
+    kind: "thread_reply",
+    threadId: raw.threadId,
+    threadNumber: numbers.get(raw.threadId) ?? 1,
+  };
+}
+
+export function selectDerivedStatus(opts: {
+  readonly state: OverlayState;
+  readonly config: OverlayConfig;
+  readonly loadedRevision: number;
+  readonly readOnlyNotes: boolean;
+  readonly hostStatus: HostStatusMessage | null;
+}) {
+  const { state, config, loadedRevision, readOnlyNotes, hostStatus } = opts;
+  const handoffText = buildOfflineHandoffText({
+    title: config.title,
+    handoffPrompt: config.handoffPrompt,
+    feedback: state.feedback,
+    summary: state.summary,
+  });
+  const offlineHandoff =
+    config.liveness === "offline" || config.liveness === "archived"
+      ? handoffText
+      : undefined;
+  const effectiveBanner =
+    state.banner?.kind === "revision_ready" &&
+    state.banner.revision <= loadedRevision
+      ? null
+      : state.banner;
+  const visibleOpenThreadId = state.docVisible
+    ? state.effectiveOpenThreadId
+    : null;
+  const latestReplyId = latestSubmissionReplyId(state.feedback);
+  return {
+    statusPill: selectStatusPill({
+      connectionState: state.connectionState,
+      sending: state.showSendingPill,
+      feedback: state.feedback,
+      revision: state.revision,
+      loadedRevision,
+      openThreadId: visibleOpenThreadId,
+      seenThreadReplyKeys: state.seenReplies.threads,
+      errorMessage: state.actionError,
+      banner: resolveStatusBanner(effectiveBanner, state.feedback),
+      undoDelete: state.undoDelete,
+      dismissedStates: state.dismissedStates,
+      liveness: config.liveness,
+      readOnlyNotes,
+      handoffText: offlineHandoff,
+      hostStatus,
+      nowMs: state.calmNowMs,
+    }),
+    idleStatus: buildIdleStatusPill(
+      state.feedback,
+      config.liveness,
+      state.calmNowMs,
+    ),
+    handoffText,
+    hasUnreadSubmissionReply:
+      state.surface.kind !== "sheet" &&
+      latestReplyId !== null &&
+      state.seenReplies.submissionReplyId !== latestReplyId,
+    inboxSignal: state.feedback.lastEventId + state.inboxSeq,
+    hubsSignal: state.inboxSeq + state.hubsSeq,
   };
 }

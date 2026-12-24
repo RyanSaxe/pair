@@ -21,7 +21,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { DockActionConfig } from "@ryansaxe/pair-protocol/overlay-types";
-import { formatSendBadgeCount } from "../actions.ts";
+import { formatSendBadgeCount } from "../store/reviewHelpers.ts";
 import type { DockEdgeFlush, DockOrientation } from "../state/dockModel.ts";
 
 const MAX_SUMMARY_CHIPS = 4;

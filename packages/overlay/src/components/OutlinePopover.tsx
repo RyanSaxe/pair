@@ -7,7 +7,7 @@
  * and Export HTML.
  */
 import type { ReactElement } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronLeft,
@@ -21,22 +21,21 @@ import type {
   OverlayOutlinePage,
   Thread,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { isEditableNode } from "../overlayShortcuts.ts";
 import { useDockAnchoredSurface } from "../dockAnchorLayout.ts";
-import type { DockSlot } from "../state/dockModel.ts";
-import {
-  buildOutlineExportHref,
-  countUnreadRepliesForPage,
-  isOutlinePageNew,
-} from "../overlayPresentation.ts";
+import { useOutlineStepShortcuts } from "../hooks/useSurfaceLifecycle.ts";
 import {
   canonicalizeRevisionHref,
   navigateHostOrAssign,
   stripRevisionQuery,
 } from "../route.ts";
+import type { DockSlot } from "../state/dockModel.ts";
+import {
+  buildOutlineExportHref,
+  countUnreadRepliesForPage,
+  isOutlinePageNew,
+} from "../store/presentation.ts";
 import { isCoarsePointer, useVisualViewportSelect } from "../viewport.ts";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 
 const OUTLINE_PANEL_WIDTH = 340;
 const COMPARE_MIN_VIEWPORT_WIDTH = 900;
@@ -80,16 +79,15 @@ function formatRelativeTime(iso: string): string {
   }
 }
 
-function resolveRevisionHref(
+const resolveRevisionHref = (
   href: string,
   revision: number,
   latestRevision: number,
-): string {
-  return canonicalizeRevisionHref(href, {
+): string =>
+  canonicalizeRevisionHref(href, {
     revision,
     isLatest: revision === latestRevision,
   });
-}
 
 function RevisionTimeline(props: {
   readonly page: OverlayOutlinePage;
@@ -99,7 +97,6 @@ function RevisionTimeline(props: {
 }): ReactElement {
   const { page, outline, singlePage, onClose } = props;
   const revisions = page.revisions.toSorted((a, b) => b.revision - a.revision);
-
   return (
     <ol className={singlePage ? "outline-vers is-solo" : "outline-vers"}>
       {revisions.map((rev) => {
@@ -159,28 +156,7 @@ function PageUnreadPill(props: {
   );
 }
 
-function PageHistoryToggle(props: {
-  readonly page: OverlayOutlinePage;
-  readonly expanded: boolean;
-  readonly onToggleExpand: (pageId: string) => void;
-}): ReactElement {
-  const { page, expanded, onToggleExpand } = props;
-  const isPast = page.currentRevision < page.latestRevision;
-  return (
-    <button
-      type="button"
-      className={isPast ? "outline-row-ver is-past" : "outline-row-ver"}
-      aria-expanded={expanded}
-      aria-label={`${page.title} history, ${page.latestRevision} revisions`}
-      onClick={() => onToggleExpand(page.id)}
-    >
-      <span>v{page.currentRevision}</span>
-      <ChevronDown size={12} className="outline-row-chev" aria-hidden="true" />
-    </button>
-  );
-}
-
-function PageRevisionsFold(props: {
+function PageHistorySection(props: {
   readonly page: OverlayOutlinePage;
   readonly outline: OverlayOutlineConfig;
   readonly expanded: boolean;
@@ -229,7 +205,11 @@ function CollectionPageRow(props: {
     isNew || unreadCount > 0
       ? "outline-row-title has-attn"
       : "outline-row-title";
-
+  const handleTitleClick = (event: { preventDefault: () => void }): void => {
+    if (!isCurrentLatest) return;
+    event.preventDefault();
+    onClose();
+  };
   return (
     <li className="outline-page-item">
       <div className={page.current ? "outline-row is-cur" : "outline-row"}>
@@ -237,12 +217,7 @@ function CollectionPageRow(props: {
           className={titleCls}
           href={stripRevisionQuery(page.href)}
           aria-current={page.current ? "page" : undefined}
-          onClick={(event) => {
-            if (isCurrentLatest) {
-              event.preventDefault();
-              onClose();
-            }
-          }}
+          onClick={handleTitleClick}
         >
           <span className="outline-row-label">{page.title}</span>
           <PageUnreadPill count={unreadCount} />
@@ -257,7 +232,7 @@ function CollectionPageRow(props: {
         )}
       </div>
       {hasHistory && (
-        <PageRevisionsFold
+        <PageHistorySection
           page={page}
           outline={outline}
           expanded={expanded}
@@ -265,6 +240,30 @@ function CollectionPageRow(props: {
         />
       )}
     </li>
+  );
+}
+
+function PageHistoryToggle(props: {
+  readonly page: OverlayOutlinePage;
+  readonly expanded: boolean;
+  readonly onToggleExpand: (pageId: string) => void;
+}): ReactElement {
+  const { page, expanded, onToggleExpand } = props;
+  const verCls =
+    page.currentRevision < page.latestRevision
+      ? "outline-row-ver is-past"
+      : "outline-row-ver";
+  return (
+    <button
+      type="button"
+      className={verCls}
+      aria-expanded={expanded}
+      aria-label={`${page.title} history, ${page.latestRevision} revisions`}
+      onClick={() => onToggleExpand(page.id)}
+    >
+      <span>v{page.currentRevision}</span>
+      <ChevronDown size={12} className="outline-row-chev" aria-hidden="true" />
+    </button>
   );
 }
 
@@ -295,20 +294,6 @@ function resolveSinglePageSteps(
   };
 }
 
-function resolveMultiPageSteps(
-  pages: readonly OverlayOutlinePage[],
-): FooterStepTargets {
-  const idx = pages.findIndex((p) => p.current === true);
-  const prev = idx > 0 ? pages[idx - 1] : undefined;
-  const next = idx >= 0 && idx < pages.length - 1 ? pages[idx + 1] : undefined;
-  return {
-    prevHref: prev ? stripRevisionQuery(prev.href) : null,
-    nextHref: next ? stripRevisionQuery(next.href) : null,
-    prevLabel: "Previous page",
-    nextLabel: "Next page",
-  };
-}
-
 function resolveFooterSteps(
   outline: OverlayOutlineConfig,
   isSinglePage: boolean,
@@ -317,33 +302,18 @@ function resolveFooterSteps(
   if (isSinglePage && first) {
     return resolveSinglePageSteps(first, outline.currentRevision);
   }
-  return resolveMultiPageSteps(outline.pages);
-}
-
-function useOutlineStepShortcuts(
-  prevHref: string | null,
-  nextHref: string | null,
-  onNavigate: (href: string) => void,
-): void {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      if (isEditableNode(event.target)) return;
-      if (event.key === "[" && prevHref) {
-        event.preventDefault();
-        event.stopPropagation();
-        onNavigate(prevHref);
-      } else if (event.key === "]" && nextHref) {
-        event.preventDefault();
-        event.stopPropagation();
-        onNavigate(nextHref);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return (): void => {
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [prevHref, nextHref, onNavigate]);
+  const idx = outline.pages.findIndex((p) => p.current === true);
+  const prev = idx > 0 ? outline.pages[idx - 1] : undefined;
+  const next =
+    idx >= 0 && idx < outline.pages.length - 1
+      ? outline.pages[idx + 1]
+      : undefined;
+  return {
+    prevHref: prev ? stripRevisionQuery(prev.href) : null,
+    nextHref: next ? stripRevisionQuery(next.href) : null,
+    prevLabel: "Previous page",
+    nextLabel: "Next page",
+  };
 }
 
 function OutlineFooter(props: {
@@ -417,72 +387,22 @@ function initialExpandedPageIds(
   outline: OverlayOutlineConfig,
 ): ReadonlySet<string> {
   const current = outline.pages.find((p) => p.current);
-  if (current && (current.latestRevision > 1 || current.revisions.length > 1)) {
-    return new Set([current.id]);
-  }
-  return new Set();
+  return current && (current.latestRevision > 1 || current.revisions.length > 1)
+    ? new Set([current.id])
+    : new Set();
 }
 
 function canCompareOutline(opts: {
-  readonly vpWidth: number;
-  readonly isProxy?: boolean;
-  readonly latestRevision: number;
-  readonly onOpenCompare?: () => void;
+  vpWidth: number;
+  isProxy?: boolean;
+  latestRev: number;
+  hasHandler: boolean;
 }): boolean {
   return (
     opts.vpWidth >= COMPARE_MIN_VIEWPORT_WIDTH &&
     !opts.isProxy &&
-    opts.latestRevision > 1 &&
-    Boolean(opts.onOpenCompare)
-  );
-}
-
-function OutlineBody(props: {
-  readonly outline: OverlayOutlineConfig;
-  readonly isSinglePage: boolean;
-  readonly activePage: OverlayOutlinePage | undefined;
-  readonly seenRevisions: Readonly<Record<string, number>>;
-  readonly threads: readonly Thread[];
-  readonly unreadThreadIds: ReadonlySet<string>;
-  readonly expandedPageIds: ReadonlySet<string>;
-  readonly onToggleExpand: (id: string) => void;
-  readonly onClose: () => void;
-}): ReactElement {
-  const { outline, isSinglePage, activePage } = props;
-  if (isSinglePage && activePage) {
-    return (
-      <div className="outline-body">
-        <RevisionTimeline
-          page={activePage}
-          outline={outline}
-          singlePage
-          onClose={props.onClose}
-        />
-      </div>
-    );
-  }
-  return (
-    <div className="outline-body">
-      <ul className="outline-pages">
-        {outline.pages.map((page) => (
-          <CollectionPageRow
-            key={page.id}
-            page={page}
-            outline={outline}
-            isNew={isOutlinePageNew(page, props.seenRevisions)}
-            unreadCount={countUnreadRepliesForPage({
-              page,
-              outlineId: outline.id,
-              threads: props.threads,
-              unreadThreadIds: props.unreadThreadIds,
-            })}
-            expanded={props.expandedPageIds.has(page.id)}
-            onToggleExpand={props.onToggleExpand}
-            onClose={props.onClose}
-          />
-        ))}
-      </ul>
-    </div>
+    opts.latestRev > 1 &&
+    opts.hasHandler
   );
 }
 
@@ -518,8 +438,8 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
   const showCompare = canCompareOutline({
     vpWidth,
     isProxy: props.isProxy,
-    latestRevision: activePage?.latestRevision ?? outline.latestRevision,
-    onOpenCompare: props.onOpenCompare,
+    latestRev: activePage?.latestRevision ?? outline.latestRevision,
+    hasHandler: Boolean(props.onOpenCompare),
   });
   const exportHref = props.isProxy
     ? null
@@ -552,24 +472,43 @@ export function OutlinePopover(props: OutlinePopoverProps): ReactElement {
         closeClassName="outline-close"
         onClose={onClose}
       />
-      <OutlineBody
-        outline={outline}
-        isSinglePage={isSinglePage}
-        activePage={activePage}
-        seenRevisions={props.seenRevisions}
-        threads={props.threads}
-        unreadThreadIds={props.unreadThreadIds}
-        expandedPageIds={expandedPageIds}
-        onToggleExpand={(id) =>
-          setExpandedPageIds((prev) => {
-            const next = new Set(prev);
-            if (next.has(id)) next.delete(id);
-            else next.add(id);
-            return next;
-          })
-        }
-        onClose={onClose}
-      />
+      <div className="outline-body">
+        {isSinglePage && activePage ? (
+          <RevisionTimeline
+            page={activePage}
+            outline={outline}
+            singlePage
+            onClose={onClose}
+          />
+        ) : (
+          <ul className="outline-pages">
+            {outline.pages.map((page) => (
+              <CollectionPageRow
+                key={page.id}
+                page={page}
+                outline={outline}
+                isNew={isOutlinePageNew(page, props.seenRevisions)}
+                unreadCount={countUnreadRepliesForPage({
+                  page,
+                  outlineId: outline.id,
+                  threads: props.threads,
+                  unreadThreadIds: props.unreadThreadIds,
+                })}
+                expanded={expandedPageIds.has(page.id)}
+                onToggleExpand={(id) =>
+                  setExpandedPageIds((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(id)) next.delete(id);
+                    else next.add(id);
+                    return next;
+                  })
+                }
+                onClose={onClose}
+              />
+            ))}
+          </ul>
+        )}
+      </div>
       <OutlineFooter
         steps={steps}
         showCompare={showCompare}

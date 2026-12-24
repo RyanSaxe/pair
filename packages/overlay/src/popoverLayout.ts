@@ -1,7 +1,7 @@
 /** Popover and Send drawer placement across desktop and mobile. */
 import type { CSSProperties } from "react";
 import type { Anchor } from "@ryansaxe/pair-protocol/overlay-types";
-import type { PopoverTarget } from "./actions.ts";
+import type { PopoverTarget } from "./store/reviewHelpers.ts";
 import {
   clipRectToAncestors,
   isAnchorVisibleInDom,

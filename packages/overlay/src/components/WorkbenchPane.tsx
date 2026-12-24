@@ -29,7 +29,8 @@ import type {
   Thread,
   ThreadOption,
 } from "@ryansaxe/pair-protocol/overlay-types";
-import { activeThreadStatus, stableItemKey } from "../actions.ts";
+import { stableItemKey } from "../store/overlayStore.ts";
+import { activeThreadStatus } from "../store/reviewHelpers.ts";
 import {
   cleanPagePreviewSnippet,
   type WorkbenchItem,

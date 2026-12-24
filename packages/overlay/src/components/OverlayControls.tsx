@@ -1,55 +1,13 @@
 /**
- * Shared accessible form controls (Switch and Checkbox) used across overlay
- * surfaces so toggles and checkboxes share consistent ARIA semantics, visual
- * affordances, and focus rings.
+ * Shared accessible form controls (Switch, Checkbox, CopyActionButton,
+ * HighlightedText) and tablist keyboard navigation helper.
  */
 import type { ReactElement } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { copyTextSafely } from "../lib/dom.ts";
+import { useCopyFeedback } from "../hooks/useSurfaceLifecycle.ts";
 import { parseSnippetHighlights } from "../state/search.ts";
 
-const DEFAULT_COPY_CONFIRM_MS = 1500;
-
-export function useCopyFeedback(confirmMs = DEFAULT_COPY_CONFIRM_MS): {
-  readonly copied: boolean;
-  readonly copy: (text: string) => Promise<boolean>;
-  readonly reset: () => void;
-} {
-  const [copied, setCopied] = useState(false);
-  const timerRef = useRef<number | null>(null);
-  useEffect(
-    () => (): void => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-    },
-    [],
-  );
-  const reset = useCallback((): void => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-    setCopied(false);
-  }, []);
-  const copy = useCallback(
-    async (text: string): Promise<boolean> => {
-      const ok = await copyTextSafely(text);
-      if (!ok) {
-        reset();
-        return false;
-      }
-      setCopied(true);
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => {
-        timerRef.current = null;
-        setCopied(false);
-      }, confirmMs);
-      return true;
-    },
-    [confirmMs, reset],
-  );
-  return { copied, copy, reset };
-}
+export { useCopyFeedback };
 
 export interface CopyActionButtonProps {
   readonly text: string;

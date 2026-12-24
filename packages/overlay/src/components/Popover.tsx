@@ -31,7 +31,7 @@ import {
   popoverTargetIdentity,
   scrollAnchorIfOffscreen,
   type PopoverTarget,
-} from "../actions.ts";
+} from "../store/reviewHelpers.ts";
 import { formatAnchorLabel } from "../anchors.ts";
 import {
   edgeOfSlot,
@@ -64,12 +64,11 @@ import {
   savePendingOpen,
   tryInPlaceHostNavigation,
 } from "../route.ts";
-import type { PopoverDraft, PopoverEdit } from "../state/surface.ts";
+import type { PopoverDraft, PopoverEdit } from "../store/overlayStore.ts";
 import { type WakeRetryRequest } from "../transport.ts";
 import { AttachmentStrip } from "./AttachmentStrip.tsx";
 import { Composer } from "./Composer.tsx";
-import { OverlaySurface } from "./OverlaySurface.tsx";
-import { SurfaceHeader } from "./SurfaceHeader.tsx";
+import { OverlaySurface, SurfaceHeader } from "./OverlaySurface.tsx";
 import { ThreadMessages } from "./ThreadMessages.tsx";
 
 export interface PopoverProps {
