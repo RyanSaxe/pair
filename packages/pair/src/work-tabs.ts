@@ -1,10 +1,14 @@
+import type { LiveRun } from "@ryansaxe/pair-protocol/overlay-types";
 import { renderProposalCard } from "./cards/pair-cards.ts";
 import type { PairProposal, PairSession } from "./session-types.ts";
 import {
   WORK_TABS,
+  resolveWorkCardStatus,
+  type WorkCardStatusKind,
   type WorkTabDefinition,
   type WorkTabId,
 } from "./shared/work-copy.ts";
+import type { ShellLiveContext } from "./shell-work.ts";
 
 export { WORK_TABS };
 export type { WorkTabDefinition, WorkTabId };
@@ -57,11 +61,102 @@ export function countProposedWorkItems(
 const PLUS_ICON_SVG =
   '<svg viewBox="0 0 14 14" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M7 2.5v9M2.5 7h9"/></svg>';
 
-function renderProposalForWorkList(
-  proposal: PairProposal,
-  activeTab: WorkTabId,
-): string {
+function findProposalLiveRun(
+  proposalId: string,
+  live?: ShellLiveContext,
+): LiveRun | undefined {
+  return live?.liveRuns?.[`work:${proposalId}`] ?? live?.liveRuns?.[proposalId];
+}
+
+function hasAnyRunningSessionRun(live?: ShellLiveContext): boolean {
+  if (live?.liveStatus?.state === "running") return true;
+  return Object.values(live?.liveRuns ?? {}).some(
+    (run) => run.state === "running",
+  );
+}
+
+function pickRunLiveText(run: LiveRun): string | undefined {
+  const latest = run.steps.at(-1)?.text.trim();
+  if (latest) return latest;
+  const label = run.label.trim();
+  if (label && label !== "Agent" && label !== run.runId) return label;
+  return undefined;
+}
+
+function resolveFallbackRunningMeta(live?: ShellLiveContext): {
+  readonly liveText?: string;
+  readonly liveStartedAt?: string;
+} {
+  if (!live) return {};
+  const mainRun = live.liveRuns?.main;
+  if (mainRun?.state === "running") {
+    return {
+      liveText: pickRunLiveText(mainRun) ?? live.liveStatus?.text.trim(),
+      liveStartedAt: mainRun.startedAt,
+    };
+  }
+  if (!live.liveStatus) return {};
+  return {
+    liveText: live.liveStatus.text.trim(),
+    liveStartedAt: live.liveStatus.startedAt,
+  };
+}
+
+function resolveProposalLiveBinding(options: {
+  readonly proposal: PairProposal;
+  readonly session: PairSession;
+  readonly live?: ShellLiveContext;
+  readonly anySessionRunRunning: boolean;
+}): {
+  readonly statusKind?: WorkCardStatusKind;
+  readonly liveText?: string;
+  readonly liveStartedAt?: string;
+  readonly liveRun?: LiveRun;
+} {
+  const { proposal, session, live, anySessionRunRunning } = options;
+  if (proposal.state === "open" || proposal.state === "declined") return {};
+  const workRun = findProposalLiveRun(proposal.id, live);
+  const statusKind = resolveWorkCardStatus({
+    state: proposal.state,
+    planItFirst: proposal.planItFirst,
+    sessionPhase: session.phase,
+    hasRunningStep: proposal.steps.some((step) => step.status === "running"),
+    hasAnySessionRunRunning: anySessionRunRunning,
+    workRunState: workRun?.state,
+  });
+  if (statusKind !== "running") {
+    return { statusKind, ...(workRun ? { liveRun: workRun } : {}) };
+  }
+  if (workRun?.state === "running") {
+    return {
+      statusKind,
+      liveRun: workRun,
+      liveText: pickRunLiveText(workRun),
+      liveStartedAt: workRun.startedAt,
+    };
+  }
+  return {
+    statusKind,
+    ...(workRun ? { liveRun: workRun } : {}),
+    ...resolveFallbackRunningMeta(live),
+  };
+}
+
+function renderProposalForWorkList(options: {
+  readonly proposal: PairProposal;
+  readonly session: PairSession;
+  readonly activeTab: WorkTabId;
+  readonly live?: ShellLiveContext;
+  readonly anySessionRunRunning: boolean;
+}): string {
+  const { proposal, session, activeTab, live, anySessionRunRunning } = options;
   const workTab = resolveProposalWorkTab(proposal);
+  const binding = resolveProposalLiveBinding({
+    proposal,
+    session,
+    live,
+    anySessionRunRunning,
+  });
   return renderProposalCard({
     id: proposal.id,
     title: proposal.title,
@@ -77,19 +172,23 @@ function renderProposalForWorkList(
     startedWords: proposal.startedWords,
     workTab,
     hidden: workTab !== activeTab,
+    sessionPhase: session.phase,
+    ...binding,
   });
 }
 
 export function renderWorkPageContent(options: {
   readonly session: PairSession;
   readonly progressSection: string;
+  readonly live?: ShellLiveContext;
 }): string {
-  const { session, progressSection } = options;
+  const { session, progressSection, live } = options;
   const groups = partitionProposalsByTab(session.proposals);
   const activeTab = resolveDefaultWorkTab(session.proposals);
   const activeDef =
     WORK_TABS.find((tab) => tab.id === activeTab) ?? WORK_TABS[1];
   const activeCount = groups[activeTab].length;
+  const anySessionRunRunning = hasAnyRunningSessionRun(live);
 
   const tabButtons = WORK_TABS.map((tab) => {
     const selected = tab.id === activeTab;
@@ -98,7 +197,15 @@ export function renderWorkPageContent(options: {
   }).join("");
 
   const cardsHtml = session.proposals
-    .map((proposal) => renderProposalForWorkList(proposal, activeTab))
+    .map((proposal) =>
+      renderProposalForWorkList({
+        proposal,
+        session,
+        activeTab,
+        live,
+        anySessionRunRunning,
+      }),
+    )
     .join("\n");
 
   const emptyHidden = activeCount > 0 ? " hidden" : "";

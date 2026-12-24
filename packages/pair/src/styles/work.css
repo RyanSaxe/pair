@@ -73,7 +73,7 @@
     margin-bottom: 18px;
   }
 
-  /* Work 3-tab bar (Running / Proposed / Done) */
+  /* Work 3-tab bar (Active / Proposed / Done) */
   .pair-work-tabs {
     position: relative;
     display: flex;
@@ -125,6 +125,7 @@
     font: 500 13.5px/1.2 var(--sans);
     white-space: nowrap;
     cursor: pointer;
+    transition: color 180ms var(--ease);
   }
   @media (hover: hover) {
     .pair-work-tab:hover {
@@ -156,6 +157,107 @@
   }
   .pair-work-cards > [hidden] {
     display: none !important;
+  }
+
+  /* Live Work-item run status & expandable activity log */
+  .pair-work-live {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--wash);
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .pair-work-live-text {
+    margin: 0;
+    min-width: 0;
+    flex: 1;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--fg);
+    overflow-wrap: anywhere;
+  }
+  .pair-work-live-elapsed {
+    font: 400 12px/1 var(--mono);
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .pair-work-activity {
+    margin-top: 10px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--page);
+    box-sizing: border-box;
+  }
+  .pair-work-activity-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 6px 12px;
+    box-sizing: border-box;
+    cursor: pointer;
+    list-style: none;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--fg-2);
+  }
+  .pair-work-activity-head::-webkit-details-marker {
+    display: none;
+  }
+  .pair-work-activity-head:hover .pair-disclosure-chevron {
+    color: var(--fg);
+  }
+  .pair-work-activity[open]:not([data-animating="closing"])
+    > .pair-work-activity-head
+    > .pair-disclosure-chevron {
+    transform: rotate(180deg);
+  }
+  .pair-work-activity-label {
+    flex: 1;
+    min-width: 0;
+  }
+  .pair-work-activity-count {
+    font-size: 12px;
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+  }
+  .pair-work-activity-log {
+    list-style: none;
+    margin: 0;
+    padding: 6px 12px 10px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .pair-work-activity-row {
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    font-size: 12.5px;
+    color: var(--fg-2);
+  }
+  .pair-work-activity-row[data-status="running"] {
+    color: var(--fg);
+  }
+  .pair-work-activity-row .pk-pulse {
+    justify-self: center;
+  }
+  .pair-work-activity-note {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .pair-work-activity-time {
+    font: 400 11.5px/1 var(--mono);
+    color: var(--fg-3);
+    font-variant-numeric: tabular-nums;
+    flex: none;
   }
 
   /* Reviewer-authored work items & images */
@@ -196,12 +298,14 @@
   }
   @media (pointer: coarse) {
     .pair-work-new-btn,
-    .pair-work-tab {
+    .pair-work-tab,
+    .pair-work-activity-head {
       height: auto;
       min-height: 44px;
     }
   }
   @media (prefers-reduced-motion: reduce) {
+    .pair-work-tab,
     .pair-work-tab-ink {
       transition: none;
     }

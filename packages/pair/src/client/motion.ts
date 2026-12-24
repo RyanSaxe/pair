@@ -5,6 +5,7 @@
 export const SHELL_MOTION_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
 
 const trackedAnims = new WeakMap<Element, Animation>();
+const trackedHeightAnims = new WeakMap<Element, Animation>();
 
 export function prefersReducedMotion(): boolean {
   return (
@@ -45,32 +46,63 @@ function runTrackedAnim(
   };
 }
 
+export function cancelHeightAnim(el: Element | null | undefined): void {
+  if (!el) return;
+  const prev = trackedHeightAnims.get(el);
+  if (!prev) return;
+  trackedHeightAnims.delete(el);
+  prev.cancel();
+  if (el instanceof HTMLElement) el.style.overflow = "";
+}
+
+export function animateSwapIn(
+  el: Element | null | undefined,
+  duration = 180,
+): void {
+  if (!el || prefersReducedMotion() || typeof el.animate !== "function") return;
+  el.animate(
+    [
+      { opacity: 0, transform: "scale(0.88)" },
+      { opacity: 1, transform: "scale(1)" },
+    ],
+    { duration, easing: SHELL_MOTION_EASE },
+  );
+}
+
 export function animateHeightTransition(
   el: HTMLElement,
   range: {
     readonly fromH: number;
     readonly toH: number;
     readonly fadeIn?: boolean;
+    readonly translateY?: number;
     readonly duration?: number;
   },
 ): void {
-  if (typeof el.animate !== "function") return;
-  const prevOverflow = el.style.overflow;
+  if (typeof el.animate !== "function" || prefersReducedMotion()) return;
+  cancelHeightAnim(el);
   el.style.overflow = "hidden";
   const from: Keyframe = {
     height: `${range.fromH}px`,
     ...(range.fadeIn ? { opacity: 0 } : {}),
+    ...(range.translateY
+      ? { transform: `translateY(${range.translateY}px)` }
+      : {}),
   };
   const to: Keyframe = {
     height: `${range.toH}px`,
     ...(range.fadeIn ? { opacity: 1 } : {}),
+    ...(range.translateY ? { transform: "translateY(0)" } : {}),
   };
   const anim = el.animate([from, to], {
     duration: range.duration ?? 220,
     easing: SHELL_MOTION_EASE,
   });
+  trackedHeightAnims.set(el, anim);
   const restore = (): void => {
-    el.style.overflow = prevOverflow;
+    if (trackedHeightAnims.get(el) !== anim) return;
+    trackedHeightAnims.delete(el);
+    el.style.overflow = "";
   };
   anim.addEventListener("finish", restore, { once: true });
   anim.addEventListener("cancel", restore, { once: true });

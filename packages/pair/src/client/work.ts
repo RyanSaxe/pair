@@ -10,10 +10,9 @@ import {
 import type { ProposalPrimaryAction, WorkTabId } from "../shared/work-copy.ts";
 import { readShellViewportBox } from "./dom.ts";
 import {
-  SHELL_MOTION_EASE,
   animateDisclosureHeight,
   animateHeightTransition,
-  cancelAnims,
+  cancelHeightAnim,
   prefersReducedMotion,
 } from "./motion.ts";
 import { pushOverlayStatus } from "./overlay-bridge.ts";
@@ -40,8 +39,63 @@ const PROPOSAL_MENU_BY_ACTION = new Map(
   PROPOSAL_MENU_OPTIONS.map((item) => [item.action, item] as const),
 );
 
+const closingMenuTimers = new WeakMap<HTMLElement, number>();
+
+function cancelMenuClose(menu: HTMLElement): void {
+  const timer = closingMenuTimers.get(menu);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    closingMenuTimers.delete(menu);
+  }
+  delete menu.dataset.closing;
+}
+
+function finishMenuClose(menu: HTMLElement): void {
+  cancelMenuClose(menu);
+  menu.hidden = true;
+  delete menu.dataset.flip;
+  delete menu.dataset.align;
+  menu.style.left = "";
+  menu.style.right = "";
+}
+
+function isMenuClosed(menu: HTMLElement): boolean {
+  return Boolean(menu.hidden) || menu.dataset.closing === "true";
+}
+
+function closeSingleProposalMenu(
+  menu: HTMLElement,
+  returnFocus: boolean,
+  immediate: boolean,
+): boolean {
+  if (menu.dataset.closing === "true") {
+    if (immediate) finishMenuClose(menu);
+    return false;
+  }
+  const toggle = menu
+    .closest(".pair-prop-split")
+    ?.querySelector("[data-proposal-menu-toggle]");
+  toggle?.setAttribute("aria-expanded", "false");
+  if (returnFocus && toggle instanceof HTMLElement) toggle.focus();
+  if (immediate || prefersReducedMotion()) {
+    finishMenuClose(menu);
+    return true;
+  }
+  menu.dataset.closing = "true";
+  const onEnd = (): void => {
+    if (menu.dataset.closing === "true") finishMenuClose(menu);
+  };
+  menu.addEventListener("animationend", onEnd, { once: true });
+  closingMenuTimers.set(menu, window.setTimeout(onEnd, 160));
+  return true;
+}
+
 function hasOpenProposalMenu(): boolean {
-  return Boolean(document.querySelector(".pair-prop-menu:not([hidden])"));
+  return Boolean(
+    document.querySelector(
+      '.pair-prop-menu:not([hidden]):not([data-closing="true"])',
+    ),
+  );
 }
 
 function syncProposalMenuRow(row: HTMLElement, planFirst: boolean): void {
@@ -138,26 +192,6 @@ function syncWorkTabInk(wrap: HTMLElement, animate: boolean): void {
   }
 }
 
-function animateProposalSwap(propId: string, prevHeight: number): void {
-  if (!propId || !(prevHeight > 0) || prefersReducedMotion()) return;
-  for (const candidate of document.querySelectorAll("[data-proposal]")) {
-    if (
-      candidate instanceof HTMLElement &&
-      candidate.getAttribute("data-proposal") === propId
-    ) {
-      const targetHeight = candidate.getBoundingClientRect().height;
-      if (targetHeight > 0) {
-        animateHeightTransition(candidate, {
-          fromH: prevHeight,
-          toH: targetHeight,
-          fadeIn: true,
-        });
-      }
-      return;
-    }
-  }
-}
-
 function syncWorkCardsVisibility(
   cardsEl: HTMLElement,
   activeTab: WorkTabId,
@@ -234,7 +268,7 @@ function handleTargetHubEvent(
   const isWorkView =
     parseSameSessionRoute(window.location.pathname, ctx.sessionId)?.view ===
     "work";
-  if (type === "progress:updated") {
+  if (type === "progress:updated" || type === "status:updated") {
     applyLiveRunsToDom(payload.runs);
     if (isWorkView || document.querySelector(".pair-doc .pair-loading-card")) {
       ctx.scheduleRefresh();
@@ -293,23 +327,15 @@ export function createWorkController(deps: WorkControllerDeps) {
     scheduleSseRefreshFn?.();
   }
 
-  function closeProposalMenus(returnFocus: boolean): void {
+  function closeProposalMenus(returnFocus: boolean, immediate = false): void {
     let closedAny = false;
     for (const menu of document.querySelectorAll(
       ".pair-prop-menu:not([hidden])",
     )) {
       if (!(menu instanceof HTMLElement)) continue;
-      closedAny = true;
-      const toggle = menu
-        .closest(".pair-prop-split")
-        ?.querySelector("[data-proposal-menu-toggle]");
-      menu.hidden = true;
-      delete menu.dataset.flip;
-      delete menu.dataset.align;
-      menu.style.left = "";
-      menu.style.right = "";
-      toggle?.setAttribute("aria-expanded", "false");
-      if (returnFocus && toggle instanceof HTMLElement) toggle.focus();
+      if (closeSingleProposalMenu(menu, returnFocus, immediate)) {
+        closedAny = true;
+      }
     }
     if (closedAny) {
       deps.syncHostDrawerPins();
@@ -325,7 +351,8 @@ export function createWorkController(deps: WorkControllerDeps) {
     const menu = split?.querySelector(".pair-prop-menu");
     if (!(menu instanceof HTMLElement)) return null;
     deps.closeRailPops();
-    closeProposalMenus(false);
+    closeProposalMenus(false, true);
+    cancelMenuClose(menu);
     delete menu.dataset.flip;
     delete menu.dataset.align;
     menu.style.left = "";
@@ -382,24 +409,26 @@ export function createWorkController(deps: WorkControllerDeps) {
 
   function selectWorkTab(tabId: WorkTabId, focusTab: boolean): void {
     const changed = selectedWorkTab !== tabId;
+    const cardsEl = document.querySelector("[data-work-cards]");
+    const prevHeight =
+      changed && cardsEl instanceof HTMLElement
+        ? cardsEl.getBoundingClientRect().height
+        : 0;
     closeProposalMenus(false);
     selectedWorkTab = tabId;
     stayingProposalIds.clear();
     syncWorkTabDom(changed);
-    if (changed && !prefersReducedMotion()) {
-      const cardsEl = document.querySelector("[data-work-cards]");
-      if (
-        cardsEl instanceof HTMLElement &&
-        typeof cardsEl.animate === "function"
-      ) {
-        cancelAnims(cardsEl);
-        cardsEl.animate(
-          [
-            { opacity: 0, transform: "translateY(4px)" },
-            { opacity: 1, transform: "translateY(0)" },
-          ],
-          { duration: 160, easing: SHELL_MOTION_EASE },
-        );
+    if (changed && !prefersReducedMotion() && cardsEl instanceof HTMLElement) {
+      cancelHeightAnim(cardsEl);
+      const nextHeight = cardsEl.getBoundingClientRect().height;
+      if (prevHeight > 0 && nextHeight > 0) {
+        animateHeightTransition(cardsEl, {
+          fromH: prevHeight,
+          toH: nextHeight,
+          fadeIn: true,
+          translateY: 4,
+          duration: 200,
+        });
       }
     }
     if (focusTab) {
@@ -444,8 +473,6 @@ export function createWorkController(deps: WorkControllerDeps) {
     if (!propId) return;
     const body: Record<string, unknown> = { action };
     if (typeof planItFirst === "boolean") body.planItFirst = planItFirst;
-    const prevHeight =
-      action === "toggle-plan" ? 0 : card.getBoundingClientRect().height;
     const revertToggle = (): void => {
       if (action !== "toggle-plan" || typeof planItFirst !== "boolean") return;
       const toggle = card.querySelector("[data-proposal-plan-first]");
@@ -481,7 +508,6 @@ export function createWorkController(deps: WorkControllerDeps) {
         boot.sessionId,
       ) ?? { view: "work" };
       await deps.navigate(window.location.pathname, parsed, "refresh");
-      animateProposalSwap(propId, prevHeight);
     } catch {
       revertToggle();
       pushOverlayStatus("proposal-error", "warn", "Could not update proposal");
@@ -523,7 +549,7 @@ export function createWorkController(deps: WorkControllerDeps) {
     evt.preventDefault();
     evt.stopPropagation();
     const mode = evt.key === "ArrowUp" ? "last" : "first";
-    if (menu.hidden) openProposalMenu(toggle, mode);
+    if (isMenuClosed(menu)) openProposalMenu(toggle, mode);
     else focusProposalMenuRow(getProposalMenuRows(menu), mode);
     return true;
   }
@@ -593,7 +619,7 @@ export function createWorkController(deps: WorkControllerDeps) {
         return handleProposalToggleKeydown(evt, toggle);
       }
       const menu = active.closest(".pair-prop-menu");
-      if (!(menu instanceof HTMLElement) || menu.hidden) return false;
+      if (!(menu instanceof HTMLElement) || isMenuClosed(menu)) return false;
       const rows = getProposalMenuRows(menu);
       if (rows.length === 0) return false;
       evt.preventDefault();
@@ -644,7 +670,7 @@ export function createWorkController(deps: WorkControllerDeps) {
           .closest(".pair-prop-split")
           ?.querySelector(".pair-prop-menu");
         if (menu instanceof HTMLElement) {
-          if (menu.hidden) openProposalMenu(menuToggle, null);
+          if (isMenuClosed(menu)) openProposalMenu(menuToggle, null);
           else closeProposalMenus(false);
         }
         return true;
@@ -701,7 +727,7 @@ export function createWorkController(deps: WorkControllerDeps) {
       const target = evt.target;
       if (!(target instanceof Element)) return;
       const summary = target.closest(
-        ".pair-round-progress-head, .pair-round-summary-head",
+        ".pair-round-progress-head, .pair-round-summary-head, .pair-work-activity-head",
       );
       if (!(summary instanceof HTMLElement)) return;
       const details = summary.parentElement;

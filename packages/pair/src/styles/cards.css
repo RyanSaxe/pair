@@ -125,7 +125,8 @@
   }
   .pair-running-pill,
   .pair-declined-pill,
-  .pair-done-pill {
+  .pair-done-pill,
+  .pair-status-pill {
     display: inline-flex;
     align-items: center;
     padding: 3px 9px;
@@ -141,9 +142,18 @@
     background: var(--wash-2);
     color: var(--fg-3);
   }
-  .pair-done-pill {
+  .pair-done-pill,
+  .pair-status-pill {
     background: var(--wash-2);
     color: var(--fg-2);
+  }
+  .pair-status-pill.is-plan {
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    color: var(--warn-fg);
+  }
+  .pair-status-pill.is-error {
+    background: color-mix(in srgb, var(--red) 14%, transparent);
+    color: var(--red);
   }
   .pair-step-list {
     list-style: none;
@@ -173,7 +183,11 @@
   .pair-step-ic.done {
     color: var(--ok);
   }
+  .pair-step-ic.error {
+    color: var(--red);
+  }
   .pair-step-ic.done svg,
+  .pair-step-ic.error svg,
   .pair-step-ic.clock svg {
     width: 14px;
     height: 14px;
@@ -182,7 +196,8 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
-  .pair-step-ic.done svg {
+  .pair-step-ic.done svg,
+  .pair-step-ic.error svg {
     stroke-width: 2.2;
   }
   .pair-step-ic.clock {
@@ -409,6 +424,16 @@
   }
   @keyframes pair-prop-menu-in {
     from {
+      opacity: 0;
+      transform: scale(0.97) translateY(-2px);
+    }
+  }
+  .pair-pop.pair-prop-menu[data-closing="true"] {
+    pointer-events: none;
+    animation: pair-prop-menu-out 150ms var(--ease) forwards;
+  }
+  @keyframes pair-prop-menu-out {
+    to {
       opacity: 0;
       transform: scale(0.97) translateY(-2px);
     }

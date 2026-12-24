@@ -252,6 +252,17 @@ function resolveNavigateParams(modeOrOpts: NavigateModeOrOptions): {
   };
 }
 
+function captureWorkMotionSnapshot(
+  docEl: Element,
+  parsed: ParsedSessionRoute,
+  opts: ApplyFragmentOpts,
+): ReturnType<typeof snapshotWorkLiveMotion> {
+  if (opts.fromSse || parsed.view === "work") {
+    return snapshotWorkLiveMotion(docEl);
+  }
+  return null;
+}
+
 function isDeletedLivePage404(
   res: Response,
   parsed: ParsedSessionRoute,
@@ -614,7 +625,7 @@ export function createNavigationController(deps: NavigationDeps) {
     });
     const preservedDetails =
       opts.fromSse || opts.preserveScroll ? snapshotOpenDetails(docEl) : null;
-    const workMotionSnap = opts.fromSse ? snapshotWorkLiveMotion(docEl) : null;
+    const workMotionSnap = captureWorkMotionSnapshot(docEl, parsed, opts);
     mountFragmentContent({
       docEl,
       data,

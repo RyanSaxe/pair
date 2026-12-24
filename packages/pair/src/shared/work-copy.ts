@@ -13,8 +13,8 @@ export interface WorkTabDefinition {
 export const WORK_TABS: readonly WorkTabDefinition[] = [
   {
     id: "running",
-    label: "Running",
-    empty: "No work is running in this session.",
+    label: "Active",
+    empty: "No active work in this session.",
   },
   {
     id: "proposed",
@@ -35,10 +35,60 @@ export const WORK_TAB_ORDER: readonly WorkTabId[] = [
 ] as const;
 
 export const WORK_EMPTY_MESSAGES: Readonly<Record<WorkTabId, string>> = {
-  running: "No work is running in this session.",
+  running: "No active work in this session.",
   proposed: "No proposed work.",
   done: "No work is done yet.",
 };
+
+export type WorkCardStatusKind =
+  | "running"
+  | "awaiting-plan"
+  | "idle"
+  | "sub"
+  | "agent"
+  | "done"
+  | "error";
+
+export const WORK_CARD_STATUS_LABELS: Readonly<
+  Record<WorkCardStatusKind, string>
+> = {
+  running: "Running",
+  "awaiting-plan": "Awaiting plan approval",
+  idle: "Idle",
+  sub: "In a sub-session",
+  agent: "In a new agent",
+  done: "Done",
+  error: "Error",
+};
+
+export function resolveWorkCardStatus(input: {
+  readonly state: "here" | "sub" | "agent" | "done";
+  readonly planItFirst: boolean;
+  readonly sessionPhase: string;
+  readonly hasRunningStep: boolean;
+  readonly hasAnySessionRunRunning: boolean;
+  readonly workRunState?: "running" | "done" | "error";
+}): WorkCardStatusKind {
+  if (input.state === "done") return "done";
+  if (input.workRunState === "running") return "running";
+  if (input.state !== "here") {
+    if (input.workRunState === "error") return "error";
+    return input.state;
+  }
+  if (input.hasRunningStep && input.hasAnySessionRunRunning) return "running";
+  if (input.planItFirst && input.sessionPhase === "plan") {
+    return "awaiting-plan";
+  }
+  return input.workRunState === "error" ? "error" : "idle";
+}
+
+export function resolveWorkCardBadgeClass(status: WorkCardStatusKind): string {
+  if (status === "running") return "pair-running-pill";
+  if (status === "done") return "pair-done-pill";
+  if (status === "awaiting-plan") return "pair-status-pill is-plan";
+  if (status === "error") return "pair-status-pill is-error";
+  return "pair-status-pill";
+}
 
 export function isWorkTabId(
   value: string | null | undefined,

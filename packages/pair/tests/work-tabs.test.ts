@@ -105,7 +105,14 @@ void test("Work SSR renders tabs, default Proposed tab, live Round progress abov
     /data-work-new-toggle="1"[^>]*>(?:<svg[\s\S]*?<\/svg>)?<span>New work item<\/span><\/button>/,
   );
   assert.match(html, /data-work-active-tab="proposed"/);
-  assert.match(html, /data-work-tab-count="running">\(1\)<\/span>/);
+  assert.match(
+    html,
+    /data-work-tab-btn="running"><span>Active<\/span><span class="pair-work-count" data-work-tab-count="running">\(1\)<\/span>/,
+  );
+  assert.doesNotMatch(
+    html,
+    /data-work-tab-btn="running"><span>Running<\/span>/,
+  );
   assert.match(html, /data-work-tab-count="proposed">\(1\)<\/span>/);
   assert.match(html, /data-work-tab-count="done">\(1\)<\/span>/);
 
@@ -371,7 +378,7 @@ void test("Direct New work item Start wakes agent and lands in its target tab", 
   );
 });
 
-void test("Direct agent-started cards land in Running (here) and Done (sub, agent)", async (t) => {
+void test("Direct agent-started cards land in Active (here) and Done (sub, agent)", async (t) => {
   const h = await startWorkHarness(t);
   await createBasicSession(h.tools, "agent-direct-ses");
 
@@ -423,4 +430,126 @@ void test("Direct agent-started cards land in Running (here) and Done (sub, agen
     extractRailMarkup(html).includes("data-work-proposed-count"),
     false,
   );
+});
+
+void test("Active work cards reflect honest plan-approval, idle, and live work:<id> run status over HTTP", async (t) => {
+  const h = await startWorkHarness(t);
+  await h.tools.create_collection({
+    id: "honest-work-ses",
+    title: "Honest Work Status",
+    providerId: "pair",
+    lease: makeActiveLease(),
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<p>Plan overview</p>",
+      },
+    ],
+    metadata: {
+      phase: "plan",
+      proposals: [
+        {
+          id: "plan-item",
+          title: "Plan-first migration",
+          delivers: "Write plan before touching storage.",
+          state: "here",
+          planItFirst: true,
+        },
+        {
+          id: "idle-item",
+          title: "Queued cleanup",
+          delivers: "Remove stale fixtures.",
+          state: "here",
+          planItFirst: false,
+        },
+      ],
+    },
+  });
+
+  // With zero live runs: planItFirst in phase "plan" shows Awaiting plan approval, plain here shows Idle (never Running)
+  const initialHtml = await fetchText(`${h.url}/s/honest-work-ses/work`);
+  assert.match(initialHtml, /data-work-tab-btn="running"><span>Active<\/span>/);
+  const planCardStart = initialHtml.indexOf('data-proposal="plan-item"');
+  const idleCardStart = initialHtml.indexOf('data-proposal="idle-item"');
+  assert.ok(planCardStart > 0 && idleCardStart > planCardStart);
+  const planCardHtml = initialHtml.slice(planCardStart, idleCardStart);
+  const idleCardHtml = initialHtml.slice(idleCardStart);
+
+  assert.match(
+    planCardHtml,
+    /data-work-badge="1" data-work-status="awaiting-plan">Awaiting plan approval<\/span>/,
+  );
+  assert.doesNotMatch(planCardHtml, /pair-running-pill|>Running<\/span>/);
+  assert.match(
+    idleCardHtml,
+    /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
+  );
+  assert.doesNotMatch(idleCardHtml, /pair-running-pill|>Running<\/span>/);
+
+  // Start a dedicated live run for work:idle-item with multiple steps
+  await h.tools.set_status({
+    targetId: "honest-work-ses",
+    runId: "work:idle-item",
+    text: "Scanning legacy fixtures",
+    state: "running",
+  });
+  await h.tools.set_status({
+    targetId: "honest-work-ses",
+    runId: "work:idle-item",
+    text: "Deleting unused snapshots",
+    state: "running",
+  });
+
+  const liveHtml = await fetchText(`${h.url}/s/honest-work-ses/work`);
+  const livePlanStart = liveHtml.indexOf('data-proposal="plan-item"');
+  const liveIdleStart = liveHtml.indexOf('data-proposal="idle-item"');
+  const livePlanHtml = liveHtml.slice(livePlanStart, liveIdleStart);
+  const liveRunCardHtml = liveHtml.slice(liveIdleStart);
+
+  // plan-item stays Awaiting plan approval because only work:idle-item is running
+  assert.match(
+    livePlanHtml,
+    /data-work-badge="1" data-work-status="awaiting-plan">Awaiting plan approval<\/span>/,
+  );
+
+  // idle-item now shows pulsing Running badge, live status line, elapsed timer, and expandable activity log
+  assert.match(
+    liveRunCardHtml,
+    /class="pair-running-pill" data-work-badge="1" data-work-status="running">[\s\S]*Running<\/span>/,
+  );
+  assert.match(
+    liveRunCardHtml,
+    /data-work-live-text="1">Deleting unused snapshots<\/p>/,
+  );
+  assert.match(
+    liveRunCardHtml,
+    /class="pair-work-live-elapsed" data-started-at="/,
+  );
+  assert.match(
+    liveRunCardHtml,
+    /<details class="pair-work-activity" data-work-activity="1">[\s\S]*data-work-activity-count="1">2 steps<\/span>[\s\S]*Scanning legacy fixtures[\s\S]*Deleting unused snapshots/,
+  );
+
+  // Finish the work run -> card returns to Idle, idle round-progress card renders disclosure chevron for recent item
+  await h.tools.set_status({
+    targetId: "honest-work-ses",
+    runId: "work:idle-item",
+    text: "Snapshots removed",
+    state: "done",
+  });
+  const doneHtml = await fetchText(`${h.url}/s/honest-work-ses/work`);
+  assert.match(
+    doneHtml,
+    /data-round-progress="idle"[\s\S]*No agents currently working[\s\S]*1 recent[\s\S]*class="pair-disclosure-chevron"/,
+  );
+  const afterIdleCardHtml = doneHtml.slice(
+    doneHtml.indexOf('data-proposal="idle-item"'),
+  );
+  assert.match(
+    afterIdleCardHtml,
+    /data-work-badge="1" data-work-status="idle">Idle<\/span>/,
+  );
+  assert.match(afterIdleCardHtml, /Snapshots removed/);
 });

@@ -300,7 +300,7 @@ function renderWorkView(
   live?: ShellLiveContext,
 ): string {
   const progressSection = renderWorkProgressSection(session, round, live);
-  return renderWorkPageContent({ session, progressSection });
+  return renderWorkPageContent({ session, progressSection, live });
 }
 
 function renderAgreedPreparingStrip(

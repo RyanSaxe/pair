@@ -14,7 +14,10 @@ import { formatDurationMs, formatRelativeAge } from "../shared/time-format.ts";
 import {
   PROPOSAL_MENU_OPTIONS,
   PROPOSAL_PRIMARY_LABELS,
+  WORK_CARD_STATUS_LABELS,
+  resolveWorkCardBadgeClass,
   type ProposalPrimaryAction,
+  type WorkCardStatusKind,
 } from "../shared/work-copy.ts";
 
 export { PAIR_CARDS_CSS, formatDurationMs, formatRelativeAge };
@@ -24,13 +27,31 @@ export interface AgreedCardInput {
   readonly items: readonly PairAgreedItem[];
 }
 
+export interface WorkCardLiveStep {
+  readonly text: string;
+  readonly at: string;
+  readonly status?: "running" | "done" | "error";
+}
+
+export interface WorkCardLiveRun {
+  readonly runId: string;
+  readonly state: "running" | "done" | "error";
+  readonly label?: string;
+  readonly startedAt?: string;
+  readonly updatedAt?: string;
+  readonly steps: readonly WorkCardLiveStep[];
+}
+
 interface WorkCardInput {
   readonly title: string;
   readonly subtitle?: string;
   readonly images?: readonly PairProposalImage[];
-  readonly running?: boolean;
-  readonly badgeLabel?: string;
+  readonly statusKind: WorkCardStatusKind;
+  readonly liveText?: string;
+  readonly liveStartedAt?: string;
+  readonly liveRun?: WorkCardLiveRun;
   readonly steps: readonly PairWorkStep[];
+  readonly nowMs?: number;
 }
 
 export interface ProposalCardInput {
@@ -48,6 +69,11 @@ export interface ProposalCardInput {
   readonly startedWords?: string;
   readonly workTab?: "running" | "proposed" | "done";
   readonly hidden?: boolean;
+  readonly statusKind?: WorkCardStatusKind;
+  readonly liveText?: string;
+  readonly liveStartedAt?: string;
+  readonly liveRun?: WorkCardLiveRun;
+  readonly sessionPhase?: string;
 }
 
 export interface RoundProgressItem {
@@ -166,10 +192,10 @@ export function renderAgreedCard(input: AgreedCardInput): string {
 function renderWorkStepList(steps: readonly PairWorkStep[]): string {
   if (steps.length === 0) return "";
   const rows = steps
-    .map(
-      (step) =>
-        `<li class="pair-step-row" data-status="${escapeHtml(step.status)}">${renderStepDot(step.status)}<span class="pair-step-label">${escapeHtml(step.label)}</span></li>`,
-    )
+    .map((step, index) => {
+      const key = escapeHtml(step.id ?? `step-${index + 1}`);
+      return `<li class="pair-step-row" data-step-key="${key}" data-status="${escapeHtml(step.status)}">${renderStepDot(step.status)}<span class="pair-step-label">${escapeHtml(step.label)}</span></li>`;
+    })
     .join("\n");
   return `<ul class="pair-step-list">${rows}</ul>`;
 }
@@ -188,21 +214,89 @@ function renderProposalImages(
   return `<div class="pair-prop-images">${items}</div>`;
 }
 
-function renderWorkCardBadge(input: WorkCardInput): string {
-  if (input.badgeLabel) {
-    return `<span class="pair-done-pill">${escapeHtml(input.badgeLabel)}</span>`;
+function renderWorkCardBadge(statusKind: WorkCardStatusKind): string {
+  const cls = resolveWorkCardBadgeClass(statusKind);
+  const label = escapeHtml(WORK_CARD_STATUS_LABELS[statusKind]);
+  const pulse =
+    statusKind === "running"
+      ? '<span class="pk-pulse" aria-hidden="true"></span>'
+      : "";
+  return `<span class="${cls}" data-work-badge="1" data-work-status="${statusKind}">${pulse}${label}</span>`;
+}
+
+function renderActivityStepDot(status: "running" | "done" | "error"): string {
+  if (status === "running") {
+    return '<span class="pk-pulse" aria-hidden="true"></span>';
   }
-  const isRunning =
-    input.running ?? input.steps.some((step) => step.status === "running");
-  if (!isRunning) return "";
-  return '<span class="pair-running-pill"><span class="pk-pulse" aria-hidden="true"></span>Running</span>';
+  if (status === "error") {
+    return '<span class="pair-step-ic error" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg></span>';
+  }
+  return renderStepDot("done");
+}
+
+function renderWorkLiveStrip(options: {
+  readonly statusKind: WorkCardStatusKind;
+  readonly liveText?: string;
+  readonly startedAt?: string;
+  readonly nowMs: number;
+}): string {
+  if (options.statusKind !== "running") return "";
+  const text = options.liveText?.trim() ?? "";
+  const startMs = options.startedAt
+    ? Date.parse(options.startedAt)
+    : Number.NaN;
+  const elapsed =
+    options.startedAt && Number.isFinite(startMs)
+      ? `<time class="pair-work-live-elapsed" data-started-at="${escapeHtml(options.startedAt)}">${escapeHtml(formatDurationMs(Math.max(0, options.nowMs - startMs)))}</time>`
+      : "";
+  if (!text && !elapsed) return "";
+  const textEl = text
+    ? `<p class="pair-work-live-text" data-work-live-text="1">${escapeHtml(text)}</p>`
+    : "";
+  return `<div class="pair-work-live" data-work-live="1">${textEl}${elapsed}</div>`;
+}
+
+function renderWorkActivityLog(
+  liveRun: WorkCardLiveRun | undefined,
+  nowMs: number,
+): string {
+  const steps = liveRun?.steps ?? [];
+  if (steps.length === 0) return "";
+  const recent = steps.slice(-20);
+  const noun = recent.length === 1 ? "step" : "steps";
+  const rows = recent
+    .map((step, index) => {
+      const stepStatus = step.status ?? "done";
+      const key = escapeHtml(`${index}:${step.at}:${step.text}`);
+      const relTime = step.at
+        ? `<time class="pair-work-activity-time" data-rel-at="${escapeHtml(step.at)}">${escapeHtml(formatRelativeAge(step.at, nowMs))}</time>`
+        : "";
+      return `<li class="pair-work-activity-row" data-step-key="${key}" data-status="${stepStatus}">${renderActivityStepDot(stepStatus)}<span class="pair-work-activity-note">${escapeHtml(step.text)}</span>${relTime}</li>`;
+    })
+    .join("\n");
+  return `<details class="pair-work-activity" data-work-activity="1">
+  <summary class="pair-work-activity-head">
+    <span class="pair-work-activity-label">Activity</span>
+    <span class="pair-work-activity-count" data-work-activity-count="1">${recent.length} ${noun}</span>
+    <span class="pair-disclosure-chevron" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
+  </summary>
+  <ul class="pair-work-activity-log">${rows}</ul>
+</details>`;
 }
 
 function renderWorkCard(input: WorkCardInput): string {
-  const badge = renderWorkCardBadge(input);
+  const nowMs = input.nowMs ?? Date.now();
+  const badge = renderWorkCardBadge(input.statusKind);
   const subtitle = input.subtitle
     ? `<p class="pair-card-sub">${escapeHtml(input.subtitle)}</p>`
     : "";
+  const liveStrip = renderWorkLiveStrip({
+    statusKind: input.statusKind,
+    liveText: input.liveText,
+    startedAt: input.liveStartedAt,
+    nowMs,
+  });
+  const activityLog = renderWorkActivityLog(input.liveRun, nowMs);
   const images = renderProposalImages(input.images);
   const stepList = renderWorkStepList(input.steps);
   return `<section class="pair-card pair-work-card">
@@ -211,6 +305,8 @@ function renderWorkCard(input: WorkCardInput): string {
     ${badge}
   </div>
   ${subtitle}
+  ${liveStrip}
+  ${activityLog}
   ${images}
   ${stepList}
 </section>`;
@@ -302,12 +398,12 @@ function buildWorkTabAttrs(input: ProposalCardInput): string {
   return `${tabAttr}${hiddenAttr}`;
 }
 
-function resolveActiveBadgeLabel(
+function resolveFallbackActiveStatus(
   state: ProposalPrimaryAction,
-): string | undefined {
-  if (state === "sub") return "In a sub-session";
-  if (state === "agent") return "In a new agent";
-  return undefined;
+): WorkCardStatusKind {
+  if (state === "sub") return "sub";
+  if (state === "agent") return "agent";
+  return "idle";
 }
 
 function renderDeclinedProposalCard(
@@ -371,8 +467,7 @@ export function renderProposalCard(input: ProposalCardInput): string {
       title: input.title,
       subtitle: input.subtitle,
       images: input.images,
-      running: false,
-      badgeLabel: "Done",
+      statusKind: "done",
       steps,
     });
     return `<div id="proposal-${escapeHtml(input.id)}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="done"${tabAttrs}>${workMarkup}</div>`;
@@ -382,11 +477,17 @@ export function renderProposalCard(input: ProposalCardInput): string {
       title: input.title,
       subtitle: input.subtitle,
       images: input.images,
-      running: state === "here",
-      badgeLabel: resolveActiveBadgeLabel(state),
+      statusKind: input.statusKind ?? resolveFallbackActiveStatus(state),
+      liveText: input.liveText,
+      liveStartedAt: input.liveStartedAt,
+      liveRun: input.liveRun,
       steps,
     });
-    return `<div id="proposal-${escapeHtml(input.id)}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}"${tabAttrs}>${workMarkup}</div>`;
+    const planAttr = ` data-plan-first="${input.planItFirst ? "1" : "0"}"`;
+    const phaseAttr = input.sessionPhase
+      ? ` data-session-phase="${escapeHtml(input.sessionPhase)}"`
+      : "";
+    return `<div id="proposal-${escapeHtml(input.id)}" data-proposal="${escapeHtml(input.id)}" data-proposal-state="${escapeHtml(state)}"${tabAttrs}${planAttr}${phaseAttr}>${workMarkup}</div>`;
   }
   if (state === "declined") {
     return renderDeclinedProposalCard(input, tabAttrs);
@@ -488,6 +589,7 @@ export function renderIdleWorkProgressCard(input?: {
     ${dot}
     <span class="pair-round-progress-title is-idle">No agents currently working</span>
     ${countMeta}
+    <span class="pair-disclosure-chevron" aria-hidden="true">${CHEVRON_DOWN_SVG}</span>
   </summary>
   <ul class="pair-prog-list">${rows}</ul>
 </details>`;
