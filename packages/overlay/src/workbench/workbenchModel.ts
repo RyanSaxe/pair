@@ -36,7 +36,6 @@ export type OpenFilterMenu = "scope" | "kind" | "status" | null;
 export type WorkbenchItemTypeLabel =
   | "Ask"
   | "Thread"
-  | "Proposal"
   | "Update"
   | "Note"
   | "Page";
@@ -48,7 +47,6 @@ export interface WorkbenchMessage {
   readonly html?: string;
   readonly tsx?: string;
   readonly ack?: boolean;
-  readonly agreed?: boolean;
   readonly reactions?: string[];
   readonly selectedOptionId?: string;
   readonly delivery?: DeliveryReceipt;
@@ -73,7 +71,6 @@ export interface RemoteEnrichedThread {
   readonly anchorSource?: string;
   readonly anchorBranch?: string;
   readonly anchorHref?: string;
-  readonly agreedMessageId?: string;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
   readonly revision: number | null;
@@ -108,7 +105,6 @@ export interface WorkbenchThreadItem {
   readonly isPinned: boolean;
   readonly pinDocId: string;
   readonly revision: number | null;
-  readonly agreedMessageId?: string;
   readonly activeStatusText?: string;
   readonly acknowledgedMessageId?: string;
   readonly updatedAt: string;
@@ -117,7 +113,7 @@ export interface WorkbenchThreadItem {
 export interface WorkbenchNotificationItem {
   readonly isPinned?: boolean;
   readonly kind: "notification";
-  readonly typeLabel: "Proposal" | "Update";
+  readonly typeLabel: "Update";
   readonly key: string;
   readonly notification: NotificationItem;
   readonly title: string;
@@ -465,7 +461,7 @@ export function setNamespaceInQuery(
     .replace(/\s+/g, " ")
     .trim();
   if (!namespace) return stripped;
-  return stripped ? `in:${namespace} ${stripped}` : `in:${namespace}`;
+  return stripped ? `in:${namespace} ${stripped}` : `in:${namespace} `;
 }
 
 export function collectNamespaces(options: {
@@ -552,11 +548,9 @@ export function isWaitingOnYouMessages(
     readonly ack?: boolean;
     readonly reactions?: readonly string[];
   }[],
-  agreedMessageId?: string,
 ): boolean {
   const last = messages.at(-1);
   if (!last || last.author !== "agent" || last.ack === true) return false;
-  if (agreedMessageId && agreedMessageId === last.id) return false;
   return !last.reactions || last.reactions.length === 0;
 }
 
@@ -578,7 +572,7 @@ export function isNeedsAnswerItem(item: WorkbenchItem): boolean {
 
 export function isWaitingOnYouItem(item: WorkbenchItem): boolean {
   if (item.kind !== "thread" || item.resolved) return false;
-  return isWaitingOnYouMessages(item.messages, item.agreedMessageId);
+  return isWaitingOnYouMessages(item.messages);
 }
 
 export function isWaitingOnAgentItem(item: WorkbenchItem): boolean {
@@ -693,14 +687,6 @@ export function resolveThreadTypeLabel(options: {
   if (options.isExternal && options.firstAuthor === "agent") return "Ask";
   if (!options.resolved && options.firstAuthor === "agent") return "Ask";
   return "Thread";
-}
-
-export function resolveNotificationTypeLabel(
-  notif: Pick<NotificationItem, "category" | "title">,
-): "Proposal" | "Update" {
-  return notif.category === "proposal" || notif.title.startsWith("Proposal:")
-    ? "Proposal"
-    : "Update";
 }
 
 export function applyOptimisticRemotePatch(

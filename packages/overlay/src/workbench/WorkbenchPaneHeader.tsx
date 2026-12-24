@@ -172,11 +172,19 @@ function SplitOpenButton(props: {
   readonly versions: readonly PageVersionEntry[];
   readonly activeVersion: PageVersionEntry;
   readonly onSelectVersion: (version: PageVersionEntry) => void;
+  readonly onReturnFocus?: () => void;
   readonly onOpen: (version: PageVersionEntry) => void;
 }): ReactElement {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
-  const dismiss = useCallback(() => setOpen(false), []);
+  const { onReturnFocus } = props;
+  const dismiss = useCallback(
+    (viaKeyboard = false) => {
+      setOpen(false);
+      if (viaKeyboard) onReturnFocus?.();
+    },
+    [onReturnFocus],
+  );
   useMenuDismiss(open, wrapRef, dismiss);
 
   const { versions, activeVersion } = props;
@@ -214,7 +222,7 @@ function SplitOpenButton(props: {
           role="menu"
           tabIndex={-1}
           aria-label="Page versions"
-          onKeyDown={(ev) => handleSplitMenuKeyDown(ev, dismiss)}
+          onKeyDown={(ev) => handleSplitMenuKeyDown(ev, () => dismiss(true))}
         >
           {versions.map((entry) => {
             const isCur = entry.revision === activeVersion.revision;
@@ -261,6 +269,7 @@ function PageOpenControl(props: {
   readonly hasPrevious: boolean;
   readonly selectedVersion: PageVersionEntry | null;
   readonly onSelectVersion: (version: PageVersionEntry) => void;
+  readonly onReturnFocus?: () => void;
   readonly onOpen: (href?: string) => void;
 }): ReactElement {
   const { item } = props;
@@ -289,6 +298,7 @@ function PageOpenControl(props: {
         versions={versions}
         activeVersion={activeVersion}
         onSelectVersion={props.onSelectVersion}
+        onReturnFocus={props.onReturnFocus}
         onOpen={(version) => props.onOpen(version.href)}
       />
     );
@@ -361,6 +371,7 @@ export function WorkbenchPaneHeader(props: {
   readonly hasPrevious: boolean;
   readonly selectedVersion: PageVersionEntry | null;
   readonly onSelectVersion: (version: PageVersionEntry) => void;
+  readonly onReturnFocus?: () => void;
   readonly onOpenItem: (item: WorkbenchItem) => void;
   readonly onResolveThread: (item: WorkbenchThreadItem) => void;
   readonly onDeleteNote?: (noteId: string) => void;
@@ -408,6 +419,7 @@ export function WorkbenchPaneHeader(props: {
               hasPrevious={props.hasPrevious}
               selectedVersion={props.selectedVersion}
               onSelectVersion={props.onSelectVersion}
+              onReturnFocus={props.onReturnFocus}
               onOpen={(href) =>
                 props.onOpenItem(href ? { ...item, href } : item)
               }

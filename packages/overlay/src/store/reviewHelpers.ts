@@ -11,6 +11,7 @@ import {
 import type {
   Anchor,
   Attachment,
+  DeliveryReceipt,
   FeedbackState,
   InputDescriptor,
   Note,
@@ -32,6 +33,7 @@ import {
   OVERLAY_HOST_ID,
   stickyBottomForElement,
 } from "../lib/dom.ts";
+import { isExplicitPreviewUrl } from "../route.ts";
 import type { OverlayTransport } from "../transport.ts";
 import { readLayoutViewportSize } from "../viewport.ts";
 import {
@@ -264,6 +266,80 @@ function normalizeStatusContext(
     : (context ?? {});
 }
 
+const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
+  "Sent to agent",
+  "Woke agent",
+  "Waiting for agent…",
+]);
+
+export function isWakeDeliveryFailed(
+  msg:
+    | {
+        readonly author: "reviewer" | "agent";
+        readonly delivery?: DeliveryReceipt;
+      }
+    | undefined,
+): boolean {
+  if (msg?.author !== "reviewer") return false;
+  return (
+    msg.delivery?.state === "wake_failed" ||
+    msg.delivery?.state === "wake_unavailable"
+  );
+}
+
+export function resolveVisibleStatusText(
+  messages: readonly {
+    readonly author: "reviewer" | "agent";
+    readonly delivery?: DeliveryReceipt;
+  }[],
+  statusText?: string,
+): string | undefined {
+  if (!statusText) return undefined;
+  const lastMsg = messages.at(-1);
+  if (isWakeDeliveryFailed(lastMsg)) return undefined;
+  if (
+    lastMsg?.author === "agent" &&
+    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
+  ) {
+    return undefined;
+  }
+  return statusText;
+}
+
+const isFailedReviewerDelivery = (
+  author: "reviewer" | "agent" | undefined,
+  state: string | undefined,
+): boolean =>
+  author === "reviewer" &&
+  (state === "wake_unavailable" || state === "wake_failed");
+
+function resolveOptimisticOrFailedStatus(thread: Thread):
+  | { readonly done: true; readonly status: string | undefined }
+  | {
+      readonly done: false;
+      readonly lastAuthor: "reviewer" | "agent" | undefined;
+      readonly lastDeliveryState: string | undefined;
+    } {
+  if (thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
+    return { done: true, status: "Sending…" };
+  }
+  const lastMsg = thread.messages.at(-1);
+  const lastAuthor = lastMsg?.author;
+  const lastDeliveryState = lastMsg?.delivery?.state;
+  if (lastMsg?.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
+    return {
+      done: true,
+      status: isDeliveredReviewerFallback(lastAuthor, lastDeliveryState)
+        ? "Sent to agent"
+        : undefined,
+    };
+  }
+  if (isFailedReviewerDelivery(lastAuthor, lastDeliveryState)) {
+    return { done: true, status: undefined };
+  }
+  return { done: false, lastAuthor, lastDeliveryState };
+}
+
 export function activeThreadStatus(
   target:
     | PopoverTarget
@@ -279,21 +355,14 @@ export function activeThreadStatus(
     | { readonly artifactId?: string; readonly runs?: FeedbackState["runs"] },
 ): string | undefined {
   if (target?.kind !== "thread") return undefined;
-  if (target.thread.id.startsWith(OPTIMISTIC_ID_PREFIX)) return "Sending…";
-  const lastMsg = target.thread.messages.at(-1);
-  const lastAuthor = lastMsg?.author;
-  const lastDeliveryState = lastMsg?.delivery?.state;
-  if (lastMsg?.id.startsWith(OPTIMISTIC_ID_PREFIX)) {
-    return isDeliveredReviewerFallback(lastAuthor, lastDeliveryState)
-      ? "Sent to agent"
-      : undefined;
-  }
+  const early = resolveOptimisticOrFailedStatus(target.thread);
+  if (early.done) return early.status;
   const { artifactId, runs } = normalizeStatusContext(context);
   return resolveThreadActiveStatus({
     threadId: target.thread.id,
     artifactId,
-    lastAuthor,
-    lastDeliveryState,
+    lastAuthor: early.lastAuthor,
+    lastDeliveryState: early.lastDeliveryState,
     status,
     runs,
   });
@@ -637,14 +706,16 @@ export function openFeedbackSelection(
   }
   const thread = ctx.threads.find((item) => item.id === id);
   if (thread && !ctx.skipScroll) scrollAnchorIfOffscreen(thread.anchor);
-  const ackKey = claimThreadReadAck(ctx.transport, thread);
-  if (ackKey !== null) {
-    void ctx.transport
-      .send({ type: "update_thread", threadId: id, unread: false })
-      .catch(() => {
-        const acked = sentThreadReadAcks.get(ctx.transport);
-        if (acked?.get(id) === ackKey) acked.delete(id);
-      });
+  if (!isExplicitPreviewUrl()) {
+    const ackKey = claimThreadReadAck(ctx.transport, thread);
+    if (ackKey !== null) {
+      void ctx.transport
+        .send({ type: "update_thread", threadId: id, unread: false })
+        .catch(() => {
+          const acked = sentThreadReadAcks.get(ctx.transport);
+          if (acked?.get(id) === ackKey) acked.delete(id);
+        });
+    }
   }
   return {
     selection: { kind: "thread", threadId: id },

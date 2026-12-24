@@ -3,10 +3,12 @@ import test from "node:test";
 import type { SearchHit } from "@ryansaxe/pair-protocol";
 import type { FeedbackState } from "@ryansaxe/pair-protocol/overlay-types";
 import {
+  activeThreadStatus,
   countSendItems,
   formatInputEntry,
   listChangedFilledInputs,
   partitionReviewQueue,
+  resolveVisibleStatusText,
 } from "../src/store/reviewHelpers.ts";
 import { readOverlayDistFile } from "../src/index.ts";
 import {
@@ -14,6 +16,7 @@ import {
   deriveConsoleModel,
   reduceConsoleState,
 } from "../src/console/consoleMachine.ts";
+import { selectStatusPill } from "../src/console/statusModel.ts";
 import {
   DOCK_ICON_PRIORITIES,
   partitionByPriority,
@@ -23,14 +26,28 @@ import {
   reduceDockState,
 } from "../src/dock/dockMachine.ts";
 import {
+  createBlankScene,
+  EMPTY_SCENE_HISTORY,
+  pushSceneHistory,
+  redoSceneHistory,
+  undoSceneHistory,
+} from "../src/drawing/scene.ts";
+import { shouldCollapseSheet } from "../src/hooks/surfaceInteraction.ts";
+import {
   createPointerStore,
   IDLE_POINTER_PHASE,
   reducePointerPhase,
 } from "../src/targeting/pointerMachine.ts";
-import { closePopoverDraft } from "../src/store/commands.ts";
+import {
+  closePopoverDraft,
+  formatSubmissionError,
+  SAVE_ERROR_TEXT,
+  STALE_SUBMISSION_ERROR_TEXT,
+} from "../src/store/commands.ts";
 import type { PopoverSurface } from "../src/store/overlayStore.ts";
 import {
   createHttpTransport,
+  HttpTransportError,
   type OverlayAction,
   type OverlayTransport,
 } from "../src/transport.ts";
@@ -610,4 +627,230 @@ void test("reducePointerPhase transitions hover, drag-box, and selection cleanly
   store.dispatch({ type: "drag_end" });
   assert.equal(store.getState().kind, "idle");
   unsub();
+});
+
+void test("selectStatusPill preserves active running runs alongside wake_unavailable and surfaces error runs alongside revision_ready", () => {
+  const baseFeedback: FeedbackState = {
+    artifactId: "art-1",
+    lastEventId: 5,
+    notes: [],
+    threads: [
+      {
+        id: "thr-1",
+        anchor: { kind: "page" },
+        messages: [
+          {
+            id: "m-1",
+            author: "reviewer",
+            markdown: "Need help",
+            attachments: [],
+            delivery: {
+              state: "wake_unavailable",
+              updatedAt: "2026-12-24T12:05:00Z",
+            },
+            createdAt: "2026-12-24T12:05:00Z",
+          },
+        ],
+        includeInReview: true,
+        resolved: false,
+        unread: false,
+        createdAt: "2026-12-24T12:05:00Z",
+        updatedAt: "2026-12-24T12:05:00Z",
+      },
+    ],
+    submissions: [],
+    inputs: {},
+    runs: {
+      "run-active": {
+        runId: "run-active",
+        label: "Builder",
+        state: "running",
+        startedAt: "2026-12-24T12:00:00Z",
+        updatedAt: "2026-12-24T12:01:00Z",
+        steps: [{ text: "Building bundle", at: "2026-12-24T12:01:00Z" }],
+      },
+    },
+  };
+
+  // B2: active running run must stay visible alongside wake_unavailable shelf
+  const runningWithWake = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: baseFeedback,
+    nowMs: Date.parse("2026-12-24T12:06:00Z"),
+  });
+  assert.ok(runningWithWake);
+  assert.equal(runningWithWake.busy, true);
+  assert.equal(runningWithWake.runs?.[0]?.runId, "run-active");
+  assert.ok(
+    runningWithWake.shelves?.some((s) =>
+      s.text.includes("Agent not connected"),
+    ),
+  );
+
+  // B3: unrelated active artifact status must not mask a thread's failed wake delivery
+  const thread = baseFeedback.threads[0];
+  assert.ok(thread);
+  assert.equal(
+    activeThreadStatus(
+      { kind: "thread", thread },
+      { targetId: "art-1", text: "Refactoring auth…", state: "running" },
+      { artifactId: "art-1", runs: baseFeedback.runs },
+    ),
+    undefined,
+  );
+  assert.equal(
+    resolveVisibleStatusText(thread.messages, "Refactoring auth…"),
+    undefined,
+  );
+
+  // B4: revision_ready must not hide a state:"error" run
+  const crashedFeedback: FeedbackState = {
+    ...baseFeedback,
+    threads: [],
+    runs: {
+      "run-err": {
+        runId: "run-err",
+        label: "Builder",
+        state: "error",
+        startedAt: "2026-12-24T12:00:00Z",
+        updatedAt: "2026-12-24T12:02:00Z",
+        steps: [{ text: "crashed: disk full", at: "2026-12-24T12:02:00Z" }],
+      },
+    },
+  };
+  const errorWithRev = selectStatusPill({
+    connectionState: "connected",
+    sending: false,
+    feedback: crashedFeedback,
+    revision: 2,
+    loadedRevision: 1,
+    nowMs: Date.parse("2026-12-24T12:03:00Z"),
+  });
+  assert.ok(errorWithRev);
+  assert.equal(errorWithRev.tone, "danger");
+  assert.match(errorWithRev.text, /crashed: disk full/);
+  assert.ok(
+    errorWithRev.shelves?.some((s) => s.action?.kind === "reload_revision"),
+  );
+});
+
+void test("HttpTransportError parses server JSON errors for pingRun and formatSubmissionError distinguishes HTTP 409 conflicts", async () => {
+  assert.equal(
+    formatSubmissionError(
+      new HttpTransportError("Overlay request failed (409)", {
+        status: 409,
+        serverError: "Round 2 is being prepared.",
+      }),
+    ),
+    "Round 2 is being prepared.",
+  );
+  assert.equal(
+    formatSubmissionError(
+      new HttpTransportError("Overlay request failed (409)", { status: 409 }),
+    ),
+    STALE_SUBMISSION_ERROR_TEXT,
+  );
+  assert.equal(
+    formatSubmissionError(new Error("network offline")),
+    SAVE_ERROR_TEXT,
+  );
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ ok: false, error: "No active agent connected." }),
+      { status: 409, headers: { "content-type": "application/json" } },
+    );
+  try {
+    const transport = createHttpTransport({
+      artifactId: "art-1",
+      title: "Doc",
+      apiBase: "http://127.0.0.1:4886/__pair/api/artifacts/art-1",
+      revision: 1,
+      hasPrevious: false,
+    });
+    await assert.rejects(
+      () => transport.pingRun?.("run-1") ?? Promise.resolve(),
+      (err: unknown) =>
+        err instanceof HttpTransportError &&
+        err.status === 409 &&
+        err.serverError === "No active agent connected.",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+void test("SceneHistory undoes and redoes moves, renames, and clears, and clears redo on new mutations", () => {
+  const box = {
+    id: "box-1",
+    type: "rectangle" as const,
+    x: 10,
+    y: 20,
+    width: 100,
+    height: 40,
+    strokeColor: "#1e66f5",
+    text: "Start",
+  };
+  const s0 = createBlankScene({ width: 400, height: 300, elements: [box] });
+  const movedBox = { ...box, x: 80, y: 90 };
+  const s1 = { ...s0, elements: [movedBox] };
+  const s2 = { ...s1, elements: [{ ...movedBox, text: "Renamed" }] };
+
+  let history = pushSceneHistory(EMPTY_SCENE_HISTORY, s0);
+  history = pushSceneHistory(history, s1);
+
+  const u1 = undoSceneHistory(history, s2);
+  assert.ok(u1);
+  assert.equal(u1.scene.elements[0]?.text, "Start");
+  assert.equal(u1.scene.elements[0]?.x, 80);
+
+  const u2 = undoSceneHistory(u1.history, u1.scene);
+  assert.ok(u2);
+  assert.equal(u2.scene.elements[0]?.x, 10);
+
+  const r1 = redoSceneHistory(u2.history, u2.scene);
+  assert.ok(r1);
+  assert.equal(r1.scene.elements[0]?.x, 80);
+
+  // New mutation clears redo stack
+  const afterNew = pushSceneHistory(r1.history, r1.scene);
+  assert.equal(afterNew.redo.length, 0);
+});
+
+void test("shouldCollapseSheet ignores 15px accidental drag on 174px landscape sheet and collapses on deliberate drag or fast flick", () => {
+  assert.equal(
+    shouldCollapseSheet({
+      detent: "fit",
+      startHeight: 174,
+      finalHeight: 159,
+      travel: 15,
+      velocity: 0.1,
+      tall: false,
+    }),
+    false,
+  );
+  assert.equal(
+    shouldCollapseSheet({
+      detent: "fit",
+      startHeight: 174,
+      finalHeight: 109,
+      travel: 65,
+      velocity: 0.15,
+      tall: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldCollapseSheet({
+      detent: "fit",
+      startHeight: 174,
+      finalHeight: 144,
+      travel: 30,
+      velocity: 0.85,
+      tall: false,
+    }),
+    true,
+  );
 });

@@ -145,6 +145,14 @@ function resolveThreadLiveMeta(props: {
   };
 }
 
+const isMessageAcknowledged = (
+  msg: WorkbenchMessage | undefined,
+  acknowledgedMessageId: string | undefined,
+): boolean =>
+  msg?.author === "reviewer" &&
+  acknowledgedMessageId !== undefined &&
+  acknowledgedMessageId === msg.id;
+
 function ThreadLiveFooter(props: {
   readonly item: WorkbenchThreadItem;
   readonly pendingCount: number;
@@ -154,33 +162,16 @@ function ThreadLiveFooter(props: {
     req: WakeRetryRequest,
   ) => Promise<DeliveryReceipt | undefined> | void;
 }): ReactElement | null {
-  if (props.statusText) {
-    return (
-      <ThreadWorkingRow
-        statusText={props.statusText}
-        rowClassName="cw-msg is-agent"
-        whoClassName="cw-msg-who"
-        iconClassName="cw-agent-ic"
-      />
-    );
-  }
-  if (props.pendingCount > 0) return null;
   const lastMsg = props.item.messages.at(-1);
-  if (
-    lastMsg?.author === "reviewer" &&
-    props.acknowledgedMessageId !== undefined &&
-    props.acknowledgedMessageId === lastMsg.id
-  ) {
-    return (
-      <div className="msg-foot">
-        <MessageAckBadge label="Sent to agent" />
-      </div>
-    );
-  }
-  if (lastMsg?.delivery && isWakeDeliveryFailed(lastMsg)) {
+  const acked = isMessageAcknowledged(lastMsg, props.acknowledgedMessageId);
+  const failedDelivery =
+    props.pendingCount === 0 && !acked && isWakeDeliveryFailed(lastMsg)
+      ? lastMsg?.delivery
+      : undefined;
+  if (failedDelivery && lastMsg) {
     return (
       <WakeDeliveryBanner
-        receipt={lastMsg.delivery}
+        receipt={failedDelivery}
         retryTarget={{
           targetKind: "thread",
           targetId: props.item.threadId,
@@ -191,7 +182,22 @@ function ThreadLiveFooter(props: {
       />
     );
   }
-  return null;
+  if (props.statusText) {
+    return (
+      <ThreadWorkingRow
+        statusText={props.statusText}
+        rowClassName="cw-msg is-agent"
+        whoClassName="cw-msg-who"
+        iconClassName="cw-agent-ic"
+      />
+    );
+  }
+  if (props.pendingCount > 0 || !acked) return null;
+  return (
+    <div className="msg-foot">
+      <MessageAckBadge label="Sent to agent" />
+    </div>
+  );
 }
 
 function findOpeningAskMsg(item: WorkbenchThreadItem): WorkbenchMessage | null {
@@ -692,14 +698,16 @@ export function WorkbenchDetailPane(refs: {
           revision={props.revision}
           hasPrevious={props.hasPrevious}
           selectedVersion={active.activePageVersion}
-          onSelectVersion={(version) =>
+          onSelectVersion={(version) => {
             props.workbenchStore.patch({
               selectedPageVersion: { itemKey: item.key, version },
-            })
-          }
+            });
+            handlers.focusSearchHome();
+          }}
+          onReturnFocus={handlers.focusSearchHome}
           onOpenItem={handlers.openItem}
           onResolveThread={handlers.resolveThread}
-          onDeleteNote={props.onDeleteNote}
+          onDeleteNote={handlers.deleteNote}
           onTogglePin={client.togglePinByDocId}
         />
       )}
@@ -718,7 +726,13 @@ export function WorkbenchDetailPane(refs: {
       {props.undoDelete && (
         <output className="cw-toast">
           <span>Note {props.undoDelete.noteNumber} deleted</span>
-          <button type="button" onClick={props.undoDelete.undo}>
+          <button
+            type="button"
+            onClick={() => {
+              props.undoDelete?.undo();
+              handlers.focusSearchHome();
+            }}
+          >
             Undo
           </button>
         </output>

@@ -5,7 +5,7 @@
  * Pure UI — zero `useEffect` / `useLayoutEffect`.
  */
 import type { ReactElement, RefObject } from "react";
-import { Fragment, useRef } from "react";
+import { Fragment, useRef, useState } from "react";
 import {
   Archive,
   ArrowUpRight,
@@ -410,20 +410,20 @@ function HubDraftsList(props: {
 
 function HubLivePreview(props: {
   readonly item: ArtifactIndexEntry;
-  readonly liveness: HubLiveness;
   readonly onOpenHub: (item: ArtifactIndexEntry) => void;
 }): ReactElement {
-  const { item, liveness } = props;
-  if (item.format === "proxy" && liveness !== "live") {
+  const { item } = props;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const previewSrc = buildCanonicalPreviewSrc(item.url, detectDocumentTheme());
+  if (item.format === "proxy" && failedSrc === previewSrc) {
     return (
       <p className="cw-hub-muted-note">
         Proxied app at{" "}
         <code>{formatProxyHost(item.proxyTarget) ?? "upstream"}</code> is
-        currently offline.
+        unreachable.
       </p>
     );
   }
-  const previewSrc = buildCanonicalPreviewSrc(item.url, detectDocumentTheme());
   return (
     <button
       type="button"
@@ -440,6 +440,7 @@ function HubLivePreview(props: {
           sandbox="allow-scripts"
           tabIndex={-1}
           loading="lazy"
+          onError={() => setFailedSrc(previewSrc)}
         />
       </span>
       <span className="cw-hub-preview-badge" aria-hidden="true">
@@ -638,11 +639,7 @@ function WorkbenchHubPane(props: {
           {pages.length > 0 ? (
             <HubPagesList pages={pages} unseenPageIds={props.unseenPageIds} />
           ) : (
-            <HubLivePreview
-              item={item}
-              liveness={liveness}
-              onOpenHub={props.onOpenHub}
-            />
+            <HubLivePreview item={item} onOpenHub={props.onOpenHub} />
           )}
           {threads.length > 0 && (
             <HubThreadsList hubUrl={item.url} threads={threads} />

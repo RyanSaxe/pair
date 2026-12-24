@@ -15,6 +15,7 @@ import {
   Maximize2,
   MousePointer2,
   Pencil,
+  Redo2,
   Square,
   Trash2,
   Type,
@@ -27,23 +28,28 @@ import {
   commitTextToScene,
   createDraftElement,
   cropRegionSceneForExport,
+  EMPTY_SCENE_HISTORY,
   expandStageCanvas,
   findRenameTarget,
   fitSizeToViewport,
   getStageAttachStatus,
   hitElement,
   moveElementsWithEdges,
+  pushSceneHistory,
+  redoSceneHistory,
   RESIZE_HANDLES,
   resizeStageScene,
   resolveDrawingTheme,
   setStageAttachStatus,
   subscribeStageAttachStatus,
+  undoSceneHistory,
   updateDraftElement,
   validateSceneForExport,
   type DrawTool,
   type ExcalidrawScene,
   type ResizeOrigin,
   type SceneElement,
+  type SceneHistory,
 } from "../drawing/scene.ts";
 import { useModalFocus } from "../hooks/useModalFocus.ts";
 import type { StageEdit, StageMode } from "../store/overlayStore.ts";
@@ -68,8 +74,14 @@ type StageInteraction =
       startY: number;
       origX: number;
       origY: number;
+      beforeScene: ExcalidrawScene;
+      moved: boolean;
     }
-  | ({ kind: "resizing" } & ResizeOrigin)
+  | ({
+      kind: "resizing";
+      beforeScene: ExcalidrawScene;
+      resized: boolean;
+    } & ResizeOrigin)
   | { kind: "text"; x: number; y: number; value: string; renameId?: string };
 
 const IDLE: StageInteraction = { kind: "idle" };
@@ -251,6 +263,7 @@ function StageToolbar(props: {
   tool: DrawTool;
   color: string;
   canUndo: boolean;
+  canRedo: boolean;
   canClear: boolean;
   attaching: boolean;
   stageMode?: StageMode;
@@ -259,6 +272,7 @@ function StageToolbar(props: {
   onSelectTool: (tool: DrawTool) => void;
   onSelectColor: (color: string) => void;
   onUndo: () => void;
+  onRedo: () => void;
   onClear: () => void;
   onMoreCanvas: () => void;
   onAttach: () => void;
@@ -305,6 +319,12 @@ function StageToolbar(props: {
           Icon={Undo2}
           disabled={!props.canUndo}
           onClick={props.onUndo}
+        />
+        <ToolBtn
+          label="Redo"
+          Icon={Redo2}
+          disabled={!props.canRedo}
+          onClick={props.onRedo}
         />
         <ToolBtn
           label="Clear drawing"
@@ -379,6 +399,20 @@ function canSwitchToRegion(
   return stageMode === "diagram" && Boolean(availableModes?.includes("region"));
 }
 
+function resolveHistoryKeyAction(
+  event: KeyboardEvent<HTMLDivElement>,
+): "undo" | "redo" | null {
+  if (event.altKey) return null;
+  const key = event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && key === "z") {
+    return event.shiftKey ? "redo" : "undo";
+  }
+  if (event.ctrlKey && !event.metaKey && !event.shiftKey && key === "y") {
+    return "redo";
+  }
+  return null;
+}
+
 export function DrawingStage(props: DrawingStageProps): ReactElement {
   const { scene, onEdit } = props;
   const activeTheme = resolveDrawingTheme(props.theme);
@@ -391,7 +425,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   const dims = safeCanvasDimensions(scene);
   const [tool, setTool] = useState<DrawTool>(initialStageTool(props.stageMode));
   const [color, setColor] = useState<string>(STAGE_SWATCHES[0]);
-  const [undoSnapshot, setUndoSnapshot] = useState<SceneElement[] | null>(null);
+  const [history, setHistory] = useState<SceneHistory>(EMPTY_SCENE_HISTORY);
   const [interaction, setInteraction] = useState<StageInteraction>(IDLE);
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -439,13 +473,19 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
     );
   };
 
-  const commitText = (): ExcalidrawScene => {
-    if (interaction.kind !== "text") return scene;
+  const commitText = (): {
+    readonly scene: ExcalidrawScene;
+    readonly history: SceneHistory;
+  } => {
+    if (interaction.kind !== "text") return { scene, history };
     skipBlurCommitRef.current = true;
     const updated = commitTextToScene(scene, interaction, color);
-    if (updated) onChangeScene(updated);
     setInteraction(IDLE);
-    return updated ?? scene;
+    if (!updated) return { scene, history };
+    const nextHistory = pushSceneHistory(history, scene);
+    setHistory(nextHistory);
+    onChangeScene(updated);
+    return { scene: updated, history: nextHistory };
   };
 
   const onSvgDown = (event: PointerEvent<SVGSVGElement>): void => {
@@ -472,6 +512,8 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
         startY: pt.y,
         origX: hit.x,
         origY: hit.y,
+        beforeScene: scene,
+        moved: false,
       });
       return;
     }
@@ -489,11 +531,16 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       dims,
     );
     if (interaction.kind === "moving") {
+      const dx = pt.x - interaction.startX;
+      const dy = pt.y - interaction.startY;
+      if (!interaction.moved && (dx !== 0 || dy !== 0)) {
+        setInteraction({ ...interaction, moved: true });
+      }
       onChangeScene({
         ...scene,
         elements: moveElementsWithEdges(scene.elements, interaction, {
-          dx: pt.x - interaction.startX,
-          dy: pt.y - interaction.startY,
+          dx,
+          dy,
         }),
       });
     } else if (interaction.kind === "drawing") {
@@ -506,10 +553,22 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
 
   const onSvgUp = (): void => {
     if (interaction.kind === "drawing") {
+      setHistory((prev) => pushSceneHistory(prev, scene));
       onChangeScene({
         ...scene,
         elements: [...scene.elements, interaction.element],
       });
+    } else if (interaction.kind === "moving" && interaction.moved) {
+      setHistory((prev) => pushSceneHistory(prev, interaction.beforeScene));
+    }
+    if (interaction.kind === "drawing" || interaction.kind === "moving") {
+      setInteraction(IDLE);
+    }
+  };
+
+  const onSvgCancel = (): void => {
+    if (interaction.kind === "moving" && interaction.moved) {
+      onChangeScene(interaction.beforeScene);
     }
     if (interaction.kind === "drawing" || interaction.kind === "moving") {
       setInteraction(IDLE);
@@ -523,16 +582,19 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
   };
 
   const performUndo = (): void => {
-    commitText();
-    if (undoSnapshot !== null && scene.elements.length === 0) {
-      onChangeScene({ ...scene, elements: undoSnapshot });
-      setUndoSnapshot(null);
-      return;
-    }
-    setUndoSnapshot(null);
-    if (scene.elements.length > 0) {
-      onChangeScene({ ...scene, elements: scene.elements.slice(0, -1) });
-    }
+    const committed = commitText();
+    const step = undoSceneHistory(committed.history, committed.scene);
+    if (!step) return;
+    setHistory(step.history);
+    onChangeScene(step.scene);
+  };
+
+  const performRedo = (): void => {
+    const committed = commitText();
+    const step = redoSceneHistory(committed.history, committed.scene);
+    if (!step) return;
+    setHistory(step.history);
+    onChangeScene(step.scene);
   };
 
   const onScrimKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
@@ -546,14 +608,16 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
       event.preventDefault();
       event.stopPropagation();
       finishFromScrim();
-    } else if (interaction.kind === "text") {
       return;
-    } else if (
-      (event.metaKey || event.ctrlKey) &&
-      event.key.toLowerCase() === "z"
-    ) {
+    }
+    if (interaction.kind === "text") return;
+    const historyAction = resolveHistoryKeyAction(event);
+    if (historyAction === "undo") {
       event.preventDefault();
       performUndo();
+    } else if (historyAction === "redo") {
+      event.preventDefault();
+      performRedo();
     } else if (event.key === "Enter") {
       event.preventDefault();
       attemptAttach(scene);
@@ -593,6 +657,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
             showRegionSwitch={showRegionFallback}
             onSwitchToRegion={() => {
               setStageAttachStatus({ kind: "idle" });
+              setHistory(EMPTY_SCENE_HISTORY);
               onEdit({ kind: "switch_mode", mode: "region" });
               setTool("pen");
             }}
@@ -629,6 +694,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
             onPointerDown={onSvgDown}
             onPointerMove={onSvgMove}
             onPointerUp={onSvgUp}
+            onPointerCancel={onSvgCancel}
             onDoubleClick={(e) => {
               const target = findRenameTarget(
                 scene.elements,
@@ -671,7 +737,7 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
               className="stage-handle"
               data-h={h}
               onPointerDown={(e) => {
-                commitText();
+                const committed = commitText();
                 e.stopPropagation();
                 try {
                   e.currentTarget.setPointerCapture(e.pointerId);
@@ -685,11 +751,16 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
                   startY: e.clientY,
                   origW: dims.width,
                   origH: dims.height,
+                  beforeScene: committed.scene,
+                  resized: false,
                 });
               }}
               onPointerMove={(e) => {
                 if (interaction.kind !== "resizing") return;
                 manuallyResizedRef.current = true;
+                if (!interaction.resized) {
+                  setInteraction({ ...interaction, resized: true });
+                }
                 onChangeScene(
                   resizeStageScene(scene, interaction, {
                     x: e.clientX,
@@ -697,22 +768,43 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
                   }),
                 );
               }}
-              onPointerUp={() => setInteraction(IDLE)}
-              onPointerCancel={() => setInteraction(IDLE)}
-              onLostPointerCapture={() => setInteraction(IDLE)}
+              onPointerUp={() => {
+                if (interaction.kind === "resizing" && interaction.resized) {
+                  setHistory((prev) =>
+                    pushSceneHistory(prev, interaction.beforeScene),
+                  );
+                }
+                setInteraction(IDLE);
+              }}
+              onPointerCancel={() => {
+                if (interaction.kind === "resizing" && interaction.resized) {
+                  onChangeScene(interaction.beforeScene);
+                }
+                setInteraction(IDLE);
+              }}
+              onLostPointerCapture={() => {
+                if (interaction.kind === "resizing" && interaction.resized) {
+                  setHistory((prev) =>
+                    pushSceneHistory(prev, interaction.beforeScene),
+                  );
+                }
+                setInteraction(IDLE);
+              }}
             />
           ))}
         </div>
         <StageToolbar
           tool={tool}
           color={color}
-          canUndo={scene.elements.length > 0 || undoSnapshot !== null}
+          canUndo={history.undo.length > 0}
+          canRedo={history.redo.length > 0}
           canClear={scene.elements.length > 0}
           attaching={attaching}
           stageMode={props.stageMode}
           availableModes={props.availableModes}
           onSwitchStageMode={(mode) => {
             setStageAttachStatus({ kind: "idle" });
+            setHistory(EMPTY_SCENE_HISTORY);
             onEdit({ kind: "switch_mode", mode });
           }}
           onSelectTool={(nextTool) => {
@@ -721,17 +813,20 @@ export function DrawingStage(props: DrawingStageProps): ReactElement {
           }}
           onSelectColor={setColor}
           onUndo={performUndo}
+          onRedo={performRedo}
           onClear={() => {
-            commitText();
-            setUndoSnapshot(scene.elements);
-            onChangeScene({ ...scene, elements: [] });
+            const committed = commitText();
+            if (committed.scene.elements.length === 0) return;
+            setHistory(pushSceneHistory(committed.history, committed.scene));
+            onChangeScene({ ...committed.scene, elements: [] });
           }}
           onMoreCanvas={() => {
-            commitText();
+            const committed = commitText();
             manuallyResizedRef.current = true;
-            onChangeScene(expandStageCanvas(scene));
+            setHistory(pushSceneHistory(committed.history, committed.scene));
+            onChangeScene(expandStageCanvas(committed.scene));
           }}
-          onAttach={() => attemptAttach(commitText())}
+          onAttach={() => attemptAttach(commitText().scene)}
           onCancel={onCancel}
         />
       </dialog>

@@ -473,6 +473,8 @@ export function commitTextToScene(
   const trimmed = input.value.trim();
   if (trimmed.length === 0) return null;
   if (input.renameId) {
+    const existing = scene.elements.find((el) => el.id === input.renameId);
+    if (!existing || existing.text === trimmed) return null;
     return {
       ...scene,
       elements: scene.elements.map((el) =>
@@ -508,6 +510,60 @@ export function findRenameTarget(
     y: hit.y + Math.round(hit.height / 2) - 12,
     value: hit.text,
     renameId: hit.id,
+  };
+}
+
+// ── Scene Snapshot Undo / Redo History ──
+
+export interface SceneHistory {
+  readonly undo: readonly ExcalidrawScene[];
+  readonly redo: readonly ExcalidrawScene[];
+}
+
+export const EMPTY_SCENE_HISTORY: SceneHistory = { undo: [], redo: [] };
+const MAX_SCENE_HISTORY = 100;
+
+export function pushSceneHistory(
+  history: SceneHistory,
+  previous: ExcalidrawScene,
+): SceneHistory {
+  const nextUndo =
+    history.undo.length >= MAX_SCENE_HISTORY
+      ? [
+          ...history.undo.slice(history.undo.length - MAX_SCENE_HISTORY + 1),
+          previous,
+        ]
+      : [...history.undo, previous];
+  return { undo: nextUndo, redo: [] };
+}
+
+export function undoSceneHistory(
+  history: SceneHistory,
+  current: ExcalidrawScene,
+): { readonly history: SceneHistory; readonly scene: ExcalidrawScene } | null {
+  const target = history.undo.at(-1);
+  if (!target) return null;
+  return {
+    scene: target,
+    history: {
+      undo: history.undo.slice(0, -1),
+      redo: [...history.redo, current],
+    },
+  };
+}
+
+export function redoSceneHistory(
+  history: SceneHistory,
+  current: ExcalidrawScene,
+): { readonly history: SceneHistory; readonly scene: ExcalidrawScene } | null {
+  const target = history.redo.at(-1);
+  if (!target) return null;
+  return {
+    scene: target,
+    history: {
+      undo: [...history.undo, current],
+      redo: history.redo.slice(0, -1),
+    },
   };
 }
 

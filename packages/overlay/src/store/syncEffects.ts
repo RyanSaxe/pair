@@ -19,6 +19,7 @@ import {
   matchesActiveCollectionPage,
   notifyLiveOutlineUpdate,
 } from "../lib/navigation.ts";
+import { isExplicitPreviewUrl } from "../route.ts";
 import {
   nextCalmClockDelayMs,
   SENT_TOAST_DURATION_MS,
@@ -192,21 +193,27 @@ function commitSeenReplies(
   rt.store.patch({ seenReplies: next });
 }
 
+const resolveAckMessageId = (
+  thread: Thread | undefined,
+  explicitMessageId?: string,
+): string =>
+  explicitMessageId ??
+  thread?.messages.at(-1)?.id ??
+  thread?.updatedAt ??
+  "unread";
+
 function ackThreadRead(
   rt: SyncInternals,
   threadId: string,
   explicitMessageId?: string,
 ): void {
+  if (isExplicitPreviewUrl()) return;
   const thread = rt.store
     .getState()
     .rawFeedback.threads.find((t) => t.id === threadId);
   const isUnread =
     rt.rawUnreadByThread.get(threadId) === true || thread?.unread === true;
-  const messageId =
-    explicitMessageId ??
-    thread?.messages.at(-1)?.id ??
-    thread?.updatedAt ??
-    "unread";
+  const messageId = resolveAckMessageId(thread, explicitMessageId);
   if (
     !shouldSendThreadReadAck({
       threadId,
@@ -555,6 +562,7 @@ export function createOverlaySyncRuntime(opts: {
   };
 
   const markThreadSeen = (threadId: string): void => {
+    if (isExplicitPreviewUrl()) return;
     const curBanner = rt.store.getState().banner;
     if (curBanner?.kind === "thread_reply" && curBanner.threadId === threadId) {
       clearTimerKey(rt, "reply");

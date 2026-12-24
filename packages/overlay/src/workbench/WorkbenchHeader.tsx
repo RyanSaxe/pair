@@ -514,7 +514,11 @@ export function WorkbenchSearchBar(barProps: {
             )}
           </div>
           <WorkbenchMatchNav
-            total={onStepMatch ? state.matchTotal : 0}
+            total={
+              onStepMatch && visibleItems.length > 0 && model.selected !== null
+                ? state.matchTotal
+                : 0
+            }
             index={state.matchIndex}
             onStepMatch={onStepMatch}
           />
@@ -565,7 +569,7 @@ export function WorkbenchFilterBar(): ReactElement {
 
   const selectScope = (localOnly: boolean, namespace: string | null): void => {
     store.dispatch({ type: "set_scope", localOnly, namespace });
-    handlers.focusSearchHome();
+    handlers.focusSearchHome({ caretToEnd: true });
   };
   const scopeItems: DropdownMenuOption[] = [
     {

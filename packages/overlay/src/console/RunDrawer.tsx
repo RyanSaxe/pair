@@ -5,6 +5,7 @@
 import type { ReactElement } from "react";
 import { useState } from "react";
 import {
+  AlertCircle,
   ArrowUpRight,
   BellRing,
   Check,
@@ -188,34 +189,67 @@ export function StatusActionButtons(props: {
   );
 }
 
+function resolvePingButtonCopy(
+  phase: "idle" | "sending" | "pinged" | "error",
+  label: string,
+  errorMessage: string | null,
+): { readonly ariaLabel: string; readonly title: string } {
+  if (phase === "pinged") {
+    return { ariaLabel: `Pinged ${label}`, title: "Pinged agent" };
+  }
+  if (phase === "error") {
+    return {
+      ariaLabel: errorMessage
+        ? `Could not ping ${label}: ${errorMessage}`
+        : `Could not ping ${label}`,
+      title: errorMessage ?? "Could not ping agent",
+    };
+  }
+  return { ariaLabel: `Quietly ping ${label}`, title: "Quietly ping agent" };
+}
+
 function PingRunButton(props: {
   readonly runId: string;
   readonly label: string;
-  readonly onPingRun: (runId: string) => Promise<void> | void;
+  readonly phase: "idle" | "sending" | "pinged" | "error";
+  readonly errorMessage: string | null;
+  readonly trigger: (event: { stopPropagation: () => void }) => void;
 }): ReactElement {
-  const { phase, trigger } = usePingRun(props.runId, props.onPingRun);
+  const { phase } = props;
   const pinged = phase === "pinged";
+  const failed = phase === "error";
+  const copy = resolvePingButtonCopy(phase, props.label, props.errorMessage);
+  let content: ReactElement;
+  if (pinged) {
+    content = (
+      <>
+        <Check size={12} aria-hidden="true" />
+        <span>Pinged</span>
+      </>
+    );
+  } else if (failed) {
+    content = (
+      <>
+        <AlertCircle size={12} aria-hidden="true" />
+        <span>Failed</span>
+      </>
+    );
+  } else {
+    content = <BellRing size={13} aria-hidden="true" />;
+  }
   return (
     <button
       type="button"
       className="tec-ping-btn"
       data-ping-run={props.runId}
       data-pinged={pinged ? "true" : undefined}
+      data-ping-error={failed ? "true" : undefined}
       disabled={phase === "sending"}
-      aria-label={
-        pinged ? `Pinged ${props.label}` : `Quietly ping ${props.label}`
-      }
-      title={pinged ? "Pinged agent" : "Quietly ping agent"}
-      onClick={trigger}
+      aria-label={copy.ariaLabel}
+      title={copy.title}
+      onClick={props.trigger}
     >
-      {pinged ? (
-        <>
-          <Check size={12} aria-hidden="true" />
-          <span>Pinged</span>
-        </>
-      ) : (
-        <BellRing size={13} aria-hidden="true" />
-      )}
+      {content}
     </button>
   );
 }
@@ -359,6 +393,29 @@ function buildRunRowClasses(opts: {
     .join(" ");
 }
 
+function RunRowContent(props: {
+  readonly interactive: boolean;
+  readonly rowClasses: string;
+  readonly jumpable: boolean;
+  readonly expanded: boolean;
+  readonly onActivate: () => void;
+  readonly body: ReactElement;
+}): ReactElement {
+  if (!props.interactive) {
+    return <div className={props.rowClasses}>{props.body}</div>;
+  }
+  return (
+    <button
+      type="button"
+      className={props.rowClasses}
+      aria-expanded={props.jumpable ? undefined : props.expanded}
+      onClick={props.onActivate}
+    >
+      {props.body}
+    </button>
+  );
+}
+
 function RunRow(props: {
   readonly run: CalmRunSummary;
   readonly expanded: boolean;
@@ -381,45 +438,52 @@ function RunRow(props: {
     props.staleRunMinutes,
     props.nowMs,
   );
+  const ping = usePingRun(run.runId, props.onPingRun);
   const rowClasses = buildRunRowClasses({
     jumpable,
     done: run.state === "done",
     interactive,
   });
-  const body = (
-    <RunRowBody
-      run={run}
-      freshness={freshness}
-      nowMs={props.nowMs}
-      showTimeline={showTimeline}
-      jumpable={jumpable}
-      currentlyOpen={currentlyOpen}
-      canToggle={canToggle}
-    />
-  );
+  const showPing = freshness === "stale" && Boolean(props.onPingRun);
+  const pingError = ping.phase === "error" ? ping.errorMessage : null;
   return (
     <div className="tec-run-group">
       <div className="tec-run-row-shell">
-        {interactive ? (
-          <button
-            type="button"
-            className={rowClasses}
-            aria-expanded={jumpable ? undefined : expanded}
-            onClick={() => (jumpable ? props.onOpenRun(run) : props.onToggle())}
-          >
-            {body}
-          </button>
-        ) : (
-          <div className={rowClasses}>{body}</div>
-        )}
-        {freshness === "stale" && props.onPingRun && (
+        <RunRowContent
+          interactive={interactive}
+          rowClasses={rowClasses}
+          jumpable={jumpable}
+          expanded={expanded}
+          onActivate={() =>
+            jumpable ? props.onOpenRun(run) : props.onToggle()
+          }
+          body={
+            <RunRowBody
+              run={run}
+              freshness={freshness}
+              nowMs={props.nowMs}
+              showTimeline={showTimeline}
+              jumpable={jumpable}
+              currentlyOpen={currentlyOpen}
+              canToggle={canToggle}
+            />
+          }
+        />
+        {showPing && (
           <PingRunButton
             runId={run.runId}
             label={run.label}
-            onPingRun={props.onPingRun}
+            phase={ping.phase}
+            errorMessage={ping.errorMessage}
+            trigger={ping.trigger}
           />
         )}
       </div>
+      {pingError && (
+        <div className="inline-error" role="alert">
+          <span>{pingError}</span>
+        </div>
+      )}
       {hasTimeline && (
         <div
           className="tec-timeline-fold"

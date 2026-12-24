@@ -38,7 +38,6 @@ import {
   parseWorkbenchQuery,
   readOptionalRevision,
   resolveHubHitRevision,
-  resolveNotificationTypeLabel,
   resolveThreadTypeLabel,
   setNamespaceInQuery,
   sortWorkbenchItems,
@@ -565,7 +564,6 @@ function resolveRemoteDetails(
     anchorRoute,
     messages,
     revision: resolveRemoteRevision(remote, local, anchorRoute),
-    agreedMessageId: local?.agreedMessageId ?? remote.agreedMessageId,
     acknowledgedMessageId:
       local?.acknowledgedMessageId ?? remote.acknowledgedMessageId,
   };
@@ -680,7 +678,6 @@ function localThreadToItem(
       readOptionalRevision(thread) ??
       (meta.anchorRoute ? parseRevisionFromHref(meta.anchorRoute) : null) ??
       ctx.revision,
-    agreedMessageId: thread.agreedMessageId,
     acknowledgedMessageId: thread.acknowledgedMessageId,
     updatedAt: thread.updatedAt,
   };
@@ -823,7 +820,7 @@ function buildRawWorkbenchItems(
     if (notificationMatchesThread(notif, threadIds)) continue;
     notifs.push({
       kind: "notification",
-      typeLabel: resolveNotificationTypeLabel(notif),
+      typeLabel: "Update",
       key: `notif:${notif.id}`,
       isPinned: input.pinnedDocIds.has(`notif:${notif.id}`),
       notification: notif,

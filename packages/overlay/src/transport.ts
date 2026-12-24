@@ -500,13 +500,47 @@ function subscribeSse(
   };
 }
 
+export class HttpTransportError extends Error {
+  readonly status: number;
+  readonly serverError?: string;
+
+  constructor(
+    message: string,
+    options: { readonly status: number; readonly serverError?: string },
+  ) {
+    super(message);
+    this.name = "HttpTransportError";
+    this.status = options.status;
+    this.serverError = options.serverError;
+  }
+}
+
+function parseServerErrorText(bodyText: string): string | undefined {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return undefined;
+  try {
+    const rec = toRecord(JSON.parse(trimmed));
+    const err = rec ? readFirstString(rec, ["error", "message"]) : "";
+    if (err) return err;
+  } catch {
+    // Plain text response body
+  }
+  return trimmed.length <= 200 ? trimmed : undefined;
+}
+
 async function fetchJsonOrThrow(
   url: string,
   init: RequestInit,
   label: string,
 ): Promise<unknown> {
   const res = await fetch(url, init);
-  if (!res.ok) throw new Error(`${label} (${res.status}): ${await res.text()}`);
+  if (!res.ok) {
+    const bodyText = await res.text();
+    throw new HttpTransportError(`${label} (${res.status}): ${bodyText}`, {
+      status: res.status,
+      serverError: parseServerErrorText(bodyText),
+    });
+  }
   return res.json();
 }
 
@@ -568,7 +602,14 @@ export function createHttpTransport(config: OverlayConfig): OverlayTransport {
         body: JSON.stringify({ runId }),
       });
       if (!res.ok) {
-        throw new Error(`Ping run failed (${res.status}): ${await res.text()}`);
+        const bodyText = await res.text();
+        throw new HttpTransportError(
+          `Ping run failed (${res.status}): ${bodyText}`,
+          {
+            status: res.status,
+            serverError: parseServerErrorText(bodyText),
+          },
+        );
       }
     },
   };

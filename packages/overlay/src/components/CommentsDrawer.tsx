@@ -186,6 +186,7 @@ function CommentsDrawerFilter(props: {
   readonly totalCount: number;
   readonly matchCount: number;
   readonly headingText: string;
+  readonly sheetMode: boolean;
   readonly onQueryChange: (next: string) => void;
   readonly onClear: () => void;
 }): ReactElement {
@@ -204,6 +205,7 @@ function CommentsDrawerFilter(props: {
         ref={props.inputRef}
         type="text"
         className="cd-hd-filter-in"
+        style={props.sheetMode ? { touchAction: "pan-x" } : undefined}
         value={props.query}
         placeholder={placeholder}
         aria-label="Filter comments on this page"
@@ -426,6 +428,7 @@ export function CommentsDrawer(props: CommentsDrawerProps): ReactElement {
           totalCount={baseEntries.length}
           matchCount={entries.length}
           headingText={headingText}
+          sheetMode={surfaceMode === "sheet"}
           onQueryChange={handleQueryChange}
           onClear={clearQuery}
         />

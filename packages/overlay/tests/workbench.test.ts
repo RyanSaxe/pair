@@ -17,8 +17,14 @@ import {
   applyNamespaceCompletion,
   detectNamespaceCompletion,
   parseWorkbenchQuery,
+  setNamespaceInQuery,
   summarizeUnifiedThreads,
+  type WorkbenchThreadItem,
 } from "../src/workbench/workbenchModel.ts";
+import {
+  includeInitialThread,
+  resolveSelectedWorkbenchItem,
+} from "../src/workbench/workbenchNav.ts";
 import {
   createInitialWorkbenchState,
   createWorkbenchStore,
@@ -525,4 +531,121 @@ void test("reduceWorkbenchState owns tab, scope, sticky keys, drafts, replies, a
   store.triggerCycleUnread("target");
   store.triggerCycleUnread("global");
   assert.deepEqual(seenScopes, ["target", "global"]);
+});
+
+function makeThreadItem(id: string): WorkbenchThreadItem {
+  const ts = "2026-12-20T00:00:00Z";
+  return {
+    kind: "thread",
+    typeLabel: "Thread",
+    key: `thread:art-1:${id}`,
+    threadId: id,
+    targetId: "art-1",
+    isLocal: true,
+    isExternal: false,
+    isAsk: false,
+    isOnCurrentRoute: true,
+    anchorRoute: "/",
+    title: `Thread ${id}`,
+    namespace: "default",
+    targetTitle: "Doc",
+    sourceLabel: null,
+    sourceHref: null,
+    anchorQuote: null,
+    canLocateOnPage: true,
+    options: [],
+    messages: [],
+    unread: true,
+    resolved: false,
+    isPinned: false,
+    pinDocId: `thread:art-1:${id}`,
+    revision: 1,
+    updatedAt: ts,
+  };
+}
+
+void test("resolveSelectedWorkbenchItem stays strictly within visibleItems and setNamespaceInQuery appends trailing space", () => {
+  const t1 = makeThreadItem("t-1");
+  const t2 = makeThreadItem("t-2");
+
+  // Switching to a tab or filter that excludes selectedKey must fall back to visibleItems[0] or null
+  assert.equal(
+    resolveSelectedWorkbenchItem({
+      visibleItems: [t2],
+      selectedKey: t1.key,
+    })?.key,
+    t2.key,
+  );
+  assert.equal(
+    resolveSelectedWorkbenchItem({
+      visibleItems: [],
+      selectedKey: t1.key,
+    }),
+    null,
+  );
+
+  // Active search must not re-inject initialThreadId when filtered out
+  assert.deepEqual(
+    includeInitialThread({
+      visibleItems: [],
+      allItems: [t1],
+      effectiveView: "inbox",
+      isSearching: true,
+      initialThreadId: "t-1",
+    }),
+    [],
+  );
+
+  // Scope menu pick appends trailing space matching Tab completion
+  assert.equal(setNamespaceInQuery("", "docs"), "in:docs ");
+  assert.equal(setNamespaceInQuery("webhook", "docs"), "in:docs webhook");
+  assert.equal(setNamespaceInQuery("in:old webhook", null), "webhook");
+});
+
+void test("explicit preview URL suppresses client unread-clearing PATCH in openFeedbackSelection", () => {
+  const prevWindow = globalThis.window;
+  const sent: OverlayAction[] = [];
+  const transport = makeTransport(async (action) => {
+    sent.push(action);
+    return {};
+  });
+  const ts = "2026-12-20T00:00:00Z";
+  const unreadThread: FeedbackState["threads"][number] = {
+    id: "thr-preview-1",
+    anchor: { kind: "page" },
+    messages: [
+      {
+        id: "m1",
+        author: "agent",
+        markdown: "Reply",
+        attachments: [],
+        createdAt: ts,
+      },
+    ],
+    includeInReview: true,
+    resolved: false,
+    unread: true,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  Object.defineProperty(globalThis, "window", {
+    value: { location: { search: "?__pair_preview=1" } },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    openFeedbackSelection("thread", "thr-preview-1", {
+      notes: [],
+      threads: [unreadThread],
+      transport,
+      skipScroll: true,
+    });
+    assert.equal(sent.length, 0);
+  } finally {
+    Object.defineProperty(globalThis, "window", {
+      value: prevWindow,
+      configurable: true,
+      writable: true,
+    });
+  }
 });

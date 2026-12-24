@@ -40,11 +40,9 @@ export function isWaitingOnYouMessages(
     readonly ack?: boolean;
     readonly reactions?: readonly string[];
   }[],
-  agreedMessageId?: string,
 ): boolean {
   const last = messages.at(-1);
   if (!last || last.author !== "agent" || last.ack === true) return false;
-  if (agreedMessageId && agreedMessageId === last.id) return false;
   return !last.reactions || last.reactions.length === 0;
 }
 
@@ -80,7 +78,6 @@ function toRemoteCandidate(
       : remote.state === "unread",
     waitingOnYou: isWaitingOnYouMessages(
       local ? local.messages : remote.messages,
-      local?.agreedMessageId ?? remote.agreedMessageId,
     ),
     updatedAt: local?.updatedAt ?? remote.updatedAt,
   };
@@ -121,10 +118,7 @@ function collectOpenThreads(options: {
       isLocal: true,
       isExternal: false,
       unread: options.unreadThreadIds.has(local.id),
-      waitingOnYou: isWaitingOnYouMessages(
-        local.messages,
-        local.agreedMessageId,
-      ),
+      waitingOnYou: isWaitingOnYouMessages(local.messages),
       updatedAt: local.updatedAt,
     });
   }

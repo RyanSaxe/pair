@@ -24,9 +24,11 @@ import type {
 } from "../console/statusModel.ts";
 import type { StatusSlot } from "../dock/dockGeometry.ts";
 import type { PastRevisionConsoleInfo } from "../store/presentation.ts";
+import { HttpTransportError } from "../transport.ts";
 import { useBoxMorph, usePresencePhase } from "./surfaceMotion.ts";
 
 const PING_CONFIRM_MS = 2500;
+const PING_ERROR_MS = 4500;
 
 interface ShownConsoleSnapshot {
   readonly status: StatusPillModel | null;
@@ -258,14 +260,31 @@ export function useTrackedShelfSlots(shelves: readonly StatusShelfItem[]): {
   return { slots: merged ?? slots, activeByKey, prune };
 }
 
+function resolvePingErrorMessage(err: unknown): string {
+  if (err instanceof HttpTransportError && err.serverError) {
+    return `Could not ping agent: ${err.serverError}`;
+  }
+  if (err instanceof Error) {
+    const trimmed = err.message.trim();
+    if (trimmed.length > 0 && !trimmed.startsWith("Ping run failed (")) {
+      return trimmed;
+    }
+  }
+  return "Could not ping agent.";
+}
+
 export function usePingRun(
   runId: string,
-  onPingRun: (runId: string) => Promise<void> | void,
+  onPingRun: ((runId: string) => Promise<void> | void) | undefined,
 ): {
-  readonly phase: "idle" | "sending" | "pinged";
+  readonly phase: "idle" | "sending" | "pinged" | "error";
+  readonly errorMessage: string | null;
   readonly trigger: (event: { stopPropagation: () => void }) => void;
 } {
-  const [phase, setPhase] = useState<"idle" | "sending" | "pinged">("idle");
+  const [phase, setPhase] = useState<"idle" | "sending" | "pinged" | "error">(
+    "idle",
+  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const timerRef = useRef<number | null>(null);
   useEffect(
     () => (): void => {
@@ -275,19 +294,31 @@ export function usePingRun(
   );
   const trigger = (event: { stopPropagation: () => void }): void => {
     event.stopPropagation();
-    if (phase === "sending") return;
+    if (!onPingRun || phase === "sending") return;
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setPhase("sending");
+    setErrorMessage(null);
     void Promise.resolve(onPingRun(runId)).then(
       () => {
         setPhase("pinged");
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => {
           timerRef.current = null;
           setPhase("idle");
         }, PING_CONFIRM_MS);
       },
-      () => setPhase("idle"),
+      (err: unknown) => {
+        setPhase("error");
+        setErrorMessage(resolvePingErrorMessage(err));
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null;
+          setPhase("idle");
+          setErrorMessage(null);
+        }, PING_ERROR_MS);
+      },
     );
   };
-  return { phase, trigger };
+  return { phase, errorMessage, trigger };
 }

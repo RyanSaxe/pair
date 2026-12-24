@@ -200,6 +200,27 @@ export function useFocusOnOpen(
   }, [elRef, focusOnOpen]);
 }
 
+export function useScrollIntoViewOnTruth(
+  elRef: RefObject<HTMLElement | null>,
+  message: string | null | undefined,
+): void {
+  useEffect(() => {
+    if (!message) return undefined;
+    const scroll = (): void => {
+      const el = elRef.current;
+      if (el && typeof el.scrollIntoView === "function") {
+        el.scrollIntoView({ block: "nearest" });
+      }
+    };
+    const rafId = window.requestAnimationFrame(scroll);
+    const timerId = window.setTimeout(scroll, 230);
+    return (): void => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(timerId);
+    };
+  }, [elRef, message]);
+}
+
 // ── Send Popover Row Deletion / Insertion Motion ──
 
 interface SendNoteRowSnap {

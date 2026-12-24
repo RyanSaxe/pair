@@ -26,6 +26,7 @@ import { useSurfaceInteraction } from "../hooks/surfaceInteraction.ts";
 import { useTextareaAutosize } from "../hooks/useOverlayEffects.ts";
 import {
   useFocusOnShow,
+  useScrollIntoViewOnTruth,
   useSendNotesMotion,
   useSubmitHandlerBinding,
   useUnmountCallback,
@@ -535,10 +536,12 @@ function SendErrorBanner(props: {
   readonly actionDisabled?: boolean;
   readonly onAction?: () => void;
 }): ReactElement {
+  const bannerRef = useRef<HTMLDivElement | null>(null);
+  useScrollIntoViewOnTruth(bannerRef, props.message);
   return (
     <SendBannerFold open={Boolean(props.message)}>
       {props.message && (
-        <div className="inline-error" role="alert">
+        <div ref={bannerRef} className="inline-error" role="alert">
           <span>{props.message}</span>
           {props.actionLabel && props.onAction && (
             <button

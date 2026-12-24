@@ -24,6 +24,10 @@ import {
 } from "../lib/markdown.tsx";
 import { hasSubstantiveContent } from "../state/notifications.ts";
 import { stableItemKey } from "../store/overlayStore.ts";
+import {
+  isWakeDeliveryFailed,
+  resolveVisibleStatusText,
+} from "../store/reviewHelpers.ts";
 import { resolveReplyBase, type WakeRetryRequest } from "../transport.ts";
 import {
   formatFullTimestamp,
@@ -73,11 +77,7 @@ const STEP_META: Readonly<
   pending: { dotClass: "status-dot", label: "Pending" },
 };
 
-const AGENT_REPLIED_SUPPRESSED_STATUSES = new Set([
-  "Sent to agent",
-  "Woke agent",
-  "Waiting for agent…",
-]);
+export { isWakeDeliveryFailed, resolveVisibleStatusText };
 
 function firstStringField(obj: object, keys: readonly string[]): string {
   for (const key of keys) {
@@ -230,39 +230,6 @@ export function WakeDeliveryBanner(props: {
       />
     </div>
   );
-}
-
-export function isWakeDeliveryFailed(
-  msg:
-    | {
-        readonly author: "reviewer" | "agent";
-        readonly delivery?: DeliveryReceipt;
-      }
-    | undefined,
-): boolean {
-  if (msg?.author !== "reviewer") return false;
-  return (
-    msg.delivery?.state === "wake_failed" ||
-    msg.delivery?.state === "wake_unavailable"
-  );
-}
-
-export function resolveVisibleStatusText(
-  messages: readonly {
-    readonly author: "reviewer" | "agent";
-    readonly delivery?: DeliveryReceipt;
-  }[],
-  statusText?: string,
-): string | undefined {
-  if (!statusText) return undefined;
-  const lastMsg = messages.at(-1);
-  if (
-    (lastMsg?.author === "agent" || isWakeDeliveryFailed(lastMsg)) &&
-    AGENT_REPLIED_SUPPRESSED_STATUSES.has(statusText)
-  ) {
-    return undefined;
-  }
-  return statusText;
 }
 
 export function MessageTimestamp(props: {
@@ -778,7 +745,9 @@ export function ThreadMessages(props: ThreadMessagesProps): ReactElement {
             msg={msg}
             acknowledged={acknowledged}
             showDeliveryWarning={
-              isLastReviewer && !acknowledged && !visibleStatusText
+              isLastReviewer &&
+              !acknowledged &&
+              (isWakeDeliveryFailed(msg) || !visibleStatusText)
             }
             apiBase={props.apiBase}
             theme={props.theme ?? "light"}

@@ -12,7 +12,6 @@ import {
   Check,
   CircleHelp,
   FileText,
-  GitPullRequest,
   MessageSquare,
   Pin,
   StickyNote,
@@ -124,13 +123,7 @@ function RowTypeIcon(props: { readonly item: WorkbenchItem }): ReactElement {
   const { item } = props;
   if (item.kind === "page") return <FileText size={14} />;
   if (item.kind === "note") return <StickyNote size={14} />;
-  if (item.kind === "notification") {
-    return item.typeLabel === "Proposal" ? (
-      <GitPullRequest size={14} />
-    ) : (
-      <Bell size={14} />
-    );
-  }
+  if (item.kind === "notification") return <Bell size={14} />;
   return item.typeLabel === "Ask" ? (
     <CircleHelp size={14} />
   ) : (

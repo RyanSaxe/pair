@@ -22,6 +22,7 @@ import {
   useRecordCurrentHubSeen,
 } from "../hooks/useWorkbenchLifecycle.ts";
 import { readLastVisitedHubId } from "../lib/navigation.ts";
+import { isExplicitPreviewUrl } from "../route.ts";
 import { isOriginRelativeHref } from "../state/notifications.ts";
 import type { UnreadJumpScope } from "../state/threadCycle.ts";
 import type {
@@ -268,12 +269,14 @@ export function useCommandSheetModel(props: CommandSheetProps) {
       state.stickyKeys,
     ],
   );
+  const isSearching = isParsedQueryActive(data.parsedQuery);
   const baseVisible = useMemo(
     () =>
       includeInitialThread({
         visibleItems: data.visibleItems,
         allItems: data.allItems,
         effectiveView: state.view,
+        isSearching,
         initialThreadId: props.initialThreadId,
         initialNotificationId: props.initialNotificationId,
       }),
@@ -281,6 +284,7 @@ export function useCommandSheetModel(props: CommandSheetProps) {
       data.visibleItems,
       data.allItems,
       state.view,
+      isSearching,
       props.initialThreadId,
       props.initialNotificationId,
     ],
@@ -303,7 +307,6 @@ export function useCommandSheetModel(props: CommandSheetProps) {
     [baseVisible, state.localOnly, state.selectedKinds, props.artifactId],
   );
   const hasActiveFilters = state.localOnly || state.selectedKinds.length > 0;
-  const isSearching = isParsedQueryActive(data.parsedQuery);
   const isFiltered = isSearching || hasActiveFilters;
   const rawSections = useMemo(
     () =>
@@ -342,7 +345,6 @@ export function useCommandSheetModel(props: CommandSheetProps) {
   );
   const selected = resolveSelectedWorkbenchItem({
     visibleItems,
-    allItems: data.allItems,
     selectedKey: state.selectedKey,
     initialThreadId: props.initialThreadId,
     initialNotificationId: props.initialNotificationId,
@@ -435,14 +437,23 @@ export function useSheetHandlers(
     refs.searchRef.current?.focus({ preventScroll: true });
     store.patch({ focusZone: "search" });
   };
-  const focusSearchHome = (): void => {
+  const focusSearchHome = (opts?: { readonly caretToEnd?: boolean }): void => {
     if (isCoarsePointer() || isPhoneViewport()) return;
-    queueMicrotask(() =>
-      refs.searchRef.current?.focus({ preventScroll: true }),
-    );
+    const focusInput = (): void => {
+      const el = refs.searchRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      if (opts?.caretToEnd) {
+        const end = el.value.length;
+        el.setSelectionRange(end, end);
+      }
+    };
+    focusInput();
+    queueMicrotask(focusInput);
     store.patch({ focusZone: "search" });
   };
   const markItemRead = (item: WorkbenchItem): void => {
+    if (isExplicitPreviewUrl()) return;
     if (!item.unread || isNeedsAnswerItem(item)) return;
     store.dispatch({ type: "add_sticky_key", key: item.key });
     if (item.kind === "notification") {
@@ -685,6 +696,7 @@ export function useSheetHandlers(
     cycleUnread,
     handleEscape,
     archiveHub: (item: ArtifactIndexEntry, archived: boolean): void => {
+      focusSearchHome();
       void client.setHubArchived(item, archived).then((ok) => {
         if (ok) store.patch({ hubArchiveToast: { item, archived } });
       });
@@ -696,10 +708,17 @@ export function useSheetHandlers(
         hubArchiveToast: null,
         selectedHubId: toast.item.artifactId,
       });
+      focusSearchHome();
       void client.setHubArchived(toast.item, !toast.archived);
     },
+    deleteNote: props.onDeleteNote
+      ? (noteId: string): void => {
+          props.onDeleteNote?.(noteId);
+          focusSearchHome();
+        }
+      : undefined,
     uploadFiles,
-    resolveThread: (item: WorkbenchThreadItem): void =>
+    resolveThread: (item: WorkbenchThreadItem): void => {
       resolveWorkbenchThread({
         item,
         notifications: props.notifications,
@@ -708,7 +727,9 @@ export function useSheetHandlers(
         onResolveLocal: props.onResolveThread,
         onPatchRemote: (input) =>
           client.patchCrossTargetThread(props.artifactId, props.apiBase, input),
-      }),
+      });
+      focusSearchHome();
+    },
     toggleReaction: (
       item: WorkbenchThreadItem,
       messageId: string,

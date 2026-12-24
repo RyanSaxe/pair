@@ -274,6 +274,7 @@ export function useHubsRefreshSignal(
 
 export function useWorkbenchLifecycle(opts: {
   readonly store: WorkbenchStore;
+  readonly dialogRef?: RefObject<HTMLDialogElement | null>;
   readonly escapeHandlerRef?: RefObject<(() => boolean) | null>;
   readonly onEscape: () => boolean;
   readonly onCycleUnread: (scope: UnreadJumpScope) => void;
@@ -283,6 +284,7 @@ export function useWorkbenchLifecycle(opts: {
   readonly markItemRead: (item: WorkbenchItem) => void;
   readonly onActiveThreadChange?: (threadId: string | null) => void;
   readonly hasHubArchiveToast: boolean;
+  readonly onRestoreSearchFocus?: () => void;
 }): void {
   const { store, escapeHandlerRef, paneVisible, allowAutoMarkRead, selected } =
     opts;
@@ -358,7 +360,16 @@ export function useWorkbenchLifecycle(opts: {
   useEffect(() => {
     if (!opts.hasHubArchiveToast) return undefined;
     const timer = window.setTimeout(() => {
+      const dialog = latestRef.current.dialogRef?.current;
+      const root = dialog?.getRootNode();
+      const activeEl =
+        root instanceof ShadowRoot || root instanceof Document
+          ? root.activeElement
+          : null;
+      const focusedToast =
+        activeEl instanceof Element && activeEl.closest(".cw-toast") !== null;
       store.patch({ hubArchiveToast: null });
+      if (focusedToast) latestRef.current.onRestoreSearchFocus?.();
     }, 4500);
     return (): void => window.clearTimeout(timer);
   }, [opts.hasHubArchiveToast, store]);
@@ -521,6 +532,28 @@ export function usePaneReturnKey(
   }, [paneRef, onReturnToSearch]);
 }
 
+function canApplyDomHighlights(opts: {
+  readonly enabled: boolean;
+  readonly el: HTMLDivElement | null;
+  readonly trimmed: string;
+  readonly itemKey: string;
+  readonly contentVersion: number;
+}): opts is {
+  readonly enabled: true;
+  readonly el: HTMLDivElement;
+  readonly trimmed: string;
+  readonly itemKey: string;
+  readonly contentVersion: number;
+} {
+  return (
+    opts.enabled &&
+    opts.el !== null &&
+    opts.trimmed.length > 0 &&
+    opts.itemKey.length > 0 &&
+    opts.contentVersion >= 0
+  );
+}
+
 export function useDomSearchMatchStepper(opts: {
   readonly scrollRef: RefObject<HTMLDivElement | null>;
   readonly enabled: boolean;
@@ -552,14 +585,20 @@ export function useDomSearchMatchStepper(opts: {
   });
 
   useEffect(() => {
-    const el = scrollRef.current;
-    const trimmed = query.trim();
-    if (!enabled || !el || !trimmed || !itemKey || contentVersion < 0) {
+    const target = {
+      enabled,
+      el: scrollRef.current,
+      trimmed: query.trim(),
+      itemKey,
+      contentVersion,
+    };
+    if (!canApplyDomHighlights(target)) {
       totalRef.current = 0;
       activeIdxRef.current = 0;
-      if (enabled) onChangeRef.current?.({ total: 0, active: 0 });
+      if (enabled || !itemKey) onChangeRef.current?.({ total: 0, active: 0 });
       return undefined;
     }
+    const { el, trimmed } = target;
     const handle = applyDomSearchHighlights(el, trimmed, 0);
     totalRef.current = handle.total;
     activeIdxRef.current = 0;

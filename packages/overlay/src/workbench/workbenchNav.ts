@@ -11,6 +11,7 @@ import type {
 import {
   appendInboxThreadQuery,
   buildArtifactRouteUrl,
+  isExplicitPreviewUrl,
   navigateHostOrAssign,
 } from "../route.ts";
 import {
@@ -449,15 +450,14 @@ function findInitialItem(
 
 export function resolveSelectedWorkbenchItem(options: {
   readonly visibleItems: readonly WorkbenchItem[];
-  readonly allItems?: readonly WorkbenchItem[];
   readonly selectedKey: string | null;
   readonly initialThreadId?: string;
   readonly initialNotificationId?: string;
 }): WorkbenchItem | null {
   if (options.selectedKey) {
-    const match =
-      options.visibleItems.find((i) => i.key === options.selectedKey) ??
-      options.allItems?.find((i) => i.key === options.selectedKey);
+    const match = options.visibleItems.find(
+      (i) => i.key === options.selectedKey,
+    );
     if (match) return match;
   }
   return (
@@ -471,10 +471,13 @@ export function includeInitialThread(options: {
   readonly visibleItems: readonly WorkbenchItem[];
   readonly allItems: readonly WorkbenchItem[];
   readonly effectiveView: WorkbenchView;
+  readonly isSearching?: boolean;
   readonly initialThreadId?: string;
   readonly initialNotificationId?: string;
 }): readonly WorkbenchItem[] {
-  if (options.effectiveView !== "inbox") return options.visibleItems;
+  if (options.effectiveView !== "inbox" || options.isSearching) {
+    return options.visibleItems;
+  }
   const initial = findInitialItem(options.allItems, {
     ...options,
     onlyUnresolvedThreads: true,
@@ -583,6 +586,7 @@ export function markThreadNotificationsRead(
   notifications: readonly NotificationItem[],
   onMarkNotificationRead: (id: string) => void,
 ): void {
+  if (isExplicitPreviewUrl()) return;
   const threadIds = new Set([threadId]);
   for (const notif of notifications) {
     if (notif.unread && notificationMatchesThread(notif, threadIds)) {

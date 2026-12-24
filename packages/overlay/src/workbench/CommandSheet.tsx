@@ -64,6 +64,7 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
   });
   useWorkbenchLifecycle({
     store,
+    dialogRef,
     escapeHandlerRef: props.escapeHandlerRef,
     onEscape: handlers.handleEscape,
     onCycleUnread: handlers.cycleUnread,
@@ -73,11 +74,15 @@ export function CommandSheet(props: CommandSheetProps): ReactElement {
     markItemRead: handlers.markItemRead,
     onActiveThreadChange: props.onActiveThreadChange,
     hasHubArchiveToast: state.hubArchiveToast !== null,
+    onRestoreSearchFocus: handlers.focusSearchHome,
   });
 
   const active = selectActiveDraftState(state, selected);
   const matchActive =
-    data.parsedQuery.searchText.trim().length > 0 && !isHubsView;
+    data.parsedQuery.searchText.trim().length > 0 &&
+    !isHubsView &&
+    model.visibleItems.length > 0 &&
+    selected !== null;
   const onStepMatch = useMemo(
     () =>
       matchActive

@@ -208,7 +208,6 @@ function parseMessageExtras(
   const steps = readList(rec.steps, parseStepRef);
   return {
     ...(rec.ack === true ? { ack: true } : {}),
-    ...(rec.agreed === true ? { agreed: true } : {}),
     ...(delivery ? { delivery } : {}),
     ...(sources.length > 0 ? { sources } : {}),
     ...(steps.length > 0 ? { steps } : {}),
@@ -247,16 +246,9 @@ function parseAnchorFields(rawAnchor: unknown) {
   };
 }
 
-function parseThreadMeta(
-  rec: Record<string, unknown>,
-  rawHref: string,
-  messages: readonly WorkbenchMessage[],
-) {
+function parseThreadMeta(rec: Record<string, unknown>, rawHref: string) {
   const now = new Date().toISOString();
   return {
-    agreedMessageId:
-      optStr(rec, "agreedMessageId") ??
-      messages.toReversed().find((m) => m.agreed)?.id,
     activeStatusText: optStr(rec, "activeStatusText"),
     acknowledgedMessageId: optStr(rec, "acknowledgedMessageId"),
     revision: readOptionalRevision(rec) ?? parseRevisionFromHref(rawHref),
@@ -283,7 +275,7 @@ export function parseEnrichedThread(raw: unknown): RemoteEnrichedThread | null {
     title: optStr(rec, "title"),
     state: readEnum(rec.state, VALID_THREAD_STATES) ?? "waiting",
     ...parseAnchorFields(rec.anchor),
-    ...parseThreadMeta(rec, rawHref, messages),
+    ...parseThreadMeta(rec, rawHref),
     messages,
   };
 }

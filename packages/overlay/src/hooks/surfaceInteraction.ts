@@ -18,17 +18,13 @@ import {
 } from "react";
 import {
   readStorageJson,
-  readStorageString,
   removeStorageKey,
   writeStorageJson,
-  writeStorageString,
 } from "../state/storage.ts";
 import {
   capturePointer,
-  readSafeInsets,
   readViewportSize,
   releasePointer,
-  SHORT_VIEWPORT_MAX_PX,
   subscribeVisualViewport,
   useVisualViewport,
   ZERO_INSETS,
@@ -36,6 +32,9 @@ import {
   type VisualViewportSnapshot,
 } from "../viewport.ts";
 import { measureSafeRect } from "../dock/safeRect.ts";
+import { shouldCollapseSheet, useMobileSheetDrag } from "./surfaceSheetDrag.ts";
+
+export { shouldCollapseSheet };
 
 export type SurfaceKey =
   | "popover"
@@ -123,10 +122,6 @@ const LIMITS: Readonly<Record<SurfaceKey, LimitTuple>> = {
 };
 
 const NO_OFFSET: SurfaceOffset = { x: 0, y: 0 };
-const DETENT_RATIOS: Readonly<Record<SheetDetent, number>> = {
-  fit: 0.62,
-  expanded: 0.92,
-};
 const INTERACTIVE_HEADER_SELECTOR =
   'button, a, input, textarea, select, option, label, [role="button"], [role="tab"], [role="menuitem"], [role="menu"], [role="combobox"], [contenteditable="true"], .pop-whisper-actions, .icon-btn, .seg, .cw-seg, .cw-q, .cw-menu';
 
@@ -155,15 +150,6 @@ interface ActiveHeaderDrag {
   resetKey: string | undefined;
   engaged: boolean;
   captured: boolean;
-}
-interface ActiveSheetDrag {
-  pointerId: number;
-  startY: number;
-  startHeight: number;
-  lastY: number;
-  lastTime: number;
-  velocityY: number;
-  moved: boolean;
 }
 
 function isInteractiveHeaderTarget(
@@ -200,14 +186,6 @@ function readStoredSize(key: SurfaceKey): SurfaceSize | null {
   const width = pos("width");
   const height = pos("height");
   return width || height ? { width, height } : null;
-}
-
-function readStoredDetent(key: SurfaceKey, tall: boolean): SheetDetent {
-  if (tall) return "expanded";
-  const n = Number.parseFloat(
-    readStorageString("local", `pair-overlay:sheet-height:${key}`) ?? "",
-  );
-  return Number.isFinite(n) && n >= 0.77 && n <= 1 ? "expanded" : "fit";
 }
 
 function clampRange(value: number, min: number, max: number): number {
@@ -357,89 +335,6 @@ function computeClampAdjustment(
   return Math.abs(dx) < 1 && Math.abs(dy) < 1
     ? null
     : { x: Math.round(dx), y: Math.round(dy) };
-}
-
-function shouldCollapseSheet(p: {
-  detent: SheetDetent;
-  finalHeight: number;
-  travel: number;
-  velocity: number;
-  tall: boolean;
-}): boolean {
-  const isBase = p.tall || p.detent === "fit";
-  if (p.travel > 0 && p.finalHeight < 160) return true;
-  if (isBase && p.travel >= 110) return true;
-  return p.velocity > 0.6 && p.travel >= (isBase ? 24 : 90);
-}
-
-function resolveDragRelease(p: {
-  detent: SheetDetent;
-  finalHeight: number;
-  travel: number;
-  velocity: number;
-  heights: Readonly<Record<SheetDetent, number>>;
-  tall: boolean;
-}): SheetDetent | "collapse" {
-  if (shouldCollapseSheet(p)) return "collapse";
-  if (p.tall) return "expanded";
-  if (p.velocity > 0.6 && p.travel >= 24) return "fit";
-  if (p.velocity < -0.6 && p.travel <= -24) return "expanded";
-  return Math.abs(p.finalHeight - p.heights.expanded) <
-    Math.abs(p.finalHeight - p.heights.fit)
-    ? "expanded"
-    : "fit";
-}
-
-function resolveSheetGeometry(
-  vp: VisualViewportSnapshot,
-  bottomPad: number | undefined,
-): { availHeight: number; heights: Readonly<Record<SheetDetent, number>> } {
-  const safe = readSafeInsets();
-  let effectiveBottom = 0;
-  if (!vp.narrow) {
-    effectiveBottom = vp.keyboardOpen ? 8 : (bottomPad ?? 10 + safe.bottom);
-  }
-  const availHeight = Math.max(
-    160,
-    Math.round(vp.height - Math.max(8, safe.top) - effectiveBottom),
-  );
-  const fitRatio =
-    vp.height <= SHORT_VIEWPORT_MAX_PX || vp.keyboardOpen ? 0.88 : 0.62;
-  const fit = Math.min(
-    availHeight,
-    Math.max(160, Math.round(vp.height * fitRatio)),
-  );
-  const expanded = Math.min(
-    availHeight,
-    Math.max(fit, Math.round(vp.height * DETENT_RATIOS.expanded)),
-  );
-  return { availHeight, heights: { fit, expanded } };
-}
-
-function buildSheetStyle(opts: {
-  enabled: boolean;
-  tall: boolean;
-  detent: SheetDetent;
-  drag: { height: number; offset: number } | null;
-  heights: Readonly<Record<SheetDetent, number>>;
-  availHeight: number;
-}): CSSProperties | undefined {
-  if (!opts.enabled) return undefined;
-  const maxCap = `min(${opts.availHeight}px, 100%)`;
-  if (opts.drag !== null) {
-    const cap = `min(${opts.drag.height}px, ${maxCap})`;
-    return {
-      height: cap,
-      maxHeight: cap,
-      translate: `0 ${opts.drag.offset}px`,
-    };
-  }
-  if (opts.tall) return undefined;
-  if (opts.detent === "expanded") {
-    const cap = `min(${opts.heights.expanded}px, ${maxCap})`;
-    return { height: cap, maxHeight: cap };
-  }
-  return { maxHeight: `min(${opts.heights.fit}px, ${maxCap})` };
 }
 
 function useDesktopResize(
@@ -758,182 +653,6 @@ function useDesktopHeaderDrag(opts: {
   return { dragging, offset, handleProps, resetDrag };
 }
 
-function useMobileSheetDrag(opts: {
-  key: SurfaceKey;
-  vp: VisualViewportSnapshot;
-  tall: boolean;
-  bottomPad?: number;
-  onCollapse?: () => void;
-}) {
-  const { key, vp, tall, bottomPad, onCollapse } = opts;
-  const enabled = vp.surfaceMode === "sheet";
-  const [detent, setDetent] = useState<SheetDetent>(() =>
-    readStoredDetent(key, tall),
-  );
-  const [drag, setDrag] = useState<{ height: number; offset: number } | null>(
-    null,
-  );
-  const [dragging, setDragging] = useState(false);
-  const dragRef = useRef<ActiveSheetDrag | null>(null);
-  const suppressClickRef = useRef(false);
-  const suppressTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const endDrag = (): void => {
-      dragRef.current = null;
-      setDrag(null);
-      setDragging(false);
-    };
-    if (!enabled) endDrag();
-    window.addEventListener("blur", endDrag);
-    return (): void => {
-      window.removeEventListener("blur", endDrag);
-      if (suppressTimerRef.current !== null) {
-        window.clearTimeout(suppressTimerRef.current);
-        suppressTimerRef.current = null;
-      }
-    };
-  }, [enabled]);
-
-  const { availHeight, heights } = resolveSheetGeometry(vp, bottomPad);
-  const commitDetent = (next: SheetDetent): void => {
-    setDetent(next);
-    if (!tall) {
-      writeStorageString(
-        "local",
-        `pair-overlay:sheet-height:${key}`,
-        String(DETENT_RATIOS[next]),
-      );
-    }
-  };
-
-  const scheduleSuppressClick = (): void => {
-    suppressClickRef.current = true;
-    if (suppressTimerRef.current !== null) {
-      window.clearTimeout(suppressTimerRef.current);
-    }
-    suppressTimerRef.current = window.setTimeout(() => {
-      suppressTimerRef.current = null;
-      suppressClickRef.current = false;
-    }, 400);
-  };
-
-  const resetSheetDrag = (): void => {
-    dragRef.current = null;
-    setDrag(null);
-    setDragging(false);
-  };
-
-  const handle: SheetHeaderHandle = {
-    enabled,
-    dragging,
-    detent,
-    onPointerDown: (event) => {
-      if (!enabled || event.button !== 0 || !event.isPrimary) return;
-      if (isInteractiveHeaderTarget(event.target, event.currentTarget)) return;
-      const sheet =
-        event.currentTarget.closest("dialog") ??
-        event.currentTarget.parentElement;
-      if (!(sheet instanceof HTMLElement)) return;
-      capturePointer(event.currentTarget, event.pointerId);
-      dragRef.current = {
-        pointerId: event.pointerId,
-        startY: event.clientY,
-        startHeight: sheet.getBoundingClientRect().height,
-        lastY: event.clientY,
-        lastTime: event.timeStamp || performance.now(),
-        velocityY: 0,
-        moved: false,
-      };
-    },
-    onPointerMove: (event) => {
-      const active = dragRef.current;
-      if (!active || active.pointerId !== event.pointerId) return;
-      const deltaY = event.clientY - active.startY;
-      if (!active.moved && Math.abs(deltaY) < 6) return;
-      active.moved = true;
-      const now = event.timeStamp || performance.now();
-      const dt = now - active.lastTime;
-      if (dt > 0) {
-        const inst = (event.clientY - active.lastY) / dt;
-        active.velocityY = dt < 80 ? inst * 0.7 + active.velocityY * 0.3 : inst;
-      }
-      active.lastY = event.clientY;
-      active.lastTime = now;
-      const maxH = tall ? Math.round(availHeight * 0.96) : availHeight;
-      const baseH = tall
-        ? active.startHeight
-        : Math.min(active.startHeight, heights.fit);
-      const raw = Math.round(active.startHeight - deltaY);
-      setDrag({
-        height: Math.max(baseH, Math.min(maxH, raw)),
-        offset: Math.max(0, baseH - raw),
-      });
-      setDragging(true);
-    },
-    onPointerUp: (event) => {
-      const active = dragRef.current;
-      if (!active || active.pointerId !== event.pointerId) return;
-      dragRef.current = null;
-      releasePointer(event.currentTarget, event.pointerId);
-      setDragging(false);
-      if (!active.moved) return;
-      scheduleSuppressClick();
-      const travel = event.clientY - active.startY;
-      const outcome = resolveDragRelease({
-        detent,
-        finalHeight: active.startHeight - travel,
-        travel,
-        velocity: active.velocityY,
-        heights,
-        tall,
-      });
-      if (outcome === "collapse") {
-        onCollapse?.();
-        return;
-      }
-      setDrag(null);
-      commitDetent(outcome);
-    },
-    onPointerCancel: (event) => {
-      const active = dragRef.current;
-      if (event && active && active.pointerId !== event.pointerId) return;
-      if (event && active) {
-        releasePointer(event.currentTarget, active.pointerId);
-      }
-      resetSheetDrag();
-    },
-    onClick: (event) => {
-      if (
-        !enabled ||
-        tall ||
-        isInteractiveHeaderTarget(event.target, event.currentTarget)
-      ) {
-        return;
-      }
-      if (suppressClickRef.current) {
-        suppressClickRef.current = false;
-        return;
-      }
-      commitDetent(detent === "expanded" ? "fit" : "expanded");
-    },
-  };
-
-  return {
-    dragging,
-    hasExplicitHeight: (!tall && detent === "expanded") || drag !== null,
-    style: buildSheetStyle({
-      enabled,
-      tall,
-      detent,
-      drag,
-      heights,
-      availHeight,
-    }),
-    handle,
-  };
-}
-
 export function useSurfaceInteraction(
   opts: SurfaceInteractionOptions,
 ): SurfaceInteraction {
@@ -959,6 +678,7 @@ export function useSurfaceInteraction(
     tall: opts.tall === true,
     bottomPad: opts.bottomPad,
     onCollapse: opts.onCollapse,
+    isInteractiveHeaderTarget,
   });
   useEffect(() => {
     resetFnsRef.current = { resize: resize.resetResize, drag: drag.resetDrag };

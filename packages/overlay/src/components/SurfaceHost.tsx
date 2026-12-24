@@ -42,6 +42,7 @@ import {
 } from "../store/overlayStore.ts";
 import {
   activeThreadStatus,
+  formatSubmissionError,
   popoverTargetIdentity,
   resolvePopoverTarget,
   SAVE_ERROR_TEXT,
@@ -465,8 +466,8 @@ async function handleSendReviewSubmit(
         }),
       );
     }
-  } catch {
-    store.patch({ sheetError: SAVE_ERROR_TEXT });
+  } catch (err: unknown) {
+    store.patch({ sheetError: formatSubmissionError(err) });
   }
 }
 
