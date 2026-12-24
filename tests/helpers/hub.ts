@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { after } from "node:test";
 import type { TestContext } from "node:test";
 import type { AgentLease } from "@ryansaxe/pair-protocol";
 import { createPairServer } from "@ryansaxe/pair-server";
@@ -19,10 +20,46 @@ const RM_OPTS = {
   retryDelay: 50,
 } as const;
 
+const pendingTempDirs = new Set<string>();
+let tempDirCleanupRegistered = false;
+
+function flushPendingTempDirs(): void {
+  for (const dir of pendingTempDirs) {
+    try {
+      rmSync(dir, RM_OPTS);
+      pendingTempDirs.delete(dir);
+    } catch {
+      // Retry on process exit after remaining handles close.
+    }
+  }
+}
+
+function ensureTempDirCleanupHooks(): void {
+  if (tempDirCleanupRegistered) return;
+  tempDirCleanupRegistered = true;
+  after(() => {
+    flushPendingTempDirs();
+  });
+  process.on("exit", () => {
+    flushPendingTempDirs();
+  });
+}
+
+function removeDirOrDefer(dir: string): void {
+  try {
+    rmSync(dir, RM_OPTS);
+  } catch {
+    // On Windows, a later FIFO t.after() hook may still hold SQLite or a
+    // detached process open. Never throw so later t.after() hooks still run.
+    pendingTempDirs.add(dir);
+  }
+}
+
 export function createTempDir(t: TestContext, prefix = "pair-test-"): string {
+  ensureTempDirCleanupHooks();
   const dir = mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => {
-    rmSync(dir, RM_OPTS);
+    removeDirOrDefer(dir);
   });
   return dir;
 }
@@ -46,6 +83,7 @@ export async function startHub(
   opts: StartHubOptions = {},
 ): Promise<TestHub> {
   const { prefix = "pair-hub-", ...serverOpts } = opts;
+  ensureTempDirCleanupHooks();
   const rootDir = mkdtempSync(path.join(os.tmpdir(), prefix));
   const stateDir = serverOpts.stateDir ?? path.join(rootDir, "state");
   const configDir = serverOpts.configDir ?? path.join(rootDir, "config");
@@ -65,7 +103,7 @@ export async function startHub(
       await hook();
     }
     await server.close();
-    rmSync(rootDir, RM_OPTS);
+    removeDirOrDefer(rootDir);
   });
   return {
     rootDir,
