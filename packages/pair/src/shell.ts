@@ -31,6 +31,7 @@ import type {
   ShellClientBootstrap,
 } from "./shared/work-copy.ts";
 import {
+  countUnseenLatestPages,
   formatRoundMeta,
   formatRoundPopoverMeta,
   renderOutlineNavList,
@@ -112,10 +113,11 @@ export interface PairViewFragment {
   readonly route: string;
   readonly round: number;
   readonly latestRound: number;
-  readonly seenPages: readonly string[];
+  readonly seenPages: Readonly<Record<string, number>>;
   readonly roundLabel: string;
   readonly view: "agreed" | "work" | "page";
   readonly pageId: string | null;
+  readonly pageRevision: number | null;
   readonly data: unknown;
   readonly html: string;
   readonly navHtml: string;
@@ -406,6 +408,7 @@ function buildOverlayConfig(options: {
   readonly overlayThemeCss?: string;
   readonly outline?: OverlayOutlineConfig;
   readonly overlayPrefs?: OverlayConfig["overlayPrefs"];
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
 }): OverlayConfig {
   const {
     session,
@@ -415,11 +418,18 @@ function buildOverlayConfig(options: {
     overlayThemeCss,
     outline,
     overlayPrefs,
+    pageRevisions,
   } = options;
   const isPastPageRevision = Boolean(
     outline && outline.currentRevision < outline.latestRevision,
   );
   const sendDisabledReason = resolvePairSendDisabledReason(session);
+  const unseenCount = countUnseenLatestPages({
+    session,
+    round,
+    activeView: options.view,
+    pageRevisions,
+  });
   return {
     artifactId: session.id,
     title: session.title,
@@ -444,6 +454,7 @@ function buildOverlayConfig(options: {
         eventName: "pair:toggle-sidebar",
         shortcut: "\\",
         priority: 90,
+        ...(unseenCount > 0 ? { badge: unseenCount } : {}),
       },
     ],
     settingsSections: [
@@ -643,6 +654,17 @@ function resolveFragmentPagePayload(view: ShellView): {
     : { pageId: null, data: {} };
 }
 
+function resolveActivePageRevision(options: {
+  readonly view: ShellView;
+  readonly outline?: OverlayOutlineConfig;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
+}): number | null {
+  if (options.view.kind !== "page") return null;
+  if (options.outline) return options.outline.currentRevision;
+  const hist = options.pageRevisions?.get(options.view.page.id);
+  return hist?.currentRevision ?? options.view.page.revision ?? 1;
+}
+
 export function renderPairViewFragment(
   options: RenderPairViewFragmentOptions,
 ): PairViewFragment {
@@ -656,10 +678,15 @@ export function renderPairViewFragment(
     route: resolveViewRoute(session, round, view),
     round: round.number,
     latestRound: session.round,
-    seenPages: session.seenPages[String(session.round)] ?? [],
+    seenPages: session.seenPages[String(session.round)] ?? {},
     roundLabel: formatRoundMeta(session, round),
     view: view.kind,
     pageId,
+    pageRevision: resolveActivePageRevision({
+      view,
+      outline: options.outline,
+      pageRevisions: options.pageRevisions,
+    }),
     data,
     html: renderCanvasBody({
       session,
@@ -848,6 +875,7 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     overlayThemeCss: options.overlayThemeCss,
     outline: options.outline,
     overlayPrefs: options.overlayPrefs,
+    pageRevisions: options.pageRevisions,
   });
   const overlayInjectionHtml = buildOverlayInjectionHtml(overlayConfig, {
     scriptUrl: options.overlayScriptUrl ?? "/__pair/overlay/overlay.js",
@@ -857,7 +885,12 @@ export function renderPairShellPage(options: RenderPairShellOptions): string {
     sessionId: session.id,
     round: round.number,
     latestRound: session.round,
-    seenPages: session.seenPages[String(session.round)] ?? [],
+    seenPages: session.seenPages[String(session.round)] ?? {},
+    pageRevision: resolveActivePageRevision({
+      view,
+      outline: options.outline,
+      pageRevisions: options.pageRevisions,
+    }),
     tsxModuleUrl: options.tsxModuleUrl ?? null,
     roundProgress: computeRoundProgressSummary(session, round, options.live),
     shellVersion: getPairShellVersion(),

@@ -53,14 +53,31 @@ void test("transitionPairState owns rounds, phases, pages, agreed, work proposal
   });
   assert.equal(seen.changed, true);
   assert.deepEqual(seen.syncScope, { kind: "none" });
-  assert.deepEqual(seen.session.seenPages["1"], ["overview"]);
+  assert.deepEqual(seen.session.seenPages["1"], { overview: 1 });
 
   const seenNoop = transitionPairState(seen.session, {
     type: "mark_pages_seen",
     round: 1,
-    pageIds: ["overview"],
+    pages: { overview: 1 },
   });
   assert.equal(seenNoop.changed, false);
+
+  const seenRev2 = transitionPairState(seen.session, {
+    type: "mark_pages_seen",
+    round: 1,
+    pages: { overview: 2 },
+  });
+  assert.equal(seenRev2.changed, true);
+  assert.deepEqual(seenRev2.session.seenPages["1"], { overview: 2 });
+
+  // Monotonic merge never downgrades rev 2 back to rev 1.
+  const staleRev1 = transitionPairState(seenRev2.session, {
+    type: "mark_pages_seen",
+    round: 1,
+    pages: { overview: 1 },
+  });
+  assert.equal(staleRev1.changed, false);
+  assert.deepEqual(staleRev1.session.seenPages["1"], { overview: 2 });
 
   const agreed = transitionPairState(seen.session, {
     type: "update_agreed",
@@ -283,6 +300,7 @@ void test("PairSessionStore lazily migrates legacy pair-sessions/<id>/session.js
   assert.equal(migrated.rounds[0]?.pages[0]?.content, "<h1>Legacy R1</h1>");
   assert.equal(migrated.rounds[1]?.pages[0]?.content, "<h1>Legacy R2</h1>");
   assert.equal(migrated.agreed.items[0]?.title, "Zero data loss");
+  assert.deepEqual(migrated.seenPages["1"], { overview: 1 });
 
   // Existing R1 revision was reused (only R2 added => 2 revisions total, not 3).
   assert.equal(
@@ -421,4 +439,214 @@ void test("create_artifact on a Pair collection writes one revision and preserve
       }),
     /must publish an updated revision|before marking feedback|newer revision|update/i,
   );
+});
+
+void test("Bug 1: non-published placeholders skip backing artifacts, unviewed same-round self-fixes replace v1 in place, and seen/annotated/new-round edits bump to v2", async (t) => {
+  const h = await startPairHarness(t, "pair-bug1-churn-");
+  const created = await h.tools.create_collection({
+    id: "bug1-ses",
+    providerId: "pair",
+    title: "No Churn",
+    pages: [{ id: "spec", title: "Spec", kind: "html", status: "pending" }],
+  });
+
+  // create_artifact with status: "started" must NOT create a phantom empty v1 artifact
+  const started = await h.tools.create_artifact({
+    collectionId: created.id,
+    pageId: "spec",
+    title: "Spec",
+    kind: "html",
+    status: "started",
+    content: "<p>draft scratch</p>",
+  });
+  assert.equal(started.revision, 0);
+  assert.equal(h.server.store.getArtifact("bug1-ses--spec"), null);
+
+  // First real publish creates v1 with summary preserved
+  const pub1 = await h.tools.create_artifact({
+    collectionId: created.id,
+    pageId: "spec",
+    title: "Spec",
+    kind: "html",
+    status: "published",
+    content: "<h1>Spec v1 typo</h1>",
+    summary: "Initial draft",
+  });
+  assert.equal(pub1.revision, 1);
+  assert.equal(
+    h.server.store.getArtifact("bug1-ses--spec")?.revisions.length,
+    1,
+  );
+
+  // Unviewed, unannotated same-round self-fix replaces v1 in place (no v1->v2 churn!)
+  await h.tools.update_collection({
+    collectionId: created.id,
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        kind: "html",
+        status: "published",
+        content: "<h1>Spec v1 fixed</h1>",
+        summary: "Self-fixed typo",
+      },
+    ],
+  });
+  const afterFix = h.server.store.getArtifact("bug1-ses--spec");
+  assert.ok(afterFix);
+  assert.equal(afterFix.currentRevision, 1);
+  assert.equal(afterFix.revisions.length, 1);
+  assert.equal(afterFix.revisions[0]?.summary, "Self-fixed typo");
+  const readV1 = h.server.store.readRevision("bug1-ses--spec", 1);
+  assert.ok(readV1);
+  assert.match(readV1.content, /v1 fixed/);
+
+  // Once a human views v1, subsequent edit MUST preserve v1 and bump to v2
+  const seenRes = await fetch(`${h.url}/api/pair/sessions/bug1-ses/seen`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Origin: h.url,
+      "User-Agent": "Mozilla/5.0 Safari/605.1",
+    },
+    body: JSON.stringify({ round: 1, pages: { spec: 1 } }),
+  });
+  assert.equal(seenRes.status, 200);
+
+  await h.tools.update_collection({
+    collectionId: created.id,
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        kind: "html",
+        status: "published",
+        content: "<h1>Spec v2</h1>",
+        summary: "After review",
+      },
+    ],
+  });
+  const afterV2 = h.server.store.getArtifact("bug1-ses--spec");
+  assert.ok(afterV2);
+  assert.equal(afterV2.currentRevision, 2);
+  assert.equal(afterV2.revisions.length, 2);
+
+  // Even without marking v2 seen, attaching a thread on v2 makes v2 immutable -> bumps to v3
+  h.server.store.createThread("bug1-ses", {
+    pageId: "spec",
+    revision: 1,
+    anchor: {
+      type: "text",
+      quote: "Spec v2",
+      pageId: "spec",
+      route: "/s/bug1-ses/p/spec",
+    },
+    text: "Please adjust heading",
+  });
+  await h.tools.update_collection({
+    collectionId: created.id,
+    pages: [
+      {
+        id: "spec",
+        title: "Spec",
+        kind: "html",
+        status: "published",
+        content: "<h1>Spec v3</h1>",
+      },
+    ],
+  });
+  const afterV3 = h.server.store.getArtifact("bug1-ses--spec");
+  assert.ok(afterV3);
+  assert.equal(afterV3.currentRevision, 3);
+});
+
+void test("Bugs 3 & 4: revision-aware seenPages re-marks v2 as new, and server preview guard ignores automation requests", async (t) => {
+  const h = await startPairHarness(t, "pair-bug34-seen-");
+  await h.tools.create_collection({
+    id: "seen-ses",
+    providerId: "pair",
+    title: "Seen Revisions",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Overview v1</h1>",
+      },
+    ],
+  });
+
+  // Preview/automation requests MUST return { ok: true, ignored: true } without mutating seenPages
+  for (const [query, headers] of [
+    ["", { "X-Pair-Preview": "1" }],
+    ["?pair_preview=1", {}],
+    ["?__pair_preview=1", {}],
+    ["", { "User-Agent": "Playwright/1.50" }],
+    ["", { "User-Agent": "HeadlessChrome/130.0" }],
+  ] as const) {
+    const res = await fetch(
+      `${h.url}/api/pair/sessions/seen-ses/seen${query}`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          Origin: h.url,
+          ...headers,
+        },
+        body: JSON.stringify({ round: 1, pages: { overview: 1 } }),
+      },
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true, ignored: true });
+    assert.deepEqual(h.sessions.getSession("seen-ses")?.seenPages, {});
+  }
+
+  // Real human marks rev 1 seen -> Agreed view clears new badge & dock badge
+  const seenEvents: unknown[] = [];
+  const unsub = h.server.sse.subscribe((ev, data) => {
+    if (ev === "collection:updated") seenEvents.push(data);
+  });
+  t.after(unsub);
+
+  const humanSeen = await fetch(`${h.url}/api/pair/sessions/seen-ses/seen`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      Origin: h.url,
+      "User-Agent": "Mozilla/5.0 Safari/605.1",
+    },
+    body: JSON.stringify({ round: 1, pages: { overview: 1 } }),
+  });
+  assert.equal(humanSeen.status, 200);
+  assert.deepEqual(await humanSeen.json(), {
+    ok: true,
+    round: 1,
+    seenPages: { overview: 1 },
+  });
+  assert.equal(seenEvents.length, 1);
+
+  const agreedAfterV1 = await (
+    await fetch(`${h.url}/s/seen-ses/agreed`)
+  ).text();
+  assert.match(agreedAfterV1, /data-page-id="overview" data-page-rev="1"/);
+  assert.equal(agreedAfterV1.includes('data-new-badge="overview"'), false);
+
+  // Publishing v2 bumps revision to 2 -> seenRev (1) < latestRev (2) re-shows new badge & dock badge!
+  await h.tools.update_collection({
+    collectionId: "seen-ses",
+    pages: [
+      {
+        id: "overview",
+        title: "Overview",
+        status: "published",
+        content: "<h1>Overview v2</h1>",
+      },
+    ],
+  });
+  const agreedAfterV2 = await (
+    await fetch(`${h.url}/s/seen-ses/agreed`)
+  ).text();
+  assert.match(agreedAfterV2, /data-page-id="overview" data-page-rev="2"/);
+  assert.match(agreedAfterV2, /data-new-badge="overview"/);
+  assert.match(agreedAfterV2, /"id":"pair-sidebar"[^}]*"badge":1/);
 });

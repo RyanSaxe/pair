@@ -581,7 +581,8 @@ export interface UpsertCollectionPageOptions {
 }
 
 export interface UpsertCollectionPageResult {
-  readonly artifact: Artifact;
+  readonly artifact: Artifact | null;
+  readonly artifactId: string;
   readonly collection: Collection;
   readonly pageId: string;
   readonly href: string;
@@ -685,17 +686,26 @@ async function invokePluginPageUpsert(
 }
 
 function buildUpsertPageResult(options: {
-  readonly artifact: Artifact;
+  readonly artifact: Artifact | null;
+  readonly artifactId: string;
   readonly collection: Collection;
   readonly pageId: string;
   readonly href: string;
   readonly pluginRes?: PluginCollectionPageResult;
   readonly takenOverFrom?: string;
 }): UpsertCollectionPageResult {
-  const { artifact, collection, pageId, href, pluginRes, takenOverFrom } =
-    options;
+  const {
+    artifact,
+    artifactId,
+    collection,
+    pageId,
+    href,
+    pluginRes,
+    takenOverFrom,
+  } = options;
   return {
     artifact,
+    artifactId,
     collection,
     pageId,
     href,
@@ -709,10 +719,23 @@ function resolveOrWriteCollectionPageArtifact(options: {
   readonly hub: PairServerHandle;
   readonly activeCollection: Collection;
   readonly pageId: string;
+  readonly artifactId: string;
+  readonly status?: CollectionPage["status"];
   readonly pluginRes?: PluginCollectionPageResult;
   readonly writeArtifact: (activeCollection: Collection) => Artifact;
-}): Artifact {
-  const { hub, activeCollection, pageId, pluginRes, writeArtifact } = options;
+}): Artifact | null {
+  const {
+    hub,
+    activeCollection,
+    pageId,
+    artifactId,
+    status,
+    pluginRes,
+    writeArtifact,
+  } = options;
+  if ((status ?? "published") !== "published") {
+    return hub.store.getArtifact(pluginRes?.artifactId ?? artifactId);
+  }
   const existing =
     pluginRes?.artifactId && pluginRes.revision !== undefined
       ? hub.store.getArtifact(pluginRes.artifactId)
@@ -732,6 +755,23 @@ function resolveOrWriteCollectionPageArtifact(options: {
   return existing;
 }
 
+function refreshArtifact(
+  hub: PairServerHandle,
+  artifact: Artifact | null,
+): Artifact | null {
+  if (!artifact) return null;
+  return hub.store.getArtifact(artifact.id) ?? artifact;
+}
+
+function claimIfEnabled(
+  leases: LeaseSessionManager,
+  autoClaim: boolean,
+  targetId: string | undefined,
+): string | undefined {
+  if (!autoClaim || !targetId) return undefined;
+  return leases.claimTarget(targetId).takenOverFrom;
+}
+
 export async function upsertCollectionPage(
   options: UpsertCollectionPageOptions,
 ): Promise<UpsertCollectionPageResult> {
@@ -742,35 +782,36 @@ export async function upsertCollectionPage(
     );
   }
   const autoClaim = options.autoClaim !== false;
-  let takenOverFrom = autoClaim
-    ? leases.claimTarget(collection.id).takenOverFrom
-    : undefined;
+  const firstTakenOver = claimIfEnabled(leases, autoClaim, collection.id);
   const activeCollection = hub.store.getCollection(collection.id) ?? collection;
   const pluginRes = await invokePluginPageUpsert(options, activeCollection);
   const rawArtifact = resolveOrWriteCollectionPageArtifact({
     hub,
     activeCollection,
     pageId,
+    artifactId: options.artifactId,
+    status: options.status,
     pluginRes,
     writeArtifact: options.writeArtifact,
   });
-  if (autoClaim) {
-    takenOverFrom ??= leases.claimTarget(rawArtifact.id).takenOverFrom;
-  }
-  const artifact = hub.store.getArtifact(rawArtifact.id) ?? rawArtifact;
+  const takenOverFrom =
+    firstTakenOver ?? claimIfEnabled(leases, autoClaim, rawArtifact?.id);
+  const resolvedArtifactId =
+    rawArtifact?.id ?? pluginRes?.artifactId ?? options.artifactId;
   const { href } = syncCollectionPageEntryAfterWrite({
     hub,
     collection: activeCollection,
     pageId,
     title: options.title,
-    artifactId: artifact.id,
+    artifactId: resolvedArtifactId,
     status: options.status,
     round: options.round,
     pluginRes,
   });
-  if (autoClaim) leases.claimTarget(activeCollection.id);
+  claimIfEnabled(leases, autoClaim, activeCollection.id);
   return buildUpsertPageResult({
-    artifact: hub.store.getArtifact(artifact.id) ?? artifact,
+    artifact: refreshArtifact(hub, rawArtifact),
+    artifactId: resolvedArtifactId,
     collection:
       hub.store.getCollection(activeCollection.id) ?? activeCollection,
     pageId,
@@ -780,6 +821,25 @@ export async function upsertCollectionPage(
   });
 }
 
+function resolvePageResultMeta(synced: UpsertCollectionPageResult): {
+  readonly id: string;
+  readonly revision: number;
+  readonly namespace: string;
+  readonly liveness: ReturnType<typeof deriveLiveness>;
+} {
+  const { artifact, collection } = synced;
+  const source = artifact ?? collection;
+  return {
+    id: artifact ? artifact.id : synced.artifactId,
+    revision: artifact ? artifact.currentRevision : 0,
+    namespace: resolveNamespace(source.namespace, source.providerId),
+    liveness: deriveLiveness({
+      archived: source.archived,
+      lease: source.lease,
+    }),
+  };
+}
+
 function formatCreateCollectionPageResult(options: {
   readonly handlerOptions: CreateToolHandlersOptions;
   readonly leases: LeaseSessionManager;
@@ -787,23 +847,24 @@ function formatCreateCollectionPageResult(options: {
   readonly warnings?: readonly string[];
 }): CreateArtifactResult {
   const { handlerOptions, leases, synced, warnings } = options;
-  const { artifact } = synced;
-  const liveness = deriveLiveness({
-    archived: artifact.archived,
-    lease: artifact.lease,
-  });
-  handlerOptions.hub.sse.broadcast("artifact:updated", { artifact, liveness });
+  const meta = resolvePageResultMeta(synced);
+  if (synced.artifact) {
+    handlerOptions.hub.sse.broadcast("artifact:updated", {
+      artifact: synced.artifact,
+      liveness: meta.liveness,
+    });
+  }
   const urls = buildTargetUrls(handlerOptions, synced.href);
   return {
     ...synced.extra,
     ...(synced.round === undefined ? {} : { round: synced.round }),
-    id: artifact.id,
-    revision: artifact.currentRevision,
+    id: meta.id,
+    revision: meta.revision,
     url: urls.url,
     ...(urls.phoneUrl ? { phoneUrl: urls.phoneUrl } : {}),
     href: urls.href,
-    namespace: resolveNamespace(artifact.namespace, artifact.providerId),
-    liveness,
+    namespace: meta.namespace,
+    liveness: meta.liveness,
     collectionId: synced.collection.id,
     pageId: synced.pageId,
     ...(warnings && warnings.length > 0 ? { warnings } : {}),

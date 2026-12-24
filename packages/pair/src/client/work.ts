@@ -17,8 +17,8 @@ import {
   prefersReducedMotion,
 } from "./motion.ts";
 import { pushOverlayStatus } from "./overlay-bridge.ts";
-import type { MutableShellBoot, NavMode } from "./types.ts";
-import { isRecord } from "./types.ts";
+import type { MutableShellBoot, NavigateModeOrOptions } from "./types.ts";
+import { isRecord, parseSeenPagesPayload } from "./types.ts";
 import { applyLiveRunsToDom, tickLiveTimes } from "./work-live.ts";
 import { createNewWorkModalController, isPrimaryAction } from "./work-modal.ts";
 
@@ -32,7 +32,7 @@ export interface WorkControllerDeps {
   readonly navigate: (
     href: string,
     parsed: ParsedSessionRoute,
-    mode?: NavMode,
+    mode?: NavigateModeOrOptions,
   ) => Promise<boolean>;
 }
 
@@ -201,7 +201,10 @@ function resolveMenuKeyNextIndex(
 interface HubEventContext {
   readonly sessionId: string;
   readonly scheduleRefresh: () => void;
-  readonly onSeenPages: (round: number, seenPages: readonly string[]) => void;
+  readonly onSeenPages: (
+    round: number,
+    seenPages: Readonly<Record<string, number>>,
+  ) => void;
 }
 
 function handleCollectionUpdatedEvent(
@@ -211,16 +214,13 @@ function handleCollectionUpdatedEvent(
   const col = isRecord(payload.collection) ? payload.collection : null;
   const targetId = payload.sessionId ?? payload.collectionId ?? col?.id;
   if (targetId !== ctx.sessionId) return;
-  if (
-    payload.kind === "pages:seen" &&
-    typeof payload.round === "number" &&
-    Array.isArray(payload.seenPages)
-  ) {
-    ctx.onSeenPages(
-      payload.round,
-      payload.seenPages.filter((p): p is string => typeof p === "string"),
-    );
-    return;
+  const roundNum = payload.round;
+  if (payload.kind === "pages:seen" && typeof roundNum === "number") {
+    const parsedSeen = parseSeenPagesPayload(payload.seenPages);
+    if (parsedSeen) {
+      ctx.onSeenPages(roundNum, parsedSeen);
+      return;
+    }
   }
   ctx.scheduleRefresh();
 }
@@ -723,11 +723,15 @@ export function createWorkController(deps: WorkControllerDeps) {
     flushDeferredSseRefresh,
     installLiveSessionEvents(
       onRefresh: () => Promise<void>,
-      onSeenPages: (round: number, seenPages: readonly string[]) => void,
+      onSeenPages: (
+        round: number,
+        seenPages: Readonly<Record<string, number>>,
+      ) => void,
     ): void {
+      const searchParams = new URLSearchParams(window.location.search);
       if (
-        new URLSearchParams(window.location.search).get("__pair_preview") ===
-        "1"
+        searchParams.get("__pair_preview") === "1" ||
+        searchParams.get("pair_preview") === "1"
       ) {
         return;
       }

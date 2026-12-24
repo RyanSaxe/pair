@@ -270,6 +270,44 @@ function renderExpandableNavGroup(options: {
   return `<div class="pair-nav-group"><div class="${rowCls}">${pageLink}${verBtn}</div>${timeline}</div>`;
 }
 
+function renderNavPageLink(options: {
+  readonly sid: string;
+  readonly page: PairPage;
+  readonly roundNumber: number;
+  readonly isLatest: boolean;
+  readonly active: boolean;
+  readonly seen: boolean;
+  readonly latestRev: number;
+  readonly escapeHtml: (text: string) => string;
+}): string {
+  const {
+    sid,
+    page,
+    roundNumber,
+    isLatest,
+    active,
+    seen,
+    latestRev,
+    escapeHtml,
+  } = options;
+  const href = isLatest
+    ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
+    : `/s/${sid}/r/${roundNumber}/p/${encodeURIComponent(page.id)}`;
+  const currentAttr = active ? ' aria-current="page"' : "";
+  const itemCls =
+    page.status === "pending" ? "pair-nav-item is-pending" : "pair-nav-item";
+  const indicator = renderNavPageIndicator({
+    page,
+    active,
+    isLatest,
+    seen,
+    escapeHtml,
+  });
+  const revAttr =
+    page.status === "published" ? ` data-page-rev="${latestRev}"` : "";
+  return `<a class="${itemCls}" href="${href}" data-page-id="${escapeHtml(page.id)}"${revAttr}${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>`;
+}
+
 function renderNavPageRow(options: {
   readonly sid: string;
   readonly page: PairPage;
@@ -280,6 +318,7 @@ function renderNavPageRow(options: {
   readonly roundLabels: ReadonlyMap<number, string>;
   readonly active: boolean;
   readonly seen: boolean;
+  readonly latestRev: number;
   readonly versions: readonly PageVersionEntry[];
   readonly artifactRevisions?: PageRevisionHistory;
   readonly deps: ShellNavRenderDeps;
@@ -294,25 +333,22 @@ function renderNavPageRow(options: {
     roundLabels,
     active,
     seen,
+    latestRev,
     versions,
     artifactRevisions,
     deps,
   } = options;
   const { escapeHtml } = deps;
-  const href = isLatest
-    ? `/s/${sid}/p/${encodeURIComponent(page.id)}`
-    : `/s/${sid}/r/${roundNumber}/p/${encodeURIComponent(page.id)}`;
-  const currentAttr = active ? ' aria-current="page"' : "";
-  const itemCls =
-    page.status === "pending" ? "pair-nav-item is-pending" : "pair-nav-item";
-  const indicator = renderNavPageIndicator({
+  const pageLink = renderNavPageLink({
+    sid,
     page,
-    active,
+    roundNumber,
     isLatest,
+    active,
     seen,
+    latestRev,
     escapeHtml,
   });
-  const pageLink = `<a class="${itemCls}" href="${href}" data-page-id="${escapeHtml(page.id)}"${currentAttr}><span>${escapeHtml(page.title)}</span>${indicator}</a>`;
   const listId = `pair-nav-vers-${index}`;
 
   if (
@@ -373,6 +409,56 @@ function renderNavPageRow(options: {
   return pageLink;
 }
 
+function resolvePageLatestRev(
+  page: PairPage,
+  artifactRevisions?: PageRevisionHistory,
+): number {
+  return artifactRevisions?.latestRevision ?? page.revision ?? 1;
+}
+
+function isUnseenPublishedPage(options: {
+  readonly page: PairPage;
+  readonly activePageId: string | undefined;
+  readonly seenLatest: Readonly<Record<string, number>>;
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
+}): boolean {
+  const { page, activePageId, seenLatest, pageRevisions } = options;
+  if (
+    page.status !== "published" ||
+    !page.updated ||
+    page.id === activePageId
+  ) {
+    return false;
+  }
+  const latestRev = resolvePageLatestRev(page, pageRevisions?.get(page.id));
+  return (seenLatest[page.id] ?? 0) < latestRev;
+}
+
+export function countUnseenLatestPages(options: {
+  readonly session: PairSession;
+  readonly round: PairRound;
+  readonly activeView:
+    | { readonly kind: "agreed" }
+    | { readonly kind: "work" }
+    | { readonly kind: "page"; readonly page: PairPage };
+  readonly pageRevisions?: ReadonlyMap<string, PageRevisionHistory>;
+}): number {
+  const { session, round, activeView, pageRevisions } = options;
+  if (round.number !== session.round) return 0;
+  const activePageId =
+    activeView.kind === "page" ? activeView.page.id : undefined;
+  const seenLatest = session.seenPages[String(session.round)] ?? {};
+  let unseenCount = 0;
+  for (const page of round.pages) {
+    if (
+      isUnseenPublishedPage({ page, activePageId, seenLatest, pageRevisions })
+    ) {
+      unseenCount += 1;
+    }
+  }
+  return unseenCount;
+}
+
 export function renderOutlineNavList(options: {
   readonly session: PairSession;
   readonly round: PairRound;
@@ -393,7 +479,7 @@ export function renderOutlineNavList(options: {
     if (custom) roundLabels.set(r.number, custom);
   }
   const versionHistory = buildPageVersionHistory(session);
-  const seenLatest = new Set(session.seenPages[String(session.round)] ?? []);
+  const seenLatest = session.seenPages[String(session.round)] ?? {};
 
   const agreedHref = isLatest
     ? `/s/${sid}/agreed`
@@ -403,8 +489,11 @@ export function renderOutlineNavList(options: {
   const agreedLink = `<a class="pair-nav-item" href="${agreedHref}"${agreedCurrent}><span>Agreed</span></a>`;
 
   const pageLinks = round.pages
-    .map((page, index) =>
-      renderNavPageRow({
+    .map((page, index) => {
+      const artifactRevisions = pageRevisions?.get(page.id);
+      const latestRev = resolvePageLatestRev(page, artifactRevisions);
+      const seenRev = seenLatest[page.id] ?? 0;
+      return renderNavPageRow({
         sid,
         page,
         index,
@@ -413,12 +502,13 @@ export function renderOutlineNavList(options: {
         isMultiRound,
         roundLabels,
         active: activeView.kind === "page" && activeView.page.id === page.id,
-        seen: isLatest && seenLatest.has(page.id),
+        seen: isLatest && seenRev >= latestRev,
+        latestRev,
         versions: versionHistory.get(page.id) ?? [],
-        artifactRevisions: pageRevisions?.get(page.id),
+        artifactRevisions,
         deps,
-      }),
-    )
+      });
+    })
     .join("");
 
   const workCurrent = activeView.kind === "work" ? ' aria-current="page"' : "";

@@ -13,6 +13,11 @@ import type {
   SearchTier,
   Thread,
 } from "@ryansaxe/pair-protocol";
+import type { RevisionReadResult } from "./storage-schemas.ts";
+import {
+  extractIndexableText,
+  extractJsonIndexableText,
+} from "./text-extract.ts";
 
 export function livenessToSearchTier(liveness: LivenessState): SearchTier {
   if (liveness === "live") return "live";
@@ -394,4 +399,84 @@ export function applyPlainCollectionPageLink(
     targetId: owner.id,
     href: `/s/${encodeURIComponent(owner.id)}/p/${encodeURIComponent(owner.pageId)}`,
   };
+}
+
+export function buildArtifactSearchDoc(options: {
+  readonly artifact: Artifact;
+  readonly rev: RevisionReadResult | null;
+  readonly nowMs?: number;
+  readonly plainPageMap: ReadonlyMap<
+    string,
+    { readonly id: string; readonly pageId: string }
+  >;
+}): SearchDocument {
+  const { artifact, rev, nowMs, plainPageMap } = options;
+  let rawText = "";
+  if (rev) {
+    const contentText =
+      rev.revision.kind === "url"
+        ? rev.content.trim()
+        : extractIndexableText(rev.content, rev.revision.kind);
+    const dataText = extractJsonIndexableText(rev.data);
+    rawText = [contentText, dataText].filter(Boolean).join(" ").trim();
+  }
+  const liveness = deriveLiveness({
+    archived: artifact.archived,
+    lease: artifact.lease,
+    nowMs,
+  });
+  const namespace = resolveNamespace(artifact.namespace, artifact.providerId);
+  const subtitle =
+    rev?.revision.summary ?? `${artifact.kind} rev ${artifact.currentRevision}`;
+  const doc = SearchDocumentSchema.parse({
+    id: `artifact:${artifact.id}`,
+    providerId: artifact.providerId,
+    namespace,
+    targetId: artifact.id,
+    title: artifact.title,
+    subtitle,
+    body: rawText || artifact.title,
+    href: `/a/${artifact.id}`,
+    tier: livenessToSearchTier(liveness),
+    tags: [artifact.kind, namespace, liveness],
+    updatedAt: artifact.updatedAt,
+  });
+  return applyPlainCollectionPageLink(doc, plainPageMap);
+}
+
+export function collectStoreSearchDocuments(options: {
+  readonly artifacts: readonly Artifact[];
+  readonly collections: readonly Collection[];
+  readonly threads: readonly Thread[];
+  readonly store: ThreadLookupStore;
+  readonly readLatestRevision: (
+    artifact: Artifact,
+  ) => RevisionReadResult | null;
+  readonly nowMs?: number;
+}): SearchDocument[] {
+  const { artifacts, collections, threads, store, readLatestRevision, nowMs } =
+    options;
+  const docs: SearchDocument[] = [];
+  const pluginPageIds = collectPluginPageArtifactIds(collections);
+  const plainPageMap = buildPlainCollectionPageMap(collections);
+  for (const artifact of artifacts) {
+    if (pluginPageIds.has(artifact.id)) continue;
+    docs.push(
+      buildArtifactSearchDoc({
+        artifact,
+        rev: readLatestRevision(artifact),
+        nowMs,
+        plainPageMap,
+      }),
+    );
+  }
+  for (const collection of collections) {
+    docs.push(buildCollectionSearchDoc(collection, nowMs));
+  }
+  for (const thread of threads) {
+    if (shouldIndexThread(thread)) {
+      docs.push(buildThreadSearchDocument(store, thread));
+    }
+  }
+  return docs;
 }

@@ -7,14 +7,13 @@ import {
 } from "@ryansaxe/pair-protocol";
 import type {
   AgentLease,
-  Artifact,
-  ArtifactKind,
   LivenessState,
   NotificationItem,
   SearchDocument,
 } from "@ryansaxe/pair-protocol";
 import { PairStore, readOverlaySidecar } from "@ryansaxe/pair-server";
-import type { PairIndexDb, RevisionReadResult } from "@ryansaxe/pair-server";
+import type { PairIndexDb } from "@ryansaxe/pair-server";
+import { hydratePluginState, persistPageBody } from "./page-persistence.ts";
 import {
   ReviewerProposalError,
   buildSyncedProposalsMetadata,
@@ -26,12 +25,7 @@ import {
   stripSessionToPluginState,
   transitionPairState,
 } from "./round-state.ts";
-import type {
-  PairStateEvent,
-  PairSyncScope,
-  StoredPairPagePointer,
-  StoredPairPluginState,
-} from "./round-state.ts";
+import type { PairStateEvent, PairSyncScope } from "./round-state.ts";
 import {
   buildAgreedSearchDoc,
   buildOfflineHandoffPrompt,
@@ -135,186 +129,6 @@ function readJsonIfExists(filePath: string): unknown {
     if (isEnoent(error)) return null;
     throw error;
   }
-}
-
-function toBackingKind(kind: ArtifactKind): "html" | "tsx" {
-  return kind === "tsx" ? "tsx" : "html";
-}
-
-function sameOptionalJson(left: unknown, right: unknown): boolean {
-  if (left === undefined && right === undefined) return true;
-  if (left === undefined || right === undefined) return false;
-  return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function revisionMatchesPage(
-  read: RevisionReadResult,
-  page: PairPage,
-  backingKind: "html" | "tsx",
-): boolean {
-  return (
-    read.content === page.content &&
-    read.title === page.title &&
-    read.revision.kind === backingKind &&
-    sameOptionalJson(read.hasData ? read.data : undefined, page.data)
-  );
-}
-
-function shouldPersistPageBody(page: PairPage): boolean {
-  return (
-    page.status === "published" ||
-    page.content.trim().length > 0 ||
-    page.data !== undefined
-  );
-}
-
-function findMatchingMigrationRevision(options: {
-  readonly pairStore: PairStore;
-  readonly artifact: Artifact;
-  readonly page: PairPage;
-  readonly roundNumber: number;
-}): number | null {
-  const { pairStore, artifact, page, roundNumber } = options;
-  const backingKind = toBackingKind(page.kind);
-  let fallback: number | null = null;
-  for (let i = artifact.revisions.length - 1; i >= 0; i -= 1) {
-    const revMeta = artifact.revisions[i];
-    if (!revMeta) continue;
-    const read = pairStore.readRevision(artifact.id, revMeta.number);
-    if (!read) continue;
-    if (
-      read.content !== page.content ||
-      read.revision.kind !== backingKind ||
-      !sameOptionalJson(read.hasData ? read.data : undefined, page.data)
-    ) {
-      continue;
-    }
-    if (revMeta.round === roundNumber) return revMeta.number;
-    if (fallback === null) fallback = revMeta.number;
-  }
-  return fallback;
-}
-
-function findExistingRevisionForPage(options: {
-  readonly pairStore: PairStore;
-  readonly artifact: Artifact;
-  readonly page: PairPage;
-  readonly roundNumber: number;
-  readonly backingKind: "html" | "tsx";
-  readonly matchHistory?: boolean;
-}): number | null {
-  const { pairStore, artifact, page, roundNumber, backingKind, matchHistory } =
-    options;
-  if (matchHistory) {
-    return findMatchingMigrationRevision({
-      pairStore,
-      artifact,
-      page,
-      roundNumber,
-    });
-  }
-  const latest = pairStore.readRevision(artifact.id, artifact.currentRevision);
-  return latest && revisionMatchesPage(latest, page, backingKind)
-    ? latest.revision.number
-    : null;
-}
-
-function persistPageBody(options: {
-  readonly pairStore: PairStore;
-  readonly session: PairSession;
-  readonly roundNumber: number;
-  readonly page: PairPage;
-  readonly matchHistory?: boolean;
-}): PairPage {
-  const { pairStore, session, roundNumber, page, matchHistory } = options;
-  if (!shouldPersistPageBody(page)) return page;
-
-  const targetId = page.artifactId ?? `${session.id}--${page.id}`;
-  const backingKind = toBackingKind(page.kind);
-  const existing = pairStore.getArtifact(targetId);
-
-  if (existing) {
-    const reused = findExistingRevisionForPage({
-      pairStore,
-      artifact: existing,
-      page,
-      roundNumber,
-      backingKind,
-      matchHistory,
-    });
-    if (reused !== null) {
-      return { ...page, artifactId: existing.id, revision: reused };
-    }
-    const updated = pairStore.addRevision(existing.id, {
-      title: page.title,
-      kind: backingKind,
-      content: page.content,
-      ...(page.data === undefined ? {} : { data: page.data }),
-      round: roundNumber,
-    });
-    return {
-      ...page,
-      artifactId: existing.id,
-      revision: updated ? updated.currentRevision : existing.currentRevision,
-    };
-  }
-
-  const created = pairStore.createArtifact({
-    id: targetId,
-    title: page.title,
-    kind: backingKind,
-    content: page.content,
-    ...(page.data === undefined ? {} : { data: page.data }),
-    round: roundNumber,
-    providerId: PAIR_PLUGIN_ID,
-    namespace: session.namespace,
-    lease: session.lease,
-  });
-  return {
-    ...page,
-    artifactId: created.id,
-    revision: created.currentRevision,
-  };
-}
-
-function hydratePagePointer(
-  pairStore: PairStore,
-  pointer: StoredPairPagePointer,
-): PairPage {
-  let content = "";
-  let data: unknown;
-  if (pointer.artifactId) {
-    let read: RevisionReadResult | null = null;
-    if (pointer.revision !== undefined) {
-      read = pairStore.readRevision(pointer.artifactId, pointer.revision);
-    } else if (pointer.status === "published") {
-      read = pairStore.readRevision(pointer.artifactId);
-    }
-    if (read) {
-      content = read.content;
-      if (read.hasData) data = read.data;
-    }
-  }
-  return {
-    ...pointer,
-    content,
-    ...(data === undefined ? {} : { data }),
-  };
-}
-
-function hydratePluginState(
-  pairStore: PairStore,
-  stored: StoredPairPluginState,
-): PairSession {
-  const rounds: PairRound[] = [];
-  for (const round of stored.rounds) {
-    const pages: PairPage[] = [];
-    for (const pointer of round.pages) {
-      pages.push(hydratePagePointer(pairStore, pointer));
-    }
-    rounds.push({ ...round, pages });
-  }
-  return PairSessionSchema.parse({ ...stored, rounds });
 }
 
 function toNotificationItem(
@@ -789,13 +603,24 @@ export class PairSessionStore {
   markPagesSeen(
     sessionId: string,
     round: number,
-    pageIds: readonly string[],
+    input:
+      | readonly string[]
+      | {
+          readonly pages?: Readonly<Record<string, number>>;
+          readonly pageIds?: readonly string[];
+        },
   ): { readonly session: PairSession; readonly changed: boolean } {
-    const result = this.applyTransition(sessionId, {
-      type: "mark_pages_seen",
-      round,
-      pageIds,
-    });
+    const event = Array.isArray(input)
+      ? { type: "mark_pages_seen" as const, round, pageIds: input }
+      : {
+          type: "mark_pages_seen" as const,
+          round,
+          ...("pages" in input && input.pages ? { pages: input.pages } : {}),
+          ...("pageIds" in input && input.pageIds
+            ? { pageIds: input.pageIds }
+            : {}),
+        };
+    const result = this.applyTransition(sessionId, event);
     return { session: result.session, changed: result.changed };
   }
 

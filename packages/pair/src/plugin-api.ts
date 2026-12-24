@@ -10,6 +10,7 @@ import {
   HttpError,
   buildFeedbackState,
   compileTailwindCss,
+  isPreviewOrAutomationRequest,
   readJsonBody,
   readOverlaySidecar,
   resolveConfigDir,
@@ -823,16 +824,19 @@ async function dispatchApiMarkSeenRoute(
   ctx: PluginRouteContext,
   match: RegExpExecArray,
 ): Promise<boolean> {
+  if (isPreviewOrAutomationRequest(ctx.req, ctx.url)) {
+    sendNoStoreJson(ctx.res, 200, { ok: true, ignored: true });
+    return true;
+  }
   const sessionId = decodeSegment(match[1] ?? "");
   if (!sessionId) return false;
   const raw = await readJsonBody(ctx.req, MAX_JSON_BYTES);
   const parsed = MarkSeenPagesInputSchema.parse(raw);
-  const result = state.sessions.markPagesSeen(
-    sessionId,
-    parsed.round,
-    parsed.pageIds,
-  );
-  const seenPages = result.session.seenPages[String(parsed.round)] ?? [];
+  const result = state.sessions.markPagesSeen(sessionId, parsed.round, {
+    ...(parsed.pages ? { pages: parsed.pages } : {}),
+    ...(parsed.pageIds ? { pageIds: parsed.pageIds } : {}),
+  });
+  const seenPages = result.session.seenPages[String(parsed.round)] ?? {};
   if (result.changed && state.sse) {
     state.sse.broadcast("collection:updated", {
       collectionId: sessionId,

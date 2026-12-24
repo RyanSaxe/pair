@@ -287,7 +287,7 @@ function buildUpdateArtifactHandler(
         return formatUpdateArtifactResult({
           handlerOptions: options,
           leases,
-          updated: synced.artifact,
+          updated: synced.artifact ?? existing,
           urls: buildTargetUrls(options, synced.href),
           linked: {
             collectionId: synced.collection.id,

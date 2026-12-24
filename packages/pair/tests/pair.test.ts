@@ -252,8 +252,78 @@ void test("Plan snapshot enforcement rejects HTML and TSX open decisions and exp
   assert.equal(countOpenDecisions('<div class="card decision">Pick</div>'), 1);
   assert.equal(countOpenDecisions('<Decision id="db" label="DB" />'), 1);
   assert.equal(countOpenDecisions("<h1>Final plan</h1><p>Settled.</p>"), 0);
+  assert.equal(
+    countOpenDecisions(
+      `import { Page, CodeView } from "@/ui";
+// <Decision id="line-comment" />
+/* <Decision id="block-comment" /> */
+const sample = \`const tag = <Decision id="tpl-str" />;\`;
+export default function Plan() {
+  return (
+    <Page title="Plan">
+      {/* <Decision id="jsx-comment" /> */}
+      <CodeView code={'<Decision id="codeview-prop" />'} />
+      <CodeView code="<Decision id='double-quoted' />" />
+    </Page>
+  );
+}`,
+      "tsx",
+    ),
+    0,
+  );
 
   const harness = await startPairHarness(t);
+
+  // TSX page referencing <Decision> only inside CodeView strings/comments must NOT block phase: "plan"
+  await harness.tools.create_collection({
+    id: "plan-tsx-codeview",
+    title: "JSX decision lexer check",
+    providerId: "pair",
+    metadata: { phase: "plan" },
+    pages: [
+      {
+        id: "plan-tsx",
+        title: "Plan TSX",
+        kind: "tsx",
+        content: `import { Page, CodeView } from "@/ui";
+export default function Plan() {
+  return (
+    <Page title="Settled plan">
+      {/* <Decision id="ignored" /> */}
+      <CodeView code={'<Decision id="doc-example" />'} />
+    </Page>
+  );
+}`,
+      },
+    ],
+  });
+  const tsxPlanRes = await fetch(
+    `${harness.url}/api/pair/sessions/plan-tsx-codeview/plan`,
+  );
+  assert.equal(tsxPlanRes.status, 200);
+
+  // Real JSX <Decision /> still blocks phase: "plan"
+  await assert.rejects(
+    () =>
+      harness.tools.create_collection({
+        id: "plan-tsx-rejected",
+        title: "Open TSX decision",
+        providerId: "pair",
+        metadata: { phase: "plan" },
+        pages: [
+          {
+            id: "plan-tsx",
+            title: "Plan TSX",
+            kind: "tsx",
+            content: `import { Page, Decision } from "@/ui";
+export default function Plan() {
+  return <Page title="Open"><Decision id="db" options={[]} /></Page>;
+}`,
+          },
+        ],
+      }),
+    /Cannot enter "plan" phase/,
+  );
 
   await assert.rejects(
     () =>

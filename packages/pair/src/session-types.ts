@@ -94,6 +94,7 @@ export const PairPageSchema = z.object({
   status: PairPageStatusSchema.default("published"),
   content: z.string().default(""),
   data: z.unknown().optional(),
+  summary: z.string().optional(),
   artifactId: z.string().min(1).optional(),
   revision: z.number().int().positive().optional(),
   progressNote: z.string().optional(),
@@ -167,6 +168,28 @@ export type PairSessionNotification = z.infer<
   typeof PairSessionNotificationSchema
 >;
 
+export const RoundSeenPagesSchema = z.preprocess(
+  (raw) => {
+    if (Array.isArray(raw)) {
+      const migrated: Record<string, number> = {};
+      for (const item of raw) {
+        if (typeof item === "string" && item.trim().length > 0) {
+          migrated[item.trim()] = 1;
+        }
+      }
+      return migrated;
+    }
+    return raw;
+  },
+  z.record(z.string(), z.number().int().positive()),
+);
+export type RoundSeenPages = z.infer<typeof RoundSeenPagesSchema>;
+
+export const SeenPagesMapSchema = z
+  .record(z.string(), RoundSeenPagesSchema)
+  .default({});
+export type SeenPagesMap = z.infer<typeof SeenPagesMapSchema>;
+
 export const PairSessionSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -180,7 +203,7 @@ export const PairSessionSchema = z.object({
   proposals: z.array(PairProposalSchema).default([]),
   progress: z.array(PairProgressEntrySchema).default([]),
   notifications: z.array(PairSessionNotificationSchema).default([]),
-  seenPages: z.record(z.string(), z.array(z.string())).default({}),
+  seenPages: SeenPagesMapSchema,
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -199,6 +222,7 @@ export const UpsertPageInputSchema = z.object({
   status: PairPageStatusSchema.default("published"),
   content: z.string().default(""),
   data: z.unknown().optional(),
+  summary: z.string().optional(),
   artifactId: z.string().min(1).optional(),
   revision: z.number().int().positive().optional(),
   progressNote: z.string().optional(),
@@ -213,10 +237,23 @@ export const UpdatePhaseInputSchema = z.object({
   round: z.number().int().positive().optional(),
 });
 
-export const MarkSeenPagesInputSchema = z.object({
-  round: z.number().int().positive(),
-  pageIds: z.array(z.string().min(1)).min(1).max(200),
-});
+export const MarkSeenPagesInputSchema = z
+  .object({
+    round: z.number().int().positive(),
+    pages: z
+      .record(z.string().min(1), z.number().int().positive())
+      .refine((rec) => Object.keys(rec).length <= 200, {
+        message: "At most 200 pages may be marked seen per request.",
+      })
+      .optional(),
+    pageIds: z.array(z.string().min(1)).max(200).optional(),
+  })
+  .refine(
+    (val) =>
+      (val.pages !== undefined && Object.keys(val.pages).length > 0) ||
+      (val.pageIds !== undefined && val.pageIds.length > 0),
+    { message: "Expected non-empty pages or pageIds." },
+  );
 export type MarkSeenPagesInput = z.input<typeof MarkSeenPagesInputSchema>;
 export type UpdatePhaseInput = z.input<typeof UpdatePhaseInputSchema>;
 

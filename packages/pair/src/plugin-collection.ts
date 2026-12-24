@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
-  AgentLease,
+  ArtifactKind,
   PluginCollectionMutationResult,
   PluginCollectionPageInput,
   PluginCollectionPageResult,
@@ -24,7 +24,6 @@ import {
 } from "./session-types.ts";
 import type {
   CreateAgreedInput,
-  PairPage,
   PairSession,
   UpsertPageInput,
   UpsertProposalInput,
@@ -65,20 +64,18 @@ const PairMetadataPatchSchema = z
 interface PlanCandidatePage {
   readonly status: string;
   readonly content: string;
+  readonly kind?: ArtifactKind;
 }
 
 function toUpsertPageInputs(
   pages: readonly PluginCollectionPageInput[] | undefined,
   options?: {
     readonly round?: number;
-    readonly artifactIds?: ReadonlyMap<string, string>;
   },
 ): UpsertPageInput[] {
   if (!pages) return [];
   const round = options?.round;
-  const artifactIds = options?.artifactIds;
   return pages.map((page) => {
-    const artifactId = artifactIds?.get(page.id);
     const out: UpsertPageInput = {
       id: page.id,
       title: page.title,
@@ -87,91 +84,12 @@ function toUpsertPageInputs(
       content: page.content ?? "",
     };
     if (page.data !== undefined) out.data = page.data;
-    if (artifactId) out.artifactId = artifactId;
+    if (page.summary !== undefined) out.summary = page.summary;
     if (page.progressNote) out.progressNote = page.progressNote;
     if (page.updated !== undefined) out.updated = page.updated;
     if (round !== undefined) out.round = round;
     return out;
   });
-}
-
-function upsertSingleBackingArtifact(options: {
-  readonly pairStore: PairStore;
-  readonly targetId: string;
-  readonly namespace: string;
-  readonly lease: AgentLease | null;
-  readonly round?: number;
-  readonly page: PluginCollectionPageInput;
-}): string | null {
-  const { pairStore, targetId, namespace, lease, round, page } = options;
-  const kind = page.kind === "tsx" ? "tsx" : "html";
-  const content = page.content ?? "";
-  const existingArt = pairStore.getArtifact(targetId);
-  const art = existingArt
-    ? pairStore.addRevision(existingArt.id, {
-        title: page.title,
-        kind,
-        content,
-        data: page.data,
-        summary: page.summary,
-        ...(typeof round === "number" ? { round } : {}),
-      })
-    : pairStore.createArtifact({
-        id: targetId,
-        title: page.title,
-        kind,
-        content,
-        data: page.data,
-        summary: page.summary,
-        ...(typeof round === "number" ? { round } : {}),
-        providerId: "pair",
-        namespace,
-        lease,
-      });
-  return art ? art.id : null;
-}
-
-function shouldSkipBackingArtifact(page: PluginCollectionPageInput): boolean {
-  const status = page.status ?? "published";
-  return status !== "published" && (page.content ?? "").trim().length === 0;
-}
-
-function upsertBackingArtifactsForPages(options: {
-  readonly pairStore: PairStore | null;
-  readonly sessionId: string;
-  readonly namespace: string;
-  readonly lease: AgentLease | null;
-  readonly round?: number;
-  readonly existingPages: readonly PairPage[];
-  readonly pages: readonly PluginCollectionPageInput[] | undefined;
-}): Map<string, string> {
-  const artifactIds = new Map<string, string>();
-  const {
-    pairStore,
-    sessionId,
-    namespace,
-    lease,
-    round,
-    existingPages,
-    pages,
-  } = options;
-  if (!pairStore || !pages || pages.length === 0) return artifactIds;
-  const existingById = new Map(existingPages.map((p) => [p.id, p]));
-  for (const page of pages) {
-    if (shouldSkipBackingArtifact(page)) continue;
-    const targetId =
-      existingById.get(page.id)?.artifactId ?? `${sessionId}--${page.id}`;
-    const id = upsertSingleBackingArtifact({
-      pairStore,
-      targetId,
-      namespace,
-      lease,
-      round,
-      page,
-    });
-    if (id) artifactIds.set(page.id, id);
-  }
-  return artifactIds;
 }
 
 function mergeAgreedInput(
@@ -219,7 +137,7 @@ function assertCandidatePagesValidForPlan(options: {
   }
   let openDecisionCount = 0;
   for (const page of pages) {
-    openDecisionCount += countOpenDecisions(page.content);
+    openDecisionCount += countOpenDecisions(page.content, page.kind);
   }
   if (openDecisionCount > 0) {
     throw new PlanSnapshotError({
@@ -237,6 +155,7 @@ function toPlanCandidatePage(
   return {
     status: page.status ?? "published",
     content: page.content ?? "",
+    kind: page.kind,
   };
 }
 
@@ -252,7 +171,11 @@ function buildUpdatePlanCandidatePages(
   const baseRound = existing.rounds.find((r) => r.number === targetRoundNum);
   const byId = new Map<string, PlanCandidatePage>();
   for (const page of baseRound?.pages ?? []) {
-    byId.set(page.id, { status: page.status, content: page.content });
+    byId.set(page.id, {
+      status: page.status,
+      content: page.content,
+      kind: page.kind,
+    });
   }
   for (const page of incoming) {
     byId.set(page.id, toPlanCandidatePage(page));
@@ -343,6 +266,7 @@ export function handlePairCreateCollection(
       pages: (input.pages ?? []).map((p) => ({
         status: p.status ?? "published",
         content: p.content ?? "",
+        kind: p.kind,
       })),
       roundNum: initialRound,
       currentPhase: "iterate",
@@ -351,15 +275,6 @@ export function handlePairCreateCollection(
   const sessionId = input.id ?? `ses-${randomUUID().slice(0, 10)}`;
   const namespace = input.namespace ?? "pair";
   const lease = input.lease ?? null;
-  const artifactIds = upsertBackingArtifactsForPages({
-    pairStore: deps.getPairStore(),
-    sessionId,
-    namespace,
-    lease,
-    round: initialRound,
-    existingPages: [],
-    pages: input.pages,
-  });
   let session = deps.sessions.createSession({
     id: sessionId,
     title: input.title,
@@ -368,7 +283,7 @@ export function handlePairCreateCollection(
     phase: initialPhase,
     lease,
     agreed: extractInitialAgreed(meta.agreed),
-    pages: toUpsertPageInputs(input.pages, { artifactIds }),
+    pages: toUpsertPageInputs(input.pages),
   });
   deps.onMutate("session:created", session);
   session = upsertProposalsOnSession(deps, session, meta.proposals);
@@ -387,21 +302,10 @@ function applyCollectionPagesUpdate(options: {
   const { deps, input } = options;
   let session = options.session;
   const targetRound = input.round ?? session.round;
-  const existingRoundPages =
-    session.rounds.find((r) => r.number === targetRound)?.pages ?? [];
-  const artifactIds = upsertBackingArtifactsForPages({
-    pairStore: deps.getPairStore(),
-    sessionId: session.id,
-    namespace: session.namespace,
-    lease: session.lease,
-    round: targetRound,
-    existingPages: existingRoundPages,
-    pages: input.pages,
-  });
   if (input.round && input.round > session.round) {
     session = deps.sessions.createRound(session.id, {
       number: input.round,
-      pages: toUpsertPageInputs(input.pages, { artifactIds }),
+      pages: toUpsertPageInputs(input.pages),
     });
     deps.onMutate("round:created", session);
     return session;
@@ -409,7 +313,6 @@ function applyCollectionPagesUpdate(options: {
   if (input.pages) {
     for (const page of toUpsertPageInputs(input.pages, {
       round: targetRound,
-      artifactIds,
     })) {
       session = deps.sessions.upsertPage(session.id, page);
     }
@@ -561,7 +464,7 @@ function assertCanUpsertSessionPage(
   const targetRound = existing.rounds.find((r) => r.number === targetRoundNum);
   const roundPhase = targetRound?.phase ?? existing.phase;
   if (roundPhase !== "plan") return;
-  const openDecisionCount = countOpenDecisions(input.content);
+  const openDecisionCount = countOpenDecisions(input.content, input.kind);
   if (openDecisionCount > 0) {
     throw new PlanSnapshotError({
       message: `Cannot publish page "${input.pageId}" into "plan" phase: ${openDecisionCount} open decision control(s) remain.`,
@@ -649,6 +552,7 @@ export function handlePairUpsertCollectionPage(
     kind: input.kind,
     content: input.content,
     ...(input.data === undefined ? {} : { data: input.data }),
+    ...(input.summary === undefined ? {} : { summary: input.summary }),
     status: input.status ?? "published",
     round: input.round,
     artifactId: input.artifactId,

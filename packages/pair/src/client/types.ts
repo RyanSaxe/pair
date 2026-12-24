@@ -5,11 +5,19 @@ import type {
 
 export type NavMode = "push" | "popstate" | "refresh";
 
+export type NavigateModeOrOptions =
+  | NavMode
+  | {
+      readonly mode?: NavMode;
+      readonly trustedGesture?: boolean;
+    };
+
 export interface MutableShellBoot {
   readonly sessionId: string;
   round: number;
   latestRound: number;
-  readonly seenPages: readonly string[];
+  readonly seenPages: Readonly<Record<string, number>>;
+  readonly pageRevision: number | null;
   readonly tsxModuleUrl: string | null;
   readonly roundProgress: RoundProgressSummary | null;
   readonly shellVersion: string;
@@ -27,9 +35,10 @@ export interface PairViewFragmentPayload {
   readonly route: string;
   readonly round: number;
   readonly latestRound: number;
-  readonly seenPages?: readonly string[];
+  readonly seenPages?: Readonly<Record<string, number>>;
   readonly roundLabel?: string;
   readonly pageId?: string | null;
+  readonly pageRevision?: number | null;
   readonly data?: unknown;
   readonly html: string;
   readonly navHtml?: string;
@@ -139,6 +148,33 @@ function parseOutlinePayload(raw: unknown): OverlayOutlinePayload | null {
   };
 }
 
+function parsePositiveRevNumber(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0
+    ? raw
+    : null;
+}
+
+export function parseSeenPagesPayload(
+  raw: unknown,
+): Record<string, number> | undefined {
+  if (Array.isArray(raw)) {
+    const out: Record<string, number> = {};
+    for (const item of raw) {
+      if (typeof item === "string" && item.trim().length > 0) {
+        out[item.trim()] = 1;
+      }
+    }
+    return out;
+  }
+  if (!isRecord(raw)) return undefined;
+  const out: Record<string, number> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const rev = parsePositiveRevNumber(val);
+    if (key.trim().length > 0 && rev !== null) out[key.trim()] = rev;
+  }
+  return out;
+}
+
 export function parseShellBoot(raw: unknown): MutableShellBoot {
   const rec = isRecord(raw) ? raw : {};
   const round = typeof rec.round === "number" ? rec.round : 1;
@@ -146,9 +182,8 @@ export function parseShellBoot(raw: unknown): MutableShellBoot {
     sessionId: optStr(rec, "sessionId") ?? "",
     round,
     latestRound: typeof rec.latestRound === "number" ? rec.latestRound : round,
-    seenPages: Array.isArray(rec.seenPages)
-      ? rec.seenPages.filter((item): item is string => typeof item === "string")
-      : [],
+    seenPages: parseSeenPagesPayload(rec.seenPages) ?? {},
+    pageRevision: parsePositiveRevNumber(rec.pageRevision),
     tsxModuleUrl: nullStr(rec, "tsxModuleUrl"),
     roundProgress: isRoundProgressSummary(rec.roundProgress)
       ? rec.roundProgress
@@ -173,11 +208,10 @@ export function parseViewFragment(
     route,
     round: raw.round,
     latestRound: raw.latestRound,
-    seenPages: Array.isArray(raw.seenPages)
-      ? raw.seenPages.filter((p): p is string => typeof p === "string")
-      : undefined,
+    seenPages: parseSeenPagesPayload(raw.seenPages),
     roundLabel: optStr(raw, "roundLabel"),
     pageId: nullStr(raw, "pageId"),
+    pageRevision: parsePositiveRevNumber(raw.pageRevision),
     data: raw.data,
     html,
     navHtml: optStr(raw, "navHtml"),

@@ -18,9 +18,10 @@ import {
 } from "./overlay-bridge.ts";
 import type {
   MutableShellBoot,
-  NavMode,
+  NavigateModeOrOptions,
   RoundProgressSummary,
 } from "./types.ts";
+import { parseSeenPagesPayload } from "./types.ts";
 
 const SIDEBAR_STORAGE_KEY = "pair:sidebar";
 
@@ -36,7 +37,7 @@ export interface RailControllerDeps {
   readonly navigate: (
     href: string,
     parsed: ParsedSessionRoute,
-    mode?: NavMode,
+    mode?: NavigateModeOrOptions,
   ) => Promise<boolean>;
 }
 
@@ -55,8 +56,60 @@ function writeStoredSidebarClosed(closed: boolean): void {
   } catch {}
 }
 
-function isAutomatedBrowser(): boolean {
-  return typeof navigator !== "undefined" && navigator.webdriver;
+const AUTOMATION_UA_RE = /HeadlessChrome|Playwright/i;
+const TRUSTED_SEEN_EVENTS = [
+  "pointerdown",
+  "scroll",
+  "wheel",
+  "keydown",
+  "touchstart",
+] as const;
+
+function hasPreviewQueryParam(): boolean {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get("pair_preview") === "1" || params.get("__pair_preview") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isPreviewOrAutomationClient(): boolean {
+  if (hasPreviewQueryParam()) return true;
+  if (typeof navigator === "undefined") return false;
+  return (
+    navigator.webdriver || AUTOMATION_UA_RE.test(navigator.userAgent ?? "")
+  );
+}
+
+function readBadgeLatestRev(badge: Element): number {
+  const link = badge.closest(".pair-nav-item");
+  const rawRev = Number(link?.getAttribute("data-page-rev") ?? "1");
+  return Number.isInteger(rawRev) && rawRev > 0 ? rawRev : 1;
+}
+
+function isHumanFocusedVisible(): boolean {
+  return (
+    document.visibilityState === "visible" &&
+    typeof document.hasFocus === "function" &&
+    document.hasFocus()
+  );
+}
+
+function mergeSeenPageMaps(
+  base: ReadonlyMap<string, number>,
+  incoming: ReadonlyMap<string, number> | Readonly<Record<string, number>>,
+): Map<string, number> {
+  const merged = new Map(base);
+  const entries =
+    incoming instanceof Map ? incoming.entries() : Object.entries(incoming);
+  for (const [id, rev] of entries) {
+    if (!id || !Number.isInteger(rev) || rev < 1) continue;
+    merged.set(id, Math.max(merged.get(id) ?? 0, rev));
+  }
+  return merged;
 }
 
 function navChildLink(el: Element): HTMLAnchorElement | null {
@@ -417,124 +470,118 @@ export function createRailController(deps: RailControllerDeps) {
   };
   let pendingSeenCleanup: (() => void) | null = null;
 
-  const serverSeenByRound = new Map<number, Set<string>>();
-  if (boot.seenPages.length > 0 && boot.latestRound) {
-    serverSeenByRound.set(boot.latestRound, new Set(boot.seenPages));
+  const serverSeenByRound = new Map<number, Map<string, number>>();
+  const initialSeen = Object.entries(boot.seenPages);
+  if (initialSeen.length > 0 && boot.latestRound) {
+    serverSeenByRound.set(boot.latestRound, new Map(initialSeen));
   }
 
   function seenStorageKey(round: number): string {
     return `pair:seen:${boot.sessionId}:r${round}`;
   }
 
-  function readLocalSeenPages(round: number): Set<string> {
+  function readLocalSeenPages(round: number): Map<string, number> {
     try {
       const raw = window.localStorage.getItem(seenStorageKey(round));
-      if (!raw) return new Set();
-      const parsed: unknown = JSON.parse(raw);
-      return Array.isArray(parsed)
-        ? new Set(
-            parsed.filter((item): item is string => typeof item === "string"),
-          )
-        : new Set();
+      if (!raw) return new Map();
+      const parsed = parseSeenPagesPayload(JSON.parse(raw));
+      return parsed ? new Map(Object.entries(parsed)) : new Map();
     } catch {
-      return new Set();
+      return new Map();
     }
   }
 
-  function writeLocalSeenPages(round: number, seen: Set<string>): void {
+  function writeLocalSeenPages(
+    round: number,
+    seen: ReadonlyMap<string, number>,
+  ): void {
+    if (isPreviewOrAutomationClient()) return;
     try {
       window.localStorage.setItem(
         seenStorageKey(round),
-        JSON.stringify(Array.from(seen)),
+        JSON.stringify(Object.fromEntries(seen)),
       );
     } catch {}
   }
 
-  function readSeenPages(round: number): Set<string> {
-    const merged = readLocalSeenPages(round);
-    const serverSet = serverSeenByRound.get(round);
-    if (serverSet) {
-      for (const id of serverSet) merged.add(id);
+  function readSeenPages(round: number): Map<string, number> {
+    const local = readLocalSeenPages(round);
+    const serverMap = serverSeenByRound.get(round);
+    return serverMap ? mergeSeenPageMaps(local, serverMap) : local;
+  }
+
+  function resolveNavPageRev(pageId: string): number {
+    if (!navEl) return 1;
+    for (const item of navEl.querySelectorAll(".pair-nav-item[data-page-id]")) {
+      if (item.getAttribute("data-page-id") !== pageId) continue;
+      const parsed = Number(item.getAttribute("data-page-rev") ?? "1");
+      if (Number.isInteger(parsed) && parsed > 0) return parsed;
     }
-    return merged;
+    return 1;
   }
 
   function persistSeenPagesToHub(
     round: number,
-    pageIds: readonly string[],
+    pages: Readonly<Record<string, number>>,
   ): void {
-    if (isAutomatedBrowser() || !round || pageIds.length === 0) return;
+    if (
+      isPreviewOrAutomationClient() ||
+      !round ||
+      Object.keys(pages).length === 0
+    ) {
+      return;
+    }
     const url = `/api/pair/sessions/${encodeURIComponent(boot.sessionId)}/seen`;
     void fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ round, pageIds }),
+      body: JSON.stringify({ round, pages }),
     })
       .then((res) => res.text())
       .catch(() => {});
   }
 
-  function scheduleHumanSeenPersist(round: number, pageId: string): void {
+  function cancelPendingPageSeen(): void {
     pendingSeenCleanup?.();
     pendingSeenCleanup = null;
-    if (isAutomatedBrowser()) return;
-    let settled = false;
-    let timerId: number | null = null;
+  }
 
-    const seenEvents = ["pointerdown", "keydown", "wheel", "scroll"] as const;
+  function commitPageSeen(round: number, pageId: string, rev: number): void {
+    if (isPreviewOrAutomationClient() || !isHumanFocusedVisible()) return;
+    const local = readSeenPages(round);
+    const mergedRev = Math.max(local.get(pageId) ?? 0, rev);
+    local.set(pageId, mergedRev);
+    writeLocalSeenPages(round, local);
+    const serverMap = serverSeenByRound.get(round) ?? new Map<string, number>();
+    if ((serverMap.get(pageId) ?? 0) < mergedRev) {
+      serverMap.set(pageId, mergedRev);
+      serverSeenByRound.set(round, serverMap);
+      persistSeenPagesToHub(round, { [pageId]: mergedRev });
+    }
+    syncNavNewBadges();
+  }
+
+  function armHumanSeenGate(round: number, pageId: string, rev: number): void {
+    cancelPendingPageSeen();
+    if (isPreviewOrAutomationClient()) return;
+    let settled = false;
     const cleanup = (): void => {
-      if (timerId !== null) {
-        window.clearTimeout(timerId);
-        timerId = null;
-      }
-      document.removeEventListener("visibilitychange", onVisibility);
-      for (const name of seenEvents) {
-        window.removeEventListener(name, commit, true);
+      for (const name of TRUSTED_SEEN_EVENTS) {
+        window.removeEventListener(name, onSignal, true);
       }
       if (pendingSeenCleanup === cleanup) pendingSeenCleanup = null;
     };
-
-    const commit = (): void => {
-      if (settled || document.visibilityState === "hidden") return;
+    const onSignal = (evt: Event): void => {
+      if (settled || !evt.isTrusted || !isHumanFocusedVisible()) return;
       settled = true;
       cleanup();
-      const serverSet = serverSeenByRound.get(round) ?? new Set<string>();
-      if (!serverSet.has(pageId)) {
-        serverSet.add(pageId);
-        serverSeenByRound.set(round, serverSet);
-        persistSeenPagesToHub(round, [pageId]);
-      }
+      commitPageSeen(round, pageId, rev);
     };
-
-    const startDwell = (): void => {
-      if (
-        settled ||
-        timerId !== null ||
-        document.visibilityState === "hidden"
-      ) {
-        return;
-      }
-      timerId = window.setTimeout(commit, 800);
-    };
-
-    const onVisibility = (): void => {
-      if (document.visibilityState === "hidden") {
-        if (timerId !== null) {
-          window.clearTimeout(timerId);
-          timerId = null;
-        }
-      } else {
-        startDwell();
-      }
-    };
-
     pendingSeenCleanup = cleanup;
-    document.addEventListener("visibilitychange", onVisibility);
     const passiveCap = { capture: true, passive: true } as const;
-    for (const name of seenEvents) {
-      window.addEventListener(name, commit, passiveCap);
+    for (const name of TRUSTED_SEEN_EVENTS) {
+      window.addEventListener(name, onSignal, passiveCap);
     }
-    startDwell();
   }
 
   function isRailCollapsed(): boolean {
@@ -678,17 +725,24 @@ export function createRailController(deps: RailControllerDeps) {
     });
   }
 
+  function isPageRevAlreadySynced(
+    round: number,
+    pageId: string,
+    rev: number,
+  ): boolean {
+    const localRev = readLocalSeenPages(round).get(pageId) ?? 0;
+    const serverRev = serverSeenByRound.get(round)?.get(pageId) ?? 0;
+    return localRev >= rev && serverRev >= rev;
+  }
+
   function syncNavNewBadges(): void {
     if (!navEl) return;
     const seen = readSeenPages(boot.latestRound);
     let unseenCount = 0;
     for (const badge of navEl.querySelectorAll("[data-new-badge]")) {
       const pageId = badge.getAttribute("data-new-badge");
-      const link = badge.closest(".pair-nav-item");
-      if (
-        (pageId && seen.has(pageId)) ||
-        link?.getAttribute("aria-current") === "page"
-      ) {
+      const latestRev = readBadgeLatestRev(badge);
+      if (pageId && (seen.get(pageId) ?? 0) >= latestRev) {
         badge.remove();
       } else {
         unseenCount += 1;
@@ -709,9 +763,7 @@ export function createRailController(deps: RailControllerDeps) {
   }
 
   function initRail(): void {
-    const isPreviewEmbed =
-      window.self !== window.top &&
-      new URLSearchParams(window.location.search).get("__pair_preview") === "1";
+    const isPreviewEmbed = window.self !== window.top && hasPreviewQueryParam();
     const initialCollapsed =
       isPreviewEmbed || isMobileViewport() ? true : readStoredSidebarClosed();
     setRailCollapsed(initialCollapsed, false);
@@ -752,43 +804,49 @@ export function createRailController(deps: RailControllerDeps) {
     },
     syncCollapsedRailProgress,
     syncPastRoundStatus,
-    applyServerSeenPages(round: number, pageIds: readonly string[]): void {
+    cancelPendingPageSeen,
+    applyServerSeenPages(
+      round: number,
+      seenPages: Readonly<Record<string, number>>,
+    ): void {
       if (!round) return;
-      const serverSet = serverSeenByRound.get(round) ?? new Set<string>();
-      for (const id of pageIds) {
-        if (id) serverSet.add(id);
-      }
-      serverSeenByRound.set(round, serverSet);
+      const existing =
+        serverSeenByRound.get(round) ?? new Map<string, number>();
+      serverSeenByRound.set(round, mergeSeenPageMaps(existing, seenPages));
       writeLocalSeenPages(round, readSeenPages(round));
     },
-    markPageSeen(pageId: string, round: number): void {
-      if (!pageId || !round) return;
-      const seen = readSeenPages(round);
-      const needsServer = !(serverSeenByRound.get(round)?.has(pageId) ?? false);
-      seen.add(pageId);
-      writeLocalSeenPages(round, seen);
-      if (needsServer) scheduleHumanSeenPersist(round, pageId);
+    markPageSeen(
+      pageId: string,
+      round: number,
+      options?: { readonly rev?: number; readonly trustedGesture?: boolean },
+    ): void {
+      cancelPendingPageSeen();
+      if (isPreviewOrAutomationClient() || !pageId || !round) return;
+      const rev = options?.rev ?? resolveNavPageRev(pageId);
+      if (isPageRevAlreadySynced(round, pageId, rev)) return;
+      if (options?.trustedGesture && isHumanFocusedVisible()) {
+        commitPageSeen(round, pageId, rev);
+      } else {
+        armHumanSeenGate(round, pageId, rev);
+      }
     },
     syncLocalSeenPagesToHub(round: number): void {
-      if (
-        isAutomatedBrowser() ||
-        document.visibilityState === "hidden" ||
-        !round
-      ) {
+      if (isPreviewOrAutomationClient() || !isHumanFocusedVisible() || !round) {
         return;
       }
       const local = readLocalSeenPages(round);
       if (local.size === 0) return;
-      const serverSet = serverSeenByRound.get(round) ?? new Set<string>();
-      const missing: string[] = [];
-      for (const id of local) {
-        if (!serverSet.has(id)) {
-          missing.push(id);
-          serverSet.add(id);
+      const serverMap =
+        serverSeenByRound.get(round) ?? new Map<string, number>();
+      const missing: Record<string, number> = {};
+      for (const [id, rev] of local.entries()) {
+        if ((serverMap.get(id) ?? 0) < rev) {
+          missing[id] = rev;
+          serverMap.set(id, rev);
         }
       }
-      if (missing.length > 0) {
-        serverSeenByRound.set(round, serverSet);
+      if (Object.keys(missing).length > 0) {
+        serverSeenByRound.set(round, serverMap);
         persistSeenPagesToHub(round, missing);
       }
     },

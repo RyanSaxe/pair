@@ -99,7 +99,8 @@ export interface ShellClientBootstrap {
   readonly sessionId: string;
   readonly round: number;
   readonly latestRound?: number;
-  readonly seenPages?: readonly string[];
+  readonly seenPages?: Readonly<Record<string, number>>;
+  readonly pageRevision?: number | null;
   readonly tsxModuleUrl?: string | null;
   readonly roundProgress?: RoundProgressSummary | null;
   readonly shellVersion?: string;

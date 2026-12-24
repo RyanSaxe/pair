@@ -29,6 +29,7 @@ import {
 } from "./html.ts";
 import {
   HttpError,
+  isExplicitPreviewRequest,
   parsePositiveInt,
   readJsonBody,
   sendContainedFile,
@@ -454,6 +455,10 @@ async function handleMarkNotificationRead(
   ctx: ServerRouteContext,
   rawId: string,
 ): Promise<void> {
+  if (isExplicitPreviewRequest(ctx.req, ctx.url)) {
+    sendJson(ctx.res, 200, { ok: true, ignored: true });
+    return;
+  }
   const id = decodeSegment(rawId);
   ctx.markedReadIds.add(id);
   ctx.store.markNotificationRead(id);

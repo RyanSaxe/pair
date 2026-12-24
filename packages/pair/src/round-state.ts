@@ -27,6 +27,7 @@ import {
   PairRoundSchema,
   PairSessionNotificationSchema,
   PairSessionSchema,
+  SeenPagesMapSchema,
   UpdatePhaseInputSchema,
   UpsertPageInputSchema,
   UpsertProposalInputSchema,
@@ -63,6 +64,7 @@ export function assertSafeSessionId(raw: string, label: string): string {
 export const StoredPairPagePointerSchema = PairPageSchema.omit({
   content: true,
   data: true,
+  summary: true,
 });
 export type StoredPairPagePointer = z.infer<typeof StoredPairPagePointerSchema>;
 
@@ -93,7 +95,7 @@ export const StoredPairPluginStateSchema = z.object({
   proposals: z.array(PairProposalSchema).default([]),
   progress: z.array(PairProgressEntrySchema).default([]),
   notifications: z.array(PairSessionNotificationSchema).default([]),
-  seenPages: z.record(z.string(), z.array(z.string())).default({}),
+  seenPages: SeenPagesMapSchema,
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -139,7 +141,8 @@ export type PairStateEvent =
   | {
       readonly type: "mark_pages_seen";
       readonly round: number;
-      readonly pageIds: readonly string[];
+      readonly pages?: Readonly<Record<string, number>>;
+      readonly pageIds?: readonly string[];
     }
   | {
       readonly type: "update_phase";
@@ -194,7 +197,7 @@ export function stripPageToPointer(
   page: PairPage,
   override?: { readonly artifactId?: string; readonly revision?: number },
 ): StoredPairPagePointer {
-  const { content: _content, data: _data, ...rest } = page;
+  const { content: _content, data: _data, summary: _summary, ...rest } = page;
   return StoredPairPagePointerSchema.parse({
     ...rest,
     ...(override?.artifactId === undefined
@@ -332,25 +335,6 @@ function syncProgressForPublishedPages(
     }
   }
   return out;
-}
-
-function clearUpdatedPageSeen(
-  seenPages: Record<string, string[]>,
-  roundNum: number,
-  input: {
-    readonly id: string;
-    readonly status: string;
-    readonly updated?: boolean;
-  },
-): Record<string, string[]> {
-  if (input.status !== "published" || input.updated !== true) return seenPages;
-  const roundKey = String(roundNum);
-  const existing = seenPages[roundKey];
-  if (!existing?.includes(input.id)) return seenPages;
-  return {
-    ...seenPages,
-    [roundKey]: existing.filter((id) => id !== input.id),
-  };
 }
 
 function updateRoundWithPage(
@@ -577,11 +561,6 @@ function applyUpsertPage(
     input.phase && targetRoundNum >= session.round
       ? input.phase
       : session.phase;
-  const nextSeenPages = clearUpdatedPageSeen(
-    session.seenPages,
-    targetRoundNum,
-    input,
-  );
   let syncScope: PairSyncScope;
   if (targetRoundNum > session.round) {
     syncScope = { kind: "full" };
@@ -597,7 +576,6 @@ function applyUpsertPage(
       phase: nextPhase,
       rounds: normalizeLatestRoundLabels(rawRounds),
       progress: nextProgress,
-      seenPages: nextSeenPages,
       updatedAt: timestamp,
     }),
     changed: true,
@@ -605,17 +583,47 @@ function applyUpsertPage(
   };
 }
 
+function mergeSeenEntry(
+  seen: Record<string, number>,
+  rawId: string,
+  rev: number,
+): boolean {
+  const id = rawId.trim();
+  if (!id || !Number.isInteger(rev) || rev < 1) return false;
+  const prev = seen[id] ?? 0;
+  const merged = Math.max(prev, rev);
+  if (merged === prev) return false;
+  seen[id] = merged;
+  return true;
+}
+
+function mergeLegacySeenPageIds(
+  seen: Record<string, number>,
+  targetRound: PairRound | undefined,
+  pageIds: readonly string[] | undefined,
+): boolean {
+  let changed = false;
+  for (const rawId of pageIds ?? []) {
+    const trimmed = rawId.trim();
+    const pageRev =
+      targetRound?.pages.find((p) => p.id === trimmed)?.revision ?? 1;
+    if (mergeSeenEntry(seen, trimmed, pageRev)) changed = true;
+  }
+  return changed;
+}
+
 function applyMarkPagesSeen(
   session: PairSession,
   event: Extract<PairStateEvent, { type: "mark_pages_seen" }>,
 ): PairStateTransitionResult {
   const roundKey = String(event.round);
-  const seen = new Set(session.seenPages[roundKey] ?? []);
+  const seen: Record<string, number> = { ...session.seenPages[roundKey] };
   let changed = false;
-  for (const raw of event.pageIds) {
-    const id = raw.trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
+  for (const [rawId, rev] of Object.entries(event.pages ?? {})) {
+    if (mergeSeenEntry(seen, rawId, rev)) changed = true;
+  }
+  const targetRound = session.rounds.find((r) => r.number === event.round);
+  if (mergeLegacySeenPageIds(seen, targetRound, event.pageIds)) {
     changed = true;
   }
   if (!changed) {
@@ -626,7 +634,7 @@ function applyMarkPagesSeen(
       ...session,
       seenPages: {
         ...session.seenPages,
-        [roundKey]: Array.from(seen),
+        [roundKey]: seen,
       },
     }),
     changed: true,

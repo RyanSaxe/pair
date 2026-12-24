@@ -424,6 +424,13 @@ void test("unpublished blank pages skip blank v1 artifacts, past page rev sets r
     1,
   );
 
+  // Mark v1 seen by a human so the subsequent edit preserves v1 and bumps to v2
+  await postJson(
+    `${h.url}/api/pair/sessions/rev-polish/seen`,
+    { round: 1, pages: { spec: 1 } },
+    h.url,
+  );
+
   await h.tools.update_collection({
     collectionId: "rev-polish",
     pages: [
@@ -643,6 +650,11 @@ void test("monotonic per-page edit versions across Rounds and frozen past-round 
     [2, "Round 1 edit 2"],
     [3, "Round 1 edit 3"],
   ] as const) {
+    await postJson(
+      `${h.url}/api/pair/sessions/mono-ses/seen`,
+      { round: 1, pages: { spec: v - 1 } },
+      h.url,
+    );
     await h.tools.update_collection({
       collectionId: "mono-ses",
       pages: [

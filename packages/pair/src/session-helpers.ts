@@ -8,6 +8,7 @@ import type {
 } from "@ryansaxe/pair-protocol";
 import { extractIndexableText } from "@ryansaxe/pair-server";
 import { renderAgreedCard } from "./cards/pair-cards.ts";
+import { scanOpenDecisions } from "./decision-scan.ts";
 import { PairPageSchema, UpsertPageInputSchema } from "./session-types.ts";
 import type {
   PairAgreed,
@@ -26,56 +27,17 @@ function toExtractKind(kind: ArtifactKind): "html" | "tsx" {
   return kind === "tsx" ? "tsx" : "html";
 }
 
-function stripNonMarkup(html: string): string {
-  return html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<!--[\s\S]*?-->/g, " ");
-}
-
-const ANONYMOUS_DECISION = Symbol("anonymous-decision");
-
-function classifyDecisionTag(
-  tag: string,
-): string | typeof ANONYMOUS_DECISION | null {
-  const groupAttr = /\bdata-choice-group\s*=\s*["']([^"']+)["']/i.exec(tag);
-  if (groupAttr?.[1]) return groupAttr[1];
-  const choiceAttr = /\bdata-choice\s*=\s*["']([^"']+)["']/i.exec(tag);
-  if (choiceAttr?.[1]) return choiceAttr[1];
-  if (/^<Decision(?:\s|\/|>)/.test(tag)) {
-    const idAttr = /\bid\s*=\s*["']([^"']+)["']/.exec(tag);
-    return idAttr?.[1] ?? ANONYMOUS_DECISION;
-  }
-  const hasBareChoice = /\bdata-choice(?:\s|\/|>|$)/i.test(tag);
-  const hasDecisionClass =
-    /\bclass\s*=\s*["'][^"']*\bdecision\b[^"']*["']/i.test(tag);
-  return hasBareChoice || hasDecisionClass ? ANONYMOUS_DECISION : null;
-}
-
-export function countOpenDecisions(html: string): number {
-  const cleaned = stripNonMarkup(html);
-  const openTagRe = /<[a-zA-Z][^>]*>/g;
-  const namedChoices = new Set<string>();
-  let anonymousCount = 0;
-
-  let match = openTagRe.exec(cleaned);
-  while (match !== null) {
-    const kind = classifyDecisionTag(match[0]);
-    if (kind === ANONYMOUS_DECISION) {
-      anonymousCount += 1;
-    } else if (kind !== null) {
-      namedChoices.add(kind);
-    }
-    match = openTagRe.exec(cleaned);
-  }
-
-  return namedChoices.size + anonymousCount;
+export function countOpenDecisions(
+  source: string,
+  kind?: ArtifactKind,
+): number {
+  return scanOpenDecisions(source, kind);
 }
 
 export function countRoundOpenDecisions(round: PairRound): number {
   let total = 0;
   for (const page of round.pages) {
-    total += countOpenDecisions(page.content);
+    total += countOpenDecisions(page.content, page.kind);
   }
   return total;
 }
@@ -351,13 +313,6 @@ export function buildPageFromInput(options: {
 }): PairPage {
   const { safeId, timestamp, existing } = options;
   const parsed = UpsertPageInputSchema.parse(options.input);
-  const startedAt = resolvePageStartedAt(parsed.status, timestamp, existing);
-  const publishedAt = parsed.status === "published" ? timestamp : undefined;
-  const progressLog = appendProgressLog(
-    existing?.progressLog,
-    parsed.progressNote,
-    timestamp,
-  );
   const nextData = resolvePageData(parsed.data, parsed.content, existing);
   return PairPageSchema.parse({
     id: safeId,
@@ -365,12 +320,18 @@ export function buildPageFromInput(options: {
     kind: parsed.kind,
     status: parsed.status,
     content: parsed.content,
-    ...(nextData === undefined ? {} : { data: nextData }),
+    data: nextData,
+    summary: parsed.summary,
     artifactId: parsed.artifactId ?? existing?.artifactId,
+    revision: parsed.revision ?? existing?.revision,
     progressNote: parsed.progressNote,
-    startedAt,
-    publishedAt,
-    progressLog,
+    startedAt: resolvePageStartedAt(parsed.status, timestamp, existing),
+    publishedAt: parsed.status === "published" ? timestamp : undefined,
+    progressLog: appendProgressLog(
+      existing?.progressLog,
+      parsed.progressNote,
+      timestamp,
+    ),
     updated: parsed.updated ?? parsed.status === "published",
     updatedAt: timestamp,
   });

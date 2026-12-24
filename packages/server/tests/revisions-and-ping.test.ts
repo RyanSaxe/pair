@@ -371,3 +371,87 @@ void test("saveConfig preserves compiler UserConfigSchema fields (codeTheme, cdn
   assert.equal(reloaded.componentsDir, "~/custom-components");
   assert.equal(reloaded.theme.preset, "tokyo-night");
 });
+
+void test("PairStore.replaceLatestRevision updates latest revision in place without bumping revision count and preview guard protects notification read state", async (t) => {
+  const { server, url } = await startHub(t);
+
+  const created = server.store.createArtifact({
+    id: "self-fix-art",
+    title: "Draft Title",
+    kind: "html",
+    content: "<p>v1 typo</p>",
+    data: { draft: true },
+    summary: "Initial",
+  });
+  assert.equal(created.currentRevision, 1);
+
+  const replaced = server.store.replaceLatestRevision("self-fix-art", {
+    title: "Clean Title",
+    kind: "tsx",
+    content: "export default function Page() { return <p>v1 clean</p>; }",
+    summary: "Fixed typo",
+  });
+  assert.ok(replaced);
+  assert.equal(replaced.currentRevision, 1);
+  assert.equal(replaced.revisions.length, 1);
+  assert.equal(replaced.kind, "tsx");
+  assert.equal(replaced.title, "Clean Title");
+  assert.equal(replaced.revisions[0]?.summary, "Fixed typo");
+  assert.equal(replaced.revisions[0]?.dataPath, undefined);
+  assert.ok(replaced.updatedAt >= created.updatedAt);
+
+  const readBack = server.store.readRevision("self-fix-art", 1);
+  assert.ok(readBack);
+  assert.equal(readBack.title, "Clean Title");
+  assert.equal(readBack.hasData, false);
+  assert.match(readBack.content, /v1 clean/);
+
+  const notif = server.store.saveNotification({
+    id: "notif-preview-guard",
+    providerId: "artifact",
+    namespace: "artifact",
+    targetId: "self-fix-art",
+    title: "New reply",
+    summary: "Check this",
+    category: "reply",
+    href: "/a/self-fix-art",
+    fallbackHref: "/a/self-fix-art",
+    unread: true,
+    createdAt: new Date().toISOString(),
+  });
+  server.indexDb.upsertNotification(notif);
+
+  const previewCases: Array<{
+    readonly query: string;
+    readonly headers: Record<string, string>;
+  }> = [
+    { query: "", headers: { "X-Pair-Preview": "1" } },
+    { query: "?pair_preview=1", headers: {} },
+    { query: "?__pair_preview=1", headers: {} },
+    { query: "", headers: { Referer: `${url}/a/demo?pair_preview=1` } },
+    { query: "", headers: { Referer: `${url}/a/demo?__pair_preview=1` } },
+  ];
+
+  for (const c of previewCases) {
+    const res = await fetch(
+      `${url}/api/notifications/${notif.id}/read${c.query}`,
+      { method: "POST", headers: { Origin: url, ...c.headers } },
+    );
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { ok: true, ignored: true });
+    assert.equal(
+      server.indexDb.listNotifications({ unreadOnly: true }).items.length,
+      1,
+    );
+  }
+
+  const humanRes = await fetch(`${url}/api/notifications/${notif.id}/read`, {
+    method: "POST",
+    headers: { Origin: url, "User-Agent": "Mozilla/5.0 Safari/605.1" },
+  });
+  assert.equal(humanRes.status, 200);
+  assert.equal(
+    server.indexDb.listNotifications({ unreadOnly: true }).items.length,
+    0,
+  );
+});

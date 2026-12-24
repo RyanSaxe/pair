@@ -101,7 +101,10 @@ function bootPairShell(): void {
       initialRoute.round === boot.latestRound) &&
     !document.querySelector(".pair-doc .pair-loading-card")
   ) {
-    rail.markPageSeen(initialRoute.page, boot.latestRound);
+    rail.markPageSeen(initialRoute.page, boot.latestRound, {
+      rev: boot.pageRevision ?? undefined,
+      trustedGesture: false,
+    });
   }
   rail.syncLocalSeenPagesToHub(boot.latestRound);
   rail.syncNavNewBadges();
@@ -270,6 +273,7 @@ function bootPairShell(): void {
     void nav.navigateInPlace(
       `${dest.pathname}${dest.search}${dest.hash}`,
       parsed,
+      { mode: "push", trustedGesture: evt.isTrusted },
     );
     return true;
   }

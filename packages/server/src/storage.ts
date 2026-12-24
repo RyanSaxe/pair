@@ -7,11 +7,9 @@ import {
   CollectionSchema,
   FeedbackBatchSchema,
   NotificationItemSchema,
-  SearchDocumentSchema,
   ThreadSchema,
   deriveInitialThreadState,
   deriveLiveness,
-  resolveNamespace,
   transitionThread,
 } from "@ryansaxe/pair-protocol";
 import type {
@@ -51,7 +49,9 @@ import {
   UpdateArtifactInputSchema,
   UpdateCollectionInputSchema,
   buildLeaseFromHeartbeat,
+  buildReplacedRevisionEntry,
   buildThreadMessage,
+  findLatestRevisionIndex,
   hasCollectionContentChange,
   isLeaseOnlyArtifactPatch,
   mergeCollectionUpdate,
@@ -79,17 +79,11 @@ import {
 } from "./revision-inputs.ts";
 import { materializeLegacyOverlayThreads } from "./storage-migrate.ts";
 import {
-  extractIndexableText,
-  extractJsonIndexableText,
-} from "./text-extract.ts";
-import {
-  applyPlainCollectionPageLink,
+  buildArtifactSearchDoc,
   buildCollectionSearchDoc,
   buildPlainCollectionPageMap,
-  buildThreadSearchDocument,
   collectPluginPageArtifactIds,
-  livenessToSearchTier,
-  shouldIndexThread,
+  collectStoreSearchDocuments,
 } from "./thread-meta.ts";
 
 export { extractIndexableText } from "./text-extract.ts";
@@ -372,6 +366,50 @@ export class PairStore {
       currentRevision: nextNum,
       revisions: [...existing.revisions, nextRevision],
       updatedAt: timestamp,
+    });
+    writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
+    return updated;
+  }
+
+  replaceLatestRevision(
+    id: string,
+    rawInput: AddRevisionInput,
+  ): Artifact | null {
+    const existing = this.getArtifact(id);
+    if (!existing) return null;
+    const idx = findLatestRevisionIndex(existing);
+    const latestRev = existing.revisions[idx];
+    if (!latestRev) return null;
+    const input = AddRevisionInputSchema.parse(rawInput);
+    const nextKind = input.kind ?? existing.kind;
+    const nextTitle = input.title ?? existing.title;
+    const files = this.writeRevisionFiles({
+      artifactId: existing.id,
+      revNum: latestRev.number,
+      title: nextTitle,
+      content: input.content,
+      data: input.data,
+    });
+    if (latestRev.dataPath && !files.dataPath) {
+      rmSync(path.join(this.artifactDir(existing.id), latestRev.dataPath), {
+        force: true,
+      });
+    }
+    const replacedRev = buildReplacedRevisionEntry({
+      existing,
+      latestRev,
+      input,
+      files,
+    });
+    const updated = ArtifactSchema.parse({
+      ...existing,
+      kind: nextKind,
+      title: nextTitle,
+      upstreamUrl: input.upstreamUrl ?? existing.upstreamUrl,
+      revisions: existing.revisions.map((r, i) =>
+        i === idx ? replacedRev : r,
+      ),
+      updatedAt: nowIso(),
     });
     writeJsonAtomic(this.artifactMetaPath(existing.id), updated);
     return updated;
@@ -919,41 +957,13 @@ export class PairStore {
       { readonly id: string; readonly pageId: string }
     >,
   ): SearchDocument {
-    const rev = this.readRevision(artifact.id, artifact.currentRevision);
-    let rawText = "";
-    if (rev) {
-      const contentText =
-        rev.revision.kind === "url"
-          ? rev.content.trim()
-          : extractIndexableText(rev.content, rev.revision.kind);
-      const dataText = extractJsonIndexableText(rev.data);
-      rawText = [contentText, dataText].filter(Boolean).join(" ").trim();
-    }
-    const liveness = deriveLiveness({
-      archived: artifact.archived,
-      lease: artifact.lease,
+    return buildArtifactSearchDoc({
+      artifact,
+      rev: this.readRevision(artifact.id, artifact.currentRevision),
       nowMs,
+      plainPageMap:
+        plainPageMap ?? buildPlainCollectionPageMap(this.listCollections()),
     });
-    const namespace = resolveNamespace(artifact.namespace, artifact.providerId);
-    const subtitle =
-      rev?.revision.summary ??
-      `${artifact.kind} rev ${artifact.currentRevision}`;
-    const doc = SearchDocumentSchema.parse({
-      id: `artifact:${artifact.id}`,
-      providerId: artifact.providerId,
-      namespace,
-      targetId: artifact.id,
-      title: artifact.title,
-      subtitle,
-      body: rawText || artifact.title,
-      href: `/a/${artifact.id}`,
-      tier: livenessToSearchTier(liveness),
-      tags: [artifact.kind, namespace, liveness],
-      updatedAt: artifact.updatedAt,
-    });
-    const pageMap =
-      plainPageMap ?? buildPlainCollectionPageMap(this.listCollections());
-    return applyPlainCollectionPageLink(doc, pageMap);
   }
 
   buildCollectionSearchDocument(
@@ -968,28 +978,14 @@ export class PairStore {
   }
 
   buildSearchDocuments(options?: { nowMs?: number }): SearchDocument[] {
-    const docs: SearchDocument[] = [];
-    const collections = this.listCollections();
-    const pluginPageIds = collectPluginPageArtifactIds(collections);
-    const plainPageMap = buildPlainCollectionPageMap(collections);
-    for (const artifact of this.listArtifacts()) {
-      if (pluginPageIds.has(artifact.id)) continue;
-      docs.push(
-        this.buildArtifactSearchDocument(
-          artifact,
-          options?.nowMs,
-          plainPageMap,
-        ),
-      );
-    }
-    for (const collection of collections) {
-      docs.push(this.buildCollectionSearchDocument(collection, options?.nowMs));
-    }
-    for (const thread of this.listAllThreads()) {
-      if (shouldIndexThread(thread)) {
-        docs.push(buildThreadSearchDocument(this, thread));
-      }
-    }
-    return docs;
+    return collectStoreSearchDocuments({
+      artifacts: this.listArtifacts(),
+      collections: this.listCollections(),
+      threads: this.listAllThreads(),
+      store: this,
+      readLatestRevision: (artifact) =>
+        this.readRevision(artifact.id, artifact.currentRevision),
+      nowMs: options?.nowMs,
+    });
   }
 }

@@ -128,6 +128,7 @@ export {
   escapeJsonForScript,
   formatHostForUrl,
   formatOverlayScriptTag,
+  isPreviewOrAutomationRequest,
   readJsonBody,
   sendError,
   sendHtml,

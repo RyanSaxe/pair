@@ -323,3 +323,55 @@ export function validateCsrf(
   if (!hostResult.ok) return hostResult;
   return validateOriginHeader(req.headers.origin, port, allowedHosts);
 }
+
+const AUTOMATION_UA_RE = /HeadlessChrome|Playwright/i;
+
+function headerHasValue(
+  header: string | string[] | undefined,
+  expected: string,
+): boolean {
+  if (typeof header === "string") return header.trim() === expected;
+  if (Array.isArray(header)) {
+    return header.some((item) => item.trim() === expected);
+  }
+  return false;
+}
+
+function refererHasPreviewParam(referer: string | undefined): boolean {
+  if (!referer) return false;
+  try {
+    const parsed = new URL(referer);
+    return (
+      parsed.searchParams.get("pair_preview") === "1" ||
+      parsed.searchParams.get("__pair_preview") === "1"
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isExplicitPreviewRequest(
+  req: IncomingMessage,
+  url: URL,
+): boolean {
+  if (headerHasValue(req.headers["x-pair-preview"], "1")) return true;
+  if (
+    url.searchParams.get("pair_preview") === "1" ||
+    url.searchParams.get("__pair_preview") === "1"
+  ) {
+    return true;
+  }
+  const referer =
+    typeof req.headers.referer === "string" ? req.headers.referer : undefined;
+  return refererHasPreviewParam(referer);
+}
+
+export function isPreviewOrAutomationRequest(
+  req: IncomingMessage,
+  url: URL,
+): boolean {
+  if (isExplicitPreviewRequest(req, url)) return true;
+  const ua = req.headers["user-agent"];
+  const uaStr = Array.isArray(ua) ? ua.join(" ") : (ua ?? "");
+  return AUTOMATION_UA_RE.test(uaStr);
+}

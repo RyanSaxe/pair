@@ -18,6 +18,7 @@ import type { RailController } from "./rail.ts";
 import type {
   MutableShellBoot,
   NavMode,
+  NavigateModeOrOptions,
   PairViewFragmentPayload,
 } from "./types.ts";
 import {
@@ -66,6 +67,7 @@ interface ApplyFragmentOpts {
   readonly preserveScroll?: boolean;
   readonly popstate?: boolean;
   readonly fromSse?: boolean;
+  readonly trustedGesture?: boolean;
 }
 
 function getStoredTsxRoot(): TsxRootHandle | null {
@@ -235,6 +237,19 @@ function fallbackFullNavigation(mode: NavMode, href: string): void {
   if (mode === "refresh") return;
   if (mode === "push") window.location.assign(href);
   else window.location.reload();
+}
+
+function resolveNavigateParams(modeOrOpts: NavigateModeOrOptions): {
+  readonly mode: NavMode;
+  readonly trustedGesture: boolean;
+} {
+  if (typeof modeOrOpts === "string") {
+    return { mode: modeOrOpts, trustedGesture: false };
+  }
+  return {
+    mode: modeOrOpts.mode ?? "push",
+    trustedGesture: Boolean(modeOrOpts.trustedGesture),
+  };
 }
 
 function isDeletedLivePage404(
@@ -468,15 +483,30 @@ export function createNavigationController(deps: NavigationDeps) {
     return pageData;
   }
 
-  function markSeenIfLivePage(
-    docEl: Element,
-    data: PairViewFragmentPayload,
-    parsed: ParsedSessionRoute,
-  ): void {
+  function markSeenIfLivePage(input: {
+    readonly docEl: Element;
+    readonly data: PairViewFragmentPayload;
+    readonly parsed: ParsedSessionRoute;
+    readonly opts: ApplyFragmentOpts;
+  }): void {
+    const { docEl, data, parsed, opts } = input;
+    const rail = deps.getRail();
     const pageId = data.pageId ?? parsed.page ?? "";
-    if (data.isSnapshot || parsed.view !== "page" || !pageId) return;
-    if (docEl.querySelector(".pair-loading-card")) return;
-    deps.getRail().markPageSeen(pageId, data.latestRound);
+    const isPastRev = isPastOutlineRevision(data.outline);
+    if (
+      data.isSnapshot ||
+      isPastRev ||
+      parsed.view !== "page" ||
+      !pageId ||
+      docEl.querySelector(".pair-loading-card")
+    ) {
+      rail.cancelPendingPageSeen();
+      return;
+    }
+    rail.markPageSeen(pageId, data.latestRound, {
+      rev: data.pageRevision ?? undefined,
+      trustedGesture: !opts.fromSse && opts.trustedGesture === true,
+    });
   }
 
   function finalizeAppliedFragment(input: {
@@ -492,9 +522,9 @@ export function createNavigationController(deps: NavigationDeps) {
     const { docEl, data, parsed, isReadOnly, opts } = input;
     const rail = deps.getRail();
     const work = deps.getWork();
-    markSeenIfLivePage(docEl, data, parsed);
     syncRoundChrome(data);
     syncNavChrome(data);
+    markSeenIfLivePage({ docEl, data, parsed, opts });
     rail.setRoundProgress(data.roundProgress ?? null);
     rail.syncCollapsedRailProgress(rail.isRailCollapsed());
     tickLiveTimes();
@@ -614,6 +644,7 @@ export function createNavigationController(deps: NavigationDeps) {
     readonly mode: NavMode;
     readonly navSeq: number;
     readonly signal: AbortSignal;
+    readonly trustedGesture?: boolean;
   }): Promise<boolean> {
     const destUrl = new URL(input.href, window.location.origin);
     const apiUrl = buildViewApiUrl(
@@ -635,14 +666,16 @@ export function createNavigationController(deps: NavigationDeps) {
       pushState: input.mode === "push",
       preserveScroll: input.mode === "refresh",
       popstate: input.mode === "popstate",
+      trustedGesture: input.trustedGesture,
     });
   }
 
   async function navigateInPlace(
     href: string,
     parsed: ParsedSessionRoute,
-    mode: NavMode = "push",
+    modeOrOpts: NavigateModeOrOptions = "push",
   ): Promise<boolean> {
+    const { mode, trustedGesture } = resolveNavigateParams(modeOrOpts);
     const navSeq = ++activeNavSeq;
     pendingNavigation?.abort();
     const controller = new AbortController();
@@ -659,6 +692,7 @@ export function createNavigationController(deps: NavigationDeps) {
         mode,
         navSeq,
         signal: controller.signal,
+        trustedGesture,
       });
       if (applied) return true;
     } catch {
@@ -849,6 +883,7 @@ export function createNavigationController(deps: NavigationDeps) {
       void navigateInPlace(
         `${dest.pathname}${dest.search}${dest.hash}`,
         parsed,
+        { mode: "push", trustedGesture: evt.isTrusted },
       );
     },
     handleOverlayNavigate(evt: Event): void {

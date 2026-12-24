@@ -303,3 +303,30 @@ export interface LeaseResult {
   readonly lease: AgentLease;
   readonly liveness: LivenessState;
 }
+
+export function findLatestRevisionIndex(artifact: Artifact): number {
+  const match = artifact.revisions.findIndex(
+    (r) => r.number === artifact.currentRevision,
+  );
+  return match >= 0 ? match : artifact.revisions.length - 1;
+}
+
+export function buildReplacedRevisionEntry(options: {
+  readonly existing: Artifact;
+  readonly latestRev: Revision;
+  readonly input: z.output<typeof AddRevisionInputSchema>;
+  readonly files: { readonly contentPath: string; readonly dataPath?: string };
+}): Revision {
+  const { existing, latestRev, input, files } = options;
+  const nextSummary = input.summary ?? latestRev.summary;
+  const nextRound = input.round ?? latestRev.round;
+  return {
+    number: latestRev.number,
+    kind: input.kind ?? existing.kind,
+    ...(nextSummary ? { summary: nextSummary } : {}),
+    ...(nextRound === undefined ? {} : { round: nextRound }),
+    contentPath: files.contentPath,
+    ...(files.dataPath ? { dataPath: files.dataPath } : {}),
+    createdAt: latestRev.createdAt,
+  };
+}
